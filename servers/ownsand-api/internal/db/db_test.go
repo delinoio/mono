@@ -655,8 +655,29 @@ func appliedAt(t *testing.T, ctx context.Context, d *db.DB, version int64) time.
 // organization and an organization that a legacy writer created after
 // migration 0008, and checks the backfill and that existing rows stay.
 func TestLegacyWriterMigrationBackfill(t *testing.T) {
-	ctx := context.Background()
-	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, billingStatusMigration-1))
+	for _, tc := range []struct {
+		name string
+		key  string
+	}{
+		{name: "database_default"},
+		{name: "lowercase", key: "timezone"},
+		{name: "mixed_case", key: "TimeZone"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testLegacyWriterMigrationBackfill(t, tc.key)
+		})
+	}
+}
+
+func testLegacyWriterMigrationBackfill(t *testing.T, timezoneKey string) {
+	t.Helper()
+	const requestTimeZone = "Pacific/Kiritimati"
+	ctx := t.Context()
+	databaseURL := dbtest.NewURLAtVersion(t, billingStatusMigration-1)
+	if timezoneKey != "" {
+		databaseURL += "&" + timezoneKey + "=" + requestTimeZone
+	}
+	d, err := db.Open(ctx, databaseURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -668,19 +689,16 @@ func TestLegacyWriterMigrationBackfill(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// goose records the application time from now() of the session; the
-	// migration sessions must store it as UTC whatever the database time
-	// zone is.
-	setDatabaseTimeZone(t, ctx, d, "Pacific/Kiritimati")
+	if timezoneKey == "" {
+		setDatabaseTimeZone(t, ctx, d, requestTimeZone)
+	}
 	if err := d.MigrateUpTo(ctx, testenv.Discard(), billingStatusMigration); err != nil {
 		t.Fatal(err)
 	}
 	applied := appliedAt(t, ctx, d, billingStatusMigration)
 	// Migration 0008 started the block of the existing organizations at its
 	// own now(), the time that goose recorded for it.
-	if got := readBilling(t, ctx, d.Pool, old); got.blockedSince == nil || !got.blockedSince.Equal(applied) {
-		t.Fatalf("blocked_since after migration %d = %v, want its recorded application time %v", billingStatusMigration, got.blockedSince, applied)
-	}
+	wantBlocked(t, readBilling(t, ctx, d.Pool, old), applied)
 	// Migration 0008 backfilled the two organizations; one of them links.
 	linkedAt := time.Date(2031, 1, 2, 3, 4, 5, 0, time.UTC)
 	if _, err := d.Pool.Exec(ctx, `UPDATE organization_billing SET billing_account_id = '01900000-0000-7000-8000-00000000b111', phase = 1, reason = 0,
@@ -702,10 +720,14 @@ func TestLegacyWriterMigrationBackfill(t *testing.T) {
 	if got := readBilling(t, ctx, d.Pool, legacyNew); got.count != 0 {
 		t.Fatalf("the legacy writer's organization has a status row before migration %d: %+v", legacyWriterMigration, got)
 	}
-	if err := d.Migrate(ctx, testenv.Discard()); err != nil {
+	if err := d.MigrateUpTo(ctx, testenv.Discard(), legacyWriterMigration); err != nil {
 		t.Fatal(err)
 	}
-	wantBlocked(t, readBilling(t, ctx, d.Pool, legacyOld), applied)
+	backfilled := readBilling(t, ctx, d.Pool, legacyOld)
+	wantBlocked(t, backfilled, applied)
+	if recorded := appliedAt(t, ctx, d, legacyWriterMigration); !recorded.Equal(backfilled.updateTime) {
+		t.Fatalf("migration %d recorded at %v, want backfill time %v", legacyWriterMigration, recorded, backfilled.updateTime)
+	}
 	wantBlocked(t, readBilling(t, ctx, d.Pool, legacyNew), newCreate)
 	if got := readBilling(t, ctx, d.Pool, old); !reflect.DeepEqual(got, beforeOld) {
 		t.Fatalf("existing unlinked row changed: %+v, was %+v", got, beforeOld)
@@ -717,9 +739,19 @@ func TestLegacyWriterMigrationBackfill(t *testing.T) {
 	if err := d.Pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM organizations), (SELECT count(*) FROM organization_billing)").Scan(&orgs, &rows); err != nil || orgs != 4 || rows != 4 {
 		t.Fatalf("organizations = %d, status rows = %d, %v, want 4 each", orgs, rows, err)
 	}
-	// The migration is recorded once and the runner accepts the database.
+	// Apply the remaining migrations to the upgraded database.
 	if err := d.Migrate(ctx, testenv.Discard()); err != nil {
 		t.Fatal(err)
+	}
+	if timezoneKey != "" {
+		d.Pool.Reset()
+		var got string
+		if err := d.Pool.QueryRow(ctx, "SHOW TimeZone").Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != requestTimeZone {
+			t.Errorf("request session time zone = %q, want %q", got, requestTimeZone)
+		}
 	}
 }
 
