@@ -2390,12 +2390,31 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 		}
 	})
 
-	t.Run("a head that needs the full prebuffer is a 431 after a short read", func(t *testing.T) {
-		addr, logs, bounds := serveObservedBounded(t, handler, nil)
+	checkShortRead := func(t *testing.T, delayAfterFlush bool) {
+		t.Helper()
+		firstResponseRead := make(chan struct{})
+		addr, logs, bounds := serveObservedBounded(t, func(w http.ResponseWriter, r *http.Request) {
+			handler(w, r)
+			if !delayAfterFlush || r.URL.Path != "/first" {
+				return
+			}
+			if err := http.NewResponseController(w).Flush(); err != nil {
+				t.Errorf("flush first response: %v", err)
+				return
+			}
+			// Keep the background read pending while the client reads
+			// the response and starts waiting for the keep-alive read.
+			select {
+			case <-firstResponseRead:
+				time.Sleep(100 * time.Millisecond)
+			case <-t.Context().Done():
+			}
+		}, nil)
 		conn, reader := dial(t, addr)
 		if got := roundTrip(t, conn, reader, first); got != http.StatusOK {
 			t.Fatalf("first status = %d, want 200", got)
 		}
+		close(firstResponseRead)
 		// Only about one TCP segment of the head is buffered before net/http
 		// reads it, so it charges all but that part to the head: the largest
 		// head that a full prebuffer accepts is too large now. The 431 closes
@@ -2424,6 +2443,12 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 		if strings.Contains(logs.String(), `"path":"/missing"`) || strings.Contains(logs.String(), `"path":"/big"`) {
 			t.Errorf("a record was written for a request that net/http rejected or never read: %s", logs.String())
 		}
+	}
+	t.Run("a head that needs the full prebuffer is a 431 after a short read", func(t *testing.T) {
+		checkShortRead(t, false)
+	})
+	t.Run("a head that needs the full prebuffer is a 431 after a short read and an early flush", func(t *testing.T) {
+		checkShortRead(t, true)
 	})
 
 	t.Run("a fresh connection keeps the first head limit", func(t *testing.T) {
