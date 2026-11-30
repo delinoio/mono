@@ -752,6 +752,13 @@ func (s *stack) startAPI(env []string) {
 			// (exec keeps the last value of a duplicate key). A fixture
 			// that needs metrics can set its own METRICS_ADDR in env.
 			"METRICS_ADDR=",
+			// Disable inherited snapshot storage. Export fixtures supply
+			// their fake store settings in env.
+			"R2_ENDPOINT=",
+			"R2_BUCKET=",
+			"R2_ACCESS_KEY_ID=",
+			"R2_SECRET_ACCESS_KEY=",
+			"SNAPSHOT_PART_SIZE_BYTES=",
 		}, env...)
 		name := "api"
 		if attempt > 1 {
