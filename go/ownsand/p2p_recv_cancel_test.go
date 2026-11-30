@@ -503,6 +503,11 @@ func TestPeerExecCloseWithQueuedOutputAndExit(t *testing.T) {
 						t.Fatal("first stdout did not reach the callback")
 					}
 					sess := s.installedSession()
+					transport := s.Transport()
+					authCalls := len(cp.authRequests())
+					if sess == nil || transport != p2pTransport || authCalls != 0 {
+						t.Fatalf("fixture: first stdout requires a peer session and peer delivery (session installed = %t, transport = %v, AuthorizeRelay calls = %d)", sess != nil, transport, authCalls)
+					}
 					close(queue)
 					waitFor(t, "queued stdout and exit", func() bool {
 						sess.mu.Lock()
