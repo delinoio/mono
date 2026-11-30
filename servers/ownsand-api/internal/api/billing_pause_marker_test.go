@@ -63,6 +63,30 @@ func pauseRPC(c *testenv.Clients, orgID, sandboxID string) (*ownsandv1.Sandbox, 
 	return pauseRPCWithContext(context.Background(), c, orgID, sandboxID)
 }
 
+// pauseRPCRetryingCommandWait is pauseRPC for a fixture with a very short
+// Timing.CommandWait. The short wait lets an enforcement pass give up on a
+// held resume quickly, but the same wait also bounds the agent round trip of
+// this pause, which includes the control plane's database writes and can
+// exceed it on a loaded CI runner. The API then answers unavailable, records
+// the agent's late result, and tells the caller to retry; until it applied
+// that result, a retry is refused as unresolved with the same advice. Retry
+// those two answers for a bounded time. Any other error, including the
+// refusal for an unresolved automatic billing resume, is returned as is.
+func pauseRPCRetryingCommandWait(t *testing.T, c *testenv.Clients, orgID, sandboxID string) (*ownsandv1.Sandbox, error) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for attempt := 1; ; attempt++ {
+		sb, err := pauseRPC(c, orgID, sandboxID)
+		if err == nil || connect.CodeOf(err) != connect.CodeUnavailable || time.Now().After(deadline) ||
+			(!strings.Contains(err.Error(), "the agent did not confirm the sandbox command") &&
+				!strings.Contains(err.Error(), "a caller pause is still unresolved")) {
+			return sb, err
+		}
+		t.Logf("PauseSandbox attempt %d ended before the agent's result was recorded: %v", attempt, err)
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
 func pauseRPCWithContext(ctx context.Context, c *testenv.Clients, orgID, sandboxID string) (*ownsandv1.Sandbox, error) {
 	resp, err := c.Sandbox.PauseSandbox(ctx, connect.NewRequest(&ownsandv1.PauseSandboxRequest{OrganizationId: orgID, SandboxId: sandboxID}))
 	if err != nil {
@@ -810,7 +834,7 @@ func TestCallerPauseRejectsUnresolvedBillingResume(t *testing.T) {
 
 			c := f.env.User(f.org.Owner)
 			waitState(t, c, f.org.ID, adopted, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
-			sb, err := pauseRPC(c, f.org.ID, adopted)
+			sb, err := pauseRPCRetryingCommandWait(t, c, f.org.ID, adopted)
 			if err != nil || sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
 				t.Fatalf("retried PauseSandbox = %v, %v", sb.GetState(), err)
 			}
