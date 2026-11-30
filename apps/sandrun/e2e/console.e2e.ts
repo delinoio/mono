@@ -360,6 +360,68 @@ describe("capacity after changing the OwnSand link", () => {
   });
 });
 
+describe("member management identity", () => {
+  test("requires a known caller ID to manage another member", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/leave-organization-fixture.html?role=admin");
+
+    const roster = screen.getByRole("list", "Members");
+    const roleControls = roster.getByRole("combobox");
+    const removeControls = roster.getByRole("button", "Remove", {
+      exact: true,
+    });
+    const leave = screen.getByRole("button", "Leave organization");
+    const peer = roster.getByRole("listitem").filter({ hasText: "Lin Chen" });
+    const dialog = screen.getByRole(
+      "alertdialog",
+      "Remove Lin Chen (mock-user-lin)?",
+    );
+    const setCaller = (value: string) =>
+      browser.evaluate((detail) => {
+        window.dispatchEvent(new CustomEvent("sandrun-e2e-caller", { detail }));
+        return null;
+      }, value);
+
+    await expect(roster).toContainText("Mina Kim");
+    await expect(roster).toContainText("Ada Park");
+    await expect(peer).toBeVisible();
+    await expect(roleControls).toHaveCount(0);
+    await expect(removeControls).toHaveCount(0);
+    await expect(leave).toHaveCount(0);
+    await app.screenshot("member-management-without-caller-id");
+
+    await setCaller("resolved");
+    await expect(leave).toBeVisible();
+    await expect(roleControls).toHaveCount(1);
+    await expect(peer.getByRole("combobox", "Role of Lin Chen")).toBeVisible();
+    await expect(removeControls).toHaveCount(1);
+    await app.screenshot("member-management-with-caller-id");
+    await peer.getByRole("button", "Remove", { exact: true }).tap();
+    await expect(dialog.getByRole("button", "Remove member")).toBeEnabled();
+
+    await setCaller("");
+    await expect(dialog).toBeHidden();
+    await expect(roster).toContainText("Mina Kim");
+    await expect(peer).toBeVisible();
+    await expect(roleControls).toHaveCount(0);
+    await expect(removeControls).toHaveCount(0);
+    await expect(leave).toHaveCount(0);
+    await expect(browser.locator("body")).toHaveAttribute(
+      "data-leave-requests",
+      "0",
+    );
+    await expect(browser).toHaveURL(`/orgs/${GLOBEX}/members`);
+    await waitForDialogExit(browser);
+
+    await setCaller("resolved");
+    await expect(peer.getByRole("button", "Remove")).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+  });
+});
+
 describe("leave organization confirmation", () => {
   const fixture = "/leave-organization-fixture.html";
   const membersPath = `/orgs/${NORTHWIND}/members`;

@@ -89,6 +89,7 @@ export function MembersPage() {
       : roster.members.find((member) => member.userId === removingUserId);
   const removalInvalid =
     showsFullError(roster.query) ||
+    !userId ||
     !can(role, Permission.ManageMembers) ||
     (selectedMember
       ? !canManageMember(role, userId, selectedMember)

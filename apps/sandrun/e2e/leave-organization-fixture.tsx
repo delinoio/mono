@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import "delino-ui/styles.css";
 import "../src/index.css";
-import type { MessageInitShape } from "@bufbuild/protobuf";
+import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import {
   Code,
   ConnectError,
@@ -11,7 +11,11 @@ import {
 } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { Role } from "@delino/sandrun-protos/v1/common_pb";
-import { RemoveMemberRequestSchema } from "@delino/sandrun-protos/v1/member_pb";
+import {
+  MemberSchema,
+  MemberService,
+  RemoveMemberRequestSchema,
+} from "@delino/sandrun-protos/v1/member_pb";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
 import { QueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -27,12 +31,27 @@ import {
 
 const mock = createMockTransport();
 const organizations = createClient(OrganizationService, mock);
+const members = createClient(MemberService, mock);
 let callerRole: Role | undefined;
-const organizationTransport = createRouterTransport((router) => {
+const fixtureTransport = createRouterTransport((router) => {
   router.rpc(OrganizationService.method.getOrganization, async (request) => {
     const response = await organizations.getOrganization(request);
     if (response.organization && callerRole !== undefined) {
       response.organization.callerRole = callerRole;
+    }
+    return response;
+  });
+  router.rpc(MemberService.method.listMembers, async (request) => {
+    const response = await members.listMembers(request);
+    if (request.organizationId === MOCK_IDS.globex) {
+      response.members.push(
+        create(MemberSchema, {
+          organizationId: request.organizationId,
+          userId: "mock-user-lin",
+          role: Role.MEMBER,
+          displayName: "Lin Chen",
+        }),
+      );
     }
     return response;
   });
@@ -75,7 +94,9 @@ const transport: Transport = {
       }
     }
     const delegate =
-      method.name === "GetOrganization" ? organizationTransport : mock;
+      method.name === "GetOrganization" || method.name === "ListMembers"
+        ? fixtureTransport
+        : mock;
     return delegate.unary(
       method,
       signal,
