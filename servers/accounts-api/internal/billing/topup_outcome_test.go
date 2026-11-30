@@ -31,7 +31,15 @@ const (
 	outcomeTestLockHold      = 600 * time.Millisecond
 	outcomeTestOutcomeBudget = 5 * time.Second
 	outcomeTestSetupBudget   = outcomeTestCallBudget / 2
-	outcomeTestCleanupBudget = time.Second
+	// outcomeTestCleanupBudget only bounds the fixture's own release commit
+	// and rollback of the lock transaction, which no assertion measures. The
+	// commit of an idle transaction is instant on a healthy database, but a
+	// loaded CI runner stalled it past the earlier 1 s bound ("release the
+	// account lock: timeout: context deadline exceeded"). A generous bound
+	// fails nothing that runs on time and keeps a hung database from
+	// stalling the test, so it needs no relation to the service deadlines
+	// above.
+	outcomeTestCleanupBudget = 10 * time.Second
 )
 
 var errOutcomeTestHTTPDeadline = errors.New("charge fixture: HTTP deadline expired before the service canceled the charge")
