@@ -1,40 +1,38 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createContext, type ComponentProps, useContext } from "react";
+import { type ComponentProps, useContext, useSyncExternalStore } from "react";
 import { ThemeContext, useI18n } from "@rspress/core/runtime";
 import {
   IconMoon,
   IconSun,
   SvgWrapper,
-  SwitchAppearance as BaseSwitchAppearance,
+  type SwitchAppearance as BaseSwitchAppearance,
 } from "@rspress/core/theme-original";
+import "@rspress/core/dist/theme/components/SwitchAppearance/index.css";
 
-export const CompactNavigationContext = createContext(false);
+const emptySubscribe = () => () => {};
 
-// Rspress 2.1.3 renders a click-only div. Remove this compact override when
-// upstream supplies a keyboard-accessible, named appearance switch.
-export function SwitchAppearance(
-  props: ComponentProps<typeof BaseSwitchAppearance>,
-) {
-  return useContext(CompactNavigationContext) ? (
-    <CompactAppearance {...props} />
-  ) : (
-    <BaseSwitchAppearance {...props} />
-  );
-}
-
-function CompactAppearance({
+// Rspress 2.1.3 renders a click-only div. Remove this override when upstream
+// supplies a named toggle button with a pressed state.
+export function SwitchAppearance({
   onClick,
 }: ComponentProps<typeof BaseSwitchAppearance>) {
   const { theme, setTheme } = useContext(ThemeContext);
   const t = useI18n();
   const dark = theme === "dark";
+  // Match the light-mode static markup during hydration. Then report the
+  // theme that Rspress resolved in the browser.
+  const pressed = useSyncExternalStore(
+    emptySubscribe,
+    () => dark,
+    () => false,
+  );
 
   return (
     <button
       type="button"
       className="rp-switch-appearance"
       aria-label={t("themeText")}
-      aria-pressed={dark}
+      aria-pressed={pressed}
       onClick={() => {
         setTheme?.(dark ? "light" : "dark");
         onClick?.();

@@ -18,7 +18,7 @@ import {
 import { localizeCrossSiteHref } from "./cross-site-link";
 
 export * from "@rspress/core/theme-original";
-export { SwitchAppearance } from "./compact-appearance";
+export { SwitchAppearance } from "./switch-appearance";
 export { NavHamburger } from "./nav-hamburger";
 
 // Rspress 2.1.3 renders the mobile search icon in a click-only div.
