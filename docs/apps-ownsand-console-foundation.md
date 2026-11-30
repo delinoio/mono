@@ -125,6 +125,7 @@ Organization owners, admins and members who sign in with Logto. API keys do not 
 
 - The console follows the [localization contract](repository-localization-contract.md). Every user-visible text is in the source catalog `apps/ownsand/i18n/messages/en.json`, next to the language registry `i18n/locales.json` and the generated target catalogs and `i18n/state.json`. `src/i18n.ts` creates the `delino-i18n` provider, and `src/index.tsx` loads the selected language before the first render and wraps the whole console, so the signed-out, sign-in callback and invitation pages use it too. Formatters and form checks outside components (`src/format.ts`, `src/forms.ts`) take the translation functions or the language and default to English. Dates, numbers and USD amounts use `Intl` for the selected language; error text from the control plane is shown as received.
 - The language menu (`src/components/language-select.tsx`, accessible name "Language") is in the top bar: before the account links on signed-in pages, and in the plain top bar of the sign-in, sign-in callback and invitation pages.
+- The language menu stays usable while a catalog loads. If the latest selection fails, the console shows retry guidance and keeps the active language and saved preference. A failed catalog from an earlier selection shows no toast.
 
 ## Storage
 
