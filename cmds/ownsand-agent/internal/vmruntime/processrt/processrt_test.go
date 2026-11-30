@@ -552,23 +552,12 @@ func TestPauseFailureContinuesHelper(t *testing.T) {
 					t.Fatalf("Pause = %v; want a helper stop error wrapping context.Canceled", err)
 				}
 			} else {
-				realPS, err := exec.LookPath("ps")
-				if err != nil {
-					t.Fatal(err)
-				}
-				oldPath := os.Getenv("PATH")
-				t.Setenv("PROCESSRT_TEST_PS", realPS)
-				installPSFixture(t, `
-if [ "$1" = "-A" ]; then
-    exit 2
-fi
-exec "$PROCESSRT_TEST_PS" "$@"
-`)
+				listErr := errors.New("worker enumeration failed")
+				helper.listProcesses = func(context.Context) ([]process, error) { return nil, listErr }
 				err = rt.Pause(context.Background(), v)
-				t.Setenv("PATH", oldPath)
-				var exitErr *exec.ExitError
-				if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 || !strings.HasPrefix(err.Error(), "processrt: list exec process groups of sandbox "+v.SandboxID()+":") {
-					t.Fatalf("Pause = %v; want a worker enumeration error wrapping ps exit 2", err)
+				helper.listProcesses = nil
+				if !errors.Is(err, listErr) || !strings.HasPrefix(err.Error(), "processrt: list exec process groups of sandbox "+v.SandboxID()+":") {
+					t.Fatalf("Pause = %v; want a worker enumeration error wrapping %v", err, listErr)
 				}
 			}
 			waitState(t, "helper after the failed Pause", helperPID, "S", "R")
@@ -595,8 +584,8 @@ exec "$PROCESSRT_TEST_PS" "$@"
 }
 
 // TestResumeFailureKeepsSandboxStopped checks that a Resume that fails while
-// it lists the exec process groups (a canceled context fails the `ps`
-// command) leaves the helper and the workers stopped. The sandbox manager
+// it lists the exec process groups with a canceled context leaves the helper
+// and the workers stopped. The sandbox manager
 // keeps the sandbox in the paused state when Resume fails, so a helper that
 // ran again would be recorded as paused, and its exec timeouts could kill the
 // stopped workers. A retry of Resume must continue the whole sandbox.
@@ -967,15 +956,13 @@ func TestLifecycleEnumeratesOnlyAfterHelperPSStopped(t *testing.T) {
 					t.Fatal(err)
 				}
 				oldPath := os.Getenv("PATH")
-				listed := filepath.Join(t.TempDir(), "listed")
 				failed := filepath.Join(t.TempDir(), "failed")
 				t.Setenv("PROCESSRT_TEST_PS", realPS)
-				t.Setenv("PROCESSRT_TEST_PS_LISTED", listed)
 				t.Setenv("PROCESSRT_TEST_PS_FAILURE", failure)
 				t.Setenv("PROCESSRT_TEST_PS_FAILED", failed)
 				installPSFixture(t, `
 if [ "$1" = "-A" ]; then
-    touch "$PROCESSRT_TEST_PS_LISTED" || exit 3
+    exec "$PROCESSRT_TEST_PS" "$@"
 elif [ "$PROCESSRT_TEST_PS_FAILURE" = "deadline" ]; then
     printf '%s\n' "$$" > "$PROCESSRT_TEST_PS_FAILED" || exit 3
     exec /bin/sleep 30
@@ -989,13 +976,20 @@ exec "$PROCESSRT_TEST_PS" "$@"
 `)
 				observations := 0
 				observedStopped := false
+				listings := 0
+				h.listProcesses = func(ctx context.Context) ([]process, error) {
+					listings++
+					return listProcesses(ctx)
+				}
 				var probeErr error
 				wait := 500 * time.Millisecond
 				if failure == "transient" {
 					wait = 0 // Use the real timeout while waiting for the stop signal to take effect.
 				}
 				useStopSeams(t, h, func(ctx context.Context, pid int) (bool, error) {
-					mustNotExist(t, listed)
+					if listings != 0 {
+						t.Fatalf("process table was read before the helper stop was confirmed")
+					}
 					stopped, err := psStopped(ctx, pid)
 					probeErr = err
 					observations++
@@ -1032,7 +1026,9 @@ exec "$PROCESSRT_TEST_PS" "$@"
 							t.Fatalf("%s = %v; want both context.DeadlineExceeded and ps exit 2", op.name, err)
 						}
 					}
-					mustNotExist(t, listed)
+					if listings != 0 {
+						t.Fatal("process table was read after helper stop confirmation failed")
+					}
 					if _, err := rt.lookup(m.SandboxID()); err != nil {
 						t.Fatalf("sandbox after failed %s: %v", op.name, err)
 					}
@@ -1056,10 +1052,9 @@ exec "$PROCESSRT_TEST_PS" "$@"
 				if err != nil {
 					t.Fatal(err)
 				}
-				if observations < 2 || !observedStopped {
-					t.Fatalf("%s listed workers without a valid stop after the failed probe", op.name)
+				if observations < 2 || !observedStopped || listings == 0 {
+					t.Fatalf("%s did not confirm the helper stop and list workers after the failed probe", op.name)
 				}
-				mustExist(t, listed)
 			})
 		}
 	}
@@ -1340,29 +1335,12 @@ func TestDeleteRetryAfterListingFailure(t *testing.T) {
 	}
 	helperPID := h.helper.pid
 
-	// An empty PATH makes the `ps` command of the process listing fail. The
-	// observation of the stopped helper also runs `ps` on macOS, so it gets the
-	// original PATH; without that, the Delete would wait the whole
-	// helperStopTimeout for a stop that it cannot observe, and fail before it
-	// lists the workers.
-	oldPath := os.Getenv("PATH")
-	emptyPath := t.TempDir()
-	useStopSeams(t, h, func(ctx context.Context, pid int) (bool, error) {
-		if err := os.Setenv("PATH", oldPath); err != nil {
-			return false, err
-		}
-		defer os.Setenv("PATH", emptyPath)
-		return processStopped(ctx, pid)
-	}, 0)
-	if err := os.Setenv("PATH", emptyPath); err != nil {
-		t.Fatal(err)
-	}
+	listErr := errors.New("worker enumeration failed")
+	h.listProcesses = func(context.Context) ([]process, error) { return nil, listErr }
 	err = rt.Delete(context.Background(), v.SandboxID())
-	if restoreErr := os.Setenv("PATH", oldPath); restoreErr != nil {
-		t.Fatal(restoreErr)
-	}
-	if err == nil {
-		t.Fatal("Delete without a working process listing succeeded; want an error")
+	h.listProcesses = nil
+	if !errors.Is(err, listErr) {
+		t.Fatalf("Delete = %v; want an error wrapping %v", err, listErr)
 	}
 	if _, err := rt.lookup(v.SandboxID()); err != nil {
 		t.Fatalf("sandbox after the failed Delete: %v; want it tracked", err)
@@ -1374,7 +1352,6 @@ func TestDeleteRetryAfterListingFailure(t *testing.T) {
 		waitState(t, "worker after the failed Delete", pid, "S", "R", "T")
 	}
 
-	useStopSeams(t, h, nil, 0)
 	if err := rt.Delete(context.Background(), v.SandboxID()); err != nil {
 		t.Fatalf("retried Delete: %v", err)
 	}
@@ -1410,8 +1387,8 @@ func TestFailedStartCleanupDoesNotNeedProcessListing(t *testing.T) {
 	t.Cleanup(func() { os.RemoveAll(tmp) })
 	t.Setenv("TMPDIR", tmp)
 
-	// A canceled context fails the readiness wait; an empty PATH makes the
-	// `ps` command of the process listing fail.
+	// A canceled context fails the readiness wait. Set an empty PATH so the
+	// macOS process listing would also fail if cleanup tried to use it.
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
 	oldPath := os.Getenv("PATH")
