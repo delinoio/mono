@@ -38,11 +38,10 @@ func (w *Watch) Admit(ctx context.Context, d Demand) error {
 	return w.h.admit(ctx, w.leaseContext, w.v, w.In, d)
 }
 
-// Lost reports that another worker holds a vendor request or that it left
-// the vendor queue: a QUEUED SandRun request of it ends with CANCELED and
-// CANCELED_BY_SOURCE.
-func (w *Watch) Lost(ctx context.Context, vendorRequestID string) error {
-	return w.h.lost(ctx, w.In.OrganizationID, w.In.Vendor, vendorRequestID)
+// Lost confirms loss of the observed claim before settling it. A QUEUED
+// request ends with CANCELED and CANCELED_BY_SOURCE.
+func (w *Watch) Lost(ctx context.Context, claim *Claim, confirm func(context.Context) (bool, error)) error {
+	return w.h.lost(ctx, claim, confirm)
 }
 
 // Claim returns the newest claim of a vendor request and its request, or
