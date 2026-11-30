@@ -36,6 +36,8 @@
 #                          `id-token: write`.
 #   RUNNER_TEMP            directory for the private scratch directory
 #                          (default: the system temporary directory).
+# Shell tracing would log credentials when builtins write the request files.
+set +x
 set -euo pipefail
 
 if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )); then
@@ -86,6 +88,7 @@ if [[ ! "$token_url" =~ ^https:// || "$token_url" =~ $unsafe ||
   fail "the job cannot request a GitHub OIDC token. Give the job the id-token: write permission."
 fi
 
+umask 077
 scratch="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/infisical-env.XXXXXX")"
 trap 'rm -rf -- "$scratch"' EXIT
 chmod 700 "$scratch"
@@ -99,35 +102,31 @@ request() {
     --retry 2 --config "$config" --output "$body" --write-out '%{http_code}' || true
 }
 
-# Error messages of Infisical name the problem, not a secret value.
-api_error() {
-  jq -r '(.message // .error // empty) | strings' "$1" 2>/dev/null | head -c 300 || true
-}
-
 # 1. GitHub OIDC token. The default audience is the URL of the repository
 #    owner, which is also the default audience of an Infisical OIDC identity.
-( umask 077; printf 'url = "%s"\nheader = "Authorization: bearer %s"\n' \
-  "$token_url" "$token_request_token" > "$scratch/oidc.conf" )
+printf 'url = "%s"\nheader = "Authorization: bearer %s"\n' \
+  "$token_url" "$token_request_token" > "$scratch/oidc.conf"
 status="$(request "$scratch/oidc.conf" "$scratch/oidc.json")"
 if [[ "$status" != 200 ]]; then
   fail "GitHub did not issue an OIDC token (HTTP status ${status:-none})."
 fi
-jwt="$(jq -r '.value | strings' "$scratch/oidc.json" 2>/dev/null || true)"
-if [[ ! "$jwt" =~ ^[A-Za-z0-9_.-]+$ ]]; then
-  fail "GitHub returned no OIDC token."
-fi
 
-# 2. Infisical access token.
-( umask 077
-  jq -n --arg identityId "$identity_id" --arg jwt "$jwt" \
-    '{identityId: $identityId, jwt: $jwt}' > "$scratch/login-body.json"
-  printf '%s\n' \
-    "url = \"$api_url/api/v1/auth/oidc-auth/login\"" \
-    'header = "Content-Type: application/json"' \
-    "data-binary = \"@$scratch/login-body.json\"" > "$scratch/login.conf" )
+# 2. Infisical access token. jq reads the JWT from the private OIDC response
+#    and validates it before writing the login body.
+jq -e -s --arg identityId "$identity_id" '
+  select(length == 1) | .[0] | objects | .value | strings |
+  select(length > 0 and (test("[^A-Za-z0-9_.-]") | not)) |
+  {identityId: $identityId, jwt: .}
+' "$scratch/oidc.json" > "$scratch/login-body.json" 2>/dev/null ||
+  fail "GitHub returned no OIDC token."
+printf '%s\n' \
+  "url = \"$api_url/api/v1/auth/oidc-auth/login\"" \
+  'header = "Content-Type: application/json"' \
+  "data-binary = \"@$scratch/login-body.json\"" > "$scratch/login.conf"
 status="$(request "$scratch/login.conf" "$scratch/login.json")"
 if [[ "$status" != 200 ]]; then
-  fail "Infisical rejected the OIDC login of identity $identity_id (HTTP status ${status:-none}): $(api_error "$scratch/login.json")"
+  # Service error responses can include credentials from the request.
+  fail "Infisical rejected the OIDC login of identity $identity_id (HTTP status ${status:-none})."
 fi
 access_token="$(jq -r '.accessToken | strings' "$scratch/login.json" 2>/dev/null || true)"
 if [[ -z "$access_token" || "$access_token" =~ $unsafe ]]; then
@@ -138,11 +137,11 @@ fi
 query="projectId=$project_id&environment=$environment"
 query+="&secretPath=$(jq -rn --arg path "$secret_path" '$path | @uri')"
 query+="&recursive=false&includeImports=false&expandSecretReferences=true&viewSecretValue=true"
-( umask 077; printf 'url = "%s"\nheader = "Authorization: Bearer %s"\n' \
-  "$api_url/api/v4/secrets?$query" "$access_token" > "$scratch/secrets.conf" )
+printf 'url = "%s"\nheader = "Authorization: Bearer %s"\n' \
+  "$api_url/api/v4/secrets?$query" "$access_token" > "$scratch/secrets.conf"
 status="$(request "$scratch/secrets.conf" "$scratch/secrets.json")"
 if [[ "$status" != 200 ]]; then
-  fail "Infisical did not list the secrets of $environment:$secret_path (HTTP status ${status:-none}): $(api_error "$scratch/secrets.json")"
+  fail "Infisical did not list the secrets of $environment:$secret_path (HTTP status ${status:-none})."
 fi
 
 # Each problem is one line that names the secret, never its value.
