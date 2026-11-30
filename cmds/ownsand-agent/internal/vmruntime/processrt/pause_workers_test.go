@@ -133,16 +133,28 @@ func TestProcessPauseRollsBackFailedWorkerConfirmation(t *testing.T) {
 			var observedErr error
 			var observationDeadline time.Time
 			target.observeWorkerStopped = func(ctx context.Context, pid int) (bool, error) {
+				if tc.name == "worker timeout" {
+					// Simulate a worker that never confirms SIGSTOP. The OS
+					// does not let a real test process ignore this signal.
+					// Report every other member as stopped without a ps
+					// call and hold the child until the worker deadline
+					// ends. The confirmation loop names the last worker whose
+					// observation it started when the deadline expires. On
+					// macOS each observation runs ps, so the 2 s deadline
+					// could otherwise end during the shell's observation and
+					// the error would name the shell.
+					if pid != child {
+						return true, nil
+					}
+					observationDeadline, _ = ctx.Deadline()
+					<-ctx.Done()
+					return false, nil
+				}
 				stopped, err := workerStopped(ctx, pid)
 				if err != nil || !stopped || pid != child {
 					return stopped, err
 				}
 				observationDeadline, _ = ctx.Deadline()
-				if tc.name == "worker timeout" {
-					// Simulate a worker that never confirms SIGSTOP. The OS
-					// does not let a real test process ignore this signal.
-					return false, nil
-				}
 				if tc.cause == probeErr {
 					return false, probeErr
 				}
