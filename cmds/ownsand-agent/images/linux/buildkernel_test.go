@@ -173,7 +173,8 @@ func (b *kernelBuild) command(ctx context.Context, output string, cache *string,
 	cmd := exec.CommandContext(ctx, "bash", b.script, "amd64", output)
 	cmd.Dir = b.work
 	for _, kv := range os.Environ() {
-		if strings.HasPrefix(kv, "OWNSAND_KERNEL_CACHE=") || strings.HasPrefix(kv, "HOME=") {
+		if strings.HasPrefix(kv, "OWNSAND_KERNEL_CACHE=") || strings.HasPrefix(kv, "HOME=") ||
+			strings.HasPrefix(kv, "OLDPWD=") {
 			continue
 		}
 		cmd.Env = append(cmd.Env, kv)
@@ -237,7 +238,7 @@ func (b *kernelBuild) wantCacheMount(dir string) string {
 }
 
 // realPath resolves symbolic links of a directory the way the script's
-// `cd && pwd -P` does, for example /var to /private/var on macOS.
+// `cd -P && pwd -P` does, for example /var to /private/var on macOS.
 func realPath(t *testing.T, dir string) string {
 	t.Helper()
 	resolved, err := filepath.EvalSymlinks(dir)
@@ -282,6 +283,63 @@ func TestBuildKernelBareCacheNameCreatesDirectory(t *testing.T) {
 		t.Fatalf("build-kernel.sh failed: %v\n%s", err, out)
 	}
 	b.wantCacheMount(filepath.Join(realPath(t, b.work), "fresh-cache"))
+}
+
+func TestBuildKernelCacheResolvesSymlinkBeforeParent(t *testing.T) {
+	t.Parallel()
+	b := newKernelBuild(t)
+	physical := filepath.Join(b.work, "physical")
+	child := filepath.Join(physical, "child")
+	wantCache := filepath.Join(physical, "cache")
+	lexicalCache := filepath.Join(b.work, "cache")
+	for _, dir := range []string{child, wantCache, lexicalCache} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(child, filepath.Join(b.work, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wantCache, "sentinel"), []byte("physical"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lexicalCache, "sentinel"), []byte("lexical"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cache := "link/../cache"
+	if out, err := b.run(&cache); err != nil {
+		t.Fatalf("build-kernel.sh failed: %v\n%s", err, out)
+	}
+	source := b.wantCacheMount(realPath(t, wantCache))
+	if got, err := os.ReadFile(filepath.Join(source, "sentinel")); err != nil || string(got) != "physical" {
+		t.Fatalf("cache sentinel: got %q, want physical (read error: %v)", got, err)
+	}
+}
+
+func TestBuildKernelCacheAcceptsHyphenPrefixedNames(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		cache  string
+		oldpwd bool
+	}{
+		{"dash with OLDPWD unset", "-", false},
+		{"dash with OLDPWD set", "-", true},
+		{"hyphen prefix", "-cache", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b := newKernelBuild(t)
+			var extra []string
+			if c.oldpwd {
+				extra = append(extra, "OLDPWD="+b.home)
+			}
+			if out, err := b.run(&c.cache, extra...); err != nil {
+				t.Fatalf("build-kernel.sh failed: %v\n%s", err, out)
+			}
+			b.wantCacheMount(filepath.Join(realPath(t, b.work), c.cache))
+		})
+	}
 }
 
 // An absolute override with a space stays one quoted argument.
