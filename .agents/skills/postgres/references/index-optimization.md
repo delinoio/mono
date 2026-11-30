@@ -77,12 +77,18 @@ HAVING count(*) > 1;
 
 ## Identify Invalid Indexes
 
-Failed `CREATE INDEX CONCURRENTLY` builds leave INVALID indexes maintained on every write but never used for reads.
+Failed `CREATE INDEX CONCURRENTLY` builds can leave indexes with `indisvalid = false`. The query planner ignores these indexes. Check `indisready` to determine write maintenance.
+
+- When `indisready = false`, PostgreSQL skips the index during inserts and updates. This can occur when the initial build fails.
+- When `indisready = true`, PostgreSQL maintains the index for applicable inserts and updates. An invalid unique index in this state can still enforce uniqueness.
+
 `CREATE INDEX CONCURRENTLY IF NOT EXISTS` silently succeeds if an invalid index already exists — always check and drop before retrying.
 
 ```sql
-SELECT indexrelname FROM pg_stat_user_indexes s
-JOIN pg_index i ON s.indexrelid = i.indexrelid WHERE NOT i.indisvalid;
+SELECT s.indexrelname, i.indisready
+FROM pg_stat_user_indexes s
+JOIN pg_index i ON s.indexrelid = i.indexrelid
+WHERE NOT i.indisvalid;
 ```
 
 > **Warning:** Confirm with a human before dropping invalid indexes. Validate index health and workload impact first, then drop/rebuild during a controlled window.
