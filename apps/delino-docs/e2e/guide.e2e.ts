@@ -646,6 +646,83 @@ describe("compact navigation focus", () => {
   });
 });
 
+describe("appearance switch", () => {
+  for (const { width, menu } of [
+    { width: 375, menu: ".rp-nav-hamburger__sm" },
+    { width: 1024, menu: ".rp-nav-hamburger__md" },
+    { width: 1281, menu: null },
+  ]) {
+    for (const { route, label, colorScheme } of [
+      { route: "/", label: "Theme", colorScheme: "light" },
+      { route: "/ko/", label: "테마", colorScheme: "dark" },
+    ] as const) {
+      test(`toggles the localized appearance at ${width}px on ${route}`, async ({
+        app,
+        browser,
+        screen,
+      }) => {
+        await browser.setViewport({ width, height: 900 });
+        await browser.emulateMedia({ colorScheme });
+        await app.open(route);
+        await browser.mouse.move(10, 200);
+
+        async function tabTo(selector: string) {
+          for (let step = 0; step < 12; step++) {
+            await browser.keyboard.press("Tab");
+            if (
+              await browser.evaluate(
+                (target) => document.activeElement?.matches(target) ?? false,
+                selector,
+              )
+            ) {
+              break;
+            }
+          }
+        }
+
+        if (menu) {
+          const trigger = browser.locator(menu);
+          await tabTo(menu);
+          await expect(trigger).toBeFocused();
+          await browser.keyboard.press("Enter");
+          await expect(trigger).toHaveAttribute("aria-expanded", "true");
+        }
+
+        const toggle = screen.getByRole("button", label, { exact: true });
+        await tabTo("button.rp-switch-appearance");
+        await expect(toggle).toBeFocused();
+
+        async function expectAppearance(dark: boolean) {
+          await expect(toggle).toHaveAttribute("aria-pressed", String(dark));
+          expect(
+            await browser.evaluate(() =>
+              document.documentElement.classList.contains("rp-dark"),
+            ),
+          ).toBe(dark);
+        }
+
+        const startsDark = colorScheme === "dark";
+        await expectAppearance(startsDark);
+        expect(
+          await browser.evaluate(() => {
+            const button = document.activeElement;
+            if (!button) return false;
+            const { outlineStyle, outlineWidth } = getComputedStyle(button);
+            return outlineStyle === "solid" && parseFloat(outlineWidth) >= 2;
+          }),
+        ).toBe(true);
+
+        await browser.keyboard.press("Enter");
+        await expectAppearance(!startsDark);
+        await browser.keyboard.press("Space");
+        await expectAppearance(startsDark);
+        await toggle.tap();
+        await expectAppearance(!startsDark);
+      });
+    }
+  }
+});
+
 describe("mobile search", () => {
   for (const { path, name } of [
     { path: "/", name: "Search" },
