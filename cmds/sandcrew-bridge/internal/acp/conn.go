@@ -100,8 +100,8 @@ func (r response) decode(method string, result any) error {
 
 // outgoing is one message for the writer goroutine.
 type outgoing struct {
-	data   []byte
-	result chan error
+	data    []byte
+	written chan struct{}
 }
 
 // Conn is one JSON-RPC connection.
@@ -125,36 +125,41 @@ type Conn struct {
 
 	ctx      context.Context
 	cancel   context.CancelFunc
+	readDone chan struct{}
 	requests sync.WaitGroup // only the reader starts requests
 	drained  chan struct{}
 }
 
-// NewConn starts reading r and returns the connection. Close it, or let r
-// end, to stop it.
+// NewConn starts reading r and returns the connection. Calls stop on
+// Close, at the end of r, or after a write fails.
 func NewConn(r io.Reader, w io.Writer, handler Handler) *Conn {
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &Conn{
-		w:       w,
-		handler: handler,
-		out:     make(chan outgoing),
-		pending: make(map[string]chan response),
-		done:    make(chan struct{}),
-		drained: make(chan struct{}),
-		ctx:     ctx,
-		cancel:  cancel,
+		w:        w,
+		handler:  handler,
+		out:      make(chan outgoing),
+		pending:  make(map[string]chan response),
+		done:     make(chan struct{}),
+		readDone: make(chan struct{}),
+		drained:  make(chan struct{}),
+		ctx:      ctx,
+		cancel:   cancel,
 	}
 	go c.read(r)
 	go c.write()
 	return c
 }
 
-// Done is closed when the reader ends and cancels the request contexts.
+// Done is closed when the reader ends or a write fails.
 func (c *Conn) Done() <-chan struct{} { return c.done }
+
+// ReadDone is closed when the reader ends, even if a write failed earlier.
+func (c *Conn) ReadDone() <-chan struct{} { return c.readDone }
 
 // Drained is closed after the reader and all accepted request handlers end.
 func (c *Conn) Drained() <-chan struct{} { return c.drained }
 
-// Err returns why the reader ended, or nil while the reader is active.
+// Err returns the first terminal read or write error, or nil.
 func (c *Conn) Err() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -236,8 +241,7 @@ func (c *Conn) Notify(ctx context.Context, method string, params any) error {
 // It does not close the reader or the writer; the owner of the process
 // does. A write that is blocked in w ends when the owner closes w.
 func (c *Conn) Close() {
-	c.cancel()
-	c.failPending(ErrClosed)
+	c.closeCalls(nil)
 }
 
 func (c *Conn) forget(id string, abandon bool) {
@@ -264,7 +268,7 @@ func (c *Conn) send(ctx context.Context, m any) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	req := outgoing{data: append(data, '\n'), result: make(chan error, 1)}
+	req := outgoing{data: append(data, '\n'), written: make(chan struct{})}
 	select {
 	case c.out <- req:
 	case <-ctx.Done():
@@ -273,8 +277,8 @@ func (c *Conn) send(ctx context.Context, m any) (bool, error) {
 		return false, ErrClosed
 	}
 	select {
-	case err := <-req.result:
-		return true, err
+	case <-req.written:
+		return true, nil
 	case <-ctx.Done():
 		return true, ctx.Err()
 	case <-c.ctx.Done():
@@ -287,23 +291,39 @@ func (c *Conn) write() {
 	for {
 		select {
 		case req := <-c.out:
-			_, err := c.w.Write(req.data)
-			req.result <- err
+			n, err := c.w.Write(req.data)
+			if err == nil && n != len(req.data) {
+				err = io.ErrShortWrite
+			}
+			if err != nil {
+				c.closeCalls(fmt.Errorf("acp: write: %w", err))
+				return
+			}
+			close(req.written)
 		case <-c.ctx.Done():
 			return
 		}
 	}
 }
 
-func (c *Conn) failPending(err error) {
+// closeCalls releases callers as ErrClosed. The transport error goes to
+// the connection owner through Done and Err, which report one failure.
+func (c *Conn) closeCalls(err error) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err != nil {
+		return
+	}
+	c.err = err
 	c.closed = true
-	pending := c.pending
-	c.pending = make(map[string]chan response)
+	for _, ch := range c.pending {
+		ch <- response{err: ErrClosed}
+	}
+	c.pending = nil
 	c.abandoned = nil
-	c.mu.Unlock()
-	for _, ch := range pending {
-		ch <- response{err: err}
+	c.cancel()
+	if err != nil {
+		close(c.done)
 	}
 }
 
@@ -321,12 +341,8 @@ func (c *Conn) read(r io.Reader) {
 	if err == nil {
 		err = io.EOF
 	}
-	c.mu.Lock()
-	c.err = err
-	c.mu.Unlock()
-	c.failPending(ErrClosed)
-	c.cancel()
-	close(c.done)
+	c.closeCalls(err)
+	close(c.readDone)
 	c.requests.Wait()
 	close(c.drained)
 }
@@ -363,6 +379,12 @@ func (c *Conn) resolve(m incomingMessage) {
 	}
 	reply, protocolErr := m.outcome(id)
 	c.mu.Lock()
+	if c.err != nil {
+		// The transport has released all reply waiters. Buffered
+		// responses can still arrive while the reader drains.
+		c.mu.Unlock()
+		return
+	}
 	ch := c.pending[id]
 	known := ch != nil
 	if known {
@@ -425,7 +447,5 @@ func (c *Conn) serve(m message) {
 			reply.Result = raw
 		}
 	}
-	// A failed write means that the agent is gone; its exit ends the
-	// session.
 	_, _ = c.send(c.ctx, reply)
 }

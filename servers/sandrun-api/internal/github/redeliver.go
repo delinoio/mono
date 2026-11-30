@@ -27,18 +27,15 @@ func (l *Layer) runRedelivery(ctx context.Context) error {
 	}
 }
 
-// RedeliverOnce lists the failed deliveries of the last RedeliveryWindow
-// (24 hours; GitHub redelivers only deliveries of the past 3 days), groups
-// them by GUID (a redelivery keeps the GUID of its delivery) and requests a
-// redelivery of the newest delivery of each GUID that no delivery delivered:
-// a group with a successful delivery, or whose GUID SandRun recorded (SandRun
-// records a delivery ID before it answers 2xx), is skipped. It returns the
-// number of requested redeliveries.
+// RedeliverOnce scans all attempts in RedeliveryWindow and groups them by GUID.
+// It skips groups with a successful attempt or a GUID SandRun already recorded.
+// For each remaining group it requests redelivery of the newest attempt.
+// It returns the number of redelivery requests that GitHub accepted.
 func (l *Layer) RedeliverOnce(ctx context.Context) int {
 	if l.gh == nil {
 		return 0
 	}
-	deliveries, err := l.gh.FailedDeliveries(ctx, l.svc.NowUTC().Add(-l.timing.RedeliveryWindow))
+	deliveries, err := l.gh.ListDeliveries(ctx, l.svc.NowUTC().Add(-l.timing.RedeliveryWindow))
 	if err != nil {
 		if ctx.Err() == nil {
 			l.svc.Logger.WarnContext(ctx, "github_redelivery_list_failed", slog.Any("error", err))
@@ -52,6 +49,7 @@ func (l *Layer) RedeliverOnce(ctx context.Context) int {
 	}
 	groups := map[string]*group{}
 	var order []string
+	failedDeliveries := 0
 	for _, d := range deliveries {
 		g := groups[d.GUID]
 		if g == nil {
@@ -61,6 +59,8 @@ func (l *Layer) RedeliverOnce(ctx context.Context) int {
 		}
 		if d.Succeeded() {
 			g.ok = true
+		} else {
+			failedDeliveries++
 		}
 		if g.newest == 0 || d.DeliveredAt.After(g.newestT) || (d.DeliveredAt.Equal(g.newestT) && d.ID > g.newest) {
 			g.newest, g.newestT = d.ID, d.DeliveredAt
@@ -87,8 +87,8 @@ func (l *Layer) RedeliverOnce(ctx context.Context) int {
 		n++
 		l.svc.Logger.InfoContext(ctx, "github_redelivery_requested", slog.String("delivery_id", guid), slog.Int64("github_delivery_id", g.newest))
 	}
-	if n > 0 || len(groups) > 0 {
-		l.svc.Logger.InfoContext(ctx, "github_redelivery_done", slog.Int("failed_deliveries", len(deliveries)), slog.Int("redeliveries", n))
+	if failedDeliveries > 0 {
+		l.svc.Logger.InfoContext(ctx, "github_redelivery_done", slog.Int("failed_deliveries", failedDeliveries), slog.Int("redeliveries", n))
 	}
 	return n
 }

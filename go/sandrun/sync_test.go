@@ -49,7 +49,8 @@ func newRepo(t *testing.T, tracked, untracked map[string]string, gitignore strin
 	}
 	dir := t.TempDir()
 	isolateGitEnvironment(t, dir)
-	git(t, dir, "init", "-q")
+	// Skip host template files and use the object format of the test gitlink.
+	git(t, dir, "init", "-q", "--template=", "--object-format=sha1")
 	// Git uses the default XDG ignore file even without a global config.
 	git(t, dir, "config", "--local", "core.excludesFile", os.DevNull)
 	write := func(files map[string]string) {
@@ -801,7 +802,11 @@ func TestSyncSkipsStaleSymlinkDescendants(t *testing.T) {
 			}
 
 			if tc.ignored {
-				exclude := filepath.Join(dir, ".git", "info", "exclude")
+				infoDir := filepath.Join(dir, ".git", "info")
+				if err := os.MkdirAll(infoDir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				exclude := filepath.Join(infoDir, "exclude")
 				if err := os.WriteFile(exclude, []byte("/"+replacement+"\n"), 0o644); err != nil {
 					t.Fatal(err)
 				}

@@ -52,6 +52,7 @@ import {
 } from "@delino/ownsand-protos/v1/snapshot_pb";
 import { assertTransportAvailable } from "./datapath.ts";
 import type { Logger } from "./logger.ts";
+import { abortable } from "./operations/common.ts";
 import {
   type PeerConnectionConstructor,
   runtimePeerConnection,
@@ -314,8 +315,14 @@ export class OwnSandClient {
       }
       let result: { response: CreateSandboxResponse } | { error: unknown };
       try {
+        const pending = this.sandboxes.createSandbox(request, { signal });
+        // Bound the whole retry, including response decoding, even if a
+        // custom fetch ignores cancellation.
         result = {
-          response: await this.sandboxes.createSandbox(request, { signal }),
+          response: await abortable(
+            pending,
+            budget === undefined ? undefined : signal,
+          ),
         };
       } catch (error) {
         result = { error };

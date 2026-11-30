@@ -1,0 +1,357 @@
+// SPDX-License-Identifier: Apache-2.0
+import { Code, ConnectError } from "@connectrpc/connect";
+import { useMutation } from "@connectrpc/connect-query";
+import { CreditService } from "@delino/accounts-protos/v1/credit_pb";
+import { useQueryClient } from "@tanstack/react-query";
+import { Button, ButtonVariant } from "delino-ui/button";
+import {
+  Dialog,
+  DialogActions,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "delino-ui/dialog";
+import { TextField } from "delino-ui/text-field";
+import { toast } from "delino-ui/toast";
+import { useEffect, useRef, useState } from "react";
+import { invalidateServices } from "../../api.ts";
+import { useBillingAccount } from "../../components/shell.tsx";
+import { ErrorNotice, useDialogSubmission } from "../../components/ui.tsx";
+import {
+  checkTopUpAmount,
+  TOP_UP_MAX_USD_MICROS,
+  TOP_UP_MIN_USD_MICROS,
+} from "../../forms.ts";
+import { useI18n } from "../../i18n.ts";
+import { formatUsd } from "../../money.ts";
+import { uuidV7 } from "../../uuid.ts";
+
+// The server's 24-hour window starts when it records the top-up. Start the
+// client window earlier, at the first submission, and never extend it on retry.
+const REPLAY_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+enum AttemptStatus {
+  Pending,
+  Unresolved,
+  Accepted,
+  Rejected,
+}
+
+interface TopUpAttempt {
+  request: {
+    billingAccountId: string;
+    idempotencyKey: string;
+    amountUsdMicros: bigint;
+  };
+  submittedAt: number;
+  status: AttemptStatus;
+}
+
+function unresolved(attempt: TopUpAttempt): boolean {
+  return (
+    attempt.status === AttemptStatus.Pending ||
+    attempt.status === AttemptStatus.Unresolved
+  );
+}
+
+function isDefinitiveFailure(error: unknown, replay: boolean): boolean {
+  if (!(error instanceof ConnectError)) return false;
+  if (error.code === Code.FailedPrecondition) return true;
+  // These codes can reject a first request before it reaches Paddle. If a
+  // retry gets one of these codes, the first request could still have charged.
+  return (
+    !replay &&
+    (error.code === Code.InvalidArgument ||
+      error.code === Code.Unauthenticated ||
+      error.code === Code.PermissionDenied ||
+      error.code === Code.NotFound)
+  );
+}
+
+/** Retains submitted attempts for this billing overview, across dialog openings. */
+export function TopUpActions({
+  canPay,
+  active,
+  subscriptionLoaded,
+}: {
+  canPay: boolean;
+  active: boolean;
+  subscriptionLoaded: boolean;
+}) {
+  const { t } = useI18n();
+  const queryClient = useQueryClient();
+  const topUp = useMutation(CreditService.method.createTopUp);
+  const [attempts, setAttempts] = useState<TopUpAttempt[]>([]);
+  const [dialog, setDialog] = useState<{
+    opening: number;
+    attemptKey?: string;
+  }>();
+  const opening = useRef(0);
+  const recoverable = attempts.find(unresolved);
+  if (!canPay && dialog !== undefined) setDialog(undefined);
+
+  const show = (attemptKey?: string) => {
+    setAttempts((current) => current.filter(unresolved));
+    setDialog({ opening: ++opening.current, attemptKey });
+  };
+  const close = () => setDialog(undefined);
+
+  const send = async (attempt: TopUpAttempt, replay: boolean) => {
+    const key = attempt.request.idempotencyKey;
+    setAttempts((current) =>
+      replay
+        ? current.map((item) =>
+            item.request.idempotencyKey === key
+              ? { ...item, status: AttemptStatus.Pending }
+              : item,
+          )
+        : [...current, attempt],
+    );
+    const finish = (status: AttemptStatus) =>
+      setAttempts((current) =>
+        current.map((item) =>
+          item.request.idempotencyKey === key ? { ...item, status } : item,
+        ),
+      );
+    try {
+      await topUp.mutateAsync(attempt.request);
+    } catch (error) {
+      finish(
+        isDefinitiveFailure(error, replay)
+          ? AttemptStatus.Rejected
+          : AttemptStatus.Unresolved,
+      );
+      throw error;
+    }
+    finish(AttemptStatus.Accepted);
+    void invalidateServices(queryClient, CreditService);
+  };
+
+  if (!canPay) return null;
+  return (
+    <>
+      <div className="actions">
+        <Button
+          disabled={!active && recoverable === undefined}
+          onClick={() => show(recoverable?.request.idempotencyKey)}
+        >
+          {t("balance.topUp")}
+        </Button>
+        {!active && subscriptionLoaded ? (
+          <span className="muted">{t("balance.topUpNeedsSubscription")}</span>
+        ) : null}
+      </div>
+      <Dialog
+        open={dialog !== undefined}
+        onOpenChange={(open) => !open && close()}
+      >
+        <DialogContent>
+          <DialogTitle>{t("topUp.title")}</DialogTitle>
+          {dialog !== undefined ? (
+            <TopUpForm
+              key={dialog.opening}
+              initialAttemptKey={dialog.attemptKey}
+              attempts={attempts}
+              active={active}
+              onShow={show}
+              onClose={close}
+              onSend={send}
+            />
+          ) : null}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+function TopUpForm({
+  initialAttemptKey,
+  attempts,
+  active,
+  onShow,
+  onClose,
+  onSend,
+}: {
+  initialAttemptKey?: string;
+  attempts: TopUpAttempt[];
+  active: boolean;
+  onShow: (attemptKey?: string) => void;
+  onClose: () => void;
+  onSend: (attempt: TopUpAttempt, replay: boolean) => Promise<void>;
+}) {
+  const i18n = useI18n();
+  const { lang, t } = i18n;
+  const { billingAccountId } = useBillingAccount();
+  const [amount, setAmount] = useState("25.00");
+  const [amountError, setAmountError] = useState<string>();
+  const [attemptKey, setAttemptKey] = useState(initialAttemptKey);
+  const { pending, error, submit } = useDialogSubmission(true);
+  const attempt = attempts.find(
+    (item) => item.request.idempotencyKey === attemptKey,
+  );
+  const deadline =
+    attempt === undefined ? undefined : attempt.submittedAt + REPLAY_WINDOW_MS;
+  const [expired, setExpired] = useState(
+    () => deadline !== undefined && Date.now() >= deadline,
+  );
+  const waitingForOutcome = attempt !== undefined && unresolved(attempt);
+  useEffect(() => {
+    if (deadline === undefined || expired || !waitingForOutcome) return;
+    const expire = () => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) setExpired(true);
+      else timer = window.setTimeout(expire, remaining);
+    };
+    let timer: number | undefined;
+    expire();
+    return () => window.clearTimeout(timer);
+  }, [deadline, expired, waitingForOutcome]);
+
+  const replay = attempt !== undefined;
+  const canSubmit =
+    attempt === undefined
+      ? active
+      : attempt.status === AttemptStatus.Unresolved && !expired;
+  const showSubmit =
+    attempt === undefined ||
+    (waitingForOutcome &&
+      (!expired || attempt.status === AttemptStatus.Pending));
+  const send = (next: TopUpAttempt) =>
+    submit(
+      () => {
+        setAttemptKey(next.request.idempotencyKey);
+        return onSend(next, replay);
+      },
+      () => {
+        onClose();
+        toast.success(
+          t("topUp.accepted", {
+            amount: formatUsd(next.request.amountUsdMicros, lang),
+          }),
+        );
+      },
+    );
+
+  const onSubmit = () => {
+    if (pending || !canSubmit) return;
+    if (attempt !== undefined) {
+      if (deadline === undefined || Date.now() >= deadline) {
+        setExpired(true);
+        return;
+      }
+      return send(attempt);
+    }
+    const checked = checkTopUpAmount(amount, i18n);
+    if (!checked.ok) {
+      setAmountError(checked.error);
+      return;
+    }
+    setAmountError(undefined);
+    const submittedAt = Date.now();
+    const idempotencyKey = uuidV7(submittedAt);
+    return send({
+      request: {
+        billingAccountId,
+        idempotencyKey,
+        amountUsdMicros: checked.value,
+      },
+      submittedAt,
+      status: AttemptStatus.Pending,
+    });
+  };
+
+  return (
+    <>
+      <DialogDescription>
+        {attempt === undefined
+          ? t("topUp.description", {
+              min: formatUsd(TOP_UP_MIN_USD_MICROS, lang),
+              max: formatUsd(TOP_UP_MAX_USD_MICROS, lang),
+            })
+          : t("topUp.submittedAmount", {
+              amount: formatUsd(attempt.request.amountUsdMicros, lang),
+            })}
+      </DialogDescription>
+      <form
+        className="form"
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          void onSubmit();
+        }}
+      >
+        {attempt === undefined ? (
+          <TextField
+            label={t("topUp.amount")}
+            value={amount}
+            onChange={(event) => setAmount(event.target.value)}
+            error={amountError}
+            autoFocus
+            inputMode="decimal"
+            autoComplete="off"
+          />
+        ) : (
+          <p role="status">{topUpStatus(attempt, expired, i18n)}</p>
+        )}
+        {error !== undefined ? <ErrorNotice error={error} /> : null}
+        {attempt !== undefined
+          ? attempts
+              .filter((item) => item !== attempt && unresolved(item))
+              .map(({ request, submittedAt }) => (
+                <Button
+                  key={request.idempotencyKey}
+                  type="button"
+                  variant={ButtonVariant.Secondary}
+                  onClick={() => onShow(request.idempotencyKey)}
+                >
+                  {t("topUp.review", {
+                    amount: formatUsd(request.amountUsdMicros, lang),
+                    time: new Intl.DateTimeFormat(lang, {
+                      dateStyle: "medium",
+                      timeStyle: "medium",
+                    }).format(submittedAt),
+                  })}
+                </Button>
+              ))
+          : null}
+        <DialogActions>
+          <DialogClose>{t("common.cancel")}</DialogClose>
+          {attempt !== undefined && active ? (
+            <Button
+              type="button"
+              variant={ButtonVariant.Secondary}
+              onClick={() => onShow()}
+            >
+              {t("topUp.additional")}
+            </Button>
+          ) : null}
+          {showSubmit ? (
+            <Button type="submit" disabled={pending || !canSubmit}>
+              {t(replay ? "topUp.retry" : "topUp.submit")}
+            </Button>
+          ) : null}
+        </DialogActions>
+      </form>
+    </>
+  );
+}
+
+function topUpStatus(
+  attempt: TopUpAttempt,
+  expired: boolean,
+  { lang, t }: ReturnType<typeof useI18n>,
+): string {
+  switch (attempt.status) {
+    case AttemptStatus.Pending:
+      return t("topUp.pending");
+    case AttemptStatus.Unresolved:
+      return t(expired ? "topUp.expired" : "topUp.unresolved");
+    case AttemptStatus.Accepted:
+      return t("topUp.accepted", {
+        amount: formatUsd(attempt.request.amountUsdMicros, lang),
+      });
+    case AttemptStatus.Rejected:
+      return t("topUp.rejected");
+  }
+}

@@ -2445,27 +2445,31 @@ describe("sandbox create form resources", () => {
     await settle();
   };
 
-  test("keeps a Memory of 1000 and sends it", async () => {
-    const { transport, created } = recordingTransport();
-    const dialog = await openForm(transport);
-    const memory = within(dialog).getByLabelText("Memory (MiB)");
-    await commit(memory, "1000");
-    // The field formats its value with a thousands separator.
-    expect((memory as HTMLInputElement).value).toBe("1,000");
-    await act(async () => {
-      fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
-    });
-    await settle(60);
-    expect(created).toHaveLength(1);
-    expect(created[0]?.memoryMib).toBe(1000n);
-  });
-
   const create = async (dialog: HTMLElement) => {
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
     });
     await settle(60);
   };
+
+  test.each([
+    ["1", 256n],
+    ["255", 256n],
+    ["1000", 1000n],
+    ["1000000000000257", 1000000000000257n],
+    ["9007199254740991", 9007199254740991n],
+  ])("commits memory of %s and sends %s", async (draft, expected) => {
+    const { transport, created } = recordingTransport();
+    const dialog = await openForm(transport);
+    const memory = within(dialog).getByLabelText(
+      "Memory (MiB)",
+    ) as HTMLInputElement;
+    await commit(memory, draft);
+    expect(memory.value).toBe(expected.toLocaleString("en-US"));
+    await create(dialog);
+    expect(created).toHaveLength(1);
+    expect(created[0]?.memoryMib).toBe(expected);
+  });
 
   test("rejects fractional memory below the control minimum or beyond number precision", async () => {
     const { transport, created } = recordingTransport();
@@ -2508,18 +2512,32 @@ describe("sandbox create form resources", () => {
     ).not.toBeNull();
   });
 
-  test("rejects memory above 2^53 - 1 without a request", async () => {
-    const { transport, created } = recordingTransport();
-    const dialog = await openForm(transport);
-    await commit(
-      within(dialog).getByLabelText("Memory (MiB)"),
-      "9007199254740993",
-    );
-    await create(dialog);
-    expect(dialog.textContent).toContain("MiB from 1 to 9007199254740991");
-    expect(dialog.querySelector(".notice-error")).toBeNull();
-    expect(created).toHaveLength(0);
-  });
+  test.each(["9007199254740992", "9".repeat(310)])(
+    "rejects oversized memory draft %# and sends the corrected value",
+    async (draft) => {
+      const { transport, created } = recordingTransport();
+      const dialog = await openForm(transport);
+      const memory = within(dialog).getByLabelText(
+        "Memory (MiB)",
+      ) as HTMLInputElement;
+      await commit(memory, "512");
+      await commit(memory, draft);
+      await create(dialog);
+      expect(memory.value).toBe(draft);
+      expect(memory.getAttribute("aria-invalid")).toBe("true");
+      expect(dialog.textContent).toContain("MiB from 1 to 9007199254740991");
+      expect(dialog.querySelector(".notice-error")).toBeNull();
+      expect(created).toHaveLength(0);
+      expect(screen.getByRole("dialog", { name: "Create a sandbox" })).toBe(
+        dialog,
+      );
+
+      await commit(memory, "1024");
+      await create(dialog);
+      expect(created).toHaveLength(1);
+      expect(created[0]?.memoryMib).toBe(1024n);
+    },
+  );
 
   test("rejects disk above the control-plane limit and sends the corrected value", async () => {
     const { transport, created } = recordingTransport();
@@ -2720,11 +2738,12 @@ describe("sandbox create form resources", () => {
     });
     await settle();
     expect(memory.value).toBe("1,001");
+    await commit(memory, "1000");
     await act(async () => {
       fireEvent.keyDown(memory, { key: "ArrowUp", shiftKey: true });
     });
     await settle();
-    expect(memory.value).toBe("1,257");
+    expect(memory.value).toBe("1,256");
     const plus = memory
       .closest('[data-slot="number-input-group"]')!
       .querySelector('[data-slot="number-input-increment"]')!;
@@ -2743,7 +2762,7 @@ describe("sandbox create form resources", () => {
       fireEvent.click(plus, { detail: 1 });
     });
     await settle();
-    expect(memory.value).toBe("1,258");
+    expect(memory.value).toBe("1,257");
   });
 });
 

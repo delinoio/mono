@@ -520,8 +520,9 @@ func (l *Layer) retireRenamed(ctx context.Context, orgID, profileID, pool string
 
 // renamePool identifies the profile and pool used to select rename candidates.
 type renamePool struct {
-	profileID string
-	key       string
+	profileID    string
+	key          string
+	claimedLabel string // Set when a profile is trying to reuse this label.
 }
 
 // removeIdleRunner deletes a GITHUB_JOB runner of inst's pool with reason
@@ -674,7 +675,8 @@ func (l *Layer) idleRunnerRegistration(ctx context.Context, tx pgx.Tx, orgID, ru
 		// Finish retirement of this registration if GitHub already accepted
 		// removal based on a mismatch. A new registration must qualify again.
 		confirmed := removedID != 0 && reg.removed && reg.githubRunnerID == removedID
-		if !confirmed && strings.EqualFold(reg.label, label) {
+		if !confirmed && (strings.EqualFold(reg.label, label) ||
+			rename.claimedLabel != "" && !strings.EqualFold(reg.label, rename.claimedLabel)) {
 			return nil, false, nil
 		}
 	}

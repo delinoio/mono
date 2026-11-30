@@ -40,6 +40,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/delinoio/mono/internal/backoff"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/integration"
@@ -327,25 +328,21 @@ type hookListener interface {
 func (v *Vendor) serve(ctx, hooksCtx context.Context, w *agent.Watch, ln hookListener) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
-	backoff := hookAcceptBackoffMin
+	b := backoff.Backoff{Min: hookAcceptBackoffMin, Max: hookAcceptBackoffMax}
 	for ctx.Err() == nil {
 		conn, err := ln.AcceptUnix()
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) || ctx.Err() != nil {
 				return
 			}
-			w.Logger.ErrorContext(ctx, "claude_hook_accept_failed", slog.Any("error", err), slog.Duration("retry_in", backoff))
-			timer := time.NewTimer(backoff)
-			select {
-			case <-timer.C:
-			case <-ctx.Done():
-				timer.Stop()
+			delay := b.Next()
+			w.Logger.ErrorContext(ctx, "claude_hook_accept_failed", slog.Any("error", err), slog.Duration("retry_in", delay))
+			if backoff.Sleep(ctx, delay) != nil {
 				return
 			}
-			backoff = min(2*backoff, hookAcceptBackoffMax)
 			continue
 		}
-		backoff = hookAcceptBackoffMin
+		b.Reset()
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -407,16 +404,10 @@ func (v *Vendor) spawn(ctx context.Context, w *agent.Watch, req *hookRequest) ho
 		w.Logger.LogAttrs(ctx, level, "claude_spawn_request", append(attrs, slog.String("result", string(r)), slog.String("request_id", requestID))...)
 		return hookReply{Result: r, Message: msg}
 	}
-	switch {
-	case !orderIDPattern.MatchString(req.OrderID):
-		return reply(HookReject, "", "the spawn request has no valid CLAUDE_RUNNER_ORDER_ID")
-	case req.SessionID == "":
-		// Pre-warming requests (--min-idle) have no session; SandRun runs its
-		// orchestrators with --min-idle 0 and serves only session requests.
-		return reply(HookReject, "", "SandRun serves only session spawn requests; pre-warming runners are not supported")
-	case !orderIDPattern.MatchString(req.SessionID):
-		return reply(HookReject, "", "the spawn request has no valid CLAUDE_RUNNER_SESSION_ID")
-	case req.WorkOrder == "" || len(req.WorkOrder) > maxWorkOrderBytes:
+	if message := req.identityRejection(); message != "" {
+		return reply(HookReject, "", message)
+	}
+	if req.WorkOrder == "" || len(req.WorkOrder) > maxWorkOrderBytes {
 		return reply(HookRetry, "", "the spawn request has no usable work order")
 	}
 	svc := v.hub.Service()
@@ -426,6 +417,7 @@ func (v *Vendor) spawn(ctx context.Context, w *agent.Watch, req *hookRequest) ho
 		var err error
 		r, created, err = v.hub.CreateDirectTx(ctx, tx, v, w.In, agent.DirectDemand{
 			VendorRequestID: req.OrderID, Scope: req.SessionID, Marker: clean(reasonPattern, req.SpawnReason),
+			RequiredLinkID: w.OwnSandLinkID,
 			// The work order expires with the spawn request's lease, so
 			// the request cannot wait longer in the queue.
 			MaxQueueWait: v.opts.ExpectedSpawn,
@@ -443,6 +435,8 @@ func (v *Vendor) spawn(ctx context.Context, w *agent.Watch, req *hookRequest) ho
 	switch {
 	case errors.Is(err, agent.ErrNoProfile):
 		return reply(HookRetry, "", "no SandRun runner profile serves this Claude Code integration yet")
+	case errors.Is(err, agent.ErrNoActiveLink):
+		return reply(HookRetry, "", "the OwnSand link for this Claude Code orchestrator is no longer active")
 	case err != nil:
 		w.Logger.WarnContext(ctx, "claude_spawn_store_failed", slog.Any("error", err))
 		return reply(HookRetry, "", "SandRun could not store the spawn request")

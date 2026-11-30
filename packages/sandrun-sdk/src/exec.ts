@@ -133,6 +133,9 @@ export interface ExecHelperOptions {
  *   that it never received as `OutputLost`.
  * - After it delivers a terminal event, it closes the active stream. If
  *   closing rejects on `next()` or `return()`, iteration still ends normally.
+ * - Calling `return()` or breaking out of the loop before a terminal event
+ *   closes the active stream. If closing fails and the signal has not
+ *   aborted, the iterator rejects with that error and ends without reattaching.
  * - If the caller invokes `throw(value)` at a yielded event, the iterator
  *   closes and rejects with that value.
  * - Cancellation ends the iterator and stops following the command. The
@@ -270,6 +273,7 @@ export async function* execDevSession(
     let cause: unknown;
     let progressed = false;
     let idleSince: number | undefined;
+    let yieldingToConsumer = false;
     try {
       const stream: AsyncIterable<
         ExecDevSessionResponse | AttachDevSessionExecResponse
@@ -307,6 +311,7 @@ export async function* execDevSession(
         const previousStdoutOffset = stdoutOffset;
         const previousStderrOffset = stderrOffset;
         for (const output of handle(event)) {
+          yieldingToConsumer = true;
           try {
             yield output;
           } catch (error) {
@@ -314,6 +319,8 @@ export async function* execDevSession(
             consumerError = error;
             throw consumerThrow;
           }
+          // A consumer return skips this reset and closes the upstream iterator.
+          yieldingToConsumer = false;
         }
         progressed ||=
           terminalDelivered ||
@@ -331,6 +338,9 @@ export async function* execDevSession(
       // After the terminal event, the only upstream operation left is close.
       if (terminalDelivered || signal?.aborted) {
         return;
+      }
+      if (yieldingToConsumer) {
+        throw error;
       }
       if (
         attempt > 0 &&

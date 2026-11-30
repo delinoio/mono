@@ -75,6 +75,7 @@ The root `test:e2e` Turbo task is uncached because results depend on a browser, 
 - The model key comes from the `AI_GATEWAY_API_KEY` repository secret. Pull requests from forks do not receive secrets; when the key is empty, the job excludes tests tagged `agent` and records that in the job summary.
 - The job uploads `apps/*/.e2e/` reports, results and logs as the `e2e-results` artifact for seven days. The upload sets `include-hidden-files: true`, because `.e2e/` is a hidden directory. The replay cache is not uploaded.
 - The job sets `E2E_TELEMETRY_DISABLED=1`.
+- The job reads the Vercel Remote Cache for the cached dependency builds that `test:e2e` depends on, and writes it only on `refs/heads/main`. The suites themselves stay uncached. See [CI caching](repository-workflow-contract.md#validation).
 - See the [workflow contract](repository-workflow-contract.md#validation) for the planner and the aggregate `ci-result` check.
 
 ## Security

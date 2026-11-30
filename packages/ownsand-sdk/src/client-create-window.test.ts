@@ -8,10 +8,12 @@ import {
 } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { BaseImage, SandboxState } from "@delino/ownsand-protos/v1/common_pb";
 import { describe, expect, rs, test } from "@rstest/core";
+import { OwnSandClient } from "./client.ts";
 import type { Clock } from "./clock.ts";
 import { Timing } from "./relay/context.ts";
-import { SANDBOX, setup } from "./testing/harness.ts";
-import type { VirtualClock } from "./testing/virtual-clock.ts";
+import { FakeApi } from "./testing/fake-api.ts";
+import { API_KEY, ORG, SANDBOX, setup } from "./testing/harness.ts";
+import { VirtualClock } from "./testing/virtual-clock.ts";
 
 const HOUR = 3_600_000;
 const validCreate = {
@@ -192,12 +194,11 @@ describe("create attempt settlement", () => {
   }
 
   test.each([
-    ["initial", false, false],
-    ["retry", true, false],
-    ["expired retry", true, true],
+    ["initial", false],
+    ["retry", true],
   ])(
     "returns the caller's abort reason after a successful %s",
-    async (_name, retries, expire) => {
+    async (_name, retries) => {
       const h = heldCreate(retries);
       const abort = new AbortController();
       const reason = new Error("caller gave up");
@@ -206,10 +207,10 @@ describe("create attempt settlement", () => {
       ).rejects.toBe(reason);
 
       const attemptCount = retries ? 2 : 1;
-      await h.clock.advance(expire ? WINDOW_MS : FIRST_BACKOFF_MS);
+      await h.clock.advance(FIRST_BACKOFF_MS);
       expectAttempts(h.rpc, attemptCount);
       const signal = h.rpc.mock.calls[attemptCount - 1]![1]?.signal;
-      expect(signal?.aborted).toBe(expire);
+      expect(signal?.aborted).toBe(false);
 
       abort.abort(reason);
       h.reply.resolve(created);
@@ -283,5 +284,113 @@ describe("create attempt settlement", () => {
 
     await outcome;
     expectAttempts(h.rpc, 2);
+  });
+});
+
+function setupHeldFetch(hold: (response: Response) => Promise<Response>) {
+  const clock = new VirtualClock();
+  const api = new FakeApi(clock);
+  const requests: RequestInit[] = [];
+  api.unary(SandboxService, "CreateSandbox", (_, call) => {
+    if (call.index === 0) throw firstFailure();
+    return {
+      sandbox: { sandboxId: SANDBOX, state: SandboxState.CREATING },
+    };
+  });
+  const client = new OwnSandClient({
+    origin: api.origin,
+    apiKey: API_KEY,
+    organizationId: ORG,
+    clock,
+    env: {},
+    async fetch(url, options) {
+      const index = requests.push(options!) - 1;
+      const response = await api.fetch(url, options);
+      return index === 1 ? hold(response) : response;
+    },
+  });
+  return { api, client, clock, requests };
+}
+
+describe("createSandbox with a custom fetch that ignores abort", () => {
+  test("returns the last failure at expiry before a held retry fetch returns", async () => {
+    const release = Promise.withResolvers<void>();
+    const { api, client, clock, requests } = setupHeldFetch(
+      async (response) => {
+        await release.promise;
+        return response;
+      },
+    );
+    const abort = new AbortController();
+    const outcome = client
+      .createSandbox({ ...validCreate, signal: abort.signal })
+      .catch((error: unknown) => error);
+
+    await clock.advance(WINDOW_MS - 1);
+    expect(requests).toHaveLength(2);
+    const [initial, retry] = requests;
+    expect(retry!.signal?.aborted).toBe(false);
+    expect(retry!.body).toEqual(initial!.body);
+    for (const call of api.callsOf("CreateSandbox")) {
+      expect(call.headers.get("connect-timeout-ms")).toBeNull();
+    }
+
+    await clock.advance(1);
+    expect(retry!.signal?.aborted).toBe(true);
+    const failure = await clock.run(outcome);
+    expectFirstFailure(failure);
+    expect(clock.now()).toBe(WINDOW_MS);
+    abort.abort(new Error("caller canceled after expiry"));
+    release.resolve();
+    await clock.settle();
+    expect(await outcome).toBe(failure);
+    expect(requests).toHaveLength(2);
+  });
+
+  test("returns at expiry while the retry response body is pending", async () => {
+    const release = Promise.withResolvers<void>();
+    const { client, clock, requests } = setupHeldFetch(async (response) => {
+      const body = new ReadableStream<Uint8Array>({
+        start: () => release.promise,
+      });
+      return new Response(body, { headers: response.headers });
+    });
+    const outcome = client
+      .createSandbox(validCreate)
+      .catch((error: unknown) => error);
+
+    await clock.advance(WINDOW_MS);
+    expect(requests).toHaveLength(2);
+    expect(requests[1]!.signal?.aborted).toBe(true);
+    const failure = await clock.run(outcome);
+    expectFirstFailure(failure);
+    release.reject(new Error("late body failure"));
+    await clock.settle();
+    expect(await outcome).toBe(failure);
+    expect(requests).toHaveLength(2);
+  });
+
+  test("returns the exact earlier caller abort reason before the retry fetch settles", async () => {
+    const release = Promise.withResolvers<void>();
+    const { client, clock, requests } = setupHeldFetch(async (response) => {
+      await release.promise;
+      return response;
+    });
+    const abort = new AbortController();
+    const reason = new Error("caller canceled creation");
+    const outcome = client
+      .createSandbox({ ...validCreate, signal: abort.signal })
+      .catch((error: unknown) => error);
+
+    await clock.advance(10_000);
+    expect(requests).toHaveLength(2);
+    abort.abort(reason);
+    expect(await clock.run(outcome)).toBe(reason);
+    expect(clock.now()).toBe(10_000);
+    expect(requests[1]!.signal?.reason).toBe(reason);
+    release.reject(new Error("late fetch failure"));
+    await clock.settle();
+    expect(await outcome).toBe(reason);
+    expect(requests).toHaveLength(2);
   });
 });

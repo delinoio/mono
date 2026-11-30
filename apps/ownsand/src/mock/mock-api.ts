@@ -1328,6 +1328,7 @@ function createMockTransportFor(
     org: OrgState,
     deviceId: string,
     l: DeviceLimits | undefined,
+    preserveVcpuOvercommit = false,
   ) => {
     if (
       l === undefined ||
@@ -1340,18 +1341,23 @@ function createMockTransportFor(
         Code.InvalidArgument,
       );
     }
-    const p = l.vcpuOvercommitPercent;
+    const preservingDevice = preserveVcpuOvercommit
+      ? findDevice(org, deviceId)
+      : undefined;
+    const p =
+      preservingDevice?.limits?.vcpuOvercommitPercent ??
+      l.vcpuOvercommitPercent;
     if (p < 100 || p > 400 || p % 25 !== 0) {
       throw new ConnectError(
         "limits.vcpu_overcommit_percent must be 100 to 400 in steps of 25",
         Code.InvalidArgument,
       );
     }
-    const device = findDevice(org, deviceId);
+    const device = preservingDevice ?? findDevice(org, deviceId);
     if (device.state === DeviceState.REMOVED) {
       throw new ConnectError("device not found", Code.NotFound);
     }
-    device.limits = l;
+    device.limits = { ...l, vcpuOvercommitPercent: p };
     // Like the server: the exact int64 value, and the int32 field capped.
     const effective = effectiveVcpuLimit(l.vcpuCount, p);
     device.effectiveVcpuLimitCount = BigInt(effective);
@@ -1743,8 +1749,7 @@ function createMockTransportFor(
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
         const l = req.limits;
-        // Like the server: every value must be present, and an explicit zero
-        // is a value. The first missing field in schema order is named.
+        // Explicit zero counts as present. Check capacities before overcommit.
         const missing =
           l === undefined
             ? "limits"
@@ -1754,12 +1759,22 @@ function createMockTransportFor(
                 ? "limits.memory_mib"
                 : l.diskGib === undefined
                   ? "limits.disk_gib"
-                  : l.vcpuOvercommitPercent === undefined
+                  : !req.preserveVcpuOvercommit &&
+                      l.vcpuOvercommitPercent === undefined
                     ? "limits.vcpu_overcommit_percent"
                     : undefined;
         if (l === undefined || missing !== undefined) {
           throw new ConnectError(
             `${missing} is required`,
+            Code.InvalidArgument,
+          );
+        }
+        if (
+          req.preserveVcpuOvercommit &&
+          l.vcpuOvercommitPercent !== undefined
+        ) {
+          throw new ConnectError(
+            "limits.vcpu_overcommit_percent must be omitted when preserve_vcpu_overcommit is true",
             Code.InvalidArgument,
           );
         }
@@ -1773,6 +1788,7 @@ function createMockTransportFor(
               diskGib: l.diskGib,
               vcpuOvercommitPercent: l.vcpuOvercommitPercent,
             }),
+            req.preserveVcpuOvercommit,
           ),
         };
       },

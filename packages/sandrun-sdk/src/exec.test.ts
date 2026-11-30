@@ -634,6 +634,75 @@ describe("exec helper", () => {
   });
 
   test.each([
+    { source: "initial", finish: "return", cleanupRejects: true },
+    { source: "initial", finish: "break", cleanupRejects: true },
+    { source: "attach", finish: "return", cleanupRejects: true },
+    { source: "attach", finish: "break", cleanupRejects: true },
+    { source: "initial", finish: "return", cleanupRejects: false },
+    { source: "attach", finish: "break", cleanupRejects: false },
+  ])(
+    "closes the $source stream on $finish before a terminal event (cleanup rejects: $cleanupRejects)",
+    async ({ source, finish, cleanupRejects }) => {
+      const clock = new RecordingClock();
+      const cleanupError = new ConnectError("cleanup failed", Code.Unavailable);
+      let closes = 0;
+      async function* activeStream<T>(wrap: (event: EventInit) => T) {
+        try {
+          yield wrap(started);
+        } finally {
+          closes++;
+          if (cleanupRejects) {
+            throw cleanupError;
+          }
+        }
+      }
+      const caller: ExecCaller = {
+        async *execDevSession() {
+          if (source === "initial") {
+            yield* activeStream(response);
+          }
+        },
+        attachDevSessionExec: rs.fn(() =>
+          activeStream((event) =>
+            create(AttachDevSessionExecResponseSchema, { event: { event } }),
+          ),
+        ),
+      };
+      const events = execDevSession(caller, execInput, { clock });
+      if (source === "attach") {
+        expect((await events.next()).value?.kind).toBe(
+          ExecEventKind.Reattached,
+        );
+      }
+      const sleepsBeforeClose = [...clock.sleeps];
+      const done = { done: true, value: undefined };
+      async function stop() {
+        if (finish === "return") {
+          expect((await events.next()).value?.kind).toBe(ExecEventKind.Started);
+          return events.return(undefined);
+        }
+        for await (const event of events) {
+          expect(event.kind).toBe(ExecEventKind.Started);
+          break;
+        }
+      }
+      if (cleanupRejects) {
+        await expect(stop()).rejects.toBe(cleanupError);
+      } else {
+        await expect(stop()).resolves.toEqual(
+          finish === "return" ? done : undefined,
+        );
+      }
+      expect(await events.next()).toEqual(done);
+      expect(closes).toBe(1);
+      expect(caller.attachDevSessionExec).toHaveBeenCalledTimes(
+        source === "attach" ? 1 : 0,
+      );
+      expect(clock.sleeps).toEqual(sleepsBeforeClose);
+    },
+  );
+
+  test.each([
     { source: "initial", finish: "next" },
     { source: "initial", finish: "return" },
     { source: "attach", finish: "next" },

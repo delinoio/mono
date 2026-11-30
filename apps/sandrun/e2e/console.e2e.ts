@@ -360,7 +360,7 @@ describe("capacity after changing the OwnSand link", () => {
   });
 });
 
-describe("leave organization with delayed caller identity", () => {
+describe("leave organization confirmation", () => {
   const fixture = "/leave-organization-fixture.html";
   const membersPath = `/orgs/${NORTHWIND}/members`;
   const action = "Leave organization";
@@ -395,7 +395,6 @@ describe("leave organization with delayed caller identity", () => {
         new CustomEvent("sandrun-e2e-caller", { detail: "missing" }),
       );
     });
-    await confirm.tap();
 
     await expect(dialog).toBeHidden();
     await expect(browser).toHaveURL(membersPath);
@@ -448,6 +447,94 @@ describe("leave organization with delayed caller identity", () => {
       0,
     );
   });
+
+  for (const [roleName, role, organizationId] of [
+    ["admin", Role.ADMIN, GLOBEX],
+    ["member", Role.MEMBER, NORTHWIND],
+  ] as const) {
+    test(`dismisses the ${roleName} confirmation after an owner role refresh`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open(`${fixture}?role=${roleName}`);
+      await expect(screen.getByRole("list", "Members")).toBeVisible();
+      await browser.evaluate(() => {
+        window.dispatchEvent(
+          new CustomEvent("sandrun-e2e-caller", { detail: "resolved" }),
+        );
+        return null;
+      });
+
+      const leave = screen.getByRole("button", action);
+      const dialog = screen.getByRole(
+        "alertdialog",
+        "Leave this organization?",
+      );
+      const confirm = dialog.getByRole("button", action);
+      const navigation = screen.getByRole("navigation", "Organization");
+      const body = browser.locator("body");
+      await leave.tap();
+      await expect(dialog).toBeVisible();
+      await app.screenshot(`leave-${roleName}-before-owner-refresh`);
+
+      await browser.evaluate(async (ownerRole) => {
+        window.sandrunStaleLeaveConfirm = [
+          ...document.querySelectorAll<HTMLButtonElement>(
+            '[role="alertdialog"] button',
+          ),
+        ].find((button) => button.textContent === "Leave organization");
+        if (!window.sandrunStaleLeaveConfirm) {
+          throw new Error("Missing Leave confirmation button");
+        }
+        await window.sandrunRefreshLeaveRole(ownerRole);
+        return null;
+      }, Role.OWNER);
+      await expect(navigation.getByText("· Owner")).toBeVisible();
+      await browser.evaluate(() => {
+        window.sandrunStaleLeaveConfirm!.click();
+        delete window.sandrunStaleLeaveConfirm;
+        return null;
+      });
+      await expect(dialog).toHaveCount(0);
+      await expect(leave).toHaveCount(0);
+      await expect(browser).toHaveURL(`/orgs/${organizationId}/members`);
+      await expect(body).toHaveAttribute("data-leave-requests", "0");
+      await waitForDialogExit(browser);
+      await app.screenshot(`leave-${roleName}-dismissed-by-owner-refresh`);
+
+      const refreshRole = (nextRole: Role) =>
+        browser.evaluate(async (next) => {
+          await window.sandrunRefreshLeaveRole(next);
+          return null;
+        }, nextRole);
+      await refreshRole(role);
+      await expect(leave).toBeVisible();
+      await expect(dialog).toHaveCount(0);
+      await leave.tap();
+      await expect(dialog).toBeVisible();
+      await refreshRole(role);
+      await confirm.tap();
+      await expect(body).toHaveAttribute("data-leave-requests", "1");
+      await expect(body).toHaveAttribute(
+        "data-leave-organization-id",
+        organizationId,
+      );
+      await expect(body).toHaveAttribute(
+        "data-leave-user-id",
+        "mock-user-owner",
+      );
+      await browser.evaluate(() => {
+        window.dispatchEvent(
+          new CustomEvent("sandrun-e2e-leave-result", { detail: "success" }),
+        );
+        return null;
+      });
+
+      await expect(browser).toHaveURL("/");
+      await expect(body).toHaveAttribute("data-path-at-organization-read", "/");
+    });
+  }
 
   test("refreshes after a dismissed Leave without changing the current route", async ({
     app,

@@ -6,11 +6,12 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
@@ -62,31 +63,25 @@ func (h *BillingAccountHandler) displayNames(ctx context.Context, userIDs []stri
 	names := make([]string, len(userIDs))
 	ctx, cancel := context.WithTimeout(ctx, displayNameTimeout)
 	defer cancel()
-	sem := make(chan struct{}, displayNameConcurrency)
-	var wg sync.WaitGroup
-	var failures int
-	var mu sync.Mutex
+	var lookups errgroup.Group
+	lookups.SetLimit(displayNameConcurrency)
+	var failures atomic.Int64
 	for i, id := range userIDs {
-		wg.Add(1)
-		sem <- struct{}{}
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
+		lookups.Go(func() error {
 			user, err := h.directory.User(ctx, id)
 			if err != nil {
 				if !errors.Is(err, directory.ErrUserNotFound) {
-					mu.Lock()
-					failures++
-					mu.Unlock()
+					failures.Add(1)
 				}
-				return
+				return nil
 			}
 			names[i] = user.Name
-		}()
+			return nil
+		})
 	}
-	wg.Wait()
-	if failures > 0 {
-		h.logger.WarnContext(ctx, "logto_display_names_unavailable", slog.Int("failures", failures))
+	_ = lookups.Wait()
+	if count := failures.Load(); count > 0 {
+		h.logger.WarnContext(ctx, "logto_display_names_unavailable", slog.Int64("failures", count))
 	}
 	return names
 }

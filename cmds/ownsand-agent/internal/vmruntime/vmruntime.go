@@ -18,6 +18,11 @@ import (
 // runtime does not provide.
 var ErrUnsupported = errors.New("vmruntime: not supported")
 
+// ErrStateUncertain reports a pause or resume whose resulting VM state
+// could not be confirmed. The caller must send a later command to the VM
+// even when the requested state matches its record.
+var ErrStateUncertain = errors.New("vmruntime: VM state could not be confirmed")
+
 // EffectiveMemoryMiB returns the configured memory for a VM. Hyper-V rounds
 // up to whole 2 MiB pages. A rounded size can exceed math.MaxInt64.
 func EffectiveMemoryMiB(kind config.RuntimeKind, requestedMiB int64) uint64 {
@@ -122,7 +127,8 @@ type Runtime interface {
 	// VM handle and files instead; the sandbox manager then calls Delete
 	// again until it succeeds.
 	Create(ctx context.Context, spec Spec) (VM, error)
-	// Pause stops the vCPUs and keeps the memory.
+	// Pause stops the vCPUs and keeps the memory. Pause and Resume can
+	// return ErrStateUncertain when the result cannot be confirmed.
 	Pause(ctx context.Context, vm VM) error
 	Resume(ctx context.Context, vm VM) error
 	// Snapshot writes the guest disk (and the memory state where the

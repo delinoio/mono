@@ -30,9 +30,14 @@ esac
 here="$(CDPATH= cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../../.." && pwd)"
 image="debian:trixie-20261104"
-mkdir -p "$out_dir"
+# Qualify relative paths so a leading dash is part of the directory name.
+case "$out_dir" in
+  /* | "") ;;
+  *) out_dir="./$out_dir" ;;
+esac
+mkdir -p -- "$out_dir"
 # The marker stops command substitution from stripping newlines in the path.
-out_dir="$(CDPATH= cd "$out_dir" && pwd && printf '.')"
+out_dir="$(CDPATH= cd -P -- "$out_dir" && pwd -P && printf '.')"
 out_dir="${out_dir%$'\n.'}"
 
 # Keep staging on the destination file system so publication uses renames.

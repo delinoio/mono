@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -163,6 +164,8 @@ func TestConsoleDrainPreservesRestorePrefixBeforeFallback(t *testing.T) {
 }
 
 func TestConsoleDrainAbortsWhenWriterRemainsOpen(t *testing.T) {
+	skipIfPipeReadCannotBeInterrupted(t)
+
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -187,6 +190,8 @@ func TestConsoleDrainAbortsWhenWriterRemainsOpen(t *testing.T) {
 }
 
 func TestConsoleDrainEndsWhenReaderClosesEarly(t *testing.T) {
+	skipIfPipeReadCannotBeInterrupted(t)
+
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -198,5 +203,16 @@ func TestConsoleDrainEndsWhenReaderClosesEarly(t *testing.T) {
 	}
 	if drain.finish(5 * time.Second) {
 		t.Fatal("drain timed out after its reader closed")
+	}
+}
+
+func skipIfPipeReadCannotBeInterrupted(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		// Closing the read end of a Windows os.Pipe can wait for a synchronous
+		// ReadFile to finish (https://github.com/golang/go/issues/28477).
+		// The production console drain runs only on macOS. Remove this skip
+		// when Go cancels synchronous pipe reads on Close.
+		t.Skip("closing a Windows pipe does not reliably interrupt a pending read")
 	}
 }

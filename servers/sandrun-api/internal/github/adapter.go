@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strconv"
 	"time"
 
@@ -146,6 +147,8 @@ func startExecError(res *ownsand.ExecResult, err error) error {
 // example as a surplus runner) before its registration was recorded.
 var errDeletedWhileStarting = errors.New("the runner was deleted while it started")
 
+var errPoolInstallationUnavailable = errors.New("the GitHub installation of the runner pool is not linked or not active")
+
 // startRegistration holds a share lock on the installation until it publishes
 // the runner ID. Unlink holds the exclusive lock before reading runner IDs.
 func (l *Layer) startRegistration(ctx context.Context, r *work.Runner) (*githubapi.JITConfig, error) {
@@ -155,11 +158,10 @@ func (l *Layer) startRegistration(ctx context.Context, r *work.Runner) (*githuba
 	if err != nil {
 		return nil, err
 	}
-	unavailable := errors.New("the GitHub installation of the runner pool is not linked or not active")
 	if inst == nil || !inst.Active() {
-		return nil, unavailable
+		return nil, errPoolInstallationUnavailable
 	}
-	label, err := l.publishRegistrationLabel(ctx, r, inst.GitHubID)
+	label, err := l.publishRegistrationLabel(ctx, r, inst)
 	if err != nil {
 		return nil, err
 	}
@@ -172,19 +174,21 @@ func (l *Layer) startRegistration(ctx context.Context, r *work.Runner) (*githuba
 			return err
 		}
 		if cur == nil || cur.ID != inst.ID || !cur.Active() {
-			return unavailable
+			return errPoolInstallationUnavailable
 		}
 		inst = cur
 
-		// A previous start may have registered this runner before a lease handover.
-		prev, err := l.registration(ctx, tx, r.ID)
+		if err := lockRegistrationStart(ctx, tx, r.ID); err != nil {
+			return err
+		}
+		// Retirement can settle the reservation between the two transactions.
+		// Never send JIT unless the published label is still reserved.
+		pending, err := l.registration(ctx, tx, r.ID)
 		if err != nil {
 			return err
 		}
-		if prev != nil && !prev.removed && prev.githubRunnerID != 0 {
-			if err := l.gh.DeleteRunner(ctx, inst.GitHubID, inst.Login, prev.githubRunnerID); err != nil {
-				return fmt.Errorf("remove the previous registration: %w", err)
-			}
+		if pending == nil || pending.removed || pending.githubRunnerID != 0 || pending.label != label {
+			return errDeletedWhileStarting
 		}
 		jit, err = l.generateJITConfig(ctx, inst, r.ID, label)
 		if err != nil {
@@ -236,11 +240,39 @@ func (l *Layer) startRegistration(ctx context.Context, r *work.Runner) (*githuba
 // publishRegistrationLabel serializes the label read and write with profile
 // updates. A rename that follows this commit can see the old label while
 // the GitHub request is still in flight.
-func (l *Layer) publishRegistrationLabel(ctx context.Context, r *work.Runner, installationID int64) (string, error) {
+func (l *Layer) publishRegistrationLabel(ctx context.Context, r *work.Runner, inst *Installation) (string, error) {
 	var label string
 	err := l.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if err := api.LockOrganizationShare(ctx, tx, r.OrganizationID); err != nil {
 			return err
+		}
+		current, err := l.byGitHubID(ctx, tx, inst.GitHubID, lockShare)
+		if err != nil {
+			return err
+		}
+		if current == nil || current.ID != inst.ID || !current.Active() {
+			return errPoolInstallationUnavailable
+		}
+		if err := lockRegistrationStart(ctx, tx, r.ID); err != nil {
+			return err
+		}
+		// A lease handover can retry a start. Keep the previous label
+		// reserved until we confirm removal, even when the profile changed.
+		prev, err := l.registration(ctx, tx, r.ID)
+		if err != nil {
+			return err
+		}
+		if prev != nil && !prev.removed {
+			var state int16
+			if err := tx.QueryRow(ctx, "SELECT state FROM runners WHERE runner_id = $1", r.ID).Scan(&state); err != nil {
+				return err
+			}
+			if !canPublishRegistration(sandrunv1.RunnerState(state)) {
+				return errDeletedWhileStarting
+			}
+			if err := l.deleteStoredRegistration(ctx, current, r.ID, prev); err != nil {
+				return fmt.Errorf("remove the previous registration: %w", err)
+			}
 		}
 		if err := profile.LockShare(ctx, tx, r.OrganizationID, r.ProfileID); err != nil {
 			return err
@@ -257,10 +289,9 @@ func (l *Layer) publishRegistrationLabel(ctx context.Context, r *work.Runner, in
 			return errDeletedWhileStarting
 		}
 		label = p.GitHubLabel()
-		// A retry keeps the previous ID visible to cleanup until the new
-		// registration commits.
 		_, err = tx.Exec(ctx, `INSERT INTO github_runners (runner_id, organization_id, github_installation_id, github_label) VALUES ($1, $2, $3, $4)
-			ON CONFLICT (runner_id) DO UPDATE SET github_label = EXCLUDED.github_label`, r.ID, r.OrganizationID, installationID, label)
+			ON CONFLICT (runner_id) DO UPDATE SET github_label = EXCLUDED.github_label, github_runner_id = NULL, registration_removed = false`,
+			r.ID, r.OrganizationID, inst.GitHubID, label)
 		return err
 	})
 	return label, err
@@ -315,9 +346,12 @@ func deletionStarted(state sandrunv1.RunnerState) bool {
 }
 
 func retryRegistrationRemoval(err error) bool {
-	// Only a response from the runner DELETE can settle removal.
+	// Only a response from the runner DELETE can settle removal. A 401 is an
+	// installation token error, not an answer about the runner: the token
+	// expired or was revoked after the client checked it, and the client
+	// drops it, so the next attempt uses a new token.
 	status := githubapi.RunnerDeletionStatus(err)
-	return status < 400 || status >= 500 || githubapi.IsRateLimited(err)
+	return status < 400 || status >= 500 || status == http.StatusUnauthorized || githubapi.IsRateLimited(err)
 }
 
 func (l *Layer) rollbackRegistration(ctx context.Context, inst *Installation, runnerID string, githubRunnerID int64) {

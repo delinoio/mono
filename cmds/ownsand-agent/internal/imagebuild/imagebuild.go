@@ -230,9 +230,13 @@ func (r *executableReader) ReadAt(p []byte, off int64) (int, error) {
 	return n, err
 }
 
-func readExecutable[T any](path, platform string, parse func(io.ReaderAt) (T, error)) (T, error) {
+func readExecutable[T any](
+	path, platform string,
+	open func(string) (*os.File, error),
+	parse func(io.ReaderAt) (T, error),
+) (T, error) {
 	var executable T
-	file, err := os.Open(path)
+	file, err := open(path)
 	if err == nil {
 		defer file.Close()
 		reader := &executableReader{File: file}
@@ -292,7 +296,7 @@ func readDarwinARM64(r io.ReaderAt) (*macho.File, error) {
 }
 
 func checkDarwinARM64(path string) error {
-	f, err := readExecutable(path, "macOS", readDarwinARM64)
+	f, err := readExecutable(path, "macOS", openMachO, readDarwinARM64)
 	if err != nil {
 		return err
 	}
@@ -315,7 +319,7 @@ const (
 )
 
 func checkWindowsAMD64(path string) error {
-	f, err := readExecutable(path, "Windows", pe.NewFile)
+	f, err := readExecutable(path, "Windows", os.Open, pe.NewFile)
 	if err != nil {
 		return err
 	}

@@ -287,6 +287,7 @@ func (e *Engine) stepCreating(ctx context.Context, client ownsandclient.Client, 
 	})
 	if err != nil {
 		e.svc.Logger.WarnContext(ctx, "runner_update_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
+		return e.timing.SandboxPoll
 	}
 	return 0
 }
@@ -444,6 +445,7 @@ func (e *Engine) stepPreparing(ctx context.Context, client ownsandclient.Client,
 	})
 	if err != nil {
 		e.svc.Logger.WarnContext(ctx, "runner_update_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
+		return e.timing.SandboxPoll
 	}
 	e.Kick(r.OrganizationID)
 	return 0

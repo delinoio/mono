@@ -793,7 +793,8 @@ func TestInvitationCreateFailureAuditsCreationThenRevocation(t *testing.T) {
 		firstSend := len(keys) == 1
 		keysMu.Unlock()
 		if firstSend {
-			w.WriteHeader(http.StatusNoContent)
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"name":"validation_error","message":"provider-only-text: undelivered@example.com"}`))
 			return
 		}
 		_, _ = w.Write([]byte(`{"id":"invitation-email"}`))
@@ -832,8 +833,8 @@ func TestInvitationCreateFailureAuditsCreationThenRevocation(t *testing.T) {
 	if got := invitationRows(t, env, accountID); strings.Join(got, ",") != "undelivered@example.com=revoked" {
 		t.Errorf("invitations after a failed send = %v, want one revoked", got)
 	}
-	if strings.Contains(logs, "billing_email_sent") || !strings.Contains(logs, `"error_kind":"provider"`) {
-		t.Error("unusable acknowledgement should log only a provider failure")
+	if strings.Contains(logs, "provider-only-text") || strings.Contains(logs, "billing_email_sent") || !strings.Contains(logs, `"error_kind":"provider"`) {
+		t.Error("explicit rejection should log only a provider failure")
 	}
 
 	// The retry succeeds and logs one more creation record, with the new

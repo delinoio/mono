@@ -108,8 +108,8 @@ func TestClosingOldGenerationKeepsReplacementCommands(t *testing.T) {
 
 	// A command of channel A that A never answers.
 	withholdAll(agentA)
-	if _, err := c.Sandbox.PauseSandbox(ctx, connect.NewRequest(&ownsandv1.PauseSandboxRequest{OrganizationId: org.ID, SandboxId: sandboxID})); err != nil {
-		t.Fatal(err)
+	if _, err := c.Sandbox.PauseSandbox(ctx, connect.NewRequest(&ownsandv1.PauseSandboxRequest{OrganizationId: org.ID, SandboxId: sandboxID})); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("sandbox command = %v, want unavailable", err)
 	}
 	if got := svc.PendingCommands(); got != 1 {
 		t.Fatalf("pending commands after the pause = %d, want 1", got)
@@ -132,8 +132,8 @@ func TestClosingOldGenerationKeepsReplacementCommands(t *testing.T) {
 	agentB.WaitFor("state report ack", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateAck().GetStateReport() != nil })
 
 	// A command of channel B.
-	if _, err := c.Sandbox.PauseSandbox(ctx, connect.NewRequest(&ownsandv1.PauseSandboxRequest{OrganizationId: org.ID, SandboxId: secondID})); err != nil {
-		t.Fatal(err)
+	if _, err := c.Sandbox.PauseSandbox(ctx, connect.NewRequest(&ownsandv1.PauseSandboxRequest{OrganizationId: org.ID, SandboxId: secondID})); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("sandbox command = %v, want unavailable", err)
 	}
 	if got := svc.PendingCommands(); got != 2 {
 		t.Fatalf("pending commands with both channels = %d, want 2", got)
@@ -170,8 +170,8 @@ func resumeWithLostResult(t *testing.T, env *testenv.Env, org *testenv.Org) (*te
 	agentA.SendUpdate(agentA.SetSandbox(sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, 0))
 	waitState(t, c, org.ID, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
 	withholdAll(agentA)
-	if _, err := c.Sandbox.ResumeSandbox(ctx, connect.NewRequest(&ownsandv1.ResumeSandboxRequest{OrganizationId: org.ID, SandboxId: sandboxID})); err != nil {
-		t.Fatal(err)
+	if _, err := c.Sandbox.ResumeSandbox(ctx, connect.NewRequest(&ownsandv1.ResumeSandboxRequest{OrganizationId: org.ID, SandboxId: sandboxID})); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("sandbox command = %v, want unavailable", err)
 	}
 	commandID := agentA.WaitFor("resume command", func(e *ownsandv1.AgentEnvelope) bool {
 		return e.GetCommand().GetResumeSandbox().GetSandboxId() == sandboxID
@@ -272,8 +272,8 @@ func TestWrongDeviceResultKeepsPendingCommand(t *testing.T) {
 	agentB.WaitFor("state report ack", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateAck().GetStateReport() != nil })
 
 	withholdAll(agentA)
-	if _, err := c.Sandbox.PauseSandbox(ctx, connect.NewRequest(&ownsandv1.PauseSandboxRequest{OrganizationId: org.ID, SandboxId: sandboxID})); err != nil {
-		t.Fatal(err)
+	if _, err := c.Sandbox.PauseSandbox(ctx, connect.NewRequest(&ownsandv1.PauseSandboxRequest{OrganizationId: org.ID, SandboxId: sandboxID})); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("sandbox command = %v, want unavailable", err)
 	}
 	commandID := waitPauseCommandID(t, agentA, sandboxID)
 	if got := svc.PendingCommands(); got != 1 {

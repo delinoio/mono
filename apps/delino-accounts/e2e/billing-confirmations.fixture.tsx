@@ -22,6 +22,7 @@ import { createPaddleCheckout } from "../src/paddle.tsx";
 import { I18nProvider, loadInitialLanguage } from "../src/i18n.ts";
 import {
   ACCOUNT_ID,
+  addBillingAccounts,
   ADMIN,
   createFakeApi,
   OWNER,
@@ -49,6 +50,7 @@ api.userId = params.has("owner")
   : params.has("viewer")
     ? VIEWER
     : ADMIN;
+if (params.has("two-accounts")) addBillingAccounts(api, 1);
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -69,9 +71,10 @@ const checkout =
 const openedTransactions: string[] = [];
 const responseReady = deferred<void>();
 const releaseResponse = deferred<void>();
-const scriptReady = deferred<HTMLScriptElement>();
+let scriptReady = deferred<HTMLScriptElement>();
 let holdFirstStart = holdStage === "response";
 let paddleEvent: ((event: { name: string }) => void) | undefined;
+let paddleInitializations = 0;
 const transport: Transport = {
   ...api.transport,
   async unary(method, ...args) {
@@ -92,9 +95,20 @@ const transport: Transport = {
 };
 if (checkout !== undefined) {
   api.accounts.get(ACCOUNT_ID)!.subscription = {
-    status: SubscriptionStatus.NONE,
+    status: params.has("pending")
+      ? SubscriptionStatus.PENDING
+      : SubscriptionStatus.NONE,
     cancelAtPeriodEnd: false,
   };
+  if (params.has("second-account")) {
+    addBillingAccounts(api, 1);
+    for (const [id, account] of api.accounts) {
+      if (id !== ACCOUNT_ID)
+        account.subscription.status = SubscriptionStatus.NONE;
+    }
+  }
+}
+if (checkout !== undefined && holdStage !== "network") {
   const appendChild = document.head.appendChild.bind(document.head);
   document.head.appendChild = function <T extends Node>(node: T): T {
     if (
@@ -128,6 +142,24 @@ function render(userId: string | undefined) {
 }
 
 let resume: ReturnType<typeof deferNextCall> | undefined;
+const topUps: ReturnType<typeof deferNextCall>[] = [];
+function installPaddle() {
+  Object.assign(window, {
+    PaddleBillingV1: {
+      Environment: { set() {} },
+      Initialize(options: { eventCallback: typeof paddleEvent }) {
+        paddleInitializations++;
+        paddleEvent = options.eventCallback;
+      },
+      Checkout: {
+        open({ transactionId }: { transactionId: string }) {
+          openedTransactions.push(transactionId);
+        },
+      },
+    },
+  });
+}
+
 const fixture = {
   waitForStartResponse() {
     return responseReady.promise;
@@ -138,22 +170,24 @@ const fixture = {
   async waitForPaddleScript() {
     await scriptReady.promise;
   },
+  installPaddle,
   async loadPaddle() {
     const script = await scriptReady.promise;
-    Object.assign(window, {
-      PaddleBillingV1: {
-        Environment: { set() {} },
-        Initialize(options: { eventCallback: typeof paddleEvent }) {
-          paddleEvent = options.eventCallback;
-        },
-        Checkout: {
-          open({ transactionId }: { transactionId: string }) {
-            openedTransactions.push(transactionId);
-          },
-        },
-      },
-    });
+    installPaddle();
     script.dispatchEvent(new Event("load"));
+  },
+  async failPaddle() {
+    const script = await scriptReady.promise;
+    scriptReady = deferred<HTMLScriptElement>();
+    script.dispatchEvent(new Event("error"));
+  },
+  failNextSubscriptionStart() {
+    deferNextCall(api, "StartSubscription").fail(
+      new ConnectError("down", Code.Unavailable),
+    );
+  },
+  closeCheckout() {
+    paddleEvent?.({ name: "checkout.closed" });
   },
   completeCheckout() {
     paddleEvent?.({ name: "checkout.completed" });
@@ -161,6 +195,7 @@ const fixture = {
   checkoutState() {
     return {
       openedTransactions,
+      paddleInitializations,
       balanceReads: api.calls.filter(({ method }) => method === "GetBalance")
         .length,
     };
@@ -206,10 +241,33 @@ const fixture = {
       new ConnectError("Paddle is unavailable", Code.Unavailable),
     );
   },
+  holdTopUp() {
+    topUps.push(deferNextCall(api, "CreateTopUp"));
+    return topUps.length - 1;
+  },
+  settleTopUp(index: number, ambiguous = false) {
+    if (ambiguous) {
+      topUps[index]!.fail(
+        new ConnectError("Paddle is unavailable", Code.Unavailable),
+      );
+    } else {
+      topUps[index]!.release();
+    }
+    return null;
+  },
+  advanceTopUpClock() {
+    const now = Date.now;
+    Date.now = () => now() + 24 * 60 * 60 * 1000;
+    return null;
+  },
+  balanceReadCount() {
+    return api.calls.filter(({ method }) => method === "GetBalance").length;
+  },
   topUpRequests() {
     return api.calls
       .filter((call) => call.method === "CreateTopUp")
       .map(({ request }) => ({
+        billingAccountId: String(request.billingAccountId),
         amount: String(request.amountUsdMicros),
         key: String(request.idempotencyKey),
       }));

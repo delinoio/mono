@@ -48,7 +48,11 @@ describe("e2e app command", () => {
       directory: "sandcrew",
       config: sandCrewConfig,
       configArgs: ["--mode", "development"],
-      env: { NODE_ENV: "production", PUBLIC_SANDCREW_MOCK_API: " true " },
+      env: {
+        NODE_ENV: "production",
+        PUBLIC_SANDCREW_MOCK_API: " true ",
+        PUBLIC_API_ORIGIN: "\u00a0https://api.example.test\u00a0",
+      },
     },
   ]) {
     test(`starts ${directory} through Node on the selected loopback port`, () => {

@@ -1,0 +1,408 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package logtojwt
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	jose "github.com/go-jose/go-jose/v4"
+)
+
+type responseGate struct {
+	started chan context.Context
+	release func()
+}
+
+type cacheFixture struct {
+	now      time.Time
+	elapsed  atomic.Int64
+	requests atomic.Int32
+	response atomic.Pointer[func(http.ResponseWriter, *http.Request)]
+	config   Config
+}
+
+func newCacheFixture(t *testing.T, keys ...jose.JSONWebKey) *cacheFixture {
+	t.Helper()
+	f := &cacheFixture{now: time.Unix(1_800_000_000, 0).UTC()}
+	f.serveKeys(t, keys...)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.requests.Add(1)
+		(*f.response.Load())(w, r)
+	}))
+	t.Cleanup(server.Close)
+	f.config = Config{
+		Issuer: testIssuer, Audience: testAudience, JWKSURL: server.URL,
+		Now: func() time.Time { return f.now.Add(time.Duration(f.elapsed.Load())) },
+	}
+	return f
+}
+
+func (f *cacheFixture) serve(status int, body []byte) {
+	handler := func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = w.Write(body)
+	}
+	f.response.Store(&handler)
+}
+
+func (f *cacheFixture) serveKeys(t *testing.T, keys ...jose.JSONWebKey) {
+	t.Helper()
+	f.serve(http.StatusOK, encodeKeys(t, keys...))
+}
+
+func (f *cacheFixture) park(t *testing.T, keys ...jose.JSONWebKey) responseGate {
+	t.Helper()
+	release := make(chan struct{})
+	gate := responseGate{started: make(chan context.Context, 32), release: sync.OnceFunc(func() { close(release) })}
+	t.Cleanup(gate.release)
+	body := encodeKeys(t, keys...)
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		gate.started <- r.Context()
+		select {
+		case <-release:
+			_, _ = w.Write(body)
+		case <-r.Context().Done():
+		}
+	}
+	f.response.Store(&handler)
+	return gate
+}
+
+func (f *cacheFixture) advance(d time.Duration) { f.elapsed.Add(int64(d)) }
+
+func encodeKeys(t *testing.T, keys ...jose.JSONWebKey) []byte {
+	t.Helper()
+	body, err := json.Marshal(jose.JSONWebKeySet{Keys: keys})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+func validateAsync(v *Validator, ctx context.Context, raw string) <-chan error {
+	result := make(chan error, 1)
+	go func() {
+		_, err := v.Validate(ctx, raw)
+		result <- err
+	}()
+	return result
+}
+
+func waitFor[T any](t *testing.T, result <-chan T) T {
+	t.Helper()
+	select {
+	case value := <-result:
+		return value
+	case <-time.After(jwksStartTimeout):
+		t.Fatal("timed out waiting for test signal")
+		var zero T
+		return zero
+	}
+}
+
+func validateOK(t *testing.T, v *Validator, ctx context.Context, raw string) {
+	t.Helper()
+	if err := waitFor(t, validateAsync(v, ctx, raw)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertRequests(t *testing.T, f *cacheFixture, want int32) {
+	t.Helper()
+	if got := f.requests.Load(); got != want {
+		t.Fatalf("JWKS requests = %d, want %d", got, want)
+	}
+}
+
+// observedContext signals after Validate registers with singleflight and
+// reaches the select on the caller context.
+type observedContext struct {
+	context.Context
+	waiting chan struct{}
+}
+
+func (c observedContext) Done() <-chan struct{} {
+	close(c.waiting)
+	return c.Context.Done()
+}
+
+func TestConcurrentMissSharesFetch(t *testing.T) {
+	t.Parallel()
+	key := newEdKey(t, "key")
+	f := newCacheFixture(t, key.Public())
+	gate := f.park(t, key.Public())
+	v := NewValidator(f.config)
+	raw := signToken(t, jose.EdDSA, key, "at+jwt", testClaims(f.now))
+
+	const callers = 20
+	var results [callers]<-chan error
+	for i := range results {
+		ctx := observedContext{Context: t.Context(), waiting: make(chan struct{})}
+		results[i] = validateAsync(v, ctx, raw)
+		waitFor(t, ctx.waiting)
+	}
+	if err := waitForJWKSStart(gate.started, results[0], jwksStartTimeout); err != nil {
+		t.Fatal(err)
+	}
+	assertRequests(t, f, 1)
+	gate.release()
+	for _, result := range results {
+		if err := waitFor(t, result); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertRequests(t, f, 1)
+}
+
+func TestCanceledWaitLeavesFetchRunning(t *testing.T) {
+	t.Parallel()
+	for _, canceledCaller := range []string{"waiter", "starter"} {
+		t.Run(canceledCaller, func(t *testing.T) {
+			key := newEdKey(t, "key")
+			f := newCacheFixture(t, key.Public())
+			gate := f.park(t, key.Public())
+			v := NewValidator(f.config)
+			raw := signToken(t, jose.EdDSA, key, "at+jwt", testClaims(f.now))
+			canceledCtx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			leaderCtx := t.Context()
+			if canceledCaller == "starter" {
+				leaderCtx = canceledCtx
+			}
+			leader := validateAsync(v, leaderCtx, raw)
+			requestCtx := waitFor(t, gate.started)
+			canceled := leader
+			if canceledCaller == "waiter" {
+				waiter := observedContext{Context: canceledCtx, waiting: make(chan struct{})}
+				canceled = validateAsync(v, waiter, raw)
+				waitFor(t, waiter.waiting)
+			}
+			cancel()
+			assertReason(t, waitFor(t, canceled), RejectUnknownKey, context.Canceled)
+			if err := requestCtx.Err(); err != nil {
+				t.Fatalf("fetch context ended: %v", err)
+			}
+			gate.release()
+			if canceledCaller == "waiter" {
+				if err := waitFor(t, leader); err != nil {
+					t.Fatal(err)
+				}
+			}
+			validateOK(t, v, t.Context(), raw)
+			assertRequests(t, f, 1)
+		})
+	}
+}
+
+func TestAlreadyCanceledCallerUsesOnlyCachedKeys(t *testing.T) {
+	t.Parallel()
+	key := newEdKey(t, "key")
+	f := newCacheFixture(t, key.Public())
+	v := NewValidator(f.config)
+	raw := signToken(t, jose.EdDSA, key, "at+jwt", testClaims(f.now))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	assertReason(t, waitFor(t, validateAsync(v, ctx, raw)), RejectUnknownKey, context.Canceled)
+	assertRequests(t, f, 0)
+	attempted, _ := refreshTimes(v)
+	if !attempted.IsZero() {
+		t.Fatalf("canceled miss set attempt time to %v", attempted)
+	}
+	validateOK(t, v, t.Context(), raw)
+	f.advance(refreshInterval + time.Second)
+	validateOK(t, v, ctx, raw)
+	assertRequests(t, f, 1)
+	if got, _ := refreshTimes(v); got != f.now {
+		t.Fatalf("canceled cache hit changed attempt time to %v", got)
+	}
+}
+
+func TestCooldownAfterFailedOrEmptyRefresh(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"HTTP error", http.StatusInternalServerError, ""},
+		{"empty set", http.StatusOK, `{"keys":[]}`},
+		{"malformed JSON", http.StatusOK, `{invalid}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			key := newEdKey(t, "key")
+			f := newCacheFixture(t, key.Public())
+			f.serve(tc.status, []byte(tc.body))
+			v := NewValidator(f.config)
+			raw := signToken(t, jose.EdDSA, key, "at+jwt", testClaims(f.now))
+
+			assertReason(t, waitFor(t, validateAsync(v, t.Context(), raw)), RejectUnknownKey, nil)
+			f.serveKeys(t, key.Public())
+			f.advance(59 * time.Second)
+			assertReason(t, waitFor(t, validateAsync(v, t.Context(), raw)), RejectUnknownKey, errUnknownKeyID)
+			assertRequests(t, f, 1)
+			f.advance(time.Second)
+			validateOK(t, v, t.Context(), raw)
+			assertRequests(t, f, 2)
+		})
+	}
+}
+
+func TestRefreshIntervalStartsAtLoadCompletion(t *testing.T) {
+	t.Parallel()
+	key := newEdKey(t, "key")
+	rotated := newEdKey(t, "rotated")
+	f := newCacheFixture(t, key.Public())
+	initial := f.park(t, key.Public())
+	v := NewValidator(f.config)
+	raw := signToken(t, jose.EdDSA, key, "at+jwt", testClaims(f.now))
+
+	result := validateAsync(v, t.Context(), raw)
+	waitFor(t, initial.started)
+	f.advance(time.Minute)
+	initial.release()
+	if err := waitFor(t, result); err != nil {
+		t.Fatal(err)
+	}
+	if attempted, loaded := refreshTimes(v); attempted != f.now || loaded != f.config.Now() {
+		t.Fatalf("attempted at %v, loaded at %v", attempted, loaded)
+	}
+
+	refresh := f.park(t, rotated.Public())
+	f.advance(refreshInterval)
+	validateOK(t, v, t.Context(), raw)
+	assertRequests(t, f, 1)
+	f.advance(time.Second)
+	validateOK(t, v, t.Context(), raw)
+	waitFor(t, refresh.started)
+	validateOK(t, v, t.Context(), raw)
+	assertRequests(t, f, 2)
+	refresh.release()
+	validateOK(t, v, t.Context(), signToken(t, jose.EdDSA, rotated, "at+jwt", testClaims(f.now)))
+	assertReason(t, waitFor(t, validateAsync(v, t.Context(), raw)), RejectUnknownKey, errUnknownKeyID)
+	assertRequests(t, f, 2)
+}
+
+func TestHungEndpointBlocksOnlyUncachedKeys(t *testing.T) {
+	t.Parallel()
+	key := newEdKey(t, "key")
+	other := newEdKey(t, "other")
+	f := newCacheFixture(t, key.Public())
+	v := NewValidator(f.config)
+	v.fetchTimeout = 300 * time.Millisecond
+	cached := signToken(t, jose.EdDSA, key, "at+jwt", testClaims(f.now))
+	uncached := signToken(t, jose.EdDSA, other, "at+jwt", testClaims(f.now))
+	validateOK(t, v, t.Context(), cached)
+
+	f.advance(minRefresh)
+	gate := f.park(t, other.Public())
+	result := validateAsync(v, t.Context(), uncached)
+	if err := waitForJWKSStart(gate.started, result, jwksStartTimeout); err != nil {
+		t.Fatal(err)
+	}
+	// The request is still blocked when the cached validation completes.
+	validateOK(t, v, t.Context(), cached)
+	select {
+	case err := <-result:
+		t.Fatalf("uncached validation finished before the timeout: %v", err)
+	default:
+	}
+	assertReason(t, waitFor(t, result), RejectUnknownKey, context.DeadlineExceeded)
+	assertReason(t, waitFor(t, validateAsync(v, t.Context(), uncached)), RejectUnknownKey, errUnknownKeyID)
+	assertRequests(t, f, 2)
+}
+
+func TestRefreshRechecksCooldown(t *testing.T) {
+	t.Parallel()
+	key := newEdKey(t, "key")
+	f := newCacheFixture(t, key.Public())
+	v := NewValidator(f.config)
+	validateOK(t, v, t.Context(), signToken(t, jose.EdDSA, key, "at+jwt", testClaims(f.now)))
+
+	result := waitFor(t, v.refresh(t.Context()))
+	if !errors.Is(result.Err, errUnknownKeyID) {
+		t.Fatalf("refresh during cooldown = %v, want unknown key", result.Err)
+	}
+	assertRequests(t, f, 1)
+}
+
+func TestJWKSFile(t *testing.T) {
+	t.Parallel()
+	key := newEdKey(t, "key")
+	f := newCacheFixture(t, key.Public())
+	path := filepath.Join(t.TempDir(), "jwks.json")
+	f.config.JWKSFile = path
+	var logs bytes.Buffer
+	f.config.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	v := NewValidator(f.config)
+	raw := signToken(t, jose.EdDSA, key, "at+jwt", testClaims(f.now))
+
+	assertReason(t, waitFor(t, validateAsync(v, t.Context(), raw)), RejectUnknownKey, os.ErrNotExist)
+	if !strings.Contains(logs.String(), "logto_jwks_fetch_failed") {
+		t.Fatalf("missing file did not log a fetch failure: %s", &logs)
+	}
+	if err := os.WriteFile(path, encodeKeys(t, key.Public()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	assertReason(t, waitFor(t, validateAsync(v, t.Context(), raw)), RejectUnknownKey, errUnknownKeyID)
+	f.advance(minRefresh)
+	validateOK(t, v, t.Context(), raw)
+	assertRequests(t, f, 0)
+}
+
+func TestJWKSRefreshShape(t *testing.T) {
+	t.Parallel()
+	key := newEdKey(t, "key")
+	unknown := newEdKey(t, "unknown")
+	for _, tc := range []struct {
+		name     string
+		body     string
+		wantLoad bool
+	}{
+		{"missing keys", `{}`, false},
+		{"null keys", `{"keys":null}`, false},
+		{"empty array", `{"keys":[]}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCacheFixture(t, key.Public())
+			v := NewValidator(f.config)
+			raw := signToken(t, jose.EdDSA, key, "at+jwt", testClaims(f.now))
+			miss := signToken(t, jose.EdDSA, unknown, "at+jwt", testClaims(f.now))
+			validateOK(t, v, t.Context(), raw)
+			f.advance(minRefresh)
+			f.serve(http.StatusOK, []byte(tc.body))
+			assertReason(t, waitFor(t, validateAsync(v, t.Context(), miss)), RejectUnknownKey, nil)
+			wantLoaded := f.now
+			if tc.wantLoad {
+				wantLoaded = f.config.Now()
+				assertReason(t, waitFor(t, validateAsync(v, t.Context(), raw)), RejectUnknownKey, errUnknownKeyID)
+			} else {
+				validateOK(t, v, t.Context(), raw)
+			}
+			if attempted, loaded := refreshTimes(v); attempted != f.config.Now() || loaded != wantLoaded {
+				t.Fatalf("attempted at %v, loaded at %v; want %v and %v", attempted, loaded, f.config.Now(), wantLoaded)
+			}
+			assertRequests(t, f, 2)
+		})
+	}
+}
+
+func refreshTimes(v *Validator) (attempted, loaded time.Time) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.attemptedAt, v.fetchedAt
+}

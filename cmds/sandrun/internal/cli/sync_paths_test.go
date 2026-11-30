@@ -36,7 +36,11 @@ func TestSyncSourcePaths(t *testing.T) {
 	if err := os.Symlink("../B/nested", filepath.Join(repoA, "link")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(repoA, ".git", "info", "exclude"), []byte("/link\n"), 0o644); err != nil {
+	infoDir := filepath.Join(repoA, ".git", "info")
+	if err := os.MkdirAll(infoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(infoDir, "exclude"), []byte("/link\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -136,7 +140,7 @@ func initSyncSourceRepo(t *testing.T, dir, marker string) {
 	if err := os.WriteFile(filepath.Join(dir, marker), []byte(marker), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"init", "-q"}, {"add", "--", marker}} {
+	for _, args := range [][]string{{"init", "-q", "--template=", "--object-format=sha1"}, {"add", "--", marker}} {
 		cmd := exec.Command("git", args...)
 		cmd.Dir = dir
 		if out, err := cmd.CombinedOutput(); err != nil {

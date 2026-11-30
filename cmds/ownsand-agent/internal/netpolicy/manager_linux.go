@@ -45,21 +45,25 @@ const (
 	refreshPeriodic
 )
 
+const (
+	refreshTimeout   = 10 * time.Second
+	refreshWaitDelay = time.Second
+)
+
 // Manager attaches OUTBOUND sandboxes to tap devices and keeps the
 // nftables table of the agent current. It needs CAP_NET_ADMIN and the `ip`
 // (iproute2) and `nft` commands.
 type Manager struct {
 	logger *slog.Logger
 	mu     sync.Mutex
-	// refreshMu serializes Refresh from the route read to the apply, so
+	// refreshGate serializes refreshes from the route read to the apply, so
 	// that a refresh that read older routes cannot apply after a refresh
-	// that read newer ones. Lock order: refreshMu before mu. Nothing that
-	// holds mu waits for refreshMu, and CleanupHost never takes refreshMu:
-	// it only advances cleanups, which a refresh in flight checks before it
-	// applies.
-	refreshMu sync.Mutex
-	attached  map[string]*attachment
-	used      map[int]bool
+	// that read newer ones. The channel lets a canceled waiter leave.
+	// Take the gate before mu. CleanupHost only advances cleanups, which a
+	// refresh in flight checks before it applies.
+	refreshGate chan struct{}
+	attached    map[string]*attachment
+	used        map[int]bool
 	// gateways holds the DNS exception of each tap (the key) that the
 	// ruleset renders: Attach stages it before the first policy refresh of
 	// the sandbox and removes it when the attachment fails or ends.
@@ -73,10 +77,10 @@ type Manager struct {
 	// interval and refresh are RefreshInterval and refreshPolicy; tests replace
 	// them.
 	interval time.Duration
-	refresh  func(refreshMode) error
+	refresh  func(context.Context, refreshMode) error
 	// resolvConf is the host resolver file. Tests use a temporary file.
 	resolvConf string
-	// Tests can observe an attempt just before it takes refreshMu.
+	// Tests can observe an attempt just before it takes refreshGate.
 	beforeRefreshLock func()
 	// Tests replace these host operations so that the manager runs without
 	// root.
@@ -85,15 +89,16 @@ type Manager struct {
 	startDNS      func(listen netip.AddrPort, upstream string, logger *slog.Logger) (dnsForwarder, error)
 	setForwarding func() error
 	tapExists     func(tap string) bool
-	hostRoutes    func() ([]Route, []netip.Prefix, error)
-	tableState    func() (nftTableState, error)
-	applyRules    func(rules string) error
+	hostRoutes    func(context.Context) ([]Route, []netip.Prefix, error)
+	tableState    func(context.Context) (nftTableState, error)
+	applyRules    func(ctx context.Context, rules string) error
 }
 
 // NewManager returns a manager.
 func NewManager(logger *slog.Logger) *Manager {
 	m := &Manager{
 		logger:        logger,
+		refreshGate:   make(chan struct{}, 1),
 		attached:      map[string]*attachment{},
 		used:          map[int]bool{},
 		gateways:      map[string]TapGateway{},
@@ -104,11 +109,11 @@ func NewManager(logger *slog.Logger) *Manager {
 		startDNS:      startDNSForwarder,
 		setForwarding: enableIPv4Forwarding,
 		tapExists:     tapDeviceExists,
-		hostRoutes:    HostRoutes,
+		hostRoutes:    hostRoutes,
+		tableState:    probeNftTable,
 		applyRules:    applyNftRules,
 	}
 	m.refresh = m.refreshPolicy
-	m.tableState = m.probeNftTable
 	return m
 }
 
@@ -140,20 +145,27 @@ func tapDeviceExists(tap string) bool {
 	return err == nil || !strings.Contains(err.Error(), errNoSuchInterface)
 }
 
+func refreshCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	// Bound pipe draining even if another process still holds a pipe open.
+	cmd.WaitDelay = refreshWaitDelay
+	return cmd
+}
+
 // applyNftRules replaces the agent's nftables table with `nft -f`.
-func applyNftRules(rules string) error {
-	cmd := exec.Command("nft", "-f", "-")
+func applyNftRules(ctx context.Context, rules string) error {
+	cmd := refreshCommand(ctx, "nft", "-f", "-")
 	cmd.Stdin = strings.NewReader(rules)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("netpolicy: apply nftables rules: %v: %s", err, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("netpolicy: apply nftables rules: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	return nil
 }
 
-func (m *Manager) probeNftTable() (nftTableState, error) {
-	err := m.run("nft", "list", "table", "inet", TableName)
+func probeNftTable(ctx context.Context) (nftTableState, error) {
+	err := runCommand(refreshCommand(ctx, "nft", "list", "table", "inet", TableName))
 	switch {
 	case err == nil:
 		return nftTablePresent, nil
@@ -165,23 +177,26 @@ func (m *Manager) probeNftTable() (nftTableState, error) {
 }
 
 func run(name string, args ...string) error {
-	cmd := exec.Command(name, args...)
+	return runCommand(exec.Command(name, args...))
+}
+
+func runCommand(cmd *exec.Cmd) error {
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("netpolicy: %s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("netpolicy: %s %s: %w: %s", cmd.Args[0], strings.Join(cmd.Args[1:], " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return nil
 }
 
 // ipRouteDump runs `ip -4 -o route show table all` and returns its output.
 // Tests replace it so that the route source runs without the `ip` command.
-var ipRouteDump = func() ([]byte, error) {
-	cmd := exec.Command("ip", "-4", "-o", "route", "show", "table", "all")
+var ipRouteDump = func(ctx context.Context) ([]byte, error) {
+	cmd := refreshCommand(ctx, "ip", "-4", "-o", "route", "show", "table", "all")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("netpolicy: ip -4 -o route show table all: %v: %s", err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("netpolicy: ip -4 -o route show table all: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	return stdout.Bytes(), nil
 }
@@ -193,7 +208,13 @@ var ipRouteDump = func() ([]byte, error) {
 // table. A failed route dump is an error: the caller keeps the rules it
 // applied last and reports the failure.
 func HostRoutes() ([]Route, []netip.Prefix, error) {
-	dump, err := ipRouteDump()
+	ctx, cancel := context.WithTimeout(context.Background(), refreshTimeout)
+	defer cancel()
+	return hostRoutes(ctx)
+}
+
+func hostRoutes(ctx context.Context) ([]Route, []netip.Prefix, error) {
+	dump, err := ipRouteDump(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -227,25 +248,37 @@ func HostRoutes() ([]Route, []netip.Prefix, error) {
 // Concurrent calls run one after the other, so the ruleset of the call that
 // read the routes last is the one that stays applied.
 func (m *Manager) Refresh() error {
-	return m.refreshPolicy(refreshDirect)
+	return m.refreshPolicy(context.Background(), refreshDirect)
 }
 
-func (m *Manager) refreshPolicy(mode refreshMode) error {
+func (m *Manager) refreshPolicy(ctx context.Context, mode refreshMode) error {
 	if m.beforeRefreshLock != nil {
 		m.beforeRefreshLock()
 	}
-	m.refreshMu.Lock()
-	defer m.refreshMu.Unlock()
+	select {
+	case m.refreshGate <- struct{}{}:
+		defer func() { <-m.refreshGate }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	ctx, cancel := context.WithTimeout(ctx, refreshTimeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	m.mu.Lock()
 	// Check eligibility and capture the generation together. A tick that
 	// waited for another refresh may enter after device removal cleaned up.
-	if mode == refreshPeriodic && len(m.attached) == 0 {
-		m.mu.Unlock()
-		return nil
+	if mode == refreshPeriodic {
+		if len(m.attached) == 0 {
+			m.mu.Unlock()
+			return nil
+		}
+		m.refreshDNSLocked()
 	}
 	cleanups := m.cleanups
 	m.mu.Unlock()
-	routes, onLink, err := m.hostRoutes()
+	routes, onLink, err := m.hostRoutes(ctx)
 	if err != nil {
 		return err
 	}
@@ -268,7 +301,10 @@ func (m *Manager) refreshPolicy(mode refreshMode) error {
 		if m.rules == "" {
 			return nil
 		}
-		state, err := m.tableState()
+		state, err := m.tableState(ctx)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		switch state {
 		case nftTablePresent:
 			return nil
@@ -278,7 +314,16 @@ func (m *Manager) refreshPolicy(mode refreshMode) error {
 			m.logger.Warn("network policy table check failed; reapplying", "table", TableName, "error", err)
 		}
 	}
-	if err := m.applyRules(rules); err != nil {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := m.applyRules(ctx, rules); err != nil {
+		if ctx.Err() != nil || errors.Is(err, exec.ErrWaitDelay) {
+			// nft may have committed before its exit became uncertain.
+			// Force the next refresh to apply its rules even if they match
+			// the last successful ruleset.
+			m.rules = ""
+		}
 		return err
 	}
 	m.rules = rules
@@ -317,7 +362,7 @@ func (m *Manager) Attach(sandboxID string) (Link, string, error) {
 		// does nothing when the ruleset never held the exception.
 		m.unstage(tap)
 		if staged {
-			if rerr := m.refresh(refreshDirect); rerr != nil {
+			if rerr := m.refresh(context.Background(), refreshDirect); rerr != nil {
 				m.logger.Error("network policy refresh after failed setup failed", "sandbox_id", sandboxID, "tap", tap, "error", rerr)
 			}
 		}
@@ -344,7 +389,7 @@ func (m *Manager) Attach(sandboxID string) (Link, string, error) {
 	m.gateways[tap] = TapGateway{Tap: tap, Gateway: link.Gateway, Guest: link.Guest}
 	staged = true
 	m.mu.Unlock()
-	if err := m.refresh(refreshDirect); err != nil {
+	if err := m.refresh(context.Background(), refreshDirect); err != nil {
 		return fail(err)
 	}
 	// Hold the lock from resolver selection through attachment publication.
@@ -381,7 +426,7 @@ func (m *Manager) Detach(sandboxID string) {
 	}
 	// Remove the DNS exception of the tap first, so that a reused tap name
 	// never inherits a stale gateway rule. Other taps keep their rules.
-	if err := m.refresh(refreshDirect); err != nil {
+	if err := m.refresh(context.Background(), refreshDirect); err != nil {
 		m.logger.Error("network policy refresh after detach failed", "sandbox_id", sandboxID, "tap", a.tap, "error", err)
 	}
 	a.dns.Close()
@@ -413,14 +458,9 @@ func (m *Manager) removeTap(sandboxID, tap string, idx int) {
 	m.mu.Unlock()
 }
 
-// refreshDNS updates running forwarders. An unreadable file or an invalid
+// refreshDNSLocked updates running forwarders. An unreadable file or an invalid
 // nameserver list leaves their upstreams intact.
-func (m *Manager) refreshDNS() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if len(m.attached) == 0 {
-		return
-	}
+func (m *Manager) refreshDNSLocked() {
 	if upstream := readHostResolver(m.resolvConf); upstream != "" {
 		for _, a := range m.attached {
 			a.dns.setUpstream(upstream)
@@ -428,9 +468,8 @@ func (m *Manager) refreshDNS() {
 	}
 }
 
-func (m *Manager) poll() {
-	m.refreshDNS()
-	if err := m.refresh(refreshPeriodic); err != nil {
+func (m *Manager) poll(ctx context.Context) {
+	if err := m.refresh(ctx, refreshPeriodic); err != nil && ctx.Err() == nil {
 		m.logger.Error("network policy refresh failed", "error", err)
 	}
 }
@@ -446,7 +485,7 @@ func (m *Manager) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			m.poll()
+			m.poll(ctx)
 		}
 	}
 }

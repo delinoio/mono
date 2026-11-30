@@ -5,6 +5,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -115,6 +116,54 @@ func recordPaddleSubscription(ctx context.Context, tx pgx.Tx, paddleID, accountI
 	return err
 }
 
+// lockPaddleSubscription serializes webhook discovery of a subscription's
+// owner and its first binding. A payment takes its purchase lock first.
+// Both webhook paths take the subscription lock before any account lock.
+func lockPaddleSubscription(ctx context.Context, tx pgx.Tx, paddleID string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('paddle_subscription:' || $1::text, 0))`, paddleID)
+	return err
+}
+
+func storePendingSubscriptionCancellation(ctx context.Context, tx pgx.Tx, paddleID, eventID string, updateTime time.Time) error {
+	_, err := tx.Exec(ctx, `INSERT INTO pending_subscription_cancellations (paddle_subscription_id, paddle_event_id, paddle_update_time)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (paddle_subscription_id) DO UPDATE
+		SET paddle_event_id = EXCLUDED.paddle_event_id, paddle_update_time = EXCLUDED.paddle_update_time
+		WHERE pending_subscription_cancellations.paddle_update_time IS NULL
+			OR EXCLUDED.paddle_update_time >= pending_subscription_cancellations.paddle_update_time`,
+		paddleID, eventID, nullTime(updateTime))
+	return err
+}
+
+// reconcileCheckoutCancellation consumes an early cancellation in the
+// transaction that completes the recorded checkout. A payment has no
+// subscription update time, so it cannot supersede a cancellation.
+func reconcileCheckoutCancellation(ctx context.Context, tx pgx.Tx, next *Subscription) error {
+	var canceledAt *time.Time
+	err := tx.QueryRow(ctx, `DELETE FROM pending_subscription_cancellations WHERE paddle_subscription_id = $1
+		RETURNING paddle_update_time`, next.PaddleSubscriptionID).Scan(&canceledAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !cancellationTakesPrecedence(canceledAt, next.PaddleUpdateTime) {
+		return nil
+	}
+	next.Status = SubscriptionCanceled
+	next.CancelAtPeriodEnd = false
+	next.CurrentPeriodEnd = nil
+	next.PaddleUpdateTime = canceledAt
+	return nil
+}
+
+// cancellationTakesPrecedence compares updates of the same subscription.
+// A cancellation wins a tie. A timestamped entity wins over an undated one.
+func cancellationTakesPrecedence(canceledAt, otherUpdateTime *time.Time) bool {
+	return otherUpdateTime == nil || (canceledAt != nil && !canceledAt.Before(*otherUpdateTime))
+}
+
 // applyPaddleSubscription stores a Paddle subscription entity (from a
 // webhook or an API response) as the subscription of the billing account,
 // which tx holds locked. It ignores an entity older than the stored one and
@@ -151,26 +200,32 @@ func (s *Service) applyPaddleSubscription(ctx context.Context, tx pgx.Tx, acct *
 	// subscription must not replace a later, canceled subscription, or the
 	// row would turn ACTIVE again and StartSubscription would fail with
 	// already_exists.
-	if current.PaddleUpdateTime != nil && !entity.UpdatedAt.IsZero() && entity.UpdatedAt.Before(*current.PaddleUpdateTime) {
+	updateTime := nullTime(entity.UpdatedAt.UTC())
+	older := current.PaddleUpdateTime != nil && updateTime != nil && updateTime.Before(*current.PaddleUpdateTime)
+	if current.PaddleSubscriptionID == entity.ID {
+		switch {
+		case status == SubscriptionCanceled:
+			older = !cancellationTakesPrecedence(updateTime, current.PaddleUpdateTime)
+		case current.Status == SubscriptionCanceled:
+			older = cancellationTakesPrecedence(current.PaddleUpdateTime, updateTime)
+		}
+	}
+	if older {
 		s.logger.InfoContext(ctx, "billing_subscription_entity_ignored",
 			slog.String("billing_account_id", acct.ID),
 			slog.String("paddle_subscription_id", entity.ID),
 			slog.String("reason", "older_than_stored_entity"))
 		return false, nil
 	}
-	if current.Status == SubscriptionPending && current.PaddleSubscriptionID == "" {
+	pending := current.Status == SubscriptionPending && current.PaddleSubscriptionID == ""
+	completesCheckout := pending && current.CheckoutTransactionID != "" && entity.TransactionID == current.CheckoutTransactionID
+	if pending && !completesCheckout {
 		if status == SubscriptionCanceled {
-			// A canceled entity never replaces the pending checkout.
 			return false, nil
 		}
-		if current.CheckoutTransactionID != "" && entity.TransactionID != current.CheckoutTransactionID && knownEarlier {
-			// A late event of an earlier subscription, in any status, while
-			// a new checkout is open. Only the subscription of the checkout
-			// transaction completes it. The entity names its transaction on
-			// subscription.created only, so a subscription whose ID was not
-			// recorded before (for example an update that precedes
-			// subscription.created of the new subscription) is accepted. It
-			// must not replace the pending checkout.
+		if current.CheckoutTransactionID != "" && (knownEarlier || entity.TransactionID != "") {
+			// A late event for an earlier subscription or a different
+			// checkout must leave the pending checkout open.
 			s.logger.InfoContext(ctx, "billing_subscription_entity_ignored",
 				slog.String("billing_account_id", acct.ID),
 				slog.String("paddle_subscription_id", entity.ID),
@@ -181,17 +236,19 @@ func (s *Service) applyPaddleSubscription(ctx context.Context, tx pgx.Tx, acct *
 	next := Subscription{
 		Status:               status,
 		PaddleSubscriptionID: entity.ID,
-		CancelAtPeriodEnd:    entity.CancelsAtPeriodEnd(),
-	}
-	if !entity.UpdatedAt.IsZero() {
-		t := entity.UpdatedAt.UTC()
-		next.PaddleUpdateTime = &t
+		CancelAtPeriodEnd:    status != SubscriptionCanceled && entity.CancelsAtPeriodEnd(),
+		PaddleUpdateTime:     updateTime,
 	}
 	if entity.CurrentBillingPeriod != nil && status != SubscriptionCanceled {
 		t := entity.CurrentBillingPeriod.EndsAt.UTC()
 		next.CurrentPeriodEnd = &t
 	}
-	if acct.Deleted && status != SubscriptionCanceled {
+	if completesCheckout {
+		if err := reconcileCheckoutCancellation(ctx, tx, &next); err != nil {
+			return false, err
+		}
+	}
+	if acct.Deleted && next.Status != SubscriptionCanceled {
 		// A checkout that finished after the deletion. Operators cancel it
 		// in the Paddle dashboard; the log names it.
 		s.logger.WarnContext(ctx, "billing_subscription_of_deleted_account",
@@ -211,11 +268,10 @@ func (s *Service) applyPaddleSubscription(ctx context.Context, tx pgx.Tx, acct *
 	return true, nil
 }
 
-// activateFromPayment marks the subscription ACTIVE after a verified
-// subscription payment, in case the transaction webhook arrives before the
-// subscription webhook. It does not replace another current subscription,
-// and while a new checkout is open it ignores the payment of any transaction
-// but the checkout transaction.
+// activateFromPayment updates the subscription after a verified payment.
+// When the payment completes a checkout, an early cancellation takes
+// precedence over activation. While a checkout is open, only its payment
+// can update the subscription.
 func (s *Service) activateFromPayment(ctx context.Context, tx pgx.Tx, acct *accountState, txn paddle.Transaction, now time.Time) error {
 	if txn.SubscriptionID == "" {
 		return nil
@@ -291,16 +347,21 @@ func (s *Service) activateFromPayment(ctx context.Context, tx pgx.Tx, acct *acco
 			next.CurrentPeriodEnd = &end
 		}
 	}
+	if current.Status == SubscriptionPending && current.CheckoutTransactionID == txn.ID {
+		if err := reconcileCheckoutCancellation(ctx, tx, &next); err != nil {
+			return err
+		}
+	}
 	if err := saveSubscription(ctx, tx, acct.ID, next, txn.CustomerID, now); err != nil {
 		return err
 	}
-	if current.Status != SubscriptionActive {
+	if current.Status != next.Status {
 		s.logger.InfoContext(ctx, "billing_subscription_status_changed",
 			slog.String("billing_account_id", acct.ID),
 			slog.String("paddle_subscription_id", txn.SubscriptionID),
 			slog.String("paddle_transaction_id", txn.ID),
 			slog.String("from", string(current.Status)),
-			slog.String("to", string(SubscriptionActive)))
+			slog.String("to", string(next.Status)))
 	}
 	return nil
 }
@@ -483,19 +544,33 @@ type AccountClosure struct {
 }
 
 // CloseAccount runs the billing part of DeleteBillingAccount in tx, which
-// holds the billing account lock: it cancels the Paddle subscription at once
-// (or, for a first checkout that no payment has completed yet, the checkout
-// transaction), forfeits the remaining credit with EXPIRY entries, fails
-// queued automatic top-ups and turns automatic top-up off. A Paddle failure, or a 2xx answer
-// that does not confirm the cancellation, fails the deletion with unavailable
-// (or failed_precondition when Paddle rejects the cancellation), so the billing
-// account stays as it was. The caller can use the returned details after tx
-// commits.
+// holds the billing account lock. It returns failed_precondition if a
+// top-up awaits payment confirmation. It cancels the Paddle subscription
+// at once (or cancels the unpaid first checkout transaction), forfeits
+// remaining credit with EXPIRY entries, fails queued automatic top-ups
+// and turns automatic top-up off. A failed or unconfirmed cancellation
+// leaves the billing account unchanged and returns unavailable (or
+// failed_precondition when Paddle rejects the cancellation). The caller
+// can use the returned details after tx commits.
 func (s *Service) CloseAccount(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID string) (AccountClosure, error) {
 	now := s.timestamp()
 	acct, err := lockAccount(ctx, tx, accountID)
 	if err != nil {
 		return AccountClosure{}, err
+	}
+	// A charge runs outside the account lock. Keep the account open while
+	// the call is in flight or Paddle may still confirm the payment.
+	// After timeout, require recorded acceptance to keep deletion blocked.
+	var unsettled bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM top_ups
+		WHERE billing_account_id = $1 AND (
+			status IN ('charging', 'charged', 'unknown')
+			OR (status = 'failed' AND failure_reason = 'timed_out' AND provider_accept_time IS NOT NULL)
+		))`, accountID).Scan(&unsettled); err != nil {
+		return AccountClosure{}, fmt.Errorf("check unsettled top-ups: %w", err)
+	}
+	if unsettled {
+		return AccountClosure{}, failedPrecondition("a top-up payment is still awaiting confirmation")
 	}
 	sub, err := LoadSubscription(ctx, tx, accountID, true)
 	if err != nil {

@@ -264,23 +264,25 @@ func (h *harness) waitRejected(from int, id string, reason sandcrewv1.InputRejec
 // checkLog compares the event log with stdout: the same lines in the same
 // order, without credential_update, with consecutive sequence numbers and
 // log end offsets that match the byte offsets.
+//
+// The bridge can still be running and writing events. It appends each
+// event to the log and then writes it to stdout, so a read between the two
+// writes sees one more line in the log. checkLog compares until the two
+// outputs match; a missing, extra or reordered line does not go away and
+// fails the test at the deadline.
 func (h *harness) checkLog() {
 	h.t.Helper()
-	data, err := os.ReadFile(filepath.Join(h.stateDir, EventsFileName))
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	var stdoutLogged []string
-	for _, line := range strings.SplitAfter(h.stdout.String(), "\n") {
-		if line == "" || strings.Contains(line, `"credentialUpdate"`) {
-			continue
+	var stdoutLogged, logLines []string
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		stdoutLogged, logLines = h.loggedLines()
+		if slices.Equal(stdoutLogged, logLines) {
+			break
 		}
-		stdoutLogged = append(stdoutLogged, line)
-	}
-	logLines := strings.SplitAfter(string(data), "\n")
-	logLines = slices.DeleteFunc(logLines, func(s string) bool { return s == "" })
-	if !slices.Equal(stdoutLogged, logLines) {
-		h.t.Fatalf("stdout and event log differ:\nstdout: %q\nlog:    %q", stdoutLogged, logLines)
+		if time.Now().After(deadline) {
+			h.t.Fatalf("stdout and event log differ:\nstdout: %q\nlog:    %q", stdoutLogged, logLines)
+		}
+		time.Sleep(2 * time.Millisecond)
 	}
 	offset := 0
 	for i, line := range logLines {
@@ -299,6 +301,25 @@ func (h *harness) checkLog() {
 			h.t.Fatalf("line %d has no time", i)
 		}
 	}
+}
+
+// loggedLines returns the stdout lines without credential_update and the
+// event log lines.
+func (h *harness) loggedLines() (stdoutLogged, logLines []string) {
+	h.t.Helper()
+	data, err := os.ReadFile(filepath.Join(h.stateDir, EventsFileName))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	for _, line := range strings.SplitAfter(h.stdout.String(), "\n") {
+		if line == "" || strings.Contains(line, `"credentialUpdate"`) {
+			continue
+		}
+		stdoutLogged = append(stdoutLogged, line)
+	}
+	logLines = strings.SplitAfter(string(data), "\n")
+	logLines = slices.DeleteFunc(logLines, func(s string) bool { return s == "" })
+	return stdoutLogged, logLines
 }
 
 func inboxFiles(t *testing.T, stateDir string) []string {
@@ -1189,6 +1210,54 @@ func TestClosedAgentStdoutStopsPromptAdmission(t *testing.T) {
 	}
 	if !slices.Contains(inboxFiles(t, h.stateDir), laterID+".json") {
 		t.Fatal("the bridge removed the unaccepted prompt")
+	}
+	h.checkLog()
+}
+
+func TestClosedAgentStdinStopsPromptAdmission(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.agent.killDelay = 100 * time.Millisecond
+	h.run()
+	idle := h.waitIdle()
+	h.write(prompt("close stdin"))
+	h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
+	queued := h.write(prompt("queued before stdin closed"))
+	h.waitAccepted(idle, queued)
+	close(h.agent.release)
+
+	h.waitFor(idle, "ACP transport error", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetBridgeError().GetKind() == sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR
+	})
+	laterID := h.write(prompt("after stdin write failed"))
+	if code := h.wait(); code != ExitAgentExited {
+		t.Fatalf("bridge exit code %d, want %d", code, ExitAgentExited)
+	}
+	events := h.events()
+	var failures, exits, turnEnds int
+	for _, e := range events {
+		if e.GetBridgeError().GetKind() == sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR {
+			failures++
+		}
+		if e.GetAgentExited() != nil {
+			exits++
+		}
+		if e.GetTurnEnded() != nil {
+			turnEnds++
+		}
+		if e.GetInputAccepted().GetInputId() == laterID {
+			t.Fatal("the bridge accepted a prompt after the write failed")
+		}
+		if e.GetUserMessageChunk().GetContent().GetText() == "queued before stdin closed" {
+			t.Fatal("the bridge started a queued turn after the write failed")
+		}
+	}
+	if failures != 1 || exits != 1 || turnEnds != 1 || events[len(events)-1].GetAgentExited().GetSignal() != "killed" {
+		t.Fatalf("expected one protocol error, one ended turn, and one terminal exit: %v", kinds(events))
+	}
+	if files := inboxFiles(t, h.stateDir); !slices.Equal(files, []string{laterID + ".json"}) {
+		t.Fatalf("inbox files = %v, want only the unaccepted prompt", files)
 	}
 	h.checkLog()
 }

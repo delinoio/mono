@@ -21,9 +21,8 @@ export interface Auth {
   /** The Logto user ID (`sub`) of the signed-in user. */
   userId: string | undefined;
   /**
-   * Starts the sign-in redirect. It never rejects: the Logto SDK reports a
-   * failure before the redirect (for example an unreachable tenant) through
-   * `signInFailed`.
+   * Starts the sign-in redirect. The bridge reports a failure before the
+   * redirect through `signInFailed` and resolves this call.
    */
   signIn(): Promise<void>;
   /**
@@ -173,23 +172,10 @@ export function LogtoAuthProvider({
 }
 
 /**
- * One `signIn` call. `baseline` is the SDK error before the call, so that an
- * earlier error never counts as this attempt's failure. `failed` stays
- * `undefined` until the SDK call resolved and the SDK error state of that
- * render was compared with the baseline.
- */
-interface SignInAttempt {
-  baseline: unknown;
-  settled: boolean;
-  failed: boolean | undefined;
-}
-
-/**
  * Adapts the Logto SDK state to `Auth`. Exported for tests, which render it
  * inside a `LogtoProvider` with a fake client.
  */
 export function LogtoBridge({ children }: { children: ReactNode }) {
-  const logto = useLogto();
   const [userId, setUserId] = useState<string | undefined>();
   const [initialized, setInitialized] = useState(false);
   const {
@@ -197,30 +183,11 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
     isLoading: sdkLoading,
     getIdTokenClaims,
     getAccessToken,
-    error: sdkError,
-    signIn,
+    signInOrThrow,
     signOut,
-  } = logto;
-  // The SDK `signIn` never rejects. It stores a failure in the provider's
-  // `error` state, which the SDK never clears, and resolves. The bridge
-  // therefore compares that state with its value at the start of the attempt:
-  // a new error object that appears while the attempt runs is the failure of
-  // that attempt, and a token or callback error after the attempt settled is
-  // not. Each failure creates a new error object.
-  const sdkErrorRef = useRef(sdkError);
-  sdkErrorRef.current = sdkError;
+  } = useLogto();
   const attemptCount = useRef(0);
-  const [attempt, setAttempt] = useState<SignInAttempt | undefined>();
-  useEffect(() => {
-    // The SDK sets its error before the promise of `signIn` resolves, so the
-    // render that sees `settled` also sees the error of the attempt.
-    if (attempt?.settled && attempt.failed === undefined) {
-      setAttempt({
-        ...attempt,
-        failed: sdkError !== undefined && sdkError !== attempt.baseline,
-      });
-    }
-  }, [attempt, sdkError]);
+  const [signInFailed, setSignInFailed] = useState(false);
   // The SDK sets `isLoading` for every token request, not only while it
   // restores the session. The console unmounts its pages while `isLoading`
   // is true, so each page that requested a token unmounted itself, mounted
@@ -245,15 +212,18 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
       userId,
       signIn: async () => {
         const id = ++attemptCount.current;
-        const baseline = sdkErrorRef.current;
-        setAttempt({ baseline, settled: false, failed: undefined });
-        await signIn(window.location.origin + CALLBACK_PATH);
-        // A newer attempt replaced this one while it ran.
-        if (id === attemptCount.current) {
-          setAttempt({ baseline, settled: true, failed: undefined });
+        setSignInFailed(false);
+        try {
+          // The pinned SDK patch gives sign-in its own rejection. Remove it
+          // when the SDK exposes an operation-specific sign-in result.
+          await signInOrThrow(window.location.origin + CALLBACK_PATH);
+        } catch {
+          if (id === attemptCount.current) {
+            setSignInFailed(true);
+          }
         }
       },
-      signInFailed: attempt?.failed === true,
+      signInFailed,
       signOut: async () => {
         // A pending invitation secret must not outlive the session.
         pendingInvitation.clear();
@@ -267,8 +237,8 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
       initialized,
       isAuthenticated,
       userId,
-      attempt?.failed,
-      signIn,
+      signInFailed,
+      signInOrThrow,
       signOut,
       getAccessToken,
     ],

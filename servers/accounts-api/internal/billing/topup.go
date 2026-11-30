@@ -374,10 +374,10 @@ func (s *Service) failTopUp(ctx context.Context, tx pgx.Tx, observations *TxObse
 	if !t.open() {
 		return nil
 	}
-	// The previous release recorded acceptance of a charged manual top-up
-	// in update_time. Preserve that evidence before writing the timeout.
+	// Older releases recorded acceptance of a charged top-up in
+	// update_time. Preserve that evidence before writing the timeout.
 	if _, err := tx.Exec(ctx, `UPDATE top_ups SET status = 'failed', failure_reason = $2, update_time = $3,
-			provider_accept_time = CASE WHEN $2 = 'timed_out' AND kind = 'manual' AND status = 'charged'
+			provider_accept_time = CASE WHEN $2 = 'timed_out' AND status = 'charged'
 				THEN COALESCE(provider_accept_time, update_time) ELSE provider_accept_time END
 		WHERE top_up_id = $1`, topUpID, string(reason), now); err != nil {
 		return err
