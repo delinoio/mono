@@ -478,32 +478,25 @@ func TestServeWriteReceiveErrorRetainsStateLock(t *testing.T) { //nolint:paralle
 	requireWriteArtifacts(t, rig.srv, req, false)
 }
 
-func TestWriteSweepRetainsStateDirDuringConcurrentClose(t *testing.T) {
+func TestPeriodicWriteSweepRetainsStateDirDuringConcurrentClose(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, nil)
+	target := filepath.Join(t.TempDir(), "f")
+	h := newHarness(t, func(cfg *Config) { cfg.SweepInterval = 10 * time.Millisecond })
 	dir := h.srv.cfg.StateDir
-	target, req := startPartialWrite(t, h)
+	req := writePartialTo(t, h, target)
 	staging := tempPath(target, req.GetWriteId())
 	record := h.srv.writes.recordPath(req.GetWriteId())
-	h.clock.Advance(time.Hour)
 
 	entered := make(chan struct{})
 	resume := make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	defer release()
 	h.srv.writes.removeFile = func(path string) error {
 		close(entered)
 		<-resume
 		return os.Remove(path)
 	}
-	swept := make(chan struct{})
-	go func() {
-		defer close(swept)
-		h.srv.Sweep()
-	}()
-	release := sync.OnceFunc(func() { close(resume) })
-	t.Cleanup(func() {
-		release()
-		waitClosed(t, swept)
-	})
+	h.clock.Advance(time.Hour)
 	waitStarted(t, entered)
 
 	closed := make(chan struct{})
@@ -518,16 +511,16 @@ func TestWriteSweepRetainsStateDirDuringConcurrentClose(t *testing.T) {
 	waitClosed(t, closed)
 	requireStateDirBusy(t, dir)
 	release()
-	waitClosed(t, swept)
+	replacement := openReplacement(t, Config{StateDir: dir}, 10*time.Second)
 
 	for _, path := range []string{staging, record} {
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("expired staging file or recovery record %s: %v", path, err)
 		}
 	}
-	replacement := openReplacement(t, Config{StateDir: dir}, 0)
 	h.srv.Close()
 	requireStateDirBusy(t, replacement.cfg.StateDir)
+	t.Log("shutdown kept the state directory locked until the periodic write sweep finished")
 }
 
 func TestWriteCloseRejectsNewWork(t *testing.T) {
