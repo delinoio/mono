@@ -249,3 +249,44 @@ func TestControlEventsWiredToLeaseHolderCursor(t *testing.T) {
 		t.Fatalf("processed event after the retention: count %d, %v", n, err)
 	}
 }
+
+func TestSandboxTTLRetentionUsesExactLineageCutoff(t *testing.T) {
+	t.Parallel()
+	d := dbtest.New(t)
+	ctx := t.Context()
+	const org = "018f0000-0000-7000-8000-0000000000d1"
+	const device = "018f0000-0000-7000-8000-0000000000d2"
+	const id = "018f0000-0000-7000-8000-0000000000d3"
+	cutoff := time.Now().UTC().Truncate(time.Microsecond)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := d.Pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, 'org', $2)", org, cutoff)
+	exec(`INSERT INTO devices (device_id, organization_id, public_key, name, host_os, arch, agent_version, state, create_time)
+		VALUES ($1, $2, '\x00', 'host', 2, 2, '1.0.0', 1, $3)`, device, org, cutoff)
+	exec(`INSERT INTO sandboxes (sandbox_id, organization_id, device_id, agent_state, vcpu_count, memory_mib, disk_gib,
+		guest_os, host_os, arch, network_mode, idle_ttl_ms, max_ttl_ms, max_deadline, max_deadline_ns_remainder,
+		machine_lineage, created_by_kind, created_by_id, create_time, end_time)
+		VALUES ($1, $2, $3, 5, 1, 512, 1, 2, 2, 2, 1, 90000, 3600000, $4, 1, $1, 1, 'alice', $5, $5)`,
+		id, org, device, cutoff, cutoff.AddDate(0, 0, -31))
+
+	for _, tc := range []struct {
+		now  time.Time
+		want bool
+	}{
+		{cutoff, true},
+		{cutoff.Add(time.Nanosecond), false},
+	} {
+		janitor.RunOnce(ctx, d, testenv.Discard(), tc.now, nil)
+		var exists bool
+		if err := d.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM sandboxes WHERE sandbox_id = $1)", id).Scan(&exists); err != nil {
+			t.Fatal(err)
+		}
+		if exists != tc.want {
+			t.Fatalf("record exists at %v = %t, want %t", tc.now, exists, tc.want)
+		}
+	}
+}

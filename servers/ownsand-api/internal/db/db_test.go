@@ -1274,3 +1274,61 @@ func TestFlushReceiptMigrationKeepsUsageRows(t *testing.T) {
 		t.Fatal("a second receipt with the same batch ID was accepted")
 	}
 }
+
+func TestSandboxTTLMigrationKeepsLegacyDeadlines(t *testing.T) {
+	t.Parallel()
+	const previousVersion = 22
+	ctx := t.Context()
+	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, previousVersion))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	const org = "018f0000-0000-7000-8000-0000000000d1"
+	const device = "018f0000-0000-7000-8000-0000000000d2"
+	const before = "018f0000-0000-7000-8000-0000000000e1"
+	const after = "018f0000-0000-7000-8000-0000000000e2"
+	const oldInsert = `INSERT INTO sandboxes (sandbox_id, organization_id, device_id, agent_state, vcpu_count, memory_mib, disk_gib,
+		guest_os, host_os, arch, network_mode, idle_ttl_ms, max_ttl_ms, idle_ttl_ns, max_ttl_ns, idle_deadline, max_deadline, created_by_kind, created_by_id, create_time)
+		VALUES ($1, $2, $3, 2, 1, 512, 1, 1, 1, 1, 1, 90000, 3600500, 90000000000, 3600500000000, $4, $5, 1, 'alice', $6)`
+	created := time.Date(2026, 11, 29, 0, 0, 0, 123456000, time.UTC)
+	idle, maxDeadline := created.Add(90*time.Second), created.Add(3600500*time.Millisecond)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := d.Pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, 'org', $2)", org, created)
+	exec(insertInventoryDevice, device, org, int16(1))
+	exec(oldInsert, before, org, device, idle, maxDeadline, created)
+	if err := d.Migrate(ctx, testenv.Discard()); err != nil {
+		t.Fatal(err)
+	}
+	exec(oldInsert, after, org, device, idle, maxDeadline, created)
+	for _, id := range []string{before, after} {
+		var gotCreated, gotIdle, gotMax time.Time
+		var createdRemainder, idleRemainder, maxRemainder int16
+		if err := d.Pool.QueryRow(ctx, `SELECT create_time, create_time_ns_remainder, idle_deadline, idle_deadline_ns_remainder,
+			max_deadline, max_deadline_ns_remainder FROM sandboxes WHERE sandbox_id = $1`, id).
+			Scan(&gotCreated, &createdRemainder, &gotIdle, &idleRemainder, &gotMax, &maxRemainder); err != nil {
+			t.Fatal(err)
+		}
+		if !gotCreated.Equal(created) || !gotIdle.Equal(idle) || !gotMax.Equal(maxDeadline) ||
+			createdRemainder != 0 || idleRemainder != 0 || maxRemainder != 0 {
+			t.Fatalf("legacy sandbox %s changed its deadlines or gained a nanosecond remainder", id)
+		}
+	}
+
+	exec("UPDATE sandboxes SET idle_deadline_ns_remainder = 777 WHERE sandbox_id = $1", after)
+	// The old writer reports a deadline in the same microsecond. The old
+	// nanosecond remainder must not be attached to that report.
+	exec("UPDATE sandboxes SET idle_deadline = COALESCE($2, idle_deadline) WHERE sandbox_id = $1", after, idle)
+	var idleRemainder int16
+	if err := d.Pool.QueryRow(ctx, "SELECT idle_deadline_ns_remainder FROM sandboxes WHERE sandbox_id = $1", after).Scan(&idleRemainder); err != nil {
+		t.Fatal(err)
+	}
+	if idleRemainder != 0 {
+		t.Fatalf("legacy idle update kept nanosecond remainder %d", idleRemainder)
+	}
+}

@@ -116,10 +116,12 @@ func (s *Service) placementDevices(ctx context.Context, tx pgx.Tx, orgID string,
 		// run: a sandbox in an active stored state, or one that ended because
 		// its device was removed while the removal is unconfirmed, until its
 		// max_ttl deadline.
-		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sandboxes s WHERE s.machine_lineage = $1 AND s.max_deadline > $2 AND (
+		cutoff, cutoffRemainder := db.SplitTimestamp(s.now())
+		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sandboxes s WHERE s.machine_lineage = $1
+			AND (s.max_deadline, s.max_deadline_ns_remainder) > ($2, $3) AND (
 			s.agent_state IN (1, 2, 3, 4)
 			OR (s.end_reason IN (4, 5) AND EXISTS (SELECT 1 FROM devices d WHERE d.device_id = s.device_id AND d.state = 3))))`,
-			lineage, s.now()).Scan(&reserved)
+			lineage, cutoff, cutoffRemainder).Scan(&reserved)
 		if err != nil {
 			return nil, err
 		}
@@ -381,13 +383,18 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 		}
 		idle, maxTTL := m.GetIdleTtl().AsDuration(), m.GetMaxTtl().AsDuration()
 		createdAt := h.now()
+		createdTime, createdRemainder := db.SplitTimestamp(createdAt)
+		idleDeadline, idleRemainder := db.SplitTimestamp(createdAt.Add(idle))
+		maxDeadline, maxRemainder := db.SplitTimestamp(createdAt.Add(maxTTL))
 		if _, err := tx.Exec(ctx, `INSERT INTO sandboxes (sandbox_id, organization_id, device_id, agent_state, source_base_image, source_snapshot_id,
 			source_template_id, resolved_snapshot_id, vcpu_count, memory_mib, disk_gib, guest_os, host_os, arch, network_mode, labels,
-			idle_ttl_ms, max_ttl_ms, idle_ttl_ns, max_ttl_ns, idle_deadline, max_deadline, machine_lineage, created_by_kind, created_by_id, create_time)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)`,
+			idle_ttl_ms, max_ttl_ms, idle_ttl_ns, max_ttl_ns, idle_deadline, idle_deadline_ns_remainder, max_deadline, max_deadline_ns_remainder,
+			machine_lineage, created_by_kind, created_by_id, create_time, create_time_ns_remainder)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)`,
 			sandboxID, orgID, decision.DeviceID, int16(ownsandv1.SandboxState_SANDBOX_STATE_CREATING), base, srcSnapshot, srcTemplate, resolved,
 			sreq.VCPUCount, sreq.MemoryMiB, sreq.DiskGiB, int16(sreq.GuestOS), int16(hostOS), int16(arch), int16(network), labels,
-			idle.Milliseconds(), maxTTL.Milliseconds(), idle.Nanoseconds(), maxTTL.Nanoseconds(), createdAt.Add(idle), createdAt.Add(maxTTL), machine, int16(p.Kind), p.ID, createdAt); err != nil {
+			idle.Milliseconds(), maxTTL.Milliseconds(), idle.Nanoseconds(), maxTTL.Nanoseconds(), idleDeadline, idleRemainder, maxDeadline, maxRemainder,
+			machine, int16(p.Kind), p.ID, createdTime, createdRemainder); err != nil {
 			return err
 		}
 		tag, err := tx.Exec(ctx, `INSERT INTO sandbox_create_keys (organization_id, idempotency_key, request_sha256, sandbox_id, expire_time)
