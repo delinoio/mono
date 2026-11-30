@@ -53,7 +53,11 @@ export default {
           // The suite exercises the resolved development mode with an
           // inherited production NODE_ENV. The mock sign-in and transport
           // must both accept the padded flag.
-          env: { NODE_ENV: "production", PUBLIC_SANDCREW_MOCK_API: " true " },
+          env: {
+            NODE_ENV: "production",
+            PUBLIC_SANDCREW_MOCK_API: " true ",
+            PUBLIC_API_ORIGIN: "\u00a0https://api.example.test\u00a0",
+          },
           log: ".e2e/logs/app.log",
         },
       },

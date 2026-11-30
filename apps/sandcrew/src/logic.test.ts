@@ -29,7 +29,12 @@ import {
   MAX_AUTH_JSON_BYTES,
 } from "./components/credentials.tsx";
 import { canManageOrganization, visibleSections } from "./components/shell.tsx";
-import { AuthMode, readConsoleConfig, REQUIRED_API_SCOPE } from "./config.ts";
+import {
+  AuthMode,
+  DEFAULT_API_ORIGIN,
+  readConsoleConfig,
+  REQUIRED_API_SCOPE,
+} from "./config.ts";
 import { diffLines, DiffLineKind, MAX_DIFF_CELLS } from "./diff.ts";
 import { safeHref } from "./markdown.tsx";
 import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
@@ -84,13 +89,14 @@ describe("configuration", () => {
   test("requires the sandcrew:use scope and the SandCrew API origin", () => {
     const config = readConsoleConfig(
       {
-        PUBLIC_LOGTO_ENDPOINT: "https://auth.example.com",
+        PUBLIC_LOGTO_ENDPOINT: "\u00a0https://auth.example.com\u00a0",
         PUBLIC_LOGTO_APP_ID: "app",
         PUBLIC_LOGTO_SCOPES: "openid sandcrew:use",
       },
       { production: true },
     );
     expect(config.apiOrigin).toBe("https://sandcrew.api.delino.io");
+    expect(config.logto?.endpoint).toBe("https://auth.example.com");
     expect(config.logto?.scopes).toEqual([REQUIRED_API_SCOPE, "openid"]);
     expect(REQUIRED_API_SCOPE).toBe("sandcrew:use");
   });
@@ -110,13 +116,46 @@ describe("configuration", () => {
     ).toBe(AuthMode.Mock);
   });
 
-  test("rejects an origin with a path", () => {
+  test.each([
+    ["ASCII", " \tHTTPS://API.EXAMPLE.COM:443/\n "],
+    ["Unicode", "\u00a0HTTPS://API.EXAMPLE.COM:443/\u00a0"],
+  ])("trims %s whitespace before normalizing the API origin", (_, value) => {
+    expect(
+      readConsoleConfig({ PUBLIC_API_ORIGIN: value }, { production: true })
+        .apiOrigin,
+    ).toBe("https://api.example.com");
+  });
+
+  test.each([
+    ["empty", ""],
+    ["ASCII whitespace", " \t\r\n"],
+    ["Unicode whitespace", "\u00a0\u2003"],
+  ])("uses the default API origin for %s", (_, value) => {
+    expect(
+      readConsoleConfig({ PUBLIC_API_ORIGIN: value }, { production: true })
+        .apiOrigin,
+    ).toBe(DEFAULT_API_ORIGIN);
+  });
+
+  test.each([
+    ["ftp://api.example.com", "must use http or https"],
+    ["https://api.example.com/v1", "must be an origin"],
+    ["https://api.example.com/.", "must be an origin"],
+    ["https://api.example.com?", "must be an origin"],
+    ["https://api.example.com#", "must be an origin"],
+    ["https://api.example.com\\", "must be an origin"],
+    ["https:///api.example.com", "must be an origin"],
+    ["https://user:pass@api.example.com", "must not contain credentials"],
+    ["https://@api.example.com", "must use an authority without"],
+    ["https://api.\texample.com", "must use an authority without"],
+    ["https://api.\nexample.com", "must use an authority without"],
+  ])("rejects a padded API origin written as %j", (value, error) => {
     expect(() =>
       readConsoleConfig(
-        { PUBLIC_API_ORIGIN: "https://api.example.com/v1" },
-        { production: false },
+        { PUBLIC_API_ORIGIN: `\u00a0${value}\u00a0` },
+        { production: true },
       ),
-    ).toThrow("PUBLIC_API_ORIGIN must be an origin");
+    ).toThrow(`PUBLIC_API_ORIGIN ${error}`);
   });
 });
 
