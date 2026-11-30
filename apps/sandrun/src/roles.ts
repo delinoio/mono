@@ -70,16 +70,15 @@ export function canDeleteDevSession(
 }
 
 /**
- * Whether the caller may change the role of, or remove, another member. An
- * admin cannot change or remove the owner, and nobody changes their own
- * role here (leaving is a separate action).
+ * Whether the identified caller may change the role of, or remove, another
+ * member. The owner and the caller's own membership have no row actions.
  */
 export function canManageMember(
   callerRole: Role | undefined,
   callerUserId: string | undefined,
   target: { userId: string; role: Role },
 ): boolean {
-  if (!can(callerRole, Permission.ManageMembers)) return false;
+  if (!callerUserId || !can(callerRole, Permission.ManageMembers)) return false;
   if (target.userId === callerUserId) return false;
   return target.role !== Role.OWNER;
 }
