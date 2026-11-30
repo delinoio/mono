@@ -16,10 +16,10 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "delino-ui/button";
 import { Checkbox } from "delino-ui/checkbox";
-import { NumberInput } from "delino-ui/number-input";
+import { NumberInput, type NumberInputDraft } from "delino-ui/number-input";
 import { Select, SelectOption } from "delino-ui/select";
 import { toast } from "delino-ui/toast";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { invalidateServices } from "../api.ts";
 import { VendorCredentialSection } from "../components/credentials.tsx";
 import { useOrg } from "../components/shell.tsx";
@@ -82,34 +82,36 @@ const LIMITS = {
   maxDays: RETENTION_MAX_DAYS,
 };
 
+type DurationField = "pauseDelay" | "retentionDays";
+type InvalidDurationDrafts = Partial<Record<DurationField, boolean>>;
+
 /**
  * Validates a draft against the saved values. Returns the catalog keys of
- * field errors; an empty object means valid. An unchanged pause delay is
- * not checked: the control plane allows whole seconds (for example 90
- * seconds), which the form cannot enter but must keep.
+ * field errors. The control plane allows whole seconds, so an untouched
+ * pause delay can appear as a fraction and stay valid.
  */
 export function validateDraft(
   draft: SettingsDraft,
   saved: SettingsDraft,
-): {
-  pauseDelay?: MessageKey;
-  retentionDays?: MessageKey;
-} {
-  const errors: { pauseDelay?: MessageKey; retentionDays?: MessageKey } = {};
+  invalidDurations: InvalidDurationDrafts = {},
+): Partial<Record<DurationField, MessageKey>> {
+  const errors: Partial<Record<DurationField, MessageKey>> = {};
   const delay = draft.pauseDelayMinutes;
   if (
-    delay !== saved.pauseDelayMinutes &&
-    (delay === null ||
-      !Number.isInteger(delay) ||
-      delay < PAUSE_DELAY_MIN_MINUTES ||
-      delay > PAUSE_DELAY_MAX_MINUTES)
+    invalidDurations.pauseDelay ||
+    (delay !== saved.pauseDelayMinutes &&
+      (delay === null ||
+        !Number.isInteger(delay) ||
+        delay < PAUSE_DELAY_MIN_MINUTES ||
+        delay > PAUSE_DELAY_MAX_MINUTES))
   ) {
     errors.pauseDelay = "orgSettings.error.pauseDelay";
   }
   const days = draft.retentionDays;
   if (
     draft.retention === RetentionKind.Days &&
-    (days === null ||
+    (invalidDurations.retentionDays ||
+      days === null ||
       !Number.isInteger(days) ||
       days < RETENTION_MIN_DAYS ||
       days > RETENTION_MAX_DAYS)
@@ -141,13 +143,18 @@ function mergeDraft(
   saved: SettingsDraft,
   draft: SettingsDraft,
   incoming: SettingsDraft,
+  invalidDurations: InvalidDurationDrafts,
 ): SettingsDraft {
-  const retention = sameRetention(saved, draft) ? incoming : draft;
+  const retention =
+    !invalidDurations.retentionDays && sameRetention(saved, draft)
+      ? incoming
+      : draft;
   return {
     allowedRunnerProfileIds: sameProfiles(saved, draft)
       ? incoming.allowedRunnerProfileIds
       : draft.allowedRunnerProfileIds,
     pauseDelayMinutes:
+      !invalidDurations.pauseDelay &&
       saved.pauseDelayMinutes === draft.pauseDelayMinutes
         ? incoming.pauseDelayMinutes
         : draft.pauseDelayMinutes,
@@ -243,6 +250,8 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
   const { t, lang } = useI18n();
   const queryClient = useQueryClient();
   const profiles = useRunnerProfiles(organizationId);
+  const pauseDelayInput = useRef<NumberInputDraft>(null);
+  const retentionDaysInput = useRef<NumberInputDraft>(null);
   const [form, setForm] = useState(() => {
     const saved = draftFromSettings(settings);
     return {
@@ -250,26 +259,48 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
       updateTime: settings.updateTime,
       saved,
       draft: saved,
+      invalidDurations: { pauseDelay: false, retentionDays: false },
     };
   });
-  const { saved, draft } = form;
+  const { saved, draft, invalidDurations } = form;
   if (form.read !== settings) {
     if (isOlder(settings.updateTime, form.updateTime)) {
       setForm({ ...form, read: settings });
     } else {
       const incoming = draftFromSettings(settings);
       setForm({
+        ...form,
         read: settings,
         updateTime: settings.updateTime,
         saved: incoming,
-        draft: mergeDraft(saved, draft, incoming),
+        draft: mergeDraft(saved, draft, incoming, invalidDurations),
       });
     }
   }
   const setDraft = (edit: (draft: SettingsDraft) => SettingsDraft) =>
     setForm((current) => ({ ...current, draft: edit(current.draft) }));
   const [errors, setErrors] = useState<ReturnType<typeof validateDraft>>({});
-  const validation = validateDraft(draft, saved);
+  const validation = validateDraft(draft, saved, invalidDurations);
+  const setDurationDraftInvalid = (field: DurationField, invalid: boolean) => {
+    setForm((current) =>
+      current.invalidDurations[field] === invalid
+        ? current
+        : {
+            ...current,
+            invalidDurations: { ...current.invalidDurations, [field]: invalid },
+          },
+    );
+    setErrors((current) =>
+      current[field] === undefined
+        ? current
+        : { ...current, [field]: undefined },
+    );
+  };
+  const showDurationError = (field: DurationField) => {
+    const error = validation[field];
+    if (error !== undefined)
+      setErrors((current) => ({ ...current, [field]: error }));
+  };
   const update = useMutation(
     OrganizationService.method.updateOrganizationSettings,
     {
@@ -295,6 +326,11 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
     },
   );
   const change = settingsUpdate(saved, draft);
+  // The SDK can keep a typed draft without emitting a numeric change.
+  const hasChanges =
+    change !== undefined ||
+    invalidDurations.pauseDelay ||
+    invalidDurations.retentionDays;
   const formatNumber = new Intl.NumberFormat(lang).format;
   const saving = update.isPending;
 
@@ -356,6 +392,12 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
           incrementLabel={t("common.increase")}
           description={t("orgSettings.pauseDelayHelp")}
           value={draft.pauseDelayMinutes}
+          draftRef={pauseDelayInput}
+          validateDraftBounds
+          onDraftChange={(invalid) =>
+            setDurationDraftInvalid("pauseDelay", invalid)
+          }
+          onBlur={() => showDurationError("pauseDelay")}
           onValueChange={(v: number | null) => {
             setDraft((d) => ({ ...d, pauseDelayMinutes: v }));
             setErrors((e) => ({ ...e, pauseDelay: undefined }));
@@ -387,7 +429,7 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
                   ? RetentionKind.Unlimited
                   : RetentionKind.Days,
             }));
-            setErrors((e) => ({ ...e, retentionDays: undefined }));
+            setDurationDraftInvalid("retentionDays", false);
           }}
         >
           <SelectOption value={RetentionKind.Days}>
@@ -403,6 +445,12 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
             decrementLabel={t("common.decrease")}
             incrementLabel={t("common.increase")}
             value={draft.retentionDays}
+            draftRef={retentionDaysInput}
+            validateDraftBounds
+            onDraftChange={(invalid) =>
+              setDurationDraftInvalid("retentionDays", invalid)
+            }
+            onBlur={() => showDurationError("retentionDays")}
             onValueChange={(v: number | null) => {
               setDraft((d) => ({ ...d, retentionDays: v }));
               setErrors((e) => ({ ...e, retentionDays: undefined }));
@@ -421,7 +469,7 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
       </section>
       {update.error ? <ErrorNotice error={update.error} /> : null}
       <div className="form-actions">
-        <Button type="submit" disabled={change === undefined || saving}>
+        <Button type="submit" disabled={!hasChanges || saving}>
           {t("orgSettings.save")}
         </Button>
       </div>

@@ -2085,6 +2085,159 @@ describe("settings", () => {
     },
   );
 
+  test.each([
+    [
+      "Pause delay in minutes",
+      "1.5",
+      "Enter a whole number of minutes from 1 to 1,440.",
+      "7",
+      "pause_delay",
+      { pauseDelay: { seconds: 420n } },
+    ],
+    [
+      "Retention in days",
+      "366",
+      "Enter a whole number of days from 1 to 365.",
+      "17",
+      "paused_session_retention",
+      {
+        pausedSessionRetention: {
+          retention: { case: "duration", value: { seconds: 1_468_800n } },
+        },
+      },
+    ],
+  ] as const)(
+    "rejects an invalid draft in %s and saves the corrected value",
+    async (name, invalid, error, valid, path, settings) => {
+      const { transport, calls } = recording(createMockTransport());
+      renderConsole(`/orgs/${ACME}/settings/organization`, { transport });
+      const field = await screen.findByRole<HTMLInputElement>("textbox", {
+        name,
+      });
+      const save = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Save settings",
+      });
+      const updates = () =>
+        calls.filter((call) => call.method === "UpdateOrganizationSettings");
+
+      await act(async () => field.focus());
+      await type(field, invalid);
+      await act(async () => field.blur());
+      expect(field.value).toBe(invalid);
+      expect(await screen.findByText(error)).toBeTruthy();
+      await click(save);
+      expect(updates()).toHaveLength(0);
+
+      await type(field, valid);
+      await act(async () => fireEvent.blur(field));
+      expect(screen.queryByText(error)).toBeNull();
+      await click(save);
+      expect(updates()).toHaveLength(1);
+      expect(updates()[0]?.input).toMatchObject({
+        settings,
+        updateMask: { paths: [path] },
+      });
+      await waitFor(() => expect(save.disabled).toBe(true));
+    },
+  );
+
+  test("keeps a service-loaded fractional delay when saving another field", async () => {
+    const base = createMockTransport();
+    const service = createClient(OrganizationService, base);
+    await service.updateOrganizationSettings({
+      organizationId: ACME,
+      settings: { pauseDelay: { seconds: 90n } },
+      updateMask: { paths: ["pause_delay"] },
+    });
+    const { transport, calls } = recording(base);
+    renderConsole(`/orgs/${ACME}/settings/organization`, { transport });
+    const delay = await screen.findByRole<HTMLInputElement>("textbox", {
+      name: "Pause delay in minutes",
+    });
+    const save = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Save settings",
+    });
+    await act(async () => {
+      delay.focus();
+      delay.blur();
+    });
+    expect(delay.value).toBe("1.5");
+    expect(save.disabled).toBe(true);
+
+    const days = await screen.findByRole("textbox", {
+      name: "Retention in days",
+    });
+    await type(days, "17");
+    await click(save);
+    const update = calls.find(
+      (call) => call.method === "UpdateOrganizationSettings",
+    );
+    expect(update?.input).toMatchObject({
+      updateMask: { paths: ["paused_session_retention"] },
+    });
+    const { settings } = await service.getOrganizationSettings({
+      organizationId: ACME,
+    });
+    expect(settings?.pauseDelay?.seconds).toBe(90n);
+    await waitFor(() => expect(days).toHaveProperty("disabled", false));
+    expect(delay.value).toBe("1.5");
+
+    // Retyping the same fraction is an edit, even if the numeric value matches.
+    await act(async () => delay.focus());
+    await type(delay, "1.5");
+    await act(async () => delay.blur());
+    expect(
+      screen.getByText("Enter a whole number of minutes from 1 to 1,440."),
+    ).toBeTruthy();
+    // A step out of the fraction clears the error and can be saved.
+    await click(screen.getAllByRole("button", { name: "Increase" })[0]!);
+    expect(
+      screen.queryByText("Enter a whole number of minutes from 1 to 1,440."),
+    ).toBeNull();
+    expect(Number.isInteger(Number(delay.value))).toBe(true);
+  });
+
+  test("keeps uncommitted retention text when the saved value refreshes", async () => {
+    const base = createMockTransport();
+    const service = createClient(OrganizationService, base);
+    const { transport, calls } = recording(base);
+    const queryClient = testQueryClient();
+    renderConsole(`/orgs/${ACME}/settings/organization`, {
+      transport,
+      queryClient,
+    });
+    const days = await screen.findByRole<HTMLInputElement>("textbox", {
+      name: "Retention in days",
+    });
+    const save = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Save settings",
+    });
+    const error = "Enter a whole number of days from 1 to 365.";
+    await act(async () => days.focus());
+    await type(days, "366");
+    await act(async () => days.blur());
+
+    await service.updateOrganizationSettings({
+      organizationId: ACME,
+      settings: {
+        pausedSessionRetention: {
+          retention: { case: "duration", value: { seconds: 40n * 86_400n } },
+        },
+      },
+      updateMask: { paths: ["paused_session_retention"] },
+    });
+    await act(async () => invalidateServices(queryClient, OrganizationService));
+    expect(days.value).toBe("366");
+    expect(screen.getByText(error)).toBeTruthy();
+
+    await type(days, "40");
+    expect(screen.queryByText(error)).toBeNull();
+    expect(save.disabled).toBe(true);
+    expect(
+      calls.some((call) => call.method === "UpdateOrganizationSettings"),
+    ).toBe(false);
+  });
+
   test("merges settings from another admin without losing the draft", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     const otherAdmin = createClient(OrganizationService, base);
