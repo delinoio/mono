@@ -19,6 +19,8 @@ import {
   ConfigOptionCategory,
   PermissionOptionKind,
   PermissionOutcome,
+  type PermissionRequest,
+  PermissionRequestSchema,
   PlanEntryPriority,
   PlanEntryStatus,
   StopReason,
@@ -145,6 +147,8 @@ export interface MockTransportOptions {
   vapidPublicKey?: () => string | null;
   /** The delay of each simulated agent step. Default 400 ms. */
   agentStepMs?: number;
+  /** Starts the seeded session paused while its permission is pending. */
+  pauseSeededPermission?: boolean;
   /** Fails the first ListSessions call with `unavailable`. */
   failFirstSessionList?: boolean;
   /** Fails ListOrganizations when the fixture supplies an error code. */
@@ -153,6 +157,8 @@ export interface MockTransportOptions {
   failWatchSessions?: () => Code | undefined;
   /** Fails GetAgentOptions while the browser test holds the failure. */
   failAgentOptions?: () => boolean;
+  /** Simulates an administrator disallowing a profile outside the current page. */
+  disallowedRunnerProfile?: () => string | null;
   /** Simulates a secret removed outside the current page. */
   removedSessionSecret?: () => string | null;
   /** Simulates a lost SendMessage response after the mock accepts the input. */
@@ -179,7 +185,7 @@ interface OrgState {
 
 interface MockTurn {
   ended?: true;
-  permission?: { requestId: string; toolCallId: string };
+  permission?: PermissionRequest;
 }
 
 interface SessionRecord {
@@ -532,7 +538,27 @@ export function createMockTransport(
     },
   });
 
-  const seededPermission = { requestId: "perm-2", toolCallId: "tool-3" };
+  const seededPermission = create(PermissionRequestSchema, {
+    permissionRequestId: "perm-2",
+    toolCallId: "tool-3",
+    options: [
+      {
+        optionId: "allow",
+        name: "Allow once",
+        kind: PermissionOptionKind.ALLOW_ONCE,
+      },
+      {
+        optionId: "always",
+        name: "Always allow",
+        kind: PermissionOptionKind.ALLOW_ALWAYS,
+      },
+      {
+        optionId: "reject",
+        name: "Reject",
+        kind: PermissionOptionKind.REJECT_ONCE,
+      },
+    ],
+  });
   const activeSession = addSession(
     {
       sessionId: MOCK_IDS.activeSession,
@@ -541,7 +567,9 @@ export function createMockTransport(
       label: "Fix the flaky upload test",
       vendor: AgentVendor.CLAUDE_CODE,
       runnerProfileId: MOCK_IDS.linuxProfile,
-      state: SessionState.WAITING_FOR_INPUT,
+      state: options.pauseSeededPermission
+        ? SessionState.PAUSED
+        : SessionState.WAITING_FOR_INPUT,
       permissionMode: PermissionMode.ASK,
       agent: create(AgentInfoSchema, {
         agentVersion: "2.1.0",
@@ -781,27 +809,7 @@ export function createMockTransport(
       },
       {
         case: "permissionRequest",
-        value: {
-          permissionRequestId: seededPermission.requestId,
-          toolCallId: seededPermission.toolCallId,
-          options: [
-            {
-              optionId: "allow",
-              name: "Allow once",
-              kind: PermissionOptionKind.ALLOW_ONCE,
-            },
-            {
-              optionId: "always",
-              name: "Always allow",
-              kind: PermissionOptionKind.ALLOW_ALWAYS,
-            },
-            {
-              optionId: "reject",
-              name: "Reject",
-              kind: PermissionOptionKind.REJECT_ONCE,
-            },
-          ],
-        },
+        value: seededPermission,
       },
       {
         case: "sessionState",
@@ -812,7 +820,10 @@ export function createMockTransport(
 
   const seededTurn = { permission: seededPermission };
   activeSession.activeTurn = seededTurn;
-  activeSession.permissionTurns.set(seededPermission.requestId, seededTurn);
+  activeSession.permissionTurns.set(
+    seededPermission.permissionRequestId,
+    seededTurn,
+  );
 
   addSession(
     {
@@ -985,15 +996,17 @@ export function createMockTransport(
     session.ownerUserId === MOCK_USER
       ? session
       : create(SessionSchema, { ...session, agent: undefined });
-  const profilesOf = (org: OrgState): RunnerProfile[] =>
-    org.profiles.map((p) =>
+  const profilesOf = (org: OrgState): RunnerProfile[] => {
+    const disallowedId = options.disallowedRunnerProfile?.();
+    return org.profiles.map((p) =>
       create(RunnerProfileSchema, {
         ...p,
-        allowed: org.settings.allowedRunnerProfileIds.includes(
-          p.runnerProfileId,
-        ),
+        allowed:
+          p.runnerProfileId !== disallowedId &&
+          org.settings.allowedRunnerProfileIds.includes(p.runnerProfileId),
       }),
     );
+  };
   const requireText = (value: string, field: string) => {
     if (value.trim() === "") {
       throw new ConnectError(`${field} is empty`, Code.InvalidArgument);
@@ -1029,7 +1042,22 @@ export function createMockTransport(
     if (/permission/i.test(prompt)) {
       const toolCallId = `tool-${uuidV7()}`;
       const permissionRequestId = `perm-${uuidV7()}`;
-      turn.permission = { requestId: permissionRequestId, toolCallId };
+      turn.permission = create(PermissionRequestSchema, {
+        permissionRequestId,
+        toolCallId,
+        options: [
+          {
+            optionId: "allow",
+            name: "Allow once",
+            kind: PermissionOptionKind.ALLOW_ONCE,
+          },
+          {
+            optionId: "reject",
+            name: "Reject",
+            kind: PermissionOptionKind.REJECT_ONCE,
+          },
+        ],
+      });
       record.permissionTurns.set(permissionRequestId, turn);
       append(record, {
         case: "toolCall",
@@ -1043,22 +1071,7 @@ export function createMockTransport(
       });
       append(record, {
         case: "permissionRequest",
-        value: {
-          permissionRequestId,
-          toolCallId,
-          options: [
-            {
-              optionId: "allow",
-              name: "Allow once",
-              kind: PermissionOptionKind.ALLOW_ONCE,
-            },
-            {
-              optionId: "reject",
-              name: "Reject",
-              kind: PermissionOptionKind.REJECT_ONCE,
-            },
-          ],
-        },
+        value: turn.permission,
       });
       if (record.session.permissionMode === PermissionMode.AUTO_APPROVE) {
         await finishPermission(record, turn, "allow", true);
@@ -1092,11 +1105,11 @@ export function createMockTransport(
     const isCurrent = record.activeTurn === turn;
     if (isCurrent) record.activeTurn = undefined;
     if (turn.permission !== undefined) {
-      record.permissionTurns.delete(turn.permission.requestId);
+      record.permissionTurns.delete(turn.permission.permissionRequestId);
       append(record, {
         case: "permissionResponse",
         value: {
-          permissionRequestId: turn.permission.requestId,
+          permissionRequestId: turn.permission.permissionRequestId,
           outcome: PermissionOutcome.CANCELLED,
         },
       });
@@ -1122,7 +1135,7 @@ export function createMockTransport(
     autoApproved: boolean,
   ) => {
     if (!isOpenTurn(record, turn) || turn.permission === undefined) return;
-    const { requestId: permissionRequestId, toolCallId } = turn.permission;
+    const { permissionRequestId, toolCallId } = turn.permission;
     turn.permission = undefined;
     record.permissionTurns.delete(permissionRequestId);
     if (!autoApproved) record.activeTurn = turn;
@@ -1815,10 +1828,20 @@ export function createMockTransport(
         const record = ownSession(req.organizationId, req.sessionId);
         requireNotEnded(record);
         const turn = record.permissionTurns.get(req.permissionRequestId);
-        if (turn === undefined) {
+        if (turn?.permission === undefined) {
           throw new ConnectError(
             "the permission request is not pending",
             Code.FailedPrecondition,
+          );
+        }
+        if (
+          !turn.permission.options.some(
+            ({ optionId }) => optionId === req.optionId,
+          )
+        ) {
+          throw new ConnectError(
+            "the option was not offered for this permission request",
+            Code.InvalidArgument,
           );
         }
         const answer = () =>

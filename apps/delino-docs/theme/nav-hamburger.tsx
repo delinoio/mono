@@ -162,7 +162,7 @@ function MediumNav({ label }: { label: string }) {
         <div className="rp-nav-menu__others-mobile__container rp-nav-hamburger__md__hover-group">
           <NavScreenAppearance />
           <NavVersions />
-          <NavScreenLangs />
+          {open && <NavScreenLangs />}
           <NavScreenDivider />
           <SocialLinks />
         </div>

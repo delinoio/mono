@@ -797,7 +797,7 @@ func checkFakeListPages(t *testing.T, f *githubfake.Fake, path, token, listKey s
 	}
 }
 
-func TestFailedDeliveries(t *testing.T) {
+func TestListDeliveries(t *testing.T) {
 	now := time.Now()
 	c, f, _ := newClient(t)
 	f.TargetClient = f.Server.Client()
@@ -805,7 +805,7 @@ func TestFailedDeliveries(t *testing.T) {
 	for i := 0; i < 250; i++ {
 		f.Send("workflow_job", map[string]int{"i": i})
 	}
-	list, err := c.FailedDeliveries(context.Background(), now.Add(-time.Hour))
+	list, err := c.ListDeliveries(context.Background(), now.Add(-time.Hour))
 	if err != nil || len(list) != 250 || f.Calls("list_hook_deliveries") != 3 {
 		t.Fatalf("list = %d, %v, calls %d", len(list), err, f.Calls("list_hook_deliveries"))
 	}
@@ -820,7 +820,7 @@ func TestFailedDeliveries(t *testing.T) {
 	}
 }
 
-func TestFailedDeliveriesBeyondPage100(t *testing.T) {
+func TestListDeliveriesBeyondPage100(t *testing.T) {
 	since := time.Date(2026, time.November, 24, 0, 0, 0, 0, time.UTC)
 	now := since
 	f := githubfake.New(func() time.Time { return now })
@@ -833,7 +833,7 @@ func TestFailedDeliveriesBeyondPage100(t *testing.T) {
 		f.SendLost("workflow_job", nil)
 	}
 
-	list, err := c.FailedDeliveries(t.Context(), since)
+	list, err := c.ListDeliveries(t.Context(), since)
 	if err != nil || len(list) != 10_001 || f.Calls("list_hook_deliveries") != 101 {
 		t.Fatalf("list = %d deliveries, %v, %d page requests", len(list), err, f.Calls("list_hook_deliveries"))
 	}
@@ -842,7 +842,7 @@ func TestFailedDeliveriesBeyondPage100(t *testing.T) {
 	}
 }
 
-func TestFailedDeliveriesPagination(t *testing.T) {
+func TestListDeliveriesPagination(t *testing.T) {
 	since := time.Date(2026, time.November, 24, 0, 0, 0, 0, time.UTC)
 	f := githubfake.New(nil)
 	t.Cleanup(f.Server.Close)
@@ -897,7 +897,7 @@ func TestFailedDeliveriesPagination(t *testing.T) {
 				} else {
 					switch tt.name {
 					case "cycle":
-						next = "per_page=100&status=failure"
+						next = "per_page=100"
 					case "http error":
 						http.Error(w, "listing failed", http.StatusBadGateway)
 						return
@@ -918,7 +918,7 @@ func TestFailedDeliveriesPagination(t *testing.T) {
 			cfg := f.Config()
 			cfg.APIOrigin = upstream.URL
 			c := githubapi.New(cfg, upstream.Client(), slog.New(slog.DiscardHandler), nil)
-			list, err := c.FailedDeliveries(ctx, since)
+			list, err := c.ListDeliveries(ctx, since)
 
 			switch tt.name {
 			case "cycle":

@@ -135,3 +135,23 @@ func TestExecHelperExitsAtDeadline(t *testing.T) {
 		t.Fatalf("helper exited after %v, before its %v deadline", elapsed, lifetime)
 	}
 }
+
+func TestExecHelpersIgnoreRunnerEnvironment(t *testing.T) {
+	t.Parallel()
+	stopFile := filepath.Join(t.TempDir(), "stale-stop")
+	if err := os.WriteFile(stopFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0],
+		"-test.run=^(TestExecTimeoutKillsLiveChild|TestExecNoTimeoutWhenDescendantHoldsPipeAfterExit|"+
+			"TestExecNoKillWhenCommandEndsBeforeTimeout|TestExecHelperExitsAtDeadline|TestProcessExited)$")
+	cmd.Env = append(os.Environ(), helperLifetimeEnv+"=1ms", helperStopFileEnv+"="+stopFile)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("exec fixtures failed with inherited helper settings: %v\n%s", err, output)
+	}
+	if _, err := os.Stat(stopFile + ".ack"); !os.IsNotExist(err) {
+		t.Fatalf("expected no acknowledgment of the inherited stop file, stat error: %v", err)
+	}
+}

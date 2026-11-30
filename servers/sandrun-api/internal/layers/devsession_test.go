@@ -286,11 +286,16 @@ func TestDevSessionEnds(t *testing.T) {
 	// the sandbox and returns the session to the queue; the third one fails it.
 	windowsProfile := devProfileProto("windows-dev", 0, 0)
 	windowsProfile.GuestOs = sandrunv1.GuestOs_GUEST_OS_WINDOWS
-	windowsProfile.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: windowsProfile.GuestOs}
+	w.useFakeWindowsTemplate(windowsProfile)
 	windowsProfile.WorkspacePath = `C:\work`
 	windowsProfileID := w.createProfile(t, windowsProfile)
+	preparing := make(chan struct{}, 1)
 	failPreparation := make(chan struct{})
 	w.fake.SetExec(func(ctx context.Context, sandboxID string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
+		select {
+		case preparing <- struct{}{}:
+		default:
+		}
 		select {
 		case <-failPreparation:
 		case <-ctx.Done():
@@ -309,6 +314,15 @@ func TestDevSessionEnds(t *testing.T) {
 	}
 	originalQueueTime := s.GetQueuedAt().AsTime()
 	w.waitState(t, s.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_STARTING)
+	// The session is STARTING while its runner is still CREATING. Advance the
+	// clock only after preparation began: the test start timeout is one
+	// minute, so a CREATING runner would fail with sandbox_start_timeout
+	// instead of prepare_failed.
+	select {
+	case <-preparing:
+	case <-time.After(15 * time.Second):
+		t.Fatal("timed out waiting for the first workspace preparation")
+	}
 	// Hold off the next sandbox so the first requeue stays observable.
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
 		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("full"))
@@ -1135,7 +1149,7 @@ func TestDevSessionWindowsUNCPaths(t *testing.T) {
 	const workspace = `C:\work`
 	profile := devProfileProto("windows-dev", 0, 0)
 	profile.GuestOs = sandrunv1.GuestOs_GUEST_OS_WINDOWS
-	profile.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: profile.GuestOs}
+	w.useFakeWindowsTemplate(profile)
 	profile.WorkspacePath = workspace
 	owner := w.env.User(w.org.Member)
 	session := w.createSession(t, owner, w.createProfile(t, profile))

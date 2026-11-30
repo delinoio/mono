@@ -339,6 +339,114 @@ describe("mock agent version policy", () => {
   );
 });
 
+describe("mock device limit updates", () => {
+  const request = {
+    organizationId: MOCK_IDS.acme,
+    deviceId: MOCK_IDS.buildBox,
+  };
+  const limits = { vcpuCount: 0, memoryMib: 0n, diskGib: 0n };
+
+  test.each([
+    { field: "vcpu_count", limits: { memoryMib: 0n, diskGib: 0n } },
+    { field: "memory_mib", limits: { vcpuCount: 0, diskGib: 0n } },
+    { field: "disk_gib", limits: { vcpuCount: 0, memoryMib: 0n } },
+  ])(
+    "requires explicit $field in preservation mode",
+    async ({ field, limits }) => {
+      const client = createClient(DeviceService, createMockTransport());
+      await expect(
+        client.replaceDeviceLimits({
+          ...request,
+          limits,
+          preserveVcpuOvercommit: true,
+        }),
+      ).rejects.toMatchObject({
+        code: Code.InvalidArgument,
+        rawMessage: `limits.${field} is required`,
+      });
+    },
+  );
+
+  test.each([0, 150])(
+    "rejects an explicit percentage of %i in preservation mode",
+    async (percent) => {
+      const client = createClient(DeviceService, createMockTransport());
+      const before = await client.getDevice(request);
+      await expect(
+        client.replaceDeviceLimits({
+          ...request,
+          limits: { ...limits, vcpuOvercommitPercent: percent },
+          preserveVcpuOvercommit: true,
+        }),
+      ).rejects.toMatchObject({
+        code: Code.InvalidArgument,
+        rawMessage:
+          "limits.vcpu_overcommit_percent must be omitted when preserve_vcpu_overcommit is true",
+      });
+      expect(await client.getDevice(request)).toEqual(before);
+    },
+  );
+
+  test("preserves the latest percentage and accepts explicit zero capacities", async () => {
+    const client = createClient(DeviceService, createMockTransport());
+    await expect(
+      client.replaceDeviceLimits({ ...request, limits }),
+    ).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: "limits.vcpu_overcommit_percent is required",
+    });
+    // The legacy request treats omitted capacities as zero.
+    await expect(
+      client.updateDeviceLimits({
+        ...request,
+        limits: { vcpuOvercommitPercent: 400 },
+      }),
+    ).resolves.toMatchObject({
+      device: {
+        limits: { ...limits, vcpuOvercommitPercent: 400 },
+        effectiveVcpuLimit: 0,
+        effectiveVcpuLimitCount: 0n,
+      },
+    });
+    const { device } = await client.replaceDeviceLimits({
+      ...request,
+      limits: { ...limits, vcpuCount: 536870912 },
+      preserveVcpuOvercommit: true,
+    });
+    expect(device).toMatchObject({
+      limits: {
+        vcpuCount: 536870912,
+        memoryMib: 0n,
+        diskGib: 0n,
+        vcpuOvercommitPercent: 400,
+      },
+      effectiveVcpuLimit: 2147483647,
+      effectiveVcpuLimitCount: 2147483648n,
+    });
+    expect((await client.getDevice(request)).device).toEqual(device);
+
+    await expect(
+      client.replaceDeviceLimits({
+        ...request,
+        limits,
+        preserveVcpuOvercommit: true,
+      }),
+    ).resolves.toMatchObject({
+      device: { limits: { ...limits, vcpuOvercommitPercent: 400 } },
+    });
+  });
+
+  test("requires admin permission before validating a preservation request", async () => {
+    const client = createClient(
+      DeviceService,
+      createMockTransport({ userId: "user-member-ada" }),
+    );
+    await expect(
+      client.replaceDeviceLimits({ ...request, preserveVcpuOvercommit: true }),
+    ).rejects.toMatchObject({ code: Code.PermissionDenied });
+  });
+});
+
 describe("mock device list", () => {
   const organizationId = MOCK_IDS.acme;
   const removalTime = Date.UTC(2026, 0, 1);

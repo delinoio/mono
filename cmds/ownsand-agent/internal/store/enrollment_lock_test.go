@@ -272,6 +272,7 @@ func TestEnrollmentLockAcrossProcesses(t *testing.T) {
 }
 
 func TestImageBuildLockAcrossProcesses(t *testing.T) {
+	requireTrustedProcess(t)
 	dir := filepath.Join(t.TempDir(), "fresh")
 	release := holdEnrollmentInChild(t, dir, "yes")
 	s := openStore(t, dir)

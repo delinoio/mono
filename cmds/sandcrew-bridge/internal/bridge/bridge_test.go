@@ -264,23 +264,25 @@ func (h *harness) waitRejected(from int, id string, reason sandcrewv1.InputRejec
 // checkLog compares the event log with stdout: the same lines in the same
 // order, without credential_update, with consecutive sequence numbers and
 // log end offsets that match the byte offsets.
+//
+// The bridge can still be running and writing events. It appends each
+// event to the log and then writes it to stdout, so a read between the two
+// writes sees one more line in the log. checkLog compares until the two
+// outputs match; a missing, extra or reordered line does not go away and
+// fails the test at the deadline.
 func (h *harness) checkLog() {
 	h.t.Helper()
-	data, err := os.ReadFile(filepath.Join(h.stateDir, EventsFileName))
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	var stdoutLogged []string
-	for _, line := range strings.SplitAfter(h.stdout.String(), "\n") {
-		if line == "" || strings.Contains(line, `"credentialUpdate"`) {
-			continue
+	var stdoutLogged, logLines []string
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		stdoutLogged, logLines = h.loggedLines()
+		if slices.Equal(stdoutLogged, logLines) {
+			break
 		}
-		stdoutLogged = append(stdoutLogged, line)
-	}
-	logLines := strings.SplitAfter(string(data), "\n")
-	logLines = slices.DeleteFunc(logLines, func(s string) bool { return s == "" })
-	if !slices.Equal(stdoutLogged, logLines) {
-		h.t.Fatalf("stdout and event log differ:\nstdout: %q\nlog:    %q", stdoutLogged, logLines)
+		if time.Now().After(deadline) {
+			h.t.Fatalf("stdout and event log differ:\nstdout: %q\nlog:    %q", stdoutLogged, logLines)
+		}
+		time.Sleep(2 * time.Millisecond)
 	}
 	offset := 0
 	for i, line := range logLines {
@@ -299,6 +301,25 @@ func (h *harness) checkLog() {
 			h.t.Fatalf("line %d has no time", i)
 		}
 	}
+}
+
+// loggedLines returns the stdout lines without credential_update and the
+// event log lines.
+func (h *harness) loggedLines() (stdoutLogged, logLines []string) {
+	h.t.Helper()
+	data, err := os.ReadFile(filepath.Join(h.stateDir, EventsFileName))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	for _, line := range strings.SplitAfter(h.stdout.String(), "\n") {
+		if line == "" || strings.Contains(line, `"credentialUpdate"`) {
+			continue
+		}
+		stdoutLogged = append(stdoutLogged, line)
+	}
+	logLines = strings.SplitAfter(string(data), "\n")
+	logLines = slices.DeleteFunc(logLines, func(s string) bool { return s == "" })
+	return stdoutLogged, logLines
 }
 
 func inboxFiles(t *testing.T, stateDir string) []string {
@@ -1193,6 +1214,54 @@ func TestClosedAgentStdoutStopsPromptAdmission(t *testing.T) {
 	h.checkLog()
 }
 
+func TestClosedAgentStdinStopsPromptAdmission(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.agent.killDelay = 100 * time.Millisecond
+	h.run()
+	idle := h.waitIdle()
+	h.write(prompt("close stdin"))
+	h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
+	queued := h.write(prompt("queued before stdin closed"))
+	h.waitAccepted(idle, queued)
+	close(h.agent.release)
+
+	h.waitFor(idle, "ACP transport error", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetBridgeError().GetKind() == sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR
+	})
+	laterID := h.write(prompt("after stdin write failed"))
+	if code := h.wait(); code != ExitAgentExited {
+		t.Fatalf("bridge exit code %d, want %d", code, ExitAgentExited)
+	}
+	events := h.events()
+	var failures, exits, turnEnds int
+	for _, e := range events {
+		if e.GetBridgeError().GetKind() == sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR {
+			failures++
+		}
+		if e.GetAgentExited() != nil {
+			exits++
+		}
+		if e.GetTurnEnded() != nil {
+			turnEnds++
+		}
+		if e.GetInputAccepted().GetInputId() == laterID {
+			t.Fatal("the bridge accepted a prompt after the write failed")
+		}
+		if e.GetUserMessageChunk().GetContent().GetText() == "queued before stdin closed" {
+			t.Fatal("the bridge started a queued turn after the write failed")
+		}
+	}
+	if failures != 1 || exits != 1 || turnEnds != 1 || events[len(events)-1].GetAgentExited().GetSignal() != "killed" {
+		t.Fatalf("expected one protocol error, one ended turn, and one terminal exit: %v", kinds(events))
+	}
+	if files := inboxFiles(t, h.stateDir); !slices.Equal(files, []string{laterID + ".json"}) {
+		t.Fatalf("inbox files = %v, want only the unaccepted prompt", files)
+	}
+	h.checkLog()
+}
+
 func TestAgentExitEndsTheBridge(t *testing.T) {
 	t.Parallel()
 
@@ -1217,6 +1286,60 @@ func TestAgentExitEndsTheBridge(t *testing.T) {
 	}
 	if exited != len(h.events())-1 {
 		t.Fatalf("agent_exited is not the last event: %v", kinds(h.events()))
+	}
+	h.checkLog()
+}
+
+type heldGroupShutdown struct {
+	agent.Process
+	started chan struct{}
+	done    <-chan struct{}
+}
+
+func (p heldGroupShutdown) Kill() <-chan struct{} {
+	p.Process.Kill()
+	close(p.started)
+	return p.done
+}
+
+func TestBridgeWaitsForGroupShutdownAfterAdapterExit(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	started, done := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(done) })
+	defer release()
+	h.cfg.StartAgent = func(_ context.Context, launch Launch) (agent.Agent, error) {
+		process := heldGroupShutdown{Process: h.agent, started: started, done: done}
+		return agent.NewACPAgent(process, agent.ACPOptions{Handler: launch.Handler}), nil
+	}
+	h.run()
+	idle := h.waitIdle()
+	h.write(prompt("exit"))
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("group shutdown did not start after adapter exit")
+	}
+	select {
+	case code := <-h.done:
+		h.done <- code
+		t.Fatal("the bridge returned before group shutdown completed")
+	case <-time.After(50 * time.Millisecond):
+	}
+	for _, event := range h.events()[idle:] {
+		if event.GetAgentExited() != nil {
+			t.Fatal("the bridge reported the adapter exit before group shutdown completed")
+		}
+	}
+
+	release()
+	if code := h.wait(); code != ExitAgentExited {
+		t.Fatalf("bridge exit code = %d, want %d", code, ExitAgentExited)
+	}
+	events := h.events()
+	if exit := events[len(events)-1].GetAgentExited(); exit == nil || exit.GetExitCode() != 7 {
+		t.Fatalf("expected final agent_exited with adapter exit code 7: %v", kinds(events))
 	}
 	h.checkLog()
 }
@@ -1804,6 +1927,8 @@ func codexAuthJSON(h *harness, start *sandcrewv1.BridgeStartConfig) {
 
 func TestCodexAuthJSONChangesProduceCredentialUpdates(t *testing.T) {
 	h := newHarness(t, codexAuthJSON)
+	var diagnostics syncBuffer
+	h.cfg.Logger = slog.New(slog.NewJSONHandler(&diagnostics, nil))
 	h.agent.modes = []string{"read-only", "workspace-write", "agent", "agent-full-access"}
 	h.agent.currentMode = "agent"
 	h.run()
@@ -1816,23 +1941,47 @@ func TestCodexAuthJSONChangesProduceCredentialUpdates(t *testing.T) {
 		t.Fatalf("codex launch %+v", launch)
 	}
 	authFile := filepath.Join(h.stateDir, "codex-home", "auth.json")
-	update := func(content string, revision uint64) {
+	waitForRevision := func(revision uint64) {
 		t.Helper()
-		if err := os.WriteFile(authFile, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
 		h.waitFor(idle, fmt.Sprintf("credential_update %d", revision), func(e *sandcrewv1.BridgeEvent) bool {
 			return e.GetCredentialUpdate().GetRevision() == revision
 		})
 	}
-	update(`{"tokens":"two"}`, 1)
+	if err := os.WriteFile(authFile, []byte(`{"tokens":"two"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitForRevision(1)
 	// The same content with a new modification time is no change.
 	now := time.Now().Add(time.Minute)
 	if err := os.Chtimes(authFile, now, now); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(30 * time.Millisecond)
-	update(`{"tokens":"three, longer"}`, 2)
+	// Keep a partial write visible across multiple native poll ticks.
+	const firstPart = `{"tokens":"synthetic-partial`
+	const secondPart = `-complete"}`
+	auth, err := os.OpenFile(authFile, os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer auth.Close()
+	if _, err := auth.WriteString(firstPart); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(6 * h.cfg.CredentialInterval)
+	for _, event := range h.events() {
+		if event.GetCredentialUpdate().GetRevision() > 1 {
+			t.Fatal("the bridge published a revision during the partial write")
+		}
+	}
+	if _, err := auth.WriteString(secondPart); err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitForRevision(2)
+	time.Sleep(6 * h.cfg.CredentialInterval)
 	var updates []*sandcrewv1.BridgeEvent
 	for _, e := range h.events() {
 		if e.GetCredentialUpdate() != nil {
@@ -1847,7 +1996,10 @@ func TestCodexAuthJSONChangesProduceCredentialUpdates(t *testing.T) {
 			t.Fatalf("credential_update %v", e)
 		}
 	}
-	if strings.Contains(h.stdout.String(), "tokens") {
+	if strings.Contains(diagnostics.String(), "synthetic-partial") {
+		t.Fatal("bridge diagnostics contain auth.json content")
+	}
+	if strings.Contains(h.stdout.String(), "tokens") || strings.Contains(h.stdout.String(), "synthetic-partial") {
 		t.Fatal("stdout contains auth.json content")
 	}
 	h.checkLog()

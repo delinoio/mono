@@ -14,6 +14,8 @@ import ptBR from "../i18n/messages/pt-BR.json";
 const ACME = "0194c000-0000-7000-8000-000000000001";
 const NORTHWIND = "0194c000-0000-7000-8000-000000000002";
 const GLOBEX = "0194c000-0000-7000-8000-000000000003";
+const LINUX_PROFILE = "0194c100-0000-7000-8000-000000000001";
+const MACOS_PROFILE = "0194c100-0000-7000-8000-000000000002";
 const UNKNOWN_ORG = "0194c000-0000-7000-8000-0000000000ff";
 const ACTIVE_SESSION = "0194c200-0000-7000-8000-000000000001";
 const PAUSED_SESSION = "0194c200-0000-7000-8000-000000000002";
@@ -149,6 +151,49 @@ async function expectWrappedChatTitle({
   expect(layout.lineCount).toBeGreaterThan(1);
   expect(layout.fitsHeading).toBe(true);
 }
+
+describe("notification sign-in", () => {
+  test("returns to the session transcript after sign-in", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const path = `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`;
+    await app.open(path);
+    await screen.getByRole("button", "Sign in with Delino").tap();
+
+    await expect(
+      screen
+        .getByRole("region", "Transcript")
+        .getByText(/I cloned the repository/),
+    ).toBeVisible();
+    expect(new URL(await browser.url()).pathname).toBe(path);
+    await app.screenshot("notification-session-after-sign-in");
+
+    await app.open("/callback");
+    await expect(
+      screen.getByRole("heading", "Organizations", { level: 1 }),
+    ).toBeVisible();
+    expect(new URL(await browser.url()).pathname).toBe("/");
+  });
+
+  test("returns to the picker when the organization is inaccessible", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open(`/orgs/${UNKNOWN_ORG}/sessions/${ACTIVE_SESSION}`);
+    await screen.getByRole("button", "Sign in with Delino").tap();
+
+    await expect(
+      screen.getByText(
+        "You no longer have access to that organization. Select another one.",
+      ),
+    ).toBeVisible();
+    await expect(screen.getByRole("region", "Transcript")).toHaveCount(0);
+    expect(new URL(await browser.url()).pathname).toBe("/");
+  });
+});
 
 describe("organization picker", () => {
   test("lists the SandRun organizations and links to the SandRun console", async ({
@@ -810,6 +855,77 @@ describe("new-session form", () => {
     await app.screenshot("newest-session-first");
   });
 
+  for (const { selected, disallowedId, replacement, screenshot } of [
+    {
+      selected: "macOS 4 vCPU",
+      disallowedId: MACOS_PROFILE,
+      replacement: "Linux 4 vCPU",
+      screenshot: "new-session-stale-macos-profile",
+    },
+    {
+      selected: "Linux 4 vCPU",
+      disallowedId: LINUX_PROFILE,
+      replacement: "macOS 4 vCPU",
+      screenshot: "new-session-stale-explicit-default-profile",
+    },
+  ]) {
+    test(`requires a replacement when ${selected} becomes unavailable`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const path = `/orgs/${ACME}/sessions/new`;
+      await signInAndOpen({ app, screen }, path);
+      const message = screen.getByLabel("First message");
+      const label = screen.getByLabel("Label (optional)");
+      const picker = screen.getByRole("combobox", "Runner profile");
+      const start = screen.getByRole("button", "Start session");
+      await expect(message).toBeFocused();
+      await browser.keyboard.type("Keep this message");
+      await label.tap();
+      await browser.keyboard.type("Keep this label");
+      await expect(picker).toContainText("Linux 4 vCPU");
+      await picker.tap();
+      await screen.getByRole("option", selected).tap();
+
+      await browser.evaluate(async (id) => {
+        sessionStorage.setItem("sandcrew.mock-disallowed-runner-profile", id);
+        // Age the query before simulating a return to the tab.
+        const now = Date.now;
+        Date.now = () => now() + 11_000;
+        try {
+          window.dispatchEvent(new Event("visibilitychange"));
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        } finally {
+          Date.now = now;
+        }
+        return null;
+      }, disallowedId);
+
+      await expect(
+        screen.getByText(
+          "The runner profile is no longer available. Choose another profile.",
+        ),
+      ).toBeVisible();
+      await expect(picker).toHaveAttribute("aria-invalid", "true");
+      await expect(start).toBeDisabled();
+      await expect(message).toHaveValue("Keep this message");
+      await expect(label).toHaveValue("Keep this label");
+      await app.screenshot(screenshot);
+
+      await picker.tap();
+      await expect(screen.getByRole("option", selected)).toHaveCount(0);
+      await screen.getByRole("option", replacement).tap();
+      await start.tap();
+      await expect(browser).toHaveURL(
+        new RegExp(`/orgs/${ACME}/sessions/[0-9a-f-]{36}$`),
+      );
+      await expect(
+        screen.getByText("I read your message: Keep this message"),
+      ).toBeVisible();
+    });
+  }
+
   test("keeps the remaining selected secret when the list refreshes", async ({
     app,
     browser,
@@ -1188,6 +1304,34 @@ describe("chat view", () => {
     await expect(screen.getByText("The command finished.")).toBeVisible();
     await expect(request).toContainText("Answer: Allow once");
     await app.screenshot("chat-view");
+  });
+
+  test("rejects a generated permission using its offered options", async ({
+    app,
+    screen,
+  }) => {
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
+    );
+    await screen.getByLabel("Message").fill("Request permission");
+    await screen.getByRole("button", "Send").tap();
+
+    const request = screen.getByRole(
+      "article",
+      "Permission request for rm -rf build",
+    );
+    await expect(request.getByRole("button", "Allow once")).toBeVisible();
+    await expect(request.getByRole("button", "Always allow")).toHaveCount(0);
+    await request.getByRole("button", "Reject").tap();
+    await expect(request).toContainText("Answer: Reject");
+    await expect(screen.getByText("I did not run the command.")).toBeVisible();
+    await expect(
+      screen
+        .getByRole("article", "Permission request for go test ./...")
+        .getByRole("button", "Always allow"),
+    ).toBeVisible();
+    await app.screenshot("rejected-generated-permission");
   });
 
   test("stops a pending permission request", async ({ app, screen }) => {

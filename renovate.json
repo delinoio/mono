@@ -54,6 +54,12 @@
   ],
   "packageRules": [
     {
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["toolchain"],
+      "matchUpdateTypes": ["major", "minor"],
+      "enabled": false
+    },
+    {
       "matchManagers": ["npm"],
       "matchFileNames": ["cmds/sandcrew-bridge/internal/pins/npm/**"],
       "prBodyNotes": [

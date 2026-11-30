@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net"
 	"os"
@@ -140,9 +139,17 @@ func TestClaudeHookAcceptRecovers(t *testing.T) {
 			continue
 		}
 		failures++
+		var record struct {
+			RetryIn time.Duration `json:"retry_in"`
+		}
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatal(err)
+		}
+		if delay := record.RetryIn; delay < hookAcceptBackoffMin-hookAcceptBackoffMin/5 || delay > hookAcceptBackoffMin {
+			t.Errorf("retry_in = %s, want 4–5ms", delay)
+		}
 		for _, field := range []string{
 			`"level":"ERROR"`, `"agent_integration_id":"test-integration"`, syscall.EMFILE.Error(),
-			fmt.Sprintf(`"retry_in":%d`, hookAcceptBackoffMin.Nanoseconds()),
 		} {
 			if !strings.Contains(line, field) {
 				t.Errorf("accept log is missing %q: %s", field, line)
@@ -196,20 +203,21 @@ func TestClaudeHookAcceptBackoff(t *testing.T) {
 		}
 		previous := <-attempts
 		for i, ms := range delays {
-			delay := ms * time.Millisecond
-			time.Sleep(delay - time.Nanosecond)
+			step := ms * time.Millisecond
+			earliest := step - step/5
+			time.Sleep(time.Until(previous.Add(earliest - time.Nanosecond)))
 			synctest.Wait()
 			if len(attempts) != 0 {
-				t.Fatalf("accept retried before the %s delay", delay)
+				t.Fatalf("accept retried before the minimum %s delay", earliest)
 			}
-			time.Sleep(time.Nanosecond)
+			time.Sleep(time.Until(previous.Add(step)))
 			synctest.Wait()
 			if len(attempts) != 1 {
 				t.Fatalf("got %d accept attempts at retry %d, want one", len(attempts), i+1)
 			}
 			retry := <-attempts
-			if got := retry.Sub(previous); got != delay {
-				t.Fatalf("retry %d followed after %s, want %s", i+1, got, delay)
+			if got := retry.Sub(previous); got < earliest || got > step {
+				t.Fatalf("retry %d followed after %s, want %s–%s", i+1, got, earliest, step)
 			}
 			previous = retry
 		}
@@ -227,6 +235,38 @@ func TestHookExitCodes(t *testing.T) {
 		if got := r.ExitCode(); got != want {
 			t.Errorf("%s: %d, want %d", r, got, want)
 		}
+	}
+}
+
+func TestHookIdentityBeforeWorkOrder(t *testing.T) {
+	t.Parallel()
+	missingPath := filepath.Join(t.TempDir(), "missing")
+	for _, tc := range []struct {
+		name      string
+		orderID   string
+		sessionID string
+		code      int
+		message   string
+	}{
+		{"missing order", "", "session_02", 2, "the spawn request has no valid CLAUDE_RUNNER_ORDER_ID"},
+		{"invalid order", "order with spaces", "session_02", 2, "the spawn request has no valid CLAUDE_RUNNER_ORDER_ID"},
+		{"missing session", "order_02", "", 2, "SandRun serves only session spawn requests; pre-warming runners are not supported"},
+		{"invalid session", "order_02", "session with spaces", 2, "the spawn request has no valid CLAUDE_RUNNER_SESSION_ID"},
+		{"valid identity", "order_02", "session_02", 1, "cannot read the work order file"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := map[string]string{
+				"CLAUDE_RUNNER_ORDER_ID":        tc.orderID,
+				"CLAUDE_RUNNER_SESSION_ID":      tc.sessionID,
+				"CLAUDE_RUNNER_WORK_ORDER_FILE": missingPath,
+			}
+			var stderr bytes.Buffer
+			code := RunHook(func(key string) string { return env[key] }, HookName, &stderr)
+			if want := "sandrun spawn-runner: " + tc.message + "\n"; code != tc.code || stderr.String() != want {
+				t.Errorf("exit %d with stderr %q, want %d with %q", code, stderr.String(), tc.code, want)
+			}
+		})
 	}
 }
 

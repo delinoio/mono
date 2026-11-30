@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -32,13 +33,9 @@ func TestDrainConsoleKeepsTheCapAndNeverBlocksTheProducer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	drained := make(chan struct{})
+	drain := startConsoleDrain(r, w)
 	producerDone := make(chan struct{})
-	t.Cleanup(func() { cleanupConsolePipe(t, r, pw, producerDone, drained) })
-	go func() {
-		drainConsole(r, w)
-		close(drained)
-	}()
+	t.Cleanup(func() { cleanupConsolePipe(t, r, pw, producerDone, drain.done) })
 
 	want := make([]byte, 0, 1<<20)
 	written := make(chan error, 1)
@@ -67,9 +64,9 @@ func TestDrainConsoleKeepsTheCapAndNeverBlocksTheProducer(t *testing.T) {
 		t.Fatal("the producer blocked: the pipe was not drained")
 	}
 	select {
-	case <-drained:
+	case <-drain.done:
 	case <-time.After(10 * time.Second):
-		t.Fatal("drainConsole did not return after the write end closed")
+		t.Fatal("console drain did not return after the write end closed")
 	}
 	got, err := os.ReadFile(path)
 	if err != nil {
@@ -78,9 +75,9 @@ func TestDrainConsoleKeepsTheCapAndNeverBlocksTheProducer(t *testing.T) {
 	if !bytes.Equal(got, want[:limit]) {
 		t.Fatalf("console.log = %d bytes, want the first %d bytes of the output", len(got), limit)
 	}
-	// drainConsole closed the read end.
+	// The drain closed the read end.
 	if _, err := r.Read(make([]byte, 1)); !errors.Is(err, os.ErrClosed) {
-		t.Fatalf("read after drainConsole = %v, want os.ErrClosed", err)
+		t.Fatalf("read after drain = %v, want os.ErrClosed", err)
 	}
 }
 
@@ -108,24 +105,114 @@ func cleanupConsolePipe(t *testing.T, r, w *os.File, producerDone, drained <-cha
 	}
 }
 
-// TestDrainConsoleEndsOnReadError checks that a closed read end (the abort
-// path of a failed VM configuration) ends the drain.
-func TestDrainConsoleEndsOnReadError(t *testing.T) {
-	r, pw, err := os.Pipe()
+func TestConsoleDrainPreservesRestorePrefixBeforeFallback(t *testing.T) {
+	const restoreOutput = "restore:"
+	const fallbackOutput = "boot output"
+	const limit = len(restoreOutput) + len("boot")
+	path := filepath.Join(t.TempDir(), "console.log")
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	log, err := vmruntime.OpenCappedLog(path, int64(limit), logger, "sbx", vmruntime.ConsoleLogKindConsole)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pw.Close()
-	var sink bytes.Buffer
-	drained := make(chan struct{})
+	t.Cleanup(func() { _ = log.Close() })
+
+	restoreRead, restoreWrite, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore := startConsoleDrain(restoreRead, log)
+	written := make(chan error, 1)
+	producerDone := make(chan struct{})
+	t.Cleanup(func() { cleanupConsolePipe(t, restoreRead, restoreWrite, producerDone, restore.done) })
 	go func() {
-		drainConsole(r, &sink)
-		close(drained)
+		defer close(producerDone)
+		defer restoreWrite.Close()
+		time.Sleep(20 * time.Millisecond)
+		_, err := io.WriteString(restoreWrite, restoreOutput)
+		written <- err
 	}()
-	r.Close()
+	if restore.finish(5 * time.Second) {
+		t.Fatal("restore drain timed out before EOF")
+	}
+	if err := <-written; err != nil {
+		t.Fatalf("write restore output: %v", err)
+	}
+
+	bootRead, bootWrite, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	boot := startConsoleDrain(bootRead, log)
+	t.Cleanup(func() { cleanupConsolePipe(t, bootRead, bootWrite, nil, boot.done) })
+	if _, err := io.WriteString(bootWrite, fallbackOutput); err != nil {
+		t.Fatalf("write fallback output: %v", err)
+	}
+	if err := bootWrite.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if boot.finish(5 * time.Second) {
+		t.Fatal("fallback drain timed out before EOF")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (restoreOutput + fallbackOutput)[:limit]; string(got) != want {
+		t.Fatalf("console log = %q, want %q", got, want)
+	}
+}
+
+func TestConsoleDrainAbortsWhenWriterRemainsOpen(t *testing.T) {
+	skipIfPipeReadCannotBeInterrupted(t)
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	drain := startConsoleDrain(r, io.Discard)
+	t.Cleanup(func() { cleanupConsolePipe(t, r, w, nil, drain.done) })
+	finished := make(chan bool, 1)
+	go func() { finished <- drain.finish(20 * time.Millisecond) }()
 	select {
-	case <-drained:
-	case <-time.After(10 * time.Second):
-		t.Fatal("drainConsole did not return after its read end closed")
+	case timedOut := <-finished:
+		if !timedOut {
+			t.Fatal("drain finished before its open writer timed out")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("closing the reader did not unblock the drain")
+	}
+	select {
+	case <-drain.done:
+	default:
+		t.Fatal("finish returned before the drain exited")
+	}
+}
+
+func TestConsoleDrainEndsWhenReaderClosesEarly(t *testing.T) {
+	skipIfPipeReadCannotBeInterrupted(t)
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	drain := startConsoleDrain(r, io.Discard)
+	t.Cleanup(func() { cleanupConsolePipe(t, r, w, nil, drain.done) })
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if drain.finish(5 * time.Second) {
+		t.Fatal("drain timed out after its reader closed")
+	}
+}
+
+func skipIfPipeReadCannotBeInterrupted(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		// Closing the read end of a Windows os.Pipe can wait for a synchronous
+		// ReadFile to finish (https://github.com/golang/go/issues/28477).
+		// The production console drain runs only on macOS. Remove this skip
+		// when Go cancels synchronous pipe reads on Close.
+		t.Skip("closing a Windows pipe does not reliably interrupt a pending read")
 	}
 }

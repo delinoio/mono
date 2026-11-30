@@ -172,6 +172,18 @@ describe("create sandbox device select", () => {
           throw new ConnectError("Continuation failed", Code.Unavailable);
         }
         const response = await mock.unary(method, ...rest);
+        if (method.name === "ListDevices" && failContinuation) {
+          // The app follows nextPageToken and does not count rows, so a short
+          // first page that names a later page is enough. Filling a real
+          // 200-row page renders 200 options and is slow on a busy runner.
+          return {
+            ...response,
+            message: {
+              ...response.message,
+              nextPageToken: "later-page",
+            },
+          };
+        }
         if (method.name === "ListDevices" && omitSelected) {
           const { devices } = response.message as ListDevicesResponse;
           return {
@@ -288,7 +300,7 @@ describe("create sandbox device select", () => {
   });
 
   test("keeps a visible device usable when a later page fails", async () => {
-    const fixture = deviceFixture(createMockTransport({ extraDevices: 199 }));
+    const fixture = deviceFixture();
     fixture.failContinuation();
     const dialog = await openForm(fixture.transport, fixture.queryClient);
     await within(dialog).findByText("Some devices are not shown yet.");

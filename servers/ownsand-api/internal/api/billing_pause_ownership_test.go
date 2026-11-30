@@ -456,9 +456,8 @@ func TestCallerPauseOutlivesWait(t *testing.T) {
 	t.Parallel()
 	f := newLateFixture(t)
 	id := f.create(t)
-	sb, err := pauseRPC(f.org.OwnerClient, f.org.ID, id)
-	if err != nil || sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
-		t.Fatalf("PauseSandbox = %v, %v, want RUNNING while command is pending", sb.GetState(), err)
+	if _, err := pauseRPC(f.org.OwnerClient, f.org.ID, id); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("PauseSandbox = %v, want unavailable while the command is pending", err)
 	}
 	pauseID := f.waitPauses(t, 1)[0]
 	setOrgPhase(t, f.env, f.org, billing.PhaseSuspended)
@@ -485,8 +484,8 @@ func TestCallerPauseDefinitiveFailureReleasesBilling(t *testing.T) {
 	t.Parallel()
 	f := newLateFixture(t)
 	id := f.create(t)
-	if _, err := pauseRPC(f.org.OwnerClient, f.org.ID, id); err != nil {
-		t.Fatal(err)
+	if _, err := pauseRPC(f.org.OwnerClient, f.org.ID, id); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("PauseSandbox = %v, want unavailable", err)
 	}
 	pauseID := f.waitPauses(t, 1)[0]
 	setOrgPhase(t, f.env, f.org, billing.PhaseSuspended)
@@ -517,8 +516,8 @@ func TestCallerPauseReconcilesAfterControlPlaneReplacement(t *testing.T) {
 			f.suspendedPass(t, id)
 			f.waitPauses(t, 1)
 			f.recoverWhileRunning(t, id)
-			if _, err := pauseRPC(f.org.OwnerClient, f.org.ID, id); err != nil {
-				t.Fatal(err)
+			if _, err := pauseRPC(f.org.OwnerClient, f.org.ID, id); connect.CodeOf(err) != connect.CodeUnavailable {
+				t.Fatalf("PauseSandbox = %v, want unavailable", err)
 			}
 			pauseID := f.waitPauses(t, 2)[1]
 
@@ -693,7 +692,7 @@ func TestCallerPauseAfterRecoveryTakesOwnership(t *testing.T) {
 
 // TestCallerPauseOfLateBillingPauseTakesOwnership covers the caller pause
 // that follows a late billing pause: the sandbox is marked and PAUSED, and
-// the idempotent caller pause clears the mark without another command, so the
+// the idempotent caller pause confirms the state and clears the mark, so the
 // recovery leaves it paused.
 func TestCallerPauseOfLateBillingPauseTakesOwnership(t *testing.T) {
 	t.Parallel()
@@ -705,12 +704,13 @@ func TestCallerPauseOfLateBillingPauseTakesOwnership(t *testing.T) {
 	sendPauseResult(f.agent, pauseID, id)
 	waitState(t, c, f.org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
 
+	f.agent.SetOnCommand(nil)
 	pauses := pauseCommands(f.agent, id)
 	if sb, err := pauseRPC(c, f.org.ID, id); err != nil || sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
 		t.Fatalf("PauseSandbox = %v, %v", sb.GetState(), err)
 	}
-	if pausedByBilling(t, f.env, id) || pauseCommands(f.agent, id) != pauses {
-		t.Fatalf("after the idempotent pause: marked=%v pause commands=%d, want unmarked and %d", pausedByBilling(t, f.env, id), pauseCommands(f.agent, id), pauses)
+	if pausedByBilling(t, f.env, id) || pauseCommands(f.agent, id) != pauses+1 {
+		t.Fatalf("after the idempotent pause: marked=%v pause commands=%d, want unmarked and %d", pausedByBilling(t, f.env, id), pauseCommands(f.agent, id), pauses+1)
 	}
 	setOrgPhase(t, f.env, f.org, billing.PhaseAllowed)
 	enforceBilling(t, f.env)

@@ -36,6 +36,43 @@ func TestResetDirDeletesDamagedLayout(t *testing.T) {
 	}
 }
 
+func TestResetDirBeforeWipeHoldsLockAndPreservesStateOnFailure(t *testing.T) {
+	dir := t.TempDir()
+	record := filepath.Join(dir, VMsDir, "sb1", "launch.json")
+	if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(record, []byte("record"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stopErr := errors.New("VM exit unconfirmed")
+	err := ResetDirBeforeWipe(dir, func() error {
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		if err := ResetDirContext(ctx, dir); !errors.Is(err, ErrEnrollmentBusy) {
+			t.Fatalf("another reset acquired the enrollment lock: %v", err)
+		}
+		return stopErr
+	})
+	if !errors.Is(err, stopErr) {
+		t.Fatalf("reset error %v, want %v", err, stopErr)
+	}
+	if data, err := os.ReadFile(record); err != nil || string(data) != "record" {
+		t.Fatalf("launch record after failure: %q, %v", data, err)
+	}
+	if err := ResetDirBeforeWipe(dir, func() error {
+		if _, err := os.Stat(record); err != nil {
+			t.Fatalf("launch record missing before retry wipe: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if _, err := os.Stat(record); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("launch record after retry: %v", err)
+	}
+}
+
 func TestResetDirKeepsHeldLockAndStateUntilRetry(t *testing.T) {
 	dir := t.TempDir()
 	unlock := lockEnrollment(t, openStore(t, dir))

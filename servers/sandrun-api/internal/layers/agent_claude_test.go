@@ -57,9 +57,14 @@ func newClaudeWorld(t *testing.T, guest sandrunv1.GuestOs, expectedSpawn time.Du
 
 func newClaudeWorldWithProfile(t *testing.T, profile *sandrunv1.RunnerProfile, expectedSpawn time.Duration, opts ...testenv.Option) *claudeWorld {
 	t.Helper()
+	return startClaudeWorld(t, profile, expectedSpawn, layers.Options{}, opts...)
+}
+
+func startClaudeWorld(t *testing.T, profile *sandrunv1.RunnerProfile, expectedSpawn time.Duration, layerOpts layers.Options, opts ...testenv.Option) *claudeWorld {
+	t.Helper()
 	orch := claudefake.New(t)
-	w := newAgentWorld(t, layers.Options{Claude: claude.Options{Start: orch.Start, HookPath: claudeHookPath, ExpectedSpawn: expectedSpawn,
-		StopTimeout: time.Second}}, opts...)
+	layerOpts.Claude = claude.Options{Start: orch.Start, HookPath: claudeHookPath, ExpectedSpawn: expectedSpawn, StopTimeout: time.Second}
+	w := newAgentWorld(t, layerOpts, opts...)
 	cw := &claudeWorld{agentWorld: w, orch: orch}
 	cw.integrationID = w.createIntegration(t, &sandrunv1.CreateAgentIntegrationRequest{
 		Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, Name: "claude",
@@ -306,12 +311,13 @@ func TestClaudeHookExitCodes(t *testing.T) {
 		code   int
 		stderr string
 	}{
-		"pre-warming request":  {claudefake.Spawn{OrderID: "order-warm", Reason: "prewarm", WorkOrder: claudeWorkOrder}, 2, ""},
-		"no order ID":          {claudefake.Spawn{SessionID: "session_02", WorkOrder: claudeWorkOrder}, 2, ""},
-		"no work order file":   {claudefake.Spawn{OrderID: "order-nofile", SessionID: "session_02", NoWorkOrderFile: true}, 1, "CLAUDE_RUNNER_WORK_ORDER_FILE is not set"},
-		"an empty work order":  {claudefake.Spawn{OrderID: "order-empty", SessionID: "session_02"}, 1, "the work order file is empty"},
-		"an invalid order ID":  {claudefake.Spawn{OrderID: "order with spaces", SessionID: "session_02", WorkOrder: claudeWorkOrder}, 2, ""},
-		"a valid spawn result": {claudefake.Spawn{OrderID: "order-ok", SessionID: "session_02", WorkOrder: claudeWorkOrder}, 0, ""},
+		"pre-warming without a work order file": {claudefake.Spawn{OrderID: "order-warm-nofile", Reason: "prewarm", NoWorkOrderFile: true}, 2, "SandRun serves only session spawn requests"},
+		"pre-warming request":                   {claudefake.Spawn{OrderID: "order-warm", Reason: "prewarm", WorkOrder: claudeWorkOrder}, 2, ""},
+		"no order ID":                           {claudefake.Spawn{SessionID: "session_02", WorkOrder: claudeWorkOrder}, 2, ""},
+		"no work order file":                    {claudefake.Spawn{OrderID: "order-nofile", SessionID: "session_02", NoWorkOrderFile: true}, 1, "CLAUDE_RUNNER_WORK_ORDER_FILE is not set"},
+		"an empty work order":                   {claudefake.Spawn{OrderID: "order-empty", SessionID: "session_02"}, 1, "the work order file is empty"},
+		"an invalid order ID":                   {claudefake.Spawn{OrderID: "order with spaces", SessionID: "session_02", WorkOrder: claudeWorkOrder}, 2, ""},
+		"a valid spawn result":                  {claudefake.Spawn{OrderID: "order-ok", SessionID: "session_02", WorkOrder: claudeWorkOrder}, 0, ""},
 	} {
 		if code, stderr := p.Spawn(tc.spawn); strings.Contains(stderr, claudeWorkOrder) {
 			t.Errorf("%s: the work order reached stderr", name)
@@ -811,6 +817,9 @@ func TestClaudeOrganizationDeletion(t *testing.T) {
 
 func TestClaudeOrganizationDeletionWaitsForDrainingWatcher(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix processes and signals")
+	}
 	script := filepath.Join(t.TempDir(), "claude")
 	if err := os.WriteFile(script, []byte(`#!/bin/sh
 trap '
@@ -975,6 +984,9 @@ while :; do sleep 0.02; done
 // connection near the stop deadline cannot extend shutdown.
 func TestClaudeRealProcesses(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix processes and signals")
+	}
 	if testing.Short() {
 		t.Skip("builds the sandrun-api binary")
 	}

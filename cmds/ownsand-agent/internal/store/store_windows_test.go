@@ -642,9 +642,23 @@ func TestWriteFileAtomicGivesUpOnStuckReader(t *testing.T) {
 // The status command uses a separate Store from the writer. The test only
 // needs a writable directory, so it also runs without elevation.
 func TestConcurrentStatusReadsDoNotLoseWrites(t *testing.T) {
+	// The writer below publishes 300 reports back to back. A reader that
+	// rechecks under the shared lock polls LockFileEx with
+	// LOCKFILE_FAIL_IMMEDIATELY, which grants no fairness: the writer can take
+	// the exclusive lock again before the next poll, so on a loaded Windows
+	// runner the reader can miss every gap for longer than statusWait. The
+	// product writer publishes every 15 seconds and on state changes, so a
+	// product reader waits for one publication, not a stream of them. This
+	// test checks that reads never lose or reorder reports, not the one-second
+	// bound (TestStatusReadTimesOutDuringStuckPublication checks that), so the
+	// reader gets a wait that covers the whole write loop. A starved reader
+	// gets the lock at the latest when the loop ends; the loop took 16 seconds
+	// on a loaded runner.
+	const readerWait = 2 * time.Minute
 	dir := t.TempDir()
 	s := &Store{dir: dir}
 	reader := &Store{dir: dir}
+	path := reader.Path(StatusFile)
 	type report struct {
 		Seq     int    `json:"seq"`
 		Padding string `json:"padding"`
@@ -665,7 +679,8 @@ func TestConcurrentStatusReadsDoNotLoseWrites(t *testing.T) {
 			default:
 			}
 			var r report
-			err := reader.LoadStatus(&r)
+			data, err := readWindowsStatus(path, readerWait, os.ReadFile)
+			err = decodeJSON(path, data, err, &r)
 			if err != nil || r.Padding != padding || r.Seq < last || r.Seq > 300 {
 				readerErr <- fmt.Errorf("invalid report: %v (sequence %d, previous %d, padding %d bytes)", err, r.Seq, last, len(r.Padding))
 				return

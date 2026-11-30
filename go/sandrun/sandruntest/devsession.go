@@ -634,7 +634,8 @@ func stageWrite(path string, data []byte, mode fs.FileMode) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err = file.Write(data); err == nil {
+	// The OwnSand Windows guest ignores the final mode. Chmod could make the file read-only.
+	if _, err = file.Write(data); err == nil && runtime.GOOS != "windows" {
 		err = file.Chmod(mode)
 	}
 	if err := errors.Join(err, file.Close()); err != nil {

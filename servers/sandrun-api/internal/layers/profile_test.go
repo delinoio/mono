@@ -194,8 +194,8 @@ func TestRunnerProfiles(t *testing.T) {
 	admin := w.env.User(w.org.Admin)
 	base := func() *sandrunv1.RunnerProfile {
 		return &sandrunv1.RunnerProfile{
-			Name: "win-dev", WorkloadKind: sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION, WorkspacePath: `C:\work`,
-			GuestOs: sandrunv1.GuestOs_GUEST_OS_WINDOWS, Source: &sandrunv1.RunnerProfile_BaseImage{BaseImage: sandrunv1.GuestOs_GUEST_OS_WINDOWS},
+			Name: "mac-dev", WorkloadKind: sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION, WorkspacePath: "/work",
+			GuestOs: sandrunv1.GuestOs_GUEST_OS_MACOS, Source: &sandrunv1.RunnerProfile_BaseImage{BaseImage: sandrunv1.GuestOs_GUEST_OS_MACOS},
 			Resources: &sandrunv1.Resources{VcpuCount: 4, MemoryMib: 8192, DiskGib: 64}, NetworkMode: sandrunv1.NetworkMode_NETWORK_MODE_OUTBOUND,
 			IdleTtl: durationpb.New(time.Hour), MaxTtl: durationpb.New(8 * time.Hour), MaxQueueWait: durationpb.New(30 * time.Minute), WarmCount: 1,
 		}
@@ -205,15 +205,15 @@ func TestRunnerProfiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := resp.Msg.GetProfile()
-	if p.GetPriority() != sandrunv1.Priority_PRIORITY_NORMAL || p.GetGithubLabel() != "" || p.GetRunnerProfileId() == "" || p.GetBaseImage() != sandrunv1.GuestOs_GUEST_OS_WINDOWS {
+	if p.GetPriority() != sandrunv1.Priority_PRIORITY_NORMAL || p.GetGithubLabel() != "" || p.GetRunnerProfileId() == "" || p.GetBaseImage() != sandrunv1.GuestOs_GUEST_OS_MACOS {
 		t.Fatalf("profile %v", p)
 	}
 	_, err = admin.Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: w.org.ID, Profile: base()}))
 	wantCode(t, "duplicate name", err, connect.CodeAlreadyExists)
 	gh := base()
-	gh.Name, gh.WorkloadKind, gh.WorkspacePath = "win-ci", sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, ""
+	gh.Name, gh.WorkloadKind, gh.WorkspacePath = "mac-ci", sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, ""
 	ghResp, err := admin.Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: w.org.ID, Profile: gh}))
-	if err != nil || ghResp.Msg.GetProfile().GetPriority() != sandrunv1.Priority_PRIORITY_HIGH || ghResp.Msg.GetProfile().GetGithubLabel() != "sandrun-win-ci" {
+	if err != nil || ghResp.Msg.GetProfile().GetPriority() != sandrunv1.Priority_PRIORITY_HIGH || ghResp.Msg.GetProfile().GetGithubLabel() != "sandrun-mac-ci" {
 		t.Fatalf("github profile %v %v", ghResp, err)
 	}
 	_, err = w.env.User(w.org.Member).Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: w.org.ID, Profile: base()}))
@@ -249,7 +249,7 @@ func TestRunnerProfiles(t *testing.T) {
 	_, err = upd(&sandrunv1.RunnerProfile{}, "agent_integration_id")
 	wantCode(t, "change integration", err, connect.CodeInvalidArgument)
 	_, err = upd(&sandrunv1.RunnerProfile{GuestOs: sandrunv1.GuestOs_GUEST_OS_LINUX}, "guest_os")
-	wantCode(t, "guest OS without a matching source and path", err, connect.CodeInvalidArgument)
+	wantCode(t, "guest OS without a matching source", err, connect.CodeInvalidArgument)
 	np, err := upd(&sandrunv1.RunnerProfile{GuestOs: sandrunv1.GuestOs_GUEST_OS_LINUX, WorkspacePath: "/work", Source: &sandrunv1.RunnerProfile_BaseImage{BaseImage: sandrunv1.GuestOs_GUEST_OS_LINUX},
 		Priority: sandrunv1.Priority_PRIORITY_LOW}, "guest_os", "workspace_path", "source", "priority")
 	if err != nil || np.GetGuestOs() != sandrunv1.GuestOs_GUEST_OS_LINUX || np.GetPriority() != sandrunv1.Priority_PRIORITY_LOW || np.GetWarmCount() != 1 {
@@ -300,8 +300,65 @@ func TestRunnerProfiles(t *testing.T) {
 	}
 }
 
-// Two updates of different masked fields of one profile that overlap both
-// stay applied.
+func TestRunnerProfileRejectsWindowsBaseImage(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	ctx := t.Context()
+	admin := w.env.User(w.org.Admin).Profile
+	orgID := w.org.ID
+	linux := linuxDevProfile()
+	windows := proto.CloneOf(linux)
+	windows.GuestOs = sandrunv1.GuestOs_GUEST_OS_WINDOWS
+	windows.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: windows.GuestOs}
+	windows.WorkspacePath = `C:\work`
+	windows.WarmCount = 1
+
+	create := func(p *sandrunv1.RunnerProfile) (*connect.Response[sandrunv1.CreateRunnerProfileResponse], error) {
+		return admin.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: orgID, Profile: p}))
+	}
+	assertRejected := func(err error) {
+		t.Helper()
+		const message = "invalid source.base_image: OwnSand Windows base images require NONE networking. SandRun requires OUTBOUND. Select a Linux or macOS guest and a matching source."
+		var got *connect.Error
+		if !errors.As(err, &got) || got.Code() != connect.CodeInvalidArgument || got.Message() != message {
+			t.Fatalf("got %v, want invalid_argument: %s", err, message)
+		}
+	}
+	_, err := create(windows)
+	assertRejected(err)
+	created, err := create(linux)
+	if err != nil {
+		t.Fatalf("create Linux profile with the same name: %v", err)
+	}
+	before := created.Msg.GetProfile()
+	id := before.GetRunnerProfileId()
+	update := func(p *sandrunv1.RunnerProfile) (*connect.Response[sandrunv1.UpdateRunnerProfileResponse], error) {
+		return admin.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
+			OrganizationId: orgID, RunnerProfileId: id, Profile: p,
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"guest_os", "base_image", "workspace_path", "warm_count"}},
+		}))
+	}
+	_, err = update(windows)
+	assertRejected(err)
+	stored, err := admin.GetRunnerProfile(ctx, connect.NewRequest(&sandrunv1.GetRunnerProfileRequest{OrganizationId: orgID, RunnerProfileId: id}))
+	if err != nil || !proto.Equal(stored.Msg.GetProfile(), before) {
+		t.Fatalf("profile after rejected update: %v (%v), want %v", stored, err, before)
+	}
+	// An administrator can repair a previously persisted Windows base-image profile.
+	if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE runner_profiles SET guest_os = $2, base_image = $2, workspace_path = $3 WHERE runner_profile_id = $1",
+		id, int16(windows.GuestOs), windows.WorkspacePath); err != nil {
+		t.Fatal(err)
+	}
+	repaired, err := update(linux)
+	if err != nil || repaired.Msg.GetProfile().GetBaseImage() != linux.GetBaseImage() {
+		t.Fatalf("repair Windows base-image profile: %v (%v)", repaired, err)
+	}
+	if countAudit(t, w.env, orgID, sandrunv1.AuditAction_AUDIT_ACTION_RUNNER_PROFILE_CREATED) != 1 ||
+		countAudit(t, w.env, orgID, sandrunv1.AuditAction_AUDIT_ACTION_RUNNER_PROFILE_UPDATED) != 1 {
+		t.Fatal("rejected saves must not record audit events")
+	}
+}
+
 func TestRunnerProfileWindowsWorkspacePath(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -309,7 +366,7 @@ func TestRunnerProfileWindowsWorkspacePath(t *testing.T) {
 	admin := w.env.User(w.org.Admin).Profile
 	profile := linuxDevProfile()
 	profile.GuestOs = sandrunv1.GuestOs_GUEST_OS_WINDOWS
-	profile.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: sandrunv1.GuestOs_GUEST_OS_WINDOWS}
+	profile.Source = &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: api.NewID()}
 	profile.WorkspacePath = `C:\work\NUL`
 
 	_, err := admin.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{
@@ -367,6 +424,8 @@ func TestRunnerProfileWindowsWorkspacePath(t *testing.T) {
 	assertStoredPath(`C:\work\project`)
 }
 
+// Two updates of different masked fields of one profile that overlap both
+// stay applied.
 func TestRunnerProfileConcurrentUpdates(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

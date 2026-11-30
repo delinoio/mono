@@ -373,6 +373,18 @@ type SummaryKey struct {
 	Meter          string
 }
 
+// HasUsageSummaryPosition reports whether an exact sort key exists in the
+// account's usage for [from, to). It supports cursors with malformed stored meters.
+func HasUsageSummaryPosition(ctx context.Context, q db.Querier, accountID string, from, to time.Time, key SummaryKey) (bool, error) {
+	var found bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM usage_reports
+		WHERE billing_account_id = $1 AND window_start >= $2 AND window_start < $3
+			AND (service COLLATE "C", organization_id COLLATE "C", meter COLLATE "C") = ($4, $5, $6)
+	)`, accountID, from, to, key.Service, key.OrganizationID, key.Meter).Scan(&found)
+	return found, err
+}
+
 // UsageSummary returns up to limit rows of the usage charged to the billing
 // account in windows that start in [from, to), after the key (from the
 // start when nil), and the total amount of every row of the period. The

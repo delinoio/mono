@@ -2,14 +2,17 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
+import fs, {
+  chmod,
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   rm,
   stat,
   writeFile,
 } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -92,6 +95,74 @@ test("unchanged translations make no inference requests; changed sources are inc
   assert.equal(output.greeting, "Translated {name}");
   assert.equal(output.added, "Translated New source");
   assert.deepEqual((await inspect(await loadProject(data.root))).issues, []);
+});
+
+test("failed catalog and state replacements leave readable JSON and can resume", async (t) => {
+  const { root } = await project(t);
+  const catalog = join(root, "i18n/messages/ko.json");
+  const state = join(root, "i18n/state.json");
+  await writeJson(catalog, { greeting: "Hand edited {name}" });
+  await writeJson(join(root, "i18n/messages/en.json"), {
+    greeting: "Hello {name}",
+    added: "New source",
+  });
+  if (process.platform !== "win32") {
+    await chmod(catalog, 0o640);
+    await chmod(state, 0o660);
+  }
+  const originalCatalog = await readFile(catalog, "utf8");
+  const originalState = await readFile(state, "utf8");
+  const rename = fs.rename;
+  const translate = async (_locale, input) => {
+    assert.deepEqual(input, { "messages/added": "New source" });
+    return { "messages/added": "Translated new source" };
+  };
+
+  for (const destination of [catalog, state]) {
+    const injected = t.mock.method(fs, "rename", async (from, to) => {
+      if (to === destination) throw new Error("Injected rename failure");
+      await rename(from, to);
+    });
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(
+        generate(await loadProject(root), translate),
+        /Injected rename failure/u,
+      );
+    } finally {
+      injected.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.equal(await readFile(state, "utf8"), originalState);
+    if (destination === catalog) {
+      assert.equal(await readFile(catalog, "utf8"), originalCatalog);
+    } else {
+      assert.deepEqual(JSON.parse(await readFile(catalog, "utf8")), {
+        greeting: "Hand edited {name}",
+        added: "Translated new source",
+      });
+    }
+    assert.deepEqual((await readdir(join(root, "i18n/messages"))).sort(), [
+      "en.json",
+      "ko.json",
+    ]);
+    assert.deepEqual((await readdir(join(root, "i18n"))).sort(), [
+      "locales.json",
+      "messages",
+      "state.json",
+    ]);
+  }
+
+  assert.equal(await generate(await loadProject(root), translate), 1);
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+  assert.deepEqual(JSON.parse(await readFile(catalog, "utf8")), {
+    greeting: "Hand edited {name}",
+    added: "Translated new source",
+  });
+  if (process.platform !== "win32") {
+    assert.equal((await stat(catalog)).mode & 0o777, 0o640);
+    assert.equal((await stat(state)).mode & 0o777, 0o660);
+  }
 });
 
 test("translate reports zero work for current targets without provider access", async (t) => {
@@ -524,6 +595,66 @@ test("generation and offline check preserve bare URLs in messages, Markdown and 
       assert.match(failed.stderr, /Translation changed protected bare URLs/u);
     }
   }
+});
+
+test("offline check preserves the sequence of Markdown heading levels", async (t) => {
+  const { root } = await project(t);
+  const sourcePath = join(root, "docs/en/index.md");
+  const targetPath = join(root, "docs/ko/index.md");
+  await mkdir(join(root, "docs/en"), { recursive: true });
+  await mkdir(join(root, "docs/ko"), { recursive: true });
+  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+  const check = () =>
+    spawnSync(process.execPath, [cli, "check"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+  const fence = "   ~~~md\n   # Example\n   Example\n   ===\n   ~~~\n";
+  const source = `${fence}---\n\nTitle\n===\n\n   ## Section\n\n### Details\n`;
+  await writeFile(sourcePath, source);
+  await writeJson(join(root, "i18n/state.json"), {
+    ko: {
+      "messages/greeting": fingerprint("Hello {name}"),
+      "docs/index.md": fingerprint(source),
+    },
+  });
+
+  // Moving the thematic break and fence must not change the heading sequence.
+  const target = `제목\n===\n\n   ## 구역\n\n### 세부 정보\n\n${fence}* * *\n`;
+  await writeFile(targetPath, target);
+  const valid = check();
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.match(valid.stdout, /translations_checked/u);
+
+  for (const [from, to] of [
+    ["제목\n===", "제목\n---"],
+    ["   ## 구역", "   ### 구역"],
+    ["\n### 세부 정보", "\n## 세부 정보"],
+    ["   ## 구역\n\n### 세부 정보", "   ### 구역\n\n## 세부 정보"],
+  ]) {
+    await writeFile(targetPath, target.replace(from, to));
+    const invalid = check();
+    assert.equal(invalid.status, 1, invalid.stdout);
+    assert.match(
+      invalid.stderr,
+      /Translation changed protected heading structure/u,
+    );
+  }
+});
+
+test("Markdown counts empty ATX headings and multiline Setext headings", () => {
+  const source = "##\r\n\r\nFirst line\r\nSecond line\r\n  -\r\n";
+  validateTranslation(source, "  ## 제목\n\n두 줄\n제목\n  ---\n", true);
+  assert.throws(
+    () =>
+      validateTranslation(source, "##\n\nFirst line\nSecond line\n  =\n", true),
+    /protected heading structure/u,
+  );
+  validateTranslation(
+    "    # Example\n\n> Quote\n---\n",
+    "    ## Example\n\n- Item\n---\n",
+    true,
+  );
 });
 
 test("generation and the offline check protect indented and nested Markdown fences", async (t) => {

@@ -1024,7 +1024,7 @@ describe("top-up", () => {
     await click(within(dialog).getByRole("button", { name: "Top up" }));
     await settle(60);
     expect(within(dialog).getByRole("alert")).toBeTruthy();
-    await click(within(dialog).getByRole("button", { name: "Top up" }));
+    await click(within(dialog).getByRole("button", { name: "Retry top-up" }));
     await settle(60);
     const requests = calls(api, "CreateTopUp");
     expect(requests).toHaveLength(2);

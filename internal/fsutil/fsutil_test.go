@@ -59,6 +59,81 @@ func TestCopyTreeAndTarRoundTrip(t *testing.T) {
 	}
 }
 
+func TestCopyTreePreservesSymlinkTypes(t *testing.T) {
+	t.Parallel()
+	requireSymlinks(t)
+	src := t.TempDir()
+	const content = "hello"
+	for _, dir := range []string{"z-dir", "missing-dir"} {
+		if err := os.Mkdir(filepath.Join(src, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{filepath.Join("z-dir", "data"), "z-file"} {
+		if err := os.WriteFile(filepath.Join(src, file), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	links := []struct {
+		name   string
+		target string
+	}{
+		{"a-dir", "z-dir"},
+		{"b-file", "z-file"},
+		{"c-dangling-dir", "missing-dir"},
+		{"d-dangling-file", "missing-file"},
+	}
+	for _, link := range links {
+		if err := os.Symlink(link.target, filepath.Join(src, link.name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Create the directory link while its target exists so Windows records
+	// it as a directory link. Remove the target before copying the tree.
+	if err := os.Remove(filepath.Join(src, "missing-dir")); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, length := range []string{"short", "long"} {
+		t.Run(length, func(t *testing.T) {
+			parent := t.TempDir()
+			if length == "long" {
+				parent = filepath.Join(parent, strings.Repeat("a", 130), strings.Repeat("b", 130))
+			}
+			dst := filepath.Join(parent, "copy")
+			if err := CopyTree(src, dst); err != nil {
+				t.Fatal(err)
+			}
+			for _, link := range links {
+				got, err := os.Readlink(filepath.Join(dst, link.name))
+				if err != nil || got != link.target {
+					t.Errorf("readlink %s = %q, %v, want %q", link.name, got, err, link.target)
+				}
+			}
+			for _, name := range []string{"c-dangling-dir", "d-dangling-file"} {
+				if _, err := os.Stat(filepath.Join(dst, name)); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("stat %s = %v, want ErrNotExist", name, err)
+				}
+			}
+			// Create both missing targets after the copy to check the link types.
+			if err := os.Mkdir(filepath.Join(dst, "missing-dir"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, file := range []string{filepath.Join("missing-dir", "data"), "missing-file"} {
+				if err := os.WriteFile(filepath.Join(dst, file), []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, file := range []string{filepath.Join("a-dir", "data"), "b-file", filepath.Join("c-dangling-dir", "data"), "d-dangling-file"} {
+				got, err := os.ReadFile(filepath.Join(dst, file))
+				if err != nil || string(got) != content {
+					t.Errorf("read %s = %q, %v, want %q", file, got, err, content)
+				}
+			}
+		})
+	}
+}
+
 // errAfterContext reports context.Canceled from its Err method after the
 // first n calls, so a test cancels a walk at a fixed entry without timing.
 type errAfterContext struct {

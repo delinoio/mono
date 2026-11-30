@@ -241,6 +241,9 @@ func (rules Rules) Validate(p *Profile, vendor sandrunv1.AgentVendor) error {
 	if p.NetworkMode != sandrunv1.NetworkMode_NETWORK_MODE_OUTBOUND {
 		return api.ErrInvalidf("invalid network_mode: must be OUTBOUND")
 	}
+	if p.BaseImage == sandrunv1.GuestOs_GUEST_OS_WINDOWS {
+		return api.ErrInvalidf("invalid source.base_image: OwnSand Windows base images require NONE networking. SandRun requires OUTBOUND. Select a Linux or macOS guest and a matching source.")
+	}
 	if err := validate.TTL(durationpb.New(p.IdleTTL), durationpb.New(p.MaxTTL)); err != nil {
 		return api.ErrInvalidf("invalid ttl: %v", err)
 	}

@@ -45,7 +45,8 @@ type Message struct {
 	BillingAccountID string
 }
 
-// Sender sends one email.
+// Sender sends one email. Send returns nil after provider acceptance and
+// wraps ErrAcceptanceUnknown when the provider may have accepted the message.
 type Sender interface {
 	Send(ctx context.Context, msg Message) error
 }
@@ -103,10 +104,10 @@ func (r *Resend) Send(ctx context.Context, msg Message) error {
 		Html:    msg.HTML,
 		Tags:    []resend.Tag{{Name: "kind", Value: string(msg.Kind)}},
 	}
-	var payloadConflict bool
-	sendCtx := context.WithValue(ctx, resendConflictKey{}, &payloadConflict)
+	var outcome resendResponse
+	sendCtx := context.WithValue(ctx, resendResponseKey{}, &outcome)
 	resp, err := r.client.Emails.SendWithOptions(sendCtx, req, &resend.SendEmailOptions{IdempotencyKey: msg.IdempotencyKey})
-	if err != nil && payloadConflict {
+	if err != nil && outcome.payloadConflict {
 		r.logger.InfoContext(ctx, "billing_email_idempotency_conflict",
 			slog.String("kind", string(msg.Kind)),
 			slog.String("billing_account_id", msg.BillingAccountID),
@@ -124,7 +125,11 @@ func (r *Resend) Send(ctx context.Context, msg Message) error {
 			slog.String("billing_account_id", msg.BillingAccountID),
 			slog.Int64("duration_ms", time.Since(start).Milliseconds()),
 			slog.String("error_kind", kind))
-		return fmt.Errorf("send %s email: %w", msg.Kind, errSendFailed)
+		cause := errSendFailed
+		if !outcome.rejected() {
+			cause = ErrAcceptanceUnknown
+		}
+		return fmt.Errorf("send %s email: %w", msg.Kind, cause)
 	}
 	r.logger.InfoContext(ctx, "billing_email_sent",
 		slog.String("kind", string(msg.Kind)),
@@ -138,7 +143,11 @@ func (r *Resend) Send(ctx context.Context, msg Message) error {
 // different payload. The current request did not send another email.
 var ErrIdempotencyPayloadConflict = errors.New("email idempotency key used with a different payload")
 
-// errSendFailed is the sanitized error for other send failures.
+// ErrAcceptanceUnknown means Resend may have accepted the message. The error
+// contains no provider response data.
+var ErrAcceptanceUnknown = errors.New("email acceptance could not be confirmed")
+
+// errSendFailed is the sanitized error for explicit provider rejections.
 var errSendFailed = errors.New("email delivery failed")
 
 // errorKind classifies a Resend error for the log. The log never carries the

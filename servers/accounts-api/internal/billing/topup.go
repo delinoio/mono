@@ -152,7 +152,8 @@ func (s *Service) CreateTopUp(ctx context.Context, accountID, actorUserID, key s
 	if err := ValidateTopUpAmount(amount); err != nil {
 		return err
 	}
-	now := s.timestamp()
+	// A retry that starts inside the replay window stays eligible during the lock wait.
+	requestTime := s.timestamp()
 	var t topUp
 	var existing bool
 	err := s.db.InTx(ctx, func(tx pgx.Tx) error {
@@ -164,7 +165,7 @@ func (s *Service) CreateTopUp(ctx context.Context, accountID, actorUserID, key s
 		}
 		row := tx.QueryRow(ctx, `SELECT `+topUpColumns+` FROM top_ups
 			WHERE billing_account_id = $1 AND idempotency_key = $2 AND create_time > $3
-			ORDER BY create_time DESC LIMIT 1`, accountID, key, now.Add(-TopUpIdempotencyWindow))
+			ORDER BY create_time DESC LIMIT 1`, accountID, key, requestTime.Add(-TopUpIdempotencyWindow))
 		var err error
 		t, err = scanTopUp(row)
 		if err == nil {
@@ -188,12 +189,13 @@ func (s *Service) CreateTopUp(ctx context.Context, accountID, actorUserID, key s
 		if err != nil {
 			return err
 		}
+		recordedAt := s.timestamp()
 		t = topUp{ID: id, BillingAccountID: accountID, Kind: TopUpManual, Amount: amount, Status: TopUpCharging,
-			PaddleSubscriptionID: sub.PaddleSubscriptionID, CreateTime: now}
+			PaddleSubscriptionID: sub.PaddleSubscriptionID, CreateTime: recordedAt}
 		if _, err := tx.Exec(ctx, `INSERT INTO top_ups (top_up_id, billing_account_id, kind, idempotency_key, actor_user_id,
 				amount_usd_micros, status, paddle_subscription_id, create_time, update_time)
 			VALUES ($1, $2, 'manual', $3, $4, $5, 'charging', $6, $7, $7)`,
-			id, accountID, key, actorUserID, amount, sub.PaddleSubscriptionID, now); err != nil {
+			id, accountID, key, actorUserID, amount, sub.PaddleSubscriptionID, recordedAt); err != nil {
 			return err
 		}
 		if created != nil {
@@ -372,10 +374,10 @@ func (s *Service) failTopUp(ctx context.Context, tx pgx.Tx, observations *TxObse
 	if !t.open() {
 		return nil
 	}
-	// The previous release recorded acceptance of a charged manual top-up
-	// in update_time. Preserve that evidence before writing the timeout.
+	// Older releases recorded acceptance of a charged top-up in
+	// update_time. Preserve that evidence before writing the timeout.
 	if _, err := tx.Exec(ctx, `UPDATE top_ups SET status = 'failed', failure_reason = $2, update_time = $3,
-			provider_accept_time = CASE WHEN $2 = 'timed_out' AND kind = 'manual' AND status = 'charged'
+			provider_accept_time = CASE WHEN $2 = 'timed_out' AND status = 'charged'
 				THEN COALESCE(provider_accept_time, update_time) ELSE provider_accept_time END
 		WHERE top_up_id = $1`, topUpID, string(reason), now); err != nil {
 		return err

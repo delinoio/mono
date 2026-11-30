@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -102,6 +103,90 @@ func TestMCPCommandPicksUpLoginAfterStart(t *testing.T) {
 	calls.Wait()
 	if f.srv.LastCredential() != sandruntest.CredentialAccessToken {
 		t.Error("the stored Logto access token was not used")
+	}
+}
+
+func TestMCPCommandReloadsReplacedLogtoSession(t *testing.T) {
+	f := newFixture(t)
+	refreshStarted := make(chan struct{}, 1)
+	releaseRefresh := make(chan struct{})
+	release := sync.OnceFunc(func() { close(releaseRefresh) })
+	issuer := newRotationFixture(t, func(_ *rotationFixture, _ string, attempt int) string {
+		if attempt == 1 {
+			refreshStarted <- struct{}{}
+			<-releaseRefresh
+		}
+		return tokenResponse("superseded-access", "superseded-refresh", 3600)
+	})
+	f.env[EnvConfigDir] = issuer.store.Dir
+	ctx, cs := startMCPCommand(t, f)
+	defer release()
+
+	params := &mcp.CallToolParams{Name: "list_sessions", Arguments: map[string]any{}}
+	type callResult struct {
+		result *mcp.CallToolResult
+		err    error
+	}
+	oldCall := make(chan callResult, 1)
+	go func() {
+		result, err := cs.CallTool(ctx, params)
+		oldCall <- callResult{result, err}
+	}()
+	select {
+	case <-refreshStarted:
+	case <-ctx.Done():
+		t.Fatal("the original session did not start a refresh")
+	}
+
+	if err := issuer.save("replacement", "new-refresh", f.srv.AccessToken, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	checkMCPListSessions(t, ctx, cs)
+	release()
+	old := <-oldCall
+	if old.err != nil {
+		t.Fatalf("call list_sessions with the original session: %v", old.err)
+	}
+	if !old.result.IsError || len(old.result.Content) != 1 {
+		t.Fatalf("original call = %+v, want a session replacement error", old.result)
+	}
+	if msg, ok := old.result.Content[0].(*mcp.TextContent); !ok || !strings.Contains(msg.Text, "stored credentials were replaced") {
+		t.Fatalf("original call returned %v, want a session replacement error", old.result.Content[0])
+	}
+	checkMCPListSessions(t, ctx, cs)
+	issuer.assertCalls("rt-0")
+	stored, err := issuer.store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.SessionID != "replacement" || stored.RefreshToken != "new-refresh" || stored.AccessToken != f.srv.AccessToken {
+		t.Error("the original refresh modified the replacement session")
+	}
+}
+
+func TestMCPCommandAPIKeyTakesPrecedenceOverLogtoSession(t *testing.T) {
+	f := newFixture(t)
+	f.env[EnvAPIKey] = f.srv.APIKey
+	ctx, cs := startMCPCommand(t, f)
+	checkMCPListSessions(t, ctx, cs)
+	st := credstore.Store{Dir: f.cfg, Program: "sandrun"}
+	if err := os.WriteFile(st.Path(), []byte("invalid credential file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	checkMCPListSessions(t, ctx, cs)
+	if f.srv.LastCredential() != sandruntest.CredentialAPIKey {
+		t.Error("the API key was not used")
+	}
+}
+
+func checkMCPListSessions(t *testing.T, ctx context.Context, cs *mcp.ClientSession) {
+	t.Helper()
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_sessions", Arguments: map[string]any{}})
+	if err != nil {
+		t.Fatalf("call list_sessions: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("list_sessions returned a tool error: %v", res.Content[0])
 	}
 }
 

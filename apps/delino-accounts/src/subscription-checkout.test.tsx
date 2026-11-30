@@ -1,19 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
-import { SubscriptionStatus } from "@delino/accounts-protos/v1/credit_pb";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { Code, ConnectError } from "@connectrpc/connect";
+import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
+import {
+  CreditService,
+  SubscriptionStatus,
+} from "@delino/accounts-protos/v1/credit_pb";
 import {
   ACCOUNT_ID,
+  ADMIN,
   addBillingAccounts,
   createFakeApi,
   numbered,
 } from "./testing/fake-api.ts";
+import type { Checkout } from "./paddle.tsx";
 import { deferNextCall } from "./testing/form-submit-deferral.ts";
 import { fakeCheckout, renderApp, settle } from "./testing/render.tsx";
-
-// A subscription start is an asynchronous request. These tests hold its
-// response, move to another billing account, and release it, to check that a
-// response of the account the user left does not open a checkout.
 
 function startableApi() {
   const api = createFakeApi();
@@ -24,6 +33,14 @@ function startableApi() {
   addBillingAccounts(api, 1);
   const secondId = [...api.accounts.keys()].find((id) => id !== ACCOUNT_ID)!;
   return { api, secondId };
+}
+
+function hold() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
 }
 
 async function startSubscription() {
@@ -53,6 +70,121 @@ afterEach(() => {
 });
 
 describe("subscription checkout", () => {
+  for (const [status, label] of [
+    [SubscriptionStatus.NONE, "Start subscription"],
+    [SubscriptionStatus.PENDING, "Continue checkout"],
+  ] as const) {
+    test(`guards ${label} through the RPC, credit refresh and checkout initialization`, async () => {
+      const { api } = startableApi();
+      api.accounts.get(ACCOUNT_ID)!.subscription.status = status;
+      const request = deferNextCall(api, "StartSubscription");
+      const refreshing = hold();
+      const refresh = hold();
+      const opening = hold();
+      const adapterReady = hold();
+      const fake = fakeCheckout();
+      const checkout: Checkout = {
+        async open(...args) {
+          adapterReady.resolve();
+          await opening.promise;
+          await fake.open(...args);
+        },
+      };
+      const unary = api.transport.unary.bind(api.transport);
+      let holdBalance = false;
+      api.transport.unary = async (method, ...args) => {
+        if (
+          method.parent.typeName === CreditService.typeName &&
+          method.name === CreditService.method.getBalance.name &&
+          holdBalance
+        ) {
+          refreshing.resolve();
+          await refresh.promise;
+        }
+        return unary(method, ...args);
+      };
+      renderApp(`/billing/${ACCOUNT_ID}`, { api, checkout });
+      const button = await screen.findByRole("button", { name: label });
+      const startCount = () =>
+        api.calls.filter((call) => call.method === "StartSubscription").length;
+      await act(async () => {
+        fireEvent.click(button);
+        fireEvent.click(button);
+      });
+      expect(startCount()).toBe(1);
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+
+      holdBalance = true;
+      await act(async () => {
+        request.release();
+        await refreshing.promise;
+      });
+      const continuation = await screen.findByRole("button", {
+        name: "Continue checkout",
+      });
+      expect(continuation.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(continuation);
+      expect(startCount()).toBe(1);
+
+      await act(async () => {
+        refresh.resolve();
+        await adapterReady.promise;
+      });
+      expect(continuation.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(continuation);
+      expect(startCount()).toBe(1);
+      expect(fake.opened).toEqual([]);
+      await act(async () => opening.resolve());
+      await waitFor(() => expect(fake.opened).toEqual(["txn_checkout1"]));
+
+      await act(async () => fake.close());
+      await waitFor(() => {
+        expect(continuation.getAttribute("aria-disabled")).not.toBe("true");
+      });
+      await act(async () => fireEvent.click(continuation));
+      await waitFor(() => {
+        expect(fake.opened).toEqual(["txn_checkout1", "txn_checkout1"]);
+      });
+      expect(startCount()).toBe(2);
+    });
+  }
+
+  for (const stage of ["request", "checkout"] as const) {
+    test(`allows a retry when the ${stage} fails`, async () => {
+      const { api } = startableApi();
+      const fake = fakeCheckout();
+      const request = deferNextCall(api, "StartSubscription");
+      const error = new ConnectError("down", Code.Unavailable);
+      let failOpening = stage === "checkout";
+      const checkout: Checkout = {
+        async open(...args) {
+          if (failOpening) {
+            failOpening = false;
+            throw error;
+          }
+          await fake.open(...args);
+        },
+      };
+      renderApp(`/billing/${ACCOUNT_ID}`, { api, checkout });
+      await startSubscription();
+      await act(async () => {
+        if (stage === "request") request.fail(error);
+        else request.release();
+      });
+      await screen.findByText(/Delino Accounts is not available/);
+      expect(fake.opened).toEqual([]);
+      const retry = await screen.findByRole("button", {
+        name: stage === "request" ? "Start subscription" : "Continue checkout",
+      });
+      expect(retry.getAttribute("aria-disabled")).not.toBe("true");
+      await act(async () => fireEvent.click(retry));
+      await waitFor(() => expect(fake.opened).toEqual(["txn_checkout1"]));
+      expect(
+        api.calls.filter((call) => call.method === "StartSubscription"),
+      ).toHaveLength(2);
+    });
+  }
+
   for (const strict of [false, true]) {
     test(`opens the checkout once for the current account${strict ? " in StrictMode" : ""}`, async () => {
       const { api } = startableApi();
@@ -127,5 +259,60 @@ describe("subscription checkout", () => {
     await goTo(secondId);
     await settle(60);
     expect(checkout.signals[0]?.aborted).toBe(true);
+  });
+
+  test("ignores a stale opening error after a fresh checkout starts", async () => {
+    const { api } = startableApi();
+    api.userId = ADMIN;
+    const member = api.accounts
+      .get(ACCOUNT_ID)!
+      .members.find((member) => member.userId === ADMIN)!;
+    let failOpening!: (error: ConnectError) => void;
+    const firstOpening = new Promise<void>((_resolve, reject) => {
+      failOpening = reject;
+    });
+    const secondOpening = hold();
+    const signals: (AbortSignal | undefined)[] = [];
+    const checkout: Checkout = {
+      async open(_transaction, _onClosed, signal) {
+        signals.push(signal);
+        await (signals.length === 1 ? firstOpening : secondOpening.promise);
+      },
+    };
+    renderApp(`/billing/${ACCOUNT_ID}`, { api, checkout });
+    await startSubscription();
+    expect(signals).toHaveLength(1);
+
+    async function refreshRole(role: BillingAccountRole, label: string) {
+      member.role = role;
+      await act(async () => {
+        window.dispatchEvent(new Event("visibilitychange"));
+      });
+      await screen.findByText(`Your role: ${label}`);
+    }
+
+    await refreshRole(BillingAccountRole.VIEWER, "Viewer");
+    expect(signals[0]?.aborted).toBe(true);
+    await refreshRole(BillingAccountRole.ADMIN, "Admin");
+    expect(signals).toHaveLength(1);
+    await act(async () => {
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Continue checkout" }),
+      );
+    });
+    await settle();
+    expect(signals).toHaveLength(2);
+    expect(signals[1]?.aborted).toBe(false);
+
+    await act(async () => {
+      failOpening(new ConnectError("down", Code.Unavailable));
+    });
+    expect(screen.queryByText(/Delino Accounts is not available/)).toBeNull();
+    const continuation = screen.getByRole("button", {
+      name: "Continue checkout",
+    });
+    expect(continuation.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => secondOpening.resolve());
+    expect(continuation.getAttribute("aria-disabled")).not.toBe("true");
   });
 });

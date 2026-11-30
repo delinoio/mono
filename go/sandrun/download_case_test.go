@@ -700,6 +700,28 @@ func checkDownloadedFiles(t *testing.T, dir string, names, contents []string) {
 	}
 }
 
+func TestDownloadArchiveUnavailableSymlink(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	extractor := archiveExtractor{
+		fileLimit: 100, totalLimit: 1000,
+		symlink: func(*os.Root, string, string) error { return os.ErrPermission },
+	}
+	stats, err := extractor.extractArchive(t.Context(), tarOf(t,
+		&tar.Header{Name: "latest", Typeflag: tar.TypeSymlink, Linkname: "logs"},
+		&tar.Header{Name: "logs/marker.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: 1},
+	), dir)
+	if err != nil || stats.files != 1 || stats.bytes != 1 ||
+		!slices.Equal(stats.warnings, []string{"latest: the symbolic link could not be created"}) {
+		t.Fatalf("extraction with unavailable link creation = %+v, %v", stats, err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "latest")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed symbolic link creation left an entry: %v", err)
+	}
+	checkDownloadedFiles(t, filepath.Join(dir, "logs"), []string{"marker.txt"}, []string{"x"})
+}
+
 func TestDownloadArchiveRepeatedName(t *testing.T) {
 	dir := t.TempDir()
 	extractor := archiveExtractor{fileLimit: 100, totalLimit: 1000, link: (*os.Root).Link}

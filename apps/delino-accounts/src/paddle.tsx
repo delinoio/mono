@@ -34,7 +34,8 @@ export interface Checkout {
 const PADDLE_SCRIPT_URL = "https://cdn.paddle.com/paddle/v2/paddle.js";
 
 /**
- * Loads the Paddle.js script and resolves when its global is available.
+ * Loads Paddle.js and returns its global. Removes the script if the request
+ * fails or if the script loads without the global.
  *
  * Workaround: `initializePaddle` of `@paddle/paddle-js` 1.6.6 keeps the
  * promise of its script load in a private module-level map and never clears
@@ -47,7 +48,9 @@ const PADDLE_SCRIPT_URL = "https://cdn.paddle.com/paddle/v2/paddle.js";
  * `initializePaddle` again when a `@paddle/paddle-js` release clears the
  * cached promise after a failed script load.
  */
-function loadPaddleScript(): Promise<void> {
+function loadPaddleScript(
+  getPaddle: () => Paddle | undefined,
+): Promise<Paddle> {
   return new Promise((resolve, reject) => {
     const script = document.createElement("script");
     script.src = PADDLE_SCRIPT_URL;
@@ -55,7 +58,14 @@ function loadPaddleScript(): Promise<void> {
       script.remove();
       reject(error);
     }
-    script.addEventListener("load", () => resolve());
+    script.addEventListener("load", () => {
+      const paddle = getPaddle();
+      if (paddle === undefined) {
+        fail(new Error("Paddle checkout could not load"));
+        return;
+      }
+      resolve(paddle);
+    });
     script.addEventListener("error", () =>
       fail(new Error("Failed to load Paddle.js")),
     );
@@ -78,14 +88,8 @@ export function createPaddleCheckout(settings: PaddleSettings): Checkout {
   let loading: Promise<Paddle> | undefined;
   async function load(): Promise<Paddle> {
     const { getPaddleInstance } = await import("@paddle/paddle-js");
-    let paddle = getPaddleInstance("v1");
-    if (paddle === undefined) {
-      await loadPaddleScript();
-      paddle = getPaddleInstance("v1");
-    }
-    if (paddle === undefined) {
-      throw new Error("Paddle checkout could not load");
-    }
+    const getPaddle = () => getPaddleInstance("v1");
+    const paddle = getPaddle() ?? (await loadPaddleScript(getPaddle));
     paddle.Environment.set(settings.environment);
     paddle.Initialize({
       token: settings.clientToken,
@@ -106,8 +110,7 @@ export function createPaddleCheckout(settings: PaddleSettings): Checkout {
         if (loading === attempt) loading = undefined;
         throw error;
       }
-      // The caller left while Paddle.js loaded: the wait above is the second
-      // point at which a stale request can reach the overlay.
+      // The checkout can lose its permission or view while Paddle.js loads.
       if (signal?.aborted) return;
       onEvent = (name) => {
         if (name === "checkout.closed" || name === "checkout.completed") {

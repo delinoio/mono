@@ -133,7 +133,31 @@ func (w *world) session(t *testing.T, dp *DataPlane, ch *fakeChannel, expiresIn 
 	c, sdp := newCaller(t, DataChannelLabel)
 	id := newID(t)
 	c.accept(dp.Offer(context.Background(), ch, &ownsandv1.SignalingOffer{SessionId: id, SandboxId: w.sandbox, ExpiresIn: durationpb.New(expiresIn), Sdp: sdp}))
+	waitAgentChannelOpen(t, dp, id)
 	return c, id
+}
+
+// waitAgentChannelOpen waits until the agent side of the session's data
+// channel is open. The caller's channel opens when the agent's
+// DATA_CHANNEL_ACK arrives, but pion sends that ACK before it runs the
+// agent's OnDataChannel handler and only then opens the agent's channel.
+// A session that ends in this window has no open channel for its
+// session-end frame, so a test that ends the session right after setup
+// would wait for a frame that the agent never sends.
+func waitAgentChannelOpen(t *testing.T, dp *DataPlane, id string) {
+	t.Helper()
+	waitFor(t, "the agent data channel to open", func() bool {
+		dp.mu.Lock()
+		s := dp.sessions[id]
+		dp.mu.Unlock()
+		if s == nil {
+			return false
+		}
+		s.mu.Lock()
+		dc, _ := s.dc.(*webrtc.DataChannel)
+		s.mu.Unlock()
+		return dc != nil && dc.ReadyState() == webrtc.DataChannelStateOpen
+	})
 }
 
 func newPlane(w *world, timing Timing) *DataPlane {

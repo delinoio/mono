@@ -4,12 +4,14 @@ import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { StrictMode, useEffect, useState } from "react";
 import {
+  type Auth,
   LogtoBridge,
   logtoSignInSessionState,
   SignInSessionState,
   useAuth,
 } from "./auth.tsx";
 import { pendingInvitation } from "./invitation.ts";
+import { FakeLogtoClient } from "./logto-client.fixture.ts";
 import { LogtoCallbackPage } from "./pages/callback.tsx";
 import { type Route, RouterProvider } from "./router.tsx";
 
@@ -30,30 +32,18 @@ function storeSignInSession(
 let handleSignInCallback: () => Promise<void> = async () => {};
 
 /** A Logto client that is signed in and returns a token after a delay. */
-class FakeLogtoClient {
+class CallbackTestClient extends FakeLogtoClient {
   // Like `@logto/client`: a redirect is pending only with a stored session.
-  isSignInRedirected = async () =>
+  override isSignInRedirected = async () =>
     window.sessionStorage.getItem(SIGN_IN_SESSION_KEY) !== null;
-  handleSignInCallback = async () => {
+  override handleSignInCallback = async () => {
     await handleSignInCallback();
     window.sessionStorage.removeItem(SIGN_IN_SESSION_KEY);
   };
-  isAuthenticated = async () => true;
-  getAccessToken = async () => {
+  override getAccessToken = async () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
     return "token";
   };
-  getIdTokenClaims = async () => ({ sub: "user-1" });
-  getRefreshToken = async () => undefined;
-  getAccessTokenClaims = async () => ({});
-  getOrganizationToken = async () => undefined;
-  getOrganizationTokenClaims = async () => ({});
-  getIdToken = async () => undefined;
-  signIn = async () => {};
-  signOut = async () => {};
-  fetchUserInfo = async () => ({});
-  clearAccessToken = async () => {};
-  clearAllTokens = async () => {};
 }
 
 beforeEach(() => {
@@ -86,7 +76,7 @@ describe("LogtoBridge", () => {
     render(
       <LogtoProvider
         config={{ endpoint: "https://logto.test", appId: "app" }}
-        LogtoClientClass={FakeLogtoClient as never}
+        LogtoClientClass={CallbackTestClient as never}
       >
         <LogtoBridge>
           <Gate />
@@ -101,6 +91,48 @@ describe("LogtoBridge", () => {
       });
     }
     expect(mounts).toBe(1);
+  });
+
+  test("a token failure during successful sign-in does not fail sign-in", async () => {
+    let finishSignIn!: () => void;
+    const signInResult = new Promise<void>((resolve) => {
+      finishSignIn = resolve;
+    });
+    class OverlappingClient extends FakeLogtoClient {
+      override signIn = () => signInResult;
+      override getAccessToken = async () => {
+        throw new Error("token request failed");
+      };
+    }
+
+    let auth!: Auth;
+    function Capture() {
+      auth = useAuth();
+      return null;
+    }
+    render(
+      <LogtoProvider
+        config={{ endpoint: "https://logto.test", appId: APP_ID }}
+        LogtoClientClass={OverlappingClient as never}
+      >
+        <LogtoBridge>
+          <Capture />
+        </LogtoBridge>
+      </LogtoProvider>,
+    );
+
+    let signIn!: Promise<void>;
+    await act(async () => {
+      signIn = auth.signIn();
+    });
+    await act(async () => {
+      expect(await auth.getAccessToken()).toBeUndefined();
+    });
+    await act(async () => {
+      finishSignIn();
+      await signIn;
+    });
+    expect(auth.signInFailed).toBe(false);
   });
 });
 
@@ -125,7 +157,7 @@ describe("LogtoCallbackPage", () => {
       <LogtoProvider
         config={{ endpoint: "https://logto.test", appId: APP_ID }}
         LogtoClientClass={
-          options.realClient ? undefined : (FakeLogtoClient as never)
+          options.realClient ? undefined : (CallbackTestClient as never)
         }
       >
         <RouterProvider onNavigate={onNavigate}>

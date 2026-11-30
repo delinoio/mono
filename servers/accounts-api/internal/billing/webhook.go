@@ -331,6 +331,13 @@ func (s *Service) onTransactionCompleted(ctx context.Context, tx pgx.Tx, observa
 		return out, err
 	}
 	topUpID := chargeTopUpID(txn)
+	topUpPayment := txn.Origin == paddle.OriginSubscriptionCharge || topUpID != ""
+	subscriptionPayment := !topUpPayment && hasPrice(txn, s.priceID)
+	if subscriptionPayment && txn.SubscriptionID != "" {
+		if err := lockPaddleSubscription(ctx, tx, txn.SubscriptionID); err != nil {
+			return out, err
+		}
+	}
 	accountID, source, err := resolveAccount(ctx, tx, txn.ID, txn.SubscriptionID, topUpID, txn.CustomData)
 	if err != nil {
 		return out, err
@@ -365,7 +372,7 @@ func (s *Service) onTransactionCompleted(ctx context.Context, tx pgx.Tx, observa
 		expireTime = GrantExpireTime(captureTime).Truncate(time.Microsecond)
 	}
 	switch {
-	case txn.Origin == paddle.OriginSubscriptionCharge || topUpID != "":
+	case topUpPayment:
 		amount, err := creditOf(txn)
 		if err != nil || amount <= 0 {
 			s.logger.ErrorContext(ctx, "billing_paddle_amount_invalid",
@@ -403,16 +410,30 @@ func (s *Service) onTransactionCompleted(ctx context.Context, tx pgx.Tx, observa
 				return out, err
 			}
 		}
-	case hasPrice(txn, s.priceID):
+	case subscriptionPayment:
 		paid, amountErr := creditOf(txn)
 		var granted int64
 		if amountErr == nil && paid > 0 {
 			granted = min(paid, SubscriptionCreditUSDMicros)
 		}
-		if _, out.Grant, err = s.addGrant(ctx, tx, observations, acct, grantInput{
+		var grantID string
+		if grantID, out.Grant, err = s.addGrant(ctx, tx, observations, acct, grantInput{
 			Kind: LedgerSubscriptionCredit, Amount: granted, PaddleTransactionID: txn.ID, ExpireTime: expireTime,
 		}, now); err != nil {
 			return out, err
+		}
+		if amountErr == nil && txn.Details.Totals.Subtotal != "" && paid == 0 && grantID == "" &&
+			(source == accountSourceCheckout || source == accountSourceSubscription) {
+			invoiceID, err := newID()
+			if err != nil {
+				return out, err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO zero_credit_subscription_invoices
+				(invoice_id, billing_account_id, paddle_transaction_id, create_time)
+				VALUES ($1, $2, $3, $4) ON CONFLICT (paddle_transaction_id) DO NOTHING`,
+				invoiceID, accountID, txn.ID, now); err != nil {
+				return out, fmt.Errorf("record zero-credit subscription invoice: %w", err)
+			}
 		}
 		attrs := []slog.Attr{
 			slog.String("paddle_event_id", ev.EventID),
@@ -485,9 +506,10 @@ func (s *Service) onPaymentFailed(ctx context.Context, tx pgx.Tx, observations *
 			out.Result = webhookIgnored
 			return out, nil
 		}
-		if t.Kind == TopUpAuto && t.Status == TopUpFailed && t.FailureReason == FailureTimedOut {
-			// Release the cap reservation. The timeout already counted the
-			// failure and queued the notice.
+		if t.Status == TopUpFailed && t.FailureReason == FailureTimedOut {
+			// Record the verified outcome for manual replay and release the
+			// cap reservation for automatic top-ups. The timeout already
+			// counted the failure and queued the notice.
 			if _, err := tx.Exec(ctx, `UPDATE top_ups SET failure_reason = $2, update_time = $3
 				WHERE top_up_id = $1`, t.ID, FailurePaymentFailed, now); err != nil {
 				return out, err
@@ -542,22 +564,38 @@ func (s *Service) onSubscription(ctx context.Context, tx pgx.Tx, ev paddle.Event
 	if err := json.Unmarshal(ev.Data, &entity); err != nil || entity.ID == "" {
 		return eventOutcome{Result: webhookInvalidPayload}, nil
 	}
+	if err := lockPaddleSubscription(ctx, tx, entity.ID); err != nil {
+		return eventOutcome{}, err
+	}
+	// Compare provider timestamps at the precision of the stored state.
+	if entity.UpdatedAt.IsZero() && entity.Status == paddle.SubscriptionStatusCanceled && entity.CanceledAt != nil {
+		entity.UpdatedAt = *entity.CanceledAt
+	}
+	if entity.UpdatedAt.IsZero() {
+		entity.UpdatedAt = ev.OccurredAt
+	}
+	entity.UpdatedAt = entity.UpdatedAt.Truncate(time.Microsecond)
+
 	accountID, source, err := resolveAccount(ctx, tx, entity.TransactionID, entity.ID, "", entity.CustomData)
-	if err != nil || accountID == "" {
-		if err == nil {
+	if err != nil {
+		return eventOutcome{}, err
+	}
+	if accountID == "" || source == accountSourceCustomData {
+		// Browser custom data cannot bind a subscription. Keep only the
+		// cancellation observation so a trusted checkout can resolve it.
+		if entity.Status == paddle.SubscriptionStatusCanceled {
+			err := storePendingSubscriptionCancellation(ctx, tx, entity.ID, ev.EventID, entity.UpdatedAt)
+			return eventOutcome{Result: webhookPending}, err
+		}
+		if accountID == "" {
 			s.logger.WarnContext(ctx, "billing_paddle_event_unmatched",
 				slog.String("paddle_event_id", ev.EventID), slog.String("paddle_subscription_id", entity.ID))
+		} else {
+			s.logger.WarnContext(ctx, "billing_subscription_unbound",
+				slog.String("paddle_event_id", ev.EventID), slog.String("billing_account_id", accountID),
+				slog.String("paddle_subscription_id", entity.ID),
+				slog.String("paddle_transaction_id", entity.TransactionID))
 		}
-		return eventOutcome{Result: webhookUnmatched}, err
-	}
-	if source == accountSourceCustomData {
-		// Only a recorded checkout transaction or subscription binds a
-		// subscription to a billing account. The custom data of a checkout
-		// opened in the browser can name any account.
-		s.logger.WarnContext(ctx, "billing_subscription_unbound",
-			slog.String("paddle_event_id", ev.EventID), slog.String("billing_account_id", accountID),
-			slog.String("paddle_subscription_id", entity.ID),
-			slog.String("paddle_transaction_id", entity.TransactionID))
 		return eventOutcome{Result: webhookUnmatched}, nil
 	}
 	out := eventOutcome{BillingAccountID: accountID, TransactionID: entity.TransactionID}

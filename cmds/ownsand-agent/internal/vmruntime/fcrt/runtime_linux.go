@@ -40,8 +40,8 @@ const (
 )
 
 const (
-	snapshotPauseRecoveryTimeout        = 6 * time.Second
-	snapshotPauseRecoveryRequestTimeout = 2 * time.Second
+	snapshotPauseRecoveryTimeout = 6 * time.Second
+	stateRecoveryRequestTimeout  = 2 * time.Second
 )
 
 // Runtime runs Firecracker microVMs.
@@ -56,6 +56,8 @@ type Runtime struct {
 	host        procHost
 	signalGroup func(pid int) error
 	stopTimeout time.Duration
+	// launchProcess submits a child to the dedicated Linux launcher thread.
+	launchProcess func(context.Context, *exec.Cmd) error
 	// waitExit observes the exit of a tracked child without reaping it, and
 	// observeRetry paces its retries after a failure (see launch).
 	waitExit     func(pid int) error
@@ -123,10 +125,11 @@ func newRuntime(opts Options, hostCleanup func() error) (*Runtime, error) {
 		opts: opts, logger: opts.Logger, vms: map[string]*vm{},
 		hostCleanup: hostCleanup,
 		hasNetAdmin: hasNetAdmin, lookPath: exec.LookPath,
-		host:        newLinuxProcs(),
-		signalGroup: func(pid int) error { return syscall.Kill(-pid, syscall.SIGKILL) },
-		stopTimeout: exitTimeout,
-		waitExit:    waitExitNoReap, observeRetry: observeRetryDelay,
+		host:          newLinuxProcs(),
+		signalGroup:   func(pid int) error { return syscall.Kill(-pid, syscall.SIGKILL) },
+		stopTimeout:   exitTimeout,
+		launchProcess: launcher.StartContext,
+		waitExit:      waitExitNoReap, observeRetry: observeRetryDelay,
 	}
 	if opts.Network != nil {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -517,7 +520,7 @@ func (r *Runtime) startProcess(ctx context.Context, v *vm) error {
 	// pipe open must not keep Wait (and v.exited) from returning.
 	cmd.WaitDelay = 5 * time.Second
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := launcher.Start(cmd); err != nil {
+	if err := r.launchProcess(ctx, cmd); err != nil {
 		logf.Close()
 		return fmt.Errorf("fcrt: start firecracker: %w", err)
 	}
@@ -660,6 +663,30 @@ func (v *vm) setPaused(paused bool) {
 	v.mu.Unlock()
 }
 
+// transitionState confirms the live state when a PATCH may have applied
+// before the HTTP connection failed. A canceled caller can still leave
+// a changed VM, so the readback has a separate deadline.
+func (v *vm) transitionState(ctx context.Context, requested, target vmAPIState) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	err := v.setState(ctx, requested)
+	if _, ambiguous := errors.AsType[*url.Error](err); !ambiguous {
+		return err
+	}
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stateRecoveryRequestTimeout)
+	defer cancel()
+	actual, readErr := v.api.state(readCtx)
+	if readErr != nil {
+		return fmt.Errorf("%w after %w (readback: %w)", vmruntime.ErrStateUncertain, err, readErr)
+	}
+	v.setPaused(actual == vmStatePaused)
+	if actual == target {
+		return nil
+	}
+	return err
+}
+
 // Pause flushes the guest page cache and then stops the vCPUs and keeps the
 // memory. The flush makes a later disk copy of the paused VM (Snapshot of
 // an already paused sandbox) hold every write completed before the pause.
@@ -669,7 +696,7 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 		return err
 	}
 	r.syncBeforePause(ctx, v)
-	return v.setState(ctx, vmStatePaused)
+	return v.transitionState(ctx, vmStatePaused, vmStatePaused)
 }
 
 func (r *Runtime) syncBeforePause(ctx context.Context, v *vm) {
@@ -684,7 +711,7 @@ func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 	if err != nil {
 		return err
 	}
-	return v.setState(ctx, vmStateResumed)
+	return v.transitionState(ctx, vmStateResumed, vmStateRunning)
 }
 
 // recoverSnapshotPause reconciles a pause for which Firecracker did not
@@ -694,7 +721,7 @@ func (r *Runtime) recoverSnapshotPause(ctx context.Context, v *vm) vmruntime.Sna
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), snapshotPauseRecoveryTimeout)
 	defer cancel()
 	readState := func() (vmAPIState, error) {
-		reqCtx, cancel := context.WithTimeout(ctx, snapshotPauseRecoveryRequestTimeout)
+		reqCtx, cancel := context.WithTimeout(ctx, stateRecoveryRequestTimeout)
 		defer cancel()
 		return v.api.state(reqCtx)
 	}
@@ -707,7 +734,7 @@ func (r *Runtime) recoverSnapshotPause(ctx context.Context, v *vm) vmruntime.Sna
 		return vmruntime.SnapshotInfo{}
 	}
 
-	reqCtx, cancelResume := context.WithTimeout(ctx, snapshotPauseRecoveryRequestTimeout)
+	reqCtx, cancelResume := context.WithTimeout(ctx, stateRecoveryRequestTimeout)
 	resumeErr := v.setState(reqCtx, vmStateResumed)
 	cancelResume()
 	if resumeErr == nil || v.hasExited() {
@@ -896,16 +923,28 @@ func (r *Runtime) Delete(_ context.Context, sandboxID string) error {
 func (r *Runtime) killOwned(procs []*ownedProcess) error {
 	var errs []error
 	for _, p := range procs {
-		if err := p.handle.kill(); err != nil && !errors.Is(err, errProcessGone) {
-			r.logger.Error("signal firecracker of an earlier agent process failed", "sandbox_id", p.sandboxID, "pid", p.pid, "error", err)
+		if err := stopOwnedProcess(p, r.stopTimeout, r.logger); err != nil {
+			errs = append(errs, err)
 		}
-		if !p.handle.waitExit(r.stopTimeout) {
-			r.logger.Error("firecracker of an earlier agent process did not stop", "sandbox_id", p.sandboxID, "pid", p.pid)
-			errs = append(errs, fmt.Errorf("fcrt: firecracker process %d of sandbox %s did not stop within %s", p.pid, p.sandboxID, r.stopTimeout))
-		}
-		p.handle.close()
 	}
 	return errors.Join(errs...)
+}
+
+func stopOwnedProcess(p *ownedProcess, timeout time.Duration, logger *slog.Logger) error {
+	defer p.handle.close()
+	signalErr := p.handle.kill()
+	if signalErr != nil && !errors.Is(signalErr, errProcessGone) {
+		logger.Error("signal firecracker of an earlier agent process failed", "sandbox_id", p.sandboxID, "pid", p.pid, "error", signalErr)
+	}
+	if p.handle.waitExit(timeout) {
+		return nil
+	}
+	logger.Error("firecracker of an earlier agent process did not stop", "sandbox_id", p.sandboxID, "pid", p.pid)
+	err := fmt.Errorf("fcrt: firecracker process %d of sandbox %s did not stop within %s", p.pid, p.sandboxID, timeout)
+	if errors.Is(signalErr, errProcessGone) {
+		return err
+	}
+	return errors.Join(err, signalErr)
 }
 
 // ownedProcesses returns the live firecracker processes that this agent
@@ -1028,7 +1067,8 @@ func (r *Runtime) Running(context.Context) ([]string, error) {
 	return ids, err
 }
 
-// Close stops every microVM and the network policy refresh loop.
+// Close cancels and joins the network policy refresh loop before it stops
+// the microVMs.
 func (r *Runtime) Close() error {
 	if r.stopRefresh != nil {
 		r.stopRefresh()

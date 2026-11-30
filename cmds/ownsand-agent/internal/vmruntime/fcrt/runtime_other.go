@@ -6,6 +6,7 @@ package fcrt
 
 import (
 	"fmt"
+	"log/slog"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 )
@@ -14,3 +15,6 @@ import (
 func NewRuntime(Options) (vmruntime.Runtime, error) {
 	return nil, fmt.Errorf("%w: the Firecracker runtime needs a Linux host with KVM", vmruntime.ErrUnsupported)
 }
+
+// StopForReset is a no-op on hosts where Firecracker cannot run.
+func StopForReset(string, *slog.Logger) error { return nil }

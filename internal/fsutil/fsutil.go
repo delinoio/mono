@@ -23,7 +23,7 @@ import (
 // CopyTree copies the regular files, directories and symbolic links of src
 // into dst, which must not exist yet. Every copied file and directory ends
 // with the permission bits of its source, whatever the umask of the process
-// is; see CopyTreeContext.
+// is. On Windows, each symbolic link keeps its source file or directory type.
 func CopyTree(src, dst string) error {
 	return CopyTreeContext(context.Background(), src, dst)
 }
@@ -78,7 +78,7 @@ func CopyTreeContext(ctx context.Context, src, dst string) error {
 			if err != nil {
 				return err
 			}
-			return os.Symlink(link, target)
+			return copySymlink(link, target, info)
 		case info.Mode().IsRegular():
 			return copyFile(ctx, path, target, info.Mode().Perm())
 		}
@@ -677,7 +677,7 @@ var errRootStatPanic = errors.New("os.Root.Stat panicked")
 // recoverStat calls stat, which is os.Root.Stat on one link, and returns a
 // panic of it as an error that wraps errRootStatPanic.
 //
-// Workaround: on Windows, Go 1.26.1 os.Root resolves a symbolic link with
+// Workaround: on Windows, os.Root resolves a symbolic link with
 // rootCleanPath, which cleans the prefix, the link target and the rest of
 // the path lexically. When that result is the path that the walk already
 // opened up to the link, such as "d/x" -> "up/.." or "d/self" -> ".", the new
@@ -689,8 +689,8 @@ var errRootStatPanic = errors.New("os.Root.Stat panicked")
 // Windows; on other systems recoverStat returns the result of stat
 // unchanged. Remove recoverStat when go.mod requires a Go version in which
 // os.Root.Stat returns a result or an error for such a link on Windows. The
-// doInRoot source of Go 1.27.4 still compares len(newparts) < i without the
-// equal case.
+// doInRoot source in Go 1.26.1 through 1.26.11 and in Go 1.27.4 compares
+// len(newparts) < i without the equal case.
 func recoverStat(stat func() (fs.FileInfo, error)) (err error) {
 	defer func() {
 		if r := recover(); r != nil {

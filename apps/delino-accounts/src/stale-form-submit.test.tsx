@@ -65,6 +65,8 @@ interface FormUnderTest {
   openButton(): HTMLElement;
   field(): HTMLInputElement;
   submitButton(): HTMLButtonElement;
+  startAdditional?(): Promise<void>;
+  expectSubmittedDraft?(draft: string): void;
   /** The toast that a success of the draft shows. */
   toast(draft: string): RegExp;
   /** Asserts what the current success of `draft` does after the dialog. */
@@ -92,8 +94,17 @@ const FORMS: FormUnderTest[] = [
       screen.getByRole("textbox", { name: "Amount (USD)" }) as HTMLInputElement,
     submitButton: () =>
       within(screen.getByRole("dialog")).getByRole("button", {
-        name: "Top up",
+        name: /^(Top up|Retry top-up)$/,
       }) as HTMLButtonElement,
+    async startAdditional() {
+      await click(screen.getByRole("button", { name: "Make another top-up" }));
+    },
+    expectSubmittedDraft(draft) {
+      expect(screen.getByText(`Submitted top-up: $${draft}.`)).toBeTruthy();
+      expect(
+        screen.queryByRole("textbox", { name: "Amount (USD)" }),
+      ).toBeNull();
+    },
     toast: (draft) =>
       new RegExp(`Paddle accepted the \\$${draft.replace(".", "\\.")} top-up`),
     async expectCurrentSuccess(draft) {
@@ -186,10 +197,16 @@ function shownToasts(): string[] {
 }
 
 describe.each(FORMS)("$name dialog", (form) => {
-  async function openDialog() {
+  async function openDialog(additional = false) {
     await click(form.openButton());
     await settle(60);
+    if (additional) await form.startAdditional?.();
     return form.field();
+  }
+
+  function expectSubmittedDraft(draft: string) {
+    if (form.expectSubmittedDraft) form.expectSubmittedDraft(draft);
+    else expect(form.field().value).toBe(draft);
   }
 
   async function setUp() {
@@ -214,7 +231,7 @@ describe.each(FORMS)("$name dialog", (form) => {
     expect(screen.queryByRole("dialog")).toBeNull();
     const refreshesBefore = calls(api, form.refreshMethod).length;
 
-    await type(await openDialog(), form.secondDraft);
+    await type(await openDialog(true), form.secondDraft);
     held.release();
     await settle(80);
 
@@ -245,7 +262,7 @@ describe.each(FORMS)("$name dialog", (form) => {
     await type(await openDialog(), form.firstDraft);
     await click(form.submitButton());
     await pressEscape();
-    await type(await openDialog(), form.secondDraft);
+    await type(await openDialog(true), form.secondDraft);
     await click(form.submitButton());
     expect(calls(api, form.method)).toHaveLength(2);
     expect(form.submitButton().disabled).toBe(true);
@@ -253,7 +270,7 @@ describe.each(FORMS)("$name dialog", (form) => {
     first.release();
     await settle(80);
     expect(screen.getByRole("dialog")).toBeTruthy();
-    expect(form.field().value).toBe(form.secondDraft);
+    expectSubmittedDraft(form.secondDraft);
     expect(form.submitButton().disabled).toBe(true);
     expectNoToast();
     form.expectNoNavigation();
@@ -301,7 +318,7 @@ describe.each(FORMS)("$name dialog", (form) => {
     await settle(80);
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByRole("alert")).toBeTruthy();
-    expect(form.field().value).toBe(form.firstDraft);
+    expectSubmittedDraft(form.firstDraft);
     expect(form.submitButton().disabled).toBe(false);
     expectNoToast();
 
@@ -316,31 +333,37 @@ describe.each(FORMS)("$name dialog", (form) => {
 describe("top-up dialog idempotency", () => {
   const form = FORMS[0]!;
 
-  test("a retry of the current opening keeps its key and a stale success does not reuse it for the next opening", async () => {
+  test("reopens a pending top-up without submitting and replays its original request after an ambiguous result", async () => {
     const api = createFakeApi();
     await form.render(api);
     const held = deferNextCall(api, form.method);
     await click(form.openButton());
-    await settle(60);
     await type(form.field(), form.firstDraft);
     await click(form.submitButton());
     await pressEscape();
 
     await click(form.openButton());
-    await settle(60);
-    held.release();
-    await settle(80);
-    const failing = deferNextCall(api, form.method);
-    await type(form.field(), form.secondDraft);
+    form.expectSubmittedDraft!(form.firstDraft);
+    expect(form.submitButton().disabled).toBe(true);
     await click(form.submitButton());
-    failing.fail(new ConnectError("Paddle is unavailable", Code.Unavailable));
+    expect(calls(api, form.method)).toHaveLength(1);
+
+    held.fail(new ConnectError("Paddle is unavailable", Code.Unavailable));
     await settle(80);
+    expect(form.submitButton().disabled).toBe(false);
+    const refreshes = calls(api, form.refreshMethod).length;
     await click(form.submitButton());
     await settle(80);
 
     const requests = calls(api, form.method);
-    expect(requests).toHaveLength(3);
-    expect(requests[2]!.idempotencyKey).toBe(requests[1]!.idempotencyKey);
-    expect(requests[1]!.idempotencyKey).not.toBe(requests[0]!.idempotencyKey);
+    expect(requests).toHaveLength(2);
+    expect(requests[0]).toMatchObject({
+      billingAccountId: ACCOUNT_ID,
+      amountUsdMicros: 30_000_000n,
+    });
+    expect(requests[1]).toEqual(requests[0]);
+    expect(calls(api, form.refreshMethod).length).toBeGreaterThan(refreshes);
+    await form.expectCurrentSuccess(form.firstDraft);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

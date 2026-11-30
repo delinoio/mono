@@ -103,7 +103,7 @@ func newImageBuild(t *testing.T) *imageBuild {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
+	dir := realPath(t, t.TempDir())
 	scripts := filepath.Join(dir, "repo", "cmds", "ownsand-agent", "images", "linux")
 	if err := os.MkdirAll(scripts, 0o755); err != nil {
 		t.Fatal(err)
@@ -337,6 +337,70 @@ func TestSuccessfulBuildUsesTheRequestedOutputDirectory(t *testing.T) {
 	}
 }
 
+func TestSuccessfulBuildResolvesRelativeOutputDirectory(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name     string
+		argument string
+		target   string
+		oldpwd   bool
+	}{
+		{"symlink before parent", "link/../out", "physical/out", false},
+		{"dash with OLDPWD unset", "-", "-", false},
+		{"dash with OLDPWD set", "-", "-", true},
+		{"hyphen prefix", "-output", "-output", false},
+		{"ordinary relative path", "out", "out", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b := newImageBuild(t)
+			unrelated := *b
+			unrelated.out = filepath.Join(b.dir, "elsewhere")
+			if c.argument == "link/../out" {
+				child := filepath.Join(b.dir, "physical", "child")
+				if err := os.MkdirAll(child, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(child, filepath.Join(b.dir, "link")); err != nil {
+					t.Fatal(err)
+				}
+				unrelated.out = b.out
+			}
+			unrelated.seedImage("sentinel")
+			searchDir := t.TempDir()
+			if err := os.Mkdir(filepath.Join(searchDir, "out"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			cmd := b.command("amd64", "CDPATH="+searchDir)
+			cmd.Dir = b.dir
+			cmd.Args[len(cmd.Args)-1] = c.argument
+			cmd.Env = slices.DeleteFunc(cmd.Env, func(entry string) bool {
+				return strings.HasPrefix(entry, "OLDPWD=")
+			})
+			if c.oldpwd {
+				cmd.Env = append(cmd.Env, "OLDPWD="+unrelated.out)
+			}
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("build failed: %v\n%s", err, out)
+			}
+
+			b.out = filepath.Join(b.dir, c.target)
+			b.requireImage("amd64")
+			b.requireRegularLock()
+			b.requireNoStage()
+			guestStage := strings.TrimSuffix(b.readLog("stage.path"), "\n")
+			if got, want := filepath.Dir(filepath.Dir(guestStage)), realPath(t, b.out); got != want {
+				t.Fatalf("stage parent: got %q, want %q", got, want)
+			}
+			unrelated.requireImage("sentinel")
+			entries, err := os.ReadDir(unrelated.out)
+			if err != nil || len(entries) != len(imageOutputs("sentinel")) {
+				t.Fatalf("unexpected entries in unrelated directory: %v (read error: %v)", entries, err)
+			}
+		})
+	}
+}
+
 func TestSuccessfulBuildLeavesNoGuestFileWhenThereWasNone(t *testing.T) {
 	b := newImageBuild(t)
 	if out, err := b.run("amd64"); err != nil {
@@ -496,9 +560,8 @@ func TestFullAndStandaloneKernelPublicationsShareLock(t *testing.T) {
 			b.installKernelBuilder()
 			b.seedImage("amd64")
 
-			// Exercise the full builder's logical path and the standalone
-			// builder's physical path even when TMPDIR has no symlinks.
-			physicalDir := realPath(t, b.out)
+			// Invoke both builders through a symlink to the shared directory.
+			lock := filepath.Join(realPath(t, b.out), kernelLockName)
 			logicalDir := filepath.Join(b.dir, "linked-output")
 			if err := os.Symlink(b.out, logicalDir); err != nil {
 				t.Fatal(err)
@@ -531,11 +594,9 @@ exec "$STUB_REAL_MV" "$@"
 
 			holder, contender := full, standalone
 			holderGeneration := "full"
-			contenderLock := filepath.Join(physicalDir, kernelLockName)
 			if tc.standaloneHolds {
 				holder, contender = standalone, full
 				holderGeneration = "standalone"
-				contenderLock = b.lockPath()
 			}
 			holder.Env = append(holder.Env, "STUB_PAUSE_CONFIG=yes")
 			if tc.failConfigRename {
@@ -548,7 +609,7 @@ exec "$STUB_REAL_MV" "$@"
 			b.requireImageContents(intermediate)
 
 			out, err := contender.CombinedOutput()
-			if err == nil || !strings.Contains(string(out), contenderLock+": another publisher holds the lock") {
+			if err == nil || !strings.Contains(string(out), lock+": another publisher holds the lock") {
 				t.Fatalf("want contention while the config rename is paused, got %v\n%s", err, out)
 			}
 			b.requireImageContents(intermediate)

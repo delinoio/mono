@@ -24,6 +24,7 @@ import (
 	"github.com/delinoio/mono/go/ownsand/validate"
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/internal/ratelimit"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
@@ -32,7 +33,6 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/lease"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/objectstore"
-	"github.com/delinoio/mono/servers/ownsand-api/internal/ratelimit"
 )
 
 // Durations of the contract.
@@ -239,9 +239,9 @@ type Timing struct {
 	// because the loop reads no heartbeat meanwhile); zero means the
 	// default.
 	ExportApplyRetryWindow time.Duration
-	// ExportApplyRetryBackoff is the first wait between two attempts to
-	// apply an export result (250 milliseconds); it doubles up to 2 seconds;
-	// zero means the default.
+	// ExportApplyRetryBackoff is the initial retry step (250 milliseconds by
+	// default). The step doubles up to 2 seconds. Each wait is up to 20 percent
+	// shorter than its step. Zero means the default.
 	ExportApplyRetryBackoff time.Duration
 	// ExportFailTimeout bounds how long ExportSnapshot retries the update
 	// that ends an export attempt whose command send failed (5 seconds);

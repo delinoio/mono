@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package imagebuild
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+type stagingInput struct {
+	flag string
+	path string
+}
+
+// The caller holds the build lock until it finishes using the staging directory.
+func protectStagingInputs(build string, inputs ...stagingInput) error {
+	staging, err := os.Lstat(build)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("imagebuild: inspect the staging path %q: %w", build, err)
+	}
+	for _, input := range inputs {
+		if input.path == "" {
+			continue
+		}
+		usesStaging, err := pathUsesStaging(input.path, staging)
+		if err != nil {
+			return fmt.Errorf("imagebuild: check if %s path %q uses staging %q: %w", input.flag, input.path, build, err)
+		}
+		if usesStaging {
+			return fmt.Errorf("imagebuild: %s path %q uses staging %q; move the input outside staging, update the path, and retry", input.flag, input.path, build)
+		}
+	}
+	return nil
+}
+
+// Inspect each link hop as well as the final location. Resolving the whole
+// path first can hide a link inside staging that points back outside it.
+func pathUsesStaging(path string, staging fs.FileInfo) (bool, error) {
+	if runtime.GOOS == "windows" {
+		// Resolve drive-relative and root-relative selections with Windows
+		// path rules. Keep fully qualified device paths in their original form.
+		if !filepath.IsAbs(path) || !strings.HasPrefix(filepath.ToSlash(path), "//?/") {
+			var err error
+			path, err = filepath.Abs(path)
+			if err != nil {
+				return false, err
+			}
+		}
+	} else if !filepath.IsAbs(path) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return false, err
+		}
+		// A symlink can change the meaning of a later ".." component.
+		path = cwd + "/" + path
+	}
+
+	var dir string
+	for links := 0; path != ""; {
+		path = filepath.ToSlash(path)
+		volume := filepath.VolumeName(path)
+		if volume != "" {
+			dir = volume + "/"
+			path = path[len(volume):]
+		} else if strings.HasPrefix(path, "/") {
+			dir = filepath.ToSlash(filepath.VolumeName(dir)) + "/"
+		}
+
+		name, rest, _ := strings.Cut(strings.TrimLeft(path, "/"), "/")
+		path = strings.TrimLeft(rest, "/")
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			dir = filepath.ToSlash(filepath.Dir(dir))
+			continue
+		}
+		entry := strings.TrimSuffix(dir, "/") + "/" + name
+		info, err := os.Lstat(filepath.FromSlash(entry))
+		if errors.Is(err, fs.ErrNotExist) {
+			// The builder handles missing inputs through its normal loader.
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if os.SameFile(info, staging) {
+			return true, nil
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			if !info.IsDir() {
+				return false, nil
+			}
+			dir = entry
+			continue
+		}
+
+		links++
+		if links > 255 {
+			return false, errors.New("too many symbolic links")
+		}
+		target, err := os.Readlink(filepath.FromSlash(entry))
+		if err != nil {
+			return false, err
+		}
+		path = target + "/" + path
+	}
+	return false, nil
+}

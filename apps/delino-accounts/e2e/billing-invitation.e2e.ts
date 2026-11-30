@@ -241,11 +241,11 @@ async function captureAcceptances(
   };
 }
 
-async function openReplacement(browser: Browser) {
+async function openInvitationLink(browser: Browser, token: string) {
   await browser.evaluate((token) => {
     location.hash = `token=${token}`;
     return null;
-  }, REPLACEMENT_TOKEN);
+  }, token);
   await expect.poll(() => browser.evaluate(() => location.hash)).toBe("");
 }
 
@@ -259,11 +259,14 @@ function storedToken(browser: Browser) {
 describe("billing invitation sign-in", () => {
   for (const replacement of [
     "during sign-in",
+    "same token during sign-in",
     "before sign-in",
     "after sign-in fails",
     "none",
   ]) {
-    test(`resumes the correct invitation with replacement ${replacement}`, async ({
+    const usesFirstToken =
+      replacement === "none" || replacement === "same token during sign-in";
+    test(`resumes the correct invitation (${replacement})`, async ({
       app,
       browser,
       screen,
@@ -274,22 +277,26 @@ describe("billing invitation sign-in", () => {
       try {
         await app.open(`${INVITATION_PATH}#token=${FIRST_TOKEN}`);
         if (replacement === "before sign-in") {
-          await openReplacement(browser);
+          await openInvitationLink(browser, REPLACEMENT_TOKEN);
           await expect.poll(() => storedToken(browser)).toBe(null);
         }
         await signIn.click();
         await logto.started;
-        if (replacement === "during sign-in") {
+        if (
+          replacement === "during sign-in" ||
+          replacement === "same token during sign-in"
+        ) {
+          const token = usesFirstToken ? FIRST_TOKEN : REPLACEMENT_TOKEN;
           await expect.poll(() => storedToken(browser)).toBe(FIRST_TOKEN);
-          await openReplacement(browser);
-          await expect.poll(() => storedToken(browser)).toBe(REPLACEMENT_TOKEN);
+          await openInvitationLink(browser, token);
+          await expect.poll(() => storedToken(browser)).toBe(token);
         }
         if (replacement === "after sign-in fails") {
           logto.release(503);
           await expect(
             screen.getByText("Sign-in did not start.", { exact: false }),
           ).toBeVisible();
-          await openReplacement(browser);
+          await openInvitationLink(browser, REPLACEMENT_TOKEN);
           await expect.poll(() => storedToken(browser)).toBe(null);
           await signIn.click();
         }
@@ -316,12 +323,12 @@ describe("billing invitation sign-in", () => {
       await expect(
         screen.getByRole(
           "heading",
-          replacement === "none" ? ACCOUNT.name : REPLACEMENT_ACCOUNT.name,
+          usesFirstToken ? ACCOUNT.name : REPLACEMENT_ACCOUNT.name,
           { level: 1 },
         ),
       ).toBeVisible();
       expect(accepted).toEqual([
-        replacement === "none" ? FIRST_TOKEN : REPLACEMENT_TOKEN,
+        usesFirstToken ? FIRST_TOKEN : REPLACEMENT_TOKEN,
       ]);
       await expect.poll(() => storedToken(browser)).toBe(null);
     });
@@ -329,6 +336,45 @@ describe("billing invitation sign-in", () => {
 });
 
 describe("billing invitation acceptance", () => {
+  test("keeps acceptance pending when the same invitation reopens", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await seedFixtureSession(browser, app.baseUrl);
+    const fixture = await captureAcceptances(browser, { holdFirst: true });
+    const accept = screen.getByRole("button", "Accept invitation");
+    try {
+      await app.open(`${INVITATION_PATH}#token=${FIRST_TOKEN}`);
+      await accept.click();
+      await fixture.firstStarted;
+      await expect(accept).toBeDisabled();
+
+      await openInvitationLink(browser, FIRST_TOKEN);
+      await expect(accept).toBeDisabled();
+      await browser.evaluate(() => {
+        document
+          .querySelector<HTMLButtonElement>("main .actions button")
+          ?.click();
+        return null;
+      });
+      await app.screenshot("same-invitation-pending-after-reopen");
+      expect(fixture.accepted).toEqual([FIRST_TOKEN]);
+
+      fixture.releaseFirst();
+      await expect(
+        screen.getByRole("heading", ACCOUNT.name, { level: 1 }),
+      ).toBeVisible();
+      expect(await browser.evaluate(() => location.pathname)).toBe(
+        `/billing/${ACCOUNT.billingAccountId}`,
+      );
+      expect(fixture.accepted).toEqual([FIRST_TOKEN]);
+      await app.screenshot("same-invitation-accepted-account");
+    } finally {
+      fixture.releaseFirst();
+    }
+  });
+
   for (const eventFirst of [false, true]) {
     test(`keeps the replacement invitation when hashchange runs ${eventFirst ? "before" : "after"} the first success`, async ({
       app,

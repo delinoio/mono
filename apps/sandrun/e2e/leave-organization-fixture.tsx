@@ -2,8 +2,17 @@
 import "delino-ui/styles.css";
 import "../src/index.css";
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import { Code, ConnectError, type Transport } from "@connectrpc/connect";
+import {
+  Code,
+  ConnectError,
+  createClient,
+  createRouterTransport,
+  type Transport,
+} from "@connectrpc/connect";
+import { createConnectQueryKey } from "@connectrpc/connect-query";
+import { Role } from "@delino/sandrun-protos/v1/common_pb";
 import { RemoveMemberRequestSchema } from "@delino/sandrun-protos/v1/member_pb";
+import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
 import { QueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -17,6 +26,17 @@ import {
 } from "../src/mock/mock-api.ts";
 
 const mock = createMockTransport();
+const organizations = createClient(OrganizationService, mock);
+let callerRole: Role | undefined;
+const organizationTransport = createRouterTransport((router) => {
+  router.rpc(OrganizationService.method.getOrganization, async (request) => {
+    const response = await organizations.getOrganization(request);
+    if (response.organization && callerRole !== undefined) {
+      response.organization.callerRole = callerRole;
+    }
+    return response;
+  });
+});
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: Infinity, retry: false } },
 });
@@ -54,7 +74,16 @@ const transport: Transport = {
         throw new ConnectError("Fixture leave failed", Code.Unavailable);
       }
     }
-    return mock.unary(method, signal, timeout, header, input, contextValues);
+    const delegate =
+      method.name === "GetOrganization" ? organizationTransport : mock;
+    return delegate.unary(
+      method,
+      signal,
+      timeout,
+      header,
+      input,
+      contextValues,
+    );
   },
 };
 
@@ -102,6 +131,23 @@ const organizationId =
     : role === "admin"
       ? MOCK_IDS.globex
       : MOCK_IDS.northwind;
+declare global {
+  interface Window {
+    sandrunRefreshLeaveRole(role: Role): Promise<void>;
+    sandrunStaleLeaveConfirm?: HTMLButtonElement;
+  }
+}
+
+window.sandrunRefreshLeaveRole = (role) => {
+  callerRole = role;
+  const queryKey = createConnectQueryKey({
+    schema: OrganizationService.method.getOrganization,
+    input: { organizationId },
+    transport,
+    cardinality: "finite",
+  });
+  return queryClient.refetchQueries({ queryKey, exact: true });
+};
 window.history.replaceState(null, "", `/orgs/${organizationId}/members`);
 createRoot(document.getElementById("root")!).render(
   <LeaveOrganizationFixture />,

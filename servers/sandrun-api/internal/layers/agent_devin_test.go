@@ -61,14 +61,19 @@ func createDevinWorldWithOptions(t *testing.T, guest sandrunv1.GuestOs, fake *de
 	t.Helper()
 	w := newAgentWorld(t, opts, extra...)
 	dw := &devinWorld{agentWorld: w, devin: fake}
+	dw.profileID = dw.createDevinProfile(t, "devin", "devin-agents", guest)
+	return dw
+}
+
+func (w *devinWorld) createDevinProfile(t *testing.T, integration, profile string, guest sandrunv1.GuestOs) string {
+	t.Helper()
 	id := w.createIntegration(t, &sandrunv1.CreateAgentIntegrationRequest{
-		Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, Name: "devin",
+		Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, Name: integration,
 		Settings: &sandrunv1.CreateAgentIntegrationRequest_Devin{Devin: &sandrunv1.DevinSettings{OutpostName: "sandrun-outpost"}},
 		Credentials: &sandrunv1.CreateAgentIntegrationRequest_DevinCredentials{DevinCredentials: &sandrunv1.DevinCredentials{
 			ApiToken: devinAPIToken, OutpostToken: devinOutpostToken}},
 	})
-	dw.profileID = w.createProfile(t, agentProfileProto("devin-agents", id, guest, time.Hour))
-	return dw
+	return w.createProfile(t, agentProfileProto(profile, id, guest, time.Hour))
 }
 
 func (w *devinWorld) full() {
@@ -406,6 +411,113 @@ func TestDevinClaimLossBeforeDispatchWins(t *testing.T) {
 			w.assertNoRelease(t, sid)
 		})
 	}
+}
+
+func TestDevinClaimLossAfterRequestEnds(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		lost func(*devinfake.Fake, string)
+	}{
+		{"deleted", (*devinfake.Fake).DeleteSession},
+		{"other_acceptor", (*devinfake.Fake).ClaimElsewhere},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+			timing := fastAgentTiming()
+			timing.PollInterval = time.Hour
+			w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
+				layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: fake.Server.URL}})
+			eventually(t, "the Devin watch", func() bool { return fake.Streams() == 1 })
+			w.full()
+
+			const sid = "ses-ended"
+			fake.AddSession(sid, true)
+			id := w.requestBySource(t, sid).GetRequestId()
+			ctx := t.Context()
+			_, err := w.l.Engine.EndAgentRequestForClaimPoller(ctx, w.org.ID, id, work.RequestEnd{
+				State:  sandrunv1.RequestState_REQUEST_STATE_CANCELED,
+				Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			canceled := w.request(t, id)
+			fake.FailReleases(true)
+			w.l.Agents.Poll(ctx)
+			w.assertClaim(t, id, agent.ClaimHeld)
+			if attempts := fake.ReleaseAttempts(sid); attempts != 1 {
+				t.Fatalf("release attempts before confirmed loss = %d, want 1", attempts)
+			}
+
+			tc.lost(fake, sid)
+			eventually(t, "the ended request's claim is released", func() bool {
+				cl, err := w.l.Agents.Claim(ctx, id)
+				return err == nil && cl.State == agent.ClaimReleased
+			})
+			tc.lost(fake, sid)
+			// Admission of a later event proves that the watch processed the replay.
+			fake.AddSession("ses-after-replay", true)
+			w.requestBySource(t, "ses-after-replay")
+			w.l.Agents.Poll(ctx)
+			if got := w.request(t, id); !proto.Equal(got, canceled) {
+				t.Fatalf("confirmed loss changed the canceled request: %v", got)
+			}
+			w.assertClaim(t, id, agent.ClaimReleased)
+			if attempts := fake.ReleaseAttempts(sid); attempts != 1 {
+				t.Fatalf("release attempts after replay and polling = %d, want 1", attempts)
+			}
+		})
+	}
+}
+
+func TestDevinClaimLossConfirmsCurrentOwnership(t *testing.T) {
+	t.Parallel()
+	const guest = sandrunv1.GuestOs_GUEST_OS_LINUX
+	w := newDevinWorld(t, guest)
+	w.full()
+	ready := make(chan struct{})
+	w.devin.GateNextWatch(ready)
+	w.createDevinProfile(t, "devin-second", "devin-agents-second", guest)
+	eventually(t, "both watches for the outpost", func() bool { return w.devin.Streams() == 2 })
+
+	const sid = "ses-lagging-watch"
+	w.devin.AddSession(sid, false)
+	w.devin.ClaimElsewhere(sid)
+	w.devin.ExpireClaim(sid)
+	id := w.requestBySource(t, sid).GetRequestId()
+	w.assertClaim(t, id, agent.ClaimHeld)
+	close(ready)
+	// The second watch handles the mismatch before it tries the pending event.
+	eventually(t, "the second watch processes its buffered events", func() bool {
+		return len(w.devin.ClaimAttempts()) >= 2
+	})
+	if r := w.request(t, id); r.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+		t.Fatalf("older mismatch changed the queued request: %v", r)
+	}
+	w.assertClaim(t, id, agent.ClaimHeld)
+	if phase, owner := w.devin.State(sid); phase != "claimed" || owner != "sandrun-"+id {
+		t.Fatalf("provider reports phase %q and acceptor %q, want SandRun's claim", phase, owner)
+	}
+
+	w.devin.FailLookups(true)
+	w.devin.ClaimElsewhere(sid)
+	eventually(t, "the ownership lookup fails", func() bool {
+		return strings.Contains(w.env.Logs.String(), "DEVIN get_queue_entry: HTTP 503")
+	})
+	if r := w.request(t, id); r.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+		t.Fatalf("failed lookup changed the queued request: %v", r)
+	}
+	w.assertClaim(t, id, agent.ClaimHeld)
+
+	w.devin.FailLookups(false)
+	w.devin.ClaimElsewhere(sid)
+	canceled := w.waitRequest(t, id, sandrunv1.RequestState_REQUEST_STATE_CANCELED)
+	if canceled.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_SOURCE {
+		t.Fatalf("confirmed loss did not cancel the request by source: %v", canceled)
+	}
+	w.assertClaim(t, id, agent.ClaimReleased)
+	w.assertNoRelease(t, sid)
 }
 
 func TestDevinClaimLossRollsBack(t *testing.T) {
@@ -774,8 +886,9 @@ func TestDevinWatchReconnect(t *testing.T) {
 				}
 				relist := receiveDevinWatchTime(t, lists, "relist after failure")
 				backoff := firstBackoff << i
-				if elapsed := relist.Sub(start); elapsed < failure.budget+backoff {
-					t.Fatalf("attempt %d relisted after %s, want at least %s", i+1, elapsed, failure.budget+backoff)
+				minimum := failure.budget + backoff - backoff/5
+				if elapsed := relist.Sub(start); elapsed < minimum {
+					t.Fatalf("attempt %d relisted after %s, want at least %s", i+1, elapsed, minimum)
 				}
 				if failure.missed != "" {
 					w.requestBySource(t, failure.missed)
@@ -917,8 +1030,8 @@ func TestDevinWatchRejectsMaintenancePages(t *testing.T) {
 	backoff := fastAgentTiming().BackoffMin
 	for i := 1; i < len(lists); i++ {
 		elapsed := lists[i].Sub(lists[i-1])
-		if elapsed < backoff {
-			t.Errorf("list %d started after %v, want at least %v", i+1, elapsed, backoff)
+		if minimum := backoff - backoff/5; elapsed < minimum {
+			t.Errorf("list %d started after %v, want at least %v", i+1, elapsed, minimum)
 		}
 		backoff *= 2
 	}
@@ -1140,8 +1253,8 @@ func TestDevinOutpostPagination(t *testing.T) {
 					}
 					if i == 3 {
 						delay := got.at.Sub(closingPage)
-						if delay < timing.BackoffMin {
-							t.Fatalf("outpost retry after %s, want at least %s", delay, timing.BackoffMin)
+						if minimum := timing.BackoffMin - timing.BackoffMin/5; delay < minimum {
+							t.Fatalf("outpost retry after %s, want at least %s", delay, minimum)
 						}
 						t.Logf("Outpost retry restarted after %s", delay)
 					}

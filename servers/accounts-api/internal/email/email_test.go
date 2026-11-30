@@ -7,11 +7,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -143,6 +146,7 @@ func TestResendUnusableAcknowledgement(t *testing.T) {
 		{"no content", http.StatusNoContent, ""},
 		{"null", http.StatusOK, "null"},
 		{"missing ID", http.StatusOK, `{"private":"provider-only-text"}`},
+		{"malformed JSON", http.StatusOK, `{"id": "provider-only-text"`},
 		{"empty ID", http.StatusOK, `{"id":""}`},
 		{"blank ID", http.StatusOK, `{"id":" \t "}`},
 	} {
@@ -165,7 +169,7 @@ func TestResendUnusableAcknowledgement(t *testing.T) {
 			err = sender.Send(context.Background(), email.Message{
 				Kind: email.KindInvitation, To: "recipient@example.com", Text: "private-body",
 			})
-			if err == nil || err.Error() != "send invitation email: email delivery failed" {
+			if !errors.Is(err, email.ErrAcceptanceUnknown) || strings.Contains(err.Error(), "provider-only-text") {
 				t.Fatalf("Send() error = %v", err)
 			}
 			log := logs.String()
@@ -188,12 +192,13 @@ func TestResendIdempotencyConflict(t *testing.T) {
 		status   int
 		body     string
 		conflict bool
+		unknown  bool
 	}{
-		{"matching status and name", http.StatusConflict, `{"name":"` + code + `","message":"recipient@example.com"}`, true},
-		{"concurrent", http.StatusConflict, `{"name":"concurrent_idempotent_requests","message":"recipient@example.com"}`, false},
-		{"message only", http.StatusConflict, `{"name":"unknown","message":"` + code + ` recipient@example.com"}`, false},
-		{"wrong status", http.StatusBadRequest, `{"name":"` + code + `","message":"recipient@example.com"}`, false},
-		{"oversized response", http.StatusConflict, `{"name":"` + code + `","message":"` + strings.Repeat("x", 4096) + `"}`, false},
+		{"matching status and name", http.StatusConflict, `{"name":"` + code + `","message":"recipient@example.com"}`, true, false},
+		{"concurrent", http.StatusConflict, `{"name":"concurrent_idempotent_requests","message":"recipient@example.com"}`, false, true},
+		{"message only", http.StatusConflict, `{"name":"unknown","message":"` + code + ` recipient@example.com"}`, false, true},
+		{"wrong status", http.StatusBadRequest, `{"name":"` + code + `","message":"recipient@example.com"}`, false, false},
+		{"oversized response", http.StatusConflict, `{"name":"` + code + `","message":"` + strings.Repeat("x", 4096) + `"}`, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -215,7 +220,7 @@ func TestResendIdempotencyConflict(t *testing.T) {
 				if !errors.Is(err, email.ErrIdempotencyPayloadConflict) || !strings.Contains(logs.String(), `"outcome":"`+code+`"`) {
 					t.Fatalf("Send() = %v, logs = %s", err, logs.String())
 				}
-			} else if err == nil || err.Error() != "send notice email: email delivery failed" ||
+			} else if err == nil || errors.Is(err, email.ErrAcceptanceUnknown) != tc.unknown ||
 				!strings.Contains(logs.String(), `"error_kind":"provider"`) {
 				t.Fatalf("Send() = %v, logs = %s", err, logs.String())
 			}
@@ -239,11 +244,54 @@ func TestResendFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = sender.Send(context.Background(), email.Message{Kind: email.KindInvitation, To: "b@example.com"})
-	if err == nil || strings.Contains(err.Error(), "b@example.com") {
+	if err == nil || errors.Is(err, email.ErrAcceptanceUnknown) || strings.Contains(err.Error(), "b@example.com") {
 		t.Fatalf("Send() error = %v", err)
 	}
 	if strings.Contains(logs.String(), "b@example.com") || !strings.Contains(logs.String(), `"error_kind":"provider"`) {
 		t.Fatalf("log = %s", logs.String())
+	}
+}
+
+func TestResendDoesNotRetryInvitationOnReusedConnection(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.Copy(io.Discard, r.Body); err != nil {
+			t.Errorf("read request body: %v", err)
+			return
+		}
+		if requests.Add(1) == 2 {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				t.Errorf("drop response: %v", err)
+				return
+			}
+			_ = conn.Close()
+			return
+		}
+		_, _ = io.WriteString(w, `{"id":"email"}`)
+	}))
+	t.Cleanup(srv.Close)
+	sender, err := email.NewResend(email.ResendConfig{APIKey: "k", From: "billing@example.com", BaseURL: srv.URL, Client: srv.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := email.Message{Kind: email.KindInvitation, To: "recipient@example.com", IdempotencyKey: "invitation/warmup"}
+	if err := sender.Send(context.Background(), msg); err != nil {
+		t.Fatal(err)
+	}
+
+	var reused atomic.Bool
+	ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) {
+			if info.Reused {
+				reused.Store(true)
+			}
+		},
+	})
+	msg.IdempotencyKey = "invitation/original"
+	err = sender.Send(ctx, msg)
+	if !reused.Load() || requests.Load() != 2 || !errors.Is(err, email.ErrAcceptanceUnknown) {
+		t.Fatalf("reused = %t, provider requests = %d, send outcome = %v", reused.Load(), requests.Load(), err)
 	}
 }
 
@@ -260,8 +308,9 @@ func TestResendErrorKind(t *testing.T) {
 		}
 	}
 	tests := []struct {
-		name string
-		want string
+		name     string
+		want     string
+		rejected bool
 		// handler gets the channel that the test closes after the send, so a
 		// blocking handler returns and srv.Close() does not hang.
 		handler func(block chan struct{}) http.HandlerFunc
@@ -328,16 +377,32 @@ func TestResendErrorKind(t *testing.T) {
 			closeServer: true,
 		},
 		{
-			name: "rate limited",
-			want: "rate_limited",
+			name:     "rate limited",
+			want:     "rate_limited",
+			rejected: true,
 			handler: func(chan struct{}) http.HandlerFunc {
 				return respond(http.StatusTooManyRequests, `{"statusCode":429,"name":"rate_limit_exceeded","message":"Too many requests for b@example.com"}`,
 					map[string]string{"ratelimit-limit": "2", "ratelimit-remaining": "0", "ratelimit-reset": "1", "retry-after": "1"})
 			},
 		},
 		{
-			name: "validation error",
+			name: "provider timeout",
 			want: "provider",
+			handler: func(chan struct{}) http.HandlerFunc {
+				return respond(http.StatusRequestTimeout, "", nil)
+			},
+		},
+		{
+			name: "provider unavailable",
+			want: "provider",
+			handler: func(chan struct{}) http.HandlerFunc {
+				return respond(http.StatusServiceUnavailable, "", nil)
+			},
+		},
+		{
+			name:     "validation error",
+			want:     "provider",
+			rejected: true,
 			handler: func(chan struct{}) http.HandlerFunc {
 				return respond(http.StatusUnprocessableEntity, `{"statusCode":422,"name":"validation_error","message":"Invalid to field: b@example.com"}`, nil)
 			},
@@ -403,7 +468,7 @@ func TestResendErrorKind(t *testing.T) {
 				defer done()
 				err = sender.Send(ctx, msg)
 			}
-			if err == nil || strings.Contains(err.Error(), recipient) {
+			if err == nil || errors.Is(err, email.ErrAcceptanceUnknown) == tc.rejected || strings.Contains(err.Error(), recipient) {
 				t.Fatalf("Send() error = %v", err)
 			}
 			if !strings.Contains(logs.String(), `"billing_email_failed"`) || !strings.Contains(logs.String(), `"error_kind":"`+tc.want+`"`) {

@@ -25,6 +25,7 @@ import (
 //   - "permission": asks for permission and ends the turn after the answer.
 //   - "block": ends the turn with cancelled after session/cancel.
 //   - "wait": ends the turn with end_turn after release is closed.
+//   - "close stdin": closes stdin after release, then requests permission.
 //   - "close stdout": closes stdout after release and keeps running.
 //   - "exit": sends a final update and ends the process with exit code 7.
 //   - anything else: answers with one agent message.
@@ -106,16 +107,17 @@ func (f *fakeAgent) Wait() agent.Exit {
 	return agent.Exit{Code: f.exitCode, Signal: f.exitSignal}
 }
 
-func (f *fakeAgent) Kill() {
+func (f *fakeAgent) Kill() <-chan struct{} {
 	if f.killDelay > 0 {
 		// Like a process group whose tools stop only after the escalation.
 		go func() {
 			time.Sleep(f.killDelay)
 			f.exit(-1, "killed")
 		}()
-		return
+		return f.exited
 	}
 	f.exit(-1, "terminated")
+	return f.exited
 }
 
 func (f *fakeAgent) exit(code int, signal string) {
@@ -361,7 +363,15 @@ func (f *fakeAgent) prompt(id json.RawMessage, text string) {
 		f.update(map[string]any{"sessionUpdate": "tool_call", "title": "no id"})
 		f.sendRaw("this is not JSON")
 		f.reply(id, map[string]any{"stopReason": "end_turn"})
-	case "permission":
+	case "permission", "close stdin":
+		if text == "close stdin" {
+			select {
+			case <-f.release:
+				f.fromClient.Close()
+			case <-f.exited:
+				return
+			}
+		}
 		result := f.request("session/request_permission", map[string]any{
 			"sessionId": "fake-session",
 			"toolCall":  map[string]any{"toolCallId": "call-2", "title": "Run ls", "kind": "execute"},
