@@ -808,6 +808,99 @@ func TestChannelDoneDuringOfferGathering(t *testing.T) {
 	requireNoSession(t, dp)
 }
 
+// gatheringOfferContext lets the test set both cancellation signals before
+// the gathering select can choose between them.
+type gatheringOfferContext struct {
+	context.Context
+	selecting chan<- struct{}
+	resume    <-chan struct{}
+	once      sync.Once
+}
+
+func (c *gatheringOfferContext) Done() <-chan struct{} {
+	c.once.Do(func() {
+		close(c.selecting)
+		<-c.resume
+	})
+	return c.Context.Done()
+}
+
+func TestOfferContextCanceledDuringGathering(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		closeChannel bool
+		revoke       bool
+		code         ownsandv1.ErrorCode
+		reason       ownsandv1.SessionEndReason
+	}{
+		{
+			name:   "independent cancellation",
+			code:   ownsandv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT,
+			reason: ownsandv1.SessionEndReason_SESSION_END_REASON_UNSPECIFIED,
+		},
+		{
+			name:         "signaling disconnect",
+			closeChannel: true,
+			code:         ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION,
+			reason:       ownsandv1.SessionEndReason_SESSION_END_REASON_AGENT_CHANNEL_LOST,
+		},
+		{
+			name:         "revocation before disconnect",
+			closeChannel: true,
+			revoke:       true,
+			code:         ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION,
+			reason:       ownsandv1.SessionEndReason_SESSION_END_REASON_REVOKED,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t)
+			dp := newGatheringPlane(w, silentSTUN(t))
+			ch := newChannel(1)
+			dp.ChannelOpened(ch)
+			_, sdp := newCaller(t, DataChannelLabel)
+			id := newID(t)
+			offer := &ownsandv1.SignalingOffer{SessionId: id, SandboxId: w.sandbox, Sdp: sdp, ExpiresIn: durationpb.New(time.Hour)}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			selecting, resume := make(chan struct{}), make(chan struct{}, 1)
+			defer close(resume)
+			answers := make(chan *ownsandv1.SignalingAnswer, 1)
+			go func() {
+				answers <- dp.Offer(&gatheringOfferContext{Context: ctx, selecting: selecting, resume: resume}, ch, offer)
+			}()
+			s := waitGathering(t, dp, id)
+			select {
+			case <-selecting:
+			case <-time.After(3 * time.Second):
+				t.Fatal("offer did not wait for gathering")
+			}
+			if tc.revoke {
+				dp.Revoke(ch, &ownsandv1.SessionRevocation{RevocationId: "r", Target: &ownsandv1.SessionRevocation_SessionId{SessionId: id}})
+			}
+			if tc.closeChannel {
+				ch.Close()
+			}
+			cancel()
+			resume <- struct{}{}
+
+			requireEndedAnswer(t, answers, tc.code)
+			dp.mu.Lock()
+			slots := len(dp.pendingSessions) + len(dp.sessions)
+			dp.mu.Unlock()
+			if slots != 0 {
+				t.Fatalf("occupied session slots %d, want 0", slots)
+			}
+			if reason := s.endedBy(); reason != tc.reason {
+				t.Fatalf("end reason %v, want %v", reason, tc.reason)
+			}
+			if st := s.pc.ConnectionState(); st != webrtc.PeerConnectionStateClosed {
+				t.Fatalf("peer connection state %v, want closed", st)
+			}
+		})
+	}
+}
+
 // A channel that closed before the offer started cancels it before it
 // gathers.
 func TestOfferOnClosedChannel(t *testing.T) {
