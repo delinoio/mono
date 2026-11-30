@@ -84,6 +84,9 @@ const (
 	DefaultAccountsAPIOrigin = "https://accounts.api.delino.io"
 	// DefaultSnapshotPartSizeBytes is the snapshot export part size (64 MiB).
 	DefaultSnapshotPartSizeBytes = 64 << 20
+	minSnapshotPartSizeBytes     = 5 << 20
+	// Each export part uses one PUT. R2 limits a single upload to 5 GiB minus 5 MiB.
+	maxSnapshotPartSizeBytes int64 = 5<<30 - 5<<20
 	// minNonceKeySize is the smallest accepted nonce key.
 	minNonceKeySize = 32
 )
@@ -407,8 +410,8 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		// parts, so the largest snapshot is the part size times 10,000: about
 		// 48.8 GiB at 5 MiB and 625 GiB at the 64 MiB default. The agent
 		// rejects a larger snapshot before it uploads any part.
-		if err != nil || n < 5<<20 || n > 5<<30 {
-			return Config{}, fmt.Errorf("%s must be 5 MiB to 5 GiB", EnvSnapshotPartSizeBytes)
+		if err != nil || n < minSnapshotPartSizeBytes || n > maxSnapshotPartSizeBytes {
+			return Config{}, fmt.Errorf("%s must be %d to %d bytes", EnvSnapshotPartSizeBytes, minSnapshotPartSizeBytes, maxSnapshotPartSizeBytes)
 		}
 		cfg.SnapshotPartSizeBytes = n
 	}
