@@ -794,6 +794,25 @@ func TestLeaseAcquireCallbackBoundedByExpiry(t *testing.T) {
 	}
 }
 
+func TestLeaseRunSkipsAcquisitionAfterCancellation(t *testing.T) {
+	t.Parallel()
+	l, _ := newTestLease()
+	l.DB = dbtest.New(t)
+	calls := 0
+	l.renew = func(context.Context) (bool, error) {
+		calls++
+		return true, nil
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	l.Run(ctx)
+
+	if calls != 0 {
+		t.Fatalf("%d acquisition or renewal calls, want 0", calls)
+	}
+}
+
 // TestLeaseRenewalExtendsOwnership checks that a renewal before the deadline
 // moves the expiry, so the instance still holds the lease after the first
 // deadline passed.

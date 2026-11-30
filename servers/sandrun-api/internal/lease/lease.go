@@ -345,7 +345,7 @@ func (l *Lease) watch(ctx context.Context) {
 func (l *Lease) renewOnce(ctx context.Context) { l.renewOnceWithin(ctx, ctx) }
 
 // renewOnceWithin is renewOnce with the call bounded by callParent instead of
-// ctx. The result is dropped when ctx has ended.
+// ctx. It checks ctx before starting the call and before applying its result.
 func (l *Lease) renewOnceWithin(ctx, callParent context.Context) {
 	epoch, expireAt, held := l.snapshot()
 	if held && !l.deadlineNow().Before(expireAt) {
@@ -364,6 +364,9 @@ func (l *Lease) renewOnceWithin(ctx, callParent context.Context) {
 	renew := l.renew
 	if renew == nil {
 		renew = l.TryAcquire
+	}
+	if ctx.Err() != nil {
+		return
 	}
 	ok, err := renew(callCtx)
 	if ctx.Err() != nil {
