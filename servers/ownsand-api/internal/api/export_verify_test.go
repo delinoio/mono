@@ -7,12 +7,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -204,6 +209,123 @@ func TestExportVerificationPassesMatchingParts(t *testing.T) {
 	}
 	if got := len(manifestHashes(t, f.env, f.snapID)); got != 2 {
 		t.Fatalf("manifest has %d parts, want 2", got)
+	}
+}
+
+func TestLegacySnapshotExport(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		legacy  bool
+		missing bool
+	}{
+		{name: "retained", legacy: true},
+		{name: "retained with missing part", legacy: true, missing: true},
+		{name: "current attempt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var mu sync.Mutex
+			objects := map[string]string{}
+			s3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				if r.URL.Path == "/bucket" && r.URL.Query().Get("list-type") == "2" {
+					prefix := r.URL.Query().Get("prefix")
+					fmt.Fprint(w, "<ListBucketResult>")
+					for key, data := range objects {
+						if strings.HasPrefix(key, prefix) {
+							fmt.Fprintf(w, "<Contents><Key>%s</Key><Size>%d</Size></Contents>", key, len(data))
+						}
+					}
+					fmt.Fprint(w, "</ListBucketResult>")
+					return
+				}
+				key := strings.TrimPrefix(r.URL.Path, "/bucket/")
+				data, ok := objects[key]
+				if r.Method == http.MethodGet && ok && r.URL.Query().Get("X-Amz-Signature") != "" {
+					fmt.Fprint(w, data)
+					return
+				}
+				http.NotFound(w, r)
+			}))
+			t.Cleanup(s3.Close)
+			f := newExportVerifyFixture(t, func(o *app.Options) {
+				o.Objects = &objectstore.R2{
+					Endpoint: s3.URL, Bucket: "bucket", AccessKeyID: "fixture", SecretAccessKey: "test",
+					Client: s3.Client(), Now: o.Now,
+				}
+			})
+			ctx := t.Context()
+			initialManifest := f.manifest(t)
+			if tc.legacy {
+				// Migration 0004 kept command IDs NULL for already exported snapshots.
+				if _, err := f.env.DB.Pool.Exec(ctx, `UPDATE snapshots SET export_command_id = NULL,
+					export_channel_id = NULL, export_verify_after = NULL WHERE snapshot_id = $1`, f.snapID); err != nil {
+					t.Fatal(err)
+				}
+				f.prefix = "organizations/" + f.org.ID + "/snapshots/" + f.snapID + "/parts/"
+				f.run(0)
+				f.wantExported(t, false)
+			}
+			bodies := []string{strings.Repeat("1", 1<<20), strings.Repeat("2", 1<<20)}
+			mu.Lock()
+			objects[f.prefix+"1"] = bodies[0]
+			if !tc.missing {
+				objects[f.prefix+"2"] = bodies[1]
+			}
+			// Objects from a sibling attempt must be outside the listing.
+			objects[attemptPrefixOf(f.org.ID, f.snapID, "other-attempt")+"1"] = "unrelated"
+			mu.Unlock()
+
+			f.run(verifyDelay)
+			if tc.missing {
+				f.wantFailed(t, "missing_part", f.prefix+"2")
+				if jobs := cleanupJobs(t, f.env); len(jobs) != 1 {
+					t.Fatalf("clean-up jobs = %v, want only %s", jobs, f.prefix)
+				}
+				return
+			}
+			f.wantExported(t, true)
+			if got := f.manifest(t); !reflect.DeepEqual(got, initialManifest) {
+				t.Fatal("verification changed the part manifest")
+			}
+			if jobs := cleanupJobs(t, f.env); len(jobs) != 0 {
+				t.Fatalf("verification started clean-up jobs: %v", jobs)
+			}
+
+			device, agent := setupAgent(t, f.env, f.org, nil)
+			importCommandID := withholdImportResult(agent)
+			created, err := f.org.OwnerClient.Sandbox.CreateSandbox(ctx, connect.NewRequest(importCreateReq(f.org.ID, f.snapID, device.ID)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			commandID := importCommandID()
+			grant := requestDownloadURLs(agent, f.snapID, "read-export")
+			if grant.GetError() != nil || len(grant.GetPartUrls()) != 2 {
+				t.Fatal("expected a successful grant with two download URLs")
+			}
+			for i, part := range grant.GetPartUrls() {
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, part.GetUrl(), nil)
+				if err != nil {
+					t.Fatalf("invalid download URL for part %d", part.GetPartNumber())
+				}
+				if want := "/bucket/" + f.prefix + fmt.Sprint(i+1); req.URL.Path != want {
+					t.Fatalf("download path = %s, want %s", req.URL.Path, want)
+				}
+				resp, err := s3.Client().Do(req)
+				if err != nil {
+					t.Fatalf("download request failed for part %d", part.GetPartNumber())
+				}
+				data, err := io.ReadAll(resp.Body)
+				resp.Body.Close()
+				if resp.StatusCode != http.StatusOK || err != nil || string(data) != bodies[i] {
+					t.Fatalf("download of part %d returned status %d and %d bytes, read error: %v", part.GetPartNumber(), resp.StatusCode, len(data), err)
+				}
+			}
+			sendImportResult(agent, commandID)
+			waitState(t, f.org.OwnerClient, f.org.ID, created.Msg.GetSandbox().GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+		})
 	}
 }
 
