@@ -288,6 +288,43 @@ func TestLoadR2AndSTUN(t *testing.T) {
 	}
 }
 
+func TestLoadSnapshotPartSize(t *testing.T) {
+	t.Parallel()
+	const rangeError = "SNAPSHOT_PART_SIZE_BYTES must be 5242880 to 5363466240 bytes"
+	for _, tc := range []struct {
+		name, value string
+		want        int64
+		wantErr     string
+	}{
+		{name: "default", want: 67_108_864},
+		{name: "minimum", value: "5242880", want: 5_242_880},
+		{name: "below minimum", value: "5242879", wantErr: rangeError},
+		{name: "R2 single PUT limit", value: "5363466240", want: 5_363_466_240},
+		{name: "above R2 single PUT limit", value: "5363466241", wantErr: rangeError},
+		{name: "5 GiB", value: "5368709120", wantErr: rangeError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			values := minimal()
+			if tc.value != "" {
+				values[EnvSnapshotPartSizeBytes] = tc.value
+			}
+			cfg, err := Load(env(values))
+			if tc.wantErr != "" {
+				if err == nil || err.Error() != tc.wantErr {
+					t.Fatalf("Load() error = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.SnapshotPartSizeBytes != tc.want {
+				t.Errorf("SnapshotPartSizeBytes = %d, want %d", cfg.SnapshotPartSizeBytes, tc.want)
+			}
+		})
+	}
+}
+
 func TestLoadR2Endpoint(t *testing.T) {
 	setR2 := func(v map[string]string, endpoint string) {
 		v[EnvR2Endpoint], v[EnvR2Bucket], v[EnvR2AccessKeyID], v[EnvR2SecretAccessKey] = endpoint, "b", "k", "s"
