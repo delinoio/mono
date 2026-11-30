@@ -6,10 +6,13 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -161,6 +164,87 @@ func blockCleanupMarkerSave(t *testing.T, st *store.Store, id string) func() {
 		if err := os.Remove(path); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestRestartPreservesPendingFailedCreateReason(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		retry  bool
+		state  ownsandv1.SandboxState
+		reason ownsandv1.SandboxEndReason
+	}{
+		{name: "startup cleanup", state: ownsandv1.SandboxState_SANDBOX_STATE_FAILED, reason: ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED},
+		{name: "retry cleanup", retry: true, state: ownsandv1.SandboxState_SANDBOX_STATE_FAILED, reason: ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED},
+		{name: "expired create", state: ownsandv1.SandboxState_SANDBOX_STATE_DELETED, reason: ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED},
+		{name: "persisted caller delete", state: ownsandv1.SandboxState_SANDBOX_STATE_DELETED, reason: ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			id, before, restore := failCreateSave(t, e, func(string) func() { return failRevisions(t, e.st) })
+			restore()
+			switch tc.reason {
+			case ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED:
+				e.clk.Advance(2 * time.Hour)
+			case ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER:
+				e.rt.deleteFails = 1
+				_, err := e.m.Delete(t.Context(), &ownsandv1.DeleteSandboxCommand{SandboxId: id})
+				requireInternal(t, err)
+				before = persistedRecord(t, e.st, id)
+				if before.State != ownsandv1.SandboxState_SANDBOX_STATE_DELETING || before.EndReason != tc.reason {
+					t.Fatalf("record before restart = %+v, want DELETING/%v", before, tc.reason)
+				}
+			}
+			checkMarker := func(want bool) {
+				t.Helper()
+				ids, err := e.st.LoadSandboxCleanups()
+				if err != nil || slices.Contains(ids, id) != want {
+					t.Fatalf("cleanup markers = %v, %v, want %s present = %t", ids, err, id, want)
+				}
+			}
+			checkMarker(true)
+
+			// A VM that ended with the old agent can still leave files behind.
+			e.rt.mu.Lock()
+			delete(e.rt.vms, id)
+			if tc.retry {
+				e.rt.deleteFails = 2
+			}
+			e.rt.mu.Unlock()
+			e.restart()
+
+			if tc.retry {
+				if got := persistedRecord(t, e.st, id); got != before {
+					t.Fatalf("record after failed startup cleanup = %+v, want %+v", got, before)
+				}
+				checkMarker(true)
+				e.tickAndWait()
+				checkMarker(true)
+				if !e.rt.hasFiles(id) {
+					t.Fatal("first tick unexpectedly removed runtime files")
+				}
+			}
+			got := persistedRecord(t, e.st, id)
+			if got.State != tc.state || got.EndReason != tc.reason || got.Revision != before.Revision+1 {
+				t.Fatalf("terminal record = %+v, want %v/%v at revision %d", got, tc.state, tc.reason, before.Revision+1)
+			}
+			report := e.m.StateReport(1, nil).GetSandboxes()
+			if len(report) != 1 || !proto.Equal(report[0], got.Entry(e.m.Epoch())) {
+				t.Fatalf("state report = %v, want saved record %v", report, got.Entry(e.m.Epoch()))
+			}
+			if tc.retry {
+				if update := e.out.lastEntry(id); !proto.Equal(update, report[0]) {
+					t.Fatalf("tick update = %v, want saved record %v", update, report[0])
+				}
+				e.tickAndWait()
+			}
+			checkMarker(false)
+			if e.rt.hasFiles(id) || e.pendingCleanups() != 0 {
+				t.Fatal("successful cleanup left runtime files or a pending cleanup")
+			}
+		})
 	}
 }
 
