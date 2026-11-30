@@ -66,6 +66,10 @@ import {
   OWN_SAND_CAPACITY_FIXTURE,
   ownSandCapacityFixture,
 } from "./ownsand-capacity-fixture.ts";
+import {
+  OVERVIEW_NUMBERS_FIXTURE,
+  overviewNumbersFixture,
+} from "./overview-numbers-fixture.ts";
 import { createMockTransport as createSettingsMock } from "./settings-mock.ts";
 import {
   caseInsensitiveAcmeTransport,
@@ -404,6 +408,10 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
           : base
         ).unary(method, ...args),
     };
+  }
+
+  if (sessionStorage.getItem(OVERVIEW_NUMBERS_FIXTURE) === "enabled") {
+    return overviewNumbersFixture(createSettingsMock(options));
   }
 
   if (sessionStorage.getItem(OWN_SAND_CAPACITY_FIXTURE) === "enabled") {
