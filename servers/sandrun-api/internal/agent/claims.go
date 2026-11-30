@@ -293,7 +293,10 @@ func (h *Hub) admit(ctx, leaseContext context.Context, v Vendor, in integration.
 	logAttrs := []slog.Attr{slog.String("organization_id", in.OrganizationID), slog.String("agent_integration_id", in.ID),
 		slog.String("vendor", VendorLabel(in.Vendor)), slog.String("vendor_request_id", d.VendorRequestID)}
 	vendorKey := vendorRequestKey{in.OrganizationID, in.Vendor, d.VendorRequestID}
-	unlock := h.lockVendorRequest(vendorKey)
+	unlock, err := h.lockVendorRequest(ctx, vendorKey)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	switch h.reconcileAdmission(vendorKey) {
 	case admissionUnresolved, admissionReleasePending:
@@ -550,10 +553,10 @@ func (h *Hub) reconcileAdmissions(ctx context.Context) {
 	keys := slices.Collect(maps.Keys(h.pendingAdmissions))
 	h.claimLocksMu.Unlock()
 	for _, key := range keys {
-		if ctx.Err() != nil {
+		unlock, err := h.lockVendorRequest(ctx, key)
+		if err != nil {
 			return
 		}
-		unlock := h.lockVendorRequest(key)
 		h.reconcileAdmission(key)
 		unlock()
 	}
@@ -639,7 +642,10 @@ func canceledBeforeStart(req *work.Request) bool {
 // request still queued under the dispatch lock ends with CANCELED_BY_SOURCE.
 func (h *Hub) lost(ctx context.Context, observed *Claim, confirm func(context.Context) (bool, error)) error {
 	orgID, vendor, vendorRequestID := observed.OrganizationID, observed.Vendor, observed.VendorRequestID
-	unlock := h.lockVendorRequest(vendorRequestKey{orgID, vendor, vendorRequestID})
+	unlock, err := h.lockVendorRequest(ctx, vendorRequestKey{orgID, vendor, vendorRequestID})
+	if err != nil {
+		return err
+	}
 	defer unlock()
 
 	// Serialize confirmation with admission, which can reclaim the same

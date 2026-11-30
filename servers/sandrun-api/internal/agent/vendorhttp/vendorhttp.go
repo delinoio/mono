@@ -73,6 +73,9 @@ type Client struct {
 	Auth Auth
 	// Logger receives vendor_api_error records.
 	Logger *slog.Logger
+	// CallTimeout caps each unary call, even when the caller has a deadline.
+	// Zero uses DefaultCallTimeout only for callers without a deadline.
+	CallTimeout time.Duration
 	// StreamErrorBodyTimeout limits reads after non-2xx stream headers.
 	// Zero selects DefaultCallTimeout.
 	StreamErrorBodyTimeout time.Duration
@@ -199,9 +202,13 @@ func codexStatusCode(body []byte) string {
 // and logs (for example "claim") and never contains IDs or credentials.
 // A non-2xx answer returns a *StatusError.
 func (c *Client) Do(ctx context.Context, op, method, path string, query url.Values, body, out any) error {
-	if _, ok := ctx.Deadline(); !ok {
+	timeout := c.CallTimeout
+	if _, ok := ctx.Deadline(); !ok && timeout == 0 {
+		timeout = DefaultCallTimeout
+	}
+	if timeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, DefaultCallTimeout)
+		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
 	req, err := c.newRequest(ctx, method, path, query, body)

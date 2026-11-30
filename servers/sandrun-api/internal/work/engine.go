@@ -61,6 +61,10 @@ type Timing struct {
 	TerminalCleanupTimeout time.Duration
 }
 
+// claimReleaseTimeout leaves time for up to two 30-second vendor calls,
+// claim lookups, lock acquisition, and settlement.
+const claimReleaseTimeout = 65 * time.Second
+
 // defaultCreateTimeout is the CreateTimeout of a zero Timing field.
 const defaultCreateTimeout = 15 * time.Second
 
@@ -371,8 +375,8 @@ func (e *Engine) CreateRequest(ctx context.Context, tx pgx.Tx, n NewRequest) (*R
 
 // endRequestTx ends an open request of tx. It returns the ended request, or
 // nil when the request was already terminal. It queues telemetry for commit
-// and clears the stored work order. Run ReleaseClaim with
-// releaseAfterCommit when the request ended before a runner took its work.
+// and clears the stored work order. Call releaseClaim after commit when
+// the request ended before a runner took its work.
 func (e *Engine) endRequestTx(ctx context.Context, tx pgx.Tx, id string, end RequestEnd) (*Request, sandrunv1.RequestState, error) {
 	r, err := e.LockRequest(ctx, tx, id)
 	if err != nil {
@@ -428,19 +432,22 @@ func (e *Engine) endRequest(ctx context.Context, orgID, id string, end RequestEn
 		return nil, err
 	}
 	if releaseClaim && out != nil && prev != reqRunning {
-		e.releaseClaim(ctx, out)
+		e.releaseClaim(context.WithoutCancel(ctx), out)
 	}
 	e.Kick(orgID)
 	return out, nil
 }
 
-// releaseClaim runs the adapter's ReleaseClaim and logs an error.
+// releaseClaim bounds one post-commit attempt. Lease workers pass their
+// own context. RPCs can detach cancellation for best-effort cleanup.
 func (e *Engine) releaseClaim(ctx context.Context, r *Request) {
 	a := e.adapters[r.Kind]
 	if a == nil {
 		return
 	}
-	if err := a.ReleaseClaim(context.WithoutCancel(ctx), r); err != nil {
+	releaseCtx, cancel := context.WithTimeout(ctx, claimReleaseTimeout)
+	defer cancel()
+	if err := a.ReleaseClaim(releaseCtx, r); err != nil {
 		e.svc.Logger.WarnContext(ctx, "request_claim_release_failed", slog.String("organization_id", r.OrganizationID), slog.String("request_id", r.ID), slog.Any("error", err))
 	}
 }

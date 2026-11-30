@@ -414,6 +414,7 @@ func (v *Vendor) Release(ctx context.Context, in integration.Integration, cl *ag
 	if err != nil {
 		return false, err
 	}
+	c.CallTimeout = vendorhttp.DefaultCallTimeout
 	sid := cl.VendorRequestID
 	base := "/opbeta/outposts/devins/" + url.PathEscape(sid)
 	if req.StartTime != nil {
