@@ -289,6 +289,9 @@ func New(ctx context.Context, opts Options) (*Manager, error) {
 	}
 	for _, id := range cleanups {
 		m.cleanupPending[id] = cleanupFromFailedCreate
+		if sb := m.sandboxes[id]; sb != nil && sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
+			sb.createCleanupTracked = true
+		}
 	}
 	if opts.removeIncompleteSnapshot == nil {
 		opts.removeIncompleteSnapshot = fsutil.RemoveAll
@@ -319,9 +322,9 @@ func (m *Manager) Epoch() string { return m.epoch }
 // paused state has lost its VM. A passed TTL wins over LOST_ON_DEVICE. VMs
 // that survived (a failed binding) are stopped. The runtime also removes the
 // files of every live record before the record ends, because a lost VM
-// leaves its directory and disk on the device. When the removal fails, the
-// record stays live and persisted, so the next start (or a TTL tick) tries
-// again, and the terminal state is not reported before the files are gone.
+// leaves its directory and disk on the device. If removal fails, the record
+// stays live. The next start or TTL tick can retry removal. A recovered
+// failed create can also retry its terminal save and cleanup on a tick.
 func (m *Manager) reconcile(ctx context.Context) error {
 	running, err := m.rt.Running(ctx)
 	if err != nil {
@@ -353,7 +356,7 @@ func (m *Manager) reconcile(ctx context.Context) error {
 			// Delete is idempotent: it removes the runtime files of a
 			// sandbox whose VM is already gone.
 			if err := m.rt.Delete(ctx, id); err != nil {
-				m.logger.Error("remove runtime files of a lost sandbox failed; the record stays live for a retry", "sandbox_id", id, "error", err)
+				m.logger.Error("remove runtime files at startup failed; the record stays live for a retry", "sandbox_id", id, "error", err)
 				continue
 			}
 			cleaned[id] = true
@@ -365,6 +368,8 @@ func (m *Manager) reconcile(ctx context.Context) error {
 			// A failed end attempt recorded the reason that determines
 			// the terminal state.
 			reason = sb.rec.EndReason
+		case sb.createCleanupTracked:
+			reason = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED
 		default:
 			reason = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE
 		}
