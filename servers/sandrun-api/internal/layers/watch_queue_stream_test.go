@@ -433,12 +433,17 @@ func TestWatchQueueEndsWithMembership(t *testing.T) {
 			})); err != nil {
 				t.Fatal(err)
 			}
-			removedAt := time.Now()
 			if tc.rejoin {
 				env.Join(org.ID, org.Owner, org.Member, sandrunv1.Role_ROLE_MEMBER)
 			}
 			requestID := seedQueueWatchRow(t, env, org.ID, false)
 			runnerID := seedQueueWatchRow(t, env, org.ID, true)
+			// The bound below is for the watch alone. Start the clock after
+			// the test's own writes (the rejoin and the two seeded rows):
+			// each is a database round trip that can stall on a loaded
+			// runner, and a gated poll cannot observe the membership end
+			// before release anyway.
+			releasedAt := time.Now()
 			release()
 			if tc.initial {
 				result := <-opened
@@ -451,7 +456,7 @@ func TestWatchQueueEndsWithMembership(t *testing.T) {
 			if watch.Receive() {
 				t.Fatalf("unexpected event after membership ended: %v", watch.Msg())
 			}
-			elapsed := time.Since(removedAt)
+			elapsed := time.Since(releasedAt)
 			err := watch.Err()
 			if connect.CodeOf(err) != connect.CodeNotFound || !connect.IsWireError(err) ||
 				err.Error() != "not_found: organization not found" || elapsed > 2*poll {
