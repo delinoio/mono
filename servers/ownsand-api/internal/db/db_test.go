@@ -85,6 +85,53 @@ func TestOpenWithDirectRejectsMalformedDirectURL(t *testing.T) {
 	}
 }
 
+func TestInTxUsesReadCommitted(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d, err := db.Open(ctx, dbtest.NewURL(t)+"&default_transaction_isolation=repeatable%20read")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+
+	var sessionIsolation string
+	if err := d.Pool.QueryRow(ctx, "SHOW default_transaction_isolation").Scan(&sessionIsolation); err != nil || sessionIsolation != string(pgx.RepeatableRead) {
+		t.Fatalf("session default isolation = %q, error = %v", sessionIsolation, err)
+	}
+	if _, err := d.Pool.Exec(ctx, "CREATE TABLE tx_probe (id integer PRIMARY KEY)"); err != nil {
+		t.Fatal(err)
+	}
+
+	var isolation string
+	if err := d.InTx(ctx, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, "SHOW transaction_isolation").Scan(&isolation); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "INSERT INTO tx_probe VALUES (1)")
+		return err
+	}); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if isolation != string(pgx.ReadCommitted) {
+		t.Errorf("InTx isolation = %q, want %q", isolation, pgx.ReadCommitted)
+	}
+
+	rollback := errors.New("roll back probe")
+	if err := d.InTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "INSERT INTO tx_probe VALUES (2)"); err != nil {
+			return err
+		}
+		return rollback
+	}); !errors.Is(err, rollback) {
+		t.Fatalf("rollback error = %v, want %v", err, rollback)
+	}
+
+	var ids []int32
+	if err := d.Pool.QueryRow(ctx, "SELECT array_agg(id ORDER BY id) FROM tx_probe").Scan(&ids); err != nil || !slices.Equal(ids, []int32{1}) {
+		t.Fatalf("persisted probe IDs = %v, error = %v, want [1]", ids, err)
+	}
+}
+
 // withApplicationName returns databaseURL with the application_name option.
 func withApplicationName(databaseURL, name string) string {
 	separator := "?"

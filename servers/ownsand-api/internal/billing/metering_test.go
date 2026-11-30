@@ -1123,6 +1123,89 @@ func TestSampleStorage(t *testing.T) {
 	}
 }
 
+func TestSampleStorageConcurrentWithRepeatableReadDefault(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, t0.Add(30*time.Second))
+	insertSnapshot(t, f.db, org1, "0190f3a4-0000-7000-8000-0000000000a1", ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED, gib)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	cfg := f.db.Pool.Config()
+	cfg.ConnConfig.RuntimeParams["default_transaction_isolation"] = "repeatable read"
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	samplingDB := &db.DB{Pool: pool}
+
+	// Hold both inserts until both samplers have read the seal state.
+	holder, err := f.db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Rollback(t.Context()) }()
+	if _, err := holder.Exec(ctx, "LOCK TABLE usage_storage_samples IN SHARE MODE"); err != nil {
+		t.Fatal(err)
+	}
+
+	type sampleResult struct {
+		applied bool
+		err     error
+	}
+	results := make(chan sampleResult, 2)
+	var workers sync.WaitGroup
+	defer func() { cancel(); workers.Wait() }()
+	for range 2 {
+		m := f.metering(nil, func(o *billing.Options) { o.DB = samplingDB })
+		workers.Go(func() {
+			applied, err := m.SampleStorage(ctx)
+			results <- sampleResult{applied: applied, err: err}
+		})
+	}
+
+	holderPID := holder.Conn().PgConn().PID()
+	eventually(t, "both samplers blocked at the insert", func() bool {
+		var waiting int
+		if err := f.db.Pool.QueryRow(ctx, `
+			SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database()
+				AND query LIKE 'INSERT INTO usage_storage_samples%'
+				AND $1 = ANY(pg_blocking_pids(pid))
+		`, holderPID).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		return waiting == 2
+	})
+	if err := holder.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	applied := 0
+	for range 2 {
+		result := <-results
+		if result.err != nil {
+			t.Fatalf("sample: %v", result.err)
+		}
+		if result.applied {
+			applied++
+		}
+	}
+	if applied != 1 {
+		t.Fatalf("applied samples = %d, want 1", applied)
+	}
+	var samples, counters int
+	if err := f.db.Pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM usage_storage_samples), (SELECT count(*) FROM usage_counters)").Scan(&samples, &counters); err != nil {
+		t.Fatal(err)
+	}
+	if samples != 1 || counters != 1 {
+		t.Fatalf("stored sample rows = %d, counter rows = %d, want 1 each", samples, counters)
+	}
+	if got := f.counter(t, org1, r2, t0); got != gib*300 {
+		t.Fatalf("storage byte-seconds = %d, want %d", got, gib*300)
+	}
+}
+
 func TestRunSealsAndReportsOnTheLeaseHolderOnly(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, t0.Add(time.Minute))
