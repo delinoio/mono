@@ -1232,7 +1232,7 @@ export function createMockTransport(
         return { organization: withRole(org, Role.OWNER) };
       },
       getOrganization(req) {
-        const { org, role } = membership(req.organizationId);
+        const { org, role } = membership(req.organizationId.toLowerCase());
         return { organization: withRole(org, role) };
       },
       listOrganizations(req) {
