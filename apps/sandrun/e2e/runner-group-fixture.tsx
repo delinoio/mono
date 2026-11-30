@@ -21,11 +21,12 @@ const queryKey = createConnectQueryKey({
 });
 
 function holdRefresh() {
-  const release = fixture.holdNextList();
+  const release = fixture.holdLists();
   const refreshed = queryClient.refetchQueries({ queryKey, type: "active" });
-  return async (result: "default-only" | "failure") => {
+  return async (result?: "default-only" | "failure" | "permission-denied") => {
     if (result === "default-only") fixture.setGroups([1n]);
-    else fixture.fail(Code.Internal);
+    if (result === "failure") fixture.fail(Code.Internal);
+    if (result === "permission-denied") fixture.fail(Code.PermissionDenied);
     release();
     await refreshed;
     fixture.fail();
@@ -35,13 +36,19 @@ function holdRefresh() {
 declare global {
   interface Window {
     sandrunRunnerGroupFixture: {
+      holdLists: typeof fixture.holdLists;
+      releaseList?: ReturnType<typeof fixture.holdLists>;
       holdRefresh: typeof holdRefresh;
       releaseRefresh?: ReturnType<typeof holdRefresh>;
       updates: typeof fixture.updates;
     };
   }
 }
-window.sandrunRunnerGroupFixture = { holdRefresh, updates: fixture.updates };
+window.sandrunRunnerGroupFixture = {
+  holdLists: fixture.holdLists,
+  holdRefresh,
+  updates: fixture.updates,
+};
 
 window.history.replaceState(null, "", `/orgs/${MOCK_IDS.acme}/integrations`);
 createRoot(document.getElementById("root")!).render(

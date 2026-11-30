@@ -37,7 +37,7 @@ import {
 } from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import {
   invalidateServices,
   MAX_PAGE_SIZE,
@@ -443,7 +443,10 @@ function GitHubSection({ admin }: { admin: boolean }) {
     onSuccess: refresh,
   });
   const [unlinking, setUnlinking] = useState<GitHubInstallation>();
-  const [grouping, setGrouping] = useState<GitHubInstallation>();
+  const [grouping, setGrouping] = useState<{
+    installation: GitHubInstallation;
+    trigger: HTMLElement;
+  }>();
   if (!admin && (unlinking !== undefined || grouping !== undefined)) {
     setUnlinking(undefined);
     setGrouping(undefined);
@@ -524,7 +527,12 @@ function GitHubSection({ admin }: { admin: boolean }) {
                         <Button
                           variant={ButtonVariant.Secondary}
                           size={ButtonSize.Small}
-                          onClick={() => setGrouping(i)}
+                          onClick={(event) =>
+                            setGrouping({
+                              installation: i,
+                              trigger: event.currentTarget,
+                            })
+                          }
                         >
                           {t("integrations.github.changeGroup")}
                         </Button>
@@ -547,8 +555,17 @@ function GitHubSection({ admin }: { admin: boolean }) {
       <ListPagination query={list} />
       {admin && grouping !== undefined ? (
         <RunnerGroupDialog
-          installation={grouping}
-          onClose={() => setGrouping(undefined)}
+          installation={grouping.installation}
+          onClose={() => {
+            const { trigger } = grouping;
+            setGrouping(undefined);
+            // The dialog unmounts on close. Restore focus after its modal layer is gone.
+            requestAnimationFrame(() => {
+              const { activeElement, body } = trigger.ownerDocument;
+              if (trigger.isConnected && activeElement === body)
+                trigger.focus();
+            });
+          }}
         />
       ) : null}
       <ConfirmDialog
@@ -595,6 +612,17 @@ function RunnerGroupDialog({
   const [groupId, setGroupId] = useState<string | null>(
     String(installation.githubRunnerGroupId),
   );
+  const hasFocusedPicker = useRef(false);
+  const focusPicker = useCallback((field: HTMLDivElement | null) => {
+    if (field === null || hasFocusedPicker.current) return;
+    // Let the dialog capture its opener and focus a cached picker first.
+    const frame = requestAnimationFrame(() => {
+      if (!hasFocusedPicker.current) {
+        field.querySelector<HTMLElement>('[role="combobox"]')?.focus();
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
   const selectedGroup = groups.data?.runnerGroups.find(
     (group) => String(group.githubRunnerGroupId) === groupId,
   );
@@ -636,26 +664,33 @@ function RunnerGroupDialog({
         loading={t("integrations.github.groupDialog.loading")}
       >
         {(data) => (
-          <Select
-            label={t("integrations.github.groupDialog.label")}
-            placeholder={t("integrations.github.groupDialog.placeholder")}
-            value={selectedGroup === undefined ? null : groupId}
-            onValueChange={setGroupId}
+          <div
+            ref={focusPicker}
+            onFocus={() => {
+              hasFocusedPicker.current = true;
+            }}
           >
-            {data.runnerGroups.map((g) => (
-              <SelectOption
-                key={String(g.githubRunnerGroupId)}
-                value={String(g.githubRunnerGroupId)}
-              >
-                {t(
-                  g.isDefault
-                    ? "integrations.github.groupDialog.defaultOption"
-                    : "integrations.github.groupDialog.option",
-                  { name: g.name, visibility: g.visibility },
-                )}
-              </SelectOption>
-            ))}
-          </Select>
+            <Select
+              label={t("integrations.github.groupDialog.label")}
+              placeholder={t("integrations.github.groupDialog.placeholder")}
+              value={selectedGroup === undefined ? null : groupId}
+              onValueChange={setGroupId}
+            >
+              {data.runnerGroups.map((g) => (
+                <SelectOption
+                  key={String(g.githubRunnerGroupId)}
+                  value={String(g.githubRunnerGroupId)}
+                >
+                  {t(
+                    g.isDefault
+                      ? "integrations.github.groupDialog.defaultOption"
+                      : "integrations.github.groupDialog.option",
+                    { name: g.name, visibility: g.visibility },
+                  )}
+                </SelectOption>
+              ))}
+            </Select>
+          </div>
         )}
       </QueryBoundary>
     </FormDialog>
