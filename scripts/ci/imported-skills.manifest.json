@@ -73,7 +73,7 @@
         "installMode": "copy"
       },
       "files": {
-        "AGENTS.md": "dd225f61ce34534b6a0b0038fc0d74e8d76ea464ae531c600d6b77c763286d8a",
+        "AGENTS.md": "1aec05db23bb9808ea5ec619e912feaa8fb36fb7935e29097d45693a8e529cca",
         "NOTICE": "9c36e263d0dca62d704612f037ff0b0cffc80cc395604f2eaf900191699e90cc",
         "README.md": "8aa4334c069a339557b24b9f4ef6ed067a0eb976350bd91c605f5679867e6432",
         "SKILL.md": "7096e1427625a85e48855a8a6c70b9d5177b9575e91f762c62f72c9fc0deb674",
@@ -130,7 +130,7 @@
         "rules/rerender-derived-state.md": "905826a23869b8bdb03fe6324912b8d7b1556dbe0fedb13fb5c791ed4cc86f39",
         "rules/rerender-functional-setstate.md": "5e68df6b2ae8058e67f476ff1ac67bde159f5a9d18df439e46eabcdeb7b52e58",
         "rules/rerender-lazy-state-init.md": "ddd1cc721adc40a7a7db8af51f16b778f118bb771772849c8a1b380ac5644495",
-        "rules/rerender-memo-with-default-value.md": "96b72c57abc1c57a50d5c535cb0575800756ecdbe3ae376ba83c84f518d08526",
+        "rules/rerender-memo-with-default-value.md": "c5033bcbe7d47724f4a9f845c817a80e5d26bf82b107169de95c224f15988040",
         "rules/rerender-memo.md": "1f258990c2f27ff6256b3cc5c43300631bb3f0d81f749aed08d07fcdcc131dd1",
         "rules/rerender-move-effect-to-event.md": "3d01623ed271f52faa895e05819c2b40b477335b9d1590fa4b55061da5a1236a",
         "rules/rerender-no-inline-components.md": "1cc32907a770272524ba682eef9e7efdd8ad4533b6f89b718a1fcd7d1d0eb6a3",
