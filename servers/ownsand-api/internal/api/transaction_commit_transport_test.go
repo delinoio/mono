@@ -4,6 +4,7 @@ package api_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
@@ -19,6 +20,129 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgproto3"
 )
+
+func TestTransactionCommitProxyCancellation(t *testing.T) {
+	t.Parallel()
+	const shutdownBound = 2 * time.Second
+	for _, stage := range []string{"client startup", "SSL negotiation", "upstream startup", "commit reply"} {
+		t.Run(stage, func(t *testing.T) {
+			const query = "select 1"
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			fault := newTransactionCommitFault(t, false, false, func(statement string) bool { return statement == query })
+			fault.ctx = ctx
+
+			client, proxy := net.Pipe()
+			defer client.Close()
+			listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			upstream := &pgconn.Config{Host: "127.0.0.1", Port: uint16(listener.Addr().(*net.TCPAddr).Port)}
+			if stage == "SSL negotiation" {
+				upstream.TLSConfig = &tls.Config{ServerName: "fixture.test"}
+			}
+			setupDeadline := time.Now().Add(5 * time.Second)
+			if err := listener.SetDeadline(setupDeadline); err != nil {
+				t.Fatal(err)
+			}
+			if err := client.SetDeadline(setupDeadline); err != nil {
+				t.Fatal(err)
+			}
+			serveDone := make(chan struct{})
+			go func() {
+				defer close(serveDone)
+				fault.serve(proxy, upstream)
+			}()
+
+			startup := &pgproto3.StartupMessage{ProtocolVersion: pgproto3.ProtocolVersion30}
+			var server net.Conn
+			if stage == "client startup" {
+				// Send part of the header so the initial packet read waits for the rest.
+				if _, err := client.Write([]byte{0}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				packet := writeCommitProxyMessage(t, client, startup)
+				server, err = listener.AcceptTCP()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer server.Close()
+				if err := server.SetDeadline(setupDeadline); err != nil {
+					t.Fatal(err)
+				}
+				if stage == "SSL negotiation" {
+					packet, err = (&pgproto3.SSLRequest{}).Encode(nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				wantCommitProxyPacket(t, server, true, packet)
+				if stage == "commit reply" {
+					for _, msg := range []pgproto3.FrontendMessage{
+						&pgproto3.Parse{Query: query},
+						&pgproto3.Bind{},
+						&pgproto3.Query{String: "commit"},
+					} {
+						wantCommitProxyPacket(t, server, false, writeCommitProxyMessage(t, client, msg))
+					}
+					select {
+					case <-fault.intercepted:
+					default:
+						t.Fatal("the proxy forwarded COMMIT without intercepting it")
+					}
+				}
+			}
+
+			deadline := time.Now().Add(shutdownBound)
+			cancel()
+			for _, peer := range []struct {
+				name string
+				conn net.Conn
+			}{{"client", client}, {"upstream", server}} {
+				if peer.conn == nil {
+					continue
+				}
+				if err := peer.conn.SetReadDeadline(deadline); err != nil && !errors.Is(err, io.ErrClosedPipe) {
+					t.Fatal(err)
+				}
+				if _, err := peer.conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+					t.Errorf("%s connection after cancel: read returned %v, want EOF", peer.name, err)
+				}
+			}
+			select {
+			case <-serveDone:
+			case <-time.After(time.Until(deadline)):
+				t.Fatal("proxy handler did not exit within the cancellation bound")
+			}
+		})
+	}
+}
+
+func writeCommitProxyMessage(t *testing.T, client net.Conn, msg pgproto3.FrontendMessage) []byte {
+	t.Helper()
+	packet, err := msg.Encode(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Write(packet); err != nil {
+		t.Fatal(err)
+	}
+	return packet
+}
+
+func wantCommitProxyPacket(t *testing.T, server net.Conn, startup bool, want []byte) {
+	t.Helper()
+	got, err := postgresPacket(server, startup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("upstream got packet %x, want %x", got, want)
+	}
+}
 
 func TestTransactionCommitProxyTransport(t *testing.T) {
 	t.Parallel()
