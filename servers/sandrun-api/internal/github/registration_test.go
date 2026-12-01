@@ -285,6 +285,50 @@ func TestGitHubRunnerStartSandboxEnded(t *testing.T) {
 	}
 }
 
+func TestGitHubRunnerProgramSpawnFailure(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{})
+	w.link(t, 501, "acme")
+	command := github.StartCommand(sandrunv1.GuestOs_GUEST_OS_LINUX)
+	var failedExec atomic.Pointer[string]
+	w.os.SetExec(func(ctx context.Context, sandboxID string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
+		if slices.Equal(p.Command, command) && failedExec.CompareAndSwap(nil, &p.ExecID) {
+			now := time.Now()
+			return nil, p.OnEvent(ownsand.ExecEvent{ExecID: p.ExecID, Kind: ownsand.ExecEventStarted, StartTime: &now})
+		}
+		return w.progs.exec(ctx, sandboxID, p)
+	}, func(ctx context.Context, sandboxID, execID string, p ownsand.AttachParams) (*ownsand.ExecResult, error) {
+		if id := failedExec.Load(); id != nil && *id == execID {
+			return &ownsand.ExecResult{ExecID: execID, Kind: ownsand.ExecResultFailed,
+				FailureReason: ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_PROGRAM_NOT_FOUND}, nil
+		}
+		return w.progs.attach(ctx, sandboxID, execID, p)
+	})
+	w.createProfile(t, ghProfile("linux", 0))
+	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
+	queued := w.requestOfJob(t, 1)
+
+	eventually(t, "startup failure, cleanup, and replacement", func() bool {
+		failed := w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_FAILED)
+		if len(failed) != 1 || failed[0].GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED {
+			return false
+		}
+		_, registered := w.gh.RunnerByName("sandrun-" + failed[0].GetRunnerId())
+		for _, sb := range w.os.Sandboxes(w.osOrg) {
+			if sb.GetSandboxId() == failed[0].GetOwnsandSandboxId() && !ownsand.IsTerminal(sb.GetState()) {
+				return false
+			}
+		}
+		waiting := w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)
+		return !registered && len(waiting) == 1 && waiting[0].GetRunnerId() != failed[0].GetRunnerId()
+	})
+	current := w.requestOfJob(t, 1)
+	if current.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED ||
+		!current.GetQueuedAt().AsTime().Equal(queued.GetQueuedAt().AsTime()) {
+		t.Fatalf("GitHub request after spawn failure = %v, want QUEUED at %v", current, queued.GetQueuedAt())
+	}
+}
+
 func TestGitHubRunnerStartAlreadyExited(t *testing.T) {
 	t.Parallel()
 	w := newGHWorld(t, worldOpts{})
