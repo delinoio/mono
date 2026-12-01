@@ -26,6 +26,7 @@ const mock = createMockTransport();
 const { getOwnSandLink, setOwnSandLink, removeOwnSandLink } =
   OwnSandLinkService.method;
 const writes: string[] = [];
+const replacements: (string | null)[] = [];
 function linkResponse(
   ownsandOrganizationId: string | undefined,
   createdAt: bigint,
@@ -67,10 +68,23 @@ const fixture = createRouterTransport((router) => {
     response = create(GetOwnSandLinkResponseSchema);
     return {};
   });
-  router.rpc(setOwnSandLink, ({ ownsandOrganizationId }) => {
-    writes.push(ownsandOrganizationId);
-    return { link: response.link };
-  });
+  router.rpc(
+    setOwnSandLink,
+    ({ ownsandOrganizationId, expectedOwnsandLinkId }) => {
+      replacements.push(expectedOwnsandLinkId ?? null);
+      if (
+        expectedOwnsandLinkId !== undefined &&
+        response.link?.ownsandLinkId !== expectedOwnsandLinkId
+      ) {
+        throw new ConnectError(
+          "the OwnSand link changed; refresh and try again",
+          Code.FailedPrecondition,
+        );
+      }
+      writes.push(ownsandOrganizationId);
+      return { link: response.link };
+    },
+  );
 });
 const methods = new Set<DescMethodUnary>([
   getOwnSandLink,
@@ -88,13 +102,17 @@ const { queryKey } = createQueryOptions(
   { transport },
 );
 
+function changeWithoutRefresh(ownsandOrganizationId: string | undefined) {
+  response = linkResponse(ownsandOrganizationId, createdAt, replacementId);
+}
+
 function cacheRefresh(ownsandOrganizationId: string | undefined) {
-  response = linkResponse(ownsandOrganizationId, createdAt + 1n, replacementId);
+  changeWithoutRefresh(ownsandOrganizationId);
   queryClient.setQueryData(queryKey, response);
 }
 
-function relinkWithoutRefresh() {
-  response = linkResponse(MOCK_IDS.ownsandAcme, createdAt, replacementId);
+function currentLinkId() {
+  return response.link?.ownsandLinkId ?? null;
 }
 
 function refreshLink() {
@@ -107,8 +125,10 @@ declare global {
       cacheRefresh: typeof cacheRefresh;
       writes: typeof writes;
       removals: typeof removals;
+      replacements: typeof replacements;
       replacementId: typeof replacementId;
-      relinkWithoutRefresh: typeof relinkWithoutRefresh;
+      changeWithoutRefresh: typeof changeWithoutRefresh;
+      currentLinkId: typeof currentLinkId;
       refreshLink: typeof refreshLink;
     };
   }
@@ -118,8 +138,10 @@ window.sandrunOwnSandReplacementFixture = {
   cacheRefresh,
   writes,
   removals,
+  replacements,
   replacementId,
-  relinkWithoutRefresh,
+  changeWithoutRefresh,
+  currentLinkId,
   refreshLink,
 };
 window.history.replaceState(null, "", `/orgs/${MOCK_IDS.acme}/integrations`);

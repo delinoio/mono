@@ -38,6 +38,8 @@ message SetOwnSandLinkRequest {
   string ownsand_organization_id = 2;
   // OwnSand organization API key (`osk_...`). Secret: never log.
   string ownsand_api_key = 3;
+  // If present, replace the key only on the existing link with this UUID v7.
+  optional string expected_ownsand_link_id = 4;
 }
 
 message SetOwnSandLinkResponse {

@@ -358,9 +358,19 @@ func (h *Handler) SetOwnSandLink(ctx context.Context, req *connect.Request[sandr
 	if err := validateAPIKey(key); err != nil {
 		return nil, err
 	}
+	var expectedID string
+	if req.Msg.ExpectedOwnsandLinkId != nil {
+		expectedID, err = api.NormalizeID("expected_ownsand_link_id", req.Msg.GetExpectedOwnsandLinkId())
+		if err != nil {
+			return nil, err
+		}
+	}
 	existing, ok, err := l.Get(ctx, s.DB.Pool, c.OrganizationID)
 	if err != nil {
 		return nil, s.Internal(ctx, "load ownsand link", err)
+	}
+	if expectedID != "" && (!ok || existing.LinkID != expectedID) {
+		return nil, api.ErrPrecondition("the OwnSand link changed; refresh and try again")
 	}
 	if ok && existing.OwnSandOrganizationID != ownsandOrg {
 		return nil, api.ErrPrecondition("the organization is linked to another OwnSand organization; remove the link first")
@@ -399,18 +409,33 @@ func (h *Handler) SetOwnSandLink(ctx context.Context, req *connect.Request[sandr
 		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO ownsand_links (ownsand_link_id, organization_id, ownsand_organization_id, state, api_key_key_id, api_key_ciphertext, credential_set_time, create_time, credential_revision)
-			VALUES ($7, $1, $2, $3, $4, $5, $6, $6, $8)
-			ON CONFLICT (organization_id) DO UPDATE SET state = EXCLUDED.state, api_key_key_id = EXCLUDED.api_key_key_id,
-				api_key_ciphertext = EXCLUDED.api_key_ciphertext, credential_set_time = EXCLUDED.credential_set_time,
-				credential_revision = EXCLUDED.credential_revision
-			WHERE ownsand_links.ownsand_organization_id = EXCLUDED.ownsand_organization_id AND NOT ownsand_links.removing`,
-			c.OrganizationID, ownsandOrg, int16(sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE), sealed.KeyID, sealed.Ciphertext, now, api.NewID(), revision)
-		if db.IsUniqueViolation(err) {
-			return api.ErrAlreadyExists("another SandRun organization links this OwnSand organization")
-		}
-		if err != nil {
-			return err
+		active := int16(sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE)
+		if expectedID != "" {
+			tag, err := tx.Exec(ctx, `UPDATE ownsand_links
+				SET state = $3, api_key_key_id = $4, api_key_ciphertext = $5,
+					credential_set_time = $6, credential_revision = $8
+				WHERE organization_id = $1 AND ownsand_organization_id = $2 AND ownsand_link_id = $7 AND NOT removing`,
+				c.OrganizationID, ownsandOrg, active, sealed.KeyID, sealed.Ciphertext, now, expectedID, revision)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				return api.ErrPrecondition("the OwnSand link changed; refresh and try again")
+			}
+		} else {
+			_, err := tx.Exec(ctx, `INSERT INTO ownsand_links (ownsand_link_id, organization_id, ownsand_organization_id, state, api_key_key_id, api_key_ciphertext, credential_set_time, create_time, credential_revision)
+				VALUES ($7, $1, $2, $3, $4, $5, $6, $6, $8)
+				ON CONFLICT (organization_id) DO UPDATE SET state = EXCLUDED.state, api_key_key_id = EXCLUDED.api_key_key_id,
+					api_key_ciphertext = EXCLUDED.api_key_ciphertext, credential_set_time = EXCLUDED.credential_set_time,
+					credential_revision = EXCLUDED.credential_revision
+				WHERE ownsand_links.ownsand_organization_id = EXCLUDED.ownsand_organization_id AND NOT ownsand_links.removing`,
+				c.OrganizationID, ownsandOrg, active, sealed.KeyID, sealed.Ciphertext, now, api.NewID(), revision)
+			if db.IsUniqueViolation(err) {
+				return api.ErrAlreadyExists("another SandRun organization links this OwnSand organization")
+			}
+			if err != nil {
+				return err
+			}
 		}
 		lk, ok, err := l.Get(ctx, tx, c.OrganizationID)
 		if err != nil {

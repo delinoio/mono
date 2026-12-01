@@ -14,6 +14,7 @@ import {
   useInfiniteQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { Code, ConnectError } from "@connectrpc/connect";
 import { BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { PasswordInput } from "delino-ui/password-input";
@@ -115,7 +116,7 @@ type OwnSandLinkDialog =
 
 type OwnSandLinkIdentity = Pick<
   OwnSandLink,
-  "organizationId" | "ownsandOrganizationId" | "createTime"
+  "organizationId" | "ownsandOrganizationId" | "ownsandLinkId"
 >;
 
 function isSameOwnSandLink(
@@ -127,8 +128,7 @@ function isSameOwnSandLink(
     current !== undefined &&
     target.organizationId === current.organizationId &&
     target.ownsandOrganizationId === current.ownsandOrganizationId &&
-    target.createTime?.seconds === current.createTime?.seconds &&
-    target.createTime?.nanos === current.createTime?.nanos
+    target.ownsandLinkId === current.ownsandLinkId
   );
 }
 
@@ -189,14 +189,13 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
     key?: MessageKey;
   }>({});
   const [removalTarget, setRemovalTarget] = useState<string>();
-  const getCachedLink = () => {
-    const { queryKey } = createQueryOptions(
-      getLink,
-      { organizationId },
-      { transport },
-    );
-    return queryClient.getQueryData<GetOwnSandLinkResponse>(queryKey)?.link;
-  };
+  const { queryKey: linkQueryKey } = createQueryOptions(
+    getLink,
+    { organizationId },
+    { transport },
+  );
+  const getCachedLink = () =>
+    queryClient.getQueryData<GetOwnSandLinkResponse>(linkQueryKey)?.link;
   const markReplacementStale = () => {
     setDialog({ kind: "stale-replacement" });
     setApiKey("");
@@ -292,6 +291,7 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
                 <div className="actions">
                   <Button
                     variant={ButtonVariant.Secondary}
+                    disabled={current.ownsandLinkId === ""}
                     onClick={() =>
                       setDialog({
                         kind: "replace",
@@ -358,11 +358,30 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
           }
           const key = apiKey;
           setApiKey("");
-          await setLink.mutateAsync({
-            organizationId,
-            ownsandOrganizationId: org,
-            ownsandApiKey: key,
-          });
+          try {
+            await setLink.mutateAsync({
+              organizationId,
+              ownsandOrganizationId: org,
+              ownsandApiKey: key,
+              expectedOwnsandLinkId:
+                dialog.kind === "replace"
+                  ? dialog.target.ownsandLinkId
+                  : undefined,
+            });
+          } catch (err) {
+            if (
+              dialog.kind !== "replace" ||
+              ConnectError.from(err).code !== Code.FailedPrecondition
+            ) {
+              throw err;
+            }
+            if (opening.isCurrent()) markReplacementStale();
+            await queryClient.invalidateQueries({
+              queryKey: linkQueryKey,
+              exact: true,
+            });
+            return;
+          }
           if (opening.isCurrent()) close();
         }}
       >

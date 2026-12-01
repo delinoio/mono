@@ -79,6 +79,111 @@ for (const [scenario, next] of [
   });
 }
 
+for (const [scenario, next] of [
+  ["removed", null],
+  ["recreated", MOCK_IDS.ownsandAcme],
+] as const) {
+  test(`recovers when a stale cache submits a replacement for a ${scenario} link`, async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
+    await app.open("/ownsand-replacement-fixture.html");
+
+    await screen.getByRole("button", "Replace API key").tap();
+    const dialog = screen.getByRole("dialog", "Replace the API key");
+    const input = dialog.getByLabel("OwnSand API key");
+    const submit = dialog.getByRole("button", "Replace key");
+    await input.fill("osk_stale_fixture");
+    await browser.evaluate((target) => {
+      window.sandrunOwnSandReplacementFixture.changeWithoutRefresh(
+        target ?? undefined,
+      );
+      return null;
+    }, next);
+    await submit.tap();
+
+    await expect(
+      dialog.getByText("Close this dialog and start again", { exact: false }),
+    ).toBeVisible();
+    await expect(input).toBeDisabled();
+    await expect(submit).toBeDisabled();
+    const outcome = await browser.evaluate(() => {
+      const fixture = window.sandrunOwnSandReplacementFixture;
+      return {
+        attempts: fixture.replacements,
+        writes: fixture.writes,
+        currentLinkId: fixture.currentLinkId(),
+        replacementId: fixture.replacementId,
+        keyCleared:
+          document.querySelector<HTMLInputElement>(
+            '[role="dialog"] input[type="password"]',
+          )?.value === "",
+      };
+    });
+    expect(outcome).toEqual({
+      attempts: [MOCK_IDS.ownsandAcmeLink],
+      writes: [],
+      currentLinkId: next === null ? null : outcome.replacementId,
+      replacementId: outcome.replacementId,
+      keyCleared: true,
+    });
+    await app.screenshot(`ownsand-replacement-${scenario}-conflict`);
+
+    await browser.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    if (next === null) {
+      await expect(screen.getByRole("button", "Link OwnSand")).toBeVisible();
+    } else {
+      await waitForDialogExit(browser);
+      await screen.getByRole("button", "Replace API key").tap();
+      await input.fill("osk_current_fixture");
+      await submit.tap();
+      await expect(dialog).toBeHidden();
+      expect(
+        await browser.evaluate(
+          () => window.sandrunOwnSandReplacementFixture.replacements,
+        ),
+      ).toEqual([MOCK_IDS.ownsandAcmeLink, outcome.replacementId]);
+      await app.screenshot("ownsand-replacement-conflict-recovered");
+    }
+  });
+}
+
+test("permits OwnSand key replacement after a refresh of the same link", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await app.open("/");
+  await screen.getByRole("button", "Sign in with Delino").tap();
+  await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
+  await app.open("/ownsand-replacement-fixture.html");
+
+  await screen.getByRole("button", "Replace API key").tap();
+  const dialog = screen.getByRole("dialog", "Replace the API key");
+  const input = dialog.getByLabel("OwnSand API key");
+  const submit = dialog.getByRole("button", "Replace key");
+  await input.fill("osk_current_fixture");
+  await browser.evaluate(async () => {
+    await window.sandrunOwnSandReplacementFixture.refreshLink();
+    return null;
+  });
+  await expect(input).toBeEnabled();
+  await expect(submit).toBeEnabled();
+  await submit.tap();
+  await expect(dialog).toBeHidden();
+  expect(
+    await browser.evaluate(
+      () => window.sandrunOwnSandReplacementFixture.replacements,
+    ),
+  ).toEqual([MOCK_IDS.ownsandAcmeLink]);
+  await app.screenshot("ownsand-replacement-same-link");
+});
+
 test("binds OwnSand unlink to the link shown when confirmation opens", async ({
   app,
   browser,
@@ -93,10 +198,12 @@ test("binds OwnSand unlink to the link shown when confirmation opens", async ({
   await remove.tap();
   const dialog = screen.getByRole("alertdialog", "Remove the OwnSand link?");
   await expect(dialog).toBeVisible();
-  await browser.evaluate(() => {
-    window.sandrunOwnSandReplacementFixture.relinkWithoutRefresh();
+  await browser.evaluate((organizationId) => {
+    window.sandrunOwnSandReplacementFixture.changeWithoutRefresh(
+      organizationId,
+    );
     return null;
-  });
+  }, MOCK_IDS.ownsandAcme);
   await dialog.getByRole("button", "Remove link").tap();
   await expect(
     dialog.getByText("the OwnSand link changed; refresh and try again"),

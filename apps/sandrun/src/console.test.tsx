@@ -2127,6 +2127,7 @@ describe("OwnSand link", () => {
         organizationId: MOCK_IDS.acme,
         ownsandOrganizationId: MOCK_IDS.ownsandAcme,
         ownsandApiKey: "osk_replacement",
+        expectedOwnsandLinkId: MOCK_IDS.ownsandAcmeLink,
       },
     ]);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

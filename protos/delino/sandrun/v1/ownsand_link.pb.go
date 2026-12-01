@@ -124,8 +124,10 @@ type SetOwnSandLinkRequest struct {
 	OwnsandOrganizationId string                 `protobuf:"bytes,2,opt,name=ownsand_organization_id,json=ownsandOrganizationId,proto3" json:"ownsand_organization_id,omitempty"`
 	// OwnSand organization API key (`osk_...`). Secret: never log.
 	OwnsandApiKey string `protobuf:"bytes,3,opt,name=ownsand_api_key,json=ownsandApiKey,proto3" json:"ownsand_api_key,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// If present, replace the key only on the existing link with this UUID v7.
+	ExpectedOwnsandLinkId *string `protobuf:"bytes,4,opt,name=expected_ownsand_link_id,json=expectedOwnsandLinkId,proto3,oneof" json:"expected_ownsand_link_id,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *SetOwnSandLinkRequest) Reset() {
@@ -175,6 +177,13 @@ func (x *SetOwnSandLinkRequest) GetOwnsandOrganizationId() string {
 func (x *SetOwnSandLinkRequest) GetOwnsandApiKey() string {
 	if x != nil {
 		return x.OwnsandApiKey
+	}
+	return ""
+}
+
+func (x *SetOwnSandLinkRequest) GetExpectedOwnsandLinkId() string {
+	if x != nil && x.ExpectedOwnsandLinkId != nil {
+		return *x.ExpectedOwnsandLinkId
 	}
 	return ""
 }
@@ -414,11 +423,13 @@ const file_delino_sandrun_v1_ownsand_link_proto_rawDesc = "" +
 	"\x11credential_set_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x0fcredentialSetAt\x12;\n" +
 	"\vcreate_time\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"createTime\x12&\n" +
-	"\x0fownsand_link_id\x18\a \x01(\tR\rownsandLinkId\"\xa0\x01\n" +
+	"\x0fownsand_link_id\x18\a \x01(\tR\rownsandLinkId\"\xfb\x01\n" +
 	"\x15SetOwnSandLinkRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x126\n" +
 	"\x17ownsand_organization_id\x18\x02 \x01(\tR\x15ownsandOrganizationId\x12&\n" +
-	"\x0fownsand_api_key\x18\x03 \x01(\tR\rownsandApiKey\"L\n" +
+	"\x0fownsand_api_key\x18\x03 \x01(\tR\rownsandApiKey\x12<\n" +
+	"\x18expected_ownsand_link_id\x18\x04 \x01(\tH\x00R\x15expectedOwnsandLinkId\x88\x01\x01B\x1b\n" +
+	"\x19_expected_ownsand_link_id\"L\n" +
 	"\x16SetOwnSandLinkResponse\x122\n" +
 	"\x04link\x18\x01 \x01(\v2\x1e.delino.sandrun.v1.OwnSandLinkR\x04link\"@\n" +
 	"\x15GetOwnSandLinkRequest\x12'\n" +
@@ -484,6 +495,7 @@ func file_delino_sandrun_v1_ownsand_link_proto_init() {
 		return
 	}
 	file_delino_sandrun_v1_common_proto_init()
+	file_delino_sandrun_v1_ownsand_link_proto_msgTypes[1].OneofWrappers = []any{}
 	file_delino_sandrun_v1_ownsand_link_proto_msgTypes[5].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

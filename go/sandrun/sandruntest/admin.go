@@ -375,6 +375,20 @@ type linkService struct {
 	s *Server
 }
 
+func checkExpectedOwnSandLinkID(expected *string, link *sandrunv1.OwnSandLink) error {
+	if expected == nil {
+		return nil
+	}
+	id, err := uuidv7.Parse(*expected)
+	if err != nil {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid expected_ownsand_link_id: must be a UUID v7"))
+	}
+	if link.GetOwnsandLinkId() != id.String() {
+		return connect.NewError(connect.CodeFailedPrecondition, errors.New("the OwnSand link changed; refresh and try again"))
+	}
+	return nil
+}
+
 func (l *linkService) SetOwnSandLink(_ context.Context, req *connect.Request[sandrunv1.SetOwnSandLinkRequest]) (*connect.Response[sandrunv1.SetOwnSandLinkResponse], error) {
 	l.s.mu.Lock()
 	defer l.s.mu.Unlock()
@@ -387,6 +401,9 @@ func (l *linkService) SetOwnSandLink(_ context.Context, req *connect.Request[san
 	}
 	targetID := req.Msg.GetOwnsandOrganizationId()
 	existing := l.s.links[org]
+	if err := checkExpectedOwnSandLinkID(req.Msg.ExpectedOwnsandLinkId, existing); err != nil {
+		return nil, err
+	}
 	if existing != nil && existing.GetOwnsandOrganizationId() != targetID {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the organization is linked to another OwnSand organization; remove the link first"))
 	}
@@ -426,14 +443,8 @@ func (l *linkService) RemoveOwnSandLink(_ context.Context, req *connect.Request[
 	defer l.s.mu.Unlock()
 	orgID := req.Msg.GetOrganizationId()
 	link := l.s.links[orgID]
-	if req.Msg.ExpectedOwnsandLinkId != nil {
-		expectedID, err := uuidv7.Parse(req.Msg.GetExpectedOwnsandLinkId())
-		if err != nil {
-			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid expected_ownsand_link_id: must be a UUID v7"))
-		}
-		if link.GetOwnsandLinkId() != expectedID.String() {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the OwnSand link changed; refresh and try again"))
-		}
+	if err := checkExpectedOwnSandLinkID(req.Msg.ExpectedOwnsandLinkId, link); err != nil {
+		return nil, err
 	}
 	if link == nil {
 		return nil, notFound("link")
