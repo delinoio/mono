@@ -39,9 +39,9 @@ const (
 	notificationSettleTimeout = 10 * time.Second
 )
 
-// enqueue records a notification in tx. The deduplication key makes it
-// unique: a repeated key records nothing, so a retried event never sends one
-// notification twice. The enqueue log and delivery follow commit.
+// enqueue records a notification in tx. The deduplication key prevents a
+// retried event from queuing another notification. The enqueue log and delivery
+// follow commit.
 func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID string, kind NotificationKind, key string, details map[string]string, now time.Time) error {
 	id, err := newID()
 	if err != nil {
@@ -91,9 +91,10 @@ type notification struct {
 // never deliver one notification at once, and the lease needs no row lock
 // during the sends. Each send commits its own recipient row right after it,
 // so a pass that ends early (the worker deadline, a shutdown or a crash)
-// keeps the progress, and a retry sends only to the other recipients. The
-// Resend idempotency key `<dedup key>/<user ID>` also covers a crash between
-// a send and its recipient row.
+// keeps the progress, and a retry sends only to recipients without a row.
+// Resend keeps the idempotency key `<dedup key>/<user ID>` for 24 hours after
+// it accepts a send. If the recipient row is missing, the worker still retries
+// eligible recipients after the key expires and can send the email again.
 func (s *Service) DeliverNotifications(ctx context.Context) error {
 	for range 100 {
 		n, ok, err := s.claimNotification(ctx)

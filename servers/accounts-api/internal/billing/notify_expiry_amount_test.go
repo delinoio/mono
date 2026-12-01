@@ -121,7 +121,7 @@ func TestCreditExpiryNotificationKeepsAttemptedAmount(t *testing.T) {
 				}
 				return f.dir.User(ctx, userID)
 			})
-			provider := &notificationProvider{}
+			provider := &notificationProvider{clock: f.clock}
 			var acceptedFirst atomic.Bool
 			logs := f.useNotificationProvider(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if acceptedFirst.CompareAndSwap(false, true) {

@@ -47,7 +47,7 @@ func TestOrganizationNoticeSuppressedAfterRecovery(t *testing.T) {
 			f, account, org := organizationNoticeFixture(t)
 			admin, owner := f.resendRecipients(account)
 			kind := NotifyOrganizationBlocked
-			provider := &notificationProvider{}
+			provider := &notificationProvider{clock: f.clock}
 			var keys, receipts []string
 			var attempts int
 			_, firstKey := f.organizationNotice(account, kind)
@@ -142,7 +142,7 @@ func TestOrganizationNoticeValidationFailure(t *testing.T) {
 			f, account, _ := organizationNoticeFixture(t)
 			id, key := f.organizationNotice(account, NotifyOrganizationBlocked)
 			admin, owner := f.resendRecipients(account)
-			provider := &notificationProvider{}
+			provider := &notificationProvider{clock: f.clock}
 			f.useNotificationProvider(provider)
 			passCtx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -205,7 +205,7 @@ func TestOrganizationNoticesStayEligibleDuringSameBlock(t *testing.T) {
 	f.wantStatus(org, StatusSuspended, ReasonNonPositiveBalance)
 	_, suspensionKey := f.organizationNotice(account, NotifyOrganizationSuspended)
 
-	provider := &notificationProvider{}
+	provider := &notificationProvider{clock: f.clock}
 	f.useNotificationProvider(provider)
 	for range 2 {
 		if err := f.s.DeliverNotifications(ctx()); err != nil {
