@@ -11,11 +11,14 @@ type BrowserFixtures = WebFixtures & Pick<TestFixtures, "screen">;
 async function openFixture(
   { app, screen }: Pick<BrowserFixtures, "app" | "screen">,
   page: string,
+  holdList = false,
 ) {
   await app.open("/");
   await screen.getByRole("button", "Sign in with Delino").tap();
   await expect(screen.getByRole("heading", "Organizations")).toBeVisible();
-  await app.open(`/cached-list-actions-fixture.html?page=${page}`);
+  const params = new URLSearchParams({ page });
+  if (holdList) params.set("hold-list", "");
+  await app.open(`/cached-list-actions-fixture.html?${params}`);
 }
 
 const request = {
@@ -30,8 +33,36 @@ const request = {
   mutation: "CancelRequest",
 } as const;
 
+const permissionDenied = {
+  code: Code.PermissionDenied,
+  message: "You do not have permission to do this.",
+} as const;
+const terminalFailures = [
+  permissionDenied,
+  {
+    code: Code.Unauthenticated,
+    message: "Your session ended. Sign in again.",
+  },
+  {
+    code: Code.NotFound,
+    message: "It was not found, or you no longer have access to it.",
+  },
+] as const;
+
 const actions = [
   request,
+  {
+    page: "runners",
+    label: "runner deletion",
+    rowRole: "row",
+    row: "0193b000…00f2",
+    opener: "Delete",
+    role: "alertdialog",
+    title: "Delete this runner?",
+    confirm: "Delete runner",
+    mutation: "DeleteRunner",
+    terminalFailures,
+  },
   {
     page: "dev-sessions",
     label: "dev session deletion",
@@ -42,6 +73,32 @@ const actions = [
     title: "Delete this dev session?",
     confirm: "Delete dev session",
     mutation: "DeleteDevSession",
+    terminalFailures,
+  },
+  {
+    page: "agent-integrations",
+    label: "agent integration edit",
+    rowRole: "listitem",
+    row: "claude-team · Claude Code",
+    opener: "Edit",
+    role: "dialog",
+    title: "Edit claude-team",
+    confirm: "Save changes",
+    mutation: "UpdateAgentIntegration",
+    originalName: "claude-team",
+    terminalFailures,
+  },
+  {
+    page: "agent-integrations",
+    label: "agent integration deletion",
+    rowRole: "listitem",
+    row: "claude-team · Claude Code",
+    opener: "Delete",
+    role: "alertdialog",
+    title: "Delete claude-team?",
+    confirm: "Delete integration",
+    mutation: "DeleteAgentIntegration",
+    terminalFailures,
   },
   {
     page: "integrations",
@@ -75,6 +132,7 @@ const actions = [
     title: "Edit linux-build",
     confirm: "Save changes",
     mutation: "UpdateRunnerProfile",
+    originalName: "linux-build",
   },
   {
     page: "profiles",
@@ -149,8 +207,15 @@ describe("cached list actions", () => {
     await app.screenshot("cached-device-link-recovered");
   });
 
-  for (const action of actions) {
-    test(`retires ${action.label} on terminal failure and preserves it on a transient failure`, async ({
+  const scenarios = actions.flatMap((action) =>
+    ("terminalFailures" in action
+      ? action.terminalFailures
+      : [permissionDenied]
+    ).map((failure) => ({ action, failure })),
+  );
+  for (const { action, failure } of scenarios) {
+    const codeName = Code[failure.code];
+    test(`retires ${action.label} on ${codeName} and preserves it on a transient failure`, async ({
       app,
       browser,
       screen,
@@ -159,8 +224,10 @@ describe("cached list actions", () => {
       const { opener, dialog, confirm } = actionLocators(screen, action);
       await opener.tap();
       const name = dialog.getByLabel("Name", { exact: true });
-      const draft = "linux-build-updated";
-      if (action.opener === "Edit") await name.fill(draft);
+      const originalName =
+        "originalName" in action ? action.originalName : undefined;
+      const draft = `${originalName}-updated`;
+      if (originalName !== undefined) await name.fill(draft);
       const runnerGroup = dialog.getByRole("combobox", "Runner group");
       const customGroup = "sandrun-private · selected";
       if (action.opener === "Change runner group") {
@@ -169,47 +236,60 @@ describe("cached list actions", () => {
       }
       await expect(confirm).toBeEnabled();
 
+      const transientCode =
+        "terminalFailures" in action && failure.code === Code.PermissionDenied
+          ? Code.Unavailable
+          : Code.Internal;
       await browser.evaluate(
         (code) => window.sandrunCachedListActions.refresh(code),
-        Code.Internal,
+        transientCode,
       );
       await expect(screen.getByText(/The last refresh failed/)).toBeVisible();
       await expect(confirm).toBeEnabled();
-      if (action.opener === "Edit") await expect(name).toHaveValue(draft);
+      if (originalName !== undefined) await expect(name).toHaveValue(draft);
       if (action.opener === "Change runner group") {
         await expect(runnerGroup).toHaveText(customGroup);
       }
-      await app.screenshot(`cached-${action.mutation}-transient`);
+      await app.screenshot(`cached-${action.mutation}-before-${codeName}`);
 
       const attempted = await browser.evaluate(
         ([code, label]: [Code, string]) =>
           window.sandrunCachedListActions.refresh(code, label),
-        [Code.PermissionDenied, action.confirm],
+        [failure.code, action.confirm],
       );
       expect(attempted).toBe(true);
       await expect(dialog).toHaveCount(0);
       const recovery = screen.getByRole("alert").filter({
-        hasText: "You do not have permission to do this.",
+        hasText: failure.message,
       });
-      const retry = recovery.getByRole("button", "Try again");
-      await expect(retry).toBeEnabled();
+      await expect(recovery).toBeVisible();
+      const recoveryAction =
+        failure.code === Code.Unauthenticated
+          ? screen.getByRole("button", "Sign in with Delino")
+          : recovery.getByRole("button", "Try again");
+      await expect(recoveryAction).toBeEnabled();
       await expect(opener).toHaveCount(0);
       const mutations = () =>
         browser.evaluate(() => window.sandrunCachedListActions.mutations);
       expect(await mutations()).toEqual([]);
       await waitForDialogExit(browser);
-      await app.screenshot(`cached-${action.mutation}-terminal`);
+      await app.screenshot(`cached-${action.mutation}-${codeName}`);
 
       await browser.evaluate(() => {
         window.sandrunCachedListActions.recover();
         return null;
       });
-      await retry.tap();
+      if (failure.code === Code.Unauthenticated) {
+        // Simulate a successful list refresh after the session recovers.
+        await browser.evaluate(() => window.sandrunCachedListActions.refresh());
+      } else {
+        await recoveryAction.tap();
+      }
       await expect(opener).toBeVisible();
       await expect(dialog).toHaveCount(0);
       await opener.tap();
-      if (action.opener === "Edit") {
-        await expect(name).toHaveValue("linux-build");
+      if (originalName !== undefined) {
+        await expect(name).toHaveValue(originalName);
         await name.fill(draft);
       }
       if (action.opener === "Change runner group") {
@@ -226,6 +306,31 @@ describe("cached list actions", () => {
       await expect.poll(mutations).toEqual([action.mutation]);
     });
   }
+
+  test("opens the agent integration creation form while the list loads", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await openFixture({ app, screen }, "agent-integrations", true);
+    await expect(
+      screen.getByRole("status", "Loading agent integrations"),
+    ).toBeVisible();
+    await screen.getByRole("button", "Create agent integration").tap();
+    const dialog = screen.getByRole("dialog", "Create an agent integration");
+    const name = dialog.getByLabel("Name", { exact: true });
+    await name.fill("new integration draft");
+    await app.screenshot("agent-creation-during-initial-load");
+
+    await browser.evaluate(() => {
+      window.sandrunCachedListActions.releaseList();
+      return null;
+    });
+    await expect(
+      screen.getByText("claude-team · Claude Code", { exact: true }),
+    ).toBeVisible();
+    await expect(name).toHaveValue("new integration draft");
+  });
 
   test("retires request cancellation when the work cache resets", async ({
     app,
@@ -247,7 +352,7 @@ describe("cached list actions", () => {
     await app.screenshot("cached-request-cancellation-reset");
 
     await browser.evaluate(() => {
-      window.sandrunCachedListActions.finishReset();
+      window.sandrunCachedListActions.releaseList();
       return null;
     });
     await expect(opener).toBeVisible();

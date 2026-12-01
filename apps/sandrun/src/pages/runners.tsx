@@ -36,6 +36,7 @@ import {
   QueryBoundary,
   ShortId,
   StateBadge,
+  usableQueryData,
 } from "../components/ui.tsx";
 import {
   formatTime,
@@ -126,7 +127,7 @@ export function RunnersPage() {
       .find((runner) => runner.runnerId === deletingId);
     return selected !== undefined && isDeletableRunnerState(selected.state);
   }
-  const deleteOpen = canDeleteSelection(list.data);
+  const deleteOpen = canDeleteSelection(usableQueryData(list));
   if (deletingId !== undefined && !deleteOpen) {
     setDeletingId(undefined);
   }
@@ -272,7 +273,9 @@ export function RunnersPage() {
         onConfirm={async () => {
           if (
             deletingId === undefined ||
-            !canDeleteSelection(queryClient.getQueryData(listOptions.queryKey))
+            !canDeleteSelection(
+              usableQueryData(queryClient.getQueryState(listOptions.queryKey)),
+            )
           )
             return;
           await remove.mutateAsync({
