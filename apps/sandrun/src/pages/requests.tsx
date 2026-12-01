@@ -45,6 +45,7 @@ import {
   usableQueryData,
 } from "../components/ui.tsx";
 import {
+  enumLabelKey,
   formatSpan,
   formatTime,
   labels,
@@ -277,7 +278,7 @@ export function RequestsPage() {
                         <td>
                           <ShortId id={r.requestId} />
                         </td>
-                        <td>{t(labels.workloadKind[r.kind])}</td>
+                        <td>{t(enumLabelKey(labels.workloadKind, r.kind))}</td>
                         <td>
                           {profileNames?.get(r.runnerProfileId) ?? (
                             <ShortId id={r.runnerProfileId} />
@@ -286,16 +287,21 @@ export function RequestsPage() {
                         <td className="wrap">{requestSource(r) || "—"}</td>
                         <td>
                           <StateBadge
-                            text={t(labels.requestState[r.state])}
+                            text={t(enumLabelKey(labels.requestState, r.state))}
                             tone={requestStateTone(r.state)}
                           />
                         </td>
                         <td>
                           {TERMINAL_REQUEST_STATES.has(r.state)
-                            ? t(labels.requestEndReason[r.endReason])
+                            ? t(
+                                enumLabelKey(
+                                  labels.requestEndReason,
+                                  r.endReason,
+                                ),
+                              )
                             : "—"}
                         </td>
-                        <td>{t(labels.priority[r.priority])}</td>
+                        <td>{t(enumLabelKey(labels.priority, r.priority))}</td>
                         <td>
                           {wait === undefined ? "—" : formatSpan(wait, i18n)}
                         </td>

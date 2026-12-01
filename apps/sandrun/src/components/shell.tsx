@@ -21,7 +21,7 @@ import { useQuery as useReactQuery } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext } from "react";
 import { useAuth } from "../auth.tsx";
 import { ACCOUNTS_URL, OWNSAND_CONSOLE_URL } from "../config.ts";
-import { labels } from "../format.ts";
+import { enumLabelKey, labels } from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { useOrganizations } from "../organizations.ts";
 import { can, Permission } from "../roles.ts";
@@ -305,7 +305,9 @@ export function OrgShell({
               {organization.name}
               <span className="muted">
                 {" "}
-                {t("orgShell.role", { role: t(labels.role[role]) })}
+                {t("orgShell.role", {
+                  role: t(enumLabelKey(labels.role, role)),
+                })}
               </span>
             </p>
             <ul>

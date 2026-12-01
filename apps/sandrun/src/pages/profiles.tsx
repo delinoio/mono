@@ -43,7 +43,13 @@ import {
   profileUpdateMask,
   SourceKind,
 } from "../forms.ts";
-import { formatDuration, guestOsName, labels, vendorName } from "../format.ts";
+import {
+  enumLabelKey,
+  formatDuration,
+  guestOsName,
+  labels,
+  vendorName,
+} from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { can, Permission } from "../roles.ts";
 import {
@@ -88,7 +94,11 @@ const PRIORITY_SUMMARY = {
 /** Route `profiles`: runner profiles; create, change and delete for `admin`. */
 export function ProfilesPage() {
   const i18n = useI18n();
-  const { t, rich } = i18n;
+  const { lang, t, rich } = i18n;
+  const formatNumber = useMemo(
+    () => new Intl.NumberFormat(lang).format,
+    [lang],
+  );
   const { organizationId, role } = useOrg();
   const queryClient = useQueryClient();
   const admin = can(role, Permission.ManageRunnerProfiles);
@@ -202,7 +212,8 @@ export function ProfilesPage() {
                 <li key={p.runnerProfileId} className="list-row">
                   <div className="list-main">
                     <span className="list-title profile-title">
-                      {p.name} · {t(labels.workloadKind[p.workloadKind])} ·{" "}
+                      {p.name} ·{" "}
+                      {t(enumLabelKey(labels.workloadKind, p.workloadKind))} ·{" "}
                       {guestOsName(p.guestOs, t)}
                     </span>
                     <span className="muted">
@@ -211,16 +222,18 @@ export function ProfilesPage() {
                           ? t("profiles.item.template", { id: p.source.value })
                           : t("profiles.item.baseImage"),
                         t("profiles.item.vcpus", {
-                          count: p.resources?.vcpuCount ?? 0,
+                          count: formatNumber(p.resources?.vcpuCount ?? 0),
                         }),
                         t("profiles.item.memory", {
-                          mib: String(p.resources?.memoryMib ?? 0n),
+                          mib: formatNumber(p.resources?.memoryMib ?? 0n),
                         }),
                         t("profiles.item.disk", {
-                          gib: String(p.resources?.diskGib ?? 0n),
+                          gib: formatNumber(p.resources?.diskGib ?? 0n),
                         }),
-                        t(PRIORITY_SUMMARY[p.priority]),
-                        t("profiles.item.warm", { count: p.warmCount }),
+                        t(enumLabelKey(PRIORITY_SUMMARY, p.priority)),
+                        t("profiles.item.warm", {
+                          count: formatNumber(p.warmCount),
+                        }),
                         t("profiles.item.maxQueueWait", {
                           duration: formatDuration(p.maxQueueWait, i18n),
                         }),

@@ -11,7 +11,7 @@ import {
   QueryBoundary,
   ShortId,
 } from "../components/ui.tsx";
-import { formatTime, labels, memberName } from "../format.ts";
+import { enumLabelKey, formatTime, labels, memberName } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { useMembers } from "../members.ts";
 
@@ -65,7 +65,7 @@ export function AuditPage() {
                   {events.map((e) => (
                     <tr key={e.auditEventId}>
                       <td>{formatTime(e.createTime, lang)}</td>
-                      <td>{t(labels.auditAction[e.action])}</td>
+                      <td>{t(enumLabelKey(labels.auditAction, e.action))}</td>
                       <td>
                         {memberName(names, e.actorUserId)}
                         {e.actorApiKeyId !== "" ? (
@@ -78,7 +78,7 @@ export function AuditPage() {
                         ) : null}
                       </td>
                       <td>
-                        {t(labels.auditTargetKind[e.targetKind])}{" "}
+                        {t(enumLabelKey(labels.auditTargetKind, e.targetKind))}{" "}
                         {e.targetId !== "" ? <ShortId id={e.targetId} /> : null}
                       </td>
                       <td>

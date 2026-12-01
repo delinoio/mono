@@ -71,7 +71,7 @@ import {
   useActionSignInNotice,
 } from "../components/ui.tsx";
 import { ownsandDevicesUrl } from "../config.ts";
-import { formatTime, labels, vendorName } from "../format.ts";
+import { enumLabelKey, formatTime, labels, vendorName } from "../format.ts";
 import { type Localizer, type MessageKey, useI18n } from "../i18n.ts";
 import {
   AGENT_INTEGRATION_NAME_LIMIT,
@@ -263,7 +263,9 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
                 </Detail>
                 <Detail term={t("common.column.state")}>
                   <StateBadge
-                    text={t(labels.ownSandLinkState[current.state])}
+                    text={t(
+                      enumLabelKey(labels.ownSandLinkState, current.state),
+                    )}
                     tone={
                       current.state === OwnSandLinkState.INVALID
                         ? BadgeVariant.Danger
@@ -582,7 +584,7 @@ function GitHubSection({ admin }: { admin: boolean }) {
                   <div className="list-main">
                     <span className="list-title">
                       {i.githubAccountLogin} ·{" "}
-                      {t(labels.gitHubInstallationState[i.state])}
+                      {t(enumLabelKey(labels.gitHubInstallationState, i.state))}
                     </span>
                     <span className="muted">
                       {t("integrations.github.runnerGroup", {
@@ -1041,7 +1043,9 @@ function AgentIntegrationsSection({ admin }: { admin: boolean }) {
                         {i.credentials.map((c) => (
                           <span className="muted" key={c.credential}>
                             {t("integrations.agent.credentialState", {
-                              credential: t(labels.credential[c.credential]),
+                              credential: t(
+                                enumLabelKey(labels.credential, c.credential),
+                              ),
                               state: credentialText(
                                 c.credentialSet,
                                 c.credentialSetAt,

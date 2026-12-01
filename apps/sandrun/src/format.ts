@@ -35,8 +35,8 @@ import type { Localizer, MessageKey, Translate } from "./i18n.ts";
 const UNKNOWN = "enum.unknown";
 
 /**
- * Catalog keys of the enum values that the console shows, by value. Render
- * a label with `t(labels.<enum>[value])`.
+ * Catalog keys of the enum values that the console shows, by value. Use
+ * `enumLabelKey` for values read from the API.
  */
 export const labels = {
   role: {
@@ -228,6 +228,14 @@ export const labels = {
   auditAction: Record<AuditAction, MessageKey>;
   auditTargetKind: Record<AuditTargetKind, MessageKey>;
 };
+
+/** Returns the label key for an enum value, including values from newer APIs. */
+export function enumLabelKey(
+  keys: Partial<Record<number, MessageKey>>,
+  value: number,
+): MessageKey {
+  return keys[value] ?? UNKNOWN;
+}
 
 /** Vendor names, which stay untranslated in every language. */
 const VENDOR_NAMES = {

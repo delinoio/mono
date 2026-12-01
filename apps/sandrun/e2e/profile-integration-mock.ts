@@ -80,6 +80,10 @@ import {
 } from "./request-cancellation-fixture.ts";
 import { observeDisplayNameWrites } from "./display-name-fixture.ts";
 import {
+  LOCALIZED_READ_LABELS_FIXTURE,
+  localizedReadLabelsFixture,
+} from "./localized-read-labels-fixture.ts";
+import {
   OWN_SAND_CAPACITY_FIXTURE,
   ownSandCapacityFixture,
 } from "./ownsand-capacity-fixture.ts";
@@ -175,6 +179,10 @@ declare global {
 }
 
 export function createMockTransport(options?: MockTransportOptions): Transport {
+  if (sessionStorage.getItem(LOCALIZED_READ_LABELS_FIXTURE) === "enabled") {
+    return localizedReadLabelsFixture(createSettingsMock(options));
+  }
+
   if (sessionStorage.getItem(API_KEY_REVOKE_FIXTURE) === "enabled") {
     return createSettingsMock({
       ...options,

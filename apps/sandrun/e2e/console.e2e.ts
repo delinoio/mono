@@ -6039,7 +6039,7 @@ describe("runner profiles", () => {
     ).toHaveText("sandrun-linux-build-retry");
     await expect(
       screen.getByRole("listitem").filter({ hasText: "linux-build-retry ·" }),
-    ).toContainText("4 vCPU · 12288 MiB · 64 GiB");
+    ).toContainText("4 vCPU · 12,288 MiB · 64 GiB");
   });
 
   test("validates whole milliseconds on click and Enter", async ({
@@ -6304,7 +6304,7 @@ describe("runner profiles", () => {
       await expect(dialog).toBeHidden();
       await expect(row).toContainText(
         creating
-          ? "1024 vCPU · 16777216 MiB · 1048576 GiB"
+          ? "1,024 vCPU · 16,777,216 MiB · 1,048,576 GiB"
           : "1 vCPU · 1 MiB · 1 GiB",
       );
       await expect(await profileSaveAttempts(browser)).toEqual(

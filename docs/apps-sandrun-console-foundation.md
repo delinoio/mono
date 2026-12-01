@@ -174,6 +174,8 @@ Organization owners, admins and members who sign in with Logto.
 - The language menu is in the top bar: at the start of the account links on signed-in pages, and alone in the top bar of the signed-out sign-in page and of a failed sign-in callback.
 - After a successful member role change or invitation revocation, the console shows one success notice in the language active when the action completes.
 - Product, vendor and guest OS names, identifiers, commands, `runs-on` labels and server error text stay unchanged. Dates, durations and lists use `Intl` with the selected language.
+- Read views show the localized Unknown label when the API returns an enum number that the console does not recognize. The original enum value still sets action eligibility.
+- Runner profile summaries format vCPU, memory, disk and warm counts with the selected language. Resource inputs and update requests use the original numeric values.
 
 ## Storage
 

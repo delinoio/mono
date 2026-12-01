@@ -5281,7 +5281,7 @@ describe("runner profiles", () => {
 
     const label = await screen.findByLabelText("runs-on label of linux-build");
     const row = within(label.closest("li")!);
-    expect(row.getByText(/2 vCPU · 4096 MiB · 32 GiB/)).toBeTruthy();
+    expect(row.getByText(/2 vCPU · 4,096 MiB · 32 GiB/)).toBeTruthy();
     await click(row.getByRole("button", { name: "Edit" }));
     const dialog = await screen.findByRole("dialog", {
       name: "Edit linux-build",

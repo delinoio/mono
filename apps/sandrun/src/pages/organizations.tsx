@@ -16,7 +16,7 @@ import {
   PageHeader,
   QueryBoundary,
 } from "../components/ui.tsx";
-import { labels } from "../format.ts";
+import { enumLabelKey, labels } from "../format.ts";
 import { secretFromInput, SECRET_PARAM } from "../invitation.ts";
 import {
   ORGANIZATION_NAME_LIMIT,
@@ -81,7 +81,9 @@ export function OrganizationsPage() {
                       to={orgPath(RouteId.Overview, org.organizationId)}
                     >
                       <span className="list-title">{org.name}</span>
-                      <Badge>{t(labels.role[org.callerRole])}</Badge>
+                      <Badge>
+                        {t(enumLabelKey(labels.role, org.callerRole))}
+                      </Badge>
                     </Link>
                   </li>
                 ))}

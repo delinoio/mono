@@ -42,7 +42,7 @@ import {
   showsFullError,
   useActionSignInNotice,
 } from "../components/ui.tsx";
-import { formatTime, labels } from "../format.ts";
+import { enumLabelKey, formatTime, labels } from "../format.ts";
 import { type MessageKey, type Translate, useI18n } from "../i18n.ts";
 import { invitationLink } from "../invitation.ts";
 import { displayName, memberIdentity, useMembers } from "../members.ts";
@@ -188,7 +188,9 @@ export function MembersPage() {
                     </Button>
                   </div>
                 ) : (
-                  <span className="role">{t(labels.role[m.role])}</span>
+                  <span className="role">
+                    {t(enumLabelKey(labels.role, m.role))}
+                  </span>
                 )}
               </li>
             );
@@ -314,7 +316,7 @@ function Invitations({
                   <div className="list-main">
                     <span className="list-title">
                       {rich("members.invitations.item", {
-                        role: t(labels.role[i.role]),
+                        role: t(enumLabelKey(labels.role, i.role)),
                         prefix: <code>{i.secretPrefix}…</code>,
                       })}
                     </span>

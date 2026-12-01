@@ -31,7 +31,7 @@ import {
   usableQueryData,
 } from "../components/ui.tsx";
 import { ownsandDevicesUrl } from "../config.ts";
-import { formatSpan, labels, queueWaitMs } from "../format.ts";
+import { enumLabelKey, formatSpan, labels, queueWaitMs } from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import {
   applyQueueEvent,
@@ -187,13 +187,13 @@ export function OverviewPage() {
                     <td>
                       <ShortId id={r.requestId} />
                     </td>
-                    <td>{t(labels.workloadKind[r.kind])}</td>
+                    <td>{t(enumLabelKey(labels.workloadKind, r.kind))}</td>
                     <td>
                       {profileNames?.get(r.runnerProfileId) ?? (
                         <ShortId id={r.runnerProfileId} />
                       )}
                     </td>
-                    <td>{t(labels.priority[r.priority])}</td>
+                    <td>{t(enumLabelKey(labels.priority, r.priority))}</td>
                     <td>{formatSpan(queueWaitMs(r, now) ?? 0, i18n)}</td>
                   </tr>
                 ))}
@@ -215,7 +215,7 @@ export function OverviewPage() {
           <dl className="details details-flat">
             {runnersByState.map(({ state, runners }) => (
               <div className="detail" key={state}>
-                <dt>{t(labels.runnerState[state])}</dt>
+                <dt>{t(enumLabelKey(labels.runnerState, state))}</dt>
                 <dd>{formatNumber(runners.length)}</dd>
               </div>
             ))}
@@ -333,7 +333,7 @@ function DeviceRow({
       <td>{d.name || <ShortId id={d.ownsandDeviceId} />}</td>
       <td>
         <StateBadge
-          text={t(labels.deviceState[d.state])}
+          text={t(enumLabelKey(labels.deviceState, d.state))}
           tone={
             d.state === DeviceState.ONLINE
               ? BadgeVariant.Accent
@@ -385,7 +385,7 @@ function DeviceRow({
                   .filter((r) => r.count > 0)
                   .map((r) =>
                     t("overview.devices.runnerCount", {
-                      state: t(labels.runnerState[r.state]),
+                      state: t(enumLabelKey(labels.runnerState, r.state)),
                       count: formatNumber(r.count),
                     }),
                   ),
