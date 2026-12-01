@@ -95,7 +95,7 @@ func (h RelayAgentHandler) Connect(ctx context.Context, stream *connect.BidiStre
 		}
 	}()
 	err = serveRelayConn(ctx, conn, stream, h.S.now)
-	log.InfoContext(context.WithoutCancel(ctx), "relay_connection_closed", slog.String("cause", fmt.Sprint(err)), slog.Int("open_streams", conn.StreamCount()))
+	log.InfoContext(context.WithoutCancel(ctx), "relay_connection_closed", slog.String("cause", fmt.Sprint(err)), slog.Int("open_streams", conn.CloseStreamCount()))
 	if rc, _ := ctx.Value(relayAgentControllerKey{}).(*http.ResponseController); rc != nil && ctx.Err() == nil {
 		// Connect writes and flushes the terminal envelope after this
 		// handler returns. That write can also wait for flow control.
