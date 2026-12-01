@@ -997,9 +997,9 @@ func (m *Manager) commitCreateFailureLocked(sb *sandbox) (*ownsandv1.SandboxStat
 // Device removal, a delete or a TTL end that took over keeps control of
 // teardown. The create releases sb.cmdMu without publishing RUNNING.
 // If the maximum deadline passes, the create ends the sandbox as expired.
-// When the attempts run out or the context ends before a retry, the create
-// claims teardown if it still owns the sandbox and stops the VM as
-// CREATE_FAILED. If teardown fails, the manager
+// If the VM has exited before an attempt, the attempts run out, or the
+// context ends before a retry, the create claims teardown if it still owns
+// the sandbox and cleans it up as CREATE_FAILED. If teardown fails, the manager
 // clears sb.ending and keeps tracking the sandbox and its VM so that a TTL
 // tick, a delete or the VM exit can end it later.
 func (m *Manager) publishRunning(ctx context.Context, sb *sandbox, vm vmruntime.VM) (*ownsandv1.SandboxStateEntry, error) {
@@ -1010,6 +1010,7 @@ func (m *Manager) publishRunning(ctx context.Context, sb *sandbox, vm vmruntime.
 			sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_CREATING
 	}
 	var lastErr error
+publish:
 	for attempt := 1; attempt <= attempts; attempt++ {
 		m.mu.Lock()
 		if !ownsCreateLocked() {
@@ -1024,6 +1025,14 @@ func (m *Manager) publishRunning(ctx context.Context, sb *sandbox, vm vmruntime.
 		if attempt > 1 && ctx.Err() != nil {
 			m.mu.Unlock()
 			break
+		}
+		// The exit watcher cannot end the sandbox while Create holds sb.cmdMu.
+		select {
+		case <-vm.Exited():
+			m.mu.Unlock()
+			lastErr = errors.New("sandbox VM exited before the running record was published")
+			break publish
+		default:
 		}
 		rec := sb.rec
 		stage, err := m.commitRecordLocked(&rec, func(r *Record) {
