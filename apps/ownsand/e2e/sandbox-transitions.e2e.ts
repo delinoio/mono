@@ -7,6 +7,10 @@ import {
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
+import {
+  SANDBOX_DELETE_FIXTURE,
+  SandboxDeleteOutcome,
+} from "./sandbox-delete-mock.ts";
 import { SandboxTransitionOutcome } from "./sandbox-transition-mock.ts";
 
 const sandboxPage = test.extend<{
@@ -208,6 +212,211 @@ describe("sandbox transitions", () => {
           ),
         ).toBe("1");
         await app.screenshot(`sandbox-${evidence}-pending`);
+      },
+    );
+  }
+});
+
+const sandboxDeletePage = test.extend<{
+  deletion: {
+    confirm(outcome: SandboxDeleteOutcome): Promise<void>;
+    setPollAction: Window["sandboxDeleteFixture"]["setPollAction"];
+    counts(): Promise<ReturnType<Window["sandboxDeleteFixture"]["readCounts"]>>;
+  };
+}>({
+  deletion: async ({ app, browser, screen }, use) => {
+    await use({
+      async confirm(outcome) {
+        await app.open("/");
+        await screen.getByRole("button", "Sign in with Delino").tap();
+        await expect(
+          screen.getByRole("link", "Acme Robotics Owner"),
+        ).toBeVisible();
+        await browser.evaluate(
+          ({ key, value }) => {
+            sessionStorage.setItem(key, value);
+            return true;
+          },
+          { key: SANDBOX_DELETE_FIXTURE, value: outcome },
+        );
+        await app.open(
+          `/orgs/${MOCK_IDS.acme}/sandboxes/${MOCK_IDS.runningSandbox}`,
+        );
+        await expect(
+          screen.getByText("Running", { exact: true }),
+        ).toBeVisible();
+        await expect(screen.getByRole("link", "build-box-1")).toBeVisible();
+        await screen.getByRole("button", "Delete", { exact: true }).tap();
+        await screen.getByRole("button", "Delete sandbox").tap();
+      },
+      async setPollAction(action) {
+        await browser.evaluate((next) => {
+          window.sandboxDeleteFixture.setPollAction(next);
+          return true;
+        }, action);
+      },
+      counts: () =>
+        browser.evaluate(() => window.sandboxDeleteFixture.readCounts()),
+    });
+  },
+});
+
+describe("sandbox deletion reconciliation", () => {
+  sandboxDeletePage(
+    "allows a manual retry after the deadline if the sandbox is still running",
+    async ({ app, deletion, screen }) => {
+      await deletion.confirm(SandboxDeleteOutcome.StillRunning);
+
+      await expect(
+        screen.getByText("Something went wrong. Try again."),
+      ).toBeVisible();
+      await expect(screen.getByText("Running", { exact: true })).toBeVisible();
+      const retry = screen.getByRole("button", "Delete sandbox");
+      await expect(retry).toBeEnabled();
+      expect(await deletion.counts()).toMatchObject({
+        deletes: 1,
+        detailReadsAfterDelete: 1,
+      });
+      await app.screenshot("delete-deadline-running");
+
+      await retry.tap();
+      await expect
+        .poll(async () => (await deletion.counts()).detailReadsAfterDelete)
+        .toBe(2);
+      expect((await deletion.counts()).deletes).toBe(2);
+    },
+  );
+
+  for (const outcome of [
+    SandboxDeleteOutcome.Immediate,
+    SandboxDeleteOutcome.Delayed,
+  ]) {
+    sandboxDeletePage(
+      `refreshes device allocation after a delete deadline with ${outcome} completion`,
+      async ({ app, deletion, screen }) => {
+        await deletion.confirm(outcome);
+
+        if (outcome === SandboxDeleteOutcome.Delayed) {
+          await expect(
+            screen.getByText("Deleting", { exact: true }),
+          ).toBeVisible();
+          expect((await deletion.counts()).detailReadsAfterDelete).toBe(1);
+          await app.screenshot("delete-deadline-deleting");
+          await deletion.setPollAction("settle");
+        }
+
+        await expect(
+          screen.getByText("Deleted", { exact: true }),
+        ).toBeVisible();
+        await expect(screen.getByRole("button", "Delete sandbox")).toBeHidden();
+        await expect
+          .poll(async () => (await deletion.counts()).allocatedVcpus)
+          .toBe(8);
+        expect((await deletion.counts()).deletes).toBe(1);
+        if (outcome === SandboxDeleteOutcome.Immediate) {
+          expect((await deletion.counts()).detailReadsAfterDelete).toBe(1);
+        } else {
+          expect(
+            (await deletion.counts()).detailReadsAfterDelete,
+          ).toBeGreaterThan(1);
+        }
+        await app.screenshot(`delete-deadline-${outcome}-completed`);
+
+        await screen.getByRole("link", "Devices", { exact: true }).tap();
+        await expect(
+          screen.getByRole("cell", "8 of 24 (16 × 1.5)", { exact: true }),
+        ).toBeVisible();
+        await app.screenshot(`delete-deadline-${outcome}-allocation`);
+      },
+    );
+  }
+
+  sandboxDeletePage(
+    "refreshes allocation when a list poll confirms deletion after a failed poll",
+    async ({ app, deletion, screen }) => {
+      await deletion.confirm(SandboxDeleteOutcome.Accepted);
+      await expect(screen.getByText("Deleting", { exact: true })).toBeVisible();
+      await expect(screen.getByRole("button", "Delete sandbox")).toBeHidden();
+      const detailReads = (await deletion.counts()).deviceReads;
+      await screen.getByRole("link", "Sandboxes", { exact: true }).tap();
+      await screen.getByRole("checkbox", "Show ended sandboxes").tap();
+      await expect(screen.getByText("Deleting", { exact: true })).toBeVisible();
+      await expect
+        .poll(async () => (await deletion.counts()).deviceReads)
+        .toBeGreaterThan(detailReads);
+      const beforePoll = (await deletion.counts()).deviceReads;
+      expect((await deletion.counts()).allocatedVcpus).toBe(10);
+
+      await deletion.setPollAction("fail");
+      const refreshError = screen.getByText(/The last refresh failed/);
+      await expect(refreshError).toBeVisible();
+      await expect(screen.getByText("Deleting", { exact: true })).toBeVisible();
+      expect((await deletion.counts()).deviceReads).toBe(beforePoll);
+      await app.screenshot("delete-list-poll-failed");
+
+      await deletion.setPollAction("settle");
+      await expect(refreshError).toBeHidden();
+      await expect(screen.getByText("Deleting", { exact: true })).toBeHidden();
+      await expect(screen.getByRole("link", "0193a000…00a1")).toBeVisible();
+      await expect
+        .poll(async () => (await deletion.counts()).allocatedVcpus)
+        .toBe(8);
+      expect((await deletion.counts()).deletes).toBe(1);
+      await app.screenshot("delete-list-settled");
+
+      await screen.getByRole("link", "Devices", { exact: true }).tap();
+      await expect(
+        screen.getByRole("cell", "8 of 24 (16 × 1.5)", { exact: true }),
+      ).toBeVisible();
+      await app.screenshot("delete-list-allocation");
+    },
+  );
+
+  for (const changeFilter of [false, true]) {
+    sandboxDeletePage(
+      `does not infer completion from ${changeFilter ? "a different filter" : "a missing row"}`,
+      async ({ app, deletion, screen }) => {
+        await deletion.confirm(SandboxDeleteOutcome.Accepted);
+        await expect(
+          screen.getByText("Deleting", { exact: true }),
+        ).toBeVisible();
+        await expect(screen.getByRole("button", "Delete sandbox")).toBeHidden();
+        const detailReads = (await deletion.counts()).deviceReads;
+        await screen.getByRole("link", "Sandboxes", { exact: true }).tap();
+        await expect(
+          screen.getByRole("heading", "Sandboxes", { level: 1 }),
+        ).toBeVisible();
+        await expect(
+          screen.getByText("Deleting", { exact: true }),
+        ).toBeVisible();
+        await expect
+          .poll(async () => (await deletion.counts()).deviceReads)
+          .toBeGreaterThan(detailReads);
+        const beforePoll = (await deletion.counts()).deviceReads;
+
+        if (changeFilter) {
+          await deletion.setPollAction("settle-on-deleted-filter");
+          await screen.getByRole("combobox", "State").tap();
+          await screen.getByRole("option", "Deleted").tap();
+          await expect(screen.getByRole("link", "0193a000…00a1")).toBeVisible();
+        } else {
+          await deletion.setPollAction("settle");
+          await expect(screen.getByRole("link", "0193a000…00a1")).toBeHidden();
+        }
+
+        await expect(
+          screen.getByText("Deleting", { exact: true }),
+        ).toBeHidden();
+        expect((await deletion.counts()).deviceReads).toBe(beforePoll);
+        await app.screenshot(
+          changeFilter
+            ? "delete-list-filter-change"
+            : "delete-list-missing-row",
+        );
+        await screen.getByRole("link", "Devices", { exact: true }).tap();
+        await expect(
+          screen.getByRole("cell", "10 of 24 (16 × 1.5)", { exact: true }),
+        ).toBeVisible();
       },
     );
   }

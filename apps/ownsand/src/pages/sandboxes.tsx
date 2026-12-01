@@ -38,6 +38,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   invalidateServices,
   POLL_INTERVAL_MS,
+  sandboxEnded,
   sandboxSettling,
 } from "../api.ts";
 import { useOrg } from "../components/shell.tsx";
@@ -121,6 +122,7 @@ export function SandboxesPage() {
   const { organizationId } = useOrg();
   const i18n = useI18n();
   const { t } = i18n;
+  const queryClient = useQueryClient();
   const [state, setState] = useState<string>(ALL);
   const [deviceFilter, setDeviceFilter] = useState<{
     id: string;
@@ -176,6 +178,32 @@ export function SandboxesPage() {
     },
   });
   const listKey = hashKey(listOptions.queryKey);
+  const { data: listData, isSuccess: listSucceeded } = list;
+  const previousDeleting = useRef({ key: listKey, ids: new Set<string>() });
+  useEffect(() => {
+    if (previousDeleting.current.key !== listKey) {
+      previousDeleting.current = { key: listKey, ids: new Set() };
+    }
+    if (!listSucceeded || listData === undefined) return;
+
+    // A failed refresh can keep stale rows on screen. Only a successful
+    // response with an explicit terminal row confirms an allocation change.
+    const before = previousDeleting.current.ids;
+    const deleting = new Set<string>();
+    let settled = false;
+    for (const page of listData.pages) {
+      for (const sandbox of page.sandboxes) {
+        if (sandbox.state === SandboxState.DELETING) {
+          deleting.add(sandbox.sandboxId);
+        } else if (before.has(sandbox.sandboxId) && sandboxEnded(sandbox)) {
+          settled = true;
+        }
+      }
+    }
+    previousDeleting.current.ids = deleting;
+    if (settled) void invalidateServices(queryClient, DeviceService);
+  }, [listData, listKey, listSucceeded, queryClient]);
+
   const pendingNextPages = useRef(new Set<string>());
 
   async function requestNextPage() {
@@ -369,8 +397,7 @@ function SandboxRow({
   deviceName: string | undefined;
 }) {
   const i18n = useI18n();
-  const ended =
-    s.state === SandboxState.DELETED || s.state === SandboxState.FAILED;
+  const ended = sandboxEnded(s);
   return (
     <tr>
       <td>
