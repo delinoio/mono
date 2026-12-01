@@ -2661,6 +2661,125 @@ func TestCreateStopsRetryingRunningRecordAfterCancellation(t *testing.T) {
 	}
 }
 
+func TestRemovalOwnsTeardownAfterRunningRecordSaveFails(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		attempts int
+	}{
+		{name: "wake a waiting retry", attempts: DefaultRunningAttempts},
+		{name: "refuse fallback teardown", attempts: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t)
+				e.m.runningAttempts = tc.attempts
+				e.m.runningBackoff = time.Hour
+				e.rt.block = make(chan struct{})
+				e.rt.createStarted = make(chan struct{})
+				e.rt.deleteFails = 1
+				failed := make(chan bool, tc.attempts)
+				resumeFailure := make(chan struct{})
+				resume := sync.OnceFunc(func() { close(resumeFailure) })
+				e.m.onRunningCommitFailed = func(_ int, willRetry bool) {
+					failed <- willRetry
+					<-resumeFailure
+				}
+
+				ctx, cancel := context.WithCancel(t.Context())
+				var workers sync.WaitGroup
+				defer func() {
+					cancel()
+					resume()
+					workers.Wait()
+				}()
+				cmd := e.createCmd(1, time.Hour, time.Hour)
+				id := cmd.GetSandboxId()
+				type result struct {
+					entry *ownsandv1.SandboxStateEntry
+					err   error
+				}
+				created := make(chan result, 1)
+				workers.Go(func() {
+					entry, err := e.m.Create(ctx, cmd)
+					created <- result{entry, err}
+				})
+				<-e.rt.createStarted
+				path := e.st.Path(store.SandboxesDir, id+".json")
+				original, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				blockRecord(t, e.st, id)
+				close(e.rt.block)
+				if willRetry := <-failed; willRetry != (tc.attempts > 1) {
+					t.Fatalf("willRetry = %v with %d attempts", willRetry, tc.attempts)
+				}
+				if tc.attempts > 1 {
+					resume()
+					synctest.Wait() // Create is now in the retry wait.
+				}
+
+				// Hold removal after closing admission so the create must
+				// leave teardown to removal even before removal cancels
+				// runtime starts or acquires the sandbox command lock.
+				finishImport, err := e.m.BeginSnapshotImport()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer finishImport()
+				removed := make(chan error, 1)
+				workers.Go(func() { removed <- e.removeAllAndWipe(ctx) })
+				synctest.Wait()
+				unblockRecord(t, e.st, id)
+				if err := os.WriteFile(path, original, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				resume()
+				synctest.Wait()
+				select {
+				case res := <-created:
+					var ce *CommandError
+					if !errors.As(res.err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_ABORTED ||
+						res.entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
+						t.Fatalf("create returned %v, %v, want CREATING and ABORTED", res.entry, res.err)
+					}
+				default:
+					t.Fatal("create did not return when removal started")
+				}
+				if tc.attempts == 1 {
+					// An unexpected VM exit during removal must leave
+					// runtime cleanup with removal too.
+					e.rt.mu.Lock()
+					e.rt.vms[id].stop()
+					e.rt.mu.Unlock()
+					synctest.Wait()
+				}
+				if calls := e.rt.deleteCallCount(); calls != 0 {
+					t.Fatalf("runtime Delete calls before removal drained imports = %d, want 0", calls)
+				}
+				if state := persistedState(t, e.st, id); state != ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
+					t.Fatalf("persisted state = %v, want CREATING", state)
+				}
+
+				finishImport()
+				if err := <-removed; err == nil {
+					t.Fatal("removal succeeded despite the delete failure")
+				}
+				if err := e.removeAllAndWipe(ctx); err != nil {
+					t.Fatalf("removal retry failed: %v", err)
+				}
+				if calls := e.rt.deleteCallCount(); calls != 2 {
+					t.Fatalf("runtime Delete calls = %d, want 2", calls)
+				}
+				if entries := e.m.Entries(); len(entries) != 0 || e.rt.hasFiles(id) {
+					t.Errorf("sandbox kept after removal: %v", entries)
+				}
+				requireStates(t, e.out.states(id), []ownsandv1.SandboxState{ownsandv1.SandboxState_SANDBOX_STATE_CREATING})
+			})
+		})
+	}
+}
+
 func TestCreateRecoversFromOneRecordSaveFailure(t *testing.T) {
 	t.Run("unacknowledged", func(t *testing.T) {
 		testCreateRunningRecordSaveFailures(t, 1, false)
