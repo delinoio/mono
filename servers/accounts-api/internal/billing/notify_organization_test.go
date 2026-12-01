@@ -4,7 +4,9 @@ package billing
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"html"
 	"net/http"
 	"slices"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/directory"
+	"github.com/delinoio/mono/servers/accounts-api/internal/email"
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
 )
@@ -213,4 +216,114 @@ func TestOrganizationNoticesStayEligibleDuringSameBlock(t *testing.T) {
 		}
 	}
 	provider.assertKeys(t, blockKey+"/"+admin, blockKey+"/"+owner, suspensionKey+"/"+admin, suspensionKey+"/"+owner)
+}
+
+func TestOrganizationNoticeDescribesTransitionAfterRecovery(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		kind    NotificationKind
+		subject string
+		event   string
+	}{
+		{NotifyOrganizationBlocked, "A linked organization was blocked for non-payment", "was blocked because"},
+		{NotifyOrganizationSuspended, "A linked organization was suspended for non-payment", "was suspended after 3 days of unpaid billing"},
+	} {
+		t.Run(string(test.kind), func(t *testing.T) {
+			f, account, org := organizationNoticeFixture(t)
+			blocked := f.wantStatus(org, StatusBlocked, ReasonNonPositiveBalance)
+			if test.kind == NotifyOrganizationSuspended {
+				if err := f.s.DeliverNotifications(ctx()); err != nil {
+					t.Fatal(err)
+				}
+				f.clock.Advance(SuspendAfter)
+				if err := f.s.SuspendDue(ctx(), SuspendFilter{}); err != nil {
+					t.Fatal(err)
+				}
+				f.wantStatus(org, StatusSuspended, ReasonNonPositiveBalance)
+			}
+
+			id, key := f.organizationNotice(account, test.kind)
+			admin, _ := f.resendRecipients(account)
+			adminKey := key + "/" + admin
+			provider := &notificationProvider{}
+			f.useNotificationProvider(provider)
+			f.s.email = &hookSender{next: f.s.email, before: func(_ context.Context, msg email.Message) error {
+				if msg.IdempotencyKey != adminKey {
+					t.Fatalf("unexpected send after recovery: %s", msg.IdempotencyKey)
+				}
+				// The worker has completed its final eligibility read.
+				f.credit(account, 2500)
+				f.wantStatus(org, StatusAllowed, ReasonNone)
+				return nil
+			}}
+			if err := f.s.DeliverNotifications(ctx()); err != nil {
+				t.Fatal(err)
+			}
+			provider.assertKeys(t, adminKey)
+			if st := f.noticeState(id); !st.Abandoned || st.Sent || st.Attempts != 0 || !slices.Equal(st.Recipients, []string{admin}) {
+				t.Fatalf("notice after recovery = %+v, want abandoned with the first receipt only", st)
+			}
+
+			provider.mu.Lock()
+			payload := provider.accepted[adminKey].payload
+			provider.mu.Unlock()
+			var msg struct {
+				Subject string `json:"subject"`
+				Text    string `json:"text"`
+				HTML    string `json:"html"`
+			}
+			if err := json.Unmarshal(payload, &msg); err != nil {
+				t.Fatal(err)
+			}
+			if msg.Subject != test.subject {
+				t.Errorf("subject = %q, want %q", msg.Subject, test.subject)
+			}
+			for _, body := range []string{msg.Text, html.UnescapeString(msg.HTML)} {
+				for _, want := range []string{`OwnSand organization "Team" (` + org + ")", test.event, "the credit balance of the billing account was $0.00 or less"} {
+					if !strings.Contains(body, want) {
+						t.Errorf("body lacks %q: %s", want, body)
+					}
+				}
+				if test.kind == NotifyOrganizationBlocked {
+					want := "At the time of the block, suspension was scheduled for " + blocked.SuspendTime.UTC().Format("January 2, 2006 15:04 UTC")
+					if !strings.Contains(body, want) {
+						t.Errorf("body lacks original schedule %q: %s", want, body)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestOrganizationNoticeLegacyPayloadConflict(t *testing.T) {
+	t.Parallel()
+	f, account, _ := organizationNoticeFixture(t)
+	id, key := f.organizationNotice(account, NotifyOrganizationBlocked)
+	admin, owner := f.resendRecipients(account)
+	provider := &notificationProvider{}
+	logs := f.useNotificationProvider(provider)
+
+	// Simulate an accepted pre-deployment payload with no local receipt.
+	legacy := email.Message{
+		Kind:             email.KindOrganizationBlocked,
+		To:               admin + "@example.com",
+		Subject:          "A linked organization is blocked for non-payment",
+		Text:             "The OwnSand organization is blocked.",
+		HTML:             "<p>The OwnSand organization is blocked.</p>",
+		IdempotencyKey:   key + "/" + admin,
+		BillingAccountID: account,
+	}
+	if err := f.s.email.Send(ctx(), legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.DeliverNotifications(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	provider.assertKeys(t, key+"/"+admin, key+"/"+admin, key+"/"+owner)
+	if st := f.noticeState(id); !st.Sent || st.Abandoned || st.Attempts != 1 || !slices.Equal(st.Recipients, []string{admin, owner}) {
+		t.Fatalf("notice after retry = %+v, want one completed attempt with both receipts", st)
+	}
+	if !strings.Contains(logs.String(), `"reason":"idempotency_payload_conflict"`) {
+		t.Fatal("missing skip log for legacy payload conflict")
+	}
 }
