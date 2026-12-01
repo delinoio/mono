@@ -91,7 +91,7 @@ func TestCreditExpiryNotificationDeadlineReachesLaterRecipients(t *testing.T) {
 		VALUES ($1, 'a', 'owner', $2), ($1, 'b', 'admin', $2), ($1, 'c', 'admin', $2), ($1, 'd', 'admin', $2)`,
 		account, f.clock.Now())
 
-	provider := &notificationProvider{}
+	provider := &notificationProvider{clock: f.clock}
 	f.useNotificationProvider(provider)
 	f.s.notificationDeliveryBudget = time.Second
 	var lookups []string
@@ -151,7 +151,7 @@ func TestCreditExpiryNotificationRetriesAcrossSubjectChange(t *testing.T) {
 	id, key := f.queueNotice(account)
 	first, second := f.resendRecipients(account)
 	firstKey, secondKey := key+"/"+first, key+"/"+second
-	provider := &notificationProvider{responses: map[string][]providerResponse{
+	provider := &notificationProvider{clock: f.clock, responses: map[string][]providerResponse{
 		secondKey: {{http.StatusServiceUnavailable, `{"message":"temporarily unavailable"}`}},
 	}}
 	logs := f.useNotificationProvider(provider)

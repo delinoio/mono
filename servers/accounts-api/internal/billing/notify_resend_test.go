@@ -38,7 +38,7 @@ func TestNotificationResendRetry(t *testing.T) {
 			account := f.account()
 			id, key := f.queueNotice(account)
 			first, second := f.resendRecipients(account)
-			provider := &notificationProvider{responses: map[string][]providerResponse{
+			provider := &notificationProvider{clock: f.clock, responses: map[string][]providerResponse{
 				key + "/" + first: {{test.firstStatus, test.firstBody}},
 			}}
 			logs := f.useNotificationProvider(provider)
@@ -87,7 +87,7 @@ func TestAutoTopUpShutoffEmailAfterReenable(t *testing.T) {
 	}
 
 	admin, owner := f.resendRecipients(account)
-	provider := &notificationProvider{responses: map[string][]providerResponse{
+	provider := &notificationProvider{clock: f.clock, responses: map[string][]providerResponse{
 		key + "/" + admin: {{http.StatusServiceUnavailable, `{"name":"internal_server_error"}`}},
 	}}
 	f.useNotificationProvider(provider)
@@ -157,7 +157,7 @@ func TestNotificationResendReceiptRecovery(t *testing.T) {
 			id, key := f.queueNotice(account)
 			first, second := f.resendRecipients(account)
 			firstKey, secondKey := key+"/"+first, key+"/"+second
-			provider := &notificationProvider{responses: make(map[string][]providerResponse)}
+			provider := &notificationProvider{clock: f.clock, responses: make(map[string][]providerResponse)}
 			if test.laterFails {
 				provider.responses[secondKey] = []providerResponse{{http.StatusServiceUnavailable, `{"message":"private@example.com"}`}}
 			}
@@ -224,12 +224,54 @@ func TestNotificationResendReceiptRecovery(t *testing.T) {
 				strings.Contains(log, "private@example.com") || strings.Contains(log, "changed@example.com") {
 				t.Fatal("unexpected first-recipient acknowledgements or private text in logs")
 			}
-			provider.mu.Lock()
-			accepted := len(provider.accepted)
-			provider.mu.Unlock()
-			if accepted != 2 {
-				t.Fatalf("provider accepted %d distinct requests, want one per recipient", accepted)
+			provider.assertAccepted(t, 2)
+		})
+	}
+}
+
+func TestNotificationResendReceiptRecoveryWindow(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name         string
+		retryAfter   time.Duration
+		wantAccepted int
+	}{
+		{name: "before expiry", retryAfter: 23*time.Hour + 59*time.Minute, wantAccepted: 2},
+		{name: "after expiry", retryAfter: 24*time.Hour + time.Minute, wantAccepted: 3},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newFixture(t)
+			account := f.account()
+			grantID, id := f.queueExpiryNotice(account, 5*usd, f.clock.Now().Add(48*time.Hour))
+			key := creditExpiryNotificationPrefix + grantID
+			admin, owner := f.resendRecipients(account)
+			adminKey, ownerKey := key+"/"+admin, key+"/"+owner
+			provider := &notificationProvider{clock: f.clock}
+			f.useNotificationProvider(provider)
+
+			// The admin's receipt commits before the owner's receipt write fails.
+			f.execResendSQL(`ALTER TABLE billing_notification_deliveries
+				ADD CONSTRAINT test_receipt_write CHECK (user_id NOT LIKE 'owner-%')`)
+			if err := f.s.DeliverNotifications(ctx()); err == nil || !strings.Contains(err.Error(), "test_receipt_write") {
+				t.Fatalf("first pass error = %v", err)
 			}
+			if st := f.noticeState(id); st.Sent || st.Abandoned || st.Attempts != 0 || !slices.Equal(st.Recipients, []string{admin}) {
+				t.Fatalf("state after failed receipt = %+v", st)
+			}
+			provider.assertAccepted(t, 2)
+			f.execResendSQL("ALTER TABLE billing_notification_deliveries DROP CONSTRAINT test_receipt_write")
+
+			f.clock.Advance(test.retryAfter)
+			if err := f.s.DeliverNotifications(ctx()); err != nil {
+				t.Fatal(err)
+			}
+			if st := f.noticeState(id); !st.Sent || st.Abandoned || st.Attempts != 1 || !slices.Equal(st.Recipients, []string{admin, owner}) {
+				t.Fatalf("state after retry = %+v", st)
+			}
+			provider.assertKeys(t, adminKey, ownerKey, ownerKey)
+			provider.assertAccepted(t, test.wantAccepted)
+			t.Logf("retry at %s called the provider only for the owner: %d accepted sends in total, 2 committed receipts",
+				test.retryAfter, test.wantAccepted)
 		})
 	}
 }
@@ -239,18 +281,21 @@ type providerResponse struct {
 	body   string
 }
 
-// notificationProvider remembers the request accepted for each key and replays
-// its ID when the same payload returns.
+// notificationProvider replays the accepted ID for the same key and payload
+// during Resend's 24-hour idempotency window.
 type notificationProvider struct {
-	mu        sync.Mutex
-	responses map[string][]providerResponse
-	accepted  map[string]acceptedNotice
-	keys      []string
+	mu            sync.Mutex
+	clock         *testClock
+	responses     map[string][]providerResponse
+	accepted      map[string]acceptedNotice
+	acceptedCount int
+	keys          []string
 }
 
 type acceptedNotice struct {
-	payload []byte
-	body    string
+	payload   []byte
+	body      string
+	expiresAt time.Time
 }
 
 func (p *notificationProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -270,7 +315,8 @@ func (p *notificationProvider) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		_, _ = io.WriteString(w, responses[0].body)
 		return
 	}
-	if previous, ok := p.accepted[key]; ok {
+	now := p.clock.Now()
+	if previous, ok := p.accepted[key]; ok && now.Before(previous.expiresAt) {
 		if bytes.Equal(payload, previous.payload) {
 			_, _ = io.WriteString(w, previous.body)
 		} else {
@@ -282,8 +328,9 @@ func (p *notificationProvider) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	if p.accepted == nil {
 		p.accepted = make(map[string]acceptedNotice)
 	}
-	body := fmt.Sprintf(`{"id":"email-%d"}`, len(p.accepted)+1)
-	p.accepted[key] = acceptedNotice{payload, body}
+	p.acceptedCount++
+	body := fmt.Sprintf(`{"id":"email-%d"}`, p.acceptedCount)
+	p.accepted[key] = acceptedNotice{payload: payload, body: body, expiresAt: now.Add(24 * time.Hour)}
 	_, _ = io.WriteString(w, body)
 }
 
@@ -293,6 +340,15 @@ func (p *notificationProvider) assertKeys(t *testing.T, want ...string) {
 	defer p.mu.Unlock()
 	if !slices.Equal(p.keys, want) {
 		t.Fatalf("provider request keys = %v, want %v", p.keys, want)
+	}
+}
+
+func (p *notificationProvider) assertAccepted(t *testing.T, want int) {
+	t.Helper()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.acceptedCount != want {
+		t.Fatalf("provider accepted %d sends, want %d", p.acceptedCount, want)
 	}
 }
 
