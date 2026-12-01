@@ -30,7 +30,7 @@ func TestMacOSBaseImageRecoversLinkedStorageWithNativeCopies(t *testing.T) {
 			t.Logf("clonefile %s: %v", filepath.Base(src), err)
 			return err
 		}
-		if err := copyFileWithClone(ctx, src, dst, clone); err != nil {
+		if err := copyFileWithClone(ctx, src, dst, clone, unix.CLONE_NOFOLLOW); err != nil {
 			return err
 		}
 		if filepath.Base(dst) == diskFile {

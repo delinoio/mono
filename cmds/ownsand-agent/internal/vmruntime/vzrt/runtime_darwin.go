@@ -243,10 +243,10 @@ func (r *Runtime) vmDir(id string) string { return filepath.Join(r.opts.VMsDir, 
 // copyFile copies src to dst with an APFS clone where possible. Clonefile
 // cannot be interrupted. A streamed copy checks ctx between chunks.
 func copyFile(ctx context.Context, src, dst string) error {
-	return copyFileWithClone(ctx, src, dst, unix.Clonefile)
+	return copyFileWithClone(ctx, src, dst, unix.Clonefile, unix.CLONE_NOFOLLOW)
 }
 
-func copyFileWithClone(ctx context.Context, src, dst string, cloneFile func(string, string, int) error) error {
+func copyFileWithClone(ctx context.Context, src, dst string, cloneFile func(string, string, int) error, cloneFlags int) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -254,7 +254,7 @@ func copyFileWithClone(ctx context.Context, src, dst string, cloneFile func(stri
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	cloneErr := cloneFile(src, dst, unix.CLONE_NOFOLLOW)
+	cloneErr := cloneFile(src, dst, cloneFlags)
 	if err := ctx.Err(); err != nil || cloneErr == nil {
 		return err
 	}
@@ -327,7 +327,7 @@ type vmCreateOps struct {
 }
 
 func (ops vmCreateOps) copyFile(ctx context.Context, src, dst string) error {
-	return copyFileWithClone(ctx, src, dst, ops.cloneFile)
+	return copyFileWithClone(ctx, src, dst, ops.cloneFile, unix.CLONE_NOFOLLOW)
 }
 
 // runCreateStep checks cancellation around a synchronous create operation.
@@ -384,20 +384,26 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 
 	memoryRestore := vmruntime.MemoryRestoreEligible(spec, memoryStateSupported)
 	src := r.opts.Rootfs
+	cloneFlags := 0 // Follow a configured Linux rootfs alias to its image.
 	if spec.Snapshot != nil {
 		src = filepath.Join(spec.Snapshot.Dir, snapDisk)
+		cloneFlags = unix.CLONE_NOFOLLOW
 	}
 	disk := filepath.Join(spec.Dir, diskFile)
-	if err := ops.copyFile(ctx, src, disk); err != nil {
+	if err := copyFileWithClone(ctx, src, disk, ops.cloneFile, cloneFlags); err != nil {
 		cleanup()
 		return nil, fmt.Errorf("vzrt: prepare disk: %w", err)
 	}
 	// The image builder can replace the rootfs between the source check and the copy.
 	if spec.Snapshot == nil {
-		copiedDisk, err := os.Stat(disk)
+		copiedDisk, err := os.Lstat(disk)
 		if err != nil {
 			cleanup()
-			return nil, fmt.Errorf("vzrt: stat copied base disk: %w", err)
+			return nil, fmt.Errorf("vzrt: prepare disk: stat copied base disk: %w", err)
+		}
+		if !copiedDisk.Mode().IsRegular() {
+			cleanup()
+			return nil, errors.New("vzrt: prepare disk: copied base disk is not a regular file")
 		}
 		if err := checkBaseDiskCapacity(copiedDisk.Size(), diskBytes); err != nil {
 			cleanup()
