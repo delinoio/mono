@@ -286,8 +286,20 @@ func isRelayFinal(f *ownsandv1.DataFrame) bool {
 // one action. out is the dispatcher outcome or a relay request rejection.
 func (r *relay) finishStream(st *rstream, out *ops.Outcome, terminal proto.Message) {
 	r.mu.Lock()
+	g := st.g
 	if st.ended {
+		// The control plane can close the stream after receiving the final
+		// file response, while the dispatcher is still returning its outcome.
+		fileGrant := g.kind == ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_READ_FILE ||
+			g.kind == ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_WRITE_FILE
+		completed := fileGrant && out != nil && out.Finished && r.grants[g.id] == g && !g.done
+		if completed {
+			g.done = true
+		}
 		r.mu.Unlock()
+		if completed {
+			r.poke()
+		}
 		return
 	}
 	st.ended = true
@@ -307,10 +319,9 @@ func (r *relay) finishStream(st *rstream, out *ops.Outcome, terminal proto.Messa
 		delete(st.conn.streams, st.id)
 		st.conn.credit -= r.limits.StreamReceiveWindow
 	}
-	g := st.g
 	delete(g.streams, st)
 	g.idleSince = time.Now()
-	if out != nil && (out.Finished || out.Terminal) {
+	if out != nil && (out.Finished || out.Terminal) && r.grants[g.id] == g {
 		g.done = true
 	}
 	r.mu.Unlock()
