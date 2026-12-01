@@ -380,14 +380,24 @@ func TestOwnSandRemovalLeaseFinalization(t *testing.T) {
 						wait(ctx)
 						releaseLink := holdTx(t, w.env, "SELECT 1 FROM ownsand_links WHERE organization_id = $1 FOR UPDATE", w.org.ID)
 						resume()
-						w.waitForBlockedQuery(t, "SELECT ownsand_link_id::text FROM ownsand_links")
-						w.waitForBlockedQuery(t, "SELECT removal_expires_at FROM ownsand_links WHERE ownsand_link_id = $1 AND removal_token = $2 FOR UPDATE")
+						finalizer := waitForLockWaiter(t, w.env, lockWait{
+							blockerPID: releaseLink.pid,
+							query:      "SELECT ownsand_link_id::text FROM ownsand_links",
+						})
+						waitForLockWaiter(t, w.env, lockWait{
+							blockerPID:       releaseLink.pid,
+							earlierWaiterPID: finalizer,
+							query:            "SELECT removal_expires_at FROM ownsand_links WHERE ownsand_link_id = $1 AND removal_token = $2 FOR UPDATE",
+						})
 						releaseLink.commit()
 						t.Log("Finalization and renewal both waited on the link row. Finalization queued first.")
 					} else {
 						go func() { result <- rpc.call(ctx, replica, w.org) }()
 					}
-					w.waitForBlockedQuery(t, "FROM requests WHERE organization_id = $1 AND ($2")
+					waitForLockWaiter(t, w.env, lockWait{
+						blockerPID: release.pid,
+						query:      "FROM requests WHERE organization_id = $1 AND ($2",
+					})
 					t.Log("Finalization is waiting on the queued request row after checking the link claim.")
 
 					if outcome.code == 0 {
@@ -489,10 +499,14 @@ func TestOwnSandRemovalLeaseRejectsBeforeFinalization(t *testing.T) {
 					}
 
 					// Preparation sees the original claim until the other
-					// transaction commits. Verify which query waits for it.
-					release := holdTx(t, w.env, tc.update, args...)
+					// transaction commits. Finalization and renewal can
+					// each use an application connection while the row stays locked.
+					release := holdTxOutsidePool(t, w.env, tc.update, args...)
 					resume()
-					w.waitForBlockedQuery(t, "SELECT ownsand_link_id::text FROM ownsand_links")
+					waitForLockWaiter(t, w.env, lockWait{
+						blockerPID: release.pid,
+						query:      "SELECT ownsand_link_id::text FROM ownsand_links",
+					})
 					if tc.code == connect.CodeCanceled {
 						eventually(t, "renewal failure while finalization waits for the link lock", func() bool {
 							return strings.Contains(w.env.Logs.String(), "ownsand_link_removal_claim_lost")
@@ -527,21 +541,6 @@ var removalFinalizationRPCs = []struct {
 }{
 	{"unlink", unlinkOwnSand, sandrunv1.AuditAction_AUDIT_ACTION_OWNSAND_LINK_REMOVED},
 	{"delete_organization", deleteSandRunOrg, sandrunv1.AuditAction_AUDIT_ACTION_ORGANIZATION_DELETED},
-}
-
-func (w *removalLeaseWorld) waitForBlockedQuery(t *testing.T, query string) {
-	t.Helper()
-	eventually(t, "lock wait in "+query, func() bool {
-		var waiting bool
-		err := w.env.DB.Pool.QueryRow(t.Context(), `SELECT EXISTS (
-			SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
-				AND wait_event_type = 'Lock' AND strpos(query, $1) > 0
-		)`, query).Scan(&waiting)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return waiting
-	})
 }
 
 func (w *removalLeaseWorld) checkFinalizationRollback(t *testing.T, action sandrunv1.AuditAction) {

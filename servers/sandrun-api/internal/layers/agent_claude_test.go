@@ -550,17 +550,9 @@ func TestClaudeWorkOrderExpiryBeforeLaunch(t *testing.T) {
 					t.Fatal(err)
 				}
 				releaseWrite()
-				eventually(t, "the order consumption waits for the request row lock", func() bool {
-					var waiting bool
-					err := w.env.DB.Pool.QueryRow(ctx, `SELECT EXISTS (
-						SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
-							AND strpos(query, 'UPDATE requests SET work_order_key_id = NULL') = 1
-							AND $1 = ANY(pg_blocking_pids(pid))
-					)`, blocker).Scan(&waiting)
-					if err != nil {
-						t.Fatal(err)
-					}
-					return waiting
+				waitForLockWaiter(t, w.env, lockWait{
+					blockerPID: blocker,
+					query:      "UPDATE requests SET work_order_key_id = NULL",
 				})
 				w.env.Clock.Advance(2 * time.Second)
 				if err := tx.Rollback(ctx); err != nil {

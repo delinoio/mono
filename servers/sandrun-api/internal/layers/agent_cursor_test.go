@@ -1312,7 +1312,8 @@ func TestCursorClaimExpiresAtRunnerBinding(t *testing.T) {
 			}
 
 			if tc.raceSweep {
-				holder := holdTx(t, w.env, "SELECT 1 FROM requests WHERE request_id = $1 FOR UPDATE", req.GetRequestId())
+				// Binding and sweeping each need an application pool connection.
+				holder := holdTxOutsidePool(t, w.env, "SELECT 1 FROM requests WHERE request_id = $1 FOR UPDATE", req.GetRequestId())
 				const query = "FROM requests WHERE request_id = $1 FOR UPDATE"
 				w.env.Clock.Advance(time.Hour)
 				resume()

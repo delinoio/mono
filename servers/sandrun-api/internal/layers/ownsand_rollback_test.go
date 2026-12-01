@@ -47,7 +47,10 @@ func TestOwnSandRemovalRollbackFence(t *testing.T) {
 	}
 	drained := make(chan error, 1)
 	go func() { drained <- guard.FenceOwnSandTeardown(ctx, deployment) }()
-	w.waitForBlockedQuery(t, "SELECT deployment_id IS NOT NULL FROM ownsand_removal_rollback WHERE singleton FOR UPDATE")
+	waitForLockWaiter(t, w.env, lockWait{
+		blockerPID: int32(tx.Conn().PgConn().PID()),
+		query:      "SELECT deployment_id IS NOT NULL FROM ownsand_removal_rollback WHERE singleton FOR UPDATE",
+	})
 	select {
 	case err := <-drained:
 		t.Fatalf("fence finished before the claim committed: %v", err)

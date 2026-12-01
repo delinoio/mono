@@ -2035,6 +2035,7 @@ func TestLinkGitHubInstallationStateExpiry(t *testing.T) {
 
 	waiting := w.installState(t, w.org.Admin)
 	hash := sha256.Sum256([]byte(waiting))
+	observer := newGitHubLockObserver(t, ctx, w)
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -2047,7 +2048,7 @@ func TestLinkGitHubInstallationStateExpiry(t *testing.T) {
 	w.env.Clock.Advance(10*time.Minute - time.Microsecond)
 	result := make(chan error, 1)
 	go func() { result <- link(w.org.Admin, waiting) }()
-	waitForGitHubTestLockMatchingSQL(t, ctx, pool, []int32{blocker}, "%github_install_states%")
+	waitForGitHubTestLockMatchingSQL(t, ctx, observer, []int32{blocker}, "%github_install_states%")
 	w.env.Clock.Advance(2 * time.Microsecond)
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
