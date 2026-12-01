@@ -21,6 +21,7 @@
   "errors.invalidArgument": "Die Anfrage ist ungültig.",
   "errors.titled": "{title} {message}",
   "errors.refreshFailed": "Die letzte Aktualisierung ist fehlgeschlagen. Diese Seite ist möglicherweise nicht auf dem neuesten Stand. {message}",
+  "errors.agentIntegrationListIncomplete": "Die Liste der Agentenintegrationen ist unvollständig.",
   "duration.seconds": "{seconds} s",
   "duration.minutes": "{minutes} min",
   "duration.hours": "{hours} h",

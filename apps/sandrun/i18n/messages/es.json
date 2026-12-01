@@ -21,6 +21,7 @@
   "errors.invalidArgument": "La solicitud no es válida.",
   "errors.titled": "{title} {message}",
   "errors.refreshFailed": "La última actualización falló, por lo que esta página podría estar desactualizada. {message}",
+  "errors.agentIntegrationListIncomplete": "La lista de integraciones de agentes está incompleta.",
   "duration.seconds": "{seconds} s",
   "duration.minutes": "{minutes} min",
   "duration.hours": "{hours} h",

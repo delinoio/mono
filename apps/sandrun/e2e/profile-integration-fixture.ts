@@ -7,6 +7,7 @@ import {
   type Transport,
 } from "@connectrpc/connect";
 import {
+  type AgentIntegration,
   AgentIntegrationService,
   ListAgentIntegrationsRequestSchema,
   ListAgentIntegrationsResponseSchema,
@@ -15,6 +16,7 @@ import {
   type UpdateRunnerProfileRequest,
   UpdateRunnerProfileRequestSchema,
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
+import { MAX_PAGE_SIZE } from "../src/api.ts";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
 
 export const PROFILE_INTEGRATION_FIXTURE = "sandrun.profileIntegrationFixture";
@@ -68,4 +70,63 @@ export function pagedProfileIntegrations(
     },
   };
   return { transport, updates, pageTokens, continuations };
+}
+
+export function cyclingAgentIntegrations(
+  base: Transport,
+  mode: "repeat" | "cycle",
+) {
+  const pageTokens: string[] = [];
+  const updates: UpdateRunnerProfileRequest[] = [];
+  let firstPage: AgentIntegration[] = [];
+  let repaired = false;
+
+  const transport: Transport = {
+    ...base,
+    async unary(method, ...args) {
+      const request = create(method.input, args[3]);
+      if (isMessage(request, UpdateRunnerProfileRequestSchema)) {
+        updates.push(request);
+      }
+      const response = await base.unary(method, ...args);
+      if (
+        isMessage(request, ListAgentIntegrationsRequestSchema) &&
+        request.pageSize === MAX_PAGE_SIZE &&
+        isMessage(response.message, ListAgentIntegrationsResponseSchema)
+      ) {
+        args[0]?.throwIfAborted();
+        const { pageToken } = request;
+        const { message } = response;
+        pageTokens.push(pageToken);
+        if (pageTokens.length > 8) {
+          throw new Error("Too many agent integration page requests");
+        }
+        if (pageToken === "") {
+          firstPage = message.integrations;
+        } else if (pageToken === "1") {
+          if (!repaired && mode === "repeat") {
+            message.integrations = firstPage;
+            message.nextPageToken = "1";
+          } else {
+            if (!repaired) {
+              message.integrations = [...firstPage, ...message.integrations];
+            }
+            message.nextPageToken = "2";
+          }
+        } else if (pageToken === "2" && !repaired) {
+          message.nextPageToken = "1";
+        }
+      }
+      return response;
+    },
+  };
+
+  return {
+    transport,
+    pageTokens,
+    updates,
+    repair() {
+      repaired = true;
+    },
+  };
 }

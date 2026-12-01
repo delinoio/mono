@@ -29,6 +29,7 @@ import {
   RunnerState,
   WorkloadKind,
 } from "@delino/sandrun-protos/v1/common_pb";
+import { agentIntegrationListCycleError } from "./api.ts";
 import type { Localizer, MessageKey, Translate } from "./i18n.ts";
 
 const UNKNOWN = "enum.unknown";
@@ -358,6 +359,9 @@ export function errorMessage(
   t: Translate,
   fallback = t("errors.generic"),
 ): string {
+  if (error === agentIntegrationListCycleError) {
+    return t("errors.agentIntegrationListIncomplete");
+  }
   if (!(error instanceof ConnectError)) {
     return fallback;
   }

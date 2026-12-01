@@ -80,6 +80,7 @@ import {
   profileDeletionFixture,
 } from "./profile-deletion-fixture.ts";
 import {
+  cyclingAgentIntegrations,
   pagedProfileIntegrations,
   PROFILE_INTEGRATION_FIXTURE,
 } from "./profile-integration-fixture.ts";
@@ -132,6 +133,10 @@ declare global {
     >;
     sandrunIntegrationPermissionFixture?: Omit<
       ReturnType<typeof integrationPermissionFixture>,
+      "transport"
+    >;
+    sandrunAgentIntegrationCycleFixture?: Omit<
+      ReturnType<typeof cyclingAgentIntegrations>,
       "transport"
     >;
     sandrunProfileIntegrationFixture?: Omit<
@@ -502,6 +507,18 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
   }
 
   const mode = sessionStorage.getItem(PROFILE_INTEGRATION_FIXTURE);
+  if (mode === "repeat" || mode === "cycle") {
+    const { transport, ...fixture } = cyclingAgentIntegrations(
+      createSettingsMock({
+        ...options,
+        agentIntegrationPageSize: 1,
+        runnerProfileCount: 4,
+      }),
+      mode,
+    );
+    window.sandrunAgentIntegrationCycleFixture = fixture;
+    return transport;
+  }
   if (mode !== "codex" && mode !== "claude" && mode !== "missing") {
     return observeDisplayNameWrites(createSettingsMock(options));
   }
