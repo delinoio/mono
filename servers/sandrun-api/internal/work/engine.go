@@ -388,7 +388,8 @@ func (e *Engine) endRequestTx(ctx context.Context, tx pgx.Tx, id string, end Req
 	prev := r.State
 	now := e.svc.NowUTC()
 	r, err = scanRequest(tx.QueryRow(ctx, `UPDATE requests SET state = $2, end_reason = $3, end_time = $4, update_time = $4,
-		work_order_key_id = NULL, work_order_ciphertext = NULL WHERE request_id = $1 RETURNING `+requestColumns, id, int16(end.State), int16(end.Reason), now))
+		runner_id = COALESCE(runner_id, $5), work_order_key_id = NULL, work_order_ciphertext = NULL
+		WHERE request_id = $1 RETURNING `+requestColumns, id, int16(end.State), int16(end.Reason), now, nullable(end.RunnerID)))
 	if err != nil {
 		return nil, 0, err
 	}

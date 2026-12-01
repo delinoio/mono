@@ -145,6 +145,9 @@ type StartResult struct {
 type RequestEnd struct {
 	State  sandrunv1.RequestState
 	Reason sandrunv1.RequestEndReason
+	// RunnerID records a verified association in request history if the
+	// request has no runner ID yet. The runner itself does not change.
+	RunnerID string
 }
 
 // SandboxOutcome is the outcome of an unexpected sandbox end.
