@@ -118,14 +118,18 @@ interface SandboxStatus {
   endReason: SandboxEndReason;
 }
 
-/** Reads the sandbox state when the reply contains a sandbox. */
+/** Reads the sandbox state and ends the wait on cancellation, even if the transport stays pending. */
 async function readSandboxState(
   ctx: OperationContext,
   signal: AbortSignal | undefined,
 ): Promise<SandboxStatus | undefined> {
-  const { sandbox } = await ctx.sandboxes.getSandbox(
-    { organizationId: ctx.organizationId, sandboxId: ctx.sandboxId },
-    { signal },
+  signal?.throwIfAborted();
+  const { sandbox } = await abortable(
+    ctx.sandboxes.getSandbox(
+      { organizationId: ctx.organizationId, sandboxId: ctx.sandboxId },
+      { signal },
+    ),
+    signal,
   );
   if (sandbox === undefined) return undefined;
   return {
@@ -180,10 +184,7 @@ export async function sandboxStateWithin(
   );
   let current;
   try {
-    current = await abortable(
-      readSandboxState(ctx, controller.signal),
-      controller.signal,
-    );
+    current = await readSandboxState(ctx, controller.signal);
   } catch (error) {
     // The caller's abort wins over the deadline.
     signal?.throwIfAborted();
