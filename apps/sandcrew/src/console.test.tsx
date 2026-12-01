@@ -1833,8 +1833,24 @@ describe("settings", () => {
     );
     expect(credentialWrites()).toHaveLength(0);
 
-    const validJson = '{"account":"fixture"}'.padEnd(MAX_AUTH_JSON_BYTES);
-    const valid = new File([validJson], "valid.json");
+    const malformed = new File(
+      ['{"account":"', new Uint8Array([0xff]), '"}'],
+      "malformed.json",
+    );
+    await act(async () =>
+      fireEvent.change(input, { target: { files: [malformed] } }),
+    );
+    expect(await form.findByText("Selected: malformed.json")).toBeTruthy();
+    await click(save);
+    expect(form.getByRole("alert").textContent).toBe(
+      "The file is not valid JSON.",
+    );
+    expect(credentialWrites()).toHaveLength(0);
+
+    const json = new TextEncoder().encode('{"account":"café"}');
+    const validBytes = new Uint8Array(MAX_AUTH_JSON_BYTES).fill(0x20);
+    validBytes.set(json);
+    const valid = new File([validBytes], "valid.json");
     await act(async () =>
       fireEvent.change(input, { target: { files: [valid] } }),
     );
@@ -1845,7 +1861,7 @@ describe("settings", () => {
     expect(credentialWrites()).toHaveLength(1);
     const inputBytes = (credentialWrites()[0]!.input as { value: Uint8Array })
       .value;
-    expect(new TextDecoder().decode(inputBytes)).toBe(validJson);
+    expect(inputBytes).toEqual(validBytes);
   });
 
   test("clears an early Save prompt and submits only the current file", async () => {
