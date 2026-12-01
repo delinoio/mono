@@ -29,6 +29,7 @@ import {
   QueryBoundary,
   ShortId,
   StateBadge,
+  usableQueryData,
 } from "../components/ui.tsx";
 import {
   formatTime,
@@ -106,7 +107,7 @@ export function DevSessionsPage() {
       .find((session) => session.devSessionId === deletingId);
     return selected !== undefined && canDeleteSession(selected);
   }
-  const deleteOpen = canDeleteSelection(list.data);
+  const deleteOpen = canDeleteSelection(usableQueryData(list));
   if (deletingId !== undefined && !deleteOpen) {
     setDeletingId(undefined);
   }
@@ -240,7 +241,9 @@ export function DevSessionsPage() {
         onConfirm={async () => {
           if (
             deletingId === undefined ||
-            !canDeleteSelection(queryClient.getQueryData(listOptions.queryKey))
+            !canDeleteSelection(
+              usableQueryData(queryClient.getQueryState(listOptions.queryKey)),
+            )
           )
             return;
           await remove.mutateAsync({

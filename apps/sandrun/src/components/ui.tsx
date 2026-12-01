@@ -175,11 +175,18 @@ interface BoundaryQuery<T> {
   retryNextPage?: () => void;
 }
 
-export function showsFullError(query: BoundaryQuery<unknown>): boolean {
+type QueryData<T> = Pick<BoundaryQuery<T>, "data" | "error">;
+
+export function showsFullError(query: QueryData<unknown>): boolean {
   return (
     query.error != null &&
     (query.data === undefined || isTerminalError(query.error))
   );
+}
+
+/** Returns the data that remains available behind the query boundary. */
+export function usableQueryData<T>(query: QueryData<T> | undefined) {
+  return query === undefined || showsFullError(query) ? undefined : query.data;
 }
 
 export function RefreshFailedNotice({

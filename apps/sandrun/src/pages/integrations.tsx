@@ -2,13 +2,17 @@
 import { create } from "@bufbuild/protobuf";
 import { FieldMaskSchema } from "@bufbuild/protobuf/wkt";
 import {
+  createInfiniteQueryOptions,
   createQueryOptions,
-  useInfiniteQuery,
   useMutation,
   useQuery,
   useTransport,
 } from "@connectrpc/connect-query";
-import { useQueryClient } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  useInfiniteQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { PasswordInput } from "delino-ui/password-input";
@@ -29,6 +33,7 @@ import {
 import {
   type GitHubInstallation,
   GitHubService,
+  type ListGitHubInstallationsResponse,
 } from "@delino/sandrun-protos/v1/github_pb";
 import {
   type GetOwnSandLinkResponse,
@@ -59,6 +64,7 @@ import {
   QueryBoundary,
   StateBadge,
   showsFullError,
+  usableQueryData,
   useActionSignInNotice,
 } from "../components/ui.tsx";
 import { ownsandDevicesUrl } from "../config.ts";
@@ -429,15 +435,18 @@ function GitHubSection({ admin }: { admin: boolean }) {
     };
   }, []);
   const queryClient = useQueryClient();
+  const transport = useTransport();
   const refresh = () => invalidateServices(queryClient, GitHubService);
-  const list = useInfiniteQuery(
+  const listOptions = createInfiniteQueryOptions(
     GitHubService.method.listGitHubInstallations,
     { organizationId, pageSize: MAX_PAGE_SIZE, pageToken: "" },
     {
+      transport,
       pageParamKey: "pageToken",
       getNextPageParam: (page) => page.nextPageToken || undefined,
     },
   );
+  const list = useInfiniteQuery(listOptions);
   const installUrl = useMutation(GitHubService.method.createGitHubInstallUrl);
   const unlink = useMutation(GitHubService.method.unlinkGitHubInstallation, {
     onSuccess: refresh,
@@ -447,10 +456,37 @@ function GitHubSection({ admin }: { admin: boolean }) {
     installation: GitHubInstallation;
     trigger: HTMLElement;
   }>();
-  if (!admin && (unlinking !== undefined || grouping !== undefined)) {
+  const availableInstallations = usableQueryData(list);
+  const findInstallation = (
+    data: InfiniteData<ListGitHubInstallationsResponse> | undefined,
+    id: string,
+  ) =>
+    data?.pages
+      .flatMap((page) => page.installations)
+      .findLast((installation) => installation.installationId === id);
+  const canUnlink =
+    admin &&
+    unlinking !== undefined &&
+    findInstallation(availableInstallations, unlinking.installationId) !==
+      undefined;
+  const canChangeGroup =
+    admin &&
+    grouping !== undefined &&
+    findInstallation(
+      availableInstallations,
+      grouping.installation.installationId,
+    )?.state === GitHubInstallationState.ACTIVE;
+  if (unlinking !== undefined && !canUnlink) {
     setUnlinking(undefined);
+  }
+  if (grouping !== undefined && !canChangeGroup) {
     setGrouping(undefined);
   }
+  const currentInstallation = (id: string) =>
+    findInstallation(
+      usableQueryData(queryClient.getQueryState(listOptions.queryKey)),
+      id,
+    );
 
   const connect = async () => {
     try {
@@ -553,9 +589,14 @@ function GitHubSection({ admin }: { admin: boolean }) {
         }}
       </QueryBoundary>
       <ListPagination query={list} />
-      {admin && grouping !== undefined ? (
+      {canChangeGroup && grouping !== undefined ? (
         <RunnerGroupDialog
           installation={grouping.installation}
+          canSubmit={() =>
+            admin &&
+            currentInstallation(grouping.installation.installationId)?.state ===
+              GitHubInstallationState.ACTIVE
+          }
           onClose={() => {
             const { trigger } = grouping;
             setGrouping(undefined);
@@ -569,7 +610,7 @@ function GitHubSection({ admin }: { admin: boolean }) {
         />
       ) : null}
       <ConfirmDialog
-        open={admin && unlinking !== undefined}
+        open={canUnlink}
         onOpenChange={(open) => !open && setUnlinking(undefined)}
         title={
           unlinking === undefined
@@ -581,7 +622,13 @@ function GitHubSection({ admin }: { admin: boolean }) {
         description={t("integrations.github.unlinkDialog.description")}
         confirmLabel={t("integrations.github.unlink")}
         onConfirm={async () => {
-          if (!admin || unlinking === undefined) return;
+          if (
+            !admin ||
+            unlinking === undefined ||
+            currentInstallation(unlinking.installationId) === undefined
+          ) {
+            return;
+          }
           await unlink.mutateAsync({
             organizationId,
             installationId: unlinking.installationId,
@@ -594,9 +641,11 @@ function GitHubSection({ admin }: { admin: boolean }) {
 
 function RunnerGroupDialog({
   installation,
+  canSubmit,
   onClose,
 }: {
   installation: GitHubInstallation;
+  canSubmit: () => boolean;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -646,6 +695,7 @@ function RunnerGroupDialog({
       onSubmit={async (opening) => {
         if (
           !can(role, Permission.ManageIntegrations) ||
+          !canSubmit() ||
           submitDisabled ||
           selectedGroup === undefined
         ) {

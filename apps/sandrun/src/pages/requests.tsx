@@ -1,7 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
-import { useInfiniteQuery, useMutation } from "@connectrpc/connect-query";
-import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  createInfiniteQueryOptions,
+  useMutation,
+  useTransport,
+} from "@connectrpc/connect-query";
+import {
+  type InfiniteData,
+  skipToken,
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Checkbox } from "delino-ui/checkbox";
@@ -11,7 +21,11 @@ import {
   WorkloadKind,
 } from "@delino/sandrun-protos/v1/common_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
-import { type Request, WorkService } from "@delino/sandrun-protos/v1/work_pb";
+import {
+  type ListRequestsResponse,
+  type Request,
+  WorkService,
+} from "@delino/sandrun-protos/v1/work_pb";
 import { useState } from "react";
 import { invalidateServices, PAGE_SIZE } from "../api.ts";
 import { SetupEmpty } from "../components/setup.tsx";
@@ -28,6 +42,7 @@ import {
   QueryBoundary,
   ShortId,
   StateBadge,
+  usableQueryData,
 } from "../components/ui.tsx";
 import {
   formatSpan,
@@ -73,17 +88,38 @@ export function requestSource(r: Request): string {
   return r.sourceKey;
 }
 
+function requestsById(data: InfiniteData<ListRequestsResponse> | undefined) {
+  const requests = new Map<string, Request>();
+  // An ended request can move across a page boundary. Updating the existing
+  // entry keeps its position while showing the terminal data.
+  for (const page of data?.pages ?? []) {
+    for (const request of page.requests) {
+      const existing = requests.get(request.requestId);
+      if (
+        !existing ||
+        (!TERMINAL_REQUEST_STATES.has(existing.state) &&
+          TERMINAL_REQUEST_STATES.has(request.state))
+      ) {
+        requests.set(request.requestId, request);
+      }
+    }
+  }
+  return requests;
+}
+
 /** Route `requests`: requests with filters; cancel for `admin`. */
 export function RequestsPage() {
   const i18n = useI18n();
   const { lang, t } = i18n;
   const { organizationId, role } = useOrg();
   const queryClient = useQueryClient();
+  const transport = useTransport();
   const [kind, setKind] = useState<string>(ALL);
   const [state, setState] = useState<string>(ALL);
   const [profileId, setProfileId] = useState("");
   const [includeEnded, setIncludeEnded] = useState(false);
-  const [canceling, setCanceling] = useState<Request>();
+  const [canceling, setCanceling] =
+    useState<Pick<Request, "requestId" | "startAttempts">>();
   const [showCancellationRejection, setShowCancellationRejection] =
     useState(false);
   // Keep rejections with the query cache so they also cover stale filtered
@@ -102,7 +138,7 @@ export function RequestsPage() {
     useWorkRunnerProfiles(organizationId);
   const effectiveProfileId = profileNames?.has(profileId) ? profileId : "";
   const stateFilter = state === ALL ? [] : [Number(state) as RequestState];
-  const list = useInfiniteQuery(
+  const listOptions = createInfiniteQueryOptions(
     WorkService.method.listRequests,
     {
       organizationId,
@@ -118,17 +154,33 @@ export function RequestsPage() {
         includeEnded || stateFilter.some((s) => TERMINAL_REQUEST_STATES.has(s)),
     },
     {
+      transport,
       pageParamKey: "pageToken",
       getNextPageParam: (last) => last.nextPageToken || undefined,
     },
   );
+  const list = useInfiniteQuery(listOptions);
   const cancel = useMutation(WorkService.method.cancelRequest, {
     onSuccess: () =>
       invalidateServices(queryClient, WorkService, DevSessionService),
   });
   const admin = can(role, Permission.CancelRequests);
   const now = useQueueWaitClock();
-  if (!admin && canceling !== undefined) {
+  const requests = requestsById(usableQueryData(list));
+  const canCancelSelection = (
+    requests: ReadonlyMap<string, Request>,
+    rejections: ReadonlyMap<string, number> | undefined,
+  ) => {
+    if (!admin || canceling === undefined) return false;
+    const current = requests.get(canceling.requestId);
+    return (
+      current?.state === RequestState.QUEUED &&
+      current.startAttempts === canceling.startAttempts &&
+      current.startAttempts > (rejections?.get(current.requestId) ?? -1)
+    );
+  };
+  const cancelOpen = canCancelSelection(requests, rejectedAttempts);
+  if (canceling !== undefined && !cancelOpen) {
     setCanceling(undefined);
   }
 
@@ -185,22 +237,7 @@ export function RequestsPage() {
       ) : null}
       <RunnerProfileNotice query={profiles} />
       <QueryBoundary query={list} loading={t("requests.loading")}>
-        {(data) => {
-          const requests = new Map<string, Request>();
-          // An ended request can move across a page boundary. Updating the
-          // existing entry keeps its position while showing the terminal data.
-          for (const page of data.pages) {
-            for (const request of page.requests) {
-              const existing = requests.get(request.requestId);
-              if (
-                !existing ||
-                (!TERMINAL_REQUEST_STATES.has(existing.state) &&
-                  TERMINAL_REQUEST_STATES.has(request.state))
-              ) {
-                requests.set(request.requestId, request);
-              }
-            }
-          }
+        {() => {
           return requests.size === 0 ? (
             <SetupEmpty
               organizationId={organizationId}
@@ -272,7 +309,10 @@ export function RequestsPage() {
                                 size={ButtonSize.Small}
                                 onClick={() => {
                                   setShowCancellationRejection(false);
-                                  setCanceling(r);
+                                  setCanceling({
+                                    requestId: r.requestId,
+                                    startAttempts: r.startAttempts,
+                                  });
                                 }}
                               >
                                 {t("common.cancel")}
@@ -291,16 +331,25 @@ export function RequestsPage() {
       </QueryBoundary>
       <ListPagination query={list} />
       <ConfirmDialog
-        open={admin && canceling !== undefined}
+        open={cancelOpen}
         onOpenChange={(open) => !open && setCanceling(undefined)}
         title={t("requests.cancelDialog.title")}
         description={t("requests.cancelDialog.description")}
         confirmLabel={t("requests.cancelDialog.confirm")}
-        confirmDisabled={
-          canceling !== undefined && isCancellationRejected(canceling)
-        }
         onConfirm={async (opening) => {
-          if (!admin || canceling === undefined) return;
+          if (
+            canceling === undefined ||
+            !canCancelSelection(
+              requestsById(
+                usableQueryData(
+                  queryClient.getQueryState(listOptions.queryKey),
+                ),
+              ),
+              queryClient.getQueryData(rejectedCancellationsKey),
+            )
+          ) {
+            return;
+          }
           const { requestId, startAttempts } = canceling;
           try {
             await cancel.mutateAsync({ organizationId, requestId });

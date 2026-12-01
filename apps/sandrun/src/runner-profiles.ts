@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { Transport } from "@connectrpc/connect";
 import {
   callUnaryMethod,
   createConnectQueryKey,
@@ -11,19 +12,26 @@ import { invalidateServices, MAX_PAGE_SIZE } from "./api.ts";
 
 const listRunnerProfiles = RunnerProfileService.method.listRunnerProfiles;
 
+export function runnerProfilesQueryKey(
+  organizationId: string,
+  transport: Transport,
+) {
+  return [
+    ...createConnectQueryKey({
+      schema: listRunnerProfiles,
+      input: { organizationId },
+      cardinality: "finite",
+      transport,
+    }),
+    "all-pages",
+  ];
+}
+
 /** Shares the complete runner profile list for an organization. */
 export function useRunnerProfiles(organizationId: string) {
   const transport = useTransport();
   return useQuery({
-    queryKey: [
-      ...createConnectQueryKey({
-        schema: listRunnerProfiles,
-        input: { organizationId },
-        cardinality: "finite",
-        transport,
-      }),
-      "all-pages",
-    ],
+    queryKey: runnerProfilesQueryKey(organizationId, transport),
     queryFn: ({ signal }) =>
       collect(
         paginate(
