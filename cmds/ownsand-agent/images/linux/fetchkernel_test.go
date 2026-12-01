@@ -514,21 +514,12 @@ func requireInterruptedDownload(t *testing.T, cmd *exec.Cmd, stub string, signal
 	cmd.WaitDelay = time.Second
 	// Start Bash directly so it can trap INT. An asynchronous shell launch
 	// can pass down an ignored INT disposition when job control is off.
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	waited := false
+	fixture := startImageFixtureProcess(t, cmd)
 	var transfer *os.Process
 	defer func() {
 		if transfer != nil {
 			_ = transfer.Kill()
 			_ = transfer.Release()
-		}
-		if !waited {
-			_ = cmd.Process.Kill()
-			<-done
 		}
 	}()
 
@@ -551,12 +542,12 @@ func requireInterruptedDownload(t *testing.T, cmd *exec.Cmd, stub string, signal
 			if err != nil {
 				t.Fatal(err)
 			}
+			fixture.ready = true
 			break
 		}
 		select {
-		case err := <-done:
-			waited = true
-			t.Fatalf("helper exited before curl was ready: %v\n%s", err, &output)
+		case <-fixture.done:
+			t.Fatalf("helper exited before curl was ready: %v\n%s", fixture.waitErr, &output)
 		case <-readyTimeout.C:
 			t.Fatal("curl did not start writing the staged download")
 		case <-poll.C:
@@ -567,11 +558,10 @@ func requireInterruptedDownload(t *testing.T, cmd *exec.Cmd, stub string, signal
 		t.Fatal(err)
 	}
 	select {
-	case err := <-done:
-		waited = true
+	case <-fixture.done:
 		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.ExitCode() != status {
-			t.Fatalf("helper exit = %v, want status %d\n%s", err, status, &output)
+		if !errors.As(fixture.waitErr, &exit) || exit.ExitCode() != status {
+			t.Fatalf("helper exit = %v, want status %d\n%s", fixture.waitErr, status, &output)
 		}
 	case <-time.After(deadline):
 		t.Fatalf("helper did not exit after %v", signal)
