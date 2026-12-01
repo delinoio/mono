@@ -102,6 +102,7 @@ func TestSupervisorWithLease(t *testing.T) {
 	}})
 	l.OnAcquire = func(context.Context) { s.Start() }
 	l.OnLose = s.Stop
+	l.OnDrain = s.BeginStop
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); l.Run(ctx) }()

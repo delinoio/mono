@@ -18,10 +18,9 @@ import (
 //
 // Run starts when this instance acquires the lease and must return soon
 // after ctx ends, which happens when the instance loses or releases the
-// lease (also when it starts to drain). The lease transition waits for every
-// component to return, so the old instance of a deployment stops its
-// components before a new holder can start them. A Run that returns while
-// ctx is still active (with or without an error) is restarted with
+// lease or starts to drain. During a healthy shutdown the lease stays
+// renewed while the components stop, up to ComponentDrainTimeout.
+// A Run that returns while ctx is still active (with or without an error) is restarted with
 // exponential backoff from 1 second to 1 minute. Run must not assume that it
 // is the only run in the life of the process: the instance can lose and
 // acquire the lease again, and Run then starts again.
@@ -49,15 +48,14 @@ const (
 	restartMax = time.Minute
 )
 
-// Supervisor runs the registered components while the lease is held. Set
-// Lease.OnAcquire to Start and Lease.OnLose to Stop.
+// Supervisor runs the registered components while the lease is held.
 type Supervisor struct {
 	Logger *slog.Logger
 
 	mu         sync.Mutex
 	components []Component
 	cancel     context.CancelFunc
-	wg         sync.WaitGroup
+	stopped    <-chan struct{}
 	// restartMin overrides the first restart delay (tests).
 	restartMin time.Duration
 	// sleep overrides the restart wait (tests).
@@ -72,36 +70,56 @@ func (s *Supervisor) Add(c Component) {
 	s.components = append(s.components, c)
 }
 
-// Start starts every component with a context that Stop cancels. A second
-// Start without Stop does nothing.
+// Start starts every component with a context that BeginStop cancels.
+// A second Start during the same run does nothing.
 func (s *Supervisor) Start() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.cancel != nil {
 		return
 	}
+	if s.stopped != nil {
+		select {
+		case <-s.stopped:
+		default:
+			return
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
 	s.cancel = cancel
+	s.stopped = stopped
+	var wg sync.WaitGroup
 	for _, c := range s.components {
-		s.wg.Add(1)
+		wg.Add(1)
 		go func() {
-			defer s.wg.Done()
+			defer wg.Done()
 			s.supervise(ctx, c)
 		}()
 	}
+	go func() {
+		wg.Wait()
+		close(stopped)
+	}()
+}
+
+// BeginStop cancels the components and returns a channel that closes after
+// every Run has returned. It returns nil if no run has started.
+func (s *Supervisor) BeginStop() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cancel != nil {
+		s.cancel()
+		s.cancel = nil
+	}
+	return s.stopped
 }
 
 // Stop cancels the components and waits until every Run has returned.
 func (s *Supervisor) Stop() {
-	s.mu.Lock()
-	cancel := s.cancel
-	s.cancel = nil
-	s.mu.Unlock()
-	if cancel == nil {
-		return
+	if stopped := s.BeginStop(); stopped != nil {
+		<-stopped
 	}
-	cancel()
-	s.wg.Wait()
 }
 
 func (s *Supervisor) supervise(ctx context.Context, c Component) {

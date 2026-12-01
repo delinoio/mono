@@ -880,6 +880,146 @@ func TestLeaseReleaseDrain(t *testing.T) {
 	}
 }
 
+func TestLeaseRunRenewsDuringComponentDrain(t *testing.T) {
+	t.Parallel()
+	a, lost := newTestLease()
+	a.DB = dbtest.New(t)
+	clock := newTestClock()
+	a.DeadlineNow = clock.Now
+	a.renewEvery = 20 * time.Millisecond
+	acquisitions := 0
+	a.renew = func(ctx context.Context) (bool, error) {
+		acquisitions++
+		if acquisitions == 1 {
+			return a.TryAcquire(ctx)
+		}
+		return false, errors.New("hold the original local deadline until drain starts")
+	}
+	s := &Supervisor{Logger: a.Logger}
+	started, stopping, finish := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	finishDrain := sync.OnceFunc(func() { close(finish) })
+	s.Add(ComponentFunc{ComponentName: "gated", RunFunc: func(ctx context.Context) error {
+		close(started)
+		<-ctx.Done()
+		close(stopping)
+		<-finish
+		return nil
+	}})
+	a.OnAcquire = func(context.Context) { s.Start() }
+	a.OnDrain = s.BeginStop
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); a.Run(ctx) }()
+	t.Cleanup(func() { finishDrain(); cancel(); <-done })
+	awaitLeaseEvent(t, started, "component start")
+	epoch, initialExpiry, _ := a.snapshot()
+	clock.Advance(20 * time.Second)
+	cancel()
+	awaitLeaseEvent(t, stopping, "component cancellation")
+
+	if a.Held() || a.WhileHeld(func() { t.Error("admitted work during drain") }) {
+		t.Fatal("the draining holder admitted new work")
+	}
+	if err := a.Wait(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Wait on draining holder returned %v, want cancellation", err)
+	}
+	eventually(t, "drain renewal", func() bool {
+		currentEpoch, confirmedExpiry, held := a.snapshot()
+		return held && currentEpoch == epoch && confirmedExpiry.After(initialExpiry)
+	})
+	clock.Advance(15 * time.Second)
+	_, confirmedExpiry, held := a.snapshot()
+	if !held || !clock.Now().After(initialExpiry) || !clock.Now().Before(confirmedExpiry) {
+		t.Fatal("the holder did not retain ownership past its original deadline")
+	}
+	b := &Lease{DB: a.DB, InstanceID: "successor", Logger: a.Logger}
+	if held, err := b.TryAcquire(t.Context()); err != nil || held {
+		t.Fatalf("successor acquired before the drain finished: held=%v err=%v", held, err)
+	}
+	finishDrain()
+	awaitLeaseEvent(t, done, "lease release")
+	if lost.Load() != 0 {
+		t.Fatalf("OnLose ran %d times after OnDrain, want 0", lost.Load())
+	}
+	if held, err := b.TryAcquire(t.Context()); err != nil || !held {
+		t.Fatalf("successor could not acquire after release: held=%v err=%v", held, err)
+	}
+}
+
+func TestLeaseRunDrainDoesNotReacquireAfterLoss(t *testing.T) {
+	t.Parallel()
+	a, lost := newTestLease()
+	a.DB = dbtest.New(t)
+	a.renewEvery = 20 * time.Millisecond
+	stopping, drained := make(chan struct{}), make(chan struct{})
+	finishDrain := sync.OnceFunc(func() { close(drained) })
+	a.OnDrain = func() <-chan struct{} {
+		close(stopping)
+		return drained
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); a.Run(ctx) }()
+	t.Cleanup(func() { finishDrain(); cancel(); <-done })
+	eventually(t, "initial acquisition", a.Held)
+	cancel()
+	awaitLeaseEvent(t, stopping, "drain start")
+
+	// Expire the database row while the holder is still draining. A drain
+	// renewal must refuse the expired row even before the local deadline.
+	if _, err := a.DB.Pool.Exec(t.Context(), "UPDATE instance_leases SET expire_time = now() WHERE lease_name = $1", Name); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "local lease loss", func() bool {
+		_, _, held := a.snapshot()
+		return !held
+	})
+	b := &Lease{DB: a.DB, InstanceID: "successor", Logger: a.Logger}
+	if held, err := b.TryAcquire(t.Context()); err != nil || !held {
+		t.Fatalf("successor could not acquire the expired lease: held=%v err=%v", held, err)
+	}
+	finishDrain()
+	awaitLeaseEvent(t, done, "old process shutdown")
+	if lost.Load() != 0 {
+		t.Fatalf("OnLose ran %d times during an active drain, want 0", lost.Load())
+	}
+	if held, err := a.TryAcquire(t.Context()); err != nil || held {
+		t.Fatalf("old shutdown removed the successor's lease: acquired=%v err=%v", held, err)
+	}
+}
+
+func TestLeaseRunBoundsComponentDrain(t *testing.T) {
+	t.Parallel()
+	a, _ := newTestLease()
+	a.DB = dbtest.New(t)
+	a.componentDrainTimeout = 100 * time.Millisecond
+	a.OnDrain = func() <-chan struct{} { return make(chan struct{}) }
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); a.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	eventually(t, "initial acquisition", a.Held)
+	start := time.Now()
+	cancel()
+	awaitLeaseEvent(t, done, "lease release at the component drain deadline")
+	if time.Since(start) < a.componentDrainTimeout {
+		t.Fatal("the holder released the lease before the drain deadline")
+	}
+	b := &Lease{DB: a.DB, InstanceID: "successor", Logger: a.Logger}
+	if held, err := b.TryAcquire(t.Context()); err != nil || !held {
+		t.Fatalf("component that never stopped blocked takeover: held=%v err=%v", held, err)
+	}
+}
+
+func awaitLeaseEvent(t *testing.T, event <-chan struct{}, description string) {
+	t.Helper()
+	select {
+	case <-event:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for %s", description)
+	}
+}
+
 // TestLeaseReleaseWaitsForRenewalInFlight checks that the drain lets a
 // renewal call in flight finish before it deletes the row. The stub models
 // pgx and the server: the call returns at once when its context ends, but the

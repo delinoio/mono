@@ -189,6 +189,7 @@ func New(opts Options) (*App, error) {
 		DB: opts.DB, InstanceID: opts.InstanceID, Logger: opts.Logger, DeadlineNow: opts.LeaseDeadlineNow,
 		OnAcquire: func(context.Context) { supervisor.Start() },
 		OnLose:    supervisor.Stop,
+		OnDrain:   supervisor.BeginStop,
 	}
 	daily := &jobs.Daily{Logger: opts.Logger, Now: opts.Now, Interval: opts.DailyJobInterval}
 	authn := &api.Authenticator{Service: svc, Logto: opts.Logto}
@@ -226,9 +227,9 @@ func New(opts Options) (*App, error) {
 // Handler returns the root HTTP handler.
 func (a *App) Handler() http.Handler { return a.handler }
 
-// Run keeps the lease until ctx ends and then releases it. While the lease
-// is held, the registered components run. Run returns after the release, so
-// the components have stopped before the HTTP server drains.
+// Run starts registered components when it acquires the lease. When ctx
+// ends, it gives the components time to stop while renewing the lease.
+// The HTTP server drains after Run releases the lease and returns.
 func (a *App) Run(ctx context.Context) {
 	a.Lease.Run(ctx)
 }
