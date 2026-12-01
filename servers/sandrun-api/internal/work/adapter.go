@@ -93,6 +93,14 @@ type RegistrationRemover interface {
 	RemoveRegistration(ctx context.Context, r *Runner) error
 }
 
+// DispatchChecker verifies that an external prerequisite for a queued
+// request still holds. The dispatcher skips the request when the result
+// is false or the check fails. The checker may end a request whose source
+// confirms cancellation.
+type DispatchChecker interface {
+	CheckDispatch(ctx context.Context, req *Request) (bool, error)
+}
+
 // WarmPooler is an optional interface of an Adapter without
 // BindsAtDispatch. WarmPools lists the runner pools of an organization in
 // which the dispatcher keeps the warm count of each profile of the kind

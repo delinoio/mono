@@ -794,6 +794,139 @@ func testDevinStartCheckPartialFailure(t *testing.T, failLookup func(*devinfake.
 	}
 }
 
+func TestDevinQueuedClaimLossAfterDisconnectedWatch(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{"reconnect", "dispatch", "expiry"} {
+		t.Run(path, func(t *testing.T) {
+			const (
+				lostSID     = "ses-disconnected-lost"
+				replacedSID = "ses-disconnected-replaced"
+				liveSID     = "ses-disconnected-live"
+				renewSID    = "ses-disconnected-renewable"
+			)
+			fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+			var disconnected atomic.Bool
+			resumeList := make(chan struct{})
+			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("phase") == "pending" && disconnected.Load() {
+					select {
+					case <-resumeList:
+					case <-r.Context().Done():
+						return
+					}
+				}
+				fake.Server.Config.Handler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(provider.Close)
+			workTiming := testenv.FastWorkTiming()
+			workTiming.CreateTimeout = 30 * time.Second
+			w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
+				layers.Options{Devin: devin.Options{BaseURL: provider.URL}, WorkTiming: &workTiming})
+			eventually(t, "the Devin watch connects", func() bool { return fake.Streams() == 1 })
+			w.full()
+			// Hold an earlier dispatcher pass while the scenario's requests
+			// enter the queue. In the reconnect case the watcher settles loss
+			// while the dispatcher is still blocked.
+			waitForDispatch, resumeDispatch := holdCreateSandbox(t, w.fake, 1)
+			defer resumeDispatch()
+			fake.AddSession("ses-dispatch-barrier", true)
+			waitForDispatch()
+			ids := map[string]string{}
+			for _, sid := range []string{lostSID, replacedSID, liveSID, renewSID} {
+				fake.AddSession(sid, true)
+				ids[sid] = w.requestBySource(t, sid).GetRequestId()
+				w.assertClaim(t, ids[sid], agent.ClaimHeld)
+			}
+
+			disconnected.Store(true)
+			fake.EndStreams()
+			fake.Forget(lostSID)
+			fake.ClaimElsewhere(replacedSID)
+			fake.ExpireClaim(renewSID)
+			if path != "expiry" {
+				// Simulate an inconclusive lookup even though another claim is
+				// already confirmed lost in the same pass.
+				malformed := `{}`
+				fake.SetLookupBody(liveSID, &malformed)
+			}
+			openCapacity := func() {
+				w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateError = nil })
+			}
+			switch path {
+			case "reconnect":
+				close(resumeList)
+				eventually(t, "the Devin watch reconnects", func() bool { return fake.Streams() == 1 })
+			case "dispatch":
+				openCapacity()
+				resumeDispatch()
+			case "expiry":
+				w.env.Clock.Advance(2 * time.Hour)
+				resumeDispatch()
+			}
+			for _, sid := range []string{lostSID, replacedSID} {
+				var r *sandrunv1.Request
+				eventually(t, "source cancellation for "+sid, func() bool {
+					r = w.request(t, ids[sid])
+					if r.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED &&
+						r.GetState() != sandrunv1.RequestState_REQUEST_STATE_CANCELED {
+						t.Fatalf("request for %s became %s with runner %q", sid, r.GetState(), r.GetRunnerId())
+					}
+					return r.GetState() == sandrunv1.RequestState_REQUEST_STATE_CANCELED
+				})
+				if r.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_SOURCE || r.GetRunnerId() != "" {
+					t.Fatalf("unexpected result for %s: %v", sid, r)
+				}
+				w.assertClaim(t, ids[sid], agent.ClaimReleased)
+				w.assertNoRelease(t, sid)
+			}
+			t.Logf("%s settled both missing and reassigned claims with CANCELED_BY_SOURCE and no runner", path)
+			for _, sid := range []string{lostSID, replacedSID} {
+				if strings.Contains(w.guest.all(), sid) {
+					t.Fatalf("guest received a command for lost session %s", sid)
+				}
+			}
+			if path == "expiry" {
+				r := w.waitRequest(t, ids[liveSID], sandrunv1.RequestState_REQUEST_STATE_EXPIRED)
+				if r.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT {
+					t.Fatalf("unexpected expiry: %v", r)
+				}
+				return
+			}
+
+			openCapacity()
+			resumeDispatch()
+			eventually(t, "the dispatcher sees an indeterminate lookup", func() bool {
+				return strings.Contains(w.env.Logs.String(), "dispatch_request_check_failed") &&
+					strings.Contains(w.env.Logs.String(), "DEVIN get_queue_entry: invalid queue entry")
+			})
+			for _, sid := range []string{liveSID, renewSID} {
+				if sid == renewSID && path == "reconnect" {
+					// The relist can reclaim the pending entry and dispatch it.
+					continue
+				}
+				r := w.request(t, ids[sid])
+				if r.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED || r.GetRunnerId() != "" {
+					t.Fatalf("unexpected result for %s before claim confirmation: %v", sid, r)
+				}
+				w.assertClaim(t, ids[sid], agent.ClaimHeld)
+			}
+
+			fake.SetLookupBody(liveSID, nil)
+			if path == "dispatch" {
+				close(resumeList)
+			}
+			for _, sid := range []string{liveSID, renewSID} {
+				started := w.waitRequest(t, ids[sid], sandrunv1.RequestState_REQUEST_STATE_STARTING)
+				runner := w.waitRunner(t, started.GetRunnerId(), sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)
+				if !strings.Contains(w.guest.startScript(runner.GetOwnsandSandboxId()), sid) {
+					t.Fatalf("runner did not receive the session for %s", sid)
+				}
+			}
+			t.Log("A malformed lookup kept its queued claim held. Both the live claim and the renewed pending claim started after confirmation.")
+		})
+	}
+}
+
 func TestDevinWatchReconnect(t *testing.T) {
 	t.Parallel()
 	for _, protoMajor := range []int{1, 2} {

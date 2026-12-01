@@ -118,6 +118,9 @@ requests:
 			// without an adapter waits until its maximum queue wait.
 			continue
 		}
+		if !e.checkDispatch(ctx, a, req) {
+			continue
+		}
 		if a.BindsAtDispatch() {
 			for warm := oldestWarm(runners, p.ID); warm != nil; warm = oldestWarm(runners, p.ID) {
 				outcome, err := e.assignWarm(ctx, req, warm)
@@ -191,6 +194,18 @@ requests:
 	return nil
 }
 
+func (e *Engine) checkDispatch(ctx context.Context, a Adapter, req *Request) bool {
+	checker, ok := a.(DispatchChecker)
+	if !ok {
+		return true
+	}
+	ready, err := checker.CheckDispatch(ctx, req)
+	if err != nil && ctx.Err() == nil {
+		e.svc.Logger.WarnContext(ctx, "dispatch_request_check_failed", slog.String("request_id", req.ID), slog.Any("error", err))
+	}
+	return err == nil && ready
+}
+
 // fillPoolWarm keeps the warm count of a profile of a kind without
 // BindsAtDispatch in each runner pool that its WarmPooler lists. Every
 // request is covered when it runs, so a pool's runners in CREATING,
@@ -242,7 +257,17 @@ func (e *Engine) expire(ctx context.Context, orgID string) error {
 		return err
 	}
 	for _, id := range ids {
-		err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
+		req, err := e.GetRequest(ctx, e.svc.DB.Pool, orgID, id)
+		if err != nil {
+			return err
+		}
+		if req.State != reqQueued {
+			continue
+		}
+		// Give the source a chance to confirm loss before recording expiry.
+		// An uncertain check still leaves the queue deadline in force.
+		e.checkDispatch(ctx, e.adapters[req.Kind], req)
+		err = e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
 			r, err := e.LockRequest(ctx, tx, id)
 			if err != nil {
 				return err

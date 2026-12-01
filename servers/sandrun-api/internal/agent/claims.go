@@ -638,9 +638,31 @@ func canceledBeforeStart(req *work.Request) bool {
 	return req.StartTime == nil && req.EndReason == sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER
 }
 
+// ClaimOwnership is the vendor's current ownership of a queued claim.
+type ClaimOwnership uint8
+
+const (
+	// ClaimOwnershipUnknown includes pending entries that can be reclaimed.
+	ClaimOwnershipUnknown ClaimOwnership = iota
+	ClaimOwnershipHeld
+	ClaimOwnershipLost
+)
+
+// checkQueuedClaim uses the same lock and transaction as a delivered loss.
+// A queued claim is ready for dispatch only after the vendor confirms it.
+func (h *Hub) checkQueuedClaim(ctx context.Context, c *Claim, check func(context.Context, *Claim) (ClaimOwnership, error)) (bool, error) {
+	var ownership ClaimOwnership
+	err := h.lost(ctx, c, func(ctx context.Context) (bool, error) {
+		var err error
+		ownership, err = check(ctx, c)
+		return ownership == ClaimOwnershipLost, err
+	}, true)
+	return ownership == ClaimOwnershipHeld && err == nil, err
+}
+
 // lost settles the observed claim after the vendor confirms loss. Only a
 // request still queued under the dispatch lock ends with CANCELED_BY_SOURCE.
-func (h *Hub) lost(ctx context.Context, observed *Claim, confirm func(context.Context) (bool, error)) error {
+func (h *Hub) lost(ctx context.Context, observed *Claim, confirm func(context.Context) (bool, error), queuedOnly bool) error {
 	orgID, vendor, vendorRequestID := observed.OrganizationID, observed.Vendor, observed.VendorRequestID
 	unlock, err := h.lockVendorRequest(ctx, vendorRequestKey{orgID, vendor, vendorRequestID})
 	if err != nil {
@@ -668,6 +690,9 @@ func (h *Hub) lost(ctx context.Context, observed *Claim, confirm func(context.Co
 		}
 		if err != nil {
 			return err
+		}
+		if queuedOnly && req.State != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+			return nil
 		}
 		if err := h.setClaimState(ctx, tx, req.ID, ClaimHeld, ClaimReleased); err != nil {
 			return err
