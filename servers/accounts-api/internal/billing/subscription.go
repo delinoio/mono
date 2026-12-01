@@ -645,10 +645,10 @@ func (s *Service) CloseAccount(ctx context.Context, tx pgx.Tx, observations *TxO
 // commits). Paddle itself is the durable record of the earlier attempt; no
 // local marker is needed.
 //
-// A 2xx answer alone is no confirmation: it must carry the subscription of
-// the account with the Paddle status `canceled`. An empty entity, another
-// subscription or another status fails the deletion with unavailable, and the
-// caller changes no local row.
+// A successful cancellation response must carry the stored subscription ID
+// and status `canceled`. A lookup after rejection must carry the same ID and
+// a known status. An inconclusive response returns unavailable before local
+// changes. A lookup that confirms a non-canceled status preserves the rejection.
 func (s *Service) cancelSubscriptionNow(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, sub Subscription, now time.Time) error {
 	entity, err := s.paddle.CancelSubscription(ctx, sub.PaddleSubscriptionID, paddle.EffectiveImmediately)
 	switch outcome := paddle.Classify(err); outcome {
@@ -670,7 +670,15 @@ func (s *Service) cancelSubscriptionNow(ctx context.Context, tx pgx.Tx, observat
 					slog.String("paddle_error_code", paddle.ErrorCode(getErr)))
 				return unavailable("the payment provider is unavailable; try again later")
 			}
-			if current.ID == sub.PaddleSubscriptionID && current.Status == paddle.SubscriptionStatusCanceled {
+			status, known := mapPaddleStatus(current.Status)
+			if current.ID != sub.PaddleSubscriptionID || !known {
+				s.logger.WarnContext(ctx, "billing_paddle_cancel_unconfirmed",
+					slog.String("operation", "get_subscription"),
+					slog.String("billing_account_id", acct.ID),
+					slog.String("paddle_subscription_id", sub.PaddleSubscriptionID))
+				return unavailable("the payment provider is unavailable; try again later")
+			}
+			if status == SubscriptionCanceled {
 				if err := s.confirmSubscriptionCanceled(ctx, tx, acct, sub, current, now, "get_subscription"); err != nil {
 					return err
 				}
@@ -717,11 +725,11 @@ func (s *Service) confirmSubscriptionCanceled(ctx context.Context, tx pgx.Tx, ac
 // Paddle no longer knows counts as closed, like a missing subscription. A
 // rejection prompts a lookup. A 404 with Paddle's not_found code or a matching
 // canceled transaction confirms closure. An ambiguous 404 returns unavailable.
-// If the lookup returns a transaction without confirming closure, deletion fails
-// with failed_precondition. If the payment completed meanwhile, a retry
-// cancels the subscription once the webhook arrives. Other lookup errors
-// return unavailable. The caller returns any error before it changes local
-// rows, so the checkout record stays.
+// A matching transaction with a known non-canceled status preserves the
+// rejection. If the payment completed meanwhile, a retry cancels the
+// subscription once the webhook arrives. Other lookup errors and inconclusive
+// responses return unavailable. The caller changes local rows only after
+// closure succeeds.
 func (s *Service) closePendingCheckout(ctx context.Context, accountID, transactionID string) error {
 	entity, err := s.paddle.CancelTransaction(ctx, transactionID)
 	outcome := paddle.Classify(err)
@@ -745,7 +753,13 @@ func (s *Service) closePendingCheckout(ctx context.Context, accountID, transacti
 				slog.String("paddle_transaction_id", transactionID),
 				slog.String("paddle_error_code", paddle.ErrorCode(getErr)))
 			return unavailable("the payment provider is unavailable; try again later")
-		case current.ID == transactionID && current.Status == paddle.TransactionStatusCanceled:
+		case current.ID != transactionID || !isKnownCheckoutStatus(current.Status):
+			s.logger.WarnContext(ctx, "billing_paddle_cancel_unconfirmed",
+				slog.String("operation", "get_checkout_transaction"),
+				slog.String("billing_account_id", accountID),
+				slog.String("paddle_transaction_id", transactionID))
+			return unavailable("the payment provider is unavailable; try again later")
+		case current.Status == paddle.TransactionStatusCanceled:
 			s.logger.InfoContext(ctx, "billing_checkout_transaction_already_canceled",
 				slog.String("billing_account_id", accountID),
 				slog.String("paddle_transaction_id", transactionID))
@@ -778,6 +792,17 @@ func (s *Service) closePendingCheckout(ctx context.Context, accountID, transacti
 			slog.String("paddle_error_code", paddle.ErrorCode(err)),
 			slog.Any("error", err))
 		return paddleError(err, "cancellation")
+	}
+}
+
+func isKnownCheckoutStatus(status string) bool {
+	switch status {
+	case paddle.TransactionStatusDraft, paddle.TransactionStatusReady, paddle.TransactionStatusBilled,
+		paddle.TransactionStatusPaid, paddle.TransactionStatusCompleted, paddle.TransactionStatusCanceled,
+		paddle.TransactionStatusPastDue:
+		return true
+	default:
+		return false
 	}
 }
 
