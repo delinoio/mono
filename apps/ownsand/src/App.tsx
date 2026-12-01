@@ -24,6 +24,7 @@ import {
   SIGN_IN_NOT_CONFIGURED,
   useAuth,
 } from "./auth.tsx";
+import { LanguageSelectionProvider } from "./components/language-select.tsx";
 import { OrgShell, PublicTopBar, TopBar } from "./components/shell.tsx";
 import {
   PageHeader,
@@ -122,7 +123,9 @@ export function Console({
     <ApiProviders config={config} transport={transport} queryClient={client}>
       <RouterProvider onNavigate={clearInvitationOnLeave}>
         <Toasts />
-        <Routes config={config} />
+        <LanguageSelectionProvider>
+          <Routes config={config} />
+        </LanguageSelectionProvider>
       </RouterProvider>
     </ApiProviders>
   );
