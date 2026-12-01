@@ -6,11 +6,15 @@
 # as root after it writes the Caddyfile; it can run again at any time:
 #
 #   start-caddy.sh <image> <provisioning-root> <network>
+#   start-caddy.sh --check-routes-before-restart <provisioning-root>
 #
 # Arguments:
 #   image   Caddy image reference pinned by digest.
 #   root    provisioning root; `<root>/caddy` is mounted as /etc/caddy.
 #   network Docker network that the container joins.
+#
+# With --check-routes-before-restart, check a running container against the
+# Caddyfile that it would read on restart. The caller holds the proxy lock.
 #
 # Create Caddy with the pinned image and the `local` log driver. Recreate
 # an existing container if its image or log driver differs. Recreation
@@ -46,21 +50,27 @@ if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) ))
   echo "error: start-caddy.sh needs Bash 4.4 or newer, not $BASH_VERSION." >&2
   exit 2
 fi
-if (( $# != 3 )); then
-  echo "usage: start-caddy.sh <image> <provisioning-root> <network>" >&2
+check_before_restart=false
+if [[ "${1:-}" == --check-routes-before-restart ]] && (( $# == 2 )); then
+  check_before_restart=true
+  root="$2"
+elif (( $# == 3 )) && [[ "$1" != --check-routes-before-restart ]]; then
+  caddy_image="$1"
+  root="$2"
+  network="$3"
+else
+  echo "usage: start-caddy.sh <image> <provisioning-root> <network> or start-caddy.sh --check-routes-before-restart <provisioning-root>" >&2
   exit 2
 fi
 
-caddy_image="$1"
-root="$2"
-network="$3"
 # The network and bind mounts belong to the VPS's system daemon.
 unset DOCKER_CONTEXT
 docker_command=(docker --host unix:///var/run/docker.sock)
 logs_command="DOCKER_CONTEXT= ${docker_command[*]} logs caddy"
 ready_timeout="${START_CADDY_READY_TIMEOUT:-30}"
 ready_interval="${START_CADDY_READY_INTERVAL:-1}"
-if [[ ! "$ready_timeout" =~ ^[0-9]+$ ]] || [[ ! "$ready_interval" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+if [[ "$check_before_restart" == false ]] &&
+  { [[ ! "$ready_timeout" =~ ^[0-9]+$ ]] || [[ ! "$ready_interval" =~ ^[0-9]+(\.[0-9]+)?$ ]]; }; then
   echo "error: START_CADDY_READY_TIMEOUT and START_CADDY_READY_INTERVAL must be numbers of seconds." >&2
   exit 2
 fi
@@ -150,11 +160,28 @@ import sys
 from pathlib import Path
 
 
+def upstream_protocol(proxy):
+    transport = proxy.get("transport", {"protocol": "http"})
+    if (
+        not isinstance(transport, dict)
+        or transport.get("protocol") != "http"
+        or transport.keys() - {"protocol", "versions"}
+    ):
+        raise ValueError
+    versions = transport.get("versions", [])
+    if not isinstance(versions, list) or any(
+        version not in ("1.1", "2", "h2c") for version in versions
+    ):
+        raise ValueError
+    # For plaintext upstreams, Caddy uses HTTP/1.1 unless h2c is enabled.
+    return "h2c" if "h2c" in versions else "http"
+
+
 def service_routes(config):
     # Provisioning imports the site form written by vps-deploy.sh: one site
     # per service, whose host matcher lists every hostname of the service. The
     # adapter emits no HTTP app when there are no sites. Each hostname maps
-    # to the upstream of its site.
+    # to the address and protocol of its upstream.
     servers = config.get("apps", {}).get("http", {}).get("servers", {})
     sites = {}
     for server in servers.values():
@@ -189,13 +216,14 @@ def service_routes(config):
                     or not re.fullmatch(r"[a-z0-9-]+:[0-9]+", dial)
                 ):
                     raise ValueError
+                protocol = upstream_protocol(proxy)
             except (KeyError, TypeError, ValueError, AttributeError):
                 subject = f" for {', '.join(hostnames)}" if hostnames else ""
                 raise ValueError(f"unrecognized service route{subject}") from None
             for hostname in hostnames:
                 if hostname in sites:
                     raise ValueError(f"more than one service route for {hostname}")
-                sites[hostname] = dial
+                sites[hostname] = (dial, protocol)
     return sites
 
 
@@ -251,7 +279,7 @@ check_running_proxy() (
     return 1
   fi
   etag="$(compare_service_routes "$work/candidate.json" "$work/live")" || return 1
-  if [[ "$action" == replace ]]; then return 0; fi
+  if [[ "$action" != reload ]]; then return 0; fi
 
   # Load the exact bytes that passed comparison, with the tag from that snapshot.
   if ! status="$(proxy_admin "$proxy" yes --header "If-Match: $etag" \
@@ -277,7 +305,18 @@ check_running_proxy() (
 
 # List by exact name to distinguish an absent container from an inspect
 # failure. Keep the ID so removal targets only the container we inspected.
-if ! current_id="$("${docker_command[@]}" container ls --all --no-trunc --filter 'name=^/caddy$' --format '{{.ID}}')"; then
+docker_lookup=("${docker_command[@]}")
+if [[ "$check_before_restart" == true ]]; then
+  docker_lookup=(timeout --signal=KILL 25s "${docker_command[@]}")
+fi
+if ! current_id="$("${docker_lookup[@]}" container ls --all --no-trunc --filter 'name=^/caddy$' --format '{{.ID}}')"; then
+  # A first provisioning can start with an installed but stopped daemon.
+  # Require both an inactive unit and an absent managed configuration.
+  if [[ "$check_before_restart" == true && ! -e "$root/caddy" && ! -L "$root/caddy" ]] &&
+    active_state="$(systemctl show --property=ActiveState --value docker.service)" &&
+    [[ "$active_state" == inactive ]]; then
+    exit 0
+  fi
   echo "error: cannot look up the caddy container." >&2
   exit 1
 fi
@@ -285,7 +324,7 @@ current_image=""
 running=""
 current_log_driver=""
 if [[ -n "$current_id" ]]; then
-  if ! settings="$("${docker_command[@]}" container inspect --format '{{.Config.Image}}|{{.State.Running}}|{{.HostConfig.LogConfig.Type}}' "$current_id")"; then
+  if ! settings="$("${docker_lookup[@]}" container inspect --format '{{.Config.Image}}|{{.State.Running}}|{{.HostConfig.LogConfig.Type}}' "$current_id")"; then
     echo "error: cannot inspect the settings of the caddy container." >&2
     exit 1
   fi
@@ -299,6 +338,13 @@ if [[ -n "$current_id" ]]; then
   current_image="${BASH_REMATCH[1]}"
   running="${BASH_REMATCH[2]}"
   current_log_driver="${BASH_REMATCH[3]}"
+fi
+
+if [[ "$check_before_restart" == true ]]; then
+  if [[ "$running" == true ]]; then
+    check_running_proxy "$current_id" restart
+  fi
+  exit 0
 fi
 
 if [[ "$current_image" != "$caddy_image" || "$current_log_driver" != "local" ]]; then

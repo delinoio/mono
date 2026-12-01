@@ -3767,11 +3767,12 @@ case "$1" in
         exit 1
       fi
       { [[ -z "$sites" ]] || printf '%s\\n' "$sites"; } |
-        jq -Rn --arg email "\${STUB_CADDY_EMAIL:-}" '{apps: {
+        jq -Rn --arg email "\${STUB_CADDY_EMAIL:-}" --argjson transport "\${STUB_CADDY_TRANSPORT:-null}" '{apps: {
           tls: {automation: {policies: [{issuers: [{email: $email}]}]}},
           http: {servers: {srv0: {routes: [inputs | split(" ") |
           {match: [{host: (.[0] | split(","))}], handle: [{handler: "subroute",
-            routes: [{handle: [{handler: "reverse_proxy", upstreams: [{dial: .[1]}]}]}]}]}]}}}}}'
+            routes: [{handle: [{handler: "reverse_proxy", upstreams: [{dial: .[1]}]} +
+              (if $transport == null then {} else {transport: $transport} end)]}]}]}]}}}}}'
     elif [[ "$*" == *'%{http_code}'*'%header{etag}'* ]]; then
       case "\${STUB_CADDY_READ:-}" in
         unavailable) exit 1 ;;
@@ -7535,6 +7536,9 @@ function provisionFixture(
     endpoint,
     networkMissing = false,
     daemonDown = false,
+    useLogHelpers = false,
+    activeState = "active",
+    liveReadFails = false,
   } = {},
 ) {
   const dir = scratch(t);
@@ -7567,6 +7571,9 @@ function provisionFixture(
     "flock",
     "mkdir",
     "touch",
+    ...(useLogHelpers
+      ? ["cat", "cp", "mktemp", "python3", "rm", "timeout"]
+      : []),
   ]) {
     const executable = execFileSync(
       "sh",
@@ -7593,13 +7600,36 @@ if [[ "\${DOCKER_CONTEXT:-}" || "$1" != --host || "$2" != "${systemDockerHost}" 
   exit 0
 fi
 shift 2
-if [[ "$PROVISION_DAEMON_DOWN" == true ]]; then
+if [[ "$PROVISION_DAEMON_DOWN" == true && ! -f daemon-restarted ]]; then
   echo "Cannot connect to the system Docker daemon" >&2
   exit 1
 fi
 if [[ "$*" == "network inspect delino" && "$PROVISION_NETWORK_MISSING" == true ]]; then
   exit 1
 fi
+${
+  useLogHelpers
+    ? `
+case "$1 $2" in
+  'info --format') cat driver ;;
+  'container ls') if [[ -f active-caddy.json ]]; then echo caddy-id; fi ;;
+  'container inspect') echo 'fixture-image|true|local' ;;
+  'exec caddy-id')
+    ${requireProxyLock}
+    case "$3" in
+      caddy) cat candidate-caddy.json ;;
+      curl)
+        [[ "$PROVISION_LIVE_READ_FAILS" == false ]] || exit 1
+        cat active-caddy.json
+        printf '\\n200\\n"/config/ abcd"'
+        ;;
+      *) exit 2 ;;
+    esac
+    ;;
+esac
+`
+    : ""
+}
 `,
     systemctl: `
 printf 'systemctl %s\\n' "$*" >> calls
@@ -7607,6 +7637,13 @@ case "$*" in
   'show --property=LoadState --value docker.service')
     printf '%s\\n' "$(< load-state)"
     exit "$PROVISION_QUERY_STATUS"
+    ;;
+  'show --property=ActiveState --value docker.service') echo "$PROVISION_ACTIVE_STATE" ;;
+  'restart docker')
+    ${requireProxyLock}
+    printf 'local\\n' > driver
+    touch daemon-restarted
+    if [[ -f active-caddy.json ]]; then cp candidate-caddy.json active-caddy.json; fi
     ;;
   'enable --now docker') ${requireProxyLock} ;;
   *) exit 2 ;;
@@ -7637,12 +7674,14 @@ fi
     "configure-docker-logs.sh": `
 printf 'configure-docker-logs.sh %s\\n' "$*" >> calls
 ${requireProxyLock}
+${useLogHelpers ? 'exec bash ./apply-docker-logs.sh "$@"' : ""}
 route="$PROVISION_FIXTURE_ROOT/caddy/sites/api.caddy"
 if [[ -f "$route" ]]; then
   printf '%s\\n' "$(< "$route")" > route-seen-by-log-setup
 fi
 `,
     "start-caddy.sh": `
+${useLogHelpers ? 'if [[ "$1" == --check-routes-before-restart ]]; then exec bash ./check-caddy.sh "$@"; fi' : ""}
 echo start-caddy.sh >> calls
 [[ -f "$2/caddy/Caddyfile" ]] || exit 1
 ${requireProxyLock}
@@ -7652,6 +7691,16 @@ touch "$2/caddy-started"
     writeFileSync(join(dir, name), `#!/usr/bin/env bash\n${body}\n`, {
       mode: 0o755,
     });
+  }
+  if (useLogHelpers) {
+    copyFileSync(
+      join(root, "scripts/vps/configure-docker-logs.sh"),
+      join(dir, "apply-docker-logs.sh"),
+    );
+    copyFileSync(
+      join(root, "scripts/vps/start-caddy.sh"),
+      join(dir, "check-caddy.sh"),
+    );
   }
   const readCalls = (path) =>
     readFileSync(path, "utf8").trim().split("\n").filter(Boolean);
@@ -7680,6 +7729,8 @@ touch "$2/caddy-started"
           PROVISION_APT_STATUS: String(aptStatus),
           PROVISION_NETWORK_MISSING: String(networkMissing),
           PROVISION_DAEMON_DOWN: String(daemonDown),
+          PROVISION_ACTIVE_STATE: activeState,
+          PROVISION_LIVE_READ_FAILS: String(liveReadFails),
           VPS_PROXY_LOCK_TIMEOUT: "0",
           ...env,
         },
@@ -7714,8 +7765,8 @@ const installDockerEngine = [
   "apt-get update",
   "apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin",
 ];
-const configureDockerAndCaddy = [
-  "configure-docker-logs.sh ./daemon.json",
+const configureDockerAndCaddy = (fixture) => [
+  `configure-docker-logs.sh ./daemon.json ${fixture.dir}`,
   "systemctl enable --now docker",
   "start-caddy.sh",
 ];
@@ -7765,13 +7816,13 @@ test(
     assert.deepEqual(first.calls, [
       queryDockerUnit,
       ...installDockerEngine,
-      ...configureDockerAndCaddy,
+      ...configureDockerAndCaddy(fixture),
     ]);
     const second = fixture.run();
     assert.equal(second.status, 0, second.stderr);
     assert.deepEqual(second.calls, [
       queryDockerUnit,
-      ...configureDockerAndCaddy,
+      ...configureDockerAndCaddy(fixture),
     ]);
   },
 );
@@ -7780,11 +7831,12 @@ test(
   "provision reaches log setup and startup with a loaded but stopped Docker unit",
   { skip: skipProvision },
   (t) => {
-    const result = provisionFixture(t).run();
+    const fixture = provisionFixture(t);
+    const result = fixture.run();
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(result.calls, [
       queryDockerUnit,
-      ...configureDockerAndCaddy,
+      ...configureDockerAndCaddy(fixture),
     ]);
   },
 );
@@ -7793,11 +7845,12 @@ test(
   "provision installs Engine when the Docker CLI is absent",
   { skip: skipProvision },
   (t) => {
-    const result = provisionFixture(t, { cli: false }).run();
+    const fixture = provisionFixture(t, { cli: false });
+    const result = fixture.run();
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(result.calls, [
       ...installDockerEngine,
-      ...configureDockerAndCaddy,
+      ...configureDockerAndCaddy(fixture),
     ]);
   },
 );
@@ -7839,6 +7892,171 @@ test(
 );
 
 test(
+  "provision checks the live Caddy address and protocol before restarting Docker",
+  {
+    skip:
+      skipProvision ||
+      deadlineSkipReason() ||
+      (!hasPython && "python3 is not installed"),
+  },
+  (t) => {
+    const hostname = "api.example.com";
+    const config = (dial, transport) =>
+      JSON.stringify({
+        apps: {
+          http: {
+            servers: {
+              srv0: {
+                routes: [
+                  {
+                    match: [{ host: [hostname] }],
+                    handle: [
+                      {
+                        handler: "subroute",
+                        routes: [
+                          {
+                            handle: [
+                              {
+                                handler: "reverse_proxy",
+                                upstreams: [{ dial }],
+                                transport,
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        },
+      });
+    const live = config("api-old:8080", {
+      protocol: "http",
+      versions: ["h2c"],
+    });
+    for (const {
+      candidate,
+      driver = "json-file",
+      onDisk = "json-file",
+      liveReadFails = false,
+      diagnostic,
+    } of [
+      {
+        candidate: config("api-pending:8080", {
+          protocol: "http",
+          versions: ["h2c"],
+        }),
+        diagnostic: /would change the Caddy route for api\.example\.com/,
+      },
+      {
+        candidate: config("api-old:8080"),
+        onDisk: "local",
+        diagnostic: /would change the Caddy route for api\.example\.com/,
+      },
+      {
+        candidate: live,
+        liveReadFails: true,
+        diagnostic: /could not read the live Caddy configuration and tag/,
+      },
+      { candidate: live },
+      { candidate: live, onDisk: "local" },
+      {
+        candidate: live,
+        onDisk: "local",
+        driver: "local",
+        liveReadFails: true,
+      },
+    ]) {
+      const fixture = provisionFixture(t, {
+        useLogHelpers: true,
+        liveReadFails,
+      });
+      mkdirSync(dirname(fixture.route), { recursive: true });
+      mkdirSync(dirname(fixture.lock), { recursive: true });
+      const daemonConfig = join(fixture.dir, "daemon.json");
+      const originalDaemon = `{ "log-driver": "${onDisk}" }\n`;
+      writeFileSync(daemonConfig, originalDaemon);
+      writeFileSync(join(fixture.dir, "driver"), `${driver}\n`);
+      writeFileSync(join(fixture.dir, "candidate-caddy.json"), candidate);
+      const recovery = new Map([
+        [fixture.route, "# pending site\n"],
+        [`${fixture.route}.previous`, "# previous site\n"],
+        [join(fixture.dir, "state", "api.current"), "active image\n"],
+        [join(fixture.dir, "active-caddy.json"), live],
+      ]);
+      for (const [path, content] of recovery) writeFileSync(path, content);
+      writeFileSync(fixture.caddyfile, "# original Caddyfile\n");
+
+      const result = fixture.run();
+      if (diagnostic) {
+        assert.equal(result.status, 1, result.stderr);
+        assert.match(result.stderr, diagnostic);
+        assert.equal(fixture.helperRan(), false);
+        assert.ok(!result.calls.includes("systemctl restart docker"));
+        assert.equal(readFileSync(daemonConfig, "utf8"), originalDaemon);
+        assert.equal(
+          readFileSync(fixture.caddyfile, "utf8"),
+          "# original Caddyfile\n",
+        );
+      } else {
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(fixture.helperRan(), true);
+        assert.equal(
+          result.calls.includes("systemctl restart docker"),
+          driver !== "local",
+        );
+        assert.match(
+          readFileSync(fixture.caddyfile, "utf8"),
+          /email test@example\.com/,
+        );
+        assert.equal(
+          JSON.parse(readFileSync(daemonConfig, "utf8"))["log-driver"],
+          "local",
+        );
+      }
+      assert.equal(result.dockerCalls.includes(caddyRead), driver !== "local");
+      for (const [path, content] of recovery) {
+        assert.equal(readFileSync(path, "utf8"), content);
+      }
+    }
+  },
+);
+
+test(
+  "provision permits a first restart when Docker has no managed proxy",
+  {
+    skip:
+      skipProvision ||
+      deadlineSkipReason() ||
+      (!hasPython && "python3 is not installed"),
+  },
+  (t) => {
+    for (const options of [
+      {},
+      { daemonDown: true, activeState: "inactive" },
+      { daemonDown: true, activeState: "active" },
+    ]) {
+      const fixture = provisionFixture(t, { useLogHelpers: true, ...options });
+      const result = fixture.run();
+      const permitted = options.activeState !== "active";
+      assert.equal(result.status, permitted ? 0 : 1, result.stderr);
+      assert.equal(
+        result.calls.includes("systemctl restart docker"),
+        permitted,
+      );
+      assert.equal(fixture.helperRan(), permitted);
+      if (!permitted) {
+        assert.match(result.stderr, /cannot look up the caddy container/);
+        assert.equal(existsSync(join(fixture.dir, "daemon.json")), false);
+      }
+    }
+  },
+);
+
+test(
   "provision holds the proxy lock through start-caddy and preserves its inode",
   { skip: skipProvision },
   (t) => {
@@ -7851,7 +8069,7 @@ test(
     assert.equal(second.status, 0, second.stderr);
     assert.deepEqual(second.calls, [
       queryDockerUnit,
-      ...configureDockerAndCaddy,
+      ...configureDockerAndCaddy(fixture),
     ]);
     assert.equal(statSync(fixture.lock).ino, ino);
   },
@@ -7890,7 +8108,7 @@ test(
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(fixture.calls(), [
       queryDockerUnit,
-      ...configureDockerAndCaddy,
+      ...configureDockerAndCaddy(fixture),
     ]);
     assert.equal(
       readFileSync(fixture.routeSeenByLogSetup, "utf8"),
@@ -8386,6 +8604,67 @@ test(
 );
 
 test(
+  "start-caddy preserves the effective upstream protocol before reload and replacement",
+  { skip: skipVps },
+  (t) => {
+    const h2c = { protocol: "http", versions: ["h2c"] };
+    const explicitHttp = { protocol: "http", versions: ["1.1", "2"] };
+    const email = "updated@example.com";
+    for (const [liveTransport, diskTransport, allowed] of [
+      [h2c, undefined, false],
+      [undefined, h2c, false],
+      [h2c, h2c, true],
+      [undefined, explicitHttp, true],
+      [explicitHttp, undefined, true],
+    ]) {
+      for (const settings of [undefined, `${caddyImage}|true|json-file`]) {
+        const setup = setupVps(t, relayArgs);
+        const api = executeVps(setup, relayArgs);
+        assert.equal(api.status, 0, api.stderr);
+        const path = join(setup.dir, "active-caddy.json");
+        const config = JSON.parse(readFileSync(path, "utf8"));
+        const proxy =
+          config.apps.http.servers.srv0.routes[0].handle[0].routes[0].handle[0];
+        proxy.transport = liveTransport;
+        const live = JSON.stringify(config);
+        writeFileSync(path, live);
+
+        const result = reloadCaddyUnderLock(setup, {
+          STUB_CADDY_SETTINGS: settings,
+          STUB_CADDY_TRANSPORT: JSON.stringify(diskTransport),
+          STUB_CADDY_EMAIL: email,
+        });
+        assert.equal(result.status, allowed ? 0 : 1, result.stderr);
+        const calls = setup.calls();
+        if (!allowed) {
+          assert.match(
+            result.stderr,
+            /would change the Caddy route for api\.example\.com/,
+          );
+          assert.equal(calls.at(-1), caddyRead);
+          assert.equal(readFileSync(path, "utf8"), live);
+        } else if (settings) {
+          assert.ok(calls.includes(caddyRemove));
+        } else {
+          assert.match(
+            calls.at(-1),
+            /exec -i caddy-id .*If-Match: "\/config\/ [0-9a-f]+"/,
+          );
+          const next = JSON.parse(readFileSync(path, "utf8"));
+          assert.equal(
+            next.apps.tls.automation.policies[0].issuers[0].email,
+            email,
+          );
+          assert.deepEqual(next.apps.http.servers.srv0.routes[0].match, [
+            { host: ["api.example.com", "relay.example.com"] },
+          ]);
+        }
+      }
+    }
+  },
+);
+
+test(
   "start-caddy blocks a host name that a site file adds before it is live",
   { skip: skipVps },
   (t) => {
@@ -8470,6 +8749,13 @@ test(
       ],
       [
         active.replace('"reverse_proxy"', '"static_response"'),
+        /unrecognized service route for api\.example\.com/,
+      ],
+      [
+        active.replace(
+          '"upstreams":',
+          '"transport":{"protocol":"http","tls":{}},"upstreams":',
+        ),
         /unrecognized service route for api\.example\.com/,
       ],
       [

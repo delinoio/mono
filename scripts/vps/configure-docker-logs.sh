@@ -6,11 +6,13 @@
 # setting of the daemon configuration. `provision.sh` runs it as root; it can
 # run again at any time:
 #
-#   configure-docker-logs.sh [daemon-config-file]
+#   configure-docker-logs.sh [daemon-config-file [provisioning-root]]
 #
 # Argument:
 #   daemon-config-file  Docker daemon configuration; default
 #                       /etc/docker/daemon.json.
+#   provisioning-root  Check a running Caddy before any write or restart.
+#                      The caller holds the proxy lock.
 #
 # The script handles the configuration file in one of these ways:
 #   - The file is missing: create it with only the `log-driver` setting.
@@ -38,8 +40,8 @@ if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) ))
   echo "error: configure-docker-logs.sh needs Bash 4.4 or newer, not $BASH_VERSION." >&2
   exit 2
 fi
-if (( $# > 1 )); then
-  echo "usage: configure-docker-logs.sh [daemon-config-file]" >&2
+if (( $# > 2 )); then
+  echo "usage: configure-docker-logs.sh [daemon-config-file [provisioning-root]]" >&2
   exit 2
 fi
 if ! command -v python3 > /dev/null 2>&1; then
@@ -48,12 +50,16 @@ if ! command -v python3 > /dev/null 2>&1; then
 fi
 
 config="${1:-/etc/docker/daemon.json}"
+restart_guard=()
+if (( $# == 2 )); then
+  restart_guard=("$(dirname "${BASH_SOURCE[0]}")/start-caddy.sh" --check-routes-before-restart "$2")
+fi
 
 # Exit codes of the Python step: 0 = file already correct (nothing written),
 # 10 = file written, anything else = failure with a diagnostic on standard
 # error and the original file intact.
 status=0
-python3 - "$config" << 'PY' || status=$?
+python3 - "$config" "${restart_guard[@]}" << 'PY' || status=$?
 import json
 import os
 import re
@@ -63,6 +69,7 @@ import sys
 import tempfile
 
 path = sys.argv[1]
+restart_guard = sys.argv[2:]
 # Write next to the real file when the configuration is a symbolic link, so
 # the rename replaces the file and keeps the link.
 path = os.path.realpath(path)
@@ -163,6 +170,15 @@ if options is not None:
                 "Review log-opts before rerunning provisioning."
             )
 
+# Guard before publishing the change so a later daemon start cannot pick up
+# a configuration written by a provisioning run that rejected the routes.
+if restart_guard:
+    try:
+        if subprocess.run(restart_guard).returncode != 0:
+            sys.exit(1)
+    except OSError as error:
+        fail(f"could not run the Caddy route check: {error}")
+
 config["log-driver"] = "local"
 content = (json.dumps(config, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
@@ -217,6 +233,9 @@ case "$status" in
     if driver="$(active_log_driver 2>/dev/null)" && [[ "$driver" == local ]]; then
       echo "Docker already uses the local log driver; $config is unchanged."
       exit 0
+    fi
+    if (( ${#restart_guard[@]} )); then
+      "${restart_guard[@]}"
     fi
     echo "$config already sets the local log driver; restarting Docker to apply it."
     ;;
