@@ -101,6 +101,8 @@ type fakeRuntime struct {
 	// pauseErr and resumeErr, when set, make Pause and Resume fail.
 	pauseErr  error
 	resumeErr error
+	// beforePauseResume runs when a pause or resume reaches the runtime.
+	beforePauseResume func()
 	// pauseCalls and resumeCalls count the Pause and Resume calls that
 	// reached the fake, including failing ones.
 	pauseCalls  int
@@ -175,6 +177,9 @@ func (r *fakeRuntime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntim
 	return v, nil
 }
 func (r *fakeRuntime) Pause(_ context.Context, vm vmruntime.VM) error {
+	if r.beforePauseResume != nil {
+		r.beforePauseResume()
+	}
 	r.mu.Lock()
 	r.pauseCalls++
 	r.mu.Unlock()
@@ -187,6 +192,9 @@ func (r *fakeRuntime) Pause(_ context.Context, vm vmruntime.VM) error {
 	return nil
 }
 func (r *fakeRuntime) Resume(_ context.Context, vm vmruntime.VM) error {
+	if r.beforePauseResume != nil {
+		r.beforePauseResume()
+	}
 	r.mu.Lock()
 	r.resumeCalls++
 	r.mu.Unlock()
@@ -3947,6 +3955,84 @@ func TestPauseRecordSaveYieldsToNewerTransition(t *testing.T) {
 	e.m.Tick(ctx, false)
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("stat after terminal acknowledgement and tick = %v; want no record", err)
+	}
+}
+
+func TestPauseResumeYieldsToClaimedMaxTTL(t *testing.T) {
+	t.Parallel()
+	const maxTTL = 2 * time.Hour
+	for _, name := range []string{"pause", "resume"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			id := e.create(maxTTL, maxTTL).GetSandboxId()
+			pause := func() (*ownsandv1.SandboxStateEntry, error) {
+				return e.m.Pause(t.Context(), &ownsandv1.PauseSandboxCommand{SandboxId: id})
+			}
+			move := pause
+			if name == "resume" {
+				if entry, err := pause(); err != nil || entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+					t.Fatalf("initial pause = %v, %v, want PAUSED", entry, err)
+				}
+				move = func() (*ownsandv1.SandboxStateEntry, error) {
+					return e.m.Resume(t.Context(), &ownsandv1.ResumeSandboxCommand{SandboxId: id})
+				}
+			}
+			updatesBefore := e.out.count()
+			before := e.m.StateEntry(id).GetRevision().GetCounter()
+			entered, released, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(released) })
+			e.rt.beforePauseResume = sync.OnceFunc(func() {
+				close(entered)
+				<-released
+			})
+			t.Cleanup(func() {
+				release()
+				<-done
+			})
+			var entry *ownsandv1.SandboxStateEntry
+			var err error
+			e.clk.Advance(maxTTL - time.Second)
+			go func() {
+				defer close(done)
+				entry, err = move()
+			}()
+			select {
+			case <-entered:
+			case <-time.After(waitStateTimeout):
+				t.Fatal("command did not reach the runtime")
+			}
+			e.clk.Advance(time.Second)
+			e.m.Tick(t.Context(), false)
+			release()
+			<-done
+			var commandErr *CommandError
+			if entry != nil || !errors.As(err, &commandErr) || commandErr.Code != ownsandv1.ErrorCode_ERROR_CODE_ABORTED {
+				t.Errorf("command after TTL claim = %v, %v, want no entry and ABORTED", entry, err)
+			}
+
+			waitState(t, e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
+			e.m.Close() // Wait for the expiry worker to send the terminal update.
+			e.out.mu.Lock()
+			defer e.out.mu.Unlock()
+			updates := e.out.entries[updatesBefore:]
+			if len(updates) != 2 {
+				t.Fatalf("updates after TTL claim = %v, want only DELETING and DELETED", updates)
+			}
+			for i, want := range []ownsandv1.SandboxState{
+				ownsandv1.SandboxState_SANDBOX_STATE_DELETING,
+				ownsandv1.SandboxState_SANDBOX_STATE_DELETED,
+			} {
+				got := updates[i]
+				revision := before + uint64(i) + 1
+				if got.GetState() != want || got.GetRevision().GetCounter() != revision {
+					t.Errorf("update after TTL claim = %v, want revision %d with %v", got, revision, want)
+				}
+			}
+			if reason := updates[1].GetEndReason(); reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED {
+				t.Errorf("terminal update reason = %v, want MAX_TTL_EXPIRED", reason)
+			}
+		})
 	}
 }
 

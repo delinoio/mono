@@ -1288,7 +1288,7 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 		// A record kept live for a pending restart cleanup has no VM.
 		m.mu.Unlock()
 		return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox VM is not available")
-	case !m.canRetryPauseResumeSaveLocked(sb, m.now()):
+	case !m.canPublishPauseResumeLocked(sb, m.now()):
 		m.mu.Unlock()
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox is ending or no longer live")
 	case state == to && !uncertain:
@@ -1327,7 +1327,7 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 		cancel()
 	}
 	updated, err := m.updateIf(sb, func() bool {
-		return !uncertain || m.canRetryPauseResumeSaveLocked(sb, m.now())
+		return m.canPublishPauseResumeLocked(sb, m.now())
 	}, func(r *Record) {
 		r.State = to
 		if !pause {
@@ -1352,9 +1352,9 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 	return updated, err
 }
 
-// canRetryPauseResumeSaveLocked checks that the current record still owns a
+// canPublishPauseResumeLocked checks that the current record still owns a
 // live sandbox and that no end or device removal has taken precedence.
-func (m *Manager) canRetryPauseResumeSaveLocked(sb *sandbox, now time.Time) bool {
+func (m *Manager) canPublishPauseResumeLocked(sb *sandbox, now time.Time) bool {
 	return !m.closed && !m.removing && !sb.ending && !sb.vmExitPending &&
 		m.sandboxes[sb.rec.SandboxID] == sb &&
 		sb.rec.endReasonAt(now) == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED
@@ -1524,7 +1524,7 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 			snapshotPauses = append(snapshotPauses, sb)
 			continue
 		}
-		if sb.pauseResumeSavePending && m.canRetryPauseResumeSaveLocked(sb, now) {
+		if sb.pauseResumeSavePending && m.canPublishPauseResumeLocked(sb, now) {
 			if err := m.saveCurrentRecordLocked(sb); err != nil {
 				m.logger.Warn("retry pause or resume record save failed", "sandbox_id", sb.rec.SandboxID, "revision", sb.rec.Revision, "error", err)
 			}
@@ -1826,7 +1826,7 @@ func (m *Manager) AckSandboxUpdate(ack *ownsandv1.SandboxUpdateAck) {
 		m.dropLocked(ack.GetSandboxId())
 		return
 	}
-	if sb.pauseResumeSavePending && !m.canRetryPauseResumeSaveLocked(sb, m.now()) {
+	if sb.pauseResumeSavePending && !m.canPublishPauseResumeLocked(sb, m.now()) {
 		return
 	}
 	if err := m.saveCurrentRecordLocked(sb); err != nil {
