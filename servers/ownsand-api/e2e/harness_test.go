@@ -753,6 +753,9 @@ func (s *stack) startAPI(env []string) {
 			// (exec keeps the last value of a duplicate key). A fixture
 			// that needs metrics can set its own METRICS_ADDR in env.
 			"METRICS_ADDR=",
+			// An empty relay origin makes SDK clients use this fixture's
+			// API endpoint. A fixture can override it in env.
+			"RELAY_ORIGIN=",
 			// Disable inherited snapshot storage. Export fixtures supply
 			// their fake store settings in env.
 			"R2_ENDPOINT=",
