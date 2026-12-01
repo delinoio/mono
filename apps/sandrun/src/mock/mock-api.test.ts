@@ -21,7 +21,10 @@ import {
 import {
   AgentVendor,
   ApiKeyState,
+  GuestOs,
   InvitationState,
+  NetworkMode,
+  Priority,
   RequestEndReason,
   RequestState,
   ResourcesSchema,
@@ -38,7 +41,10 @@ import {
 import { MemberService } from "@delino/sandrun-protos/v1/member_pb";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
 import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
-import { RunnerProfileService } from "@delino/sandrun-protos/v1/runner_profile_pb";
+import {
+  type RunnerProfile,
+  RunnerProfileService,
+} from "@delino/sandrun-protos/v1/runner_profile_pb";
 import {
   type Request,
   type Runner,
@@ -1523,6 +1529,292 @@ test.each([
 
     expect(await profiles.getRunnerProfile(linuxProfile)).toEqual(before);
     expect(await audit.listAuditEvents(auditRequest)).toEqual(auditsBefore);
+  },
+);
+
+const profileOrganization = { organizationId: MOCK_IDS.acme };
+const validProfileInput = {
+  name: "new-profile",
+  guestOs: GuestOs.LINUX,
+  source: { case: "baseImage", value: GuestOs.LINUX },
+  resources: seededResources,
+  networkMode: NetworkMode.OUTBOUND,
+  idleTtl: durationFromMs(60_000),
+  maxTtl: durationFromMs(600_000),
+  maxQueueWait: durationFromMs(60_000),
+} as const;
+
+const templateSource = {
+  case: "ownsandTemplateId",
+  value: "0193a000-0000-7000-8000-0000000000ca",
+} as const;
+
+test.each([
+  { guestOs: GuestOs.LINUX, valid: "/work", next: "/next", invalid: "work" },
+  { guestOs: GuestOs.MACOS, valid: "/work", next: "/next", invalid: "work" },
+  {
+    guestOs: GuestOs.WINDOWS,
+    valid: "C:\\work",
+    next: "D:\\next",
+    invalid: "C:work",
+  },
+  {
+    guestOs: GuestOs.WINDOWS,
+    valid: "C:\\work",
+    next: "D:\\next",
+    invalid: "C:\\work\\nUl.tar.gz",
+  },
+])(
+  "rejects workspace $invalid on create and update for guest OS $guestOs",
+  async ({ guestOs, valid, next, invalid }) => {
+    const transport = createMockTransport();
+    const profiles = createClient(RunnerProfileService, transport);
+    const audit = createClient(AuditService, transport);
+    const input = {
+      ...validProfileInput,
+      workloadKind: WorkloadKind.DEV_SESSION,
+      guestOs,
+      source:
+        guestOs === GuestOs.WINDOWS
+          ? templateSource
+          : ({ case: "baseImage", value: guestOs } as const),
+    };
+    const before = structuredClone(
+      await profiles.listRunnerProfiles(profileOrganization),
+    );
+    const auditBefore = structuredClone(
+      await audit.listAuditEvents(profileOrganization),
+    );
+
+    await expect(
+      profiles.createRunnerProfile({
+        ...profileOrganization,
+        profile: { ...input, workspacePath: invalid },
+      }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+    expect(await profiles.listRunnerProfiles(profileOrganization)).toEqual(
+      before,
+    );
+    expect(await audit.listAuditEvents(profileOrganization)).toEqual(
+      auditBefore,
+    );
+
+    const { profile } = await profiles.createRunnerProfile({
+      ...profileOrganization,
+      profile: { ...input, workspacePath: valid },
+    });
+    expect(profile?.workspacePath).toBe(valid);
+
+    const id = {
+      ...profileOrganization,
+      runnerProfileId: profile!.runnerProfileId,
+    };
+    const stored = structuredClone(await profiles.getRunnerProfile(id));
+    const auditAfterCreate = structuredClone(
+      await audit.listAuditEvents(profileOrganization),
+    );
+    const update = { ...id, updateMask: { paths: ["workspace_path"] } };
+
+    await expect(
+      profiles.updateRunnerProfile({
+        ...update,
+        profile: { workspacePath: invalid },
+      }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+    expect(await profiles.getRunnerProfile(id)).toEqual(stored);
+    expect(await audit.listAuditEvents(profileOrganization)).toEqual(
+      auditAfterCreate,
+    );
+
+    await profiles.updateRunnerProfile({
+      ...update,
+      profile: { workspacePath: next },
+    });
+    expect((await profiles.getRunnerProfile(id)).profile?.workspacePath).toBe(
+      next,
+    );
+  },
+);
+
+test.each([
+  { workloadKind: WorkloadKind.GITHUB_JOB, expected: Priority.HIGH },
+  { workloadKind: WorkloadKind.DEV_SESSION, expected: Priority.NORMAL },
+  { workloadKind: WorkloadKind.AGENT_SESSION, expected: Priority.NORMAL },
+])(
+  "defaults priority on create for workload $workloadKind",
+  async ({ workloadKind, expected }) => {
+    const profiles = createClient(RunnerProfileService, createMockTransport());
+    for (const priority of [undefined, Priority.UNSPECIFIED]) {
+      const { profile } = await profiles.createRunnerProfile({
+        ...profileOrganization,
+        profile: {
+          ...validProfileInput,
+          name:
+            priority === undefined
+              ? "omitted-priority"
+              : "unspecified-priority",
+          workloadKind,
+          workspacePath:
+            workloadKind === WorkloadKind.DEV_SESSION ? "/work" : "",
+          agentIntegrationId:
+            workloadKind === WorkloadKind.AGENT_SESSION
+              ? MOCK_IDS.claudeIntegration
+              : "",
+          priority,
+        },
+      });
+      expect(profile?.priority).toBe(expected);
+    }
+  },
+);
+
+test.each([Priority.HIGH, Priority.NORMAL, Priority.LOW])(
+  "saves explicit priority %s on create and update",
+  async (priority) => {
+    const profiles = createClient(RunnerProfileService, createMockTransport());
+    const { profile } = await profiles.createRunnerProfile({
+      ...profileOrganization,
+      profile: {
+        ...validProfileInput,
+        workloadKind: WorkloadKind.GITHUB_JOB,
+        priority,
+      },
+    });
+    expect(profile?.priority).toBe(priority);
+
+    await profiles.updateRunnerProfile({
+      ...linuxProfile,
+      profile: { priority },
+      updateMask: { paths: ["priority"] },
+    });
+    expect(
+      (await profiles.getRunnerProfile(linuxProfile)).profile?.priority,
+    ).toBe(priority);
+  },
+);
+
+test("rejects unsupported priorities without saving or auditing", async () => {
+  const transport = createMockTransport();
+  const profiles = createClient(RunnerProfileService, transport);
+  const audit = createClient(AuditService, transport);
+  const before = structuredClone(
+    await profiles.listRunnerProfiles(profileOrganization),
+  );
+  const auditBefore = structuredClone(
+    await audit.listAuditEvents(profileOrganization),
+  );
+  const unsupportedPriority = 99 as Priority;
+  const error = {
+    code: Code.InvalidArgument,
+    rawMessage: "invalid priority: must be HIGH, NORMAL or LOW",
+  };
+  await expect(
+    profiles.createRunnerProfile({
+      ...profileOrganization,
+      profile: {
+        ...validProfileInput,
+        workloadKind: WorkloadKind.GITHUB_JOB,
+        priority: unsupportedPriority,
+      },
+    }),
+  ).rejects.toMatchObject(error);
+  for (const priority of [unsupportedPriority, Priority.UNSPECIFIED]) {
+    await expect(
+      profiles.updateRunnerProfile({
+        ...linuxProfile,
+        profile: { priority },
+        updateMask: { paths: ["priority"] },
+      }),
+    ).rejects.toMatchObject(error);
+  }
+  expect(await profiles.listRunnerProfiles(profileOrganization)).toEqual(
+    before,
+  );
+  expect(await audit.listAuditEvents(profileOrganization)).toEqual(auditBefore);
+});
+
+const macBaseImage = { case: "baseImage", value: GuestOs.MACOS } as const;
+test.each([
+  { paths: ["base_image"], source: macBaseImage },
+  { paths: ["ownsand_template_id"], source: templateSource },
+  { paths: ["source"], source: macBaseImage },
+  { paths: ["source"], source: templateSource },
+  { paths: ["source", "base_image"], source: macBaseImage },
+  { paths: ["ownsand_template_id", "source"], source: templateSource },
+  { paths: ["base_image", "ownsand_template_id"], source: templateSource },
+])(
+  "applies source $source.case once with paths $paths",
+  async ({ paths, source }) => {
+    const transport = createMockTransport();
+    const profiles = createClient(RunnerProfileService, transport);
+    const audit = createClient(AuditService, transport);
+    const { profile: before } = structuredClone(
+      await profiles.getRunnerProfile(linuxProfile),
+    );
+    const auditBefore = structuredClone(
+      await audit.listAuditEvents(profileOrganization),
+    );
+
+    const { profile } = await profiles.updateRunnerProfile({
+      ...linuxProfile,
+      profile: { source, guestOs: GuestOs.MACOS },
+      updateMask: { paths: ["guest_os", ...paths] },
+    });
+
+    expect(profile).toEqual({
+      ...before,
+      guestOs: GuestOs.MACOS,
+      source,
+      updateTime: profile?.updateTime,
+    });
+    expect((await profiles.getRunnerProfile(linuxProfile)).profile).toEqual(
+      profile,
+    );
+    const after = await audit.listAuditEvents(profileOrganization);
+    const [updated, ...events] = after.events;
+    expect(updated).toMatchObject({
+      action: AuditAction.RUNNER_PROFILE_UPDATED,
+      targetId: linuxProfile.runnerProfileId,
+    });
+    expect({ ...after, events }).toEqual(auditBefore);
+  },
+);
+
+test.each<{ paths: string[]; source?: RunnerProfile["source"] }>([
+  { paths: ["base_image"], source: templateSource },
+  { paths: ["ownsand_template_id"], source: macBaseImage },
+  { paths: ["base_image", "source"], source: templateSource },
+  { paths: ["source", "ownsand_template_id"], source: macBaseImage },
+  { paths: ["base_image"] },
+  { paths: ["source", "ownsand_template_id"] },
+])(
+  "rejects source $source for paths $paths without saving or auditing",
+  async ({ paths, source }) => {
+    const transport = createMockTransport();
+    const profiles = createClient(RunnerProfileService, transport);
+    const audit = createClient(AuditService, transport);
+    const before = structuredClone(
+      await profiles.getRunnerProfile(linuxProfile),
+    );
+    const auditBefore = structuredClone(
+      await audit.listAuditEvents(profileOrganization),
+    );
+
+    await expect(
+      profiles.updateRunnerProfile({
+        ...linuxProfile,
+        profile: { source, name: "new-name", guestOs: GuestOs.MACOS },
+        updateMask: { paths: ["name", "guest_os", ...paths] },
+      }),
+    ).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage:
+        "invalid update_mask: source must select a named oneof member",
+    });
+    expect(await profiles.getRunnerProfile(linuxProfile)).toEqual(before);
+    expect(await audit.listAuditEvents(profileOrganization)).toEqual(
+      auditBefore,
+    );
   },
 );
 
