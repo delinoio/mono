@@ -92,7 +92,7 @@ func (l *logSink) serverStartedLog(name, addr string, position int) (string, boo
 
 // requireAPILogMessages is requireLogMessages for the control plane that runs
 // now. startAPI names the process api on the first attempt and api-attempt<N>
-// after a retry on new ports, and restartAPI names it api-restarted, so a test
+// after a retry on new ports, and restartAPI names it api-restarted<N>, so a test
 // must not pass a literal process name: it reads the log of s.api.
 func (s *stack) requireAPILogMessages(ctx context.Context, t *testing.T, msgs ...string) {
 	t.Helper()

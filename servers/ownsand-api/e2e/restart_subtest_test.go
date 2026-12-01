@@ -5,6 +5,7 @@ package e2e
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -30,6 +32,26 @@ func runRestartStandIn() {
 		fmt.Fprintln(os.Stderr, "replacement stderr")
 		time.Sleep(time.Minute)
 		os.Exit(0)
+	case "serve":
+		ln, err := net.Listen("tcp", os.Getenv("ADDR"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("{\"msg\":\"server_started\",\"addr\":%q}\n", ln.Addr().String())
+		_ = http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		os.Exit(1)
+	case "wait-for-probes":
+		// This process has no listener. Let the foreign server hold it
+		// alive until the first health response has been checked.
+		client := &http.Client{Timeout: 10 * time.Second}
+		resp, err := client.Get("http://" + os.Getenv("ADDR") + "/wait")
+		if err == nil {
+			resp.Body.Close()
+		}
+		os.Exit(0)
 	}
 }
 
@@ -47,6 +69,45 @@ func copyRestartStandIn(t *testing.T, dir, name string) {
 		name += ".exe"
 	}
 	writeExecutable(t, filepath.Join(dir, name), binary, 0o700)
+}
+
+func restartWithForeignListener(t *testing.T, s *stack) {
+	t.Helper()
+	addr := freeTCPPort(t)
+	s.apiURL = "http://" + addr
+	s.apiEnv = []string{"ADDR=" + addr, envRestartStandIn + "=serve"}
+	s.restartAPI(t)
+	s.killAPI(t)
+
+	// Leave the first replacement's server_started record in the log.
+	// The foreign listener answers 200 while the next replacement is alive.
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var probes atomic.Int32
+	release := make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/wait", func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+			w.WriteHeader(http.StatusOK)
+		case <-r.Context().Done():
+		}
+	})
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		// The poller starts each request after checking the previous response.
+		// Release the child after the poller rejects a foreign 200.
+		if probes.Add(1) == 2 {
+			close(release)
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	srv := &http.Server{Handler: mux}
+	t.Cleanup(func() { _ = srv.Close() })
+	go func() { _ = srv.Serve(ln) }()
+	s.apiEnv[1] = envRestartStandIn + "=wait-for-probes"
+	s.restartAPI(t)
 }
 
 func TestLifecycleHyperVRestartDiagnostics(t *testing.T) {
@@ -83,6 +144,8 @@ func TestLifecycleHyperVRestartDiagnostics(t *testing.T) {
 				s.apiURL = srv.URL
 				s.apiEnv = []string{envRestartStandIn + "=exit"}
 				s.restartAPI(t)
+			case "api-stale-readiness":
+				restartWithForeignListener(t, s)
 			}
 		}, func(t *testing.T) {
 			if scenario == "agent-launch" {
@@ -128,12 +191,17 @@ func TestLifecycleHyperVRestartDiagnostics(t *testing.T) {
 		},
 		{
 			name: "api-launch", scenario: "api-launch", dir: emptyBins,
-			failed: apiCase, diagnostic: "start api-restarted: " + missingAPI.Error(),
+			failed: apiCase, diagnostic: "start api-restarted1: " + missingAPI.Error(),
 			skipCases: []string{agentCase, removalCase}, skipReason: apiSkip,
 		},
 		{
 			name: "api-readiness", scenario: "api-readiness", dir: apiBins,
 			failed: apiCase, diagnostic: "the restarted control plane did not become healthy: the process exited before it became healthy",
+			skipCases: []string{agentCase, removalCase}, skipReason: apiSkip,
+		},
+		{
+			name: "api-stale-readiness", scenario: "api-stale-readiness", dir: apiBins,
+			failed: apiCase, diagnostic: "answered 200 before the process reported that it owns the listener",
 			skipCases: []string{agentCase, removalCase}, skipReason: apiSkip,
 		},
 		{
