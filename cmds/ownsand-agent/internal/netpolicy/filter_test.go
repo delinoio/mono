@@ -3,12 +3,102 @@
 package netpolicy
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/netip"
+	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 )
+
+func TestCollectInterfacePrefixesReturnsAddressReadError(t *testing.T) {
+	t.Parallel()
+	ifaces := []net.Interface{{Name: "first"}, {Name: "excluded"}, {Name: "unreadable"}}
+	readErr := errors.New("address lookup failed")
+	var reads []string
+	prefixes, err := collectInterfacePrefixes(ifaces, func(iface *net.Interface) ([]net.Addr, error) {
+		reads = append(reads, iface.Name)
+		if iface.Name == "unreadable" {
+			return nil, readErr
+		}
+		return []net.Addr{&net.IPNet{IP: net.IPv4(198, 51, 100, 7), Mask: net.CIDRMask(24, 32)}}, nil
+	}, func(name string) bool { return name == "excluded" })
+	if !errors.Is(err, readErr) || !strings.Contains(err.Error(), `interface "unreadable"`) || prefixes != nil {
+		t.Fatalf("collectInterfacePrefixes = %v, %v, want no prefixes and the named interface error", prefixes, err)
+	}
+	if !slices.Equal(reads, []string{"first", "unreadable"}) {
+		t.Fatalf("read addresses for %v, want only the included interfaces", reads)
+	}
+}
+
+func TestFilterRunRecoversFromInterfaceAddressReadFailures(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var logs bytes.Buffer
+		f := NewFilter(slog.New(slog.NewTextHandler(&logs, nil)))
+		ifaces := []net.Interface{{Name: "stable"}, {Name: "changing"}}
+		var changingAddress atomic.Pointer[net.IPNet]
+		f.SetRoutesForTest(func() ([]Route, []netip.Prefix, error) {
+			prefixes, err := collectInterfacePrefixes(ifaces, func(iface *net.Interface) ([]net.Addr, error) {
+				if iface.Name == "stable" {
+					return []net.Addr{&net.IPNet{IP: net.IPv4(192, 0, 2, 7), Mask: net.CIDRMask(24, 32)}}, nil
+				}
+				address := changingAddress.Load()
+				if address == nil {
+					return nil, errors.New("address lookup failed")
+				}
+				return []net.Addr{address}, nil
+			}, nil)
+			return nil, prefixes, err
+		})
+		oldDestination := netip.MustParseAddr("198.51.100.8")
+		newDestination := netip.MustParseAddr("203.0.113.8")
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			f.Run(ctx)
+		}()
+		synctest.Wait()
+		if f.Allows(oldDestination) || f.Allows(newDestination) {
+			t.Fatal("the first failed refresh opened the filter")
+		}
+
+		changingAddress.Store(&net.IPNet{IP: net.IPv4(198, 51, 100, 7), Mask: net.CIDRMask(24, 32)})
+		time.Sleep(RefreshInterval)
+		synctest.Wait()
+		if f.Allows(oldDestination) || !f.Allows(newDestination) {
+			t.Fatal("the first successful refresh did not apply the current prefixes")
+		}
+
+		changingAddress.Store(nil)
+		time.Sleep(RefreshInterval)
+		synctest.Wait()
+		if f.Allows(oldDestination) || !f.Allows(newDestination) {
+			t.Fatal("a failed periodic refresh replaced the last complete snapshot")
+		}
+		changingAddress.Store(&net.IPNet{IP: net.IPv4(203, 0, 113, 7), Mask: net.CIDRMask(24, 32)})
+		time.Sleep(RefreshInterval)
+		synctest.Wait()
+		if !f.Allows(oldDestination) || f.Allows(newDestination) {
+			t.Fatal("the next successful refresh did not replace the previous snapshot")
+		}
+		cancel()
+		<-done
+		if strings.Count(logs.String(), "network policy filter refresh failed") != 2 ||
+			strings.Count(logs.String(), `interface \"changing\": address lookup failed`) != 2 {
+			t.Fatalf("expected diagnostics for both failed reads, got %s", &logs)
+		}
+	})
+}
 
 func TestFilter(t *testing.T) {
 	f := NewFilter(slog.New(slog.NewTextHandler(io.Discard, nil)))

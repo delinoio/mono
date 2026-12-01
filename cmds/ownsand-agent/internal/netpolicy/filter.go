@@ -4,6 +4,7 @@ package netpolicy
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -17,19 +18,26 @@ import (
 // interface, address and route changes.
 const RefreshInterval = 30 * time.Second
 
-// InterfacePrefixes returns the masked prefixes of the addresses of every
-// host interface whose name skip does not reject.
+// InterfacePrefixes returns the address prefixes of every host interface
+// whose name skip does not reject. It returns no prefixes if a read fails.
 func InterfacePrefixes(skip func(name string) bool) ([]netip.Prefix, error) {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return nil, err
 	}
+	return collectInterfacePrefixes(ifaces, (*net.Interface).Addrs, skip)
+}
+
+func collectInterfacePrefixes(ifaces []net.Interface, readAddrs func(*net.Interface) ([]net.Addr, error), skip func(string) bool) ([]netip.Prefix, error) {
 	var out []netip.Prefix
 	for _, iface := range ifaces {
 		if skip != nil && skip(iface.Name) {
 			continue
 		}
-		addrs, _ := iface.Addrs()
+		addrs, err := readAddrs(&iface)
+		if err != nil {
+			return nil, fmt.Errorf("netpolicy: read addresses for interface %q: %w", iface.Name, err)
+		}
 		for _, a := range addrs {
 			if ipn, ok := a.(*net.IPNet); ok {
 				if p, err := netip.ParsePrefix(ipn.String()); err == nil {
