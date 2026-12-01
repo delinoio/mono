@@ -437,10 +437,11 @@ func (a *Agent) waiterCount() int {
 func TestRequestURLsReportsParentEnd(t *testing.T) {
 	canceledWithCause := errors.New("shutting down")
 	cases := []struct {
-		name    string
-		parent  func() (context.Context, context.CancelFunc)
-		wantIs  []error
-		wantNot []error
+		name     string
+		parent   func() (context.Context, context.CancelFunc)
+		wantSent int
+		wantIs   []error
+		wantNot  []error
 	}{
 		{
 			name: "canceled",
@@ -463,40 +464,70 @@ func TestRequestURLsReportsParentEnd(t *testing.T) {
 			wantNot: []error{errURLGrantTimeout},
 		},
 		{
-			name: "parent deadline before the grant timeout",
+			name: "already expired",
 			parent: func() (context.Context, context.CancelFunc) {
-				return context.WithTimeout(context.Background(), 20*time.Millisecond)
+				return context.WithDeadline(context.Background(), time.Now())
 			},
 			wantIs:  []error{context.DeadlineExceeded},
 			wantNot: []error{errURLGrantTimeout, context.Canceled},
 		},
+		{
+			name: "parent deadline before the grant timeout",
+			parent: func() (context.Context, context.CancelFunc) {
+				return context.WithTimeout(context.Background(), 20*time.Millisecond)
+			},
+			wantSent: 1,
+			wantIs:   []error{context.DeadlineExceeded},
+			wantNot:  []error{errURLGrantTimeout, context.Canceled},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			a, queue := newURLRequestAgent()
-			ctx, cancel := tc.parent()
-			defer cancel()
-			_, err := a.RequestURLs(ctx, "snap", ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_DOWNLOAD, []int32{1})
-			if err == nil {
-				t.Fatal("RequestURLs returned no error")
-			}
-			for _, want := range tc.wantIs {
-				if !errors.Is(err, want) {
-					t.Errorf("error %q does not wrap %v", err, want)
+			synctest.Test(t, func(t *testing.T) {
+				a, queue := newURLRequestAgent()
+				ctx, cancel := tc.parent()
+				defer cancel()
+				_, err := a.RequestURLs(ctx, "snap", ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_DOWNLOAD, []int32{1})
+				if err == nil {
+					t.Fatal("RequestURLs returned no error")
 				}
-			}
-			for _, not := range tc.wantNot {
-				if errors.Is(err, not) {
-					t.Errorf("error %q wraps %v", err, not)
+				for _, want := range tc.wantIs {
+					if !errors.Is(err, want) {
+						t.Errorf("error %q does not wrap %v", err, want)
+					}
 				}
-			}
-			if len(queue) != 1 {
-				t.Errorf("sent %d requests, want 1", len(queue))
-			}
-			if n := a.waiterCount(); n != 0 {
-				t.Errorf("%d URL waiters left behind", n)
-			}
+				for _, not := range tc.wantNot {
+					if errors.Is(err, not) {
+						t.Errorf("error %q wraps %v", err, not)
+					}
+				}
+				if len(queue) != tc.wantSent {
+					t.Errorf("sent %d requests, want %d", len(queue), tc.wantSent)
+				}
+				if n := a.waiterCount(); n != 0 {
+					t.Errorf("%d URL waiters left behind", n)
+				}
+			})
 		})
+	}
+}
+
+func TestRequestURLsPreservesCancellationOnQueueOverflow(t *testing.T) {
+	cause := errors.New("channel closed")
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	a, _ := newURLRequestAgent()
+	a.conn = newTestConn(1, func() { cancel(cause) })
+	if !a.conn.Send(heartbeatEnvelope()) {
+		t.Fatal("could not fill the channel queue")
+	}
+
+	urls, err := a.RequestURLs(ctx, "snap", ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_DOWNLOAD, []int32{1})
+	if urls != nil || !errors.Is(err, context.Canceled) || !errors.Is(err, cause) {
+		t.Fatalf("urls = %v, err = %v, want nil URLs and an error wrapping cancellation and its cause", urls, err)
+	}
+	if n := a.waiterCount(); n != 0 {
+		t.Errorf("%d URL waiters left behind", n)
 	}
 }
 
@@ -596,8 +627,9 @@ func TestRequestURLsGrantAndRejectionRemoveWaiter(t *testing.T) {
 
 func TestRequestURLsWithoutChannelRemovesWaiter(t *testing.T) {
 	a := &Agent{urlWaiters: map[string]chan *ownsandv1.SignedUrlGrant{}}
-	if _, err := a.RequestURLs(context.Background(), "snap", ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_DOWNLOAD, []int32{1}); err == nil {
-		t.Fatal("RequestURLs returned no error without a channel")
+	urls, err := a.RequestURLs(context.Background(), "snap", ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_DOWNLOAD, []int32{1})
+	if urls != nil || err == nil || err.Error() != "agent: no agent channel for signed URLs" {
+		t.Fatalf("urls = %v, err = %v, want nil URLs and the missing channel error", urls, err)
 	}
 	if n := a.waiterCount(); n != 0 {
 		t.Errorf("%d URL waiters left behind", n)
