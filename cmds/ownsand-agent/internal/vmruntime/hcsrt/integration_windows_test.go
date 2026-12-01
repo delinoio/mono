@@ -3,6 +3,7 @@
 package hcsrt_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -399,6 +400,7 @@ func testHyperVIntegration(t *testing.T, diskSizing bool) {
 			t.Fatalf("delete %v %v", en, err)
 		}
 	}
+	e.checkLegacySnapshotDiskSizing(snap, st)
 	// The inventory must succeed: a failed enumeration is not proof that no VM runs.
 	ids, err = rt.Running(context.Background())
 	if err != nil {
@@ -472,4 +474,58 @@ func (e *env) checkBaseDiskSizing(rt vmruntime.Runtime, rootfs, vmsDir string) {
 	if digest() != original {
 		e.t.Fatal("the base image changed")
 	}
+}
+
+func (e *env) checkLegacySnapshotDiskSizing(snap *ownsandv1.SnapshotStateEntry, st *store.Store) {
+	t := e.t
+	t.Helper()
+	ctx := t.Context()
+	snap = proto.CloneOf(snap)
+	snap.Resources.DiskGib = 1 // The captured fixed VHD has 2 GiB of guest capacity.
+	if _, err := e.m.AddImportedSnapshot(ctx, snap); err != nil {
+		t.Fatal(err)
+	}
+	snapshotDir, err := st.SnapshotDir(snap.GetSnapshotId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	recordPath := filepath.Join(snapshotDir, "record.json")
+	record, err := os.ReadFile(recordPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := createCommand(snap.GetSnapshotId(), 512, 1, snap.GetNetworkMode())
+	entry, err := e.m.Create(ctx, cmd)
+	var commandErr *sandboxes.CommandError
+	if !errors.As(err, &commandErr) || commandErr.Code != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION ||
+		entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_FAILED ||
+		entry.GetEndReason() != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED {
+		t.Fatalf("undersized restore: entry %v, error %v", entry, err)
+	}
+	if _, err := os.Stat(st.Path(store.VMsDir, cmd.GetSandboxId())); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("undersized restore left a VM directory: %v", err)
+	}
+	for _, size := range []int64{2, 3} {
+		cmd := createCommand(snap.GetSnapshotId(), 512, size, snap.GetNetworkMode())
+		entry, err := e.m.Create(ctx, cmd)
+		id := cmd.GetSandboxId()
+		if err != nil || entry.GetRestorePath() != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_DISK_COLD_BOOT {
+			t.Fatalf("%d GiB restore = %v, %v", size, entry, err)
+		}
+		if out, ex := e.exec(id, "/bin/cat", "/root/marker"); out != "state\n" || !execSucceeded(ex) {
+			t.Fatalf("%d GiB restore marker %q exited %v", size, out, ex)
+		}
+		if out, ex := e.exec(id, "/bin/cat", "/sys/block/sda/size"); !execSucceeded(ex) ||
+			strings.TrimSpace(out) != strconv.FormatInt(size<<21, 10) {
+			t.Fatalf("%d GiB restore disk sectors %q exited %v", size, out, ex)
+		}
+		if entry, err := e.m.Delete(ctx, &ownsandv1.DeleteSandboxCommand{SandboxId: id}); err != nil ||
+			entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
+			t.Fatalf("delete restored sandbox %v %v", entry, err)
+		}
+	}
+	if after, err := os.ReadFile(recordPath); err != nil || !bytes.Equal(after, record) {
+		t.Fatalf("snapshot record changed: %v", err)
+	}
+	t.Log("legacy fixed VHD rejected 1 GiB and restored at 2 and 3 GiB")
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -78,6 +79,19 @@ func (g restoreClockGuest) SetClock(ctx context.Context, _ *connect.Request[owns
 // unchanged. Launch 1 is the memory-state restore attempt; later launches
 // are cold boots, which the fake ends at PUT /vsock with an error, so that no
 // test waits for a guest helper.
+// readDiskMarker reads the test payload without reading the rest of the disk
+// after the cold-boot path grows it to the requested capacity.
+func readDiskMarker(path string) (string, error) {
+	disk, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer disk.Close()
+	marker := make([]byte, len(capturedDisk))
+	_, err = io.ReadFull(disk, marker)
+	return string(marker), err
+}
+
 func init() {
 	if os.Getenv(createAPIHelperEnv) != "1" {
 		return
@@ -101,11 +115,11 @@ func init() {
 	launch := strings.Count(string(prior), "launch ") + 1
 	note(fmt.Sprintf("launch %d pid %d", launch, os.Getpid()))
 	if loadMode == loadResumeAndDrop && launch > 1 {
-		disk, err := os.ReadFile(diskFile)
+		marker, err := readDiskMarker(diskFile)
 		if err != nil {
 			os.Exit(4)
 		}
-		note("fallback disk: " + string(disk))
+		note("fallback disk: " + marker)
 	}
 	l, err := net.Listen("unix", sock)
 	if err != nil {
@@ -222,13 +236,12 @@ func newCreateFixture(t *testing.T, loadMode string) *createFixture {
 	t.Setenv(createAPILoadEnv, loadMode)
 
 	snap := t.TempDir()
-	// The snapshot and the spec both request a disk of 0 GiB, so the sizes
-	// match (a memory-state restore needs equal sizes) and the cold boot has
-	// nothing to grow. A larger sparse disk would only slow the copy.
+	// A small fixture keeps copies fast. The recorded size matches the
+	// requested size so the runtime can exercise memory restore.
 	if err := os.WriteFile(filepath.Join(snap, snapDisk), []byte(capturedDisk), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	res := &ownsandv1.Resources{VcpuCount: 1, MemoryMib: 128}
+	res := &ownsandv1.Resources{VcpuCount: 1, MemoryMib: 128, DiskGib: 1}
 	vmsDir := t.TempDir()
 	r := bareRuntime(Options{Binary: bin, VMsDir: vmsDir})
 	logs := &syncBuffer{}
@@ -584,9 +597,9 @@ func TestCreateContextEndedAtFallbackLaunch(t *testing.T) {
 			f.r.launchProcess = func(ctx context.Context, cmd *exec.Cmd) error {
 				attempts++
 				if attempts == 2 {
-					disk, err := os.ReadFile(filepath.Join(cmd.Dir, diskFile))
-					if err != nil || string(disk) != capturedDisk {
-						t.Errorf("fallback working disk = %q, err = %v", disk, err)
+					marker, err := readDiskMarker(filepath.Join(cmd.Dir, diskFile))
+					if err != nil || marker != capturedDisk {
+						t.Errorf("fallback working disk marker = %q, err = %v", marker, err)
 					}
 					end()
 				}
@@ -765,4 +778,42 @@ func TestCreateFallbackCopyFailureReleasesVM(t *testing.T) {
 	}
 	requireProcessGone(t, f.firstPID(t))
 	requireReleased(t, f)
+}
+
+func TestCreateRejectsUndersizedSnapshotDisk(t *testing.T) {
+	for _, fallback := range []bool{false, true} {
+		name := "before memory restore"
+		if fallback {
+			name = "before fallback boot"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newCreateFixture(t, loadFail)
+			snapshotDisk := filepath.Join(f.spec.Snapshot.Dir, snapDisk)
+			extendDisk := sync.OnceFunc(func() {
+				if err := os.Truncate(snapshotDisk, 1<<30+1); err != nil {
+					t.Errorf("extend fixture disk: %v", err)
+				}
+			})
+			wantLaunches := 0
+			if fallback {
+				wantLaunches = 1
+				kill := f.r.signalGroup
+				f.r.signalGroup = func(pid int) error {
+					extendDisk()
+					return kill(pid)
+				}
+			} else {
+				extendDisk()
+			}
+			_, err := f.r.Create(t.Context(), f.spec)
+			if !errors.Is(err, vmruntime.ErrUnsupported) ||
+				!strings.Contains(err.Error(), "the snapshot disk requires 1073741825 bytes, but the request allocates 1073741824 bytes") {
+				t.Fatalf("create = %v, want capacity error", err)
+			}
+			if n := f.launches(t); n != wantLaunches {
+				t.Fatalf("firecracker launches = %d, want %d", n, wantLaunches)
+			}
+			requireReleased(t, f)
+		})
+	}
 }

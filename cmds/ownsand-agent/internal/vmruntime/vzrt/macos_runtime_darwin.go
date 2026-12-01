@@ -117,7 +117,7 @@ func (r *Runtime) createMacOS(ctx context.Context, spec vmruntime.Spec, ops vmCr
 		r.mu.Lock()
 		v.machineID = nil
 		r.mu.Unlock()
-		if err := copyMacOSSource(ctx, spec.Snapshot.Dir, spec.Dir, ops.copyFile); err != nil {
+		if err := copyMacOSSource(ctx, spec.Snapshot.Dir, spec, ops.copyFile); err != nil {
 			cleanup()
 			return nil, err
 		}

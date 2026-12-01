@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"os"
 	"time"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 )
 
 // Hyper-V attaches VHD and VHDX files only, and the host has no tool that
@@ -138,10 +140,10 @@ func parseVHDFooter(f []byte) (int64, error) {
 }
 
 // makeFixedVHD turns the disk image at path into a fixed VHD of at least
-// size bytes: it removes the footer that a VHD copy (a snapshot disk)
-// carries, grows the data to size (the guest grows its file system at
-// boot; a smaller size keeps the data), rounds it up to vhdAlign and
-// appends a new footer with a new unique ID. It returns the data size.
+// size bytes. For a snapshot disk, it validates the existing footer and
+// checks the guest capacity before removing the footer. It then grows the
+// data, rounds up to vhdAlign and writes a footer with a new unique ID.
+// It returns the data size.
 func makeFixedVHD(path string, size int64, hasFooter bool) (int64, error) {
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
@@ -167,6 +169,9 @@ func makeFixedVHD(path string, size int64, hasFooter bool) (int64, error) {
 		}
 		if n != data-vhdFooterSize {
 			return 0, fmt.Errorf("hcsrt: VHD footer size %d does not match the file size %d", n, data)
+		}
+		if err := vmruntime.CheckSnapshotDiskCapacity(n, size); err != nil {
+			return 0, err
 		}
 		data = n
 		if err := f.Truncate(data); err != nil {

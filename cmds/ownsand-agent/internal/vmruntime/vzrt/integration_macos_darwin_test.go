@@ -6,6 +6,7 @@ package vzrt_test
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"log/slog"
@@ -21,6 +22,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/gpt"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/ops"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/sandboxes"
@@ -322,6 +324,30 @@ func TestVirtualizationMacOSIntegration(t *testing.T) {
 		t.Fatalf("snapshot create with invalid native configuration: %v", err)
 	}
 	t.Log("invalid snapshot VM configuration rejected by Virtualization.framework")
+
+	e.checkLegacySnapshotDiskSizing(snap, 32, func(id string, size int64) {
+		if out, ex := e.exec(id, "/bin/cat", "/var/root/marker"); out != "state\n" || !execSucceeded(ex) {
+			t.Fatalf("%d GiB restore marker %q exited %v", size, out, ex)
+		}
+		disk, err := os.Open(e.st.Path(store.VMsDir, id, "disk.img"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer disk.Close()
+		if info, err := disk.Stat(); err != nil || info.Size() != size<<30 {
+			t.Fatalf("%d GiB restore disk size: %v, %v", size, info, err)
+		}
+		var backup [gpt.SectorSize]byte
+		lastLBA := (size<<30)/gpt.SectorSize - 1
+		if _, err := disk.ReadAt(backup[:], lastLBA*gpt.SectorSize); err != nil ||
+			string(backup[:8]) != "EFI PART" || binary.LittleEndian.Uint64(backup[24:32]) != uint64(lastLBA) {
+			t.Fatalf("%d GiB restore has no backup GPT at LBA %d: %v", size, lastLBA, err)
+		}
+	})
+	// Keep the original record for the remaining memory-fallback test.
+	if _, err := m.AddImportedSnapshot(t.Context(), snap); err != nil {
+		t.Fatal(err)
+	}
 
 	if snap.GetHasMemoryState() {
 		t.Log("restore after invalidating memory state")

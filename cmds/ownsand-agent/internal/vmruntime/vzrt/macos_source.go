@@ -60,7 +60,7 @@ func prepareMacOSSource(ctx context.Context, spec vmruntime.Spec, baseDir string
 		if err := os.MkdirAll(spec.Dir, 0o700); err != nil {
 			return nil, err
 		}
-		if err := copyMacOSSource(ctx, src, spec.Dir, copyFile); err != nil {
+		if err := copyMacOSSource(ctx, src, spec, copyFile); err != nil {
 			return nil, errors.Join(err, os.RemoveAll(spec.Dir))
 		}
 		return model, nil
@@ -86,11 +86,17 @@ func prepareMacOSSource(ctx context.Context, spec vmruntime.Spec, baseDir string
 	return model, err
 }
 
-func copyMacOSSource(ctx context.Context, src, dst string, copyFile func(context.Context, string, string) error) error {
-	if err := copyFile(ctx, filepath.Join(src, images.MacOSDisk), filepath.Join(dst, diskFile)); err != nil {
+func copyMacOSSource(ctx context.Context, src string, spec vmruntime.Spec, copyFile func(context.Context, string, string) error) error {
+	disk := filepath.Join(spec.Dir, diskFile)
+	if err := copyFile(ctx, filepath.Join(src, images.MacOSDisk), disk); err != nil {
 		return fmt.Errorf("vzrt: prepare disk: %w", err)
 	}
-	if err := copyFile(ctx, filepath.Join(src, images.MacOSAuxStorage), filepath.Join(dst, auxFile)); err != nil {
+	if spec.Snapshot != nil {
+		if err := vmruntime.CheckRawSnapshotDiskSize(disk, spec.Resources.GetDiskGib()<<30); err != nil {
+			return fmt.Errorf("vzrt: check copied disk: %w", err)
+		}
+	}
+	if err := copyFile(ctx, filepath.Join(src, images.MacOSAuxStorage), filepath.Join(spec.Dir, auxFile)); err != nil {
 		return fmt.Errorf("vzrt: prepare auxiliary storage: %w", err)
 	}
 	return nil

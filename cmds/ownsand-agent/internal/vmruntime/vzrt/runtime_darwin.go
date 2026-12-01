@@ -392,8 +392,13 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 		cleanup()
 		return nil, fmt.Errorf("vzrt: prepare disk: %w", err)
 	}
-	// The image builder can replace the rootfs between the source check and the copy.
-	if spec.Snapshot == nil {
+	if spec.Snapshot != nil {
+		if err := vmruntime.CheckRawSnapshotDiskSize(disk, diskBytes); err != nil {
+			cleanup()
+			return nil, fmt.Errorf("vzrt: check copied disk: %w", err)
+		}
+	} else {
+		// The image builder can replace the rootfs between the source check and the copy.
 		copiedDisk, err := os.Stat(disk)
 		if err != nil {
 			cleanup()
@@ -427,6 +432,10 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 		if err := ops.copyFile(ctx, src, disk); err != nil {
 			cleanup()
 			return nil, fmt.Errorf("vzrt: prepare disk: %w", err)
+		}
+		if err := vmruntime.CheckRawSnapshotDiskSize(disk, diskBytes); err != nil {
+			cleanup()
+			return nil, fmt.Errorf("vzrt: check fallback disk: %w", err)
 		}
 	}
 	if err := runCreateStep(ctx, func() error { return ops.growFile(disk, diskBytes) }); err != nil {
