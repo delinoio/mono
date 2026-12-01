@@ -380,11 +380,15 @@ func (c *Conn) enqueueFrame(ctx context.Context, of outFrame) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	// The connection can close while the token is available. Hold c.mu across
-	// the check and insertion so Close can discard the queue.
+	// Hold c.mu across the connection check and insertion so Close can
+	// discard the queue. The caller can also cancel while waiting for c.mu.
 	if c.ctx.Err() != nil {
 		<-c.slots
 		return ErrConnClosed
+	}
+	if err := ctx.Err(); err != nil {
+		<-c.slots
+		return err
 	}
 	// The token guarantees room: ordinary frames never exceed outboundQueue,
 	// and the queue also holds the reserved places of the finals.
