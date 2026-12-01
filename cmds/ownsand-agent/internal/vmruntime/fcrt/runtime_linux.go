@@ -334,9 +334,10 @@ func (v *vm) Dial(ctx context.Context) (net.Conn, error) {
 	}
 	// Read the acknowledgement byte by byte, so no byte of the stream is
 	// consumed.
+	const maxAckLineBytes = 64
 	var line []byte
 	b := make([]byte, 1)
-	for len(line) < 64 {
+	for len(line) < maxAckLineBytes {
 		if _, err := c.Read(b); err != nil {
 			return fail(fmt.Errorf("fcrt: vsock handshake: %w", err))
 		}
@@ -344,6 +345,9 @@ func (v *vm) Dial(ctx context.Context) (net.Conn, error) {
 			break
 		}
 		line = append(line, b[0])
+	}
+	if len(line) == maxAckLineBytes {
+		return fail(fmt.Errorf("fcrt: vsock handshake: acknowledgement missing newline within %d bytes", maxAckLineBytes))
 	}
 	if !bytes.HasPrefix(line, []byte("OK ")) {
 		return fail(errors.New("fcrt: vsock handshake refused"))
