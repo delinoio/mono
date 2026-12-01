@@ -12,6 +12,10 @@ import type {
 import { backoffMs } from "./backoff.ts";
 import { type Clock, systemClock } from "./clock.ts";
 import { isRetryableStreamError, SandRunError } from "./errors.ts";
+import {
+  type StreamCancellation,
+  withStreamCancellation,
+} from "./stream-cancellation.ts";
 import { UuidV7Generator } from "./uuidv7.ts";
 
 const HEALTHY_IDLE_STREAM_MS = 120_000;
@@ -134,8 +138,10 @@ export interface ExecHelperOptions {
  * - After it delivers a terminal event, it closes the active stream. If
  *   closing rejects on `next()` or `return()`, iteration still ends normally.
  * - Calling `return()` or breaking out of the loop before a terminal event
- *   closes the active stream. If closing fails and the signal has not
- *   aborted, the iterator rejects with that error and ends without reattaching.
+ *   closes the active stream, including during a pending read. If closing
+ *   fails and the caller's signal has not aborted, the iterator rejects with
+ *   that error and ends without reattaching.
+ *   The command keeps running in the guest.
  * - If the caller invokes `throw(value)` at a yielded event, the iterator
  *   closes and rejects with that value.
  * - Cancellation ends the iterator and stops following the command. The
@@ -145,13 +151,23 @@ export interface ExecHelperOptions {
  *   a command event before `AttachDevSessionExec` answers `not_found`,
  *   the iteration ends with the error of `ExecDevSession`.
  */
-export async function* execDevSession(
+export function execDevSession(
   devSessions: ExecCaller,
   input: ExecInput,
   options: ExecHelperOptions = {},
 ): AsyncGenerator<ExecEvent, void, undefined> {
-  const signal = input.signal;
-  if (signal?.aborted) {
+  return withStreamCancellation(input.signal, (cancellation) =>
+    execEvents(devSessions, input, options, cancellation),
+  );
+}
+
+async function* execEvents(
+  devSessions: ExecCaller,
+  input: ExecInput,
+  options: ExecHelperOptions,
+  { signal, read, wait }: StreamCancellation,
+): AsyncGenerator<ExecEvent, void, undefined> {
+  if (signal.aborted) {
     return;
   }
   const clock = options.clock ?? systemClock;
@@ -183,7 +199,7 @@ export async function* execDevSession(
         const first = event.value;
         if (first.stdoutOffset > stdoutOffset) {
           yield lost(OutputStream.Stdout, stdoutOffset, first.stdoutOffset);
-          if (signal?.aborted) {
+          if (signal.aborted) {
             return;
           }
           stdoutOffset = first.stdoutOffset;
@@ -208,7 +224,7 @@ export async function* execDevSession(
         }
         if (offset > expected) {
           yield lost(stream, expected, offset);
-          if (signal?.aborted) {
+          if (signal.aborted) {
             return;
           }
         }
@@ -255,7 +271,7 @@ export async function* execDevSession(
     yield outcome;
   }
 
-  for (let attempt = 0; signal?.aborted !== true; attempt++) {
+  for (let attempt = 0; !signal.aborted; attempt++) {
     const initialRequest =
       attempt === 0
         ? {
@@ -274,7 +290,6 @@ export async function* execDevSession(
     let failure: { cause: unknown } | undefined;
     let progressed = false;
     let idleSince: number | undefined;
-    let yieldingToConsumer = false;
     try {
       const stream: AsyncIterable<
         ExecDevSessionResponse | AttachDevSessionExecResponse
@@ -291,8 +306,11 @@ export async function* execDevSession(
               },
               { signal },
             );
-      for await (const message of stream) {
-        if (signal?.aborted) {
+      for await (const message of read(
+        stream,
+        () => terminalDelivered || input.signal?.aborted === true,
+      )) {
+        if (signal.aborted) {
           return;
         }
         const event = message.event?.event;
@@ -312,7 +330,6 @@ export async function* execDevSession(
         const previousStdoutOffset = stdoutOffset;
         const previousStderrOffset = stderrOffset;
         for (const output of handle(event)) {
-          yieldingToConsumer = true;
           try {
             yield output;
           } catch (error) {
@@ -320,15 +337,13 @@ export async function* execDevSession(
             consumerError = error;
             throw consumerThrow;
           }
-          // A consumer return skips this reset and closes the upstream iterator.
-          yieldingToConsumer = false;
         }
         progressed ||=
           terminalDelivered ||
           started !== wasStarted ||
           stdoutOffset !== previousStdoutOffset ||
           stderrOffset !== previousStderrOffset;
-        if (terminalDelivered || signal?.aborted) {
+        if (terminalDelivered || signal.aborted) {
           return;
         }
       }
@@ -337,11 +352,8 @@ export async function* execDevSession(
         throw consumerError;
       }
       // After the terminal event, the only upstream operation left is close.
-      if (terminalDelivered || signal?.aborted) {
+      if (terminalDelivered || signal.aborted) {
         return;
-      }
-      if (yieldingToConsumer) {
-        throw error;
       }
       if (
         attempt > 0 &&
@@ -360,7 +372,7 @@ export async function* execDevSession(
         execFailure = failure;
       }
     }
-    if (signal?.aborted) {
+    if (signal.aborted) {
       return;
     }
     if (
@@ -373,14 +385,14 @@ export async function* execDevSession(
     } else {
       failures = progressed ? 1 : failures + 1;
       try {
-        await clock.sleep(backoffMs(failures - 1), signal);
+        await wait(() => clock.sleep(backoffMs(failures - 1), signal));
       } catch (error) {
-        if (signal?.aborted) {
+        if (signal.aborted) {
           return;
         }
         throw error;
       }
-      if (signal?.aborted) {
+      if (signal.aborted) {
         return;
       }
     }

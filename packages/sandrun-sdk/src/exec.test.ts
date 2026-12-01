@@ -764,6 +764,87 @@ describe("exec helper", () => {
   );
 
   test.each([
+    { source: "initial", cleanupRejects: false },
+    { source: "attach", cleanupRejects: true },
+  ] as const)(
+    "closes an exec read pending on the $source stream (cleanup rejects: $cleanupRejects)",
+    { timeout: 5_000 },
+    async ({ source, cleanupRejects }) => {
+      const reading = Promise.withResolvers<void>();
+      const releaseRead = Promise.withResolvers<IteratorResult<never>>();
+      const releaseClose = Promise.withResolvers<void>();
+      const cleanupError = new ConnectError("close failed", Code.Unavailable);
+      const close = rs.fn(async () => {
+        await releaseClose.promise;
+        if (cleanupRejects) {
+          throw cleanupError;
+        }
+        return { done: true as const, value: undefined };
+      });
+      function stream<T>(first: T): AsyncIterable<T> {
+        return {
+          [Symbol.asyncIterator]() {
+            let started = false;
+            return {
+              async next() {
+                if (!started) {
+                  started = true;
+                  return { done: false, value: first };
+                }
+                reading.resolve();
+                return releaseRead.promise;
+              },
+              return: close,
+            };
+          },
+        };
+      }
+      const attach = rs.fn(() =>
+        stream(
+          create(AttachDevSessionExecResponseSchema, {
+            event: { event: started },
+          }),
+        ),
+      );
+      const clock = new RecordingClock();
+      const events = execDevSession(
+        {
+          execDevSession: () =>
+            source === "initial"
+              ? stream(response(started))
+              : (async function* () {})(),
+          attachDevSessionExec: attach,
+        },
+        execInput,
+        { clock },
+      );
+      if (source === "attach") {
+        expect((await events.next()).value?.kind).toBe(
+          ExecEventKind.Reattached,
+        );
+      }
+      expect((await events.next()).value?.kind).toBe(ExecEventKind.Started);
+      const sleeps = [...clock.sleeps];
+      const pending = events.next();
+      await reading.promise;
+      const stopped = events.return();
+      const done = { done: true, value: undefined };
+      expect(await pending).toEqual(done);
+      expect(close).toHaveBeenCalledTimes(1);
+      releaseClose.resolve();
+      if (cleanupRejects) {
+        await expect(stopped).rejects.toBe(cleanupError);
+      } else {
+        await expect(stopped).resolves.toEqual(done);
+      }
+      releaseRead.reject(new Error("late read failure"));
+      expect(await events.next()).toEqual(done);
+      expect(attach).toHaveBeenCalledTimes(source === "attach" ? 1 : 0);
+      expect(clock.sleeps).toEqual(sleeps);
+    },
+  );
+
+  test.each([
     { source: "initial", finish: "next" },
     { source: "initial", finish: "return" },
     { source: "attach", finish: "next" },

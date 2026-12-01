@@ -10,6 +10,10 @@ import type {
 import { backoffMs } from "./backoff.ts";
 import { type Clock, systemClock } from "./clock.ts";
 import { isRetryableStreamError } from "./errors.ts";
+import {
+  type StreamCancellation,
+  withStreamCancellation,
+} from "./stream-cancellation.ts";
 
 /** Kinds of the events of `watchQueue`. */
 export enum WatchQueueEventKind {
@@ -76,33 +80,42 @@ export interface WatchQueueOptions {
  * - Keepalive messages are not yielded.
  * - A status that is the server's answer (for example `permission_denied`
  *   or `not_found`) ends the iteration with that `ConnectError`.
- * - Calling `return()` or breaking out of the loop closes the active stream.
- *   If closing fails, the iterator rejects with that error and ends.
+ * - Calling `return()` or breaking out of the loop closes the active stream,
+ *   including during a pending read. If closing fails, the iterator rejects
+ *   with that error and ends.
  * - Calling `throw(value)` at a yielded event ends the iterator and rejects
  *   with that value, even if closing the stream fails.
  * - Aborting the signal closes the stream and ends the iteration without
  *   an error. The helper discards any buffered responses after abort.
  */
-export async function* watchQueue(
+export function watchQueue(
   work: WatchQueueCaller,
   options: WatchQueueOptions,
 ): AsyncGenerator<WatchQueueEvent, void, undefined> {
+  return withStreamCancellation(options.signal, (cancellation) =>
+    queueEvents(work, options, cancellation),
+  );
+}
+
+async function* queueEvents(
+  work: WatchQueueCaller,
+  options: WatchQueueOptions,
+  { signal, read, wait }: StreamCancellation,
+): AsyncGenerator<WatchQueueEvent, void, undefined> {
   const clock = options.clock ?? systemClock;
-  const signal = options.signal;
   const consumerThrow = Symbol("consumer throw");
   let failures = 0;
-  while (signal?.aborted !== true) {
+  while (!signal.aborted) {
     let cause: unknown;
     let consumerError: unknown;
-    let yieldingToConsumer = false;
     let snapshotComplete = false;
     try {
       const stream = work.watchQueue(
         { organizationId: options.organizationId },
         { signal },
       );
-      for await (const message of stream) {
-        if (signal?.aborted) {
+      for await (const message of read(stream)) {
+        if (signal.aborted) {
           return;
         }
         const event = message.event;
@@ -127,7 +140,6 @@ export async function* watchQueue(
             break;
         }
         if (output !== undefined) {
-          yieldingToConsumer = true;
           try {
             yield output;
           } catch (error) {
@@ -135,11 +147,9 @@ export async function* watchQueue(
             consumerError = error;
             throw consumerThrow;
           }
-          // A consumer return skips this reset and closes the upstream iterator.
-          yieldingToConsumer = false;
         }
         // The caller can abort while the generator is paused at a yield.
-        if (signal?.aborted) {
+        if (signal.aborted) {
           return;
         }
       }
@@ -147,10 +157,7 @@ export async function* watchQueue(
       if (error === consumerThrow) {
         throw consumerError;
       }
-      if (yieldingToConsumer) {
-        throw error;
-      }
-      if (signal?.aborted) {
+      if (signal.aborted) {
         return;
       }
       if (!isRetryableStreamError(error)) {
@@ -158,7 +165,7 @@ export async function* watchQueue(
       }
       cause = error;
     }
-    if (signal?.aborted) {
+    if (signal.aborted) {
       return;
     }
     if (!snapshotComplete) {
@@ -166,14 +173,14 @@ export async function* watchQueue(
     }
     const delayMs = backoffMs(failures - 1);
     try {
-      await clock.sleep(delayMs, signal);
+      await wait(() => clock.sleep(delayMs, signal));
     } catch (error) {
-      if (signal?.aborted) {
+      if (signal.aborted) {
         return;
       }
       throw error;
     }
-    if (signal?.aborted) {
+    if (signal.aborted) {
       return;
     }
     yield {
