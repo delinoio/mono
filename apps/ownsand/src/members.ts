@@ -85,10 +85,19 @@ export function useMembers(organizationId: string): MembersResult {
         }),
       );
       if (isTerminalError(state?.error)) return undefined;
-      // As in uniqueRows, the last occurrence wins when a member spans pages.
-      for (const page of state?.data?.pages.toReversed() ?? []) {
-        const member = page.members.findLast((row) => row.userId === userId);
-        if (member !== undefined) return member;
+      const cachedPages = state?.data?.pages;
+      if (cachedPages === undefined) return undefined;
+      // As in uniqueRows, the last occurrence wins across and within pages.
+      for (
+        let pageIndex = cachedPages.length - 1;
+        pageIndex >= 0;
+        pageIndex--
+      ) {
+        const { members } = cachedPages[pageIndex]!;
+        for (let rowIndex = members.length - 1; rowIndex >= 0; rowIndex--) {
+          const member = members[rowIndex]!;
+          if (member.userId === userId) return member;
+        }
       }
       return undefined;
     },

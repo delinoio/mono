@@ -83,7 +83,7 @@ export function MembersPage() {
   );
   const showUserId = (member: Member) =>
     member.displayName !== "" && collidingNames.has(member.displayName);
-  const removalName = (member: Member) =>
+  const memberActionName = (member: Member) =>
     showUserId(member)
       ? `${member.displayName} (${member.userId})`
       : displayName(member);
@@ -165,6 +165,9 @@ export function MembersPage() {
             <ul className="list" aria-label={t("members.list")}>
               {loaded.map((m) => {
                 const manageable = canManageMember(role, userId, m);
+                const showId = showUserId(m);
+                const name = displayName(m);
+                const roleLabel = t("members.roleOf", { name });
                 return (
                   <li
                     key={m.userId}
@@ -172,14 +175,14 @@ export function MembersPage() {
                   >
                     <div className="list-main">
                       <span className="list-title">
-                        {displayName(m)}
+                        {name}
                         {m.userId === userId ? (
                           <span className="muted">
                             {` ${t("members.you")}`}
                           </span>
                         ) : null}
                       </span>
-                      {showUserId(m) ? (
+                      {showId ? (
                         <span className="muted list-record-id">
                           <code>{m.userId}</code>
                         </span>
@@ -193,7 +196,20 @@ export function MembersPage() {
                     {manageable ? (
                       <div className="list-actions member-actions">
                         <Select
-                          label={t("members.roleOf", { name: displayName(m) })}
+                          label={
+                            showId ? (
+                              <>
+                                <span aria-hidden="true">{roleLabel}</span>
+                                <span className="member-role-accessible-name">
+                                  {t("members.roleOf", {
+                                    name: memberActionName(m),
+                                  })}
+                                </span>
+                              </>
+                            ) : (
+                              roleLabel
+                            )
+                          }
                           value={String(m.role)}
                           disabled={pendingRoleUserIds.includes(m.userId)}
                           onValueChange={async (v) => {
@@ -231,7 +247,7 @@ export function MembersPage() {
                           variant={ButtonVariant.Danger}
                           size={ButtonSize.Small}
                           aria-label={t("members.removeNamed", {
-                            name: removalName(m),
+                            name: memberActionName(m),
                           })}
                           onClick={() => setRemovingUserId(m.userId)}
                         >
@@ -256,7 +272,7 @@ export function MembersPage() {
         open={canRemove && !terminalMembersError}
         onOpenChange={(open) => !open && setRemovingUserId(undefined)}
         title={t("members.removeDialog.title", {
-          name: removing ? removalName(removing) : "",
+          name: removing ? memberActionName(removing) : "",
         })}
         description={t("members.removeDialog.description")}
         confirmLabel={t("members.removeDialog.confirm")}

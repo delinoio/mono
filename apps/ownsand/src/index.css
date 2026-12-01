@@ -307,6 +307,15 @@ h1[tabindex="-1"]:focus {
   overflow-wrap: anywhere;
 }
 
+.member-role-accessible-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .filters {
   display: flex;
   flex-wrap: wrap;
