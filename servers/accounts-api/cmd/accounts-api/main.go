@@ -75,9 +75,7 @@ func run(dispatchWorker workerDispatcher) (runErr error) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), telemetry.ShutdownTimeout)
 		defer cancel()
-		if err := tel.Shutdown(ctx); err != nil {
-			logger.Error("telemetry_shutdown_failed", slog.Any("error", err))
-		}
+		_ = tel.Shutdown(ctx)
 	}()
 
 	cfg, err := config.Load(os.LookupEnv)
