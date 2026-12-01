@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 const quoteMarker = /^ {0,3}> ?/u;
-const listMarker = /^ {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: {1,4}(?! )| |$)/u;
+const listMarker = /^ {0,3}([-+*]|[0-9]{1,9}[.)])(?: {1,4}(?! )| |$)/u;
 const thematicBreak = /^ {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})$/u;
+const atxHeading = /^ {0,3}(#{1,6})(?= |$)/u;
+const setextUnderline = /^ {0,3}(=+|-+) *$/u;
+const blankLine = /^ *$/u;
+const commentStart = /^ {0,3}<!--/u;
 const openingFence = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/u;
 const closingFence = /^ {0,3}(`{3,}|~{3,}) *$/u;
 
@@ -15,10 +19,37 @@ function expandTabs(line) {
   });
 }
 
-function fencedCodeRanges(text, bodyStart) {
-  const ranges = [];
+function openingContainer(content, inParagraph) {
+  const quote = content.match(quoteMarker);
+  if (quote) return { width: quote[0].length, indent: 0 };
+  if (thematicBreak.test(content)) return;
+  const list = content.match(listMarker);
+  if (!list) return;
+  const [prefix, marker] = list;
+  const empty = blankLine.test(content.slice(prefix.length));
+  if (
+    inParagraph &&
+    (empty || (/^[0-9]/u.test(marker) && !/^1[.)]$/u.test(marker)))
+  )
+    return;
+  return {
+    width: prefix.length,
+    indent: empty ? prefix.trimEnd().length + 1 : prefix.length,
+    empty,
+  };
+}
+
+function fenceMarker(content) {
+  const match = content.match(openingFence);
+  if (!match) return;
+  const [, marker, info] = match;
+  if (marker[0] !== "`" || !info.includes("`")) return marker;
+}
+
+function* markdownBlocks(text, bodyStart) {
   const containers = [];
-  let fence;
+  let emptyItemDepth;
+  let block;
 
   for (const { 0: rawLine, index } of text
     .slice(bodyStart)
@@ -28,117 +59,187 @@ function fencedCodeRanges(text, bodyStart) {
     const end = start + line.length;
     let content = expandTabs(line);
 
-    // A list continuation consumes its marker width. A block quote requires
-    // its marker on each line of a fence, even on blank code lines.
+    // List continuations consume their marker width. Quotes require a marker
+    // on each line of a code or comment block, even on blank lines.
     let depth = 0;
     for (const indent of containers) {
       if (indent === 0) {
         const quote = content.match(quoteMarker);
         if (!quote) break;
         content = content.slice(quote[0].length);
-      } else if (
-        content.startsWith(" ".repeat(indent)) ||
-        /^ *$/u.test(content)
-      ) {
-        content = content.slice(indent);
       } else {
-        break;
+        if (blankLine.test(content)) {
+          // A blank line after an empty list marker ends that item.
+          if (depth === emptyItemDepth) break;
+        } else if (!content.startsWith(" ".repeat(indent))) {
+          break;
+        }
+        content = content.slice(indent);
       }
       depth++;
     }
-    if (fence && depth < containers.length) {
-      ranges.push({ start: fence.start, end: fence.end, fenced: true });
-      fence = undefined;
-    }
-    containers.length = depth;
 
-    if (fence) {
-      fence.end = end;
+    emptyItemDepth = undefined;
+    const sameContainer = depth === containers.length;
+    const paragraph = block?.kind === "paragraph";
+    const inParagraph = paragraph && sameContainer;
+    const blank = blankLine.test(content);
+    const indented = content.startsWith("    ");
+    if (sameContainer && block?.kind === "fence") {
+      block.end = end;
       const closing = content.match(closingFence)?.[1];
       if (
-        closing?.[0] === fence.marker[0] &&
-        closing.length >= fence.marker.length
+        closing?.[0] === block.marker[0] &&
+        closing.length >= block.marker.length
       ) {
-        ranges.push({ start: fence.start, end, fenced: true });
-        fence = undefined;
+        yield block;
+        block = undefined;
       }
       continue;
     }
-
-    // An opening line can introduce new containers, for example "- > ```".
-    for (;;) {
-      const quote = content.match(quoteMarker);
-      if (quote) {
-        containers.push(0);
-        content = content.slice(quote[0].length);
-        continue;
-      }
-      if (thematicBreak.test(content)) break;
-      const list = content.match(listMarker);
-      if (!list) break;
-      const marker = list[0];
-      containers.push(marker.endsWith(" ") ? marker.length : marker.length + 1);
-      content = content.slice(marker.length);
+    if (sameContainer && block?.kind === "comment") {
+      if (content.includes("-->")) block = undefined;
+      continue;
+    }
+    if (
+      sameContainer &&
+      block?.kind === "indentedCode" &&
+      (blank || indented)
+    ) {
+      // Keep internal blank lines and leave trailing blanks outside the range.
+      if (!blank) block.end = end;
+      continue;
     }
 
-    const opening = content.match(openingFence);
-    if (opening) {
-      const [, marker, info] = opening;
-      if (marker[0] !== "`" || !info.includes("`"))
-        fence = { marker, start, end };
+    // An underline belongs to a paragraph only within the same container.
+    // It takes precedence over a list marker or thematic break there.
+    const underline = inParagraph && content.match(setextUnderline);
+    if (underline) {
+      yield { ...block, level: underline[1][0] === "=" ? 1 : 2 };
+      block = undefined;
+      continue;
     }
+
+    let container = openingContainer(content, inParagraph);
+    if (
+      paragraph &&
+      !blank &&
+      !container &&
+      !atxHeading.test(content) &&
+      !fenceMarker(content) &&
+      !commentStart.test(content) &&
+      !thematicBreak.test(content)
+    ) {
+      // A paragraph can continue on an indented line or without all of its
+      // container markers. Keep its original container for the next line.
+      block.end = end;
+      continue;
+    }
+
+    if (block && block.kind !== "comment") yield block;
+    block = undefined;
+    containers.length = depth;
+
+    // One line can introduce several containers, for example "- > ```".
+    while (container) {
+      if (container.empty) emptyItemDepth = containers.length;
+      containers.push(container.indent);
+      content = content.slice(container.width);
+      container = openingContainer(content, false);
+    }
+
+    if (blankLine.test(content) || thematicBreak.test(content)) continue;
+    if (content.startsWith("    ")) {
+      block = { kind: "indentedCode", start, end };
+      continue;
+    }
+    if (commentStart.test(content)) {
+      if (!content.includes("-->")) block = { kind: "comment" };
+      continue;
+    }
+    const marker = fenceMarker(content);
+    if (marker) {
+      block = { kind: "fence", marker, start, end };
+      continue;
+    }
+    const heading = content.match(atxHeading);
+    if (heading) {
+      yield { kind: "heading", level: heading[1].length, start, end };
+      continue;
+    }
+    block = { kind: "paragraph", start, end };
   }
-  if (fence) ranges.push({ start: fence.start, end: fence.end, fenced: true });
-  return ranges;
+  if (block && block.kind !== "comment") yield block;
 }
 
 function scanInlineCode(text, start, end, ranges) {
-  const paragraphs = text.slice(start, end).split(/(\r?\n[ \t]*\r?\n)/u);
-  for (const [paragraphIndex, paragraph] of paragraphs.entries()) {
-    if (paragraphIndex % 2 === 0) {
-      const runs = [...paragraph.matchAll(/`+/gu)];
-      const nextByLength = new Map();
-      const spans = new Array(runs.length);
-      for (let index = runs.length - 1; index >= 0; index--) {
-        const { 0: run, index: offset } = runs[index];
-        let escapeStart = offset;
-        while (paragraph[escapeStart - 1] === "\\") escapeStart--;
-        // Outside a span, a backslash escapes just the first backtick.
-        // Inside a span, the full run can close it even after a backslash.
-        const escaped = (offset - escapeStart) % 2;
-        const closeIndex = nextByLength.get(run.length - escaped);
-        if (closeIndex !== undefined)
-          spans[index] = { offset: offset + escaped, closeIndex };
-        nextByLength.set(run.length, index);
-      }
-      for (let index = 0; index < runs.length; index++) {
-        const span = spans[index];
-        if (!span) continue;
-        const { offset, closeIndex } = span;
-        const close = runs[closeIndex];
-        ranges.push({
-          start: start + offset,
-          end: start + close.index + close[0].length,
-          fenced: false,
-        });
-        index = closeIndex;
-      }
-    }
-    start += paragraph.length;
+  const paragraph = text.slice(start, end);
+  const runs = [...paragraph.matchAll(/`+/gu)];
+  const nextByLength = new Map();
+  const spans = new Array(runs.length);
+  for (let index = runs.length - 1; index >= 0; index--) {
+    const { 0: run, index: offset } = runs[index];
+    let escapeStart = offset;
+    while (paragraph[escapeStart - 1] === "\\") escapeStart--;
+    // Outside a span, a backslash escapes just the first backtick.
+    // Inside a span, the full run can close it even after a backslash.
+    const escaped = (offset - escapeStart) % 2;
+    const closeIndex = nextByLength.get(run.length - escaped);
+    if (closeIndex !== undefined)
+      spans[index] = { offset: offset + escaped, closeIndex };
+    nextByLength.set(run.length, index);
+  }
+  for (let index = 0; index < runs.length; index++) {
+    const span = spans[index];
+    if (!span) continue;
+    const { offset, closeIndex } = span;
+    const close = runs[closeIndex];
+    ranges.push({
+      start: start + offset,
+      end: start + close.index + close[0].length,
+      block: false,
+    });
+    index = closeIndex;
   }
 }
 
-export function scanMarkdownCode(text, bodyStart = 0) {
-  const blocks = fencedCodeRanges(text, bodyStart);
-  const ranges = [];
-  scanInlineCode(text, 0, bodyStart, ranges);
-  let start = bodyStart;
-  for (const block of blocks) {
-    // Backtick runs in a fence cannot pair with runs in adjacent prose.
-    scanInlineCode(text, start, block.start, ranges);
-    ranges.push(block);
-    start = block.end;
+function headingIds(text, start, end, code, codeIndex) {
+  const ids = [];
+  for (const match of text.slice(start, end).matchAll(/\{#[^{}\r\n]+\}/gu)) {
+    const offset = start + match.index;
+    while (code[codeIndex]?.end <= offset) codeIndex++;
+    if (!code[codeIndex] || code[codeIndex].start >= offset + match[0].length)
+      ids.push(match[0]);
   }
-  scanInlineCode(text, start, text.length, ranges);
-  return ranges;
+  return ids;
+}
+
+export function scanMarkdown(text, bodyStart = 0) {
+  const code = [];
+  const headings = [];
+  // Frontmatter keeps its existing inline-code masking for route processing.
+  let offset = 0;
+  for (const [index, part] of text
+    .slice(0, bodyStart)
+    .split(/(\r?\n[ \t]*\r?\n)/u)
+    .entries()) {
+    if (index % 2 === 0)
+      scanInlineCode(text, offset, offset + part.length, code);
+    offset += part.length;
+  }
+  for (const block of markdownBlocks(text, bodyStart)) {
+    if (block.kind === "fence" || block.kind === "indentedCode") {
+      code.push({ start: block.start, end: block.end, block: true });
+      continue;
+    }
+    const codeIndex = code.length;
+    scanInlineCode(text, block.start, block.end, code);
+    if (block.level) {
+      headings.push({
+        level: block.level,
+        ids: headingIds(text, block.start, block.end, code, codeIndex),
+      });
+    }
+  }
+  return { code, headings };
 }

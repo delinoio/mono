@@ -15,7 +15,7 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import yaml from "js-yaml";
-import { scanMarkdownCode } from "./markdown-code.mjs";
+import { scanMarkdown } from "./markdown-code.mjs";
 
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 const normalizeLineEndings = (text) => text.replace(/\r\n/gu, "\n");
@@ -265,32 +265,6 @@ function validateFrontmatter(source, target, key) {
   }
 }
 
-function markdownHeadingLevels(prose) {
-  const levels = [];
-  let paragraph = false;
-  for (const line of prose.split(/\r\n?|\n/u)) {
-    const atx = line.match(/^ {0,3}(#{1,6})(?=[ \t]|$)/u);
-    const setext = line.match(/^ {0,3}(=+|-+)[ \t]*$/u);
-    // A hyphen underline takes precedence over a thematic break after a paragraph.
-    if (atx || (paragraph && setext)) {
-      levels.push(atx ? atx[1].length : setext[1][0] === "=" ? 1 : 2);
-      paragraph = false;
-    } else if (
-      /^[ \t]*$/u.test(line) ||
-      line === "\u0000" || // A masked fence ends the paragraph.
-      /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/u.test(
-        line,
-      ) ||
-      /^ {0,3}(?:>|(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]|$))/u.test(line)
-    ) {
-      paragraph = false;
-    } else if (!/^(?: {4}| {0,3}\t)/u.test(line)) {
-      paragraph = true;
-    }
-  }
-  return levels;
-}
-
 export function validateTranslation(source, target, markdown = false) {
   if (typeof target !== "string" || !target.trim())
     throw new Error("Translation must be a nonempty string.");
@@ -312,11 +286,13 @@ export function validateTranslation(source, target, markdown = false) {
   const original = frontmatter(source);
   const translated = frontmatter(target);
   validateFrontmatter(original.data, translated.data);
-  const sourceCode = scanMarkdownCode(original.body);
-  const targetCode = scanMarkdownCode(translated.body);
-  const codeValues = (text, ranges, fenced) =>
+  const sourceMarkdown = scanMarkdown(original.body);
+  const targetMarkdown = scanMarkdown(translated.body);
+  const sourceCode = sourceMarkdown.code;
+  const targetCode = targetMarkdown.code;
+  const codeValues = (text, ranges, block) =>
     ranges
-      .filter((range) => range.fenced === fenced)
+      .filter((range) => range.block === block)
       .map(({ start, end }) => text.slice(start, end))
       .sort();
   same(
@@ -329,14 +305,14 @@ export function validateTranslation(source, target, markdown = false) {
     codeValues(translated.body, targetCode, false),
     "code spans",
   );
-  const withoutFences = (text, ranges) =>
+  const withoutCodeBlocks = (text, ranges) =>
     replaceRanges(
       text,
-      ranges.filter(({ fenced }) => fenced),
+      ranges.filter(({ block }) => block),
       () => "\u0000",
     );
-  const sourceProse = withoutFences(original.body, sourceCode);
-  const targetProse = withoutFences(translated.body, targetCode);
+  const sourceProse = withoutCodeBlocks(original.body, sourceCode);
+  const targetProse = withoutCodeBlocks(translated.body, targetCode);
   same(
     protectedMarkdownLinks(sourceProse),
     protectedMarkdownLinks(targetProse),
@@ -351,9 +327,14 @@ export function validateTranslation(source, target, markdown = false) {
     bareProse(translated.body, targetCode),
   );
   same(
-    markdownHeadingLevels(sourceProse),
-    markdownHeadingLevels(targetProse),
+    sourceMarkdown.headings.map(({ level }) => level),
+    targetMarkdown.headings.map(({ level }) => level),
     "heading structure",
+  );
+  same(
+    sourceMarkdown.headings.map(({ ids }) => ids),
+    targetMarkdown.headings.map(({ ids }) => ids),
+    "heading IDs",
   );
 }
 
@@ -379,7 +360,7 @@ function replaceRanges(text, ranges, replacement) {
 
 function maskCode(text, replace) {
   const bodyStart = text.match(FRONTMATTER)?.[0].length ?? 0;
-  const ranges = scanMarkdownCode(text, bodyStart);
+  const { code: ranges } = scanMarkdown(text, bodyStart);
   const masked = replaceRanges(
     text,
     ranges,

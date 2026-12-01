@@ -296,6 +296,7 @@ test("offline check queues Markdown when the first content line becomes indented
 
   for (const source of [`    ${paragraph}`, `\n\t${paragraph}`]) {
     await writeFile(sourcePath, source);
+    await writeFile(targetPath, source);
     const stale = check();
     assert.equal(stale.status, 1, stale.stdout);
     assert.match(stale.stderr, /ko: docs\/index\.md: source changed/u);
@@ -654,7 +655,7 @@ test("offline check preserves the sequence of Markdown heading levels", async (t
       encoding: "utf8",
     });
   const fence = "   ~~~md\n   # Example\n   Example\n   ===\n   ~~~\n";
-  const source = `${fence}---\n\nTitle\n===\n\n   ## Section\n\n### Details\n`;
+  const source = `${fence}---\n\nTitle\n===\n\n   ## Section\n\n### Details\n\n> # Setup\n`;
   await writeFile(sourcePath, source);
   await writeJson(join(root, "i18n/state.json"), {
     ko: {
@@ -664,7 +665,7 @@ test("offline check preserves the sequence of Markdown heading levels", async (t
   });
 
   // Moving the thematic break and fence must not change the heading sequence.
-  const target = `제목\n===\n\n   ## 구역\n\n### 세부 정보\n\n${fence}* * *\n`;
+  const target = `제목\n===\n\n   ## 구역\n\n### 세부 정보\n\n> # 설치\n\n${fence}* * *\n`;
   await writeFile(targetPath, target);
   const valid = check();
   assert.equal(valid.status, 0, valid.stderr);
@@ -672,6 +673,7 @@ test("offline check preserves the sequence of Markdown heading levels", async (t
 
   for (const [from, to] of [
     ["제목\n===", "제목\n---"],
+    ["> # 설치", "> ## 설치"],
     ["   ## 구역", "   ### 구역"],
     ["\n### 세부 정보", "\n## 세부 정보"],
     ["   ## 구역\n\n### 세부 정보", "   ### 구역\n\n## 세부 정보"],
@@ -696,9 +698,114 @@ test("Markdown counts empty ATX headings and multiline Setext headings", () => {
   );
   validateTranslation(
     "    # Example\n\n> Quote\n---\n",
-    "    ## Example\n\n- Item\n---\n",
+    "    # Example\n\n- Item\n---\n",
     true,
   );
+});
+
+test("Markdown preserves heading levels in quotes and list items", () => {
+  for (const [source, translated, invalid] of [
+    ["> # Setup", "> # Installation", "> ## Installation"],
+    ["> Setup\n> ===", "> Installation\n> ===", "> Installation\n> ---"],
+    ["- # Setup", "- # Installation", "- ## Installation"],
+    [
+      "100. Item\n\n     # Setup",
+      "100. Élément\n\n     # Installation",
+      "100. Élément\n\n     ## Installation",
+    ],
+    ["> - > # Setup", "> - > # Installation", "> - > ## Installation"],
+    ["- Setup\n  ===", "- Installation\n  ===", "- Installation\n  ---"],
+    [
+      "> Setup\ncontinued\n> ===",
+      "> Installation\nsuite\n> ===",
+      "> Installation\nsuite\n> ---",
+    ],
+  ]) {
+    const fence = "\n\n> - ~~~\n>   ## Literal\n>   ~~~\n";
+    validateTranslation(source + fence, translated + fence, true);
+    assert.throws(
+      () => validateTranslation(source + fence, invalid + fence, true),
+      /Translation changed protected heading structure/u,
+    );
+  }
+});
+
+test("Markdown preserves explicit heading IDs in document order", () => {
+  const source =
+    "## Install `{#literal}` {#install} ##\n\n> Setup {#setup}\n> ===\n";
+  const translated =
+    "## Installer `{#literal}` {#install} ##\n\n> Démarrage {#setup}\n> ===\n";
+  validateTranslation(source, translated, true);
+  for (const invalid of [
+    translated.replace("{#install}", "{#installer}"),
+    translated.replace(" {#install}", ""),
+    translated
+      .replace("{#install}", "{#setup}")
+      .replace(/\{#setup\}(?=\n)/u, "{#install}"),
+  ]) {
+    assert.throws(
+      () => validateTranslation(source, invalid, true),
+      /Translation changed protected heading IDs/u,
+    );
+  }
+  validateTranslation("See {#example}.", "Voir {#exemple}.", true);
+  assert.equal(
+    localizeLinks("[Install](/guide#install)\n", "fr", "en"),
+    "[Install](/fr/guide#install)\n",
+  );
+});
+
+test("generation and route checks preserve indented Markdown code", async (t) => {
+  const { root } = await project(t);
+  const sourcePath = join(root, "docs/en/index.md");
+  const targetPath = join(root, "docs/ko/index.md");
+  const source = [
+    "# Setup",
+    "",
+    "    make install",
+    "",
+    "\t[Literal](/not-a-route)",
+    "",
+    "> - Example",
+    ">",
+    ">       [Nested literal](/another-example)",
+    ">",
+    ">   [Nested link](/#setup)",
+    "",
+    "-",
+    "",
+    "    [After empty item](/after-empty-item)",
+    "",
+    "Read on:",
+    "    [Continued paragraph](/#setup)",
+    "",
+    "[Visible](/#setup)",
+    "",
+  ].join("\r\n");
+  await writeJson(join(root, "i18n/locales.json"), {
+    sourceLang: "en",
+    locales: [
+      { lang: "en", label: "English" },
+      { lang: "ko", label: "Korean" },
+    ],
+    sourceOnly: {},
+  });
+  await mkdir(join(root, "docs/en"), { recursive: true });
+  await writeFile(sourcePath, source);
+  const data = await loadProject(root);
+  await assert.rejects(
+    generate(data, async () => ({
+      "docs/index.md": source.replace("make install", "make remove"),
+    })),
+    /Translation changed protected code blocks/u,
+  );
+  await assert.rejects(readFile(targetPath), { code: "ENOENT" });
+  assert.equal(await generate(data, async (_locale, input) => input), 1);
+  assert.equal(
+    await readFile(targetPath, "utf8"),
+    source.replaceAll("](/#setup)", "](/ko/#setup)"),
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
 });
 
 test("generation and the offline check protect indented and nested Markdown fences", async (t) => {
@@ -849,6 +956,66 @@ test("fenced boundaries isolate multiline code spans and adjacent prose", () => 
   assert.equal(
     localizeLinks(unclosedQuote, "ko", "en"),
     unclosedQuote.replace("[After](/guide/)", "[After](/ko/guide/)"),
+  );
+});
+
+test("HTML comment blocks cannot open Markdown fences", () => {
+  const comment = "> <!--\n> ~~~\n> # Hidden\n> -->\n";
+  const fence = "~~~md\n<!-- literal\n[Literal](/example)\n~~~\n";
+  const source = comment + "[Guide](/guide) and `command`.\n\n" + fence;
+  const translated = source.replace("[Guide]", "[Manuel]");
+  validateTranslation(source, translated, true);
+  assert.equal(
+    localizeLinks(translated, "fr", "en"),
+    translated.replace("[Manuel](/guide)", "[Manuel](/fr/guide)"),
+  );
+  assert.throws(
+    () =>
+      validateTranslation(
+        source,
+        translated.replace("literal", "changed"),
+        true,
+      ),
+    /protected code blocks/u,
+  );
+  assert.throws(
+    () =>
+      validateTranslation(
+        source,
+        translated.replace("`command`", "`changed`"),
+        true,
+      ),
+    /protected code spans/u,
+  );
+});
+
+test("inline code spans stay within Markdown blocks", () => {
+  for (const lines of [
+    ["# Before `", "[Guide](/guide)", "## After `"],
+    ["- Before `", "- [Guide](/guide)", "- After `"],
+    ["Before `", "---", "[Guide](/guide)", "# After `"],
+    ["> Before `", "---", "[Guide](/guide)", "After `"],
+    ["Before `", "* * *", "[Guide](/guide)", "After `"],
+  ]) {
+    const source = lines.join("\r\n");
+    const translated = source.replace("[Guide]", "[Manuel]");
+    validateTranslation(source, translated, true);
+    assert.equal(
+      localizeLinks(translated, "fr", "en"),
+      translated.replace("[Manuel](/guide)", "[Manuel](/fr/guide)"),
+    );
+  }
+  const multiline =
+    "> Inline `command\r\ncontinuation [Literal](/example)`\r\n> ===\r\n";
+  assert.equal(localizeLinks(multiline, "fr", "en"), multiline);
+  assert.throws(
+    () =>
+      validateTranslation(
+        multiline,
+        multiline.replace("continuation", "suite"),
+        true,
+      ),
+    /protected code spans/u,
   );
 });
 
