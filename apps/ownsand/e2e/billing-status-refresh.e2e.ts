@@ -365,6 +365,114 @@ describe("billing action recovery", () => {
   });
 });
 
+describe("sandbox refresh after a billing relink", () => {
+  for (const outcome of ["paying", "nonpaying", "rejected"] as const) {
+    test(`uses sandbox responses after a ${outcome} relink`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await browser.evaluate(() => {
+        sessionStorage.setItem("ownsand-e2e-link-status-fixture", "relink");
+        return true;
+      });
+      await app.open(`/orgs/${MOCK_IDS.acme}/sandboxes`);
+      await browser.evaluate(() => {
+        // Keep primed queries inside the cache freshness window.
+        const now = Date.now();
+        Date.now = () => now;
+        return true;
+      });
+
+      const nav = screen.getByRole("navigation", "Organization");
+      const filter = screen.getByRole("combobox", "State");
+      const sandbox = screen.getByRole("link", "0193a000…00a1");
+      const manuallyPaused = screen.getByRole("link", "0193a000…00a2");
+      const showPaused = async () => {
+        await filter.tap();
+        await screen.getByRole("option", "Paused").tap();
+        await expect(filter).toHaveText("Paused");
+      };
+      await showPaused();
+      await expect(sandbox).toBeVisible();
+      await sandbox.tap();
+      await expect(screen.getByText("Paused", { exact: true })).toBeVisible();
+      await app.screenshot(`billing-relink-${outcome}-before`);
+      await nav.getByRole("link", "Settings").tap();
+
+      const billing = screen.getByRole("region", "Billing", { exact: true });
+      const unlinkLabel = "Unlink billing account";
+      await billing.getByRole("button", unlinkLabel).tap();
+      const confirmation = screen.getByRole("alertdialog");
+      await confirmation.getByRole("button", unlinkLabel).tap();
+      await expect(confirmation).toBeHidden();
+      await billing.getByRole("button", settingsLink).tap();
+      const dialog = screen.getByRole("dialog", settingsLink);
+      await dialog
+        .getByRole(
+          "radio",
+          outcome === "nonpaying"
+            ? "Research lab credits · Admin"
+            : "Acme Robotics billing · Owner",
+        )
+        .tap();
+      await browser.evaluate((result) => {
+        sessionStorage.removeItem("ownsand-e2e-relink-sandbox-reads");
+        if (result === "rejected") {
+          sessionStorage.setItem("ownsand-e2e-link-response", "reject");
+        }
+        return true;
+      }, outcome);
+      await dialog.getByRole("button", "Link").tap();
+      if (outcome === "rejected") {
+        await expect(
+          dialog.getByText(
+            "OwnSand is not available right now. Try again in a moment.",
+          ),
+        ).toBeVisible();
+        await app.screenshot("billing-relink-rejected-error");
+        await browser.keyboard.press("Escape");
+      }
+      await expect(dialog).toBeHidden();
+
+      const reads = () =>
+        browser.evaluate(
+          () =>
+            JSON.parse(
+              sessionStorage.getItem("ownsand-e2e-relink-sandbox-reads") ??
+                "[]",
+            ) as string[],
+        );
+      await nav.getByRole("link", "Sandboxes").tap();
+      await showPaused();
+      await expect(manuallyPaused).toBeVisible();
+      if (outcome !== "rejected") {
+        await expect.poll(reads).toContain("ListSandboxes");
+      }
+      if (outcome === "paying") {
+        await expect(sandbox).toBeHidden();
+        await app.screenshot("billing-relink-paying-paused-list");
+        await filter.tap();
+        await screen.getByRole("option", "All states").tap();
+      } else {
+        await expect(sandbox).toBeVisible();
+      }
+      await sandbox.tap();
+      await expect(
+        screen.getByText(outcome === "paying" ? "Running" : "Paused", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      if (outcome !== "rejected") {
+        await expect.poll(reads).toContain("GetSandbox");
+      }
+      await app.screenshot(`billing-relink-${outcome}-after`);
+    });
+  }
+});
+
 function enableBillingUsageFixture(role: "owner" | "admin") {
   sessionStorage.setItem("ownsand-e2e-billing-usage-role", role);
   return true;

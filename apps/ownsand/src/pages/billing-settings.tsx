@@ -2,6 +2,7 @@
 import { type Timestamp, timestampDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
+  createConnectQueryKey,
   createQueryOptions,
   useMutation,
   useQuery,
@@ -20,6 +21,7 @@ import {
   type BillingMeterUsage,
   BillingService,
 } from "@delino/ownsand-protos/v1/billing_pb";
+import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { useEffect, useRef, useState } from "react";
 import { invalidateServices } from "../api.ts";
 import { useOrg } from "../components/shell.tsx";
@@ -358,7 +360,23 @@ function LinkBillingDialog({
     open ? { organizationId, pageSize: 200 } : skipToken,
   );
   const link = useMutation(BillingService.method.linkBillingAccount, {
-    onSuccess: () => invalidateServices(queryClient, BillingService),
+    onSuccess: (_response, { organizationId }) => {
+      void queryClient.invalidateQueries({
+        queryKey: createConnectQueryKey({
+          schema: SandboxService.method.getSandbox,
+          cardinality: "finite",
+          input: { organizationId },
+        }),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: createConnectQueryKey({
+          schema: SandboxService.method.listSandboxes,
+          cardinality: "infinite",
+          input: { organizationId },
+        }),
+      });
+      return invalidateServices(queryClient, BillingService);
+    },
   });
   const [selected, setSelected] = useState<string | null>(null);
   const [selectionError, setSelectionError] = useState<string>();

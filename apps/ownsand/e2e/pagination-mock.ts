@@ -163,10 +163,14 @@ function holdRequest(key: string) {
   });
 }
 
-function billingLinkRefreshTransport(): Transport {
+function billingLinkRefreshTransport(relink: boolean): Transport {
   const organizationId = MOCK_IDS.acme;
   const base = createBaseMock({
-    billing: { [organizationId]: MockBillingState.BlockedUnlinked },
+    billing: {
+      [organizationId]: relink
+        ? MockBillingState.Suspended
+        : MockBillingState.BlockedUnlinked,
+    },
   });
   const otherClient = createClient(BillingService, base);
   const statusAction = "ownsand-e2e-link-status-action";
@@ -217,6 +221,14 @@ function billingLinkRefreshTransport(): Transport {
             "",
         );
       }
+      if (
+        relink &&
+        (method.name === "GetSandbox" ||
+          (method.name === "ListSandboxes" &&
+            (args[3] as ListSandboxesRequest).state === SandboxState.PAUSED))
+      ) {
+        recordToken("ownsand-e2e-relink-sandbox-reads", method.name);
+      }
       if (method.name !== "LinkBillingAccount")
         return base.unary(method, ...args);
 
@@ -224,6 +236,9 @@ function billingLinkRefreshTransport(): Transport {
         "ownsand-e2e-link-requests",
         (args[3] as LinkBillingAccountRequest).billingAccountId,
       );
+      if (relink && sessionStorage.getItem(linkResponse) === "reject") {
+        throw new ConnectError("Synthetic link failure", Code.Unavailable);
+      }
       const response = await base.unary(method, ...args);
       if (sessionStorage.getItem(linkResponse) === "hold") {
         // The service has applied the link, but the console has not received it.
@@ -383,8 +398,11 @@ export function createMockTransport(): Transport {
     };
     return transport;
   }
-  if (sessionStorage.getItem("ownsand-e2e-link-status-fixture") === "true") {
-    return billingLinkRefreshTransport();
+  const linkStatusFixture = sessionStorage.getItem(
+    "ownsand-e2e-link-status-fixture",
+  );
+  if (linkStatusFixture === "true" || linkStatusFixture === "relink") {
+    return billingLinkRefreshTransport(linkStatusFixture === "relink");
   }
   if (sessionStorage.getItem("ownsand-e2e-device-removal-role") !== null) {
     return deviceRemovalRoleTransport();
