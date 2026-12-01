@@ -22,6 +22,7 @@ import (
 // The wait for credit, for a place in the queue and for the writer all end
 // when ctx ends or the connection closes. A ready result records whether the
 // transport finished before the deadline, even if the waiter resumed later.
+// The writer publishes the result before it runs onWritten.
 // A frame that is queued when ctx ends may still be written later. The caller
 // then closes the stream.
 func (s *Stream) SendConfirmed(ctx context.Context, f *ownsandv1.DataFrame, onWritten func([]WireWrite), acceptance time.Duration) error {
@@ -112,7 +113,7 @@ func recordExecSendTime(ch chan<- time.Time, at time.Time) {
 	}
 }
 
-// sendMeasured reports metering and publishes the result of a confirmed send.
+// sendMeasured publishes the result of a confirmed send before accounting.
 // Only an on-time send starts the acceptance window.
 func (c *Conn) sendMeasured(of outFrame, send func(*ownsandv1.DataFrame) error) error {
 	probe := c.execSend.Load()
@@ -122,27 +123,24 @@ func (c *Conn) sendMeasured(of outFrame, send func(*ownsandv1.DataFrame) error) 
 		return c.sendCounted(of, send)
 	}
 	w, _ := v.(*confirmedWrite)
-	var result writeResult
-	err := c.sendCounted(of, func(f *ownsandv1.DataFrame) error {
-		result.transportErr = send(f)
-		if result.transportErr != nil {
-			return result.transportErr
+	return c.sendCounted(of, func(f *ownsandv1.DataFrame) error {
+		result := writeResult{transportErr: send(f)}
+		if result.transportErr == nil {
+			// Use the same monotonic time domain as context deadlines.
+			result.completedAt = time.Now()
+			if matchesProbe {
+				recordExecSendTime(probe.sent, result.completedAt)
+			}
+			if w != nil && w.acceptance > 0 && result.requestError(w.deadline) == nil {
+				c.mu.Lock()
+				w.stream.acceptance.window = w.acceptance
+				w.stream.acceptance.deadline = c.clk.Elapsed() + w.acceptance
+				c.mu.Unlock()
+			}
 		}
-		// Use the same monotonic time domain as context deadlines.
-		result.completedAt = time.Now()
-		if matchesProbe {
-			recordExecSendTime(probe.sent, result.completedAt)
+		if w != nil {
+			w.done <- result
 		}
-		if w != nil && w.acceptance > 0 && result.requestError(w.deadline) == nil {
-			c.mu.Lock()
-			w.stream.acceptance.window = w.acceptance
-			w.stream.acceptance.deadline = c.clk.Elapsed() + w.acceptance
-			c.mu.Unlock()
-		}
-		return nil
+		return result.transportErr
 	})
-	if w != nil {
-		w.done <- result
-	}
-	return err
 }

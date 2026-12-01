@@ -5,6 +5,7 @@ package relay
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -158,6 +159,59 @@ func TestSendConfirmedFailsWhenTheConnectionCloses(t *testing.T) {
 	})
 }
 
+func TestSendConfirmedReturnsWhileAccountingIsBlocked(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		deadline := time.Now().Add(time.Second)
+		ctx, cancel := context.WithDeadline(t.Context(), deadline)
+		defer cancel()
+		c := NewConn(t.Context(), "device", 1, testLimits)
+		s := openStream(t, c)
+		frame := datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.ExecRequest{})
+		w := &confirmedWrite{stream: s, deadline: deadline, acceptance: testAcceptanceWindow, done: make(chan writeResult, 1)}
+		c.writeWaiters.Store(frame, w)
+		waitResult := make(chan error, 1)
+		go func() { waitResult <- w.wait(ctx) }()
+		synctest.Wait()
+
+		gate := make(chan struct{})
+		release := sync.OnceFunc(func() { close(gate) })
+		defer release()
+		accountingStarted := make(chan struct{})
+		accounted := make(chan []WireWrite, 1)
+		wireWrites := []WireWrite{{Bytes: 5, At: time.Now()}, {Bytes: 23, At: time.Now()}}
+		c.SetWireWriteMeter(func(send func() error, onWritten func([]WireWrite)) error {
+			err := send()
+			onWritten(wireWrites)
+			return err
+		})
+		writerDone := make(chan error, 1)
+		go func() {
+			writerDone <- c.sendMeasured(outFrame{frame: frame, onWritten: func(writes []WireWrite) {
+				close(accountingStarted)
+				<-gate
+				accounted <- writes
+			}}, func(*ownsandv1.DataFrame) error { return nil })
+		}()
+
+		awaitConfirmSignal(t, accountingStarted, "accounting")
+		<-ctx.Done()
+		if err := <-waitResult; err != nil {
+			t.Fatalf("SendConfirmed wait = %v, want success while accounting is blocked", err)
+		}
+		if s.AcceptanceExpired() || s.acceptance.window != testAcceptanceWindow {
+			t.Fatal("the acceptance window did not start when the transport completed")
+		}
+		release()
+		if got := <-accounted; !slices.Equal(got, wireWrites) {
+			t.Errorf("accounted writes = %v, want %v", got, wireWrites)
+		}
+		if err := <-writerDone; err != nil {
+			t.Errorf("transport send = %v, want success", err)
+		}
+	})
+}
+
 func TestSendConfirmedUsesTransportCompletionForTheDeadline(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
@@ -181,8 +235,7 @@ func TestSendConfirmedUsesTransportCompletionForTheDeadline(t *testing.T) {
 					done: make(chan writeResult, 1),
 				}
 				c.writeWaiters.Store(frame, w)
-				// Delay confirmation until after expiry. Metering runs after
-				// the send but before the writer publishes the result.
+				// Read the confirmation after both the send and expiry.
 				of := outFrame{frame: frame, onWritten: func([]WireWrite) {
 					time.Sleep(time.Until(deadline.Add(2 * time.Nanosecond)))
 				}}
