@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/cpclient"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
@@ -126,8 +128,34 @@ func (a *Agent) runChannel(ctx context.Context) (uptime time.Duration, err error
 		a.logger.Info("agent channel disconnected", "generation", c.gen)
 	}()
 
+	initialCapabilities := a.capabilityReport(ctx)
+	initialReportAt := time.Now()
+	a.mu.Lock()
+	a.reportSeq++
+	seq := a.reportSeq
+	a.mu.Unlock()
+	report := stateReportRequest(a.Sandboxes.StateReport(seq, a.rt.Capabilities(ctx).BaseImages))
+	var paging chan *ownsandv1.StateReportPaging
+	if proto.Size(report) > legacyStateReportBytes {
+		paging = make(chan *ownsandv1.StateReportPaging, 1)
+	}
+
+	// Write the initial report before draining the queue so a heartbeat or
+	// update cannot appear between pages.
 	writerErr := make(chan error, 1)
-	go func() {
+	go func(paging <-chan *ownsandv1.StateReportPaging) {
+		capabilities := &ownsandv1.ChannelRequest{Envelope: &ownsandv1.AgentEnvelope{
+			Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: initialCapabilities},
+		}}
+		err := stream.Send(capabilities)
+		if err == nil {
+			err = sendInitialStateReport(cctx, stream.Send, report, paging)
+		}
+		if err != nil {
+			writerErr <- err
+			c.close()
+			return
+		}
 		for {
 			select {
 			case <-c.done:
@@ -143,23 +171,13 @@ func (a *Agent) runChannel(ctx context.Context) (uptime time.Duration, err error
 				}
 			}
 		}
-	}()
+	}(paging)
 
-	initialReport := a.capabilityReport(ctx)
-	if !c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: initialReport}}) {
-		return 0, errors.New("agent channel lost before the initial capability report")
-	}
-	initialReportAt := time.Now()
-	a.mu.Lock()
-	a.reportSeq++
-	seq := a.reportSeq
-	a.mu.Unlock()
-	c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_StateReport{StateReport: a.Sandboxes.StateReport(seq, a.rt.Capabilities(ctx).BaseImages)}})
 	a.dataPath.ChannelOpened(c)
 	a.setConnected(ctx, true)
 	a.logger.Info("agent channel connected", "generation", c.gen)
 
-	go a.heartbeats(cctx, c, cancel, initialReportAt, initialReport.GetCapabilities().GetFreeDiskBytes())
+	go a.heartbeats(cctx, c, cancel, initialReportAt, initialCapabilities.GetCapabilities().GetFreeDiskBytes())
 
 	for {
 		resp, err := stream.Receive()
@@ -179,6 +197,10 @@ func (a *Agent) runChannel(ctx context.Context) (uptime time.Duration, err error
 			establishedAt = time.Now()
 		}
 		if env := resp.GetEnvelope(); env != nil {
+			if cfg := env.GetConfiguration(); cfg != nil && paging != nil {
+				paging <- cfg.GetStateReportPaging()
+				paging = nil
+			}
 			a.dispatch(cctx, ctx, c, env)
 		}
 	}

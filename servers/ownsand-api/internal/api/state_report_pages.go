@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package api
+
+import (
+	"errors"
+
+	"connectrpc.com/connect"
+
+	"github.com/delinoio/mono/go/uuidv7"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+)
+
+const (
+	// At the transport limit, 16 pages hold at most 32 MiB of encoded data.
+	maxStateReportPages = 16
+	// Limit decoded entries as well as bytes. Small entries still allocate
+	// objects and consume space in the reconciliation maps.
+	maxStateReportSnapshots = 200_000
+)
+
+// stateReportAssembly belongs to one channel. While it holds a partial report
+// it accepts only consecutive pages, so heartbeats cannot extend the existing
+// channel watchdog. There are no database writes until the final page.
+type stateReportAssembly struct {
+	report   *ownsandv1.StateReport
+	nextPage uint32
+}
+
+// receive returns a normal envelope to dispatch, or nil while it collects pages.
+func (a *stateReportAssembly) receive(env *ownsandv1.AgentEnvelope, reconciled bool) (*ownsandv1.AgentEnvelope, error) {
+	wrapped, isPage := env.GetMessage().(*ownsandv1.AgentEnvelope_StateReportPage)
+	if !isPage {
+		if a.report != nil {
+			return nil, errInvalidf("state report pages must be consecutive")
+		}
+		return env, nil
+	}
+	if reconciled {
+		return nil, errInvalidf("state report pages are allowed only for the initial report")
+	}
+	page := wrapped.StateReportPage
+	report := page.GetReport()
+	if report == nil || page.GetPageIndex() != a.nextPage {
+		return nil, errInvalidf("missing or out-of-order state report page")
+	}
+	if a.nextPage+1 == maxStateReportPages && !page.GetFinalPage() {
+		return nil, connect.NewError(connect.CodeResourceExhausted, errors.New("too many state report pages"))
+	}
+
+	if len(report.GetSnapshots()) > maxStateReportSnapshots-len(a.report.GetSnapshots()) {
+		return nil, connect.NewError(connect.CodeResourceExhausted, errors.New("too many snapshots in state report pages"))
+	}
+
+	if a.report == nil {
+		if !uuidv7.Valid(report.GetStateEpoch()) {
+			return nil, errInvalidf("invalid state_epoch: must be a canonical UUID v7")
+		}
+		a.report = report
+	} else {
+		if report.GetReportSequence() != 0 || report.GetStateEpoch() != "" ||
+			len(report.GetSandboxes()) != 0 || len(report.GetBuiltBaseImages()) != 0 || len(report.GetSnapshots()) == 0 {
+			return nil, errInvalidf("a continuation state report page must contain only snapshots")
+		}
+		a.report.Snapshots = append(a.report.Snapshots, report.GetSnapshots()...)
+	}
+	if !page.GetFinalPage() {
+		a.nextPage++
+		return nil, nil
+	}
+	full := a.report
+	*a = stateReportAssembly{}
+	return &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_StateReport{StateReport: full}}, nil
+}
