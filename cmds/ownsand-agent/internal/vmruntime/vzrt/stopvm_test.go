@@ -101,18 +101,27 @@ func TestStopMachineTimeoutWithoutTerminalState(t *testing.T) {
 }
 
 func TestStopMachineWaitsWithoutCanStop(t *testing.T) {
-	m := &fakeMachine{}
-	exited := make(chan struct{})
-	go func() {
-		time.Sleep(20 * time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		m := &fakeMachine{}
+		exited := make(chan struct{})
+		result := make(chan error, 1)
+		go func() { result <- new(machineStopper).stopMachine(m, exited, testStopTimeout) }()
+
+		synctest.Wait()
+		select {
+		case err := <-result:
+			t.Fatalf("stop returned before the exit notification: %v", err)
+		default:
+		}
+
 		close(exited)
-	}()
-	if err := new(machineStopper).stopMachine(m, exited, testStopTimeout); err != nil {
-		t.Fatal(err)
-	}
-	if m.stops != 0 {
-		t.Fatalf("Stop called %d times although CanStop is false", m.stops)
-	}
+		if err := <-result; err != nil {
+			t.Fatal(err)
+		}
+		if m.stops != 0 {
+			t.Fatalf("Stop called %d times although CanStop is false", m.stops)
+		}
+	})
 }
 
 func TestStopMachineNotificationClosed(t *testing.T) {
