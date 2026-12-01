@@ -441,11 +441,16 @@ func (h *Handler) GetCapacity(ctx context.Context, req *connect.Request[sandrunv
 		if a != nil && a.VcpuTotalCount != nil {
 			allocatedVCPU = a.GetVcpuTotalCount()
 		}
+		effectiveVCPULimit := d.GetEffectiveVcpuLimitCount()
+		// Older OwnSand servers omit the exact scalar, which Protobuf decodes as zero.
+		if legacyLimit := d.GetEffectiveVcpuLimit(); effectiveVCPULimit == 0 && legacyLimit > 0 {
+			effectiveVCPULimit = int64(legacyLimit)
+		}
 		resp.Devices = append(resp.Devices, &sandrunv1.DeviceCapacity{
 			OwnsandDeviceId: d.GetDeviceId(), Name: d.GetName(), State: deviceState(d.GetState()),
 			HostOs: label(d.GetHostOs(), "HOST_OS_"), Arch: label(d.GetArch(), "ARCH_"),
 			Limits:             &sandrunv1.DeviceLimits{VcpuCount: l.GetVcpuCount(), MemoryMib: l.GetMemoryMib(), DiskGib: l.GetDiskGib(), VcpuOvercommitPercent: l.GetVcpuOvercommitPercent()},
-			EffectiveVcpuLimit: d.GetEffectiveVcpuLimitCount(),
+			EffectiveVcpuLimit: effectiveVCPULimit,
 			Allocation:         &sandrunv1.DeviceAllocation{VcpuCount: allocatedVCPU, MemoryMib: a.GetMemoryMib(), DiskGib: a.GetDiskGib(), MacosGuestCount: a.GetMacosGuestCount()},
 			Runners:            counts[d.GetDeviceId()],
 		})

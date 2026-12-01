@@ -627,6 +627,8 @@ GitHub Actions runner (recorded implementation, `servers/sandrun-api/internal/gi
 
 If OwnSand rejects the API key used by a capacity request, `GetCapacity` returns `failed_precondition` with the message “OwnSand rejected the API key used for this capacity request.” Use `GetOwnSandLink` to read the current link state.
 
+For the effective vCPU limit, `GetCapacity` uses the [exact OwnSand limit](protos-ownsand-api-contract.md#device-limits). If the exact limit is zero and the legacy limit is positive, SandRun widens the legacy limit to `int64`. A device with both limits at zero reports zero.
+
 For allocated vCPUs, `GetCapacity` uses the [exact OwnSand total](protos-ownsand-api-contract.md#device-limits) when present, including zero. If OwnSand omits the exact total, SandRun widens the legacy count to `int64`. If there is no allocation, SandRun reports zero allocated vCPUs.
 
 ### Metrics
