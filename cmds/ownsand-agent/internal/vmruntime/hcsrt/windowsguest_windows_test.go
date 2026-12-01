@@ -3,8 +3,10 @@
 package hcsrt
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -88,8 +90,9 @@ func windowsGenerationFixture(t *testing.T) (*Runtime, vmruntime.Spec, vmCreateO
 	}
 	reachedHCS := errors.New("reached compute system creation")
 	ops := vmCreateOps{
-		copyFile: copyFile,
-		growVHDX: func(_ string, size int64) (int64, error) { return size, nil },
+		copyFile:    copyFile,
+		vhdxSubtype: func(string) (uint32, error) { return uint32(vhdProviderSubtypeDynamic), nil },
+		growVHDX:    func(_ string, size int64) (int64, error) { return size, nil },
 		grantVM: func(id, path string) error {
 			if id != systemID(spec.SandboxID) || path != filepath.Join(spec.Dir, windowsDiskFile) {
 				t.Fatalf("grantVM(%q, %q): unexpected compute system ID or disk path", id, path)
@@ -256,5 +259,87 @@ func TestWindowsBaseImageGenerationCancellationAndSnapshot(t *testing.T) {
 	spec.Resources.MemoryMib = 2048
 	if _, err := r.createVM(ctx, spec, ops); !errors.Is(err, reachedHCS) {
 		t.Fatalf("restore while the base image is locked = %v, want compute system creation", err)
+	}
+}
+
+func TestWindowsSnapshotRejectsDifferencingDisk(t *testing.T) {
+	const differencingSubtype = 4
+	queryErr := errors.New("query failed")
+	for _, tc := range []struct {
+		name         string
+		subtype      uint32
+		fromSnapshot bool
+		accepted     bool
+		err          error
+	}{
+		{name: "fixed snapshot", subtype: uint32(vhdProviderSubtypeFixed), fromSnapshot: true, accepted: true},
+		{name: "dynamic snapshot", subtype: uint32(vhdProviderSubtypeDynamic), fromSnapshot: true, accepted: true},
+		{name: "fixed base image", subtype: uint32(vhdProviderSubtypeFixed), accepted: true},
+		{name: "dynamic base image", subtype: uint32(vhdProviderSubtypeDynamic), accepted: true},
+		{name: "differencing snapshot", subtype: differencingSubtype, fromSnapshot: true},
+		{name: "unknown subtype", subtype: 0},
+		{name: "query error", fromSnapshot: true, err: queryErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, spec, ops, reachedHCS := windowsGenerationFixture(t)
+			sourceDir, sourceDisk := r.opts.WindowsImage, images.WindowsDisk
+			if tc.fromSnapshot {
+				sourceDir, sourceDisk = filepath.Join(r.opts.VMsDir, "snapshot"), snapWindowsDisk
+				spec.Snapshot = &vmruntime.SnapshotSource{Dir: sourceDir}
+			}
+			const sourceMarker = "source disk contents"
+			writeWindowsGeneration(t, sourceDir, sourceDisk, sourceMarker, 1, 2048)
+			var logs bytes.Buffer
+			r.logger = slog.New(slog.NewTextHandler(&logs, nil))
+			checked := false
+			ops.vhdxSubtype = func(path string) (uint32, error) {
+				if want := filepath.Join(spec.Dir, windowsDiskFile); path != want {
+					t.Fatalf("disk type check path = %q, want %q", path, want)
+				}
+				checkWindowsGeneration(t, spec.Dir, path, sourceMarker)
+				checked = true
+				return tc.subtype, tc.err
+			}
+
+			if tc.accepted {
+				if _, err := r.createVM(t.Context(), spec, ops); !errors.Is(err, reachedHCS) {
+					t.Fatalf("create = %v, want to reach compute system creation", err)
+				}
+				if !checked {
+					t.Fatal("create reached compute system creation without checking the disk type")
+				}
+				return
+			}
+			ops.growVHDX = func(string, int64) (int64, error) {
+				t.Fatal("attempted to grow a disk after the type check failed")
+				return 0, nil
+			}
+			ops.grantVM = func(string, string) error {
+				t.Fatal("attempted to grant access after the disk type check failed")
+				return nil
+			}
+			ops.createSystem = func(string, any) (*system, error) {
+				t.Fatal("attempted to create a compute system after the disk type check failed")
+				return nil, nil
+			}
+			_, err := r.createVM(t.Context(), spec, ops)
+			if tc.err != nil {
+				if !errors.Is(err, queryErr) || !strings.Contains(err.Error(), "check the Windows disk type") {
+					t.Errorf("create = %v, want the disk type query error", err)
+				}
+			} else {
+				if !errors.Is(err, vmruntime.ErrUnsupported) || !strings.Contains(err.Error(), fmt.Sprintf("provider subtype %d", tc.subtype)) {
+					t.Errorf("create = %v, want unsupported provider subtype %d", err, tc.subtype)
+				}
+				want := fmt.Sprintf(`level=WARN msg="Windows disk type rejected" sandbox_id=sandbox from_snapshot=%t provider_subtype=%d`, tc.fromSnapshot, tc.subtype)
+				_, fields, _ := strings.Cut(strings.TrimSpace(logs.String()), " ")
+				if fields != want {
+					t.Errorf("rejection log fields = %q, want %q", fields, want)
+				}
+			}
+			if _, err := os.Stat(spec.Dir); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("VM directory remains after disk type check failed: %v", err)
+			}
+		})
 	}
 }

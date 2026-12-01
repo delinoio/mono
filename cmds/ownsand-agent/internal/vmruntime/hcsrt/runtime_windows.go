@@ -341,6 +341,7 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 	return r.createVM(ctx, spec, vmCreateOps{
 		copyFile:     copyFile,
 		makeFixedVHD: makeFixedVHD,
+		vhdxSubtype:  vhdxProviderSubtype,
 		growVHDX:     growVHDX,
 		grantVM:      grantVM,
 		createSystem: createSystem,
@@ -352,6 +353,7 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 type vmCreateOps struct {
 	copyFile     func(context.Context, string, string) error
 	makeFixedVHD func(string, int64, bool) (int64, error)
+	vhdxSubtype  func(string) (uint32, error)
 	growVHDX     func(string, int64) (int64, error)
 	grantVM      func(string, string) error
 	createSystem func(string, any) (*system, error)

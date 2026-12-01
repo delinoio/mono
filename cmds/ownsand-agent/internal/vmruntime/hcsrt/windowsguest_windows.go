@@ -152,6 +152,23 @@ func (r *Runtime) prepareWindowsDisk(ctx context.Context, spec vmruntime.Spec, o
 	if err := ctx.Err(); err != nil {
 		return vmSpec{}, 0, err
 	}
+	subtype, err := ops.vhdxSubtype(disk)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return vmSpec{}, 0, ctxErr
+	}
+	if err != nil {
+		return vmSpec{}, 0, fmt.Errorf("hcsrt: check the Windows disk type: %w", err)
+	}
+	switch vhdProviderSubtype(subtype) {
+	case vhdProviderSubtypeFixed, vhdProviderSubtypeDynamic:
+	default:
+		r.logger.Warn("Windows disk type rejected", "sandbox_id", spec.SandboxID,
+			"from_snapshot", spec.Snapshot != nil, "provider_subtype", subtype)
+		return vmSpec{}, 0, fmt.Errorf("%w: the Windows disk must be a fixed or dynamic VHDX, not provider subtype %d",
+			vmruntime.ErrUnsupported, subtype)
+	}
+
+	resizeStarted := time.Now()
 	size, err := ops.growVHDX(disk, spec.Resources.GetDiskGib()<<30)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return vmSpec{}, 0, ctxErr
@@ -164,7 +181,7 @@ func (r *Runtime) prepareWindowsDisk(ctx context.Context, spec vmruntime.Spec, o
 		fileBytes = st.Size()
 	}
 	r.logger.Info("Windows disk prepared", "sandbox_id", spec.SandboxID, "virtual_bytes", size, "file_bytes", fileBytes,
-		"copy_ms", copied.Sub(copyStarted).Milliseconds(), "resize_ms", time.Since(copied).Milliseconds())
+		"copy_ms", copied.Sub(copyStarted).Milliseconds(), "resize_ms", time.Since(resizeStarted).Milliseconds())
 	return vmSpec{Windows: true, AllowReset: true, Disk: disk}, size, nil
 }
 

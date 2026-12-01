@@ -11,17 +11,25 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// The Windows guest disk is a dynamic VHDX. go-winio binds creation,
-// opening and attachment of virtual disks; the size query and the resize
-// of virtdisk.dll are bound here.
+// go-winio binds creation, opening and attachment of virtual disks.
+// The metadata query and resize procedures of virtdisk.dll are bound here.
 var (
 	modVirtDisk                   = windows.NewLazySystemDLL("virtdisk.dll")
 	procGetVirtualDiskInformation = modVirtDisk.NewProc("GetVirtualDiskInformation")
 	procResizeVirtualDisk         = modVirtDisk.NewProc("ResizeVirtualDisk")
 )
 
-// getVirtualDiskInfoSize is GET_VIRTUAL_DISK_INFO_SIZE.
-const getVirtualDiskInfoSize = 1
+const (
+	getVirtualDiskInfoSize            = 1 // GET_VIRTUAL_DISK_INFO_SIZE
+	getVirtualDiskInfoProviderSubtype = 7 // GET_VIRTUAL_DISK_INFO_PROVIDER_SUBTYPE
+)
+
+type vhdProviderSubtype uint32
+
+const (
+	vhdProviderSubtypeFixed   vhdProviderSubtype = 2
+	vhdProviderSubtypeDynamic vhdProviderSubtype = 3
+)
 
 // virtualDiskSizeInfo is GET_VIRTUAL_DISK_INFO with its Size member.
 type virtualDiskSizeInfo struct {
@@ -31,6 +39,34 @@ type virtualDiskSizeInfo struct {
 	PhysicalSize uint64
 	BlockSize    uint32
 	SectorSize   uint32
+}
+
+// virtualDiskProviderSubtypeInfo is GET_VIRTUAL_DISK_INFO with its
+// ProviderSubtype member. The union starts at byte 8 and occupies 24 bytes.
+type virtualDiskProviderSubtypeInfo struct {
+	Version         uint32
+	_               uint32
+	ProviderSubtype uint32
+	_               [20]byte
+}
+
+func vhdxProviderSubtype(path string) (uint32, error) {
+	// The disk may come from an imported snapshot. Prevent Windows from
+	// resolving its parent paths while checking whether it is self-contained.
+	h, err := vhd.OpenVirtualDiskWithParameters(path, vhd.VirtualDiskAccessNone, vhd.OpenVirtualDiskFlagNoParents,
+		&vhd.OpenVirtualDiskParameters{Version: 2})
+	if err != nil {
+		return 0, fmt.Errorf("hcsrt: OpenVirtualDisk: %w", err)
+	}
+	defer syscall.CloseHandle(h)
+
+	info := virtualDiskProviderSubtypeInfo{Version: getVirtualDiskInfoProviderSubtype}
+	size := uint32(unsafe.Sizeof(info))
+	r, _, _ := procGetVirtualDiskInformation.Call(uintptr(h), uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&info)), 0)
+	if r != 0 {
+		return 0, fmt.Errorf("hcsrt: GetVirtualDiskInformation: %w", syscall.Errno(r))
+	}
+	return info.ProviderSubtype, nil
 }
 
 // resizeVirtualDiskParameters is RESIZE_VIRTUAL_DISK_PARAMETERS version 1.

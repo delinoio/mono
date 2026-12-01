@@ -683,11 +683,12 @@ func TestCreateRejectsUndersizedLinuxBaseDisk(t *testing.T) {
 
 func TestDiskPreparationCancellation(t *testing.T) {
 	const (
-		linux    = ownsandv1.GuestOs_GUEST_OS_LINUX
-		windows  = ownsandv1.GuestOs_GUEST_OS_WINDOWS
-		copyDisk = "copy disk"
-		growDisk = "grow disk"
-		copyMeta = "copy metadata"
+		linux     = ownsandv1.GuestOs_GUEST_OS_LINUX
+		windows   = ownsandv1.GuestOs_GUEST_OS_WINDOWS
+		copyDisk  = "copy disk"
+		growDisk  = "grow disk"
+		copyMeta  = "copy metadata"
+		checkType = "check disk type"
 	)
 	for _, tc := range []struct {
 		name      string
@@ -700,7 +701,8 @@ func TestDiskPreparationCancellation(t *testing.T) {
 		{"Linux growth in progress", linux, []string{copyDisk, growDisk}, false},
 		{"Windows copy interrupted", windows, []string{copyDisk}, true},
 		{"Windows copy finishes as cancellation arrives", windows, []string{copyDisk}, false},
-		{"Windows growth in progress", windows, []string{copyDisk, copyMeta, growDisk}, false},
+		{"Windows growth in progress", windows, []string{copyDisk, copyMeta, checkType, growDisk}, false},
+		{"Windows type check in progress", windows, []string{copyDisk, copyMeta, checkType}, false},
 		{"Windows metadata copy interrupted", windows, []string{copyDisk, copyMeta}, true},
 		{"Windows metadata finishes as cancellation arrives", windows, []string{copyDisk, copyMeta}, false},
 	} {
@@ -762,6 +764,10 @@ func TestDiskPreparationCancellation(t *testing.T) {
 				},
 				makeFixedVHD: func(path string, size int64, _ bool) (int64, error) {
 					return grow(path, size)
+				},
+				vhdxSubtype: func(string) (uint32, error) {
+					record(checkType)
+					return uint32(vhdProviderSubtypeDynamic), nil
 				},
 				growVHDX: grow,
 				grantVM: func(string, string) error {
