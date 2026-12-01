@@ -291,6 +291,9 @@ func (s *Server) register() {
 	addTool(s.mcp, &mcp.Tool{Name: "transfer_status", Description: fmt.Sprintf("Return the progress or outcome of a sync or download in this server process. The process keeps all active transfers and the %d most recent outcomes, including failures. Older IDs return not_found. Active transfers stop when the process exits.", transferHistoryLimit)}, s.transferStatus)
 }
 
+// toolDeadlineKey stores the tool's absolute deadline.
+type toolDeadlineKey struct{}
+
 // toolDeadlineHandoffKey is the context key of a *toolDeadlineHandoff.
 type toolDeadlineHandoffKey struct{}
 
@@ -323,8 +326,10 @@ func withToolDeadline[In, Out any](wait time.Duration, handler mcp.ToolHandlerFo
 		err    error
 	}
 	return func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
-		ctx, cancel := context.WithTimeoutCause(ctx, wait, errToolDeadline)
+		deadline := time.Now().Add(wait)
+		ctx, cancel := context.WithDeadlineCause(ctx, deadline, errToolDeadline)
 		defer cancel()
+		ctx = context.WithValue(ctx, toolDeadlineKey{}, deadline)
 		handoff := &toolDeadlineHandoff{ch: make(chan struct{})}
 		ctx = context.WithValue(ctx, toolDeadlineHandoffKey{}, handoff)
 		done := make(chan outcome, 1)
@@ -831,8 +836,16 @@ func toolDeadlineReached(ctx context.Context) bool {
 	if ctx.Err() != nil {
 		return toolDeadlineExpired(ctx)
 	}
-	deadline, ok := ctx.Deadline()
-	return ok && time.Until(deadline) <= peerDeadlineSlack
+	deadline, ok := ctx.Value(toolDeadlineKey{}).(time.Time)
+	if !ok {
+		return false
+	}
+	// The peer uses the effective deadline. An earlier caller deadline can
+	// fall within the same rounding window as the tool deadline.
+	if effective, ok := ctx.Deadline(); ok && effective.Before(deadline) {
+		return false
+	}
+	return time.Until(deadline) <= peerDeadlineSlack
 }
 
 func (s *Server) exec(ctx context.Context, _ *mcp.CallToolRequest, in execArgs) (*mcp.CallToolResult, execResult, error) {
