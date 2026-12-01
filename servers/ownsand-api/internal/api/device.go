@@ -794,10 +794,16 @@ func (h DeviceHandler) UpdateAgentVersionPolicy(ctx context.Context, req *connec
 		if err := lockOrganizationShare(ctx, tx, orgID); err != nil {
 			return err
 		}
+		// Serialize policy writes before reading the clock, even when the
+		// organization has no policy row to lock yet.
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('ownsand.agent-version-policy:' || $1::text, 0))", orgID); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO agent_version_policies (organization_id, mode, pinned_version, update_time, updated_by_kind, updated_by_id)
 			VALUES ($1, $2, $3, $4, $5, $6)
 			ON CONFLICT (organization_id) DO UPDATE SET mode = EXCLUDED.mode, pinned_version = EXCLUDED.pinned_version,
-				update_time = EXCLUDED.update_time, updated_by_kind = EXCLUDED.updated_by_kind, updated_by_id = EXCLUDED.updated_by_id`,
+				update_time = GREATEST(agent_version_policies.update_time, EXCLUDED.update_time),
+				updated_by_kind = EXCLUDED.updated_by_kind, updated_by_id = EXCLUDED.updated_by_id`,
 			orgID, int16(mode), pinned, h.now(), int16(p.Kind), p.ID); err != nil {
 			return err
 		}
