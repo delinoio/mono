@@ -1227,9 +1227,33 @@ func TestWriteFileSourceEnd(t *testing.T) {
 				if err != nil || n != int64(size) || !bytes.Equal(must(cp.agent.file("/clean")), data) {
 					t.Fatalf("size %d: clean EOF wrote %d bytes, err %v", size, n, err)
 				}
-				reqs := cp.agent.writeRequests()[before:]
-				if want := (size + chunk - 1) / chunk; len(reqs) != want || reqs[want-1].GetFinish().GetSizeBytes() != n {
-					t.Fatalf("expected %d chunks with finish on the last data request", want)
+				// Judge only the requests of the clean write. A late request of the
+				// truncated write or an idempotent retry of one chunk must not change
+				// the count, so group by write ID and count distinct offsets.
+				all := cp.agent.writeRequests()
+				if before > len(all) {
+					before = len(all)
+				}
+				var finishID string
+				for _, r := range all[before:] {
+					if r.GetFinish() != nil {
+						finishID = r.GetWriteId()
+					}
+				}
+				offsets := make(map[int64]*ownsandv1.WriteFileRequest)
+				for _, r := range all[before:] {
+					if r.GetWriteId() == finishID {
+						offsets[r.GetOffset()] = r
+					}
+				}
+				want := (size + chunk - 1) / chunk
+				last := offsets[int64((want-1)*chunk)]
+				if finishID == "" || len(offsets) != want || last == nil || last.GetFinish().GetSizeBytes() != n {
+					var got []string
+					for _, r := range all[before:] {
+						got = append(got, fmt.Sprintf("{id=%s offset=%d len=%d finish=%t}", r.GetWriteId(), r.GetOffset(), len(r.GetData()), r.GetFinish() != nil))
+					}
+					t.Fatalf("expected %d distinct chunks with finish on the last data request, got %d requests: %s", want, len(got), strings.Join(got, " "))
 				}
 			})
 		}
