@@ -64,9 +64,8 @@ func TestImportResultWaitsForInFlightDeviceRemoval(t *testing.T) {
 	}
 }
 
-// TestImportResultAfterDeviceRemovalRegistersNoCopy sends a late result
-// after RemoveDevice returns. The old stream must end before the test checks
-// for a copy row, whether or not the server received the result.
+// TestImportResultAfterDeviceRemovalRegistersNoCopy checks that a late
+// result on the stream that RemoveDevice closed leaves no copy row.
 func TestImportResultAfterDeviceRemovalRegistersNoCopy(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -76,14 +75,15 @@ func TestImportResultAfterDeviceRemovalRegistersNoCopy(t *testing.T) {
 	cmdID := startWithheldImport(t, org, snapID, devB.ID, agentB, importID)
 
 	removeDeviceRPCForCopyTest(t, org, devB.ID)
-	sendImportResult(agentB, cmdID)
-	// The RPC can return before the stream ends. Any result the server
-	// handles on this stream finishes before the stream handler returns.
+	agentB.WaitFor("device removal clean-up command", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetCommand().GetCleanUp() != nil
+	})
 	select {
 	case <-agentB.Closed():
 	case <-time.After(5 * time.Second):
 		t.Fatal("the agent channel stayed open after device removal")
 	}
+	sendImportResult(agentB, cmdID)
 	if n := copyRowCount(t, env, snapID, devB.ID); n != 0 {
 		t.Fatalf("copy rows after the removal = %d, want 0", n)
 	}
@@ -108,7 +108,12 @@ func TestImportResultOnOpenChannelAfterRemovalCommitRegistersNoCopy(t *testing.T
 	if _, err := env.DB.Pool.Exec(ctx, "UPDATE devices SET state = $2 WHERE device_id = $1", devB.ID, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED)); err != nil {
 		t.Fatal(err)
 	}
+	// Delay the result handler after the removal has committed. Observe its
+	// blocked query before letting it read the committed device state.
+	tx := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", devB.ID)
 	sendImportResult(agentB, cmdID)
+	waitForBlockedFixtureQuery(t, env, "SELECT state FROM devices WHERE device_id = $1 FOR SHARE", tx.Conn().PgConn().PID())
+	finishFixtureLock(t, "roll back", tx.Rollback)
 	testenv.Eventually(t, "import result skipped for the removed device", func() bool {
 		return importResultEventLogged(env, "snapshot_import_result_device_removed", cmdID, "")
 	})
