@@ -4439,6 +4439,14 @@ describe("integrations", () => {
       .filter({ hasText: "acme-robotics · Active" });
     await installation.getByRole("button", "Unlink").tap();
     const confirm = screen.getByRole("alertdialog", "Unlink acme-robotics?");
+    await expect(confirm).toBeVisible();
+    await app.screenshot("github-unlink-confirmation");
+    await expect(
+      confirm.getByText(
+        "SandRun ends this installation's starting and running requests and stops tracking them. Jobs on busy runners can still finish in GitHub.",
+        { exact: false },
+      ),
+    ).toBeVisible();
     await confirm.getByRole("button", "Unlink").tap();
     await expect(installation).toBeHidden();
     await waitForDialogExit(browser);

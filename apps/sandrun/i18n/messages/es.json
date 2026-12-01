@@ -536,7 +536,7 @@
   "integrations.github.unlink": "Desvincular",
   "integrations.github.unlinkDialog.title": "¿Desvincular {name}?",
   "integrations.github.unlinkDialog.titleUnnamed": "¿Desvincular esta instalación?",
-  "integrations.github.unlinkDialog.description": "SandRun cancela las solicitudes en cola de esta instalación y elimina sus ejecutores en espera. La aplicación de GitHub sigue instalada en GitHub hasta que la desinstales allí.",
+  "integrations.github.unlinkDialog.description": "SandRun cancela las solicitudes en cola de esta instalación y elimina sus ejecutores en espera. SandRun da por finalizadas las solicitudes de esta instalación que se están iniciando o ejecutando y deja de hacerles seguimiento. Los trabajos en ejecutores ocupados aún pueden terminar en GitHub. La aplicación de GitHub sigue instalada en GitHub hasta que la desinstales allí.",
   "integrations.github.groupDialog.title": "Cambiar el grupo de ejecutores",
   "integrations.github.groupDialog.description": "La configuración del grupo de ejecutores en GitHub determina qué repositorios pueden usar los ejecutores de SandRun.",
   "integrations.github.groupDialog.loading": "Cargando grupos de ejecutores",

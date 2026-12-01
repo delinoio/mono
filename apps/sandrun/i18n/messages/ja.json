@@ -536,7 +536,7 @@
   "integrations.github.unlink": "連携を解除",
   "integrations.github.unlinkDialog.title": "{name} の連携を解除しますか？",
   "integrations.github.unlinkDialog.titleUnnamed": "このインストールの連携を解除しますか？",
-  "integrations.github.unlinkDialog.description": "SandRun は、このインストールのキューに入っているリクエストをキャンセルし、待機中のランナーを削除します。GitHub App は、GitHub 側でアンインストールするまでインストールされたままです。",
+  "integrations.github.unlinkDialog.description": "SandRun は、このインストールのキューに入っているリクエストをキャンセルし、待機中のランナーを削除します。SandRun は、このインストールで起動中または実行中のリクエストを終了し、追跡を停止します。処理中のランナーで実行中のジョブは、GitHub 側で続行して完了できます。GitHub App は、GitHub 側でアンインストールするまでインストールされたままです。",
   "integrations.github.groupDialog.title": "ランナーグループを変更",
   "integrations.github.groupDialog.description": "SandRun のランナーを使用できるリポジトリは、GitHub のランナーグループ設定で決まります。",
   "integrations.github.groupDialog.loading": "ランナーグループを読み込み中",
