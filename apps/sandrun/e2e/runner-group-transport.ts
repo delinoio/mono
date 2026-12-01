@@ -5,10 +5,15 @@ import type {
   UpdateGitHubInstallationRequest,
 } from "@delino/sandrun-protos/v1/github_pb";
 
+interface HeldListRequests {
+  gate: Promise<void>;
+  requests: { signal: AbortSignal | undefined; response: Promise<unknown> }[];
+}
+
 export function runnerGroupFixture(base: Transport) {
   let groupIds: readonly bigint[] | undefined;
   let failure: Code | undefined;
-  let listGate: Promise<void> | undefined;
+  let heldLists: HeldListRequests | undefined;
   const updates: UpdateGitHubInstallationRequest[] = [];
 
   const transport: Transport = {
@@ -20,18 +25,23 @@ export function runnerGroupFixture(base: Transport) {
       if (method.name !== "ListGitHubRunnerGroups") {
         return base.unary(method, ...args);
       }
-      if (listGate !== undefined) await listGate;
-      if (failure !== undefined) {
-        throw new ConnectError("Runner group refresh failed", failure);
-      }
-      const response = await base.unary(method, ...args);
-      const list = response.message as ListGitHubRunnerGroupsResponse;
-      const ids = groupIds;
-      if (ids !== undefined) {
-        list.runnerGroups = list.runnerGroups.filter((group) =>
-          ids.includes(group.githubRunnerGroupId),
-        );
-      }
+      const read = async () => {
+        if (failure !== undefined) {
+          throw new ConnectError("Runner group refresh failed", failure);
+        }
+        const response = await base.unary(method, ...args);
+        const list = response.message as ListGitHubRunnerGroupsResponse;
+        const ids = groupIds;
+        if (ids !== undefined) {
+          list.runnerGroups = list.runnerGroups.filter((group) =>
+            ids.includes(group.githubRunnerGroupId),
+          );
+        }
+        return response;
+      };
+      if (heldLists === undefined) return read();
+      const response = heldLists.gate.then(read);
+      heldLists.requests.push({ signal: args[0], response });
       return response;
     },
   };
@@ -45,14 +55,27 @@ export function runnerGroupFixture(base: Transport) {
       failure = code;
     },
     holdLists() {
-      // Strict Mode can restart the initial request before the list loads.
-      let release!: () => void;
-      listGate = new Promise<void>((resolve) => {
-        release = resolve;
+      let openGate!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        openGate = resolve;
       });
-      return () => {
-        listGate = undefined;
-        release();
+      const hold: HeldListRequests = { gate, requests: [] };
+      heldLists = hold;
+      return {
+        hasPendingRequest() {
+          // Strict Mode can abort the first read and start a replacement.
+          return (
+            heldLists === hold &&
+            hold.requests.some(({ signal }) => !signal?.aborted)
+          );
+        },
+        async release() {
+          if (heldLists === hold) heldLists = undefined;
+          openGate();
+          await Promise.allSettled(
+            hold.requests.map(({ response }) => response),
+          );
+        },
       };
     },
   };

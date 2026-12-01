@@ -4835,7 +4835,7 @@ describe("integrations", () => {
     await expect(trigger).toBeVisible();
     await browser.evaluate(() => {
       const fixture = window.sandrunRunnerGroupFixture;
-      fixture.releaseList = fixture.holdLists();
+      fixture.listHold = fixture.holdLists();
       Array.from(document.querySelectorAll("button"))
         .find((button) => button.textContent === "Change runner group")
         ?.focus();
@@ -4845,6 +4845,13 @@ describe("integrations", () => {
     await browser.keyboard.press("Enter");
     const cancel = dialog.getByRole("button", "Cancel");
     await expect(cancel).toBeFocused();
+    await expect
+      .poll(() =>
+        browser.evaluate(() =>
+          window.sandrunRunnerGroupFixture.listHold!.hasPendingRequest(),
+        ),
+      )
+      .toBe(true);
     return {
       trigger,
       dialog,
@@ -4852,7 +4859,8 @@ describe("integrations", () => {
       picker: dialog.getByRole("combobox", "Runner group"),
       async releaseList() {
         await browser.evaluate(async () => {
-          window.sandrunRunnerGroupFixture.releaseList!();
+          await window.sandrunRunnerGroupFixture.listHold!.release();
+          // Let the browser run any focus work queued as the requests settled.
           await new Promise<void>((resolve) => {
             requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
           });
@@ -4939,9 +4947,13 @@ describe("integrations", () => {
       else await cancel.tap();
       await expect(dialog).toBeHidden();
       await expect(trigger).toBeFocused();
+      await waitForDialogExit(browser);
       await releaseList();
       await expect(dialog).toBeHidden();
       await expect(trigger).toBeFocused();
+      await app.screenshot(
+        `runner-group-focus-after-${closeWith.toLowerCase()}`,
+      );
     });
   }
 
