@@ -28,6 +28,7 @@ import {
   PageHeader,
   QueryBoundary,
   showsFullError,
+  usableQueryData,
 } from "../components/ui.tsx";
 import {
   CODEX_GUEST_OS_UNAVAILABLE,
@@ -46,6 +47,7 @@ import { type MessageKey, useI18n } from "../i18n.ts";
 import { can, Permission } from "../roles.ts";
 import {
   refreshRunnerProfiles,
+  runnerProfilesQueryKey,
   useRunnerProfiles,
 } from "../runner-profiles.ts";
 import { getVerifiedCodexGuestOses } from "../verified-codex-guest-oses.ts";
@@ -122,10 +124,36 @@ export function ProfilesPage() {
   });
   const [editing, setEditing] = useState<RunnerProfile | "new">();
   const [deleting, setDeleting] = useState<RunnerProfile>();
-  if (!admin && (editing !== undefined || deleting !== undefined)) {
+  const availableProfiles = usableQueryData(list);
+  const canManageProfile = (
+    profile: RunnerProfile,
+    profiles: readonly RunnerProfile[] | undefined,
+  ) =>
+    admin &&
+    profiles?.some(
+      (current) => current.runnerProfileId === profile.runnerProfileId,
+    ) === true;
+  const editOpen =
+    admin &&
+    editing !== undefined &&
+    (editing === "new" || canManageProfile(editing, availableProfiles));
+  const deleteOpen =
+    deleting !== undefined && canManageProfile(deleting, availableProfiles);
+  if (editing !== undefined && !editOpen) {
     setEditing(undefined);
+  }
+  if (deleting !== undefined && !deleteOpen) {
     setDeleting(undefined);
   }
+  const canSubmitProfile = (profile: RunnerProfile) =>
+    canManageProfile(
+      profile,
+      usableQueryData(
+        queryClient.getQueryState<RunnerProfile[]>(
+          runnerProfilesQueryKey(organizationId, transport),
+        ),
+      ),
+    );
 
   return (
     <>
@@ -249,15 +277,16 @@ export function ProfilesPage() {
           );
         }}
       </QueryBoundary>
-      {admin && editing !== undefined ? (
+      {editOpen && editing !== undefined ? (
         <ProfileDialog
           profile={editing === "new" ? undefined : editing}
           agentIntegrations={agentIntegrations}
+          canSubmitProfile={canSubmitProfile}
           onClose={() => setEditing(undefined)}
         />
       ) : null}
       <ConfirmDialog
-        open={admin && deleting !== undefined}
+        open={deleteOpen}
         onOpenChange={(open) => !open && setDeleting(undefined)}
         title={
           deleting === undefined
@@ -267,7 +296,7 @@ export function ProfilesPage() {
         description={t("profiles.deleteDialog.description")}
         confirmLabel={t("profiles.deleteDialog.confirm")}
         onConfirm={async () => {
-          if (!admin || deleting === undefined) return;
+          if (deleting === undefined || !canSubmitProfile(deleting)) return;
           await remove.mutateAsync({
             organizationId,
             runnerProfileId: deleting.runnerProfileId,
@@ -282,10 +311,12 @@ export function ProfilesPage() {
 function ProfileDialog({
   profile,
   agentIntegrations,
+  canSubmitProfile,
   onClose,
 }: {
   profile: RunnerProfile | undefined;
   agentIntegrations: ReturnType<typeof useAgentIntegrations>;
+  canSubmitProfile: (profile: RunnerProfile) => boolean;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -381,6 +412,7 @@ function ProfileDialog({
       }
       onSubmit={async (opening) => {
         if (!can(role, Permission.ManageRunnerProfiles)) return;
+        if (profile !== undefined && !canSubmitProfile(profile)) return;
         const submitted = warmCountDraft.current?.isInvalid()
           ? { ...values, warmCount: null }
           : values;

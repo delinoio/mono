@@ -28,6 +28,7 @@ import {
   QueryBoundary,
   ShortId,
   StateBadge,
+  usableQueryData,
 } from "../components/ui.tsx";
 import { ownsandDevicesUrl } from "../config.ts";
 import { formatSpan, labels, queueWaitMs } from "../format.ts";
@@ -109,6 +110,7 @@ export function OverviewPage() {
   const link = useQuery(OwnSandLinkService.method.getOwnSandLink, {
     organizationId,
   });
+  const ownSandLink = usableQueryData(link)?.link;
 
   const waiting = waitingInQueueOrder(view.requests.values());
   const running = [...view.requests.values()].filter(
@@ -224,11 +226,11 @@ export function OverviewPage() {
         <h2 id="devices-title">{t("overview.devices.title")}</h2>
         <p className="muted">
           {t("overview.devices.description")}
-          {link.data?.link !== undefined ? (
+          {ownSandLink !== undefined ? (
             <>
               {" "}
               <a
-                href={ownsandDevicesUrl(link.data.link.ownsandOrganizationId)}
+                href={ownsandDevicesUrl(ownSandLink.ownsandOrganizationId)}
                 target="_blank"
                 rel="noreferrer"
               >
