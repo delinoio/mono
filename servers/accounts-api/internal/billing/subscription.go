@@ -135,27 +135,27 @@ func storePendingSubscriptionCancellation(ctx context.Context, tx pgx.Tx, paddle
 	return err
 }
 
-// reconcileCheckoutCancellation consumes an early cancellation in the
-// transaction that completes the recorded checkout. A payment has no
+// reconcileCheckoutCancellation consumes an early cancellation for a trusted
+// checkout binding and reports whether it takes precedence. A payment has no
 // subscription update time, so it cannot supersede a cancellation.
-func reconcileCheckoutCancellation(ctx context.Context, tx pgx.Tx, next *Subscription) error {
+func reconcileCheckoutCancellation(ctx context.Context, tx pgx.Tx, next *Subscription) (bool, error) {
 	var canceledAt *time.Time
 	err := tx.QueryRow(ctx, `DELETE FROM pending_subscription_cancellations WHERE paddle_subscription_id = $1
 		RETURNING paddle_update_time`, next.PaddleSubscriptionID).Scan(&canceledAt)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !cancellationTakesPrecedence(canceledAt, next.PaddleUpdateTime) {
-		return nil
+		return false, nil
 	}
 	next.Status = SubscriptionCanceled
 	next.CancelAtPeriodEnd = false
 	next.CurrentPeriodEnd = nil
 	next.PaddleUpdateTime = canceledAt
-	return nil
+	return true, nil
 }
 
 // cancellationTakesPrecedence compares updates of the same subscription.
@@ -182,11 +182,18 @@ func (s *Service) applyPaddleSubscription(ctx context.Context, tx pgx.Tx, acct *
 		WHERE paddle_subscription_id = $1 AND billing_account_id = $2)`, entity.ID, acct.ID).Scan(&knownEarlier); err != nil {
 		return false, err
 	}
-	if err := recordPaddleSubscription(ctx, tx, entity.ID, acct.ID, now); err != nil {
-		return false, err
-	}
 	current, err := LoadSubscription(ctx, tx, acct.ID, true)
 	if err != nil {
+		return false, err
+	}
+	pending := current.Status == SubscriptionPending && current.PaddleSubscriptionID == ""
+	completesCheckout := pending && current.CheckoutTransactionID != "" && entity.TransactionID == current.CheckoutTransactionID
+	if completesCheckout && status == SubscriptionPastDue {
+		// The entity cannot confirm activation. Leave the ID unbound so a
+		// later cancellation without a checkout ID can be saved for reconciliation.
+		return false, nil
+	}
+	if err := recordPaddleSubscription(ctx, tx, entity.ID, acct.ID, now); err != nil {
 		return false, err
 	}
 	if current.PaddleSubscriptionID != "" && current.PaddleSubscriptionID != entity.ID && current.Manageable() {
@@ -217,8 +224,6 @@ func (s *Service) applyPaddleSubscription(ctx context.Context, tx pgx.Tx, acct *
 			slog.String("reason", "older_than_stored_entity"))
 		return false, nil
 	}
-	pending := current.Status == SubscriptionPending && current.PaddleSubscriptionID == ""
-	completesCheckout := pending && current.CheckoutTransactionID != "" && entity.TransactionID == current.CheckoutTransactionID
 	if pending && !completesCheckout {
 		if status == SubscriptionCanceled {
 			return false, nil
@@ -244,7 +249,7 @@ func (s *Service) applyPaddleSubscription(ctx context.Context, tx pgx.Tx, acct *
 		next.CurrentPeriodEnd = &t
 	}
 	if completesCheckout {
-		if err := reconcileCheckoutCancellation(ctx, tx, &next); err != nil {
+		if _, err := reconcileCheckoutCancellation(ctx, tx, &next); err != nil {
 			return false, err
 		}
 	}
@@ -348,7 +353,7 @@ func (s *Service) activateFromPayment(ctx context.Context, tx pgx.Tx, acct *acco
 		}
 	}
 	if current.Status == SubscriptionPending && current.CheckoutTransactionID == txn.ID {
-		if err := reconcileCheckoutCancellation(ctx, tx, &next); err != nil {
+		if _, err := reconcileCheckoutCancellation(ctx, tx, &next); err != nil {
 			return err
 		}
 	}

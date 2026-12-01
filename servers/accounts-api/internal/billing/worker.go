@@ -30,6 +30,7 @@ type workerTask struct {
 
 func (s *Service) tasks() []workerTask {
 	return []workerTask{
+		{"reconcile_pending_subscription_cancellations", s.reconcilePendingSubscriptionCancellations},
 		{"process_auto_top_ups", s.ProcessAutoTopUps},
 		{"time_out_top_ups", s.TimeOutTopUps},
 		{"expire_grants", s.ExpireGrants},

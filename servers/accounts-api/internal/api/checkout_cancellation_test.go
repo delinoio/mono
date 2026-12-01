@@ -3,11 +3,13 @@
 package api_test
 
 import (
+	"context"
 	"net/http"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/accounts-api/internal/billing"
@@ -306,6 +308,179 @@ func TestCheckoutCancellationUsesProviderUpdateTime(t *testing.T) {
 			if err != nil || sub.Status != tc.want || sub.PaddleSubscriptionID != subscriptionID ||
 				sub.PaddleUpdateTime == nil || !sub.PaddleUpdateTime.Equal(wantTime) {
 				t.Fatalf("subscription = %+v, %v; want %q at %v", sub, err, tc.want, wantTime)
+			}
+		})
+	}
+}
+
+func TestNonActiveSubscriptionLeavesCheckoutPending(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	owner := newPerson(env, "owner")
+	for _, tc := range []struct {
+		name       string
+		completion string
+		want       billing.SubscriptionStatus
+	}{
+		{name: "activation", completion: paddle.SubscriptionStatusActive, want: billing.SubscriptionActive},
+		{name: "trial", completion: paddle.SubscriptionStatusTrialing, want: billing.SubscriptionActive},
+		{name: "cancellation", completion: paddle.SubscriptionStatusCanceled, want: billing.SubscriptionCanceled},
+		{name: "payment", want: billing.SubscriptionActive},
+		{name: "payment-after-early-cancellation", want: billing.SubscriptionCanceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			accountID := createAccount(t, owner, "Checkout").GetBillingAccountId()
+			credit := env.Credit(owner.ID)
+			request := &accountsv1.StartSubscriptionRequest{BillingAccountId: accountID}
+			checkout, err := credit.StartSubscription(ctx(), connect.NewRequest(request))
+			if err != nil {
+				t.Fatal(err)
+			}
+			txnID := checkout.Msg.GetPaddleTransactionId()
+			subID := env.Paddle.NewID("sub")
+			now := env.Clock.Now()
+			for _, status := range []string{paddle.SubscriptionStatusPastDue, paddle.SubscriptionStatusPaused} {
+				postCheckoutWebhook(t, env, paddletest.Event(env.Paddle.NewID("evt"), "subscription.updated", now, map[string]any{
+					"id": subID, "status": status, "transaction_id": txnID,
+				}))
+				sub, err := billing.LoadSubscription(ctx(), env.DB.Pool, accountID, false)
+				if err != nil || sub.Status != billing.SubscriptionPending ||
+					sub.CheckoutTransactionID != txnID || sub.PaddleSubscriptionID != "" {
+					t.Fatalf("subscription after %s = %+v, %v", status, sub, err)
+				}
+			}
+			retry, err := credit.StartSubscription(ctx(), connect.NewRequest(request))
+			if err != nil || retry.Msg.GetPaddleTransactionId() != txnID {
+				t.Fatalf("StartSubscription retry = %v, %v; want original checkout %s", retry, err, txnID)
+			}
+
+			switch {
+			case tc.completion != "":
+				postCheckoutWebhook(t, env, paddletest.Event(env.Paddle.NewID("evt"), "subscription.updated", now.Add(time.Minute), map[string]any{
+					"id": subID, "status": tc.completion, "transaction_id": txnID,
+				}))
+			default:
+				if tc.want == billing.SubscriptionCanceled {
+					postCheckoutWebhook(t, env, paddletest.Event(env.Paddle.NewID("evt"), "subscription.canceled", now.Add(time.Minute), map[string]any{
+						"id": subID, "status": paddle.SubscriptionStatusCanceled,
+					}))
+				}
+				postCheckoutWebhook(t, env, paddletest.Event(env.Paddle.NewID("evt"), paddle.EventTransactionCompleted, now, paddletest.Transaction(paddletest.TransactionData{
+					ID: txnID, SubscriptionID: subID, Origin: paddle.OriginWeb,
+					PriceID: testenv.PaddlePriceID, SubtotalCents: 1000, PeriodEnd: now.AddDate(0, 1, 0),
+				})))
+				if balance := balanceOf(t, env, owner.ID, accountID); balance.GetBalanceUsdMicros() != 10*usd {
+					t.Fatalf("balance after payment = %v; want $10", balance)
+				}
+			}
+			sub, err := billing.LoadSubscription(ctx(), env.DB.Pool, accountID, false)
+			if err != nil || sub.Status != tc.want || sub.PaddleSubscriptionID != subID || sub.CheckoutTransactionID != "" {
+				t.Fatalf("subscription after checkout completes = %+v, %v; want %s", sub, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestWorkerReconcilesCheckoutCancellationAfterRollback(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		offset   time.Duration
+		mismatch bool
+		want     billing.SubscriptionStatus
+	}{
+		{name: "newer-cancellation", offset: time.Minute, want: billing.SubscriptionCanceled},
+		{name: "tied-cancellation", want: billing.SubscriptionCanceled},
+		{name: "older-cancellation", offset: -time.Minute, want: billing.SubscriptionActive},
+		{name: "different-subscription", offset: time.Minute, mismatch: true, want: billing.SubscriptionActive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			owner := newPerson(env, "owner")
+			accountID := createAccount(t, owner, "Checkout").GetBillingAccountId()
+			org := newOrg(t)
+			link(t, env, accountID, org, owner.ID, "Checkout organization")
+			checkout, err := env.Credit(owner.ID).StartSubscription(ctx(), connect.NewRequest(&accountsv1.StartSubscriptionRequest{
+				BillingAccountId: accountID,
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			txnID := checkout.Msg.GetPaddleTransactionId()
+			subID := env.Paddle.NewID("sub")
+			canceledID := subID
+			if tc.mismatch {
+				canceledID = env.Paddle.NewID("sub")
+			}
+			now := env.Clock.Now()
+			eventID := env.Paddle.NewID("evt")
+			cancellation := paddletest.Event(eventID, "subscription.canceled", now.Add(tc.offset), map[string]any{
+				"id": canceledID, "status": paddle.SubscriptionStatusCanceled,
+			})
+			postCheckoutWebhook(t, env, cancellation)
+
+			// The rollback writer can remember the canceled ID as a previous
+			// subscription, then bind a different current subscription. It
+			// never reads the additive cancellation table.
+			if err := env.DB.InTx(ctx(), func(tx pgx.Tx) error {
+				if _, err := tx.Exec(ctx(), `INSERT INTO paddle_subscriptions (paddle_subscription_id, billing_account_id, create_time)
+					VALUES ($1, $2, $3)`, subID, accountID, now); err != nil {
+					return err
+				}
+				if tc.mismatch {
+					if _, err := tx.Exec(ctx(), `INSERT INTO paddle_subscriptions (paddle_subscription_id, billing_account_id, create_time)
+						VALUES ($1, $2, $3)`, canceledID, accountID, now); err != nil {
+						return err
+					}
+				}
+				_, err := tx.Exec(ctx(), `UPDATE subscriptions SET status = 'active',
+					paddle_subscription_id = $2, checkout_transaction_id = NULL, paddle_update_time = $3
+					WHERE billing_account_id = $1`, accountID, subID, now)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			postCheckoutWebhook(t, env, paddletest.Event(env.Paddle.NewID("evt"), paddle.EventTransactionCompleted, now, paddletest.Transaction(paddletest.TransactionData{
+				ID: txnID, SubscriptionID: subID, Origin: paddle.OriginWeb,
+				PriceID: testenv.PaddlePriceID, SubtotalCents: 1000, PeriodEnd: now.AddDate(0, 1, 0),
+			})))
+			postCheckoutWebhook(t, env, cancellation)
+			before := poll(t, env, 0, 0).GetStatuses()
+			if len(before) != 1 || before[0].GetOrganizationId() != org ||
+				before[0].GetStatus() != allowed {
+				t.Fatalf("standing before the worker = %v; want ALLOWED", before)
+			}
+
+			workerCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			env.Billing.RunOnce(workerCtx)
+			postCheckoutWebhook(t, env, cancellation)
+			env.Billing.RunOnce(workerCtx)
+
+			wantTime := now
+			wantStanding := billing.StatusAllowed
+			if tc.want == billing.SubscriptionCanceled {
+				wantTime = now.Add(tc.offset)
+				wantStanding = billing.StatusBlocked
+			}
+			sub, err := billing.LoadSubscription(ctx(), env.DB.Pool, accountID, false)
+			if err != nil || sub.Status != tc.want || sub.PaddleSubscriptionID != subID ||
+				sub.PaddleUpdateTime == nil || !sub.PaddleUpdateTime.Equal(wantTime) {
+				t.Fatalf("subscription after the worker = %+v, %v; want %s at %v", sub, err, tc.want, wantTime)
+			}
+			var standing billing.LinkStatus
+			err = env.DB.Pool.QueryRow(ctx(), `SELECT billing_status FROM organization_links
+				WHERE organization_id = $1 AND unlink_time IS NULL`, org).Scan(&standing)
+			if err != nil || standing != wantStanding {
+				t.Fatalf("stored standing after the worker = %v, %v; want %v", standing, err, wantStanding)
+			}
+			var pending bool
+			var result string
+			err = env.DB.Pool.QueryRow(ctx(), `SELECT result, EXISTS (
+				SELECT 1 FROM pending_subscription_cancellations WHERE paddle_subscription_id = $2)
+				FROM paddle_events WHERE paddle_event_id = $1`, eventID, canceledID).Scan(&result, &pending)
+			if err != nil || pending != tc.mismatch || result != "pending" {
+				t.Fatalf("cancellation event = %q, pending row = %t, error = %v", result, pending, err)
 			}
 		})
 	}
