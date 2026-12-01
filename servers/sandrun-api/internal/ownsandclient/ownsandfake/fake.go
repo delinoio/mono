@@ -358,6 +358,8 @@ func (c *client) CreateSandbox(ctx context.Context, req *ownsandv1.CreateSandbox
 	if req.GetIdempotencyKey() == "" || req.GetPlacement().GetDeviceId() != "" {
 		return nil, connect.NewWireError(connect.CodeInvalidArgument, errors.New("SandRun sends an idempotency key and no device ID"))
 	}
+	// Match and store the same request snapshot so later caller edits cannot change the sandbox.
+	req = proto.CloneOf(req)
 	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(req)
 	if err != nil {
 		return nil, err
