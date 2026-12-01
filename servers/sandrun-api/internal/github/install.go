@@ -81,7 +81,10 @@ func unixInstallScript(osName string) string {
 	}
 	return `set -eu
 dir=` + unixRunnerDir + `
-if [ -x "$dir/run.sh" ] && [ -e "$dir/bin/Runner.Listener" ]; then exit 0; fi
+if [ -f "$dir/run.sh" ] && [ -x "$dir/run.sh" ] &&
+   [ -f "$dir/bin/Runner.Listener" ] && [ -x "$dir/bin/Runner.Listener" ]; then
+  exit 0
+fi
 case "$(uname -m)" in
   x86_64|amd64) arch=x64; sum=` + runnerSHA256[osName+"-x64"] + ` ;;
   aarch64|arm64) arch=arm64; sum=` + runnerSHA256[osName+"-arm64"] + ` ;;
@@ -108,7 +111,8 @@ func windowsInstallScript() string {
 	return `$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $dir = '` + windowsRunnerDir + `'
-$installed = (Test-Path -LiteralPath "$dir\run.cmd") -and (Test-Path -LiteralPath "$dir\bin\Runner.Listener.exe")
+$installed = (Test-Path -LiteralPath "$dir\run.cmd" -PathType Leaf) -and
+    (Test-Path -LiteralPath "$dir\bin\Runner.Listener.exe" -PathType Leaf)
 if (-not $installed) {
   $arch = $env:PROCESSOR_ARCHITEW6432
   if (-not $arch) { $arch = $env:PROCESSOR_ARCHITECTURE }

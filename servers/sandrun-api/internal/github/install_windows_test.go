@@ -21,10 +21,13 @@ func TestInstallAndStartCommandsWindowsACL(t *testing.T) {
 		name    string
 		initial string
 		failAt  string
+		dirPath string
 		wantOps string
 		wantErr string
 	}{
 		{name: "cached", initial: policy, wantOps: "read"},
+		{name: "launcher-directory", initial: policy, dirPath: "run.cmd", wantOps: "download", wantErr: "injected download failure"},
+		{name: "listener-directory", initial: policy, dirPath: `bin\Runner.Listener.exe`, wantOps: "download", wantErr: "injected download failure"},
 		{name: "cached-reordered", initial: "O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)", wantOps: "read"},
 		{name: "retry-extra-grant", initial: extraGrant, wantOps: "read,write,read"},
 		{name: "retry-wrong-owner", initial: "O:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", wantOps: "read,write,read"},
@@ -45,9 +48,17 @@ $runner = Join-Path $PSScriptRoot 'runner'
 New-Item -ItemType Directory -Path "$runner\bin" -Force | Out-Null
 Set-Content -LiteralPath "$runner\run.cmd" -Value 'fixture'
 Set-Content -LiteralPath "$runner\bin\Runner.Listener.exe" -Value 'fixture'
+if ($env:SANDRUN_CACHE_DIRECTORY) {
+  $path = Join-Path $runner $env:SANDRUN_CACHE_DIRECTORY
+  Remove-Item -LiteralPath $path
+  New-Item -ItemType Directory -Path $path | Out-Null
+}
 $script:descriptor = $env:SANDRUN_ACL_INITIAL
 $script:operations = @()
-function Invoke-WebRequest { throw 'cached installation attempted a download' }
+function Invoke-WebRequest {
+  $script:operations += 'download'
+  throw 'injected download failure'
+}
 function Get-Acl($LiteralPath) {
   $script:operations += 'read'
   if ($env:SANDRUN_ACL_FAIL_AT -eq 'read') { throw 'injected initial ACL read failure' }
@@ -72,7 +83,11 @@ try {
   Write-Output ('ACL operations: ' + ($script:operations -join ','))
 }
 `
-			out, err := runWindowsACLTestScript(t, script, "SANDRUN_ACL_INITIAL="+tc.initial, "SANDRUN_ACL_FAIL_AT="+tc.failAt)
+			out, err := runWindowsACLTestScript(t, script,
+				"SANDRUN_ACL_INITIAL="+tc.initial,
+				"SANDRUN_ACL_FAIL_AT="+tc.failAt,
+				"SANDRUN_CACHE_DIRECTORY="+tc.dirPath,
+			)
 			if !strings.Contains(out, "ACL operations: "+tc.wantOps+"\n") {
 				t.Fatalf("expected ACL operations %q: %v\n%s", tc.wantOps, err, out)
 			}
