@@ -85,19 +85,9 @@ func checkMacOSBuildUnused(ctx context.Context, run hostRunner, mountPoints func
 	}
 	resolvedDisk := filepath.Join(resolvedBuild, images.MacOSDisk)
 
-	ctx, cancel := context.WithTimeout(ctx, attachmentInfoTimeout)
-	defer cancel()
-	out, err := run(ctx, hdiutilPath, "info", "-plist")
+	images, err := readAttachedDiskInventory(ctx, run)
 	if err != nil {
-		return fmt.Errorf("read the attached disk inventory: %w", err)
-	}
-	plist, err := readDiskImagePlist(out)
-	if err != nil {
-		return fmt.Errorf("read the attached disk inventory: %w", err)
-	}
-	images := plist.array("images")
-	if images == nil {
-		return errors.New("attached disk inventory has no images array")
+		return err
 	}
 	for _, image := range images {
 		path := image.dict.text("image-path")
