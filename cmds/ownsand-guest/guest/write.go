@@ -86,6 +86,9 @@ type writeEntry struct {
 	finishedAt time.Time
 	result     *ownsandv1.WriteFileResponse
 	gone       bool
+	// initErr belongs to a failed setup whose entry was removed. Calls
+	// already waiting on it receive the same error.
+	initErr error
 	// identity is nil until the reserved file is identified.
 	identity *fileIdentity
 	// reservation pins the identity until the staging name is retired.
@@ -172,56 +175,58 @@ func boundedWriteID(id string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (m *writeManager) entry(req *ownsandv1.WriteFileRequest) (*writeEntry, error) {
-	id := req.GetWriteId()
+// reserve returns the current entry or installs a locked placeholder. The map
+// lock protects lookup and publication only. After publication, any code
+// that needs both locks takes the entry lock first.
+func (m *writeManager) reserve(id, path string) (*writeEntry, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, gone := m.expired[id]; gone {
-		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write expired")
+		return nil, false, errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write expired")
 	}
-	if e, ok := m.entries[id]; ok {
-		return e, nil
+	if e := m.entries[id]; e != nil {
+		return e, false, nil
 	}
 	if len(m.unreadableRecords) > 0 {
 		if _, unreadable := m.unreadableRecords[writeRecordName(id)]; unreadable {
-			return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "write recovery record is unreadable")
+			return nil, false, errorf(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "write recovery record is unreadable")
 		}
 	}
-	if req.GetPath() == "" {
-		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "unknown write; the first call must carry the path")
+	if path == "" {
+		return nil, false, errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "unknown write; the first call must carry the path")
 	}
-	if err := checkGuestPath(req.GetPath()); err != nil {
-		return nil, err
+	e := &writeEntry{id: id, recordPath: m.recordPath(id)}
+	e.mu.Lock()
+	m.entries[id] = e
+	return e, true, nil
+}
+
+func (m *writeManager) initialize(e *writeEntry, path string) error {
+	if err := checkGuestPath(path); err != nil {
+		return err
 	}
 	// bound is the exact path string of the binding; target is the same
 	// path without trailing separators. Neither is cleaned: the operating
 	// system resolves "..", which follows symlinks first.
-	bound := nativePath(req.GetPath())
+	bound := nativePath(path)
 	dir, base := splitTarget(bound)
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
-		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "write: parent directory does not exist")
+		return errorf(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "write: parent directory does not exist")
 	}
 	if isDirectoryName(base) {
-		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "write: target is a directory")
+		return errorf(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "write: target is a directory")
 	}
 	target := siblingPath(dir, base)
 	if st, err := os.Lstat(target); err == nil && st.IsDir() {
-		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "write: target is a directory")
+		return errorf(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "write: target is a directory")
 	}
-	e := &writeEntry{
-		id:         id,
-		path:       bound,
-		target:     target,
-		tmp:        tempPath(target, id),
-		lastChunk:  m.now(),
-		recordPath: m.recordPath(id),
-	}
+	e.path, e.target, e.tmp = bound, target, tempPath(target, e.id)
+	e.lastChunk = m.now()
 	if err := m.createStaging(e, dir); err != nil {
-		return nil, fsError("write", err)
+		return fsError("write", err)
 	}
-	m.entries[id] = e
-	m.logger.Info("write started", "write_id", id)
-	return e, nil
+	m.logger.Info("write started", "write_id", e.id)
+	return nil
 }
 
 // apply handles one WriteFile call.
@@ -232,12 +237,28 @@ func (m *writeManager) apply(req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteF
 	if req.GetOffset() < 0 {
 		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, "offset must not be negative")
 	}
-	e, err := m.entry(req)
+	e, initialize, err := m.reserve(req.GetWriteId(), req.GetPath())
 	if err != nil {
 		return nil, err
 	}
-	e.mu.Lock()
+	if !initialize {
+		e.mu.Lock()
+	}
 	defer e.mu.Unlock()
+	if initialize {
+		if err := m.initialize(e, req.GetPath()); err != nil {
+			if !e.gone {
+				e.initErr = err
+				m.mu.Lock()
+				delete(m.entries, e.id)
+				m.mu.Unlock()
+			}
+			return nil, err
+		}
+	}
+	if e.initErr != nil {
+		return nil, e.initErr
+	}
 	if e.gone {
 		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write expired")
 	}
@@ -522,29 +543,50 @@ func (m *writeManager) closeStagingFiles() {
 // succeeded.
 func (m *writeManager) sweep(now time.Time) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	for id, e := range m.entries {
-		e.mu.Lock()
-		expired := e.gone ||
-			(e.finished && now.Sub(e.finishedAt) >= m.retention) ||
-			(!e.finished && now.Sub(e.lastChunk) >= m.retention)
-		if expired {
-			e.gone = true
-			e.closeFile()
-			if err := m.cleanup(e); err != nil {
-				m.logger.Warn("clean up write failed", "write_id", id, "error", sanitizedError(err))
-			} else {
-				e.closeModeFile()
-				delete(m.entries, id)
-				m.expired[id] = now
-				m.logger.Info("write expired", "write_id", id, "finished", e.finished, "recovered", e.recovered)
-			}
-		}
-		e.mu.Unlock()
+	entries := make([]*writeEntry, 0, len(m.entries))
+	for _, e := range m.entries {
+		entries = append(entries, e)
 	}
 	for id, at := range m.expired {
 		if now.Sub(at) >= ExpiredMemory {
 			delete(m.expired, id)
 		}
 	}
+	m.mu.Unlock()
+
+	for _, e := range entries {
+		// Active writes and setup can refresh their expiry before releasing
+		// this lock. Let the next sweep check them.
+		if e.mu.TryLock() {
+			m.expire(e, now)
+			e.mu.Unlock()
+		}
+	}
+}
+
+// expire runs with e locked. No other goroutine can retire or replace this
+// entry between the identity check and eviction.
+func (m *writeManager) expire(e *writeEntry, now time.Time) {
+	if !e.gone && ((!e.finished && now.Sub(e.lastChunk) < m.retention) ||
+		(e.finished && now.Sub(e.finishedAt) < m.retention)) {
+		return
+	}
+	m.mu.Lock()
+	current := m.entries[e.id] == e
+	m.mu.Unlock()
+	if !current {
+		return
+	}
+	e.gone = true
+	e.closeFile()
+	if err := m.cleanup(e); err != nil {
+		m.logger.Warn("clean up write failed", "write_id", e.id, "error", sanitizedError(err))
+		return
+	}
+	e.closeModeFile()
+	m.mu.Lock()
+	delete(m.entries, e.id)
+	m.expired[e.id] = now
+	m.mu.Unlock()
+	m.logger.Info("write expired", "write_id", e.id, "finished", e.finished, "recovered", e.recovered)
 }

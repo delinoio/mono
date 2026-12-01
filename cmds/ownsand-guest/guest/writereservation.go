@@ -68,7 +68,6 @@ func (m *writeManager) createStaging(e *writeEntry, parent string) (err error) {
 			m.logger.Warn("clean up write initialization failed", "write_id", e.id, "error", sanitizedError(cleanupErr))
 			if saved {
 				e.gone = true
-				m.entries[e.id] = e
 			}
 		}
 	}()

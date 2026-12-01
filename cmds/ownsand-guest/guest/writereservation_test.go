@@ -57,7 +57,7 @@ func interruptBeforeFirstChunk(t *testing.T, h *harness, req *ownsandv1.WriteFil
 				t.Fatalf("expected to interrupt stage creation, got %v", got)
 			}
 		}()
-		if _, err := h.srv.writes.entry(req); err != nil {
+		if _, err := h.srv.writes.apply(req); err != nil {
 			t.Fatal(err)
 		}
 	}()
