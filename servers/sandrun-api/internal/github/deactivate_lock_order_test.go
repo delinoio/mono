@@ -158,11 +158,14 @@ func testDeactivationLockOrder(t *testing.T, action, contention string) {
 		deactivationQuery = "SELECT request_id::text, state FROM requests%WHERE organization_id =%FOR UPDATE"
 	}
 
-	holder, err := w.env.DB.Pool.Begin(ctx)
+	// Leave the application pool available for the two operations under test.
+	observer := newGitHubLockObserver(t, ctx, w)
+	holderConn := newGitHubLockFixtureConn(t, ctx, w, "deactivation lock holder")
+	holder, err := holderConn.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = holder.Rollback(context.Background()) }()
+	defer rollbackGitHubTestBarrier(t, holder)
 	if _, err := holder.Exec(ctx, lockSQL, lockID); err != nil {
 		t.Fatal(err)
 	}
@@ -190,25 +193,26 @@ func testDeactivationLockOrder(t *testing.T, action, contention string) {
 	wantReason := sandrunv1.RequestEndReason_REQUEST_END_REASON_PROFILE_DELETED
 	if action == "unlink" && contention == "requests" {
 		deactivationDone = startDeactivation()
-		pid, _ := waitForSponsoredCleanupLock(t, ctx, w, []int32{blocker}, deactivationQuery)
+		pid, _ := waitForGitHubTestLockMatchingSQL(t, ctx, observer, []int32{blocker}, deactivationQuery)
 		close(continueDelete)
-		waitForSponsoredCleanupLock(t, ctx, w, []int32{blocker, pid}, profileQuery)
+		waitForGitHubTestLockMatchingSQL(t, ctx, observer, []int32{blocker, pid}, profileQuery)
 		wantReason = sandrunv1.RequestEndReason_REQUEST_END_REASON_INTEGRATION_REMOVED
 	} else {
 		close(continueDelete)
-		pid, _ := waitForSponsoredCleanupLock(t, ctx, w, []int32{blocker}, profileQuery)
+		pid, _ := waitForGitHubTestLockMatchingSQL(t, ctx, observer, []int32{blocker}, profileQuery)
 		deactivationDone = startDeactivation()
-		waitForSponsoredCleanupLock(t, ctx, w, []int32{blocker, pid}, deactivationQuery)
+		waitForGitHubTestLockMatchingSQL(t, ctx, observer, []int32{blocker, pid}, deactivationQuery)
 	}
 
 	if refused != nil {
 		// The 422 retirement transaction has finished. Keep this runner locked
 		// while final unlink commits to prove the final scan and cleanup skip it.
-		refusedLock, err := w.env.DB.Pool.Begin(ctx)
+		refusedConn := newGitHubLockFixtureConn(t, ctx, w, "refused runner lock holder")
+		refusedLock, err := refusedConn.Begin(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer func() { _ = refusedLock.Rollback(context.Background()) }()
+		defer rollbackGitHubTestBarrier(t, refusedLock)
 		if _, err := refusedLock.Exec(ctx, "SELECT 1 FROM runners WHERE runner_id = $1 FOR UPDATE NOWAIT", refused.GetRunnerId()); err != nil {
 			t.Fatal(err)
 		}
