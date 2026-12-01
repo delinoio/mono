@@ -183,6 +183,17 @@ func waitForLease(l *lease.Lease, timeout time.Duration) error {
 // applied the state report, for a test where the report is expected to fail.
 func (a *FakeAgent) OpenChannel() {
 	a.T.Helper()
+	a.OpenChannelWithoutStateReport()
+	seq := a.SendStateReport()
+	a.mu.Lock()
+	a.openSeq = seq
+	a.mu.Unlock()
+}
+
+// OpenChannelWithoutStateReport opens the stream and sends the capability
+// report. The caller sends the first state report when its fixture is ready.
+func (a *FakeAgent) OpenChannelWithoutStateReport() {
+	a.T.Helper()
 	a.Env.WaitForLease()
 	cred := a.Env.SessionCredential(a.Device)
 	a.ctx, a.cancel = context.WithCancel(context.Background())
@@ -197,10 +208,6 @@ func (a *FakeAgent) OpenChannel() {
 		HostOs: a.HostOS, Arch: a.Arch, AgentVersion: a.AgentVersion, Capabilities: a.Capabilities,
 		ResumeFenceSupported: a.ResumeFenceSupported, PauseFenceSupported: a.PauseFenceSupported,
 	}}})
-	seq := a.SendStateReport()
-	a.mu.Lock()
-	a.openSeq = seq
-	a.mu.Unlock()
 }
 
 // Close closes the channel.
