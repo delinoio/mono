@@ -79,12 +79,10 @@ function p2pSetup(
     /** Virtual time that the OpenSession call takes. */
     openSessionMs?: number;
     /**
-     * Hides the request signal from the fake OpenSession endpoint, so an abort
-     * of the caller cannot cut the call short and the scripted outcome (a late
-     * answer or error) really reaches the SDK after the abort. The default
-     * fake rejects an aborted unary call at once, like a real fetch.
+     * Hides the request signal from one fake signaling endpoint so it can
+     * deliver its scripted outcome after cancellation.
      */
-    ignoreOpenSessionAbort?: boolean;
+    ignoreSignalingAbort?: "GetIceServers" | "OpenSession";
     /** Authenticates with this callback instead of the default API key. */
     accessToken?: () => string | Promise<string>;
   } = {},
@@ -99,7 +97,7 @@ function p2pSetup(
       ...(options.accessToken !== undefined
         ? { apiKey: undefined, accessToken: options.accessToken }
         : {}),
-      ...(options.ignoreOpenSessionAbort
+      ...(options.ignoreSignalingAbort !== undefined
         ? {
             fetch: (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
               h.api.fetch(
@@ -108,7 +106,7 @@ function p2pSetup(
                   typeof input === "string" || input instanceof URL
                     ? input
                     : input.url,
-                ).endsWith("/OpenSession")
+                ).endsWith(`/${options.ignoreSignalingAbort}`)
                   ? { ...init, signal: undefined }
                   : init,
               ),
@@ -599,11 +597,13 @@ describe("peer-to-peer data path", () => {
   });
 
   test("keeps the shared session setup running when the first caller aborts and another caller waits", async () => {
-    const { h, rtc } = p2pSetup(exitingAgent);
+    const { h, rtc } = p2pSetup(exitingAgent, {
+      openSessionMs: 5_000,
+      ignoreSignalingAbort: "OpenSession",
+    });
     const sandbox = h.client.sandbox(SANDBOX);
     const controller = new AbortController();
     const reason = new Error("first caller cancelled");
-    // The first caller starts the shared setup with its own signal.
     let abortedAt = -1;
     const first = sandbox
       .run({ command: ["a"], signal: controller.signal })
@@ -612,14 +612,14 @@ describe("peer-to-peer data path", () => {
         return e;
       });
     const second = sandbox.run({ command: ["b"] });
-    // Setup is pending (ICE gathering takes virtual time).
-    await Promise.resolve();
+    await h.clock.advance(1_000);
+    expect(h.api.callsOf("OpenSession")).toHaveLength(1);
     controller.abort(reason);
-    const [error, run] = await h.clock.run(Promise.all([first, second]));
-    // The aborted caller ends promptly with its own reason...
-    expect(error).toBe(reason);
-    expect(abortedAt).toBe(0);
-    // ...and the other caller still gets the shared session.
+    expect(await h.clock.run(first, 0)).toBe(reason);
+    expect(abortedAt).toBe(1_000);
+    expect(rtc.channels[0]!.readyState).toBe("connecting");
+
+    const run = await h.clock.run(second);
     expect(run.result.kind).toBe(ExecResultKind.Exited);
     expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
     expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
@@ -664,8 +664,18 @@ describe("peer-to-peer data path", () => {
     expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
   });
 
-  test("an abort during OpenSession keeps the handle on peer-to-peer and closes the connection", async () => {
-    const { h, rtc } = p2pSetup(exitingAgent, { openSessionMs: 5_000 });
+  test("the last waiter closes the peer and starts fresh before the abandoned answer arrives", async () => {
+    const { h, rtc } = p2pSetup(exitingAgent, {
+      ignoreSignalingAbort: "OpenSession",
+    });
+    let firstAnswerDelivered = false;
+    h.api.unary(DataPathService, "OpenSession", async (_request, call) => {
+      if (call.index === 0) {
+        await h.clock.sleep(5_000);
+        firstAnswerDelivered = true;
+      }
+      return { sdpAnswer: "v=0 fake-answer" };
+    });
     const sandbox = h.client.sandbox(SANDBOX);
     const controller = new AbortController();
     const reason = new Error("caller cancelled");
@@ -676,18 +686,25 @@ describe("peer-to-peer data path", () => {
     await h.clock.advance(1_000);
     expect(h.api.callsOf("OpenSession")).toHaveLength(1);
     controller.abort(reason);
-    const error = await h.clock.run(pending);
-    expect(error).toBe(reason);
-    expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
-    expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+    expect(await h.clock.run(pending, 0)).toBe(reason);
     expect(rtc.channels[0]!.readyState).toBe("closed");
-    // The abort was not a peer failure: the next operation uses the peer
-    // path with a fresh session.
+    expect(firstAnswerDelivered).toBe(false);
+
     const run = await h.clock.run(sandbox.run({ command: ["b"] }));
     expect(run.result.kind).toBe(ExecResultKind.Exited);
-    expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
-    expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+    expect(firstAnswerDelivered).toBe(false);
+    expect(rtc.channels[1]!.readyState).toBe("open");
+
+    await h.clock.advance(5_000);
+    expect(firstAnswerDelivered).toBe(true);
+    const reused = await h.clock.run(sandbox.run({ command: ["c"] }));
+    expect(reused.result.kind).toBe(ExecResultKind.Exited);
+    expect(rtc.channels[0]!.readyState).toBe("closed");
+    expect(rtc.channels[1]!.readyState).toBe("open");
     expect(rtc.connections).toHaveLength(2);
+    expect(h.api.callsOf("OpenSession")).toHaveLength(2);
+    expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+    expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
   });
 
   test("keeps peer routing when OpenSession returns Canceled after the last caller aborts", async () => {
@@ -716,7 +733,7 @@ describe("peer-to-peer data path", () => {
     expect(await h.clock.run(pending, 0)).toBe(reason);
     expect(signals[0]?.reason).toBe(reason);
     expect(deliveredErrors).toHaveLength(0);
-    expect(rtc.channels[0]!.readyState).toBe("connecting");
+    expect(rtc.channels[0]!.readyState).toBe("closed");
 
     response.resolve(scriptedError);
     await h.clock.settle();
@@ -729,8 +746,9 @@ describe("peer-to-peer data path", () => {
     expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
   });
 
-  test("peer setup preserves the exact OpenSession error delivered after abort", async () => {
-    const { h, rtc, ctx, entered, response } = lateOpenSessionSetup();
+  test("peer setup keeps the exact abort reason when OpenSession delivers a different error", async () => {
+    const { h, rtc, ctx, entered, response, deliveredErrors } =
+      lateOpenSessionSetup();
     const controller = new AbortController();
     const reason = new Error("caller cancelled");
     const scriptedError = new ConnectError(
@@ -744,9 +762,13 @@ describe("peer-to-peer data path", () => {
     ).catch((error: unknown) => error);
     await h.clock.run(entered.promise);
     controller.abort(reason);
-    response.resolve(scriptedError);
-    expect(await h.clock.run(pending, 0)).toBe(scriptedError);
+    expect(await h.clock.run(pending, 0)).toBe(reason);
     expect(rtc.channels[0]!.readyState).toBe("closed");
+    expect(deliveredErrors).toHaveLength(0);
+
+    response.resolve(scriptedError);
+    await h.clock.settle();
+    expect(deliveredErrors).toEqual([scriptedError]);
   });
 
   test("a late session end from a retired session keeps the replacement session", async () => {
@@ -3699,40 +3721,65 @@ describe("peer-to-peer data path", () => {
       expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
     });
 
-    test("a session that opens after the close is closed and never installed", async () => {
-      const { h, rtc } = p2pSetup(exiting, {
-        openSessionMs: 5_000,
-        ignoreOpenSessionAbort: true,
-      });
-      const sandbox = h.client.sandbox(SANDBOX);
-      const pending = sandbox.run({ command: ["a"] }).catch((e) => e);
-      // 100 ms of gathering, then OpenSession is in flight and still waits for
-      // its scripted answer.
-      await h.clock.advance(1_000);
-      expect(h.api.callsOf("OpenSession")).toHaveLength(1);
-      expect(rtc.connections).toHaveLength(1);
-      sandbox.close();
-      const error = await h.clock.run(pending);
-      // The successful answer reached the SDK only after the close (the call
-      // runs to its scripted end because the abort signal is hidden from it).
-      expect(h.clock.now()).toBeGreaterThanOrEqual(5_000);
-      expect(error).toBeInstanceOf(OwnSandHandleClosedError);
-      expect(rtc.channels[0]!.readyState).toBe("closed");
-      expect(rtc.frames).toHaveLength(0);
-      expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
-      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
-      // A later operation is rejected before any new setup.
-      await expect(
-        h.clock.run(sandbox.run({ command: ["b"] })),
-      ).rejects.toBeInstanceOf(OwnSandHandleClosedError);
-      expect(rtc.connections).toHaveLength(1);
-      expect(h.api.callsOf("GetIceServers")).toHaveLength(1);
-      expect(h.api.callsOf("OpenSession")).toHaveLength(1);
-      expect(rtc.frames).toHaveLength(0);
-    });
+    test.each(["GetIceServers", "OpenSession"] as const)(
+      "a close ends both waiters before %s replies",
+      async (method) => {
+        const { h, rtc } = p2pSetup(exiting, { ignoreSignalingAbort: method });
+        const reply = Promise.withResolvers<void>();
+        if (method === "GetIceServers") {
+          h.api.unary(DataPathService, method, async () => {
+            await reply.promise;
+            return { iceServers: [] };
+          });
+        } else {
+          h.api.unary(DataPathService, method, async () => {
+            await reply.promise;
+            return { sdpAnswer: "v=0 fake-answer" };
+          });
+        }
+        const sandbox = h.client.sandbox(SANDBOX);
+        const controller = new AbortController();
+        const withSignal = sandbox
+          .run({ command: ["a"], signal: controller.signal })
+          .catch((error: unknown) => error);
+        const withoutSignal = sandbox
+          .run({ command: ["b"] })
+          .catch((error: unknown) => error);
+        await h.clock.advance(1_000);
+        expect(h.api.callsOf(method)).toHaveLength(1);
+        const peerCount = method === "OpenSession" ? 1 : 0;
+        expect(rtc.connections).toHaveLength(peerCount);
+
+        sandbox.close();
+        const errors = await h.clock.run(
+          Promise.all([withSignal, withoutSignal]),
+          0,
+        );
+        expect(errors[0]).toBeInstanceOf(OwnSandHandleClosedError);
+        expect(errors[1]).toBe(errors[0]);
+        expect(rtc.closedConnections).toBe(peerCount);
+        expect(rtc.channels.map(({ readyState }) => readyState)).toEqual(
+          peerCount === 1 ? ["closed"] : [],
+        );
+
+        reply.resolve();
+        await h.clock.advance(1_000);
+        await expect(
+          h.clock.run(sandbox.run({ command: ["c"] })),
+        ).rejects.toBeInstanceOf(OwnSandHandleClosedError);
+        expect(rtc.connections).toHaveLength(peerCount);
+        expect(h.api.callsOf("GetIceServers")).toHaveLength(1);
+        expect(h.api.callsOf("OpenSession")).toHaveLength(peerCount);
+        expect(rtc.frames).toHaveLength(0);
+        expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+        expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
+      },
+    );
 
     test("a Canceled error from OpenSession after the close still ends with the closed error", async () => {
-      const { h, rtc } = p2pSetup(exiting, { ignoreOpenSessionAbort: true });
+      const { h, rtc } = p2pSetup(exiting, {
+        ignoreSignalingAbort: "OpenSession",
+      });
       let delivered = 0;
       h.api.unary(DataPathService, "OpenSession", async () => {
         await h.clock.sleep(5_000);
@@ -3747,10 +3794,12 @@ describe("peer-to-peer data path", () => {
       expect(delivered).toBe(0);
       sandbox.close();
       expect(delivered).toBe(0);
-      expect(await h.clock.run(pending)).toBeInstanceOf(
+      expect(await h.clock.run(pending, 0)).toBeInstanceOf(
         OwnSandHandleClosedError,
       );
-      // The explicit Canceled outcome reached the SDK after the close.
+      expect(rtc.channels[0]!.readyState).toBe("closed");
+      expect(delivered).toBe(0);
+      await h.clock.advance(5_000);
       expect(delivered).toBe(1);
       expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
       expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
