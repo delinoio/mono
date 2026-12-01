@@ -520,6 +520,58 @@ func (b cancelingBody) Read(p []byte) (int, error) {
 	return b.ReadCloser.Read(p)
 }
 
+func TestClientRetryAfterRange(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, header string
+		want         time.Duration
+	}{
+		{"ordinary", "7", 7 * time.Second},
+		{"maximum", "9223372036", 9223372036 * time.Second},
+		{"first out of range", "9223372037", 0},
+		{"wraps to a positive delay", "18446744074", 0},
+		{"integer overflow", "9223372036854775808", 0},
+		{"negative", "-1", 0},
+		{"malformed", "soon", 0},
+		{"absent", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.header != "" {
+					w.Header().Set("Retry-After", tc.header)
+				}
+				w.WriteHeader(http.StatusServiceUnavailable)
+				fmt.Fprint(w, `{"error":{"code":"invalid_api_key"}}`)
+			}))
+			t.Cleanup(srv.Close)
+			c := Client{Vendor: "OPENAI_CODEX", BaseURL: srv.URL, Logger: slog.New(slog.DiscardHandler)}
+
+			for _, op := range []string{"claim", "watch"} {
+				t.Run(op, func(t *testing.T) {
+					var err error
+					if op == "claim" {
+						err = c.Do(t.Context(), op, http.MethodGet, "/", nil, nil, nil)
+					} else {
+						err = c.Stream(t.Context(), op, "/", nil, nil, func(e Event) error {
+							t.Fatalf("unexpected event: %+v", e)
+							return nil
+						})
+					}
+
+					want := StatusError{
+						Vendor: c.Vendor, Op: op, Status: http.StatusServiceUnavailable,
+						Code: "invalid_api_key", RetryAfter: tc.want,
+					}
+					if status, ok := AsStatus(err); !ok || *status != want {
+						t.Fatalf("error = %v, status = %#v, want %+v", err, status, want)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestClientErrorsAndLogs(t *testing.T) {
 	for _, tc := range []struct {
 		name, vendor, body, wantCode string

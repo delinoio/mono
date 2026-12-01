@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"mime"
 	"net/http"
 	"net/url"
@@ -88,7 +89,8 @@ type StatusError struct {
 	Status int
 	// Code is an allowlisted vendor error code, when present.
 	Code string
-	// RetryAfter is the duration from a numeric Retry-After header, when present.
+	// RetryAfter is the duration from a nonnegative Retry-After value in whole
+	// seconds that fits in a time.Duration. It is zero otherwise.
 	RetryAfter time.Duration
 }
 
@@ -160,10 +162,10 @@ func (c *Client) newRequest(ctx context.Context, method, path string, query url.
 // statusError builds and logs diagnostics for a non-2xx response.
 func (c *Client) statusError(ctx context.Context, op string, resp *http.Response) *StatusError {
 	se := &StatusError{Vendor: c.Vendor, Op: op, Status: resp.StatusCode}
-	if s := resp.Header.Get("Retry-After"); s != "" {
-		if n, err := strconv.Atoi(s); err == nil && n >= 0 {
-			se.RetryAfter = time.Duration(n) * time.Second
-		}
+	const maxRetryAfterSeconds = math.MaxInt64 / int64(time.Second)
+	seconds, err := strconv.ParseInt(resp.Header.Get("Retry-After"), 10, 64)
+	if err == nil && seconds >= 0 && seconds <= maxRetryAfterSeconds {
+		se.RetryAfter = time.Duration(seconds) * time.Second
 	}
 	body := io.LimitReader(resp.Body, maxErrorBody+1)
 	if c.Vendor == "OPENAI_CODEX" {
