@@ -114,9 +114,12 @@ describe("file write from a readable stream of another realm", () => {
       {
         pull(c) {
           pulls += 1;
-          // The second piece lets the SDK send the first chunk without finish.
-          if (pulls <= 2) {
+          if (pulls === 1) {
             c.enqueue(new Uint8Array(1 << 20));
+            return;
+          }
+          if (pulls === 2) {
+            c.enqueue(Uint8Array.of(1));
             return;
           }
           thirdPull.resolve();
