@@ -481,19 +481,13 @@ func (m *Manager) saveRecordLocked(rec *Record) error {
 // rejected the sandbox, so nothing was committed or sent.
 var errSandboxGone = errors.New("sandboxes: sandbox is gone or no longer live")
 
-// update commits a change and sends the sandbox update.
-func (m *Manager) update(sb *sandbox, change func(*Record)) (*ownsandv1.SandboxStateEntry, error) {
-	return m.updateIf(sb, nil, change)
-}
-
-// updateIf is update with a guard that runs under m.mu before the commit. A
-// nil guard always accepts. When the guard rejects, updateIf commits nothing
-// and returns errSandboxGone. A caller that holds a *sandbox obtained under an
-// earlier m.mu section uses the guard to verify that the sandbox is still
-// the one in m.sandboxes, so that it cannot recreate a dropped record.
+// updateIf commits and sends a sandbox update when the guard accepts under
+// m.mu. When the guard rejects, updateIf commits nothing and returns
+// errSandboxGone. A caller can use the guard to verify that the sandbox is
+// still the one in m.sandboxes, so it cannot recreate a dropped record.
 func (m *Manager) updateIf(sb *sandbox, guard func() bool, change func(*Record)) (*ownsandv1.SandboxStateEntry, error) {
 	m.mu.Lock()
-	if guard != nil && !guard() {
+	if !guard() {
 		m.mu.Unlock()
 		return nil, errSandboxGone
 	}
@@ -1175,16 +1169,7 @@ func (m *Manager) endLocked(ctx context.Context, sb *sandbox, state ownsandv1.Sa
 		if m.beforeEndCommit != nil {
 			m.beforeEndCommit()
 		}
-		if _, err := m.update(sb, func(r *Record) {
-			if r.State == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED || sb.snapshotPausedVM != nil {
-				r.PausedAtEnd = true
-			}
-			r.State = ownsandv1.SandboxState_SANDBOX_STATE_DELETING
-			r.EndReason = reason
-			sb.pauseResumeSavePending = false
-			sb.snapshotPausedVM = nil
-			sb.vmExitPending = false
-		}); err != nil {
+		if err := m.commitEndStart(sb, reason); err != nil {
 			return nil, err
 		}
 		if err := m.deleteVM(ctx, sb.rec.SandboxID, cleanupTracked); err != nil {
@@ -1203,6 +1188,33 @@ func (m *Manager) endLocked(ctx context.Context, sb *sandbox, state ownsandv1.Sa
 		m.mu.Unlock()
 	}
 	return m.commitEnd(sb)
+}
+
+// commitEndStart saves DELETING before publishing it or letting the caller
+// stop the VM. The caller holds sb.cmdMu.
+func (m *Manager) commitEndStart(sb *sandbox, reason ownsandv1.SandboxEndReason) error {
+	m.mu.Lock()
+	rec := sb.rec
+	err := m.commitLocked(&rec, func(r *Record) {
+		r.PausedAtEnd = r.PausedAtEnd || r.State == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED || sb.snapshotPausedVM != nil
+		r.State = ownsandv1.SandboxState_SANDBOX_STATE_DELETING
+		r.EndReason = reason
+	})
+	if err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	before := sb.rec.State
+	sb.rec.State, sb.rec.EndReason, sb.rec.PausedAtEnd = rec.State, rec.EndReason, rec.PausedAtEnd
+	sb.rec.Revision, sb.rec.Acked = rec.Revision, rec.Acked
+	sb.pauseResumeSavePending = false
+	sb.snapshotPausedVM = nil
+	sb.vmExitPending = false
+	entry := sb.rec.Entry(m.epoch)
+	outbox := m.outbox
+	m.mu.Unlock()
+	m.sendUpdate(outbox, before, entry)
+	return nil
 }
 
 // commitEnd keeps the saved DELETING record visible until the terminal save

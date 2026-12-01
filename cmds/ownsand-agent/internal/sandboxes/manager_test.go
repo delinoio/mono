@@ -557,6 +557,63 @@ func TestCreateDeleteLifecycle(t *testing.T) {
 	}
 }
 
+func TestDeleteKeepsSavedRevisionIfRecordSaveFailsBeforeStop(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e := newEnv(t)
+	running := e.create(time.Hour, 2*time.Hour)
+	id := running.GetSandboxId()
+	cmd := &ownsandv1.DeleteSandboxCommand{SandboxId: id}
+	restore := breakFile(t, e.st.Path(store.SandboxesDir, id+".json"))
+	n := e.out.count()
+
+	entry, err := e.m.Delete(ctx, cmd)
+	if entry != nil || err == nil || !strings.Contains(err.Error(), "sandboxes: save record:") {
+		t.Fatalf("delete = %v, %v, want a record save error without an entry", entry, err)
+	}
+	agent, err := e.st.LoadAgent()
+	if err != nil || agent.RevisionCounter <= running.GetRevision().GetCounter() {
+		t.Fatalf("agent state = %v, %v, want a persisted counter beyond the running revision", agent, err)
+	}
+	e.rt.mu.Lock()
+	deleteCalls := e.rt.deleteCalls
+	e.rt.mu.Unlock()
+	if ids, err := e.rt.Running(ctx); err != nil || !slices.Equal(ids, []string{id}) || deleteCalls != 0 {
+		t.Fatalf("running VMs = %v, %v, runtime delete calls = %d, want the VM and no delete calls", ids, err, deleteCalls)
+	}
+	if got := e.out.count(); got != n {
+		t.Fatalf("updates after failed delete = %d, want %d", got, n)
+	}
+	if got := e.m.StateEntry(id); !proto.Equal(got, running) {
+		t.Fatalf("state after failed delete = %v, want %v", got, running)
+	}
+	if report := e.m.StateReport(1, nil); len(report.GetSandboxes()) != 1 || !proto.Equal(report.GetSandboxes()[0], running) {
+		t.Fatalf("report after failed delete = %v, want only %v", report.GetSandboxes(), running)
+	}
+	e.m.Tick(ctx, true)
+	if got := e.out.lastEntry(id); e.out.count() != n+1 || !proto.Equal(got, running) {
+		t.Fatalf("resend after failed delete = %v, want one resend of %v", got, running)
+	}
+
+	restore()
+	if saved := persistedRecord(t, e.st, id); !proto.Equal(saved.Entry(e.m.Epoch()), running) {
+		t.Fatalf("persisted record after failed delete = %+v, want entry %v", saved, running)
+	}
+	entry, err = e.m.Delete(ctx, cmd)
+	if err != nil || entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED ||
+		entry.GetEndReason() != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER ||
+		entry.GetRevision().GetCounter() <= agent.RevisionCounter {
+		t.Fatalf("delete after recovery = %v, %v, want a newer DELETED entry with caller reason", entry, err)
+	}
+	if saved := persistedRecord(t, e.st, id); !proto.Equal(saved.Entry(e.m.Epoch()), entry) {
+		t.Fatalf("persisted record after retry = %+v, want entry %v", saved, entry)
+	}
+	requireStates(t, e.out.states(id), []ownsandv1.SandboxState{
+		ownsandv1.SandboxState_SANDBOX_STATE_CREATING, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING,
+		ownsandv1.SandboxState_SANDBOX_STATE_DELETING, ownsandv1.SandboxState_SANDBOX_STATE_DELETED,
+	})
+}
+
 func TestDeleteRetriesTerminalRecordSaveAfterRuntimeStops(t *testing.T) {
 	const timeout = 5 * time.Second
 	ctx := context.Background()
