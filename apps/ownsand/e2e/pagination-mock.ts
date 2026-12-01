@@ -75,6 +75,11 @@ import {
   withLastKnownState,
 } from "./sandbox-last-known-state-fixture.ts";
 import { sandboxDeviceFilterTransport } from "./sandbox-device-filter-fixture.ts";
+import {
+  SANDBOX_DELETE_FIXTURE,
+  SandboxDeleteOutcome,
+  sandboxDeleteTransport,
+} from "./sandbox-delete-mock.ts";
 import { browserSandboxTransitionMock } from "./sandbox-transition-mock.ts";
 import {
   FIRST_COLLIDING_SNAPSHOT_ID,
@@ -347,6 +352,12 @@ declare global {
 }
 
 export function createMockTransport(): Transport {
+  const deleteOutcome = Object.values(SandboxDeleteOutcome).find(
+    (outcome) => sessionStorage.getItem(SANDBOX_DELETE_FIXTURE) === outcome,
+  );
+  if (deleteOutcome !== undefined) {
+    return sandboxDeleteTransport(createBaseMock(), deleteOutcome);
+  }
   if (sessionStorage.getItem("ownsand-e2e-agent-policy") === "true") {
     const transport = createBaseMock();
     const client = createClient(DeviceService, transport);

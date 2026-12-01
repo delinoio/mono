@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useMutation, useQuery } from "@connectrpc/connect-query";
+import {
+  createQueryOptions,
+  useMutation,
+  useQuery,
+  useTransport,
+} from "@connectrpc/connect-query";
+import { Code, ConnectError } from "@connectrpc/connect";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { SandboxState } from "@delino/ownsand-protos/v1/common_pb";
@@ -17,6 +23,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   invalidateServices,
   POLL_INTERVAL_MS,
+  sandboxEnded,
   sandboxSettling,
 } from "../api.ts";
 import { useOrg } from "../components/shell.tsx";
@@ -82,16 +89,14 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
   const i18n = useI18n();
   const { t, lang } = i18n;
   const queryClient = useQueryClient();
-  const query = useQuery(
-    SandboxService.method.getSandbox,
-    { organizationId, sandboxId },
-    {
-      refetchInterval: (q) => {
-        const s = q.state.data?.sandbox;
-        return s !== undefined && sandboxSettling(s) ? POLL_INTERVAL_MS : false;
-      },
+  const transport = useTransport();
+  const ids = { organizationId, sandboxId };
+  const query = useQuery(SandboxService.method.getSandbox, ids, {
+    refetchInterval: (q) => {
+      const s = q.state.data?.sandbox;
+      return s !== undefined && sandboxSettling(s) ? POLL_INTERVAL_MS : false;
     },
-  );
+  });
   const devices = useQuery(DeviceService.method.listDevices, {
     organizationId,
     pageSize: 200,
@@ -148,8 +153,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
     );
   const s = query.data.sandbox!;
   const device = devices.data?.devices.find((d) => d.deviceId === s.deviceId);
-  const ended =
-    s.state === SandboxState.DELETED || s.state === SandboxState.FAILED;
+  const ended = sandboxEnded(s);
   const act = async <T,>(
     run: () => Promise<T>,
     notify: (response: T) => void,
@@ -160,7 +164,39 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
       toastError(error, i18n);
     }
   };
-  const ids = { organizationId, sandboxId };
+  async function confirmDeleteSandbox() {
+    try {
+      await remove.mutateAsync(ids);
+    } catch (error) {
+      if (ConnectError.from(error).code !== Code.DeadlineExceeded) throw error;
+
+      // The server can commit the delete before its wait reaches the deadline.
+      // Read this sandbox without reusing a request started before the deadline.
+      const options = createQueryOptions(
+        SandboxService.method.getSandbox,
+        ids,
+        {
+          transport,
+        },
+      );
+      await queryClient.cancelQueries({
+        queryKey: options.queryKey,
+        exact: true,
+      });
+      const current = await queryClient
+        .fetchQuery({ ...options, staleTime: 0, retry: false })
+        .then(
+          (result) => result.sandbox,
+          () => undefined,
+        );
+      if (current?.state === SandboxState.DELETING) return;
+      if (current && sandboxEnded(current)) {
+        void invalidateServices(queryClient, DeviceService);
+        return;
+      }
+      throw error;
+    }
+  }
 
   return (
     <>
@@ -307,7 +343,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
         title={t("sandbox.deleteDialog.title")}
         description={t("sandbox.deleteDialog.description")}
         confirmLabel={t("sandbox.deleteDialog.confirm")}
-        onConfirm={() => remove.mutateAsync(ids)}
+        onConfirm={confirmDeleteSandbox}
       />
     </>
   );

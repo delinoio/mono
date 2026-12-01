@@ -112,6 +112,14 @@ export function sandboxSettling(sandbox: { state: SandboxState }): boolean {
   );
 }
 
+/** Whether a sandbox has ended and released its allocation. */
+export function sandboxEnded(sandbox: { state: SandboxState }): boolean {
+  return (
+    sandbox.state === SandboxState.DELETED ||
+    sandbox.state === SandboxState.FAILED
+  );
+}
+
 /** Whether a snapshot or its export changes without a user action. */
 export function snapshotSettling(snapshot: {
   state: SnapshotState;
