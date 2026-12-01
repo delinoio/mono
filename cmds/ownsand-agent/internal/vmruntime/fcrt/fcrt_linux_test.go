@@ -71,6 +71,46 @@ func TestVsockHandshake(t *testing.T) {
 	}
 }
 
+func TestVsockHandshakeAckLengthLimit(t *testing.T) {
+	const payload = "payload"
+	ack := "OK " + strings.Repeat("1", 60)
+	t.Run("newline at the limit preserves payload", func(t *testing.T) {
+		v, _, release, _ := delayedAckPeerAfter(t, 0, ack+"\n"+payload)
+		close(release)
+		c, err := v.Dial(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		buf := make([]byte, len(payload))
+		if _, err := io.ReadFull(c, buf); err != nil || string(buf) != payload {
+			t.Fatalf("stream after handshake %q %v", buf, err)
+		}
+	})
+	t.Run("no newline at the limit closes the connection", func(t *testing.T) {
+		v, _, release, closed := delayedAckPeerAfter(t, 0, ack+"1")
+		close(release)
+		c, err := v.Dial(context.Background())
+		if c != nil {
+			c.Close()
+			t.Fatal("an unterminated acknowledgement returned a connection")
+		}
+		if err == nil || !strings.Contains(err.Error(), "fcrt: vsock handshake: acknowledgement missing newline") {
+			t.Fatalf("Dial error %v, want a handshake length error", err)
+		}
+		select {
+		case err := <-closed:
+			if err != io.EOF {
+				t.Fatalf("peer read %v, want io.EOF after the dialer closed", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("peer did not see the connection close")
+		}
+	})
+}
+
+const vsockTestAck = "OK 1073741824\n"
+
 // delayedAckPeer listens on the vsock socket of a new vm. Each accepted
 // connection reads the CONNECT line, reports it on accepted, and then waits on
 // release before it answers "OK". closed receives the result of the peer's
@@ -78,12 +118,12 @@ func TestVsockHandshake(t *testing.T) {
 // never does.
 func delayedAckPeer(t *testing.T) (v *vm, accepted chan struct{}, release chan struct{}, closed chan error) {
 	t.Helper()
-	return delayedAckPeerAfter(t, 0)
+	return delayedAckPeerAfter(t, 0, vsockTestAck)
 }
 
 // delayedAckPeerAfter is delayedAckPeer whose accept loop starts only after
-// startDelay, to model a peer goroutine that the scheduler runs late.
-func delayedAckPeerAfter(t *testing.T, startDelay time.Duration) (v *vm, accepted chan struct{}, release chan struct{}, closed chan error) {
+// startDelay and sends response when released.
+func delayedAckPeerAfter(t *testing.T, startDelay time.Duration, response string) (v *vm, accepted chan struct{}, release chan struct{}, closed chan error) {
 	t.Helper()
 	dir := t.TempDir()
 	f, _ := os.Open(dir)
@@ -121,7 +161,7 @@ func delayedAckPeerAfter(t *testing.T, startDelay time.Duration) (v *vm, accepte
 		case err := <-read:
 			closed <- err
 		case <-release:
-			c.Write([]byte("OK 1073741824\n"))
+			c.Write([]byte(response))
 			closed <- <-read
 		}
 	}()
@@ -225,7 +265,7 @@ func TestVsockHandshakeDeadlineDuringAck(t *testing.T) {
 		{"late peer", 300 * time.Millisecond},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			v, accepted, _, closed := delayedAckPeerAfter(t, tc.startDelay)
+			v, accepted, _, closed := delayedAckPeerAfter(t, tc.startDelay, vsockTestAck)
 			ctx := newManualDeadlineContext()
 			type result struct {
 				c   net.Conn
