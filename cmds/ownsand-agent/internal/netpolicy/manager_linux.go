@@ -47,7 +47,9 @@ const (
 
 const (
 	refreshTimeout   = 10 * time.Second
-	refreshWaitDelay = time.Second
+	linkSetupTimeout = 10 * time.Second
+	tapDeleteTimeout = 10 * time.Second
+	commandWaitDelay = time.Second
 )
 
 // Manager attaches OUTBOUND sandboxes to tap devices and keeps the
@@ -84,7 +86,7 @@ type Manager struct {
 	beforeRefreshLock func()
 	// Tests replace these host operations so that the manager runs without
 	// root.
-	run           func(name string, args ...string) error
+	run           func(ctx context.Context, name string, args ...string) error
 	listTaps      func() ([]string, error)
 	startDNS      func(listen netip.AddrPort, upstream string, logger *slog.Logger) (dnsForwarder, error)
 	setForwarding func() error
@@ -145,16 +147,16 @@ func tapDeviceExists(tap string) bool {
 	return err == nil || !strings.Contains(err.Error(), errNoSuchInterface)
 }
 
-func refreshCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
+func hostCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, name, args...)
 	// Bound pipe draining even if another process still holds a pipe open.
-	cmd.WaitDelay = refreshWaitDelay
+	cmd.WaitDelay = commandWaitDelay
 	return cmd
 }
 
 // applyNftRules replaces the agent's nftables table with `nft -f`.
 func applyNftRules(ctx context.Context, rules string) error {
-	cmd := refreshCommand(ctx, "nft", "-f", "-")
+	cmd := hostCommand(ctx, "nft", "-f", "-")
 	cmd.Stdin = strings.NewReader(rules)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -165,7 +167,7 @@ func applyNftRules(ctx context.Context, rules string) error {
 }
 
 func probeNftTable(ctx context.Context) (nftTableState, error) {
-	err := runCommand(refreshCommand(ctx, "nft", "list", "table", "inet", TableName))
+	err := runCommand(hostCommand(ctx, "nft", "list", "table", "inet", TableName))
 	switch {
 	case err == nil:
 		return nftTablePresent, nil
@@ -176,8 +178,12 @@ func probeNftTable(ctx context.Context) (nftTableState, error) {
 	}
 }
 
-func run(name string, args ...string) error {
-	return runCommand(exec.Command(name, args...))
+func run(ctx context.Context, name string, args ...string) error {
+	err := runCommand(hostCommand(ctx, name, args...))
+	if err != nil && ctx.Err() != nil {
+		return errors.Join(ctx.Err(), err)
+	}
+	return err
 }
 
 func runCommand(cmd *exec.Cmd) error {
@@ -192,7 +198,7 @@ func runCommand(cmd *exec.Cmd) error {
 // ipRouteDump runs `ip -4 -o route show table all` and returns its output.
 // Tests replace it so that the route source runs without the `ip` command.
 var ipRouteDump = func(ctx context.Context) ([]byte, error) {
-	cmd := refreshCommand(ctx, "ip", "-4", "-o", "route", "show", "table", "all")
+	cmd := hostCommand(ctx, "ip", "-4", "-o", "route", "show", "table", "all")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
@@ -332,9 +338,16 @@ func (m *Manager) refreshPolicy(ctx context.Context, mode refreshMode) error {
 }
 
 // Attach creates the tap device of an OUTBOUND sandbox, applies the
-// policy and starts its DNS forwarder.
-func (m *Manager) Attach(sandboxID string) (Link, string, error) {
+// policy and starts its DNS forwarder. Cancellation ends setup but gives
+// rollback its own time to remove any resources already created.
+func (m *Manager) Attach(ctx context.Context, sandboxID string) (Link, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, linkSetupTimeout)
+	defer cancel()
 	m.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		m.mu.Unlock()
+		return Link{}, "", err
+	}
 	idx := 0
 	for i := 1; i < 1<<14; i++ {
 		if !m.used[i] {
@@ -357,12 +370,15 @@ func (m *Manager) Attach(sandboxID string) (Link, string, error) {
 	// failed.
 	staged := false
 	fail := func(err error) (Link, string, error) {
+		if cause := ctx.Err(); cause != nil && !errors.Is(err, cause) {
+			err = errors.Join(cause, err)
+		}
 		// A failed attach leaves no DNS exception: unstage the assignment
 		// and, when it was staged, apply the ruleset without it. The refresh
 		// does nothing when the ruleset never held the exception.
-		m.unstage(tap)
 		if staged {
-			if rerr := m.refresh(context.Background(), refreshDirect); rerr != nil {
+			m.unstage(tap)
+			if rerr := m.refreshAfterRemoval(); rerr != nil {
 				m.logger.Error("network policy refresh after failed setup failed", "sandbox_id", sandboxID, "tap", tap, "error", rerr)
 			}
 		}
@@ -375,13 +391,13 @@ func (m *Manager) Attach(sandboxID string) (Link, string, error) {
 	if err := m.setForwarding(); err != nil {
 		return fail(fmt.Errorf("netpolicy: enable IPv4 forwarding: %w", err))
 	}
-	_ = m.run("ip", "link", "del", tap)
+	_ = m.run(ctx, "ip", "link", "del", tap)
 	for _, args := range [][]string{
 		{"tuntap", "add", "dev", tap, "mode", "tap"},
 		{"addr", "add", fmt.Sprintf("%s/%d", link.Gateway, link.Bits), "dev", tap},
 		{"link", "set", tap, "up"},
 	} {
-		if err := m.run("ip", args...); err != nil {
+		if err := m.run(ctx, "ip", args...); err != nil {
 			return fail(err)
 		}
 	}
@@ -389,17 +405,26 @@ func (m *Manager) Attach(sandboxID string) (Link, string, error) {
 	m.gateways[tap] = TapGateway{Tap: tap, Gateway: link.Gateway, Guest: link.Guest}
 	staged = true
 	m.mu.Unlock()
-	if err := m.refresh(context.Background(), refreshDirect); err != nil {
+	if err := m.refresh(ctx, refreshDirect); err != nil {
 		return fail(err)
 	}
 	// Hold the lock from resolver selection through attachment publication.
 	// A poll can then never update the existing forwarders and miss a new
 	// forwarder that started with an older address.
 	m.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		m.mu.Unlock()
+		return fail(err)
+	}
 	dns, err := m.startDNS(netip.AddrPortFrom(link.Gateway, 53), HostResolver(m.resolvConf), m.logger)
 	if err != nil {
 		m.mu.Unlock()
 		return fail(fmt.Errorf("netpolicy: start DNS forwarder: %w", err))
+	}
+	if err := ctx.Err(); err != nil {
+		m.mu.Unlock()
+		dns.Close()
+		return fail(err)
 	}
 	m.attached[sandboxID] = &attachment{link: link, tap: tap, dns: dns}
 	m.mu.Unlock()
@@ -426,11 +451,18 @@ func (m *Manager) Detach(sandboxID string) {
 	}
 	// Remove the DNS exception of the tap first, so that a reused tap name
 	// never inherits a stale gateway rule. Other taps keep their rules.
-	if err := m.refresh(context.Background(), refreshDirect); err != nil {
+	if err := m.refreshAfterRemoval(); err != nil {
 		m.logger.Error("network policy refresh after detach failed", "sandbox_id", sandboxID, "tap", a.tap, "error", err)
 	}
 	a.dns.Close()
 	m.removeTap(sandboxID, a.tap, a.link.Index)
+}
+
+// refreshAfterRemoval bounds both the wait for the refresh gate and the refresh.
+func (m *Manager) refreshAfterRemoval() error {
+	ctx, cancel := context.WithTimeout(context.Background(), refreshTimeout)
+	defer cancel()
+	return m.refresh(ctx, refreshDirect)
 }
 
 // unstage removes the DNS assignment of a tap from the next ruleset.
@@ -445,7 +477,9 @@ func (m *Manager) unstage(tap string) {
 // (the agent has no retry for it; CleanupHost removes the device at the next
 // agent start) and the manager logs a warning.
 func (m *Manager) removeTap(sandboxID, tap string, idx int) {
-	err := m.run("ip", "link", "del", tap)
+	ctx, cancel := context.WithTimeout(context.Background(), tapDeleteTimeout)
+	defer cancel()
+	err := m.run(ctx, "ip", "link", "del", tap)
 	if err != nil && m.tapExists(tap) {
 		m.logger.Warn("delete tap device failed", "sandbox_id", sandboxID, "tap", tap, "error", err)
 		return
@@ -496,7 +530,7 @@ type hostCleanupOps struct {
 	// listTaps returns the names of the sandbox tap devices of the host.
 	listTaps func() ([]string, error)
 	// run executes `ip` and `nft`.
-	run func(name string, args ...string) error
+	run func(ctx context.Context, name string, args ...string) error
 	// tapExists reports whether a tap device may still exist.
 	tapExists func(tap string) bool
 }
@@ -571,7 +605,7 @@ func cleanupHost(logger *slog.Logger, ops hostCleanupOps) error {
 		errs = append(errs, fmt.Errorf("list tap devices: %w", err))
 	}
 	for _, tap := range taps {
-		err := ops.run("ip", "link", "del", tap)
+		err := ops.run(context.Background(), "ip", "link", "del", tap)
 		switch {
 		case err == nil:
 		case !ops.tapExists(tap):
@@ -581,7 +615,7 @@ func cleanupHost(logger *slog.Logger, ops hostCleanupOps) error {
 			errs = append(errs, fmt.Errorf("delete tap device %s: %w", tap, err))
 		}
 	}
-	if err := ops.run("nft", "delete", "table", "inet", TableName); err != nil {
+	if err := ops.run(context.Background(), "nft", "delete", "table", "inet", TableName); err != nil {
 		if isNftTableAbsent(err) {
 			logger.Debug("nftables table already absent", "operation", "delete_nft_table", "table", TableName, "error", err)
 		} else {
