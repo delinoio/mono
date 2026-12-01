@@ -51,6 +51,11 @@ type signalingResult struct {
 	receivedAt time.Time
 }
 
+type signalingKey struct {
+	sessionID  string
+	generation uint64
+}
+
 // revocationTarget is what a pending revocation ends, for logs.
 type revocationTarget string
 
@@ -116,7 +121,7 @@ type DataPlane struct {
 	// signalingMu keeps recording receipt and delivering an answer atomic
 	// with respect to the timeout's check for a buffered answer.
 	signalingMu sync.Mutex
-	signals     *hub.Waiters[string, signalingResult]
+	signals     *hub.Waiters[signalingKey, signalingResult]
 	// beforeSignalingWait lets tests pause the consumer after the timer starts.
 	beforeSignalingWait atomic.Pointer[func(ctx context.Context, deadline time.Time)]
 
@@ -226,7 +231,7 @@ func NewDataPlane(s *Service, limits relay.Limits, timing RelayTiming) *DataPlan
 		S: s, Grants: grants.New(s.Now), Relays: relay.NewRegistry(), Limits: limits, Timing: timing,
 		limiter:     ratelimit.New(authorizeRate, authorizeRate, s.Now),
 		failures:    ratelimit.New(10.0/60, 10, s.Now),
-		signals:     hub.NewWaiters[string, signalingResult](),
+		signals:     hub.NewWaiters[signalingKey, signalingResult](),
 		sessions:    map[string]*session{},
 		revocations: map[string]revocation{},
 	}
@@ -254,15 +259,21 @@ func (p *DataPlane) channelClosed(c *hub.Conn) {
 	p.mu.Unlock()
 }
 
+// ReceiveSignalingAnswer implements DataPathHooks.
+func (p *DataPlane) ReceiveSignalingAnswer(conn *hub.Conn, answer *ownsandv1.SignalingAnswer) {
+	p.signalingMu.Lock()
+	defer p.signalingMu.Unlock()
+	receivedAt := time.Now()
+	if conn.Context().Err() != nil {
+		return
+	}
+	key := signalingKey{sessionID: answer.GetSessionId(), generation: conn.Generation}
+	p.signals.Deliver(key, signalingResult{answer: answer, receivedAt: receivedAt})
+}
+
 // HandleEnvelope implements DataPathHooks.
 func (p *DataPlane) HandleEnvelope(ctx context.Context, conn *hub.Conn, env *ownsandv1.AgentEnvelope) bool {
 	switch m := env.GetMessage().(type) {
-	case *ownsandv1.AgentEnvelope_Signaling:
-		if a := m.Signaling.GetAnswer(); a != nil {
-			p.signalingMu.Lock()
-			p.signals.Deliver(conn.DeviceID+"/"+a.GetSessionId(), signalingResult{answer: a, receivedAt: time.Now()})
-			p.signalingMu.Unlock()
-		}
 	case *ownsandv1.AgentEnvelope_RelayGrantAck:
 		a := m.RelayGrantAck
 		if g := p.Grants.Get(a.GetGrantId()); g != nil && g.DeviceID == conn.DeviceID && g.ChannelGen == conn.Generation {
@@ -558,7 +569,7 @@ func (h DataPathHandler) OpenSession(ctx context.Context, req *connect.Request[o
 	if err := h.S.reauthorizeDataPath(ctx, h.S.DB.Pool, orgID, sess.membership.ID); err != nil {
 		return fail(err)
 	}
-	key := conn.DeviceID + "/" + sess.id
+	key := signalingKey{sessionID: sess.id, generation: conn.Generation}
 	wait := h.signals.Register(key)
 	defer h.signals.Cancel(key)
 	remaining := sess.expireAt.Sub(h.S.now())
@@ -595,6 +606,10 @@ func (h DataPathHandler) OpenSession(ctx context.Context, req *connect.Request[o
 		return fail(errUnavailable("the agent channel closed"))
 	case <-ctx.Done():
 		return abandon("request_canceled", ctx.Err())
+	}
+	// A buffered answer can win the select after its channel was replaced.
+	if h.S.Hub.Get(conn.DeviceID) != conn {
+		return fail(errUnavailable("the agent channel closed"))
 	}
 
 	timely := result.answer != nil && result.receivedAt.Before(deadline)

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"net/http/httptest"
 	"runtime"
 	"slices"
@@ -2101,6 +2102,82 @@ func TestChannelAdmissionAfterLeaseLoss(t *testing.T) {
 	if former.app.Service.Hub.Get(dev.ID) != nil || len(former.app.Service.Hub.All()) != 0 {
 		t.Fatal("the hub holds a channel that was admitted after lease loss")
 	}
+}
+
+func TestChannelAdmissionCanceledBeforeRegistration(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	org := env.NewOrg("alice")
+	dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
+	cred := env.SessionCredential(dev)
+	a, err := app.New(app.Options{DB: env.DB, Logger: env.Logger, Now: env.Clock.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := &gateLease{held: true, entered: make(chan struct{}, 1), proceed: make(chan struct{})}
+	a.Service.Lease = gate
+	a.Service.BaselineReady = nil
+	old := a.Service.Hub.Register(t.Context(), dev.ID, org.ID)
+
+	// Cancel the handler's context while keeping the client transport open
+	// so Receive reports the status produced by the server.
+	cancelHandler := make(chan context.CancelFunc, 1)
+	handler := a.Handler()
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Test-Cancel-Admission") != "" {
+			ctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			cancelHandler <- cancel
+			r = r.WithContext(ctx)
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	t.Cleanup(gate.release)
+	i := &instance{app: a, server: server}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	start := &ownsandv1.ChannelRequest{Envelope: &ownsandv1.AgentEnvelope{}}
+	stream := i.channel(ctx, cred)
+	stream.RequestHeader().Set("X-Test-Cancel-Admission", "true")
+	if err := stream.Send(start); err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.CloseRequest(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-gate.entered:
+	case <-ctx.Done():
+		t.Fatal("the replacement did not reach lease admission")
+	}
+	(<-cancelHandler)()
+	gate.release()
+	r := awaitReceive(t, "the canceled admission result", receive(stream))
+	if r.msg != nil || connect.CodeOf(r.err) != connect.CodeCanceled {
+		t.Fatalf("canceled admission response: %v, error: %v", r.msg, r.err)
+	}
+	if a.Service.Hub.Get(dev.ID) != old || old.Context().Err() != nil {
+		t.Fatal("the canceled admission displaced the previous channel")
+	}
+
+	live := i.channel(ctx, cred)
+	if err := live.Send(start); err != nil {
+		t.Fatal(err)
+	}
+	r = awaitReceive(t, "the live replacement configuration", receive(live))
+	if r.err != nil || r.msg.GetEnvelope().GetConfiguration() == nil {
+		t.Fatalf("live admission response: %v, error: %v", r.msg, r.err)
+	}
+	if current := a.Service.Hub.Get(dev.ID); current == nil || current == old || old.Context().Err() == nil {
+		t.Fatal("the live admission did not displace the previous channel")
+	}
+	if err := live.CloseRequest(); err != nil {
+		t.Fatal(err)
+	}
+	awaitReceive(t, "the live replacement to close", receive(live))
 }
 
 // TestGateLeaseRelease checks that release unblocks a parked admission and
