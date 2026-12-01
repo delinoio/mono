@@ -258,9 +258,9 @@
   "apiKeys.secretDialog.title": "Sua nova chave de API pessoal",
   "apiKeys.secretDialog.label": "Chave de API",
   "apiKeys.secretDialog.hint": "A chave só funciona em sessões de desenvolvimento. Defina-a como {variable} para a CLI do SandRun ou use {command}.",
-  "apiKeys.revokeDialog.title": "Revogar {name}?",
+  "apiKeys.revokeDialog.title": "Revogar {name} ({reference})?",
   "apiKeys.revokeDialog.titleUnnamed": "Revogar esta chave?",
-  "apiKeys.revokeDialog.description": "Os programas que usam a chave param de funcionar imediatamente. Essa ação não pode ser desfeita.",
+  "apiKeys.revokeDialog.description": "Após a revogação, os programas não poderão mais usar esta chave. Essa ação não pode ser desfeita.",
   "apiKeys.revokeDialog.confirm": "Revogar chave",
   "common.delete": "Excluir",
   "common.you": "(você)",
@@ -591,5 +591,7 @@
   "integrations.agent.dialog.reenterCredential": "Digite novamente o valor de substituição antes de salvar.",
   "devSessions.tableRegion": "Tabela de sessões de desenvolvimento",
   "runners.tableRegion": "Tabela de executores",
-  "requests.tableRegion": "Tabela de solicitações"
+  "requests.tableRegion": "Tabela de solicitações",
+  "apiKeys.revokeAction": "Revogar {name} ({reference})",
+  "apiKeys.keyId": "ID da chave: {id}"
 }

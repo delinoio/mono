@@ -258,9 +258,9 @@
   "apiKeys.secretDialog.title": "새 개인 API 키",
   "apiKeys.secretDialog.label": "API 키",
   "apiKeys.secretDialog.hint": "개발 세션에서만 사용할 수 있습니다. SandRun CLI 또는 {command}에서 사용할 수 있도록 이 키를 {variable}에 설정하세요.",
-  "apiKeys.revokeDialog.title": "{name} 키를 폐기할까요?",
+  "apiKeys.revokeDialog.title": "{name} 키({reference})를 폐기할까요?",
   "apiKeys.revokeDialog.titleUnnamed": "이 키를 폐기할까요?",
-  "apiKeys.revokeDialog.description": "이 키를 사용하는 프로그램은 즉시 작동을 멈춥니다. 이 작업은 되돌릴 수 없습니다.",
+  "apiKeys.revokeDialog.description": "폐기 후에는 프로그램에서 이 키를 사용할 수 없습니다. 이 작업은 되돌릴 수 없습니다.",
   "apiKeys.revokeDialog.confirm": "키 폐기",
   "common.delete": "삭제",
   "common.you": "(나)",
@@ -591,5 +591,7 @@
   "integrations.agent.dialog.reenterCredential": "저장하려면 교체할 값을 다시 입력하세요.",
   "devSessions.tableRegion": "개발 세션 표",
   "runners.tableRegion": "러너 표",
-  "requests.tableRegion": "요청 표"
+  "requests.tableRegion": "요청 표",
+  "apiKeys.revokeAction": "{name} 키({reference}) 폐기",
+  "apiKeys.keyId": "키 ID: {id}"
 }

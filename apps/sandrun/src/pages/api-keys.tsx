@@ -42,6 +42,10 @@ import {
 export const EXPIRY_DAYS = [30, 90, 365, 0] as const;
 const DAY_MS = 24 * 3600 * 1000;
 
+function keyNameAndPrefix(key: ApiKey) {
+  return JSON.stringify([key.name, key.displayPrefix]);
+}
+
 function apiKeyListOptions(
   organizationId: string | undefined,
   transport: Transport,
@@ -98,7 +102,11 @@ export function ApiKeysPage() {
   const [expiry, setExpiry] = useState(String(EXPIRY_DAYS[1]));
   const [nameError, setNameError] = useState<MessageKey>();
   const [secret, setSecret] = useState<string>();
-  const [revoking, setRevoking] = useState<ApiKey>();
+  const [revoking, setRevoking] = useState<{ key: ApiKey; showId: boolean }>();
+  const keyReference = (key: ApiKey, showId: boolean) =>
+    showId
+      ? `${key.displayPrefix}… · ${t("apiKeys.keyId", { id: key.apiKeyId })}`
+      : `${key.displayPrefix}…`;
 
   return (
     <>
@@ -114,48 +122,66 @@ export function ApiKeysPage() {
       <QueryBoundary query={list} loading={t("apiKeys.loading")}>
         {(data) => {
           const keys = data.pages.flatMap((p) => p.apiKeys);
+          const labelCounts = new Map<string, number>();
+          for (const key of keys) {
+            const label = keyNameAndPrefix(key);
+            labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+          }
           return keys.length === 0 ? (
             <Empty title={t("apiKeys.empty.title")}>
               {t("apiKeys.empty.description")}
             </Empty>
           ) : (
             <ul className="list" aria-label={t("apiKeys.title")}>
-              {keys.map((k) => (
-                <li key={k.apiKeyId} className="list-row">
-                  <div className="list-main">
-                    <span className="list-title api-key-title">
-                      {k.name} · {t(labels.apiKeyState[k.state])}
-                    </span>
-                    <span className="muted">
-                      <code>{k.displayPrefix}…</code> ·{" "}
-                      {[
-                        t("apiKeys.created", {
-                          time: formatTime(k.createdAt, lang),
-                        }),
-                        k.expiresAt === undefined
-                          ? t("apiKeys.noExpiry")
-                          : t("apiKeys.expires", {
-                              time: formatTime(k.expiresAt, lang),
-                            }),
-                        k.lastUsedAt === undefined
-                          ? t("apiKeys.neverUsed")
-                          : t("apiKeys.lastUsed", {
-                              time: formatTime(k.lastUsedAt, lang),
-                            }),
-                      ].join(" · ")}
-                    </span>
-                  </div>
-                  {k.state === ApiKeyState.ACTIVE ? (
-                    <Button
-                      variant={ButtonVariant.Danger}
-                      size={ButtonSize.Small}
-                      onClick={() => setRevoking(k)}
-                    >
-                      {t("apiKeys.revoke")}
-                    </Button>
-                  ) : null}
-                </li>
-              ))}
+              {keys.map((k) => {
+                const showId = (labelCounts.get(keyNameAndPrefix(k)) ?? 0) > 1;
+                return (
+                  <li key={k.apiKeyId} className="list-row">
+                    <div className="list-main">
+                      <span className="list-title api-key-title">
+                        {k.name} · {t(labels.apiKeyState[k.state])}
+                      </span>
+                      <span className="muted">
+                        <code>{k.displayPrefix}…</code> ·{" "}
+                        {[
+                          t("apiKeys.created", {
+                            time: formatTime(k.createdAt, lang),
+                          }),
+                          k.expiresAt === undefined
+                            ? t("apiKeys.noExpiry")
+                            : t("apiKeys.expires", {
+                                time: formatTime(k.expiresAt, lang),
+                              }),
+                          k.lastUsedAt === undefined
+                            ? t("apiKeys.neverUsed")
+                            : t("apiKeys.lastUsed", {
+                                time: formatTime(k.lastUsedAt, lang),
+                              }),
+                        ].join(" · ")}
+                      </span>
+                      {showId ? (
+                        <span className="muted api-key-title">
+                          {t("apiKeys.keyId", { id: k.apiKeyId })}
+                        </span>
+                      ) : null}
+                    </div>
+                    {k.state === ApiKeyState.ACTIVE ||
+                    k.state === ApiKeyState.EXPIRED ? (
+                      <Button
+                        aria-label={t("apiKeys.revokeAction", {
+                          name: k.name,
+                          reference: keyReference(k, showId),
+                        })}
+                        variant={ButtonVariant.Danger}
+                        size={ButtonSize.Small}
+                        onClick={() => setRevoking({ key: k, showId })}
+                      >
+                        {t("apiKeys.revoke")}
+                      </Button>
+                    ) : null}
+                  </li>
+                );
+              })}
             </ul>
           );
         }}
@@ -246,12 +272,18 @@ export function ApiKeysPage() {
         title={
           revoking === undefined
             ? t("apiKeys.revokeDialog.titleUnnamed")
-            : t("apiKeys.revokeDialog.title", { name: revoking.name })
+            : t("apiKeys.revokeDialog.title", {
+                name: revoking.key.name,
+                reference: keyReference(revoking.key, revoking.showId),
+              })
         }
         description={t("apiKeys.revokeDialog.description")}
         confirmLabel={t("apiKeys.revokeDialog.confirm")}
         onConfirm={() =>
-          revoke.mutateAsync({ organizationId, apiKeyId: revoking!.apiKeyId })
+          revoke.mutateAsync({
+            organizationId,
+            apiKeyId: revoking!.key.apiKeyId,
+          })
         }
       />
     </>
