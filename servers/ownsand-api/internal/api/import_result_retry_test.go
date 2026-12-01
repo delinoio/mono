@@ -223,9 +223,9 @@ func importResultEventLogged(env *testenv.Env, event, commandID, channelID strin
 	return false
 }
 
-// TestImportResultRetryStopsOnReplacedChannel checks that closing a channel
-// stops its retry and that the replacement's initial state report records the
-// copy.
+// TestImportResultRetryStopsOnReplacedChannel checks that admitting a new
+// channel stops the original channel's active retry. The successor stays
+// open and records the copy through its first state report.
 func TestImportResultRetryStopsOnReplacedChannel(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t, retryTiming(10*time.Second, 20*time.Millisecond))
@@ -235,11 +235,7 @@ func TestImportResultRetryStopsOnReplacedChannel(t *testing.T) {
 	if old == nil {
 		t.Fatal("no original channel")
 	}
-	var reportsBefore int
-	testenv.Eventually(t, "original state report logged", func() bool {
-		reportsBefore = len(stateReportLogs(t, env, devB.ID))
-		return reportsBefore > 0
-	})
+	reportsBefore := waitForStartupReportLog(t, env, devB.ID)
 	importID := withholdImportResult(agentB)
 	cmdID := startWithheldImport(t, org, snapID, devB.ID, agentB, importID)
 	fault := importCopyFault(t, env)
@@ -249,16 +245,38 @@ func TestImportResultRetryStopsOnReplacedChannel(t *testing.T) {
 	testenv.Eventually(t, "original import result retry", func() bool {
 		return importResultEventLogged(env, "import_result_apply_retry", cmdID, "")
 	})
+	if live := env.App.Service.Hub.Live(devB.ID); live != old {
+		t.Fatal("the original channel lost ownership before replacement")
+	}
 
-	// Keep the fault active until the old handler exits so only the
-	// replacement's state report can insert the copy row.
-	agentB.Close()
+	// Hold the successor's first report and keep the fault active until
+	// replacement ends the original retry.
+	successor := env.NewFakeAgent(devB)
+	successor.OpenChannelWithoutStateReport()
+	successor.WaitFor("successor configuration", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetConfiguration() != nil
+	})
+	replacement := env.App.Service.Hub.Get(devB.ID)
+	if replacement == nil || replacement.Generation <= old.Generation {
+		t.Fatal("the successor did not take ownership with a newer generation")
+	}
+	if replacement.Reconciled() {
+		t.Fatal("the successor reconciled before its first report")
+	}
 	waitConnClosed(t, old)
+	if cause := causeText(old); cause != "replaced by a newer agent channel" {
+		t.Fatalf("original channel close cause = %q, want replacement", cause)
+	}
 	testenv.Eventually(t, "original import result handler to exit", func() bool {
 		return importResultEventLogged(env, "agent_command_result_apply_failed", cmdID, old.ID)
 	})
+	select {
+	case <-agentB.Closed():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the original channel handler did not end the stream")
+	}
 	if n := copyRowCount(t, env, snapID, devB.ID); n != 0 {
-		t.Fatalf("copy rows before replacement = %d, want 0", n)
+		t.Fatalf("copy rows before the successor's first report = %d, want 0", n)
 	}
 	for _, event := range []string{"import_result_apply_recovered", "import_result_apply_abandoned"} {
 		if importResultEventLogged(env, event, cmdID, "") {
@@ -267,11 +285,12 @@ func TestImportResultRetryStopsOnReplacedChannel(t *testing.T) {
 	}
 
 	fault.off()
-	agentB.Connect() // Waits for the replacement's initial state report acknowledgement.
-	replacement := env.App.Service.Hub.Live(devB.ID)
-	if replacement == nil || replacement == old {
-		t.Fatal("no live replacement channel")
-	}
+	successor.AddSnapshot(readySnapshotEntry(snapID))
+	seq := successor.SendStateReport()
+	successor.WaitFor("successor state report acknowledgement", func(e *ownsandv1.AgentEnvelope) bool {
+		ack := e.GetStateAck().GetStateReport()
+		return ack != nil && ack.GetReportSequence() == seq
+	})
 	var reports []int
 	testenv.Eventually(t, "replacement state report logged", func() bool {
 		reports = stateReportLogs(t, env, devB.ID)
@@ -283,5 +302,10 @@ func TestImportResultRetryStopsOnReplacedChannel(t *testing.T) {
 	if n := copyRowCount(t, env, snapID, devB.ID); n != 1 {
 		t.Fatalf("copy rows = %d, want 1", n)
 	}
+	if live := env.App.Service.Hub.Live(devB.ID); live != replacement {
+		t.Fatal("the successor generation is not live and reconciled")
+	}
+	successor.Heartbeat(1)
+	waitHeartbeatAck(successor, 1)
 	connStaysOpen(t, replacement)
 }
