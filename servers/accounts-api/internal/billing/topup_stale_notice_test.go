@@ -3,20 +3,20 @@
 package billing
 
 import (
+	"context"
 	"net/http"
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/servers/accounts-api/internal/directory"
 	"github.com/delinoio/mono/servers/accounts-api/internal/email"
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
 )
 
-// timedOutManualTopUp creates a manual top-up whose charge Paddle accepted and
-// that then times out, which queues one payment-failed notification. It
-// returns the account ID, the ID of that notification and the late webhook
-// that completes the top-up.
-func timedOutManualTopUp(t *testing.T) (f *fixture, acct, noticeID string, completion func()) {
+// failedManualTopUp records a verified manual payment failure and returns
+// the queued notice and a late webhook that completes the top-up.
+func failedManualTopUp(t *testing.T) (f *fixture, acct, noticeID string, completion func()) {
 	t.Helper()
 	f = newFixture(t)
 	acct = f.account()
@@ -24,13 +24,17 @@ func timedOutManualTopUp(t *testing.T) (f *fixture, acct, noticeID string, compl
 	if err := f.manualTopUp(acct, topUpKey); err != nil {
 		t.Fatalf("CreateTopUp: %v", err)
 	}
-	f.timeOutTopUps()
-	wantStatuses(t, "after the timeout", f.topUpStatuses(acct), "failed:timed_out")
+	charge := f.paddle.Charges()[0]
+	if code := f.webhook(paddle.EventTransactionPaymentFailed, paddletest.Transaction(paddletest.TransactionData{
+		ID: f.paddle.NewID("txn"), Origin: paddle.OriginSubscriptionCharge, TopUpID: paddletest.ChargeTopUpID(charge),
+	})); code != http.StatusOK {
+		t.Fatalf("failure webhook status = %d, want 200", code)
+	}
+	wantStatuses(t, "after the failure", f.topUpStatuses(acct), "failed:payment_failed")
 	if err := f.db.Pool.QueryRow(ctx(), `SELECT notification_id::text FROM billing_notifications
 		WHERE billing_account_id = $1 AND kind = 'payment_failed'`, acct).Scan(&noticeID); err != nil {
 		t.Fatalf("queued failure notification: %v", err)
 	}
-	charge := f.paddle.Charges()[0]
 	completion = func() {
 		t.Helper()
 		body := paddletest.Event("evt_late_top_up", paddle.EventTransactionCompleted, f.clock.Now(),
@@ -49,7 +53,7 @@ func timedOutManualTopUp(t *testing.T) (f *fixture, acct, noticeID string, compl
 
 func TestStaleTopUpFailureNoticeIsSuppressedOnFirstDelivery(t *testing.T) {
 	t.Parallel()
-	f, _, noticeID, complete := timedOutManualTopUp(t)
+	f, _, noticeID, complete := failedManualTopUp(t)
 	complete()
 
 	if err := f.s.DeliverNotifications(ctx()); err != nil {
@@ -70,7 +74,7 @@ func TestStaleTopUpFailureNoticeIsSuppressedOnFirstDelivery(t *testing.T) {
 
 func TestStaleTopUpFailureNoticeIsSuppressedOnRetry(t *testing.T) {
 	t.Parallel()
-	f, _, noticeID, complete := timedOutManualTopUp(t)
+	f, _, noticeID, complete := failedManualTopUp(t)
 
 	// The first attempt fails for every recipient, so the notice waits for
 	// its retry.
@@ -101,7 +105,7 @@ func TestStaleTopUpFailureNoticeIsSuppressedOnRetry(t *testing.T) {
 // details still names the top-up in its deduplication key.
 func TestStaleTopUpFailureNoticeWithoutTopUpIDDetail(t *testing.T) {
 	t.Parallel()
-	f, _, noticeID, complete := timedOutManualTopUp(t)
+	f, _, noticeID, complete := failedManualTopUp(t)
 	if _, err := f.db.Pool.Exec(ctx(), `UPDATE billing_notifications SET details = details - 'top_up_id' WHERE notification_id = $1`, noticeID); err != nil {
 		t.Fatal(err)
 	}
@@ -118,9 +122,28 @@ func TestStaleTopUpFailureNoticeWithoutTopUpIDDetail(t *testing.T) {
 	}
 }
 
+func TestManualTopUpFailureNoticeChecksForLateCompletionBeforeSend(t *testing.T) {
+	t.Parallel()
+	f, _, noticeID, complete := failedManualTopUp(t)
+	completed := false
+	f.s.directory = notificationDirectoryFunc(func(ctx context.Context, userID string) (directory.User, error) {
+		if !completed {
+			complete()
+			completed = true
+		}
+		return f.dir.User(ctx, userID)
+	})
+	if err := f.s.DeliverNotifications(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	if st := f.noticeState(noticeID); !completed || !st.Abandoned || st.Sent || len(f.email.Messages()) != 0 {
+		t.Fatalf("notice after completion during delivery = %+v, emails = %d", st, len(f.email.Messages()))
+	}
+}
+
 func TestFailedTopUpNoticeStillSends(t *testing.T) {
 	t.Parallel()
-	f, _, noticeID, _ := timedOutManualTopUp(t)
+	f, _, noticeID, _ := failedManualTopUp(t)
 
 	if err := f.s.DeliverNotifications(ctx()); err != nil {
 		t.Fatal(err)

@@ -5,6 +5,7 @@ package billing
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -212,6 +213,9 @@ func TestManualTopUpReplayAfterTimedOutPaymentFails(t *testing.T) {
 			checkUnsettledReplay(f.manualTopUp(acct, topUpKey))
 			f.timeOutTopUps()
 			wantStatuses(t, "after timeout", f.topUpStatuses(acct), "failed:timed_out")
+			if n := f.count(`SELECT count(*) FROM billing_notifications WHERE kind = 'payment_failed'`); n != 0 {
+				t.Fatalf("failure notices before verified result = %d, want none", n)
+			}
 			checkUnsettledReplay(f.manualTopUp(acct, topUpKey))
 			charges := f.paddle.Charges()
 			if len(charges) != 1 {
@@ -248,6 +252,14 @@ func TestManualTopUpReplayAfterTimedOutPaymentFails(t *testing.T) {
 			if n := f.count(`SELECT count(*) FROM billing_notifications WHERE kind = 'payment_failed'`); n != 1 {
 				t.Fatalf("failure notices = %d, want 1", n)
 			}
+			for range 2 {
+				if err := f.s.DeliverNotifications(ctx()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if n := len(f.email.Messages()); n != 2 {
+				t.Fatalf("failure emails = %d, want one each for the owner and admin", n)
+			}
 			var accepted *time.Time
 			if err := f.db.Pool.QueryRow(ctx(), `SELECT provider_accept_time FROM top_ups WHERE top_up_id = $1`, id).Scan(&accepted); err != nil {
 				t.Fatal(err)
@@ -266,6 +278,67 @@ func TestManualTopUpReplayAfterTimedOutPaymentFails(t *testing.T) {
 				Reason: FailureTimedOut, PreviousStatus: status, Amount: 25 * usd,
 			})
 			restartedTelemetry.wantTopUps(t, nil)
+		})
+	}
+}
+
+func TestLegacyManualTopUpFailureNoticeWaitsForVerification(t *testing.T) {
+	t.Parallel()
+	for _, event := range []string{paddle.EventTransactionPaymentFailed, paddle.EventTransactionCompleted} {
+		t.Run(event, func(t *testing.T) {
+			f := newFixture(t)
+			acct := f.account()
+			f.activate(acct)
+			f.paddle.FailCharges(&paddletest.Failure{Status: http.StatusBadGateway})
+			wantConnectCode(t, "first CreateTopUp", f.manualTopUp(acct, topUpKey), connect.CodeUnavailable)
+			charge := f.paddle.Charges()[0]
+			f.timeOutTopUps()
+
+			key := topUpNotificationPrefix + paddletest.ChargeTopUpID(charge)
+			// Reproduce a legacy notice without the top-up ID in its details.
+			const noticeID = "01900000-0000-7000-8000-0000000000d1"
+			f.execResendSQL(`INSERT INTO billing_notifications (notification_id, billing_account_id, kind, dedup_key, details, create_time, next_attempt_time)
+				VALUES ($1, $2, 'payment_failed', $3,
+					'{"scope":"top_up","top_up_kind":"manual","amount_usd_micros":"25000000","reason":"timed_out"}', $4, $4)
+				ON CONFLICT (dedup_key) DO UPDATE SET details = EXCLUDED.details`, noticeID, acct, key, f.clock.Now())
+			var id string
+			if err := f.db.Pool.QueryRow(ctx(), `SELECT notification_id::text FROM billing_notifications WHERE dedup_key = $1`, key).Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			admin, owner := f.resendRecipients(acct)
+			f.execResendSQL(`INSERT INTO billing_notification_deliveries (notification_id, user_id, send_time) VALUES ($1, $2, $3)`,
+				id, admin, f.clock.Now())
+
+			if err := f.s.DeliverNotifications(ctx()); err != nil {
+				t.Fatal(err)
+			}
+			if st := f.noticeState(id); !st.Abandoned || st.Sent || len(f.email.Messages()) != 0 || !slices.Equal(st.Recipients, []string{admin}) {
+				t.Fatalf("unresolved legacy notice state = %+v, email count = %d", st, len(f.email.Messages()))
+			}
+			data := paddletest.Transaction(paddletest.TransactionData{
+				ID: f.paddle.NewID("txn"), Origin: paddle.OriginSubscriptionCharge,
+				TopUpID: paddletest.ChargeTopUpID(charge), SubtotalCents: 2500,
+			})
+			for range 2 {
+				if code := f.webhook(event, data); code != http.StatusOK {
+					t.Fatalf("verified webhook status = %d, want 200", code)
+				}
+				if err := f.s.DeliverNotifications(ctx()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			msgs, st := f.email.Messages(), f.noticeState(id)
+			if event == paddle.EventTransactionCompleted {
+				f.wantCredit(acct, 1, 1)
+				if !st.Abandoned || st.Sent || len(msgs) != 0 {
+					t.Fatalf("completed top-up notice = %+v, email count = %d", st, len(msgs))
+				}
+				return
+			}
+			if st.Abandoned || !st.Sent || len(msgs) != 1 || msgs[0].IdempotencyKey != key+"/"+owner ||
+				!slices.Equal(st.Recipients, []string{admin, owner}) {
+				t.Fatalf("verified failure notice = %+v, email count = %d, want only the remaining recipient to receive it", st, len(msgs))
+			}
 		})
 	}
 }
