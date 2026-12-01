@@ -374,7 +374,8 @@ func WriteTarContext(ctx context.Context, w io.Writer, dir string) error {
 // ordinary permission bits from their headers, regardless of the umask.
 // Directory modes are applied after extraction and link validation. If
 // multiple headers resolve to the same directory, the last header sets its
-// mode. An implicit directory without its own header keeps mode 0700.
+// mode, including when the file system accepts different spellings for that
+// directory. An implicit directory without its own header keeps mode 0700.
 func ReadTar(r io.Reader, dir string) error {
 	return ReadTarContext(context.Background(), r, dir)
 }
@@ -476,7 +477,7 @@ func ReadTarContext(ctx context.Context, r io.Reader, dir string) error {
 	// Resolve every deferred path before applying final modes. A symbolic
 	// link can make a child path look shallower than the directory that
 	// contains it, so archive-name depth is not sufficient for ordering.
-	resolvedDirs := make(map[string]tarDirMode, len(dirs))
+	resolvedDirs := make(map[tarDirectoryIdentity]tarDirMode, len(dirs))
 	for _, dir := range dirs {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -485,10 +486,15 @@ func ReadTarContext(ctx context.Context, r io.Reader, dir string) error {
 		if err != nil {
 			return err
 		}
-		// Distinct archive names can resolve to the same path.
-		if previous, ok := resolvedDirs[path]; !ok || dir.order > previous.order {
+		identity, err := identifyTarDirectory(root, path)
+		if err != nil {
+			return err
+		}
+		// Apply only the last mode to each directory. An earlier mode
+		// can remove the read access needed to open it for chmod.
+		if previous, ok := resolvedDirs[identity]; !ok || dir.order > previous.order {
 			dir.path = path
-			resolvedDirs[path] = dir
+			resolvedDirs[identity] = dir
 		}
 	}
 	// A tar can list a directory after its children. Apply the deepest
