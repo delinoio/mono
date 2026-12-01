@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -202,6 +203,127 @@ func TestOwnSandLinkRemovalRequiresSelectedLink(t *testing.T) {
 				t.Fatalf("fresh removal did not remove the link and clean up work: %v", err)
 			}
 			t.Log("Legacy unlink succeeded. Stale unlink preserved the replacement, work, provider state and audit. Fresh unlink succeeded and cleaned up work.")
+		})
+	}
+}
+
+func TestOwnSandLinkReplacementRequiresSelectedLinkAtWrite(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		recreate bool
+	}{
+		{name: "removed"},
+		{name: "recreated to the same OwnSand organization", recreate: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fake := ownsandfake.New()
+			started := make(chan struct{}, 1)
+			release := make(chan struct{})
+			var holdValidation atomic.Bool
+			factory := capacityListDevicesFactory{Fake: fake, beforeList: func(ctx context.Context, key string) error {
+				if key != ownsandKey('b') || !holdValidation.CompareAndSwap(true, false) {
+					return nil
+				}
+				started <- struct{}{}
+				select {
+				case <-release:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}}
+			w := newWorkWorldWithProvider(t, devsession.Timing{}, fake, factory)
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			admin := w.env.User(w.org.Admin).OwnSandLink
+			owner := w.env.User(w.org.Owner).OwnSandLink
+			read := func() *sandrunv1.OwnSandLink {
+				t.Helper()
+				resp, err := admin.GetOwnSandLink(ctx, connect.NewRequest(&sandrunv1.GetOwnSandLinkRequest{OrganizationId: w.org.ID}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return resp.Msg.GetLink()
+			}
+			set := func(expectedID, key string) (*sandrunv1.OwnSandLink, error) {
+				resp, err := admin.SetOwnSandLink(ctx, connect.NewRequest(&sandrunv1.SetOwnSandLinkRequest{
+					OrganizationId: w.org.ID, OwnsandOrganizationId: w.osOrg, OwnsandApiKey: key, ExpectedOwnsandLinkId: &expectedID,
+				}))
+				if err != nil {
+					return nil, err
+				}
+				return resp.Msg.GetLink(), nil
+			}
+			selected := read().GetOwnsandLinkId()
+			fake.AddOrg(w.osOrg, ownsandKey('b'))
+			holdValidation.Store(true)
+			done := make(chan error, 1)
+			go func() {
+				_, err := set(selected, ownsandKey('b'))
+				done <- err
+			}()
+			select {
+			case <-started:
+			case err := <-done:
+				t.Fatalf("replacement finished before validation was released: %v", err)
+			case <-ctx.Done():
+				t.Fatal("replacement did not reach OwnSand")
+			}
+
+			if _, err := owner.RemoveOwnSandLink(ctx, connect.NewRequest(&sandrunv1.RemoveOwnSandLinkRequest{OrganizationId: w.org.ID})); err != nil {
+				t.Fatal(err)
+			}
+			var current *sandrunv1.OwnSandLink
+			var ciphertext []byte
+			storedKey := func() []byte {
+				t.Helper()
+				var key []byte
+				if err := w.env.DB.Pool.QueryRow(ctx, "SELECT api_key_ciphertext FROM ownsand_links WHERE organization_id = $1", w.org.ID).Scan(&key); err != nil {
+					t.Fatal(err)
+				}
+				return key
+			}
+			if tc.recreate {
+				fake.AddOrg(w.osOrg, ownsandKey('c'))
+				var err error
+				current, err = w.setLink(w.org.Owner, w.osOrg, ownsandKey('c'))
+				if err != nil || current.GetOwnsandLinkId() == selected {
+					t.Fatalf("recreate link: %v, %v", current, err)
+				}
+				ciphertext = storedKey()
+				// Let the held request finish successfully at the provider.
+				fake.AddOrg(w.osOrg, ownsandKey('b'))
+			}
+			action := sandrunv1.AuditAction_AUDIT_ACTION_OWNSAND_LINK_SET
+			before := countAudit(t, w.env, w.org.ID, action)
+
+			close(release)
+			select {
+			case err := <-done:
+				wantCode(t, "stale replacement at write", err, connect.CodeFailedPrecondition)
+			case <-ctx.Done():
+				t.Fatal("replacement did not finish")
+			}
+			_, err := set(selected, ownsandKey('b'))
+			wantCode(t, "stale replacement at read", err, connect.CodeFailedPrecondition)
+			if !proto.Equal(read(), current) || countAudit(t, w.env, w.org.ID, action) != before {
+				t.Fatal("stale replacement changed the link or audit")
+			}
+			if tc.recreate {
+				if !bytes.Equal(storedKey(), ciphertext) {
+					t.Fatal("stale replacement changed the stored credential")
+				}
+				fresh, err := set(current.GetOwnsandLinkId(), ownsandKey('b'))
+				if err != nil || fresh.GetOwnsandLinkId() != current.GetOwnsandLinkId() ||
+					bytes.Equal(storedKey(), ciphertext) || countAudit(t, w.env, w.org.ID, action) != before+1 {
+					t.Fatalf("fresh replacement did not change the credential on the same link: %v, %v", fresh, err)
+				}
+			}
+			_, err = set("", ownsandKey('b'))
+			wantCode(t, "explicit empty link ID", err, connect.CodeInvalidArgument)
+			t.Log("The loopback Connect RPC rejected a replacement whose selected link changed during provider validation. The link, stored key and audit were preserved.")
 		})
 	}
 }

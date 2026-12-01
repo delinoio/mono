@@ -49,11 +49,12 @@ func TestOwnSandLinkLifecycle(t *testing.T) {
 		rotatedKey        = "fixture-key-a-rotated"
 		otherKey          = "fixture-key-b"
 	)
-	set := func(targetID, key string) (*connect.Response[sandrunv1.SetOwnSandLinkResponse], error) {
+	set := func(targetID, key string, expectedID *string) (*connect.Response[sandrunv1.SetOwnSandLinkResponse], error) {
 		return links.SetOwnSandLink(t.Context(), connect.NewRequest(&sandrunv1.SetOwnSandLinkRequest{
 			OrganizationId:        orgID,
 			OwnsandOrganizationId: targetID,
 			OwnsandApiKey:         key,
+			ExpectedOwnsandLinkId: expectedID,
 		}))
 	}
 	checkStored := func(wantLink *sandrunv1.OwnSandLink, wantKey string) {
@@ -71,7 +72,7 @@ func TestOwnSandLinkLifecycle(t *testing.T) {
 		}
 	}
 
-	first, err := set(ownsandOrgID, initialKey)
+	first, err := set(ownsandOrgID, initialKey, nil)
 	if err != nil {
 		t.Fatalf("set link: %v", err)
 	}
@@ -81,7 +82,7 @@ func TestOwnSandLinkLifecycle(t *testing.T) {
 	}
 	checkStored(firstLink, initialKey)
 
-	_, err = set(otherOwnsandOrgID, otherKey)
+	_, err = set(otherOwnsandOrgID, otherKey, nil)
 	const diagnostic = "the organization is linked to another OwnSand organization; remove the link first"
 	var connectErr *connect.Error
 	if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeFailedPrecondition || connectErr.Message() != diagnostic {
@@ -89,7 +90,7 @@ func TestOwnSandLinkLifecycle(t *testing.T) {
 	}
 	checkStored(firstLink, initialKey)
 
-	rotated, err := set(ownsandOrgID, rotatedKey)
+	rotated, err := set(ownsandOrgID, rotatedKey, &firstLink.OwnsandLinkId)
 	if err != nil {
 		t.Fatalf("rotate key: %v", err)
 	}
@@ -108,14 +109,21 @@ func TestOwnSandLinkLifecycle(t *testing.T) {
 		t.Fatalf("remove link: %v", err)
 	}
 	checkUnlinked("after removal")
+	if _, err := set(ownsandOrgID, rotatedKey, &firstLink.OwnsandLinkId); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("replace removed link: %v", err)
+	}
+	checkUnlinked("after stale replacement")
 
-	second, err := set(otherOwnsandOrgID, otherKey)
+	second, err := set(otherOwnsandOrgID, otherKey, nil)
 	if err != nil {
 		t.Fatalf("set a different target after removal: %v", err)
 	}
 	secondLink := second.Msg.GetLink()
 	if got := secondLink.GetOwnsandOrganizationId(); got != otherOwnsandOrgID {
 		t.Fatalf("target after removal and relinking = %q, want %q", got, otherOwnsandOrgID)
+	}
+	if _, err := set(otherOwnsandOrgID, rotatedKey, &firstLink.OwnsandLinkId); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("replace recreated link: %v", err)
 	}
 	checkStored(secondLink, otherKey)
 

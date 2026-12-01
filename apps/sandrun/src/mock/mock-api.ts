@@ -1498,6 +1498,24 @@ export function createMockTransport(
       },
     });
 
+    function requireExpectedOwnSandLink(
+      expected: string | undefined,
+      link: OwnSandLink | undefined,
+    ) {
+      if (expected === undefined) return;
+      const expectedId = expected.toLowerCase();
+      if (!isUuidV7(expectedId))
+        throw new ConnectError(
+          "invalid expected_ownsand_link_id: must be a UUID v7",
+          Code.InvalidArgument,
+        );
+      if (link?.ownsandLinkId !== expectedId)
+        throw new ConnectError(
+          "the OwnSand link changed; refresh and try again",
+          Code.FailedPrecondition,
+        );
+    }
+
     router.service(OwnSandLinkService, {
       setOwnSandLink(req) {
         const { org, role } = membership(req.organizationId);
@@ -1512,6 +1530,7 @@ export function createMockTransport(
             "OwnSand rejected the API key",
             Code.InvalidArgument,
           );
+        requireExpectedOwnSandLink(req.expectedOwnsandLinkId, org.link);
         if (
           org.link !== undefined &&
           org.link.ownsandOrganizationId !== req.ownsandOrganizationId
@@ -1554,19 +1573,7 @@ export function createMockTransport(
       removeOwnSandLink(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
-        if (req.expectedOwnsandLinkId !== undefined) {
-          const expectedId = req.expectedOwnsandLinkId.toLowerCase();
-          if (!isUuidV7(expectedId))
-            throw new ConnectError(
-              "invalid expected_ownsand_link_id: must be a UUID v7",
-              Code.InvalidArgument,
-            );
-          if (org.link?.ownsandLinkId !== expectedId)
-            throw new ConnectError(
-              "the OwnSand link changed; refresh and try again",
-              Code.FailedPrecondition,
-            );
-        }
+        requireExpectedOwnSandLink(req.expectedOwnsandLinkId, org.link);
         if (org.link === undefined)
           throw new ConnectError("OwnSand link not found", Code.NotFound);
         const requestsOnNewlyDeletedRunners = new Set<string>();
