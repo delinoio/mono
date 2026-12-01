@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import {
   copyFileSync,
   existsSync,
+  globSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -15,6 +16,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import {
+  parseWorkspaceEntries,
+  WORKSPACE_MANIFEST_NAME,
+} from "./workspace-manifest-fixture.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 // The package entry point runs under Node directly, unlike the `.bin` shell
@@ -167,21 +172,13 @@ const expectedPassThroughEnv = {
 
 // Workspace directories named explicitly or by a single-level workspace glob.
 function workspaceDirectories(base, manifest) {
-  const packages = manifest
-    .split(/^(?=\w)/m)
-    .find((section) => section.startsWith("packages:"));
-  assert.ok(packages, "pnpm-workspace.yaml has no packages block");
-  const entries = [
-    ...packages.matchAll(
-      /^[ \t]*-[ \t]*(["']?)([^*"'\s]+?)(\/\*)?\1(?:[ \t]+#.*)?[ \t]*\r?$/gm,
-    ),
-  ];
+  const entries = parseWorkspaceEntries(manifest.split(/\r?\n/));
   assert.ok(
     entries.length > 0,
     "pnpm-workspace.yaml lists no workspace entries",
   );
-  return entries.flatMap(([, , directory, wildcard]) => {
-    if (!wildcard) {
+  return entries.flatMap(({ directory, glob }) => {
+    if (!glob) {
       return [directory];
     }
     const parent = join(base, directory);
@@ -199,7 +196,7 @@ function workspaceDirectories(base, manifest) {
 // touch the checkout.
 function copyTurboConfiguration(
   t,
-  manifest = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8"),
+  manifest = readFileSync(join(root, WORKSPACE_MANIFEST_NAME), "utf8"),
 ) {
   const cwd = mkdtempSync(join(tmpdir(), "turbo-env-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -213,7 +210,7 @@ function copyTurboConfiguration(
   for (const path of ["package.json", "turbo.json", "pnpm-lock.yaml"]) {
     copy(path);
   }
-  writeFileSync(join(cwd, "pnpm-workspace.yaml"), manifest);
+  writeFileSync(join(cwd, WORKSPACE_MANIFEST_NAME), manifest);
   for (const directory of workspaceDirectories(root, manifest)) {
     copy(`${directory}/package.json`);
     copy(`${directory}/turbo.json`);
@@ -319,62 +316,95 @@ test("dev tasks pass only their documented variables through strict mode", (t) =
   assert.deepEqual(devTaskProblems(cwd), []);
 });
 
-const appsEntry = /^  - (["']?)apps\/\*\1(?:[ \t]+#.*)?[ \t]*\r?$/m;
+function replaceAppWorkspaceEntry(manifest, renderEntries) {
+  const lines = manifest.split(/\r?\n/);
+  const appGlobs = parseWorkspaceEntries(lines).filter(
+    ({ directory, glob }) => directory === "apps" && glob,
+  );
+  assert.equal(appGlobs.length, 1, "expected one apps/* workspace entry");
+  const [{ markerLine, scalarLine, indent }] = appGlobs;
+  lines.splice(
+    markerLine,
+    scalarLine - markerLine + 1,
+    ...renderEntries(indent),
+  );
+  return lines.join("\n");
+}
 
-test("workspace glob comments preserve the app configs and dev tasks", async (t) => {
-  const manifest = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
-  assert.match(manifest, appsEntry);
-  for (const glob of ["apps/*", '"apps/*"']) {
-    await t.test(glob, (t) => {
-      const cwd = copyTurboConfiguration(
-        t,
-        manifest.replace(appsEntry, `  - ${glob} # user-facing applications`),
+test("inline and split workspace app entries preserve the dev task checks", async (t) => {
+  const original = readFileSync(join(root, WORKSPACE_MANIFEST_NAME), "utf8");
+  const baseline = copyTurboConfiguration(t, original);
+  const copiedFiles = (cwd) =>
+    globSync(["**/package.json", "**/turbo.json"], { cwd }).sort();
+  const expectedFiles = copiedFiles(baseline);
+  const formats = {
+    inline: (indent, value) => [`${indent}- ${value}`],
+    split: (indent, value) => [
+      `${indent}- # workspace entry`,
+      "",
+      `${indent}  # package path`,
+      `${indent}  ${value}`,
+    ],
+  };
+
+  for (const [format, renderEntry] of Object.entries(formats)) {
+    await t.test(format, async (t) => {
+      const manifest = replaceAppWorkspaceEntry(original, (indent) =>
+        renderEntry(indent, "apps/*"),
       );
-      for (const directory of [
-        "apps/delidev",
-        "apps/delino-accounts",
-        "apps/delino-docs",
-        "apps/delino-site",
-        "apps/ownsand",
-        "apps/sandrun",
-      ]) {
-        for (const file of ["package.json", "turbo.json"]) {
-          const path = `${directory}/${file}`;
-          assert.deepEqual(
-            readFileSync(join(cwd, path)),
-            readFileSync(join(root, path)),
-            path,
+
+      for (const glob of ["apps/*", '"apps/*"']) {
+        await t.test(`${glob} with a trailing comment`, (t) => {
+          const cwd = copyTurboConfiguration(
+            t,
+            replaceAppWorkspaceEntry(manifest, (indent) =>
+              renderEntry(indent, `${glob} # user-facing applications`),
+            ),
           );
-        }
+          assert.deepEqual(copiedFiles(cwd), expectedFiles);
+          for (const file of expectedFiles) {
+            assert.deepEqual(
+              readFileSync(join(cwd, file)),
+              readFileSync(join(baseline, file)),
+              file,
+            );
+          }
+          assert.deepEqual(devTaskProblems(cwd), []);
+        });
       }
-      assert.deepEqual(devTaskProblems(cwd), []);
+
+      await t.test(
+        "an explicit entry reaches dev pass-through validation",
+        (t) => {
+          const appDirectories = workspaceDirectories(root, manifest).filter(
+            (directory) => directory.startsWith("apps/"),
+          );
+          const cwd = copyTurboConfiguration(
+            t,
+            replaceAppWorkspaceEntry(manifest, (indent) =>
+              appDirectories.flatMap((directory) =>
+                renderEntry(
+                  indent,
+                  directory === "apps/delidev"
+                    ? `'${directory}' # desktop app`
+                    : directory,
+                ),
+              ),
+            ),
+          );
+          assert.deepEqual(copiedFiles(cwd), expectedFiles);
+          const file = join(cwd, "apps/delidev/turbo.json");
+          const config = JSON.parse(readFileSync(file, "utf8"));
+          config.tasks.dev.passThroughEnv.push("ADDR");
+          writeFileSync(file, JSON.stringify(config));
+
+          assert.deepEqual(devTaskProblems(cwd), [
+            'delidev#dev passThroughEnv is ["ADDR","TAURI_DEV_HOST"], expected ["TAURI_DEV_HOST"]',
+          ]);
+        },
+      );
     });
   }
-});
-
-test("an explicit workspace entry reaches dev pass-through validation", (t) => {
-  const manifest = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
-  assert.match(manifest, appsEntry);
-  const appDirectories = workspaceDirectories(root, manifest).filter(
-    (directory) => directory.startsWith("apps/"),
-  );
-  const entries = appDirectories.map((directory) =>
-    directory === "apps/delidev"
-      ? `  - '${directory}' # desktop app`
-      : `  - ${directory}`,
-  );
-  const cwd = copyTurboConfiguration(
-    t,
-    manifest.replace(appsEntry, entries.join("\n")),
-  );
-  const file = join(cwd, "apps/delidev/turbo.json");
-  const config = JSON.parse(readFileSync(file, "utf8"));
-  config.tasks.dev.passThroughEnv.push("ADDR");
-  writeFileSync(file, JSON.stringify(config));
-
-  assert.deepEqual(devTaskProblems(cwd), [
-    'delidev#dev passThroughEnv is ["ADDR","TAURI_DEV_HOST"], expected ["TAURI_DEV_HOST"]',
-  ]);
 });
 
 test("adding a global pass-through entry fails and names the root setting", (t) => {
