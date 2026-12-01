@@ -75,22 +75,98 @@ func TestOwnSandRemovalLeaseRecovery(t *testing.T) {
 	}
 }
 
+func TestOwnSandRemovalClaimLostReply(t *testing.T) {
+	t.Parallel()
+	for _, rpc := range removalFinalizationRPCs {
+		t.Run(rpc.name, func(t *testing.T) {
+			for _, outcome := range []string{"released", "superseded", "release_failed"} {
+				t.Run(outcome, func(t *testing.T) {
+					w := newRemovalLeaseWorld(t, time.Minute, false)
+					pool := w.env.DB.Pool
+					if outcome == "release_failed" {
+						failLinkRelease(t, w)
+					}
+					type claimResult struct {
+						token string
+						err   error
+					}
+					reply := make(chan claimResult, 1)
+					newToken := api.NewID()
+					proxy := newAdmissionProxy(t, admissionDropAck)
+					proxy.dropReplyToQuery = "UPDATE ownsand_links AS link SET removing = true"
+					proxy.onQueryReady = func() {
+						ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+						defer cancel()
+						// Observe the committed claim on a different connection
+						// before the proxy closes the client connection.
+						var result claimResult
+						result.err = pool.QueryRow(ctx, `SELECT removal_token::text FROM ownsand_links
+							WHERE organization_id = $1 AND removing`, w.org.ID).Scan(&result.token)
+						if result.err == nil && outcome == "superseded" {
+							_, result.err = pool.Exec(ctx, `UPDATE ownsand_links
+								SET removal_token = $2, removal_expires_at = clock_timestamp() + interval '1 minute'
+								WHERE organization_id = $1`, w.org.ID, newToken)
+						}
+						reply <- result
+					}
+					replica := w.env.NewReplica(t, w.layerOptions(&layers.Layers{}, false), proxy.databaseOption(t))
+					ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+					defer cancel()
+					wantCode(t, "ambiguous claim result", rpc.call(ctx, replica, w.org), connect.CodeInternal)
+					select {
+					case result := <-reply:
+						if result.err != nil || result.token == "" {
+							t.Fatalf("observe committed claim before dropping reply: token %q, error %v", result.token, result.err)
+						}
+						if outcome == "release_failed" {
+							if token, _ := w.lease(t); token != result.token {
+								t.Fatal("failed release changed the original claim")
+							}
+						}
+					default:
+						t.Fatal("the wire proxy did not drop a completed claim reply")
+					}
+					if w.fake.Calls("DeleteSandbox") != 0 || w.fake.Active(w.osOrg) != 1 {
+						t.Fatal("teardown reached the provider after the claim failed")
+					}
+					if count := countAudit(t, w.env, w.org.ID, rpc.audit); count != 0 {
+						t.Fatalf("removal audit events after the claim failed = %d", count)
+					}
+					switch outcome {
+					case "released":
+						if id, removing := teardownLink(t, w.workWorld); id == "" || removing {
+							t.Fatalf("link after release = %q, removing %v", id, removing)
+						}
+						w.l.Engine.Pass(ctx, w.org.ID)
+						if w.fake.Calls("CreateSandbox") != 2 {
+							t.Fatal("dispatch did not create a sandbox after release")
+						}
+						t.Log("The claim committed, the RPC returned an error, and dispatch resumed after release.")
+					case "superseded":
+						if got, _ := w.lease(t); got != newToken {
+							t.Fatal("release changed the superseding claim")
+						}
+						w.checkFence(t, w.l)
+						t.Log("The superseding token remained in place and continued to block dispatch.")
+					case "release_failed":
+						if !strings.Contains(replica.Logs.String(), "ownsand_link_removal_unmark_failed") {
+							t.Fatal("the simulated database release failure was not logged")
+						}
+						w.checkFence(t, w.l)
+						t.Log("The database rejected release. The original token still blocked dispatch.")
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestOwnSandRemovalLeaseFailedRelease(t *testing.T) {
 	t.Parallel()
 	w := newRemovalLeaseWorld(t, 2*time.Second, false)
 	ctx := t.Context()
 	pool := w.env.DB.Pool
-	if _, err := pool.Exec(ctx, `
-		CREATE FUNCTION fail_link_release() RETURNS trigger LANGUAGE plpgsql AS $$
-		BEGIN
-			IF OLD.removing AND NOT NEW.removing THEN RAISE EXCEPTION 'release unavailable'; END IF;
-			RETURN NEW;
-		END $$;
-		CREATE TRIGGER fail_link_release BEFORE UPDATE ON ownsand_links
-			FOR EACH ROW EXECUTE FUNCTION fail_link_release();
-	`); err != nil {
-		t.Fatal(err)
-	}
+	failLinkRelease(t, w)
 	w.fake.SetDeleteHook(func(context.Context) error {
 		return connect.NewWireError(connect.CodeUnavailable, errors.New("OwnSand unavailable"))
 	})
@@ -113,6 +189,21 @@ func TestOwnSandRemovalLeaseFailedRelease(t *testing.T) {
 	}
 	w.checkRemoved(t)
 	t.Log("The failed database release left the original key and mark. After the database deadline, the other RPC retried cleanup and removed the sandbox and key.")
+}
+
+func failLinkRelease(t *testing.T, w *removalLeaseWorld) {
+	t.Helper()
+	if _, err := w.env.DB.Pool.Exec(t.Context(), `
+		CREATE FUNCTION fail_link_release() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF OLD.removing AND NOT NEW.removing THEN RAISE EXCEPTION 'release unavailable'; END IF;
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER fail_link_release BEFORE UPDATE ON ownsand_links
+			FOR EACH ROW EXECUTE FUNCTION fail_link_release();
+	`); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestOwnSandRemovalLeaseLegacyGate(t *testing.T) {
