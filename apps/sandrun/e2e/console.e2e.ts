@@ -2336,6 +2336,17 @@ describe("OwnSand removal and work lists", () => {
       const requests = screen.getByRole("link", "Requests");
       const reads = () =>
         browser.evaluate(() => window.sandrunOwnSandRemovalFixture!.reads);
+      const pendingReads = () =>
+        browser.evaluate(() =>
+          window.sandrunOwnSandRemovalFixture!.pendingReads(),
+        );
+      const waitForRead = async (list: string) => {
+        await expect
+          .poll(async () => (await pendingReads()).map(({ key }) => key))
+          .toEqual([list]);
+        const [read] = await pendingReads();
+        return read!;
+      };
       const workRow = (list: (typeof lists)[number]) =>
         screen.getByRole("table", list.name).getByRole("row").filter({
           hasText: list.row,
@@ -2418,9 +2429,17 @@ describe("OwnSand removal and work lists", () => {
       await expect(browser).toHaveURL(`/orgs/${ACME}/requests`);
 
       for (const list of lists) {
-        await screen.getByRole("link", list.name).tap();
+        const listLink = screen.getByRole("link", list.name);
+        await listLink.tap();
         const loading = screen.getByRole("status", list.loading);
         await expect(loading).toBeVisible();
+        const first = await waitForRead(list.name);
+        await screen.getByRole("link", "Integrations").tap();
+        await expect.poll(pendingReads).toEqual([]);
+        await listLink.tap();
+        await expect(loading).toBeVisible();
+        const replacement = await waitForRead(list.name);
+        expect(replacement.id).not.toBe(first.id);
         await expect(workRow(list)).toHaveCount(0);
         await expect(
           screen.getByRole("button", list.action, { exact: true }),
@@ -2438,9 +2457,11 @@ describe("OwnSand removal and work lists", () => {
           await app.screenshot("ownsand-removal-requests-error");
           await screen.getByRole("button", "Try again").tap();
           await expect(loading).toBeVisible();
+          await waitForRead(list.name);
         }
         await finishRead(list.name);
         await expect(screen.getByText(list.empty)).toBeVisible();
+        expect(await pendingReads()).toEqual([]);
 
         await screen.getByRole("checkbox", list.history).tap();
         const row = workRow(list);

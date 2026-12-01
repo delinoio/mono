@@ -39,21 +39,26 @@ async function openProfile(
   return screen.getByRole("dialog", "Edit claude-linux");
 }
 
-async function releasePage(browser: Browser, index: number, fail = false) {
+const activeContinuations = (browser: Browser) =>
+  browser.evaluate(
+    () => window.sandrunProfileIntegrationFixture?.continuations.active() ?? [],
+  );
+
+async function waitForContinuation(browser: Browser) {
   await expect
-    .poll(() =>
-      browser.evaluate(
-        () =>
-          window.sandrunProfileIntegrationFixture?.continuations.length ?? 0,
-      ),
-    )
-    .toBe(index + 1);
+    .poll(async () => (await activeContinuations(browser)).length)
+    .toBe(1);
+  const [continuation] = await activeContinuations(browser);
+  return continuation!;
+}
+
+async function releasePage(browser: Browser, id: number, fail = false) {
   await browser.evaluate(
-    ({ index, fail }) => {
-      window.sandrunProfileIntegrationFixture!.continuations[index]!(fail);
+    ({ id, fail }) => {
+      window.sandrunProfileIntegrationFixture!.continuations.release(id, fail);
       return null;
     },
-    { index, fail },
+    { id, fail },
   );
 }
 
@@ -85,7 +90,7 @@ test("blocks profile updates until a failed integration page is retried", async 
   await submitForm(browser);
   expect(await updateCount(browser)).toBe(0);
 
-  await releasePage(browser, 0, true);
+  await releasePage(browser, (await waitForContinuation(browser)).id, true);
   const retry = dialog.getByRole("button", "Try again");
   await expect(retry).toBeVisible();
   await expect(dialog.getByText(missingIntegration)).toBeHidden();
@@ -95,7 +100,7 @@ test("blocks profile updates until a failed integration page is retried", async 
   await app.screenshot("profile-integration-continuation-retry");
 
   await retry.tap();
-  await releasePage(browser, 1);
+  await releasePage(browser, (await waitForContinuation(browser)).id);
   await expect(name).toHaveValue("claude-retry");
   await expect(save).toBeEnabled();
   await save.tap();
@@ -116,12 +121,48 @@ test("explains why a profile with a missing saved integration cannot be saved", 
   await expect(save).toBeDisabled();
   await expect(notice).toBeHidden();
 
-  await releasePage(browser, 0);
+  await releasePage(browser, (await waitForContinuation(browser)).id);
   await expect(notice).toBeVisible();
   await expect(save).toBeDisabled();
   await submitForm(browser);
   expect(await updateCount(browser)).toBe(0);
   await app.screenshot("profile-saved-integration-missing");
+});
+
+test("releases only the new profile integration continuation after navigation", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await openIntegrationFixture({ app, browser, screen }, "claude", "profiles");
+  const first = await waitForContinuation(browser);
+  await screen.getByRole("link", "Overview", { exact: true }).tap();
+  await expect.poll(() => activeContinuations(browser)).toEqual([]);
+
+  await screen.getByRole("link", "Runner profiles").tap();
+  const replacement = await waitForContinuation(browser);
+  expect(replacement.key).toBe(first.key);
+  expect(replacement.id).not.toBe(first.id);
+  await screen
+    .getByRole("listitem")
+    .filter({ hasText: "claude-linux ·" })
+    .getByRole("button", "Edit")
+    .tap();
+  const dialog = screen.getByRole("dialog", "Edit claude-linux");
+  const save = dialog.getByRole("button", "Save changes");
+  await dialog.getByLabel("Name").fill("claude-after-navigation");
+  await expect(save).toBeDisabled();
+  expect(await activeContinuations(browser)).toEqual([replacement]);
+  await app.screenshot("profile-integration-replacement-pending");
+
+  await releasePage(browser, replacement.id);
+  await expect(save).toBeEnabled();
+  expect(await activeContinuations(browser)).toEqual([]);
+  await save.tap();
+  await expect(
+    screen.getByText("claude-after-navigation · Agent session · Linux"),
+  ).toBeVisible();
+  await app.screenshot("profile-integration-replacement-released");
 });
 
 const incompleteList = "The agent integration list is incomplete.";
