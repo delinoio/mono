@@ -384,14 +384,20 @@ type WriteOptions struct {
 
 // WriteFile uploads r to the guest file at path in chunks of at most 1 MiB,
 // one acknowledged chunk at a time, and finishes the write with the last
-// chunk. It keeps the unacknowledged request and sends exactly that request
-// again after a failure or a session end, on a new session or on the relay,
-// before it reads more input. It generates the write_id when the first request
-// is ready to send, after it has read the first chunk and the lookahead, not
-// before it reads r, so a slow source does not use up the operation ID
-// admission window; the write_id, the binding salt and the grant digest then
-// stay the same for every retry and later chunk. It validates the path and the
-// mode before it reads r. The target file changes only after finish.
+// chunk. One byte of lookahead is enough to send a full chunk before reading
+// the rest of the next chunk. It keeps the unacknowledged request and sends
+// exactly that request again after a failure or a session end, on a new
+// session or on the relay, before it reads more input.
+//
+// It generates the write_id after reading the first chunk and its lookahead
+// so a slow source cannot use up the operation ID admission window. The
+// write_id, binding salt and grant digest stay the same for every retry and
+// later chunk.
+//
+// It validates the path and mode before it reads r. Before each read, it
+// checks the caller's context and whether a peer-capable handle is closed.
+// Cancellation after a valid acknowledgement returns the acknowledged
+// count and the context error. The target file changes only after finish.
 func (s *Sandbox) WriteFile(ctx context.Context, path string, r io.Reader, opts WriteOptions) (int64, error) {
 	mode := opts.Mode
 	if mode == 0 {
@@ -425,37 +431,31 @@ func (s *Sandbox) WriteFile(ctx context.Context, path string, r io.Reader, opts 
 	)
 
 	buf := make([]byte, datapath.MaxFileChunkSize)
-	nextBuf := make([]byte, datapath.MaxFileChunkSize)
-	// Observe cancellation before every call to the source's Read, so a
-	// canceled context never enters r.Read (readChunk repeats the check
-	// between the Read calls of one chunk). Nothing is acknowledged before the first
-	// chunk, so the offset is 0 here.
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
-	n, rerr := readChunk(ctx, r, buf)
+	var lookahead [1]byte
+	var n int
+	var readErr error
 	var offset int64
 	isFirst := true
 	for {
-		if rerr != nil && rerr != io.EOF {
-			return offset, rerr
+		// The previous lookahead can leave one byte in buf and already
+		// report EOF. In that case the next chunk is ready to finish.
+		if readErr == nil {
+			var filled int
+			filled, readErr = s.readChunk(ctx, r, buf[n:])
+			n += filled
 		}
-		last := rerr != nil
-		var m int
-		var nerr error
+		if readErr != nil && readErr != io.EOF {
+			return offset, readErr
+		}
+		last := readErr == io.EOF
+		var next int
 		if !last {
-			// Read ahead to learn whether this chunk is the last one. Stop
-			// first when ctx is done and report the acknowledged offset.
-			if err := ctx.Err(); err != nil {
-				return offset, err
+			// A full chunk finishes only if the source has no next byte.
+			next, readErr = s.readChunk(ctx, r, lookahead[:])
+			if readErr != nil && readErr != io.EOF {
+				return offset, readErr
 			}
-			m, nerr = readChunk(ctx, r, nextBuf)
-			if nerr != nil && nerr != io.EOF {
-				return offset, nerr
-			}
-			if m == 0 && nerr == io.EOF {
-				last = true
-			}
+			last = next == 0
 		}
 		if op == nil {
 			// Chunk 1 and the lookahead have been read, so the first request
@@ -504,10 +504,13 @@ func (s *Sandbox) WriteFile(ctx context.Context, path string, r io.Reader, opts 
 			opts.OnProgress(offset)
 		}
 		if last {
-			return offset, op.checkFinish(res, req.GetFinish().GetSizeBytes())
+			if err := op.checkFinish(res, req.GetFinish().GetSizeBytes()); err != nil {
+				return offset, err
+			}
+			return offset, ctx.Err()
 		}
-		buf, nextBuf = nextBuf, buf
-		n, rerr = m, nerr
+		buf[0] = lookahead[0]
+		n = next
 	}
 }
 
@@ -634,17 +637,22 @@ func (fw *FileWrite) send(ctx context.Context, offset int64, data []byte, finish
 // io.ErrUnexpectedEOF, so a source that reports io.ErrUnexpectedEOF (for
 // example a truncated compressed stream) is not mistaken for the end of input.
 //
-// It checks ctx before every call to r.Read, not only once per chunk, because
-// a chunk can need several Read calls and a short read may be the one that
-// cancels ctx. When ctx is done it returns the bytes already buffered together
-// with ctx.Err(); the callers discard those bytes because they are not
-// acknowledged.
-func readChunk(ctx context.Context, r io.Reader, buf []byte) (int, error) {
+// Before each call to r.Read it checks the caller's context, then the handle
+// for peer-capable transports. If either check fails, the caller discards
+// the buffered bytes because the agent has yet to acknowledge them.
+func (s *Sandbox) readChunk(ctx context.Context, r io.Reader, buf []byte) (int, error) {
 	const maxEmptyReads = 100
 	n, empty := 0, 0
 	for n < len(buf) {
 		if err := ctx.Err(); err != nil {
 			return n, err
+		}
+		if s.c.transport != TransportRelay {
+			select {
+			case <-s.dp.done:
+				return n, closedHandleError(ctx)
+			default:
+			}
 		}
 		m, err := r.Read(buf[n:])
 		n += m
