@@ -46,6 +46,10 @@ import {
   ORGANIZATION_CREATION_FIXTURE,
 } from "./organization-creation-fixture.ts";
 import {
+  OMIT_ORGANIZATION_FIXTURE,
+  omitOrganizationResponse,
+} from "./organization-response-fixture.ts";
+import {
   MEMBER_IDENTITY_FIXTURE,
   memberIdentityFixture,
 } from "./member-identity-fixture.ts";
@@ -553,7 +557,10 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     return transport;
   }
   if (mode !== "codex" && mode !== "claude" && mode !== "missing") {
-    return observeDisplayNameWrites(createSettingsMock(options));
+    return omitOrganizationResponse(
+      observeDisplayNameWrites(createSettingsMock(options)),
+      () => sessionStorage.getItem(OMIT_ORGANIZATION_FIXTURE) === "true",
+    );
   }
   const { transport, ...fixture } = pagedProfileIntegrations(
     createSettingsMock({

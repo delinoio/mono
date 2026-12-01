@@ -5,6 +5,7 @@ import {
   GetOrganizationResponseSchema,
   ListOrganizationsResponseSchema,
   type Organization,
+  OrganizationService,
 } from "@delino/sandrun-protos/v1/organization_pb";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
 
@@ -27,10 +28,12 @@ export function caseInsensitiveAcmeTransport(base: Transport): Transport {
     ...base,
     async unary(method, signal, timeoutMs, header, input, contextValues) {
       // Give the seeded Acme UUID two hexadecimal letters for the mixed-case
-      // route. Resolve every spelling to the ID the mock uses for membership.
+      // route. Only GetOrganization accepts aliases, as in the base mock.
       const { organizationId } = input as { organizationId?: string };
       const request =
-        organizationId?.toLowerCase() === ACME_UUID_SPELLINGS.lowercase
+        organizationId === ACME_UUID_SPELLINGS.lowercase ||
+        (method.name === OrganizationService.method.getOrganization.name &&
+          organizationId?.toLowerCase() === ACME_UUID_SPELLINGS.lowercase)
           ? { ...input, organizationId: MOCK_IDS.acme }
           : input;
       const response = await base.unary(

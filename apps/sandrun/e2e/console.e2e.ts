@@ -36,6 +36,7 @@ import {
   ORGANIZATION_CREATION_FIXTURE,
   OrganizationCreationMode,
 } from "./organization-creation-fixture.ts";
+import { OMIT_ORGANIZATION_FIXTURE } from "./organization-response-fixture.ts";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
 import {
   PROFILE_DELETION_CASES,
@@ -844,6 +845,102 @@ describe("organization creation", () => {
 });
 
 describe("organizations", () => {
+  test("loads seeded Requests from lowercase, uppercase and mixed-case UUID routes", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
+
+    for (const [spelling, organizationId] of [
+      ["lowercase", ACME],
+      ["uppercase", ACME.toUpperCase()],
+      ["mixed-case", ACME_UUID_SPELLINGS.mixed],
+    ]) {
+      if (spelling === "mixed-case") {
+        await browser.evaluate((key) => {
+          sessionStorage.setItem(key, "true");
+          return null;
+        }, ORGANIZATION_SWITCHER_FIXTURE);
+      }
+      const path = `/orgs/${organizationId}/requests`;
+      await app.open(path);
+      await expect(screen.getByRole("combobox", "Organization")).toContainText(
+        "Acme Robotics",
+      );
+      await expect(screen.getByRole("table", "Requests")).toContainText(
+        "acme-robotics/firmware · build (ubuntu)",
+      );
+      await expect(browser).toHaveURL(path);
+      await app.screenshot(`organization-requests-${spelling}`);
+    }
+  });
+
+  test("recovers from an empty organization response on load and refresh", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "true");
+      return null;
+    }, OMIT_ORGANIZATION_FIXTURE);
+    await app.open(`/orgs/${ACME}/requests`);
+
+    const failure = screen.getByText("Something went wrong. Try again.");
+    const retry = screen.getByRole("button", "Try again");
+    const requests = screen.getByRole("table", "Requests");
+    const refreshFailure = screen.getByText("The last refresh failed", {
+      exact: false,
+    });
+    await expect(failure).toBeVisible();
+    await expect(screen.getByRole("combobox", "Organization")).toContainText(
+      "Acme Robotics",
+    );
+    await app.screenshot("organization-missing-on-load");
+
+    await browser.evaluate((key) => {
+      sessionStorage.removeItem(key);
+      return null;
+    }, OMIT_ORGANIZATION_FIXTURE);
+    await retry.tap();
+    await expect(requests).toBeVisible();
+
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "true");
+      // Age the cached organization and trigger the normal tab-focus refresh.
+      const now = Date.now;
+      Date.now = () => now() + 10_001;
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        value: "hidden",
+      });
+      window.dispatchEvent(new Event("visibilitychange"));
+      Reflect.deleteProperty(document, "visibilityState");
+      window.dispatchEvent(new Event("visibilitychange"));
+      return null;
+    }, OMIT_ORGANIZATION_FIXTURE);
+    await expect(refreshFailure).toBeVisible();
+    await expect(requests).toContainText(
+      "acme-robotics/firmware · build (ubuntu)",
+    );
+    await app.screenshot("organization-missing-on-refresh");
+
+    await browser.evaluate((key) => {
+      sessionStorage.removeItem(key);
+      return null;
+    }, OMIT_ORGANIZATION_FIXTURE);
+    await retry.tap();
+    await expect(refreshFailure).toBeHidden();
+    await expect(requests).toBeVisible();
+    await app.screenshot("organization-after-retry");
+  });
+
   test("opens the same organization from lowercase and uppercase UUID routes", async ({
     app,
     browser,
@@ -898,7 +995,7 @@ describe("organizations", () => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
     await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
-    await app.open(`/orgs/${UNKNOWN_ORG}/api-keys`);
+    await app.open(`/orgs/${UNKNOWN_ORG.toUpperCase()}/requests`);
 
     await expect(
       screen.getByText("It was not found, or you no longer have access to it."),
@@ -1822,20 +1919,22 @@ describe("overview", () => {
     );
   });
 
-  test("opens a fresh live queue after leaving Overview", async ({
+  test("cancels a request and opens a fresh live queue from an uppercase UUID route", async ({
     app,
     browser,
     screen,
   }) => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
-    await screen.getByRole("link", "Acme Robotics Owner").tap();
+    const path = `/orgs/${ACME.toUpperCase()}`;
+    await app.open(path);
     const status = screen.getByRole("status", "Queue updates");
     const queue = screen.getByRole("table", "Waiting requests");
     await expect(status).toContainText("Live");
     await expect(queue).toContainText("GitHub job");
 
     await screen.getByRole("link", "Requests").tap();
+    await expect(browser).toHaveURL(`${path}/requests`);
     const job = screen
       .getByRole("table", "Requests")
       .getByRole("row")
@@ -1848,9 +1947,11 @@ describe("overview", () => {
     await waitForDialogExit(browser);
 
     await screen.getByRole("link", "Overview").tap();
+    await expect(browser).toHaveURL(path);
     await expect(status).toContainText("Live");
     await expect(queue).toContainText("Agent session");
     await expect(queue).not.toContainText("GitHub job");
+    await app.screenshot("organization-uppercase-uuid-live-queue");
   });
 
   test("an invalid OwnSand link shows the dispatch banner", async ({
