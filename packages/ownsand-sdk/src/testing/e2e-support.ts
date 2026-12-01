@@ -5,6 +5,8 @@
 // unit tests can cover them without a control plane (the end-to-end test is
 // skipped unless the OwnSand end-to-end suite starts it).
 import { type Clock, systemClock } from "../clock.ts";
+import { abortable } from "../operations/common.ts";
+import { linkedController } from "../relay/stream.ts";
 import {
   SandboxState,
   SnapshotState,
@@ -14,9 +16,15 @@ interface SandboxStateReader {
   get(signal: AbortSignal): Promise<{ state: SandboxState }>;
 }
 
+interface FixtureBody {
+  signal: AbortSignal;
+  checkDeadline(): void;
+}
+
 interface SandboxWaitOptions {
   timeoutMs?: number;
   clock?: Clock;
+  body?: FixtureBody;
 }
 
 /** Waits for a new sandbox to reach RUNNING. */
@@ -44,11 +52,11 @@ export function transitionBilling(
 async function waitForSandboxState(
   sandbox: SandboxStateReader,
   target: SandboxState,
-  { timeoutMs = 60_000, clock = systemClock }: SandboxWaitOptions = {},
+  { timeoutMs = 60_000, clock = systemClock, body }: SandboxWaitOptions = {},
   billing?: { billingUrl: string; status: BillingControlStatus },
 ): Promise<void> {
   const deadline = clock.now() + timeoutMs;
-  const stop = new AbortController();
+  const { controller: stop, dispose } = linkedController(body?.signal);
   const stage = billing === undefined ? "sandbox startup" : "sandbox";
   let pendingBilling = billing;
   let lastState: SandboxState | undefined;
@@ -63,6 +71,7 @@ async function waitForSandboxState(
       ),
     );
   const checkDeadline = () => {
+    body?.checkDeadline();
     // A request or poll delay can settle before the timer callback runs.
     if (clock.now() >= deadline && !stop.signal.aborted) expire();
     stop.signal.throwIfAborted();
@@ -104,18 +113,14 @@ async function waitForSandboxState(
     }
   };
 
-  const aborted = new Promise<never>((_, reject) => {
-    stop.signal.addEventListener("abort", () => reject(stop.signal.reason), {
-      once: true,
-    });
-  });
   clock
     .sleep(Math.ceil(deadline - clock.now()), stop.signal)
     .then(expire, () => {});
   try {
     // A request that ignores abort must still let cleanup start.
-    await Promise.race([aborted, poll()]);
+    await abortable(poll(), stop.signal);
   } finally {
+    dispose();
     stop.abort();
   }
 }
@@ -278,6 +283,8 @@ export async function runCleanup(
 }
 
 export interface WithCleanupOptions extends RunCleanupOptions {
+  /** The deadline of the body on the same monotonic clock as cleanup. */
+  bodyDeadline?: number;
   /**
    * Called with each cleanup error when the body failed, because the body's
    * error is the one that is rethrown. Cleanup errors of a passing body are
@@ -288,13 +295,13 @@ export interface WithCleanupOptions extends RunCleanupOptions {
 
 /**
  * Runs `body`, then every cleanup step, and settles with the body's outcome.
- * The steps run also when the body throws or never reaches them. A body
+ * The steps run also when the body throws or its deadline expires. A body
  * failure is rethrown as it is, and cleanup errors never replace it: they go
  * to `onCleanupError`. When the body passes and a step fails, the call
  * throws that error (an `AggregateError` for several).
  */
 export async function withCleanup<T>(
-  body: () => Promise<T>,
+  body: (context: FixtureBody) => Promise<T>,
   steps: readonly CleanupStep[],
   options: WithCleanupOptions,
 ): Promise<T> {
@@ -302,7 +309,7 @@ export async function withCleanup<T>(
   let failed = false;
   let failure: unknown;
   try {
-    result = await body();
+    result = await runBody(body, options);
   } catch (error) {
     failed = true;
     failure = error;
@@ -323,6 +330,37 @@ export async function withCleanup<T>(
     throw new AggregateError(errors, "several cleanup steps failed");
   }
   return result as T;
+}
+
+async function runBody<T>(
+  body: (context: FixtureBody) => Promise<T>,
+  { bodyDeadline, clock = systemClock }: WithCleanupOptions,
+): Promise<T> {
+  const stop = new AbortController();
+  const expire = () => stop.abort(new Error("fixture body deadline exceeded"));
+  const checkDeadline = () => {
+    if (bodyDeadline !== undefined && clock.now() >= bodyDeadline) expire();
+    stop.signal.throwIfAborted();
+  };
+  try {
+    checkDeadline();
+    if (bodyDeadline !== undefined) {
+      clock
+        .sleep(Math.ceil(bodyDeadline - clock.now()), stop.signal)
+        .then(expire, () => {});
+    }
+    const run = async () => {
+      try {
+        return await body({ signal: stop.signal, checkDeadline });
+      } finally {
+        checkDeadline();
+      }
+    };
+    // A body operation can stay pending after its signal aborts.
+    return await abortable(run(), stop.signal);
+  } finally {
+    stop.abort();
+  }
 }
 
 export const CLEANUP_STEP_TIMEOUT_MS = 15_000;
@@ -353,7 +391,7 @@ async function setBilling(
 }
 
 export function withBillingCleanup<T>(
-  body: () => Promise<T>,
+  body: (context: FixtureBody) => Promise<T>,
   billingUrl: string,
   sandbox: { delete(signal: AbortSignal): Promise<unknown>; close(): void },
   options: WithCleanupOptions,

@@ -8,6 +8,7 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, test } from "@rstest/core";
 import { DataPathService } from "@delino/ownsand-protos/v1/data_path_pb";
 import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
+import { systemClock } from "./clock.ts";
 import {
   BaseImage,
   BillingReason,
@@ -41,10 +42,9 @@ const enabled = apiUrl !== "" && apiKey !== "" && org !== "";
 // billing status of the organization through the fake delino-accounts.
 const billingUrl = env.OWNSAND_E2E_BILLING_URL ?? "";
 
-// Time budget of the lifecycle test. The rstest limit is 3 minutes and the Go
-// launcher (servers/ownsand-api/e2e/tssdk_test.go) bounds the whole command
-// at 5 minutes. Startup and the full snapshot phase each have 60 seconds. Each
-// of the two network cleanup steps has 15 seconds.
+const TEST_TIMEOUT_MS = 180_000;
+// Leave time for all three cleanup steps and for Rstest to report the result.
+const BODY_BUDGET_MS = TEST_TIMEOUT_MS - 3 * CLEANUP_STEP_TIMEOUT_MS - 5_000;
 const SNAPSHOT_TIMEOUT_MS = 60_000;
 const cleanupOptions = {
   stepTimeoutMs: CLEANUP_STEP_TIMEOUT_MS,
@@ -133,6 +133,7 @@ async function expectSuspended(
     test(
       "runs the sandbox lifecycle over the relay",
       async () => {
+        const bodyDeadline = systemClock.now() + BODY_BUDGET_MS;
         const client = new OwnSandClient({
           origin: apiUrl,
           apiKey,
@@ -152,12 +153,16 @@ async function expectSuspended(
         // deletes it also when its poll fails or times out.
         let snapshotId = "";
         await withCleanup(
-          async () => {
-            await waitForSandboxStartup(sandbox);
+          async (body) => {
+            const { signal, checkDeadline } = body;
+            await waitForSandboxStartup(sandbox, { body });
+            checkDeadline();
 
             const run = await sandbox.run({
               command: ["/bin/sh", "-c", "echo out; echo err >&2; exit 4"],
+              signal,
             });
+            checkDeadline();
             expect(decoder.decode(run.stdout)).toBe("out\n");
             expect(decoder.decode(run.stderr)).toBe("err\n");
             expect(run.result.kind).toBe(ExecResultKind.Exited);
@@ -168,19 +173,25 @@ async function expectSuspended(
             // The process runtime's guest paths are host paths below the
             // sandbox root, which is the exec working directory. In a VM
             // guest the working directory is "/", so root is empty there.
-            const pwd = await sandbox.run({ command: ["/bin/pwd"] });
+            const pwd = await sandbox.run({ command: ["/bin/pwd"], signal });
+            checkDeadline();
             const dir = decoder.decode(pwd.stdout).trim();
             expect(dir.startsWith("/")).toBe(true);
             const root = dir.replace(/\/$/, "");
 
             const data = randomBytes(2 * 1024 * 1024 + 4321);
-            await sandbox.writeFile(`${root}/ts.bin`, data);
-            const read = await sandbox.readFileBytes(`${root}/ts.bin`);
+            await sandbox.writeFile(`${root}/ts.bin`, data, { signal });
+            checkDeadline();
+            const read = await sandbox.readFileBytes(`${root}/ts.bin`, {
+              signal,
+            });
+            checkDeadline();
             expect(sameBytes(read, data)).toBe(true);
 
             // Detach after the first output, then attach from its offset.
             const handle = sandbox.exec({
               command: ["/bin/sh", "-c", "echo one; sleep 2; echo two; exit 3"],
+              signal,
             });
             // A stdout event is a buffered read: it can hold both lines, or
             // end inside "one\n". Find the end of the first marker in the
@@ -188,6 +199,7 @@ async function expectSuspended(
             const finder = new MarkerOffsetFinder("one\n");
             let markerEnd: number | undefined;
             for await (const event of handle) {
+              checkDeadline();
               if (event.type === ExecEventType.Stdout) {
                 markerEnd = finder.push(event.data);
                 if (markerEnd !== undefined) {
@@ -195,36 +207,53 @@ async function expectSuspended(
                 }
               }
             }
+            checkDeadline();
             expect(markerEnd).toBeDefined();
             const attached = sandbox.attachExec(handle.execId, {
               stdoutOffset: BigInt(markerEnd ?? 0),
+              signal,
             });
             let rest = "";
             for await (const event of attached) {
+              checkDeadline();
               if (event.type === ExecEventType.Stdout) {
                 rest += decoder.decode(event.data);
               }
             }
+            checkDeadline();
             const result = await attached.wait();
+            checkDeadline();
             expect(rest).toBe("two\n");
             expect(result.kind).toBe(ExecResultKind.Exited);
             if (result.kind === ExecResultKind.Exited) {
               expect(result.exitCode).toBe(3n);
             }
 
-            expect((await sandbox.pause()).state).toBe(SandboxState.PAUSED);
-            expect((await sandbox.resume()).state).toBe(SandboxState.RUNNING);
+            expect((await sandbox.pause(signal)).state).toBe(
+              SandboxState.PAUSED,
+            );
+            checkDeadline();
+            expect((await sandbox.resume(signal)).state).toBe(
+              SandboxState.RUNNING,
+            );
+            checkDeadline();
 
             await waitForSnapshotReady(
-              (signal) =>
-                client.snapshots
-                  .getSnapshot({ organizationId: org, snapshotId }, { signal })
-                  .then((res) => required(res.snapshot)),
+              (snapshotSignal) => {
+                checkDeadline();
+                return client.snapshots
+                  .getSnapshot(
+                    { organizationId: org, snapshotId },
+                    { signal: snapshotSignal },
+                  )
+                  .then((res) => required(res.snapshot));
+              },
               {
                 timeoutMs: SNAPSHOT_TIMEOUT_MS,
                 pollMs: 200,
+                signal,
                 creation: {
-                  request: (signal) => sandbox.snapshot(signal),
+                  request: (snapshotSignal) => sandbox.snapshot(snapshotSignal),
                   recordId: (id) => {
                     snapshotId = id;
                   },
@@ -249,15 +278,16 @@ async function expectSuspended(
             // Runs even when the delete failed, so the handle never leaks.
             () => sandbox.close(),
           ],
-          cleanupOptions,
+          { ...cleanupOptions, bodyDeadline },
         );
       },
-      3 * 60_000,
+      TEST_TIMEOUT_MS,
     );
 
     (billingUrl === "" ? test.skip : test)(
       "ends relay operations of a suspended organization without a retry",
       async () => {
+        const bodyDeadline = systemClock.now() + BODY_BUDGET_MS;
         const requests = new RequestCounter();
         const client = new OwnSandClient({
           origin: apiUrl,
@@ -276,13 +306,17 @@ async function expectSuspended(
           network: NetworkMode.NONE,
         });
         await withBillingCleanup(
-          async () => {
-            await waitForSandboxStartup(sandbox);
-            const pwd = await sandbox.run({ command: ["/bin/pwd"] });
+          async (body) => {
+            const { signal, checkDeadline } = body;
+            await waitForSandboxStartup(sandbox, { body });
+            checkDeadline();
+            const pwd = await sandbox.run({ command: ["/bin/pwd"], signal });
+            checkDeadline();
             const root = decoder.decode(pwd.stdout).trim().replace(/\/$/, "");
             const path = `${root}/billing.bin`;
             const data = randomBytes(4096);
-            await sandbox.writeFile(path, data);
+            await sandbox.writeFile(path, data, { signal });
+            checkDeadline();
 
             // The suspension pauses the running sandbox and rejects the data
             // path. Each relay operation ends with its first AuthorizeRelay.
@@ -290,11 +324,17 @@ async function expectSuspended(
               sandbox,
               billingUrl,
               BillingControlStatus.Suspended,
+              { body },
             );
+            checkDeadline();
             await expectSuspended(requests, () =>
-              sandbox.run({ command: ["/bin/echo", "suspended"] }),
+              sandbox.run({ command: ["/bin/echo", "suspended"], signal }),
             );
-            await expectSuspended(requests, () => sandbox.readFileBytes(path));
+            checkDeadline();
+            await expectSuspended(requests, () =>
+              sandbox.readFileBytes(path, { signal }),
+            );
+            checkDeadline();
 
             // The recovery resumes the sandbox that billing paused, and the
             // same operations work again.
@@ -302,22 +342,26 @@ async function expectSuspended(
               sandbox,
               billingUrl,
               BillingControlStatus.Allowed,
+              { body },
             );
+            checkDeadline();
             const run = await sandbox.run({
               command: ["/bin/echo", "recovered"],
+              signal,
             });
+            checkDeadline();
             expect(decoder.decode(run.stdout)).toBe("recovered\n");
             expectCleanExit(run.result);
-            expect(sameBytes(await sandbox.readFileBytes(path), data)).toBe(
-              true,
-            );
+            expect(
+              sameBytes(await sandbox.readFileBytes(path, { signal }), data),
+            ).toBe(true);
           },
           billingUrl,
           sandbox,
-          cleanupOptions,
+          { ...cleanupOptions, bodyDeadline },
         );
       },
-      3 * 60_000,
+      TEST_TIMEOUT_MS,
     );
   },
 );
