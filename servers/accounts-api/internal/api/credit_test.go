@@ -587,6 +587,28 @@ func testDeleteBillingAccountCancelsPendingCheckout(t *testing.T, reconcile bool
 			wantCancellationLookupLog(t, env, "get_checkout_transaction", f.AccountID, "paddle_transaction_id", txnID)
 			wantIntact(t)
 		}
+		env.Paddle.Fail("GET "+path, nil)
+		for _, tc := range []struct {
+			name string
+			body string
+			want connect.Code
+		}{
+			{"empty checkout", `{"data":{}}`, connect.CodeUnavailable},
+			{"wrong checkout", `{"data":{"id":"txn_other","status":"canceled"}}`, connect.CodeUnavailable},
+			{"wrong checkout paid", `{"data":{"id":"txn_other","status":"paid"}}`, connect.CodeUnavailable},
+			{"checkout missing status", fmt.Sprintf(`{"data":{"id":%q}}`, txnID), connect.CodeUnavailable},
+			{"checkout unknown status", fmt.Sprintf(`{"data":{"id":%q,"status":"unknown"}}`, txnID), connect.CodeUnavailable},
+			{"matching paid checkout", fmt.Sprintf(`{"data":{"id":%q,"status":"paid"}}`, txnID), connect.CodeFailedPrecondition},
+			{"matching ready checkout", fmt.Sprintf(`{"data":{"id":%q,"status":"ready"}}`, txnID), connect.CodeFailedPrecondition},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				env.Paddle.Respond("GET "+path, http.StatusOK, tc.body)
+				defer env.Paddle.Respond("GET "+path, 0, "")
+
+				wantCode(t, del(), tc.want)
+				wantIntact(t)
+			})
+		}
 		env.Paddle.Fail("GET "+path, &paddletest.Failure{Status: http.StatusNotFound, Code: paddle.CodeNotFound})
 	} else {
 		for _, tc := range []struct {
@@ -884,23 +906,53 @@ func TestDeleteBillingAccountRetryAfterRollback(t *testing.T) {
 		t.Fatalf("EXPIRY entries after the rollback = %d, %v", expiries, err)
 	}
 
-	env.Paddle.Fail("GET /subscriptions/", &paddletest.Failure{Status: http.StatusBadRequest, Code: "bad_request"})
-	wantCode(t, del(), connect.CodeUnavailable)
-	wantBillingAccountClosedLogs(t, env, f.AccountID, 0, "", 0)
-	wantCancellationReconciledLogs(t, env, f.AccountID, subID, 0)
-	wantCancellationLookupLog(t, env, "get_subscription", f.AccountID, "paddle_subscription_id", subID)
-	if got := balanceOf(t, env, f.Owner.ID, f.AccountID).GetBalanceUsdMicros(); got != 10*usd {
-		t.Fatalf("balance after the lookup failed = %d, want %d", got, 10*usd)
-	}
-	sub, err := billing.LoadSubscription(ctx(), env.DB.Pool, f.AccountID, false)
-	if err != nil || sub.Status != billing.SubscriptionActive || sub.PaddleSubscriptionID != subID {
-		t.Fatalf("local subscription = %+v, %v, want active subscription %q", sub, err, subID)
-	}
-	if n := auditRowCount(t, env, f.AccountID, api.AuditBillingAccountDeleted); n != 0 {
-		t.Fatalf("deletion audits after the lookup failed = %d, want 0", n)
+	wantIntact := func(t *testing.T) {
+		t.Helper()
+		if _, err := f.Owner.Client.GetBillingAccount(ctx(), connect.NewRequest(&accountsv1.GetBillingAccountRequest{BillingAccountId: f.AccountID})); err != nil {
+			t.Fatalf("billing account after the failed deletion: %v", err)
+		}
+		wantBillingAccountClosedLogs(t, env, f.AccountID, 0, "", 0)
+		wantCancellationReconciledLogs(t, env, f.AccountID, subID, 0)
+		if got := balanceOf(t, env, f.Owner.ID, f.AccountID).GetBalanceUsdMicros(); got != 10*usd {
+			t.Fatalf("balance after the failed deletion = %d, want %d", got, 10*usd)
+		}
+		sub, err := billing.LoadSubscription(ctx(), env.DB.Pool, f.AccountID, false)
+		if err != nil || sub.Status != billing.SubscriptionActive || sub.PaddleSubscriptionID != subID {
+			t.Fatalf("local subscription = %+v, %v, want active subscription %q", sub, err, subID)
+		}
+		if n := auditRowCount(t, env, f.AccountID, api.AuditBillingAccountDeleted); n != 0 {
+			t.Fatalf("deletion audits after the failed deletion = %d, want 0", n)
+		}
 	}
 
+	env.Paddle.Fail("GET /subscriptions/", &paddletest.Failure{Status: http.StatusBadRequest, Code: "bad_request"})
+	wantCode(t, del(), connect.CodeUnavailable)
+	wantCancellationLookupLog(t, env, "get_subscription", f.AccountID, "paddle_subscription_id", subID)
+	wantIntact(t)
 	env.Paddle.Fail("GET /subscriptions/", nil)
+
+	for _, tc := range []struct {
+		name string
+		body string
+		want connect.Code
+	}{
+		{"empty subscription", `{"data":{}}`, connect.CodeUnavailable},
+		{"wrong subscription", `{"data":{"id":"sub_other","status":"canceled"}}`, connect.CodeUnavailable},
+		{"wrong active subscription", `{"data":{"id":"sub_other","status":"active"}}`, connect.CodeUnavailable},
+		{"subscription missing status", fmt.Sprintf(`{"data":{"id":%q}}`, subID), connect.CodeUnavailable},
+		{"subscription unknown status", fmt.Sprintf(`{"data":{"id":%q,"status":"unknown"}}`, subID), connect.CodeUnavailable},
+		{"matching active subscription", fmt.Sprintf(`{"data":{"id":%q,"status":"active"}}`, subID), connect.CodeFailedPrecondition},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := "GET /subscriptions/" + subID
+			env.Paddle.Respond(path, http.StatusOK, tc.body)
+			defer env.Paddle.Respond(path, 0, "")
+
+			wantCode(t, del(), tc.want)
+			wantIntact(t)
+		})
+	}
+
 	wantCode(t, del(), connect.CodeInternal)
 	wantBillingAccountClosedLogs(t, env, f.AccountID, 0, "", 0)
 	wantCancellationReconciledLogs(t, env, f.AccountID, subID, 0)
