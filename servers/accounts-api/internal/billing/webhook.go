@@ -508,11 +508,16 @@ func (s *Service) onPaymentFailed(ctx context.Context, tx pgx.Tx, observations *
 		}
 		if t.Status == TopUpFailed && t.FailureReason == FailureTimedOut {
 			// Record the verified outcome for manual replay and release the
-			// cap reservation for automatic top-ups. The timeout already
-			// counted the failure and queued the notice.
+			// cap reservation for automatic top-ups. The timeout counted
+			// the failure and queued a notice for automatic top-ups.
 			if _, err := tx.Exec(ctx, `UPDATE top_ups SET failure_reason = $2, update_time = $3
 				WHERE top_up_id = $1`, t.ID, FailurePaymentFailed, now); err != nil {
 				return out, err
+			}
+			if t.Kind == TopUpManual {
+				if err := s.notifyVerifiedTopUpFailure(ctx, tx, observations, t, now); err != nil {
+					return out, err
+				}
 			}
 		} else if err := s.failTopUp(ctx, tx, observations, acct, t.ID, FailurePaymentFailed, now); err != nil {
 			return out, err

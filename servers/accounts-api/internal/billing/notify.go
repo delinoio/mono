@@ -190,22 +190,8 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 	if deleted {
 		return s.abandonNotification(ctx, n)
 	}
-	if stale, err := s.staleTopUpFailure(ctx, n); err != nil {
-		return s.interruptedOr(ctx, n, err)
-	} else if stale {
-		return s.settle(ctx, func(ctx context.Context) error {
-			if _, err := s.db.Pool.Exec(ctx, `UPDATE billing_notifications SET abandon_time = $2, resume_after_user_id = NULL WHERE notification_id = $1`,
-				n.ID, s.timestamp()); err != nil {
-				return err
-			}
-			s.logger.InfoContext(ctx, "billing_notification_suppressed",
-				slog.String("billing_account_id", n.BillingAccountID),
-				slog.String("kind", string(n.Kind)),
-				slog.String("notification_id", n.ID),
-				slog.String("top_up_id", topUpNotificationID(n)),
-				slog.String("reason", "top_up_completed"))
-			return nil
-		})
+	if stop, err := s.checkTopUpFailure(ctx, n, nil); stop {
+		return err
 	}
 	if stop, err := s.checkSubscriptionFailure(ctx, n, nil); stop {
 		return err
@@ -343,6 +329,9 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 			if stop, err := s.checkOrganizationNotice(ctx, n, lastStarted); stop {
 				return err
 			}
+			if stop, err := s.checkTopUpFailure(ctx, n, lastStarted); stop {
+				return err
+			}
 			err = s.email.Send(ctx, msg)
 			switch {
 			case err == nil:
@@ -475,6 +464,36 @@ func (s *Service) abandonCreditExpiryNotice(ctx context.Context, n notification,
 // notification; the top-up ID follows it.
 const topUpNotificationPrefix = "payment_failed/top_up/"
 
+// notifyDetailAwaitingPaymentOutcome marks a legacy notice suppressed while
+// a timed-out manual top-up awaits verification. Remove this marker and the
+// reactivation path once any remaining notices from older releases can no
+// longer receive a late payment-failure webhook.
+const notifyDetailAwaitingPaymentOutcome = "awaiting_payment_outcome"
+
+func (s *Service) enqueueTopUpFailure(ctx context.Context, tx pgx.Tx, observations *TxObservations, t topUp, reason FailureReason, now time.Time) error {
+	return s.enqueue(ctx, tx, observations, t.BillingAccountID, NotifyPaymentFailed, topUpNotificationPrefix+t.ID, map[string]string{
+		notifyDetailPaymentScope: notifyScopeTopUp,
+		notifyDetailTopUpID:      t.ID,
+		notifyDetailTopUpKind:    string(t.Kind),
+		notifyDetailAmount:       fmt.Sprint(t.Amount),
+		notifyDetailReason:       string(reason),
+	}, now)
+}
+
+// notifyVerifiedTopUpFailure resumes a suppressed notice for a timed-out
+// manual top-up or queues its first notice. Preserve existing deliveries and
+// the Resend idempotency keys. The caller holds the top-up row lock.
+func (s *Service) notifyVerifiedTopUpFailure(ctx context.Context, tx pgx.Tx, observations *TxObservations, t topUp, now time.Time) error {
+	tag, err := tx.Exec(ctx, `UPDATE billing_notifications
+		SET abandon_time = NULL, next_attempt_time = $2, details = details - $3::text
+		WHERE dedup_key = $1 AND abandon_time IS NOT NULL AND send_time IS NULL AND details ? $3::text`,
+		topUpNotificationPrefix+t.ID, now, notifyDetailAwaitingPaymentOutcome)
+	if err != nil || tag.RowsAffected() > 0 {
+		return err
+	}
+	return s.enqueueTopUpFailure(ctx, tx, observations, t, FailurePaymentFailed, now)
+}
+
 // topUpNotificationID returns the ID of the top-up that a payment-failed
 // top-up notification reports, or "" for any other notification. A
 // notification queued before the details carried the ID has it only in its
@@ -494,23 +513,49 @@ func topUpNotificationID(n notification) string {
 	return strings.TrimPrefix(n.DedupKey, topUpNotificationPrefix)
 }
 
-// staleTopUpFailure reports whether n is a payment-failed notification of a
-// top-up that completed after the failure was queued, which a late verified
-// webhook can do. Such a notice would tell the owners that no credit was
-// added when it was. The read does not lock the top-up, so a completion that
-// commits after this read but before the send still lets the email go out;
-// closing that window would need the send inside the top-up transaction.
-func (s *Service) staleTopUpFailure(ctx context.Context, n notification) (bool, error) {
+// checkTopUpFailure stops delivery for a completed top-up or an unresolved
+// manual timeout. Lock an unresolved row until the suppression is recorded
+// so a concurrent failure webhook can reactivate the notice in order.
+// The check releases the lock before any email call.
+func (s *Service) checkTopUpFailure(ctx context.Context, n notification, lastStarted *string) (bool, error) {
 	id := topUpNotificationID(n)
-	if id == "" {
+	if !uuidv7.Valid(id) {
 		return false, nil
 	}
 	var completed bool
-	err := s.db.Pool.QueryRow(ctx, `SELECT status = 'completed' FROM top_ups WHERE top_up_id::text = $1`, id).Scan(&completed)
+	err := s.db.Pool.QueryRow(ctx, `WITH suppressed_top_up AS (
+			SELECT status = 'completed' AS completed FROM top_ups
+			WHERE top_up_id = $1::uuid AND billing_account_id = $2
+				AND (status = 'completed' OR (kind = 'manual' AND status = 'failed' AND failure_reason = 'timed_out'))
+			FOR SHARE
+		)
+		UPDATE billing_notifications n
+		SET abandon_time = $4, resume_after_user_id = NULL,
+			details = CASE WHEN completed THEN n.details
+				ELSE n.details || jsonb_build_object($5::text, 'true'::text) END
+		FROM suppressed_top_up
+		WHERE n.notification_id = $3
+		RETURNING completed`, id, n.BillingAccountID, n.ID, s.timestamp(), notifyDetailAwaitingPaymentOutcome).Scan(&completed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
-	return completed, err
+	if err != nil {
+		if ctx.Err() != nil {
+			return true, s.deferNotification(ctx, n, lastStarted)
+		}
+		return true, err
+	}
+	reason := "top_up_payment_unresolved"
+	if completed {
+		reason = "top_up_completed"
+	}
+	s.logger.InfoContext(ctx, "billing_notification_suppressed",
+		slog.String("billing_account_id", n.BillingAccountID),
+		slog.String("kind", string(n.Kind)),
+		slog.String("notification_id", n.ID),
+		slog.String("top_up_id", id),
+		slog.String("reason", reason))
+	return true, nil
 }
 
 // The transaction ID follows this prefix, including in notices queued

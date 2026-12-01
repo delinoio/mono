@@ -362,9 +362,9 @@ func (s *Service) charge(ctx context.Context, t topUp) (paddle.Outcome, error) {
 // synchronous result of the charge and a payment webhook never count one
 // failure twice. A failed automatic top-up emails the owners and admins,
 // counts toward the shutoff unless nothing was charged, and turns automatic
-// top-up off after the second failure in a row. A manual top-up that fails
-// after Paddle accepted it (a failed payment webhook or a timeout) also
-// emails them; a rejection in the response reaches the caller instead.
+// top-up off after the second failure in a row. A manual top-up emails them
+// after a verified payment failure. A rejection in the response reaches the
+// caller, and a timeout leaves the payment outcome unresolved.
 func (s *Service) failTopUp(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, topUpID string, reason FailureReason, now time.Time) error {
 	row := tx.QueryRow(ctx, `SELECT `+topUpColumns+` FROM top_ups WHERE top_up_id = $1 FOR UPDATE`, topUpID)
 	t, err := scanTopUp(row)
@@ -397,18 +397,11 @@ func (s *Service) failTopUp(ctx context.Context, tx pgx.Tx, observations *TxObse
 			slog.Int64("amount_usd_micros", t.Amount))
 	})
 
-	asyncFailure := t.Status == TopUpCharged || t.Status == TopUpUnknown || reason == FailurePaymentFailed || reason == FailureTimedOut
 	if t.Kind == TopUpManual {
-		if !asyncFailure {
+		if reason != FailurePaymentFailed {
 			return nil
 		}
-		return s.enqueue(ctx, tx, observations, acct.ID, NotifyPaymentFailed, "payment_failed/top_up/"+t.ID, map[string]string{
-			notifyDetailPaymentScope: notifyScopeTopUp,
-			notifyDetailTopUpID:      t.ID,
-			notifyDetailTopUpKind:    string(t.Kind),
-			notifyDetailAmount:       fmt.Sprint(t.Amount),
-			notifyDetailReason:       string(reason),
-		}, now)
+		return s.enqueueTopUpFailure(ctx, tx, observations, t, reason, now)
 	}
 	if !reason.CountsAsFailure() {
 		return nil
@@ -426,13 +419,7 @@ func (s *Service) failTopUp(ctx context.Context, tx pgx.Tx, observations *TxObse
 		WHERE billing_account_id = $1`, acct.ID, count, turnOff, now); err != nil {
 		return err
 	}
-	if err := s.enqueue(ctx, tx, observations, acct.ID, NotifyPaymentFailed, "payment_failed/top_up/"+t.ID, map[string]string{
-		notifyDetailPaymentScope: notifyScopeTopUp,
-		notifyDetailTopUpID:      t.ID,
-		notifyDetailTopUpKind:    string(t.Kind),
-		notifyDetailAmount:       fmt.Sprint(t.Amount),
-		notifyDetailReason:       string(reason),
-	}, now); err != nil {
+	if err := s.enqueueTopUpFailure(ctx, tx, observations, t, reason, now); err != nil {
 		return err
 	}
 	if !turnOff {
