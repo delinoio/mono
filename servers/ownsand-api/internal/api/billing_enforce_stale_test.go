@@ -115,6 +115,7 @@ func newStaleFixture(t *testing.T) *staleFixture {
 	a := linkedOrg(t, env, fake, "alice", billingAccountA)
 	b := linkedOrg(t, env, fake, "bob", billingAccountB)
 	f := &staleFixture{env: env, hog: a, victim: b, replyLimit: replyLimit}
+	f.requirePendingSetupKick(t)
 	if b.ID < a.ID {
 		f.hog, f.victim = b, a
 	}
@@ -137,6 +138,15 @@ func newStaleFixture(t *testing.T) *staleFixture {
 	}
 	f.victimSandbox = create(f.victim)
 	return f
+}
+
+// The link RPCs queue a kick during setup. Manual enforcement keeps it queued
+// through phase staging and the explicit passes.
+func (f *staleFixture) requirePendingSetupKick(t *testing.T) {
+	t.Helper()
+	if !f.env.App.Enforcer.HasPendingKickForTest() {
+		t.Fatal("the setup link kick is no longer pending")
+	}
 }
 
 // setPhase commits the billing phase of an organization the way the status
@@ -167,6 +177,7 @@ type stalePassTargets struct {
 // startPass starts an enforcement pass and waits for its target lists.
 func (f *staleFixture) startPass(t *testing.T, targetList string) stalePassTargets {
 	t.Helper()
+	f.requirePendingSetupKick(t)
 	selected := make(chan stalePassTargets, 1)
 	f.passDone = make(chan error, 1)
 	go func() {
@@ -204,6 +215,7 @@ func (f *staleFixture) finishPass(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("the enforcement pass did not finish")
 	}
+	f.requirePendingSetupKick(t)
 }
 
 // TestBillingPauseDroppedAfterRecoveryWhileQueued selects the pause targets
@@ -246,6 +258,9 @@ func TestBillingPauseDroppedAfterRecoveryWhileQueued(t *testing.T) {
 		if !pausedByBilling(t, f.env, id) {
 			t.Fatalf("sandbox %s of the suspended organization has no billing mark", id)
 		}
+		if got := pauseCommands(f.hogAgent, id); got != 1 {
+			t.Fatalf("pause commands for the suspended organization's sandbox %s = %d, want 1", id, got)
+		}
 	}
 }
 
@@ -262,7 +277,9 @@ func TestBillingResumeDroppedAfterSuspensionWhileQueued(t *testing.T) {
 	// First suspension: every sandbox is paused and marked.
 	f.setPhase(t, f.hog, billing.PhaseSuspended)
 	f.setPhase(t, f.victim, billing.PhaseSuspended)
+	f.requirePendingSetupKick(t)
 	enforceBilling(t, f.env)
+	f.requirePendingSetupKick(t)
 	for _, id := range append([]string{f.victimSandbox}, f.hogSandboxes...) {
 		org := f.hog
 		if id == f.victimSandbox {
@@ -305,10 +322,14 @@ func TestBillingResumeDroppedAfterSuspensionWhileQueued(t *testing.T) {
 		if !pausedByBilling(t, f.env, id) {
 			t.Fatalf("the resumed sandbox %s lost its billing mark", id)
 		}
+		if got := resumeCommands(f.hogAgent, id); got != 1 {
+			t.Fatalf("resume commands for the recovered organization's sandbox %s = %d, want 1", id, got)
+		}
 	}
 	// The next pass does not resume the still-suspended organization's
 	// sandbox either.
 	enforceBilling(t, f.env)
+	f.requirePendingSetupKick(t)
 	if got := resumeCommands(f.victimAgent, f.victimSandbox); got != 0 {
 		t.Fatalf("resume commands after the next pass = %d, want 0", got)
 	}
