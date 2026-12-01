@@ -507,6 +507,92 @@ describe("file read at agent capacity", () => {
 });
 
 describe("file write", () => {
+  test.each(["async iterable", "ReadableStream"] as const)(
+    "acknowledges a full chunk after one lookahead byte from a %s",
+    async (sourceType) => {
+      const h = setup();
+      const firstWrite = Promise.withResolvers<void>();
+      const releaseAck = Promise.withResolvers<void>();
+      h.api.unary(RelayService, "WriteFile", async (req) => {
+        if (req.offset === 0n) {
+          firstWrite.resolve();
+          await releaseAck.promise;
+        }
+        return {
+          writeId: req.writeId,
+          offset: req.offset,
+          length: BigInt(req.data.length),
+          finished: req.finish !== undefined,
+          sizeBytes: req.finish?.sizeBytes ?? 0n,
+        };
+      });
+
+      // The source needs the first acknowledgment before it can yield again.
+      let providedLookahead = false;
+      let requestedMore = false;
+      async function* pieces() {
+        yield new Uint8Array(MAX_FILE_CHUNK_SIZE).fill(7);
+        yield new Uint8Array(0);
+        providedLookahead = true;
+        yield Uint8Array.of(8);
+        requestedMore = true;
+        await releaseAck.promise;
+        yield Uint8Array.of(9);
+      }
+      const iterator = pieces();
+      const source =
+        sourceType === "ReadableStream"
+          ? new ReadableStream<Uint8Array>(
+              {
+                async pull(stream) {
+                  const piece = await iterator.next();
+                  if (piece.done) stream.close();
+                  else stream.enqueue(piece.value);
+                },
+              },
+              { highWaterMark: 0 },
+            )
+          : iterator;
+      const controller = new AbortController();
+      const outcome = h.client
+        .sandbox(SANDBOX)
+        .writeFile("/f", source, { signal: controller.signal });
+      const writes = () =>
+        h.api
+          .callsOf("WriteFile")
+          .map((call) => call.request as WriteFileRequest);
+      try {
+        await h.clock.run(firstWrite.promise, 0);
+        expect(providedLookahead).toBe(true);
+        expect(requestedMore).toBe(false);
+        const sent = writes();
+        expect(sent).toHaveLength(1);
+        expect(sent[0]?.offset).toBe(0n);
+        expect(sent[0]?.data).toHaveLength(MAX_FILE_CHUNK_SIZE);
+        expect(sent[0]?.finish).toBeUndefined();
+
+        releaseAck.resolve();
+        const result = await h.clock.run(outcome, 0);
+        expect(requestedMore).toBe(true);
+        const offset = BigInt(MAX_FILE_CHUNK_SIZE);
+        expect(result.sizeBytes).toBe(offset + 2n);
+        const completed = writes();
+        expect(completed).toHaveLength(2);
+        expect(completed[0]?.writeId).toBe(result.writeId);
+        expect(completed[1]).toMatchObject({
+          writeId: result.writeId,
+          offset,
+          data: Uint8Array.of(8, 9),
+          finish: { sizeBytes: result.sizeBytes },
+        });
+      } finally {
+        controller.abort();
+        releaseAck.resolve();
+        await outcome.catch(() => {});
+      }
+    },
+  );
+
   test("keeps the grant when a chunk is rejected at agent capacity", async () => {
     const h = setup();
     h.api.unary(RelayService, "WriteFile", (req, call) => {
@@ -1461,8 +1547,8 @@ describe("file write", () => {
         Promise.withResolvers<void>();
       async function* source() {
         yield new Uint8Array(1 << 20);
-        // The second piece completes the first chunk, which is then sent.
-        yield new Uint8Array(1 << 20);
+        // One following byte lets the SDK send the first chunk.
+        yield Uint8Array.of(1);
         // Only a read that follows the acknowledgment gets here.
         thirdReadStarted = true;
         signalThirdRead();
@@ -1674,9 +1760,14 @@ describe("chunkSource", () => {
     expect(out[0]!.last).toBe(true);
   });
 
-  test("ends an exact multiple with a full last chunk", async () => {
+  test("ends an exact multiple with a full last chunk after an empty piece", async () => {
+    async function* pieces() {
+      yield new Uint8Array(4);
+      yield new Uint8Array(4);
+      yield new Uint8Array(0);
+    }
     const out: [number, boolean][] = [];
-    for await (const c of chunkSource(new Uint8Array(8), 4)) {
+    for await (const c of chunkSource(pieces(), 4)) {
       out.push([c.data.length, c.last]);
     }
     expect(out).toEqual([
