@@ -108,19 +108,21 @@ type fakeSandbox struct {
 	// writes holds FileWrite operations by ID. A nil entry marks an expired
 	// completion so a late retry cannot start a new write.
 	writes map[string]*fakeWrite
-	// reads keeps the path and snapshot of each read ID.
+	// reads keeps the binding and snapshot of each read ID.
 	reads map[string]fakeRead
 }
 
 type fakeRead struct {
-	path string
-	data []byte
+	path        string
+	bindingSalt []byte
+	data        []byte
 }
 
 type fakeWrite struct {
-	path       string
-	ranges     []writeRange // sorted, with overlaps and adjacent ranges merged
-	completion *fakeWriteCompletion
+	path        string
+	bindingSalt []byte
+	ranges      []writeRange // sorted, with overlaps and adjacent ranges merged
+	completion  *fakeWriteCompletion
 }
 
 type writeRange struct {
@@ -281,16 +283,23 @@ type client struct {
 func (c *client) begin(rpc string) (*Org, error) {
 	c.f.mu.Lock()
 	c.f.calls[rpc]++
+	o, err := c.lookupOrg()
+	if err != nil {
+		c.f.mu.Unlock()
+	}
+	return o, err
+}
+
+// lookupOrg checks the credential while the caller holds the fake lock.
+func (c *client) lookupOrg() (*Org, error) {
 	for _, o := range c.f.orgs {
 		if o.APIKey != "" && o.APIKey == c.key {
 			if o.ID != c.org {
-				c.f.mu.Unlock()
 				return nil, connect.NewWireError(connect.CodeNotFound, errors.New("organization not found"))
 			}
 			return o, nil
 		}
 	}
-	c.f.mu.Unlock()
 	return nil, connect.NewWireError(connect.CodeUnauthenticated, errors.New("invalid API key"))
 }
 
@@ -456,12 +465,20 @@ func (c *client) sandbox(rpc, id string) (*Org, *fakeSandbox, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	s, ok := o.sandboxes[id]
-	if !ok {
+	s, err := o.lookupSandbox(id)
+	if err != nil {
 		c.f.mu.Unlock()
-		return nil, nil, connect.NewWireError(connect.CodeNotFound, errors.New("sandbox not found"))
+		return nil, nil, err
 	}
 	return o, s, nil
+}
+
+func (o *Org) lookupSandbox(id string) (*fakeSandbox, error) {
+	s, ok := o.sandboxes[id]
+	if !ok {
+		return nil, connect.NewWireError(connect.CodeNotFound, errors.New("sandbox not found"))
+	}
+	return s, nil
 }
 
 func (c *client) GetSandbox(ctx context.Context, sandboxID string) (*ownsandv1.Sandbox, error) {
@@ -525,6 +542,10 @@ func (c *client) running(rpc, id string) error {
 		return err
 	}
 	defer c.f.mu.Unlock()
+	return s.requireRunning()
+}
+
+func (s *fakeSandbox) requireRunning() error {
 	if s.sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
 		return connect.NewWireError(connect.CodeFailedPrecondition, errors.New("sandbox is not running"))
 	}
@@ -583,7 +604,7 @@ func (c *client) ReadFile(ctx context.Context, sandboxID string, p ownsand.FileR
 	}
 	s := org.sandboxes[sandboxID]
 	snap, ok := s.reads[p.ReadID]
-	if ok && snap.path != p.Path {
+	if ok && (snap.path != p.Path || !bytes.Equal(snap.bindingSalt, p.BindingSalt)) {
 		c.f.mu.Unlock()
 		return 0, connect.NewWireError(connect.CodePermissionDenied, errors.New("request does not match the recorded operation"))
 	}
@@ -593,7 +614,7 @@ func (c *client) ReadFile(ctx context.Context, sandboxID string, p ownsand.FileR
 			c.f.mu.Unlock()
 			return 0, connect.NewWireError(connect.CodeNotFound, errors.New("no such file"))
 		}
-		snap = fakeRead{path: p.Path, data: bytes.Clone(src)}
+		snap = fakeRead{path: p.Path, bindingSalt: bytes.Clone(p.BindingSalt), data: bytes.Clone(src)}
 		s.reads[p.ReadID] = snap
 	}
 	onRead := org.OnFileRead
@@ -623,6 +644,7 @@ func (c *client) ReadFile(ctx context.Context, sandboxID string, p ownsand.FileR
 }
 
 func (c *client) OpenFileWrite(sandboxID string, p ownsand.FileWriteParams) (ownsandclient.FileWrite, error) {
+	p.BindingSalt = bytes.Clone(p.BindingSalt)
 	return &fileWrite{c: c, sandboxID: sandboxID, p: p}, nil
 }
 
@@ -637,54 +659,82 @@ func (w *fileWrite) WriteChunk(ctx context.Context, offset int64, data []byte) (
 }
 
 func (w *fileWrite) Finish(ctx context.Context, offset int64, data []byte, sizeBytes int64, mode uint32) (*ownsandv1.WriteFileResponse, error) {
+	return w.send(ctx, offset, data, &ownsandv1.WriteFileFinish{SizeBytes: sizeBytes, Mode: mode})
+}
+
+// writeTarget validates a write while the caller holds the fake lock.
+func (w *fileWrite) writeTarget(ctx context.Context, offset int64, length int) (*Org, *fakeSandbox, *fakeWrite, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
-	w.c.f.mu.Lock()
-	onWrite := w.c.f.orgs[w.c.org].OnFileWriteFinish
-	w.c.f.mu.Unlock()
-	if onWrite != nil {
-		if err := onWrite(ctx, w.p); err != nil {
-			return nil, err
+	org, err := w.c.lookupOrg()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	s, err := org.lookupSandbox(w.sandboxID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if err := s.requireRunning(); err != nil {
+		return nil, nil, nil, err
+	}
+	if err := org.FileError; err != nil {
+		return nil, nil, nil, err
+	}
+	if offset < 0 || offset > math.MaxInt64-int64(length) {
+		return nil, nil, nil, connect.NewWireError(connect.CodeInvalidArgument, errors.New("invalid write range"))
+	}
+	fw, exists := s.writes[w.p.WriteID]
+	if !exists {
+		return org, s, nil, nil
+	}
+	if fw == nil || (fw.completion != nil && !time.Now().Before(fw.completion.expiresAt)) {
+		s.writes[w.p.WriteID] = nil
+		return nil, nil, nil, connect.NewWireError(connect.CodeNotFound, errors.New("write expired"))
+	}
+	if w.p.Path != fw.path || !bytes.Equal(w.p.BindingSalt, fw.bindingSalt) {
+		return nil, nil, nil, &ownsand.DataPathError{
+			Operation:   "write-file",
+			OperationID: w.p.WriteID,
+			Err:         connect.NewWireError(connect.CodePermissionDenied, errors.New("request does not match the recorded operation")),
 		}
 	}
-	return w.send(ctx, offset, data, &ownsandv1.WriteFileFinish{SizeBytes: sizeBytes, Mode: mode})
+	return org, s, fw, nil
 }
 
 func (w *fileWrite) send(ctx context.Context, offset int64, data []byte, finish *ownsandv1.WriteFileFinish) (*ownsandv1.WriteFileResponse, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := w.c.running("WriteFile", w.sandboxID); err != nil {
+	f := w.c.f
+	f.mu.Lock()
+	f.calls["WriteFile"]++
+	org, s, fw, err := w.writeTarget(ctx, offset, len(data))
+	if err != nil {
+		f.mu.Unlock()
 		return nil, err
 	}
-	w.c.f.mu.Lock()
-	defer w.c.f.mu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if hook := org.OnFileWriteFinish; finish != nil && hook != nil {
+		f.mu.Unlock()
+		p := w.p
+		p.BindingSalt = bytes.Clone(p.BindingSalt)
+		if err := hook(ctx, p); err != nil {
+			return nil, err
+		}
+		f.mu.Lock()
+		// The write target can change while the hook runs without the lock.
+		_, s, fw, err = w.writeTarget(ctx, offset, len(data))
+		if err != nil {
+			f.mu.Unlock()
+			return nil, err
+		}
 	}
-	org := w.c.f.orgs[w.c.org]
-	if err := org.FileError; err != nil {
-		return nil, err
-	}
-	if offset < 0 || offset > math.MaxInt64-int64(len(data)) {
-		return nil, connect.NewWireError(connect.CodeInvalidArgument, errors.New("invalid write range"))
-	}
-	s := org.sandboxes[w.sandboxID]
-	fw, exists := s.writes[w.p.WriteID]
-	if !exists {
-		fw = &fakeWrite{path: w.p.Path}
+	defer f.mu.Unlock()
+	if fw == nil {
+		fw = &fakeWrite{path: w.p.Path, bindingSalt: w.p.BindingSalt}
 		s.writes[w.p.WriteID] = fw
-	} else if fw == nil {
-		return nil, connect.NewWireError(connect.CodeNotFound, errors.New("write expired"))
-	} else if completed := fw.completion; completed != nil {
-		if !time.Now().Before(completed.expiresAt) {
-			s.writes[w.p.WriteID] = nil
-			return nil, connect.NewWireError(connect.CodeNotFound, errors.New("write expired"))
-		}
-		if w.p.Path != fw.path {
-			return nil, connect.NewWireError(connect.CodeFailedPrecondition, errors.New("write_id is bound to another path"))
-		}
+	}
+	if completed := fw.completion; completed != nil {
 		if finish == nil {
 			return nil, connect.NewWireError(connect.CodeFailedPrecondition, errors.New("write already finished"))
 		}
@@ -693,12 +743,6 @@ func (w *fileWrite) send(ctx context.Context, offset int64, data []byte, finish 
 			return nil, connect.NewWireError(connect.CodeFailedPrecondition, errors.New("write already finished with other finish fields"))
 		}
 		return proto.CloneOf(completed.result), nil
-	} else if w.p.Path != fw.path {
-		return nil, &ownsand.DataPathError{
-			Operation:   "write-file",
-			OperationID: w.p.WriteID,
-			Err:         connect.NewWireError(connect.CodePermissionDenied, errors.New("request does not match the recorded operation")),
-		}
 	}
 	if err := fw.stage(offset, data); err != nil {
 		return nil, err
