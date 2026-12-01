@@ -159,33 +159,37 @@ type tunnel struct {
 	// fatal receives the first terminal error of a worker (capacity 1, so
 	// reporting never blocks). Losing only the current agent connection
 	// is not terminal: a new connection replaces it.
-	fatal      chan error
-	acceptDone chan struct{}
-	mu         sync.Mutex // guards conn and stopped
-	conn       net.Conn
-	stopped    bool
-	wmu        sync.Mutex
-	workers    sync.WaitGroup
+	fatal   chan error
+	mu      sync.Mutex // guards conn and stopped
+	conn    net.Conn
+	stopped bool
+	wmu     sync.Mutex
+	workers sync.WaitGroup
 }
 
 func newTunnel(tap io.ReadWriteCloser, l net.Listener, logger *slog.Logger) *tunnel {
 	return &tunnel{
-		tap:        tap,
-		listener:   l,
-		logger:     logger,
-		fatal:      make(chan error, 1),
-		acceptDone: make(chan struct{}),
+		tap:      tap,
+		listener: l,
+		logger:   logger,
+		fatal:    make(chan error, 1),
 	}
 }
 
 // start runs the TAP reader and the accept loop.
 func (t *tunnel) start() {
-	t.workers.Go(t.readTap)
-	t.workers.Go(func() {
+	// Register both workers before either can start shutdown.
+	t.workers.Add(2)
+	go func() {
+		defer t.workers.Done()
+		t.readTap()
+	}()
+	go func() {
+		defer t.workers.Done()
 		if err := t.accept(); err != nil {
 			t.fail(err)
 		}
-	})
+	}()
 }
 
 // fail records the first terminal error of a worker and releases every
@@ -208,14 +212,15 @@ func (t *tunnel) fail(err error) {
 	if c != nil {
 		c.Close()
 	}
-	// Closing the listener unblocks Accept, but a connection it already
-	// accepted must be closed by the accept loop before we report failure.
-	<-t.acceptDone
-	t.fatal <- err
+	// Either worker can call fail, so join from a separate goroutine.
+	// The accept loop may still need to close a connection it just accepted.
+	go func() {
+		t.workers.Wait()
+		t.fatal <- err
+	}()
 }
 
 func (t *tunnel) accept() error {
-	defer close(t.acceptDone)
 	for {
 		c, err := t.listener.Accept()
 		if err != nil {
@@ -299,7 +304,9 @@ func (t *tunnel) readTap() {
 
 // openTap creates the TAP device name (without packet information).
 func openTap(name string) (*os.File, error) {
-	fd, err := unix.Open("/dev/net/tun", unix.O_RDWR|unix.O_CLOEXEC, 0)
+	// os.NewFile registers this non-blocking descriptor with Go's poller.
+	// Close can then interrupt an idle read or a blocked write.
+	fd, err := unix.Open("/dev/net/tun", unix.O_RDWR|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
