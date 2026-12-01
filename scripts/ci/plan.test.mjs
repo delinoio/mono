@@ -1223,6 +1223,7 @@ test("app paths and shared workspace inputs select e2e suites", async (t) => {
   const f = fixture(t);
   f.write("apps/AGENTS.md");
   f.write("docs/apps-delino-site-foundation.md");
+  f.write("patches/README.md");
   f.write("servers/accounts-api/main.go");
   // The OwnSand SDK is not a dependency of an app, and a sibling directory
   // that only shares a package prefix is not the shared UI package.
@@ -1366,11 +1367,34 @@ test("workspace package paths and root task inputs select workspace tasks", asyn
   f.write("packages/README.md");
   f.write("servers/LICENSE");
   f.write("docs/packages-delino-ui-foundation.md");
+  f.write("patches/README.md");
   f.write("crates/example/src/lib.rs");
   f.write("cmds/tool/main.go");
   f.write("scripts/ci/example.mjs");
   f.write(".github/workflows/deploy.yml");
   assert.equal(plan(f.cwd, f.base, f.commit()).workspace, false);
+});
+
+test("pnpm patch edits, deletions and renames select workspace tasks and e2e", async (t) => {
+  const patch = "patches/@logto__react@4.1.3.patch";
+  for (const [change, apply] of [
+    ["edit", (f) => f.write(patch, "updated patch\n")],
+    ["delete", (f) => f.git("rm", "--quiet", patch)],
+    ["rename", (f) => f.git("mv", patch, "archived.patch")],
+  ]) {
+    await t.test(change, (t) => {
+      const f = fixture(t);
+      f.write(
+        "pnpm-workspace.yaml",
+        `patchedDependencies:\n  "@logto/react@4.1.3": ${patch}\n`,
+      );
+      f.write(patch);
+      const base = f.commit();
+      apply(f);
+      const { workspace, e2e } = plan(f.cwd, base, f.commit());
+      assert.deepEqual({ workspace, e2e }, { workspace: true, e2e: true });
+    });
+  }
 });
 
 test("workflows and local actions select the workflow lint", async (t) => {
