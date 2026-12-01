@@ -505,6 +505,39 @@ describe("watchQueue", () => {
     expect(clock.sleeps).toEqual([]);
   });
 
+  test(
+    "discards a pending response when consumer return fails to close the queue stream",
+    { timeout: 5_000 },
+    async () => {
+      const clock = new RecordingClock();
+      const reading = Promise.withResolvers<void>();
+      const pendingResponse = Promise.withResolvers<WatchQueueResponse>();
+      const cleanupError = new ConnectError("close failed", Code.Unavailable);
+      const { caller, counts } = recordingCaller(
+        firstSnapshot,
+        () => {
+          reading.resolve();
+          return pendingResponse.promise;
+        },
+        () => {
+          throw cleanupError;
+        },
+      );
+      const events = watchQueue(caller, { organizationId: ORG, clock });
+      expect((await events.next()).value?.kind).toBe(
+        WatchQueueEventKind.SnapshotComplete,
+      );
+      const pending = events.next();
+      await reading.promise;
+      await expect(events.return()).rejects.toBe(cleanupError);
+      expect(await pending).toEqual({ done: true, value: undefined });
+      pendingResponse.resolve(bufferedRequest);
+      expect(await events.next()).toEqual({ done: true, value: undefined });
+      expect(counts).toEqual({ reads: 2, closes: 1, streams: 1 });
+      expect(clock.sleeps).toEqual([]);
+    },
+  );
+
   test("rejects with the upstream close error on early loop exit", async () => {
     const clock = new RecordingClock();
     const error = new ConnectError("close failed", Code.Unavailable);
@@ -704,10 +737,10 @@ describe("watchQueue", () => {
     expect(streams).toBe(1);
   });
 
-  test(
-    "ends without an error when abort interrupts a pending queue read",
+  test.each(["abort", "return"] as const)(
+    "ends without an error when %s interrupts a pending queue read",
     { timeout: 5_000 },
-    async ({ onTestFinished }) => {
+    async (stop) => {
       const pendingBodyRead = Promise.withResolvers<void>();
       const handlerWaiting = Promise.withResolvers<void>();
       const handlerClosed = Promise.withResolvers<void>();
@@ -737,7 +770,6 @@ describe("watchQueue", () => {
       });
 
       const abort = new AbortController();
-      onTestFinished(() => abort.abort());
       const clock = new RecordingClock();
       const sleep = rs.spyOn(clock, "sleep");
       let bodyReads = 0;
@@ -772,7 +804,7 @@ describe("watchQueue", () => {
       });
       const stream = client.watchQueue({
         organizationId: ORG,
-        signal: abort.signal,
+        signal: stop === "abort" ? abort.signal : undefined,
       });
       expect(await stream.next()).toEqual({
         done: false,
@@ -787,7 +819,11 @@ describe("watchQueue", () => {
           throw new Error("Queue read finished before abort");
         }),
       ]);
-      abort.abort();
+      if (stop === "abort") {
+        abort.abort();
+      } else {
+        expect(await stream.return()).toEqual({ done: true, value: undefined });
+      }
 
       expect(await pending).toEqual({ done: true, value: undefined });
       await handlerClosed.promise;

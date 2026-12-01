@@ -15,6 +15,7 @@ import {
   ExecDevSessionResponseSchema,
 } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { SandRunClient } from "./client.ts";
+import type { Clock } from "./clock.ts";
 import { SandRunConfigError } from "./errors.ts";
 import {
   type ExecCaller,
@@ -150,7 +151,10 @@ function execServer(exec: Script, attaches: Script[]) {
   return { server, execs, attachRequests };
 }
 
-function client(fetch: typeof globalThis.fetch, clock = new RecordingClock()) {
+function client(
+  fetch: typeof globalThis.fetch,
+  clock: Clock = new RecordingClock(),
+) {
   return new SandRunClient({
     origin: FAKE_ORIGIN,
     fetch,
@@ -444,24 +448,37 @@ describe("exec helper", () => {
       marker: "keepalive",
       event: keepalive,
       idleMs: 119_999,
+      wallJumpMs: 600_000,
       delays: [1_000, 2_000, 4_000, 8_000],
     },
     {
       marker: "keepalive",
       event: keepalive,
       idleMs: 120_000,
+      wallJumpMs: -600_000,
       delays: [1_000, 2_000, 1_000],
     },
     {
       marker: "replayed start",
       event: started,
       idleMs: 120_000,
+      wallJumpMs: 0,
       delays: [1_000, 2_000, 1_000],
     },
   ])(
     "paces a clean end after $idleMs ms from the first $marker",
-    async ({ event, idleMs, delays }) => {
-      const clock = new RecordingClock();
+    async ({ event, idleMs, wallJumpMs, delays }) => {
+      const elapsed = new RecordingClock();
+      const wallStart = Date.UTC(2026, 6, 1);
+      let wall = wallStart;
+      const clock =
+        wallJumpMs === 0
+          ? elapsed
+          : {
+              now: () => wall,
+              monotonicNow: () => elapsed.now(),
+              sleep: elapsed.sleep.bind(elapsed),
+            };
       let markerReceived: Promise<void>;
       const { server, execs, attachRequests } = execServer(
         [started],
@@ -470,13 +487,14 @@ describe("exec helper", () => {
           [keepalive],
           [
             () => {
-              markerReceived = clock.nextNow();
+              markerReceived = elapsed.nextNow();
             },
             event,
             async () => {
               // The server can read ahead. Wait for the client to timestamp the marker.
               await markerReceived;
-              clock.advance(idleMs);
+              wall += wallJumpMs;
+              elapsed.advance(idleMs);
             },
             keepalive,
           ],
@@ -492,13 +510,17 @@ describe("exec helper", () => {
         events.push(describeEvent(event));
       }
 
-      expect(clock.sleeps).toEqual(delays);
+      expect(elapsed.sleeps).toEqual(delays);
       expect(events).toEqual([
         "started",
         ...Array.from({ length: 5 }, () => "reattach 0 0"),
         "exited 0",
       ]);
       expect(execs).toHaveLength(1);
+      if (wallJumpMs !== 0) {
+        const timestamp = execs[0]!.execId.slice(0, 13).replace("-", "");
+        expect(Number.parseInt(timestamp, 16)).toBe(wallStart);
+      }
       expect(attachRequests).toEqual(
         Array.from({ length: 5 }, () =>
           expect.objectContaining({
@@ -507,6 +529,45 @@ describe("exec helper", () => {
             stderrOffset: 0n,
           }),
         ),
+      );
+    },
+  );
+
+  test.each(["no event", "command progress", "healthy idle"] as const)(
+    "backs off after an undefined rejection following %s",
+    async (prior) => {
+      const clock = new RecordingClock();
+      const notFound = new ConnectError("unknown exec", Code.NotFound);
+      const caller: ExecCaller = {
+        async *execDevSession() {
+          if (prior === "command progress") {
+            yield response(started);
+          }
+          if (prior === "healthy idle") {
+            yield response(keepalive);
+            clock.advance(120_000);
+          }
+          throw undefined;
+        },
+        async *attachDevSessionExec() {
+          throw notFound;
+        },
+      };
+      const events = execDevSession(caller, execInput, { clock });
+      if (prior === "command progress") {
+        expect((await events.next()).value).toMatchObject({
+          kind: ExecEventKind.Started,
+        });
+      }
+      expect((await events.next()).value).toEqual({
+        kind: ExecEventKind.Reattached,
+        cause: undefined,
+        stdoutOffset: 0n,
+        stderrOffset: 0n,
+      });
+      expect(clock.sleeps).toEqual([1_000]);
+      await expect(events.next()).rejects.toBe(
+        prior === "command progress" ? notFound : undefined,
       );
     },
   );
@@ -699,6 +760,87 @@ describe("exec helper", () => {
         source === "attach" ? 1 : 0,
       );
       expect(clock.sleeps).toEqual(sleepsBeforeClose);
+    },
+  );
+
+  test.each([
+    { source: "initial", cleanupRejects: false },
+    { source: "attach", cleanupRejects: true },
+  ] as const)(
+    "closes an exec read pending on the $source stream (cleanup rejects: $cleanupRejects)",
+    { timeout: 5_000 },
+    async ({ source, cleanupRejects }) => {
+      const reading = Promise.withResolvers<void>();
+      const releaseRead = Promise.withResolvers<IteratorResult<never>>();
+      const releaseClose = Promise.withResolvers<void>();
+      const cleanupError = new ConnectError("close failed", Code.Unavailable);
+      const close = rs.fn(async () => {
+        await releaseClose.promise;
+        if (cleanupRejects) {
+          throw cleanupError;
+        }
+        return { done: true as const, value: undefined };
+      });
+      function stream<T>(first: T): AsyncIterable<T> {
+        return {
+          [Symbol.asyncIterator]() {
+            let started = false;
+            return {
+              async next() {
+                if (!started) {
+                  started = true;
+                  return { done: false, value: first };
+                }
+                reading.resolve();
+                return releaseRead.promise;
+              },
+              return: close,
+            };
+          },
+        };
+      }
+      const attach = rs.fn(() =>
+        stream(
+          create(AttachDevSessionExecResponseSchema, {
+            event: { event: started },
+          }),
+        ),
+      );
+      const clock = new RecordingClock();
+      const events = execDevSession(
+        {
+          execDevSession: () =>
+            source === "initial"
+              ? stream(response(started))
+              : (async function* () {})(),
+          attachDevSessionExec: attach,
+        },
+        execInput,
+        { clock },
+      );
+      if (source === "attach") {
+        expect((await events.next()).value?.kind).toBe(
+          ExecEventKind.Reattached,
+        );
+      }
+      expect((await events.next()).value?.kind).toBe(ExecEventKind.Started);
+      const sleeps = [...clock.sleeps];
+      const pending = events.next();
+      await reading.promise;
+      const stopped = events.return();
+      const done = { done: true, value: undefined };
+      expect(await pending).toEqual(done);
+      expect(close).toHaveBeenCalledTimes(1);
+      releaseClose.resolve();
+      if (cleanupRejects) {
+        await expect(stopped).rejects.toBe(cleanupError);
+      } else {
+        await expect(stopped).resolves.toEqual(done);
+      }
+      releaseRead.reject(new Error("late read failure"));
+      expect(await events.next()).toEqual(done);
+      expect(attach).toHaveBeenCalledTimes(source === "attach" ? 1 : 0);
+      expect(clock.sleeps).toEqual(sleeps);
     },
   );
 
