@@ -395,9 +395,13 @@ func expectBuildVMConsoleAcceptTimeout(t *testing.T, listener net.Listener, atte
 	if !errors.Is(err, errConsoleFixtureTimeout) || !strings.Contains(err.Error(), want) {
 		t.Fatalf("accept error = %v, want %q", err, want)
 	}
+	// acceptWithin closes the listener without waiting for the blocked Accept to
+	// return, so the probe exits shortly after this point. A single non-blocking
+	// check races with that exit (it failed on slow Windows runners), so wait for
+	// the exit within the fixture bound. A real hang still fails the test.
 	select {
 	case <-probe.done:
-	default:
+	case <-time.After(consoleFixtureBound):
 		t.Fatalf("accept attempt %d did not exit after closing the listener", attempt)
 	}
 	checkBuildVMConsoleListenerClosed(t, listener)
