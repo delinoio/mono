@@ -133,12 +133,12 @@ func newKernelBuild(t *testing.T) *kernelBuild {
 			t.Fatal(err)
 		}
 	}
-	for name, body := range map[string]string{"docker": stubKernelDocker, "shasum": stubShasum} {
+	for name, body := range map[string]string{"docker": withDockerLifecycle(stubKernelDocker), "shasum": stubShasum} {
 		if err := os.WriteFile(filepath.Join(b.stub, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"bash", "basename", "cp", "dirname", "go", "mkdir", "mktemp", "mv", "rm", "rmdir", "sed"} {
+	for _, name := range []string{"bash", "basename", "cat", "cp", "dirname", "go", "mkdir", "mktemp", "mv", "rm", "rmdir", "sed"} {
 		path, err := exec.LookPath(name)
 		if err != nil {
 			t.Fatal(err)

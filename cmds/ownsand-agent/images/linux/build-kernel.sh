@@ -87,14 +87,23 @@ cache="$(CDPATH= cd -P -- "$cache" && pwd -P && printf '.')"
 cache="${cache%$'\n.'}"
 
 # Keep the stage on the destination filesystem so each final move is a rename.
-stage="$(mktemp -d "$out_dir/.ownsand-kernel-stage.XXXXXX")"
+stage=
 outputs=("$out_name" "$out_name.config")
 publish_lock="$out_dir/$lock_name"
 publishing=false
+source "$here/build-worker.sh"
 
 cleanup() {
   local status=$? name keep_stage=false
   trap '' HUP INT TERM
+  if [ -z "$stage" ]; then
+    exit "$status"
+  fi
+  stop_build_worker
+  if ! remove_build_container; then
+    echo "could not remove the kernel build container; retaining $stage" >&2
+    exit "$((status == 0 ? 1 : status))"
+  fi
   if "$publishing"; then
     for name in "${outputs[@]}"; do
       # The staged file is absent only after its final rename succeeds.
@@ -123,9 +132,10 @@ trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+stage="$(mktemp -d "$out_dir/.ownsand-kernel-stage.XXXXXX")"
 mkdir -- "$stage/out" "$stage/previous"
 
-docker run --rm \
+run_build_container "${DOCKER_DEFAULT_PLATFORM:-}" \
   -v "$here:/src:ro" \
   -v "$stage/out:/out" \
   -v "$cache:/cache" \
@@ -202,7 +212,8 @@ else
 fi
 
 # Hash stdin so checksum output stays the same even for escaped filenames.
-if ! checksum="$("${checksum_tool[@]}" < "$stage/out/$out_name")" ||
+if ! run_build_worker group "${checksum_tool[@]}" < "$stage/out/$out_name" > "$stage/checksum" ||
+  ! checksum="$(< "$stage/checksum")" ||
   ! [[ "${checksum%% *}" =~ ^[0-9a-f]{64}$ ]]; then
   echo "could not compute SHA-256 for $out with ${checksum_tool[0]}" >&2
   exit 1
@@ -210,8 +221,8 @@ fi
 
 host_os="$(go env GOHOSTOS)"
 host_arch="$(go env GOHOSTARCH)"
-(cd "$repo" && CGO_ENABLED=0 GOOS="$host_os" GOARCH="$host_arch" \
-  go build -mod=readonly -trimpath -buildvcs=false -o "$stage/publish-lock" "$here/publishlock/main.go")
+run_build_worker group build_go "$host_os" "$host_arch" \
+  -mod=readonly -trimpath -buildvcs=false -o "$stage/publish-lock" "$here/publishlock/main.go"
 
 if [ ! -L "$publish_lock" ] && [ -d "$publish_lock" ]; then
   echo "legacy kernel publication lock directory: $publish_lock" >&2

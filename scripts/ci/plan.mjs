@@ -236,8 +236,8 @@ const ownsandApiLauncher = "servers/ownsand-api/scripts/dev.mjs";
 // (or read and patched) by a test of that package: `build-rootfs.sh` by
 // `build-rootfs_test.go`, `fetch-kernel-source.sh` by `kernelcache_test.go`,
 // `fetch-kernel.sh` by `fetchkernel_test.go`, `build-kernel.sh` by
-// `buildkernel_test.go` and `build-image.sh` by `build-image_test.go`; the
-// package manifest is read by
+// `buildkernel_test.go` and `build-image.sh` by `build-image_test.go`. These
+// two build wrappers both source `build-worker.sh`. The package manifest is read by
 // `TestDefaultReleaseManifestURLMatchesThePackageManifest` in
 // `cmds/ownsand-agent/internal/config`. A change to one of them alone must
 // select the Go checks. `kernel.config` and the scripts of other image
@@ -248,6 +248,7 @@ const goTestInputs = new Set([
   "cmds/ownsand-agent/images/linux/build-image.sh",
   "cmds/ownsand-agent/images/linux/build-kernel.sh",
   "cmds/ownsand-agent/images/linux/build-rootfs.sh",
+  "cmds/ownsand-agent/images/linux/build-worker.sh",
   "cmds/ownsand-agent/images/linux/fetch-kernel-source.sh",
   "cmds/ownsand-agent/images/linux/fetch-kernel.sh",
   "cmds/ownsand-agent/package.json",

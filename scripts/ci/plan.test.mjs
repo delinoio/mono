@@ -1104,6 +1104,7 @@ for (const script of [
   "build-image.sh",
   "build-kernel.sh",
   "build-rootfs.sh",
+  "build-worker.sh",
   "fetch-kernel-source.sh",
   "fetch-kernel.sh",
 ]) {

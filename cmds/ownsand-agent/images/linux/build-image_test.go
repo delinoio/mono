@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -112,6 +113,13 @@ func newImageBuild(t *testing.T) *imageBuild {
 	if err := os.WriteFile(script, real, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	worker, err := os.ReadFile("build-worker.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(scripts, "build-worker.sh"), worker, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(scripts, "build-kernel.sh"), []byte(stubKernel), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +142,7 @@ func newImageBuild(t *testing.T) *imageBuild {
 			t.Fatal(err)
 		}
 	}
-	for name, body := range map[string]string{"go": stubGo, "docker": stubDocker} {
+	for name, body := range map[string]string{"go": stubGo, "docker": withDockerLifecycle(stubDocker)} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -949,6 +957,60 @@ exec "$STUB_REAL_RM" "$@"
 			}
 		})
 	}
+}
+
+func TestPublicationHangupWaitsForRenameAndRollsBack(t *testing.T) {
+	b := newImageBuild(t)
+	b.seedImage("amd64")
+	const move = `#!/usr/bin/env bash
+case "$3" in
+  */out/vmlinux.config)
+    printf 'ready\n'
+    read -r release && [ "$release" = go ] || exit 89
+    "$STUB_REAL_MV" "$@" || exit
+    printf 'renamed\n'
+    ;;
+  */previous/vmlinux)
+    printf 'restoring\n'
+    read -r release && [ "$release" = go ] || exit 89
+    exec "$STUB_REAL_MV" "$@"
+    ;;
+  *) exec "$STUB_REAL_MV" "$@" ;;
+esac
+`
+	real, err := exec.LookPath("mv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(b.dir, "bin", "mv"), []byte(move), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	wrapper := b.command("arm64", "STUB_REAL_MV="+real)
+	release, notify := startPublicationMutator(t, wrapper, filepath.Join(b.logs, "hangup.log"))
+	if err := wrapper.Process.Signal(syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(release, "go\n"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"renamed\n", "restoring\n"} {
+		if line, err := notify.ReadString('\n'); line != want || err != nil {
+			t.Fatalf("want %q after hangup, got %q, %v", want, line, err)
+		}
+	}
+	if err := wrapper.Process.Signal(syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(release, "go\n"); err != nil {
+		t.Fatal(err)
+	}
+	var exitErr *exec.ExitError
+	if err := wrapper.Wait(); !errors.As(err, &exitErr) || exitErr.ExitCode() != 129 {
+		t.Fatalf("want exit 129, got %v", err)
+	}
+	b.requireImage("amd64")
+	b.requireNoStage()
 }
 
 func startPublicationMutator(t *testing.T, holder *exec.Cmd, logPath string) (*os.File, *bufio.Reader) {
