@@ -502,32 +502,58 @@ func TestReadFileServedRetirementsContinueAtDeliveredOffset(t *testing.T) {
 	checkReadRequests(t, cp, offsets)
 }
 
-// TestReadFileRepeatedUnservedSessionRetirementsHitFailureCap checks that a
-// retirement before the agent served the read still counts as a failure: six
-// of them in a row end the read with a data path error.
 func TestReadFileRepeatedUnservedSessionRetirementsHitFailureCap(t *testing.T) {
 	t.Parallel()
-	cp := newFakeCP(t)
-	cp.agent.setFile("/f", randomBytes(t, 20))
-	s := cp.handle(t, cp.client(t, TransportAuto))
-	retire := retireInstalledSession(s)
-	cp.p2pScript = func(int) p2pAction { return p2pAction{onRequest: retire} }
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	_, err := s.ReadFileBytes(ctx, "/f")
-	var dp *DataPathError
-	if !errors.As(err, &dp) {
-		t.Fatalf("want a DataPathError, got %v", err)
-	}
-	var retired *errSessionRetired
-	if !errors.As(err, &retired) {
-		t.Fatalf("want the retirement as the cause, got %v", err)
-	}
-	if got := cp.openSessionCount(); got != 6 {
-		t.Fatalf("%d sessions, want 6 (the sixth failure ends the read)", got)
-	}
-	if got := s.Transport(); got != p2pTransport {
-		t.Fatalf("transport %v, want peer-to-peer", got)
+	for _, tc := range []struct {
+		name   string
+		cancel bool
+	}{
+		{"Active", false},
+		{"Canceled", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const chunkSize = 10
+			cp := newFakeCP(t)
+			cp.agent.readChunk = chunkSize
+			want := randomBytes(t, 2*chunkSize)
+			cp.agent.setFile("/f", want)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			c := cp.client(t, TransportAuto)
+			if tc.cancel {
+				cancelOnSixthSessionError(c, "ownsand data path session retired after an interrupted frame", cancel)
+			}
+			s := cp.handle(t, c)
+			retire := retireInstalledSession(s)
+			cp.p2pScript = func(n int) p2pAction {
+				// A served session delivers a chunk before the six unserved retirements.
+				if n == 1 {
+					return p2pAction{endAfter: 1, reason: ownsandv1.SessionEndReason_SESSION_END_REASON_REVOKED}
+				}
+				return p2pAction{onRequest: retire}
+			}
+			var buf bytes.Buffer
+			size, err := s.ReadFile(ctx, "/f", &buf)
+			var dp *DataPathError
+			var retired *errSessionRetired
+			if tc.cancel {
+				if !errors.Is(err, context.Canceled) || errors.As(err, &dp) {
+					t.Fatalf("want the caller's cancellation, got %v", err)
+				}
+			} else if !errors.As(err, &dp) || !errors.As(err, &retired) {
+				t.Fatalf("want a DataPathError caused by a session retirement, got %v", err)
+			}
+			if size != chunkSize || !bytes.Equal(buf.Bytes(), want[:chunkSize]) {
+				t.Fatalf("want the first %d bytes, got %d bytes (%q)", chunkSize, size, buf.Bytes())
+			}
+			if got := cp.openSessionCount(); got != 7 {
+				t.Fatalf("%d sessions, want 7 (one served session and six failures)", got)
+			}
+			checkReadRequests(t, cp, []int64{0, chunkSize, chunkSize, chunkSize, chunkSize, chunkSize, chunkSize})
+			if got := s.Transport(); got != p2pTransport {
+				t.Fatalf("transport %v, want peer-to-peer", got)
+			}
+		})
 	}
 }
 

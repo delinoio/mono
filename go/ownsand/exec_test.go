@@ -517,30 +517,37 @@ func TestExecQuietSessionExpiriesDoNotHitFailureCap(t *testing.T) {
 	}
 }
 
-// TestExecRepeatedSessionFailuresHitFailureCap checks that real failures
-// still end the exec: session ends before the agent served the request, and
-// a data channel that closes without a session-end frame on a forced
-// peer-to-peer handle.
 func TestExecRepeatedSessionFailuresHitFailureCap(t *testing.T) {
 	t.Parallel()
+	sessionEnd := p2pAction{endNow: true, reason: ownsandv1.SessionEndReason_SESSION_END_REASON_EXPIRED}
 	for _, tc := range []struct {
-		name string
-		tr   Transport
-		act  p2pAction
+		name   string
+		tr     Transport
+		act    p2pAction
+		cancel bool
 	}{
-		{"UnacceptedSessionEnd", TransportAuto, p2pAction{endNow: true, reason: ownsandv1.SessionEndReason_SESSION_END_REASON_EXPIRED}},
-		{"ChannelFailure", TransportPeerToPeer, p2pAction{failNow: true}},
+		{"UnacceptedSessionEnd", TransportAuto, sessionEnd, false},
+		{"UnacceptedSessionEndWithCancellation", TransportAuto, sessionEnd, true},
+		{"ChannelFailure", TransportPeerToPeer, p2pAction{failNow: true}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cp := newFakeCP(t)
 			cp.agent.run = lineRun(1, 0)
 			cp.p2pScript = func(int) p2pAction { return tc.act }
-			s := cp.handle(t, cp.client(t, tc.tr))
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			_, err := s.Exec(ctx, ExecParams{Command: []string{"run"}})
+			c := cp.client(t, tc.tr)
+			if tc.cancel {
+				cancelOnSixthSessionError(c, "ownsand data path session ended", cancel)
+			}
+			s := cp.handle(t, c)
+			res, err := s.Exec(ctx, ExecParams{Command: []string{"run"}})
 			var dp *DataPathError
-			if !errors.As(err, &dp) {
+			if tc.cancel {
+				if res != nil || !errors.Is(err, context.Canceled) || errors.As(err, &dp) {
+					t.Fatalf("want the caller's cancellation and no result, got %+v, %v", res, err)
+				}
+			} else if !errors.As(err, &dp) {
 				t.Fatalf("want a DataPathError, got %v", err)
 			}
 			if got := cp.openSessionCount(); got != 6 {

@@ -28,6 +28,23 @@ func (h sessionTransitionLogHandler) Handle(_ context.Context, record slog.Recor
 	return nil
 }
 
+// cancelOnSixthSessionError cancels from the synchronous log in
+// handleSessionError, after the receive path has returned the peer error.
+func cancelOnSixthSessionError(c *Client, message string, cancel context.CancelFunc) {
+	var failures int
+	c.logger = slog.New(sessionTransitionLogHandler{
+		Handler: slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}),
+		handle: func(record slog.Record) {
+			if record.Message == message {
+				failures++
+				if failures == 6 {
+					cancel()
+				}
+			}
+		},
+	})
+}
+
 func TestReentrantSessionTransitionLog(t *testing.T) {
 	t.Parallel()
 
