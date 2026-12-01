@@ -259,3 +259,115 @@ func TestWriteRecoveryCreationIntentRetriesStagingCleanup(t *testing.T) { //noli
 		t.Fatal("cleanup retry did not remove staging and recovery records")
 	}
 }
+
+func TestWriteRecoveryDuringReservationAcquisition(t *testing.T) { //nolint:paralleltest // Replaces the reservation metadata lookup.
+	for _, scenario := range []string{"metadata failure", "interrupted", "replaced workspace"} {
+		t.Run(scenario, func(t *testing.T) {
+			h := newHarness(t, nil)
+			req := newInterruptedWrite(t, h)
+			neighbor := filepath.Join(filepath.Dir(req.GetPath()), reservationPrefix+"unrelated")
+			if err := os.Mkdir(neighbor, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			original := reservationIdentityOfFile
+			defer func() { reservationIdentityOfFile = original }()
+			stop := errors.New("simulated helper exit")
+			var intent writeRecord
+			reservationIdentityOfFile = func(*os.File) (fileIdentity, error) {
+				var err error
+				intent, err = readWriteRecord(h.srv.writes.recordPath(req.GetWriteId()))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if intent.Reservation == nil || !intent.Reservation.Acquiring || intent.Identity != nil ||
+					!exists(intent.Reservation.Dir) {
+					t.Fatalf("want a durable intent for the new reservation: %+v", intent)
+				}
+				if scenario == "metadata failure" {
+					return fileIdentity{}, errors.New("injected metadata error")
+				}
+				panic(stop)
+			}
+			if scenario == "metadata failure" {
+				if _, errd := h.write(req); errd == nil {
+					t.Fatal("initialization succeeded without the directory identity")
+				}
+			} else {
+				func() {
+					defer func() {
+						if got := recover(); got != stop {
+							t.Fatalf("expected interruption, got %v", got)
+						}
+					}()
+					_, _ = h.srv.writes.apply(req)
+				}()
+			}
+			reservationIdentityOfFile = original
+			reservation := intent.Reservation.Dir
+			if scenario == "replaced workspace" {
+				workspace := filepath.Dir(reservation)
+				moved := workspace + "-moved"
+				if err := os.Rename(workspace, moved); err != nil {
+					t.Fatal(err)
+				}
+				if err := mkdirWriteReservation(workspace); err != nil {
+					t.Fatal(err)
+				}
+				if err := mkdirWriteReservation(reservation); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h = restart(t, h, nil)
+			if exists(reservation) != (scenario == "replaced workspace") || !exists(neighbor) {
+				t.Fatal("recovery did not preserve the ownership boundary")
+			}
+			if exists(intent.TmpPath) || len(recordFiles(t, h)) != 0 {
+				t.Fatal("recovery kept a staging name or obsolete intent")
+			}
+			if got, err := os.ReadFile(req.GetPath()); err != nil || string(got) != "old" {
+				t.Fatalf("destination = %q, %v", got, err)
+			}
+			if _, errd := h.write(req); errd != nil {
+				t.Fatal(errd)
+			}
+		})
+	}
+}
+
+func TestWriteReservationOnDifferentVolume(t *testing.T) { //nolint:paralleltest // Replaces stageLink to simulate separate mounts.
+	h := newHarness(t, nil)
+	req := newInterruptedWrite(t, h)
+	primary := h.srv.writes.reservationDir
+	parent := filepath.Dir(req.GetPath())
+	fallback := filepath.Join(parent, h.srv.writes.reservationName)
+	original := stageLink
+	defer func() { stageLink = original }()
+	stageLink = func(seed, staging string) error {
+		if filepath.Dir(filepath.Dir(seed)) == primary {
+			return writeVolumeMismatch
+		}
+		return original(seed, staging)
+	}
+	if _, errd := h.write(req); errd != nil {
+		t.Fatal(errd)
+	}
+	intent, err := readWriteRecord(h.srv.writes.recordPath(req.GetWriteId()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := filepath.Dir(intent.Reservation.Dir); got != fallback {
+		t.Fatalf("reservation workspace = %q, want %q", got, fallback)
+	}
+	if items, err := os.ReadDir(primary); err != nil || len(items) != 0 {
+		t.Fatalf("primary reservation was not removed: %v %v", items, err)
+	}
+	h = restart(t, h, nil)
+	h.clock.Advance(OperationRetention)
+	h.srv.Sweep()
+	if exists(intent.Reservation.Dir) || exists(intent.TmpPath) || len(recordFiles(t, h)) != 0 {
+		t.Fatal("recovery did not clean up the alternate volume's staging")
+	}
+	if items, err := os.ReadDir(fallback); err != nil || len(items) != 0 {
+		t.Fatalf("expected an empty reusable workspace: %v %v", items, err)
+	}
+}

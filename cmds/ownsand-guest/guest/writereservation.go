@@ -17,14 +17,16 @@ const (
 )
 
 type writeReservation struct {
-	Dir      string       `json:"dir"`
-	Identity fileIdentity `json:"identity"`
+	Dir       string        `json:"dir"`
+	Identity  fileIdentity  `json:"identity"`
+	Workspace *fileIdentity `json:"workspace,omitempty"`
+	Acquiring bool          `json:"acquiring,omitempty"`
 }
 
 func (r *writeReservation) validFor(staging string) bool {
 	parent, name := splitTarget(r.Dir)
 	stageParent, stageName := splitTarget(staging)
-	return parent == stageParent && name != stageName &&
+	return (r.Workspace != nil || parent == stageParent) && name != stageName &&
 		strings.HasPrefix(name, reservationPrefix) && checkGuestPath(staging) == nil
 }
 
@@ -36,18 +38,46 @@ func (r *writeReservation) file() string {
 // or fail this operation to exercise the initialization boundary.
 var stageLink = os.Link
 
-func (m *writeManager) createStaging(e *writeEntry, parent string) (err error) {
-	dir := siblingPath(parent, reservationPrefix+rand.Text())
-	if err := mkdirWriteReservation(dir); err != nil {
+// reservationIdentityOfFile lets tests interrupt the metadata lookup just
+// after mkdir and before the reservation identity can be recorded.
+var reservationIdentityOfFile = identityOfFile
+
+func (m *writeManager) createStaging(e *writeEntry, parent string) error {
+	err := m.createStagingIn(e, parent, m.reservationDir)
+	if !errors.Is(err, writeVolumeMismatch) || e.gone {
 		return err
 	}
-	identity, err := identityOfPath(dir)
+	// Links cannot cross mount points. Keep a reusable private workspace
+	// beside the target when the state workspace is on a different mount.
+	e.identity, e.reservation = nil, nil
+	e.recordOnly = false
+	return m.createStagingIn(e, parent, siblingPath(parent, m.reservationName))
+}
+
+func (m *writeManager) createStagingIn(e *writeEntry, parent, workspacePath string) (err error) {
+	workspace, workspaceID, err := openWriteWorkspace(workspacePath, true)
 	if err != nil {
 		return err
 	}
-	e.reservation = &writeReservation{Dir: dir, Identity: identity}
+	defer workspace.Close()
+	name := reservationPrefix + rand.Text()
+	// Prove this name is unused before recording intent. The workspace is
+	// private, and each helper operation chooses its own random name.
+	if _, err := workspace.Lstat(name); !errors.Is(err, fs.ErrNotExist) {
+		if err == nil {
+			return fs.ErrExist
+		}
+		return err
+	}
+	e.reservation = &writeReservation{
+		Dir: siblingPath(workspacePath, name), Workspace: &workspaceID, Acquiring: true,
+	}
+	if err := saveWriteRecord(e, true); err != nil {
+		m.logger.Warn("save write intent failed", "write_id", e.id, "error", sanitizedError(err))
+		return err
+	}
 
-	saved, linked := false, false
+	linked := false
 	var seed *os.File
 	defer func() {
 		if seed != nil {
@@ -58,26 +88,34 @@ func (m *writeManager) createStaging(e *writeEntry, parent string) (err error) {
 		}
 		e.closeFile()
 		e.recordOnly = !linked
-		var cleanupErr error
-		if saved {
-			cleanupErr = m.cleanup(e)
-		} else {
-			cleanupErr = e.removeReservation()
-		}
-		if cleanupErr != nil {
+		if cleanupErr := m.cleanup(e); cleanupErr != nil {
 			m.logger.Warn("clean up write initialization failed", "write_id", e.id, "error", sanitizedError(cleanupErr))
-			if saved {
-				e.gone = true
-			}
+			e.gone = true
 		}
 	}()
+	if err := workspace.Mkdir(name, 0o700); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			e.reservation = nil
+		}
+		return err
+	}
+	identity, err := identifyWriteReservation(workspace, name)
+	if err != nil {
+		return err
+	}
+	e.reservation.Identity = identity
+	e.reservation.Acquiring = false
+	if same, err := checkWriteIdentity(e.reservation.Dir, identity); err != nil {
+		return err
+	} else if !same {
+		return fs.ErrNotExist
+	}
 
-	// Record custody of the private directory before creating any file in it.
+	// Record the directory identity before adding anything to it.
 	if err := saveWriteRecord(e, true); err != nil {
 		m.logger.Warn("save write intent failed", "write_id", e.id, "error", sanitizedError(err))
 		return err
 	}
-	saved = true
 	seed, err = createWriteSeed(e.reservation.file(), parent)
 	if err != nil {
 		return err
@@ -117,6 +155,15 @@ func (m *writeManager) createStaging(e *writeEntry, parent string) (err error) {
 	return nil
 }
 
+func identifyWriteReservation(workspace *os.Root, name string) (fileIdentity, error) {
+	dir, err := workspace.Open(name)
+	if err != nil {
+		return fileIdentity{}, err
+	}
+	defer dir.Close()
+	return reservationIdentityOfFile(dir)
+}
+
 func checkWriteIdentity(path string, identity fileIdentity) (bool, error) {
 	current, err := identityOfPath(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -143,6 +190,9 @@ func (e *writeEntry) removeReservation() error {
 	r := e.reservation
 	if r == nil {
 		return nil
+	}
+	if r.Acquiring {
+		return r.removeAcquisition()
 	}
 	owned, err := checkWriteIdentity(r.Dir, r.Identity)
 	if err != nil || !owned {

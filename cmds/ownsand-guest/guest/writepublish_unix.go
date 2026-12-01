@@ -27,7 +27,13 @@ func publishWriteFile(e *writeEntry, identity fileIdentity) error {
 
 	// The parent can be writable by other users. Pin the private reservation
 	// and verify it before using a name inside it as the source of the rename.
-	private, err := unix.Openat(parent, reservation, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	const access = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	var private int
+	if e.reservation.Workspace != nil {
+		private, err = unix.Open(e.reservation.Dir, access, 0)
+	} else {
+		private, err = unix.Openat(parent, reservation, access, 0)
+	}
 	if err != nil {
 		return stagingLookupError(err)
 	}

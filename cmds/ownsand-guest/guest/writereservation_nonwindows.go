@@ -4,7 +4,12 @@
 
 package guest
 
-import "os"
+import (
+	"os"
+	"syscall"
+)
+
+const writeVolumeMismatch = syscall.EXDEV
 
 func mkdirWriteReservation(path string) error {
 	return os.Mkdir(path, 0o700)

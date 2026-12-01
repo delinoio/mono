@@ -117,8 +117,10 @@ type writeManager struct {
 	retention time.Duration
 	logger    *slog.Logger
 	// dir holds the durable write records; see writestate.go.
-	dir            string
-	publicationDir string
+	dir             string
+	publicationDir  string
+	reservationDir  string
+	reservationName string
 	// unreadableRecords holds canonical names that a new write must not replace.
 	unreadableRecords map[string]struct{}
 	// removeFile removes a staging file; tests replace it to fail a cleanup.
@@ -139,8 +141,15 @@ func newWriteManager(stateDir string, now func() time.Time, logger *slog.Logger)
 		removeFile:        os.Remove,
 	}
 	if stateDir != "" {
-		m.dir = filepath.Join(stateDir, "writes")
-		m.publicationDir = filepath.Join(stateDir, "write-publications")
+		statePath, err := filepath.Abs(stateDir)
+		if err != nil {
+			return nil, pathFree(err)
+		}
+		m.dir = filepath.Join(statePath, "writes")
+		m.publicationDir = filepath.Join(statePath, "write-publications")
+		m.reservationDir = filepath.Join(statePath, "write-reservations")
+		sum := sha256.Sum256([]byte(statePath))
+		m.reservationName = ".ownsand-work-" + hex.EncodeToString(sum[:16])
 	}
 	if err := m.loadRecords(); err != nil {
 		return nil, err
@@ -623,10 +632,14 @@ func (m *writeManager) expire(e *writeEntry, now time.Time) {
 			return
 		}
 	}
+	var expiredAt time.Time
+	if !e.publication {
+		expiredAt = m.now()
+	}
 	m.mu.Lock()
 	delete(m.entries, e.id)
 	if !e.publication {
-		m.expired[e.id] = now
+		m.expired[e.id] = expiredAt
 	}
 	m.mu.Unlock()
 	m.logger.Info("write expired", "write_id", e.id, "finished", e.finished, "recovered", e.recovered)

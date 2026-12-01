@@ -4,7 +4,9 @@ package guest
 
 import (
 	"crypto/rand"
+	"io/fs"
 	"os"
+	"runtime"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -17,7 +19,8 @@ func mkdirWriteReservation(path string) error {
 	if err != nil {
 		return err
 	}
-	descriptor, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;" + user.User.Sid.String() + ")")
+	sid := user.User.Sid.String()
+	descriptor, err := windows.SecurityDescriptorFromString("O:" + sid + "D:P(A;OICI;FA;;;" + sid + ")")
 	if err != nil {
 		return err
 	}
@@ -56,4 +59,51 @@ func createWriteSeed(path, parent string) (*os.File, error) {
 		return nil, err
 	}
 	return seed, nil
+}
+
+const writeVolumeMismatch = windows.ERROR_NOT_SAME_DEVICE
+
+func checkWriteWorkspaceAccess(f *os.File) error {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return err
+	}
+	sd, err := windows.GetSecurityInfo(windows.Handle(f.Fd()), windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return err
+	}
+	defer runtime.KeepAlive(sd)
+	owner, _, err := sd.Owner()
+	if err != nil {
+		return err
+	}
+	control, _, err := sd.Control()
+	if err != nil {
+		return err
+	}
+	if !owner.Equals(user.User.Sid) || control&windows.SE_DACL_PROTECTED == 0 {
+		return fs.ErrPermission
+	}
+	acl, _, err := sd.DACL()
+	if err != nil {
+		return err
+	}
+	if acl == nil || acl.AceCount != 1 {
+		return fs.ErrPermission
+	}
+	var ace *windows.ACCESS_ALLOWED_ACE
+	if err := windows.GetAce(acl, 0, &ace); err != nil {
+		return err
+	}
+	const (
+		inherit       = windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE
+		fileAllAccess = windows.STANDARD_RIGHTS_REQUIRED | windows.SYNCHRONIZE | 0x1ff
+	)
+	sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+	if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || ace.Header.AceFlags != inherit ||
+		ace.Mask != fileAllAccess || !sid.Equals(user.User.Sid) {
+		return fs.ErrPermission
+	}
+	return nil
 }

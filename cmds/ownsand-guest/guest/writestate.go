@@ -17,10 +17,10 @@ import (
 
 // Durable cleanup records of unfinished writes.
 //
-// A staging file stays on the destination volume. Before exposing the staging
-// name, the helper records a private reservation and the identity of the
-// file in it. The staging name is a hard link to that file. The reservation
-// keeps the file identity allocated until the staging name is gone.
+// A staging file stays on the destination volume. The helper records intent
+// before creating its reservation in a private workspace. It records the
+// reservation and seed identities before exposing the staging name as a hard
+// link to the seed. The seed pins the identity until staging is retired.
 //
 // The helper replaces the record after each accepted chunk. These refreshes
 // are best effort. Finish publishes the file before removing the reservation
@@ -34,6 +34,7 @@ const (
 	writeRecordVersionUnixNano  = 1
 	writeRecordVersionSplitTime = 2
 	writeRecordVersionReserved  = 3
+	writeRecordVersionWorkspace = 4
 )
 
 // writeRecord is the JSON content of a record file. The file is sandbox
@@ -108,6 +109,9 @@ func saveWriteRecord(e *writeEntry, durable bool) error {
 	rec := writeRecord{
 		WriteID: e.id, TmpPath: e.tmp, Identity: e.identity, Reservation: e.reservation,
 		Version: writeRecordVersionReserved,
+	}
+	if e.reservation.Workspace != nil {
+		rec.Version = writeRecordVersionWorkspace
 	}
 	seconds, nanosecond := e.lastChunk.Unix(), e.lastChunk.Nanosecond()
 	rec.LastSeconds = &seconds
@@ -224,7 +228,7 @@ func (m *writeManager) loadRecords() error {
 				continue
 			}
 			rec, err = decodeWriteRecord(data)
-			if err != nil || rec.WriteID == "" || writeRecordName(rec.WriteID) != name {
+			if err != nil || rec.WriteID == "" || writeRecordName(rec.WriteID) != name || !m.validWriteWorkspace(rec) {
 				m.logger.Warn("drop invalid write record", "error", recordLoadError(err))
 				if err := os.Remove(path); err != nil {
 					m.logger.Warn("remove invalid write record failed", "error", sanitizedError(err))
@@ -305,7 +309,7 @@ func (m *writeManager) settleTempRecords() map[string]writeRecord {
 			continue
 		}
 		rec, err := readWriteRecord(tempPath)
-		if err != nil || rec.WriteID == "" || writeRecordName(rec.WriteID) != canonical {
+		if err != nil || rec.WriteID == "" || writeRecordName(rec.WriteID) != canonical || !m.validWriteWorkspace(rec) {
 			m.logger.Warn("drop unreadable write record temporary file", "error", recordLoadError(err))
 			m.removeTempRecord(tempPath)
 			continue
@@ -352,7 +356,7 @@ func decodeWriteRecord(data []byte) (writeRecord, error) {
 			return rec, errors.New("invalid UnixNano timestamp in write record")
 		}
 		rec.lastChunk = time.Unix(0, *rec.LastNano)
-	case writeRecordVersionSplitTime, writeRecordVersionReserved:
+	case writeRecordVersionSplitTime, writeRecordVersionReserved, writeRecordVersionWorkspace:
 		if rec.LastNano != nil || rec.LastSeconds == nil || rec.LastNanosecond == nil ||
 			*rec.LastNanosecond < 0 || *rec.LastNanosecond >= int(time.Second) {
 			return rec, errors.New("invalid split timestamp in write record")
@@ -365,12 +369,21 @@ func decodeWriteRecord(data []byte) (writeRecord, error) {
 	default:
 		return rec, errors.New("unsupported record version")
 	}
-	if rec.Version == writeRecordVersionReserved {
-		if rec.Reservation == nil || !rec.Reservation.validFor(rec.TmpPath) {
+	switch rec.Version {
+	case writeRecordVersionWorkspace:
+		if rec.Reservation == nil || rec.Reservation.Workspace == nil ||
+			!rec.Reservation.validFor(rec.TmpPath) || (rec.Reservation.Acquiring && rec.Identity != nil) {
+			return rec, errors.New("invalid write acquisition")
+		}
+	case writeRecordVersionReserved:
+		if rec.Reservation == nil || rec.Reservation.Workspace != nil || rec.Reservation.Acquiring ||
+			!rec.Reservation.validFor(rec.TmpPath) {
 			return rec, errors.New("invalid write reservation")
 		}
-	} else if rec.Reservation != nil || rec.Identity == nil {
-		return rec, errors.New("invalid staging identity in write record")
+	default:
+		if rec.Reservation != nil || rec.Identity == nil {
+			return rec, errors.New("invalid staging identity in write record")
+		}
 	}
 	return rec, nil
 }

@@ -274,10 +274,10 @@ func TestWriteRecoveryTimestampRange(t *testing.T) {
 			if err := json.Unmarshal(data, &fields); err != nil {
 				t.Fatal(err)
 			}
-			if len(fields) != 7 || string(fields["version"]) != "3" ||
+			if len(fields) != 7 || string(fields["version"]) != "4" ||
 				fields["last_chunk_unix_seconds"] == nil || fields["last_chunk_nanosecond"] == nil ||
 				fields["reservation"] == nil {
-				t.Fatalf("expected the version-3 record shape, got %s", data)
+				t.Fatalf("expected the version-4 record shape, got %s", data)
 			}
 
 			clock.Advance(30 * time.Second)
