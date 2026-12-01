@@ -70,8 +70,9 @@ type stack struct {
 	// apiEnv and api are the environment and process of the control plane,
 	// so a test can kill it and start it again over the same database. The
 	// name of api prefixes its lines in logs.
-	apiEnv []string
-	api    *proc
+	apiEnv      []string
+	api         *proc
+	apiRestarts int
 	// work is the directory of the agent state directories.
 	work string
 	// processRuntime is true when the agents use the process runtime, whose
@@ -752,6 +753,9 @@ func (s *stack) startAPI(env []string) {
 			// (exec keeps the last value of a duplicate key). A fixture
 			// that needs metrics can set its own METRICS_ADDR in env.
 			"METRICS_ADDR=",
+			// An empty relay origin makes SDK clients use this fixture's
+			// API endpoint. A fixture can override it in env.
+			"RELAY_ORIGIN=",
 			// Disable inherited snapshot storage. Export fixtures supply
 			// their fake store settings in env.
 			"R2_ENDPOINT=",
@@ -792,9 +796,11 @@ func (s *stack) startAPI(env []string) {
 // therefore cannot stand in for the replacement.
 func (s *stack) restartAPI(t *testing.T) {
 	t.Helper()
-	const name = "api-restarted"
+	s.apiRestarts++
+	name := fmt.Sprintf("api-restarted%d", s.apiRestarts)
 	s.api = startProcessFor(t, s.t, s.logs, name, s.apiEnv, filepath.Join(s.bins, "ownsand-api"))
-	owned := func() bool { return s.logs.hasLogMessage(name, "server_started") }
+	addr := strings.TrimPrefix(s.apiURL, "http://")
+	owned := func() bool { return s.logs.hasServerStarted(name, addr) }
 	if err := pollReadyWhile(s.apiURL+"/healthz", healthStartupBudget, s.api.done, owned); err != nil {
 		t.Fatalf("the restarted control plane did not become healthy: %v", err)
 	}
