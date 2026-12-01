@@ -12,6 +12,7 @@ import {
   type Timestamp,
   timestampFromMs,
   timestampMs,
+  TimestampSchema,
 } from "@bufbuild/protobuf/wkt";
 import {
   Code,
@@ -49,6 +50,7 @@ import {
   NetworkMode,
   OwnSandLinkState,
   Priority,
+  PrioritySchema,
   RequestEndReason,
   RequestState,
   RequestStateSchema,
@@ -126,7 +128,7 @@ import {
   ORGANIZATION_NAME_LIMIT,
   validateDisplayName,
 } from "../name.ts";
-import { compareQueueOrder } from "../queue.ts";
+import { compareQueueOrder, type QueuePosition } from "../queue.ts";
 import { can, Permission } from "../roles.ts";
 import { uuidV7 } from "../uuid.ts";
 
@@ -868,23 +870,101 @@ function listPageSize(pageSize: number): number {
   return pageSize === 0 ? 50 : Math.min(pageSize, 200);
 }
 
+type PageRequest = { pageSize: number; pageToken: string };
+
+function invalidPageToken(): ConnectError {
+  return new ConnectError("invalid page_token", Code.InvalidArgument);
+}
+
 /** Serves one page of a list with numeric offsets as page tokens. */
 function page<T>(
   items: readonly T[],
-  req: { pageSize: number; pageToken: string },
+  req: PageRequest,
   continueAfterFullPage = false,
 ): { items: T[]; nextPageToken: string } {
   const size = listPageSize(req.pageSize);
-  const start = req.pageToken === "" ? 0 : Number(req.pageToken);
-  if (!Number.isInteger(start) || start < 0) {
-    throw new ConnectError("invalid page_token", Code.InvalidArgument);
-  }
+  if (/[^0-9]/.test(req.pageToken)) throw invalidPageToken();
+  const start = Number(req.pageToken);
+  if (!Number.isSafeInteger(start)) throw invalidPageToken();
   const slice = items.slice(start, start + size);
   const hasNextPage = continueAfterFullPage
     ? slice.length === size
     : start + size < items.length;
   const next = hasNextPage ? String(start + size) : "";
   return { items: slice, nextPageToken: next };
+}
+
+function cursorPage<T>(
+  items: readonly T[],
+  size: number,
+  tokenFor: (item: T) => string,
+): { items: T[]; nextPageToken: string } {
+  return {
+    items: items.slice(0, size),
+    nextPageToken: items.length > size ? tokenFor(items[size - 1]) : "",
+  };
+}
+
+function requestPageToken({
+  priority,
+  queuedAt,
+  requestId,
+}: QueuePosition): string {
+  return `q1:${priority}:${queuedAt?.seconds ?? 0n}:${queuedAt?.nanos ?? 0}:${requestId}`;
+}
+
+function requestPageBoundary(token: string): QueuePosition {
+  const match = /^q1:([0-9]+):(-?[0-9]{1,19}):([0-9]{1,9}):(.+)$/s.exec(token);
+  if (match === null) throw invalidPageToken();
+  const [, priorityText, seconds, nanos, requestId] = match;
+  const priority = Number(priorityText) as Priority;
+  if (PrioritySchema.value[priority] === undefined) throw invalidPageToken();
+  return {
+    priority,
+    queuedAt: create(TimestampSchema, {
+      seconds: BigInt(seconds),
+      nanos: Number(nanos),
+    }),
+    requestId,
+  };
+}
+
+function activeRequestPage(items: Request[], req: PageRequest) {
+  const size = listPageSize(req.pageSize);
+  if (req.pageToken !== "") {
+    const boundary = requestPageBoundary(req.pageToken);
+    items = items.filter((item) => compareQueueOrder(item, boundary) > 0);
+  }
+  return cursorPage(items, size, requestPageToken);
+}
+
+function activeRunnerPage(items: Runner[], req: PageRequest) {
+  const size = listPageSize(req.pageSize);
+  const prefix = "r1:";
+  if (req.pageToken !== "") {
+    if (
+      !req.pageToken.startsWith(prefix) ||
+      req.pageToken.length === prefix.length
+    ) {
+      throw invalidPageToken();
+    }
+    const boundary = req.pageToken.slice(prefix.length);
+    items = items.filter((item) => item.runnerId > boundary);
+  }
+  items.sort((a, b) =>
+    a.runnerId < b.runnerId ? -1 : a.runnerId > b.runnerId ? 1 : 0,
+  );
+  return cursorPage(items, size, (item) => prefix + item.runnerId);
+}
+
+function includesEnded<State>(
+  states: readonly State[],
+  includeEnded: boolean,
+  terminalStates: ReadonlySet<State>,
+): boolean {
+  return states.length === 0
+    ? includeEnded
+    : states.some((state) => terminalStates.has(state));
 }
 
 function validateListFilter(
@@ -2177,19 +2257,23 @@ export function createMockTransport(
         validateListFilter("kind", WorkloadKindSchema, [req.kind]);
         validateListFilter("states", RequestStateSchema, req.states);
         const hasStateFilter = req.states.length > 0;
+        const includeEnded = includesEnded(
+          req.states,
+          req.includeEnded,
+          TERMINAL_REQUEST_STATES,
+        );
         const active = org.requests
           .filter((r) => !TERMINAL_REQUEST_STATES.has(r.state))
           .sort(compareQueueOrder);
-        const ended =
-          hasStateFilter || req.includeEnded
-            ? org.requests
-                .filter((r) => TERMINAL_REQUEST_STATES.has(r.state))
-                .sort(
-                  (a, b) =>
-                    compareTimestamps(b.endedAt, a.endedAt) ||
-                    a.requestId.localeCompare(b.requestId),
-                )
-            : [];
+        const ended = includeEnded
+          ? org.requests
+              .filter((r) => TERMINAL_REQUEST_STATES.has(r.state))
+              .sort(
+                (a, b) =>
+                  compareTimestamps(b.endedAt, a.endedAt) ||
+                  a.requestId.localeCompare(b.requestId),
+              )
+          : [];
         const items = [...active, ...ended].filter(
           (r) =>
             (req.runnerProfileId === "" ||
@@ -2197,7 +2281,9 @@ export function createMockTransport(
             (req.kind === WorkloadKind.UNSPECIFIED || r.kind === req.kind) &&
             (!hasStateFilter || req.states.includes(r.state)),
         );
-        const p = page(items, req);
+        const p = includeEnded
+          ? page(items, req)
+          : activeRequestPage(items, req);
         return { requests: p.items, nextPageToken: p.nextPageToken };
       },
       getRequest(req) {
@@ -2243,7 +2329,14 @@ export function createMockTransport(
               ? req.states.includes(r.state)
               : req.includeEnded || !TERMINAL_RUNNER_STATES.has(r.state)),
         );
-        const p = page(items, req);
+        const includeEnded = includesEnded(
+          req.states,
+          req.includeEnded,
+          TERMINAL_RUNNER_STATES,
+        );
+        const p = includeEnded
+          ? page(items, req)
+          : activeRunnerPage(items, req);
         return { runners: p.items, nextPageToken: p.nextPageToken };
       },
       getRunner(req) {

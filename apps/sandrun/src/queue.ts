@@ -152,11 +152,16 @@ const PRIORITY_ORDER: Record<number, number> = {
   [Priority.UNSPECIFIED]: 3,
 };
 
+export type QueuePosition = Pick<
+  Request,
+  "priority" | "queuedAt" | "requestId"
+>;
+
 /**
  * Queue order compares priority (`HIGH` first), then the
  * time the request was queued (oldest first), then the request ID.
  */
-export function compareQueueOrder(a: Request, b: Request): number {
+export function compareQueueOrder(a: QueuePosition, b: QueuePosition): number {
   return (
     (PRIORITY_ORDER[a.priority] ?? 3) - (PRIORITY_ORDER[b.priority] ?? 3) ||
     compareTimestamps(a.queuedAt, b.queuedAt) ||
