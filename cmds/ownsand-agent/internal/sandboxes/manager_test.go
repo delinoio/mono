@@ -865,6 +865,11 @@ func TestCreateGateRecheckAfterConcurrentDelete(t *testing.T) {
 	if err != nil || del.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
 		t.Fatalf("delete %v %v", del, err)
 	}
+	if entries := e.m.StateReport(1, nil).GetSandboxes(); len(entries) != 1 ||
+		entries[0].GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED ||
+		entries[0].GetRevision().GetCounter() != del.GetRevision().GetCounter() {
+		t.Fatalf("state report after delete = %v, want only the saved delete marker", entries)
+	}
 	gate.release()
 	res := gate.waitResult(t, "create after concurrent delete")
 	var ce *CommandError
@@ -879,6 +884,35 @@ func TestCreateGateRecheckAfterConcurrentDelete(t *testing.T) {
 	}
 }
 
+func TestStateReportDropsRejectedCreateReceipt(t *testing.T) {
+	e := newEnv(t)
+	// The commands are valid, but the device has no capacity to admit them.
+	e.m.SetLimits(&ownsandv1.DeviceLimits{})
+	cmd := e.createCmd(1, time.Hour, time.Hour)
+	first, second := e.m.ReceiveCreate(cmd), e.m.ReceiveCreate(cmd)
+
+	invalid := e.createCmd(1, time.Hour, time.Hour)
+	invalid.MaxDeadline = nil
+	rejectInvalid := e.m.ReceiveCreate(invalid)
+	if entries := e.m.StateReport(1, nil).GetSandboxes(); len(entries) != 1 || entries[0].GetSandboxId() != cmd.GetSandboxId() {
+		t.Fatalf("state report = %v, want only the valid create", entries)
+	}
+	if _, err := rejectInvalid(t.Context()); err == nil {
+		t.Fatal("create without a deadline succeeded")
+	}
+
+	for i, create := range []func(context.Context) (*ownsandv1.SandboxStateEntry, error){first, second} {
+		entry, err := create(t.Context())
+		var commandErr *CommandError
+		if entry != nil || !errors.As(err, &commandErr) || commandErr.Code != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION {
+			t.Fatalf("create = (%v, %v), want FAILED_PRECONDITION", entry, err)
+		}
+		if entries := e.m.StateReport(uint64(i+2), nil).GetSandboxes(); len(entries) != 1-i {
+			t.Fatalf("state report after rejection %d = %v", i+1, entries)
+		}
+	}
+}
+
 func TestCreateGateRecheckAfterRemoval(t *testing.T) {
 	e := newEnv(t)
 	gate := newBlockingGate(t, 1)
@@ -888,6 +922,9 @@ func TestCreateGateRecheckAfterRemoval(t *testing.T) {
 	gate.requireEntry(t, "create before removal")
 	if err := e.m.RemoveAll(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+	if entries := e.m.StateReport(1, nil).GetSandboxes(); len(entries) != 0 {
+		t.Fatalf("state report during removal = %v, want no receipts", entries)
 	}
 	gate.release()
 	res := gate.waitResult(t, "create after removal")
