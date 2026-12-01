@@ -333,6 +333,9 @@ var errURLGrantTimeout = errors.New("agent: no signed URL grant within a minute"
 
 // RequestURLs implements snapxfer.URLSource over the agent channel.
 func (a *Agent) RequestURLs(ctx context.Context, snapshotID string, op ownsandv1.SignedUrlOperation, parts []int32) ([]*ownsandv1.SignedPartUrl, error) {
+	if err := signedURLContextError(ctx); err != nil {
+		return nil, err
+	}
 	requestID := fmt.Sprintf("%s-%d-%d", snapshotID, time.Now().UnixNano(), len(parts))
 	ch := make(chan *ownsandv1.SignedUrlGrant, 1)
 	a.mu.Lock()
@@ -346,6 +349,10 @@ func (a *Agent) RequestURLs(ctx context.Context, snapshotID string, op ownsandv1
 	if !a.send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_SignedUrlRequest{SignedUrlRequest: &ownsandv1.SignedUrlRequest{
 		RequestId: requestID, SnapshotId: snapshotID, Operation: op, PartNumbers: parts,
 	}}}) {
+		// A full queue closes the channel and can end the caller's context.
+		if err := signedURLContextError(ctx); err != nil {
+			return nil, err
+		}
 		return nil, errors.New("agent: no agent channel for signed URLs")
 	}
 	timeout := a.urlGrantTimeout
@@ -366,12 +373,8 @@ func signedURLGrantResult(ctx, waitCtx context.Context, grant *ownsandv1.SignedU
 	// The select can receive a grant even when the wait has ended. Read the
 	// wait status first so any caller interruption that ended it is visible.
 	waitErr := waitCtx.Err()
-	if err := ctx.Err(); err != nil {
-		cause := context.Cause(ctx)
-		if cause == err {
-			return nil, fmt.Errorf("agent: signed URL request ended: %w", err)
-		}
-		return nil, fmt.Errorf("agent: signed URL request ended: %w: %w", err, cause)
+	if err := signedURLContextError(ctx); err != nil {
+		return nil, err
 	}
 	if waitErr != nil {
 		return nil, errURLGrantTimeout
@@ -380,6 +383,18 @@ func signedURLGrantResult(ctx, waitCtx context.Context, grant *ownsandv1.SignedU
 		return nil, fmt.Errorf("agent: signed URL request rejected: %s", rejection.GetMessage())
 	}
 	return grant.GetPartUrls(), nil
+}
+
+func signedURLContextError(ctx context.Context) error {
+	err := ctx.Err()
+	if err == nil {
+		return nil
+	}
+	cause := context.Cause(ctx)
+	if cause == err {
+		return fmt.Errorf("agent: signed URL request ended: %w", err)
+	}
+	return fmt.Errorf("agent: signed URL request ended: %w: %w", err, cause)
 }
 
 func (a *Agent) deliverURLs(g *ownsandv1.SignedUrlGrant) {
