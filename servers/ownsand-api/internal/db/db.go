@@ -148,7 +148,7 @@ type Querier interface {
 // InTx runs fn in a read-committed transaction and commits it when fn
 // returns nil.
 func (d *DB) InTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
-	return pgx.BeginTxFunc(ctx, d.Pool, pgx.TxOptions{}, fn)
+	return pgx.BeginTxFunc(ctx, d.Pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, fn)
 }
 
 // IsCommitOutcomeUnknown reports whether a COMMIT error can hide a successful
