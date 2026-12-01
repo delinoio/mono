@@ -102,9 +102,10 @@ type installationToken struct {
 // Runner is a registered fake runner.
 type Runner struct {
 	githubapi.Runner
-	Org    string
-	Labels []string
-	JIT    string
+	Org       string // Current organization login for fixture snapshots.
+	Labels    []string
+	JIT       string
+	accountID int64
 }
 
 // Delivery is a recorded webhook delivery.
@@ -168,7 +169,15 @@ func (f *Fake) SetSuspended(id int64, v bool) { f.Update(func() { f.installation
 
 // SetAccountLogin changes the login of an installation's account.
 func (f *Fake) SetAccountLogin(id int64, login string) {
-	f.Update(func() { f.installations[id].Account.Login = login })
+	f.Update(func() {
+		account := &f.installations[id].Account
+		account.Login = login
+		for _, runner := range f.runners {
+			if runner.accountID == account.ID {
+				runner.Org = login
+			}
+		}
+	})
 }
 
 // AddCode registers an OAuth code of user.
@@ -475,21 +484,26 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 			return
 		}
 		for _, x := range f.runners {
-			if strings.EqualFold(x.Org, org) && x.Name == body.Name {
+			if x.accountID == inst.Account.ID && x.Name == body.Name {
 				writeJSON(w, http.StatusConflict, map[string]string{"message": "Already exists"})
 				return
 			}
 		}
 		f.nextRunner++
-		run := &Runner{Runner: githubapi.Runner{ID: f.nextRunner, Name: body.Name, RunnerGroupID: body.RunnerGroupID, Status: "offline", Ephemeral: true},
-			Org: inst.Account.Login, Labels: append([]string{"self-hosted"}, body.Labels...), JIT: "jit-" + randomHex(16)}
+		run := &Runner{
+			Runner:    githubapi.Runner{ID: f.nextRunner, Name: body.Name, RunnerGroupID: body.RunnerGroupID, Status: "offline", Ephemeral: true},
+			Org:       inst.Account.Login,
+			Labels:    append([]string{"self-hosted"}, body.Labels...),
+			JIT:       "jit-" + randomHex(16),
+			accountID: inst.Account.ID,
+		}
 		f.runners[run.ID] = run
 		writeJSON(w, http.StatusCreated, map[string]any{"runner": run.Runner, "encoded_jit_config": run.JIT})
 	case "list_runners":
 		name := r.URL.Query().Get("name")
 		var list []githubapi.Runner
 		for _, x := range f.runners {
-			if strings.EqualFold(x.Org, org) && (name == "" || x.Name == name) {
+			if x.accountID == inst.Account.ID && (name == "" || x.Name == name) {
 				list = append(list, x.Runner)
 			}
 		}
@@ -497,7 +511,7 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 	case "get_runner":
 		id, _ := strconv.ParseInt(rest[1], 10, 64)
 		x := f.runners[id]
-		if x == nil || !strings.EqualFold(x.Org, org) {
+		if x == nil || x.accountID != inst.Account.ID {
 			writeJSON(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
 			return
 		}
@@ -511,7 +525,7 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 				w.Header()[name] = values
 			}
 			writeJSON(w, f.FailDelete, map[string]string{"message": cmp.Or(f.DeleteErrorMessage, "failed")})
-		case x == nil || !strings.EqualFold(x.Org, org):
+		case x == nil || x.accountID != inst.Account.ID:
 			writeJSON(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
 		case x.Busy:
 			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"message": "Validation Failed", "documentation_url": "x"})

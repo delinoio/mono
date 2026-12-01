@@ -593,6 +593,49 @@ func TestFakeJITRunnerNamesAreScopedToOrganization(t *testing.T) {
 	checkRunner(betaID, "beta", betaRunnerID)
 }
 
+func TestFakeRunnerOwnershipSurvivesOrganizationRename(t *testing.T) {
+	t.Parallel()
+	c, f, _ := newClient(t)
+	const originalID, otherID = 1, 2
+	const original, renamed, name = "before", "after", "rename-runner"
+	f.AddInstallation(originalID, original, "Organization")
+	labels := []string{"fixture-label"}
+	jit, err := c.GenerateJITConfig(t.Context(), originalID, original, name, 1, labels)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runnerID := jit.Runner.ID
+
+	f.SetAccountLogin(originalID, renamed)
+	f.AddInstallation(otherID, original, "Organization")
+
+	found, err := c.FindRunner(t.Context(), originalID, renamed, name)
+	if err != nil || found == nil || found.ID != runnerID {
+		t.Fatalf("list under current login: got %v, %v, want runner %d", found, err, runnerID)
+	}
+	if exists, err := c.RunnerExists(t.Context(), originalID, renamed, runnerID); err != nil || !exists {
+		t.Fatalf("read under current login: exists = %t, error = %v", exists, err)
+	}
+	if _, err := c.GenerateJITConfig(t.Context(), originalID, "AFTER", name, 7, labels); !errors.Is(err, githubapi.ErrRunnerNameTaken) {
+		t.Fatalf("duplicate under current login: got %v, want ErrRunnerNameTaken", err)
+	}
+	if found, err := c.FindRunner(t.Context(), otherID, original, name); err != nil || found != nil {
+		t.Fatalf("list under reused login: got %v, %v, want both nil", found, err)
+	}
+	if exists, err := c.RunnerExists(t.Context(), otherID, original, runnerID); err != nil || exists {
+		t.Fatalf("read under reused login: exists = %t, error = %v", exists, err)
+	}
+	if runner, ok := f.RunnerByName(name); !ok || runner.Org != renamed {
+		t.Fatalf("fixture snapshot: found = %t, login = %q, want %q", ok, runner.Org, renamed)
+	}
+	if err := c.DeleteRunner(t.Context(), originalID, renamed, runnerID); err != nil {
+		t.Fatal(err)
+	}
+	if runners := f.Runners(); len(runners) != 0 {
+		t.Fatalf("fixture has %d registrations after deletion, want none", len(runners))
+	}
+}
+
 func TestFakeRunnerSnapshotsIsolateLabels(t *testing.T) {
 	t.Parallel()
 	c, f, _ := newClient(t)
