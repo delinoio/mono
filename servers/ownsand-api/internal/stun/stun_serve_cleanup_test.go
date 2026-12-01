@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -139,4 +140,47 @@ func TestServeCancelReleasesBlockedRead(t *testing.T) {
 		t.Fatalf("PacketConn closed %d times, want 1", got)
 	}
 	assertHelpersStopped(t, stopped)
+}
+
+func TestWaitForServeShutdownReportsServeError(t *testing.T) {
+	socketErr := errors.New("socket fault")
+	pc := newCleanupPacketConn(socketErr)
+	s, _ := newCleanupServer()
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(t.Context(), pc) }()
+
+	if err := waitForServeShutdown(pc, done, 5*time.Second); !errors.Is(err, socketErr) {
+		t.Fatalf("shutdown error = %v, want %v", err, socketErr)
+	}
+}
+
+func TestWaitForServeShutdownClosesBlockedReadOnTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = time.Second
+		pc := newCleanupPacketConn(nil)
+		defer pc.releaseRead()
+		s, _ := newCleanupServer()
+		done := make(chan error, 1)
+		// Simulate a server that keeps reading after the test is canceled.
+		go func() { done <- s.Serve(context.Background(), pc) }()
+		<-pc.readEntered
+
+		start := time.Now()
+		if err := waitForServeShutdown(pc, done, timeout); err == nil ||
+			err.Error() != "STUN server did not stop within 1s of cancellation" {
+			t.Fatalf("shutdown error = %v, want the 1s timeout", err)
+		}
+		if elapsed := time.Since(start); elapsed != timeout {
+			t.Errorf("shutdown waited %s, want %s", elapsed, timeout)
+		}
+		synctest.Wait()
+		select {
+		case err := <-done:
+			if !errors.Is(err, net.ErrClosed) {
+				t.Fatalf("Serve after forced close returned %v, want %v", err, net.ErrClosed)
+			}
+		default:
+			t.Fatal("Serve still blocked after the shutdown timeout")
+		}
+	})
 }

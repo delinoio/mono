@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -140,15 +141,7 @@ func TestResponsesFitMinimumBurstOverUDP(t *testing.T) {
 				t.Fatal(err)
 			}
 			s := New(slog.New(slog.NewJSONHandler(io.Discard, nil)), config.DefaultSTUNRateBytesPerSecond, config.MinSTUNRateBurstBytes)
-			ctx, cancel := context.WithCancel(context.Background())
-			done := make(chan error, 1)
-			go func() { done <- s.Serve(ctx, pc) }()
-			defer func() {
-				cancel()
-				if err := <-done; err != nil {
-					t.Error(err)
-				}
-			}()
+			startTestServer(t, s, pc)
 
 			client, err := net.DialUDP("udp4", nil, pc.LocalAddr().(*net.UDPAddr))
 			if err != nil {
@@ -186,28 +179,40 @@ func TestResponsesFitMinimumBurstOverUDP(t *testing.T) {
 	}
 }
 
-func TestBindingResponseCarriesSourceAddress(t *testing.T) {
+func startTestServer(t *testing.T, s *Server, pc net.PacketConn) {
+	t.Helper()
 	const shutdownTimeout = 5 * time.Second
+	ctx := t.Context()
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(ctx, pc) }()
+	t.Cleanup(func() {
+		// The test context is canceled before cleanup starts.
+		if err := waitForServeShutdown(pc, done, shutdownTimeout); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+func waitForServeShutdown(pc net.PacketConn, done <-chan error, timeout time.Duration) error {
+	select {
+	case err := <-done:
+		if err != nil {
+			return fmt.Errorf("STUN server shutdown: %w", err)
+		}
+		return nil
+	case <-time.After(timeout):
+		_ = pc.Close()
+		return fmt.Errorf("STUN server did not stop within %s of cancellation", timeout)
+	}
+}
+
+func TestBindingResponseCarriesSourceAddress(t *testing.T) {
 	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := New(slog.New(slog.NewJSONHandler(io.Discard, nil)), 2048, 8192)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- s.Serve(ctx, pc) }()
-	defer func() {
-		cancel()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Errorf("STUN server shutdown: %v", err)
-			}
-		case <-time.After(shutdownTimeout):
-			_ = pc.Close()
-			t.Errorf("STUN server did not stop within %s of cancellation", shutdownTimeout)
-		}
-	}()
+	startTestServer(t, s, pc)
 
 	client, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
@@ -357,10 +362,7 @@ func TestRateLimitPerSource(t *testing.T) {
 	pc := newFakePacketConn()
 	// A budget of about two responses and almost no refill.
 	s := New(slog.New(slog.NewJSONHandler(io.Discard, nil)), 1, 100)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- s.Serve(ctx, pc) }()
-	defer func() { cancel(); <-done }()
+	startTestServer(t, s, pc)
 
 	first := &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 4000}
 	second := &net.UDPAddr{IP: net.IPv4(192, 0, 2, 2), Port: 4000}
@@ -508,10 +510,7 @@ func TestServeCountsReservedHeaderBitsInvalid(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := New(slog.New(slog.NewJSONHandler(io.Discard, nil)), 2048, 8192)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- s.Serve(ctx, pc) }()
-	defer func() { cancel(); <-done }()
+	startTestServer(t, s, pc)
 
 	client, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
@@ -679,10 +678,7 @@ func TestUnknownRequiredErrorUsesByteBudget(t *testing.T) {
 	}
 	// A budget below one error response and almost no refill.
 	s := New(slog.New(slog.NewJSONHandler(io.Discard, nil)), 1, 10)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- s.Serve(ctx, pc) }()
-	defer func() { cancel(); <-done }()
+	startTestServer(t, s, pc)
 	client, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
