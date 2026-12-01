@@ -1326,30 +1326,37 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 	}
 	sb.cmdMu.Lock()
 	defer sb.cmdMu.Unlock()
-	if err := m.reconcileSnapshotPause(sb); err != nil {
+	// Removal waits on cmdMu for any command admitted before its fence.
+	// Hold m.mu from admission through the recovery write so that removal
+	// or replacement cannot take precedence between them.
+	m.mu.Lock()
+	if err := m.pauseResumeAdmissionLocked(ctx, sb); err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
+	recovered, err := m.reconcileSnapshotPauseLocked(sb)
+	if err != nil {
+		m.mu.Unlock()
 		if errors.Is(err, errSandboxGone) {
 			return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox is ending or no longer live")
 		}
 		m.logger.Warn("sandbox command could not record the paused snapshot source", "sandbox_id", id, "error", err)
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "agent could not record the paused snapshot source")
 	}
+	if recovered != nil {
+		outbox := m.outbox
+		m.mu.Unlock()
+		m.sendUpdate(outbox, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, recovered)
+		// Admission may have changed while the update was sent.
+		m.mu.Lock()
+		if err := m.pauseResumeAdmissionLocked(ctx, sb); err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
+	}
 	from, to := ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
 	if !pause {
 		from, to = to, from
-	}
-	// Removal waits on cmdMu for any command admitted before its fence.
-	m.mu.Lock()
-	if err := ctx.Err(); err != nil {
-		m.mu.Unlock()
-		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox command was canceled: %v", err)
-	}
-	if m.removing {
-		m.mu.Unlock()
-		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "device removal is in progress")
-	}
-	if m.sandboxes[id] != sb {
-		m.mu.Unlock()
-		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "sandbox is unknown on this device")
 	}
 	state, vm, guest, entry := sb.rec.State, sb.vm, sb.guest, sb.rec.Entry(m.epoch)
 	uncertain := sb.runtimeStateUncertain
@@ -1423,6 +1430,20 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 		m.mu.Unlock()
 	}
 	return updated, err
+}
+
+// pauseResumeAdmissionLocked checks the queued command with m.mu held.
+func (m *Manager) pauseResumeAdmissionLocked(ctx context.Context, sb *sandbox) error {
+	if err := ctx.Err(); err != nil {
+		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox command was canceled: %v", err)
+	}
+	if m.removing {
+		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "device removal is in progress")
+	}
+	if m.sandboxes[sb.rec.SandboxID] != sb {
+		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "sandbox is unknown on this device")
+	}
+	return nil
 }
 
 // canPublishPauseResumeLocked checks that the current record still owns a
