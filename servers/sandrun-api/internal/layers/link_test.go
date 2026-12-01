@@ -369,6 +369,111 @@ func TestOwnSandLinkWithSubMicrosecondClock(t *testing.T) {
 	}
 }
 
+func TestOwnSandLinkCredentialTimesFollowWriteOrder(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		replace bool
+	}{
+		{name: "insert then upsert"},
+		{name: "replace selected link", replace: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			w.env.StopBackground()
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			target := api.NewID()
+			admin := w.env.User(w.org.Admin).OwnSandLink
+			var expectedID *string
+			set := func(key string) (*sandrunv1.OwnSandLink, error) {
+				resp, err := admin.SetOwnSandLink(ctx, connect.NewRequest(&sandrunv1.SetOwnSandLinkRequest{
+					OrganizationId: w.org.ID, OwnsandOrganizationId: target, OwnsandApiKey: key, ExpectedOwnsandLinkId: expectedID,
+				}))
+				if err != nil {
+					return nil, err
+				}
+				return resp.Msg.GetLink(), nil
+			}
+			var createdAt time.Time
+			if tc.replace {
+				initialKey := ownsandKey('a')
+				w.fake.AddOrg(target, initialKey)
+				initial, err := set(initialKey)
+				if err != nil {
+					t.Fatal(err)
+				}
+				id := initial.GetOwnsandLinkId()
+				expectedID = &id
+				createdAt = initial.GetCreateTime().AsTime()
+				w.env.Clock.Advance(time.Second)
+			}
+
+			type result struct {
+				link *sandrunv1.OwnSandLink
+				err  error
+			}
+			startSet := func(key string) <-chan result {
+				w.fake.AddOrg(target, key)
+				done := make(chan result, 1)
+				go func() {
+					link, err := set(key)
+					done <- result{link, err}
+				}()
+				return done
+			}
+			waitSet := func(done <-chan result) *sandrunv1.OwnSandLink {
+				t.Helper()
+				select {
+				case out := <-done:
+					if out.err != nil {
+						t.Fatal(out.err)
+					}
+					return out.link
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+					return nil
+				}
+			}
+
+			// Pause the first RPC after it writes the link and before it commits.
+			audit := holdTx(t, w.env, "LOCK TABLE audit_events IN SHARE MODE")
+			firstTime := w.env.Clock.Now()
+			first := startSet(ownsandKey('b'))
+			firstPID := waitForLockWaiter(t, w.env, lockWait{blockerPID: audit.pid, query: "INSERT INTO audit_events"})
+			second := startSet(ownsandKey('c'))
+			waitForLockWaiter(t, w.env, lockWait{blockerPID: firstPID})
+			w.env.Clock.Advance(time.Second)
+			secondTime := w.env.Clock.Now()
+			audit.commit()
+			firstLink, secondLink := waitSet(first), waitSet(second)
+			if !tc.replace {
+				createdAt = firstTime
+			}
+			if !firstLink.GetCredentialSetAt().AsTime().Equal(firstTime) || !secondLink.GetCredentialSetAt().AsTime().Equal(secondTime) {
+				t.Fatalf("credential times = %s, %s, want %s, %s",
+					firstLink.GetCredentialSetAt().AsTime(), secondLink.GetCredentialSetAt().AsTime(), firstTime, secondTime)
+			}
+			if firstLink.GetOwnsandLinkId() != secondLink.GetOwnsandLinkId() ||
+				(expectedID != nil && secondLink.GetOwnsandLinkId() != *expectedID) ||
+				!firstLink.GetCreateTime().AsTime().Equal(createdAt) || !secondLink.GetCreateTime().AsTime().Equal(createdAt) {
+				t.Fatal("key replacement changed the link ID or creation time")
+			}
+			get, err := admin.GetOwnSandLink(ctx, connect.NewRequest(&sandrunv1.GetOwnSandLinkRequest{OrganizationId: w.org.ID}))
+			if err != nil || !proto.Equal(get.Msg.GetLink(), secondLink) {
+				t.Fatalf("Get after second Set = %v, err = %v, want %v", get, err, secondLink)
+			}
+
+			w.env.Clock.Advance(-3 * time.Second)
+			thirdLink := waitSet(startSet(ownsandKey('d')))
+			if !proto.Equal(thirdLink, secondLink) {
+				t.Fatalf("Set after clock moved backwards = %v, want %v", thirdLink, secondLink)
+			}
+		})
+	}
+}
+
 // A removal whose deletion transaction fails keeps the link and clears the
 // removal mark, so the link stays dispatchable and accepts a new key.
 func TestOwnSandLinkRemovalFailureClearsMark(t *testing.T) {

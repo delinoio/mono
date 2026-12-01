@@ -402,18 +402,19 @@ func (h *Handler) SetOwnSandLink(ctx context.Context, req *connect.Request[sandr
 	if err != nil {
 		return nil, s.Internal(ctx, "encrypt ownsand api key", err)
 	}
-	now := s.NowUTC()
 	revision := api.NewID()
 	var out Link
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
-		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
+		// Lock the organization before sampling time, including when no link row exists.
+		if err := api.LockOrganization(ctx, tx, c.OrganizationID); err != nil {
 			return err
 		}
+		now := s.NowUTC()
 		active := int16(sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE)
 		if expectedID != "" {
 			tag, err := tx.Exec(ctx, `UPDATE ownsand_links
 				SET state = $3, api_key_key_id = $4, api_key_ciphertext = $5,
-					credential_set_time = $6, credential_revision = $8
+					credential_set_time = GREATEST($6, create_time, credential_set_time), credential_revision = $8
 				WHERE organization_id = $1 AND ownsand_organization_id = $2 AND ownsand_link_id = $7 AND NOT removing`,
 				c.OrganizationID, ownsandOrg, active, sealed.KeyID, sealed.Ciphertext, now, expectedID, revision)
 			if err != nil {
@@ -426,7 +427,8 @@ func (h *Handler) SetOwnSandLink(ctx context.Context, req *connect.Request[sandr
 			_, err := tx.Exec(ctx, `INSERT INTO ownsand_links (ownsand_link_id, organization_id, ownsand_organization_id, state, api_key_key_id, api_key_ciphertext, credential_set_time, create_time, credential_revision)
 				VALUES ($7, $1, $2, $3, $4, $5, $6, $6, $8)
 				ON CONFLICT (organization_id) DO UPDATE SET state = EXCLUDED.state, api_key_key_id = EXCLUDED.api_key_key_id,
-					api_key_ciphertext = EXCLUDED.api_key_ciphertext, credential_set_time = EXCLUDED.credential_set_time,
+					api_key_ciphertext = EXCLUDED.api_key_ciphertext,
+					credential_set_time = GREATEST(EXCLUDED.credential_set_time, ownsand_links.create_time, ownsand_links.credential_set_time),
 					credential_revision = EXCLUDED.credential_revision
 				WHERE ownsand_links.ownsand_organization_id = EXCLUDED.ownsand_organization_id AND NOT ownsand_links.removing`,
 				c.OrganizationID, ownsandOrg, active, sealed.KeyID, sealed.Ciphertext, now, api.NewID(), revision)
