@@ -631,7 +631,7 @@ func (c *Client) ListDeliveries(ctx context.Context, since time.Time) ([]Deliver
 		if done {
 			break
 		}
-		next = nextLink(h.Get("Link"))
+		next = nextLink(strings.Join(h.Values("Link"), ","))
 		if next != "" && !strings.HasPrefix(next, c.cfg.APIOrigin+"/") {
 			// Follow only links of the configured API origin.
 			next = ""
