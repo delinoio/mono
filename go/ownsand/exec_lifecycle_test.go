@@ -1,0 +1,360 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package ownsand
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/delinoio/mono/go/ownsand/datapath"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+)
+
+func peerExecReply(payload proto.Message) p2pAction {
+	return p2pAction{raw: func(id uint64, sandboxID string) *ownsandv1.DataFrame {
+		return datapath.MustNewFrame(id, sandboxID, payload)
+	}}
+}
+
+func scriptPausedPeerAttach(cp *fakeCP) {
+	cp.p2pScript = func(n int) p2pAction {
+		if n == 1 {
+			return peerExecReply(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Paused{Paused: &ownsandv1.ExecPaused{}}})
+		}
+		return p2pAction{}
+	}
+}
+
+func TestPeerExecNotFoundOutcome(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		suppliedID  bool
+		attach      bool
+		priorSend   bool
+		prefix      proto.Message
+		wantUnknown bool
+	}{
+		{name: "fresh ID"},
+		{name: "supplied ID", suppliedID: true, wantUnknown: true},
+		{name: "attach only", attach: true, wantUnknown: true},
+		{name: "prior ambiguous send", priorSend: true, wantUnknown: true},
+		{name: "accepted before status", prefix: &ownsandv1.RequestAccepted{}, wantUnknown: true},
+		{name: "started before status", prefix: &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Started{Started: &ownsandv1.ExecStarted{}}}, wantUnknown: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const message = "operation expired, or the caller's clock may be behind"
+			cp := newFakeCP(t)
+			cp.p2pScript = func(n int) p2pAction {
+				if tc.priorSend {
+					switch n {
+					case 1:
+						return peerExecReply(&ownsandv1.ErrorDetail{
+							Code: ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, Message: "exec outcome not yet available",
+						})
+					case 2:
+						return p2pAction{} // No exec record, so AttachExec returns not_found.
+					}
+				}
+				act := peerExecReply(&ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, Message: message})
+				act.rawPrefix = tc.prefix
+				return act
+			}
+			s := cp.handle(t, cp.client(t, TransportPeerToPeer))
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			var result *ExecResult
+			var err error
+			if tc.attach {
+				result, err = s.AttachExec(ctx, mustID(t), AttachParams{})
+			} else {
+				params := ExecParams{Command: []string{"x"}}
+				if tc.suppliedID {
+					params.ExecID = mustID(t)
+				}
+				result, err = s.Exec(ctx, params)
+			}
+			var dp *DataPathError
+			var status *connect.Error
+			if result != nil || !errors.As(err, &dp) || dp.OutcomeUnknown != tc.wantUnknown ||
+				!errors.As(err, &status) || status.Code() != connect.CodeNotFound || status.Message() != message {
+				t.Fatalf("result = %+v, error = %v, want not_found with OutcomeUnknown=%t", result, err, tc.wantUnknown)
+			}
+			wantRequests := 1
+			if tc.priorSend {
+				wantRequests = 3
+			}
+			cp.mu.Lock()
+			defer cp.mu.Unlock()
+			if cp.p2pRequests != wantRequests || len(cp.relayLog) != 0 {
+				t.Errorf("peer requests = %d, relay calls = %v, want %d peer requests", cp.p2pRequests, cp.relayLog, wantRequests)
+			}
+		})
+	}
+}
+
+func TestPausedPeerExecCloseCancelsPoll(t *testing.T) {
+	t.Parallel()
+	for _, method := range []string{"AttachExec", "Exec after failed precondition"} {
+		t.Run(method, func(t *testing.T) {
+			cp := newFakeCP(t)
+			var wantPolls int32 = 1
+			if method == "AttachExec" {
+				scriptPausedPeerAttach(cp)
+			} else {
+				wantPolls = 2 // The first GetSandbox is the advisory lookup.
+				cp.p2pScript = func(int) p2pAction {
+					return peerExecReply(&ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION})
+				}
+			}
+			var polls atomic.Int32
+			entered, canceled := make(chan struct{}), make(chan struct{})
+			cp.beforeGetSandbox = func(ctx context.Context) error {
+				cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+				if polls.Add(1) != wantPolls {
+					return nil
+				}
+				close(entered)
+				<-ctx.Done()
+				close(canceled)
+				return ctx.Err()
+			}
+			s := cp.handle(t, cp.client(t, TransportPeerToPeer))
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			id := mustID(t)
+			done := make(chan execResult, 1)
+			go func() {
+				if method == "AttachExec" {
+					result, err := s.AttachExec(ctx, id, AttachParams{})
+					done <- execResult{res: result, err: err}
+				} else {
+					result, err := s.Exec(ctx, ExecParams{Command: []string{"x"}})
+					done <- execResult{res: result, err: err}
+				}
+			}()
+			select {
+			case <-entered:
+			case got := <-done:
+				t.Fatalf("operation ended before the resume poll: %+v", got)
+			case <-ctx.Done():
+				t.Fatal("resume poll did not start")
+			}
+			_ = s.Close()
+			limit := time.NewTimer(3 * time.Second)
+			defer limit.Stop()
+			select {
+			case <-canceled:
+			case <-limit.C:
+				t.Fatal("Close did not cancel the GetSandbox RPC")
+			}
+			select {
+			case got := <-done:
+				if got.res != nil || got.err != errHandleClosed {
+					t.Fatalf("result = %+v, error = %v, want closed handle", got.res, got.err)
+				}
+			case <-limit.C:
+				t.Fatal("operation did not return after Close")
+			}
+			cp.mu.Lock()
+			defer cp.mu.Unlock()
+			if polls.Load() != wantPolls || cp.p2pRequests != 1 || len(cp.relayLog) != 0 {
+				t.Errorf("after Close: %d GetSandbox calls, %d peer requests, relay calls %v", polls.Load(), cp.p2pRequests, cp.relayLog)
+			}
+		})
+	}
+}
+
+func TestPausedPeerAttachResumesAtRequestedOffset(t *testing.T) {
+	t.Parallel()
+	cp := newFakeCP(t)
+	scriptPausedPeerAttach(cp)
+	var polls atomic.Int32
+	cp.beforeGetSandbox = func(context.Context) error {
+		if polls.Add(1) == 1 {
+			return connect.NewError(connect.CodeUnavailable, errors.New("temporary poll failure"))
+		}
+		return nil
+	}
+	cp.agent.run = func(_ []string, e *fakeExec) {
+		e.write(0, []byte("beforeafter"))
+		e.finish(exitedEvent(0))
+	}
+	id := mustID(t)
+	cp.agent.startExec(cp, &ownsandv1.ExecRequest{ExecId: id, Command: []string{"x"}})
+	s := cp.handle(t, cp.client(t, TransportPeerToPeer))
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var output []byte
+	result, err := s.AttachExec(ctx, id, AttachParams{StdoutOffset: 6, OnEvent: func(e ExecEvent) error {
+		if e.Kind == ExecEventStdout {
+			if e.Offset != int64(6+len(output)) {
+				t.Errorf("stdout offset = %d, want %d", e.Offset, 6+len(output))
+			}
+			output = append(output, e.Data...)
+		}
+		return nil
+	}})
+	if err != nil || result == nil || result.Kind != ExecResultExited || string(output) != "after" || polls.Load() != 2 {
+		t.Fatalf("result = %+v, error = %v, output = %q, polls = %d", result, err, output, polls.Load())
+	}
+}
+
+func TestPausedPeerAttachCloseBetweenPolls(t *testing.T) {
+	t.Parallel()
+	cp := newFakeCP(t)
+	scriptPausedPeerAttach(cp)
+	var polls atomic.Int32
+	cp.beforeGetSandbox = func(context.Context) error {
+		polls.Add(1)
+		cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+		return nil
+	}
+	c := cp.client(t, TransportPeerToPeer)
+	c.timing.pollInterval = time.Hour
+	s := cp.handle(t, c)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	id := mustID(t)
+	done := make(chan execResult, 1)
+	go func() {
+		result, err := s.AttachExec(ctx, id, AttachParams{})
+		done <- execResult{res: result, err: err}
+	}()
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for !isPaused(s.Info()) {
+		select {
+		case <-ticker.C:
+		case got := <-done:
+			t.Fatalf("AttachExec ended before accepting the paused poll: %+v", got)
+		case <-ctx.Done():
+			t.Fatal("the first poll was not accepted")
+		}
+	}
+	_ = s.Close()
+	select {
+	case got := <-done:
+		if got.res != nil || got.err != errHandleClosed || polls.Load() != 1 {
+			t.Fatalf("result = %+v, error = %v, polls = %d, want closed handle after one poll", got.res, got.err, polls.Load())
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("AttachExec did not stop waiting between polls")
+	}
+}
+
+func TestSandboxPollReplyAdmission(t *testing.T) {
+	t.Parallel()
+	const running = ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
+	const deleted = ownsandv1.SandboxState_SANDBOX_STATE_DELETED
+	for _, tc := range []struct {
+		name      string
+		attach    bool
+		transport Transport
+		state     ownsandv1.SandboxState
+		cancel    bool
+		close     bool
+		wantErr   error
+	}{
+		{name: "stable running", state: running},
+		{name: "stable canceled running", state: running, cancel: true, wantErr: context.Canceled},
+		{name: "stable canceled deleted", state: deleted, cancel: true, wantErr: context.Canceled},
+		{name: "peer resume accepts deleted", attach: true, transport: TransportPeerToPeer, state: deleted},
+		{name: "peer resume canceled deleted", attach: true, transport: TransportPeerToPeer, state: deleted, cancel: true, wantErr: context.Canceled},
+		{name: "peer resume closed before deleted", attach: true, transport: TransportPeerToPeer, state: deleted, close: true, wantErr: errHandleClosed},
+		{name: "peer resume canceled and closed", attach: true, transport: TransportPeerToPeer, state: deleted, cancel: true, close: true, wantErr: context.Canceled},
+		{name: "relay resume accepts deleted after close", attach: true, transport: TransportRelay, state: deleted, close: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cp := newFakeCP(t)
+			id := mustID(t)
+			tr := TransportRelay
+			if tc.attach {
+				tr = tc.transport
+				if tr == TransportPeerToPeer {
+					scriptPausedPeerAttach(cp)
+				} else {
+					cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+					cp.agent.run = func([]string, *fakeExec) {}
+					cp.agent.startExec(cp, &ownsandv1.ExecRequest{ExecId: id, Command: []string{"x"}})
+				}
+			}
+			cp.beforeGetSandbox = func(context.Context) error {
+				cp.setState(tc.state)
+				return nil
+			}
+			gate := &rpcLogGate{
+				Handler: slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}),
+				method:  "GetSandbox",
+				entered: make(chan struct{}),
+				release: make(chan struct{}),
+				once:    new(sync.Once),
+			}
+			release := sync.OnceFunc(func() { close(gate.release) })
+			defer release()
+			c := cp.client(t, tr)
+			c.logger = slog.New(gate)
+			s := cp.handle(t, c)
+			prior := s.Info()
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			type outcome struct {
+				sandbox *ownsandv1.Sandbox
+				exec    *ExecResult
+				err     error
+			}
+			done := make(chan outcome, 1)
+			go func() {
+				if tc.attach {
+					result, err := s.AttachExec(ctx, id, AttachParams{})
+					done <- outcome{exec: result, err: err}
+				} else {
+					result, err := s.WaitStable(ctx)
+					done <- outcome{sandbox: result, err: err}
+				}
+			}()
+			select {
+			case <-gate.entered:
+			case got := <-done:
+				t.Fatalf("operation ended before GetSandbox logged a reply: %+v", got)
+			case <-ctx.Done():
+				t.Fatal("decoded GetSandbox reply was not logged")
+			}
+			if tc.cancel {
+				cancel()
+			}
+			if tc.close {
+				_ = s.Close()
+			}
+			release()
+			select {
+			case got := <-done:
+				switch {
+				case tc.wantErr != nil:
+					if got.err != tc.wantErr || got.exec != nil || got.sandbox != nil || s.Info() != prior {
+						t.Fatalf("outcome = %+v, state = %v, want %v and original cache", got, s.Info().GetState(), tc.wantErr)
+					}
+				case tc.attach:
+					if got.err != nil || got.exec == nil || got.exec.Kind != ExecResultSandboxEnded || s.Info().GetState() != tc.state {
+						t.Fatalf("outcome = %+v, state = %v, want sandbox ended with a cached reply", got, s.Info().GetState())
+					}
+				default:
+					if got.err != nil || got.sandbox.GetState() != tc.state || s.Info().GetState() != tc.state {
+						t.Fatalf("outcome = %+v, state = %v, want %v", got, s.Info().GetState(), tc.state)
+					}
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("operation did not finish after the decoded reply was released")
+			}
+		})
+	}
+}

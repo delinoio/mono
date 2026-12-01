@@ -282,7 +282,9 @@ func (op *execOp) run(ctx context.Context) (*ExecResult, error) {
 			return nil, op.dpErr(err, false)
 		}
 		var at attempt
+		var handleDone <-chan struct{}
 		if sess != nil {
+			handleDone = s.dp.done
 			at = op.p2pAttempt(ctx, sess)
 		} else {
 			at = op.relayAttempt(ctx)
@@ -301,9 +303,9 @@ func (op *execOp) run(ctx context.Context) (*ExecResult, error) {
 		}
 		if at.paused {
 			// A paused event ends the recovery window; wait for the
-			// sandbox to resume, end, or the caller to cancel.
+			// sandbox to resume or end, or for the operation to stop.
 			op.rec.reset()
-			if err := s.waitForResume(ctx); err != nil {
+			if err := s.waitForResume(ctx, handleDone); err != nil {
 				var ended *ErrSandboxEnded
 				if errors.As(err, &ended) {
 					return op.sandboxEnded(ended), nil
@@ -375,7 +377,9 @@ func (op *execOp) run(ctx context.Context) (*ExecResult, error) {
 					op.needExec = true
 					continue
 				}
-				if sess == nil && at.sentExec && op.generatedID && !priorExecAttempt && !at.accepted && !op.started {
+				var peerStatus *frameError
+				if (sess == nil || errors.As(err, &peerStatus)) &&
+					at.sentExec && op.generatedID && !priorExecAttempt && !at.accepted && !at.served && !op.started {
 					// A fresh SDK ID with no evidence of admission has
 					// no earlier execution whose result could be missing.
 					return nil, op.dpErr(err, false)
@@ -394,7 +398,7 @@ func (op *execOp) run(ctx context.Context) (*ExecResult, error) {
 					// recovery window and send the identical request after
 					// the resume.
 					op.rec.reset()
-					if werr := s.waitForResume(ctx); werr != nil {
+					if werr := s.waitForResume(ctx, handleDone); werr != nil {
 						var ended *ErrSandboxEnded
 						if errors.As(werr, &ended) {
 							return op.sandboxEnded(ended), nil
@@ -603,6 +607,14 @@ func (op *execOp) handleEvent(ctx context.Context, ev *ownsandv1.ExecEvent, at *
 	emit := func(e ExecEvent) bool {
 		if op.onEvent == nil {
 			return true
+		}
+		// One peer frame can deliver a gap and an output event. Check the
+		// handle again before invoking the callback for each event.
+		if transport == ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_PEER_TO_PEER {
+			if err := peerReceiveError(ctx, op.s.dp.done); err != nil {
+				at.err = err
+				return false
+			}
 		}
 		e.ExecID = op.execID
 		if err := op.onEvent(e); err != nil {

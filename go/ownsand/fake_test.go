@@ -161,8 +161,10 @@ type p2pAction struct {
 	// writeReplyGate holds a received write's reply until the gate or the
 	// data channel closes.
 	writeReplyGate <-chan struct{}
-	// raw, when set, answers the request with this frame only.
-	raw func(streamID uint64, sandboxID string) *ownsandv1.DataFrame
+	// raw, when set, answers the request with a scripted frame. rawPrefix
+	// optionally sends one message before it on the same stream.
+	raw       func(streamID uint64, sandboxID string) *ownsandv1.DataFrame
+	rawPrefix proto.Message
 }
 
 // authAction scripts one AuthorizeRelay call.
@@ -1606,6 +1608,11 @@ func (s *fakeAgentSession) serve(f *ownsandv1.DataFrame) {
 		_ = s.send(frame(&ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode(connect.CodeOf(err)), Message: err.Error()}))
 	}
 	if act.raw != nil {
+		if act.rawPrefix != nil {
+			if err := s.send(frame(act.rawPrefix)); err != nil {
+				return
+			}
+		}
 		_ = s.send(act.raw(id, s.sandboxID))
 		return
 	}
