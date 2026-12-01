@@ -223,9 +223,7 @@ func (p *launcherProc) killTree() {
 }
 
 // startLauncher runs the real Node launcher in the package directory. The
-// environment carries the generated database URL as DATABASE_URL and never
-// the administration URL, so the launched server cannot reach the
-// administration database.
+// server uses the generated database for both requests and session operations.
 func startLauncher(t *testing.T, databaseURL string) *launcherProc {
 	t.Helper()
 	packageDir, err := filepath.Abs(filepath.Join("..", ".."))
@@ -244,22 +242,23 @@ func launcherEnv(parent []string, databaseURL string) []string {
 		name, _, _ := strings.Cut(kv, "=")
 		// The metrics listener and OTLP exporters have separate settings.
 		// Keep the fixture's telemetry local even when the parent exports it.
-		if name == "ADDR" || name == "DATABASE_URL" || name == dbtest.EnvTestDatabaseURL || name == "LOG_LEVEL" ||
-			strings.HasPrefix(name, "OTEL_") {
+		if name == "ADDR" || name == "LOG_LEVEL" || strings.HasPrefix(name, "OTEL_") {
 			continue
 		}
-		// Signal tests do not need Accounts. Drop inherited settings to
-		// prevent outbound requests and startup errors from partial credentials.
 		switch name {
+		case config.EnvDatabaseURL, config.EnvDirectDatabaseURL, dbtest.EnvTestDatabaseURL:
+			// With no direct URL, the server uses the generated database for session operations too.
+			continue
 		case config.EnvAccountsAPIOrigin, config.EnvLogtoTokenEndpoint,
 			config.EnvAccountsM2MClientID, config.EnvAccountsM2MClientSecret:
+			// Drop Accounts settings to prevent outbound requests and startup errors from partial credentials.
 			continue
 		}
 		env = append(env, kv)
 	}
 	return append(env,
 		"ADDR=127.0.0.1:0",
-		"DATABASE_URL="+databaseURL,
+		config.EnvDatabaseURL+"="+databaseURL,
 		"LOGTO_ISSUER=http://127.0.0.1:9/oidc",
 		"STUN_ADDR=127.0.0.1:0",
 		// An empty value turns the metrics listener off, so a METRICS_ADDR
@@ -274,12 +273,14 @@ func launcherEnv(parent []string, databaseURL string) []string {
 
 func TestLauncherEnv(t *testing.T) {
 	t.Parallel()
+	const databaseURL = "postgres://generated.invalid/fixture"
 	base := []string{
 		"PATH=/fixture/bin",
 		"FIXTURE_VALUE=OTEL_RESOURCE_ATTRIBUTES=unchanged",
 		"ADDR=127.0.0.1:8080",
-		"DATABASE_URL=postgres://localhost/parent",
-		dbtest.EnvTestDatabaseURL + "=postgres://localhost/admin",
+		"DATABASE_URL=postgres://parent-request.invalid/requests",
+		"DIRECT_DATABASE_URL=postgres://parent-session.invalid/sessions",
+		dbtest.EnvTestDatabaseURL + "=postgres://parent-admin.invalid/admin",
 		"LOG_LEVEL=warn",
 		"OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:0",
 		"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:0",
@@ -291,7 +292,7 @@ func TestLauncherEnv(t *testing.T) {
 		"PATH=/fixture/bin",
 		"FIXTURE_VALUE=OTEL_RESOURCE_ATTRIBUTES=unchanged",
 		"ADDR=127.0.0.1:0",
-		"DATABASE_URL=postgres://localhost/generated",
+		"DATABASE_URL=" + databaseURL,
 		"LOGTO_ISSUER=http://127.0.0.1:9/oidc",
 		"STUN_ADDR=127.0.0.1:0",
 		"METRICS_ADDR=",
@@ -324,11 +325,29 @@ func TestLauncherEnv(t *testing.T) {
 			t.Parallel()
 			parent := slices.Concat(base, tc.accounts)
 			original := slices.Clone(parent)
-			if got := launcherEnv(parent, "postgres://localhost/generated"); !slices.Equal(got, want) {
+			got := launcherEnv(parent, databaseURL)
+			if !slices.Equal(got, want) {
 				t.Errorf("launcher environment = %q, want %q", got, want)
 			}
 			if !slices.Equal(parent, original) {
 				t.Errorf("parent environment = %q, want %q", parent, original)
+			}
+
+			values := make(map[string]string, len(got))
+			for _, setting := range got {
+				name, value, _ := strings.Cut(setting, "=")
+				values[name] = value
+			}
+			cfg, err := config.Load(func(name string) (string, bool) {
+				value, ok := values[name]
+				return value, ok
+			})
+			if err != nil {
+				t.Fatalf("load launcher configuration: %v", err)
+			}
+			if cfg.DatabaseURL != databaseURL || cfg.DirectDatabaseURL != "" {
+				t.Errorf("launcher database configuration = request %q, direct %q, want only request %q",
+					cfg.DatabaseURL, cfg.DirectDatabaseURL, databaseURL)
 			}
 		})
 	}
