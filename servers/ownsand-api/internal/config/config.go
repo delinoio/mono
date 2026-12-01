@@ -574,9 +574,17 @@ func validSTUNURL(u string) bool {
 		return false
 	}
 	uri, err := pionstun.ParseURI(u)
+	if err != nil || uri.Scheme != pionstun.SchemeTypeSTUN {
+		return false
+	}
+	// Pion strips the brackets when it splits the host and port. RFC 7064
+	// uses RFC 3986 host syntax, where brackets enclose an IPv6 literal and
+	// the literal has no zone identifier.
+	if strings.HasPrefix(u, "stun:[") != strings.ContainsRune(uri.Host, ':') || strings.ContainsRune(uri.Host, '%') {
+		return false
+	}
 	// Pion parses the port with strconv.Atoi, so it also accepts -1, 0 and
 	// 65536. None of them is a UDP port that a STUN server can listen on. A
 	// URL without a port has already been rewritten to the default port.
-	return err == nil && uri.Scheme == pionstun.SchemeTypeSTUN && uri.Host != "" &&
-		uri.Port >= 1 && uri.Port <= 65535
+	return listenaddr.ValidHost(uri.Host) && uri.Port >= 1 && uri.Port <= 65535
 }
