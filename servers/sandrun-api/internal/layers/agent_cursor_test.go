@@ -364,26 +364,25 @@ func TestCursorClaimDuringProfileDeletionRetriesRelease(t *testing.T) {
 				}
 				w.env.Stop()
 				w.cursor.FailClaimCalls(false)
-				// Reacquire the lease on the same app and hub, which held
-				// the earlier cleanup entry in memory.
-				ctx, cancel := context.WithCancel(t.Context())
-				done := make(chan struct{})
-				go func() {
-					defer close(done)
-					w.env.App.Run(ctx)
-				}()
-				t.Cleanup(func() { cancel(); <-done })
-				eventually(t, "a new lease", w.env.App.Lease.Held)
-				w.l.Agents.Poll(t.Context())
-				if attempts := w.cursor.ReleaseAttempts(id); attempts != 2 {
-					t.Fatalf("release attempts after lease turnover = %d, want 2", attempts)
+				timing.PollInterval = 200 * time.Millisecond
+				var layer layers.Layers
+				replica := w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{
+					OwnSand: w.fake, AgentTiming: timing, Cursor: cursor.Options{BaseURL: w.cursor.Server.URL},
+				}, &layer))
+				eventually(t, "the replica to recover and release the old claim", func() bool {
+					return replica.App.Lease.Held() && w.cursor.Released(id) == 1 && pendingAdmissions(t, replica, w.org.ID) == 0
+				})
+				if attempts := w.cursor.ReleaseAttempts(id); attempts != 3 {
+					t.Fatalf("release attempts after lease turnover = %d, want 3", attempts)
 				}
-				if _, held := w.cursor.Claim(id); !held {
-					t.Fatal("the new lease released the old claim")
+				if _, held := w.cursor.Claim(id); held {
+					t.Fatal("the old vendor claim is still active")
 				}
 				w.assertNoRequestsOrClaims(t)
-				w.assertAdmissionCredential(t, sandrunv1.AgentCredential_AGENT_CREDENTIAL_SERVICE_ACCOUNT_API_KEY, cursorKey)
-				t.Log("The same app reacquired the lease. Two failures occurred under the original lease, and the new lease sent no release.")
+				if err := deleteIntegration(replica); err != nil {
+					t.Fatalf("delete the integration after recovery: %v", err)
+				}
+				t.Log("A new instance released the unused claim and removed its pending marker after the profile was deleted.")
 				return
 			}
 
@@ -885,7 +884,7 @@ func TestCursorRetiresUnrecoverableStartBeforeRetry(t *testing.T) {
 					DROP TRIGGER clear_github_jit_reservation ON github_runners;
 					DROP FUNCTION clear_github_jit_reservation();
 					ALTER TABLE github_runners DROP COLUMN jit_not_attempted;
-					DELETE FROM goose_db_version WHERE version_id IN (17, 18, 19, 20, 21);`); err != nil {
+					DELETE FROM goose_db_version WHERE version_id IN (17, 18, 19, 20, 21, 22);`); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := w.env.DB.Pool.Exec(t.Context(), `
@@ -1831,8 +1830,8 @@ func TestCursorWatchStopCancelsAdmission(t *testing.T) {
 		_, attempts, _ := fake.WatchCalls()
 		return fake.Streams() == 1 && len(attempts) > 0
 	})
-	owner := w.env.User(w.org.Owner)
-	if _, err := owner.Organization.DeleteOrganization(t.Context(), connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: w.org.ID})); err != nil {
+	err := deleteSandRunOrg(t.Context(), w.env, w.org)
+	if err != nil && connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatal(err)
 	}
 	eventually(t, "cancellation of the claim and stream", func() bool {
@@ -1848,6 +1847,14 @@ func TestCursorWatchStopCancelsAdmission(t *testing.T) {
 		t.Fatalf("claim attempts = %q; queued work survived watcher stop", attempts)
 	}
 	w.assertNoRequestsOrClaims(t)
+	if err != nil {
+		eventually(t, "the canceled admission to settle", func() bool {
+			return pendingAdmissions(t, w.env, w.org.ID) == 0
+		})
+		if err := deleteSandRunOrg(t.Context(), w.env, w.org); err != nil {
+			t.Fatalf("retry organization deletion after claim recovery: %v", err)
+		}
+	}
 	t.Log("DeleteOrganization completed, the fake observed cancellation of the claim and stream, and no queued claim started")
 }
 

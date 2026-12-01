@@ -246,8 +246,16 @@ func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch, admissions *a
 func (v *Vendor) admit(ctx context.Context, w *agent.Watch, c *vendorhttp.Client, r PendingRequest) {
 	err := w.Admit(ctx, agent.Demand{
 		VendorRequestID: r.ID, Marker: strconv.FormatInt(r.CreatedAtMs, 10), Scope: w.In.PoolName,
-		Claim: func(ctx context.Context, workerID string) error {
-			err := c.Do(ctx, "claim", http.MethodPost, "/v0/private-workers/claim", nil, map[string]any{"id": r.ID, "workerId": workerID}, nil)
+		Claim: func(ctx context.Context, in integration.Integration, workerID string) error {
+			client := c
+			if in.ID != w.In.ID {
+				var err error
+				client, err = v.api(ctx, in)
+				if err != nil {
+					return err
+				}
+			}
+			err := client.Do(ctx, "claim", http.MethodPost, "/v0/private-workers/claim", nil, map[string]any{"id": r.ID, "workerId": workerID}, nil)
 			if vendorhttp.Status(err) == http.StatusConflict {
 				// Another worker or controller holds the request (or SandRun's
 				// earlier attempt committed; see the contract's gaps).
@@ -259,6 +267,32 @@ func (v *Vendor) admit(ctx context.Context, w *agent.Watch, c *vendorhttp.Client
 	if err != nil && ctx.Err() == nil {
 		w.Logger.WarnContext(ctx, "agent_admit_failed", slog.String("vendor_request_id", r.ID), slog.Any("error", err))
 	}
+}
+
+// ObserveAdmission uses Cursor's session token endpoint to check the exact
+// request and worker binding. A pending list or the absence of a connected
+// worker cannot confirm that binding. SandRun discards the returned token.
+func (v *Vendor) ObserveAdmission(ctx context.Context, in integration.Integration, cl *agent.Claim) (agent.AdmissionOwner, error) {
+	c, err := v.api(ctx, in)
+	if err != nil {
+		return agent.AdmissionUnknown, err
+	}
+	var binding struct {
+		ID       string `json:"id"`
+		WorkerID string `json:"workerId"`
+	}
+	err = c.Do(ctx, "observe_claim", http.MethodPost, "/v0/private-workers/tokens", nil,
+		map[string]string{"id": cl.VendorRequestID, "workerId": cl.WorkerID}, &binding)
+	if vendorhttp.Status(err) == http.StatusNotFound {
+		return agent.AdmissionNotOurs, nil
+	}
+	if err != nil {
+		return agent.AdmissionUnknown, err
+	}
+	if binding.ID != cl.VendorRequestID || binding.WorkerID != cl.WorkerID {
+		return agent.AdmissionUnknown, errors.New("CURSOR observe_claim: invalid claim binding")
+	}
+	return agent.AdmissionOurs, nil
 }
 
 type workerStatus struct {

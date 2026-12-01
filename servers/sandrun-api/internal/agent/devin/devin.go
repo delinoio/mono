@@ -309,8 +309,16 @@ func (v *Vendor) handle(ctx context.Context, w *agent.Watch, c *vendorhttp.Clien
 		err = v.handleClaim(ctx, w, c, outpost, typ == "DELETED", e)
 	case e.Status.Phase == "pending":
 		err = w.Admit(ctx, agent.Demand{VendorRequestID: sid, Marker: e.marker(), Scope: outpost,
-			Claim: func(ctx context.Context, acceptorID string) error {
-				err := c.Do(ctx, "claim", http.MethodPost, "/opbeta/outposts/devins/"+url.PathEscape(sid)+"/claim", nil, map[string]string{"acceptor_id": acceptorID}, nil)
+			Claim: func(ctx context.Context, in integration.Integration, acceptorID string) error {
+				client := c
+				if in.ID != w.In.ID {
+					var err error
+					client, err = v.api(ctx, in)
+					if err != nil {
+						return err
+					}
+				}
+				err := client.Do(ctx, "claim", http.MethodPost, "/opbeta/outposts/devins/"+url.PathEscape(sid)+"/claim", nil, map[string]string{"acceptor_id": acceptorID}, nil)
 				if vendorhttp.Status(err) == http.StatusConflict {
 					return agent.ErrClaimTaken
 				}
@@ -392,6 +400,25 @@ func (v *Vendor) queuedClaimOwnership(ctx context.Context, c *vendorhttp.Client,
 		return agent.ClaimOwnershipLost, nil
 	}
 	return agent.ClaimOwnershipHeld, nil
+}
+
+// ObserveAdmission checks the current acceptor of the exact session.
+func (v *Vendor) ObserveAdmission(ctx context.Context, in integration.Integration, cl *agent.Claim) (agent.AdmissionOwner, error) {
+	c, err := v.api(ctx, in)
+	if err != nil {
+		return agent.AdmissionUnknown, err
+	}
+	e, err := v.entry(ctx, c, cl.VendorRequestID)
+	if vendorhttp.Status(err) == http.StatusNotFound {
+		return agent.AdmissionNotOurs, nil
+	}
+	if err != nil {
+		return agent.AdmissionUnknown, err
+	}
+	if e.Status.AcceptorID == cl.WorkerID {
+		return agent.AdmissionOurs, nil
+	}
+	return agent.AdmissionNotOurs, nil
 }
 
 // CheckStarted reads the claims' queue entries: an entry that SandRun's

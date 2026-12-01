@@ -182,6 +182,23 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		f.claimsN[body.ID]++
 		f.broadcastLocked("claimed", map[string]string{"id": body.ID})
 		writeJSON(w, http.StatusOK, map[string]string{"id": body.ID, "workerId": body.WorkerID})
+	case r.Method == http.MethodPost && path == "/v0/private-workers/tokens":
+		var body struct {
+			ID       string `json:"id"`
+			WorkerID string `json:"workerId"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ID == "" || body.WorkerID == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+			return
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		claim, ok := f.claims[body.ID]
+		if !ok || claim.workerID != body.WorkerID {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no matching claim"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"id": body.ID, "workerId": body.WorkerID, "token": "unused-test-token"})
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/v0/private-workers/claims/"):
 		rest := strings.TrimPrefix(path, "/v0/private-workers/claims/")
 		id, action, _ := strings.Cut(rest, "/")
