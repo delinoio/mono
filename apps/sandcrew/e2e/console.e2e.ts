@@ -2006,12 +2006,17 @@ describe("settings", () => {
       await screen.getByRole("combobox", "Kind").tap();
       await screen.getByRole("option", "Codex auth.json").tap();
 
-      const selectFile = (mode: "oversized" | "unreadable" | "pending") =>
+      const selectFile = (
+        mode: "oversized" | "unreadable" | "malformed" | "pending",
+      ) =>
         browser.evaluate((selection) => {
           const input =
             document.querySelector<HTMLInputElement>("#codex-auth-json")!;
-          const json = selection === "oversized" ? "{}".padEnd(65_537) : "{}";
-          const file = new File([json], "fixture.json", {
+          const parts =
+            selection === "malformed"
+              ? ['{"account":"', new Uint8Array([0xff]), '"}']
+              : [selection === "oversized" ? "{}".padEnd(65_537) : "{}"];
+          const file = new File(parts, "fixture.json", {
             type: "application/json",
           });
           const read = file.arrayBuffer.bind(file);
@@ -2055,6 +2060,13 @@ describe("settings", () => {
       await save.tap();
       await expect(unreadable).toBeVisible();
       await app.screenshot(`codex-read-error-${scope}`);
+
+      await selectFile("malformed");
+      await expect(screen.getByText("Selected: fixture.json")).toBeVisible();
+      await save.tap();
+      const invalidJson = screen.getByText("The file is not valid JSON.");
+      await expect(invalidJson).toBeVisible();
+      await app.screenshot(`codex-invalid-utf8-${scope}`);
 
       await selectFile("pending");
       await save.tap();
