@@ -719,7 +719,7 @@ func TestOpenCancelAfterTakingOutboundSlot(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	request := openCommitContext{Context: ctx, beforeErr: func() {
-		// The slot marks the last checkpoint, after provisional admission.
+		// The slot marks the checkpoint after provisional admission.
 		if len(c.slots) == 1 {
 			if c.StreamCount() != 1 || perGrantCount(c, "grant") != 1 {
 				t.Fatal("expected a provisional stream when checking the outbound slot")
@@ -758,6 +758,70 @@ func TestOpenCancelAfterTakingOutboundSlot(t *testing.T) {
 	c.sent(final)
 	if c.pendingFinals != 0 || perGrantCount(c, "grant") != 0 {
 		t.Fatal("the final frame retained its admission slots after being sent")
+	}
+}
+
+func TestOpenCancelBeforeQueueInsertion(t *testing.T) {
+	limits := testLimits
+	limits.MaxStreamsPerConn = 1
+	limits.MaxStreamsPerGrant = 1
+	c := NewConn(t.Context(), "device", 1, limits)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	locked := make(chan struct{})
+	held := false
+	request := openCommitContext{Context: ctx, beforeErr: func() {
+		if !held && len(c.slots) == 1 {
+			held = true
+			// Give the test control of the enqueue mutex before the first
+			// queue context check returns.
+			c.mu.Lock()
+			select {
+			case locked <- struct{}{}:
+			case <-ctx.Done():
+				c.mu.Unlock()
+			}
+		}
+	}}
+	result := make(chan openResult, 1)
+	go func() {
+		s, err := c.Open(request, "grant", "sandbox")
+		result <- openResult{s, err}
+	}()
+	select {
+	case <-locked:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Open did not reach the first enqueue context check")
+	}
+	unlock := sync.OnceFunc(c.mu.Unlock)
+	defer unlock()
+	waitRelayGoroutine(t, 2*time.Second, "Open blocked on the enqueue mutex", func(stack string) bool {
+		header, _, _ := strings.Cut(stack, "\n")
+		return strings.Contains(header, "[sync.Mutex.Lock") &&
+			strings.Contains(stack, "(*Conn).enqueueFrame(") &&
+			strings.Contains(stack, "TestOpenCancelBeforeQueueInsertion")
+	})
+	cancel()
+	unlock()
+	if r := waitOpen(t, result, time.Second); r.s != nil || !errors.Is(r.err, context.Canceled) {
+		t.Fatalf("Open = %v, %v, want nil, context.Canceled", r.s, r.err)
+	}
+	if c.StreamCount() != 0 || perGrantCount(c, "grant") != 0 || c.pendingFinals != 0 ||
+		len(c.openGate) != 0 || len(c.slots) != 0 || len(c.out) != 0 {
+		t.Fatal("canceled Open retained admission state or queued a frame")
+	}
+
+	nextCtx, stop := context.WithTimeout(t.Context(), time.Second)
+	defer stop()
+	s, err := c.Open(nextCtx, "grant", "sandbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.ID != 2 {
+		t.Fatalf("stream ID = %d, want 2 after discarding provisional stream 1", s.ID)
+	}
+	if f, ok := tryTakeOut(c); !ok || f.GetRelayStreamOpen() == nil || f.GetStreamId() != s.ID {
+		t.Fatalf("queued frame = %v, want stream %d open", f, s.ID)
 	}
 }
 
@@ -837,6 +901,14 @@ func TestOpenReturnsWhenConnectionClosesWhileWaitingForGate(t *testing.T) {
 // not have reached the wait yet, or it may never get there.
 func waitCreditWait(t *testing.T, creator string, within time.Duration) {
 	t.Helper()
+	waitRelayGoroutine(t, within, "send of "+creator+" blocked on credit", func(stack string) bool {
+		return strings.Contains(stack, "(*SendWindow).Consume") &&
+			strings.Contains(stack, "(*Stream).SendMetered") && strings.Contains(stack, creator)
+	})
+}
+
+func waitRelayGoroutine(t *testing.T, within time.Duration, description string, matches func(string) bool) {
+	t.Helper()
 	deadline := time.Now().Add(within)
 	for {
 		buf := make([]byte, 1<<16)
@@ -849,13 +921,12 @@ func waitCreditWait(t *testing.T, creator string, within time.Duration) {
 			buf = make([]byte, 2*len(buf))
 		}
 		for _, g := range strings.Split(string(buf), "\n\n") {
-			if strings.Contains(g, "(*SendWindow).Consume") && strings.Contains(g, "(*Stream).SendMetered") &&
-				strings.Contains(g, creator) {
+			if matches(g) {
 				return
 			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("no send of %s reached its credit wait within %v", creator, within)
+			t.Fatalf("did not observe %s within %v", description, within)
 		}
 		time.Sleep(time.Millisecond)
 	}
