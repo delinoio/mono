@@ -322,17 +322,21 @@ func (h *Hub) OnClose(fn func(*Conn)) {
 // previous channel of the device, whose later events no longer change the
 // device state. Register waits for an IfNoChannel call of the same device
 // that is running, so a new channel is never registered between the check
-// and the write of that call.
+// and the write of that call. It returns nil if the parent context ends
+// before registration.
 func (h *Hub) Register(parent context.Context, deviceID, orgID string) *Conn {
 	unlock := h.lockDevice(deviceID)
 	defer unlock()
-	return h.register(parent, deviceID, orgID)
+	c, _ := h.register(parent, deviceID, orgID)
+	return c
 }
 
 // RegisterAdmitted registers a new current channel like Register, but only
 // when admit runs its argument. It takes the device fence first and calls
 // admit with the fence held; admit decides whether to run the registration
-// (it returns false when it refused) and RegisterAdmitted returns nil then.
+// (it returns false when it refuses) and RegisterAdmitted returns nil, nil
+// then. If the parent context ends before registration, it returns the
+// context error and leaves the current channel open.
 // The registration runs inside admit, so admit can make the ownership
 // check and the registration one step under its own lock (the lease's
 // ownership lock). Because the fence is taken before admit, that lock is
@@ -343,39 +347,49 @@ func (h *Hub) Register(parent context.Context, deviceID, orgID string) *Conn {
 //
 // Lock order: the device fence, then the lock of admit, then the hub lock.
 // admit and the function it runs must not take a fence.
-func (h *Hub) RegisterAdmitted(parent context.Context, deviceID, orgID string, admit func(register func()) bool) *Conn {
+func (h *Hub) RegisterAdmitted(parent context.Context, deviceID, orgID string, admit func(register func()) bool) (*Conn, error) {
 	unlock := h.lockDevice(deviceID)
 	defer unlock()
-	var c *Conn
-	if !admit(func() { c = h.register(parent, deviceID, orgID) }) {
-		return nil
+	if err := parent.Err(); err != nil {
+		return nil, err
 	}
-	return c
+	var c *Conn
+	var err error
+	if !admit(func() { c, err = h.register(parent, deviceID, orgID) }) {
+		return nil, parent.Err()
+	}
+	return c, err
 }
 
 // register adds the channel. The caller holds the device fence.
-func (h *Hub) register(parent context.Context, deviceID, orgID string) *Conn {
+func (h *Hub) register(parent context.Context, deviceID, orgID string) (*Conn, error) {
 	ctx, cancel := context.WithCancelCause(parent)
 	// crypto/rand does not fail on supported platforms.
 	id, err := uuidv7.NewString()
 	if err != nil {
 		panic(err)
 	}
-	h.mu.Lock()
-	h.gen++
 	c := &Conn{
-		DeviceID: deviceID, OrganizationID: orgID, Generation: h.gen, ID: id,
+		DeviceID: deviceID, OrganizationID: orgID, ID: id,
 		out: make(chan *ownsandv1.AgentEnvelope, outboundQueue), occupied: make(chan struct{}, outboundQueue),
 		ctx: ctx, cancel: cancel,
 		queueFullWait: h.QueueFullWait, updateLock: make(chan struct{}, 1), configLock: make(chan struct{}, 1),
 	}
+	h.mu.Lock()
+	if err := parent.Err(); err != nil {
+		h.mu.Unlock()
+		cancel(err)
+		return nil, err
+	}
+	h.gen++
+	c.Generation = h.gen
 	old := h.conns[deviceID]
 	h.conns[deviceID] = c
 	h.mu.Unlock()
 	if old != nil {
 		old.Close(errors.New("replaced by a newer agent channel"))
 	}
-	return c
+	return c, nil
 }
 
 // Unregister removes c and reports whether it was the current channel of

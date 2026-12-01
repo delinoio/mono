@@ -343,7 +343,11 @@ func TestRegisterAdmittedWaitsForFenceOutsideOwnershipLock(t *testing.T) {
 	registrarDone = make(chan struct{})
 	go func() {
 		defer close(registrarDone)
-		registered <- h.RegisterAdmitted(context.Background(), "dev", "org", own.admit)
+		c, err := h.RegisterAdmitted(context.Background(), "dev", "org", own.admit)
+		if err != nil {
+			t.Errorf("register channel: %v", err)
+		}
+		registered <- c
 	}()
 
 	// The admission waits for the fence; the ownership lock stays free for
@@ -391,8 +395,8 @@ func TestRegisterAdmittedWaitsForFenceOutsideOwnershipLock(t *testing.T) {
 func TestRegisterAdmittedRefusedLeavesHubUnchanged(t *testing.T) {
 	h := New()
 	old := h.Register(context.Background(), "dev", "org")
-	if c := h.RegisterAdmitted(context.Background(), "dev", "org", func(func()) bool { return false }); c != nil {
-		t.Fatalf("a refused admission returned a channel: %v", c)
+	if c, err := h.RegisterAdmitted(context.Background(), "dev", "org", func(func()) bool { return false }); c != nil || err != nil {
+		t.Fatalf("a refused admission returned channel %v, error %v", c, err)
 	}
 	if h.Get("dev") != old || old.Context().Err() != nil {
 		t.Fatal("a refused admission changed the registered channel")
@@ -402,6 +406,65 @@ func TestRegisterAdmittedRefusedLeavesHubUnchanged(t *testing.T) {
 	}
 	if !h.IfNoChannel("other", func() {}) {
 		t.Fatal("the fence of another device is blocked")
+	}
+}
+
+func TestRegisterAdmittedCanceledBehindFenceKeepsCurrentChannel(t *testing.T) {
+	t.Parallel()
+	h := New()
+	old := h.Register(t.Context(), "dev", "org")
+	release := sync.OnceFunc(h.lockDevice("dev"))
+	t.Cleanup(release)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	type registration struct {
+		conn     *Conn
+		err      error
+		admitted bool
+	}
+	result := make(chan registration, 1)
+	go func() {
+		var admitted bool
+		c, err := h.RegisterAdmitted(ctx, "dev", "org", func(register func()) bool {
+			admitted = true
+			register()
+			return true
+		})
+		result <- registration{c, err, admitted}
+	}()
+	deadline := time.After(5 * time.Second)
+	for {
+		h.mu.Lock()
+		waiting := h.fences["dev"].refs == 2
+		h.mu.Unlock()
+		if waiting {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("the replacement did not wait for the device fence")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	cancel()
+	release()
+	select {
+	case got := <-result:
+		if got.admitted || got.conn != nil || !errors.Is(got.err, context.Canceled) {
+			t.Fatalf("canceled registration reached lease admission: %t, channel: %v, error: %v", got.admitted, got.conn, got.err)
+		}
+	case <-deadline:
+		t.Fatal("the canceled admission did not return")
+	}
+	if h.Get("dev") != old || old.Context().Err() != nil {
+		t.Fatal("canceled admission changed the current channel")
+	}
+	current, err := h.RegisterAdmitted(t.Context(), "dev", "org", func(register func()) bool {
+		register()
+		return true
+	})
+	if err != nil || current == nil || h.Get("dev") != current || old.Context().Err() == nil {
+		t.Fatalf("live admission failed to replace the current channel: %v", err)
 	}
 }
 

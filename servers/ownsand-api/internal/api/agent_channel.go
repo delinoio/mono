@@ -206,12 +206,15 @@ func (h AgentHandler) Channel(ctx context.Context, stream *connect.BidiStream[ow
 	// event processor only dispatches events after the baseline. The agent
 	// reconnects through its backoff until the baseline exists.
 	var period *lease.Period
-	conn := h.Hub.RegisterAdmitted(ctx, p.ID, p.OrganizationID, func(register func()) bool {
+	conn, err := h.Hub.RegisterAdmitted(ctx, p.ID, p.OrganizationID, func(register func()) bool {
 		return h.admitChannel(func(current *lease.Period) {
 			period = current
 			register()
 		})
 	})
+	if err != nil {
+		return h.internal(ctx, "agent channel admission", err)
+	}
 	if conn == nil {
 		return errUnavailable("this instance does not accept agent channels now")
 	}
