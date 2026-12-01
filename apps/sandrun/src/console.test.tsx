@@ -6493,7 +6493,7 @@ describe("audit", () => {
     ]);
     expect(within(rows[0]!).getByTitle(MOCK_IDS.queuedDev)).toBeTruthy();
     expect(within(rows[1]!).getByTitle(MOCK_IDS.devSessionOther)).toBeTruthy();
-    expect(within(rows[2]!).getByTitle(MOCK_IDS.acme)).toBeTruthy();
+    expect(within(rows[2]!).getByTitle(MOCK_IDS.ownsandAcmeLink)).toBeTruthy();
   });
 
   test("shows a request cancellation before the seeded audit events", async () => {
@@ -6541,7 +6541,10 @@ describe("audit", () => {
       pageToken: second.nextPageToken,
     });
     expect(third.events).toMatchObject([
-      { action: AuditAction.OWNSAND_LINK_SET, targetId: MOCK_IDS.acme },
+      {
+        action: AuditAction.OWNSAND_LINK_SET,
+        targetId: MOCK_IDS.ownsandAcmeLink,
+      },
     ]);
     expect([...first.events, ...second.events, ...third.events]).toEqual(
       all.events,

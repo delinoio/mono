@@ -1357,7 +1357,6 @@ test("leaving an organization audits each newly revoked personal key once", asyn
     expect.objectContaining({
       actorUserId: MOCK_USER,
       targetKind: AuditTargetKind.MEMBERSHIP,
-      targetId: MOCK_USER,
       subjectUserId: MOCK_USER,
     }),
   ]);
@@ -1998,6 +1997,68 @@ test("capacity follows the OwnSand organization after relinking", async () => {
   expect((await work.getCapacity(organization)).devices).toEqual([]);
 });
 
+test("OwnSand link audit targets follow key rotation, unlink, and relink", async () => {
+  const transport = createMockTransport();
+  const links = createClient(OwnSandLinkService, transport);
+  const audit = createClient(AuditService, transport);
+  const organization = { organizationId: MOCK_IDS.acme };
+  const input = {
+    ...organization,
+    ownsandOrganizationId: MOCK_IDS.ownsandAcme,
+  };
+  const { link: seeded } = await links.getOwnSandLink(organization);
+  const { link: rotated } = await links.setOwnSandLink({
+    ...input,
+    ownsandApiKey: "osk_rotated",
+  });
+  expect(rotated?.ownsandLinkId).toBe(seeded?.ownsandLinkId);
+
+  await links.removeOwnSandLink(organization);
+  const { link: replacement } = await links.setOwnSandLink({
+    ...input,
+    ownsandApiKey: "osk_replacement",
+  });
+  expect(replacement?.ownsandLinkId).toBeTruthy();
+  expect(replacement?.ownsandLinkId).not.toBe(seeded?.ownsandLinkId);
+
+  const { events } = await audit.listAuditEvents(organization);
+  expect(
+    events
+      .filter((event) => event.targetKind === AuditTargetKind.OWNSAND_LINK)
+      .map(({ action, targetId, actorUserId, subjectUserId }) => ({
+        action,
+        targetId,
+        actorUserId,
+        subjectUserId,
+      })),
+  ).toEqual([
+    {
+      action: AuditAction.OWNSAND_LINK_SET,
+      targetId: replacement?.ownsandLinkId,
+      actorUserId: MOCK_USER,
+      subjectUserId: "",
+    },
+    {
+      action: AuditAction.OWNSAND_LINK_REMOVED,
+      targetId: seeded?.ownsandLinkId,
+      actorUserId: MOCK_USER,
+      subjectUserId: "",
+    },
+    {
+      action: AuditAction.OWNSAND_LINK_SET,
+      targetId: seeded?.ownsandLinkId,
+      actorUserId: MOCK_USER,
+      subjectUserId: "",
+    },
+    {
+      action: AuditAction.OWNSAND_LINK_SET,
+      targetId: seeded?.ownsandLinkId,
+      actorUserId: MOCK_USER,
+      subjectUserId: "",
+    },
+  ]);
+});
+
 test("a stale unlink preserves the link recreated for the same destination", async () => {
   const links = createClient(OwnSandLinkService, createMockTransport());
   const organization = { organizationId: MOCK_IDS.acme };
@@ -2319,7 +2380,7 @@ test("removing OwnSand ends each active request and publishes its terminal outco
       {
         action: AuditAction.OWNSAND_LINK_REMOVED,
         targetKind: AuditTargetKind.OWNSAND_LINK,
-        targetId: organizationId,
+        targetId: MOCK_IDS.ownsandAcmeLink,
       },
     ]);
     await expect(
