@@ -62,6 +62,7 @@ import type {
 } from "@delino/ownsand-protos/v1/snapshot_pb";
 import {
   createMockTransport as createBaseMock,
+  MOCK_BILLING_ACCOUNTS,
   MOCK_IDS,
   MOCK_USER,
   MockBillingState,
@@ -170,7 +171,24 @@ function holdRequest(key: string) {
 
 function billingLinkRefreshTransport(relink: boolean): Transport {
   const organizationId = MOCK_IDS.acme;
+  const accountCollision =
+    sessionStorage.getItem("ownsand-e2e-link-account-collision") === "true";
   const base = createBaseMock({
+    linkableBillingAccounts: accountCollision
+      ? [
+          ...MOCK_BILLING_ACCOUNTS.map((account) => ({
+            ...account,
+            name: "Shared credits",
+            role: BillingAccountRole.OWNER,
+          })),
+          {
+            ...MOCK_BILLING_ACCOUNTS[0],
+            billingAccountId: "0193a000-0000-7000-8000-0000000000e3",
+            name: "Shared credits",
+            role: BillingAccountRole.ADMIN,
+          },
+        ]
+      : undefined,
     billing: {
       [organizationId]: relink
         ? MockBillingState.Suspended
@@ -217,6 +235,23 @@ function billingLinkRefreshTransport(relink: boolean): Transport {
           "ownsand-e2e-link-status-reads",
           String(++statusReads),
         );
+        return response;
+      }
+      if (method.name === "GetOrganization") {
+        const response = await base.unary(method, ...args);
+        const { organization } = response.message as GetOrganizationResponse;
+        if (
+          organization?.organizationId === organizationId &&
+          sessionStorage.getItem("ownsand-e2e-billing-role") === "admin"
+        ) {
+          return {
+            ...response,
+            message: {
+              ...response.message,
+              organization: { ...organization, callerRole: Role.ADMIN },
+            },
+          };
+        }
         return response;
       }
       if (method.name === "UnlinkBillingAccount") {
