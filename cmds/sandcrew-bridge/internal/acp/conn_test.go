@@ -4,6 +4,7 @@ package acp
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -217,6 +218,94 @@ func TestConn(t *testing.T) {
 func jsonText(v any) string {
 	data, _ := json.Marshal(v)
 	return string(data)
+}
+
+type cancelOnDone struct {
+	context.Context
+	cancel context.CancelFunc
+}
+
+func (c cancelOnDone) Done() <-chan struct{} {
+	c.cancel()
+	return c.Context.Done()
+}
+
+func TestSendsCanceledDuringWriterHandoff(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		agentOut, connIn := io.Pipe()
+		defer connIn.Close()
+		var wire bytes.Buffer
+		conn := NewConn(agentOut, &wire, &recordingHandler{})
+		defer conn.Close()
+		synctest.Wait()
+
+		// Cancel after the initial context check while the writer is ready
+		// to receive. Repeat to exercise both ready cases in the select.
+		for range 32 {
+			ctx, cancel := context.WithCancel(t.Context())
+			if err := conn.Call(cancelOnDone{ctx, cancel}, MethodSessionSetMode, nil, nil); !errors.Is(err, context.Canceled) {
+				t.Errorf("Call() = %v, want context.Canceled", err)
+			}
+			ctx, cancel = context.WithCancel(t.Context())
+			if err := conn.Notify(cancelOnDone{ctx, cancel}, MethodSessionCancel, nil); !errors.Is(err, context.Canceled) {
+				t.Errorf("Notify() = %v, want context.Canceled", err)
+			}
+			synctest.Wait()
+		}
+		if err := conn.Notify(t.Context(), "follow-up", nil); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := wire.String(), `{"jsonrpc":"2.0","method":"follow-up","params":null}`+"\n"; got != want {
+			t.Errorf("wire messages = %q, want %q", got, want)
+		}
+	})
+}
+
+func TestCallDiscardsReplyBufferedAfterCancellation(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		agentOut, connIn := io.Pipe()
+		connOut, agentIn := io.Pipe()
+		defer connIn.Close()
+		defer connOut.Close()
+		handler := &recordingHandler{}
+		conn := NewConn(agentOut, agentIn, handler)
+		defer conn.Close()
+		fromConn := bufio.NewReader(connOut)
+
+		for range 32 {
+			ctx, cancel := context.WithCancel(t.Context())
+			sent, release := make(chan struct{}), make(chan struct{})
+			returned := make(chan error, 1)
+			result := "unchanged"
+			go func() {
+				returned <- conn.CallSent(ctx, MethodSessionPrompt, nil, &result, func() {
+					close(sent)
+					<-release
+				})
+			}()
+			request, err := fromConn.ReadBytes('\n')
+			var msg message
+			if err != nil || json.Unmarshal(request, &msg) != nil || len(msg.ID) == 0 {
+				cancel()
+				close(release)
+				t.Fatalf("invalid request %q: %v", request, err)
+			}
+			<-sent
+			cancel()
+			_, err = fmt.Fprintf(connIn, `{"jsonrpc":"2.0","id":%s,"result":"late"}`+"\n", msg.ID)
+			synctest.Wait()
+			close(release)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := <-returned; !errors.Is(err, context.Canceled) || result != "unchanged" {
+				t.Errorf("canceled CallSent() = %v, result = %q", err, result)
+			}
+		}
+		handler.checkMalformed(t)
+	})
 }
 
 func TestBlockedWritesEndWithTheContext(t *testing.T) {
@@ -471,9 +560,18 @@ func (w heldWriteResult) Write(data []byte) (int, error) {
 	return n, err
 }
 
-func TestCallKeepsResponseWhenEOFWinsWriteCompletion(t *testing.T) {
+func TestCallResponseWhenEOFWinsWriteCompletion(t *testing.T) {
 	t.Parallel()
+	t.Run("live caller", func(t *testing.T) {
+		checkCallResponseWhenEOFWinsWriteCompletion(t, false)
+	})
+	t.Run("canceled caller", func(t *testing.T) {
+		checkCallResponseWhenEOFWinsWriteCompletion(t, true)
+	})
+}
 
+func checkCallResponseWhenEOFWinsWriteCompletion(t *testing.T, cancelBeforeDecode bool) {
+	t.Helper()
 	reader, agentOut := net.Pipe()
 	writer, agentIn := net.Pipe()
 	defer reader.Close()
@@ -494,7 +592,16 @@ func TestCallKeepsResponseWhenEOFWinsWriteCompletion(t *testing.T) {
 
 	var result PromptResponse
 	returned := make(chan error, 1)
-	go func() { returned <- conn.Call(t.Context(), MethodSessionPrompt, nil, &result) }()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		returned <- conn.CallSent(ctx, MethodSessionPrompt, nil, &result, func() {
+			// EOF has already ended the wait for the held write.
+			if cancelBeforeDecode {
+				cancel()
+			}
+		})
+	}()
 	request, err := bufio.NewReader(agentIn).ReadBytes('\n')
 	if err != nil {
 		t.Fatal(err)
@@ -509,8 +616,12 @@ func TestCallKeepsResponseWhenEOFWinsWriteCompletion(t *testing.T) {
 	agentOut.Close()
 	select {
 	case err := <-returned:
-		if err != nil || result.StopReason != "end_turn" {
-			t.Fatalf("Call result = %+v, error = %v", result, err)
+		if cancelBeforeDecode {
+			if !errors.Is(err, context.Canceled) || result.StopReason != "" {
+				t.Fatalf("canceled CallSent() = %v, result = %+v", err, result)
+			}
+		} else if err != nil || result.StopReason != "end_turn" {
+			t.Fatalf("CallSent() = %v, result = %+v", err, result)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Call did not return after EOF")

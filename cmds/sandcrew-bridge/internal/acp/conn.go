@@ -86,7 +86,10 @@ type response struct {
 	err    error
 }
 
-func (r response) decode(method string, result any) error {
+func (r response) decode(ctx context.Context, method string, result any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if r.err != nil {
 		return r.err
 	}
@@ -100,8 +103,10 @@ func (r response) decode(method string, result any) error {
 
 // outgoing is one message for the writer goroutine.
 type outgoing struct {
-	data    []byte
-	written chan struct{}
+	ctx       context.Context
+	data      []byte
+	admission chan error
+	written   chan struct{}
 }
 
 // Conn is one JSON-RPC connection.
@@ -169,7 +174,7 @@ func (c *Conn) Err() error {
 // Call sends a request and waits for its response. When ctx ends first,
 // also while the request waits to be written, Call returns the context
 // error. It ignores the first valid late reply to a retained ID that was
-// handed to the writer.
+// accepted by the writer.
 func (c *Conn) Call(ctx context.Context, method string, params any, result any) error {
 	return c.CallSent(ctx, method, params, result, nil)
 }
@@ -201,16 +206,16 @@ func (c *Conn) CallSent(ctx context.Context, method string, params any, result a
 		c.forget(id, false)
 		return err
 	}
-	handedOff, err := c.send(ctx, message{JSONRPC: "2.0", ID: json.RawMessage(id), Method: method, Params: raw})
+	admitted, err := c.send(ctx, message{JSONRPC: "2.0", ID: json.RawMessage(id), Method: method, Params: raw})
 	if err != nil {
-		c.forget(id, handedOff && err == ctx.Err())
+		c.forget(id, admitted && err == ctx.Err())
 		if errors.Is(err, ErrClosed) {
 			// The reader can receive a reply and reach EOF before the
 			// caller observes that the writer finished.
 			select {
 			case resp := <-ch:
 				markSent()
-				return resp.decode(method, result)
+				return resp.decode(ctx, method, result)
 			default:
 			}
 		}
@@ -222,7 +227,7 @@ func (c *Conn) CallSent(ctx context.Context, method string, params any, result a
 		c.forget(id, true)
 		return ctx.Err()
 	case resp := <-ch:
-		return resp.decode(method, result)
+		return resp.decode(ctx, method, result)
 	}
 }
 
@@ -257,9 +262,9 @@ func (c *Conn) forget(id string, abandon bool) {
 }
 
 // send hands m to the writer goroutine and waits for the write. It returns
-// when ctx ends or the connection closes first; a message that the writer
-// already took is still written whole, so the stream stays valid. The
-// boolean reports whether the writer took the message.
+// when ctx ends or the connection closes first. The writer checks the
+// context at admission and writes each admitted message whole. The boolean
+// reports whether the writer admitted the message.
 func (c *Conn) send(ctx context.Context, m any) (bool, error) {
 	data, err := json.Marshal(m)
 	if err != nil {
@@ -268,13 +273,22 @@ func (c *Conn) send(ctx context.Context, m any) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	req := outgoing{data: append(data, '\n'), written: make(chan struct{})}
+	req := outgoing{
+		ctx:       ctx,
+		data:      append(data, '\n'),
+		admission: make(chan error, 1),
+		written:   make(chan struct{}),
+	}
 	select {
 	case c.out <- req:
 	case <-ctx.Done():
 		return false, ctx.Err()
 	case <-c.ctx.Done():
 		return false, ErrClosed
+	}
+	// The writer reports admission before it can block in Write.
+	if err := <-req.admission; err != nil {
+		return false, err
 	}
 	select {
 	case <-req.written:
@@ -291,6 +305,11 @@ func (c *Conn) write() {
 	for {
 		select {
 		case req := <-c.out:
+			ctxErr := req.ctx.Err()
+			req.admission <- ctxErr
+			if ctxErr != nil {
+				continue
+			}
 			n, err := c.w.Write(req.data)
 			if err == nil && n != len(req.data) {
 				err = io.ErrShortWrite
