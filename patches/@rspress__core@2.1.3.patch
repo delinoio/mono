@@ -1,5 +1,5 @@
 diff --git a/dist/theme/components/Llms/LlmsHint.js b/dist/theme/components/Llms/LlmsHint.js
-index 8f7efac5a4e7f50330a567d03d58ec84c1e30fd6..915a3895bef4b809cfc0b4c63e69715936212509 100644
+index 8f7efac5a..915a3895b 100644
 --- a/dist/theme/components/Llms/LlmsHint.js
 +++ b/dist/theme/components/Llms/LlmsHint.js
 @@ -52,6 +52,7 @@ function LlmsHint() {
@@ -11,7 +11,7 @@ index 8f7efac5a4e7f50330a567d03d58ec84c1e30fd6..915a3895bef4b809cfc0b4c63e697159
                  children: hintText
              })
 diff --git a/dist/theme/components/Nav/NavMenu.css b/dist/theme/components/Nav/NavMenu.css
-index 8bd7f69ef55f680ca94d3bdaa8ecdd3db60ddb72..9a012058bb41a50e81d1a66ee774c37ab98a4c60 100644
+index 8bd7f69ef..9a012058b 100644
 --- a/dist/theme/components/Nav/NavMenu.css
 +++ b/dist/theme/components/Nav/NavMenu.css
 @@ -60,6 +60,22 @@
@@ -38,7 +38,7 @@ index 8bd7f69ef55f680ca94d3bdaa8ecdd3db60ddb72..9a012058bb41a50e81d1a66ee774c37a
    object-fit: contain;
    flex: 0 0 16px;
 diff --git a/dist/theme/components/Nav/NavMenu.js b/dist/theme/components/Nav/NavMenu.js
-index 09f84667b882f735c0bb73a4e66a0ac94f3fc8ec..ba34dc093d3db75652869d3f0ef789cffc196ca8 100644
+index 09f84667b..ba34dc093 100644
 --- a/dist/theme/components/Nav/NavMenu.js
 +++ b/dist/theme/components/Nav/NavMenu.js
 @@ -1,8 +1,8 @@
@@ -147,7 +147,7 @@ index 09f84667b882f735c0bb73a4e66a0ac94f3fc8ec..ba34dc093d3db75652869d3f0ef789cf
  function NavVersions() {
      const { activeValue, items } = useVersionsMenu();
 diff --git a/dist/theme/components/NavHamburger/useNavScreen.js b/dist/theme/components/NavHamburger/useNavScreen.js
-index 142fecc624e5accc8d280b9bfe7c5cfb7390598c..5ab6ebdd5e1d8382efcdb84af2cd7160daa28f9c 100644
+index 142fecc62..5ab6ebdd5 100644
 --- a/dist/theme/components/NavHamburger/useNavScreen.js
 +++ b/dist/theme/components/NavHamburger/useNavScreen.js
 @@ -5,11 +5,9 @@ function useNavScreen() {
@@ -184,7 +184,7 @@ index 142fecc624e5accc8d280b9bfe7c5cfb7390598c..5ab6ebdd5e1d8382efcdb84af2cd7160
          isScreenOpen,
          openScreen,
 diff --git a/dist/theme/components/NavScreen/NavScreenLangs.css b/dist/theme/components/NavScreen/NavScreenLangs.css
-index c10777940c4edbaefe629507ebff5a0f210caca4..707f3147b672f293d047b9d28feb64a208557c6a 100644
+index c10777940..707f3147b 100644
 --- a/dist/theme/components/NavScreen/NavScreenLangs.css
 +++ b/dist/theme/components/NavScreen/NavScreenLangs.css
 @@ -1,5 +1,13 @@
@@ -215,7 +215,7 @@ index c10777940c4edbaefe629507ebff5a0f210caca4..707f3147b672f293d047b9d28feb64a2
    align-items: center;
    display: flex;
 diff --git a/dist/theme/components/NavScreen/NavScreenLangs.js b/dist/theme/components/NavScreen/NavScreenLangs.js
-index 31887574a42b4af868b42588e2448ad5bbc5dcea..bb01e12537858f80fcfaa289feccafcfdb93e756 100644
+index 31887574a..bb01e1253 100644
 --- a/dist/theme/components/NavScreen/NavScreenLangs.js
 +++ b/dist/theme/components/NavScreen/NavScreenLangs.js
 @@ -1,30 +1,49 @@
@@ -353,12 +353,12 @@ index d47cc01c7..78d231ab9 100644
 +  backdrop-filter: blur(5px);
 +  background: #3c3c3c66;
  }
-
+ 
  .rp-search-panel__modal {
 @@ -110,8 +126,27 @@
    display: block;
  }
-
+ 
 -.rp-search-panel__close:hover {
 +.rp-search-panel__icon-button {
 +  display: grid;
@@ -399,7 +399,7 @@ index a357f3947..6d44a3a76 100644
  }
  export declare function SearchPanel({ focused, setFocused }: SearchPanelProps): import("react").JSX.Element | null;
 diff --git a/dist/theme/components/Search/SearchPanel.js b/dist/theme/components/Search/SearchPanel.js
-index 4444445d0..5ab89bef8 100644
+index 4444445d0..7a5869570 100644
 --- a/dist/theme/components/Search/SearchPanel.js
 +++ b/dist/theme/components/Search/SearchPanel.js
 @@ -1,19 +1,27 @@
@@ -449,7 +449,7 @@ index 4444445d0..5ab89bef8 100644
      const searchResultRef = useRef(null);
      const searchResultTabRef = useRef(null);
      const mousePositionRef = useRef({
-@@ -51,72 +61,68 @@ function SearchPanel({ focused, setFocused }) {
+@@ -51,72 +61,70 @@ function SearchPanel({ focused, setFocused }) {
          focused,
          searchInputRef
      });
@@ -548,6 +548,8 @@ index 4444445d0..5ab89bef8 100644
 +    }, [focused, opener, searchEnabled, setFocused, setCurrentSuggestionIndex, setResultTabIndex]);
 +    if (!searchEnabled) return null;
 +    const onInputKeyDown = (e)=>{
++                    // Claim Escape while search is open so it does not also close the Guide drawer.
++                    if (focused) e.preventDefault();
 +        if (e.nativeEvent.isComposing || !query || isSearching || query !== e.currentTarget.value ||
 +            currentRenderType !== RenderType.Default || !currentSuggestions.length || initStatus !== 'inited') return;
 +        switch (e.key) {
@@ -575,7 +577,7 @@ index 4444445d0..5ab89bef8 100644
      const renderSearchResult = (result)=>{
          if (1 === result.length) {
              const currentSearchResult = result[0].result;
-@@ -192,17 +198,23 @@ function SearchPanel({ focused, setFocused }) {
+@@ -192,17 +200,23 @@ function SearchPanel({ focused, setFocused }) {
                      href: searchIndexURL
                  })
              }),
@@ -606,7 +608,7 @@ index 4444445d0..5ab89bef8 100644
                      children: [
                          /*#__PURE__*/ jsxs("div", {
                              className: "rp-search-panel__header",
-@@ -210,7 +222,8 @@ function SearchPanel({ focused, setFocused }) {
+@@ -210,7 +224,8 @@ function SearchPanel({ focused, setFocused }) {
                                  /*#__PURE__*/ jsxs("div", {
                                      className: "rp-search-panel__input-form",
                                      children: [
@@ -616,7 +618,7 @@ index 4444445d0..5ab89bef8 100644
                                              children: /*#__PURE__*/ jsx(SvgWrapper, {
                                                  icon: IconSearch,
                                                  className: `rp-search-panel__search-icon${'initing' === initStatus || isSearching ? ' rp-search-panel__search-icon--loading' : ''}`
-@@ -220,43 +233,48 @@ function SearchPanel({ focused, setFocused }) {
+@@ -220,43 +235,48 @@ function SearchPanel({ focused, setFocused }) {
                                              className: "rp-search-panel__input",
                                              ref: searchInputRef,
                                              placeholder: t('searchPlaceholderText'),
@@ -736,3 +738,83 @@ index 970c744f3..860e95778 100644
          setIsSearching(true);
          scheduleQuery(()=>{
              runQuery(value, requestId);
+diff --git a/dist/theme/components/SidebarMenu/useSidebarMenu.js b/dist/theme/components/SidebarMenu/useSidebarMenu.js
+index bcb5e74ef..5b8a9413c 100644
+--- a/dist/theme/components/SidebarMenu/useSidebarMenu.js
++++ b/dist/theme/components/SidebarMenu/useSidebarMenu.js
+@@ -3,12 +3,25 @@ import { clearAllBodyScrollLocks, disableBodyScroll } from "body-scroll-lock";
+ import { useEffect, useMemo, useRef, useState } from "react";
+ import { SidebarMenu } from "./index.js";
+ import { useClickOutside } from "./useClickOutside.js";
++// Match the drawer breakpoint in DocLayout/index.css. Remove this patch
++// when Rspress removes the closed mobile drawer from keyboard navigation.
++const SIDEBAR_MEDIA_QUERY = '(width <= 768px)';
+ function useSidebarMenu(beforeOutline, afterOutline) {
++    const [isNarrow, setIsNarrow] = useState(false);
+     const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+     const [isOutlineOpen, setIsOutlineOpen] = useState(false);
+     const sidebarMenuRef = useRef(null);
+     const sidebarLayoutRef = useRef(null);
+     const asideLayoutRef = useRef(null);
++    useEffect(()=>{
++        const media = window.matchMedia(SIDEBAR_MEDIA_QUERY);
++        function updateSidebarSize() {
++            setIsNarrow(media.matches);
++        }
++        media.addEventListener('change', updateSidebarSize);
++        updateSidebarSize();
++        return ()=>media.removeEventListener('change', updateSidebarSize);
++    }, []);
+     useEffect(()=>{
+         sidebarMenuRef.current && isSidebarOpen && disableBodyScroll(sidebarMenuRef.current, {
+             reserveScrollBarGap: true,
+@@ -20,6 +33,20 @@ function useSidebarMenu(beforeOutline, afterOutline) {
+     }, [
+         isSidebarOpen
+     ]);
++    // Remove this patch when Rspress supports Escape dismissal for the drawer.
++    useEffect(()=>{
++        if (!isSidebarOpen) return;
++        function dismissOnEscape(event) {
++            if (event.key !== 'Escape' || event.defaultPrevented || !window.matchMedia(SIDEBAR_MEDIA_QUERY).matches) return;
++            event.preventDefault();
++            setIsSidebarOpen(false);
++        }
++        // Let controls and disclosures on the document handle Escape first.
++        window.addEventListener('keydown', dismissOnEscape);
++        return ()=>window.removeEventListener('keydown', dismissOnEscape);
++    }, [
++        isSidebarOpen
++    ]);
+     useClickOutside([
+         sidebarMenuRef,
+         sidebarLayoutRef
+@@ -52,6 +79,7 @@ function useSidebarMenu(beforeOutline, afterOutline) {
+         sidebarMenu,
+         isOutlineOpen,
+         isSidebarOpen,
++        isSidebarInert: isNarrow && !isSidebarOpen,
+         sidebarLayoutRef,
+         asideLayoutRef
+     };
+diff --git a/dist/theme/layout/DocLayout/index.js b/dist/theme/layout/DocLayout/index.js
+index 59ecbd466..92a123604 100644
+--- a/dist/theme/layout/DocLayout/index.js
++++ b/dist/theme/layout/DocLayout/index.js
+@@ -7,7 +7,7 @@ import "./index.css";
+ function DocLayout(props) {
+     const { beforeDocFooter, afterDocFooter, beforeDoc, afterDoc, beforeDocContent, afterDocContent, beforeOutline, afterOutline, beforeSidebar, afterSidebar, components } = props;
+     const { frontmatter } = useFrontmatter();
+-    const { isOutlineOpen, isSidebarOpen, sidebarMenu, asideLayoutRef, sidebarLayoutRef } = useSidebarMenu(beforeOutline, afterOutline);
++    const { isOutlineOpen, isSidebarOpen, isSidebarInert, sidebarMenu, asideLayoutRef, sidebarLayoutRef } = useSidebarMenu(beforeOutline, afterOutline);
+     const { rspressDocRef } = useWatchToc();
+     const isOverviewPage = frontmatter?.overview ?? false;
+     const sidebar = frontmatter?.sidebar ?? true;
+@@ -39,6 +39,7 @@ function DocLayout(props) {
+                 children: [
+                     showSidebar ? /*#__PURE__*/ jsxs("aside", {
+                         className: clsx('rp-doc-layout__sidebar', isSidebarOpen && 'rp-doc-layout__sidebar--open', 'rp-scrollbar'),
++                        inert: isSidebarInert,
+                         ref: sidebarLayoutRef,
+                         children: [
+                             beforeSidebar,

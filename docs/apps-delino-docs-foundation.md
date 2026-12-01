@@ -64,6 +64,10 @@ The site follows the Rspress rules of the [localization contract](repository-loc
 
 The full menu screen applies at widths up to 768 CSS pixels. The compact popup applies at widths above 768 and up to 1280 CSS pixels. Both compact navigation panels follow their header buttons in keyboard order. The small screen retains the Rspress body scroll lock.
 
+### Guide sidebar
+
+At widths up to 768 CSS pixels, the Guide sidebar is a drawer. Tab reaches its links only while the drawer is open. Escape closes the open drawer, removes the backdrop and releases the body scroll lock. A disclosure that already handled Escape takes priority. On wide pages, Tab continues to reach the sidebar links. Remove the corresponding changes from the version-pinned Rspress patch when upstream provides these keyboard behaviors.
+
 ### Appearance control
 
 The desktop navbar and both compact navigation panels use the same native appearance button. Tab reaches the button and shows a focus outline. Enter, Space or a pointer changes the theme. The button uses the current language's `theme.themeText` and reports a pressed state in dark mode. Remove the custom button when Rspress provides a named native toggle with a pressed state.
