@@ -61,32 +61,58 @@ func requestHash(req *ownsandv1.CreateSandboxRequest) ([]byte, error) {
 	return sum[:], nil
 }
 
-// canonicalizeCreateSandbox rewrites the identifiers of a validated create
-// request to their lowercase text form in place. The API accepts either hex
-// case, but the request hash, the idempotency lock, the scheduler's device
-// filter and the stored records compare identifiers as text, so one request
-// spelled in two cases must read as one request.
-func canonicalizeCreateSandbox(m *ownsandv1.CreateSandboxRequest) {
-	m.OrganizationId = canonicalID(m.GetOrganizationId())
-	m.IdempotencyKey = canonicalID(m.GetIdempotencyKey())
+// createRequestHashes holds the canonical hash for new reservations and the
+// original hash for matching reservations written before UUID canonicalization.
+type createRequestHashes struct {
+	canonical []byte
+	legacy    []byte
+}
+
+// canonicalizeCreateSandbox rewrites the identifiers of a validated request
+// in place and reports whether any spelling changed.
+func canonicalizeCreateSandbox(m *ownsandv1.CreateSandboxRequest) bool {
+	changed := false
+	canonicalize := func(id string) string {
+		canonical := canonicalID(id)
+		changed = changed || canonical != id
+		return canonical
+	}
+	m.OrganizationId = canonicalize(m.GetOrganizationId())
+	m.IdempotencyKey = canonicalize(m.GetIdempotencyKey())
 	if src := m.GetSource(); src != nil {
 		switch s := src.GetSource().(type) {
 		case *ownsandv1.SandboxSource_SnapshotId:
-			s.SnapshotId = canonicalID(s.SnapshotId)
+			s.SnapshotId = canonicalize(s.SnapshotId)
 		case *ownsandv1.SandboxSource_TemplateId:
-			s.TemplateId = canonicalID(s.TemplateId)
+			s.TemplateId = canonicalize(s.TemplateId)
 		}
 	}
 	if p := m.GetPlacement(); p != nil && p.DeviceId != nil {
-		p.DeviceId = proto.String(canonicalID(p.GetDeviceId()))
+		p.DeviceId = proto.String(canonicalize(p.GetDeviceId()))
 	}
+	return changed
+}
+
+func hashCreateSandbox(m *ownsandv1.CreateSandboxRequest) (createRequestHashes, error) {
+	// Preserve the exact wire values for retries of still-valid reservations
+	// after an upgrade. This fallback is needed while deployments can still
+	// upgrade from a server that stored pre-canonicalization hashes.
+	original, err := requestHash(m)
+	if err != nil {
+		return createRequestHashes{}, err
+	}
+	if !canonicalizeCreateSandbox(m) {
+		return createRequestHashes{canonical: original}, nil
+	}
+	canonical, err := requestHash(m)
+	return createRequestHashes{canonical: canonical, legacy: original}, err
 }
 
 // lookupIdempotent returns the sandbox of a known idempotency key, or nil.
 // A known key with other parameters fails with already_exists. A key is known
 // while its expire_time is after now. The caller supplies now so that a lookup
 // and a later write that decide on the same key's expiry use one time sample.
-func (s *Service) lookupIdempotent(ctx context.Context, q db.Querier, orgID, key string, hash []byte, now time.Time) (*sandboxRow, error) {
+func (s *Service) lookupIdempotent(ctx context.Context, q db.Querier, orgID, key string, hashes createRequestHashes, now time.Time) (*sandboxRow, error) {
 	var stored []byte
 	var sandboxID string
 	err := q.QueryRow(ctx, "SELECT request_sha256, sandbox_id::text FROM sandbox_create_keys WHERE organization_id = $1 AND idempotency_key = $2 AND expire_time > $3",
@@ -97,7 +123,7 @@ func (s *Service) lookupIdempotent(ctx context.Context, q db.Querier, orgID, key
 	if err != nil {
 		return nil, err
 	}
-	if !auth.HashEqual(stored, hash) {
+	if !auth.HashEqual(stored, hashes.canonical) && (hashes.legacy == nil || !auth.HashEqual(stored, hashes.legacy)) {
 		return nil, errAlreadyExists("the idempotency_key was used with other parameters")
 	}
 	return loadSandbox(ctx, q, orgID, sandboxID, false)
@@ -266,17 +292,14 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 	if err := validate.CreateSandboxRequest(m); err != nil {
 		return nil, errInvalid(err)
 	}
-	// Every identifier is valid now: use one spelling for the request hash,
-	// the idempotency lock, the scheduler and the records.
-	canonicalizeCreateSandbox(m)
-	orgID = m.GetOrganizationId()
-	network, _ := validate.NetworkMode(m.GetNetwork())
-	hash, err := requestHash(m)
+	hashes, err := hashCreateSandbox(m)
 	if err != nil {
 		return nil, h.internal(ctx, "hash create request", err)
 	}
+	orgID = m.GetOrganizationId()
+	network, _ := validate.NetworkMode(m.GetNetwork())
 	// Check the idempotency key before placement or the live-channel check.
-	if existing, err := h.lookupIdempotent(ctx, h.DB.Pool, orgID, m.GetIdempotencyKey(), hash, h.now()); err != nil || existing != nil {
+	if existing, err := h.lookupIdempotent(ctx, h.DB.Pool, orgID, m.GetIdempotencyKey(), hashes, h.now()); err != nil || existing != nil {
 		if err != nil {
 			return nil, h.internal(ctx, "create sandbox", err)
 		}
@@ -298,7 +321,7 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 		}
 		// Use the same cutoff for the locked lookup and the upsert so both
 		// agree on whether an existing key has expired.
-		existing, err := h.lookupIdempotent(ctx, tx, orgID, m.GetIdempotencyKey(), hash, keyCutoff)
+		existing, err := h.lookupIdempotent(ctx, tx, orgID, m.GetIdempotencyKey(), hashes, keyCutoff)
 		if err != nil || existing != nil {
 			// Another request committed the key first: return its sandbox
 			// without a reservation, audit event or command.
@@ -399,7 +422,7 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 			VALUES ($1, $2, $3, $4, $5) ON CONFLICT (organization_id, idempotency_key) DO UPDATE
 			SET request_sha256 = EXCLUDED.request_sha256, sandbox_id = EXCLUDED.sandbox_id, expire_time = EXCLUDED.expire_time
 			WHERE sandbox_create_keys.expire_time <= $6`,
-			orgID, m.GetIdempotencyKey(), hash, sandboxID, createdAt.Add(idempotencyLifetime), keyCutoff)
+			orgID, m.GetIdempotencyKey(), hashes.canonical, sandboxID, createdAt.Add(idempotencyLifetime), keyCutoff)
 		if err != nil {
 			return err
 		}
@@ -419,7 +442,7 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 		// A concurrent request with the same key committed first.
 		// The race fallback samples the clock again: it runs after the
 		// transaction ended, so it must see the committed key as of now.
-		existing, lerr := h.lookupIdempotent(ctx, h.DB.Pool, orgID, m.GetIdempotencyKey(), hash, h.now())
+		existing, lerr := h.lookupIdempotent(ctx, h.DB.Pool, orgID, m.GetIdempotencyKey(), hashes, h.now())
 		if lerr != nil || existing == nil {
 			return nil, h.internal(ctx, "create sandbox", errors.Join(err, lerr))
 		}
@@ -730,12 +753,11 @@ func (h SandboxHandler) GetSandboxByCreateRequest(ctx context.Context, req *conn
 	if err := validate.CreateSandboxRequest(m); err != nil {
 		return nil, errInvalid(err)
 	}
-	canonicalizeCreateSandbox(m)
-	hash, err := requestHash(m)
+	hashes, err := hashCreateSandbox(m)
 	if err != nil {
 		return nil, h.internal(ctx, "hash create request", err)
 	}
-	sb, err := h.lookupIdempotent(ctx, h.DB.Pool, m.GetOrganizationId(), m.GetIdempotencyKey(), hash, h.now())
+	sb, err := h.lookupIdempotent(ctx, h.DB.Pool, m.GetOrganizationId(), m.GetIdempotencyKey(), hashes, h.now())
 	if err != nil {
 		return nil, h.internal(ctx, "get sandbox by create request", err)
 	}
