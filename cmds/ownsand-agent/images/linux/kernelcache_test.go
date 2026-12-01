@@ -51,23 +51,81 @@ if [ -n "${STUB_MKDIR:-}" ]; then
   mkdir -p "$STUB_MKDIR" || exit $?
   printf keep > "$STUB_MKDIR/sentinel" || exit $?
 fi
-if [ -n "${STUB_BARRIER:-}" ]; then
-  : > "$STUB_BARRIER/started.$$"
-  for _ in $(seq 1 600); do
-    [ "$(find "$STUB_BARRIER" -name 'started.*' | wc -l)" -ge 2 ] && break
-    sleep 0.1
-  done
-  if [ "$(find "$STUB_BARRIER" -name 'started.*' | wc -l)" -lt 2 ]; then
-    echo "the second download did not start" >&2
-    exit 1
-  fi
-fi
-` + waitForDownloadRelease + `
+` + waitForDownloadBarrier + waitForDownloadRelease + `
 cp "$STUB_BODY" "$out" || exit $?
 if [ -n "${STUB_FAIL:-}" ]; then
   exit 56
 fi
 `
+
+// Count file entries directly so a newline in a path never counts as a marker.
+const downloadBarrierReady = `
+download_barrier_ready() {
+  local marker count=0
+  for marker in "$1"/started.*; do
+    [ -f "$marker" ] || continue
+    count=$((count + 1))
+    if [ "$count" -ge 2 ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+`
+
+const waitForDownloadBarrier = downloadBarrierReady + `
+if [ -n "${STUB_BARRIER:-}" ]; then
+  : > "$STUB_BARRIER/started.$$"
+  for _ in $(seq 1 600); do
+    download_barrier_ready "$STUB_BARRIER" && break
+    sleep 0.1
+  done
+  if ! download_barrier_ready "$STUB_BARRIER"; then
+    echo "the second download did not start" >&2
+    exit 1
+  fi
+fi
+`
+
+func TestDownloadBarrierReady(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the download stubs do not run on Windows")
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skipf("bash is not available: %v", err)
+	}
+	for _, tc := range []struct{ name, parent string }{
+		{"ordinary path", "barrier"},
+		{"newline path", "barrier\nparent"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			barrier := filepath.Join(t.TempDir(), tc.parent)
+			if err := os.MkdirAll(filepath.Join(barrier, "started.directory"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(barrier, "release"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for count, marker := range []string{"started.1", "started.2"} {
+				if err := os.WriteFile(filepath.Join(barrier, marker), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				cmd := exec.Command(bash, "-c", downloadBarrierReady+`download_barrier_ready "$1"`, "bash", barrier)
+				out, err := cmd.CombinedOutput()
+				if count == 0 {
+					var exitErr *exec.ExitError
+					if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+						t.Fatalf("one marker must keep the barrier closed: %v\n%s", err, out)
+					}
+				} else if err != nil {
+					t.Fatalf("two markers must open the barrier: %v\n%s", err, out)
+				}
+			}
+		})
+	}
+}
 
 // The wrong-body stub waits here after both downloads have started.
 const waitForDownloadRelease = `

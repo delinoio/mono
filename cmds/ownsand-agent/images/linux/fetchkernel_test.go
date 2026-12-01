@@ -40,18 +40,7 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 printf '%s\0' "$out" >> "$STUB_OUTS"
-if [ -n "${STUB_BARRIER:-}" ]; then
-  : > "$STUB_BARRIER/started.$$"
-  for _ in $(seq 1 600); do
-    [ "$(find "$STUB_BARRIER" -name 'started.*' | wc -l)" -ge 2 ] && break
-    sleep 0.1
-  done
-  if [ "$(find "$STUB_BARRIER" -name 'started.*' | wc -l)" -lt 2 ]; then
-    echo "the second download did not start" >&2
-    exit 1
-  fi
-fi
-` + waitForDownloadRelease + `
+` + waitForDownloadBarrier + waitForDownloadRelease + `
 if [ -n "${STUB_DESTINATION_DIRECTORY:-}" ]; then
   mkdir "$STUB_DESTINATION_DIRECTORY"
   cp "$STUB_BODY" "$STUB_DESTINATION_DIRECTORY/sentinel"
