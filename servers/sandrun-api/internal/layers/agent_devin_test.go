@@ -6,8 +6,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -936,6 +938,7 @@ func TestDevinWatchReconnect(t *testing.T) {
 				bodyBudget   = 200 * time.Millisecond
 				refresh      = 1500 * time.Millisecond
 				firstBackoff = 50 * time.Millisecond
+				peerDelay    = 100 * time.Millisecond
 			)
 			fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
 			lists := make(chan time.Time, 32)
@@ -953,6 +956,11 @@ func TestDevinWatchReconnect(t *testing.T) {
 							t.Errorf("watch used %s, want HTTP/%d", r.Proto, protoMajor)
 						}
 						attempt := attempts.Add(1)
+						if attempt == 1 {
+							fake.AddSession("ses-headers", false)
+							// The client can start its header timer before the peer records the request.
+							time.Sleep(peerDelay)
+						}
 						watches <- time.Now()
 						switch attempt {
 						case 1:
@@ -960,6 +968,7 @@ func TestDevinWatchReconnect(t *testing.T) {
 							canceled <- time.Now()
 							return
 						case 2:
+							fake.AddSession("ses-body", false)
 							w.Header().Set("Retry-After", "7")
 							w.WriteHeader(http.StatusServiceUnavailable)
 							fmt.Fprint(w, "incomplete diagnostic")
@@ -996,54 +1005,112 @@ func TestDevinWatchReconnect(t *testing.T) {
 			transport.ResponseHeaderTimeout = headerBudget
 			t.Cleanup(transport.CloseIdleConnections)
 
+			type headerResult struct {
+				at  time.Time
+				err error
+			}
+			headerSent := make(chan time.Time, 1)
+			headerDone := make(chan headerResult, 1)
+			errorHeaders := make(chan time.Time, 1)
+			sessionStarts := make(chan time.Time, 32)
+			failures := make(chan time.Time, 32)
+			var clientWatches atomic.Int32
+			client := &http.Client{Transport: devinReconnectRoundTrip(func(r *http.Request) (*http.Response, error) {
+				// An outpost lookup is the first HTTP call of each watch session.
+				if r.URL.Path == "/opbeta/outposts" {
+					sessionStarts <- time.Now()
+				}
+				if r.URL.Path != "/opbeta/outposts/devins" || r.URL.Query().Get("watch") != "true" {
+					return transport.RoundTrip(r)
+				}
+				switch clientWatches.Add(1) {
+				case 1:
+					trace := &httptrace.ClientTrace{WroteRequest: func(info httptrace.WroteRequestInfo) {
+						if info.Err == nil {
+							headerSent <- time.Now()
+						}
+					}}
+					resp, err := transport.RoundTrip(r.WithContext(httptrace.WithClientTrace(r.Context(), trace)))
+					headerDone <- headerResult{at: time.Now(), err: err}
+					return resp, err
+				case 2:
+					resp, err := transport.RoundTrip(r)
+					errorHeaders <- time.Now()
+					return resp, err
+				default:
+					return transport.RoundTrip(r)
+				}
+			})}
 			reader := sdkmetric.NewManualReader()
 			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 			t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
 			timing := fastAgentTiming()
 			timing.BackoffMin, timing.BackoffMax = firstBackoff, 2*time.Second
 			opts := layers.Options{AgentTiming: timing, Devin: devin.Options{
-				BaseURL: server.URL, HTTP: &http.Client{Transport: transport}, WatchRefreshInterval: refresh, WatchErrorBodyTimeout: bodyBudget,
+				BaseURL: server.URL, HTTP: client, WatchRefreshInterval: refresh, WatchErrorBodyTimeout: bodyBudget,
 			}}
 			w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake, opts,
-				func(o *app.Options) { o.Metrics = provider })
+				func(o *app.Options) {
+					o.Metrics = provider
+					o.Logger = slog.New(devinReconnectLog{Handler: o.Logger.Handler(), failures: failures})
+				})
 			w.full()
-			receiveDevinWatchTime(t, lists, "initial list")
-			for i, failure := range []struct {
-				budget time.Duration
-				missed string
-			}{{headerBudget, "ses-headers"}, {bodyBudget, "ses-body"}, {}, {}, {}} {
-				start := receiveDevinWatchTime(t, watches, "failing watch")
-				if failure.missed != "" {
-					fake.AddSession(failure.missed, false)
-					receiveDevinWatchTime(t, canceled, "stalled request cancellation")
+			receiveDevinWatchObservation(t, sessionStarts, "initial outpost lookup")
+			receiveDevinWatchObservation(t, lists, "initial list")
+			for i, missed := range []string{"ses-headers", "ses-body", "", "", ""} {
+				peerSawWatch := receiveDevinWatchObservation(t, watches, "failing watch")
+				if i == 0 {
+					sent := receiveDevinWatchObservation(t, headerSent, "client request write")
+					result := receiveDevinWatchObservation(t, headerDone, "client header timeout result")
+					if result.err == nil || !strings.Contains(result.err.Error(), "timeout awaiting response headers") {
+						t.Fatalf("first watch returned %v, want a response header timeout", result.err)
+					}
+					elapsed := result.at.Sub(sent)
+					if elapsed < headerBudget {
+						t.Fatalf("client header timeout after %s, want at least %s", elapsed, headerBudget)
+					}
+					t.Logf("client header timeout after %s, peer recorded the request %s after the write", elapsed, peerSawWatch.Sub(sent))
 				}
-				relist := receiveDevinWatchTime(t, lists, "relist after failure")
+				failed := receiveDevinWatchObservation(t, failures, "client watch failure")
+				if i == 1 {
+					headers := receiveDevinWatchObservation(t, errorHeaders, "client error response headers")
+					elapsed := failed.Sub(headers)
+					if elapsed < bodyBudget {
+						t.Fatalf("client error body canceled after %s, want at least %s", elapsed, bodyBudget)
+					}
+					t.Logf("client error body canceled after %s", elapsed)
+				}
+				if missed != "" {
+					receiveDevinWatchObservation(t, canceled, "stalled request cancellation")
+				}
+				retry := receiveDevinWatchObservation(t, sessionStarts, "retry outpost lookup")
+				elapsed := retry.Sub(failed)
 				backoff := firstBackoff << i
-				minimum := failure.budget + backoff - backoff/5
-				if elapsed := relist.Sub(start); elapsed < minimum {
-					t.Fatalf("attempt %d relisted after %s, want at least %s", i+1, elapsed, minimum)
+				if minimum := backoff - backoff/5; elapsed < minimum {
+					t.Fatalf("attempt %d retried %s after the watch failed, want at least %s", i+1, elapsed, minimum)
 				}
-				if failure.missed != "" {
-					w.requestBySource(t, failure.missed)
+				receiveDevinWatchObservation(t, lists, "relist after failure")
+				if missed != "" {
+					w.requestBySource(t, missed)
 				}
-				t.Logf("attempt %d relisted after %s (timeout budget %s, backoff %s)", i+1, relist.Sub(start), failure.budget, backoff)
+				t.Logf("attempt %d retried %s after the watch failed (backoff %s)", i+1, elapsed, backoff)
 			}
 
-			opened := receiveDevinWatchTime(t, watches, "healthy watch")
+			opened := receiveDevinWatchObservation(t, watches, "healthy watch")
 			eventually(t, "healthy stream", func() bool { return fake.Streams() == 1 })
 			time.Sleep(time.Until(opened.Add(headerBudget + bodyBudget)))
 			fake.AddSession("ses-event", true)
 			w.requestBySource(t, "ses-event")
 			fake.Announce("ses-event")
 			fake.AddSession("ses-rotation", false)
-			rotated := receiveDevinWatchTime(t, lists, "scheduled relist")
-			receiveDevinWatchTime(t, watches, "watch after rotation")
+			rotated := receiveDevinWatchObservation(t, lists, "scheduled relist")
+			receiveDevinWatchObservation(t, watches, "watch after rotation")
 			if protoMajor == 2 {
 				eventually(t, "stream after rotation", func() bool { return fake.Streams() == 1 })
 			}
 			w.env.Stop()
 			if protoMajor == 1 {
-				receiveDevinWatchTime(t, canceled, "parent canceled while awaiting headers")
+				receiveDevinWatchObservation(t, canceled, "parent canceled while awaiting headers")
 			}
 			if len(lists) != 0 || attempts.Load() != 7 {
 				t.Fatalf("extra requests after cancellation: %d lists, %d total watch attempts", len(lists), attempts.Load())
@@ -1094,14 +1161,49 @@ func TestDevinWatchReconnect(t *testing.T) {
 	}
 }
 
-func receiveDevinWatchTime(t *testing.T, observations <-chan time.Time, what string) time.Time {
+type devinReconnectRoundTrip func(*http.Request) (*http.Response, error)
+
+func (rt devinReconnectRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) {
+	return rt(r)
+}
+
+type devinReconnectLog struct {
+	slog.Handler
+	failures chan<- time.Time
+}
+
+func (h devinReconnectLog) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message == "vendor_watch_reconnect" {
+		r.Attrs(func(a slog.Attr) bool {
+			if a.Key == "cause" && a.Value.String() == "error" {
+				h.failures <- r.Time
+				return false
+			}
+			return true
+		})
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+func (h devinReconnectLog) WithAttrs(attrs []slog.Attr) slog.Handler {
+	h.Handler = h.Handler.WithAttrs(attrs)
+	return h
+}
+
+func (h devinReconnectLog) WithGroup(name string) slog.Handler {
+	h.Handler = h.Handler.WithGroup(name)
+	return h
+}
+
+func receiveDevinWatchObservation[T any](t *testing.T, observations <-chan T, what string) T {
 	t.Helper()
 	select {
 	case at := <-observations:
 		return at
 	case <-time.After(10 * time.Second):
 		t.Fatalf("timed out waiting for %s", what)
-		return time.Time{}
+		var zero T
+		return zero
 	}
 }
 
