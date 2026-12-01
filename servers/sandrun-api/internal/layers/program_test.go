@@ -62,6 +62,7 @@ const (
 type runnerProgramCase struct {
 	name         string
 	exitCode     int64
+	spawnFailure bool
 	runnerReason sandrunv1.RunnerEndReason
 	requestEnd   work.RequestEnd
 	endRequest   bool
@@ -92,6 +93,11 @@ func TestRunnerProgramLifecycle(t *testing.T) {
 		{
 			name: "nonzero exit", exitCode: 7, runnerReason: sandrunv1.RunnerEndReason_RUNNER_END_REASON_WORK_DONE,
 			requestEnd: work.RequestEnd{State: sandrunv1.RequestState_REQUEST_STATE_FAILED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_LOST},
+		},
+		{
+			name: "spawn failure after work assignment", spawnFailure: true,
+			runnerReason: sandrunv1.RunnerEndReason_RUNNER_END_REASON_WORK_DONE,
+			requestEnd:   work.RequestEnd{State: sandrunv1.RequestState_REQUEST_STATE_FAILED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_LOST},
 		},
 		{
 			name: "request ends during retry", endRequest: true, runnerReason: sandrunv1.RunnerEndReason_RUNNER_END_REASON_WORK_DONE,
@@ -154,6 +160,9 @@ func testRunnerProgramExit(t *testing.T, tc runnerProgramCase) {
 			select {
 			case exitTarget <- target:
 			default:
+			}
+			if tc.spawnFailure {
+				return &ownsand.ExecResult{ExecID: execID, Kind: ownsand.ExecResultFailed}, nil
 			}
 			return &ownsand.ExecResult{ExecID: execID, Kind: ownsand.ExecResultExited, ExitCode: &tc.exitCode}, nil
 		case <-ctx.Done():

@@ -668,7 +668,7 @@ func (e *Engine) followProgram(ctx context.Context, r *Runner) {
 				case !pending && isCode(err, connect.CodeNotFound):
 					return
 				case err == nil && res != nil:
-					if pending {
+					if pending && res.Kind != ownsand.ExecResultFailed {
 						promote()
 					}
 					result = res
@@ -690,7 +690,7 @@ func (e *Engine) followProgram(ctx context.Context, r *Runner) {
 				retire, pending = false, false
 			}
 		}
-		if result != nil && e.programExited(ctx, r.ID, result) == nil {
+		if result != nil && e.finishProgram(ctx, r, execID, result) == nil {
 			return
 		}
 		select {
@@ -701,12 +701,28 @@ func (e *Engine) followProgram(ctx context.Context, r *Runner) {
 	}
 }
 
-func (e *Engine) programExited(ctx context.Context, runnerID string, res *ownsand.ExecResult) error {
+func (e *Engine) finishProgram(ctx context.Context, runner *Runner, execID string, res *ownsand.ExecResult) error {
+	// OwnSand can emit Started before reporting that the command could not
+	// spawn. The failure still belongs to startup if the runner took no work.
+	if res.Kind == ownsand.ExecResultFailed {
+		handled, err := e.recordStartFailure(ctx, runner, "program_spawn_failed", execID)
+		if handled || err != nil {
+			return err
+		}
+	}
+	return e.programExited(ctx, runner, execID, res)
+}
+
+func (e *Engine) programExited(ctx context.Context, runner *Runner, execID string, res *ownsand.ExecResult) error {
+	runnerID := runner.ID
 	var orgID string
 	err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
 		r, err := e.lockRunner(ctx, tx, runnerID)
-		if err != nil || (r.State != runWaiting && r.State != runBusy) {
+		if err != nil {
 			return err
+		}
+		if (r.State != runWaiting && r.State != runBusy) || r.SandboxID != runner.SandboxID || r.ProgramExecID != execID {
+			return nil
 		}
 		orgID = r.OrganizationID
 		if res.Kind == ownsand.ExecResultSandboxEnded {
@@ -887,6 +903,13 @@ func (e *Engine) finishDelete(ctx context.Context, runnerID string) {
 // MaxStartAttempts. An unresolved Cursor start keeps its request bound until
 // sandbox cleanup confirms the end.
 func (e *Engine) startFailed(ctx context.Context, runner *Runner, cause string) error {
+	_, err := e.recordStartFailure(ctx, runner, cause, "")
+	return err
+}
+
+// recordStartFailure also handles a definitive failure from a pending or
+// provisionally saved exec. A nonempty failedExecID identifies that attempt.
+func (e *Engine) recordStartFailure(ctx context.Context, runner *Runner, cause, failedExecID string) (bool, error) {
 	rejectedCreate := cause == createSandboxRejected
 	var r *Runner
 	var ended *Request
@@ -896,11 +919,20 @@ func (e *Engine) startFailed(ctx context.Context, runner *Runner, cause string) 
 			return err
 		}
 		cur, err := e.lockRunner(ctx, tx, runner.ID)
-		if err != nil || (cur.State != runCreating && cur.State != runPrep && cur.State != runWarm) {
+		if err != nil {
 			return err
 		}
-		if !sameCursorStart(cur, runner) || cur.ProgramExecID != "" {
-			return nil
+		if failedExecID == "" {
+			if (cur.State != runCreating && cur.State != runPrep && cur.State != runWarm) ||
+				!sameCursorStart(cur, runner) || cur.ProgramExecID != "" {
+				return nil
+			}
+		} else {
+			pending := (cur.State == runPrep || cur.State == runWarm) && cur.pendingProgramExecID == failedExecID
+			saved := cur.State == runWaiting && cur.ProgramExecID == failedExecID
+			if (!pending && !saved) || cur.SandboxID != runner.SandboxID || cur.RequestID != runner.RequestID {
+				return nil
+			}
 		}
 		if (rejectedCreate || cause == createSandboxAbsent) && (cur.State != runCreating || cur.SandboxID != "") {
 			return nil
@@ -917,8 +949,9 @@ func (e *Engine) startFailed(ctx context.Context, runner *Runner, cause string) 
 			}
 			expired = start.expired
 		}
+		var pendingCursorExecID string
 		if cur.RequestID != "" && !expired && !cur.hasUnresolvedCursorStart() {
-			ended, err = e.finishStartFailureTx(ctx, tx, cur)
+			req, err := e.LockRequest(ctx, tx, cur.RequestID)
 			if isCode(err, connect.CodeNotFound) {
 				r, err = e.retireOrphanTx(ctx, tx, cur)
 				return err
@@ -926,11 +959,26 @@ func (e *Engine) startFailed(ctx context.Context, runner *Runner, cause string) 
 			if err != nil {
 				return err
 			}
+			if failedExecID != "" && (req.State != reqStarting || req.RunnerID != cur.ID) {
+				return nil
+			}
+			if failedExecID != "" && req.Source == SourceCursor {
+				// Use the Cursor cleanup path even if Started already
+				// promoted the exec. Keep the claim bound until deletion.
+				pendingCursorExecID = failedExecID
+			} else {
+				ended, err = e.retryStartRequestTx(ctx, tx, cur.ID, req)
+				if err != nil {
+					return err
+				}
+			}
 		}
 		// Keep registration removal and sandbox deletion pending for the
 		// reconciler if the inline cleanup fails.
-		r, err = e.updateLockedRunnerTx(ctx, tx, cur, runFailed, "end_reason = $4, sandbox_cleanup = $5",
-			int16(sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED), cur.SandboxID != "")
+		r, err = e.updateLockedRunnerTx(ctx, tx, cur, runFailed,
+			"end_reason = $4, sandbox_cleanup = $5, pending_program_exec_id = COALESCE($6::uuid, pending_program_exec_id), "+
+				"program_exec_id = CASE WHEN $6::uuid IS NULL THEN program_exec_id ELSE NULL END",
+			int16(sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED), cur.SandboxID != "", nullable(pendingCursorExecID))
 		if err != nil || r == nil {
 			return err
 		}
@@ -946,13 +994,13 @@ func (e *Engine) startFailed(ctx context.Context, runner *Runner, cause string) 
 		if err != nil {
 			e.svc.Logger.WarnContext(ctx, "runner_start_failure_update_failed", slog.String("runner_id", runner.ID), slog.Any("error", err))
 		}
-		return err
+		return false, err
 	}
 	if r.State == runDeleting {
 		e.ensureDriver(r.ID)
 		e.kickRunner(r.ID)
 		e.Kick(r.OrganizationID)
-		return nil
+		return true, nil
 	}
 	e.svc.Logger.WarnContext(ctx, "runner_start_failure", slog.String("runner_id", r.ID), slog.String("organization_id", r.OrganizationID), slog.String("cause", cause))
 	if warmStopped {
@@ -963,7 +1011,7 @@ func (e *Engine) startFailed(ctx context.Context, runner *Runner, cause string) 
 		// Let the runner driver perform cleanup. Its follower can record
 		// this failure while the driver is still active.
 		e.kickRunner(r.ID)
-		return nil
+		return true, nil
 	}
 	if r.SandboxID != "" {
 		if err := e.cleanUpEnded(ctx, r.ID, r.OrganizationID); err != nil {
@@ -977,7 +1025,7 @@ func (e *Engine) startFailed(ctx context.Context, runner *Runner, cause string) 
 	if r.RequestID != "" || r.warmProfileRevision == "" {
 		e.Kick(r.OrganizationID)
 	}
-	return nil
+	return true, nil
 }
 
 func (e *Engine) finishStartFailureTx(ctx context.Context, tx pgx.Tx, r *Runner) (*Request, error) {
@@ -986,8 +1034,15 @@ func (e *Engine) finishStartFailureTx(ctx context.Context, tx pgx.Tx, r *Runner)
 		// A concurrently ended request can expire while cleanup is pending.
 		return nil, nil
 	}
-	if err != nil || req.State != reqStarting || req.RunnerID != r.ID {
+	if err != nil {
 		return nil, err
+	}
+	return e.retryStartRequestTx(ctx, tx, r.ID, req)
+}
+
+func (e *Engine) retryStartRequestTx(ctx context.Context, tx pgx.Tx, runnerID string, req *Request) (*Request, error) {
+	if req.State != reqStarting || req.RunnerID != runnerID {
+		return nil, nil
 	}
 	if req.StartAttempts >= MaxStartAttempts {
 		ended, _, err := e.endRequestTx(ctx, tx, req.ID, RequestEnd{State: reqFailed, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_START_FAILED})

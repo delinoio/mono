@@ -747,6 +747,91 @@ func TestCursorRecoversPendingStartAfterLeaseHandoff(t *testing.T) {
 	}
 }
 
+func TestCursorProgramSpawnFailure(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []struct {
+		name          string
+		handoff       bool
+		replayStarted bool
+	}{
+		{name: "saved initial start"},
+		{name: "retained result after handoff", handoff: true},
+		{name: "replayed Started after handoff", handoff: true, replayStarted: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+			allowFailure := make(chan struct{})
+			starts := recordCursorStarts(t, w, func(ctx context.Context, _ string, execID string, p ownsand.AttachParams) (*ownsand.ExecResult, error) {
+				if scenario.replayStarted {
+					now := time.Now()
+					if err := p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: execID, StartTime: &now}); err != nil {
+						return nil, err
+					}
+				}
+				select {
+				case <-allowFailure:
+					return &ownsand.ExecResult{ExecID: execID, Kind: ownsand.ExecResultFailed,
+						FailureReason: ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_PROGRAM_NOT_FOUND}, nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			})
+
+			var restore func()
+			if scenario.handoff {
+				restore = failCursorStartCommits(t, w)
+			}
+			w.cursor.AddRequest("spawn-failure", true)
+			req := w.requestBySource(t, "spawn-failure")
+			start := takeCursorStart(t, starts)
+			var runner *sandrunv1.Runner
+			if scenario.handoff {
+				runner = w.stopAtPendingStart(t, req, start, sandrunv1.RunnerState_RUNNER_STATE_PREPARING)
+				restore()
+				w.startSuccessor(t)
+			} else {
+				current := w.request(t, req.GetRequestId())
+				runner = w.waitRunner(t, current.GetRunnerId(), sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)
+			}
+			if scenario.replayStarted {
+				w.waitRunner(t, runner.GetRunnerId(), sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)
+			}
+			w.fake.Update(w.osOrg, func(org *ownsandfake.Org) { org.DeletePending = true })
+			close(allowFailure)
+
+			failed := w.waitRunner(t, runner.GetRunnerId(), sandrunv1.RunnerState_RUNNER_STATE_FAILED)
+			if failed.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED {
+				t.Fatalf("runner failure reason = %s, want START_FAILED", failed.GetEndReason())
+			}
+			eventually(t, "attempt to delete the failed sandbox", func() bool { return w.fake.Calls("DeleteSandbox") > 0 })
+			current := w.request(t, req.GetRequestId())
+			claim, err := w.l.Agents.Claim(t.Context(), req.GetRequestId())
+			if current.GetRunnerId() != runner.GetRunnerId() || current.GetState() != sandrunv1.RequestState_REQUEST_STATE_STARTING ||
+				current.GetStartAttempts() != 1 || err != nil || claim.State != agent.ClaimHeld {
+				t.Fatalf("request or claim changed before sandbox deletion: request %v, claim %v, error %v", current, claim, err)
+			}
+
+			w.fake.Update(w.osOrg, func(org *ownsandfake.Org) { org.DeletePending = false })
+			for range work.MaxStartAttempts - 1 {
+				replacement := takeCursorStart(t, starts)
+				if replacement.sandboxID == start.sandboxID || replacement.execID == start.execID {
+					t.Fatalf("retry reused the failed sandbox or exec: %v after %v", replacement, start)
+				}
+				start = replacement
+			}
+			ended := w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_FAILED)
+			if ended.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_START_FAILED ||
+				ended.GetStartAttempts() != work.MaxStartAttempts || !ended.GetQueuedAt().AsTime().Equal(req.GetQueuedAt().AsTime()) {
+				t.Fatalf("request after retries = %v, want RUNNER_START_FAILED after %d attempts with queue time %v",
+					ended, work.MaxStartAttempts, req.GetQueuedAt())
+			}
+			if active := w.fake.Active(w.osOrg); active != 0 {
+				t.Fatalf("active sandboxes = %d, want 0", active)
+			}
+		})
+	}
+}
+
 func TestCursorRetiresUnrecoverableStartBeforeRetry(t *testing.T) {
 	t.Parallel()
 	for _, legacy := range []bool{false, true} {
