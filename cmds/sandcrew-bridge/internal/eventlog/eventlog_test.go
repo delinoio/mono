@@ -4,7 +4,9 @@ package eventlog
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,6 +64,42 @@ func TestSequenceAndOffsetsAcrossReopen(t *testing.T) {
 		if event.GetSequence() != uint64(i+1) || event.GetLogEndOffset() != uint64(offset) {
 			t.Fatalf("line %d: sequence %d offset %d, want %d %d", i, event.GetSequence(), event.GetLogEndOffset(), i+1, offset)
 		}
+	}
+}
+
+func TestRecoveryWarnsWithoutMalformedEventContents(t *testing.T) {
+	t.Parallel()
+
+	const before = "{\"sequence\":\"1\",\"inputAccepted\":{\"inputId\":\"before\"}}\n"
+	const malformed = "{\"inputAccepted\":\"synthetic_transcript_marker\"}\n"
+	const after = "{\"sequence\":\"3\",\"inputRejected\":{\"inputId\":\"after\"}}\n"
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	if err := os.WriteFile(path, []byte(before+malformed+after), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var warnings bytes.Buffer
+	log, err := Open(path, Options{Logger: slog.New(slog.NewJSONHandler(&warnings, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+
+	if got := log.LastSequence(); got != 3 {
+		t.Fatalf("LastSequence() = %d, want 3", got)
+	}
+	if !log.HasInput("before") || !log.HasInput("after") {
+		t.Fatal("recovery did not remember inputs on both sides of the malformed line")
+	}
+
+	var warning map[string]any
+	if err := json.Unmarshal(warnings.Bytes(), &warning); err != nil {
+		t.Fatalf("expected one JSON warning, got %q: %v", warnings.String(), err)
+	}
+	if len(warning) != 4 || warning[slog.TimeKey] == nil ||
+		warning[slog.LevelKey] != "WARN" || warning[slog.MessageKey] != "event log line does not parse" ||
+		warning["log_end_offset"] != float64(len(before)+len(malformed)) {
+		t.Fatalf("expected only the fixed warning and line-end offset, got %q", warnings.String())
 	}
 }
 
