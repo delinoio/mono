@@ -13,12 +13,84 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
+
+func TestImportUsesLastModeForCaseEquivalentDirectories(t *testing.T) {
+	base := t.TempDir()
+	probe := filepath.Join(base, "probe")
+	if err := os.MkdirAll(filepath.Join(probe, "Data"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := os.Stat(filepath.Join(probe, "data"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	caseInsensitive := err == nil
+	t.Logf("case-insensitive destination: %t", caseInsensitive)
+
+	for _, order := range []string{"uppercase first", "lowercase first"} {
+		t.Run(order, func(t *testing.T) {
+			// Use a mode that would prevent reopening the directory if it
+			// were applied before the other spelling on a case-insensitive
+			// file system.
+			headers := []tar.Header{
+				{Name: "Data/", Typeflag: tar.TypeDir, Mode: 0},
+				{Name: "data/", Typeflag: tar.TypeDir, Mode: 0o750},
+			}
+			if order == "lowercase first" {
+				slices.Reverse(headers)
+			}
+			var archive bytes.Buffer
+			writer := tar.NewWriter(&archive)
+			for i := range headers {
+				if err := writer.WriteHeader(&headers[i]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			b := newBucket(t)
+			b.mu.Lock()
+			b.objects["/snap/1"] = archive.Bytes()
+			b.mu.Unlock()
+			sum := sha256.Sum256(archive.Bytes())
+			parts := []*ownsandv1.SnapshotPart{{PartNumber: 1, SizeBytes: int64(archive.Len()), Sha256: sum[:]}}
+			parent, err := os.MkdirTemp(base, "snapshot-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { removeTestTree(t, parent) })
+			content := filepath.Join(parent, "content")
+			tr := &Transfer{HTTP: b.srv.Client(), URLs: b, Logger: quietLogger(), TempDir: parent}
+			if err := tr.Import(t.Context(), "snap", parts, content); err != nil {
+				t.Fatal(err)
+			}
+
+			for _, header := range headers {
+				want := header.Mode
+				if caseInsensitive {
+					want = headers[len(headers)-1].Mode
+				}
+				requireMode(t, filepath.Join(content, header.Name), os.FileMode(want))
+			}
+			wantCount := 2
+			if caseInsensitive {
+				wantCount = 1
+			}
+			if entries := listDir(t, content); len(entries) != wantCount {
+				t.Errorf("published directory entries = %v, want %d", entries, wantCount)
+			}
+		})
+	}
+}
 
 func TestImportRestoresOwnerAccessUnderUmask(t *testing.T) {
 	b := newBucket(t)
