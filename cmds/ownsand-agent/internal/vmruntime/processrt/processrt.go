@@ -446,20 +446,26 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 	return v, nil
 }
 
+var errHelperExitedDuringStart = errors.New("processrt: guest helper exited during start")
+
 func waitReadyResult(ready <-chan error, exited <-chan struct{}) error {
 	select {
 	case err := <-ready:
 		if err != nil {
 			return fmt.Errorf("processrt: guest helper not ready: %w", err)
 		}
-		select {
-		case <-exited:
-			return errors.New("processrt: guest helper exited during start")
-		default:
-			return nil
-		}
+		return checkHelperExit(exited)
 	case <-exited:
-		return errors.New("processrt: guest helper exited during start")
+		return errHelperExitedDuringStart
+	}
+}
+
+func checkHelperExit(exited <-chan struct{}) error {
+	select {
+	case <-exited:
+		return errHelperExitedDuringStart
+	default:
+		return nil
 	}
 }
 

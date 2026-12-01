@@ -4,44 +4,52 @@ package processrt
 
 import (
 	"errors"
-	"strings"
 	"testing"
 )
 
 func TestWaitReadyResultRechecksExitAfterReadiness(t *testing.T) {
 	t.Parallel()
 
-	probeErr := errors.New("probe failed")
-	for _, tc := range []struct {
-		name     string
-		readyErr error
-		exit     bool
-		wantErr  string
-		wantIs   error
-	}{
-		{name: "closed exit with successful readiness", exit: true, wantErr: "processrt: guest helper exited during start"},
-		{name: "open exit with successful readiness"},
-		{name: "probe error", readyErr: probeErr, wantErr: "processrt: guest helper not ready", wantIs: probeErr},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			ready := make(chan error, 1)
-			ready <- tc.readyErr
-			exited := make(chan struct{})
-			if tc.exit {
-				close(exited)
-			}
-
-			err := waitReadyResult(ready, exited)
-			if tc.wantErr == "" {
-				if err != nil {
-					t.Fatalf("waitReadyResult() = %v, want nil", err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), tc.wantErr) || (tc.wantIs != nil && !errors.Is(err, tc.wantIs)) {
-				t.Fatalf("waitReadyResult() = %v, want error containing %q and wrapping %v", err, tc.wantErr, tc.wantIs)
-			}
-		})
+	exited := make(chan struct{})
+	if err := checkHelperExit(exited); err != nil {
+		t.Errorf("checkHelperExit() with exit open = %v, want nil", err)
 	}
+
+	close(exited)
+	if err := checkHelperExit(exited); !errors.Is(err, errHelperExitedDuringStart) {
+		t.Errorf("checkHelperExit() with exit closed = %v, want %v", err, errHelperExitedDuringStart)
+	}
+}
+
+func TestWaitReadyResultProbeAndExit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("successful probe", func(t *testing.T) {
+		t.Parallel()
+		ready := make(chan error, 1)
+		ready <- nil
+		if err := waitReadyResult(ready, make(chan struct{})); err != nil {
+			t.Errorf("waitReadyResult() = %v, want nil", err)
+		}
+	})
+
+	t.Run("probe error", func(t *testing.T) {
+		t.Parallel()
+		probeErr := errors.New("probe failed")
+		ready := make(chan error, 1)
+		ready <- probeErr
+		err := waitReadyResult(ready, make(chan struct{}))
+		if !errors.Is(err, probeErr) || err.Error() != "processrt: guest helper not ready: probe failed" {
+			t.Errorf("waitReadyResult() = %v, want a wrapped probe error", err)
+		}
+	})
+
+	t.Run("direct exit", func(t *testing.T) {
+		t.Parallel()
+		exited := make(chan struct{})
+		close(exited)
+		if err := waitReadyResult(nil, exited); !errors.Is(err, errHelperExitedDuringStart) {
+			t.Errorf("waitReadyResult() = %v, want %v", err, errHelperExitedDuringStart)
+		}
+	})
 }
