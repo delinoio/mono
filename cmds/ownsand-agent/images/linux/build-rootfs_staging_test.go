@@ -36,7 +36,8 @@ func requireMkfs(t *testing.T) {
 // the wanted entries, so a staged file left beside the output fails the test.
 func (b *rootfsBuild) requireOutputDirEntries(want ...string) {
 	b.t.Helper()
-	entries, err := os.ReadDir(b.dir)
+	outDir := filepath.Dir(b.out)
+	entries, err := os.ReadDir(outDir)
 	if err != nil {
 		b.t.Fatal(err)
 	}
@@ -44,9 +45,11 @@ func (b *rootfsBuild) requireOutputDirEntries(want ...string) {
 	for _, e := range entries {
 		got[e.Name()] = true
 	}
-	// The harness directory always holds its stubs, guest and scratch.
-	for _, name := range []string{"bin", "guest", "tmp"} {
-		delete(got, name)
+	if outDir == b.dir {
+		// The harness directory also holds its stubs, guest and scratch.
+		for _, name := range []string{"bin", "guest", "tmp"} {
+			delete(got, name)
+		}
 	}
 	if len(got) != len(want) {
 		b.t.Fatalf("output directory entries = %v, want %v", got, want)
@@ -73,7 +76,7 @@ fi
 if [[ "$tool" == truncate && "$tool" != "$STUB_FAILURE_TOOL" ]]; then
   "$STUB_REAL_TRUNCATE" "$@"
 fi
-printf '%s\t%s\n' "$tool" "$staged" >> "$STUB_TOOL_LOG"
+printf '%s\0%s\0' "$tool" "$staged" >> "$STUB_TOOL_LOG"
 if [[ "$tool" == "$STUB_FAILURE_TOOL" ]]; then
   exit "$STUB_FAILURE_STATUS"
 fi
@@ -106,18 +109,21 @@ func (b *rootfsBuild) requireToolFailure(failTool string) {
 	if err != nil {
 		b.t.Fatalf("read tool log: %v\n%s", err, out)
 	}
-	calls := strings.Split(strings.TrimSuffix(string(log), "\n"), "\n")
 	want := rollbackTools[:]
 	if failTool == "truncate" {
 		want = want[:1]
 	}
+	records, terminated := strings.CutSuffix(string(log), "\x00")
+	fields := strings.Split(records, "\x00")
+	if !terminated || len(fields) != 2*len(want) {
+		b.t.Fatalf("expected %d NUL-terminated tool and path pairs (tool log: %q)\n%s", len(want), log, out)
+	}
 	var staged string
 	for i, tool := range want {
-		prefix := tool + "\t"
-		if i >= len(calls) || !strings.HasPrefix(calls[i], prefix) {
-			b.t.Fatalf("missing expected %s invocation at position %d (tool log: %q)\n%s", tool, i+1, log, out)
+		if got := fields[2*i]; got != tool {
+			b.t.Fatalf("tool at position %d = %q, want %q (tool log: %q)\n%s", i+1, got, tool, log, out)
 		}
-		path := strings.TrimPrefix(calls[i], prefix)
+		path := fields[2*i+1]
 		if i == 0 {
 			staged = path
 			if filepath.Dir(filepath.Dir(staged)) != filepath.Dir(b.out) || filepath.Base(staged) != filepath.Base(b.out) {
@@ -126,9 +132,6 @@ func (b *rootfsBuild) requireToolFailure(failTool string) {
 		} else if path != staged {
 			b.t.Fatalf("%s received %q, want the image allocated at %q\n%s", tool, path, staged, out)
 		}
-	}
-	if len(calls) != len(want) {
-		b.t.Fatalf("unexpected tool invocations after %s (tool log: %q)\n%s", failTool, log, out)
 	}
 	requireFailure(b.t, out, runErr)
 	if status := runErr.(*exec.ExitError).ExitCode(); status != failureStatus {
@@ -140,24 +143,39 @@ func TestAllocationOrFormatFailureKeepsAnExistingImage(t *testing.T) {
 	requireMkfs(t)
 	for _, tool := range rollbackTools {
 		t.Run(tool, func(t *testing.T) {
-			b := newRootfsBuild(t)
-			if out, err := b.runSized("8"); err != nil {
-				t.Fatalf("the first build failed: %v\n%s", err, out)
+			for _, parent := range []struct {
+				name string
+				dir  string
+			}{
+				{name: "ordinary", dir: "image-output"},
+				{name: "embedded-newline", dir: "image\noutput"},
+			} {
+				t.Run(parent.name, func(t *testing.T) {
+					b := newRootfsBuild(t)
+					outDir := filepath.Join(b.dir, parent.dir)
+					if err := os.Mkdir(outDir, 0o755); err != nil {
+						t.Fatal(err)
+					}
+					b.out = filepath.Join(outDir, filepath.Base(b.out))
+					if out, err := b.runSized("8"); err != nil {
+						t.Fatalf("the first build failed: %v\n%s", err, out)
+					}
+					before, err := os.ReadFile(b.out)
+					if err != nil {
+						t.Fatal(err)
+					}
+					b.requireToolFailure(tool)
+					after, err := os.ReadFile(b.out)
+					if err != nil {
+						t.Fatalf("the earlier image is gone: %v", err)
+					}
+					if !bytes.Equal(before, after) {
+						t.Fatal("the earlier image changed")
+					}
+					b.requireOutputDirEntries("rootfs.ext4")
+					b.requireNoScratch()
+				})
 			}
-			before, err := os.ReadFile(b.out)
-			if err != nil {
-				t.Fatal(err)
-			}
-			b.requireToolFailure(tool)
-			after, err := os.ReadFile(b.out)
-			if err != nil {
-				t.Fatalf("the earlier image is gone: %v", err)
-			}
-			if !bytes.Equal(before, after) {
-				t.Fatal("the earlier image changed")
-			}
-			b.requireOutputDirEntries("rootfs.ext4")
-			b.requireNoScratch()
 		})
 	}
 }
