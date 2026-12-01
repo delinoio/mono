@@ -32,6 +32,7 @@ import {
 import type { DescMethodUnary, MessageInitShape } from "@bufbuild/protobuf";
 import {
   createConnectQueryKey,
+  createInfiniteQueryOptions,
   createQueryOptions,
 } from "@connectrpc/connect-query";
 import {
@@ -2873,7 +2874,10 @@ describe("integrations", () => {
   });
 
   test("creates a Claude Code integration with a password credential field", async () => {
-    renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`);
+    const { transport, calls } = gatedTransport("CreateAgentIntegration");
+    const queryClient = renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
+      transport,
+    });
     await click(
       await screen.findByRole("button", { name: "Create agent integration" }),
     );
@@ -2890,16 +2894,67 @@ describe("integrations", () => {
       within(dialog).getByRole("textbox", { name: "Name" }),
       "claude-2",
     );
-    await type(
-      dialog.querySelector<HTMLInputElement>('input[type="password"]')!,
-      "env_key_value",
+    const credential = dialog.querySelector<HTMLInputElement>(
+      'input[type="password"]',
+    )!;
+    const submit = within(dialog).getByRole("button", {
+      name: "Create integration",
+    });
+    await type(credential, "fixture-create-environment-key");
+    await click(submit);
+    expect(credential.value).toBe("");
+    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+    await act(async () =>
+      calls[0].settle(
+        new ConnectError("Create failed", Code.FailedPrecondition),
+      ),
     );
-    await click(
-      within(dialog).getByRole("button", { name: "Create integration" }),
-    );
-    await settle(80);
+    expect(await within(dialog).findByText("Create failed")).toBeTruthy();
+    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+
+    await type(credential, "fixture-create-environment-key");
+    await click(submit);
+    await act(async () => calls[1].settle());
     expect(await screen.findByText(/claude-2/)).toBeTruthy();
-    expect(document.body.textContent).not.toContain("env_key_value");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+  });
+
+  test("keeps a replacement credential out of the cache through failure and retry", async () => {
+    const { transport, calls } = gatedTransport("UpdateAgentIntegration");
+    const queryClient = renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
+      transport,
+    });
+    const row = (await screen.findByText("claude-team · Claude Code")).closest(
+      "li",
+    )!;
+    await click(within(row).getByRole("button", { name: "Edit" }));
+    const form = within(
+      screen.getByRole("dialog", { name: "Edit claude-team" }),
+    );
+    const credential = form.getByLabelText<HTMLInputElement>("Environment key");
+    const submit = form.getByRole("button", { name: "Save changes" });
+    await type(form.getByRole("textbox", { name: "Name" }), "claude-replaced");
+    await type(credential, "fixture-replacement-environment-key");
+    await click(submit);
+    expect(credential.value).toBe("");
+    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+    await act(async () =>
+      calls[0].settle(
+        new ConnectError("Replace failed", Code.FailedPrecondition),
+      ),
+    );
+    expect(await form.findByText("Replace failed")).toBeTruthy();
+    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+
+    await type(credential, "fixture-replacement-environment-key");
+    await click(submit);
+    await act(async () => calls[1].settle());
+    expect(
+      await screen.findByText("claude-replaced · Claude Code"),
+    ).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
   });
 
   test.each([
@@ -6995,7 +7050,7 @@ describe("work", () => {
 
 describe("personal API keys", () => {
   test("shows a new secret once with a notice and closes with Escape", async () => {
-    renderConsole(`/orgs/${MOCK_IDS.acme}/api-keys`);
+    const queryClient = renderConsole(`/orgs/${MOCK_IDS.acme}/api-keys`);
     await screen.findByText(/claude-on-laptop/);
     await click(screen.getByRole("button", { name: "Create API key" }));
     await settle(60);
@@ -7014,13 +7069,123 @@ describe("personal API keys", () => {
     expect(dialog.textContent).toContain("works only for dev sessions");
     expect(within(dialog).getByRole("button", { name: "Copy" })).toBeTruthy();
     expect(storedText()).not.toContain(value);
+    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
     await act(async () => {
       fireEvent.keyDown(dialog, { key: "Escape" });
     });
     await settle(60);
     expect(screen.queryByText(value)).toBeNull();
     expect(await screen.findByText(/codex-agent/)).toBeTruthy();
+    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
   });
+
+  test.each([
+    ["CreateApiKey", "API key created", true],
+    ["RevokeApiKey", "API key revoked", true],
+    ["RevokeApiKey", "API key revoked", false],
+  ] as const)(
+    "refreshes only the issuing organization's cached Audit on %s (%s, success: %s)",
+    async (method, action, success) => {
+      const { transport, calls } = gatedTransport(method);
+      const organizationId = MOCK_IDS.acme;
+      const queryClient = renderConsole(`/orgs/${organizationId}/audit`, {
+        transport,
+        staleTime: Infinity,
+      });
+      const audit = within(
+        await screen.findByRole("table", { name: "Audit events" }),
+      );
+      expect(audit.queryByText(action)).toBeNull();
+      const otherAudit = createInfiniteQueryOptions(
+        AuditService.method.listAuditEvents,
+        { organizationId: MOCK_IDS.globex, pageSize: PAGE_SIZE, pageToken: "" },
+        {
+          transport,
+          pageParamKey: "pageToken",
+          getNextPageParam: (last) => last.nextPageToken || undefined,
+        },
+      );
+      const otherEvents = await queryClient.fetchInfiniteQuery(otherAudit);
+      const issuingAudit = createConnectQueryKey({
+        schema: AuditService.method.listAuditEvents,
+        input: { organizationId, pageSize: PAGE_SIZE, pageToken: "" },
+        transport,
+        cardinality: "infinite",
+      });
+      expect(queryClient.getQueryState(issuingAudit)?.isInvalidated).toBe(
+        false,
+      );
+
+      await click(screen.getByRole("link", { name: "API keys" }));
+      await screen.findByText("claude-on-laptop · Active");
+      const creating = method === "CreateApiKey";
+      await click(
+        screen.getByRole("button", {
+          name: creating ? "Create API key" : "Revoke",
+        }),
+      );
+      const dialog = within(
+        screen.getByRole(creating ? "dialog" : "alertdialog"),
+      );
+      if (creating)
+        await type(
+          dialog.getByRole("textbox", { name: "Name" }),
+          "audit-fixture-key",
+        );
+      await click(
+        dialog.getByRole("button", {
+          name: creating ? "Create key" : "Revoke key",
+        }),
+      );
+      await act(async () =>
+        calls[0].settle(
+          success
+            ? undefined
+            : new ConnectError(
+                "Audit fixture rejected",
+                Code.FailedPrecondition,
+              ),
+        ),
+      );
+      if (creating) {
+        const secret = within(
+          await screen.findByRole("dialog", {
+            name: "Your new personal API key",
+          }),
+        );
+        await click(secret.getByRole("button", { name: "Done" }));
+        expect(
+          await screen.findByText("audit-fixture-key · Active"),
+        ).toBeTruthy();
+      } else if (success) {
+        expect(
+          await screen.findByText("claude-on-laptop · Revoked"),
+        ).toBeTruthy();
+        await waitFor(() =>
+          expect(screen.queryByRole("alertdialog")).toBeNull(),
+        );
+      } else {
+        expect(await dialog.findByText("Audit fixture rejected")).toBeTruthy();
+        await click(dialog.getByRole("button", { name: "Cancel" }));
+        expect(screen.getByText("claude-on-laptop · Active")).toBeTruthy();
+      }
+      expect(queryClient.getQueryState(issuingAudit)?.isInvalidated).toBe(
+        success,
+      );
+      expect(
+        queryClient.getQueryState(otherAudit.queryKey)?.isInvalidated,
+      ).toBe(false);
+      expect(await queryClient.fetchInfiniteQuery(otherAudit)).toBe(
+        otherEvents,
+      );
+      await click(screen.getByRole("link", { name: "Audit events" }));
+      const events = within(
+        await screen.findByRole("table", { name: "Audit events" }),
+      );
+      if (success) expect(await events.findByText(action)).toBeTruthy();
+      else expect(events.queryByText(action)).toBeNull();
+    },
+  );
 });
 
 describe("display name validation", () => {
@@ -7257,7 +7422,7 @@ describe("form dialog openings", () => {
 
   test("shows a current failure and allows a retry", async () => {
     const { transport, calls } = gatedTransport("CreateApiKey");
-    renderConsole(apiKeysPath, { transport });
+    const queryClient = renderConsole(apiKeysPath, { transport });
     const dialog = await openCreateKey("retry-key");
     const submit = createKeyButton(dialog);
     await click(submit);
@@ -7271,6 +7436,7 @@ describe("form dialog openings", () => {
       "Key creation failed",
     );
     expect(submit.disabled).toBe(false);
+    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
 
     await click(submit);
     expect(calls).toHaveLength(2);
@@ -7310,7 +7476,9 @@ describe("form dialog openings", () => {
 
   test("refreshes the invitation list without replacing the reopened form with a link", async () => {
     const { transport, calls } = gatedTransport("CreateInvitation");
-    renderConsole(`/orgs/${MOCK_IDS.globex}/members`, { transport });
+    const queryClient = renderConsole(`/orgs/${MOCK_IDS.globex}/members`, {
+      transport,
+    });
     const invite = await screen.findByRole("button", {
       name: "Invite someone",
     });
@@ -7329,6 +7497,27 @@ describe("form dialog openings", () => {
     expect(
       screen.queryByRole("dialog", { name: "Your invitation link" }),
     ).toBeNull();
+    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+
+    const submit = within(second).getByRole("button", { name: "Create link" });
+    await click(submit);
+    await act(async () =>
+      calls[1].settle(
+        new ConnectError("Invite failed", Code.FailedPrecondition),
+      ),
+    );
+    expect(await within(second).findByText("Invite failed")).toBeTruthy();
+    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+
+    await click(submit);
+    await act(async () => calls[2].settle());
+    const link = await screen.findByRole("dialog", {
+      name: "Your invitation link",
+    });
+    expect(within(link).getByRole("button", { name: "Copy" })).toBeTruthy();
+    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+    await dismiss(link);
+    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
   });
 
   test("refreshes the organization list without navigating after dismissal", async () => {
@@ -8815,33 +9004,42 @@ describe("invitations", () => {
     const promise = new Promise<void>((resolve) => {
       release = resolve;
     });
+    let finish = () => {};
+    const finished = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
     const requested = rs.fn();
     const transport: Transport = {
       ...mock,
       async unary(method, ...args) {
-        if (method.name === MemberService.method.acceptInvitation.name) {
-          requested();
-          await promise;
+        if (method.name !== MemberService.method.acceptInvitation.name) {
+          return mock.unary(method, ...args);
         }
-        const response = await mock.unary(method, ...args);
-        if (
-          organizationId !== undefined &&
-          isMessage(response.message, AcceptInvitationResponseSchema)
-        ) {
-          if (organizationId === null) {
-            delete response.message.organization;
-          } else if (response.message.organization) {
-            response.message.organization.organizationId = organizationId;
-          } else {
-            throw new Error(
-              "The seeded acceptance must return an organization.",
-            );
+        requested();
+        await promise;
+        try {
+          const response = await mock.unary(method, ...args);
+          if (
+            organizationId !== undefined &&
+            isMessage(response.message, AcceptInvitationResponseSchema)
+          ) {
+            if (organizationId === null) {
+              delete response.message.organization;
+            } else if (response.message.organization) {
+              response.message.organization.organizationId = organizationId;
+            } else {
+              throw new Error(
+                "The seeded acceptance must return an organization.",
+              );
+            }
           }
+          return response;
+        } finally {
+          finish();
         }
-        return response;
       },
     };
-    return { transport, release, requested };
+    return { transport, release, requested, finished };
   }
 
   test("accepts the secret from the link fragment and removes it from the address", async () => {
@@ -8891,9 +9089,7 @@ describe("invitations", () => {
         (await within(screen.getByRole("main")).findByRole("alert"))
           .textContent,
       ).toBe(invitationRecoveryNotice);
-      expect(queryClient.getMutationCache().getAll()[0]?.state.status).toBe(
-        "success",
-      );
+      expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
       expect(window.location.pathname).toBe("/invitations/accept");
       expect(window.location.hash).toBe("");
       expect(screen.queryByLabelText("Invitation link or secret")).toBeNull();
@@ -8978,7 +9174,7 @@ describe("invitations", () => {
   });
 
   test("clears input and request errors and preserves the field for a fragment without a secret", async () => {
-    renderConsole("/invitations/accept");
+    const queryClient = renderConsole("/invitations/accept");
     const join = screen.getByRole("button", { name: "Join organization" });
     await click(join);
     expect(
@@ -8991,6 +9187,7 @@ describe("invitations", () => {
     ).toBeNull();
     await click(join);
     expect(await screen.findByText(invalidInvitationNotice)).toBeTruthy();
+    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
 
     await changeInvitationHash(`#secret=${MOCK_INVITATION_SECRET}`);
     expect(screen.queryByText(invalidInvitationNotice)).toBeNull();
@@ -9008,7 +9205,7 @@ describe("invitations", () => {
   ] as const)(
     "keeps a replacement $replacement active after a late $response accept",
     async ({ replacement, result, response }) => {
-      const { transport, release, requested } = holdInvitationAccept(
+      const { transport, release, requested, finished } = holdInvitationAccept(
         response === "incomplete" ? null : undefined,
       );
       const queryClient = renderConsole("/", {
@@ -9044,12 +9241,11 @@ describe("invitations", () => {
 
       await waitFor(() => expect(join.disabled).toBe(false));
       expect(requested).toHaveBeenCalledTimes(1);
-      await act(async () => release());
-      await waitFor(() =>
-        expect(queryClient.getMutationCache().getAll()[0]?.state.status).toBe(
-          result,
-        ),
-      );
+      await act(async () => {
+        release();
+        await finished;
+      });
+      expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
       expect(window.location.pathname).toBe("/invitations/accept");
       expect(invitationInput().value).toBe(replacementSecret);
       expect(join.disabled).toBe(false);
@@ -9062,6 +9258,60 @@ describe("invitations", () => {
           await screen.findByRole("link", { name: /Contoso/ }),
         ).toBeTruthy();
       }
+    },
+  );
+
+  test.each(["old", "current"] as const)(
+    "keeps each invitation pending when the %s request settles first",
+    async (firstResult) => {
+      const { transport, calls } = gatedTransport("AcceptInvitation");
+      const queryClient = renderConsole(
+        `/invitations/accept#secret=${MOCK_INVITATION_SECRET}`,
+        { transport, staleTime: Infinity },
+      );
+      const join = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Join organization",
+      });
+      await click(join);
+      expect(join.disabled).toBe(true);
+      expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+
+      const secondSecret = "sri_second_fixture";
+      await changeInvitationHash(`#secret=${secondSecret}`);
+      expect(join.disabled).toBe(false);
+      await type(invitationInput(), `  ${MOCK_INVITATION_SECRET}  `);
+      expect(join.disabled).toBe(true);
+      await act(async () => fireEvent.submit(join.form!));
+      expect(calls).toHaveLength(1);
+      await changeInvitationHash(`#secret=${secondSecret}`);
+      await click(join);
+      expect(calls.map(({ input }) => input)).toEqual([
+        expect.objectContaining({ invitationSecret: MOCK_INVITATION_SECRET }),
+        expect.objectContaining({ invitationSecret: secondSecret }),
+      ]);
+
+      const settleOld = () => act(async () => calls[0].settle());
+      const settleCurrent = () =>
+        act(async () =>
+          calls[1].settle(
+            new ConnectError("B failed", Code.FailedPrecondition),
+          ),
+        );
+      if (firstResult === "old") {
+        await settleOld();
+        expect(join.disabled).toBe(true);
+        await settleCurrent();
+      } else {
+        await settleCurrent();
+        expect(screen.getByText("B failed")).toBeTruthy();
+        await settleOld();
+      }
+      expect(await screen.findByText("B failed")).toBeTruthy();
+      expect(join.disabled).toBe(false);
+      expect(window.location.pathname).toBe("/invitations/accept");
+      expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+      await click(screen.getByRole("link", { name: "SandRun" }));
+      expect(await screen.findByRole("link", { name: /Contoso/ })).toBeTruthy();
     },
   );
 
@@ -9156,12 +9406,8 @@ describe("invitations", () => {
 
     const failure = new ConnectError("Invitation failed", Code.NotFound);
     await act(async () => calls[0].settle(failure));
-    await waitFor(() =>
-      expect(queryClient.getMutationCache().getAll()[0]?.state.error).toBe(
-        failure,
-      ),
-    );
 
+    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
     expect(listRequested).toHaveBeenCalledTimes(1);
     expect(window.location.pathname).toBe("/");
   });

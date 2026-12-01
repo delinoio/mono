@@ -2,6 +2,7 @@
 import { create } from "@bufbuild/protobuf";
 import { FieldMaskSchema } from "@bufbuild/protobuf/wkt";
 import {
+  callUnaryMethod,
   createInfiniteQueryOptions,
   createQueryOptions,
   useMutation,
@@ -1083,23 +1084,7 @@ function IntegrationDialog({
   const { t } = i18n;
   const { organizationId, role } = useOrg();
   const queryClient = useQueryClient();
-  const refresh = () =>
-    invalidateServices(queryClient, AgentIntegrationService);
-  const createIntegration = useMutation(
-    AgentIntegrationService.method.createAgentIntegration,
-    {
-      onSuccess: (_, { organizationId }) =>
-        refreshWorkSource(
-          queryClient,
-          AgentIntegrationService.method.listAgentIntegrations,
-          organizationId,
-        ),
-    },
-  );
-  const updateIntegration = useMutation(
-    AgentIntegrationService.method.updateAgentIntegration,
-    { onSuccess: refresh },
-  );
+  const transport = useTransport();
   const creating = integration === undefined;
   const [vendor, setVendor] = useState(
     integration?.vendor ?? AgentVendor.CLAUDE_CODE,
@@ -1182,13 +1167,22 @@ function IntegrationDialog({
         // this submission.
         setSecrets({});
         if (creating) {
-          await createIntegration.mutateAsync({
+          await callUnaryMethod(
+            transport,
+            AgentIntegrationService.method.createAgentIntegration,
+            {
+              organizationId,
+              vendor,
+              name: trimmedName,
+              settings: vendorSettings(vendor, setting.trim()),
+              credentials: vendorCredentials(vendor, values),
+            },
+          );
+          await refreshWorkSource(
+            queryClient,
+            AgentIntegrationService.method.listAgentIntegrations,
             organizationId,
-            vendor,
-            name: trimmedName,
-            settings: vendorSettings(vendor, setting.trim()),
-            credentials: vendorCredentials(vendor, values),
-          });
+          );
         } else {
           const paths: string[] = [];
           if (trimmedName !== integration.name) paths.push("name");
@@ -1214,13 +1208,18 @@ function IntegrationDialog({
               updateMask: create(FieldMaskSchema, { paths }),
             };
             try {
-              await updateIntegration.mutateAsync(request);
+              await callUnaryMethod(
+                transport,
+                AgentIntegrationService.method.updateAgentIntegration,
+                request,
+              );
             } catch (error) {
               if (opening.isCurrent()) {
                 setFailedReplacementFields(replacedFields);
               }
               throw error;
             }
+            await invalidateServices(queryClient, AgentIntegrationService);
           }
         }
         if (opening.isCurrent()) onClose();
