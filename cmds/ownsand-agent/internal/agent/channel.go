@@ -3,9 +3,12 @@
 package agent
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -128,13 +131,17 @@ func (a *Agent) runChannel(ctx context.Context) (uptime time.Duration, err error
 		a.logger.Info("agent channel disconnected", "generation", c.gen)
 	}()
 
-	initialCapabilities := a.capabilityReport(ctx)
+	initialCapabilities := a.sampleCapabilities(cctx)
+	if cctx.Err() != nil {
+		return 0, cctx.Err()
+	}
+	a.setCapabilities(cctx, c, initialCapabilities.GetCapabilities())
 	initialReportAt := time.Now()
 	a.mu.Lock()
 	a.reportSeq++
 	seq := a.reportSeq
 	a.mu.Unlock()
-	report := stateReportRequest(a.Sandboxes.StateReport(seq, a.rt.Capabilities(ctx).BaseImages))
+	report := stateReportRequest(a.Sandboxes.StateReport(seq, initialCapabilities.GetCapabilities().GetBuiltBaseImages()))
 	var paging chan *ownsandv1.StateReportPaging
 	if proto.Size(report) > legacyStateReportBytes {
 		paging = make(chan *ownsandv1.StateReportPaging, 1)
@@ -177,7 +184,7 @@ func (a *Agent) runChannel(ctx context.Context) (uptime time.Duration, err error
 	a.setConnected(ctx, true)
 	a.logger.Info("agent channel connected", "generation", c.gen)
 
-	go a.heartbeats(cctx, c, cancel, initialReportAt, initialCapabilities.GetCapabilities().GetFreeDiskBytes())
+	go a.heartbeats(cctx, c, cancel, initialReportAt, initialCapabilities)
 
 	for {
 		resp, err := stream.Receive()
@@ -206,12 +213,15 @@ func (a *Agent) runChannel(ctx context.Context) (uptime time.Duration, err error
 	}
 }
 
-// heartbeats sends a heartbeat every interval, reports capabilities when
-// the free disk needs it, and closes the channel when no acknowledgement
-// arrived on it within the acknowledgement timeout.
-func (a *Agent) heartbeats(ctx context.Context, c *conn, cancel context.CancelFunc, lastCap time.Time, lastFree int64) {
+// heartbeats sends a heartbeat every interval and closes the channel when
+// no acknowledgement arrives within the acknowledgement timeout.
+func (a *Agent) heartbeats(ctx context.Context, c *conn, cancel context.CancelFunc, lastCap time.Time, lastReport *ownsandv1.CapabilityReport) {
 	t := time.NewTicker(a.opts.HeartbeatInterval)
 	defer t.Stop()
+	// A slow probe cannot delay a heartbeat. Keep at most one request
+	// pending while the worker probes or writes the local status.
+	probe := make(chan struct{}, 1)
+	go a.refreshCapabilities(ctx, c, probe, lastCap, lastReport)
 	var seq uint64
 	for {
 		select {
@@ -235,19 +245,81 @@ func (a *Agent) heartbeats(ctx context.Context, c *conn, cancel context.CancelFu
 		c.mu.Lock()
 		c.sentHB = seq
 		c.mu.Unlock()
-		c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Heartbeat{Heartbeat: &ownsandv1.Heartbeat{
+		if !c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Heartbeat{Heartbeat: &ownsandv1.Heartbeat{
 			Sequence: seq, UpdateState: state, UpdateTargetVersion: target,
-		}}})
-		free, _ := a.opts.FreeDisk()
-		if time.Since(lastCap) >= CapabilityInterval || abs(free-lastFree) > capabilityDiskDelta {
-			report := a.capabilityReport(ctx)
-			if !c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: report}}) {
-				return
-			}
-			lastCap = time.Now()
-			lastFree = report.GetCapabilities().GetFreeDiskBytes()
+		}}}) {
+			return
+		}
+		select {
+		case probe <- struct{}{}:
+		default:
 		}
 	}
+}
+
+func (a *Agent) refreshCapabilities(ctx context.Context, c *conn, probe <-chan struct{}, lastCap time.Time, lastReport *ownsandv1.CapabilityReport) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.done:
+			return
+		case <-probe:
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		report := a.sampleCapabilities(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		current, last := report.GetCapabilities(), lastReport.GetCapabilities()
+		if time.Since(lastCap) < CapabilityInterval &&
+			abs(current.GetFreeDiskBytes()-last.GetFreeDiskBytes()) <= capabilityDiskDelta &&
+			sameNonDiskCapabilities(current, last) {
+			continue
+		}
+		// Disk can change between the threshold check and the report. Use
+		// the value actually queued as the baseline for the next check.
+		current.FreeDiskBytes, _ = a.opts.FreeDisk()
+		if ctx.Err() != nil || !c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: report}}) {
+			return
+		}
+		lastCap, lastReport = time.Now(), report
+		a.setCapabilities(ctx, c, current)
+	}
+}
+
+func sameNonDiskCapabilities(current, last *ownsandv1.DeviceCapabilities) bool {
+	return current.GetLogicalCpuCount() == last.GetLogicalCpuCount() &&
+		current.GetMemoryMib() == last.GetMemoryMib() &&
+		current.GetMacosGuestsSupported() == last.GetMacosGuestsSupported() &&
+		sameCapabilityList(current.GetGuestOses(), last.GetGuestOses(), cmp.Compare) &&
+		sameCapabilityList(current.GetBuiltBaseImages(), last.GetBuiltBaseImages(), cmp.Compare) &&
+		sameCapabilityList(current.GetMacosHardwareModels(), last.GetMacosHardwareModels(), bytes.Compare) &&
+		sameCapabilityList(current.GetHypervisorChecks(), last.GetHypervisorChecks(), compareHypervisorChecks)
+}
+
+// Compare list contents without changing the order in the report or local
+// status. Snapshot hardware models can come from a map in a different order.
+func sameCapabilityList[T any](current, last []T, compare func(T, T) int) bool {
+	if len(current) != len(last) {
+		return false
+	}
+	if slices.CompareFunc(current, last, compare) == 0 {
+		return true
+	}
+	return slices.CompareFunc(slices.SortedFunc(slices.Values(current), compare), slices.SortedFunc(slices.Values(last), compare), compare) == 0
+}
+
+func compareHypervisorChecks(current, last *ownsandv1.HypervisorCheck) int {
+	if current.GetPassed() != last.GetPassed() {
+		if current.GetPassed() {
+			return 1
+		}
+		return -1
+	}
+	return cmp.Or(cmp.Compare(current.GetCheckId(), last.GetCheckId()), cmp.Compare(current.GetDetail(), last.GetDetail()))
 }
 
 func abs(v int64) int64 {
@@ -257,11 +329,11 @@ func abs(v int64) int64 {
 	return v
 }
 
-func (a *Agent) capabilityReport(ctx context.Context) *ownsandv1.CapabilityReport {
+func (a *Agent) sampleCapabilities(ctx context.Context) *ownsandv1.CapabilityReport {
 	caps := a.rt.Capabilities(ctx)
 	caps.MacOSHardwareModels = a.macOSHardwareModels(caps.MacOSHardwareModels)
 	free, _ := a.opts.FreeDisk()
-	report := &ownsandv1.CapabilityReport{
+	return &ownsandv1.CapabilityReport{
 		HostOs:               sysinfo.HostOS(),
 		Arch:                 sysinfo.Arch(),
 		AgentVersion:         version.Version,
@@ -278,8 +350,6 @@ func (a *Agent) capabilityReport(ctx context.Context) *ownsandv1.CapabilityRepor
 			HypervisorChecks:     caps.Checks,
 		},
 	}
-	a.setCapabilities(ctx, report.GetCapabilities())
-	return report
 }
 
 // macOSHardwareModels adds the hardware models of the local macOS
