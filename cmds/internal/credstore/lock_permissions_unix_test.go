@@ -5,6 +5,7 @@
 package credstore
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"os/exec"
@@ -40,6 +41,65 @@ func TestLockPermissionsAcrossProcesses(t *testing.T) {
 	}
 	if !os.SameFile(original, requireFileMode(t, lockPath, 0o600)) {
 		t.Fatal("credential mutations replaced the persistent lock")
+	}
+}
+
+func TestConcurrentFirstSaveUnderOwnerMaskingUmask(t *testing.T) {
+	root := t.TempDir()
+	existing := filepath.Join(root, "existing")
+	if err := os.Mkdir(existing, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(existing, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	parent := filepath.Join(existing, "missing")
+	s := Store{Dir: filepath.Join(parent, "store")}
+
+	const contenders = 6
+	var commands [contenders]*exec.Cmd
+	var output [contenders]bytes.Buffer
+	for i := range commands {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestHelperCredentialMutation$")
+		cmd.Env = append(os.Environ(), envHelperDir+"="+s.Dir, "CREDSTORE_TEST_MUTATION=save")
+		cmd.Stdout, cmd.Stderr = &output[i], &output[i]
+		if err := cmd.Start(); err != nil {
+			t.Errorf("start save %d: %v", i, err)
+			break
+		}
+		commands[i] = cmd
+	}
+	for i, cmd := range commands {
+		if cmd != nil {
+			if err := cmd.Wait(); err != nil {
+				t.Errorf("save %d: %v\n%s", i, err, &output[i])
+			}
+		}
+	}
+	if t.Failed() {
+		return
+	}
+
+	requireFileMode(t, existing, os.ModeDir|0o755)
+	requireFileMode(t, parent, os.ModeDir|0o700)
+	requireFileMode(t, s.Dir, os.ModeDir|0o700)
+	requireFileMode(t, s.Path(), 0o600)
+	requireFileMode(t, filepath.Join(s.Dir, LockFileName), 0o600)
+	c, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SessionID != "s" || c.RefreshToken != "r0" {
+		t.Fatal("concurrent saves did not publish complete credentials")
+	}
+	for dir, wantEntries := range map[string]int{existing: 1, parent: 1, s.Dir: 2} {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != wantEntries {
+			t.Errorf("%s contains %d entries, want %d", dir, len(entries), wantEntries)
+		}
 	}
 }
 

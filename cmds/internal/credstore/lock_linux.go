@@ -23,11 +23,15 @@ func chmodUnreadableLock(dirFD int, name string, expected *unix.Stat_t) error {
 	if stat.Dev != expected.Dev || stat.Ino != expected.Ino || !ownedRegularLock(&stat) {
 		return unix.EACCES
 	}
-	err = unix.Fchmodat(fd, "", lockFileMode, unix.AT_EMPTY_PATH)
+	return chmodPathFD(fd, lockFileMode)
+}
+
+func chmodPathFD(fd int, mode uint32) error {
+	err := unix.Fchmodat(fd, "", mode, unix.AT_EMPTY_PATH)
 	if errors.Is(err, unix.EOPNOTSUPP) || errors.Is(err, unix.EINVAL) {
 		// Older Linux kernels lack fchmodat2 or AT_EMPTY_PATH. The procfs
 		// descriptor link still refers to the inode we opened.
-		return os.Chmod("/proc/self/fd/"+strconv.Itoa(fd), lockFileMode)
+		return os.Chmod("/proc/self/fd/"+strconv.Itoa(fd), os.FileMode(mode))
 	}
 	return err
 }

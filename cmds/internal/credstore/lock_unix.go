@@ -55,7 +55,7 @@ func repairLockPermissions(path string, openErr error) error {
 	dirFD := int(dir.Fd())
 	var stat unix.Stat_t
 	if err := unix.Fstat(dirFD, &stat); err != nil ||
-		stat.Mode&(unix.S_IFMT|0o7777) != unix.S_IFDIR|0o700 || int(stat.Uid) != os.Geteuid() {
+		stat.Mode&(unix.S_IFMT|0o7777) != unix.S_IFDIR|storeDirMode || int(stat.Uid) != os.Geteuid() {
 		return openErr
 	}
 	name := filepath.Base(path)

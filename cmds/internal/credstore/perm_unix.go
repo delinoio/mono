@@ -10,7 +10,7 @@ import (
 )
 
 func restrictDir(dir string) error {
-	if err := os.Chmod(dir, 0o700); err != nil {
+	if err := os.Chmod(dir, storeDirMode); err != nil {
 		return fmt.Errorf("credstore: restrict directory: %w", err)
 	}
 	return nil

@@ -22,6 +22,8 @@ import (
 // FileName is the name of the credential file.
 const FileName = "credentials.json"
 
+const storeDirMode = 0o700
+
 // Credentials are the stored Logto tokens. They are secrets: never print or
 // log them.
 type Credentials struct {
@@ -189,7 +191,7 @@ func (s Store) lockDir() (func(), error) {
 }
 
 func (s Store) prepareDir() error {
-	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+	if err := makeStoreDir(s.Dir); err != nil {
 		return fmt.Errorf("credstore: create directory: %w", err)
 	}
 	return restrictDir(s.Dir)

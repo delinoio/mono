@@ -52,6 +52,20 @@ func TestSaveLoadDelete(t *testing.T) {
 	}
 }
 
+func TestSaveRejectsFileAsDirectory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{path, filepath.Join(path, "store")} {
+		err := (Store{Dir: dir}).Save(&Credentials{})
+		var pathErr *os.PathError
+		if !errors.As(err, &pathErr) || !strings.HasPrefix(err.Error(), "credstore: create directory: ") {
+			t.Errorf("Save with a non-directory in %q: %v", dir, err)
+		}
+	}
+}
+
 func TestCorruptFileErrorHidesContent(t *testing.T) {
 	s := Store{Dir: t.TempDir()}
 	if err := os.WriteFile(s.Path(), []byte("not json secret-token"), 0o600); err != nil {
