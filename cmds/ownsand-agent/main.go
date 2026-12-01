@@ -413,6 +413,7 @@ func status(cfg config.Config, stdout, stderr io.Writer, c colors) int {
 	switch {
 	case errors.Is(statusErr, store.ErrNotFound):
 		fmt.Fprintf(report, "%s unknown (the agent has not run)\n", c.bold("Connection:"))
+		printCapabilities(report, agent.Status{}, c)
 	case statusErr != nil:
 		fmt.Fprintln(stderr, "ownsand-agent: read status.json:", statusErr)
 		code = exitError
