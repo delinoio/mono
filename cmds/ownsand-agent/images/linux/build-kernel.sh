@@ -30,6 +30,11 @@ case "$arch" in
     ;;
 esac
 
+if [ -z "${out##*/}" ]; then
+  echo "kernel output path must name a file: $out" >&2
+  exit 1
+fi
+
 validate_destination() {
   if [ -d "$1" ]; then
     echo "kernel output path is a directory: $1" >&2
