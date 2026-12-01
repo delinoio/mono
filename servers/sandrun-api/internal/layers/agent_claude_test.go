@@ -980,8 +980,8 @@ while :; do sleep 0.02; done
 // shell script in place of claude starts the sandrun-api binary through the
 // spawn-runner link in its hooks directory with only the documented hook
 // variables. The hooks store requests over the socket and exit 0 during
-// the normal run and after the orchestrator receives SIGTERM. A stalled
-// connection near the stop deadline cannot extend shutdown.
+// the normal run and after the orchestrator receives SIGTERM. The watcher
+// closes an accepted incomplete request at its shared shutdown deadline.
 func TestClaudeRealProcesses(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
@@ -1007,7 +1007,11 @@ func TestClaudeRealProcesses(t *testing.T) {
 
 func testClaudeRealProcesses(t *testing.T, bin, scratch string) {
 	t.Helper()
-	const stopTimeout = 3 * time.Second
+	const (
+		stopTimeout       = 250 * time.Millisecond
+		fixtureTimeout    = 15 * time.Second
+		stalledSocketName = "hold"
+	)
 	script := filepath.Join(scratch, "claude")
 	if err := os.WriteFile(script, []byte(`#!/bin/sh
 scratch=${0%/*}
@@ -1024,7 +1028,6 @@ spawn() {
   echo $? > "$scratch/$2.code"
 }
 trap '
-  : > "$scratch/term"
   spawn order-drain drain
   while [ ! -f "$scratch/release" ]; do sleep 0.02; done
   exit 0
@@ -1034,8 +1037,31 @@ while :; do sleep 0.05; done
 `), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	orchStart := claude.ExecStart
-	w := newAgentWorld(t, layers.Options{Claude: claude.Options{ClaudePath: script, HookPath: bin, Start: orchStart, StopTimeout: stopTimeout}})
+	release := filepath.Join(scratch, "release")
+	defer func() { _ = os.WriteFile(release, nil, 0o600) }()
+	deadline, expire := context.WithCancel(context.Background())
+	defer expire()
+	stopping := make(chan time.Duration, 1)
+	accepted := make(chan struct{})
+	w := newAgentWorld(t, layers.Options{Claude: claude.Options{
+		ClaudePath:  script,
+		HookPath:    bin,
+		Start:       claude.ExecStart,
+		StopTimeout: stopTimeout,
+		AfterStopTimeout: func(timeout time.Duration, closeHooks func()) func() bool {
+			stop := context.AfterFunc(deadline, closeHooks)
+			select {
+			case stopping <- timeout:
+			case <-deadline.Done():
+			}
+			return stop
+		},
+		OnHookAccepted: func(peer net.Addr) {
+			if filepath.Base(peer.String()) == stalledSocketName {
+				close(accepted)
+			}
+		},
+	}})
 	id := w.createIntegration(t, &sandrunv1.CreateAgentIntegrationRequest{
 		Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, Name: "claude",
 		Settings:    &sandrunv1.CreateAgentIntegrationRequest_ClaudeCode{ClaudeCode: &sandrunv1.ClaudeCodeSettings{}},
@@ -1061,63 +1087,89 @@ while :; do sleep 0.05; done
 		t.Logf("%s hook exited 0 and stored %s", phase, order)
 	}
 	checkHook("normal", "order-real")
-	began := time.Now()
+	socket, err := os.ReadFile(filepath.Join(scratch, "socket"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	stopped := make(chan struct{})
 	go func() {
 		w.env.StopBackground()
 		close(stopped)
 	}()
-	term := filepath.Join(scratch, "term")
-	var signaled time.Time
-	eventually(t, "the orchestrator received SIGTERM", func() bool {
-		info, err := os.Stat(term)
-		if err != nil {
-			return false
+	select {
+	case budget := <-stopping:
+		if budget != stopTimeout {
+			t.Fatalf("watcher scheduled a shutdown budget of %s, want %s", budget, stopTimeout)
 		}
-		signaled = info.ModTime()
-		return true
-	})
+	case <-time.After(fixtureTimeout):
+		t.Fatal("watcher did not start its shutdown deadline")
+	}
 	checkHook("drain", "order-drain")
 
-	// Connect near the deadline, then let the orchestrator exit while the
-	// accepted connection is still waiting for the rest of its request.
-	time.Sleep(time.Until(signaled.Add(3 * stopTimeout / 4)))
-	socket, err := os.ReadFile(filepath.Join(scratch, "socket"))
-	if err != nil {
-		t.Fatal(err)
+	// The named peer lets the watcher identify the incomplete request's
+	// connection independently of the two hook subprocesses.
+	dialer := net.Dialer{
+		LocalAddr: &net.UnixAddr{Name: filepath.Join(filepath.Dir(string(socket)), stalledSocketName), Net: "unix"},
+		Timeout:   fixtureTimeout,
 	}
-	conn, err := net.DialTimeout("unix", string(socket), time.Second)
+	conn, err := dialer.DialContext(t.Context(), "unix", string(socket))
 	if err != nil {
-		t.Fatalf("connect a late hook during drain: %v", err)
+		t.Fatalf("connect a stalled hook during drain: %v", err)
 	}
 	defer conn.Close()
+	if err := conn.SetWriteDeadline(time.Now().Add(fixtureTimeout)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := conn.Write([]byte("{")); err != nil {
 		t.Fatalf("send an incomplete hook request: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(scratch, "release"), nil, 0o600); err != nil {
+	select {
+	case <-accepted:
+		t.Log("the watcher accepted the incomplete hook connection during shutdown")
+	case <-time.After(fixtureTimeout):
+		t.Fatal("the watcher did not accept the incomplete hook connection")
+	}
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Leave room for app teardown and test scheduling beyond the watcher budget.
-	deadline := began.Add(stopTimeout + 500*time.Millisecond)
-	timer := time.NewTimer(time.Until(deadline))
-	defer timer.Stop()
-	select {
-	case <-stopped:
-	case <-timer.C:
-		t.Fatal("SandRun shutdown exceeded the stop budget with a stalled hook")
-	}
-	elapsed := time.Since(began)
-	if elapsed < 9*stopTimeout/10 {
-		t.Fatalf("SandRun stopped after %s before the stalled hook reached the deadline", elapsed)
-	}
-	if err := conn.SetReadDeadline(deadline); err != nil {
+	eventually(t, "the watcher to close the hook listener after the orchestrator exits", func() bool {
+		_, err := os.Stat(string(socket))
+		return errors.Is(err, os.ErrNotExist)
+	})
+
+	// Delay longer than the configured shutdown budget in wall time. The
+	// accepted hook must stay open until the controlled deadline fires.
+	delay := 2 * stopTimeout
+	if err := conn.SetReadDeadline(time.Now().Add(delay)); err != nil {
 		t.Fatal(err)
 	}
 	var b [1]byte
-	if n, err := conn.Read(b[:]); n != 0 || !errors.Is(err, io.EOF) {
-		t.Fatalf("stalled hook read = %d, %v, want EOF", n, err)
+	if n, err := conn.Read(b[:]); n != 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("stalled hook read before the shutdown deadline = %d, %v, want a read timeout", n, err)
 	}
-	t.Logf("SandRun stopped after %s with the late hook connection closed (watcher budget %s)", elapsed.Round(time.Millisecond), stopTimeout)
+	select {
+	case <-stopped:
+		t.Fatal("SandRun stopped while the accepted hook was still draining")
+	default:
+	}
+	t.Logf("the stalled hook stayed open through a %s wall-clock delay", delay)
+
+	if err := conn.SetReadDeadline(time.Now().Add(fixtureTimeout)); err != nil {
+		t.Fatal(err)
+	}
+	expire()
+	// Closing the peer can reset the connection if the partial request is
+	// still queued in the kernel.
+	if n, err := conn.Read(b[:]); n != 0 || !(errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET)) {
+		t.Fatalf("stalled hook read after the shutdown deadline = %d, %v, want a closed connection", n, err)
+	}
+	select {
+	case <-stopped:
+	case <-time.After(fixtureTimeout):
+		t.Fatal("SandRun did not stop after the hook closed")
+	}
+	t.Log("the controlled shutdown deadline closed the stalled hook and let SandRun stop")
 }
 
 func TestClaudeInheritedOutput(t *testing.T) {

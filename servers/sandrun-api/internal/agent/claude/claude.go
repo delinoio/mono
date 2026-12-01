@@ -133,6 +133,11 @@ type Options struct {
 	// hooks after SIGTERM. Zero selects ShutdownDrain + 15 s (the documented
 	// stop timeout).
 	StopTimeout time.Duration
+	// AfterStopTimeout schedules the shared shutdown deadline and returns a
+	// function that stops the timer. Nil uses time.AfterFunc.
+	AfterStopTimeout func(time.Duration, func()) func() bool
+	// OnHookAccepted observes a validated peer before the watcher reads its request.
+	OnHookAccepted func(net.Addr)
 }
 
 // Vendor is the Claude Code vendor.
@@ -160,6 +165,11 @@ func Register(hub *agent.Hub, opts Options) *Vendor {
 	}
 	if opts.StopTimeout == 0 {
 		opts.StopTimeout = ShutdownDrain + 15*time.Second
+	}
+	if opts.AfterStopTimeout == nil {
+		opts.AfterStopTimeout = func(timeout time.Duration, expire func()) func() bool {
+			return time.AfterFunc(timeout, expire).Stop
+		}
 	}
 	if opts.Start == nil {
 		opts.Start = ExecStart
@@ -254,7 +264,7 @@ func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch) error {
 	serveCtx, stopServing := context.WithCancel(drainCtx)
 	hooksCtx, cancelHooks := context.WithCancel(drainCtx)
 	defer cancelHooks()
-	var stopTimer *time.Timer
+	var stopTimer func() bool
 	var serving sync.WaitGroup
 	serving.Add(1)
 	go func() {
@@ -266,7 +276,7 @@ func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch) error {
 		_ = ln.Close()
 		serving.Wait()
 		if stopTimer != nil {
-			stopTimer.Stop()
+			stopTimer()
 		}
 	}()
 
@@ -297,7 +307,7 @@ func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch) error {
 	}
 	// Start the shared deadline before sending SIGTERM. Keep it active
 	// through listener cleanup even if the process exits early.
-	stopTimer = time.AfterFunc(v.opts.StopTimeout, cancelHooks)
+	stopTimer = v.opts.AfterStopTimeout(v.opts.StopTimeout, cancelHooks)
 	if !processExited {
 		_ = p.Signal(syscall.SIGTERM)
 		select {
@@ -358,6 +368,9 @@ func (v *Vendor) serve(ctx, hooksCtx context.Context, w *agent.Watch, ln hookLis
 			if err := checkPeer(conn); err != nil {
 				w.Logger.WarnContext(hctx, "claude_hook_rejected", slog.Any("error", err))
 				return
+			}
+			if v.opts.OnHookAccepted != nil {
+				v.opts.OnHookAccepted(conn.RemoteAddr())
 			}
 			line, err := bufio.NewReaderSize(io.LimitReader(conn, maxHookMessage), 4096).ReadBytes('\n')
 			var req hookRequest
