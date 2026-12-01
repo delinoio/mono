@@ -164,6 +164,7 @@
   "signIn.invitationNotice": "请先登录，再重新打开邀请链接。",
   "signIn.gitHubSetupNotice": "登录后，请从组织的集成页面重新开始安装 GitHub 集成。",
   "signIn.notConfigured": "此构建版本未配置登录功能。",
+  "auth.storageUnavailable": "浏览器阻止了本地存储，因此无法登录。",
   "signIn.signingIn": "正在登录",
   "invitation.title": "接受邀请",
   "invitation.description": "使用管理员发给您的一次性邀请加入 SandRun 组织。邀请有效期为 7 天。",

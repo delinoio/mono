@@ -197,6 +197,7 @@
   "billingBanner.ownerMustLink": "必须由组织所有者关联结算账号。",
   "billingBanner.manageBilling": "前往 {site} 管理结算",
   "signIn.notConfigured": "此构建版本未配置登录功能。",
+  "auth.storageUnavailable": "浏览器阻止了本地存储，因此无法登录。",
   "signIn.tagline": "在团队现有的设备上运行沙盒。",
   "notFound.title": "找不到页面",
   "common.create": "创建",

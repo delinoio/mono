@@ -90,6 +90,7 @@
   "auth.signIn": "Se connecter avec Delino",
   "auth.signInFailed": "La connexion n’a pas pu démarrer. Vérifiez votre connexion Internet et réessayez.",
   "auth.notConfigured": "La connexion n’est pas configurée pour cette version.",
+  "auth.storageUnavailable": "La connexion est indisponible, car votre navigateur bloque le stockage local.",
   "auth.signingIn": "Connexion en cours",
   "auth.intro": "Lancez des sessions d’agents de programmation dans vos bacs à sable SandRun et discutez avec l’agent dans le chat.",
   "notFound.title": "Page introuvable",

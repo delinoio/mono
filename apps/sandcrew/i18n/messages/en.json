@@ -90,6 +90,7 @@
   "auth.signIn": "Sign in with Delino",
   "auth.signInFailed": "Sign-in did not start. Check your connection and try again.",
   "auth.notConfigured": "Sign-in is not configured for this build.",
+  "auth.storageUnavailable": "Sign-in is unavailable because your browser blocks local storage.",
   "auth.signingIn": "Signing in",
   "auth.intro": "Start coding-agent sessions in your SandRun sandboxes and talk to the agent in a chat.",
   "notFound.title": "Page not found",

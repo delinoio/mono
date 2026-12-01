@@ -90,6 +90,7 @@
   "auth.signIn": "Entrar com Delino",
   "auth.signInFailed": "Não foi possível iniciar o login. Verifique sua conexão e tente novamente.",
   "auth.notConfigured": "O login não está configurado nesta compilação.",
+  "auth.storageUnavailable": "Não é possível entrar porque seu navegador bloqueia o armazenamento local.",
   "auth.signingIn": "Entrando",
   "auth.intro": "Inicie sessões com agentes de programação nos seus sandboxes do SandRun e converse com o agente pelo chat.",
   "notFound.title": "Página não encontrada",

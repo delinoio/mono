@@ -142,6 +142,18 @@ function SignInButton({ onSignIn }: { onSignIn?: () => void | Promise<void> }) {
   );
 }
 
+export function SignInStorageNotice() {
+  const { t } = useI18n();
+  return (
+    <>
+      <p role="alert">{t("auth.storageUnavailable")}</p>
+      <Button onClick={() => window.location.reload()}>
+        {t("common.tryAgain")}
+      </Button>
+    </>
+  );
+}
+
 /**
  * The alert for a sign-in that failed before the redirect started. The text
  * is fixed: the SDK error can carry request details, and the user can only

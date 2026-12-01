@@ -47,7 +47,12 @@ describe("e2e app command", () => {
     {
       directory: "sandcrew",
       config: sandCrewConfig,
-      configArgs: ["--mode", "development"],
+      configArgs: [
+        "--mode",
+        "development",
+        "--config",
+        "e2e/rsbuild.config.ts",
+      ],
       env: {
         NODE_ENV: "production",
         PUBLIC_SANDCREW_MOCK_API: " true ",

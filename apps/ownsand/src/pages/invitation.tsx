@@ -11,6 +11,7 @@ import {
   ErrorNotice,
   PageHeader,
   SignInFailureNotice,
+  SignInStorageNotice,
 } from "../components/ui.tsx";
 import { useI18n } from "../i18n.ts";
 import {
@@ -143,7 +144,14 @@ export function InvitationPage({ configured }: { configured: boolean }) {
 
   let content: ReactNode;
   let showAccept = false;
-  if (secret === undefined) {
+  if (auth.storageUnavailable) {
+    content = (
+      <>
+        <PageHeader title={t("invitation.title")} />
+        <SignInStorageNotice />
+      </>
+    );
+  } else if (secret === undefined) {
     content = (
       <>
         <PageHeader

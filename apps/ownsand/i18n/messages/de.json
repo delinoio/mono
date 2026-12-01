@@ -197,6 +197,7 @@
   "billingBanner.ownerMustLink": "Der Inhaber der Organisation muss ein Abrechnungskonto verknüpfen.",
   "billingBanner.manageBilling": "Abrechnung auf {site} verwalten",
   "signIn.notConfigured": "Die Anmeldung ist für diesen Build nicht konfiguriert.",
+  "auth.storageUnavailable": "Die Anmeldung ist nicht verfügbar, da dein Browser den lokalen Speicher blockiert.",
   "signIn.tagline": "Betreiben Sie Sandboxes auf Geräten, die Ihrem Team bereits gehören.",
   "notFound.title": "Seite nicht gefunden",
   "common.create": "Erstellen",

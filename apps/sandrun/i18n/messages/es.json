@@ -164,6 +164,7 @@
   "signIn.invitationNotice": "Inicia sesión y vuelve a abrir el enlace de invitación.",
   "signIn.gitHubSetupNotice": "Inicia sesión y vuelve a iniciar la instalación de GitHub desde las integraciones de tu organización.",
   "signIn.notConfigured": "El inicio de sesión no está configurado en esta compilación.",
+  "auth.storageUnavailable": "No puedes iniciar sesión porque tu navegador bloquea el almacenamiento local.",
   "signIn.signingIn": "Iniciando sesión",
   "invitation.title": "Aceptar una invitación",
   "invitation.description": "Únete a una organización de SandRun con la invitación de un solo uso que te envió un administrador. La invitación es válida durante 7 días.",

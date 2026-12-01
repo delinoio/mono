@@ -90,6 +90,7 @@
   "auth.signIn": "使用 Delino 登录",
   "auth.signInFailed": "未能启动登录。请检查网络连接后重试。",
   "auth.notConfigured": "此构建版本未配置登录功能。",
+  "auth.storageUnavailable": "浏览器阻止了本地存储，因此无法登录。",
   "auth.signingIn": "正在登录",
   "auth.intro": "在 SandRun 沙盒中启动编程代理会话，并与代理聊天。",
   "notFound.title": "找不到页面",

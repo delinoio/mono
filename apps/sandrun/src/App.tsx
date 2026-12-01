@@ -2,6 +2,7 @@
 import type { Transport } from "@connectrpc/connect";
 import { TransportProvider } from "@connectrpc/connect-query";
 import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Button } from "delino-ui/button";
 import { ToastRegion } from "delino-ui/toast";
 import {
   type ReactNode,
@@ -12,10 +13,10 @@ import {
 } from "react";
 import { createApiTransport, createQueryClient } from "./api.ts";
 import {
-  type Auth,
   AuthContextProvider,
   LogtoAuthProvider,
   MockAuthProvider,
+  NOT_CONFIGURED,
   useAuth,
 } from "./auth.tsx";
 import { OrgShell, SignedOutTopBar, TopBar } from "./components/shell.tsx";
@@ -104,16 +105,6 @@ function Toasts() {
   return <ToastRegion aria-label={t("common.notifications")} />;
 }
 
-const NOT_CONFIGURED: Auth = {
-  isLoading: false,
-  isAuthenticated: false,
-  userId: undefined,
-  signIn: async () => {},
-  signInFailed: false,
-  signOut: async () => {},
-  getAccessToken: async () => undefined,
-};
-
 function ApiProviders({
   config,
   transport,
@@ -149,6 +140,7 @@ function Routes({ config }: { config: ConsoleConfig }) {
   const configured =
     config.authMode === AuthMode.Mock || config.logto !== undefined;
   if (route.id === RouteId.Callback) {
+    if (auth.storageUnavailable) return <SignIn configured={false} />;
     if (config.authMode === AuthMode.Mock) return <MockCallbackPage />;
     if (config.logto !== undefined) {
       return <LogtoCallbackPage appId={config.logto.appId} />;
@@ -291,6 +283,7 @@ function SignIn({
   configured: boolean;
   notice?: MessageKey;
 }) {
+  const { storageUnavailable } = useAuth();
   const { t } = useI18n();
   return (
     <>
@@ -298,8 +291,17 @@ function SignIn({
       <main className="sign-in">
         <h1>SandRun</h1>
         <p className="muted">{t("signIn.tagline")}</p>
-        {notice !== undefined && configured ? <p>{t(notice)}</p> : null}
-        {configured ? (
+        {notice !== undefined && configured && !storageUnavailable ? (
+          <p>{t(notice)}</p>
+        ) : null}
+        {storageUnavailable ? (
+          <>
+            <p role="alert">{t("auth.storageUnavailable")}</p>
+            <Button onClick={() => window.location.reload()}>
+              {t("common.tryAgain")}
+            </Button>
+          </>
+        ) : configured ? (
           <SignInAction />
         ) : (
           <p role="alert">{t("signIn.notConfigured")}</p>
