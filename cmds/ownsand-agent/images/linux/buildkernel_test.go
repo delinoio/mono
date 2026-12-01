@@ -479,6 +479,33 @@ func TestBuildKernelPreservesTrailingNewlinesInOutputPaths(t *testing.T) {
 	}
 }
 
+func TestBuildKernelRejectsTrailingSlashInOutputPath(t *testing.T) {
+	t.Parallel()
+	for _, prior := range []string{"absent", "existing"} {
+		t.Run(prior, func(t *testing.T) {
+			b := newKernelBuild(t)
+			kernel, config := "", ""
+			if prior == "existing" {
+				kernel, config = "old-kernel", "old-config"
+				b.writeOutput("vmlinux", kernel)
+				b.writeOutput("vmlinux.config", config)
+			}
+
+			cache := filepath.Join(b.work, "kernel-cache")
+			out, err := b.runOutput("vmlinux/", &cache)
+			requireBuildFailure(t, out, err, "kernel output path must name a file: vmlinux/")
+			if args := b.dockerArgs(); args != nil {
+				t.Fatalf("docker ran with a trailing slash in the output path: %q", args)
+			}
+			if _, err := os.Lstat(cache); !os.IsNotExist(err) {
+				t.Fatalf("cache path should be absent: %v", err)
+			}
+			b.requireOutputPair(kernel, config)
+			b.requireNoStage()
+		})
+	}
+}
+
 func TestBuildKernelRejectsDirectoryAtOutput(t *testing.T) {
 	for _, name := range []string{"vmlinux", "vmlinux.config"} {
 		for _, when := range []string{"existing", "during build"} {
