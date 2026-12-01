@@ -587,6 +587,7 @@
   "integrations.agent.dialog.vendor": "Proveedor",
   "integrations.agent.dialog.vendorValue": "Proveedor: {vendor}",
   "integrations.agent.dialog.replaceHint": "{state}. Introduce un valor nuevo para sustituir el actual.",
+  "integrations.agent.dialog.reenterCredential": "Vuelve a introducir el valor de reemplazo antes de guardar.",
   "devSessions.tableRegion": "Tabla de sesiones de desarrollo",
   "runners.tableRegion": "Tabla de ejecutores",
   "requests.tableRegion": "Tabla de solicitudes"

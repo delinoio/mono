@@ -1109,8 +1109,14 @@ function IntegrationDialog({
     integration === undefined ? "" : settingValue(integration);
   const [setting, setSetting] = useState(initialSetting);
   const [secrets, setSecrets] = useState<CredentialValues>({});
+  const [failedReplacementFields, setFailedReplacementFields] = useState<
+    CredentialKey[]
+  >([]);
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
   const fields = VENDOR_CREDENTIALS[vendor];
+  const missingReplacements = failedReplacementFields.filter(
+    (key) => (secrets[key] ?? "") === "",
+  );
   const label = settingLabel(vendor);
 
   return (
@@ -1167,7 +1173,7 @@ function IntegrationDialog({
             }
           }
         }
-        if (Object.keys(found).length > 0) {
+        if (Object.keys(found).length > 0 || missingReplacements.length > 0) {
           setErrors(found);
           return;
         }
@@ -1189,7 +1195,10 @@ function IntegrationDialog({
           if (label !== undefined && setting.trim() !== initialSetting) {
             paths.push("settings");
           }
-          const replaced = fields.some((f) => (values[f.key] ?? "") !== "");
+          const replacedFields = fields
+            .map((field) => field.key)
+            .filter((key) => (values[key] ?? "") !== "");
+          const replaced = replacedFields.length > 0;
           if (replaced) paths.push("credentials");
           if (paths.length > 0) {
             const request: MessageInitShape<
@@ -1204,7 +1213,14 @@ function IntegrationDialog({
                 : undefined,
               updateMask: create(FieldMaskSchema, { paths }),
             };
-            await updateIntegration.mutateAsync(request);
+            try {
+              await updateIntegration.mutateAsync(request);
+            } catch (error) {
+              if (opening.isCurrent()) {
+                setFailedReplacementFields(replacedFields);
+              }
+              throw error;
+            }
           }
         }
         if (opening.isCurrent()) onClose();
@@ -1283,7 +1299,11 @@ function IntegrationDialog({
               setSecrets((s) => ({ ...s, [f.key]: v }));
               setErrors((e) => ({ ...e, [f.key]: undefined }));
             }}
-            error={errors[f.key]}
+            error={
+              missingReplacements.includes(f.key)
+                ? t("integrations.agent.dialog.reenterCredential")
+                : errors[f.key]
+            }
             autoComplete="off"
           />
         );
