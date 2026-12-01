@@ -341,6 +341,9 @@ const fixture = {
     memberRead.release();
     return null;
   },
+  memberReadCount() {
+    return api.calls.filter(({ method }) => method === "ListMembers").length;
+  },
   memberRoleRequests() {
     return api.calls
       .filter(({ method }) => method === "UpdateMemberRole")

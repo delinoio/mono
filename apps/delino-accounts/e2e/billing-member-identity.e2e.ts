@@ -238,8 +238,10 @@ describe("billing member actions for matching names", () => {
       return null;
     });
 
+    const viewerOption = screen.getByRole("option", "Viewer", { exact: true });
+    await expect(viewerOption).toHaveCount(0);
     await adam.click();
-    await screen.getByRole("option", "Viewer").click();
+    await viewerOption.click();
     await expect(adam).toHaveText("Viewer");
     await expect(adam).toBeEnabled();
     await expect(
@@ -266,11 +268,16 @@ describe("billing member actions for matching names", () => {
     await screen.getByRole("combobox", "Language").click();
     await screen.getByRole("option", "Español").click();
     await expect(browser.locator("html")).toHaveAttribute("lang", "es");
-    await browser.evaluate(() => {
+    const readsBeforeSave = await browser.evaluate(() => {
       window.billingConfirmations.holdMemberRead();
       window.billingConfirmations.settleRoleUpdate();
-      return null;
+      return window.billingConfirmations.memberReadCount();
     });
+    await expect
+      .poll(() =>
+        browser.evaluate(() => window.billingConfirmations.memberReadCount()),
+      )
+      .toBe(readsBeforeSave + 1);
     const spanishRole = screen.getByRole("combobox", "Rol de Vera Viewer");
     const spanishToast = screen.getByRole("listitem", "Se ha cambiado el rol.");
     await expect(spanishRole).toBeDisabled();
