@@ -1060,12 +1060,12 @@ func TestExecAdmissionRacesSandboxEnd(t *testing.T) {
 	}
 }
 
-// admittedSandboxes pauses the first WithRunning call of the dispatcher after
-// its function returned, so that a test can hold an exec between its admission
-// and the start of its forwarding goroutine.
+// admittedSandboxes pauses the first successful WithRunning call after its
+// function returns. Later calls can return while the first exec is still held
+// between admission and the start of its forwarding goroutine.
 type admittedSandboxes struct {
 	*sandboxes.Manager
-	once        sync.Once
+	claimed     atomic.Bool
 	admitted    chan struct{}
 	release     chan struct{}
 	releaseOnce sync.Once
@@ -1083,11 +1083,9 @@ func (a *admittedSandboxes) Release() {
 
 func (a *admittedSandboxes) WithRunning(id string, fn func()) bool {
 	ok := a.Manager.WithRunning(id, fn)
-	if ok {
-		a.once.Do(func() {
-			close(a.admitted)
-			<-a.release
-		})
+	if ok && a.claimed.CompareAndSwap(false, true) {
+		close(a.admitted)
+		<-a.release
 	}
 	return ok
 }
@@ -1193,15 +1191,32 @@ func TestCloseWaitsForAdmittedExec(t *testing.T) {
 		gate = newAdmittedSandboxes(m)
 		return gate
 	}})
-	// Cleanup runs in reverse order, so release the gate before dispatcher Close
-	// waits for the admitted worker to finish.
-	t.Cleanup(gate.Release)
 	req := e.execReq("/bin/sh", "-c", "sleep 60")
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	handled := make(chan ops.Outcome, 1)
+	handled := make(chan struct{})
+	var closed chan struct{}
+	// Release the gate and join both goroutines before the fixture shuts down.
+	t.Cleanup(func() {
+		cancel()
+		gate.Release()
+		cleanupCtx, stop := context.WithTimeout(context.Background(), waitBound)
+		defer stop()
+		select {
+		case <-handled:
+		case <-cleanupCtx.Done():
+			t.Error("the handler of the admitted exec did not return")
+		}
+		if closed != nil {
+			select {
+			case <-closed:
+			case <-cleanupCtx.Done():
+				t.Error("the dispatcher shutdown goroutine did not return")
+			}
+		}
+	})
 	go func() {
-		handled <- e.d.Handle(ctx, ops.Request{
+		defer close(handled)
+		e.d.Handle(ctx, ops.Request{
 			Frame:     datapath.MustNewFrame(7, e.sandbox, req),
 			SandboxID: e.sandbox,
 		}, &sink{})
@@ -1216,41 +1231,40 @@ func TestCloseWaitsForAdmittedExec(t *testing.T) {
 		t.Fatalf("admitted exec: kept %v err %v", kept, err)
 	}
 
-	closed := make(chan struct{})
+	closed = make(chan struct{})
 	go func() {
 		e.d.Close()
 		close(closed)
 	}()
-	select {
-	case <-closed:
-		t.Fatal("Close returned while an admitted exec worker had not started")
-	case <-time.After(300 * time.Millisecond):
+	// A worker also cancels its context on exit. Keep the gate closed so that
+	// observing cancellation proves that Close has reached shutdown.
+	if !waitUntil(waitBound, func() bool {
+		err, kept := e.d.ExecContextErr(req.GetExecId())
+		return kept && err == context.Canceled
+	}) {
+		t.Fatal("Close did not cancel the admitted exec context")
 	}
 
-	gate.Release()
-	select {
-	case <-closed:
-	case <-time.After(waitBound):
-		t.Fatal("Close did not return after the admitted exec was released")
-	}
-	// The worker ended, and Close canceled its forwarding context.
-	if err, kept := e.d.ExecContextErr(req.GetExecId()); !kept || err == nil {
-		t.Fatalf("exec after Close: kept %v err %v, want a canceled context", kept, err)
-	}
-
-	// A new exec after shutdown started is refused and leaves no record.
+	// Make a new request while the admitted exec still holds shutdown open.
 	late := e.execReq("/bin/sh", "-c", "sleep 60")
 	out, frames, accepted := e.handle(late, nil)
 	if accepted || out.Error.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
-		t.Fatalf("exec after Close: outcome %+v accepted %v frames %d", out, accepted, len(frames))
+		t.Fatalf("exec during Close: outcome %+v accepted %v frames %d", out, accepted, len(frames))
 	}
 	if _, kept := e.d.ExecContextErr(late.GetExecId()); kept {
 		t.Fatal("exec record kept for an exec refused at shutdown")
 	}
 
-	cancel()
-	if _, ok := awaitOutcome(handled, waitBound); !ok {
-		t.Fatal("the handler of the admitted exec did not return")
+	select {
+	case <-closed:
+		t.Fatal("Close returned while an admitted exec worker had not started")
+	case <-time.After(300 * time.Millisecond):
+	}
+	gate.Release()
+	select {
+	case <-closed:
+	case <-time.After(waitBound):
+		t.Fatal("Close did not return after the admitted exec was released")
 	}
 }
 
