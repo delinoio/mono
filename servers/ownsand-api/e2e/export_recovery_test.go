@@ -6,8 +6,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -72,11 +70,9 @@ func exportRecoveryFixture(t *testing.T) (s *stack, c *ownsand.Client, ctx conte
 		t.Fatalf("ExportSnapshot: %v", err)
 	}
 	key := s.objects.waitPutHeld(t)
-	rest, belongsToSnapshot := strings.CutPrefix(key, s.exportAttemptsPrefix(snapID))
-	abandonedID, part, hasPart := strings.Cut(rest, "/")
-	partNumber, err := strconv.Atoi(part)
-	if !belongsToSnapshot || abandonedID == "" || !hasPart || err != nil || partNumber < 1 {
-		t.Fatalf("held PUT key %q is not an export part of snapshot %s", key, snapID)
+	abandonedID, _, err = parseExportPartKey(s.exportAttemptsPrefix(snapID), key)
+	if err != nil {
+		t.Fatalf("held PUT for snapshot %s: %v", snapID, err)
 	}
 	waitExportState(ctx, t, c, snapID, ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING)
 	return s, c, ctx, snapID, abandonedID, data
@@ -107,7 +103,11 @@ func retryExport(ctx context.Context, t *testing.T, s *stack, c *ownsand.Client,
 		t.Fatalf("read export command ID for snapshot %s: %v", snapID, err)
 	}
 
-	if err := checkRetryExportParts(s.exportAttempts(snapID), abandonedID, retryID, s.wantExportParts()); err != nil {
+	attempts, err := s.exportAttempts(snapID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkRetryExportParts(attempts, abandonedID, retryID, s.wantExportParts()); err != nil {
 		t.Fatal(err)
 	}
 	return s.objects.keys(s.exportAttemptsPrefix(snapID) + retryID + "/")
