@@ -69,6 +69,8 @@ async function start() {
           },
           failAgentOptions: () =>
             mockSetting("sandcrew.mock-agent-options-fail") === "true",
+          removedAgentMode: () =>
+            mockSetting("sandcrew.mock-removed-agent-mode"),
           disallowedRunnerProfile: () =>
             mockSetting("sandcrew.mock-disallowed-runner-profile"),
           removedSessionSecret: () =>

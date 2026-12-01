@@ -1059,6 +1059,57 @@ describe("new-session form", () => {
     await expect(error).toBeHidden();
   });
 
+  test("discards a removed mode and keeps the draft and model", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, `/orgs/${ACME}/sessions/new`);
+    const message = screen.getByLabel("First message");
+    const mode = screen.getByRole("combobox", "Mode");
+    const model = screen.getByRole("combobox", "Model");
+    await expect(message).toBeFocused();
+    await browser.keyboard.type("Keep this draft");
+    await mode.tap();
+    await screen.getByRole("option", "Plan").tap();
+    await model.tap();
+    await screen.getByRole("option", "Opus").tap();
+    await expect(mode).toContainText("Plan");
+    await app.screenshot("new-session-before-agent-options-refresh");
+
+    await browser.evaluate(async () => {
+      window.sessionStorage.setItem("sandcrew.mock-removed-agent-mode", "plan");
+      // Expire the query's freshness before simulating a return to the tab.
+      const now = Date.now;
+      Date.now = () => now() + 11_000;
+      try {
+        window.dispatchEvent(new Event("visibilitychange"));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      } finally {
+        Date.now = now;
+      }
+      return null;
+    });
+    await mode.tap();
+    await expect(screen.getByRole("option", "Plan")).toBeHidden();
+    await browser.keyboard.press("Escape");
+    await app.screenshot("new-session-after-agent-options-refresh");
+    await expect(mode).toContainText("Agent default");
+    await expect(model).toContainText("Opus");
+    await expect(message).toHaveValue("Keep this draft");
+
+    await screen.getByRole("button", "Start session").tap();
+    await expect(
+      screen.getByText("I read your message: Keep this draft"),
+    ).toBeVisible();
+    await screen.getByRole("button", "Mode and model").tap();
+    const options = screen.getByRole("dialog", "Mode and model");
+    await expect(options.getByRole("combobox", "Mode")).toContainText(
+      "Default",
+    );
+    await expect(options.getByRole("combobox", "Model")).toContainText("Opus");
+  });
+
   test("starts a session with agent defaults while options are unavailable", async ({
     app,
     browser,
