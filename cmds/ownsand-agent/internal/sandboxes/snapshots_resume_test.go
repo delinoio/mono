@@ -203,6 +203,64 @@ func TestSnapshotRuntimeReportedPausedSourceIsRecorded(t *testing.T) {
 	requireResumeReachesRuntime(t, e, id)
 }
 
+func TestSnapshotRequiresConfirmedSourceState(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		reported    ownsandv1.SandboxState
+		actualPause bool
+	}{
+		{"lost pause reply", ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED, true},
+		{"lost resume reply", ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			running := e.create(10*time.Minute, 2*time.Hour)
+			id := running.GetSandboxId()
+			e.rt.mu.Lock()
+			e.rt.snapshotErr = errors.New("injected snapshot failure")
+			e.rt.snapshotSourceUncertain = true
+			e.rt.snapshotSourceState = tc.reported
+			e.rt.paused[id] = tc.actualPause
+			e.rt.mu.Unlock()
+
+			snapID, _ := uuidv7.NewString()
+			entry, err := e.m.CreateSnapshot(t.Context(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: id})
+			requireSnapshotFailedClean(t, e, snapID, entry, err)
+			source := e.m.StateEntry(id)
+			if tc.reported == ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED {
+				if !proto.Equal(source, running) {
+					t.Fatalf("source = %v, want unchanged running record %v", source, running)
+				}
+			} else if source.GetState() != tc.reported || source.GetRevision().GetCounter() <= running.GetRevision().GetCounter() {
+				t.Fatalf("source = %v, want a newer paused record", source)
+			}
+			if fenced, known := e.m.PauseResumeFenceEntry(id); fenced != nil || !known {
+				t.Fatalf("pause/resume fence = %v, known = %v, want no confirmed entry", fenced, known)
+			}
+
+			nextID, _ := uuidv7.NewString()
+			next := &ownsandv1.CreateSnapshotCommand{SnapshotId: nextID, SandboxId: id}
+			entry, err = e.m.CreateSnapshot(t.Context(), next)
+			var ce *CommandError
+			if entry != nil || !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE || e.rt.snapshotCallCount() != 1 {
+				t.Fatalf("second snapshot = %v, %v, want UNAVAILABLE before capture", entry, err)
+			}
+			requireNoSnapshot(t, e, nextID)
+
+			requireResumeReachesRuntime(t, e, id)
+			e.rt.mu.Lock()
+			e.rt.snapshotErr = nil
+			e.rt.mu.Unlock()
+			entry, err = e.m.CreateSnapshot(t.Context(), next)
+			if err != nil || entry.GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY || e.rt.snapshotCallCount() != 2 {
+				t.Fatalf("snapshot after confirmation = %v, %v, want READY", entry, err)
+			}
+		})
+	}
+}
+
 func TestSnapshotCanceledWithPausedSourceIsRecorded(t *testing.T) {
 	e := newEnv(t)
 	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()

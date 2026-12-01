@@ -333,8 +333,8 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 	m.logger.Info("snapshot creating", "snapshot_id", id, "sandbox_id", sandboxID)
 	info, err := m.rt.Snapshot(ctx, vm, filepath.Join(dir, contentDir))
 	if err != nil {
-		if state == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING && info.SourceState == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
-			m.recordSourcePausedAfterSnapshot(sb, vm)
+		if info.SourceStateUncertain || info.SourceState == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+			m.recordSnapshotSourceOutcome(sb, vm, info)
 		}
 		if m.snapshotDeletedDuringCreate(claim) {
 			m.logger.Error("snapshot failed", "snapshot_id", id, "sandbox_id", sandboxID, "error", err)
@@ -405,11 +405,18 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 	return snap.entry(), nil
 }
 
-// recordSourcePausedAfterSnapshot retains the runtime outcome even when
-// storage is unavailable. The caller holds sb.cmdMu. The snapshot command
-// returns the capture error independently of pause reconciliation.
-func (m *Manager) recordSourcePausedAfterSnapshot(sb *sandbox, vm vmruntime.VM) {
+// recordSnapshotSourceOutcome retains the runtime outcome even when storage
+// is unavailable. The caller holds sb.cmdMu. The snapshot command returns
+// the capture error independently of pause reconciliation.
+func (m *Manager) recordSnapshotSourceOutcome(sb *sandbox, vm vmruntime.VM, info vmruntime.SnapshotInfo) {
 	m.mu.Lock()
+	if info.SourceStateUncertain {
+		sb.runtimeStateUncertain = true
+	}
+	if info.SourceState != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED || sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+		m.mu.Unlock()
+		return
+	}
 	sb.snapshotPausedVM = vm
 	m.mu.Unlock()
 	if err := m.reconcileSnapshotPause(sb); err != nil && !errors.Is(err, errSandboxGone) {

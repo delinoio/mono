@@ -463,6 +463,7 @@ func TestSnapshotRecoversFromLostPauseReply(t *testing.T) {
 		pauseErr       error
 		cancelCapture  bool
 		wantPaused     bool
+		wantUncertain  bool
 		wantFailureLog bool
 	}{
 		{
@@ -503,8 +504,8 @@ func TestSnapshotRecoversFromLostPauseReply(t *testing.T) {
 		},
 		{
 			name:     "recovery requests all stalled",
-			steps:    []step{appliedPause, {request: read, stall: true}, {request: resume, stall: true}, {request: read, stall: true}},
-			apiState: vmStatePaused, pauseErr: io.EOF, wantFailureLog: true,
+			steps:    []step{appliedPause, {request: read, stall: true}, {request: resume, stall: true}, {request: read, stall: true}, applyResume},
+			apiState: vmStatePaused, pauseErr: io.EOF, wantUncertain: true, wantFailureLog: true,
 		},
 		{
 			name: "source exited during pause", steps: []step{{request: pause, drop: true, exit: true}},
@@ -586,8 +587,9 @@ func TestSnapshotRecoversFromLostPauseReply(t *testing.T) {
 			if tc.wantPaused {
 				wantState = ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
 			}
-			if info.SourceState != wantState || v.paused != tc.wantPaused || info.SizeBytes != 0 || info.HasMemoryState {
-				t.Fatalf("snapshot info = %+v, runtime paused = %v, want state %v, paused %v and no capture", info, v.paused, wantState, tc.wantPaused)
+			if info.SourceState != wantState || info.SourceStateUncertain != tc.wantUncertain || v.paused != tc.wantPaused || info.SizeBytes != 0 || info.HasMemoryState {
+				t.Fatalf("snapshot info = %+v, runtime paused = %v, want state %v, uncertainty %v, paused %v and no capture",
+					info, v.paused, wantState, tc.wantUncertain, tc.wantPaused)
 			}
 			if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
 				t.Fatalf("snapshot directory has %d entries, error %v", len(files), err)
@@ -598,7 +600,7 @@ func TestSnapshotRecoversFromLostPauseReply(t *testing.T) {
 			if logged := log.count(slog.LevelError, "recovery after lost snapshot pause reply failed") > 0; logged != tc.wantFailureLog {
 				t.Errorf("recovery failure logged = %v, want %v", logged, tc.wantFailureLog)
 			}
-			if tc.wantPaused {
+			if tc.wantPaused || tc.wantUncertain {
 				if err := r.Resume(ctx, v); err != nil || v.paused || paused.Load() {
 					t.Fatalf("explicit resume: error %v, runtime paused %v, API paused %v", err, v.paused, paused.Load())
 				}
@@ -632,6 +634,7 @@ func TestSnapshotReconcilesLostResumeReply(t *testing.T) {
 		memory      bool
 		stallRead   bool
 		exitOnRead  bool
+		failCopy    bool
 		wantSource  ownsandv1.SandboxState
 		wantErr     error
 	}{
@@ -639,6 +642,7 @@ func TestSnapshotReconcilesLostResumeReply(t *testing.T) {
 		{name: "running memory source", applyResume: true, memory: true, wantSource: unchangedSource},
 		{name: "resume unapplied", wantSource: pausedSource, wantErr: io.EOF},
 		{name: "readback deadline", applyResume: true, stallRead: true, wantSource: pausedSource, wantErr: context.DeadlineExceeded},
+		{name: "copy failure and readback deadline", applyResume: true, stallRead: true, failCopy: true, wantSource: pausedSource, wantErr: os.ErrNotExist},
 		{name: "source exits during readback", applyResume: true, exitOnRead: true, wantSource: unchangedSource, wantErr: io.EOF},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -697,16 +701,18 @@ func TestSnapshotReconcilesLostResumeReply(t *testing.T) {
 			if tc.memory {
 				v.network = ownsandv1.NetworkMode_NETWORK_MODE_NONE
 			}
-			if err := os.WriteFile(filepath.Join(v.dir, diskFile), []byte("disk"), 0o600); err != nil {
-				t.Fatal(err)
+			if !tc.failCopy {
+				if err := os.WriteFile(filepath.Join(v.dir, diskFile), []byte("disk"), 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			dir := filepath.Join(t.TempDir(), "snapshot")
 			info, err := r.Snapshot(t.Context(), v, dir)
-			if !errors.Is(err, tc.wantErr) || info.SourceState != tc.wantSource {
-				t.Fatalf("snapshot = %+v, %v; want state %v and error %v", info, err, tc.wantSource, tc.wantErr)
+			if !errors.Is(err, tc.wantErr) || info.SourceState != tc.wantSource || info.SourceStateUncertain != tc.stallRead {
+				t.Fatalf("snapshot = %+v, %v, want state %v, uncertainty %v and error %v", info, err, tc.wantSource, tc.stallRead, tc.wantErr)
 			}
-			if tc.stallRead && !errors.Is(err, vmruntime.ErrStateUncertain) {
-				t.Errorf("snapshot error %v lost state uncertainty", err)
+			if got, want := errors.Is(err, vmruntime.ErrStateUncertain), tc.stallRead && !tc.failCopy; got != want {
+				t.Errorf("snapshot error %v wraps state uncertainty = %v, want %v", err, got, want)
 			}
 			if tc.applyResume && !tc.stallRead && !tc.exitOnRead && v.paused {
 				t.Error("runtime cached Paused after Firecracker confirmed Running")
