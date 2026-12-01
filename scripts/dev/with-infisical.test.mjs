@@ -16,6 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { startProcessGroup } from "../ci/fixture-process.mjs";
@@ -45,14 +46,13 @@ const posixOnly = {
 const secretValue = "s3cr3t-value-that-must-not-be-logged";
 
 // A fake `infisical` CLI. For `export` it records its arguments and working
-// directory, optionally waits, and then prints FAKE_INFISICAL_OUTPUT on
-// standard output and exits with FAKE_INFISICAL_EXIT. The file has no
-// extension, so Node.js picks its module type from the nearest enclosing
-// package.json; fixture() writes a CommonJS one next to it, because the file
-// uses require().
+// directory, optionally waits for a release file, and then prints
+// FAKE_INFISICAL_OUTPUT on standard output and exits with FAKE_INFISICAL_EXIT.
+// The file uses require() and has no extension, so fixture() writes a
+// CommonJS package.json next to it.
 const fakeInfisical = `#!/usr/bin/env node
 const { spawn } = require("node:child_process");
-const { appendFileSync, writeFileSync } = require("node:fs");
+const { appendFileSync, existsSync, writeFileSync } = require("node:fs");
 const argsFile = process.env.FAKE_INFISICAL_ARGS;
 writeFileSync(argsFile + ".pid", String(process.pid));
 writeFileSync(
@@ -95,7 +95,17 @@ const finish = () => {
   process.stdout.write(process.env.FAKE_INFISICAL_OUTPUT ?? "[]");
   process.exitCode = Number(process.env.FAKE_INFISICAL_EXIT ?? "0");
 };
-setTimeout(finish, Number(process.env.FAKE_INFISICAL_DELAY_MS ?? "0"));
+if (process.env.FAKE_INFISICAL_HOLD_FETCH === "1") {
+  const waitForRelease = setInterval(() => {
+    if (existsSync(argsFile + ".release")) {
+      clearInterval(waitForRelease);
+      finish();
+    }
+  }, 20);
+  writeFileSync(argsFile + ".ready", "");
+} else {
+  finish();
+}
 `;
 
 // The development command. It records its process ID, arguments and selected
@@ -132,7 +142,10 @@ if (process.argv[3] === "wait" || process.argv[3] === "stubborn") {
 // Builds a repository-like directory with the launcher at
 // `scripts/dev/with-infisical.mjs`, so that the launcher resolves the
 // fixture as its repository root.
-function fixture(t, { config = null, cli = true, env = {} } = {}) {
+function fixture(
+  t,
+  { config = null, cli = true, holdFetch = false, env = {} } = {},
+) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "with-infisical-")));
   // Stop the launchers before removing the files they use.
   const teardowns = [];
@@ -185,6 +198,7 @@ function fixture(t, { config = null, cli = true, env = {} } = {}) {
       PATH: [bin, dirname(process.execPath)].join(delimiter),
       HOME: root,
       FAKE_INFISICAL_ARGS: join(root, "infisical-args.json"),
+      FAKE_INFISICAL_HOLD_FETCH: holdFetch ? "1" : "0",
       DEV_COMMAND_OUT: out,
       ...env,
     },
@@ -1166,16 +1180,37 @@ test(
   async (t) => {
     const f = fixture(t, {
       config: ProjectConfigFile.Yaml,
-      env: { FAKE_INFISICAL_DELAY_MS: "5000" },
+      holdFetch: true,
     });
     const launcher = startLauncher(f, ["--path=/api", ...commandArgs(0)]);
-    await waitFor(() => existsSync(f.infisicalArgs), "the fetch");
+    await waitFor(() => existsSync(`${f.infisicalArgs}.ready`), "the fetch");
+    // Give the fake CLI more time than the old five-second fetch delay.
+    await delay(5_100);
+    const fetchPid = Number(readFileSync(`${f.infisicalArgs}.pid`, "utf8"));
+    assert.equal(alive(fetchPid), true, "the export is still waiting");
+    assert.equal(existsSync(`${f.out}.start`), false);
     launcher.signalGroup("SIGINT");
-    const result = await launcher.exited;
+    const result = await within(
+      launcher.exited,
+      exitDeadlineMs,
+      "the launcher",
+    );
     assert.equal(result.code, 130, result.stderr);
     assert.equal(existsSync(`${f.out}.start`), false);
   },
 );
+
+test("releasing the fetch starts the command", posixOnly, async (t) => {
+  const f = fixture(t, { config: ProjectConfigFile.Yaml, holdFetch: true });
+  const launcher = startLauncher(f, ["--path=/api", ...commandArgs(7)]);
+  await waitFor(() => existsSync(`${f.infisicalArgs}.ready`), "the fetch");
+  assert.equal(existsSync(`${f.out}.start`), false);
+
+  writeFileSync(`${f.infisicalArgs}.release`, "");
+  const result = await within(launcher.exited, exitDeadlineMs, "the command");
+  assert.equal(result.code, 7, result.stderr);
+  assert.deepEqual(started(f).args, ["7"]);
+});
 
 test("reaping an exited launcher is idempotent", posixOnly, async (t) => {
   const kill = t.mock.method(process, "kill", () => {
@@ -1277,13 +1312,13 @@ test(
       let launcherPid;
       let activePid;
       await t.test(name, async (t) => {
-        f = fixture(t, {
-          config,
-          env: fetching ? { FAKE_INFISICAL_DELAY_MS: "30000" } : {},
-        });
+        f = fixture(t, { config, holdFetch: fetching });
         launcher = startLauncher(f, ["--path=/api", ...commandArgs(0, "wait")]);
         if (fetching) {
-          await waitFor(() => existsSync(f.infisicalArgs), "the fetch");
+          await waitFor(
+            () => existsSync(`${f.infisicalArgs}.ready`),
+            "the fetch",
+          );
           activePid = Number(readFileSync(`${f.infisicalArgs}.pid`, "utf8"));
         } else {
           await waitFor(
