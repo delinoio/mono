@@ -19,6 +19,11 @@ func appendLines(logs *logSink, lines ...string) {
 func TestWaitLogMessagesDelayedRecords(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
+		commandCtx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		// Model a successful command that exits just before its deadline.
+		time.Sleep(time.Second - time.Millisecond)
+
 		logs := &logSink{}
 		appendLines(logs, `api: {"level":"INFO","msg":"billing_sandbox_paused"}`)
 		done := make(chan []string, 1)
@@ -26,12 +31,13 @@ func TestWaitLogMessagesDelayedRecords(t *testing.T) {
 			done <- logs.waitForLogMessages(t.Context(), "api", logWaitBudget, "billing_sandbox_paused", "billing_sandbox_resumed")
 		}()
 
-		// Wait for the first scan to finish without advancing the fake clock.
-		// A polling waiter blocks on its ticker after finding the second record missing.
+		// Let the first scan find the second record missing before time advances.
+		synctest.Wait()
+		<-commandCtx.Done()
 		synctest.Wait()
 		select {
 		case missing := <-done:
-			t.Fatalf("the wait ended with missing = %q before the second record arrived", missing)
+			t.Fatalf("the wait ended at the command deadline with missing = %q", missing)
 		default:
 		}
 
@@ -49,21 +55,23 @@ func TestWaitLogMessagesDelayedRecords(t *testing.T) {
 
 func TestWaitLogMessagesReportsMissing(t *testing.T) {
 	t.Parallel()
-	logs := &logSink{}
-	appendLines(logs,
-		`api: {"level":"INFO","msg":"billing_sandbox_paused"}`,
-		// Another process and a non-JSON line must not satisfy the wait.
-		`agent0: {"level":"INFO","msg":"billing_sandbox_resumed"}`,
-		`api: billing_sandbox_resumed`,
-	)
-	start := time.Now()
-	missing := logs.waitForLogMessages(context.Background(), "api", 200*time.Millisecond, "billing_sandbox_paused", "billing_sandbox_resumed")
-	if want := []string{"billing_sandbox_resumed"}; !slices.Equal(missing, want) {
-		t.Fatalf("missing = %q, want %q", missing, want)
-	}
-	if elapsed := time.Since(start); elapsed < 150*time.Millisecond || elapsed > 5*time.Second {
-		t.Fatalf("the wait took %s, want it to use its 200ms budget", elapsed)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		logs := &logSink{}
+		appendLines(logs,
+			`api: {"level":"INFO","msg":"billing_sandbox_paused"}`,
+			// Another process and a non-JSON line must not satisfy the wait.
+			`agent0: {"level":"INFO","msg":"billing_sandbox_resumed"}`,
+			`api: billing_sandbox_resumed`,
+		)
+		start := time.Now()
+		missing := logs.waitForLogMessages(t.Context(), "api", logWaitBudget, "billing_sandbox_paused", "billing_sandbox_resumed")
+		if want := []string{"billing_sandbox_resumed"}; !slices.Equal(missing, want) {
+			t.Fatalf("missing = %q, want %q", missing, want)
+		}
+		if elapsed := time.Since(start); elapsed != logWaitBudget {
+			t.Fatalf("the wait took %s, want %s", elapsed, logWaitBudget)
+		}
+	})
 }
 
 func TestWaitLogMessagesContextCancelEndsWait(t *testing.T) {

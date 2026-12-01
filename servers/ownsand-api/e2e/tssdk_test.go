@@ -39,9 +39,9 @@ func TestTypeScriptSDKRelay(t *testing.T) {
 	}
 	s := newStack(t)
 	control := s.billingControl()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	commandCtx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, pnpm, "exec", "rstest", "run", "src/e2e.test.ts")
+	cmd := exec.CommandContext(commandCtx, pnpm, "exec", "rstest", "run", "src/e2e.test.ts")
 	cmd.Dir = filepath.Join(moduleRoot(t), "packages", "ownsand-sdk")
 	cmd.Env = append(os.Environ(),
 		"OWNSAND_E2E_API_URL="+s.apiURL,
@@ -54,8 +54,8 @@ func TestTypeScriptSDKRelay(t *testing.T) {
 		t.Fatalf("TypeScript SDK end-to-end test: %v\n%s", err, out)
 	}
 	t.Logf("TypeScript SDK end-to-end test:\n%s", out)
-	// The log scanner stores the records asynchronously, so wait for them.
-	s.requireAPILogMessages(ctx, t, "billing_sandbox_paused", "billing_sandbox_resumed")
+	// Give the asynchronous log scanner its own wait after the command exits.
+	s.requireAPILogMessages(t.Context(), t, "billing_sandbox_paused", "billing_sandbox_resumed")
 }
 
 func runTypeScriptSDKCommand(cmd *exec.Cmd) ([]byte, error) {
