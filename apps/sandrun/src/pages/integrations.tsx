@@ -48,6 +48,7 @@ import {
   invalidateServices,
   MAX_PAGE_SIZE,
   refreshWorkSource,
+  resetOrganizationInfiniteList,
   resetOrganizationWorkLists,
   useAgentIntegrations,
 } from "../api.ts";
@@ -450,7 +451,25 @@ function GitHubSection({ admin }: { admin: boolean }) {
   const list = useInfiniteQuery(listOptions);
   const installUrl = useMutation(GitHubService.method.createGitHubInstallUrl);
   const unlink = useMutation(GitHubService.method.unlinkGitHubInstallation, {
-    onSuccess: refresh,
+    onMutate: () => transport,
+    onSuccess: async (_response, { organizationId }, issuingTransport) => {
+      if (!organizationId) return refresh();
+      await Promise.all([
+        refresh(),
+        resetOrganizationInfiniteList(
+          queryClient,
+          WorkService.method.listRequests,
+          organizationId,
+          issuingTransport,
+        ),
+        resetOrganizationInfiniteList(
+          queryClient,
+          WorkService.method.listRunners,
+          organizationId,
+          issuingTransport,
+        ),
+      ]);
+    },
   });
   const [unlinking, setUnlinking] = useState<GitHubInstallation>();
   const [grouping, setGrouping] = useState<{

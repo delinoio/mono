@@ -4263,18 +4263,52 @@ describe("integrations", () => {
     await expect(job.getByRole("cell", "Integration removed")).toBeVisible();
   });
 
-  test("moves GitHub jobs into request history after unlinking their installation", async ({
+  test("refreshes cached requests and runners after unlinking their GitHub installation", async ({
     app,
     browser,
     screen,
   }) => {
     await app.open("/");
+    // Keep the preloaded queries fresh throughout navigation, even on slow runs.
+    await browser.evaluate(() => {
+      const now = Date.now();
+      Date.now = () => now;
+      return null;
+    });
     await screen.getByRole("button", "Sign in with Delino").tap();
     await app.open(`/orgs/${ACME}`);
     const queue = screen.getByRole("table", "Waiting requests");
     const active = screen.getByText("1 request is starting or running.");
     await expect(active).toBeVisible();
     await expect(queue).toContainText("GitHub job");
+
+    const requestsLink = screen.getByRole("link", "Requests", { exact: true });
+    const runnersLink = screen.getByRole("link", "Runners", { exact: true });
+    const requests = screen.getByRole("table", "Requests");
+    const running = requests.getByRole("row").filter({
+      hasText: "acme-robotics/firmware · build (ubuntu)",
+    });
+    const queued = requests.getByRole("row").filter({
+      hasText: "acme-robotics/firmware · test (ubuntu)",
+    });
+    const cancel = queued.getByRole("button", "Cancel", { exact: true });
+    const requestHistory = screen.getByRole("checkbox", "Show ended requests");
+    const runners = screen.getByRole("table", "Runners");
+    const warm = runners.getByRole("row").filter({ hasText: "0193b000…00f2" });
+    const remove = warm.getByRole("button", "Delete", { exact: true });
+    const runnerHistory = screen.getByRole("checkbox", "Show ended runners");
+
+    await requestsLink.tap();
+    await expect(running.getByRole("cell", "Running")).toBeVisible();
+    await expect(cancel).toBeVisible();
+    await requestHistory.tap();
+    await expect(cancel).toBeVisible();
+
+    await runnersLink.tap();
+    await expect(remove).toBeVisible();
+    await runnerHistory.tap();
+    await expect(warm.getByRole("cell", "Warm", { exact: true })).toBeVisible();
+    await expect(remove).toBeVisible();
 
     await screen.getByRole("link", "Integrations", { exact: true }).tap();
     const installation = screen
@@ -4292,25 +4326,31 @@ describe("integrations", () => {
     await expect(queue).not.toContainText("GitHub job");
     await expect(active).toBeHidden();
 
-    await screen.getByRole("link", "Requests", { exact: true }).tap();
-    const table = screen.getByRole("table", "Requests");
-    await expect(table).toContainText("sess_codex_4711");
-    const running = table.getByRole("row").filter({
-      hasText: "acme-robotics/firmware · build (ubuntu)",
-    });
-    const queued = table.getByRole("row").filter({
-      hasText: "acme-robotics/firmware · test (ubuntu)",
-    });
+    await requestsLink.tap();
+    await expect(requests).toContainText("sess_codex_4711");
     await expect(running).toBeHidden();
     await expect(queued).toBeHidden();
-    await screen.getByRole("checkbox", "Show ended requests").tap();
+    await requestHistory.tap();
     await expect(
       running.getByRole("cell", "Ended", { exact: true }),
     ).toBeVisible();
     await expect(queued.getByRole("cell", "Canceled")).toBeVisible();
     for (const row of [running, queued])
       await expect(row.getByRole("cell", "Integration removed")).toBeVisible();
+    await expect(cancel).toBeHidden();
     await app.screenshot("github-unlink-request-history");
+
+    await runnersLink.tap();
+    const busy = runners.getByRole("row").filter({ hasText: "0193b000…00f1" });
+    await expect(busy.getByRole("cell", "Busy", { exact: true })).toBeVisible();
+    await expect(warm).toBeHidden();
+    await runnerHistory.tap();
+    await expect(
+      warm.getByRole("cell", "Deleted", { exact: true }),
+    ).toBeVisible();
+    await expect(warm.getByRole("cell", "Clean up")).toBeVisible();
+    await expect(remove).toBeHidden();
+    await app.screenshot("github-unlink-runner-history");
   });
 
   test("the GitHub callback links the installation and removes code and state", async ({
