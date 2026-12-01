@@ -105,6 +105,7 @@ func (s *sdkClient) ListDevices(ctx context.Context) ([]*ownsandv1.Device, error
 
 func (s *sdkClient) listDevices(ctx context.Context, observe func(error)) ([]*ownsandv1.Device, error) {
 	var out []*ownsandv1.Device
+	seen := make(map[string]struct{})
 	token := ""
 	for {
 		res, err := s.c.Devices().List(ctx, &ownsandv1.ListDevicesRequest{OrganizationId: s.org, PageSize: 200, PageToken: token})
@@ -118,6 +119,10 @@ func (s *sdkClient) listDevices(ctx context.Context, observe func(error)) ([]*ow
 		if token = res.GetNextPageToken(); token == "" {
 			return out, nil
 		}
+		if _, repeated := seen[token]; repeated {
+			return nil, connect.NewError(connect.CodeInternal, errors.New("OwnSand ListDevices returned a repeated page token"))
+		}
+		seen[token] = struct{}{}
 	}
 }
 
@@ -126,6 +131,7 @@ func (s *sdkClient) TemplateGuestOS(ctx context.Context, templateID string) (own
 }
 
 func (s *sdkClient) templateGuestOS(ctx context.Context, templateID string, observe func(rpc string, err error)) (ownsandv1.GuestOs, error) {
+	seen := make(map[string]struct{})
 	token := ""
 	for {
 		res, err := s.c.Snapshots().ListTemplates(ctx, &ownsandv1.ListTemplatesRequest{OrganizationId: s.org, PageSize: 200, PageToken: token})
@@ -150,6 +156,10 @@ func (s *sdkClient) templateGuestOS(ctx context.Context, templateID string, obse
 		if token = res.GetNextPageToken(); token == "" {
 			return 0, connect.NewError(connect.CodeNotFound, errors.New("template not found"))
 		}
+		if _, repeated := seen[token]; repeated {
+			return 0, connect.NewError(connect.CodeInternal, errors.New("OwnSand ListTemplates returned a repeated page token"))
+		}
+		seen[token] = struct{}{}
 	}
 }
 

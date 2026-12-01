@@ -203,6 +203,84 @@ func ownsandCallCounts(t *testing.T, reader *sdkmetric.ManualReader) map[string]
 	return got
 }
 
+func TestInventoryScansRejectRepeatedPageTokens(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name       string
+		nextTokens []string
+	}{
+		{name: "same page", nextTokens: []string{"first", "first"}},
+		{name: "earlier page", nextTokens: []string{"first", "second", "first"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			var deviceCalls, templateCalls atomic.Int32
+			nextPage := func(token string, calls *atomic.Int32) (string, error) {
+				i := int(calls.Add(1)) - 1
+				if i >= len(test.nextTokens) {
+					t.Errorf("unexpected repeat request for page token %q", token)
+					return "", connect.NewError(connect.CodeInvalidArgument, errors.New("unexpected page request"))
+				}
+				wantToken := ""
+				if i > 0 {
+					wantToken = test.nextTokens[i-1]
+				}
+				if token != wantToken {
+					t.Errorf("request %d used page token %q, want %q", i+1, token, wantToken)
+				}
+				return test.nextTokens[i], nil
+			}
+
+			mux := http.NewServeMux()
+			devicesProcedure := ownsandv1connect.DeviceServiceListDevicesProcedure
+			mux.Handle(devicesProcedure, connect.NewUnaryHandler(devicesProcedure,
+				func(_ context.Context, req *connect.Request[ownsandv1.ListDevicesRequest]) (*connect.Response[ownsandv1.ListDevicesResponse], error) {
+					next, err := nextPage(req.Msg.GetPageToken(), &deviceCalls)
+					if err != nil {
+						return nil, err
+					}
+					return connect.NewResponse(&ownsandv1.ListDevicesResponse{
+						Devices: []*ownsandv1.Device{{DeviceId: "device"}}, NextPageToken: next,
+					}), nil
+				}))
+			templatesProcedure := ownsandv1connect.SnapshotServiceListTemplatesProcedure
+			mux.Handle(templatesProcedure, connect.NewUnaryHandler(templatesProcedure,
+				func(_ context.Context, req *connect.Request[ownsandv1.ListTemplatesRequest]) (*connect.Response[ownsandv1.ListTemplatesResponse], error) {
+					next, err := nextPage(req.Msg.GetPageToken(), &templateCalls)
+					if err != nil {
+						return nil, err
+					}
+					return connect.NewResponse(&ownsandv1.ListTemplatesResponse{NextPageToken: next}), nil
+				}))
+			server := httptest.NewUnstartedServer(mux)
+			server.Config.Protocols = new(http.Protocols)
+			server.Config.Protocols.SetUnencryptedHTTP2(true)
+			server.Start()
+			t.Cleanup(server.Close)
+
+			key := "osk_" + strings.Repeat("a", 43)
+			client, err := (ownsandclient.SDKFactory{BaseURL: server.URL}).New("ownsand-org", key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			devices, err := client.ListDevices(t.Context())
+			if devices != nil || connect.CodeOf(err) != connect.CodeInternal {
+				t.Errorf("ListDevices = (%v, %v), want no devices and an internal error", devices, err)
+			}
+			guest, err := client.TemplateGuestOS(t.Context(), "missing-template")
+			if guest != ownsandv1.GuestOs_GUEST_OS_UNSPECIFIED || connect.CodeOf(err) != connect.CodeInternal {
+				t.Errorf("TemplateGuestOS = (%v, %v), want no guest OS and an internal error", guest, err)
+			}
+			wantCalls := int32(len(test.nextTokens))
+			if devices, templates := deviceCalls.Load(), templateCalls.Load(); devices != wantCalls || templates != wantCalls {
+				t.Errorf("device calls = %d, template calls = %d, want %d each", devices, templates, wantCalls)
+			}
+		})
+	}
+}
+
 func TestInstrumentedTemplateGuestOSCountsRPCResults(t *testing.T) {
 	const (
 		orgID      = "ownsand-org"
@@ -215,6 +293,7 @@ func TestInstrumentedTemplateGuestOSCountsRPCResults(t *testing.T) {
 		name          string
 		paginate      bool
 		hasTemplate   bool
+		hasNextPage   bool
 		listError     connect.Code
 		snapshotError connect.Code
 		wantGuest     ownsandv1.GuestOs
@@ -225,6 +304,10 @@ func TestInstrumentedTemplateGuestOSCountsRPCResults(t *testing.T) {
 		{
 			name: "match on second page", paginate: true, hasTemplate: true, wantGuest: linux,
 			counts: map[string]int64{"ListTemplates/ok": 2, "GetSnapshot/ok": 1},
+		},
+		{
+			name: "match on first page with more pages", hasTemplate: true, hasNextPage: true, wantGuest: linux,
+			counts: map[string]int64{"ListTemplates/ok": 1, "GetSnapshot/ok": 1},
 		},
 		{
 			name: "snapshot unavailable", hasTemplate: true,
@@ -271,6 +354,9 @@ func TestInstrumentedTemplateGuestOSCountsRPCResults(t *testing.T) {
 					res := &ownsandv1.ListTemplatesResponse{}
 					if test.hasTemplate {
 						res.Templates = []*ownsandv1.Template{{TemplateId: templateID, SnapshotId: snapshotID}}
+					}
+					if test.hasNextPage {
+						res.NextPageToken = nextToken
 					}
 					return connect.NewResponse(res), nil
 				}))
