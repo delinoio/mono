@@ -203,6 +203,15 @@ func (lock rowLock) clause() string {
 	}
 }
 
+// The transaction lock orders lifecycle deliveries and links even when there
+// is no link row. Both paths take it before any organization or installation
+// row lock. Links can share it because the unique constraint resolves conflicts.
+const installationLifecycleKey = "hashtextextended('sandrun.github-installation-lifecycle:' || $1::bigint::text, 0)"
+
+// installationStateTimeout leaves time for database work within GitHub's
+// 10-second delivery limit and bounds the lookup in the link transaction.
+const installationStateTimeout = 3 * time.Second
+
 // byGitHubID loads the link of a GitHub installation ID, or nil, with the
 // requested row lock.
 func (l *Layer) byGitHubID(ctx context.Context, q db.Querier, githubID int64, lock rowLock) (*Installation, error) {

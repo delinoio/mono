@@ -151,6 +151,11 @@ func (f *Fake) AddInstallation(id int64, login, accountType string, users ...str
 	return inst
 }
 
+// RemoveInstallation removes an installation from GitHub.
+func (f *Fake) RemoveInstallation(id int64) {
+	f.Update(func() { delete(f.installations, id) })
+}
+
 // Update runs fn with the fake lock held.
 func (f *Fake) Update(fn func()) {
 	f.mu.Lock()

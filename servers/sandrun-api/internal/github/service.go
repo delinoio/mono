@@ -76,8 +76,9 @@ func (h *Handler) CreateGitHubInstallUrl(ctx context.Context, req *connect.Reque
 // LinkGitHubInstallation consumes the state, exchanges the code for a
 // GitHub user access token, checks with GET /user/installations that the
 // user can access the configured app's installation on an organization
-// account, selects the Default runner group and stores the link. The user
-// access token is discarded after the check.
+// account, and selects the Default runner group. It checks the current app
+// installation state before storing the link. The user access token is
+// discarded after the authorization check.
 func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Request[sandrunv1.LinkGitHubInstallationRequest]) (*connect.Response[sandrunv1.LinkGitHubInstallationResponse], error) {
 	l := h.l
 	s := l.svc
@@ -155,6 +156,9 @@ func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Reque
 	err = db.InTxWithContexts(ctx, ctx, func(ctx context.Context) (pgx.Tx, error) {
 		return s.DB.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	}, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared("+installationLifecycleKey+")", ghID); err != nil {
+			return err
+		}
 		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
 			return err
 		}
@@ -165,12 +169,26 @@ func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Reque
 		if existing != nil {
 			return installationLinkConflict(existing, c.OrganizationID)
 		}
+		// GitHub may have suspended or deleted the installation after the
+		// user lookup, and a delivery may have found no link to update.
+		lookupCtx, cancel := context.WithTimeout(ctx, installationStateTimeout)
+		current, err := l.gh.InstallationState(lookupCtx, ghID)
+		cancel()
+		if githubapi.IsNotFound(err) {
+			return api.ErrPrecondition("the installation is no longer present in GitHub")
+		}
+		if err != nil {
+			return l.gitHubUnavailable(ctx, "get installation state", err)
+		}
+		if current.Suspended {
+			return api.ErrPrecondition("the installation is suspended in GitHub; unsuspend it first")
+		}
 		now := s.NowUTC()
 		out, err = scanInstallation(tx.QueryRow(ctx, `INSERT INTO github_installations (installation_id, organization_id, github_installation_id, github_account_login,
 			github_account_id, state, github_runner_group_id, runner_group_name, linked_by_user_id, create_time, update_time)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
 			ON CONFLICT (github_installation_id) DO NOTHING RETURNING `+installationColumns,
-			api.NewID(), c.OrganizationID, ghID, found.Account.Login, found.Account.ID, int16(sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_ACTIVE),
+			api.NewID(), c.OrganizationID, ghID, current.Login, found.Account.ID, int16(sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_ACTIVE),
 			group.ID, group.Name, c.UserID, now))
 		if errors.Is(err, pgx.ErrNoRows) {
 			// The winning insert can commit after this INSERT takes its snapshot.
