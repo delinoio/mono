@@ -57,7 +57,10 @@ import {
 } from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { Link, orgPath, RouteId, sessionPath, useRouter } from "../router.tsx";
-import { useSessionTranscript } from "../session-transcript.ts";
+import {
+  type SessionAction,
+  useSessionTranscript,
+} from "../session-transcript.ts";
 import { StreamStatus } from "../streams.ts";
 import {
   buildTranscript,
@@ -165,17 +168,16 @@ function OwnerChat({ session }: { session: Session }) {
   const [optionsOpen, setOptionsOpen] = useState(false);
   // An expired login fails these actions while the page and its stream stay
   // open: show a lasting sign-in notice instead of a toast.
-  const { signInError, reportActionError } = useActionSignInNotice();
+  const { signInError, runAction } = useActionSignInNotice();
+  const { runSessionAction } = transcriptState;
+  const runDirectAction = (action: SessionAction) =>
+    runAction(() => runSessionAction(action));
 
   const onSessionChange = (res: { session?: Session }) => {
     if (res.session) transcriptState.updateSession(res.session);
   };
-  const answer = useMutation(SessionService.method.answerPermission, {
-    onSuccess: onSessionChange,
-  });
-  const resume = useMutation(SessionService.method.resumeSession, {
-    onSuccess: onSessionChange,
-  });
+  const answer = useMutation(SessionService.method.answerPermission);
+  const resume = useMutation(SessionService.method.resumeSession);
   const remove = useMutation(SessionService.method.deleteSession, {
     onSuccess: () => invalidateServices(queryClient, SessionService),
   });
@@ -213,9 +215,9 @@ function OwnerChat({ session }: { session: Session }) {
       <StateBanner
         session={session}
         onResume={() =>
-          resume
-            .mutateAsync({ organizationId, sessionId })
-            .catch(reportActionError)
+          runDirectAction(() =>
+            resume.mutateAsync({ organizationId, sessionId }),
+          )
         }
       />
       {signInError ? <ErrorNotice error={signInError} /> : null}
@@ -241,14 +243,14 @@ function OwnerChat({ session }: { session: Session }) {
           ended
             ? undefined
             : (permissionRequestId, optionId) =>
-                answer
-                  .mutateAsync({
+                runDirectAction(() =>
+                  answer.mutateAsync({
                     organizationId,
                     sessionId,
                     permissionRequestId,
                     optionId,
-                  })
-                  .catch(reportActionError)
+                  }),
+                )
         }
       />
       {ended ? (
@@ -258,8 +260,8 @@ function OwnerChat({ session }: { session: Session }) {
           ref={composerRef}
           session={session}
           transcript={transcript}
-          onSessionChange={onSessionChange}
-          onActionError={reportActionError}
+          runSessionAction={runSessionAction}
+          runDirectAction={runDirectAction}
         />
       )}
       {!ended ? (
@@ -473,14 +475,14 @@ function Composer({
   ref,
   session,
   transcript,
-  onSessionChange,
-  onActionError,
+  runSessionAction,
+  runDirectAction,
 }: {
   ref: RefObject<HTMLFormElement | null>;
   session: Session;
   transcript: Transcript;
-  onSessionChange: (res: { session?: Session }) => void;
-  onActionError: (error: unknown) => void;
+  runSessionAction: (action: SessionAction) => Promise<void>;
+  runDirectAction: (action: SessionAction) => Promise<void>;
 }) {
   const { organizationId } = useOrg();
   const { t } = useI18n();
@@ -491,12 +493,8 @@ function Composer({
   const unconfirmed = useRef<{ text: string; clientMessageId: string }>(
     undefined,
   );
-  const send = useMutation(SessionService.method.sendMessage, {
-    onSuccess: onSessionChange,
-  });
-  const cancel = useMutation(SessionService.method.cancelTurn, {
-    onSuccess: onSessionChange,
-  });
+  const send = useMutation(SessionService.method.sendMessage);
+  const cancel = useMutation(SessionService.method.cancelTurn);
   // A turn that waits for a permission answer is still running: the
   // session is WAITING_FOR_INPUT, and Stop cancels the suspended turn.
   // Paused and ended sessions have no agent to cancel.
@@ -519,12 +517,14 @@ function Composer({
         : uuidV7();
     unconfirmed.current = { text: message, clientMessageId };
     try {
-      await send.mutateAsync({
-        organizationId,
-        sessionId: session.sessionId,
-        clientMessageId,
-        text: message,
-      });
+      await runSessionAction(() =>
+        send.mutateAsync({
+          organizationId,
+          sessionId: session.sessionId,
+          clientMessageId,
+          text: message,
+        }),
+      );
       unconfirmed.current = undefined;
       // The textarea stays editable while the message sends; keep a newer
       // draft and clear only the text that was sent.
@@ -569,13 +569,13 @@ function Composer({
             disabled={cancel.isPending}
             pendingAnnouncement={t("common.loading")}
             onClick={() =>
-              cancel
-                .mutateAsync({
+              runDirectAction(() =>
+                cancel.mutateAsync({
                   organizationId,
                   sessionId: session.sessionId,
                   clientMessageId: uuidV7(),
-                })
-                .catch(onActionError)
+                }),
+              )
             }
           >
             {t("chat.composer.stop")}

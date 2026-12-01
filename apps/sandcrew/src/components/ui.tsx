@@ -57,27 +57,46 @@ export function toastError(error: unknown, t: Translate): void {
   toast.error(errorMessage(error, t));
 }
 
-/** Reports direct action failures while keeping successful page data visible. */
+/** Shows direct action feedback for the visit that started the action. */
 export function useActionSignInNotice() {
   const { isCurrentVisit } = useRouter();
   const { t } = useI18n();
+  const nextAttempt = useRef(0);
+  const latestOutcome = useRef(0);
   const [failure, setFailure] = useState<{
     visit: typeof isCurrentVisit;
     error: ConnectError;
   }>();
 
-  function reportActionError(error: unknown) {
-    if (error instanceof ConnectError && error.code === Code.Unauthenticated) {
-      if (isCurrentVisit()) setFailure({ visit: isCurrentVisit, error });
-      return;
+  async function runAction(action: () => Promise<void>) {
+    const attempt = ++nextAttempt.current;
+    const recordOutcome = (error?: ConnectError) => {
+      if (attempt < latestOutcome.current) return;
+      latestOutcome.current = attempt;
+      setFailure(
+        error === undefined ? undefined : { visit: isCurrentVisit, error },
+      );
+    };
+    try {
+      await action();
+      if (isCurrentVisit()) recordOutcome();
+    } catch (error) {
+      if (!isCurrentVisit()) return;
+      if (
+        error instanceof ConnectError &&
+        error.code === Code.Unauthenticated
+      ) {
+        recordOutcome(error);
+      } else {
+        toastError(error, t);
+      }
     }
-    toastError(error, t);
   }
 
   return {
     // A batched leave and return can reuse this component for a new visit.
     signInError: failure?.visit === isCurrentVisit ? failure.error : undefined,
-    reportActionError,
+    runAction,
   };
 }
 

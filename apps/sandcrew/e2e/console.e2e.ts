@@ -89,6 +89,30 @@ async function releaseSessionSnapshot(browser: WebFixtures["browser"]) {
   });
 }
 
+async function setChatActionFixture(
+  browser: WebFixtures["browser"],
+  fixture:
+    | "hold-resume"
+    | "hold-permission-denied"
+    | "permission-expired"
+    | "permission-without-session",
+) {
+  await browser.evaluate((value) => {
+    sessionStorage.setItem("sandcrew.mock-chat-action", value);
+    return null;
+  }, fixture);
+}
+
+async function releaseChatAction(browser: WebFixtures["browser"]) {
+  await browser.evaluate(async () => {
+    window.dispatchEvent(new Event("sandcrew:release-chat-action"));
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+    return null;
+  });
+}
+
 function measureListTitle(text: string) {
   const title = Array.from(document.querySelectorAll(".list-title")).find(
     (element) => element.textContent === text,
@@ -1477,6 +1501,74 @@ describe("chat view", () => {
     await app.screenshot("chat-view");
   });
 
+  test("clears the sign-in notice after a permission retry without a session", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
+    );
+    const transcript = screen.getByRole("region", "Transcript");
+    const allow = transcript
+      .getByRole("article", "Permission request for go test ./...")
+      .getByRole("button", "Allow once");
+    const notice = screen.getByText("Your session ended. Sign in again.");
+    const signIn = screen.getByRole("button", "Sign in with Delino");
+
+    await setChatActionFixture(browser, "permission-expired");
+    await allow.tap();
+    await expect(notice).toBeVisible();
+    await expect(signIn).toBeVisible();
+    await expect(transcript).toBeVisible();
+    await app.screenshot("permission-sign-in-notice");
+
+    await setChatActionFixture(browser, "permission-without-session");
+    await allow.tap();
+    await expect(transcript.getByText("The command finished.")).toBeVisible();
+    await expect(notice).toHaveCount(0);
+    await expect(signIn).toHaveCount(0);
+    await app.screenshot("permission-sign-in-retry");
+  });
+
+  test("only shows a permission error on the chat visit that started it", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
+    );
+    const allow = screen
+      .getByRole("article", "Permission request for go test ./...")
+      .getByRole("button", "Allow once");
+    const denied = screen.getByText("You do not have permission to do this.");
+    await setChatActionFixture(browser, "hold-permission-denied");
+    await allow.tap();
+    await expect(allow).toHaveAttribute("aria-busy", "true");
+    await screen.getByRole("link", "Sessions", { exact: true }).tap();
+    await expect(
+      screen.getByRole("heading", "Sessions", { level: 1 }),
+    ).toBeVisible();
+    await browser.evaluate(() => {
+      window.history.back();
+      return null;
+    });
+    await expect(allow).toBeVisible();
+
+    await releaseChatAction(browser);
+    await expect(denied).toHaveCount(0);
+    await app.screenshot("permission-error-from-previous-visit");
+
+    await allow.tap();
+    await expect(allow).toHaveAttribute("aria-busy", "true");
+    await releaseChatAction(browser);
+    await expect(denied).toHaveCount(1);
+    await app.screenshot("permission-error-from-current-visit");
+  });
+
   test("rejects a generated permission using its offered options", async ({
     app,
     screen,
@@ -1638,6 +1730,28 @@ describe("chat view", () => {
     await banner.getByRole("button", "Resume again").tap();
 
     await expect(banner).toBeHidden();
+  });
+
+  test("keeps Stop available after a late resume reply", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${PAUSED_SESSION}`,
+    );
+    await setChatActionFixture(browser, "hold-resume");
+    const banner = screen.getByRole("status", "Session state");
+    await banner.getByRole("button", "Resume again").tap();
+
+    const stop = screen.getByRole("button", "Stop");
+    await expect(stop).toBeVisible();
+    await expect(banner).toHaveCount(0);
+    await releaseChatAction(browser);
+    await expect(stop).toBeVisible();
+    await expect(banner).toHaveCount(0);
+    await app.screenshot("running-chat-after-stale-resume-reply");
   });
 
   test("retries a paused send after its response is lost", async ({

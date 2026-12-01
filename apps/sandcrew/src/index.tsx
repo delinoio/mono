@@ -40,6 +40,7 @@ async function start() {
     import.meta.env.PUBLIC_SANDCREW_MOCK_API === "true" &&
     CONSOLE_CONFIG.authMode === AuthMode.Mock
       ? (await import("./mock/mock-api.ts")).createMockTransport({
+          chatActionFixture: () => mockSetting("sandcrew.mock-chat-action"),
           sessionRefreshFixture: () =>
             mockSetting("sandcrew.mock-session-refresh"),
           responseDelayMs: mockResponseDelayMs(),

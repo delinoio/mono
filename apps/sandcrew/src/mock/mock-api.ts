@@ -140,7 +140,16 @@ enum SessionRefreshFixture {
   CachedList = "cached-list",
 }
 
+enum ChatActionFixture {
+  HoldResume = "hold-resume",
+  HoldPermissionDenied = "hold-permission-denied",
+  PermissionExpired = "permission-expired",
+  PermissionWithoutSession = "permission-without-session",
+}
+
 export interface MockTransportOptions {
+  /** Scripts direct chat action replies for browser tests. */
+  chatActionFixture?: () => string | null;
   /** Controls list and watch timing in browser tests. */
   sessionRefreshFixture?: () => string | null;
   /** Supplies the current VAPID key for notification tests. */
@@ -264,6 +273,12 @@ export function createMockTransport(
     });
   const waitForSnapshotRelease = () =>
     waitForBrowserEvent("sandcrew:release-session-snapshot");
+  const waitForActionRelease = () =>
+    waitForBrowserEvent("sandcrew:release-chat-action");
+  let markPausedSessionWatched = () => {};
+  const pausedSessionWatched = new Promise<void>((resolve) => {
+    markPausedSessionWatched = resolve;
+  });
   let captureListSnapshot = () => {};
   const listSnapshotCaptured = new Promise<void>((resolve) => {
     captureListSnapshot = resolve;
@@ -1830,12 +1845,38 @@ export function createMockTransport(
             Code.FailedPrecondition,
           );
         }
+        if (
+          options.chatActionFixture?.() === ChatActionFixture.HoldResume &&
+          req.sessionId === MOCK_IDS.pausedSession
+        ) {
+          await pausedSessionWatched;
+          const release = waitForActionRelease();
+          void resume(record, async () => {
+            startTurn(record);
+            append(record, {
+              case: "sessionState",
+              value: { state: AgentActivity.WORKING },
+            });
+            setState(record, SessionState.RUNNING);
+          });
+          const session = record.session;
+          await release;
+          return { session };
+        }
         void resume(record);
         return { session: record.session };
       },
       async answerPermission(req) {
         await respond();
         const record = ownSession(req.organizationId, req.sessionId);
+        const fixture = options.chatActionFixture?.();
+        if (fixture === ChatActionFixture.HoldPermissionDenied) {
+          await waitForActionRelease();
+          throw new ConnectError("permission denied", Code.PermissionDenied);
+        }
+        if (fixture === ChatActionFixture.PermissionExpired) {
+          throw new ConnectError("expired", Code.Unauthenticated);
+        }
         requireNotEnded(record);
         const turn = record.permissionTurns.get(req.permissionRequestId);
         if (turn?.permission === undefined) {
@@ -1861,7 +1902,9 @@ export function createMockTransport(
         } else {
           void answer();
         }
-        return { session: record.session };
+        return fixture === ChatActionFixture.PermissionWithoutSession
+          ? {}
+          : { session: record.session };
       },
       async cancelTurn(req) {
         await respond();
@@ -2004,6 +2047,9 @@ export function createMockTransport(
           yield create(WatchSessionResponseSchema, {
             event: { case: "caughtUp", value: {} },
           });
+          if (req.sessionId === MOCK_IDS.pausedSession) {
+            markPausedSessionWatched();
+          }
           yield* queue.drain();
         } finally {
           listeners.delete(queue.push);

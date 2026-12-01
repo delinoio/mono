@@ -13,13 +13,18 @@ import {
   type TranscriptEvent,
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { create } from "@bufbuild/protobuf";
-import { useQueryClient } from "@tanstack/react-query";
+import { type Query, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { mergeEvents } from "./transcript.ts";
 import { usePageVisible, useStream } from "./streams.ts";
 
 /** The page size of ListSessionEvents. */
 export const EVENT_PAGE_SIZE = 500;
+
+export type SessionAction = () => Promise<{ session?: Session }>;
+
+// Bind the revision to the cache entry so an action can outlive its chat visit.
+const sessionRevisions = new WeakMap<Query, number>();
 
 /**
  * The transcript of one session for its owner: it loads the stored events
@@ -106,9 +111,35 @@ export function useSessionTranscript(
       queryClient.setQueryData<GetSessionResponse>(sessionKey, () =>
         create(GetSessionResponseSchema, { session }),
       );
+      const query = queryClient
+        .getQueryCache()
+        .find({ queryKey: sessionKey, exact: true });
+      if (query) {
+        sessionRevisions.set(query, (sessionRevisions.get(query) ?? 0) + 1);
+      }
     },
     [queryClient, sessionKey],
   );
+
+  async function runSessionAction(action: SessionAction) {
+    const filters = { queryKey: sessionKey, exact: true } as const;
+    const cache = queryClient.getQueryCache();
+    const query = cache.find(filters);
+    const revision = query && sessionRevisions.get(query);
+    const { session } = await action();
+    if (!session) return;
+
+    if (
+      cache.find(filters) === query &&
+      revision === (query && sessionRevisions.get(query))
+    ) {
+      updateSession(session);
+      return;
+    }
+    // The action reply has no server revision. Keep the current snapshot and
+    // start a fresh lookup, which a later WatchSession update can supersede.
+    void queryClient.invalidateQueries(filters);
+  }
 
   const streamKey = `${organizationId}:${sessionId}`;
   const stream = useStream(
@@ -162,5 +193,6 @@ export function useSessionTranscript(
     retryLoad: () => setLoadGeneration((g) => g + 1),
     stream,
     updateSession,
+    runSessionAction,
   };
 }

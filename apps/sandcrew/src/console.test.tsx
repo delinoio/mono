@@ -3,6 +3,7 @@ import {
   Code,
   ConnectError,
   createClient,
+  createRouterTransport,
   type Transport,
 } from "@connectrpc/connect";
 import {
@@ -10,6 +11,7 @@ import {
   TransportProvider,
 } from "@connectrpc/connect-query";
 import {
+  AgentActivity,
   PermissionOutcome,
   StopReason,
 } from "@delino/sandcrew-protos/v1/bridge_pb";
@@ -32,9 +34,11 @@ import {
 import {
   SessionService,
   TranscriptEventSchema,
+  WatchSessionResponseSchema,
   type GetSessionResponse,
   type ListSessionsRequest,
   type ListSessionsResponse,
+  type Session,
   type WatchSessionResponse,
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { create, isMessage } from "@bufbuild/protobuf";
@@ -96,6 +100,17 @@ function testQueryClient() {
       mutations: { retry: false },
     },
   });
+}
+
+/** Holds a scripted response until the test releases it. */
+function holdResponse() {
+  let resolve!: () => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<void>((finish, fail) => {
+    resolve = finish;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
 }
 
 /** Records the RPC names that a transport received. */
@@ -1124,6 +1139,71 @@ describe("chat view", () => {
     ).toBeTruthy();
   });
 
+  test.each([true, false])(
+    "keeps the sign-in outcome from the newer attempt when it fails: %s",
+    async (newerFails) => {
+      const older = holdResponse();
+      const newer = holdResponse();
+      const base = createMockTransport();
+      const actions = createRouterTransport((router) =>
+        router.service(SessionService, {
+          async answerPermission() {
+            await older.promise;
+            return {};
+          },
+          async cancelTurn() {
+            await newer.promise;
+            return {};
+          },
+        }),
+      );
+      const { transport, calls } = recording({
+        ...base,
+        unary(method, ...args) {
+          return method.name === "AnswerPermission" ||
+            method.name === "CancelTurn"
+            ? actions.unary(method, ...args)
+            : base.unary(method, ...args);
+        },
+      });
+      renderConsole(chatPath, { transport });
+      const transcript = await screen.findByRole("region", {
+        name: "Transcript",
+      });
+      await click(
+        within(transcript).getByRole("button", { name: "Allow once" }),
+      );
+      const stop = screen.getByRole("button", { name: "Stop" });
+      await click(stop);
+      expect(calls.map(({ method }) => method)).toEqual(
+        expect.arrayContaining(["AnswerPermission", "CancelTurn"]),
+      );
+
+      const expired = new ConnectError("expired", Code.Unauthenticated);
+      const signIn = () =>
+        screen.queryByRole("button", { name: "Sign in with Delino" });
+      const allow = within(transcript).getByRole("button", {
+        name: "Allow once",
+      });
+      await act(async () => {
+        if (newerFails) newer.reject(expired);
+        else newer.resolve();
+      });
+      await waitFor(() => expect(stop.hasAttribute("disabled")).toBe(false));
+      expect(signIn() !== null).toBe(newerFails);
+
+      await act(async () => {
+        if (newerFails) older.resolve();
+        else older.reject(expired);
+      });
+      await waitFor(() => expect(allow.getAttribute("aria-busy")).toBeNull());
+      expect(signIn() !== null).toBe(newerFails);
+      expect(screen.getByRole("region", { name: "Transcript" })).toBe(
+        transcript,
+      );
+    },
+  );
+
   test("sends a message, shows the reply and stops a running turn", async () => {
     // The held turn stays running until Stop, so the Stop button cannot
     // disappear before the test finds and clicks it on a slow machine.
@@ -1445,6 +1525,193 @@ describe("chat view", () => {
       ).toBeNull(),
     );
   });
+
+  test.each([
+    {
+      replyState: SessionState.RESUME_QUEUED,
+      watchState: SessionState.RUNNING,
+      late: false,
+    },
+    {
+      replyState: SessionState.RESUME_QUEUED,
+      watchState: SessionState.RUNNING,
+      late: true,
+    },
+    {
+      replyState: SessionState.RESUMING,
+      watchState: SessionState.RUNNING,
+      late: true,
+    },
+    {
+      replyState: SessionState.RESUME_QUEUED,
+      watchState: SessionState.ENDED,
+      late: true,
+    },
+  ])(
+    "preserves session metadata for resume state $replyState and watch state $watchState with a late reply: $late",
+    async ({ replyState, watchState, late }) => {
+      const base = createMockTransport();
+      const reply = holdResponse();
+      const watchUpdate = holdResponse();
+      const watchTimeout = holdResponse();
+      const lookup = holdResponse();
+      const target = {
+        organizationId: ACME,
+        sessionId: MOCK_IDS.pausedSession,
+      };
+      const path = `/orgs/${ACME}/sessions/${target.sessionId}`;
+      const { session: paused } = await createClient(
+        SessionService,
+        base,
+      ).getSession(target);
+      const resumed = {
+        ...paused!,
+        resumeWaitExpired: false,
+        scheduledDeletionTime: undefined,
+      };
+      const fresh: Session =
+        watchState === SessionState.ENDED
+          ? {
+              ...resumed,
+              state: watchState,
+              endReason: SessionEndReason.AGENT_EXITED,
+            }
+          : { ...resumed, state: watchState };
+      let reads = 0;
+      let lookupStarted = false;
+      const fixture = createRouterTransport((router) =>
+        router.service(SessionService, {
+          async getSession() {
+            if (++reads <= 2) return { session: paused };
+            lookupStarted = true;
+            await lookup.promise;
+            return { session: fresh };
+          },
+          async resumeSession() {
+            await reply.promise;
+            return { session: { ...resumed, state: replyState } };
+          },
+          async *watchSession(_request, { signal }) {
+            yield create(WatchSessionResponseSchema, {
+              event: { case: "caughtUp", value: {} },
+            });
+            await watchUpdate.promise;
+            if (signal.aborted) return;
+            yield create(WatchSessionResponseSchema, {
+              event: { case: "session", value: fresh },
+            });
+            if (watchState === SessionState.RUNNING) {
+              yield create(WatchSessionResponseSchema, {
+                event: {
+                  case: "transcriptEvent",
+                  value: {
+                    sequence: 1000n,
+                    event: {
+                      case: "sessionState",
+                      value: { state: AgentActivity.WORKING },
+                    },
+                  },
+                },
+              });
+              if (late) {
+                await watchTimeout.promise;
+                if (signal.aborted) return;
+                yield create(WatchSessionResponseSchema, {
+                  event: { case: "session", value: paused! },
+                });
+              }
+            }
+            if (!signal.aborted) {
+              await new Promise<void>((resolve) =>
+                signal.addEventListener("abort", () => resolve(), {
+                  once: true,
+                }),
+              );
+            }
+          },
+        }),
+      );
+      const queryClient = testQueryClient();
+      const transport: Transport = {
+        unary(method, ...args) {
+          return method.name === "ResumeSession" || method.name === "GetSession"
+            ? fixture.unary(method, ...args)
+            : base.unary(method, ...args);
+        },
+        stream(method, ...args) {
+          return method.name === "WatchSession"
+            ? fixture.stream(method, ...args)
+            : base.stream(method, ...args);
+        },
+      };
+      const key = createConnectQueryKey({
+        schema: SessionService.method.getSession,
+        input: target,
+        transport,
+        cardinality: "finite",
+      });
+      const state = () =>
+        queryClient.getQueryData<GetSessionResponse>(key)?.session?.state;
+      const banner = () =>
+        screen.queryByRole("status", { name: "Session state" });
+      const expectWatchedState = async () => {
+        if (watchState === SessionState.RUNNING) {
+          await screen.findByRole("button", { name: "Stop" });
+        } else {
+          await screen.findByRole("region", { name: "Session ended" });
+        }
+        expect(state()).toBe(watchState);
+        expect(banner()).toBeNull();
+      };
+
+      try {
+        renderConsole(path, { transport, queryClient });
+        const resume = await screen.findByRole("button", {
+          name: "Resume again",
+        });
+        await waitFor(() => {
+          expect(reads).toBe(2);
+          expect(queryClient.getQueryState(key)?.fetchStatus).toBe("idle");
+        });
+        await click(resume);
+        if (!late) {
+          await act(async () => reply.resolve());
+          await screen.findByText(/resume waits in the SandRun queue/);
+          expect(state()).toBe(replyState);
+        }
+        await act(async () => watchUpdate.resolve());
+        await expectWatchedState();
+        if (late) {
+          await act(async () => reply.resolve());
+          await waitFor(() => expect(lookupStarted).toBe(true));
+          await expectWatchedState();
+          if (watchState === SessionState.RUNNING) {
+            await act(async () => watchTimeout.resolve());
+            await screen.findByRole("button", { name: "Resume again" });
+            await act(async () => lookup.resolve());
+            await waitFor(() =>
+              expect(queryClient.getQueryState(key)?.fetchStatus).toBe("idle"),
+            );
+            expect(state()).toBe(SessionState.PAUSED);
+            expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+          } else {
+            await act(async () => lookup.resolve());
+            await waitFor(() =>
+              expect(queryClient.getQueryState(key)?.fetchStatus).toBe("idle"),
+            );
+            await expectWatchedState();
+          }
+        } else {
+          expect(lookupStarted).toBe(false);
+        }
+      } finally {
+        reply.resolve();
+        watchUpdate.resolve();
+        watchTimeout.resolve();
+        lookup.resolve();
+      }
+    },
+  );
 
   test("shows the device-offline banner", async () => {
     renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.disconnectedSession}`);
