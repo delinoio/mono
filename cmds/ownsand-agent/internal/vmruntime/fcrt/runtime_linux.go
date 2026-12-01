@@ -561,7 +561,7 @@ func (r *Runtime) coldBoot(ctx context.Context, v *vm, spec vmruntime.Spec) erro
 	args := "console=ttyS0 reboot=k panic=1 pci=off random.trust_cpu=on init=/sbin/init"
 	var tap string
 	if spec.NetworkMode == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
-		link, t, err := r.opts.Network.Attach(v.id)
+		link, t, err := r.opts.Network.Attach(ctx, v.id)
 		if err != nil {
 			return err
 		}

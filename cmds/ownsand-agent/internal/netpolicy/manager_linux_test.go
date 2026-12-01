@@ -160,7 +160,7 @@ func (w *lockedWriter) Write(p []byte) (int, error) {
 	return w.h.logs.Write(p)
 }
 
-func (h *fakeHost) run(name string, args ...string) error {
+func (h *fakeHost) run(_ context.Context, name string, args ...string) error {
 	line := name + " " + strings.Join(args, " ")
 	h.mu.Lock()
 	h.cmds = append(h.cmds, line)
@@ -208,7 +208,7 @@ func (h *fakeHost) log() string {
 
 func mustAttach(t *testing.T, m *Manager, id string) Link {
 	t.Helper()
-	link, tap, err := m.Attach(id)
+	link, tap, err := m.Attach(t.Context(), id)
 	if err != nil {
 		t.Fatalf("Attach(%s): %v", id, err)
 	}
@@ -243,10 +243,10 @@ type attachResult struct {
 // attachAsync runs Attach in a goroutine, so that a competing operation that
 // blocks on the manager lock fails the test within a bound instead of hanging
 // it. The goroutine must not call t.Fatal, so it reports through the channel.
-func attachAsync(m *Manager, id string) <-chan attachResult {
+func attachAsync(ctx context.Context, m *Manager, id string) <-chan attachResult {
 	res := make(chan attachResult, 1)
 	go func() {
-		link, tap, err := m.Attach(id)
+		link, tap, err := m.Attach(ctx, id)
 		res <- attachResult{link: link, tap: tap, err: err}
 	}()
 	return res
@@ -377,7 +377,7 @@ func TestDetachReservesLinkUntilDNSClosed(t *testing.T) {
 	h.mu.Unlock()
 
 	// Another sandbox gets link 2 (and Attach is not blocked by the mutex).
-	if link := awaitAttach(t, attachAsync(m, "sandbox-b"), "sandbox-b", "Attach while DNS closes"); link.Index != 2 {
+	if link := awaitAttach(t, attachAsync(t.Context(), m, "sandbox-b"), "sandbox-b", "Attach while DNS closes"); link.Index != 2 {
 		t.Fatalf("second attach index = %d, want 2 while link 1 is being torn down", link.Index)
 	}
 	openRelease()
@@ -405,7 +405,7 @@ func TestDetachReservesLinkUntilTapDeleted(t *testing.T) {
 	h.delStarted, h.delRelease = nil, nil
 	h.mu.Unlock()
 
-	if link := awaitAttach(t, attachAsync(m, "sandbox-b"), "sandbox-b", "Attach while the tap deletion runs"); link.Index != 2 {
+	if link := awaitAttach(t, attachAsync(t.Context(), m, "sandbox-b"), "sandbox-b", "Attach while the tap deletion runs"); link.Index != 2 {
 		t.Fatalf("second attach index = %d, want 2 while the tap of link 1 exists", link.Index)
 	}
 	openRelease()
@@ -449,7 +449,7 @@ func TestDetachFailedTapDeletion(t *testing.T) {
 func TestAttachFailureReservation(t *testing.T) {
 	m, h := newFakeManager(t)
 	h.startDNSErr = errors.New("address already in use")
-	if _, _, err := m.Attach("sandbox-a"); err == nil {
+	if _, _, err := m.Attach(t.Context(), "sandbox-a"); err == nil {
 		t.Fatal("Attach succeeded with a failing DNS start")
 	}
 	h.mu.Lock()
@@ -464,7 +464,7 @@ func TestAttachFailureReservation(t *testing.T) {
 	h.startDNSErr = errors.New("address already in use")
 	h.delErr = errors.New("operation not permitted")
 	h.mu.Unlock()
-	if _, _, err := m.Attach("sandbox-c"); err == nil {
+	if _, _, err := m.Attach(t.Context(), "sandbox-c"); err == nil {
 		t.Fatal("Attach succeeded with a failing DNS start")
 	}
 	h.mu.Lock()
@@ -473,6 +473,81 @@ func TestAttachFailureReservation(t *testing.T) {
 	h.mu.Unlock()
 	if link := mustAttach(t, m, "sandbox-d"); link.Index != 3 {
 		t.Fatalf("index = %d, want 3: link 2 stays reserved while its tap exists", link.Index)
+	}
+}
+
+func TestAttachCancellationRollsBack(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		duringRules bool
+		keepTap     bool
+	}{
+		{name: "tap setup"},
+		{name: "rule setup", duringRules: true},
+		{name: "tap deletion failure", keepTap: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, h := newFakeManager(t)
+			applied, _ := useRealRefresh(m)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			blocked := make(chan struct{})
+			var tapCleanupBounded, ruleCleanupBounded bool
+			m.run = func(runCtx context.Context, name string, args ...string) error {
+				if !tc.duringRules && len(args) >= 2 && args[0] == "addr" && args[1] == "add" {
+					close(blocked)
+					<-runCtx.Done()
+					if tc.keepTap {
+						h.delErr = errors.New("tap deletion failed")
+					}
+					return runCtx.Err()
+				}
+				if slices.Equal(args, []string{"link", "del", TapName(1)}) && ctx.Err() != nil {
+					_, hasDeadline := runCtx.Deadline()
+					tapCleanupBounded = hasDeadline && runCtx.Err() == nil
+				}
+				return h.run(runCtx, name, args...)
+			}
+			m.refresh = func(refreshCtx context.Context, mode refreshMode) error {
+				if tc.duringRules && ctx.Err() == nil {
+					if err := m.refreshPolicy(refreshCtx, mode); err != nil {
+						return err
+					}
+					close(blocked)
+					<-refreshCtx.Done()
+					return refreshCtx.Err()
+				}
+				_, hasDeadline := refreshCtx.Deadline()
+				ruleCleanupBounded = hasDeadline && refreshCtx.Err() == nil
+				return m.refreshPolicy(refreshCtx, mode)
+			}
+			res := attachAsync(ctx, m, "sandbox-a")
+			waitFor(t, blocked, "network setup to block")
+			cancel()
+			select {
+			case r := <-res:
+				if !errors.Is(r.err, context.Canceled) {
+					t.Fatalf("Attach error = %v, want context.Canceled", r.err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("Attach did not return after cancellation")
+			}
+			if !tapCleanupBounded || (tc.duringRules && !ruleCleanupBounded) {
+				t.Fatal("rollback must run with a live context and its own deadline")
+			}
+			if len(m.attached) != 0 || len(m.gateways) != 0 || len(h.dnsAddrs) != 0 {
+				t.Fatal("canceled attach left a registration, DNS assignment or listener")
+			}
+			if tc.duringRules {
+				scripts := applied()
+				if len(scripts) != 2 || len(dnsRuleLines(scripts[0])) != 2 || len(dnsRuleLines(scripts[1])) != 0 {
+					t.Fatal("rollback did not remove the DNS exception already applied during setup")
+				}
+			}
+			if h.taps[TapName(1)] != tc.keepTap || m.used[1] != tc.keepTap {
+				t.Fatalf("tap exists = %t, index reserved = %t, want both %t", h.taps[TapName(1)], m.used[1], tc.keepTap)
+			}
+		})
 	}
 }
 
@@ -493,11 +568,11 @@ func TestAttachDistinctTapsForSameIDSuffix(t *testing.T) {
 	m, h := newFakeManager(t)
 	idA := "0192f4b6-7c3a-7def-8abc-0123456789ab"
 	idB := "0192f4b6-7c3b-7000-8abc-1123456789ab"
-	linkA, tapA, err := m.Attach(idA)
+	linkA, tapA, err := m.Attach(t.Context(), idA)
 	if err != nil {
 		t.Fatalf("Attach(%s): %v", idA, err)
 	}
-	linkB, tapB, err := m.Attach(idB)
+	linkB, tapB, err := m.Attach(t.Context(), idB)
 	if err != nil {
 		t.Fatalf("Attach(%s): %v", idB, err)
 	}
@@ -530,7 +605,7 @@ func TestAttachDuringPendingDetachKeepsDistinctTap(t *testing.T) {
 	m, h := newFakeManager(t)
 	idA := "0192f4b6-7c3a-7def-8abc-0123456789ab"
 	idB := "0192f4b6-7c3b-7000-8abc-1123456789ab"
-	_, tapA, err := m.Attach(idA)
+	_, tapA, err := m.Attach(t.Context(), idA)
 	if err != nil {
 		t.Fatalf("Attach(%s): %v", idA, err)
 	}
@@ -548,7 +623,7 @@ func TestAttachDuringPendingDetachKeepsDistinctTap(t *testing.T) {
 	h.mu.Lock()
 	h.dnsRelease, h.dnsClosing = nil, nil
 	h.mu.Unlock()
-	linkB := awaitAttach(t, attachAsync(m, idB), idB, "Attach while the detach is pending")
+	linkB := awaitAttach(t, attachAsync(t.Context(), m, idB), idB, "Attach while the detach is pending")
 	tapB := TapName(linkB.Index)
 	if tapB == tapA {
 		t.Fatalf("pending and new attachment share the tap %q", tapA)
@@ -929,7 +1004,7 @@ func TestFailedAttachLeavesNoDNSException(t *testing.T) {
 	}
 
 	setApplyErr(errors.New("nft failed"))
-	if _, _, err := m.Attach("sandbox-a"); err == nil {
+	if _, _, err := m.Attach(t.Context(), "sandbox-a"); err == nil {
 		t.Fatal("Attach succeeded with a failing ruleset application")
 	}
 	if n := staged(); n != 0 {
@@ -940,7 +1015,7 @@ func TestFailedAttachLeavesNoDNSException(t *testing.T) {
 	h.mu.Lock()
 	h.startDNSErr = errors.New("address already in use")
 	h.mu.Unlock()
-	if _, _, err := m.Attach("sandbox-b"); err == nil {
+	if _, _, err := m.Attach(t.Context(), "sandbox-b"); err == nil {
 		t.Fatal("Attach succeeded with a failing DNS start")
 	}
 	h.mu.Lock()
@@ -968,7 +1043,7 @@ func TestFailedAttachLeavesNoDNSException(t *testing.T) {
 func TestFailedAttachRemovesDNSRulesAppliedByIndependentRefresh(t *testing.T) {
 	m, _ := newFakeManager(t)
 	applied, _ := useRealRefresh(m)
-	seeded, _, err := m.Attach("sandbox-a")
+	seeded, _, err := m.Attach(t.Context(), "sandbox-a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1018,7 +1093,7 @@ func TestFailedAttachRemovesDNSRulesAppliedByIndependentRefresh(t *testing.T) {
 	waitFor(t, routesRead, "the independent refresh to read the routes")
 
 	waitAttach := startGatedWorker(t, openRelease, "Attach(sandbox-b)", func() error {
-		_, _, err := m.Attach("sandbox-b")
+		_, _, err := m.Attach(t.Context(), "sandbox-b")
 		return err
 	})
 	waitFor(t, attachReady, "the attach to stage its assignment")
@@ -1156,7 +1231,7 @@ type fakeCleanupHost struct {
 func (f *fakeCleanupHost) ops() hostCleanupOps {
 	return hostCleanupOps{
 		listTaps: func() ([]string, error) { return f.taps, f.listErr },
-		run: func(name string, args ...string) error {
+		run: func(_ context.Context, name string, args ...string) error {
 			line := name + " " + strings.Join(args, " ")
 			f.cmds = append(f.cmds, line)
 			return f.failures[line]
@@ -1229,11 +1304,11 @@ func TestManagerDelayedPollAfterCleanupHost(t *testing.T) {
 		tablePresent = true
 		return nil
 	}
-	m.run = func(name string, args ...string) error {
+	m.run = func(ctx context.Context, name string, args ...string) error {
 		if name == "nft" && slices.Equal(args, []string{"delete", "table", "inet", TableName}) {
 			tablePresent = false
 		}
-		return h.run(name, args...)
+		return h.run(ctx, name, args...)
 	}
 
 	selected := make(chan struct{})
