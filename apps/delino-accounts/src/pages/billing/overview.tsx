@@ -21,7 +21,7 @@ import {
   type Subscription,
   SubscriptionStatus,
 } from "@delino/accounts-protos/v1/credit_pb";
-import { useI18n } from "../../i18n.ts";
+import { useCurrentI18n, useI18n } from "../../i18n.ts";
 import { formatUsd, usd } from "../../money.ts";
 import { useCheckout } from "../../paddle.tsx";
 import { can, Permission } from "../../roles.ts";
@@ -134,7 +134,9 @@ function SubscriptionCard() {
   const queryClient = useQueryClient();
   const checkout = useCheckout();
   const actionFailure = useActionFailure();
-  const { lang, t } = useI18n();
+  const i18n = useI18n();
+  const { lang, t } = i18n;
+  const currentI18n = useCurrentI18n(i18n);
   const subscription = useQuery(
     CreditService.method.getSubscription,
     { billingAccountId },
@@ -324,7 +326,7 @@ function SubscriptionCard() {
                 try {
                   await resume.mutateAsync({ billingAccountId });
                   actionFailure.clear();
-                  toast.success(t("subscription.resumed"));
+                  toast.success(currentI18n.current.t("subscription.resumed"));
                 } catch (error) {
                   actionFailure.report(error);
                 }

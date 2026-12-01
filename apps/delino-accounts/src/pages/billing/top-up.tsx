@@ -23,7 +23,7 @@ import {
   TOP_UP_MAX_USD_MICROS,
   TOP_UP_MIN_USD_MICROS,
 } from "../../forms.ts";
-import { useI18n } from "../../i18n.ts";
+import { useCurrentI18n, useI18n } from "../../i18n.ts";
 import { formatUsd } from "../../money.ts";
 import { uuidV7 } from "../../uuid.ts";
 
@@ -182,6 +182,7 @@ function TopUpForm({
 }) {
   const i18n = useI18n();
   const { lang, t } = i18n;
+  const currentI18n = useCurrentI18n(i18n);
   const { billingAccountId } = useBillingAccount();
   const [amount, setAmount] = useState("25.00");
   const [amountError, setAmountError] = useState<string>();
@@ -225,6 +226,7 @@ function TopUpForm({
       },
       () => {
         onClose();
+        const { lang, t } = currentI18n.current;
         toast.success(
           t("topUp.accepted", {
             amount: formatUsd(next.request.amountUsdMicros, lang),

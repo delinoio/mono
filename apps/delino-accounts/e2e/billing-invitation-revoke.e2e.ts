@@ -9,7 +9,7 @@ import {
   ListInvitationsResponseSchema,
   RevokeInvitationRequestSchema,
 } from "@delino/accounts-protos/v1/billing_account_pb";
-import { test } from "@e2e-dev/web";
+import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { API_ORIGIN, seedFixtureSession } from "./fixture-session.ts";
 
@@ -28,6 +28,17 @@ const firstPageRequest = Buffer.from(
     create(ListInvitationsRequestSchema, { billingAccountId, pageSize: 200 }),
   ),
 ).toString("utf8");
+const nextPageToken = "next";
+const continuationRequest = Buffer.from(
+  toBinary(
+    ListInvitationsRequestSchema,
+    create(ListInvitationsRequestSchema, {
+      billingAccountId,
+      pageSize: 200,
+      pageToken: nextPageToken,
+    }),
+  ),
+).toString("utf8");
 const revokeRequest = Buffer.from(
   toBinary(
     RevokeInvitationRequestSchema,
@@ -38,16 +49,27 @@ const revokeRequest = Buffer.from(
   ),
 ).toString("utf8");
 
-for (const failRefresh of [false, true]) {
-  test(
-    failRefresh
-      ? "a rejected revoke keeps pending rows until the failed refresh is retried"
-      : "a rejected revoke immediately refreshes pending invitations",
-    async ({ app, browser, screen }) => {
+describe("recovering from a stale billing invitation revoke", () => {
+  for (const { failRefresh, paginated } of [
+    { failRefresh: false, paginated: false },
+    { failRefresh: true, paginated: false },
+    { failRefresh: false, paginated: true },
+    { failRefresh: true, paginated: true },
+  ]) {
+    test(`refreshes after ${paginated ? "interrupting a continuation" : "loading one page"}${failRefresh ? " and retries a failure" : ""}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
       await seedFixtureSession(browser, app.baseUrl);
       const invitationRequests: Array<string | null | undefined> = [];
       const revokeRequests: Array<string | null | undefined> = [];
       let revokedElsewhere = false;
+      let refreshAttempts = 0;
+      let releaseContinuation!: () => void;
+      const continuation = new Promise<void>((resolve) => {
+        releaseContinuation = resolve;
+      });
       await browser.route(`${API_ORIGIN}/**`, async (route) => {
         const headers = {
           "access-control-allow-origin": "*",
@@ -77,7 +99,17 @@ for (const failRefresh of [false, true]) {
           );
         } else if (method === "ListInvitations") {
           invitationRequests.push(route.request.postData);
-          if (failRefresh && invitationRequests.length === 2) {
+          const isContinuation = route.request.postData === continuationRequest;
+          if (isContinuation) {
+            await continuation;
+            await route.fulfill({
+              contentType: "application/proto",
+              headers,
+              body,
+            });
+            return;
+          }
+          if (revokedElsewhere && ++refreshAttempts === 1 && failRefresh) {
             await route.fulfill({
               status: 429,
               contentType: "application/json",
@@ -107,7 +139,11 @@ for (const failRefresh of [false, true]) {
           }
           body = toBinary(
             ListInvitationsResponseSchema,
-            create(ListInvitationsResponseSchema, { invitations }),
+            create(ListInvitationsResponseSchema, {
+              invitations,
+              nextPageToken:
+                paginated && !revokedElsewhere ? nextPageToken : "",
+            }),
           );
         } else if (method === "RevokeInvitation") {
           if (!revokedElsewhere) throw new Error("Expected a stale invitation");
@@ -127,51 +163,68 @@ for (const failRefresh of [false, true]) {
         });
       });
 
-      await app.open(`/billing/${billingAccountId}`);
-      await screen.getByRole("tab", "Members").click();
-      const list = screen.getByRole("list", "Pending invitations");
-      const staleRow = list
-        .getByRole("listitem")
-        .filter({ hasText: staleEmail });
-      const pendingRow = list
-        .getByRole("listitem")
-        .filter({ hasText: pendingEmail });
-      await expect(staleRow).toBeVisible();
-      await expect(pendingRow).toBeVisible();
-      expect(invitationRequests).toEqual([firstPageRequest]);
-
-      revokedElsewhere = true;
-      await staleRow.getByRole("button", "Revoke").click();
-      await expect(
-        screen.getByText("the invitation is not pending"),
-      ).toBeVisible();
-      if (failRefresh) {
-        const notice = screen
-          .getByRole("alert")
-          .filter({ hasText: "Too many requests" });
-        await expect(notice).toBeVisible();
+      try {
+        await app.open(`/billing/${billingAccountId}`);
+        await screen.getByRole("tab", "Members").click();
+        const list = screen.getByRole("list", "Pending invitations");
+        const staleRow = list
+          .getByRole("listitem")
+          .filter({ hasText: staleEmail });
+        const pendingRow = list
+          .getByRole("listitem")
+          .filter({ hasText: pendingEmail });
         await expect(staleRow).toBeVisible();
         await expect(pendingRow).toBeVisible();
-        expect(invitationRequests).toEqual([
-          firstPageRequest,
-          firstPageRequest,
-        ]);
-        await app.screenshot("invitation-refresh-failed");
+        const initialRequests = paginated
+          ? [firstPageRequest, continuationRequest]
+          : [firstPageRequest];
+        await expect.poll(() => invitationRequests).toEqual(initialRequests);
 
-        await notice.getByRole("button", "Try again").click();
-        await expect(notice).toBeHidden();
+        revokedElsewhere = true;
+        await staleRow.getByRole("button", "Revoke").click();
+        await expect(
+          screen.getByText("the invitation is not pending"),
+        ).toBeVisible();
+        await expect
+          .poll(() => invitationRequests.slice(0, initialRequests.length + 1))
+          .toEqual([...initialRequests, firstPageRequest]);
+        releaseContinuation();
+
+        if (failRefresh) {
+          const notice = screen
+            .getByRole("alert")
+            .filter({ hasText: "Too many requests" });
+          await expect(notice).toBeVisible();
+          await expect(staleRow).toBeVisible();
+          await expect(pendingRow).toBeVisible();
+          expect(invitationRequests).toEqual([
+            ...initialRequests,
+            firstPageRequest,
+          ]);
+          await app.screenshot("invitation-refresh-failed");
+
+          await notice.getByRole("button", "Try again").click();
+          await expect(notice).toBeHidden();
+        }
+        await expect(staleRow).toBeHidden();
+        await expect(pendingRow.getByRole("button", "Revoke")).toBeVisible();
+        await expect(list.getByRole("button", "Revoke")).toHaveCount(1);
+        await expect(
+          screen.getByText("The invitation is revoked."),
+        ).toBeHidden();
+        expect(revokeRequests).toEqual([revokeRequest]);
+        expect(invitationRequests).toEqual([
+          ...initialRequests,
+          ...Array(failRefresh ? 2 : 1).fill(firstPageRequest),
+        ]);
+        await app.screenshot(
+          failRefresh
+            ? "invitation-refresh-retried"
+            : "stale-invitation-removed",
+        );
+      } finally {
+        releaseContinuation();
       }
-      await expect(staleRow).toBeHidden();
-      await expect(pendingRow.getByRole("button", "Revoke")).toBeVisible();
-      await expect(list.getByRole("button", "Revoke")).toHaveCount(1);
-      await expect(screen.getByText("The invitation is revoked.")).toBeHidden();
-      expect(revokeRequests).toEqual([revokeRequest]);
-      expect(invitationRequests).toEqual(
-        Array(failRefresh ? 3 : 2).fill(firstPageRequest),
-      );
-      await app.screenshot(
-        failRefresh ? "invitation-refresh-retried" : "stale-invitation-removed",
-      );
-    },
-  );
-}
+    });
+  }
+});

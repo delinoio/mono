@@ -13,7 +13,12 @@ import { Accounts } from "../src/App.tsx";
 import { AuthContextProvider, NOT_CONFIGURED } from "../src/auth.tsx";
 import { ACCOUNTS_CONFIG } from "../src/build-config.ts";
 import { I18nProvider, loadInitialLanguage } from "../src/i18n.ts";
-import { ACCOUNT_ID, ADMIN, createFakeApi } from "../src/testing/fake-api.ts";
+import {
+  ACCOUNT_ID,
+  ADMIN,
+  OWNER,
+  createFakeApi,
+} from "../src/testing/fake-api.ts";
 import { deferNextCall } from "../src/testing/form-submit-deferral.ts";
 
 const api = createFakeApi({
@@ -23,7 +28,9 @@ const api = createFakeApi({
       : undefined,
 });
 const queryClient = createQueryClient();
-api.userId = ADMIN;
+api.userId = new URLSearchParams(window.location.search).has("owner")
+  ? OWNER
+  : ADMIN;
 const account = api.accounts.get(ACCOUNT_ID)!;
 account.autoTopUp = {
   ...account.autoTopUp,
@@ -68,6 +75,24 @@ const readMethod = "GetAlertSettings";
 let save: ReturnType<typeof deferNextCall>;
 let confirmation: ReturnType<typeof deferNextCall>;
 const fixture = {
+  rejectNextNameSave() {
+    api.failNext.set(
+      "UpdateBillingAccount",
+      new ConnectError("Fixture API validation error.", Code.InvalidArgument),
+    );
+    return null;
+  },
+  saveCalls() {
+    return api.calls
+      .filter(({ method }) =>
+        [
+          "UpdateBillingAccount",
+          "UpdateAutoTopUpSettings",
+          "UpdateAlertSettings",
+        ].includes(method),
+      )
+      .map(({ method }) => method);
+  },
   holdSaveAndRead() {
     save = deferNextCall(api, updateMethod);
     confirmation = deferNextCall(api, readMethod);
@@ -132,7 +157,7 @@ const initial = await loadInitialLanguage();
 createRoot(document.getElementById("root")!).render(
   <I18nProvider initial={initial}>
     <AuthContextProvider
-      value={{ ...NOT_CONFIGURED, isAuthenticated: true, userId: ADMIN }}
+      value={{ ...NOT_CONFIGURED, isAuthenticated: true, userId: api.userId }}
     >
       <Accounts
         config={ACCOUNTS_CONFIG}

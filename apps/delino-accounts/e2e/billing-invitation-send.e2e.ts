@@ -27,7 +27,17 @@ const sentMessage = `An invitation is sent to ${invitee}.`;
 describe("sending a billing invitation", () => {
   for (const scenario of [
     { name: "replaces a pending first read", holdFirst: true, reject: false },
-    { name: "refreshes a cached list", holdFirst: false, reject: false },
+    {
+      name: "reports success while the list refreshes",
+      holdFirst: false,
+      reject: false,
+    },
+    {
+      name: "refreshes without closing a newer opening",
+      holdFirst: false,
+      reject: false,
+      reopen: true,
+    },
     {
       name: "keeps the form open on rejection",
       holdFirst: false,
@@ -44,6 +54,15 @@ describe("sending a billing invitation", () => {
       const staleResponseHandled = new Promise<void>((resolve) => {
         markStaleResponseHandled = resolve;
       });
+      let releaseRefresh!: () => void;
+      const refresh = new Promise<void>((resolve) => {
+        releaseRefresh = resolve;
+      });
+      let releaseCreate!: () => void;
+      const createResponse = new Promise<void>((resolve) => {
+        releaseCreate = resolve;
+      });
+      let writes = 0;
       const listRequests: {
         body: string | null | undefined;
         afterCreate: boolean;
@@ -84,6 +103,7 @@ describe("sending a billing invitation", () => {
               invitations: sent ? [invitation] : [],
             }),
           );
+          if (sent) await refresh;
           if (scenario.holdFirst && listRequests.length === 1) {
             await staleResponse;
             try {
@@ -98,6 +118,8 @@ describe("sending a billing invitation", () => {
             return;
           }
         } else if (method === "CreateInvitation") {
+          writes++;
+          if (scenario.reopen) await createResponse;
           const request = fromBinary(
             CreateInvitationRequestSchema,
             Buffer.from(route.request.postData ?? ""),
@@ -173,16 +195,35 @@ describe("sending a billing invitation", () => {
           return;
         }
 
+        if (scenario.reopen) {
+          await expect.poll(() => writes).toBe(1);
+          await browser.keyboard.press("Escape");
+          await expect(dialog).toBeHidden();
+          await invite.click();
+          await email.fill("new-draft@example.test");
+          releaseCreate();
+        } else {
+          await expect(dialog).toBeHidden();
+          await expect(screen.getByRole("listitem", sentMessage)).toBeVisible();
+          await app.screenshot("invitation-success-before-refresh");
+        }
+
         const row = screen
           .getByRole("list", "Pending invitations")
           .getByText(invitee);
-        await expect(row).toBeVisible();
+        await expect.poll(() => listRequests.length).toBe(2);
         expect(listRequests).toEqual([
           initialRequest,
           { ...initialRequest, afterCreate: true },
         ]);
-        await expect(dialog).toBeHidden();
-        await expect(screen.getByRole("listitem", sentMessage)).toBeVisible();
+        releaseRefresh();
+        await expect(row).toBeVisible();
+        if (scenario.reopen) {
+          await expect(dialog).toBeVisible();
+          await expect(email).toHaveValue("new-draft@example.test");
+          await expect(screen.getByRole("listitem", sentMessage)).toBeHidden();
+          return;
+        }
         if (scenario.holdFirst) {
           releaseStaleResponse();
           await staleResponseHandled;
@@ -194,6 +235,8 @@ describe("sending a billing invitation", () => {
         await expect(email).toHaveValue("");
       } finally {
         releaseStaleResponse();
+        releaseRefresh();
+        releaseCreate();
       }
     });
   }

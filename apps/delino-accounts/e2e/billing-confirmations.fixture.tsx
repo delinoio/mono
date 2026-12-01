@@ -2,7 +2,7 @@
 import "delino-ui/styles.css";
 import "../src/index.css";
 import {
-  type BillingAccountRole,
+  BillingAccountRole,
   BillingAccountService,
 } from "@delino/accounts-protos/v1/billing_account_pb";
 import {
@@ -51,6 +51,25 @@ api.userId = params.has("owner")
     ? VIEWER
     : ADMIN;
 if (params.has("two-accounts")) addBillingAccounts(api, 1);
+if (params.has("matching-members") || params.has("long-member-name")) {
+  const members = api.accounts.get(ACCOUNT_ID)!.members;
+  if (params.has("matching-members")) {
+    for (const member of members) {
+      if (member.userId === OWNER) continue;
+      member.displayName = "Alex Taylor";
+      member.role = BillingAccountRole.VIEWER;
+    }
+    members.push({
+      billingAccountId: ACCOUNT_ID,
+      userId: "unique-member",
+      displayName: "Sam Rivera",
+      role: BillingAccountRole.VIEWER,
+    });
+  } else {
+    members.find((member) => member.userId === VIEWER)!.displayName =
+      "LongMemberName".repeat(24);
+  }
+}
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -155,6 +174,8 @@ function render(userId: string | undefined) {
 }
 
 let resume: ReturnType<typeof deferNextCall> | undefined;
+let roleUpdate: ReturnType<typeof deferNextCall>;
+let memberRead: ReturnType<typeof deferNextCall>;
 const topUps: ReturnType<typeof deferNextCall>[] = [];
 function installPaddle(
   firstLaunch: "loaded" | "deferred" | "error" = "loaded",
@@ -298,6 +319,38 @@ const fixture = {
         billingAccountId: String(request.billingAccountId),
         amount: String(request.amountUsdMicros),
         key: String(request.idempotencyKey),
+      }));
+  },
+  holdRoleUpdate() {
+    roleUpdate = deferNextCall(api, "UpdateMemberRole");
+    return null;
+  },
+  settleRoleUpdate(fail = false) {
+    if (fail)
+      roleUpdate.fail(
+        new ConnectError("Role update failed", Code.InvalidArgument),
+      );
+    else roleUpdate.release();
+    return null;
+  },
+  holdMemberRead() {
+    memberRead = deferNextCall(api, "ListMembers");
+    return null;
+  },
+  releaseMemberRead() {
+    memberRead.release();
+    return null;
+  },
+  memberReadCount() {
+    return api.calls.filter(({ method }) => method === "ListMembers").length;
+  },
+  memberRoleRequests() {
+    return api.calls
+      .filter(({ method }) => method === "UpdateMemberRole")
+      .map(({ request }) => ({
+        billingAccountId: String(request.billingAccountId),
+        userId: String(request.userId),
+        role: Number(request.role),
       }));
   },
   actionRequests(method: string) {

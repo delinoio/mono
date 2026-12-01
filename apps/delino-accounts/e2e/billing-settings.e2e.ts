@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { type Browser, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
+import { formatUsd } from "../src/money.ts";
 
 describe("subscription credit", () => {
   for (const [scenario, path] of [
@@ -291,3 +292,166 @@ async function installCapUsageClock(
     });
   }, msBeforeRollover);
 }
+
+describe("billing settings language changes", () => {
+  test("translates the visible field errors and preserves the drafts", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/billing-settings?owner");
+    await screen.getByRole("tab", "Settings").click();
+    const name = screen.getByRole("form", "Name", { exact: true });
+    const topUp = screen.getByRole("form", "Automatic top-up");
+    const alert = screen.getByRole("form", "Low-balance alert");
+    await name.getByRole("textbox", "Billing account name").fill("");
+    await name.getByRole("button", "Save").click();
+    await topUp.getByRole("switch", "Automatic top-up").click();
+    await topUp.getByRole("textbox", "Top-up amount (USD)").fill("1");
+    await topUp.getByRole("button", "Save").click();
+    await alert.getByRole("textbox", "Alert threshold (USD)").fill("-1");
+    await alert.getByRole("button", "Save").click();
+    await expect(name.getByText("Enter a name.")).toBeVisible();
+    await expect(topUp.getByText("Enter at least $25.00.")).toBeVisible();
+    await expect(
+      alert.getByText("Enter an amount in USD, for example 25.00."),
+    ).toBeVisible();
+    await app.screenshot("billing-validation-english");
+
+    await screen.getByRole("combobox", "Language").click();
+    await screen.getByRole("option", "Español").click();
+    await expect(browser.locator("html")).toHaveAttribute("lang", "es");
+    const invalidFields = [
+      {
+        label: "Nombre de la cuenta de facturación",
+        value: "",
+        message: "Introduce un nombre.",
+      },
+      {
+        label: "Importe de la recarga (USD)",
+        value: "1",
+        message: `Introduce un importe de al menos ${formatUsd(25_000_000n, "es")}.`,
+      },
+      {
+        label: "Umbral de alerta (USD)",
+        value: "-1",
+        message: "Introduce un importe en USD, por ejemplo, 25.00.",
+      },
+    ];
+    for (const { label, value, message } of invalidFields) {
+      await expect(screen.getByRole("textbox", label)).toHaveValue(value);
+      await expect(screen.getByText(message, { exact: true })).toBeVisible();
+    }
+    const errorAssociations = await browser.evaluate(() =>
+      [...document.querySelectorAll("input[aria-invalid=true]")].map((input) =>
+        (input.getAttribute("aria-describedby") ?? "")
+          .split(" ")
+          .map((id) => document.getElementById(id)?.textContent ?? null),
+      ),
+    );
+    for (const { message } of invalidFields) {
+      expect(
+        errorAssociations.some((messages) => messages.includes(message)),
+      ).toBe(true);
+    }
+    expect(
+      await browser.evaluate(() => window.alertSettingsFixture.saveCalls()),
+    ).toEqual([]);
+    await app.screenshot("billing-validation-spanish");
+  });
+
+  test("waits for the first submission and saves a corrected threshold", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/billing-settings?owner");
+    await screen.getByRole("tab", "Settings").click();
+    await screen.getByRole("textbox", "Alert threshold (USD)").fill("-1");
+    await screen.getByRole("combobox", "Language").click();
+    await screen.getByRole("option", "Español").click();
+    const alert = screen.getByRole("form", "Alerta de saldo bajo");
+    const threshold = alert.getByRole("textbox", "Umbral de alerta (USD)");
+    const error = alert.getByText(
+      "Introduce un importe en USD, por ejemplo, 25.00.",
+    );
+    await expect(threshold).toHaveValue("-1");
+    await expect(error).toBeHidden();
+    await alert.getByRole("button", "Guardar").click();
+    await expect(error).toBeVisible();
+
+    await threshold.fill("10.00");
+    await alert.getByRole("button", "Guardar").click();
+    await expect(error).toBeHidden();
+    await expect(
+      screen.getByRole("listitem", "Se ha guardado la alerta."),
+    ).toBeVisible();
+    expect(
+      await browser.evaluate(() =>
+        window.alertSettingsFixture.submittedThresholds(),
+      ),
+    ).toEqual(["10000000"]);
+  });
+
+  test("keeps a raw API error across languages", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/billing-settings?owner");
+    await screen.getByRole("tab", "Settings").click();
+    const name = screen.getByRole("form", "Name", { exact: true });
+    await name
+      .getByRole("textbox", "Billing account name")
+      .fill("Fixture Billing");
+    await browser.evaluate(() =>
+      window.alertSettingsFixture.rejectNextNameSave(),
+    );
+    await name.getByRole("button", "Save").click();
+    const message = screen.getByText("Fixture API validation error.", {
+      exact: true,
+    });
+    await expect(message).toBeVisible();
+    await screen.getByRole("combobox", "Language").click();
+    await screen.getByRole("option", "Español").click();
+    await expect(browser.locator("html")).toHaveAttribute("lang", "es");
+    await expect(message).toBeVisible();
+    expect(
+      await browser.evaluate(() => window.alertSettingsFixture.saveCalls()),
+    ).toEqual(["UpdateBillingAccount"]);
+  });
+
+  test("shows a delayed settings success in the language selected during save", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/billing-settings?owner");
+    await screen.getByRole("tab", "Settings").click();
+    const alert = screen.getByRole("form", "Low-balance alert");
+    await alert.getByRole("textbox", "Alert threshold (USD)").fill("20");
+    const before = await browser.evaluate(() =>
+      window.alertSettingsFixture.holdSaveAndRead(),
+    );
+    await alert.getByRole("button", "Save").click();
+    await expect(alert.getByRole("button", "Save")).toBeDisabled();
+
+    await screen.getByRole("combobox", "Language").click();
+    await screen.getByRole("option", "Español").click();
+    await expect(browser.locator("html")).toHaveAttribute("lang", "es");
+    await browser.evaluate(() => window.alertSettingsFixture.releaseSave());
+    await expect
+      .poll(() =>
+        browser.evaluate(() => window.alertSettingsFixture.readCount()),
+      )
+      .toBe(before + 1);
+    const notice = screen.getByRole("listitem", "Se ha guardado la alerta.");
+    await expect(notice).toBeHidden();
+    await browser.evaluate(() => window.alertSettingsFixture.finishRead(false));
+    await expect(notice).toBeVisible();
+    await expect(
+      screen.getByRole("listitem", "The alert is saved."),
+    ).toBeHidden();
+    await app.screenshot("billing-settings-success-spanish");
+  });
+});

@@ -31,7 +31,6 @@ import {
 } from "../../components/ui.tsx";
 import { useCurrentUtcMonth } from "../../current-utc-month.ts";
 import {
-  type AutoTopUpErrors,
   type AutoTopUpInput,
   type AutoTopUpValues,
   AUTO_TOP_UP_MIN_AMOUNT_USD_MICROS,
@@ -49,7 +48,7 @@ import {
   CreditService,
 } from "@delino/accounts-protos/v1/credit_pb";
 import { BillingUsageService } from "@delino/accounts-protos/v1/usage_pb";
-import { useI18n } from "../../i18n.ts";
+import { useCurrentI18n, useI18n } from "../../i18n.ts";
 import { formatUsd, toAmountInput } from "../../money.ts";
 import { can, Permission } from "../../roles.ts";
 import { parseRoute, RouteId, routePath, useRouter } from "../../router.tsx";
@@ -126,6 +125,7 @@ function NameSettings() {
   const queryClient = useQueryClient();
   const update = useMutation(BillingAccountService.method.updateBillingAccount);
   const i18n = useI18n();
+  const currentI18n = useCurrentI18n(i18n);
   const { t } = i18n;
   const [draft, setDraft] = useState<{ value: string }>();
   const [savedName, setSavedName] = useState<{
@@ -133,7 +133,7 @@ function NameSettings() {
     readVersion: number;
   }>();
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string>();
+  const [invalidSubmission, setInvalidSubmission] = useState<string>();
   const editable = can(role, Permission.ManageMembers);
   const awaitingRead =
     savedName !== undefined && readVersion <= savedName.readVersion;
@@ -141,18 +141,22 @@ function NameSettings() {
     setSavedName(undefined);
   }
   const value = draft?.value ?? (awaitingRead ? savedName.value : name);
+  const validation =
+    invalidSubmission === undefined
+      ? undefined
+      : checkAccountName(invalidSubmission, i18n);
   return (
     <SettingsForm
       title={t("settings.name.title")}
       id="name-title"
       editable={editable}
       onSubmit={async () => {
-        const checked = checkAccountName(value, i18n);
+        const checked = checkAccountName(value);
         if (!checked.ok) {
-          setError(checked.error);
+          setInvalidSubmission(value);
           return;
         }
-        setError(undefined);
+        setInvalidSubmission(undefined);
         setSaving(true);
         try {
           await update.mutateAsync({ billingAccountId, name: checked.value });
@@ -167,7 +171,7 @@ function NameSettings() {
           // Each edit creates a new draft, even if the user types the same text.
           setDraft((latest) => (latest === draft ? undefined : latest));
           await invalidateServices(queryClient, BillingAccountService);
-          toast.success(t("settings.name.saved"));
+          toast.success(currentI18n.current.t("settings.name.saved"));
         } finally {
           setSaving(false);
         }
@@ -184,7 +188,7 @@ function NameSettings() {
             !saving && !awaitingRead && value === name ? undefined : { value },
           );
         }}
-        error={error}
+        error={validation?.ok === false ? validation.error : undefined}
         disabled={!editable}
         autoComplete="off"
       />
@@ -298,6 +302,7 @@ function AutoTopUpForm({
   const queryClient = useQueryClient();
   const update = useMutation(CreditService.method.updateAutoTopUpSettings);
   const i18n = useI18n();
+  const currentI18n = useCurrentI18n(i18n);
   const { lang, t } = i18n;
   const editable = can(role, Permission.ManagePayments);
   const settingsKey = autoTopUpSettingsKey(settings);
@@ -306,7 +311,7 @@ function AutoTopUpForm({
     draft: autoTopUpDraft(settings),
     draftHasEdits: false,
   }));
-  const [errors, setErrors] = useState<AutoTopUpErrors>({});
+  const [invalidSubmission, setInvalidSubmission] = useState<AutoTopUpInput>();
   if (form.settingsKey !== settingsKey) {
     const confirmsSave = settingsKey === form.saveConfirmation?.key;
     const preserveEdits = confirmsSave && form.draftHasEdits;
@@ -319,7 +324,7 @@ function AutoTopUpForm({
       draft: preserveEdits ? form.draft : autoTopUpDraft(settings),
       draftHasEdits: preserveEdits,
     });
-    if (!confirmsSave) setErrors({});
+    if (!confirmsSave) setInvalidSubmission(undefined);
   }
   const { draft } = form;
   const editDraft = (edit: Partial<AutoTopUpInput>) => {
@@ -330,6 +335,11 @@ function AutoTopUpForm({
     }));
   };
 
+  const validation =
+    invalidSubmission === undefined
+      ? undefined
+      : checkAutoTopUp(invalidSubmission, i18n);
+  const errors = validation?.ok === false ? validation.errors : {};
   return (
     <SettingsForm
       title={t("autoTopUp.title")}
@@ -337,12 +347,12 @@ function AutoTopUpForm({
       description={t("autoTopUp.description")}
       editable={editable}
       onSubmit={async () => {
-        const checked = checkAutoTopUp(draft, i18n);
+        const checked = checkAutoTopUp(draft);
         if (!checked.ok) {
-          setErrors(checked.errors);
+          setInvalidSubmission(draft);
           return;
         }
-        setErrors({});
+        setInvalidSubmission(undefined);
         const pendingConfirmation = {
           key: autoTopUpSettingsKey(checked.value),
           awaitingResponse: true,
@@ -383,7 +393,7 @@ function AutoTopUpForm({
           throw error;
         }
         await invalidateServices(queryClient, CreditService);
-        toast.success(t("autoTopUp.saved"));
+        toast.success(currentI18n.current.t("autoTopUp.saved"));
       }}
     >
       <Switch
@@ -512,6 +522,7 @@ function AlertForm({
   const queryClient = useQueryClient();
   const update = useMutation(CreditService.method.updateAlertSettings);
   const i18n = useI18n();
+  const currentI18n = useCurrentI18n(i18n);
   const { lang, t } = i18n;
   const editable = can(role, Permission.ManagePayments);
   const [draft, setDraft] = useState<{ value: string }>();
@@ -519,7 +530,7 @@ function AlertForm({
     value: bigint;
     readVersion: number;
   }>();
-  const [error, setError] = useState<string>();
+  const [invalidSubmission, setInvalidSubmission] = useState<string>();
   const awaitingRead =
     savedThreshold !== undefined && readVersion <= savedThreshold.readVersion;
   if (savedThreshold !== undefined && !awaitingRead) {
@@ -528,6 +539,10 @@ function AlertForm({
   const threshold =
     draft?.value ??
     toAmountInput(awaitingRead ? savedThreshold.value : fetchedThreshold);
+  const validation =
+    invalidSubmission === undefined
+      ? undefined
+      : checkAlertThreshold(invalidSubmission, i18n);
   return (
     <SettingsForm
       title={t("alert.title")}
@@ -535,12 +550,12 @@ function AlertForm({
       description={t("alert.description")}
       editable={editable}
       onSubmit={async () => {
-        const checked = checkAlertThreshold(threshold, i18n);
+        const checked = checkAlertThreshold(threshold);
         if (!checked.ok) {
-          setError(checked.error);
+          setInvalidSubmission(threshold);
           return;
         }
-        setError(undefined);
+        setInvalidSubmission(undefined);
         const saved = await update.mutateAsync({
           billingAccountId,
           settings: { lowBalanceThresholdUsdMicros: checked.value },
@@ -554,7 +569,7 @@ function AlertForm({
         // Each edit creates a separate draft, even if its text is the same.
         setDraft((latest) => (latest === draft ? undefined : latest));
         await invalidateServices(queryClient, CreditService);
-        toast.success(t("alert.saved"));
+        toast.success(currentI18n.current.t("alert.saved"));
       }}
     >
       <TextField
@@ -565,7 +580,7 @@ function AlertForm({
         })}
         value={threshold}
         onChange={(event) => setDraft({ value: event.target.value })}
-        error={error}
+        error={validation?.ok === false ? validation.error : undefined}
         disabled={!editable}
         inputMode="decimal"
         autoComplete="off"

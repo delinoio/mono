@@ -591,16 +591,18 @@ export function createFakeApi({
         invitation.state = InvitationState.ACCEPTED;
         return { billingAccount: view(account), member: joined };
       },
-      listMembers(req) {
+      async listMembers(req) {
         record("ListMembers", req);
+        await awaitDeferredCall(api, "ListMembers");
         const { page, nextPageToken } = paginate(
           load(req.billingAccountId).account.members,
           req,
         );
         return { members: page, nextPageToken };
       },
-      updateMemberRole(req) {
+      async updateMemberRole(req) {
         record("UpdateMemberRole", req);
+        await awaitDeferredCall(api, "UpdateMemberRole");
         const { account } = load(req.billingAccountId, PAYMENT_ROLES);
         const target = account.members.find((m) => m.userId === req.userId);
         if (target === undefined) {

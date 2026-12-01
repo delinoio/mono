@@ -1,16 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
 import { toast } from "delino-ui/toast";
-import {
-  type ReactNode,
-  useCallback,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { errorMessage } from "../format.ts";
-import { useI18n } from "../i18n.ts";
+import { useCurrentI18n, useI18n } from "../i18n.ts";
 import { ErrorNotice } from "./ui.tsx";
 
 /**
@@ -43,12 +36,7 @@ export interface ActionFailure {
  */
 export function useActionFailure(): ActionFailure {
   const [signInError, setSignInError] = useState<ConnectError>();
-  const i18n = useI18n();
-  const currentI18n = useRef(i18n);
-  // A pending action can report through a callback from an earlier render.
-  useLayoutEffect(() => {
-    currentI18n.current = i18n;
-  }, [i18n]);
+  const currentI18n = useCurrentI18n(useI18n());
 
   const report = useCallback((error: unknown) => {
     if (error instanceof ConnectError && error.code === Code.Unauthenticated) {
