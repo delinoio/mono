@@ -27,6 +27,7 @@ import {
 const repositoryRoot = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const script = join(repositoryRoot, "scripts/ci/imported-skills.mjs");
 const demoNoticePath = `${SkillsDirectory}/demo/NOTICE`;
+const licenseCitation = "License: upstream declares MIT in SKILL.md.";
 
 const commit = "a".repeat(40);
 
@@ -49,6 +50,7 @@ function notice(entry) {
     `Source repository: https://github.com/${entry.source}`,
     `Skill path: ${entry.skillPath}`,
     `Commit: ${entry.commit}`,
+    licenseCitation,
     "",
   ].join("\n");
 }
@@ -71,7 +73,7 @@ function fixture(t) {
     LockFile,
     `${JSON.stringify({ version: 2, skills: { demo: withNotice, licensed: withLicense } }, null, 2)}\n`,
   );
-  write(`${SkillsDirectory}/demo/SKILL.md`, "# Demo\n");
+  write(`${SkillsDirectory}/demo/SKILL.md`, "---\nlicense: MIT\n---\n# Demo\n");
   write(`${SkillsDirectory}/demo/rules/one.md`, "one\n");
   write(`${SkillsDirectory}/demo/NOTICE`, notice(withNotice));
   write(`${SkillsDirectory}/licensed/SKILL.md`, "# Licensed\n");
@@ -114,6 +116,45 @@ function assertNoticeProblem(f, kind, message) {
 
 test("a consistent fixture has no problem", (t) => {
   const f = fixture(t);
+  assert.deepEqual(verifyImportedSkills(f.root), []);
+});
+
+for (const [label, citation] of [
+  ["missing", ""],
+  ["blank", "License: \t"],
+]) {
+  test(`a ${label} license citation invalidates a NOTICE after manifest refresh`, (t) => {
+    const f = fixture(t);
+    f.write(
+      demoNoticePath,
+      f.read(demoNoticePath).replace(licenseCitation, citation),
+    );
+    f.write(ManifestFile, JSON.stringify(buildManifest(f.root)));
+
+    const problems = verifyImportedSkills(f.root);
+    assert.deepEqual(
+      problems.map(({ kind, skill, path }) => [kind, skill, path]),
+      [
+        [ProblemKind.NoticeInvalid, "demo", "NOTICE"],
+        [ProblemKind.LicenseMissing, "demo", "LICENSE"],
+      ],
+    );
+    assert.match(
+      problems[0].message,
+      /upstream license declaration.*"License:"/u,
+    );
+  });
+}
+
+test("a regular LICENSE allows a NOTICE without a license citation", (t) => {
+  const f = fixture(t);
+  f.write(demoNoticePath, f.read(demoNoticePath).replace(licenseCitation, ""));
+  f.write(
+    `${SkillsDirectory}/demo/LICENSE`,
+    f.read(`${SkillsDirectory}/licensed/LICENSE`),
+  );
+  f.write(ManifestFile, JSON.stringify(buildManifest(f.root)));
+
   assert.deepEqual(verifyImportedSkills(f.root), []);
 });
 
