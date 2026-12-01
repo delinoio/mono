@@ -6,12 +6,15 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -442,5 +445,182 @@ func TestAgentChannelStartupReadLimit(t *testing.T) {
 				t.Fatalf("channel ended with %v, want EOF", err)
 			}
 		})
+	}
+}
+
+func TestRelayAgentMessageLimit(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	dev, _ := setupAgent(t, env, env.NewOrg("alice"), nil)
+	credential := env.SessionCredential(dev)
+
+	for _, tc := range []struct {
+		name      string
+		oversized bool
+	}{
+		{name: "oversized request", oversized: true},
+		{name: "clean request close"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			stream := env.Clients(credential).RelayAgent.Connect(ctx)
+			defer stream.CloseResponse()
+			if err := stream.Send(nil); err != nil {
+				t.Fatalf("open relay connection: %v", err)
+			}
+			// The supported frame kinds confirm that the connection opened
+			// and that the writer sent its initial response.
+			resp, err := stream.Receive()
+			if err != nil || resp.GetFrame().GetSupportedFrameKinds() == nil {
+				t.Fatalf("initial relay response = %v, %v", resp, err)
+			}
+
+			if tc.oversized {
+				if err := stream.Send(oversizedRelayRequest()); err != nil && !errors.Is(err, io.EOF) {
+					t.Fatalf("send oversized message: %v", err)
+				}
+			} else if err := stream.CloseRequest(); err != nil {
+				t.Fatalf("close relay request: %v", err)
+			}
+
+			_, err = stream.Receive()
+			t.Logf("relay terminated with %v", err)
+			if tc.oversized {
+				if connect.CodeOf(err) != connect.CodeResourceExhausted {
+					t.Fatalf("relay ended with %v, want resource_exhausted", err)
+				}
+			} else if !errors.Is(err, io.EOF) {
+				t.Fatalf("relay ended with %v, want EOF", err)
+			}
+		})
+	}
+}
+
+func oversizedRelayRequest() *ownsandv1.ConnectRequest {
+	return &ownsandv1.ConnectRequest{Frame: &ownsandv1.DataFrame{
+		SandboxId: strings.Repeat("x", api.MaxRequestBytes+1),
+	}}
+}
+
+// relayLimitWriter observes a large write that cannot fit the client's HTTP/2
+// receive window. It also detects any write or flush that overlaps it.
+type relayLimitWriter struct {
+	http.ResponseWriter
+	started   chan struct{}
+	threshold int
+	inFlight  atomic.Int32
+	overlap   atomic.Bool
+}
+
+func (w *relayLimitWriter) Write(p []byte) (int, error) {
+	if w.inFlight.Add(1) != 1 {
+		w.overlap.Store(true)
+	}
+	defer w.inFlight.Add(-1)
+	if len(p) > w.threshold {
+		close(w.started)
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *relayLimitWriter) Flush() {
+	if w.inFlight.Add(1) != 1 {
+		w.overlap.Store(true)
+	}
+	defer w.inFlight.Add(-1)
+	w.ResponseWriter.(http.Flusher).Flush()
+}
+
+func (w *relayLimitWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func TestRelayAgentMessageLimitDuringBlockedSend(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	dev, _ := setupAgent(t, env, env.NewOrg("alice"), nil)
+	channel := env.App.Service.Hub.Get(dev.ID)
+	if channel == nil {
+		t.Fatal("device agent channel is missing")
+	}
+
+	const receiveWindow = 64 << 10
+	started := make(chan struct{})
+	returnedSafely := make(chan bool, 1)
+	handler := env.App.Handler()
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writer := &relayLimitWriter{ResponseWriter: w, started: started, threshold: receiveWindow}
+		handler.ServeHTTP(writer, r)
+		returnedSafely <- writer.inFlight.Load() == 0 && !writer.overlap.Load()
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	transport := server.Client().Transport.(*http.Transport).Clone()
+	transport.HTTP2 = &http.HTTP2Config{MaxReceiveBufferPerStream: receiveWindow}
+	t.Cleanup(transport.CloseIdleConnections)
+	// Compress the oversized request so the server can read it while
+	// the client leaves the response window closed.
+	client := ownsandv1connect.NewRelayAgentServiceClient(&http.Client{Transport: transport}, server.URL, connect.WithSendGzip())
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	stream := client.Connect(ctx)
+	defer stream.CloseResponse()
+	stream.RequestHeader().Set("Authorization", "Bearer "+env.SessionCredential(dev))
+	if err := stream.Send(nil); err != nil {
+		t.Fatalf("open relay connection: %v", err)
+	}
+	resp, err := stream.Receive()
+	if err != nil || resp.GetFrame().GetSupportedFrameKinds() == nil {
+		t.Fatalf("initial relay response = %v, %v", resp, err)
+	}
+	conn := env.App.Plane.Relays.Get(dev.ID, channel.Generation)
+	if conn == nil {
+		t.Fatal("device relay connection is missing")
+	}
+	relayStream, err := conn.Open(ctx, "grant", "sandbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	credit := datapath.MustNewFrame(relayStream.ID, "sandbox", &ownsandv1.RelayWindowUpdate{IncrementBytes: datapath.MaxWindowSize})
+	if err := stream.Send(&ownsandv1.ConnectRequest{Frame: credit}); err != nil {
+		t.Fatal(err)
+	}
+	data := make([]byte, 8*receiveWindow)
+	_, _ = rand.Read(data) // The response must exceed the window after compression.
+	chunk := &ownsandv1.WriteFileRequest{Data: data}
+	if err := relayStream.Send(ctx, datapath.MustNewFrame(0, "", chunk)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("large response write did not reach HTTP/2 flow control")
+	}
+
+	// Leave the response unread while the decoder rejects the request and
+	// the server shuts down. Reading now would give the writer more credit.
+	shutdown := time.Now()
+	if err := stream.Send(oversizedRelayRequest()); err != nil && !errors.Is(err, io.EOF) {
+		t.Fatalf("send oversized message: %v", err)
+	}
+	select {
+	case safe := <-returnedSafely:
+		if !safe {
+			t.Fatal("the handler returned or finished the response while the relay writer was active")
+		}
+	case <-ctx.Done():
+		t.Fatalf("the handler stayed blocked after the decoder failed (relay cause: %v)", conn.Err())
+	}
+	if err := conn.Err(); connect.CodeOf(err) != connect.CodeResourceExhausted {
+		t.Fatalf("relay close cause = %v, want resource_exhausted", err)
+	}
+	for {
+		if _, err = stream.Receive(); err != nil {
+			break
+		}
+	}
+	t.Logf("relay handler finished after %v, wire result: %v", time.Since(shutdown), err)
+	if connect.CodeOf(err) != connect.CodeInternal || !strings.Contains(err.Error(), "INTERNAL_ERROR; received from peer") {
+		t.Fatalf("relay wire result = %v, want HTTP/2 INTERNAL_ERROR reset", err)
 	}
 }

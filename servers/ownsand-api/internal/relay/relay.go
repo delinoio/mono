@@ -73,9 +73,8 @@ func DefaultLimits() Limits {
 	}
 }
 
-// writerGrace is how long Conn.Run waits for the writer after the connection
-// closed. A send that makes progress finishes within it; a send blocked on
-// the peer's flow control does not, and Run returns without it.
+// writerGrace gives an in-flight send time to finish after the connection
+// closes, before Conn.Run interrupts a writer that is still blocked.
 const writerGrace = 100 * time.Millisecond
 
 // outboundQueue bounds the ordinary frames waiting for the connection writer.
@@ -245,9 +244,9 @@ func NewConnWithClock(parent context.Context, deviceID string, gen uint64, limit
 }
 
 // SetSendInterrupt registers the function that makes a blocked send fail
-// (for an HTTP response, a write deadline in the past). Run calls it once
-// after the connection closed. It returns an error when it cannot interrupt
-// the send; Run then falls back to a bounded wait for the writer. Call it
+// (for an HTTP response, a write deadline in the past). Run calls it if the
+// writer is still active after the grace period. When the interrupt fails,
+// the caller must end the underlying stream to unblock the send. Call it
 // before Run.
 func (c *Conn) SetSendInterrupt(interrupt func() error) { c.sendInterrupt = interrupt }
 
@@ -441,20 +440,16 @@ func (c *Conn) Supports(kind ownsandv1.DataFrameKind) bool {
 // queued frames with send, reads frames with recv, sends keepalives and
 // closes an idle connection. It returns when the connection closes.
 //
-// The idle check runs in its own goroutine because send can block on the
-// peer's flow control: a peer that stops reading and sends nothing would
-// otherwise stall the writer, and with it the idle check, forever. For the
-// same reason Run waits for the writer only for writerGrace, enough for a
-// send that makes progress to finish before the caller ends the underlying
-// stream, and returns without a send that is still blocked. Returning lets
-// the caller end the stream, which unblocks that send.
+// The idle check runs separately because a send can block on the peer's
+// flow control. After the connection closes, Run gives any in-flight send
+// writerGrace to finish. This lets an HTTP handler send its final status
+// when the transport can still write.
 //
-// That fallback is unsafe when the send writes to an HTTP response: the
-// handler that returns then finishes the response while the send still
-// writes to it. A caller whose send can be interrupted registers the
-// interrupt with SetSendInterrupt. Run then calls it once the connection
-// closed and waits for the writer without a limit, so Run returns only after
-// the last send ended.
+// If the writer stays blocked, Run calls the interrupt from SetSendInterrupt
+// and waits for the writer to stop after a successful interrupt. An HTTP
+// handler must wait because Connect finishes the response after the handler
+// returns. Without an interrupt, or if it fails, Run returns after writerGrace
+// so the caller can end the underlying stream and unblock the send.
 func (c *Conn) Run(recv func() (*ownsandv1.DataFrame, error), send func(*ownsandv1.DataFrame) error) error {
 	// guardedSend skips send once the connection closed, so the writer does
 	// not start a send after Run returned. A send that is already blocked
@@ -545,18 +540,21 @@ func (c *Conn) Run(recv func() (*ownsandv1.DataFrame, error), send func(*ownsand
 	}()
 	<-c.ctx.Done()
 	c.Close(c.Err()) // The parent context can also cancel the connection.
-	if c.sendInterrupt != nil && c.sendInterrupt() == nil {
-		// The interrupt makes a blocked send fail, so the writer ends soon
-		// and Run can wait for it without a limit. The caller owns the
-		// stream again only after the writer stopped using it.
-		<-writerDone
-		return c.Err()
-	}
 	grace := time.NewTimer(writerGrace)
 	defer grace.Stop()
 	select {
 	case <-writerDone:
+		return c.Err()
 	case <-grace.C:
+	}
+	// The writer may have stopped by the time Run observes the timer.
+	select {
+	case <-writerDone:
+		return c.Err()
+	default:
+	}
+	if c.sendInterrupt != nil && c.sendInterrupt() == nil {
+		<-writerDone
 	}
 	return c.Err()
 }
