@@ -170,8 +170,14 @@ func TestSandboxLifecycleOverTheAgentChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Ended sandboxes are listed only on request.
-	list, _ := key.Sandbox.ListSandboxes(ctx, connect.NewRequest(&ownsandv1.ListSandboxesRequest{OrganizationId: org.ID}))
-	ended, _ := key.Sandbox.ListSandboxes(ctx, connect.NewRequest(&ownsandv1.ListSandboxesRequest{OrganizationId: org.ID, IncludeEnded: true}))
+	list, err := key.Sandbox.ListSandboxes(ctx, connect.NewRequest(&ownsandv1.ListSandboxesRequest{OrganizationId: org.ID}))
+	if err != nil {
+		t.Fatalf("ListSandboxes without ended sandboxes: %v", err)
+	}
+	ended, err := key.Sandbox.ListSandboxes(ctx, connect.NewRequest(&ownsandv1.ListSandboxesRequest{OrganizationId: org.ID, IncludeEnded: true}))
+	if err != nil {
+		t.Fatalf("ListSandboxes with ended sandboxes: %v", err)
+	}
 	if len(list.Msg.GetSandboxes()) != 0 || len(ended.Msg.GetSandboxes()) != 1 {
 		t.Fatalf("list = %d, with ended = %d", len(list.Msg.GetSandboxes()), len(ended.Msg.GetSandboxes()))
 	}
@@ -236,8 +242,14 @@ func TestOfflineDeleteAndReconciliation(t *testing.T) {
 	org := env.NewOrg("alice")
 	dev, agent := setupAgent(t, env, org, nil)
 	c := org.OwnerClient
-	a, _ := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
-	b, _ := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
+	a, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
+	if err != nil {
+		t.Fatalf("CreateSandbox for sandbox A: %v", err)
+	}
+	b, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
+	if err != nil {
+		t.Fatalf("CreateSandbox for sandbox B: %v", err)
+	}
 	idA, idB := a.Msg.GetSandbox().GetSandboxId(), b.Msg.GetSandbox().GetSandboxId()
 	waitState(t, c, org.ID, idA, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 	waitState(t, c, org.ID, idB, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
@@ -306,7 +318,10 @@ func TestOfflineDeleteLeavesNoWatchers(t *testing.T) {
 	org := env.NewOrg("alice")
 	_, agent := setupAgent(t, env, org, nil)
 	c := org.OwnerClient
-	created, _ := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
+	created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
+	if err != nil {
+		t.Fatalf("CreateSandbox: %v", err)
+	}
 	id := created.Msg.GetSandbox().GetSandboxId()
 	waitState(t, c, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 	agent.Close()
@@ -464,7 +479,10 @@ func TestRevisionRuleAndAbsorbingStates(t *testing.T) {
 	org := env.NewOrg("alice")
 	_, agent := setupAgent(t, env, org, nil)
 	c := org.OwnerClient
-	created, _ := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
+	created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
+	if err != nil {
+		t.Fatalf("CreateSandbox: %v", err)
+	}
 	id := created.Msg.GetSandbox().GetSandboxId()
 	waitState(t, c, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 	current := agent.Sandbox(id)
@@ -1641,7 +1659,10 @@ func TestDeviceRemovalOverTheChannel(t *testing.T) {
 	ctx := context.Background()
 	org := env.NewOrg("alice")
 	dev, agent := setupAgent(t, env, org, nil)
-	created, _ := org.OwnerClient.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
+	created, err := org.OwnerClient.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
+	if err != nil {
+		t.Fatalf("CreateSandbox: %v", err)
+	}
 	id := created.Msg.GetSandbox().GetSandboxId()
 	waitState(t, org.OwnerClient, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 	if _, err := org.OwnerClient.Device.RemoveDevice(ctx, connect.NewRequest(&ownsandv1.RemoveDeviceRequest{OrganizationId: org.ID, DeviceId: dev.ID})); err != nil {
@@ -1677,7 +1698,10 @@ func TestDeleteSnapshotDeletesLocalCopy(t *testing.T) {
 	org := env.NewOrg("alice")
 	dev, agent := setupAgent(t, env, org, nil)
 	c := org.OwnerClient
-	created, _ := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
+	created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
+	if err != nil {
+		t.Fatalf("CreateSandbox: %v", err)
+	}
 	sandboxID := created.Msg.GetSandbox().GetSandboxId()
 	waitState(t, c, org.ID, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 	snap, err := c.Snapshot.CreateSnapshot(ctx, connect.NewRequest(&ownsandv1.CreateSnapshotRequest{OrganizationId: org.ID, SandboxId: sandboxID}))
@@ -1722,7 +1746,10 @@ func TestSnapshotsTemplatesAndExport(t *testing.T) {
 	org := env.NewOrg("alice")
 	_, agent := setupAgent(t, env, org, nil)
 	c := org.OwnerClient
-	created, _ := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
+	created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
+	if err != nil {
+		t.Fatalf("CreateSandbox: %v", err)
+	}
 	sandboxID := created.Msg.GetSandbox().GetSandboxId()
 	waitState(t, c, org.ID, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 
