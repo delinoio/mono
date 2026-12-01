@@ -222,13 +222,15 @@ func (c *Client) do(ctx context.Context, r request) (http.Header, error) {
 		if resp.StatusCode != s {
 			continue
 		}
-		if r.out != nil {
-			if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(r.out); err != nil {
-				c.logger.WarnContext(ctx, "github_api_error", slog.String("op", r.op), slog.Int("status", resp.StatusCode), slog.String("error", "invalid response body"))
-				return nil, fmt.Errorf("github %s: invalid response body", r.op)
-			}
+		if r.out == nil {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBytes))
+			return resp.Header, nil
 		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBytes))
+		data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+		if err != nil || len(data) > maxResponseBytes || json.Unmarshal(data, r.out) != nil {
+			c.logger.WarnContext(ctx, "github_api_error", slog.String("op", r.op), slog.Int("status", resp.StatusCode), slog.String("error", "invalid response body"))
+			return nil, fmt.Errorf("github %s: invalid response body", r.op)
+		}
 		return resp.Header, nil
 	}
 	errorBody := io.LimitReader(resp.Body, maxResponseBytes)

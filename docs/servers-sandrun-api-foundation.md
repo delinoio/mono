@@ -123,6 +123,8 @@ A personal API key authorizes as its user in the organization of the key. The se
 
 SandRun uses one GitHub App that Delino owns, on github.com only.
 
+For GitHub API calls that expect JSON on success, SandRun reads the complete body before it accepts the result. The body must contain one JSON value and optional JSON whitespace within 4 MiB. A read failure or an invalid or oversized body causes an upstream error.
+
 App permissions:
 
 - Organization permission "Self-hosted runners": read and write. SandRun needs it to list runner groups, to create JIT runner configurations with `POST /orgs/{org}/actions/runners/generate-jitconfig` and to remove runners.
