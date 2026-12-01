@@ -85,6 +85,8 @@ func (l *Links) claimRemoval(ctx context.Context, orgID, token string, expectedI
 		return claim, nil
 	}
 	if err != nil {
+		// The database can commit the claim even if its reply is lost.
+		l.releaseRemoval(ctx, claim.orgID, claim.token)
 		return RemovalClaim{}, err
 	}
 	if !claim.HasLink() {
@@ -233,15 +235,22 @@ func (l *Links) ReleaseRemoval(ctx context.Context, claim RemovalClaim) {
 	if !claim.HasLink() {
 		return
 	}
+	l.releaseRemoval(ctx, claim.orgID, claim.token)
+}
+
+func (l *Links) releaseRemoval(ctx context.Context, orgID, token string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), removalDBTimeout)
 	defer cancel()
+	// Lock by organization before checking the token. A token predicate on
+	// the locking read could miss a claim that has yet to commit.
 	if _, err := l.svc.DB.Pool.Exec(ctx, `WITH locked AS MATERIALIZED (
-		SELECT removal_expires_at FROM ownsand_links WHERE ownsand_link_id = $1 AND removal_token = $2 FOR UPDATE
+		SELECT removal_token, removal_expires_at FROM ownsand_links WHERE organization_id = $1 FOR UPDATE
 	)
 	UPDATE ownsand_links SET removing = false, removal_token = NULL, removal_expires_at = NULL
-	FROM locked WHERE ownsand_link_id = $1 AND locked.removal_expires_at > clock_timestamp()`,
-		claim.linkID, claim.token); err != nil {
+	FROM locked WHERE organization_id = $1
+		AND locked.removal_token = $2 AND locked.removal_expires_at > clock_timestamp()`,
+		orgID, token); err != nil {
 		l.svc.Logger.WarnContext(ctx, "ownsand_link_removal_unmark_failed",
-			slog.String("organization_id", claim.orgID), slog.Any("error", err))
+			slog.String("organization_id", orgID), slog.Any("error", err))
 	}
 }

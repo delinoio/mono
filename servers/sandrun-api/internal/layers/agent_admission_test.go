@@ -184,12 +184,14 @@ const (
 )
 
 // admissionProxy relays the PG wire protocol to the real database. After a
-// matching statement, it can discard the COMMIT reply or keep the server
-// transaction open after the client connection drops.
+// matching statement, it can discard the query or COMMIT reply or keep the
+// server transaction open after the client connection drops.
 type admissionProxy struct {
 	ctx              context.Context
 	fault            admissionFault
 	commitAfterQuery string
+	dropReplyToQuery string
+	onQueryReady     func()
 	armed            atomic.Bool
 	proceed          chan struct{}
 	finish           func()
@@ -213,26 +215,34 @@ func (p *admissionProxy) requireFaultConsumed(t *testing.T) {
 	t.Log("The PostgreSQL wire proxy consumed the armed COMMIT fault.")
 }
 
-func (p *admissionProxy) option(t *testing.T, kicks *atomic.Int32) testenv.Option {
+func (p *admissionProxy) databaseOption(t *testing.T) testenv.Option {
 	t.Helper()
 	return func(opts *app.Options) {
-		if p.fault != admissionNoFault {
-			cfg := opts.DB.Pool.Config()
-			if cfg.ConnConfig.TLSConfig != nil || len(cfg.ConnConfig.Fallbacks) != 0 {
-				t.Skip("the PostgreSQL wire fault fixture requires sslmode=disable")
-			}
-			// The proxy matches the claim INSERT by its Parse message.
-			// Exec sends Parse for each parameterized query and pgx sends
-			// the parameterless COMMIT as a simple Query.
-			cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
-			cfg.ConnConfig.DialFunc = p.dial
-			pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(pool.Close)
-			opts.DB = &db.DB{Pool: pool}
+		if p.fault == admissionNoFault {
+			return
 		}
+		cfg := opts.DB.Pool.Config()
+		if cfg.ConnConfig.TLSConfig != nil || len(cfg.ConnConfig.Fallbacks) != 0 {
+			t.Skip("the PostgreSQL wire fault fixture requires sslmode=disable")
+		}
+		// Match parameterized statements by their Parse message. pgx sends
+		// the parameterless COMMIT as a simple Query.
+		cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
+		cfg.ConnConfig.DialFunc = p.dial
+		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		opts.DB = &db.DB{Pool: pool}
+	}
+}
+
+func (p *admissionProxy) option(t *testing.T, kicks *atomic.Int32) testenv.Option {
+	t.Helper()
+	configureDatabase := p.databaseOption(t)
+	return func(opts *app.Options) {
+		configureDatabase(opts)
 		opts.Extensions = append(opts.Extensions, func(r *app.Registry) error {
 			kick := r.Service.OnWorkChange
 			r.Service.OnWorkChange = func(orgID string) {
@@ -278,7 +288,10 @@ func (p *admissionProxy) relay(driver, postgres net.Conn) {
 				return
 			}
 			if dropAck.Load() {
-				if msg[0] == 'Z' { // ReadyForQuery follows the COMMIT result.
+				if msg[0] == 'Z' { // ReadyForQuery follows the transaction outcome.
+					if p.onQueryReady != nil {
+						p.onQueryReady()
+					}
 					return
 				}
 			} else if _, err := driver.Write(msg); err != nil {
@@ -292,8 +305,12 @@ func (p *admissionProxy) relay(driver, postgres net.Conn) {
 		if err != nil {
 			return
 		}
-		if msg[0] == 'P' && bytes.Contains(msg, []byte(p.commitAfterQuery)) {
-			matchedQuery = true
+		if msg[0] == 'P' {
+			if p.dropReplyToQuery == "" {
+				matchedQuery = matchedQuery || bytes.Contains(msg, []byte(p.commitAfterQuery))
+			} else if bytes.Contains(msg, []byte(p.dropReplyToQuery)) && p.armed.CompareAndSwap(true, false) {
+				dropAck.Store(true)
+			}
 		}
 		if matchedQuery && msg[0] == 'Q' && string(msg[5:]) == "commit\x00" && p.armed.CompareAndSwap(true, false) {
 			dropAck.Store(true)
