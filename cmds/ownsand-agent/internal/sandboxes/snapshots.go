@@ -855,7 +855,10 @@ func (m *Manager) BeginSnapshotImport() (func(), error) {
 // commands.
 func (m *Manager) fenceSnapshotImports(ctx context.Context) error {
 	m.mu.Lock()
-	m.removing = true
+	if !m.removing {
+		m.removing = true
+		close(m.removalStarted)
+	}
 	if m.imports == 0 {
 		m.mu.Unlock()
 		return nil

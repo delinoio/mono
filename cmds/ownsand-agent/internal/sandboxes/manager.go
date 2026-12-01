@@ -47,9 +47,9 @@ const (
 	DefaultRunningBackoff = 200 * time.Millisecond
 )
 
-// Outbox sends sandbox updates on the current agent channel. It returns
-// false when no channel is connected; the next state report covers the
-// change.
+// Outbox queues sandbox updates on the current agent channel without
+// waiting for delivery or calling the Manager. It returns false when the
+// update cannot be queued. The next state report covers the change.
 type Outbox interface {
 	SendSandboxUpdate(*ownsandv1.SandboxStateEntry) bool
 }
@@ -180,7 +180,9 @@ type Manager struct {
 	// BeginSnapshotImport and have yet to end.
 	// importsDrained is closed and cleared when the count reaches zero
 	// while RemoveAll waits for it.
-	removing       bool
+	removing bool
+	// removalStarted closes with the fence and wakes RUNNING commit retries.
+	removalStarted chan struct{}
 	imports        int
 	importsDrained chan struct{}
 	limits         *ownsandv1.DeviceLimits
@@ -254,6 +256,7 @@ func New(ctx context.Context, opts Options) (*Manager, error) {
 		runningAttempts: DefaultRunningAttempts, runningBackoff: DefaultRunningBackoff,
 		sandboxes: map[string]*sandbox{}, snapshots: map[string]*snapshot{}, pending: map[string]*pendingSnapshot{}, cleanupPending: map[string]cleanupSource{}, cleanupInFlight: map[string]*cleanupAttempt{}, importLocks: map[string]*importLock{}, reports: map[uint64]map[string]uint64{},
 		recordRemovals: make(map[string]struct{}),
+		removalStarted: make(chan struct{}),
 	}
 	agentState, err := m.st.UpdateAgent(func(a *store.AgentState) error {
 		if a.StateEpoch == "" {
@@ -944,9 +947,8 @@ func (m *Manager) commitCreateFailureLocked(sb *sandbox) (*ownsandv1.SandboxStat
 // wait. On failure, the last saved CREATING record stays visible until a
 // retry saves RUNNING with a new revision.
 //
-// A delete or a TTL end that took over (sb.ending, or a record that left
-// CREATING) keeps control of the teardown: publishRunning commits
-// nothing more, and that end stops the VM after the create releases sb.cmdMu.
+// Device removal, a delete or a TTL end that took over keeps control of
+// teardown. The create releases sb.cmdMu without publishing RUNNING.
 // If the maximum deadline passes, the create ends the sandbox as expired.
 // When the attempts run out or the context ends before a retry, the create
 // claims teardown if it still owns the sandbox and stops the VM as
@@ -956,13 +958,14 @@ func (m *Manager) commitCreateFailureLocked(sb *sandbox) (*ownsandv1.SandboxStat
 func (m *Manager) publishRunning(ctx context.Context, sb *sandbox, vm vmruntime.VM) (*ownsandv1.SandboxStateEntry, error) {
 	id := sb.rec.SandboxID
 	attempts := max(m.runningAttempts, 1)
-	live := func() bool {
-		return m.sandboxes[id] == sb && !sb.ending && sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_CREATING
+	ownsCreateLocked := func() bool {
+		return !m.removing && m.sandboxes[id] == sb && !sb.ending &&
+			sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_CREATING
 	}
 	var lastErr error
 	for attempt := 1; attempt <= attempts; attempt++ {
 		m.mu.Lock()
-		if !live() {
+		if !ownsCreateLocked() {
 			m.mu.Unlock()
 			lastErr = errSandboxGone
 			break
@@ -990,9 +993,10 @@ func (m *Manager) publishRunning(ctx context.Context, sb *sandbox, vm vmruntime.
 			}
 			sb.rec.State, sb.rec.RestorePath, sb.rec.IdleDeadline = rec.State, rec.RestorePath, rec.IdleDeadline
 			sb.rec.Revision, sb.rec.Acked = rec.Revision, rec.Acked
-			entry, outbox := sb.rec.Entry(m.epoch), m.outbox
+			entry := sb.rec.Entry(m.epoch)
+			// Queue the update before removal can take ownership.
+			m.sendUpdate(m.outbox, ownsandv1.SandboxState_SANDBOX_STATE_CREATING, entry)
 			m.mu.Unlock()
-			m.sendUpdate(outbox, ownsandv1.SandboxState_SANDBOX_STATE_CREATING, entry)
 			return entry, nil
 		}
 		m.mu.Unlock()
@@ -1008,11 +1012,12 @@ func (m *Manager) publishRunning(ctx context.Context, sb *sandbox, vm vmruntime.
 		select {
 		case <-time.After(m.runningBackoff * time.Duration(attempt)):
 		case <-ctx.Done():
+		case <-m.removalStarted:
 		}
 	}
-	// Tick can claim teardown while the create still holds sb.cmdMu.
+	// Removal or Tick can claim teardown while the create holds sb.cmdMu.
 	m.mu.Lock()
-	if errors.Is(lastErr, errSandboxGone) || !live() {
+	if errors.Is(lastErr, errSandboxGone) || !ownsCreateLocked() {
 		entry, err := m.interruptedCreateLocked(sb)
 		m.mu.Unlock()
 		m.logger.Warn("sandbox ended during its create; the end stops the VM", "sandbox_id", id)
@@ -1038,7 +1043,7 @@ func (m *Manager) publishRunning(ctx context.Context, sb *sandbox, vm vmruntime.
 func (m *Manager) watchVM(sb *sandbox, vm vmruntime.VM) {
 	<-vm.Exited()
 	m.mu.Lock()
-	expected := m.closed || sb.ending || sb.vm != vm
+	expected := m.closed || m.removing || sb.ending || sb.vm != vm
 	if !expected {
 		m.bg.Add(1)
 	}
@@ -1050,7 +1055,7 @@ func (m *Manager) watchVM(sb *sandbox, vm vmruntime.VM) {
 	sb.cmdMu.Lock()
 	defer sb.cmdMu.Unlock()
 	m.mu.Lock()
-	if m.closed || sb.ending || sb.vm != vm || !sb.rec.Live() {
+	if m.closed || m.removing || sb.ending || sb.vm != vm || !sb.rec.Live() {
 		m.mu.Unlock()
 		return
 	}
@@ -1065,6 +1070,7 @@ func (m *Manager) watchVM(sb *sandbox, vm vmruntime.VM) {
 		// create or a lost VM) keep the lost-VM outcome of the exit.
 		reason = sb.rec.EndReason
 	}
+	sb.ending = true
 	m.mu.Unlock()
 	if reason == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED {
 		reason = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE
