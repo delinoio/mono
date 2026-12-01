@@ -128,6 +128,7 @@ type Env struct {
 
 	opts                        app.Options
 	skipPeriodicRevocationSweep bool
+	peer                        bool
 	stop                        func()
 	// baselineReady is the control event baseline check that the app wired
 	// when it was built. WaitForChannelAdmission reads it instead of
@@ -233,22 +234,23 @@ func (e *Env) start() {
 	srv := httptest.NewUnstartedServer(a.Handler())
 	srv.EnableHTTP2 = true
 	srv.StartTLS()
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		a.Run(ctx)
-	}()
-	var once sync.Once
-	stop := func() {
-		once.Do(func() {
+	stop := srv.Close
+	if !e.peer {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			a.Run(ctx)
+		}()
+		stop = func() {
 			// Run releases the lease and closes every agent channel when
 			// ctx ends.
 			cancel()
 			<-done
 			srv.Close()
-		})
+		}
 	}
+	stop = sync.OnceFunc(stop)
 	e.T.Cleanup(stop)
 	e.App, e.Server, e.stop = a, srv, stop
 }
@@ -258,7 +260,8 @@ func (e *Env) start() {
 // old instance releases its lease and closes every agent channel, and its
 // in-memory state (agent channels, remembered commands) is gone. Clients
 // and fake agents created before the restart are bound to the old server;
-// create them again, or Connect a fake agent again, after it.
+// create them again, or Connect a fake agent again, after it. A peer
+// restarts without background workers.
 func (e *Env) Restart() {
 	e.T.Helper()
 	e.Stop()
@@ -288,19 +291,14 @@ func (e *Env) StartPeer() *Env {
 	// Renewal controls for the original worker must not affect a peer.
 	o.LeaseRenew = nil
 	o.LeaseRenewTicks = nil
-	a, err := app.New(o)
-	if err != nil {
-		d.Close()
-		e.T.Fatalf("wire peer app: %v", err)
+	// Keep the peer pool open across restarts. Instance cleanup closes each
+	// server before this cleanup closes the pool.
+	e.T.Cleanup(d.Close)
+	peer := &Env{
+		T: e.T, DB: d, Clock: e.Clock, Logs: e.Logs, Logger: e.Logger, Objects: e.Objects,
+		opts: o, peer: true,
 	}
-	srv := httptest.NewUnstartedServer(a.Handler())
-	srv.EnableHTTP2 = true
-	srv.StartTLS()
-	e.T.Cleanup(func() {
-		srv.Close()
-		d.Close()
-	})
-	peer := &Env{T: e.T, DB: d, App: a, Server: srv, Clock: e.Clock, Logs: e.Logs, Logger: e.Logger, Objects: e.Objects, opts: o, stop: func() {}, baselineReady: a.Service.BaselineReady}
+	peer.start()
 	return peer
 }
 
