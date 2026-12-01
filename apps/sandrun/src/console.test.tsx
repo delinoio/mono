@@ -6075,6 +6075,94 @@ describe("setup guidance", () => {
   });
 });
 
+describe("complete list refresh with a repeated token", () => {
+  test.each([
+    { route: "members", method: MemberService.method.listMembers },
+    {
+      route: "integrations",
+      method: AgentIntegrationService.method.listAgentIntegrations,
+    },
+  ])(
+    "keeps the cached $route after a refresh cycle",
+    async ({ route, method }) => {
+      const organizationId = MOCK_IDS.acme;
+      const pageTokens: string[] = [];
+      let rowPrefix = "Cached";
+      let repeatToken = false;
+      const page = (pageToken: string) => {
+        pageTokens.push(pageToken);
+        return {
+          name: `${rowPrefix} row ${pageToken || "first"}`,
+          nextPageToken:
+            pageToken === ""
+              ? "a"
+              : pageToken === "a"
+                ? "b"
+                : repeatToken
+                  ? "a"
+                  : "",
+        };
+      };
+      const mock = createMockTransport();
+      const fixture = createRouterTransport((router) => {
+        router.service(MemberService, {
+          listMembers({ pageToken }) {
+            const { name, nextPageToken } = page(pageToken);
+            return {
+              members: [{ displayName: name, userId: pageToken || "first" }],
+              nextPageToken,
+            };
+          },
+        });
+        router.service(AgentIntegrationService, {
+          listAgentIntegrations({ pageToken }) {
+            const { name, nextPageToken } = page(pageToken);
+            return {
+              integrations: [
+                { name, agentIntegrationId: pageToken || "first" },
+              ],
+              nextPageToken,
+            };
+          },
+        });
+      });
+      const transport: Transport = {
+        ...mock,
+        unary: (rpc, ...args) =>
+          (rpc.name === method.name ? fixture : mock).unary(rpc, ...args),
+      };
+      const client = renderConsole(`/orgs/${organizationId}/${route}`, {
+        transport,
+      });
+      await screen.findByText(/^Cached row b\b/);
+      expect(pageTokens).toEqual(["", "a", "b"]);
+
+      rowPrefix = "Fresh";
+      repeatToken = true;
+      await act(async () =>
+        client.invalidateQueries({
+          queryKey: createConnectQueryKey({
+            schema: method.parent,
+            cardinality: "infinite",
+            transport,
+          }),
+        }),
+      );
+      expect(await screen.findByText(/The last refresh failed/)).toBeTruthy();
+      expect(screen.getByText(/^Cached row first\b/)).toBeTruthy();
+      expect(screen.getByText(/^Cached row b\b/)).toBeTruthy();
+      expect(screen.queryAllByText(/^Fresh row/)).toHaveLength(0);
+      expect(pageTokens).toEqual(["", "a", "b", "", "a", "b"]);
+
+      repeatToken = false;
+      await click(screen.getByRole("button", { name: "Try again" }));
+      expect(await screen.findByText(/^Fresh row b\b/)).toBeTruthy();
+      expect(screen.queryByText(/The last refresh failed/)).toBeNull();
+      expect(pageTokens).toEqual(["", "a", "b", "", "a", "b", "", "a", "b"]);
+    },
+  );
+});
+
 describe("member names in Audit and Dev Sessions", () => {
   const laterMemberId = "member-201";
   const ownerIds = [laterMemberId, MOCK_USER, "unnamed", "departed"];

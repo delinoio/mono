@@ -8,6 +8,7 @@ import {
 } from "@connectrpc/connect";
 import {
   type AgentIntegration,
+  AgentIntegrationSchema,
   AgentIntegrationService,
   ListAgentIntegrationsRequestSchema,
   ListAgentIntegrationsResponseSchema,
@@ -101,20 +102,21 @@ export function cyclingAgentIntegrations(
         if (pageTokens.length > 8) {
           throw new Error("Too many agent integration page requests");
         }
-        if (pageToken === "") {
+        if (!repaired && pageToken === (mode === "repeat" ? "1" : "2")) {
+          message.integrations.push(
+            create(AgentIntegrationSchema, {
+              agentIntegrationId: "fixture-rejected",
+              name: "Rejected integration",
+            }),
+          );
+          message.nextPageToken = "1";
+        } else if (pageToken === "") {
           firstPage = message.integrations;
         } else if (pageToken === "1") {
-          if (!repaired && mode === "repeat") {
-            message.integrations = firstPage;
-            message.nextPageToken = "1";
-          } else {
-            if (!repaired) {
-              message.integrations = [...firstPage, ...message.integrations];
-            }
-            message.nextPageToken = "2";
+          if (!repaired) {
+            message.integrations = [...firstPage, ...message.integrations];
           }
-        } else if (pageToken === "2" && !repaired) {
-          message.nextPageToken = "1";
+          message.nextPageToken = "2";
         }
       }
       return response;
