@@ -29,6 +29,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/delinoio/mono/go/ownsand/validate"
+	"github.com/delinoio/mono/go/uuidv7"
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/accounts"
@@ -95,6 +96,7 @@ type usageReportKey struct {
 
 type usageAttribution struct {
 	billingAccountID string
+	ledgerEntryID    string
 	unattributed     bool
 }
 
@@ -506,6 +508,11 @@ func (h handler) ReportUsage(_ context.Context, req *connect.Request[accountsv1.
 				if previousBalance < math.MinInt64+amount {
 					return nil, connect.NewError(connect.CodeInternal, errors.New("usage deduction would underflow the billing account balance"))
 				}
+				ledgerEntryID, err := uuidv7.NewString()
+				if err != nil {
+					return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("generate usage ledger entry ID: %w", err))
+				}
+				attribution.ledgerEntryID = ledgerEntryID
 				a.balance -= amount
 				if a.status == accountsv1.BillingStatus_BILLING_STATUS_ALLOWED && previousBalance > 0 && a.balance <= 0 {
 					f.setAccountStatusLocked(a, accountsv1.BillingStatus_BILLING_STATUS_BLOCKED, now)
@@ -524,6 +531,7 @@ func (h handler) ReportUsage(_ context.Context, req *connect.Request[accountsv1.
 		resp.Results = append(resp.Results, &accountsv1.UsageReportResult{
 			Service: key.service, OrganizationId: org, Meter: key.meter, WindowStart: r.GetWindowStart(),
 			Duplicate: duplicate, BillingAccountId: attribution.billingAccountID, Unattributed: attribution.unattributed,
+			LedgerEntryId: attribution.ledgerEntryID,
 		})
 		named[org] = true
 	}

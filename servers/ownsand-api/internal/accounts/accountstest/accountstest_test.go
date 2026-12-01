@@ -290,10 +290,15 @@ func TestGetOrganizationBillingSaturatesMonthlyUsage(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				results := resp.Msg.GetResults()
+				if len(results) != 1 {
+					t.Fatalf("ReportUsage results = %v, want one result", results)
+				}
 				want := &accountsv1.UsageReportResult{
 					Service: service, OrganizationId: org, Meter: m, WindowStart: ts, BillingAccountId: account, Duplicate: duplicate,
+					LedgerEntryId: results[0].GetLedgerEntryId(),
 				}
-				if results := resp.Msg.GetResults(); len(results) != 1 || !proto.Equal(results[0], want) {
+				if !proto.Equal(results[0], want) {
 					t.Fatalf("ReportUsage results = %v, want [%v]", results, want)
 				}
 			}
@@ -486,16 +491,24 @@ func TestReportUsageRejectsBatchBeforeWriting(t *testing.T) {
 			assertBilling(0, 0)
 
 			reports[1].Quantity, reports[1].AmountUsdMicros = 1, 3
+			ledgerEntryIDs := make([]string, len(reports))
 			for _, duplicate := range []bool{false, true} {
 				resp, err := send()
 				if err != nil {
 					t.Fatal(err)
 				}
+				results := resp.Msg.GetResults()
+				if len(results) != len(reports) {
+					t.Fatalf("ReportUsage results = %v, want %d results", results, len(reports))
+				}
 				want := &accountsv1.ReportUsageResponse{Statuses: []*accountsv1.OrganizationBillingStatus{link.Msg.GetStatus()}}
-				for _, r := range reports {
+				for i, r := range reports {
+					if !duplicate {
+						ledgerEntryIDs[i] = results[i].GetLedgerEntryId()
+					}
 					want.Results = append(want.Results, &accountsv1.UsageReportResult{
 						Service: service, OrganizationId: org, Meter: meter, WindowStart: r.GetWindowStart(),
-						Duplicate: duplicate, BillingAccountId: account,
+						Duplicate: duplicate, BillingAccountId: account, LedgerEntryId: ledgerEntryIDs[i],
 					})
 				}
 				if !proto.Equal(resp.Msg, want) {
@@ -542,18 +555,26 @@ func TestReportUsageRejectsBalanceUnderflow(t *testing.T) {
 	}
 	elapsed.Store(int64(15 * time.Minute))
 
+	var ledgerEntryID string
 	assertAccepted := func(window time.Time, duplicate bool) {
 		t.Helper()
 		resp, err := send(window)
 		if err != nil {
 			t.Fatal(err)
 		}
+		results := resp.Msg.GetResults()
+		if len(results) != 1 {
+			t.Fatalf("ReportUsage results = %v, want one result", results)
+		}
+		if !duplicate {
+			ledgerEntryID = results[0].GetLedgerEntryId()
+		}
 		want := &accountsv1.UsageReportResult{
 			Service: service, OrganizationId: org, Meter: meter, WindowStart: timestamppb.New(window),
-			Duplicate: duplicate, BillingAccountId: account,
+			Duplicate: duplicate, BillingAccountId: account, LedgerEntryId: ledgerEntryID,
 		}
-		if got := resp.Msg.GetResults(); len(got) != 1 || !proto.Equal(got[0], want) {
-			t.Fatalf("ReportUsage results = %v, want [%v]", got, want)
+		if !proto.Equal(results[0], want) {
+			t.Fatalf("ReportUsage results = %v, want [%v]", results, want)
 		}
 	}
 	assertAccepted(firstWindow, false)
@@ -573,7 +594,7 @@ func TestReportUsageRejectsBalanceUnderflow(t *testing.T) {
 			t.Errorf("monthly usage = %v, want only %v for the first report", f.usage, want)
 		}
 		firstKey := usageReportKey{service: service, org: org, meter: meter, windowStart: firstWindow}
-		if want := (usageAttribution{billingAccountID: account}); len(f.reported) != 1 || f.reported[firstKey] != want {
+		if want := (usageAttribution{billingAccountID: account, ledgerEntryID: ledgerEntryID}); len(f.reported) != 1 || f.reported[firstKey] != want {
 			t.Errorf("report identities = %v, want only %v for the first report", f.reported, want)
 		}
 	}
@@ -1237,11 +1258,22 @@ func TestReportUsageReplaysOriginalAttribution(t *testing.T) {
 				Service: service, OrganizationId: org, Meter: meter, WindowStart: timestamppb.New(window),
 				Quantity: 3, AmountUsdMicros: 30,
 			}
+			firstResponse := report(first)
+			if len(firstResponse.GetResults()) != 1 {
+				t.Fatalf("first report results = %v, want one result", firstResponse.GetResults())
+			}
+			firstID := firstResponse.GetResults()[0].GetLedgerEntryId()
+			if tc.originalAccount != "" && firstID == "" {
+				t.Fatal("first attributed report returned an empty ledger entry ID")
+			}
 			firstResult := &accountsv1.UsageReportResult{
 				Service: service, OrganizationId: org, Meter: meter, WindowStart: first.GetWindowStart(),
 				BillingAccountId: tc.originalAccount, Unattributed: tc.originalAccount == "",
 			}
-			assertResponse(report(first), firstStatus, firstResult)
+			if tc.originalAccount != "" {
+				firstResult.LedgerEntryId = firstID
+			}
+			assertResponse(firstResponse, firstStatus, firstResult)
 			firstReplay := proto.CloneOf(firstResult)
 			firstReplay.Duplicate = true
 			assertResponse(report(first), firstStatus, firstReplay)
@@ -1261,12 +1293,21 @@ func TestReportUsageReplaysOriginalAttribution(t *testing.T) {
 			changed := proto.CloneOf(next)
 			changed.Quantity = 9
 			changed.AmountUsdMicros = 90
+			nextResponse := report(next, first, changed)
+			if len(nextResponse.GetResults()) != 3 {
+				t.Fatalf("next report results = %v, want three results", nextResponse.GetResults())
+			}
+			nextID := nextResponse.GetResults()[0].GetLedgerEntryId()
+			if nextID == "" || nextID == firstID {
+				t.Fatalf("next attributed report ledger entry ID = %q, want a new nonempty ID", nextID)
+			}
 			nextResult := &accountsv1.UsageReportResult{
 				Service: service, OrganizationId: org, Meter: meter, WindowStart: next.GetWindowStart(), BillingAccountId: accountB,
+				LedgerEntryId: nextID,
 			}
 			nextReplay := proto.CloneOf(nextResult)
 			nextReplay.Duplicate = true
-			assertResponse(report(next, first, changed), currentStatus, nextResult, firstReplay, nextReplay)
+			assertResponse(nextResponse, currentStatus, nextResult, firstReplay, nextReplay)
 			assertBilling(wantA, initialBalance-30, 6, 60)
 		})
 	}
