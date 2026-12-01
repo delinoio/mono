@@ -4,10 +4,11 @@ package api_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -23,14 +24,14 @@ import (
 type orgMutationRPC struct {
 	name  string
 	table string
-	call  func(org *testenv.Org) error
+	call  func(context.Context, *testenv.Org) error
 }
 
 func policyRPC(name string, mode ownsandv1.AgentVersionPolicyMode) orgMutationRPC {
 	return orgMutationRPC{
 		name: name, table: "agent_version_policies",
-		call: func(org *testenv.Org) error {
-			_, err := org.OwnerClient.Device.UpdateAgentVersionPolicy(context.Background(), connect.NewRequest(
+		call: func(ctx context.Context, org *testenv.Org) error {
+			_, err := org.OwnerClient.Device.UpdateAgentVersionPolicy(ctx, connect.NewRequest(
 				&ownsandv1.UpdateAgentVersionPolicyRequest{OrganizationId: org.ID, Mode: mode}))
 			return err
 		},
@@ -40,16 +41,16 @@ func policyRPC(name string, mode ownsandv1.AgentVersionPolicyMode) orgMutationRP
 var orgMutationRPCs = []orgMutationRPC{
 	{
 		name: "CreateInvitation", table: "invitations",
-		call: func(org *testenv.Org) error {
-			_, err := org.OwnerClient.Member.CreateInvitation(context.Background(), connect.NewRequest(
+		call: func(ctx context.Context, org *testenv.Org) error {
+			_, err := org.OwnerClient.Member.CreateInvitation(ctx, connect.NewRequest(
 				&ownsandv1.CreateInvitationRequest{OrganizationId: org.ID, Role: ownsandv1.Role_ROLE_MEMBER}))
 			return err
 		},
 	},
 	{
 		name: "CreateEnrollmentToken", table: "enrollment_tokens",
-		call: func(org *testenv.Org) error {
-			_, err := org.OwnerClient.Device.CreateEnrollmentToken(context.Background(), connect.NewRequest(
+		call: func(ctx context.Context, org *testenv.Org) error {
+			_, err := org.OwnerClient.Device.CreateEnrollmentToken(ctx, connect.NewRequest(
 				&ownsandv1.CreateEnrollmentTokenRequest{OrganizationId: org.ID, Ttl: durationpb.New(time.Hour)}))
 			return err
 		},
@@ -57,12 +58,58 @@ var orgMutationRPCs = []orgMutationRPC{
 	policyRPC("UpdateAgentVersionPolicy", ownsandv1.AgentVersionPolicyMode_AGENT_VERSION_POLICY_MODE_HOLD),
 	{
 		name: "CreateApiKey", table: "api_keys",
-		call: func(org *testenv.Org) error {
-			_, err := org.OwnerClient.APIKey.CreateApiKey(context.Background(), connect.NewRequest(
+		call: func(ctx context.Context, org *testenv.Org) error {
+			_, err := org.OwnerClient.APIKey.CreateApiKey(ctx, connect.NewRequest(
 				&ownsandv1.CreateApiKeyRequest{OrganizationId: org.ID, Name: "late"}))
 			return err
 		},
 	},
+}
+
+func startOrgMutationRPC(ctx context.Context, call func(context.Context) error) <-chan error {
+	done := make(chan error, 1)
+	go func() { done <- call(ctx) }()
+	return done
+}
+
+func waitForOrgMutationRPC(ctx context.Context, done <-chan error) error {
+	select {
+	case err := <-done:
+		if ctx.Err() == nil {
+			return err
+		}
+	case <-ctx.Done():
+	}
+	return fmt.Errorf("wait for RPC result: %w", ctx.Err())
+}
+
+func TestOrganizationMutationRPCDeadline(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+		defer cancel()
+		canceled := make(chan struct{})
+		release := make(chan struct{})
+		defer close(release)
+		done := startOrgMutationRPC(ctx, func(ctx context.Context) error {
+			<-ctx.Done()
+			close(canceled)
+			// Delay the result after cancellation to verify that the wait
+			// can report the timeout before the worker returns.
+			<-release
+			return ctx.Err()
+		})
+
+		if err := waitForOrgMutationRPC(ctx, done); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("wait for stalled RPC = %v, want deadline exceeded", err)
+		}
+		synctest.Wait()
+		select {
+		case <-canceled:
+		default:
+			t.Fatal("stalled RPC did not observe context cancellation")
+		}
+	})
 }
 
 // orgRecordCounts counts the rows that a create RPC of the organization
@@ -123,13 +170,17 @@ func TestCreateRPCAfterInFlightOrganizationDeletionCommits(t *testing.T) {
 			before := orgRecordCounts(t, env, org.ID, table)
 			commit := holdOrganizationDeletion(t, env, org.ID)
 
-			rpcDone := make(chan error, 1)
-			go func() { rpcDone <- rpc.call(org) }()
+			// Allow time for lock observation and the holder's commit.
+			ctx, cancel := context.WithTimeout(t.Context(), 2*fixtureLockTimeout)
+			defer cancel()
+			rpcDone := startOrgMutationRPC(ctx, func(ctx context.Context) error {
+				return rpc.call(ctx, org)
+			})
 			// The RPC waits for the deletion: for the organization row in its
 			// lock, or, in an unlocked order, in its insert.
 			waitForDatabaseLockWaiters(t, env, 1)
 			commit()
-			err := <-rpcDone
+			err := waitForOrgMutationRPC(ctx, rpcDone)
 			if testenv.Code(err) != connect.CodeNotFound {
 				t.Fatalf("%s after the deletion: %v", rpc.name, err)
 			}
@@ -201,7 +252,7 @@ func TestCreateRPCWithoutDeletionIsUnchanged(t *testing.T) {
 	org := env.NewOrg("alice")
 	for _, rpc := range orgMutationRPCs {
 		before := orgRecordCounts(t, env, org.ID, rpc.table)
-		if err := rpc.call(org); err != nil {
+		if err := rpc.call(t.Context(), org); err != nil {
 			t.Fatalf("%s: %v", rpc.name, err)
 		}
 		after := orgRecordCounts(t, env, org.ID, rpc.table)
@@ -227,31 +278,10 @@ func TestConcurrentCreateRPCAndInFlightDeletion(t *testing.T) {
 	for _, rpc := range orgMutationRPCs {
 		t.Run(rpc.name, func(t *testing.T) {
 			env := testenv.New(t)
-			ctx := context.Background()
 			var succeeded, notFound int
 			for i := 0; i < 8; i++ {
 				org := env.NewOrg("alice")
-				var rpcErr, deleteErr error
-				start := make(chan struct{})
-				var wg sync.WaitGroup
-				wg.Add(2)
-				go func() {
-					defer wg.Done()
-					<-start
-					rpcErr = rpc.call(org)
-				}()
-				go func() {
-					defer wg.Done()
-					<-start
-					time.Sleep(time.Duration(i) * 300 * time.Microsecond)
-					_, deleteErr = org.OwnerClient.Organization.DeleteOrganization(ctx,
-						connect.NewRequest(&ownsandv1.DeleteOrganizationRequest{OrganizationId: org.ID}))
-				}()
-				close(start)
-				wg.Wait()
-				if deleteErr != nil {
-					t.Fatalf("iteration %d: deletion: %v", i, deleteErr)
-				}
+				rpcErr := runConcurrentOrgMutation(t, rpc, org, i)
 				switch {
 				case rpcErr == nil:
 					succeeded++
@@ -270,4 +300,29 @@ func TestConcurrentCreateRPCAndInFlightDeletion(t *testing.T) {
 			t.Logf("%s succeeded: %d, not_found: %d", rpc.name, succeeded, notFound)
 		})
 	}
+}
+
+func runConcurrentOrgMutation(t *testing.T, rpc orgMutationRPC, org *testenv.Org, iteration int) error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
+
+	start := make(chan struct{})
+	rpcDone := startOrgMutationRPC(ctx, func(ctx context.Context) error {
+		<-start
+		return rpc.call(ctx, org)
+	})
+	deleteDone := startOrgMutationRPC(ctx, func(ctx context.Context) error {
+		<-start
+		time.Sleep(time.Duration(iteration) * 300 * time.Microsecond)
+		_, err := org.OwnerClient.Organization.DeleteOrganization(ctx,
+			connect.NewRequest(&ownsandv1.DeleteOrganizationRequest{OrganizationId: org.ID}))
+		return err
+	})
+	close(start)
+
+	if err := waitForOrgMutationRPC(ctx, deleteDone); err != nil {
+		t.Fatalf("iteration %d: deletion: %v", iteration, err)
+	}
+	return waitForOrgMutationRPC(ctx, rpcDone)
 }
