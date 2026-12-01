@@ -811,15 +811,7 @@ exec "$STUB_REAL_CP" "$@"
 	t.Cleanup(func() { log.Close() })
 	holder := b.command("arm64", "STUB_PAUSE_BACKUP="+ready, "STUB_REAL_CP="+realCP)
 	holder.Stdout, holder.Stderr = log, log
-	if err := holder.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if holder.ProcessState == nil {
-			_ = holder.Process.Kill()
-			_ = holder.Wait()
-		}
-	})
+	fixture := startImageFixtureProcess(t, holder)
 
 	var child *os.Process
 	deadline := time.Now().Add(15 * time.Second)
@@ -842,7 +834,11 @@ exec "$STUB_REAL_CP" "$@"
 	if child == nil {
 		t.Fatalf("publisher did not reach the first backup copy:\n%s", b.readLog("publisher.log"))
 	}
-	t.Cleanup(func() { _ = child.Kill() })
+	fixture.ready = true
+	t.Cleanup(func() {
+		_ = child.Kill()
+		_ = child.Release()
+	})
 	lock := b.requireRegularLock()
 	holderStage := filepath.Dir(b.readLog("stage.path"))
 
@@ -867,7 +863,8 @@ exec "$STUB_REAL_CP" "$@"
 	if err := holder.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	if err := holder.Wait(); err == nil {
+	<-fixture.done
+	if fixture.waitErr == nil {
 		t.Fatal("the killed publisher reported success")
 	}
 	b.requireImage("amd64")
