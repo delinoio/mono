@@ -423,6 +423,30 @@ func TestListPrefixAndDeletePrefixRejectInvalidPages(t *testing.T) {
 			wantTokens: []string{"", "next"}, wantError: "objectstore: listed object missing Size",
 		},
 		{
+			name: "missing object key on later page",
+			pages: map[string]listPage{
+				"":     {body: pageWithToken("next")},
+				"next": {body: `<ListBucketResult><Contents><Size>2</Size></Contents></ListBucketResult>`},
+			},
+			wantTokens: []string{"", "next"}, wantError: "objectstore: listed object has an empty Key",
+		},
+		{
+			name: "empty object key on later page",
+			pages: map[string]listPage{
+				"":     {body: pageWithToken("next")},
+				"next": {body: `<ListBucketResult><Contents><Key></Key><Size>2</Size></Contents></ListBucketResult>`},
+			},
+			wantTokens: []string{"", "next"}, wantError: "objectstore: listed object has an empty Key",
+		},
+		{
+			name: "negative object size on later page",
+			pages: map[string]listPage{
+				"":     {body: pageWithToken("next")},
+				"next": {body: `<ListBucketResult><Contents><Key>p/2</Key><Size>-1</Size></Contents></ListBucketResult>`},
+			},
+			wantTokens: []string{"", "next"}, wantError: "objectstore: listed object has a negative Size",
+		},
+		{
 			name: "immediate repeat", pages: map[string]listPage{"": {body: pageWithToken("page-2")}, "page-2": {body: pageWithToken("page-2")}},
 			wantTokens: []string{"", "page-2"}, wantError: "objectstore: repeated list continuation token",
 		},
