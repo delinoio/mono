@@ -26,6 +26,7 @@ import (
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/lease"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
@@ -930,9 +931,10 @@ func TestAgentRetriesInitialUpdatePolicyOnHeartbeat(t *testing.T) {
 
 // TestHoldWithdrawsQueuedAgentUpdate checks the withdrawal of a queued update
 // under HOLD: a live change to HOLD sends one withdrawal and no target, a
-// change back to FOLLOW_DEFAULT sends the target again, a revoked running
-// version still gets the revocation recovery instead of a withdrawal, and an
-// older agent that answers UNIMPLEMENTED only produces a log line.
+// change back to FOLLOW_DEFAULT sends the target again, and a replacement
+// channel under HOLD receives one withdrawal for the earlier offer. A revoked
+// running version still gets the revocation recovery instead of a withdrawal,
+// and an older agent that answers UNIMPLEMENTED only produces a log line.
 func TestHoldWithdrawsQueuedAgentUpdate(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
 	// Not parallel: the test reads the stacks of every goroutine in the
 	// process, so goroutines of a parallel test would change its result.
@@ -1051,12 +1053,42 @@ func TestHoldWithdrawsQueuedAgentUpdate(t *testing.T) { //nolint:paralleltest //
 		if _, err := env.DB.Pool.Exec(ctx, "INSERT INTO agent_releases (version, host_os, arch, is_default, revoked) VALUES ('1.1.0', 1, 1, true, false), ('1.0.0', 1, 1, false, false)"); err != nil {
 			t.Fatal(err)
 		}
-		setPolicy(t, org, hold)
+		setPolicy(t, org, follow)
 		dev, agent := setupAgent(t, env, org, nil)
-		agent.WaitFor("withdrawal", isWithdraw)
-		settle(t, org, dev, agent)
-		if u, w := count(agent); u != 0 || w != 1 {
-			t.Fatalf("after reconciliation: %d updates, %d withdrawals, want 0 and 1", u, w)
+		update := agent.WaitFor("update command on the original channel", func(e *ownsandv1.AgentEnvelope) bool {
+			return e.GetCommand().GetUpdateAgent() != nil
+		}).GetCommand().GetUpdateAgent()
+		if update.GetTargetVersion() != "1.1.0" || update.GetRevocationRecovery() {
+			t.Fatalf("original channel received %v, want an ordinary update to 1.1.0", update)
+		}
+		agent.Close()
+		testenv.Eventually(t, "original channel removed from the hub", func() bool { return env.App.Service.Hub.Get(dev.ID) == nil })
+		if u, w := count(agent); u != 1 || w != 0 {
+			t.Fatalf("original channel: %d updates, %d withdrawals, want 1 and 0", u, w)
+		}
+
+		// Process the HOLD event while the device is offline so the initial
+		// withdrawal has to come from reconciling the replacement channel.
+		setPolicy(t, org, hold)
+		holdEvent, err := events.LatestID(ctx, env.DB.Pool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		testenv.Eventually(t, "HOLD event processed while the device is offline", func() bool {
+			cursor, ok := env.App.Control.ProcessedCursor()
+			return ok && cursor >= holdEvent
+		})
+
+		replacement := env.NewFakeAgent(dev)
+		replacement.Connect()
+		replacement.WaitFor("withdrawal on the replacement channel", isWithdraw)
+
+		// Reevaluate HOLD through both the policy event and a new state report.
+		setPolicy(t, org, hold)
+		replacement.SendStateReport()
+		settle(t, org, dev, replacement)
+		if u, w := count(replacement); u != 0 || w != 1 {
+			t.Fatalf("replacement channel: %d updates, %d withdrawals, want 0 and 1", u, w)
 		}
 	})
 
