@@ -21,6 +21,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
@@ -765,8 +766,8 @@ func TestWithdrawWithMissingArtifact(t *testing.T) {
 	if err := u.Withdraw(); err != nil {
 		t.Fatalf("withdrawal of an absent artifact: %v", err)
 	}
-	if u.artifact != "" || len(u.withdrawalCleanup) != 0 {
-		t.Fatalf("absent artifact still tracked: queue %q, cleanup %v", u.artifact, u.withdrawalCleanup)
+	if u.artifact != "" || len(u.artifactCleanup) != 0 {
+		t.Fatalf("absent artifact still tracked: queue %q, cleanup %v", u.artifact, u.artifactCleanup)
 	}
 }
 
@@ -1001,6 +1002,97 @@ func TestFailedInstallRemovesTheArtifact(t *testing.T) {
 		if names := files(); len(names) != 0 {
 			t.Fatalf("attempt %d: the failed installation left %v", i, names)
 		}
+	}
+}
+
+func TestRunRetriesAbandonedArtifactCleanup(t *testing.T) {
+	for _, scenario := range []string{"failed install", "superseded update"} {
+		t.Run(scenario, func(t *testing.T) {
+			r := newRelease(t, nil)
+			busy := &atomic.Bool{}
+			busy.Store(true)
+			u, inst, _ := newUpdater(t, r, "1.0.0", busy)
+			if err := update(u, "1.1.0", false); err != nil {
+				t.Fatal(err)
+			}
+			abandoned := u.artifact
+			blockRemoval := true
+			u.removeArtifact = func(path string) error {
+				if path == abandoned && blockRemoval {
+					return os.ErrPermission
+				}
+				return os.Remove(path)
+			}
+
+			if scenario == "failed install" {
+				inst.err = errors.New("cannot replace the executable")
+				busy.Store(false)
+				if installed, err := u.TryInstall(); installed || !errors.Is(err, inst.err) {
+					t.Fatalf("install returned %v, %v, want the original install error", installed, err)
+				}
+				if state, target := u.State(); state != ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_FAILED || target != "1.1.0" {
+					t.Fatalf("state after install failure = %v, %q", state, target)
+				}
+				busy.Store(true)
+				inst.err = nil
+			}
+			if err := update(u, "1.1.0", false); err != nil {
+				t.Fatal(err)
+			}
+			current := u.artifact
+			if current == "" || current == abandoned {
+				t.Fatalf("queued artifact = %q, want a new path", current)
+			}
+
+			synctest.Test(t, func(t *testing.T) {
+				// The fake clock advances once the loop blocks on channels
+				// created inside the bubble.
+				u.wake = make(chan struct{}, 1)
+				ctx, cancel := context.WithCancel(t.Context())
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					u.Run(ctx)
+				}()
+				defer func() {
+					cancel()
+					<-done
+				}()
+				synctest.Wait()
+
+				time.Sleep(10 * time.Second)
+				synctest.Wait()
+				u.mu.Lock()
+				retained := len(u.artifactCleanup) == 1 && u.artifactCleanup[0].path == abandoned
+				blockRemoval = false
+				u.mu.Unlock()
+				if !retained {
+					t.Fatalf("failed retry did not retain %q", abandoned)
+				}
+				time.Sleep(10 * time.Second)
+				synctest.Wait()
+				u.mu.Lock()
+				remaining := len(u.artifactCleanup)
+				u.mu.Unlock()
+				if remaining != 0 {
+					t.Fatalf("successful retry left %d cleanup entries", remaining)
+				}
+			})
+
+			if _, err := os.Stat(abandoned); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("abandoned artifact still present after retry: %v", err)
+			}
+			if state, target := u.State(); state != ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_PENDING_IDLE || target != "1.1.0" || u.artifact != current {
+				t.Fatalf("retry changed the queue: state %v, target %q, artifact %q", state, target, u.artifact)
+			}
+			if data, err := os.ReadFile(current); err != nil || string(data) != string(r.artifact) {
+				t.Fatalf("current artifact is no longer readable with the verified bytes: %v", err)
+			}
+			busy.Store(false)
+			if installed, err := u.TryInstall(); !installed || err != nil {
+				t.Fatalf("install of the current artifact returned %v, %v", installed, err)
+			}
+		})
 	}
 }
 

@@ -135,9 +135,15 @@ type Options struct {
 	Logger  *slog.Logger
 }
 
+type abandonedArtifact struct {
+	path      string
+	withdrawn bool
+}
+
 // Updater runs the update flow. It is safe for concurrent use.
 type Updater struct {
-	opts Options
+	opts           Options
+	removeArtifact func(string) error
 
 	mu             sync.Mutex
 	state          ownsandv1.AgentUpdateState
@@ -152,9 +158,9 @@ type Updater struct {
 	// artifactManifest identifies the manifest that authorized the queued artifact.
 	artifactManifest store.ManifestCheckpoint
 	acceptedManifest store.ManifestCheckpoint
-	// withdrawalCleanup holds paths withdrawn from installation admission
-	// whose files still need removal. Only eligible withdrawals retry them.
-	withdrawalCleanup []string
+	// artifactCleanup holds files that no longer belong to a queued or
+	// admitted update. Each command has a unique, order-scoped path.
+	artifactCleanup []abandonedArtifact
 	// issued is the last order handed out by NextOrder; applied is the order
 	// of the newest update or withdrawal command that took effect. Commands
 	// run in their own goroutines, so the order is what lets a late older
@@ -172,7 +178,7 @@ func New(opts Options) (*Updater, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	u := &Updater{opts: opts, state: ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UP_TO_DATE, wake: make(chan struct{}, 1)}
+	u := &Updater{opts: opts, removeArtifact: os.Remove, state: ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UP_TO_DATE, wake: make(chan struct{}, 1)}
 	u.removeAbandonedArtifacts()
 	st, err := opts.Store.LoadAgent()
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -358,15 +364,22 @@ func (u *Updater) setStateFor(order uint64, s ownsandv1.AgentUpdateState, target
 	return nil
 }
 
-// clearPendingLocked drops the queued artifact and removes its downloaded
-// file. The caller holds u.mu. revokedRunning is kept: it describes the
-// running version, not the queued artifact.
+// clearPendingLocked drops the queued artifact and starts cleanup of its file.
+// The caller holds u.mu.
 func (u *Updater) clearPendingLocked() {
 	if u.artifact == "" {
 		return
 	}
-	os.Remove(filepath.Clean(u.artifact))
+	path := u.artifact
 	u.artifact = ""
+	u.cleanupArtifactLocked(path)
+}
+
+func (u *Updater) cleanupArtifactLocked(path string) {
+	if err := u.removeArtifact(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		u.opts.Logger.Warn("abandoned update artifact removal failed", "path", path, "error", err)
+		u.artifactCleanup = append(u.artifactCleanup, abandonedArtifact{path: path})
+	}
 }
 
 // recordRunningRevocation saves the verified decision under the command
@@ -595,10 +608,8 @@ func (u *Updater) queueVerified(ctx context.Context, order uint64, target string
 		return err
 	}
 	if err := ctx.Err(); err != nil {
+		u.cleanupArtifactLocked(path)
 		u.mu.Unlock()
-		if cleanupErr := os.Remove(path); cleanupErr != nil && !errors.Is(cleanupErr, fs.ErrNotExist) {
-			u.opts.Logger.Warn("canceled update artifact removal failed", "target_version", target, "order", order, "error", cleanupErr)
-		}
 		return err
 	}
 	u.artifact = path
@@ -657,28 +668,40 @@ func (u *Updater) WithdrawOrdered(order uint64) error {
 	u.applied = order
 	previous, target := u.state, u.target
 	if u.artifact != "" {
-		u.withdrawalCleanup = append(u.withdrawalCleanup, u.artifact)
+		u.artifactCleanup = append(u.artifactCleanup, abandonedArtifact{path: u.artifact, withdrawn: true})
 		u.artifact = ""
 	}
 	u.state, u.target = ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UP_TO_DATE, ""
-	err := u.removeWithdrawnArtifactsLocked()
+	err := u.retryArtifactCleanupLocked(true)
 	u.mu.Unlock()
 	if err != nil {
-		return err
+		return fmt.Errorf("update: remove withdrawn artifact: %w", err)
 	}
 	u.opts.Logger.Info("agent update withdrawn", "previous_update_state", previous.String(), "withdrawn_target_version", target)
 	return nil
 }
 
-func (u *Updater) removeWithdrawnArtifactsLocked() error {
+// An explicit withdrawal reports only failures for withdrawn artifacts.
+// The updater's periodic retry also handles the other abandoned files.
+func (u *Updater) retryArtifactCleanupLocked(withdrawnOnly bool) error {
 	var cleanupErr error
-	u.withdrawalCleanup = slices.DeleteFunc(u.withdrawalCleanup, func(path string) bool {
-		if err := os.Remove(filepath.Clean(path)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			u.opts.Logger.Warn("withdrawn update artifact removal failed", "path", path, "error", err)
+	u.artifactCleanup = slices.DeleteFunc(u.artifactCleanup, func(artifact abandonedArtifact) bool {
+		if withdrawnOnly && !artifact.withdrawn {
+			return false
+		}
+		if err := u.removeArtifact(artifact.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			message := "agent update artifact cleanup retry failed"
+			if withdrawnOnly {
+				message = "withdrawn update artifact removal failed"
+			}
+			u.opts.Logger.Warn(message, "path", artifact.path, "error", err)
 			if cleanupErr == nil {
-				cleanupErr = fmt.Errorf("update: remove withdrawn artifact: %w", err)
+				cleanupErr = err
 			}
 			return false
+		}
+		if !withdrawnOnly {
+			u.opts.Logger.Info("agent update artifact cleanup completed", "path", artifact.path)
 		}
 		return true
 	})
@@ -856,10 +879,10 @@ func (u *Updater) tryInstall(ctx context.Context) (bool, error) {
 // finishInstall signals completion after the installer, its state writes and
 // its artifact cleanup have finished.
 func (u *Updater) finishInstall(target, artifact string, installed bool) {
-	os.Remove(filepath.Clean(artifact))
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	defer close(u.installDone)
+	u.cleanupArtifactLocked(artifact)
 	if installed {
 		if u.removing {
 			u.opts.Logger.Info("agent update installed during device removal", "target_version", target)
@@ -892,7 +915,8 @@ func (u *Updater) setInstallFailureLocked() {
 	}
 }
 
-// Run tries the installation every 10 seconds and after each create.
+// Run retries artifact cleanup every 10 seconds and checks for an update
+// to install on the same tick and after each create.
 func (u *Updater) Run(ctx context.Context) {
 	t := time.NewTicker(10 * time.Second)
 	defer t.Stop()
@@ -901,6 +925,9 @@ func (u *Updater) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			u.mu.Lock()
+			u.retryArtifactCleanupLocked(false)
+			u.mu.Unlock()
 		case <-u.wake:
 		}
 		if _, err := u.tryInstall(ctx); err != nil {
