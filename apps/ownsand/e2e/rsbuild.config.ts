@@ -28,6 +28,7 @@ export default mergeRsbuildConfig(consoleConfig, {
   source: {
     entry: {
       index: "./src/index.tsx",
+      "action-sign-in": "./e2e/action-sign-in-fixture.tsx",
       "auth-storage": "./e2e/auth-storage-fixture.tsx",
       "display-name": "./e2e/display-name-fixture.ts",
       "device-limits": "./e2e/device-limits-fixture.ts",

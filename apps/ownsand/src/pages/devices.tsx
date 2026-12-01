@@ -37,7 +37,7 @@ import {
   RefreshFailedNotice,
   TableRegion,
   showsFullError,
-  toastError,
+  useActionSignInNotice,
 } from "../components/ui.tsx";
 import { useDevices } from "../devices.ts";
 import {
@@ -203,6 +203,7 @@ interface DeviceLimitsDraft {
  */
 export function DevicePage({ deviceId }: { deviceId: string }) {
   const { organizationId, role } = useOrg();
+  const { signInError, reportActionError } = useActionSignInNotice();
   const i18n = useI18n();
   const { t, lang, rich } = i18n;
   const { navigate } = useRouter();
@@ -342,7 +343,7 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
       toast.success(t("device.limitsSaved"));
     } catch (error) {
       // The draft stays as the user left it and the form is usable again.
-      toastError(error, i18n);
+      reportActionError(error);
     } finally {
       saving.current = false;
     }
@@ -355,6 +356,7 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
         title={d.name || t("device.title")}
         description={<DeviceStateBadge state={d.state} />}
       />
+      {signInError ? <ErrorNotice error={signInError} /> : null}
       <dl className="details">
         <Detail term={t("device.details.platform")}>
           {platformText(d, i18n)}

@@ -28,7 +28,7 @@ import {
   ShortId,
   isTerminalError,
   shortIdText,
-  toastError,
+  useActionSignInNotice,
 } from "../components/ui.tsx";
 import { formatBytes, formatTime, labels } from "../format.ts";
 import { useI18n } from "../i18n.ts";
@@ -44,6 +44,7 @@ import { enumText, type MessageKey } from "../text.ts";
 /** Route `snapshots`: snapshots, their export, and templates. */
 export function SnapshotsPage() {
   const { organizationId } = useOrg();
+  const { signInError, reportActionError } = useActionSignInNotice();
   const i18n = useI18n();
   const { t, lang } = i18n;
   const queryClient = useQueryClient();
@@ -135,6 +136,7 @@ export function SnapshotsPage() {
         title={t("snapshots.title")}
         description={t("snapshots.description")}
       />
+      {signInError ? <ErrorNotice error={signInError} /> : null}
       <QueryBoundary
         query={snapshots.boundary}
         loading={t("snapshots.loading")}
@@ -212,7 +214,7 @@ export function SnapshotsPage() {
                               });
                               toast.success(t("snapshots.exportStarted"));
                             } catch (error) {
-                              toastError(error, i18n);
+                              reportActionError(error);
                             }
                           }}
                         >

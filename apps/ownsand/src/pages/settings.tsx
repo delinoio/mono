@@ -32,11 +32,12 @@ import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
   Detail,
+  ErrorNotice,
   ListNoun,
   MorePagesNotice,
   PageHeader,
   QueryBoundary,
-  toastError,
+  useActionSignInNotice,
   isTerminalError,
 } from "../components/ui.tsx";
 import { formatTime, labels } from "../format.ts";
@@ -84,6 +85,7 @@ export function SettingsPage() {
 
 function AgentPolicy() {
   const { organizationId, role } = useOrg();
+  const { signInError, reportActionError } = useActionSignInNotice();
   const i18n = useI18n();
   const { t, lang } = i18n;
   const queryClient = useQueryClient();
@@ -145,7 +147,7 @@ function AgentPolicy() {
       toast.success(t("agentPolicy.saved"));
     } catch (error) {
       // The draft stays as the user left it and the form is usable again.
-      toastError(error, i18n);
+      reportActionError(error);
     } finally {
       saving.current = false;
     }
@@ -155,6 +157,7 @@ function AgentPolicy() {
     <section className="section" aria-labelledby="policy-title">
       <h2 id="policy-title">{t("agentPolicy.title")}</h2>
       <p className="muted">{t("agentPolicy.description")}</p>
+      {signInError ? <ErrorNotice error={signInError} /> : null}
       <QueryBoundary query={policy} loading={t("agentPolicy.loading")}>
         {() => (
           <form className="form" onSubmit={save}>

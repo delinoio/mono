@@ -64,6 +64,8 @@ const transport: typeof mock = {
   },
 };
 
+let signInAttempts = 0;
+
 class InvitationLogtoClient extends FakeLogtoClient {
   override isAuthenticated = async () => endedSession || heldAcceptance;
   override isSignInRedirected = async () =>
@@ -73,6 +75,7 @@ class InvitationLogtoClient extends FakeLogtoClient {
   };
   override getIdTokenClaims = async () => ({ sub: MOCK_USER });
   override signIn = async (redirectUri: string) => {
+    document.documentElement.dataset.signInAttempts = String(++signInAttempts);
     const outcome = await new Promise<SignInOutcome>((resolve) => {
       window.addEventListener(
         "ownsand-e2e-finish-sign-in",
