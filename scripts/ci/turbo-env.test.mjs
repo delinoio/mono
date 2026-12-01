@@ -98,6 +98,7 @@ const expectedPassThroughEnv = {
     "R2_BUCKET",
     "R2_ENDPOINT",
     "R2_SECRET_ACCESS_KEY",
+    "RELAY_ORIGIN",
     "RUN_MIGRATIONS",
     "SNAPSHOT_PART_SIZE_BYTES",
     "STUN_ADDR",
@@ -411,6 +412,11 @@ test("removing a pass-through entry fails and names the dev task", async (t) => 
       path: "servers/accounts-api/turbo.json",
       entry: "LOG_LEVEL",
       taskId: "accounts-api#dev",
+    },
+    {
+      path: "servers/ownsand-api/turbo.json",
+      entry: "RELAY_ORIGIN",
+      taskId: "ownsand-api#dev",
     },
     {
       path: "apps/delino-accounts/turbo.json",
