@@ -3,11 +3,69 @@
 package github
 
 import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 )
+
+func TestInstallCommandUnixCacheFileTypes(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix cache test requires /bin/sh")
+	}
+	for _, tc := range []struct {
+		name        string
+		directory   string
+		nonExecFile string
+		wantExit    int
+	}{
+		{name: "cached"},
+		{name: "launcher-directory", directory: "run.sh", wantExit: 17},
+		{name: "listener-directory", directory: "bin/Runner.Listener", wantExit: 17},
+		{name: "launcher-not-executable", nonExecFile: "run.sh", wantExit: 17},
+		{name: "listener-not-executable", nonExecFile: "bin/Runner.Listener", wantExit: 17},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.Mkdir(filepath.Join(dir, "bin"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"run.sh", "bin/Runner.Listener"} {
+				path := filepath.Join(dir, name)
+				if name == tc.directory {
+					if err := os.Mkdir(path, 0o700); err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				mode := os.FileMode(0o700)
+				if name == tc.nonExecFile {
+					mode = 0o600
+				}
+				if err := os.WriteFile(path, nil, mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			install := InstallCommand(sandrunv1.GuestOs_GUEST_OS_LINUX)
+			// Stop before downloading if the installer rejects the cache.
+			script := "curl() { return 17; }\n" + strings.Replace(install[2], "dir="+unixRunnerDir, `dir="$SANDRUN_TEST_RUNNER_DIR"`, 1)
+			cmd := exec.CommandContext(t.Context(), install[0], install[1], script)
+			cmd.Env = append(os.Environ(), "SANDRUN_TEST_RUNNER_DIR="+dir)
+			out, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			if tc.wantExit == 0 && err == nil || errors.As(err, &exit) && exit.ExitCode() == tc.wantExit {
+				return
+			}
+			t.Fatalf("installer error = %v, want exit %d\n%s", err, tc.wantExit, out)
+		})
+	}
+}
 
 // TestRunnerChecksums fails when Renovate (or a person) changes the pinned
 // runner version without the checksums of the new release archives.
