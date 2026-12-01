@@ -155,6 +155,7 @@ export async function* execDevSession(
     return;
   }
   const clock = options.clock ?? systemClock;
+  const monotonicNow = () => clock.monotonicNow?.() ?? clock.now();
   const ids = options.ids ?? new UuidV7Generator(() => clock.now());
   const execId = input.execId ?? ids.next();
   let stdoutOffset = 0n;
@@ -162,7 +163,7 @@ export async function* execDevSession(
   let started = false;
   let anyEvent = false;
   let terminalDelivered = false;
-  let execError: unknown;
+  let execFailure: { cause: unknown } | undefined;
   let failures = 0;
   const consumerThrow = Symbol("consumer throw");
   let consumerError: unknown;
@@ -270,7 +271,7 @@ export async function* execDevSession(
                 : execTimeoutFromMs(input.timeoutMs),
           }
         : undefined;
-    let cause: unknown;
+    let failure: { cause: unknown } | undefined;
     let progressed = false;
     let idleSince: number | undefined;
     let yieldingToConsumer = false;
@@ -301,7 +302,7 @@ export async function* execDevSession(
           (event?.case === "keepalive" ||
             (event?.case === "started" && started))
         ) {
-          idleSince = clock.now();
+          idleSince = monotonicNow();
         }
         if (event?.case === undefined || event.case === "keepalive") {
           continue;
@@ -345,28 +346,28 @@ export async function* execDevSession(
       if (
         attempt > 0 &&
         !anyEvent &&
-        execError !== undefined &&
+        execFailure !== undefined &&
         error instanceof ConnectError &&
         error.code === Code.NotFound
       ) {
-        throw execError;
+        throw execFailure.cause;
       }
       if (!isRetryableStreamError(error)) {
         throw error;
       }
+      failure = { cause: error };
       if (attempt === 0 && !anyEvent) {
-        execError = error;
+        execFailure = failure;
       }
-      cause = error;
     }
     if (signal?.aborted) {
       return;
     }
     if (
-      cause === undefined &&
+      failure === undefined &&
       (progressed ||
         (idleSince !== undefined &&
-          clock.now() - idleSince >= HEALTHY_IDLE_STREAM_MS))
+          monotonicNow() - idleSince >= HEALTHY_IDLE_STREAM_MS))
     ) {
       failures = 0;
     } else {
@@ -387,7 +388,7 @@ export async function* execDevSession(
       kind: ExecEventKind.Reattached,
       stdoutOffset,
       stderrOffset,
-      cause,
+      cause: failure?.cause,
     };
   }
 }

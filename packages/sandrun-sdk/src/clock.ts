@@ -4,6 +4,8 @@
 export interface Clock {
   /** Wall-clock time in Unix milliseconds. */
   now(): number;
+  /** Monotonic time in milliseconds for elapsed measurements. Defaults to now(). */
+  monotonicNow?(): number;
   /**
    * Waits for the given time. It rejects with the abort reason when the
    * signal aborts first.
@@ -13,6 +15,7 @@ export interface Clock {
 
 export const systemClock: Clock = {
   now: () => Date.now(),
+  monotonicNow: () => performance.now(),
   sleep: (ms, signal) =>
     new Promise<void>((resolve, reject) => {
       if (signal?.aborted) {
