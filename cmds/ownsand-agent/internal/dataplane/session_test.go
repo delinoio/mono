@@ -901,6 +901,60 @@ func TestOfferContextCanceledDuringGathering(t *testing.T) {
 	}
 }
 
+type cancelAfterGatherChannel struct {
+	*fakeChannel
+	selecting     <-chan struct{}
+	cancel        context.CancelFunc
+	selectingSeen bool
+}
+
+func (c *cancelAfterGatherChannel) Done() <-chan struct{} {
+	select {
+	case <-c.selecting:
+		// The first call evaluates the gathering select. The next call
+		// checks channel loss after that select chose gathering completion.
+		if c.selectingSeen {
+			c.cancel()
+		}
+		c.selectingSeen = true
+	default:
+	}
+	return c.fakeChannel.Done()
+}
+
+func TestOfferContextCanceledAfterGathering(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	dp := newPlane(w, Timing{})
+	ch := newChannel(1)
+	dp.ChannelOpened(ch)
+	caller, sdp := newCaller(t, DataChannelLabel)
+	id := newID(t)
+	offer := &ownsandv1.SignalingOffer{SessionId: id, SandboxId: w.sandbox, Sdp: sdp, ExpiresIn: durationpb.New(time.Hour)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	selecting, resume := make(chan struct{}), make(chan struct{})
+	close(resume)
+
+	answer := dp.Offer(
+		&gatheringOfferContext{Context: ctx, selecting: selecting, resume: resume},
+		&cancelAfterGatherChannel{fakeChannel: ch, selecting: selecting, cancel: cancel},
+		offer,
+	)
+	if ctx.Err() != context.Canceled {
+		t.Fatal("offer context was not canceled after gathering")
+	}
+	if answer.GetSessionId() != id || answer.GetSdp() != "" ||
+		answer.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT ||
+		answer.GetError().GetMessage() != "offer could not be answered: candidate gathering" {
+		t.Fatalf("answer code %v, message %q, SDP length %d, session %q; want the canceled gathering error for %q",
+			answer.GetError().GetCode(), answer.GetError().GetMessage(), len(answer.GetSdp()), answer.GetSessionId(), id)
+	}
+	// Reusing the same session ID on the same channel tests that teardown
+	// released the slot and that a live offer can still open a data channel.
+	caller.accept(dp.Offer(context.Background(), ch, offer))
+}
+
 // A channel that closed before the offer started cancels it before it
 // gathers.
 func TestOfferOnClosedChannel(t *testing.T) {

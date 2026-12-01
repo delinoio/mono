@@ -293,6 +293,10 @@ func (d *DataPlane) Offer(ctx context.Context, ch agent.Channel, offer *ownsandv
 	if remaining <= 0 {
 		return expired()
 	}
+	// Gathering can complete as the offer context is canceled.
+	if gatherErr == nil {
+		gatherErr = ctx.Err()
+	}
 	if gatherErr != nil {
 		return fail("candidate gathering", gatherErr)
 	}
