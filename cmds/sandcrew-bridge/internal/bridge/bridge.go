@@ -596,9 +596,13 @@ func (b *Bridge) emitConfigOptionsLocked() {
 	b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_ConfigOptions{ConfigOptions: &sandcrewv1.ConfigOptions{Options: options}}})
 }
 
-// processInbox applies every inbox file in input_id order.
+func (b *Bridge) inputAdmissionClosed() bool {
+	return b.failed() || b.agent.InputClosed() || b.ctx.Err() != nil
+}
+
+// processInbox applies pending inbox files in input_id order.
 func (b *Bridge) processInbox() {
-	if b.agent.InputClosed() {
+	if b.inputAdmissionClosed() {
 		return
 	}
 	items, err := b.inbox.List()
@@ -607,7 +611,7 @@ func (b *Bridge) processInbox() {
 		return
 	}
 	for _, item := range items {
-		if b.failed() || b.agent.InputClosed() {
+		if b.inputAdmissionClosed() {
 			return
 		}
 		if b.log.HasInput(item.InputID) {
@@ -616,12 +620,17 @@ func (b *Bridge) processInbox() {
 			b.remove(item)
 			continue
 		}
-		item = inbox.Read(item)
-		if item.Err != nil {
-			b.logger.Warn("malformed input", "input_id", item.InputID, "error", item.Err)
+		input, err := inbox.Read(item)
+		switch {
+		case err == nil:
+			b.apply(input)
+		case errors.Is(err, inbox.ErrMalformed):
+			b.logger.Warn("malformed input", "input_id", item.InputID, "error", err)
 			b.reject(item.InputID, sandcrewv1.InputRejectionReason_INPUT_REJECTION_REASON_MALFORMED)
-		} else {
-			b.apply(item.Input)
+		default:
+			b.logger.Warn("inbox read failed; will retry", "input_id", item.InputID, "error", err)
+			// Keep later files pending to preserve input_id order.
+			return
 		}
 		if b.failed() {
 			// The acceptance or rejection may be missing from the log. The
@@ -630,8 +639,8 @@ func (b *Bridge) processInbox() {
 			b.logger.Warn("keeping the inbox file after an event log failure", "input_id", item.InputID)
 			return
 		}
-		// Keep an input when the connection closed before its acceptance.
-		if b.agent.InputClosed() && !b.log.HasInput(item.InputID) {
+		// Shutdown or transport failure can prevent admission after the read.
+		if !b.log.HasInput(item.InputID) {
 			return
 		}
 		b.remove(item)
@@ -647,21 +656,25 @@ func (b *Bridge) remove(item inbox.Item) {
 func (b *Bridge) accept(id string) bool {
 	b.inputMu.Lock()
 	defer b.inputMu.Unlock()
-	if b.agent.InputClosed() {
+	if b.inputAdmissionClosed() {
+		return false
+	}
+	if !b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_InputAccepted{InputAccepted: &sandcrewv1.InputAccepted{InputId: id}}}) {
 		return false
 	}
 	b.logger.Info("input accepted", "input_id", id)
-	return b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_InputAccepted{InputAccepted: &sandcrewv1.InputAccepted{InputId: id}}})
+	return true
 }
 
 func (b *Bridge) reject(id string, reason sandcrewv1.InputRejectionReason) {
 	b.inputMu.Lock()
 	defer b.inputMu.Unlock()
-	if b.agent.InputClosed() {
+	if b.inputAdmissionClosed() {
 		return
 	}
-	b.logger.Info("input rejected", "input_id", id, "reason", reason.String())
-	b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_InputRejected{InputRejected: &sandcrewv1.InputRejected{InputId: id, Reason: reason}}})
+	if b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_InputRejected{InputRejected: &sandcrewv1.InputRejected{InputId: id, Reason: reason}}}) {
+		b.logger.Info("input rejected", "input_id", id, "reason", reason.String())
+	}
 }
 
 // apply validates one input, writes input_accepted or input_rejected and

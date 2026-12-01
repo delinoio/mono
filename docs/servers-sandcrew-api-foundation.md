@@ -167,7 +167,7 @@ End reasons:
 ### Input delivery
 
 - Each input RPC creates a `BridgeInput` with a new `input_id` and stores it in `pending_inputs` in the same transaction as its idempotency record (`client_message_id`, kept 24 hours; a repeated ID returns the first result).
-- The lease holder writes pending inputs of a session in creation order with `WriteDevSessionFile` into the inbox, one file per input, while the session is `RUNNING` or `WAITING_FOR_INPUT`. An input stays pending until the bridge reports `input_accepted` or `input_rejected` for its `input_id`. A write that fails is retried with the same file name, so the bridge sees each input at most once.
+- The lease holder writes pending inputs of a session in creation order with `WriteDevSessionFile` into the inbox, one file per input, while the session is `RUNNING` or `WAITING_FOR_INPUT`. An input stays pending until the bridge reports `input_accepted` or `input_rejected` for its `input_id`. The bridge keeps files it cannot read and unhandled files at shutdown pending without emitting either event. A write that fails is retried with the same file name, so the bridge sees each input at most once.
 - `CancelTurn`, `SetSessionMode` and `SetSessionConfigOption` on a paused session fail with `failed_precondition`: they apply only to a running agent. `AnswerPermission` checks that the permission request is still pending in the transcript.
 
 ### Collector
