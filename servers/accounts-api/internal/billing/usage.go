@@ -107,7 +107,8 @@ func attribute(ctx context.Context, q db.Querier, r UsageReport) (attribution, b
 // an earlier link attributed). The lock is held until tx ends.
 //
 // Lock order: a transaction that takes a billing account lock takes it
-// first and this lock second: a new link and an attributed report both do.
+// first and this lock second. A new link, an attributed report, and an
+// organization billing read all use this order.
 // The unattributed report path takes only this lock and no billing account
 // lock, and an unlink takes only the billing account lock, so no two
 // orders form a cycle. An unattributed report that finds a link after it
@@ -333,11 +334,11 @@ type MeterUsage struct {
 	Amount   int64
 }
 
-// OrganizationMonthUsage returns the usage of every report of the
+// organizationMonthUsage returns the usage of every report of the
 // organization (charged to any billing account or unattributed) in windows
-// that start in [from, to), by meter.
-func OrganizationMonthUsage(ctx context.Context, q db.Querier, service, organizationID string, from, to time.Time) (map[string]MeterUsage, error) {
-	rows, err := q.Query(ctx, `SELECT meter, `+saturatedSum("quantity")+`, `+saturatedSum("amount_usd_micros")+`
+// that start in [from, to), by meter. The caller holds the organization lock.
+func organizationMonthUsage(ctx context.Context, tx pgx.Tx, service, organizationID string, from, to time.Time) (map[string]MeterUsage, error) {
+	rows, err := tx.Query(ctx, `SELECT meter, `+saturatedSum("quantity")+`, `+saturatedSum("amount_usd_micros")+`
 		FROM usage_reports WHERE service = $1 AND organization_id = $2 AND window_start >= $3 AND window_start < $4
 		GROUP BY meter`, service, organizationID, from, to)
 	if err != nil {

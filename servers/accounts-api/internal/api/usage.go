@@ -530,21 +530,16 @@ func (h *UsageHandler) GetOrganizationBilling(ctx context.Context, req *connect.
 	if !ok {
 		return nil, notFound("the organization has no link")
 	}
-	monthStart := billing.MonthStart(snapshot.Time)
-	usage, err := billing.OrganizationMonthUsage(ctx, h.db.Pool, service, orgID, monthStart, monthStart.AddDate(0, 1, 0))
-	if err != nil {
-		return nil, h.internal(ctx, "get_organization_billing", err)
-	}
 	resp := &accountsv1.GetOrganizationBillingResponse{
 		BillingAccountId:   snapshot.Status.BillingAccountID,
 		BillingAccountName: snapshot.AccountName,
 		BalanceUsdMicros:   snapshot.Balance,
 		Status:             snapshot.Status.Proto(),
-		MonthStart:         timestamppb.New(monthStart),
+		MonthStart:         timestamppb.New(snapshot.MonthStart),
 	}
 	for _, meter := range billing.ServiceMeters(req.Msg.GetService()) {
 		key, _, _ := billing.MeterKey(meter)
-		u := usage[key]
+		u := snapshot.Usage[key]
 		resp.MeterUsages = append(resp.MeterUsages, &accountsv1.MeterUsage{Meter: meter, Quantity: u.Quantity, AmountUsdMicros: u.Amount})
 	}
 	return connect.NewResponse(resp), nil

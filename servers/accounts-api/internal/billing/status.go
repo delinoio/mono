@@ -527,18 +527,19 @@ func (s *Service) dueAccounts(statuses []OrganizationStatus) []string {
 	return out
 }
 
-// OrganizationBillingSnapshot holds the account name, usable balance and
-// persisted link status at the billing decision time.
+// OrganizationBillingSnapshot holds the account name, usable balance,
+// persisted link status, and organization usage for the current UTC month.
 type OrganizationBillingSnapshot struct {
 	AccountName string
 	Balance     int64
 	Status      OrganizationStatus
-	Time        time.Time
+	MonthStart  time.Time
+	Usage       map[string]MeterUsage
 }
 
-// ReadOrganizationBilling reads the current link and its billing account
-// under the account lock. It records due standing changes and suspensions
-// before returning the status.
+// ReadOrganizationBilling reads the account, current link status and monthly
+// organization usage under the billing account and organization locks. It
+// records due standing changes and suspensions in the same transaction.
 func (s *Service) ReadOrganizationBilling(ctx context.Context, service, organizationID string) (OrganizationBillingSnapshot, bool, error) {
 	for {
 		var snapshot OrganizationBillingSnapshot
@@ -564,6 +565,11 @@ func (s *Service) ReadOrganizationBilling(ctx context.Context, service, organiza
 				return nil
 			}
 
+			// The rollup also includes reports that do not lock this account.
+			// Hold the organization lock through the read to cover those reports.
+			if err := LockOrganization(ctx, tx, service, organizationID); err != nil {
+				return err
+			}
 			now := s.timestamp()
 			balance, _, err := Balance(ctx, tx, account.ID, now)
 			if err != nil {
@@ -584,7 +590,18 @@ func (s *Service) ReadOrganizationBilling(ctx context.Context, service, organiza
 					return err
 				}
 			}
-			snapshot = OrganizationBillingSnapshot{AccountName: account.Name, Balance: balance, Status: status, Time: now}
+			monthStart := MonthStart(now)
+			usage, err := organizationMonthUsage(ctx, tx, service, organizationID, monthStart, monthStart.AddDate(0, 1, 0))
+			if err != nil {
+				return err
+			}
+			snapshot = OrganizationBillingSnapshot{
+				AccountName: account.Name,
+				Balance:     balance,
+				Status:      status,
+				MonthStart:  monthStart,
+				Usage:       usage,
+			}
 			found = true
 			return nil
 		})
