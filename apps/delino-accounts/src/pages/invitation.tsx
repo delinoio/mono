@@ -2,7 +2,7 @@
 import { useMutation } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "delino-ui/button";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { refreshBillingAccounts } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { Page } from "../components/shell.tsx";
@@ -40,22 +40,19 @@ export function InvitationPage({ configured }: { configured: boolean }) {
   });
   // Track the latest token even if another hashchange runs before React renders.
   const activeToken = useRef(token);
+  const [pendingTokens, setPendingTokens] = useState<string[]>([]);
+  const [acceptError, setAcceptError] = useState<unknown>();
   const [needsRecovery, setNeedsRecovery] = useState(false);
-  const accept = useMutation(BillingAccountService.method.acceptInvitation);
-  const resetAccept = accept.reset;
+  const { mutateAsync } = useMutation(
+    BillingAccountService.method.acceptInvitation,
+  );
   const signingIn = useRef(false);
-  // A different token or a page unmount invalidates the current attempt.
-  // This keeps a late success from navigating away from the current page.
-  const currentAttempt = useRef(0);
-  // Keys the accept button by invitation attempt. The button keeps its
-  // pending state until the click promise of the request that it sent
-  // settles, so a replacement link remounts it. Without that, the button of
-  // the new link would stay pending behind the request of the earlier link.
-  const [attempt, setAttempt] = useState(0);
+  const mounted = useRef(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    mounted.current = true;
     return () => {
-      currentAttempt.current += 1;
+      mounted.current = false;
     };
   }, []);
 
@@ -76,15 +73,59 @@ export function InvitationPage({ configured }: { configured: boolean }) {
       if (next === activeToken.current) return;
 
       activeToken.current = next;
-      currentAttempt.current += 1;
-      resetAccept();
-      setAttempt((n) => n + 1);
       setToken(next);
+      setAcceptError(undefined);
       setNeedsRecovery(false);
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, [resetAccept]);
+  }, []);
+
+  async function acceptInvitation(invitationToken: string) {
+    setPendingTokens((tokens) => [...tokens, invitationToken]);
+    setAcceptError(undefined);
+    const result = await mutateAsync({ invitationToken }).then(
+      (response) => ({ response }),
+      (error: unknown) => ({ error }),
+    );
+    if ("response" in result) {
+      // A successful request changes membership even after the user leaves.
+      void refreshBillingAccounts(
+        queryClient,
+        BillingAccountService.method.listBillingAccounts,
+      ).catch(() => undefined);
+    }
+    if (!mounted.current) return;
+    setPendingTokens((tokens) =>
+      tokens.filter((pendingToken) => pendingToken !== invitationToken),
+    );
+
+    // The address can change before React unmounts or hashchange runs.
+    // Leave a replacement fragment and its token for the listener.
+    const { pathname, hash } = window.location;
+    const addressToken = tokenFromFragment(hash);
+    if (
+      activeToken.current !== invitationToken ||
+      parseRoute(pathname).id !== RouteId.BillingInvitation ||
+      (addressToken !== undefined && addressToken !== invitationToken)
+    ) {
+      return;
+    }
+    pendingInvitation.clear();
+    if ("error" in result) {
+      setAcceptError(() => result.error);
+      return;
+    }
+    const billingAccountId =
+      result.response.billingAccount?.billingAccountId.trim();
+    if (!billingAccountId) {
+      setNeedsRecovery(true);
+      return;
+    }
+    navigate(routePath({ id: RouteId.BillingAccount, billingAccountId }), {
+      replace: true,
+    });
+  }
 
   if (token === undefined) {
     return (
@@ -146,61 +187,25 @@ export function InvitationPage({ configured }: { configured: boolean }) {
     );
   }
 
+  const isPending = pendingTokens.includes(token);
   return (
     <Page narrow>
       <PageHeader
         title={t("invitation.join.title")}
         description={t("invitation.join.description")}
       />
-      {accept.error ? (
-        <ErrorNotice error={accept.error} onSignIn={() => signIn(token)} />
+      {acceptError ? (
+        <ErrorNotice error={acceptError} onSignIn={() => signIn(token)} />
       ) : null}
       <div className="actions">
         <Button
-          key={attempt}
+          key={token}
+          disabled={isPending}
+          focusableWhenDisabled
+          aria-busy={isPending || undefined}
+          data-pending={isPending ? "" : undefined}
           pendingAnnouncement={t("common.loading")}
-          onClick={async () => {
-            const clicked = currentAttempt.current;
-            const response = await accept
-              .mutateAsync({ invitationToken: token })
-              .catch(() => undefined);
-            if (response !== undefined) {
-              // A successful request changes membership even after the user leaves.
-              void refreshBillingAccounts(
-                queryClient,
-                BillingAccountService.method.listBillingAccounts,
-              ).catch(() => undefined);
-            }
-
-            // The address can change before React unmounts or hashchange runs.
-            // Leave a replacement fragment and its token for the listener.
-            const { pathname, hash } = window.location;
-            const addressToken = tokenFromFragment(hash);
-            if (
-              clicked !== currentAttempt.current ||
-              parseRoute(pathname).id !== RouteId.BillingInvitation ||
-              (addressToken !== undefined && addressToken !== token)
-            ) {
-              return;
-            }
-            pendingInvitation.clear();
-            if (response === undefined) {
-              // The error notice offers recovery. Keep the in-memory token for retry.
-              return;
-            }
-            const billingAccountId =
-              response.billingAccount?.billingAccountId.trim();
-            if (!billingAccountId) {
-              setNeedsRecovery(true);
-              return;
-            }
-            navigate(
-              routePath({ id: RouteId.BillingAccount, billingAccountId }),
-              {
-                replace: true,
-              },
-            );
-          }}
+          onClick={() => acceptInvitation(token)}
         >
           {t("invitation.accept")}
         </Button>

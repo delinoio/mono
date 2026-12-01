@@ -336,6 +336,48 @@ describe("billing invitation sign-in", () => {
 });
 
 describe("billing invitation acceptance", () => {
+  test("keeps the first acceptance pending after switching away and back", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await seedFixtureSession(browser, app.baseUrl);
+    const fixture = await captureAcceptances(browser, { holdFirst: true });
+    const accept = screen.getByRole("button", "Accept invitation");
+    try {
+      await app.open(`${INVITATION_PATH}#token=${FIRST_TOKEN}`);
+      await accept.click();
+      await fixture.firstStarted;
+      await expect(accept).toBeDisabled();
+
+      await openInvitationLink(browser, REPLACEMENT_TOKEN);
+      await expect(accept).toBeEnabled();
+      await openInvitationLink(browser, FIRST_TOKEN);
+      await app.screenshot("first-invitation-reopened-after-replacement");
+      await expect(accept).toBeDisabled();
+      await expect(accept).toHaveAttribute("aria-busy", "true");
+      await browser.evaluate(() => {
+        document
+          .querySelector<HTMLButtonElement>("main .actions button")
+          ?.click();
+        return null;
+      });
+      expect(fixture.accepted).toEqual([FIRST_TOKEN]);
+
+      fixture.releaseFirst();
+      await expect(
+        screen.getByRole("heading", ACCOUNT.name, { level: 1 }),
+      ).toBeVisible();
+      expect(await browser.evaluate(() => location.pathname)).toBe(
+        `/billing/${ACCOUNT.billingAccountId}`,
+      );
+      expect(fixture.accepted).toEqual([FIRST_TOKEN]);
+      await app.screenshot("reopened-invitation-accepted-account");
+    } finally {
+      fixture.releaseFirst();
+    }
+  });
+
   test("keeps acceptance pending when the same invitation reopens", async ({
     app,
     browser,
