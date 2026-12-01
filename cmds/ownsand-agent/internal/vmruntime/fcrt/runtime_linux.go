@@ -626,20 +626,26 @@ func (r *Runtime) waitGuest(ctx context.Context, v *vm) error {
 	return waitGuestResult(done, v.exited)
 }
 
+var errFirecrackerExitedDuringBoot = errors.New("fcrt: firecracker exited during boot")
+
 func waitGuestResult(ready <-chan error, exited <-chan struct{}) error {
 	select {
 	case err := <-ready:
 		if err != nil {
 			return fmt.Errorf("fcrt: guest helper not ready: %w", err)
 		}
-		select {
-		case <-exited:
-			return errors.New("fcrt: firecracker exited during boot")
-		default:
-			return nil
-		}
+		return checkGuestExit(exited)
 	case <-exited:
-		return errors.New("fcrt: firecracker exited during boot")
+		return errFirecrackerExitedDuringBoot
+	}
+}
+
+func checkGuestExit(exited <-chan struct{}) error {
+	select {
+	case <-exited:
+		return errFirecrackerExitedDuringBoot
+	default:
+		return nil
 	}
 }
 
