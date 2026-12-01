@@ -36,16 +36,14 @@ const FallbackPollInterval = 2 * time.Second
 
 const fileSuffix = ".json"
 
+// ErrMalformed marks content that was read and failed validation.
+var ErrMalformed = errors.New("malformed inbox file")
+
 // Item is one inbox file.
 type Item struct {
 	// InputID is the file name without ".json".
 	InputID string
 	Path    string
-	// Input is the parsed input, or nil when Err is set.
-	Input *sandcrewv1.BridgeInput
-	// Err is set when the file is too large or does not parse, or when
-	// its input_id differs from the file name.
-	Err error
 }
 
 // Inbox is the inbox directory.
@@ -157,36 +155,31 @@ func (i *Inbox) List() ([]Item, error) {
 	return items, nil
 }
 
-// Read parses the file of item.
-func Read(item Item) Item {
+// Read parses the file of item. Validation errors wrap ErrMalformed.
+func Read(item Item) (*sandcrewv1.BridgeInput, error) {
 	f, err := os.Open(item.Path)
 	if err != nil {
-		item.Err = err
-		return item
+		return nil, err
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, MaxFileSize+1))
 	if err != nil {
-		item.Err = err
-		return item
+		return nil, err
 	}
 	if len(data) > MaxFileSize {
-		item.Err = fmt.Errorf("inbox: file is larger than %d bytes", MaxFileSize)
-		return item
+		return nil, fmt.Errorf("%w: file is larger than %d bytes", ErrMalformed, MaxFileSize)
 	}
 	var input sandcrewv1.BridgeInput
 	// Unknown fields are discarded, so an input case of a later protocol
 	// minor version parses without a case and is rejected as UNSUPPORTED.
 	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(data, &input); err != nil {
-		item.Err = fmt.Errorf("inbox: parse: %w", err)
-		return item
+		// The parser error can contain text from the file.
+		return nil, fmt.Errorf("%w: invalid protobuf JSON", ErrMalformed)
 	}
 	if input.GetInputId() != item.InputID {
-		item.Err = errors.New("inbox: input_id differs from the file name")
-		return item
+		return nil, fmt.Errorf("%w: input_id differs from the file name", ErrMalformed)
 	}
-	item.Input = &input
-	return item
+	return &input, nil
 }
 
 // Remove deletes the file of item. A missing file is not an error.

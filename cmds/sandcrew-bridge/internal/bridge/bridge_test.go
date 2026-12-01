@@ -1023,12 +1023,20 @@ func TestBridgeAnswersPermissionsWhenTheAgentHasNoModes(t *testing.T) {
 
 func TestInputsAreDeliveredAtMostOnce(t *testing.T) {
 	h := newHarness(t)
+	var logs syncBuffer
+	h.cfg.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
 	h.run()
 	idle := h.waitIdle()
 
+	const marker = "synthetic-inbox-parse-marker"
 	malformed, _ := uuidv7.NewString()
-	h.writeRaw(malformed+".json", []byte("{not json"))
+	h.writeRaw(malformed+".json", []byte(`{"prompt":"`+marker+`"}`))
 	h.waitRejected(idle, malformed, sandcrewv1.InputRejectionReason_INPUT_REJECTION_REASON_MALFORMED)
+	diagnostics := logs.String()
+	if strings.Contains(diagnostics, marker) || !strings.Contains(diagnostics, malformed) ||
+		!strings.Contains(diagnostics, "malformed inbox file: invalid protobuf JSON") {
+		t.Fatal("expected a fixed parse diagnostic with the input ID and without the malformed token")
+	}
 
 	large, _ := uuidv7.NewString()
 	h.writeRaw(large+".json", bytes.Repeat([]byte(" "), 1<<20+1))
@@ -1071,6 +1079,120 @@ func TestInputsAreDeliveredAtMostOnce(t *testing.T) {
 	slices.Sort(files)
 	if !slices.Equal(files, []string{"not-a-uuid.json", "notes.txt"}) {
 		t.Fatalf("inbox files %v", files)
+	}
+	h.checkLog()
+}
+
+func TestInboxReadFailureRetriesInOrder(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("file mode bits do not control read access on Windows")
+	}
+
+	h := newHarness(t)
+	var logs syncBuffer
+	h.cfg.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	first := prompt("first after retry")
+	first.InputId = "0190f3c4-0000-7000-8000-000000000001"
+	second := prompt("second after retry")
+	second.InputId = "0190f3c4-0000-7000-8000-000000000002"
+	h.write(second)
+	h.write(first)
+	path := filepath.Join(h.stateDir, InboxDirName, first.InputId+".json")
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(path); !errors.Is(err, os.ErrPermission) {
+		t.Skipf("test needs a file mode that denies read access, got %v", err)
+	}
+
+	h.run()
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(logs.String(), "inbox read failed; will retry") {
+		if time.Now().After(deadline) {
+			t.Fatal("the bridge did not report the inbox read failure")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	for _, e := range h.events() {
+		if e.GetInputAccepted() != nil || e.GetInputRejected() != nil {
+			t.Fatalf("the blocked scan recorded a terminal input event: %v", e)
+		}
+	}
+	if files := inboxFiles(t, h.stateDir); !slices.Equal(files, []string{first.InputId + ".json", second.InputId + ".json"}) {
+		t.Fatalf("blocked inbox files = %v, want both files", files)
+	}
+	h.checkLog()
+
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	accepted := h.waitAccepted(h.waitAccepted(0, first.InputId)+1, second.InputId)
+	reply := h.waitFor(accepted, "second prompt reply", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetAgentMessageChunk().GetContent().GetText() == "echo: second after retry"
+	})
+	h.waitState(h.waitKind(reply, "turn_ended"), sandcrewv1.AgentActivity_AGENT_ACTIVITY_IDLE)
+	if code := h.stop(); code != ExitAgentExited {
+		t.Fatalf("bridge exit code %d, want %d", code, ExitAgentExited)
+	}
+	var ids, prompts []string
+	for _, e := range h.events() {
+		if id := e.GetInputAccepted().GetInputId(); id != "" {
+			ids = append(ids, id)
+		}
+		if e.GetInputRejected() != nil {
+			t.Fatalf("the bridge rejected an input after recovery: %v", e)
+		}
+		if chunk := e.GetUserMessageChunk(); chunk != nil {
+			prompts = append(prompts, chunk.GetContent().GetText())
+		}
+	}
+	if !slices.Equal(ids, []string{first.InputId, second.InputId}) ||
+		!slices.Equal(prompts, []string{"first after retry", "second after retry"}) {
+		t.Fatalf("accepted IDs = %v, applied prompts = %v, want both once in input order", ids, prompts)
+	}
+	if files := inboxFiles(t, h.stateDir); len(files) != 0 {
+		t.Fatalf("inbox files after recovery = %v, want none", files)
+	}
+	h.checkLog()
+}
+
+func TestShutdownStopsAdmissionDuringInboxScan(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.agent.currentMode = "bypassPermissions"
+	h.agent.holdMethod = "session/set_mode"
+	h.agent.methodHeld = make(chan struct{})
+	mode := h.write(&sandcrewv1.BridgeInput{
+		InputId: "0190f3c4-0000-7000-8000-000000000001",
+		Input:   &sandcrewv1.BridgeInput_SetMode{SetMode: &sandcrewv1.SetModeInput{Target: &sandcrewv1.SetModeInput_ModeId{ModeId: "plan"}}},
+	})
+	pending := prompt("pending at shutdown")
+	pending.InputId = "0190f3c4-0000-7000-8000-000000000002"
+	h.write(pending)
+
+	h.run()
+	select {
+	case <-h.agent.methodHeld:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the mode call did not reach the adapter")
+	}
+	h.waitAccepted(0, mode)
+	if code := h.stop(); code != ExitAgentExited {
+		t.Fatalf("bridge exit code %d, want %d", code, ExitAgentExited)
+	}
+	for _, e := range h.events() {
+		if e.GetInputAccepted().GetInputId() == pending.InputId || e.GetInputRejected().GetInputId() == pending.InputId {
+			t.Fatalf("the pending prompt got a terminal event during shutdown: %v", e)
+		}
+	}
+	methods, _, _, _, _ := h.agent.snapshot()
+	if slices.Contains(methods, "session/prompt") {
+		t.Fatalf("the pending prompt reached the adapter during shutdown: %v", methods)
+	}
+	if files := inboxFiles(t, h.stateDir); !slices.Equal(files, []string{pending.InputId + ".json"}) {
+		t.Fatalf("inbox files = %v, want only the unhandled prompt", files)
 	}
 	h.checkLog()
 }
