@@ -186,6 +186,12 @@ function billingLinkRefreshTransport(): Transport {
             Code.Internal,
           );
         }
+        if (action === "terminal") {
+          throw new ConnectError(
+            "Synthetic billing status refresh failure",
+            Code.Unauthenticated,
+          );
+        }
         if (action === "link" || action === "unlink") {
           sessionStorage.removeItem(statusAction);
           if (action === "link") {
@@ -203,6 +209,13 @@ function billingLinkRefreshTransport(): Transport {
           String(++statusReads),
         );
         return response;
+      }
+      if (method.name === "UnlinkBillingAccount") {
+        recordToken(
+          "ownsand-e2e-unlink-requests",
+          (args[3] as UnlinkBillingAccountRequest).expectedBillingAccountId ??
+            "",
+        );
       }
       if (method.name !== "LinkBillingAccount")
         return base.unary(method, ...args);
