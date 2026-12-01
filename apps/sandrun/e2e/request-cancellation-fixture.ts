@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { timestampNow } from "@bufbuild/protobuf/wkt";
 import {
   Code,
   ConnectError,
@@ -6,15 +7,29 @@ import {
   createRouterTransport,
   type Transport,
 } from "@connectrpc/connect";
-import { RequestState } from "@delino/sandrun-protos/v1/common_pb";
-import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
-import { MOCK_IDS } from "../src/mock/mock-api.ts";
+import {
+  RequestEndReason,
+  RequestState,
+} from "@delino/sandrun-protos/v1/common_pb";
+import { type Request, WorkService } from "@delino/sandrun-protos/v1/work_pb";
+import { MOCK_IDS, type MockTransportOptions } from "../src/mock/mock-api.ts";
 
 export const REQUEST_CANCELLATION_FIXTURE = "sandrun-e2e-request-cancellation";
 
 type Outcome = "running" | "ended" | "requeued" | "unavailable";
 
-export function requestCancellationFixture(mock: Transport) {
+export function requestCancellationFixture(
+  createMock: (options?: MockTransportOptions) => Transport,
+  options?: MockTransportOptions,
+) {
+  let acmeRequests: Request[] = [];
+  const mock = createMock({
+    ...options,
+    onSeededRequests(organizationId, requests) {
+      options?.onSeededRequests?.(organizationId, requests);
+      if (organizationId === MOCK_IDS.acme) acmeRequests = requests;
+    },
+  });
   const work = createClient(WorkService, mock);
   let completeCancellation!: (outcome: Outcome) => void;
   const cancel = new Promise<Outcome>((resolve) => {
@@ -25,7 +40,7 @@ export function requestCancellationFixture(mock: Transport) {
     releaseRefresh = resolve;
   });
   const state = { cancellations: [] as string[], refreshCalls: 0 };
-  let transition: Exclude<Outcome, "unavailable"> | undefined;
+  let transitioned = false;
   let failRefresh = false;
   let firstJobCancellation = true;
 
@@ -33,22 +48,44 @@ export function requestCancellationFixture(mock: Transport) {
     router.service(WorkService, {
       async cancelRequest(request) {
         state.cancellations.push(request.requestId);
-        if (request.requestId !== MOCK_IDS.queuedJob) {
+        if (
+          request.organizationId !== MOCK_IDS.acme ||
+          request.requestId !== MOCK_IDS.queuedJob ||
+          !firstJobCancellation
+        ) {
           return work.cancelRequest(request);
         }
-        if (firstJobCancellation) {
-          firstJobCancellation = false;
-          const outcome = await cancel;
-          if (outcome === "unavailable") {
-            throw new ConnectError(
-              "Cancel temporarily unavailable",
-              Code.Unavailable,
-            );
-          }
-          transition = outcome;
-        } else if (transition === undefined || transition === "requeued") {
-          return work.cancelRequest(request);
+        firstJobCancellation = false;
+        const outcome = await cancel;
+        if (outcome === "unavailable") {
+          throw new ConnectError(
+            "Cancel temporarily unavailable",
+            Code.Unavailable,
+          );
         }
+
+        const index = acmeRequests.findIndex(
+          (row) => row.requestId === request.requestId,
+        );
+        const row = acmeRequests[index];
+        if (row === undefined) throw new Error("Missing seeded queued request");
+        const next = {
+          ...row,
+          state: {
+            running: RequestState.RUNNING,
+            ended: RequestState.ENDED,
+            requeued: RequestState.QUEUED,
+          }[outcome],
+          startAttempts: row.startAttempts + 1,
+        };
+        if (outcome === "running") next.startedAt = timestampNow();
+        if (outcome === "ended") {
+          next.endedAt = timestampNow();
+          next.endReason = RequestEndReason.COMPLETED;
+        }
+        // Keep rows from earlier list responses intact while refresh is held.
+        acmeRequests[index] = next;
+        transitioned = true;
         throw new ConnectError(
           "only a QUEUED request can be canceled",
           Code.FailedPrecondition,
@@ -56,7 +93,7 @@ export function requestCancellationFixture(mock: Transport) {
       },
       async listRequests(request, { signal }) {
         const response = await work.listRequests(request, { signal });
-        if (transition === undefined) return response;
+        if (!transitioned) return response;
         state.refreshCalls += 1;
         await refresh;
         if (failRefresh) {
@@ -65,23 +102,6 @@ export function requestCancellationFixture(mock: Transport) {
             Code.Unavailable,
           );
         }
-        const nextState = {
-          running: RequestState.RUNNING,
-          ended: RequestState.ENDED,
-          requeued: RequestState.QUEUED,
-        }[transition];
-        response.requests = response.requests.flatMap((row) => {
-          if (row.requestId !== MOCK_IDS.queuedJob) return [row];
-          if (
-            (nextState === RequestState.ENDED && !request.includeEnded) ||
-            (request.states.length > 0 && !request.states.includes(nextState))
-          ) {
-            return [];
-          }
-          return [
-            { ...row, state: nextState, startAttempts: row.startAttempts + 1 },
-          ];
-        });
         return response;
       },
     });

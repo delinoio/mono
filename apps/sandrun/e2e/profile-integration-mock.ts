@@ -364,7 +364,8 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
 
   if (sessionStorage.getItem(REQUEST_CANCELLATION_FIXTURE) === "enabled") {
     const { transport, ...fixture } = requestCancellationFixture(
-      createSettingsMock(options),
+      createSettingsMock,
+      options,
     );
     window.sandrunRequestCancellationFixture = fixture;
     return transport;

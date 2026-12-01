@@ -3748,6 +3748,83 @@ describe("request cancellation", () => {
     await expect(job).toHaveCount(0);
   });
 
+  for (const [outcome, destination] of [
+    ["running", "Running"],
+    ["ended", "Ended"],
+  ] as const) {
+    test(`finds the transitioned request with the ${destination} filter`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const { job, agent, notice } = await openRequests({
+        app,
+        browser,
+        screen,
+      });
+      await browser.evaluate((outcome) => {
+        const fixture = window.sandrunRequestCancellationFixture!;
+        fixture.completeCancellation(outcome);
+        fixture.completeRefresh();
+        return null;
+      }, outcome);
+      await expect(notice).toBeVisible();
+      await waitForDialogExit(browser);
+
+      if (outcome === "ended") {
+        await screen.getByRole("checkbox", "Show ended requests").tap();
+      }
+      const stateFilter = screen.getByRole("combobox", "State");
+      await stateFilter.tap();
+      await screen.getByRole("option", destination, { exact: true }).tap();
+      await expect(
+        job.getByRole("cell", destination, { exact: true }),
+      ).toBeVisible();
+      await expect(
+        job.getByRole("button", "Cancel", { exact: true }),
+      ).toBeHidden();
+      await app.screenshot(`request-cancellation-filter-${outcome}`);
+
+      await stateFilter.tap();
+      await screen.getByRole("option", "Queued", { exact: true }).tap();
+      await expect(agent).toBeVisible();
+      await expect(job).toHaveCount(0);
+      await app.screenshot(`request-cancellation-queued-after-${outcome}`);
+    });
+  }
+
+  test("allows cancellation again after the request returns to the queue", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const { job, cancel, dialog, confirm, cancellations, refreshCalls } =
+      await openRequests({ app, browser, screen });
+    await browser.evaluate(() => {
+      window.sandrunRequestCancellationFixture!.completeCancellation(
+        "requeued",
+      );
+      return null;
+    });
+    await expect.poll(refreshCalls).toBe(1);
+    await expect(dialog).toHaveCount(0);
+    await expect(cancel).toHaveCount(0);
+    await browser.evaluate(() => {
+      window.sandrunRequestCancellationFixture!.completeRefresh();
+      return null;
+    });
+
+    await expect(cancel).toBeVisible();
+    await waitForDialogExit(browser);
+    await cancel.tap();
+    await confirm.tap();
+    await expect(job).toHaveCount(0);
+    expect(await cancellations()).toEqual([
+      MOCK_IDS.queuedJob,
+      MOCK_IDS.queuedJob,
+    ]);
+  });
+
   test("refreshes the list after a late rejection and preserves the next confirmation", async ({
     app,
     browser,
