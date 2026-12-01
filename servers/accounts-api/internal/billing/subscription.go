@@ -466,7 +466,7 @@ func (s *Service) StartSubscription(ctx context.Context, tx pgx.Tx, accountID st
 // changeSubscription stores the confirmed result of a Paddle schedule change
 // for the current subscription. tx holds the billing account and subscription locks.
 func (s *Service) changeSubscription(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID, operation string, sub Subscription, call func(id string) (paddle.Subscription, error)) (Subscription, error) {
-	now := s.timestamp()
+	startedAt := s.timestamp()
 	acct, err := lockAccount(ctx, tx, accountID)
 	if err != nil {
 		return Subscription{}, err
@@ -490,14 +490,14 @@ func (s *Service) changeSubscription(ctx context.Context, tx pgx.Tx, observation
 			slog.String("paddle_subscription_id", sub.PaddleSubscriptionID))
 		return Subscription{}, unavailable("the payment provider did not confirm the subscription change; try again later")
 	}
-	applied, err := s.applyPaddleSubscription(ctx, tx, acct, entity, now)
+	applied, err := s.applyPaddleSubscription(ctx, tx, acct, entity, startedAt)
 	if err != nil {
 		return Subscription{}, err
 	}
 	if !applied {
 		return Subscription{}, unavailable("the payment provider did not confirm the subscription change; try again later")
 	}
-	if err := s.syncStatuses(ctx, tx, observations, accountID, now); err != nil {
+	if err := s.SyncStatuses(ctx, tx, observations, accountID); err != nil {
 		return Subscription{}, err
 	}
 	return LoadSubscription(ctx, tx, accountID, false)
