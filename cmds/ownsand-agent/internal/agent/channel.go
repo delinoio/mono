@@ -29,12 +29,13 @@ type conn struct {
 	// cancel cancels the stream context of the connection. close calls it so
 	// that a closed connection also aborts a stream whose writer is blocked
 	// in a send and whose receiver is blocked in a receive.
-	cancel context.CancelFunc
-	logger *slog.Logger
-	once   sync.Once
-	mu     sync.Mutex
-	acked  time.Time
-	sentHB uint64
+	cancel   context.CancelFunc
+	logger   *slog.Logger
+	once     sync.Once
+	closedAt time.Time
+	mu       sync.Mutex
+	acked    time.Time
+	sentHB   uint64
 }
 
 func (c *conn) Generation() uint64    { return c.gen }
@@ -62,6 +63,7 @@ func (c *conn) Send(env *ownsandv1.AgentEnvelope) bool {
 // close ends the connection once: it signals done and cancels the stream.
 func (c *conn) close() {
 	c.once.Do(func() {
+		c.closedAt = time.Now()
 		close(c.done)
 		if c.cancel != nil {
 			c.cancel()
@@ -70,11 +72,11 @@ func (c *conn) close() {
 }
 
 // runChannel authenticates, opens one agent channel and serves it until it
-// closes.
-func (a *Agent) runChannel(ctx context.Context) error {
+// closes. It returns the uptime of the established channel.
+func (a *Agent) runChannel(ctx context.Context) (uptime time.Duration, err error) {
 	st, err := a.st.LoadAgent()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	res, err := a.cp.Authenticate(ctx, a.DeviceID(), a.key, st.StateEpoch)
 	if errors.Is(err, cpclient.ErrUnknownDevice) {
@@ -83,16 +85,16 @@ func (a *Agent) runChannel(ctx context.Context) error {
 		// notice keeps its data; an operator runs `ownsand-agent reset`.
 		a.logger.Error("authentication failed: the control plane does not know this device; keeping local data")
 		a.setConnected(ctx, false)
-		return err
+		return 0, err
 	}
 	if err != nil {
 		a.logger.Warn("authentication failed", "error", err)
-		return err
+		return 0, err
 	}
 	if res.Removal != nil {
 		a.logger.Info("authentication returned a removal notice")
 		a.requestRemoval()
-		return nil
+		return 0, nil
 	}
 	a.logger.Info("authenticated", "device_id", a.DeviceID(), "credential_expires_in_s", int64(res.Session.ExpiresIn.Seconds()))
 
@@ -107,8 +109,12 @@ func (a *Agent) runChannel(ctx context.Context) error {
 	c := &conn{gen: a.generation, queue: make(chan *ownsandv1.AgentEnvelope, sendQueue), done: make(chan struct{}), cancel: cancel, logger: a.logger, acked: time.Now()}
 	a.conn = c
 	a.mu.Unlock()
+	var establishedAt time.Time
 	defer func() {
 		c.close()
+		if !establishedAt.IsZero() && c.closedAt.After(establishedAt) {
+			uptime = c.closedAt.Sub(establishedAt)
+		}
 		a.mu.Lock()
 		if a.conn == c {
 			a.conn = nil
@@ -141,7 +147,7 @@ func (a *Agent) runChannel(ctx context.Context) error {
 
 	initialReport := a.capabilityReport(ctx)
 	if !c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: initialReport}}) {
-		return errors.New("agent channel lost before the initial capability report")
+		return 0, errors.New("agent channel lost before the initial capability report")
 	}
 	initialReportAt := time.Now()
 	a.mu.Lock()
@@ -160,13 +166,17 @@ func (a *Agent) runChannel(ctx context.Context) error {
 		if err != nil {
 			select {
 			case werr := <-writerErr:
-				return werr
+				return 0, werr
 			default:
 			}
 			if cctx.Err() != nil && ctx.Err() == nil {
-				return errors.New("agent channel lost")
+				return 0, errors.New("agent channel lost")
 			}
-			return err
+			return 0, err
+		}
+		// The first response confirms that the control plane accepted the stream.
+		if establishedAt.IsZero() {
+			establishedAt = time.Now()
 		}
 		if env := resp.GetEnvelope(); env != nil {
 			a.dispatch(cctx, ctx, c, env)
