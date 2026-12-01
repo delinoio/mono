@@ -1071,6 +1071,35 @@ func startExportVerifyPass(t *testing.T, f *exportVerifyFixture) <-chan struct{}
 	return done
 }
 
+// startExportVerifyApply pauses the listing so the test goroutine can take
+// the fixture lock after claim. The listing callback never uses the test's
+// transaction, even if the test exits before the listing resumes.
+func startExportVerifyApply(t *testing.T, f *exportVerifyFixture, lock func(context.Context) error) <-chan struct{} {
+	t.Helper()
+	listing := make(chan context.Context, 1)
+	resume := make(chan struct{})
+	f.env.App.Service.Objects = exportVerifyStore{Store: f.env.Objects, list: func(ctx context.Context, _ string) ([]objectstore.Object, error) {
+		listing <- ctx
+		select {
+		case <-resume:
+			return nil, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}}
+	done := startExportVerifyPass(t, f)
+	select {
+	case ctx := <-listing:
+		if err := lock(ctx); err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the verifier did not list the export")
+	}
+	close(resume)
+	return done
+}
+
 func waitExportVerifySignal(t *testing.T, signal <-chan struct{}, event string) {
 	t.Helper()
 	select {
@@ -1171,29 +1200,17 @@ func TestExportVerificationLeaseReacquisitionFencesApply(t *testing.T) {
 	f := newExportVerifyFixture(t, func(o *app.Options) { o.LeaseRenewTicks = ticks })
 	oldEpoch, _ := f.env.App.Lease.Ownership()
 	before := manifestHashes(t, f.env, f.snapID)
-	// Acquire the snapshot lock during the listing, after the claim has
-	// released its locks, and keep it until after same-instance reacquisition.
-	listed := make(chan error, 1)
 	tx, err := f.env.DB.Pool.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(t.Context()) }()
-	f.env.App.Service.Objects = exportVerifyStore{Store: f.env.Objects, list: func(ctx context.Context, _ string) ([]objectstore.Object, error) {
-		_, err := tx.Exec(ctx, "SELECT 1 FROM snapshots WHERE snapshot_id = $1 FOR UPDATE", f.snapID)
-		listed <- err
-		return nil, err
-	}}
 	f.env.Clock.Advance(verifyDelay)
-	done := startExportVerifyPass(t, f)
-	select {
-	case err := <-listed:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the verifier did not list the export")
-	}
+	// Keep the snapshot locked until after same-instance reacquisition.
+	done := startExportVerifyApply(t, f, func(ctx context.Context) error {
+		_, err := tx.Exec(ctx, "SELECT 1 FROM snapshots WHERE snapshot_id = $1 FOR UPDATE", f.snapID)
+		return err
+	})
 	pid := waitExportVerifyLock(t, f, "%SELECT export_state,%FROM snapshots%FOR UPDATE%")
 	f.env.App.Lease.Release()
 	ticks <- time.Now()
@@ -1288,17 +1305,16 @@ func TestExportVerificationLeaseDatabaseExpiryFencesWrites(t *testing.T) {
 				_, err := tx.Exec(ctx, "SELECT 1 FROM instance_leases WHERE lease_name = $1 FOR UPDATE", lease.Name)
 				return err
 			}
+			f.env.Clock.Advance(verifyDelay)
+			var done <-chan struct{}
 			if phase == "claim" {
 				if err := lock(t.Context()); err != nil {
 					t.Fatal(err)
 				}
+				done = startExportVerifyPass(t, f)
 			} else {
-				f.env.App.Service.Objects = exportVerifyStore{Store: f.env.Objects, list: func(ctx context.Context, _ string) ([]objectstore.Object, error) {
-					return nil, lock(ctx)
-				}}
+				done = startExportVerifyApply(t, f, lock)
 			}
-			f.env.Clock.Advance(verifyDelay)
-			done := startExportVerifyPass(t, f)
 			waitExportVerifyLock(t, f, "%FROM instance_leases%FOR SHARE%")
 			// Expire the shared row while the local period still reports held.
 			if _, err := tx.Exec(t.Context(), "UPDATE instance_leases SET expire_time = clock_timestamp() WHERE lease_name = $1", lease.Name); err != nil {
