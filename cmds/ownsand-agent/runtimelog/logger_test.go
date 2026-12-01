@@ -132,33 +132,63 @@ func TestExtraEnvironmentResourceStaysOutOfProcessor(t *testing.T) {
 
 type blockingExporter struct {
 	recorder
-	started chan struct{}
+	deadline chan time.Time
 }
 
 func (e *blockingExporter) Export(ctx context.Context, _ []sdklog.Record) error {
-	close(e.started)
+	deadline, _ := ctx.Deadline()
+	e.deadline <- deadline
 	<-ctx.Done()
 	return ctx.Err()
 }
 
 func TestBatchShutdownDeadlinePreservesLocalJSON(t *testing.T) {
+	const (
+		shutdownTimeout = time.Second
+		tolerance       = 100 * time.Millisecond
+		testTimeout     = 3 * time.Second
+	)
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
 	var local bytes.Buffer
-	exporter := &blockingExporter{started: make(chan struct{})}
-	processor := sdklog.NewBatchProcessor(exporter, sdklog.WithExportInterval(time.Hour))
+	exporter := &blockingExporter{deadline: make(chan time.Time, 1)}
+	// Override inherited SDK settings and let the runtime deadline expire first.
+	processor := sdklog.NewBatchProcessor(exporter,
+		sdklog.WithExportInterval(time.Hour),
+		sdklog.WithExportTimeout(2*testTimeout),
+	)
 	logger, shutdown := New(&local, slog.LevelInfo, Guest, processor)
 	logger.Error("listen failed")
 	if !strings.Contains(local.String(), `"level":"ERROR","msg":"listen failed","component":"ownsand-guest"`) {
-		t.Fatalf("local JSON = %q", &local)
+		t.Errorf("local JSON = %q", &local)
 	}
-	start := time.Now()
-	shutdown()
-	if elapsed := time.Since(start); elapsed > 3*time.Second {
-		t.Fatalf("shutdown took %s, want approximately one second", elapsed)
-	}
+
+	testDeadline := time.After(testTimeout)
+	shutdownStarted := make(chan time.Time, 1)
+	shutdownDone := make(chan struct{})
+	go func() {
+		shutdownStarted <- time.Now()
+		shutdown()
+		close(shutdownDone)
+	}()
+
 	select {
-	case <-exporter.started:
-	default:
-		t.Fatal("batch processor did not attempt export")
+	case deadline := <-exporter.deadline:
+		budget := deadline.Sub(<-shutdownStarted)
+		switch {
+		case deadline.IsZero():
+			t.Error("export context has no deadline")
+		case (budget - shutdownTimeout).Abs() > tolerance:
+			t.Errorf("export deadline = %s after shutdown began, want %s within %s", budget, shutdownTimeout, tolerance)
+		default:
+			t.Logf("export deadline = %s after shutdown began", budget)
+		}
+	case <-testDeadline:
+		t.Fatalf("batch processor did not attempt export within %s", testTimeout)
+	}
+
+	select {
+	case <-shutdownDone:
+	case <-testDeadline:
+		t.Fatalf("shutdown did not finish within %s", testTimeout)
 	}
 }
