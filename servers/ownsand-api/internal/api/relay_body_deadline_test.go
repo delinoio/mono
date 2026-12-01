@@ -202,12 +202,7 @@ func TestRelayBodyDeadline(t *testing.T) {
 		})
 		t.Run(tc.name+"/slow upload within the budget", func(t *testing.T) {
 			grant, err := tc.call(t, env, org, sandboxID, 200*time.Millisecond)
-			if tc.name == "AttachExec" {
-				// The fake agent answers an attach with an end of stream.
-				if err != nil && testenv.Code(err) != connect.CodeNotFound {
-					t.Fatalf("slow upload: %v", err)
-				}
-			} else if err != nil {
+			if err != nil {
 				t.Fatalf("slow upload: %v", err)
 			}
 			id := streamOf(r, grant)
