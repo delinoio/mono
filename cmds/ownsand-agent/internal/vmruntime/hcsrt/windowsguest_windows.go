@@ -166,7 +166,7 @@ func (r *Runtime) prepareWindowsDisk(ctx context.Context, spec vmruntime.Spec, o
 }
 
 // flushGuest flushes the guest file system caches before a pause.
-func (r *Runtime) flushGuest(ctx context.Context, v *vm) error {
+func flushGuest(ctx context.Context, v *vm) error {
 	if v.guestOS != ownsandv1.GuestOs_GUEST_OS_WINDOWS {
 		return guestsync.Sync(ctx, v.id, v.Dial)
 	}

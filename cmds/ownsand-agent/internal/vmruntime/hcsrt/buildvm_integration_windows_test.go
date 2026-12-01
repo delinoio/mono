@@ -54,7 +54,7 @@ func TestBuildVMDuplicateIDKeepsExistingVM(t *testing.T) {
 	}
 	defer first.Close()
 	// Pause at UEFI so the original VM cannot exit on its own during the test.
-	if err := first.sys.pause(); err != nil {
+	if err := first.sys.pause(t.Context()); err != nil {
 		t.Fatalf("pause original VM: %v", err)
 	}
 

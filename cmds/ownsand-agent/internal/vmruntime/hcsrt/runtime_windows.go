@@ -65,6 +65,7 @@ type Runtime struct {
 	// dialConsole replaces the dial of the COM1 pipe in tests, so they need no
 	// Hyper-V VM. It is nil in production, which dials the named pipe.
 	dialConsole consoleDialer
+	flushGuest  func(context.Context, *vm) error
 }
 
 var _ vmruntime.Runtime = (*Runtime)(nil)
@@ -76,7 +77,7 @@ func New(opts Options) (vmruntime.Runtime, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &Runtime{opts: opts, logger: opts.Logger, filter: netpolicy.NewFilter(opts.Logger),
-		stop: cancel, done: make(chan struct{}), vms: map[string]*vm{}}
+		stop: cancel, done: make(chan struct{}), vms: map[string]*vm{}, flushGuest: flushGuest}
 	go func() {
 		defer close(r.done)
 		r.filter.Run(ctx)
@@ -682,7 +683,7 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	if err := r.flushGuest(ctx, v); err != nil {
 		r.logger.Warn("guest sync before pause failed", "sandbox_id", v.id, "error", err)
 	}
-	if err := sys.pause(); err != nil {
+	if err := sys.pause(ctx); err != nil {
 		return err
 	}
 	v.mu.Lock()

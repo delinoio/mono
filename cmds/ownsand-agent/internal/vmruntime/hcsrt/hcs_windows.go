@@ -128,15 +128,20 @@ func hcsLoad() error {
 // hcsRun runs one asynchronous HCS call: call starts it on a new operation
 // and hcsRun waits for its result document.
 func hcsRun(name string, call func(op uintptr) uintptr) (string, error) {
-	return hcsRunWithin(name, time.Time{}, call)
+	return hcsRunWithin(context.Background(), name, time.Time{}, call)
 }
 
-func hcsRunWithin(name string, deadline time.Time, call func(op uintptr) uintptr) (string, error) {
+// ctx gates submission only. Once submitted, the operation uses the native
+// wait so the caller can recover from a completed state change.
+func hcsRunWithin(ctx context.Context, name string, deadline time.Time, call func(op uintptr) uintptr) (string, error) {
 	op, _, e := procHcsCreateOperation.Call(0, 0)
 	if op == 0 {
 		return "", fmt.Errorf("hcsrt: HcsCreateOperation: %w", e)
 	}
 	defer procHcsCloseOperation.Call(op)
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if hr := call(op); failed(hr) {
 		return "", &hcsError{op: name, hr: uint32(hr)}
 	}
@@ -164,6 +169,8 @@ type system struct {
 	closeOnce      sync.Once
 	cbKey          uintptr
 	terminateFn    func() error
+	pauseFn        func() error
+	resumeFn       func() error
 }
 
 // Exit callbacks. windows.NewCallback never releases a callback, so one
@@ -295,12 +302,24 @@ func (s *system) start() error {
 	return err
 }
 
-func (s *system) pause() error {
-	_, err := s.call("HcsPauseComputeSystem", procHcsPauseComputeSystem, "")
+func (s *system) pause(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.pauseFn != nil {
+		return s.pauseFn()
+	}
+	_, err := hcsRunWithin(ctx, "HcsPauseComputeSystem", time.Time{}, func(op uintptr) uintptr {
+		hr, _, _ := procHcsPauseComputeSystem.Call(s.handle, op, 0)
+		return hr
+	})
 	return err
 }
 
 func (s *system) resume() error {
+	if s.resumeFn != nil {
+		return s.resumeFn()
+	}
 	_, err := s.call("HcsResumeComputeSystem", procHcsResumeComputeSystem, "")
 	return err
 }
@@ -386,7 +405,7 @@ func querySystems(query map[string][]string, deadline time.Time) ([]systemProper
 	if err != nil {
 		return nil, err
 	}
-	doc, err := hcsRunWithin("HcsEnumerateComputeSystems", deadline, func(op uintptr) uintptr {
+	doc, err := hcsRunWithin(context.Background(), "HcsEnumerateComputeSystems", deadline, func(op uintptr) uintptr {
 		hr, _, _ := procHcsEnumerateComputeSystems.Call(uintptr(unsafe.Pointer(qp)), op)
 		return hr
 	})

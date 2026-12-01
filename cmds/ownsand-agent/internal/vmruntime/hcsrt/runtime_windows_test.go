@@ -538,6 +538,75 @@ func TestDeleteReturnsRemovalErrorAfterTerminalStatus(t *testing.T) {
 // TestCopyFileEndsWithItsContext checks that copyFile copies the whole file on
 // a live context, refuses a context that already ended, and removes the
 // partial destination of a copy that a context cancellation interrupted.
+func TestSnapshotSkipsPauseWhenGuestFlushIsCanceled(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	v := &vm{
+		id:  "snapshot-source",
+		dir: t.TempDir(),
+		sys: &system{
+			pauseFn: func() error {
+				t.Fatal("snapshot submitted a pause after cancellation")
+				return nil
+			},
+			resumeFn: func() error {
+				t.Fatal("snapshot tried to resume a VM it did not pause")
+				return nil
+			},
+		},
+	}
+	r := &Runtime{
+		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		vms:    map[string]*vm{v.id: v},
+		flushGuest: func(ctx context.Context, _ *vm) error {
+			if err := ctx.Err(); err != nil {
+				t.Fatalf("context ended before the guest flush: %v", err)
+			}
+			cancel()
+			return ctx.Err()
+		},
+	}
+	if _, err := r.Snapshot(ctx, v, t.TempDir()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("snapshot error = %v, want context.Canceled", err)
+	}
+	if v.paused {
+		t.Fatal("snapshot marked the source as paused")
+	}
+}
+
+func TestSnapshotResumesAfterCancellationDuringSubmittedPause(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	resumes := 0
+	v := &vm{id: "snapshot-source", dir: t.TempDir()}
+	v.sys = &system{
+		pauseFn: func() error {
+			cancel()
+			return nil
+		},
+		resumeFn: func() error {
+			if !v.paused {
+				t.Fatal("snapshot attempted recovery before recording the completed pause")
+			}
+			resumes++
+			return nil
+		},
+	}
+	r := &Runtime{
+		logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		vms:        map[string]*vm{v.id: v},
+		flushGuest: func(context.Context, *vm) error { return nil },
+	}
+	if _, err := r.Snapshot(ctx, v, t.TempDir()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("snapshot error = %v, want context.Canceled", err)
+	}
+	if resumes != 1 || v.paused {
+		t.Fatalf("resume calls = %d, source paused = %t, want one resume and a running source", resumes, v.paused)
+	}
+}
+
 func TestCopyFileEndsWithItsContext(t *testing.T) {
 	t.Run("live", func(t *testing.T) {
 		dir := t.TempDir()
