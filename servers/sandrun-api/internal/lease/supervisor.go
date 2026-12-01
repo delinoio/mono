@@ -60,6 +60,8 @@ type Supervisor struct {
 	wg         sync.WaitGroup
 	// restartMin overrides the first restart delay (tests).
 	restartMin time.Duration
+	// sleep overrides the restart wait (tests).
+	sleep func(context.Context, time.Duration) error
 }
 
 // Add registers a component. Components added while the lease is held start
@@ -108,19 +110,22 @@ func (s *Supervisor) supervise(ctx context.Context, c Component) {
 		min = s.restartMin
 	}
 	b := backoff.Backoff{Min: min, Max: restartMax}
-	for {
+	sleep := s.sleep
+	if sleep == nil {
+		sleep = backoff.Sleep
+	}
+	for ctx.Err() == nil {
 		s.Logger.Info("lease_component_started", slog.String("component", c.Name()))
 		err := c.Run(ctx)
 		if ctx.Err() != nil {
-			s.Logger.Info("lease_component_stopped", slog.String("component", c.Name()))
-			return
+			break
 		}
 		delay := b.Next()
 		s.Logger.Warn("lease_component_restarting", slog.String("component", c.Name()),
 			slog.Any("error", err), slog.Int64("delay_ms", delay.Milliseconds()))
-		if backoff.Sleep(ctx, delay) != nil {
-			s.Logger.Info("lease_component_stopped", slog.String("component", c.Name()))
-			return
+		if sleep(ctx, delay) != nil {
+			break
 		}
 	}
+	s.Logger.Info("lease_component_stopped", slog.String("component", c.Name()))
 }
