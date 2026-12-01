@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package api
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/lease"
+)
+
+var errBillingLeaseEnded = errors.New("the billing enforcement lease period ended")
+
+func (s *Service) checkBillingPeriod(ctx context.Context, period *lease.Period) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if period != nil {
+		var current bool
+		s.Lease.WhileHeld(func(held *lease.Period) { current = held == period })
+		if !current {
+			return errBillingLeaseEnded
+		}
+	}
+	return nil
+}
+
+type billingWriteConn interface {
+	db.Querier
+	Begin(context.Context) (pgx.Tx, error)
+}
+
+// withBillingWrite locks the sandbox before sharing the lease row, so a busy
+// sandbox cannot delay release or takeover. The write checks the returned
+// expiry against the database clock. A manual pass uses the original connection
+// and has no lease deadline.
+func (s *Service) withBillingWrite(ctx context.Context, conn billingWriteConn, period *lease.Period, sandboxID string, write func(db.Querier, *time.Time) error) error {
+	if err := s.checkBillingPeriod(ctx, period); err != nil {
+		return err
+	}
+	if period == nil {
+		return write(conn, nil)
+	}
+	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		var locked int
+		if err := tx.QueryRow(ctx, `SELECT 1 FROM sandboxes WHERE sandbox_id = $1 FOR NO KEY UPDATE`, sandboxID).Scan(&locked); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errBillingStale
+			}
+			return err
+		}
+		expiry, err := period.LockRow(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if expiry.IsZero() {
+			return errBillingLeaseEnded
+		}
+		if err := write(tx, &expiry); err != nil {
+			return err
+		}
+		return s.checkBillingPeriod(ctx, period)
+	})
+}
+
+// sendBillingCommand checks the period after waiting for queue space. The
+// ownership lock orders publication against lease loss and is held only for
+// the nonblocking publish.
+func (s *Service) sendBillingCommand(ctx context.Context, conn *hub.Conn, period *lease.Period, info commandInfo, cmd *ownsandv1.AgentCommand) (string, error) {
+	if period == nil {
+		return s.sendCommand(ctx, conn, info, cmd)
+	}
+	if err := s.checkBillingPeriod(ctx, period); err != nil {
+		return "", err
+	}
+	return s.sendAgentCommand(ctx, conn, info, cmd, func(ctx context.Context, env *ownsandv1.AgentEnvelope) error {
+		return s.Hub.SendWithAdmission(ctx, conn, env, func(publish func() error) error {
+			err := errBillingLeaseEnded
+			s.Lease.WhileHeld(func(held *lease.Period) {
+				if held == period {
+					err = publish()
+				}
+			})
+			return err
+		})
+	})
+}

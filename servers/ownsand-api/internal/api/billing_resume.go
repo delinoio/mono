@@ -6,12 +6,15 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/lease"
 )
 
 // pendingSandboxCommands reads the durable IDs under the sandbox ordering lock.
@@ -28,17 +31,27 @@ func pendingSandboxCommands(ctx context.Context, conn *pgx.Conn, orgID, sandboxI
 // enqueueBillingResume commits the command ID before sending to the agent.
 // A crash before queueing also leaves the attempt unresolved until the agent
 // fences it. Only a definite queue rejection allows immediate cleanup.
-func (s *Service) enqueueBillingResume(ctx context.Context, conn *pgx.Conn, t billingTarget, commandID string, send func() error) error {
-	tag, err := conn.Exec(ctx, `UPDATE sandboxes s SET billing_resume_command_id = $2
-		FROM organization_billing b WHERE b.organization_id = s.organization_id
-		AND s.sandbox_id = $1 AND s.paused_by_billing AND s.agent_state = $3 AND NOT s.delete_pending
-		AND s.billing_resume_command_id IS NULL AND s.caller_pause_command_id IS NULL AND `+allowedPhaseSQL,
-		t.sandboxID, commandID, int16(ownsandv1.SandboxState_SANDBOX_STATE_PAUSED))
+func (s *Service) enqueueBillingResume(ctx context.Context, conn *pgx.Conn, period *lease.Period, t billingTarget, commandID string, send func() error) error {
+	err := s.withBillingWrite(ctx, conn, period, t.sandboxID, func(q db.Querier, expiry *time.Time) error {
+		tag, err := q.Exec(ctx, `UPDATE sandboxes s SET billing_resume_command_id = $2
+			FROM organization_billing b WHERE b.organization_id = s.organization_id
+			AND s.sandbox_id = $1 AND s.paused_by_billing AND s.agent_state = $3 AND NOT s.delete_pending
+			AND s.billing_resume_command_id IS NULL AND s.caller_pause_command_id IS NULL AND `+allowedPhaseSQL+`
+			AND ($4::timestamptz IS NULL OR clock_timestamp() < $4)`,
+			t.sandboxID, commandID, int16(ownsandv1.SandboxState_SANDBOX_STATE_PAUSED), expiry)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errBillingStale
+		}
+		return nil
+	})
 	if err != nil {
+		if errors.Is(err, errBillingStale) || errors.Is(err, errBillingLeaseEnded) {
+			return err
+		}
 		return s.internal(ctx, "record billing resume", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return errBillingStale
 	}
 	if err := send(); err != nil {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callerPauseFinishTimeout)
@@ -57,8 +70,8 @@ type resumeFenceSupportKey struct{}
 
 // sendSandboxFence requests completion evidence and returns after queueing. The
 // billing pass never holds the ordering lock while it waits for a fence reply.
-func (s *Service) sendSandboxFence(ctx context.Context, conn *hub.Conn, t billingTarget, commandID string) error {
-	_, err := s.sendCommand(ctx, conn, commandInfo{kind: cmdFenceResume, orgID: t.orgID, sandboxID: t.sandboxID},
+func (s *Service) sendSandboxFence(ctx context.Context, conn *hub.Conn, period *lease.Period, t billingTarget, commandID string) error {
+	_, err := s.sendBillingCommand(ctx, conn, period, commandInfo{kind: cmdFenceResume, orgID: t.orgID, sandboxID: t.sandboxID},
 		&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_FenceResume{FenceResume: &ownsandv1.FenceResumeCommand{
 			SandboxId: t.sandboxID, ResumeCommandId: commandID,
 		}}})

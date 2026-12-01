@@ -117,7 +117,7 @@ func (e *BillingEnforcer) PassWithTargetsForTest(ctx context.Context, observe fu
 		}
 		return ids
 	}
-	return e.pass(ctx, func(pause, resume []billingTarget) {
+	return e.pass(ctx, nil, func(pause, resume []billingTarget) {
 		observe(sandboxIDs(pause), sandboxIDs(resume))
 	})
 }
