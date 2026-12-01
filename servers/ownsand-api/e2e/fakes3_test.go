@@ -5,6 +5,7 @@ package e2e
 import (
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -138,20 +139,32 @@ func (f *fakeS3) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		gate, held := f.gate, f.putHeld
 		f.mu.Unlock()
-		if gate != nil {
-			held <- key
-			select {
-			case <-gate:
-			case <-r.Context().Done():
-				return
-			}
-		}
+
+		// Read the body so HTTP/1 can detect a disconnect while the PUT waits.
 		data, err := io.ReadAll(r.Body)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		ctx := r.Context()
+		if gate != nil {
+			select {
+			case held <- key:
+			case <-gate:
+			case <-ctx.Done():
+				return
+			}
+			select {
+			case <-gate:
+			case <-ctx.Done():
+				return
+			}
+		}
 		f.mu.Lock()
+		if ctx.Err() != nil {
+			f.mu.Unlock()
+			return
+		}
 		f.objects[key] = data
 		f.mu.Unlock()
 		w.WriteHeader(http.StatusOK)
@@ -297,6 +310,67 @@ func TestFakeS3ListObjectsV2ConcurrentPut(t *testing.T) {
 		if got := listFakeS3Objects(t, t.Context(), client, f, prefix); !slices.Equal(got, want) {
 			t.Fatalf("list %q after PUT: entries = %v, want %v", prefix, got, want)
 		}
+	}
+}
+
+func TestFakeS3HeldPutDisconnect(t *testing.T) {
+	t.Parallel()
+	f := &fakeS3{objects: map[string][]byte{}}
+	putExited := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.serve(w, r)
+		putExited <- struct{}{}
+	}))
+	t.Cleanup(srv.Close)
+	f.url = srv.URL
+	f.holdPuts()
+	t.Cleanup(f.releasePuts)
+
+	client := srv.Client()
+	client.Timeout = 10 * time.Second
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, f.url+"/"+fakeBucket+"/canceled?X-Amz-Signature=test", strings.NewReader("abc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	canceledPut := make(chan error, 1)
+	go func() {
+		res, err := client.Do(req)
+		if err == nil {
+			res.Body.Close()
+		}
+		canceledPut <- err
+	}()
+	if got := f.waitPutHeld(t); got != "canceled" {
+		t.Fatalf("held PUT key = %q, want canceled", got)
+	}
+	cancel()
+	select {
+	case <-putExited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("canceled HTTP/1 PUT handler did not exit while the gate was held")
+	}
+	if err := <-canceledPut; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled PUT error = %v, want context canceled", err)
+	}
+
+	livePut := make(chan error, 1)
+	go func() {
+		livePut <- putFakeS3Object(client, f, "live", "xyz")
+	}()
+	if got := f.waitPutHeld(t); got != "live" {
+		t.Fatalf("held PUT key = %q, want live", got)
+	}
+	if got := f.sizes(""); len(got) != 0 {
+		t.Fatalf("stored objects while PUTs were held = %v, want none", got)
+	}
+	f.releasePuts()
+	if err := <-livePut; err != nil {
+		t.Fatal(err)
+	}
+	if got, want := f.sizes(""), map[string]int{"live": 3}; !maps.Equal(got, want) {
+		t.Fatalf("stored objects after release = %v, want %v", got, want)
 	}
 }
 
