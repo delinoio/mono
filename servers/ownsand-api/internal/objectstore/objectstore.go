@@ -264,8 +264,14 @@ func (r *R2) ListPrefix(ctx context.Context, prefix string) ([]Object, error) {
 			return nil, err
 		}
 		for _, obj := range list.Contents {
+			if obj.Key == "" {
+				return nil, errors.New("objectstore: listed object has an empty Key")
+			}
 			if obj.Size == nil {
 				return nil, errors.New("objectstore: listed object missing Size")
+			}
+			if *obj.Size < 0 {
+				return nil, errors.New("objectstore: listed object has a negative Size")
 			}
 			objects = append(objects, Object{Key: obj.Key, Size: *obj.Size})
 		}
