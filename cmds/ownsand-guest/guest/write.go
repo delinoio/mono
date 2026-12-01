@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -84,8 +85,12 @@ type writeEntry struct {
 	finished   bool
 	finish     finishFields
 	finishedAt time.Time
-	result     *ownsandv1.WriteFileResponse
-	gone       bool
+	// A durable publication fence survives the loss of the in-memory result.
+	publication      bool
+	publicationUntil time.Time
+	stagingCleaned   bool
+	result           *ownsandv1.WriteFileResponse
+	gone             bool
 	// initErr belongs to a failed setup whose entry was removed. Calls
 	// already waiting on it receive the same error.
 	initErr error
@@ -112,28 +117,35 @@ type writeManager struct {
 	retention time.Duration
 	logger    *slog.Logger
 	// dir holds the durable write records; see writestate.go.
-	dir string
+	dir            string
+	publicationDir string
 	// unreadableRecords holds canonical names that a new write must not replace.
 	unreadableRecords map[string]struct{}
 	// removeFile removes a staging file; tests replace it to fail a cleanup.
 	removeFile func(string) error
 }
 
-// newWriteManager returns a manager that keeps its write records in dir and
+// newWriteManager returns a manager that keeps its write records in stateDir and
 // registers the writes of an earlier helper process from them. An empty dir
 // keeps no records.
-func newWriteManager(dir string, now func() time.Time, logger *slog.Logger) (*writeManager, error) {
+func newWriteManager(stateDir string, now func() time.Time, logger *slog.Logger) (*writeManager, error) {
 	m := &writeManager{
 		entries:           map[string]*writeEntry{},
 		expired:           map[string]time.Time{},
 		now:               now,
 		retention:         OperationRetention,
 		logger:            logger,
-		dir:               dir,
 		unreadableRecords: make(map[string]struct{}),
 		removeFile:        os.Remove,
 	}
+	if stateDir != "" {
+		m.dir = filepath.Join(stateDir, "writes")
+		m.publicationDir = filepath.Join(stateDir, "write-publications")
+	}
 	if err := m.loadRecords(); err != nil {
+		return nil, err
+	}
+	if err := m.loadPublications(); err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -259,6 +271,9 @@ func (m *writeManager) apply(req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteF
 	if e.initErr != nil {
 		return nil, e.initErr
 	}
+	if e.recovered && e.publication {
+		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write completion is unknown after helper restart")
+	}
 	if e.gone {
 		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write expired")
 	}
@@ -297,15 +312,18 @@ func (m *writeManager) apply(req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteF
 	if finish == nil {
 		return resp, nil
 	}
-	if err := e.complete(finish); err != nil {
+	if err := m.complete(e, finish); err != nil {
 		return nil, err
 	}
 	e.finished = true
 	e.finish = fieldsOf(req)
 	e.finishedAt = m.now()
-	// The next sweep or restart retries cleanup if it fails after publication.
-	if err := m.cleanup(e); err != nil {
-		m.logger.Warn("remove write record failed", "write_id", req.GetWriteId(), "error", sanitizedError(err))
+	if e.publication {
+		m.setPublicationDeadline(e, e.finishedAt.Add(m.retention+ExpiredMemory))
+	}
+	// The next sweep or restart retries staging cleanup if it fails.
+	if err := m.cleanStaging(e); err != nil {
+		m.logger.Warn("remove write record failed", "write_id", e.id, "error", sanitizedError(err))
 	}
 	resp.Finished = true
 	resp.SizeBytes = finish.GetSizeBytes()
@@ -471,7 +489,7 @@ func (e *writeEntry) retire() error {
 
 // complete checks that the written ranges cover exactly [0, size), applies
 // the mode and publishes the verified staging file.
-func (e *writeEntry) complete(finish *ownsandv1.WriteFileFinish) error {
+func (m *writeManager) complete(e *writeEntry, finish *ownsandv1.WriteFileFinish) error {
 	size := finish.GetSizeBytes()
 	covered := (size == 0 && len(e.ranges) == 0) ||
 		(len(e.ranges) == 1 && e.ranges[0].start == 0 && e.ranges[0].end == size)
@@ -510,6 +528,15 @@ func (e *writeEntry) complete(finish *ownsandv1.WriteFileFinish) error {
 	e.modeFile = modeFile
 	if closeErr != nil {
 		return fsError("write", closeErr)
+	}
+	// Persist the fence before the rename. After a restart neither a
+	// completed rename nor one with an unknown outcome may be repeated.
+	if m.dir != "" && !e.publication {
+		if err := m.savePublication(e.id, time.Time{}); err != nil {
+			m.logger.Warn("save write publication fence failed", "write_id", e.id, "error", sanitizedError(err))
+			return fsError("write", err)
+		}
+		e.publication = true
 	}
 	if err := publishStaging(e, identity); err != nil {
 		if errors.Is(err, errUnverifiedStaging) {
@@ -579,14 +606,28 @@ func (m *writeManager) expire(e *writeEntry, now time.Time) {
 	}
 	e.gone = true
 	e.closeFile()
-	if err := m.cleanup(e); err != nil {
+	if err := m.cleanStaging(e); err != nil {
 		m.logger.Warn("clean up write failed", "write_id", e.id, "error", sanitizedError(err))
 		return
 	}
 	e.closeModeFile()
+	if e.publication {
+		if e.publicationUntil.IsZero() {
+			m.setPublicationDeadline(e, now.Add(ExpiredMemory))
+		}
+		if now.Before(e.publicationUntil) {
+			return
+		}
+		if err := removeWriteRecord(m.publicationPath(e.id)); err != nil {
+			m.logger.Warn("remove write publication fence failed", "write_id", e.id, "error", sanitizedError(err))
+			return
+		}
+	}
 	m.mu.Lock()
 	delete(m.entries, e.id)
-	m.expired[e.id] = now
+	if !e.publication {
+		m.expired[e.id] = now
+	}
 	m.mu.Unlock()
 	m.logger.Info("write expired", "write_id", e.id, "finished", e.finished, "recovered", e.recovered)
 }

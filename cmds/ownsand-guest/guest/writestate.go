@@ -116,6 +116,10 @@ func saveWriteRecord(e *writeEntry, durable bool) error {
 	if err != nil {
 		return err
 	}
+	return saveWriteState(path, data, durable)
+}
+
+func saveWriteState(path string, data []byte, durable bool) error {
 	tmp := path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -369,6 +373,19 @@ func decodeWriteRecord(data []byte) (writeRecord, error) {
 		return rec, errors.New("invalid staging identity in write record")
 	}
 	return rec, nil
+}
+
+// cleanStaging remembers successful cleanup while the publication fence
+// continues to hold the ID.
+func (m *writeManager) cleanStaging(e *writeEntry) error {
+	if e.stagingCleaned {
+		return nil
+	}
+	if err := m.cleanup(e); err != nil {
+		return err
+	}
+	e.stagingCleaned = true
+	return nil
 }
 
 // cleanup removes the staging file of an expired write when it still is the

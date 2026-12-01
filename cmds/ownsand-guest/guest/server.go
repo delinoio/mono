@@ -127,7 +127,7 @@ func New(cfg Config) (*Server, error) {
 		lock.release()
 		return nil, err
 	}
-	writes, err := newWriteManager(filepath.Join(cfg.StateDir, "writes"), cfg.Now, cfg.Logger)
+	writes, err := newWriteManager(cfg.StateDir, cfg.Now, cfg.Logger)
 	if err != nil {
 		lock.release()
 		return nil, err
