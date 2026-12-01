@@ -141,9 +141,8 @@ func newStaleFixture(t *testing.T) *staleFixture {
 
 // setPhase commits the billing phase of an organization the way the status
 // worker stores it: SUSPENDED (non-payment for 4 days) or ALLOWED. The test
-// writes the cache row directly instead of polling a fake delino-accounts,
-// because a status change that the control plane applies also kicks a
-// background enforcement pass, which would race with the pass under test.
+// writes the cache row directly so it can change phase during the pass
+// without polling delino-accounts.
 func (f *staleFixture) setPhase(t *testing.T, org *testenv.Org, phase ownsandv1.BillingPhase) {
 	t.Helper()
 	var err error

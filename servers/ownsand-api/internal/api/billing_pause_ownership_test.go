@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
@@ -206,6 +207,11 @@ func TestBillingPauseChannelLostBeforeConfirmation(t *testing.T) {
 func TestBillingPauseExplicitRejection(t *testing.T) {
 	t.Parallel()
 	f := newMarkerFixture(t)
+	// The fixture links a billing account in setup. That change queues a
+	// kick, which must stay pending while the test drives enforcement.
+	if !f.env.App.Enforcer.HasPendingKickForTest() {
+		t.Fatal("the setup link did not leave a billing enforcement kick pending")
+	}
 	id := f.create(t)
 	f.agent.SetOnCommand(func(a *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
 		if cmd.GetPauseSandbox() == nil {
@@ -218,6 +224,12 @@ func TestBillingPauseExplicitRejection(t *testing.T) {
 	})
 	setOrgPhase(t, f.env, f.org, billing.PhaseSuspended)
 	enforceBilling(t, f.env)
+	if !f.env.App.Enforcer.HasPendingKickForTest() {
+		t.Error("the setup kick was consumed during manual enforcement")
+	}
+	if got := pauseCommands(f.agent, id); got != 1 {
+		t.Errorf("pause commands after explicit rejection = %d, want 1", got)
+	}
 	if state := getSandbox(t, f.org.OwnerClient, f.org.ID, id).GetState(); state != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
 		t.Fatalf("sandbox state = %v, want RUNNING", state)
 	}
@@ -226,6 +238,23 @@ func TestBillingPauseExplicitRejection(t *testing.T) {
 	}
 	if got := countLogs(f.env, `"msg":"billing_sandbox_paused"`); got != 0 {
 		t.Errorf("billing_sandbox_paused logged %d times after explicit rejection, want 0", got)
+	}
+}
+
+func TestBillingBackgroundEnforcementOnStatusChange(t *testing.T) {
+	t.Parallel()
+	f := newMarkerFixtureWith(t, func(o *app.Options) {
+		o.ManualBillingEnforcement = false
+		// Wait for the status-change kick without a competing periodic pass.
+		o.BillingEnforceInterval = time.Hour
+	})
+	id := f.create(t)
+
+	f.fake.SetAccountStatus(billingAccountA, accountsv1.BillingStatus_BILLING_STATUS_SUSPENDED, f.env.Clock.Now())
+	pollBilling(t, f.env)
+	waitState(t, f.org.OwnerClient, f.org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+	if got := pauseCommands(f.agent, id); got != 1 || !pausedByBilling(t, f.env, id) {
+		t.Fatalf("background enforcement sent %d pause commands, want one command and a billing mark", got)
 	}
 }
 
