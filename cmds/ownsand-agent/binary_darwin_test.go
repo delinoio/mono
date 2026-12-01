@@ -91,9 +91,15 @@ exec "$OWNSAND_TEST_REAL_GUEST" "$@"
 				t.Fatal(err)
 			}
 			args := strings.Split(strings.TrimSuffix(string(info), "\n"), "\n")
-			want := []string{cwd, filepath.Join(sandbox, "root"), stage,
+			// The agent hands the guest the physical sandbox and state paths, so
+			// resolve the temporary directory's symbolic link (/var -> /private/var).
+			physicalState, err := filepath.EvalSymlinks(guestState)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []string{cwd, cwd, stage,
 				"--listen", "unix://" + filepath.Join(socketDir, "g.sock"),
-				"--state-dir", guestState, "--clock", "ignore"}
+				"--state-dir", physicalState, "--clock", "ignore"}
 			if len(args) < 2 || !slices.Equal(args[2:], want) {
 				t.Fatalf("fixture launch = %q; want PID, PPID, %q", args, want)
 			}
