@@ -145,9 +145,9 @@ log "Rotate container logs"
 # The `local` log driver keeps at most 100 MB per container by default.
 # configure-docker-logs.sh sets only the `log-driver` key and keeps the other
 # daemon settings. It also recovers from an interrupted run by verifying the
-# active driver and restarting Docker if necessary. The helper is resolved
-# from this script, so provisioning works from any current directory.
-"$(dirname "${BASH_SOURCE[0]}")/configure-docker-logs.sh" /etc/docker/daemon.json
+# active driver and restarting Docker if necessary. It checks the live Caddy
+# routes before changing the daemon configuration or restarting Docker.
+"$(dirname "${BASH_SOURCE[0]}")/configure-docker-logs.sh" /etc/docker/daemon.json "$root"
 systemctl enable --now docker
 
 install -d -m 0755 -o "$deploy_user" -g "$deploy_user" "$root/caddy" "$root/caddy/sites"
