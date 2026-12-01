@@ -19,6 +19,7 @@
         "CORS_ORIGINS",
         "TRUST_PROXY_CLIENT_ADDRESS",
         "STUN_URLS",
+        "RELAY_ORIGIN",
         "R2_ENDPOINT",
         "R2_BUCKET",
         "R2_ACCESS_KEY_ID",
