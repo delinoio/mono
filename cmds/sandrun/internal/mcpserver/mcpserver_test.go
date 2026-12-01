@@ -1130,24 +1130,29 @@ func TestRunWithWaitAfterToolDeadline(t *testing.T) {
 	}
 }
 
-// TestRunWithWaitPeerDeadlineBeforeToolDeadline models a stream that the
-// peer ends with deadline_exceeded just before the local tool deadline
-// expires. Connect sends the deadline as whole milliseconds and rounds
-// down, so the peer's copy ends up to 1 ms before ours, and a slow runner
-// can deliver the peer's error before the local timer fires. Both cases
-// must give the outcome of an expired wait, not the deadline error of the
-// stream.
-func TestRunWithWaitPeerDeadlineBeforeToolDeadline(t *testing.T) {
+// TestRunWithWaitPeerDeadline checks which deadline the peer's error
+// represents. Connect rounds down to whole milliseconds. The peer can
+// return its error before the local timer fires.
+func TestRunWithWaitPeerDeadline(t *testing.T) {
 	t.Parallel()
+	peerErr := &sandrun.ExecStreamError{
+		ExecID: "test-exec",
+		Err:    connect.NewError(connect.CodeDeadlineExceeded, context.DeadlineExceeded),
+	}
 	for _, tc := range []struct {
-		name      string
-		confirmed bool
-		early     time.Duration
-		want      error
+		name        string
+		confirmed   bool
+		early       time.Duration
+		callerEarly time.Duration
+		want        error
 	}{
 		{name: "unconfirmed", early: time.Millisecond, want: errExecUnconfirmed},
 		{name: "unconfirmed less than a millisecond early", early: 100 * time.Microsecond, want: errExecUnconfirmed},
 		{name: "confirmed", confirmed: true, early: time.Millisecond},
+		{name: "early upstream", early: 2 * time.Millisecond, want: peerErr},
+		{name: "earlier caller deadline", early: 600*time.Millisecond + 500*time.Microsecond, callerEarly: 600 * time.Millisecond, want: peerErr},
+		{name: "nearby caller deadline", confirmed: true, early: 300 * time.Microsecond, callerEarly: 200 * time.Microsecond, want: peerErr},
+		{name: "expired caller deadline", confirmed: true, callerEarly: 200 * time.Microsecond, want: context.DeadlineExceeded},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1155,24 +1160,64 @@ func TestRunWithWaitPeerDeadlineBeforeToolDeadline(t *testing.T) {
 				const cap = 800 * time.Millisecond
 				s := New(Config{maxWait: cap})
 				defer s.Close()
-				ctx, cancel := context.WithTimeoutCause(t.Context(), cap, errToolDeadline)
-				defer cancel()
+				ctx := t.Context()
+				if tc.callerEarly > 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, cap-tc.callerEarly)
+					defer cancel()
+				}
 				col := newCollector(0, 0)
 				if tc.confirmed {
 					_ = col.on(sandrun.ExecEvent{Kind: sandrun.ExecEventStarted, ExecID: "test-exec"})
 				}
-				// A wait that outlasts the deadline keeps the wait timer out of the way.
-				res, err := s.runWithWait(ctx, 2*cap, col, func(context.Context) (*sandrun.ExecResult, error) {
-					time.Sleep(cap - tc.early)
-					return nil, &sandrun.ExecStreamError{
-						ExecID: "test-exec",
-						Err:    connect.NewError(connect.CodeDeadlineExceeded, context.DeadlineExceeded),
-					}
-				})
-				if res != nil || !errors.Is(err, tc.want) || (tc.want == nil && err != nil) {
+				handler := func(ctx context.Context, _ *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, *sandrun.ExecResult, error) {
+					handOffToolDeadline(ctx)
+					// Keep the wait timer out of the way so the peer error decides the result.
+					res, err := s.runWithWait(ctx, 2*cap, col, func(ctx context.Context) (*sandrun.ExecResult, error) {
+						select {
+						case <-time.After(cap - tc.early):
+							return nil, peerErr
+						case <-ctx.Done():
+							return nil, ctx.Err()
+						}
+					})
+					return nil, res, err
+				}
+				_, res, err := withToolDeadline(cap, handler)(ctx, nil, noArgs{})
+				if res != nil || !errors.Is(err, tc.want) {
 					t.Fatalf("runWithWait with a peer deadline %v early = %v, %v; want nil, %v", tc.early, res, err, tc.want)
 				}
 			})
+		})
+	}
+}
+
+func TestRunWithWaitBeforeToolDeadlineTimerFires(t *testing.T) {
+	t.Parallel()
+	s := New(Config{maxWait: time.Second})
+	t.Cleanup(s.Close)
+	for _, tc := range []struct {
+		name      string
+		confirmed bool
+		want      error
+	}{
+		{name: "unconfirmed", want: errExecUnconfirmed},
+		{name: "confirmed", confirmed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			// The clock has passed the tool deadline. The timer has yet to cancel the context.
+			ctx := context.WithValue(t.Context(), toolDeadlineKey{}, time.Now().Add(-time.Millisecond))
+			col := newCollector(0, 0)
+			if tc.confirmed {
+				_ = col.on(sandrun.ExecEvent{Kind: sandrun.ExecEventStarted, ExecID: "test-exec"})
+			}
+			res, err := s.runWithWait(ctx, time.Second, col, func(context.Context) (*sandrun.ExecResult, error) {
+				return nil, connect.NewError(connect.CodeDeadlineExceeded, context.DeadlineExceeded)
+			})
+			if res != nil || !errors.Is(err, tc.want) {
+				t.Fatalf("runWithWait before the timer fires = %v, %v; want nil, %v", res, err, tc.want)
+			}
 		})
 	}
 }
