@@ -686,7 +686,8 @@ func TestExecRetentionAndEndedMemory(t *testing.T) {
 func TestAttachOffsetsAndPaused(t *testing.T) {
 	e := newEnv(t)
 	req := e.execReq("/bin/sh", "-c", "printf 0123456789; sleep 60")
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	s := &sink{}
 	done := make(chan struct{})
 	go func() {
@@ -707,7 +708,11 @@ func TestAttachOffsetsAndPaused(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	cancel()
-	<-done
+	select {
+	case <-done:
+	case <-time.After(waitBound):
+		t.Fatal("first exec stream did not stop after cancellation")
+	}
 	attach := &ownsandv1.AttachExecRequest{OrganizationId: orgID, SandboxId: e.sandbox, ExecId: req.GetExecId(), StdoutOffset: 4}
 	if _, err := e.m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: e.sandbox}); err != nil {
 		t.Fatal(err)
