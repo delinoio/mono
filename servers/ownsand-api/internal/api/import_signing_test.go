@@ -4,8 +4,8 @@ package api_test
 
 import (
 	"context"
+	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -64,44 +64,101 @@ func requireDenied(t *testing.T, grant *ownsandv1.SignedUrlGrant) {
 	}
 }
 
-// withholdImportResult makes the fake agent keep the import result back and
-// returns a function that returns the import command ID.
-//
-// The fake agent runs its command hook on its own goroutine after the read
-// loop recorded the envelope, so a test that observed the command through
-// WaitFor can call the returned function before the hook stored the ID. The
-// returned function therefore waits until the hook ran, and fails the test
-// when no import command arrives. Reading the ID without this wait returned
-// an empty ID under load, and the server then dropped the result as an
-// unknown command, which made the tests that send it time out.
-func withholdImportResult(agent *testenv.FakeAgent) (importCommandID func() string) {
-	var mu sync.Mutex
-	var id string
-	seen := make(chan struct{})
+// withholdImportResult installs a hook that leaves imports unanswered.
+// The accessor uses the first recorded import. The read loop records each
+// command before it starts the asynchronous hook.
+func withholdImportResult(agent *testenv.FakeAgent) func() string {
 	agent.SetOnCommand(func(fa *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
 		if cmd.GetImportSnapshot() != nil {
-			mu.Lock()
-			id = cmd.GetCommandId()
-			mu.Unlock()
-			select {
-			case <-seen:
-			default:
-				close(seen)
-			}
 			return nil
 		}
 		return fa.DefaultAnswer(cmd)
 	})
 	return func() string {
-		agent.T.Helper()
-		select {
-		case <-seen:
-		case <-time.After(10 * time.Second):
-			agent.T.Fatal("timed out waiting for the import command to reach the agent hook")
+		return agent.WaitFor("import command", func(e *ownsandv1.AgentEnvelope) bool {
+			return e.GetCommand().GetImportSnapshot() != nil
+		}).GetCommand().GetCommandId()
+	}
+}
+
+func TestWithheldImportKeepsFirstRecordedCommand(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	org := env.NewOrg("alice")
+	dev, agent := setupAgent(t, env, org, nil)
+	firstID := withholdImportResult(agent)
+	withhold := agent.OnCommand
+	conn := env.App.Service.Hub.Live(dev.ID)
+	if conn == nil {
+		t.Fatal("agent is not connected")
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	started := make(chan string, 2)
+	finished := make(chan *ownsandv1.AgentCommandResult, 2)
+	release := make(chan struct{})
+	agent.SetOnCommand(func(fa *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
+		if cmd.GetImportSnapshot() == nil {
+			return fa.DefaultAnswer(cmd)
 		}
-		mu.Lock()
-		defer mu.Unlock()
-		return id
+		started <- cmd.GetCommandId()
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return nil
+		}
+		result := withhold(fa, cmd)
+		finished <- result
+		return result
+	})
+
+	want := []string{"first-import", "duplicate-import"}
+	for _, id := range want {
+		err := conn.Send(ctx, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Command{Command: &ownsandv1.AgentCommand{
+			CommandId: id,
+			Command: &ownsandv1.AgentCommand_ImportSnapshot{ImportSnapshot: &ownsandv1.ImportSnapshotCommand{
+				Snapshot: &ownsandv1.SnapshotStateEntry{SnapshotId: "snapshot"},
+			}},
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case got := <-started:
+			if got != id {
+				t.Fatalf("callback started for %q, want %q", got, id)
+			}
+		case <-ctx.Done():
+			t.Fatalf("callback did not start for %q: %v", id, ctx.Err())
+		}
+	}
+	// Both callbacks are still held. The first envelope already supplies the ID.
+	if got := firstID(); got != want[0] {
+		t.Fatalf("first import before releasing the callbacks = %q, want %q", got, want[0])
+	}
+	close(release)
+	for range want {
+		select {
+		case res := <-finished:
+			if res != nil {
+				t.Fatalf("withheld import returned a result: %v", res)
+			}
+		case <-ctx.Done():
+			t.Fatalf("import callback did not finish: %v", ctx.Err())
+		}
+	}
+	if got := firstID(); got != want[0] {
+		t.Fatalf("first import after both callbacks = %q, want %q", got, want[0])
+	}
+	var recorded []string
+	for _, cmd := range agent.Commands() {
+		if cmd.GetImportSnapshot() != nil {
+			recorded = append(recorded, cmd.GetCommandId())
+		}
+	}
+	if !slices.Equal(recorded, want) {
+		t.Fatalf("recorded import commands = %v, want %v", recorded, want)
 	}
 }
 
@@ -146,14 +203,16 @@ func TestDownloadURLsDuringAssignedImport(t *testing.T) {
 	c := org.OwnerClient
 	snapID, devB, agentB := importFixture(t, env, org)
 	_, agentC := setupAgent(t, env, org, nil)
-	importCommandID := withholdImportResult(agentB)
+	withholdImportResult(agentB)
 
 	created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(importCreateReq(org.ID, snapID, devB.ID)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	sandboxID := created.Msg.GetSandbox().GetSandboxId()
-	agentB.WaitFor("import command", func(e *ownsandv1.AgentEnvelope) bool { return e.GetCommand().GetImportSnapshot() != nil })
+	importCmd := agentB.WaitFor("import command for the requested snapshot", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetCommand().GetImportSnapshot().GetSnapshot().GetSnapshotId() == snapID
+	}).GetCommand()
 
 	for _, id := range []string{"first", "refresh"} {
 		grant := requestDownloadURLs(agentB, snapID, id)
@@ -171,7 +230,7 @@ func TestDownloadURLsDuringAssignedImport(t *testing.T) {
 		t.Fatalf("signer called for the other device: %d", got)
 	}
 
-	sendImportResult(agentB, importCommandID())
+	sendImportResult(agentB, importCmd.GetCommandId())
 	waitState(t, c, org.ID, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 	requireDenied(t, requestDownloadURLs(agentB, snapID, "after-result"))
 	if got := store.gets.Load(); got != 4 {

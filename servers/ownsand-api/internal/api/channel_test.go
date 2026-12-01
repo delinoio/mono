@@ -2353,21 +2353,27 @@ func TestImportWaitExpiryFailsCreate(t *testing.T) {
 	t.Parallel()
 	timing := api.Timing{HeartbeatTimeout: 45 * time.Second, CommandWait: time.Second, EventPoll: 50 * time.Millisecond, OfflineSweep: 100 * time.Millisecond, CleanupPoll: time.Hour, ImportWait: 300 * time.Millisecond}
 	env := testenv.New(t, func(o *app.Options) { o.Timing = &timing })
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	org := env.NewOrg("alice")
 	c := org.OwnerClient
 	snapID, devB, agentB := importFixture(t, env, org)
 
-	var mu sync.Mutex
-	var importCmdID string
+	releaseImportHook := make(chan struct{})
+	importHookRan := make(chan string, 1)
 	agentB.SetOnCommand(func(fa *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
-		if cmd.GetImportSnapshot() != nil {
-			mu.Lock()
-			importCmdID = cmd.GetCommandId()
-			mu.Unlock()
-			return nil // withhold the result while the channel stays connected
+		if cmd.GetImportSnapshot().GetSnapshot().GetSnapshotId() != snapID {
+			return fa.DefaultAnswer(cmd)
 		}
-		return fa.DefaultAnswer(cmd)
+		select {
+		case <-releaseImportHook:
+			select {
+			case importHookRan <- cmd.GetCommandId():
+			default:
+			}
+		case <-ctx.Done():
+		}
+		return nil // The test will send the result.
 	})
 	created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(importCreateReq(org.ID, snapID, devB.ID)))
 	if err != nil {
@@ -2378,26 +2384,44 @@ func TestImportWaitExpiryFailsCreate(t *testing.T) {
 	if sb.GetEndReason() != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED {
 		t.Fatalf("end reason = %v", sb.GetEndReason())
 	}
-	d, _ := c.Device.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: devB.ID}))
+	d, err := c.Device.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: devB.ID}))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if d.Msg.GetDevice().GetAllocation().GetVcpuCount() != 0 {
 		t.Fatalf("reservation not released: %v", d.Msg.GetDevice().GetAllocation())
 	}
-	// A late success records the copy but does not create or revive.
-	mu.Lock()
-	cmdID := importCmdID
-	mu.Unlock()
+	// Read the command while the hook is still held past the import expiry.
+	importCmd := agentB.WaitFor("import command for the expired create", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetCommand().GetImportSnapshot().GetSnapshot().GetSnapshotId() == snapID
+	}).GetCommand()
+	cmdID := importCmd.GetCommandId()
 	if cmdID == "" {
-		t.Fatal("agent never received the import command")
+		t.Fatal("import command has no command ID")
 	}
-	agentB.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{CommandResult: &ownsandv1.AgentCommandResult{
-		CommandId: cmdID, Result: &ownsandv1.AgentCommandResult_ImportSnapshot{ImportSnapshot: &ownsandv1.ImportSnapshotResult{}},
-	}}})
+	close(releaseImportHook)
+	select {
+	case got := <-importHookRan:
+		if got != cmdID {
+			t.Fatalf("withheld command ID = %q, want %q", got, cmdID)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("import hook did not finish after expiry")
+	}
+
+	agentB.AddSnapshot(importCmd.GetImportSnapshot().GetSnapshot())
+	sendImportResult(agentB, cmdID)
 	eventuallyChannel(t, "late copy recorded", func(ctx context.Context) (bool, error) {
 		var n int
-		_ = env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM snapshot_copies WHERE snapshot_id = $1 AND device_id = $2", snapID, devB.ID).Scan(&n)
-		return n == 1, nil
+		err := env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM snapshot_copies WHERE snapshot_id = $1 AND device_id = $2", snapID, devB.ID).Scan(&n)
+		return n == 1, err
 	})
-	time.Sleep(300 * time.Millisecond)
+	// The released capacity and the recorded copy allow a fresh create.
+	again, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(importCreateReq(org.ID, snapID, devB.ID)))
+	if err != nil {
+		t.Fatalf("create after release: %v", err)
+	}
+	waitState(t, c, org.ID, again.Msg.GetSandbox().GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 	for _, cmd := range agentB.Commands() {
 		if cmd.GetCreateSandbox().GetSandboxId() == id {
 			t.Fatal("create dispatched for the failed sandbox")
@@ -2406,12 +2430,6 @@ func TestImportWaitExpiryFailsCreate(t *testing.T) {
 	if got := getSandbox(t, c, org.ID, id); got.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_FAILED {
 		t.Fatalf("state after late result = %v", got.GetState())
 	}
-	// The released capacity accepts a new request (the copy now exists).
-	again, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(importCreateReq(org.ID, snapID, devB.ID)))
-	if err != nil {
-		t.Fatalf("create after release: %v", err)
-	}
-	_ = again
 }
 
 // TestImportBeforeWaitExpiryCreates checks that a timely import result
