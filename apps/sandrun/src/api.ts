@@ -20,6 +20,10 @@ import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { QueryClient, useInfiniteQuery } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
+import {
+  refetchUnlessContinuationFailed,
+  rejectRepeatedPageToken,
+} from "./complete-list-pagination.ts";
 
 /** Page size of the console's lists. */
 export const PAGE_SIZE = 50;
@@ -33,43 +37,6 @@ export const agentIntegrationListCycleError = new Error(
   "Repeated agent integration continuation token",
 );
 
-function repeatsIntegrationToken(
-  token: string | undefined,
-  pageParams: readonly unknown[],
-): boolean {
-  return !!token && pageParams.includes(token);
-}
-
-type AgentIntegrationPages = {
-  pages: readonly { nextPageToken: string }[];
-  pageParams: readonly unknown[];
-};
-
-function hasIntegrationTokenCycle(
-  data: AgentIntegrationPages | undefined,
-): boolean {
-  return (
-    data !== undefined &&
-    repeatsIntegrationToken(data.pages.at(-1)?.nextPageToken, data.pageParams)
-  );
-}
-
-// Keep the continuation error until the user retries or a mutation
-// invalidates the query. Automatic refetch would restart at the first page.
-function refetchUnlessContinuationFailed(query: {
-  state: {
-    status: string;
-    fetchMeta: { fetchMore?: { direction: string } } | null;
-    data: AgentIntegrationPages | undefined;
-  };
-}): boolean {
-  const { status, fetchMeta, data } = query.state;
-  return (
-    !hasIntegrationTokenCycle(data) &&
-    (status !== "error" || fetchMeta?.fetchMore?.direction !== "forward")
-  );
-}
-
 /** Loads all integration pages into one query per organization. */
 export function useAgentIntegrations(organizationId: string) {
   const transport = useTransport();
@@ -79,10 +46,7 @@ export function useAgentIntegrations(organizationId: string) {
     {
       transport,
       pageParamKey: "pageToken",
-      getNextPageParam: (last, _pages, _lastPageParam, pageParams) =>
-        repeatsIntegrationToken(last.nextPageToken, pageParams)
-          ? undefined
-          : last.nextPageToken || undefined,
+      getNextPageParam: (last) => last.nextPageToken || undefined,
     },
   );
   const {
@@ -96,6 +60,10 @@ export function useAgentIntegrations(organizationId: string) {
     refetch,
   } = useInfiniteQuery({
     ...listOptions,
+    queryFn: rejectRepeatedPageToken(
+      listOptions.queryFn,
+      agentIntegrationListCycleError,
+    ),
     refetchOnMount: refetchUnlessContinuationFailed,
     refetchOnReconnect: refetchUnlessContinuationFailed,
     refetchOnWindowFocus: refetchUnlessContinuationFailed,
@@ -106,7 +74,7 @@ export function useAgentIntegrations(organizationId: string) {
     }
   }, [data, error, fetchNextPage, hasNextPage, isFetching]);
 
-  const hasTokenCycle = hasIntegrationTokenCycle(data);
+  const hasTokenCycle = error === agentIntegrationListCycleError;
   const refresh = () => refetch({ cancelRefetch: false });
   return {
     queryKey: listOptions.queryKey,
@@ -125,15 +93,12 @@ export function useAgentIntegrations(organizationId: string) {
     isLoadingMore: (hasNextPage && !error) || (hasTokenCycle && isFetching),
     query: {
       data,
-      error: error ?? (hasTokenCycle ? agentIntegrationListCycleError : null),
+      error,
       isFetching,
-      isFetchNextPageError: isFetchNextPageError || (hasTokenCycle && !error),
+      isFetchNextPageError,
       isPending,
       refetch: refresh,
-      retryNextPage: () => {
-        if (hasTokenCycle) void refresh();
-        else void fetchNextPage({ cancelRefetch: false });
-      },
+      retryNextPage: () => void fetchNextPage({ cancelRefetch: false }),
     },
   };
 }

@@ -180,7 +180,7 @@ async function repairIntegrationList(browser: Browser) {
 }
 
 for (const mode of ["repeat", "cycle"] as const) {
-  test(`stops an agent integration token ${mode} and retries from the first page`, async ({
+  test(`stops an agent integration token ${mode} and retries the rejected page`, async ({
     app,
     browser,
     screen,
@@ -202,6 +202,7 @@ for (const mode of ["repeat", "cycle"] as const) {
       mode === "repeat" ? 1 : 2,
     );
     await expect(codex).toHaveCount(1);
+    await expect(list.getByText("Rejected integration")).toHaveCount(0);
     expect(await cycleTokens(browser)).toEqual(initialTokens);
     await app.screenshot(`agent-integrations-token-${mode}`);
     expect(await cycleTokens(browser)).toEqual(initialTokens);
@@ -213,9 +214,7 @@ for (const mode of ["repeat", "cycle"] as const) {
     await expect(list.getByRole("listitem")).toHaveCount(2);
     expect(await cycleTokens(browser)).toEqual([
       ...initialTokens,
-      "",
-      "1",
-      "2",
+      ...(mode === "repeat" ? ["1", "2"] : ["2"]),
     ]);
     await app.screenshot(`agent-integrations-token-${mode}-recovered`);
   });
@@ -249,7 +248,7 @@ test("keeps an agent-session profile draft until the integration list recovers f
   await expect(alert).toBeHidden();
   await expect(name).toHaveValue("claude-cycle-retry");
   await expect(save).toBeEnabled();
-  expect(await cycleTokens(browser)).toEqual(["", "1", "2", "", "1", "2"]);
+  expect(await cycleTokens(browser)).toEqual(["", "1", "2", "2"]);
   await app.screenshot("profile-integration-token-cycle-recovered");
   await save.tap();
   await expect(

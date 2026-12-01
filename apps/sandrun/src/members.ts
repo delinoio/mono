@@ -5,29 +5,21 @@ import {
   useTransport,
 } from "@connectrpc/connect-query";
 import {
-  type ListMembersResponse,
   type Member,
   MemberService,
 } from "@delino/sandrun-protos/v1/member_pb";
-import { type InfiniteData, useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { MAX_PAGE_SIZE } from "./api.ts";
+import {
+  refetchUnlessContinuationFailed,
+  rejectRepeatedPageToken,
+} from "./complete-list-pagination.ts";
 
-const pageTokensByFetch = new WeakMap<AbortSignal, Set<string>>();
-
-function refetchUnlessLaterPageFailed(query: {
-  state: {
-    status: string;
-    fetchMeta: { fetchMore?: { direction: string } } | null;
-  };
-}): boolean {
-  // Keep a failed continuation available for manual retry when the user
-  // switches views, focuses the window or reconnects.
-  return !(
-    query.state.status === "error" &&
-    query.state.fetchMeta?.fetchMore?.direction === "forward"
-  );
-}
+const memberRosterCycleError = new ConnectError(
+  "member roster repeated a page token",
+  Code.Internal,
+);
 
 /** The shared roster for one organization. */
 export function useMembers(organizationId: string) {
@@ -43,33 +35,10 @@ export function useMembers(organizationId: string) {
   );
   const query = useInfiniteQuery({
     ...options,
-    async queryFn(context) {
-      const { client, pageParam, queryKey, signal } = context;
-      let pageTokens = pageTokensByFetch.get(signal);
-      if (pageTokens === undefined) {
-        // React Query shares one signal across the pages of a fetch. A
-        // continuation starts with the cached prefix. A refresh starts over.
-        const cached = pageParam
-          ? client.getQueryData<InfiniteData<ListMembersResponse, string>>(
-              queryKey,
-            )
-          : undefined;
-        pageTokens = new Set(cached?.pageParams);
-        pageTokensByFetch.set(signal, pageTokens);
-      }
-      const page = await options.queryFn(context);
-      if (pageParam) pageTokens.add(pageParam);
-      if (page.nextPageToken && pageTokens.has(page.nextPageToken)) {
-        throw new ConnectError(
-          "member roster repeated a page token",
-          Code.Internal,
-        );
-      }
-      return page;
-    },
-    refetchOnMount: refetchUnlessLaterPageFailed,
-    refetchOnWindowFocus: refetchUnlessLaterPageFailed,
-    refetchOnReconnect: refetchUnlessLaterPageFailed,
+    queryFn: rejectRepeatedPageToken(options.queryFn, memberRosterCycleError),
+    refetchOnMount: refetchUnlessContinuationFailed,
+    refetchOnWindowFocus: refetchUnlessContinuationFailed,
+    refetchOnReconnect: refetchUnlessContinuationFailed,
   });
   const { data, fetchNextPage, hasNextPage, isError, isFetching } = query;
 
