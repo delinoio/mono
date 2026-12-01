@@ -241,14 +241,24 @@ func (h AgentHandler) Channel(ctx context.Context, stream *connect.BidiStream[ow
 	}()
 	inbound := make(chan *ownsandv1.AgentEnvelope)
 	go func() {
-		for {
+		for conn.Context().Err() == nil {
 			req, err := stream.Receive()
 			if err != nil {
 				conn.Close(err)
 				return
 			}
+			env := req.GetEnvelope()
+			// Signaling answers only wake a waiter. Publish them here so
+			// an earlier database write cannot delay their receipt. Keep
+			// the handoff for all other envelopes unbuffered and ordered.
+			if signaling, ok := env.GetMessage().(*ownsandv1.AgentEnvelope_Signaling); ok && h.DataPath != nil {
+				if answer := signaling.Signaling.GetAnswer(); answer != nil {
+					h.DataPath.ReceiveSignalingAnswer(conn, answer)
+				}
+				continue
+			}
 			select {
-			case inbound <- req.GetEnvelope():
+			case inbound <- env:
 			case <-conn.Done():
 				return
 			}

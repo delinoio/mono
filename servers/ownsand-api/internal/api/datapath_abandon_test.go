@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,6 +35,12 @@ func openSessionRequest(orgID, sandboxID string) *connect.Request[ownsandv1.Open
 }
 
 func isOffer(e *ownsandv1.AgentEnvelope) bool { return e.GetSignaling().GetOffer() != nil }
+
+func sendSignalingAnswer(agent *testenv.FakeAgent, sessionID string) {
+	agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Signaling{Signaling: &ownsandv1.SignalingMessage{
+		Message: &ownsandv1.SignalingMessage_Answer{Answer: &ownsandv1.SignalingAnswer{SessionId: sessionID, Sdp: "v=0"}},
+	}}})
+}
 
 // silentAgent makes the fake agent receive offers without answering them.
 func silentAgent(agent *testenv.FakeAgent) {
@@ -196,9 +203,7 @@ func TestOpenSessionEndedContextOnSuccessfulAnswer(t *testing.T) {
 				})
 			}
 			close(answerReady)
-			agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Signaling{Signaling: &ownsandv1.SignalingMessage{
-				Message: &ownsandv1.SignalingMessage_Answer{Answer: &ownsandv1.SignalingAnswer{SessionId: sessionID, Sdp: "v=0"}},
-			}}})
+			sendSignalingAnswer(agent, sessionID)
 
 			got := <-results
 			if got.resp != nil || connect.CodeOf(got.err) != tc.code {
@@ -242,17 +247,115 @@ func TestOpenSessionSignalingTimeoutRevokesSession(t *testing.T) {
 	requireAbandonedSessionRevoked(t, env, agent, offer.GetSessionId())
 }
 
+func TestOpenSessionAnswerWhileCommandResultIsBlocked(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t, shortSignaling(2*time.Second))
+	org, agent, sandboxID := runningSandbox(t, env)
+	silentAgent(agent)
+	agent.SetOnCommand(func(*testenv.FakeAgent, *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult { return nil })
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	created, err := org.OwnerClient.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherID := created.Msg.GetSandbox().GetSandboxId()
+	command := agent.WaitFor("create of the unrelated sandbox", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetCommand().GetCreateSandbox().GetSandboxId() == otherID
+	}).GetCommand()
+	tx := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM sandboxes WHERE sandbox_id = $1 FOR UPDATE", otherID)
+	result := agent.DefaultAnswer(command)
+	result.CommandId = command.GetCommandId()
+	agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{CommandResult: result}})
+	waitForLockWaiter(t, env, "WHERE s.sandbox_id = $1 AND s.device_id = $2 FOR UPDATE OF s")
+
+	deadlines := make(chan time.Time, 1)
+	resume := make(chan struct{})
+	var paused atomic.Bool
+	env.App.Plane.SetBeforeSignalingWait(func(ctx context.Context, deadline time.Time) {
+		if paused.CompareAndSwap(false, true) {
+			deadlines <- deadline
+			select {
+			case <-resume:
+			case <-ctx.Done():
+			}
+		}
+	})
+	type openResult struct {
+		response *connect.Response[ownsandv1.OpenSessionResponse]
+		err      error
+	}
+	open := func() <-chan openResult {
+		result := make(chan openResult, 1)
+		go func() {
+			resp, err := org.OwnerClient.DataPath.OpenSession(ctx, openSessionRequest(org.ID, sandboxID))
+			result <- openResult{resp, err}
+		}()
+		return result
+	}
+	requireAnswer := func(result <-chan openResult, sessionID string) {
+		t.Helper()
+		select {
+		case got := <-result:
+			if got.err != nil || got.response.Msg.GetSessionId() != sessionID || got.response.Msg.GetSdpAnswer() != "v=0" {
+				t.Fatalf("OpenSession for %s: response %v, error %v", sessionID, got.response, got.err)
+			}
+		case <-ctx.Done():
+			t.Fatal("OpenSession did not finish")
+		}
+	}
+	opened := open()
+	offer := agent.WaitFor("offer for the running sandbox", isOffer).GetSignaling().GetOffer()
+	var deadline time.Time
+	select {
+	case deadline = <-deadlines:
+	case <-ctx.Done():
+		t.Fatal("OpenSession did not start its signaling timer")
+	}
+	sessionID := offer.GetSessionId()
+	sendSignalingAnswer(agent, sessionID)
+	// The reader sees the first answer before the probe answer. A successful
+	// probe before the first deadline confirms that the reader reached both
+	// answers while the command result was still blocked.
+	probe := open()
+	probeOffer := agent.WaitFor("probe offer", func(e *ownsandv1.AgentEnvelope) bool {
+		return isOffer(e) && e.GetSignaling().GetOffer().GetSessionId() != sessionID
+	}).GetSignaling().GetOffer()
+	sendSignalingAnswer(agent, probeOffer.GetSessionId())
+	requireAnswer(probe, probeOffer.GetSessionId())
+	if !time.Now().Before(deadline) {
+		t.Fatal("could not confirm receipt of the first answer before its deadline")
+	}
+	const sequence = 43
+	agent.Heartbeat(sequence)
+	// Keep the result blocked through the deadline. The later heartbeat
+	// must still depend on ordered dispatch.
+	time.Sleep(time.Until(deadline))
+	for _, env := range agent.Received() {
+		if env.GetHeartbeatAck().GetSequence() == sequence {
+			t.Fatal("the heartbeat was acknowledged while command result dispatch was blocked")
+		}
+	}
+	finishFixtureLock(t, "roll back", tx.Rollback)
+	close(resume)
+	requireAnswer(opened, sessionID)
+	waitHeartbeatAck(agent, sequence)
+	waitState(t, org.OwnerClient, org.ID, otherID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+}
+
 func TestOpenSessionAnswerDeadline(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name   string
-		late   bool
-		cancel bool
-		code   connect.Code
+		name    string
+		late    bool
+		cancel  bool
+		replace bool
+		code    connect.Code
 	}{
 		{name: "timely_answer_consumed_late"},
 		{name: "late_answer", late: true, code: connect.CodeUnavailable},
 		{name: "canceled_with_timely_answer", cancel: true, code: connect.CodeCanceled},
+		{name: "replaced_channel_with_timely_answer", replace: true, code: connect.CodeUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -294,18 +397,23 @@ func TestOpenSessionAnswerDeadline(t *testing.T) {
 				time.Sleep(time.Until(deadline))
 			}
 			sessionID := offer.GetSessionId()
-			agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Signaling{Signaling: &ownsandv1.SignalingMessage{
-				Message: &ownsandv1.SignalingMessage_Answer{Answer: &ownsandv1.SignalingAnswer{SessionId: sessionID, Sdp: "v=0"}},
-			}}})
-			// The agent channel processes envelopes in order. The heartbeat
-			// acknowledgment confirms that the server has handled the answer.
+			sendSignalingAnswer(agent, sessionID)
+			// The server reads the answer before the heartbeat, whose
+			// acknowledgment confirms that the answer reached the waiter.
 			const sequence = 42
 			agent.Heartbeat(sequence)
 			waitHeartbeatAck(agent, sequence)
 			if !tc.late && !time.Now().Before(deadline) {
 				t.Fatal("could not confirm delivery of the timely answer before the deadline")
 			}
-			if tc.cancel {
+			if tc.replace {
+				replacement := env.NewFakeAgent(agent.Device)
+				replacement.Connect()
+				sendSignalingAnswer(replacement, sessionID)
+				replacement.Heartbeat(sequence)
+				waitHeartbeatAck(replacement, sequence)
+				close(resume)
+			} else if tc.cancel {
 				cancel()
 			} else {
 				// Let the timer expire before resuming the handler so both
@@ -321,6 +429,13 @@ func TestOpenSessionAnswerDeadline(t *testing.T) {
 				}
 				if tc.late && got.err.Error() != "unavailable: the agent did not answer the offer" {
 					t.Fatalf("OpenSession error: %v, want signaling timeout", got.err)
+				}
+				if tc.replace {
+					if got.err.Error() != "unavailable: the agent channel closed" {
+						t.Fatalf("OpenSession error: %v, want channel closed", got.err)
+					}
+					testenv.Eventually(t, "old session removed", func() bool { return env.App.Plane.OpenSessionCount() == 0 })
+					return
 				}
 				requireAbandonedSessionRevoked(t, env, agent, sessionID)
 				return

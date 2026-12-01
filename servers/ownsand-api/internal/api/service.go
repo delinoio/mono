@@ -189,8 +189,11 @@ type LeaseHolder interface {
 
 // DataPathHooks receives the data path parts of the agent channel.
 type DataPathHooks interface {
-	// HandleEnvelope handles a data path envelope from the agent and reports
-	// whether it was one.
+	// ReceiveSignalingAnswer publishes an answer as soon as the reader
+	// decodes it. It does no I/O and does not wait for the dispatch loop.
+	ReceiveSignalingAnswer(conn *hub.Conn, answer *ownsandv1.SignalingAnswer)
+	// HandleEnvelope handles other data path envelopes in dispatch order and
+	// reports whether the envelope was one.
 	HandleEnvelope(ctx context.Context, conn *hub.Conn, env *ownsandv1.AgentEnvelope) bool
 	// HandleEvent applies a revocation event to the admitted channel generations.
 	HandleEvent(ctx context.Context, e events.Event, channels channelGenerations)
