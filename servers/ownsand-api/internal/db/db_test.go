@@ -1177,9 +1177,22 @@ func TestExportVerificationMigrationKeepsExportedRows(t *testing.T) {
 	if _, err := d.Pool.Exec(ctx, oldInsert, before, org); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Migrate(ctx, testenv.Discard()); err != nil {
-		t.Fatal(err)
+	if err := d.MigrateUpTo(ctx, testenv.Discard(), exportVerificationMigration); err != nil {
+		t.Fatalf("apply export verification migration: %v", err)
 	}
+	checkUnverified := func(id string) {
+		t.Helper()
+		var verified bool
+		var verifyAfter *time.Time
+		if err := d.Pool.QueryRow(ctx, "SELECT export_verified, export_verify_after FROM snapshots WHERE snapshot_id = $1", id).Scan(&verified, &verifyAfter); err != nil {
+			t.Fatal(err)
+		}
+		if verified || verifyAfter != nil {
+			t.Fatalf("snapshot %s = verified %v, verify_after %v, want unverified without a time", id, verified, verifyAfter)
+		}
+	}
+	checkUnverified(before)
+
 	// The previous release keeps serving during a rolling deployment: it
 	// inserts and exports snapshots without the new columns.
 	if _, err := d.Pool.Exec(ctx, oldInsert, after, org); err != nil {
@@ -1191,16 +1204,7 @@ func TestExportVerificationMigrationKeepsExportedRows(t *testing.T) {
 	if _, err := d.Pool.Exec(ctx, "UPDATE snapshots SET export_state = 3 WHERE snapshot_id = $1", after); err != nil {
 		t.Fatalf("export with the previous statement: %v", err)
 	}
-	for _, id := range []string{before, after} {
-		var verified bool
-		var verifyAfter *time.Time
-		if err := d.Pool.QueryRow(ctx, "SELECT export_verified, export_verify_after FROM snapshots WHERE snapshot_id = $1", id).Scan(&verified, &verifyAfter); err != nil {
-			t.Fatal(err)
-		}
-		if verified || verifyAfter != nil {
-			t.Fatalf("snapshot %s = verified %v, verify_after %v, want unverified without a time", id, verified, verifyAfter)
-		}
-	}
+	checkUnverified(after)
 	if _, err := d.Pool.Exec(ctx, "UPDATE snapshots SET export_verified = true, export_verify_after = now() WHERE snapshot_id = $1", after); err != nil {
 		t.Fatalf("store the verification: %v", err)
 	}
