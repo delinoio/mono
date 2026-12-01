@@ -353,6 +353,54 @@ func TestInstallationStateRejectsUnverifiableResponse(t *testing.T) {
 	}
 }
 
+func TestInstallationStateRequiresCompleteJSON(t *testing.T) {
+	t.Parallel()
+	const response = `{"id":1,"account":{"login":"acme"},"suspended_at":null}`
+	const bodyLimit = 4 << 20
+	fake := githubfake.New(nil)
+	t.Cleanup(fake.Server.Close)
+	for _, tc := range []struct {
+		name     string
+		suffix   string
+		short    bool
+		wantFail bool
+	}{
+		{name: "complete with JSON whitespace", suffix: " \t\r\n"},
+		{name: "exact size limit", suffix: strings.Repeat(" ", bodyLimit-len(response))},
+		{name: "over size limit", suffix: strings.Repeat(" ", bodyLimit-len(response)+1), wantFail: true},
+		{name: "short HTTP body", short: true, wantFail: true},
+		{name: "trailing text", suffix: "private-response-detail", wantFail: true},
+		{name: "second JSON value", suffix: " {}", wantFail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.short {
+					w.Header().Set("Content-Length", fmt.Sprint(len(response)+1))
+				}
+				_, _ = fmt.Fprint(w, response, tc.suffix)
+			}))
+			t.Cleanup(upstream.Close)
+			cfg := fake.Config()
+			cfg.APIOrigin = upstream.URL
+			var logs bytes.Buffer
+			client := githubapi.New(cfg, upstream.Client(), slog.New(slog.NewJSONHandler(&logs, nil)), nil)
+			got, err := client.InstallationState(t.Context(), 1)
+			if tc.wantFail {
+				if err == nil || err.Error() != "github get_installation: invalid response body" || got != (githubapi.InstallationState{}) {
+					t.Fatalf("installation state = %+v, error = %v, want invalid response body", got, err)
+				}
+				if !strings.Contains(logs.String(), `"status":200`) || strings.Contains(logs.String(), "private-response-detail") {
+					t.Fatal("expected a body-free diagnostic with the upstream HTTP status")
+				}
+				return
+			}
+			if err != nil || got != (githubapi.InstallationState{Login: "acme"}) {
+				t.Fatalf("installation state = %+v, error = %v, want active acme installation", got, err)
+			}
+		})
+	}
+}
+
 func TestDelayedUnauthorizedPreservesReplacementInstallationToken(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
