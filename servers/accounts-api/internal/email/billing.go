@@ -77,8 +77,8 @@ var subjects = map[Kind]string{
 	KindAutoTopUpDisabled:     "Delino turned off automatic top-up",
 	KindLowBalance:            "Your Delino credit balance is low",
 	KindCreditExpiry:          "Your Delino credit expires soon",
-	KindOrganizationBlocked:   "A linked organization is blocked for non-payment",
-	KindOrganizationSuspended: "A linked organization is suspended for non-payment",
+	KindOrganizationBlocked:   "A linked organization was blocked for non-payment",
+	KindOrganizationSuspended: "A linked organization was suspended for non-payment",
 }
 
 // NoticeMessage renders a billing notification email. html/template escapes

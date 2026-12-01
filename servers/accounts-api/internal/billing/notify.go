@@ -704,23 +704,24 @@ func organizationLines(n notification) []string {
 		org += fmt.Sprintf(" %q", name)
 	}
 	org += fmt.Sprintf(" (%s)", n.Details[notifyDetailOrganizationID])
-	cause := "the billing account has no active subscription"
+	cause := "the billing account had no active subscription"
 	if n.Details[notifyDetailReason] == string(ReasonNonPositiveBalance) {
-		cause = "the credit balance of the billing account is $0.00 or less"
+		cause = "the credit balance of the billing account was $0.00 or less"
+	}
+	if n.Kind == NotifyOrganizationSuspended {
+		return []string{
+			fmt.Sprintf("%s was suspended after 3 days of unpaid billing.", org),
+			fmt.Sprintf("At the time of suspension, %s.", cause),
+			"If the suspension is still active, check the subscription and credit balance to restore access.",
+		}
 	}
 	suspend := n.Details[notifyDetailSuspendTime]
 	if t, err := time.Parse(time.RFC3339Nano, suspend); err == nil {
 		suspend = t.UTC().Format("January 2, 2006 15:04 UTC")
 	}
-	if n.Kind == NotifyOrganizationSuspended {
-		return []string{
-			fmt.Sprintf("%s is suspended because the billing account was not paid for 3 days: %s.", org, cause),
-			"Start the subscription and add credit so that the organization can be used again.",
-		}
-	}
 	return []string{
-		fmt.Sprintf("%s is blocked because %s.", org, cause),
-		fmt.Sprintf("It will be suspended on %s unless the subscription is active and the balance is above $0.00 before then.", suspend),
+		fmt.Sprintf("%s was blocked because %s.", org, cause),
+		fmt.Sprintf("At the time of the block, suspension was scheduled for %s unless the billing account had an active subscription and a positive credit balance by then.", suspend),
 	}
 }
 
