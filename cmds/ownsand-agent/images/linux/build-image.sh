@@ -51,7 +51,7 @@ publishing=false
 
 cleanup() {
   local status=$? name keep_stage=false
-  trap '' INT TERM
+  trap '' HUP INT TERM
   if "$publishing"; then
     for name in "${outputs[@]}"; do
       # Each staged file disappears only when its rename completes.
@@ -76,6 +76,7 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
