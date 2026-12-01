@@ -22,6 +22,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
 )
 
@@ -325,6 +326,18 @@ func (b bearerInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFun
 	return next
 }
 
+// usageClient uses gRPC-Web for LinkOrganization so a wire error requires
+// an explicit RPC status. Connect unary can mark a generic JSON HTTP error
+// as a wire error after inferring the RPC code from the HTTP status.
+type usageClient struct {
+	accountsv1connect.UsageServiceClient
+	link *connect.Client[accountsv1.LinkOrganizationRequest, accountsv1.LinkOrganizationResponse]
+}
+
+func (c *usageClient) LinkOrganization(ctx context.Context, req *connect.Request[accountsv1.LinkOrganizationRequest]) (*connect.Response[accountsv1.LinkOrganizationResponse], error) {
+	return c.link.CallUnary(ctx, req)
+}
+
 // NewUsageClient returns a UsageService client for the API origin that
 // authenticates with tokens. A nil httpClient selects a client with a
 // 30-second timeout.
@@ -332,6 +345,14 @@ func NewUsageClient(httpClient *http.Client, origin string, tokens *TokenSource)
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 30 * time.Second}
 	}
-	return accountsv1connect.NewUsageServiceClient(httpClient, strings.TrimSuffix(origin, "/"),
-		connect.WithInterceptors(bearerInterceptor{tokens: tokens}))
+	origin = strings.TrimSuffix(origin, "/")
+	auth := connect.WithInterceptors(bearerInterceptor{tokens: tokens})
+	return &usageClient{
+		UsageServiceClient: accountsv1connect.NewUsageServiceClient(httpClient, origin, auth),
+		link: connect.NewClient[accountsv1.LinkOrganizationRequest, accountsv1.LinkOrganizationResponse](
+			httpClient, origin+accountsv1connect.UsageServiceLinkOrganizationProcedure,
+			connect.WithSchema(accountsv1.File_delino_accounts_v1_usage_proto.Services().ByName("UsageService").Methods().ByName("LinkOrganization")),
+			connect.WithGRPCWeb(), auth,
+		),
+	}
 }

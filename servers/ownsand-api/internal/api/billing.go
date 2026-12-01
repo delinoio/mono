@@ -331,6 +331,9 @@ type linkAttempt struct {
 // other failure (a timeout, a lost response, an unavailable server) leaves
 // the outcome unknown.
 func definitiveLinkFailure(err error) bool {
+	if !connect.IsWireError(err) {
+		return false
+	}
 	switch connect.CodeOf(err) {
 	case connect.CodePermissionDenied, connect.CodeNotFound, connect.CodeAlreadyExists, connect.CodeInvalidArgument:
 		return true

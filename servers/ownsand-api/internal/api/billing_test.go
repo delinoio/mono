@@ -7,7 +7,10 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,7 +22,9 @@ import (
 	"github.com/delinoio/mono/go/ownsand/relaybinding"
 	"github.com/delinoio/mono/go/uuidv7"
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
+	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/accounts"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/accounts/accountstest"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
@@ -1424,6 +1429,61 @@ func TestBillingLinkLocalCommitFailure(t *testing.T) {
 			f.wantRemoteLink(t, true)
 			f.wantLocalLink(t, true)
 			f.wantRows(t, 0, 0)
+		})
+	}
+}
+
+func TestBillingLinkGatewayRejectionKeepsAttempt(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, contentType, body string
+	}{
+		{"plain", "text/plain", "Forbidden"},
+		{"json", "application/json", `{"message":"Forbidden"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fake := accountstest.New(t, nil)
+			var calls atomic.Int32
+			mux := http.NewServeMux()
+			mux.HandleFunc("POST "+accountsv1connect.UsageServiceLinkOrganizationProcedure, func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				w.Header().Set("Content-Type", tc.contentType)
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(tc.body))
+			})
+			gateway := httptest.NewServer(mux)
+			t.Cleanup(gateway.Close)
+			f := newLinkAttemptFixture(t, "gateway-owner", func(o *app.Options) {
+				tokens := accounts.NewTokenSource(accounts.TokenConfig{
+					Endpoint: fake.TokenEndpoint, ClientID: accountstest.ClientID, ClientSecret: accountstest.ClientSecret,
+				})
+				o.UsageClient = accounts.NewUsageClient(gateway.Client(), gateway.URL, tokens)
+			})
+
+			wantDeadline := f.env.Clock.Now().Add(30 * time.Second).Truncate(time.Microsecond)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			err := f.linkWithContext(ctx, f.org.OwnerClient, billingAccountA)
+			if testenv.Code(err) != connect.CodeUnavailable {
+				t.Errorf("link through %s gateway: %v, want unavailable", tc.name, err)
+			}
+			if got := calls.Load(); got != 1 {
+				t.Fatalf("gateway received %d link calls, want 1", got)
+			}
+			var attemptID string
+			var deadline, nextAttempt time.Time
+			err = f.env.DB.Pool.QueryRow(ctx, `SELECT link_attempt_id::text, link_call_deadline, next_attempt_time
+				FROM billing_pending_unlinks WHERE organization_id = $1 AND billing_account_id = $2`,
+				f.org.ID, billingAccountA).Scan(&attemptID, &deadline, &nextAttempt)
+			if err != nil {
+				t.Fatalf("read durable link attempt: %v", err)
+			}
+			if attemptID == "" || !deadline.Equal(wantDeadline) || !nextAttempt.Equal(wantDeadline) {
+				t.Fatalf("link attempt %q has deadline %v and reconciliation time %v, want both times %v",
+					attemptID, deadline, nextAttempt, wantDeadline)
+			}
+			f.wantLocalLink(t, false)
 		})
 	}
 }
