@@ -810,9 +810,9 @@ func (h SandboxHandler) ListSandboxes(ctx context.Context, req *connect.Request[
 // waitSandbox uses one command wait budget for reads and notifications after
 // the delete commits. Between reads it can return the last observed state.
 func (s *Service) waitSandbox(ctx context.Context, orgID, sandboxID string) (*sandboxRow, error) {
-	deadline := time.Now().Add(s.Timing.CommandWait)
-	waitCtx, cancel := context.WithDeadline(ctx, deadline)
+	waitCtx, cancel := context.WithTimeout(ctx, s.Timing.CommandWait)
 	defer cancel()
+	deadline, _ := waitCtx.Deadline()
 	// Other instances change sandboxes too, so poll as a fallback to the
 	// in-process notification.
 	poll := time.NewTicker(time.Second)
@@ -829,12 +829,21 @@ func (s *Service) waitSandbox(ctx context.Context, orgID, sandboxID string) (*sa
 		}
 
 		sb, err := loadSandbox(waitCtx, s.DB.Pool, orgID, sandboxID, false)
-		if waitErr := waitCtx.Err(); waitErr != nil {
+		if callerErr := ctx.Err(); callerErr != nil {
+			err = callerErr
+		} else if waitErr := waitCtx.Err(); waitErr != nil {
 			err = waitErr
+		} else if !time.Now().Before(deadline) {
+			// The deadline can pass before the context timer reports it.
+			err = context.DeadlineExceeded
 		}
-		if err != nil || isTerminal(sb.AgentState) {
+		if err != nil {
 			unregister()
-			return sb, err
+			return nil, err
+		}
+		if isTerminal(sb.AgentState) {
+			unregister()
+			return sb, nil
 		}
 		last = sb
 		if hook := s.afterSandboxWaitRead.Load(); hook != nil {

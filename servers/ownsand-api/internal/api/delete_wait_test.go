@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
@@ -26,16 +27,19 @@ type deleteWaitRead struct {
 }
 
 type deleteWaitTrace struct {
-	sandboxID string
-	blockRead int32
-	reads     atomic.Int32
-	started   chan deleteWaitRead
-	unblock   chan struct{}
+	sandboxID           string
+	blockRead           int32
+	finishAfterDeadline bool
+	reads               atomic.Int32
+	started             chan deleteWaitRead
+	unblock             chan struct{}
 }
 
 type deleteWaitTracer struct {
 	active atomic.Pointer[deleteWaitTrace]
 }
+
+type deleteWaitReadKey struct{}
 
 func (tr *deleteWaitTracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	trace := tr.active.Load()
@@ -47,6 +51,9 @@ func (tr *deleteWaitTracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn,
 	read := trace.reads.Add(1)
 	deadline, _ := ctx.Deadline()
 	trace.started <- deleteWaitRead{pid: conn.PgConn().PID(), deadline: deadline}
+	if trace.finishAfterDeadline {
+		return context.WithValue(ctx, deleteWaitReadKey{}, deadline)
+	}
 	if read == trace.blockRead {
 		// Give the test time to acquire the lock before PostgreSQL runs the query.
 		select {
@@ -57,7 +64,27 @@ func (tr *deleteWaitTracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn,
 	return ctx
 }
 
-func (*deleteWaitTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+func (*deleteWaitTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	if deadline, ok := ctx.Value(deleteWaitReadKey{}).(time.Time); ok && data.Err == nil {
+		// PostgreSQL returned the row. Hold it until the advertised deadline.
+		time.Sleep(time.Until(deadline))
+	}
+}
+
+func newDeleteWaitEnv(t *testing.T, tracer *deleteWaitTracer, commandWait time.Duration) *testenv.Env {
+	t.Helper()
+	return testenv.New(t, func(o *app.Options) {
+		o.Timing.CommandWait = commandWait
+		cfg := o.DB.Pool.Config()
+		cfg.ConnConfig.Tracer = tracer
+		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		o.DB = &db.DB{Pool: pool}
+	})
+}
 
 func TestDeleteSandboxWaitDeadline(t *testing.T) {
 	t.Parallel()
@@ -73,17 +100,7 @@ func TestDeleteSandboxWaitDeadline(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			ctx := t.Context()
 			tracer := &deleteWaitTracer{}
-			env := testenv.New(t, func(o *app.Options) {
-				o.Timing.CommandWait = commandWait
-				cfg := o.DB.Pool.Config()
-				cfg.ConnConfig.Tracer = tracer
-				pool, err := pgxpool.NewWithConfig(ctx, cfg)
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(pool.Close)
-				o.DB = &db.DB{Pool: pool}
-			})
+			env := newDeleteWaitEnv(t, tracer, commandWait)
 			org := env.NewOrg("alice")
 			_, agent := setupAgent(t, env, org, nil)
 			client := org.OwnerClient
@@ -191,4 +208,71 @@ func TestDeleteSandboxWaitDeadline(t *testing.T) {
 			t.Log("verified server response, shared state-read deadline, watcher cleanup, and committed delete")
 		})
 	}
+}
+
+// deleteWaitCallerContext advertises a deadline while the test controls
+// cancellation separately.
+type deleteWaitCallerContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (ctx deleteWaitCallerContext) Deadline() (time.Time, bool) {
+	return ctx.deadline, true
+}
+
+func TestDeleteSandboxRejectsLateStateRead(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	tracer := &deleteWaitTracer{}
+	env := newDeleteWaitEnv(t, tracer, 10*time.Second)
+	org := env.NewOrg("alice")
+	_, agent := setupAgent(t, env, org, nil)
+	created, err := org.OwnerClient.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Msg.GetSandbox().GetSandboxId()
+	waitState(t, org.OwnerClient, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	agent.SetOnCommand(func(agent *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
+		if cmd.GetDeleteSandbox() != nil {
+			return nil
+		}
+		return agent.DefaultAnswer(cmd)
+	})
+
+	trace := &deleteWaitTrace{
+		sandboxID: id, finishAfterDeadline: true, started: make(chan deleteWaitRead, 8),
+	}
+	tracer.active.Store(trace)
+	ctx = auth.WithPrincipal(ctx, auth.Principal{Kind: ownsandv1.PrincipalKind_PRINCIPAL_KIND_USER, ID: "alice"})
+	caller, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	// Cancel if a regression lets the waiter accept the late row.
+	env.App.Service.SetAfterSandboxWaitReadForTest(func(context.Context, string) { cancel() })
+	t.Cleanup(func() { env.App.Service.SetAfterSandboxWaitReadForTest(nil) })
+
+	// Invoke the handler directly so the transport cannot deliver the timer
+	// cancellation before the handler evaluates the late row.
+	deadline := time.Now().Add(time.Second)
+	handler := api.SandboxHandler{Service: env.App.Service}
+	resp, err := handler.DeleteSandbox(deleteWaitCallerContext{caller, deadline},
+		connect.NewRequest(&ownsandv1.DeleteSandboxRequest{OrganizationId: org.ID, SandboxId: id}))
+	if got := trace.reads.Load(); got != 1 {
+		t.Fatalf("started %d state reads, want 1", got)
+	}
+	if read := <-trace.started; !read.deadline.Equal(deadline) {
+		t.Fatalf("state read deadline = %v, want caller deadline %v", read.deadline, deadline)
+	}
+	if caller.Err() != nil || resp != nil || connect.CodeOf(err) != connect.CodeDeadlineExceeded {
+		t.Fatalf("late state read = %v, %v, caller context = %v, want deadline_exceeded with an active caller", resp, err, caller.Err())
+	}
+	if count := env.App.Service.WatcherCount(); count != 0 {
+		t.Fatalf("watchers after delete = %d", count)
+	}
+	var pending bool
+	if err := env.DB.Pool.QueryRow(ctx, "SELECT delete_pending FROM sandboxes WHERE sandbox_id = $1", id).Scan(&pending); err != nil || !pending {
+		t.Fatalf("delete_pending = %v, %v", pending, err)
+	}
+	t.Log("rejected a late PostgreSQL row before caller cancellation and preserved the committed delete")
 }
