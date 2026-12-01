@@ -121,6 +121,28 @@ func TestOverrides(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsLogtoIssuerQueryAndFragment(t *testing.T) {
+	for _, override := range []struct {
+		name, value string
+	}{
+		{},
+		{EnvLogtoJWKSURL, "https://keys.example.test/jwks"},
+		{EnvLogtoJWKSFile, "/local/jwks.json"},
+	} {
+		for _, suffix := range []string{"?key=value", "#fragment", "?", "#"} {
+			env := baseEnv(t)
+			env[EnvLogtoIssuer] += suffix
+			if override.name != "" {
+				env[override.name] = override.value
+			}
+			_, err := Load(lookup(env))
+			if err == nil || !strings.Contains(err.Error(), EnvLogtoIssuer) {
+				t.Errorf("issuer suffix %q with override %q: err = %v, want an error that names %s", suffix, override.name, err, EnvLogtoIssuer)
+			}
+		}
+	}
+}
+
 func TestLoadAcceptsValidEndpointPorts(t *testing.T) {
 	for _, tc := range []struct {
 		name string

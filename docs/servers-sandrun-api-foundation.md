@@ -772,6 +772,8 @@ The server reads these environment variables without a service prefix. It remove
 
 The Logto endpoint URLs and the OwnSand, public and GitHub origins require a hostname. An explicit numeric port must be between 0 and 65535. A startup error for these checks names the variable and omits its value.
 
+`LOGTO_ISSUER` accepts paths such as `/oidc`. A query or fragment stops startup, including an empty query or fragment introduced by a bare `?` or `#`. The error names `LOGTO_ISSUER` even when a JWKS override is set.
+
 - When all six `GITHUB_APP_*` variables are unset, the server starts with the GitHub App disabled. Authorized callers can still use `ListGitHubInstallations` to list stored installations and `UnlinkGitHubInstallation` to remove a stored installation. Unlink skips GitHub runner deregistration when the App is disabled. `GitHubService` RPCs that require GitHub return `failed_precondition` after authorization. `POST /webhooks/github` returns HTTP `503`, and the server matches no GitHub jobs. A partial set of the six variables prevents startup.
 - Later layers add the vendor settings to this table with their implementation. The Cursor, Devin, Claude Code and OpenAI Codex adapters add no variable. The Claude Code orchestrators put their run directories in `TMPDIR` (default `/tmp`); a Unix socket path must stay below 104 bytes, so `TMPDIR` must be short.
 - Member display names: `ListMembers` reads them through an optional display name source. The `delino-accounts` API has no display name RPC yet, as the [OwnSand contract](servers-ownsand-api-foundation.md#dependencies-and-integrations) records, so sandrun-api has no client or configuration for it and returns empty display names until that RPC exists.
