@@ -25,37 +25,62 @@ func newTestMeter(t *testing.T) *testMeter {
 	return m
 }
 
-// gauge returns the last value of the gauge name with attrs, and false when
-// the gauge has no such value.
-func (m *testMeter) gauge(t *testing.T, name string, attrs ...attribute.KeyValue) (float64, bool) {
+func (m *testMeter) collect(t *testing.T, name string) metricdata.Aggregation {
 	t.Helper()
 	var rm metricdata.ResourceMetrics
 	if err := m.reader.Collect(context.Background(), &rm); err != nil {
 		t.Fatal(err)
 	}
-	want := attribute.NewSet(attrs...)
-	for _, sm := range rm.ScopeMetrics {
-		for _, md := range sm.Metrics {
-			if md.Name != name {
-				continue
-			}
-			switch data := md.Data.(type) {
-			case metricdata.Gauge[int64]:
-				for _, dp := range data.DataPoints {
-					if dp.Attributes.Equals(&want) {
-						return float64(dp.Value), true
-					}
-				}
-			case metricdata.Gauge[float64]:
-				for _, dp := range data.DataPoints {
-					if dp.Attributes.Equals(&want) {
-						return dp.Value, true
-					}
-				}
-			default:
-				t.Fatalf("%s is %T, not a gauge", name, md.Data)
+	for _, scope := range rm.ScopeMetrics {
+		for _, metric := range scope.Metrics {
+			if metric.Name == name {
+				return metric.Data
 			}
 		}
 	}
+	return nil
+}
+
+// gauge returns the last value of the gauge name with attrs, and false when
+// the gauge has no such value.
+func (m *testMeter) gauge(t *testing.T, name string, attrs ...attribute.KeyValue) (float64, bool) {
+	t.Helper()
+	want := attribute.NewSet(attrs...)
+	switch data := m.collect(t, name).(type) {
+	case nil:
+	case metricdata.Gauge[int64]:
+		for _, dp := range data.DataPoints {
+			if dp.Attributes.Equals(&want) {
+				return float64(dp.Value), true
+			}
+		}
+	case metricdata.Gauge[float64]:
+		for _, dp := range data.DataPoints {
+			if dp.Attributes.Equals(&want) {
+				return dp.Value, true
+			}
+		}
+	default:
+		t.Fatalf("%s is %T, not a gauge", name, data)
+	}
 	return 0, false
+}
+
+func (m *testMeter) counter(t *testing.T, name string, attrs ...attribute.KeyValue) int64 {
+	t.Helper()
+	data := m.collect(t, name)
+	if data == nil {
+		return 0
+	}
+	sum, ok := data.(metricdata.Sum[int64])
+	if !ok || !sum.IsMonotonic {
+		t.Fatalf("%s is %T, want an int64 counter", name, data)
+	}
+	want := attribute.NewSet(attrs...)
+	for _, dp := range sum.DataPoints {
+		if dp.Attributes.Equals(&want) {
+			return dp.Value
+		}
+	}
+	return 0
 }

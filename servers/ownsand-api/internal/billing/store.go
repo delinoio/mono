@@ -139,7 +139,6 @@ type outboxRow struct {
 	windowStart time.Time
 	quantity    int64
 	amount      int64
-	attempts    int
 }
 
 // insertOutbox writes sealed rows and returns the keys that were already in
@@ -208,7 +207,7 @@ func supportedMeters() []int16 {
 func dueRows(ctx context.Context, q interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }, now time.Time, limit int) ([]outboxRow, error) {
-	rows, err := q.Query(ctx, `SELECT organization_id::text, meter, window_start, quantity, amount_usd_micros, attempts FROM usage_outbox
+	rows, err := q.Query(ctx, `SELECT organization_id::text, meter, window_start, quantity, amount_usd_micros FROM usage_outbox
 		WHERE report_time IS NULL AND next_attempt_time <= $1 AND meter = ANY($3::smallint[])
 		ORDER BY window_start, organization_id, meter LIMIT $2`, now, limit, supportedMeters())
 	if err != nil {
@@ -219,7 +218,7 @@ func dueRows(ctx context.Context, q interface {
 	for rows.Next() {
 		var r outboxRow
 		var meter int16
-		if err := rows.Scan(&r.org, &meter, &r.windowStart, &r.quantity, &r.amount, &r.attempts); err != nil {
+		if err := rows.Scan(&r.org, &meter, &r.windowStart, &r.quantity, &r.amount); err != nil {
 			return nil, err
 		}
 		r.meter, r.windowStart = ownsandv1.BillingMeter(meter), r.windowStart.UTC()

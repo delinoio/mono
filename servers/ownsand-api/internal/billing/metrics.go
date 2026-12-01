@@ -88,7 +88,7 @@ func newMetrics(provider metric.MeterProvider) *metrics {
 			"Unreported usage outbox rows whose meter is not an OwnSand meter; the reporter skips them and keeps them unchanged."),
 		reportLag: float64Gauge(m, "ownsand_billing_usage_report_lag", "s",
 			"Seconds since the end of the oldest window with an unreported outbox row; 0 when every row is reported."),
-		reports:        int64Counter(m, "ownsand_billing_usage_reports", "Outbox rows that accounts-api accepted, by result (charged, duplicate or unattributed)."),
+		reports:        int64Counter(m, "ownsand_billing_usage_reports", "Outbox rows with a committed acknowledgement, by Accounts result (charged, duplicate or unattributed)."),
 		reportFailures: int64Counter(m, "ownsand_billing_usage_report_failures", "Failed ReportUsage requests, by Connect code."),
 		sealedRows:     int64Counter(m, "ownsand_billing_usage_sealed_rows", "Outbox rows written by window seals, by meter."),
 		flushFailures:  int64Counter(m, "ownsand_billing_usage_flush_failures", "Failed writes of in-memory usage counters to Postgres."),
