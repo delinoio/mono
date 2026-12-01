@@ -42,13 +42,16 @@ func newCreateOrgLockFixture(t *testing.T, env *testenv.Env) *createOrgLockFixtu
 }
 
 // createRPC is one of the RPCs that insert a row with a foreign key to the
-// organization after they locked child rows. childLock is the statement that
-// locks the child row that the RPC locks first; the test holds that lock.
+// organization after they lock child rows. The test holds the row with
+// childLock and observes the RPC waiting on it with childWaitQuery.
 type createRPC struct {
-	name      string
-	childLock func(f *createOrgLockFixture) (sql string, args []any)
-	call      func(f *createOrgLockFixture) error
+	name           string
+	childLock      func(f *createOrgLockFixture) (sql string, args []any)
+	childWaitQuery string
+	call           func(context.Context, *createOrgLockFixture) error
 }
+
+const placementDeviceLock = "SELECT 1 FROM devices WHERE organization_id = $1 AND state <> $2 ORDER BY device_id FOR UPDATE"
 
 var createRPCs = []createRPC{
 	{
@@ -56,8 +59,9 @@ var createRPCs = []createRPC{
 		childLock: func(f *createOrgLockFixture) (string, []any) {
 			return "SELECT 1 FROM devices WHERE organization_id = $1 FOR UPDATE", []any{f.org.ID}
 		},
-		call: func(f *createOrgLockFixture) error {
-			_, err := f.org.OwnerClient.Sandbox.CreateSandbox(context.Background(), connect.NewRequest(createReq(f.org.ID)))
+		childWaitQuery: placementDeviceLock,
+		call: func(ctx context.Context, f *createOrgLockFixture) error {
+			_, err := f.org.OwnerClient.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(f.org.ID)))
 			return err
 		},
 	},
@@ -66,8 +70,10 @@ var createRPCs = []createRPC{
 		childLock: func(f *createOrgLockFixture) (string, []any) {
 			return "SELECT 1 FROM sandboxes WHERE sandbox_id = $1 FOR UPDATE", []any{f.sandboxID}
 		},
-		call: func(f *createOrgLockFixture) error {
-			_, err := f.org.OwnerClient.Snapshot.CreateSnapshot(context.Background(),
+		// PostgreSQL can truncate the end of the sandbox lookup in pg_stat_activity.
+		childWaitQuery: "SELECT s.sandbox_id::text, s.organization_id::text, s.device_id::text,%",
+		call: func(ctx context.Context, f *createOrgLockFixture) error {
+			_, err := f.org.OwnerClient.Snapshot.CreateSnapshot(ctx,
 				connect.NewRequest(&ownsandv1.CreateSnapshotRequest{OrganizationId: f.org.ID, SandboxId: f.sandboxID}))
 			return err
 		},
@@ -77,8 +83,9 @@ var createRPCs = []createRPC{
 		childLock: func(f *createOrgLockFixture) (string, []any) {
 			return "SELECT 1 FROM snapshots WHERE snapshot_id = $1 FOR UPDATE", []any{f.snapshotID}
 		},
-		call: func(f *createOrgLockFixture) error {
-			_, err := f.org.OwnerClient.Snapshot.CreateTemplate(context.Background(),
+		childWaitQuery: "SELECT % FROM snapshots WHERE organization_id = $1 AND snapshot_id = $2 FOR UPDATE",
+		call: func(ctx context.Context, f *createOrgLockFixture) error {
+			_, err := f.org.OwnerClient.Snapshot.CreateTemplate(ctx,
 				connect.NewRequest(&ownsandv1.CreateTemplateRequest{OrganizationId: f.org.ID, SnapshotId: f.snapshotID, Name: "tpl"}))
 			return err
 		},
@@ -98,35 +105,24 @@ func TestCreateRPCCommitsBeforeOrganizationDeletion(t *testing.T) {
 	for _, rpc := range createRPCs {
 		t.Run(rpc.name, func(t *testing.T) {
 			env := testenv.New(t)
-			ctx := context.Background()
 			f := newCreateOrgLockFixture(t, env)
 
-			holder, err := env.DB.Pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = holder.Rollback(ctx) }()
 			sql, args := rpc.childLock(f)
-			if _, err := holder.Exec(ctx, sql, args...); err != nil {
-				t.Fatal(err)
-			}
+			holder := holdFixtureLock(t, env.DB.Pool, sql, args...)
 
-			rpcDone := make(chan error, 1)
-			go func() { rpcDone <- rpc.call(f) }()
-			// The RPC waits for the child row lock.
-			waitLockWaiters(t, env, 1)
-			deleteDone := make(chan error, 1)
-			go func() {
+			rpcDone := startFixtureLockWorker(t, rpc.name, func(ctx context.Context) error {
+				return rpc.call(ctx, f)
+			})
+			createPID := waitForBlockedFixtureQuery(t, env, rpc.childWaitQuery, holder.Conn().PgConn().PID())
+			deleteDone := startFixtureLockWorker(t, "DeleteOrganization", func(ctx context.Context) error {
 				_, err := f.org.OwnerClient.Organization.DeleteOrganization(ctx,
 					connect.NewRequest(&ownsandv1.DeleteOrganizationRequest{OrganizationId: f.org.ID}))
-				deleteDone <- err
-			}()
-			// The deletion waits too: for the organization row that the
-			// RPC shares, or, with the wrong order, for the child row.
-			waitLockWaiters(t, env, 2)
-			if err := holder.Rollback(ctx); err != nil {
-				t.Fatal(err)
-			}
+				return err
+			})
+			// The create RPC holds the organization lock while it waits.
+			waitForBlockedFixtureQuery(t, env, organizationUpdateLock, createPID)
+			finishFixtureLock(t, "roll back", holder.Rollback)
+
 			rpcErr := <-rpcDone
 			deleteErr := <-deleteDone
 			requireNoDeadlock(t, rpc.name, rpcErr)
@@ -140,6 +136,8 @@ func TestCreateRPCCommitsBeforeOrganizationDeletion(t *testing.T) {
 			if code := testenv.Code(rpcErr); rpcErr != nil && code != connect.CodeUnavailable {
 				t.Fatalf("%s: %v", rpc.name, rpcErr)
 			}
+			ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+			defer cancel()
 			var remaining int
 			if err := env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM organizations WHERE organization_id = $1", f.org.ID).Scan(&remaining); err != nil {
 				t.Fatal(err)
@@ -174,7 +172,7 @@ func TestCreateRPCAfterOrganizationDeletionCommits(t *testing.T) {
 				t.Fatal(err)
 			}
 			rpcDone := make(chan error, 1)
-			go func() { rpcDone <- rpc.call(f) }()
+			go func() { rpcDone <- rpc.call(ctx, f) }()
 			waitForLockWaiter(t, env, "FROM organizations WHERE organization_id", "FOR KEY SHARE")
 
 			// Lock the child rows like the deletion, which would deadlock
@@ -235,7 +233,7 @@ func TestCreateRPCWhenOrganizationDeletionCommitsBeforeBillingCheck(t *testing.T
 				t.Fatal(err)
 			}
 			rpcDone := make(chan error, 1)
-			go func() { rpcDone <- rpc.call(f) }()
+			go func() { rpcDone <- rpc.call(ctx, f) }()
 			waitForLockWaiter(t, env, "FROM organization_billing", "WHERE organization_id")
 
 			if _, err := holder.Exec(ctx, "DELETE FROM organizations WHERE organization_id = $1", f.org.ID); err != nil {
@@ -270,7 +268,7 @@ func TestConcurrentCreateRPCAndOrganizationDeletion(t *testing.T) {
 				go func() {
 					defer wg.Done()
 					<-start
-					rpcErr = rpc.call(f)
+					rpcErr = rpc.call(ctx, f)
 				}()
 				go func() {
 					defer wg.Done()
@@ -382,9 +380,6 @@ func TestConcurrentPlacementReservesCapacityAcrossDevices(t *testing.T) {
 	org := env.NewOrg("alice")
 	limits := &ownsandv1.DeviceLimits{VcpuCount: 2, MemoryMib: 1024, DiskGib: 10, VcpuOvercommitPercent: 100}
 	lower, higher := setupPlacementDevices(t, env, org, limits)
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
-
 	// Keep both app connections available so both requests can reach placement.
 	holder := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", lower)
 	automatic, explicit := createReq(org.ID), createReq(org.ID)
@@ -393,26 +388,25 @@ func TestConcurrentPlacementReservesCapacityAcrossDevices(t *testing.T) {
 		deviceID string
 		err      error
 	}
-	start := func(req *ownsandv1.CreateSandboxRequest) <-chan result {
-		done := make(chan result, 1)
-		go func() {
+	start := func(name string, req *ownsandv1.CreateSandboxRequest) <-chan result {
+		return startFixtureLockWorker(t, name, func(ctx context.Context) result {
 			response, err := org.OwnerClient.Sandbox.CreateSandbox(ctx, connect.NewRequest(req))
 			if err != nil {
-				done <- result{err: err}
-				return
+				return result{err: err}
 			}
-			done <- result{deviceID: response.Msg.GetSandbox().GetDeviceId()}
-		}()
-		return done
+			return result{deviceID: response.Msg.GetSandbox().GetDeviceId()}
+		})
 	}
-	automaticDone, explicitDone := start(automatic), start(explicit)
+	automaticDone, explicitDone := start("automatic create", automatic), start("explicit create", explicit)
 	const placementWaiters = `SELECT count(*) FROM pg_catalog.pg_stat_activity
 		WHERE datname = current_database() AND wait_event_type = 'Lock'
-		AND query LIKE 'SELECT 1 FROM devices WHERE organization_id = %FOR UPDATE'`
-	waitForFixtureLockCount(t, env, 2, "on device row locks", placementWaiters)
+		AND query = $1`
+	waitForFixtureLockCount(t, env, 2, "on device row locks", placementWaiters, placementDeviceLock)
 	t.Log("observed both placement lock waits")
 	finishFixtureLock(t, "roll back", holder.Rollback)
 
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
 	for _, call := range []struct {
 		name, deviceID string
 		done           <-chan result

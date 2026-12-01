@@ -145,7 +145,8 @@ func TestTransferOwnershipAndLeave(t *testing.T) {
 func TestUpdateMemberRoleSelfAuthorizationUsesLockedMembership(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
 	org := env.NewOrg("alice")
 	admin := env.User(org.Admin)
 
@@ -169,54 +170,27 @@ func TestUpdateMemberRoleSelfAuthorizationUsesLockedMembership(t *testing.T) {
 	}
 	beforeAudits := countRows(t, env, "SELECT count(*) FROM audit_events WHERE organization_id = $1 AND action = $2",
 		org.ID, int16(ownsandv1.AuditAction_AUDIT_ACTION_MEMBER_ROLE_CHANGED))
-	blocker, err := env.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer blocker.Rollback(ctx)
-	var blockerPID int32
-	if err := blocker.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&blockerPID); err != nil {
-		t.Fatal(err)
-	}
-	var locked bool
-	if err := blocker.QueryRow(ctx, "SELECT true FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR UPDATE", org.ID, org.Admin).Scan(&locked); err != nil {
-		t.Fatal(err)
-	}
-	type roleUpdateResult struct{ err error }
-	result := make(chan roleUpdateResult, 1)
-	go func() {
+	blocker := holdFixtureLock(t, env.DB.Pool,
+		"SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR UPDATE", org.ID, org.Admin)
+	result := startFixtureLockWorker(t, "UpdateMemberRole", func(ctx context.Context) error {
 		_, err := admin.Member.UpdateMemberRole(ctx, connect.NewRequest(&ownsandv1.UpdateMemberRoleRequest{
 			OrganizationId: org.ID, UserId: org.Admin, Role: ownsandv1.Role_ROLE_MEMBER,
 		}))
-		result <- roleUpdateResult{err: err}
-	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		blocked, err := membershipRoleUpdateBlockedBy(ctx, env.DB.Pool, blockerPID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if blocked {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("self role update did not wait on the locked membership")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return err
+	})
+	const membershipRoleLock = "SELECT membership_id::text, role FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR UPDATE"
+	waitForBlockedFixtureQuery(t, env, membershipRoleLock, blocker.Conn().PgConn().PID())
 	if _, err := blocker.Exec(ctx, "UPDATE memberships SET role = $3 WHERE organization_id = $1 AND user_id = $2",
 		org.ID, org.Admin, int16(ownsandv1.Role_ROLE_MEMBER)); err != nil {
 		t.Fatal(err)
 	}
-	if err := blocker.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
+	finishFixtureLock(t, "commit", blocker.Commit)
 	select {
 	case got := <-result:
-		if testenv.Code(got.err) != connect.CodePermissionDenied {
-			t.Fatalf("self role update after locked demotion: %v, want permission_denied", got.err)
+		if testenv.Code(got) != connect.CodePermissionDenied {
+			t.Fatalf("self role update after locked demotion: %v, want permission_denied", got)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(fixtureLockTimeout):
 		t.Fatal("self role update did not finish after the membership lock was released")
 	}
 	if got := countRows(t, env, "SELECT count(*) FROM memberships WHERE organization_id = $1 AND user_id = $2 AND role = $3",
@@ -530,21 +504,6 @@ func membershipInsertBlockedBy(ctx context.Context, observer *pgx.Conn, blockerP
 	AND query LIKE 'INSERT INTO memberships%'
 	AND $1 = ANY(pg_blocking_pids(pid)))`, blockerPID).Scan(&blocked)
 	return blocked, err
-}
-
-func membershipRoleUpdateBlockedBy(ctx context.Context, pool queryRower, blockerPID int32) (bool, error) {
-	var blocked bool
-	err := pool.QueryRow(ctx, `SELECT EXISTS (
-	SELECT 1 FROM pg_stat_activity
-	WHERE datname = current_database()
-	AND wait_event_type = 'Lock'
-	AND query LIKE 'SELECT membership_id::text, role FROM memberships%'
-	AND $1 = ANY(pg_blocking_pids(pid)))`, blockerPID).Scan(&blocked)
-	return blocked, err
-}
-
-type queryRower interface {
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
 func rollbackMembershipHolder(t *testing.T, tx pgx.Tx) {
