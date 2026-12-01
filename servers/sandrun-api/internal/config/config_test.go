@@ -176,6 +176,19 @@ func TestLoadAcceptsValidEndpointPorts(t *testing.T) {
 	}
 }
 
+func TestLoadNormalizesPublicOrigin(t *testing.T) {
+	env := baseEnv(t)
+	env[EnvPublicOrigin] = "https://SandRun.example:443/"
+
+	cfg, err := Load(lookup(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PublicOrigin != "https://SandRun.example:443" {
+		t.Errorf("PublicOrigin = %q, want https://SandRun.example:443", cfg.PublicOrigin)
+	}
+}
+
 func TestLoadCORSOriginOverrides(t *testing.T) {
 	for _, tc := range []struct {
 		name, value string
@@ -285,6 +298,8 @@ func TestInvalid(t *testing.T) {
 		{EnvOwnSandAPIOrigin, "ftp://x", EnvOwnSandAPIOrigin},
 		{EnvOwnSandAPIOrigin, "http://:18300", EnvOwnSandAPIOrigin},
 		{EnvOwnSandAPIOrigin, "https://example.test:65536", EnvOwnSandAPIOrigin},
+		{EnvPublicOrigin, "https://sand\u00a0run.example", EnvPublicOrigin},
+		{EnvPublicOrigin, "https://sand%C2%A0run.example", EnvPublicOrigin},
 		{EnvPublicOrigin, "https://sandrun.example?", EnvPublicOrigin},
 		{EnvPublicOrigin, "https://u@sandrun.example", EnvPublicOrigin},
 		{EnvPublicOrigin, "http://:18400/", EnvPublicOrigin},
