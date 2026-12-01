@@ -12,7 +12,7 @@ const PERMISSION_ERROR = "You do not have permission to do this.";
 
 async function releaseDirectAction() {
   window.dispatchEvent(new Event("release-direct-action"));
-  // Let the rejected mutation and its React update settle.
+  // Let the mutation and its React update settle.
   await new Promise<void>((resolve) => {
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
   });
@@ -97,6 +97,128 @@ describe("sign-in recovery from direct actions", () => {
       });
     }
   }
+
+  for (const [name, action, successMessage] of [
+    ["role change", "UpdateMemberRole", "The role is changed."],
+    ["invitation revocation", "RevokeInvitation", "The invitation is revoked."],
+  ] as const) {
+    test(`clears the Members sign-in notice after retrying the ${name}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width: 1280, height: 900 });
+      await app.open(
+        `/direct-action-fixture.html?action=${action}&outcomes=session,success`,
+      );
+      const role = screen.getByRole("combobox", "Role of Ada Park");
+      const attempt = async () => {
+        if (action === "UpdateMemberRole") {
+          await role.tap();
+          await screen.getByRole("option", "Member", { exact: true }).tap();
+        } else {
+          await screen.getByRole("button", "Revoke", { exact: true }).tap();
+        }
+      };
+      const notice = screen.getByText(SESSION_ENDED, { exact: true });
+      const roster = screen.getByRole("list", "Members");
+      await expect(roster).toBeVisible();
+
+      await attempt();
+      await expect(notice).toBeVisible();
+      await expect(roster).toBeVisible();
+      await app.screenshot(`${action}-before-retry`);
+
+      await attempt();
+      await expect(
+        screen.getByRole("region", "Notifications").getByText(successMessage),
+      ).toBeVisible();
+      await expect(notice).toHaveCount(0);
+      await expect(screen.getByRole("button", SIGN_IN)).toHaveCount(0);
+      await expect(roster).toBeVisible();
+      if (action === "UpdateMemberRole") {
+        await expect(role).toHaveText("Member");
+      } else {
+        await expect(screen.getByText("No pending invitations")).toBeVisible();
+      }
+      await expect(browser.locator("body")).toHaveAttribute(
+        "data-action-requests",
+        "2",
+      );
+      await app.screenshot(`${action}-after-retry`);
+    });
+  }
+
+  for (const revisit of [false, true]) {
+    test(`keeps a newer Members error after a delayed success ${revisit ? "from a previous visit" : "on the same visit"}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width: 1280, height: 900 });
+      await app.open(
+        "/direct-action-fixture.html?action=UpdateMemberRole&outcomes=held-success,session",
+      );
+      await screen.getByRole("combobox", "Role of Ada Park").tap();
+      await screen.getByRole("option", "Member", { exact: true }).tap();
+      await expect(browser.locator("body")).toHaveAttribute(
+        "data-action-requests",
+        "1",
+      );
+      if (revisit) {
+        await screen.getByRole("link", "Overview", { exact: true }).tap();
+        await expect(browser).toHaveURL(`/orgs/${ACME}`);
+        await screen.getByRole("link", "Members", { exact: true }).tap();
+        await expect(browser).toHaveURL(`/orgs/${ACME}/members`);
+      }
+      await screen.getByRole("combobox", "Role of Nora Lee").tap();
+      await screen.getByRole("option", "Admin", { exact: true }).tap();
+      const notice = screen.getByText(SESSION_ENDED, { exact: true });
+      await expect(notice).toBeVisible();
+
+      await browser.evaluate(releaseDirectAction);
+      await expect(
+        screen
+          .getByRole("region", "Notifications")
+          .getByText("The role is changed."),
+      ).toBeVisible();
+      await expect(notice).toBeVisible();
+      await expect(screen.getByRole("list", "Members")).toBeVisible();
+      await app.screenshot(
+        `newer-member-error-${revisit ? "previous-visit" : "same-visit"}`,
+      );
+    });
+  }
+
+  test("ignores a delayed Members error after a newer success", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1280, height: 900 });
+    await app.open(
+      "/direct-action-fixture.html?action=UpdateMemberRole&outcomes=held-session,success",
+    );
+    const body = browser.locator("body");
+    await screen.getByRole("combobox", "Role of Ada Park").tap();
+    await screen.getByRole("option", "Member", { exact: true }).tap();
+    await expect(body).toHaveAttribute("data-action-requests", "1");
+    await screen.getByRole("combobox", "Role of Nora Lee").tap();
+    await screen.getByRole("option", "Admin", { exact: true }).tap();
+    await expect(
+      screen
+        .getByRole("region", "Notifications")
+        .getByText("The role is changed."),
+    ).toBeVisible();
+
+    await browser.evaluate(releaseDirectAction);
+    await expect(body).toHaveAttribute("data-action-rejected", "true");
+    await expect(screen.getByText(SESSION_ENDED, { exact: true })).toHaveCount(
+      0,
+    );
+    await expect(screen.getByRole("list", "Members")).toBeVisible();
+    await app.screenshot("stale-member-error-after-success");
+  });
 
   for (const failure of ["session", "permission"] as const) {
     test(`ignores a delayed GitHub ${failure} error after switching organizations`, async ({

@@ -57,27 +57,49 @@ export function toastError(error: unknown, t: Translate): void {
   toast.error(errorMessage(error, t));
 }
 
-/** Reports direct action failures while keeping successful page data visible. */
+/** Tracks direct action sign-in notices for the current route visit. */
 export function useActionSignInNotice() {
   const { t } = useI18n();
   const { isCurrentVisit } = useRouter();
-  const [failure, setFailure] = useState<{
+  const actionSequence = useRef(0);
+  const [result, setResult] = useState<{
     visit: typeof isCurrentVisit;
-    error: ConnectError;
+    sequence: number;
+    error: ConnectError | undefined;
   }>();
 
-  function reportActionError(error: unknown) {
-    if (error instanceof ConnectError && error.code === Code.Unauthenticated) {
-      if (isCurrentVisit()) setFailure({ visit: isCurrentVisit, error });
-      return;
+  function startAction() {
+    const sequence = ++actionSequence.current;
+    function reportResult(error?: ConnectError) {
+      if (!isCurrentVisit()) return;
+      // A success also supersedes a delayed failure from an older action.
+      setResult((current) =>
+        current?.visit === isCurrentVisit && current.sequence > sequence
+          ? current
+          : { visit: isCurrentVisit, sequence, error },
+      );
     }
-    toastError(error, t);
+
+    return {
+      reportSuccess: () => reportResult(),
+      reportError: (error: unknown) => {
+        if (
+          error instanceof ConnectError &&
+          error.code === Code.Unauthenticated
+        ) {
+          reportResult(error);
+        } else {
+          toastError(error, t);
+        }
+      },
+    };
   }
 
   return {
     // A batched leave and return can reuse this component for a new visit.
-    signInError: failure?.visit === isCurrentVisit ? failure.error : undefined,
-    reportActionError,
+    signInError: result?.visit === isCurrentVisit ? result.error : undefined,
+    startAction,
+    reportActionError: (error: unknown) => startAction().reportError(error),
   };
 }
 
