@@ -3466,6 +3466,9 @@ const sandrunArgs = ["sandrun-api", ...httpArgs.slice(1)];
 //                 an old container (default: `olderImage`).
 //   STUB_INSPECT_IMAGE_FAIL space-separated container IDs whose image
 //                 `docker inspect` cannot read.
+//   STUB_NETWORK_LISTS lines of attached IDs for successive network listings.
+//   STUB_INSPECT_MISSING_IDS and STUB_INSPECT_DENIED_IDS make batch inspect
+//                 emit a Docker error for these IDs, with partial output.
 //   STUB_IMAGE_RM_FAIL space-separated image references that `docker image rm`
 //                 fails for.
 //   STUB_UNLABELLED_IMAGES space-separated image references and IDs without
@@ -3602,7 +3605,17 @@ case "$1" in
     esac ;;
   network)
     [[ "$2" == inspect ]] || exit 1
-    printf "%s\\n" "\${STUB_ATTACHED_IDS:-}" ;;
+    if [[ -n "\${STUB_NETWORK_LISTS:-}" ]]; then
+      count=0
+      if [[ -f "$STUB_DIR/network-list-count" ]]; then
+        read -r count < "$STUB_DIR/network-list-count"
+      fi
+      count=$((count + 1))
+      echo "$count" > "$STUB_DIR/network-list-count"
+      sed -n "${"$"}{count}p" <<< "$STUB_NETWORK_LISTS"
+    else
+      printf "%s\\n" "\${STUB_ATTACHED_IDS:-}"
+    fi ;;
   ps)
     [[ "\${STUB_PS_EXIT:-0}" == 0 ]] || exit "\$STUB_PS_EXIT"
     # The name check before the start: no container has the new name.
@@ -3634,27 +3647,48 @@ case "$1" in
       if [[ "\${STUB_INVENTORY_REMAINS:-0}" == 1 || ! -f "$STUB_DIR/removed-$id" ]]; then echo "$id"; fi
     done ;;
   inspect)
-    if [[ "$2" == --type && "$4" != --format ]]; then
+    if [[ "$2" == --type ]]; then
       set -o pipefail
-      for id in "\${@:4}"; do
-        if [[ -f "$STUB_DIR/container-$id.json" ]]; then
-          cat "$STUB_DIR/container-$id.json"
-          continue
-        fi
-        [[ " \${STUB_INSPECT_IMAGE_FAIL:-} " != *" $id "* ]] || exit 1
-        image="${olderImage}"
-        for pair in \${STUB_OLD_IMAGES:-}; do
-          [[ "\${pair%%=*}" != "$id" ]] || image="\${pair#*=}"
+      format="$4"
+      shift 3
+      output=(jq -s .)
+      if [[ "$format" == --format ]]; then
+        shift 2
+        output=(jq -r '.Name, .NetworkSettings.Networks.delino.Aliases[]?')
+      fi
+      {
+        status=0
+        for id in "$@"; do
+          if [[ " \${STUB_INSPECT_MISSING_IDS:-} " == *" $id "* ]]; then
+            echo "Error response from daemon: No such container: $id" >&2
+            status=1
+            continue
+          fi
+          if [[ " \${STUB_INSPECT_DENIED_IDS:-} " == *" $id "* ]]; then
+            echo "Error response from daemon: permission denied for $id" >&2
+            status=1
+            continue
+          fi
+          if [[ -f "$STUB_DIR/container-$id.json" ]]; then
+            cat "$STUB_DIR/container-$id.json"
+            continue
+          fi
+          [[ " \${STUB_INSPECT_IMAGE_FAIL:-} " != *" $id "* ]] || exit 1
+          image="${olderImage}"
+          for pair in \${STUB_OLD_IMAGES:-}; do
+            [[ "\${pair%%=*}" != "$id" ]] || image="\${pair#*=}"
+          done
+          name="$id"
+          [[ "$id" != old1 ]] || name="$STUB_OLD_ALIAS"
+          jq -n --arg id "$id" --arg name "$name" --arg image "$image" \\
+            --arg service "$STUB_INVENTORY_SERVICE" '{
+            Id: $id, Name: ("/" + $name), Image: ($image | split("@")[1]),
+            Config: {Image: $image, Labels: {"io.delino.service": $service, "io.delino.env-snapshot": "none"}},
+            NetworkSettings: {Networks: {delino: {Aliases: [$name]}}}
+          }'
         done
-        name="$id"
-        [[ "$id" != old1 ]] || name="$STUB_OLD_ALIAS"
-        jq -n --arg id "$id" --arg name "$name" --arg image "$image" \\
-          --arg service "$STUB_INVENTORY_SERVICE" '{
-          Id: $id, Name: ("/" + $name), Image: ($image | split("@")[1]),
-          Config: {Image: $image, Labels: {"io.delino.service": $service, "io.delino.env-snapshot": "none"}},
-          NetworkSettings: {Networks: {delino: {Aliases: [$name]}}}
-        }'
-      done | jq -s .
+        exit "$status"
+      } | "\${output[@]}"
       exit
     fi
     case "$3" in
@@ -6560,6 +6594,114 @@ test(
 
 const oldApiRoute = "api.example.com {\n\treverse_proxy api-old:8080\n}\n";
 const expectedApiDial = `api-${vpsDeploymentUuid.replaceAll("-", "")}:8080`;
+
+test(
+  "vps deploy retries a stale Docker inventory only for vanished unrelated attachments",
+  { skip: skipVps },
+  async (t) => {
+    for (const scenario of [
+      {
+        name: "alias check retries",
+        lists: ["old1 vanished", "old1", "old1"],
+        listCount: 3,
+      },
+      {
+        name: "live route lookup retries",
+        lists: ["old1", "old1 vanished", "old1"],
+        listCount: 3,
+      },
+      {
+        name: "the fresh alias inventory still finds a collision",
+        lists: ["old1 vanished", "old1 collision"],
+        listCount: 2,
+        error: /network alias .* is already in use/,
+      },
+      {
+        name: "the fresh route inventory lacks a verified owner",
+        lists: ["old1", "old1 vanished", "old1"],
+        listCount: 3,
+        oldAlias: "some-other-upstream",
+        error: /could not verify the live deployment/,
+      },
+      {
+        name: "a missing attachment still appears in the new listing",
+        lists: ["old1 vanished", "old1 vanished"],
+        listCount: 2,
+        error: /could not inspect containers on network/,
+      },
+      {
+        name: "a second disappearance exceeds the retry budget",
+        lists: ["old1", "old1 vanished", "old1 another", "old1"],
+        missing: "vanished another",
+        listCount: 3,
+        error: /could not verify the live deployment/,
+      },
+      {
+        name: "a missing service container also matches the abbreviated ID",
+        lists: ["old1234", "old1"],
+        missing: "old1234",
+        listCount: 1,
+        error: /could not inspect containers on network/,
+      },
+      {
+        name: "another Docker error occurs alongside an unrelated disappearance",
+        lists: ["old1", "old1 vanished denied", "old1"],
+        denied: "denied",
+        listCount: 2,
+        error: /could not verify the live deployment/,
+      },
+    ]) {
+      await t.test(scenario.name, () => {
+        const current = `${olderImage}\n`;
+        const previous = `${oldestImage}\n`;
+        const setup = setupVps(t, httpArgs, {
+          old: ["old1"],
+          oldAlias: scenario.oldAlias,
+          route: oldApiRoute,
+          state: current,
+          previous,
+        });
+        writeFileSync(
+          join(setup.dir, "container-collision.json"),
+          JSON.stringify({
+            Id: "collision",
+            Name: "/unrelated-container",
+            NetworkSettings: {
+              Networks: {
+                delino: { Aliases: [expectedApiDial.split(":")[0]] },
+              },
+            },
+          }),
+        );
+        const result = executeVps(setup, httpArgs, {
+          STUB_NETWORK_LISTS: scenario.lists.join("\n"),
+          STUB_INSPECT_MISSING_IDS: scenario.missing ?? "vanished",
+          STUB_INSPECT_DENIED_IDS: scenario.denied,
+        });
+        assert.equal(
+          result.calls.filter((call) =>
+            call.startsWith("docker network inspect "),
+          ).length,
+          scenario.listCount,
+          result.stderr,
+        );
+        if (scenario.error) {
+          assert.equal(result.status, 1, result.stderr);
+          assert.match(result.stderr, scenario.error);
+          assert.ok(!result.calls.some(isProxyLoad));
+          assert.equal(result.read("caddy/sites/api.caddy"), oldApiRoute);
+          assert.equal(result.read("state/api.current"), current);
+          assert.equal(result.read("state/api.previous"), previous);
+          return;
+        }
+        assert.equal(result.status, 0, result.stderr);
+        assert.ok(result.calls.some(isProxyLoad));
+        assert.equal(activeDial(setup.dir), expectedApiDial);
+        assert.equal(result.read("state/api.previous"), current);
+      });
+    }
+  },
+);
 const activeRoute = (dir, hostname) =>
   JSON.parse(
     readFileSync(join(dir, "active-caddy.json"), "utf8"),
