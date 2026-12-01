@@ -366,6 +366,9 @@ func (h *Handler) ListDevSessions(ctx context.Context, req *connect.Request[sand
 		if o.OwnerUserId == "" {
 			return nil, api.ErrInvalidf("invalid owner_user_id: is empty")
 		}
+		if strings.IndexByte(o.OwnerUserId, 0) >= 0 {
+			return nil, api.ErrInvalidf("invalid owner_user_id: must not contain NUL")
+		}
 		owner = o.OwnerUserId
 	case *sandrunv1.ListDevSessionsRequest_OwnedByCaller:
 		if o.OwnedByCaller {

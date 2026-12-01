@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -169,6 +170,74 @@ func TestDevSessionQueueAndDeletion(t *testing.T) {
 	profiles, err := memberByKey.DevSession.ListDevSessionProfiles(ctx, connect.NewRequest(&sandrunv1.ListDevSessionProfilesRequest{OrganizationId: w.org.ID}))
 	if err != nil || len(profiles.Msg.GetProfiles()) != 1 || profiles.Msg.GetProfiles()[0].GetWorkspacePath() != "/home/dev/work" {
 		t.Fatalf("profiles %v %v", profiles, err)
+	}
+}
+
+func TestDevSessionListOwnerFilters(t *testing.T) {
+	t.Parallel()
+	w := newWorkWorld(t, devsession.Timing{})
+	ctx := t.Context()
+	member := w.env.User(w.org.Member)
+	profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
+	memberSession := w.createSession(t, member, profileID).GetDevSessionId()
+	adminSession := w.createSession(t, w.env.User(w.org.Admin), profileID).GetDevSessionId()
+
+	for _, tc := range []struct {
+		name    string
+		request *sandrunv1.ListDevSessionsRequest
+		wantIDs []string
+		wantErr string
+	}{
+		{
+			name:    "NUL in explicit owner",
+			request: &sandrunv1.ListDevSessionsRequest{Owner: &sandrunv1.ListDevSessionsRequest_OwnerUserId{OwnerUserId: w.org.Member + "\x00"}},
+			wantErr: "invalid owner_user_id: must not contain NUL",
+		},
+		{
+			name:    "empty explicit owner",
+			request: &sandrunv1.ListDevSessionsRequest{Owner: &sandrunv1.ListDevSessionsRequest_OwnerUserId{}},
+			wantErr: "invalid owner_user_id: is empty",
+		},
+		{
+			name:    "explicit opaque owner",
+			request: &sandrunv1.ListDevSessionsRequest{Owner: &sandrunv1.ListDevSessionsRequest_OwnerUserId{OwnerUserId: w.org.Admin}},
+			wantIDs: []string{adminSession},
+		},
+		{
+			name:    "owned by caller",
+			request: &sandrunv1.ListDevSessionsRequest{Owner: &sandrunv1.ListDevSessionsRequest_OwnedByCaller{OwnedByCaller: true}},
+			wantIDs: []string{memberSession},
+		},
+		{
+			name:    "no owner filter",
+			request: &sandrunv1.ListDevSessionsRequest{},
+			wantIDs: []string{memberSession, adminSession},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.request.OrganizationId = w.org.ID
+			tc.request.IncludeEnded = true
+			resp, err := member.DevSession.ListDevSessions(ctx, connect.NewRequest(tc.request))
+			if tc.wantErr != "" {
+				wantCode(t, tc.name, err, connect.CodeInvalidArgument)
+				if got := err.(*connect.Error).Message(); got != tc.wantErr {
+					t.Fatalf("error message = %q, want %q", got, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var gotIDs []string
+			for _, session := range resp.Msg.GetDevSessions() {
+				gotIDs = append(gotIDs, session.GetDevSessionId())
+			}
+			slices.Sort(gotIDs)
+			slices.Sort(tc.wantIDs)
+			if !slices.Equal(gotIDs, tc.wantIDs) {
+				t.Fatalf("session IDs = %v, want %v", gotIDs, tc.wantIDs)
+			}
+		})
 	}
 }
 
