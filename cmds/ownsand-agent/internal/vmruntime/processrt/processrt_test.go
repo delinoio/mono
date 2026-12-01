@@ -374,6 +374,50 @@ func TestRelativeGuestBinaryResolvesAgainstAgentDirectory(t *testing.T) {
 	}
 }
 
+func TestGuestBinaryTraversesSymlinkBeforeParent(t *testing.T) {
+	agentDir := t.TempDir()
+	t.Chdir(agentDir)
+	for _, path := range []string{"lexical", "physical/nested"} {
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("../physical/nested", "lexical/link"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("lexical/ownsand-guest", []byte("#!/bin/sh\nexit 42\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const physicalHelper = "physical/ownsand-guest"
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	const relative = "lexical/link/../ownsand-guest"
+	for _, tc := range []struct{ name, path string }{
+		{name: "relative", path: relative},
+		{name: "absolute", path: agentDir + "/" + relative},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Give the helper symlink a different target before construction
+			// so the runtime must follow its updated target at launch.
+			if err := os.Symlink("../lexical/ownsand-guest", physicalHelper); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Remove(physicalHelper) })
+			rt, err := New(tc.path, logger)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(physicalHelper); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(guestBinary, physicalHelper); err != nil {
+				t.Fatal(err)
+			}
+			closeRuntimeOnCleanup(t, rt)
+			createSandbox(t, rt)
+		})
+	}
+}
+
 func createSandbox(t *testing.T, rt *Runtime) vmruntime.VM {
 	t.Helper()
 	id, err := uuidv7.NewString()
