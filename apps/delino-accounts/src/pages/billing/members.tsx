@@ -324,6 +324,7 @@ function Invitations() {
   const revokeFailure = useActionFailure();
   const i18n = useI18n();
   const { lang, t } = i18n;
+  const currentI18n = useCurrentI18n(i18n);
   const refresh = () => invalidateServices(queryClient, BillingAccountService);
   const list = useAllPages(
     BillingAccountService.method.listInvitations,
@@ -331,21 +332,23 @@ function Invitations() {
     (page) => ({ items: page.invitations, nextPageToken: page.nextPageToken }),
     (i) => i.invitationId,
   );
+  const invitationList = (accountId: string | undefined) => ({
+    queryKey: createConnectQueryKey({
+      schema: BillingAccountService.method.listInvitations,
+      transport,
+      input: { billingAccountId: accountId, pageSize: LIST_PAGE_SIZE },
+      cardinality: "infinite",
+      pageParamKey: "pageToken",
+    }),
+    exact: true,
+  });
   const create = useMutation(BillingAccountService.method.createInvitation, {
-    onSuccess: async (_, { billingAccountId: invitedAccountId }) => {
-      const queryKey = createConnectQueryKey({
-        schema: BillingAccountService.method.listInvitations,
-        transport,
-        input: { billingAccountId: invitedAccountId, pageSize: LIST_PAGE_SIZE },
-        cardinality: "infinite",
-        pageParamKey: "pageToken",
-      });
-      const cancellation = cancelPendingFirstRead(queryClient, {
-        queryKey,
-        exact: true,
-      });
-      if (cancellation) await cancellation;
-      await refresh();
+    onSuccess: (_, { billingAccountId: invitedAccountId }) => {
+      const cancellation = cancelPendingFirstRead(
+        queryClient,
+        invitationList(invitedAccountId),
+      );
+      void (cancellation ? cancellation.then(refresh) : refresh());
     },
   });
   const revoke = useMutation(BillingAccountService.method.revokeInvitation, {
@@ -410,14 +413,20 @@ function Invitations() {
                         invitationId: i.invitationId,
                       });
                       revokeFailure.clear();
-                      toast.success(t("invitations.revoked"));
+                      toast.success(
+                        currentI18n.current.t("invitations.revoked"),
+                      );
                     } catch (error) {
                       revokeFailure.report(error);
                       if (
                         error instanceof ConnectError &&
                         error.code === Code.FailedPrecondition
                       ) {
-                        list.refetch();
+                        // A continuation cannot refresh the stale first page.
+                        void queryClient.refetchQueries(
+                          invitationList(billingAccountId),
+                          { cancelRefetch: true },
+                        );
                       }
                     }
                   }}
@@ -452,7 +461,11 @@ function Invitations() {
           // invitation; the close, reset and toast belong to this opening.
           return formSubmitted(() => {
             openInvite(false);
-            toast.success(t("invitations.sent", { email: checked.value }));
+            toast.success(
+              currentI18n.current.t("invitations.sent", {
+                email: checked.value,
+              }),
+            );
           });
         }}
       >
