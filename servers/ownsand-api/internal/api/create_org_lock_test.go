@@ -385,8 +385,8 @@ func TestConcurrentPlacementReservesCapacityAcrossDevices(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 
-	// Both requests must reach placement before either reserves capacity.
-	holder := holdPlacementDevice(t, env, lower)
+	// Keep both app connections available so both requests can reach placement.
+	holder := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", lower)
 	automatic, explicit := createReq(org.ID), createReq(org.ID)
 	explicit.Placement = &ownsandv1.Placement{DeviceId: &higher}
 	type result struct {
@@ -406,19 +406,12 @@ func TestConcurrentPlacementReservesCapacityAcrossDevices(t *testing.T) {
 		return done
 	}
 	automaticDone, explicitDone := start(automatic), start(explicit)
-	testenv.Eventually(t, "both creates waiting on device row locks", func() bool {
-		var waiting int
-		err := env.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'
-			AND query LIKE 'SELECT 1 FROM devices WHERE organization_id = %FOR UPDATE'`).Scan(&waiting)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return waiting == 2
-	})
-	if err := holder.Rollback(ctx); err != nil {
-		t.Fatal(err)
-	}
+	const placementWaiters = `SELECT count(*) FROM pg_catalog.pg_stat_activity
+		WHERE datname = current_database() AND wait_event_type = 'Lock'
+		AND query LIKE 'SELECT 1 FROM devices WHERE organization_id = %FOR UPDATE'`
+	waitForFixtureLockCount(t, env, 2, "on device row locks", placementWaiters)
+	t.Log("observed both placement lock waits")
+	finishFixtureLock(t, "roll back", holder.Rollback)
 
 	for _, call := range []struct {
 		name, deviceID string
