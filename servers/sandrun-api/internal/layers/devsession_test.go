@@ -273,6 +273,20 @@ func TestDevSessionAPIKeyUseWriteFailure(t *testing.T) {
 	if !strings.Contains(w.env.Logs.String(), "api_key_last_use_write_failed") {
 		t.Fatal("missing last use write failure log")
 	}
+
+	if _, err := w.env.DB.Pool.Exec(t.Context(), "DROP TRIGGER fail_last_use ON api_keys"); err != nil {
+		t.Fatal(err)
+	}
+	w.env.Clock.Advance(time.Second)
+	want := w.env.Clock.Now()
+	if _, err := w.env.Bearer(key).DevSession.ListDevSessions(t.Context(), connect.NewRequest(&sandrunv1.ListDevSessionsRequest{
+		OrganizationId: w.org.ID,
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if got := keyLastUsed(t, w.env, keyID); got == nil || !got.Equal(want) {
+		t.Fatalf("last use after recovery = %v, want %v", got, want)
+	}
 }
 
 func TestDevSessionPerUserLimit(t *testing.T) {
