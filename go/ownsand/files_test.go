@@ -787,11 +787,17 @@ func TestWriteFileFinalSizeMismatch(t *testing.T) {
 			c := cp.client(t, tr)
 			c.timing.writeAttemptDeadline = fullChunkWriteAttemptDeadline
 			s := cp.handle(t, c)
-			ctx := context.Background()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 			data := make([]byte, datapath.MaxFileChunkSize+7)
 			var progress []int64
 			n, err := s.WriteFile(ctx, "/stream", bytes.NewReader(data), WriteOptions{
-				OnProgress: func(written int64) { progress = append(progress, written) },
+				OnProgress: func(written int64) {
+					progress = append(progress, written)
+					if written == int64(len(data)) {
+						cancel()
+					}
+				},
 			})
 			var dp *DataPathError
 			if !errors.As(err, &dp) || dp.Operation != "write-file" {
@@ -800,12 +806,38 @@ func TestWriteFileFinalSizeMismatch(t *testing.T) {
 			if n != int64(len(data)) || len(progress) != 2 || progress[0] != datapath.MaxFileChunkSize || progress[1] != n {
 				t.Fatalf("acknowledged %d bytes with progress %v, want %d bytes over two chunks", n, progress, len(data))
 			}
-			err = s.WriteFileBytes(ctx, "/bytes", []byte("hello"), WriteOptions{})
+			err = s.WriteFileBytes(context.Background(), "/bytes", []byte("hello"), WriteOptions{})
 			if !errors.As(err, &dp) || dp.Operation != "write-file" {
 				t.Fatalf("WriteFileBytes error = %v, want a write data path error", err)
 			}
 			if got := len(cp.agent.writeRequests()); got != 3 {
 				t.Fatalf("%d write requests, want 3 without retries", got)
+			}
+		})
+	}
+}
+
+func TestWriteFileReturnsCancellationFromFinalProgress(t *testing.T) {
+	t.Parallel()
+	for _, tr := range []Transport{TransportPeerToPeer, TransportRelay} {
+		t.Run(tr.String(), func(t *testing.T) {
+			cp := newFakeCP(t)
+			s := cp.handle(t, cp.client(t, tr))
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var progress []int64
+			n, err := s.WriteFile(ctx, "/out", strings.NewReader("hello"), WriteOptions{
+				OnProgress: func(written int64) {
+					progress = append(progress, written)
+					cancel()
+				},
+			})
+			if n != 5 || err != context.Canceled || !slices.Equal(progress, []int64{5}) {
+				t.Fatalf("WriteFile = (%d, %v), progress %v, want (5, context.Canceled), progress [5]", n, err, progress)
+			}
+			req := checkWriteAttempts(t, cp, tr, 1)[0]
+			if req.GetFinish().GetSizeBytes() != 5 || string(must(cp.agent.file("/out"))) != "hello" {
+				t.Fatal("the acknowledged request did not finish the file")
 			}
 		})
 	}
@@ -825,6 +857,39 @@ func (c *countingReader) Read(p []byte) (int, error) {
 		c.onRead(c.reads)
 	}
 	return c.r.Read(p)
+}
+
+func TestWriteFileChecksClosedHandleBeforeReading(t *testing.T) {
+	t.Parallel()
+	for _, tr := range []Transport{TransportPeerToPeer, TransportAuto, TransportRelay} {
+		t.Run(tr.String(), func(t *testing.T) {
+			cp := newFakeCP(t)
+			s := cp.handle(t, cp.client(t, tr))
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			src := &countingReader{r: strings.NewReader("data")}
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			if n, err := s.WriteFile(ctx, "/out", src, WriteOptions{}); n != 0 || err != context.Canceled || src.reads != 0 {
+				t.Fatalf("canceled WriteFile = (%d, %v), %d reads, want (0, context.Canceled) and no reads", n, err, src.reads)
+			}
+			n, err := s.WriteFile(context.Background(), "/out", src, WriteOptions{})
+			if tr == TransportRelay {
+				if n != 4 || err != nil || src.reads == 0 {
+					t.Fatalf("forced-relay WriteFile = (%d, %v), %d reads, want (4, nil) with source reads", n, err, src.reads)
+				}
+				checkWriteAttempts(t, cp, tr, 1)
+				return
+			}
+			if n != 0 || err != errHandleClosed || src.reads != 0 {
+				t.Fatalf("closed WriteFile = (%d, %v), %d reads, want (0, errHandleClosed) and no reads", n, err, src.reads)
+			}
+			if cp.iceCallCount() != 0 || cp.openSessionCount() != 0 || len(cp.authRequests()) != 0 || cp.relayCount("WriteFile") != 0 || len(cp.agent.writeRequests()) != 0 {
+				t.Fatal("the closed handle started a transport request")
+			}
+		})
+	}
 }
 
 func TestWriteFileObservesCancellationBeforeReadingTheSource(t *testing.T) {
@@ -874,7 +939,7 @@ func TestWriteFileObservesCancellationBeforeReadingTheSource(t *testing.T) {
 				defer cancel()
 				src := &countingReader{r: bytes.NewReader(randomBytes(t, 3*chunk))}
 				// Cancel once the first chunk is acknowledged, before the
-				// loop reads ahead for the third chunk.
+				// loop reads the rest of the second chunk.
 				n, err := s.WriteFile(ctx, "/out", src, WriteOptions{OnProgress: func(int64) { cancel() }})
 				if !errors.Is(err, context.Canceled) || n != int64(chunk) {
 					t.Fatalf("got %d, %v, want %d and context.Canceled", n, err, chunk)
@@ -916,6 +981,56 @@ func fullChunk(b byte) func(p []byte) (int, error) {
 	}
 }
 
+func TestWriteFileSendsChunkAfterOneByteOfLookahead(t *testing.T) {
+	t.Parallel()
+	const chunk = datapath.MaxFileChunkSize
+	for _, tr := range []Transport{TransportPeerToPeer, TransportRelay} {
+		t.Run(tr.String(), func(t *testing.T) {
+			cp := newFakeCP(t)
+			c := cp.client(t, tr)
+			c.timing.writeAttemptDeadline = fullChunkWriteAttemptDeadline
+			s := cp.handle(t, c)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			firstAck := make(chan struct{})
+			src := &scriptedReader{steps: []func([]byte) (int, error){
+				fullChunk('a'),
+				func(p []byte) (int, error) { return copy(p, "b"), nil },
+				func(p []byte) (int, error) {
+					select {
+					case <-firstAck:
+						return copy(p, "cd"), io.EOF
+					case <-ctx.Done():
+						return 0, ctx.Err()
+					}
+				},
+			}}
+			var progress []int64
+			n, err := s.WriteFile(ctx, "/out", src, WriteOptions{Mode: 0o600, OnProgress: func(written int64) {
+				progress = append(progress, written)
+				if len(progress) == 1 {
+					close(firstAck)
+				}
+			}})
+			if n != chunk+3 || err != nil || !slices.Equal(progress, []int64{chunk, chunk + 3}) {
+				t.Fatalf("WriteFile = (%d, %v), progress %v, want %d bytes over two chunks", n, err, progress, chunk+3)
+			}
+			reqs := checkWriteAttempts(t, cp, tr, 2)
+			first, last := reqs[0], reqs[1]
+			if first.GetOffset() != 0 || len(first.GetData()) != chunk || first.GetFinish() != nil ||
+				last.GetOffset() != chunk || string(last.GetData()) != "bcd" ||
+				last.GetFinish().GetSizeBytes() != n || last.GetFinish().GetMode() != 0o600 ||
+				first.GetWriteId() != last.GetWriteId() {
+				t.Fatal("the upload did not preserve the acknowledged chunks and final request")
+			}
+			want := append(bytes.Repeat([]byte{'a'}, chunk), "bcd"...)
+			if !bytes.Equal(must(cp.agent.file("/out")), want) {
+				t.Fatal("file content differs")
+			}
+		})
+	}
+}
+
 func TestWriteFileObservesCancellationInsideAChunkFill(t *testing.T) {
 	t.Parallel()
 	for _, tr := range []Transport{TransportPeerToPeer, TransportRelay} {
@@ -939,7 +1054,7 @@ func TestWriteFileObservesCancellationInsideAChunkFill(t *testing.T) {
 					t.Fatalf("%d write requests reached the agent", got)
 				}
 			})
-			t.Run("partial read-ahead after an acknowledged chunk", func(t *testing.T) {
+			t.Run("partial read after an acknowledged chunk", func(t *testing.T) {
 				cp := newFakeCP(t)
 				c := cp.client(t, tr)
 				c.timing.writeAttemptDeadline = fullChunkWriteAttemptDeadline
@@ -1062,14 +1177,14 @@ func TestWriteFileSourceEnd(t *testing.T) {
 	t.Parallel()
 	chunk := datapath.MaxFileChunkSize
 	for _, tr := range []Transport{TransportPeerToPeer, TransportRelay} {
-		for _, size := range []int{10, chunk + 10} {
-			t.Run(tr.String(), func(t *testing.T) {
+		for _, size := range []int{10, chunk, chunk + 10, 2 * chunk} {
+			t.Run(fmt.Sprintf("%s/%d", tr, size), func(t *testing.T) {
 				cp := newFakeCP(t)
 				s := cp.handle(t, cp.client(t, tr))
 				data := randomBytes(t, size)
-				_, err := s.WriteFile(context.Background(), "/trunc", &truncatedReader{data: data, err: io.ErrUnexpectedEOF}, WriteOptions{})
-				if !errors.Is(err, io.ErrUnexpectedEOF) {
-					t.Fatalf("size %d: want io.ErrUnexpectedEOF, got %v", size, err)
+				n, err := s.WriteFile(context.Background(), "/trunc", &truncatedReader{data: data, err: io.ErrUnexpectedEOF}, WriteOptions{})
+				if want := int64((size - 1) / chunk * chunk); err != io.ErrUnexpectedEOF || n != want {
+					t.Fatalf("truncated WriteFile = (%d, %v), want (%d, io.ErrUnexpectedEOF)", n, err, want)
 				}
 				for _, r := range cp.agent.writeRequests() {
 					if r.GetFinish() != nil {
@@ -1081,9 +1196,56 @@ func TestWriteFileSourceEnd(t *testing.T) {
 				}
 
 				// A clean end of a short stream finishes with exactly those bytes.
-				n, err := s.WriteFile(context.Background(), "/clean", &truncatedReader{data: data, err: io.EOF}, WriteOptions{})
+				before := len(cp.agent.writeRequests())
+				n, err = s.WriteFile(context.Background(), "/clean", &truncatedReader{data: data, err: io.EOF}, WriteOptions{})
 				if err != nil || n != int64(size) || !bytes.Equal(must(cp.agent.file("/clean")), data) {
 					t.Fatalf("size %d: clean EOF wrote %d bytes, err %v", size, n, err)
+				}
+				reqs := cp.agent.writeRequests()[before:]
+				if want := (size + chunk - 1) / chunk; len(reqs) != want || reqs[want-1].GetFinish().GetSizeBytes() != n {
+					t.Fatalf("expected %d chunks with finish on the last data request", want)
+				}
+			})
+		}
+	}
+}
+
+func TestWriteFileLookaheadCanReturnDataWithAnError(t *testing.T) {
+	t.Parallel()
+	const chunk = datapath.MaxFileChunkSize
+	for _, tr := range []Transport{TransportPeerToPeer, TransportRelay} {
+		for _, tc := range []struct {
+			name string
+			err  error
+		}{
+			{"clean EOF", io.EOF},
+			{"unexpected EOF", io.ErrUnexpectedEOF},
+		} {
+			t.Run(tr.String()+"/"+tc.name, func(t *testing.T) {
+				cp := newFakeCP(t)
+				c := cp.client(t, tr)
+				c.timing.writeAttemptDeadline = fullChunkWriteAttemptDeadline
+				s := cp.handle(t, c)
+				src := &scriptedReader{steps: []func([]byte) (int, error){
+					fullChunk('a'),
+					func(p []byte) (int, error) { return copy(p, "b"), tc.err },
+				}}
+				n, err := s.WriteFile(context.Background(), "/out", src, WriteOptions{})
+				if tc.err == io.EOF {
+					if n != chunk+1 || err != nil || src.reads != 2 {
+						t.Fatalf("WriteFile = (%d, %v), %d reads, want (%d, nil) and 2 reads", n, err, src.reads, chunk+1)
+					}
+					reqs := checkWriteAttempts(t, cp, tr, 2)
+					if reqs[0].GetFinish() != nil || string(reqs[1].GetData()) != "b" || reqs[1].GetFinish().GetSizeBytes() != n {
+						t.Fatal("the lookahead byte did not finish the upload")
+					}
+				} else {
+					if n != 0 || err != tc.err || src.reads != 2 {
+						t.Fatalf("WriteFile = (%d, %v), %d reads, want (0, %v) and 2 reads", n, err, src.reads, tc.err)
+					}
+					if len(cp.agent.writeRequests()) != 0 || cp.openSessionCount() != 0 || len(cp.authRequests()) != 0 {
+						t.Fatal("the upload started after a lookahead error")
+					}
 				}
 			})
 		}
