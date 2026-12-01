@@ -2405,13 +2405,16 @@ test(
       ["deploy", "canceled"],
     ]) {
       const result = runProvider(t, ["wait-pages", "site", "pages-1"], {
-        responses: { curl: [pagesStage(name, status)] },
+        responses: {
+          curl: [pagesStage(name, status), pagesStage("deploy", "success")],
+        },
       });
       assert.equal(result.status, 1, `${name} ${status}`);
       assert.match(
         result.stdout,
         new RegExp(`ended with production ${name} ${status}`),
       );
+      assert.equal(result.calls.trimEnd().split("\n").length, 1);
     }
   },
 );
@@ -2500,6 +2503,69 @@ test(
     });
     assert.equal(failed.status, 1);
     assert.match(failed.stdout, /5 times in a row/);
+  },
+);
+
+test(
+  "provider retries unusable Pages status bodies",
+  { skip: skipWait },
+  (t) => {
+    const success = pagesStage("deploy", "success");
+    const successBody = JSON.stringify(success.stdout);
+    for (const stdout of [
+      "",
+      " \n",
+      "{",
+      {},
+      { result: null },
+      { result: { latest_stage: { name: "deploy", status: "success" } } },
+      { result: { environment: "production" } },
+      {
+        result: { environment: "production", latest_stage: { name: "deploy" } },
+      },
+      pagesStage("", "success").stdout,
+      pagesStage("deploy", " ").stdout,
+      pagesStage("deploy", "success\n").stdout,
+      pagesStage("deploy", "success", true).stdout,
+      `${successBody}\n${successBody}`,
+    ]) {
+      const result = runProvider(t, ["wait-pages", "site", "pages-1"], {
+        responses: { curl: [{ stdout }, success] },
+        env: { DEPLOY_POLL_ERRORS: "2" },
+      });
+      const context = JSON.stringify(stdout);
+      assert.equal(
+        result.status,
+        0,
+        `${context}\n${result.stdout}${result.stderr}`,
+      );
+      assert.match(result.stdout, /Could not read .* \(failure 1 of 2\)/);
+      assert.match(result.stdout, /production deploy success/);
+      assert.equal(result.calls.trimEnd().split("\n").length, 2, context);
+    }
+  },
+);
+
+test(
+  "provider exhausts the Pages failed-read limit on unusable status bodies",
+  { skip: skipWait },
+  (t) => {
+    const result = runProvider(t, ["wait-pages", "site", "pages-1"], {
+      responses: {
+        curl: [
+          { stdout: "" },
+          { stdout: {} },
+          { stdout: "{" },
+          pagesStage("deploy", "success"),
+        ],
+      },
+      env: { DEPLOY_POLL_ERRORS: "3" },
+    });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stdout, /failure 1 of 3/);
+    assert.match(result.stdout, /failure 2 of 3/);
+    assert.match(result.stdout, /Could not read .* 3 times in a row/);
+    assert.equal(result.calls.trimEnd().split("\n").length, 3);
   },
 );
 
@@ -3369,10 +3435,16 @@ test(
   { skip: skipWait },
   (t) => {
     const result = runProvider(t, ["wait-pages", "site", "pages-1"], {
-      responses: { curl: [pagesStage("deploy", "success", "preview")] },
+      responses: {
+        curl: [
+          pagesStage("deploy", "success", "preview"),
+          pagesStage("deploy", "success"),
+        ],
+      },
     });
     assert.equal(result.status, 1);
     assert.match(result.stdout, /ended with preview deploy success/);
+    assert.equal(result.calls.trimEnd().split("\n").length, 1);
   },
 );
 
