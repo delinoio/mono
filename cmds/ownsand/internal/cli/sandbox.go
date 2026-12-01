@@ -136,6 +136,9 @@ func (a *app) sandboxCreate(ctx context.Context, name string, args []string) err
 	p.OrganizationID = org
 	sb, err := a.client.CreateSandbox(ctx, p)
 	if err != nil {
+		if err == context.Canceled && ctx.Err() == context.Canceled {
+			return &exitError{code: ExitInterrupted, msg: "interrupted"}
+		}
 		if validate.IsValidationError(err) {
 			return usageErr("%v", err)
 		}

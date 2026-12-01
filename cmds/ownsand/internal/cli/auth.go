@@ -98,6 +98,9 @@ func (a *app) login(ctx context.Context, args []string) error {
 	}
 	tok, err := cfg.PollToken(ctx, da, a.env.LoginPollInterval)
 	if err != nil {
+		if err == context.Canceled && ctx.Err() == context.Canceled {
+			return &exitError{code: ExitInterrupted, msg: "interrupted"}
+		}
 		return err
 	}
 	if tok.RefreshToken == "" {

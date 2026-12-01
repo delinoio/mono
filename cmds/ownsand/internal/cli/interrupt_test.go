@@ -259,6 +259,80 @@ func TestOrganizationListRPCCancellation(t *testing.T) {
 	}
 }
 
+func TestSandboxCreateRPCCancellation(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		interrupt  bool
+		deadline   time.Duration
+		wantCode   int
+		wantStderr string
+	}{
+		{name: "local interrupt", interrupt: true, wantCode: ExitInterrupted, wantStderr: "error: interrupted\n"},
+		{name: "server cancellation", wantCode: ExitError, wantStderr: "error: canceled: fixture server cancellation\n"},
+		{name: "local deadline", deadline: 2 * time.Second, wantCode: ExitError, wantStderr: "error: context deadline exceeded\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			timeout := 5 * time.Second
+			if tc.deadline > 0 {
+				timeout = tc.deadline
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), timeout)
+			defer cancel()
+			arrived := make(chan struct{})
+			var firstRequest sync.Once
+			release := make(chan struct{})
+			defer close(release)
+			handler := connect.NewUnaryHandler(
+				ownsandv1connect.SandboxServiceCreateSandboxProcedure,
+				func(context.Context, *connect.Request[ownsandv1.CreateSandboxRequest]) (*connect.Response[ownsandv1.CreateSandboxResponse], error) {
+					firstRequest.Do(func() { close(arrived) })
+					if tc.interrupt {
+						cancel()
+					}
+					if tc.interrupt || tc.deadline > 0 {
+						// Keep the RPC in flight until Run returns.
+						<-release
+					}
+					return nil, connect.NewError(connect.CodeCanceled, errors.New("fixture server cancellation"))
+				},
+			)
+			server := httptest.NewUnstartedServer(handler)
+			server.Config.Protocols = new(http.Protocols)
+			server.Config.Protocols.SetUnencryptedHTTP2(true)
+			server.Start()
+			t.Cleanup(server.Close)
+
+			var stdout, stderr bytes.Buffer
+			code := Run(ctx, Env{
+				Args: []string{
+					"--no-color", "--api-url", server.URL,
+					"--org", "01900000-0000-7000-a000-000000000010",
+					"sandbox", "create", "--image", "linux", "--idle-ttl", "30m", "--max-ttl", "1h",
+					"--vcpu", "1", "--memory", "512", "--disk", "10", "--wait=false",
+				},
+				Stdout: &stdout,
+				Stderr: &stderr,
+				LookupEnv: func(key string) (string, bool) {
+					if key == ownsand.EnvAPIKey {
+						return "osk_testkey", true
+					}
+					return "", false
+				},
+			})
+			if code != tc.wantCode || stdout.Len() != 0 || stderr.String() != tc.wantStderr {
+				t.Fatalf("exit %d, stdout %q, stderr %q; want exit %d, empty stdout, stderr %q", code, stdout.String(), stderr.String(), tc.wantCode, tc.wantStderr)
+			}
+			select {
+			case <-arrived:
+			default:
+				t.Fatal("the server did not receive CreateSandbox")
+			}
+		})
+	}
+}
+
 func TestFileWriteInterruptedWhileReadingStandardInput(t *testing.T) {
 	r := newRunner(t)
 	res := runInterrupted(t, r, "--no-color", "file", "write", r.f.sb, "/tmp/x")
