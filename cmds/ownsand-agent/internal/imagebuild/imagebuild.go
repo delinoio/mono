@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"syscall"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -230,13 +231,31 @@ func (r *executableReader) ReadAt(p []byte, off int64) (int, error) {
 	return n, err
 }
 
-func readExecutable[T any](
-	path, platform string,
-	open func(string) (*os.File, error),
-	parse func(io.ReaderAt) (T, error),
-) (T, error) {
+func openGuestExecutable(path string) (*os.File, error) {
+	file, err := openExecutableFile(path)
+	if err != nil {
+		return nil, err
+	}
+	// Check the opened descriptor, including when the path is a symlink.
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		file.Close()
+		if info.IsDir() {
+			// Preserve the filesystem error for a directory used as a helper.
+			return nil, &os.PathError{Op: "read", Path: path, Err: syscall.EISDIR}
+		}
+		return nil, errors.New("a regular executable file is required")
+	}
+	return file, nil
+}
+
+func readExecutable[T any](path, platform string, parse func(io.ReaderAt) (T, error)) (T, error) {
 	var executable T
-	file, err := open(path)
+	file, err := openGuestExecutable(path)
 	if err == nil {
 		defer file.Close()
 		reader := &executableReader{File: file}
@@ -296,7 +315,7 @@ func readDarwinARM64(r io.ReaderAt) (*macho.File, error) {
 }
 
 func checkDarwinARM64(path string) error {
-	f, err := readExecutable(path, "macOS", openMachO, readDarwinARM64)
+	f, err := readExecutable(path, "macOS", readDarwinARM64)
 	if err != nil {
 		return err
 	}
@@ -319,7 +338,7 @@ const (
 )
 
 func checkWindowsAMD64(path string) error {
-	f, err := readExecutable(path, "Windows", os.Open, pe.NewFile)
+	f, err := readExecutable(path, "Windows", pe.NewFile)
 	if err != nil {
 		return err
 	}
