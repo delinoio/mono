@@ -29,6 +29,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -303,34 +304,38 @@ type workerStatus struct {
 	} `json:"workers"`
 }
 
-// CheckStarted asks Cursor for the status of the claims' workers: a worker
-// that is connected or in use took its session.
+// CheckStarted confirms workers that are connected or in use. It returns
+// confirmations from successful batches along with errors from failed batches.
 func (v *Vendor) CheckStarted(ctx context.Context, in integration.Integration, claims []*agent.Claim) ([]string, error) {
 	c, err := v.api(ctx, in)
 	if err != nil {
 		return nil, err
 	}
-	byWorker := map[string]string{}
-	var ids []string
-	for _, cl := range claims {
-		byWorker[cl.WorkerID] = cl.RequestID
-		ids = append(ids, cl.WorkerID)
-	}
 	var out []string
-	for len(ids) > 0 {
-		n := min(len(ids), workerBatch)
-		var st workerStatus
-		if err := c.Do(ctx, "get_workers", http.MethodGet, "/v0/private-workers", url.Values{"workerIds": {strings.Join(ids[:n], ",")}}, nil, &st); err != nil {
-			return out, err
+	var errs []error
+	for batch := range slices.Chunk(claims, workerBatch) {
+		if err := ctx.Err(); err != nil {
+			errs = append(errs, err)
+			break
 		}
-		ids = ids[n:]
+		ids := make([]string, len(batch))
+		byWorker := make(map[string]string, len(batch))
+		for i, cl := range batch {
+			ids[i] = cl.WorkerID
+			byWorker[cl.WorkerID] = cl.RequestID
+		}
+		var st workerStatus
+		if err := c.Do(ctx, "get_workers", http.MethodGet, "/v0/private-workers", url.Values{"workerIds": {strings.Join(ids, ",")}}, nil, &st); err != nil {
+			errs = append(errs, err)
+			continue
+		}
 		for _, wk := range st.Workers {
 			if req, ok := byWorker[wk.WorkerID]; ok && (wk.ConnectedAtMs > 0 || wk.IsInUse) {
 				out = append(out, req)
 			}
 		}
 	}
-	return out, nil
+	return out, errors.Join(errs...)
 }
 
 // failMessage is the message that ends the waiting turn of a request that
