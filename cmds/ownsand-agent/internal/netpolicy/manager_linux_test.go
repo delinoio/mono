@@ -1217,6 +1217,45 @@ func TestRefreshKeepsRulesWhenRouteDumpFails(t *testing.T) {
 	}
 }
 
+func TestPeriodicRefreshKeepsRulesWhenInterfaceAddressesFail(t *testing.T) {
+	t.Parallel()
+	m, h := newFakeManager(t)
+	applied, _ := useRealRefresh(m)
+	ifaces := []net.Interface{{Name: "lan0"}}
+	addressUnavailable := false
+	ip := net.IPv4(198, 51, 100, 7)
+	m.hostRoutes = func(context.Context) ([]Route, []netip.Prefix, error) {
+		prefixes, err := collectInterfacePrefixes(ifaces, func(*net.Interface) ([]net.Addr, error) {
+			if addressUnavailable {
+				return nil, errors.New("address lookup failed")
+			}
+			return []net.Addr{&net.IPNet{IP: ip, Mask: net.CIDRMask(24, 32)}}, nil
+		}, nil)
+		return nil, prefixes, err
+	}
+	mustAttach(t, m, "sandbox-a")
+	if scripts := applied(); len(scripts) != 1 || !strings.Contains(scripts[0], "198.51.100.0/24") {
+		t.Fatal("attach did not apply the initial interface prefix")
+	}
+
+	addressUnavailable = true
+	m.poll(t.Context())
+	if len(applied()) != 1 {
+		t.Fatal("a failed address read triggered a ruleset apply")
+	}
+	log := h.log()
+	if !strings.Contains(log, "network policy refresh failed") || !strings.Contains(log, `interface \"lan0\": address lookup failed`) {
+		t.Fatalf("missing periodic refresh diagnostic in %s", log)
+	}
+
+	addressUnavailable = false
+	ip = net.IPv4(203, 0, 113, 7)
+	m.poll(t.Context())
+	if scripts := applied(); len(scripts) != 2 || !strings.Contains(scripts[1], "203.0.113.0/24") || strings.Contains(scripts[1], "198.51.100.0/24") {
+		t.Fatal("the next successful poll did not replace the interface prefix")
+	}
+}
+
 // fakeCleanupHost drives cleanupHost without root: taps lists the sandbox
 // tap devices, failures maps a command line to its error, and absent names
 // the taps that no longer exist after a failed deletion.
