@@ -4340,6 +4340,43 @@ describe("runner profiles", () => {
     await act(async () => fireEvent.submit(dialog.querySelector("form")!));
   }
 
+  test("cancels a held integration continuation without releasing a second call", async () => {
+    const { continuations, transport } = pagedProfileIntegrations(
+      createMockTransport({ agentIntegrationPageSize: 1 }),
+      "claude",
+    );
+    const client = createClient(AgentIntegrationService, transport);
+    const request = {
+      organizationId: MOCK_IDS.acme,
+      pageSize: MAX_PAGE_SIZE,
+      pageToken: "1",
+    };
+    const controller = new AbortController();
+    const first = client.listAgentIntegrations(request, {
+      signal: controller.signal,
+    });
+    const canceled = expect(first).rejects.toMatchObject({
+      code: Code.Canceled,
+    });
+    await waitFor(() => expect(continuations.active()).toHaveLength(1));
+    const [original] = continuations.active();
+
+    const second = client.listAgentIntegrations(request);
+    await waitFor(() => expect(continuations.active()).toHaveLength(2));
+    const [, replacement] = continuations.active();
+    expect(replacement!.key).toBe(original!.key);
+
+    controller.abort();
+    await canceled;
+    expect(continuations.active()).toEqual([replacement]);
+    expect(() => continuations.release(original!.id)).toThrow(
+      "No pending request",
+    );
+    continuations.release(replacement!.id);
+    expect((await second).integrations).toHaveLength(1);
+    expect(continuations.active()).toEqual([]);
+  });
+
   test("blocks edits until the Codex integration loads, then enforces the queue wait", async () => {
     await rs.mocked(getVerifiedCodexGuestOses).withImplementation(
       () => [GuestOs.LINUX],
@@ -4359,7 +4396,9 @@ describe("runner profiles", () => {
         await submitProfileForm(dialog);
         expect(updates).toHaveLength(0);
 
-        await act(async () => continuations[0]!());
+        await act(async () =>
+          continuations.release(continuations.active()[0]!.id),
+        );
         await waitFor(() => expect(save).toHaveProperty("disabled", false));
         expect(name).toHaveProperty("value", "codex-renamed");
         expect(wait).toHaveProperty("value", "6");
@@ -4398,7 +4437,9 @@ describe("runner profiles", () => {
     await submitProfileForm(dialog);
     expect(updates).toHaveLength(0);
 
-    await act(async () => continuations[0]!(true));
+    await act(async () =>
+      continuations.release(continuations.active()[0]!.id, true),
+    );
     const retry = await form.findByRole("button", { name: "Try again" });
     expect(save).toHaveProperty("disabled", true);
     expect(form.queryByText(missingIntegration)).toBeNull();
@@ -4409,7 +4450,7 @@ describe("runner profiles", () => {
     await waitFor(() => expect(pageTokens).toEqual(["", "1", "1"]));
     expect(save).toHaveProperty("disabled", true);
     expect(form.queryByText(missingIntegration)).toBeNull();
-    await act(async () => continuations[1]!());
+    await act(async () => continuations.release(continuations.active()[0]!.id));
     await waitFor(() => expect(save).toHaveProperty("disabled", false));
     expect(
       form.getByRole("combobox", { name: "Guest OS" }).textContent,
@@ -4442,7 +4483,9 @@ describe("runner profiles", () => {
       await click(form.getByRole("button", { name: "Save changes" }));
       await screen.findByText(new RegExp(`^${edited} · `));
       expect(updates).toHaveLength(1);
-      await act(async () => continuations[0]!());
+      await act(async () =>
+        continuations.release(continuations.active()[0]!.id),
+      );
     },
   );
 
@@ -4456,7 +4499,7 @@ describe("runner profiles", () => {
     await waitFor(() => expect(pageTokens).toEqual(["", "1"]));
     expect(form.queryByText(missingIntegration)).toBeNull();
 
-    await act(async () => continuations[0]!());
+    await act(async () => continuations.release(continuations.active()[0]!.id));
     expect(await form.findByRole("alert")).toHaveProperty(
       "textContent",
       missingIntegration,

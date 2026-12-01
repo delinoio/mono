@@ -17,6 +17,7 @@ import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { MOCK_IDS, type MockTransportOptions } from "../src/mock/mock-api.ts";
 import { devSessionDeletionFixtures } from "./dev-session-deletion-fixture.ts";
+import { createRequestHolds } from "./request-holds.ts";
 
 export const OWNSAND_REMOVAL_FIXTURE = "sandrun-e2e-ownsand-removal";
 export const DELETING_RUNNER_ID = "deleting-old";
@@ -53,7 +54,7 @@ export function ownSandRemovalFixture(
     organizationId: string;
     includeEnded: boolean;
   }[] = [];
-  const pending = new Map<string, (fail: boolean) => void>();
+  const pending = createRequestHolds();
   let removed = false;
 
   async function read(
@@ -62,13 +63,11 @@ export function ownSandRemovalFixture(
       organizationId,
       includeEnded,
     }: { organizationId: string; includeEnded: boolean },
+    signal: AbortSignal,
   ) {
     reads.push({ list, organizationId, includeEnded });
     if (removed && organizationId === MOCK_IDS.acme && !includeEnded) {
-      const fail = await new Promise<boolean>((resolve) =>
-        pending.set(list, resolve),
-      );
-      pending.delete(list);
+      const fail = await pending.hold(list, signal);
       if (fail) {
         throw new ConnectError(
           "Fixture rejected the work read.",
@@ -90,18 +89,21 @@ export function ownSandRemovalFixture(
       removed = true;
       return response;
     });
-    router.rpc(WorkService.method.listRequests, async (request) => {
-      await read("Requests", request);
-      return work.listRequests(request);
+    router.rpc(WorkService.method.listRequests, async (request, { signal }) => {
+      await read("Requests", request, signal);
+      return work.listRequests(request, { signal });
     });
-    router.rpc(WorkService.method.listRunners, async (request) => {
-      await read("Runners", request);
-      return work.listRunners(request);
+    router.rpc(WorkService.method.listRunners, async (request, { signal }) => {
+      await read("Runners", request, signal);
+      return work.listRunners(request, { signal });
     });
-    router.rpc(DevSessionService.method.listDevSessions, async (request) => {
-      await read("Dev sessions", request);
-      return sessions.listDevSessions(request);
-    });
+    router.rpc(
+      DevSessionService.method.listDevSessions,
+      async (request, { signal }) => {
+        await read("Dev sessions", request, signal);
+        return sessions.listDevSessions(request, { signal });
+      },
+    );
   });
 
   const methods = new Set<DescMethodUnary>([
@@ -118,10 +120,11 @@ export function ownSandRemovalFixture(
   return {
     transport,
     reads,
+    pendingReads: pending.active,
     finishRead(list: string, fail: boolean) {
-      const finish = pending.get(list);
-      if (finish === undefined) throw new Error(`No pending read for ${list}.`);
-      finish(fail);
+      const hold = pending.active().findLast(({ key }) => key === list);
+      if (hold === undefined) throw new Error(`No pending read for ${list}.`);
+      pending.release(hold.id, fail);
     },
   };
 }

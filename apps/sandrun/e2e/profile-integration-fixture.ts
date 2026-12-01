@@ -18,6 +18,7 @@ import {
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { MAX_PAGE_SIZE } from "../src/api.ts";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
+import { createRequestHolds } from "./request-holds.ts";
 
 export const PROFILE_INTEGRATION_FIXTURE = "sandrun.profileIntegrationFixture";
 
@@ -28,10 +29,11 @@ export function pagedProfileIntegrations(
   const integrations = createClient(AgentIntegrationService, base);
   const updates: UpdateRunnerProfileRequest[] = [];
   const pageTokens: string[] = [];
-  const continuations: Array<(fail?: boolean) => void> = [];
+  const continuations = createRequestHolds();
   const transport: Transport = {
     ...base,
     async unary(method, ...args) {
+      const signal = args[0];
       const request = create(method.input, args[3]);
       if (isMessage(request, UpdateRunnerProfileRequestSchema)) {
         updates.push(request);
@@ -42,25 +44,26 @@ export function pagedProfileIntegrations(
         isMessage(response.message, ListAgentIntegrationsResponseSchema)
       ) {
         // A Strict Mode remount can cancel a request before the fixture sees it.
-        args[0]?.throwIfAborted();
+        signal?.throwIfAborted();
         const token = request.pageToken;
         pageTokens.push(token);
         if (token !== "") {
-          const fail = await new Promise<boolean | undefined>((release) =>
-            continuations.push(release),
-          );
+          const fail = await continuations.hold(token, signal);
           if (fail)
             throw new ConnectError("Continuation failed", Code.Internal);
         }
         if (mode === "codex") {
           // Swap the two rows without changing the persisted profiles.
-          const { integration } = await integrations.getAgentIntegration({
-            organizationId: request.organizationId,
-            agentIntegrationId:
-              token === ""
-                ? MOCK_IDS.claudeIntegration
-                : MOCK_IDS.codexIntegration,
-          });
+          const { integration } = await integrations.getAgentIntegration(
+            {
+              organizationId: request.organizationId,
+              agentIntegrationId:
+                token === ""
+                  ? MOCK_IDS.claudeIntegration
+                  : MOCK_IDS.codexIntegration,
+            },
+            { signal },
+          );
           response.message.integrations = [integration!];
         } else if (mode === "missing" && token !== "") {
           response.message.integrations = [];
@@ -69,7 +72,15 @@ export function pagedProfileIntegrations(
       return response;
     },
   };
-  return { transport, updates, pageTokens, continuations };
+  return {
+    transport,
+    updates,
+    pageTokens,
+    continuations: {
+      active: continuations.active,
+      release: continuations.release,
+    },
+  };
 }
 
 export function cyclingAgentIntegrations(
