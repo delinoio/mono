@@ -417,6 +417,9 @@ func TestRootfsContainerReadsTheGuestFromAReadOnlyStage(t *testing.T) {
 		t.Fatalf("build failed: %v\n%s", err, out)
 	}
 	args := strings.Split(strings.TrimSpace(b.readLog("docker.args")), "\n")
+	if !slices.Contains(args, "GOARCH=arm64") {
+		t.Fatalf("docker run did not receive the guest architecture:\n%s", strings.Join(args, "\n"))
+	}
 	var stage, outMount, guestEnv bool
 	for i, arg := range args {
 		switch {

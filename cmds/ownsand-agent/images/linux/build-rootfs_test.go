@@ -22,12 +22,9 @@ fi
 exit 0
 `
 
-// stubFile is a file replacement. It describes its last argument as
-// $STUB_FILE_DESCRIPTION (default "statically linked") because the script
-// rejects a busybox that file does not call static and the stub busybox is a
-// shell script. Like the real file, it describes a symbolic link as a link
-// unless -L is given, and it prints "cannot open" and exits 0 for a missing
-// target. It prints the path unless -b is given.
+// stubFile describes the staged fixtures as static amd64 executables by
+// default. The fixtures contain a shell script and plain text. Like the real
+// file, it includes the input path unless -b is given.
 const stubFile = `#!/usr/bin/env bash
 follow=0
 brief=0
@@ -49,7 +46,12 @@ if [ "$follow" = 0 ] && [ -L "$target" ]; then
 elif [ ! -e "$target" ]; then
   echo "${prefix}cannot open ('No such file or directory')"
 else
-  echo "${prefix}ELF 64-bit LSB executable, ${STUB_FILE_DESCRIPTION:-statically linked}"
+  case "${target##*/}" in
+    busybox) description="${STUB_BUSYBOX_FILE_DESCRIPTION:-ELF 64-bit LSB executable, x86-64, version 1 (GNU/Linux), ${STUB_BUSYBOX_LINKAGE:-statically linked}}" ;;
+    ownsand-guest) description="${STUB_GUEST_FILE_DESCRIPTION:-ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked}" ;;
+    *) exit 1 ;;
+  esac
+  echo "$prefix$description"
 fi
 `
 
@@ -105,6 +107,7 @@ func newRootfsBuild(t *testing.T) *rootfsBuild {
 			"PATH=" + stubs + string(os.PathListSeparator) + os.Getenv("PATH"),
 			"BUSYBOX=" + busybox,
 			"GUEST_BINARY=" + guest,
+			"GOARCH=amd64",
 			"TMPDIR=" + tmp,
 		},
 	}
@@ -255,7 +258,11 @@ func TestBusyboxLinkageCheck(t *testing.T) {
 				}
 				busybox = link
 			}
-			out, err := b.run(applets, "BUSYBOX="+busybox, "STUB_FILE_DESCRIPTION="+tc.description)
+			env := []string{applets, "BUSYBOX=" + busybox, "STUB_BUSYBOX_LINKAGE=" + tc.description}
+			if tc.description == "static-pie linked" {
+				env = append(env, "STUB_BUSYBOX_FILE_DESCRIPTION=ELF 64-bit LSB pie executable, x86-64, version 1 (GNU/Linux), static-pie linked")
+			}
+			out, err := b.run(env...)
 			if tc.wantBuild {
 				if err != nil {
 					t.Fatalf("the build failed: %v\n%s", err, out)
@@ -266,12 +273,75 @@ func TestBusyboxLinkageCheck(t *testing.T) {
 				return
 			}
 			requireFailure(t, out, err)
-			if !strings.Contains(out, "busybox must be statically linked") {
-				t.Fatalf("output lacks the linkage message:\n%s", out)
+			message := "busybox must be statically linked"
+			if tc.dangling {
+				message = "busybox must be a regular file"
+			}
+			if !strings.Contains(out, message) {
+				t.Fatalf("output lacks %q:\n%s", message, out)
 			}
 			if _, statErr := os.Stat(b.out); !os.IsNotExist(statErr) {
 				t.Fatalf("the failed build left an output file: %v", statErr)
 			}
 		})
 	}
+}
+
+const arm64Executable = "ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked"
+
+func TestRootfsRejectsIncompatibleExecutablesBeforeFormatting(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		env  string
+		want string
+	}{
+		{"wrong BusyBox architecture", "STUB_BUSYBOX_FILE_DESCRIPTION=" + arm64Executable, "busybox must be a Linux ELF executable for amd64"},
+		{"wrong guest architecture", "STUB_GUEST_FILE_DESCRIPTION=" + arm64Executable, "guest helper must be a Linux ELF executable for amd64"},
+		{"non-ELF guest", "STUB_GUEST_FILE_DESCRIPTION=Mach-O 64-bit x86-64 executable", "guest helper must be a Linux ELF executable for amd64"},
+		{"wrong guest ELF ABI", "STUB_GUEST_FILE_DESCRIPTION=ELF 64-bit LSB executable, x86-64, version 1 (FreeBSD), statically linked", "guest helper must be a Linux ELF executable for amd64"},
+		{"wrong ELF type", "STUB_GUEST_FILE_DESCRIPTION=ELF 64-bit LSB relocatable, x86-64, version 1 (SYSV)", "guest helper must be a Linux ELF executable for amd64"},
+		{"unsupported guest architecture", "GOARCH=386", "unsupported Linux guest architecture: 386"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newRootfsBuild(t)
+			const previous = "an earlier image"
+			if err := os.WriteFile(b.out, []byte(previous), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			mkfs := filepath.Join(b.dir, "bin", "mkfs.ext4")
+			if err := os.WriteFile(mkfs, []byte("#!/usr/bin/env bash\necho 'unexpected mkfs invocation'\nexit 1\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			out, err := b.run(stubApplets, tc.env)
+			requireFailure(t, out, err)
+			if !strings.Contains(out, tc.want) || strings.Contains(out, "unexpected mkfs invocation") {
+				t.Fatalf("want %q before formatting, got:\n%s", tc.want, out)
+			}
+			data, err := os.ReadFile(b.out)
+			if err != nil || string(data) != previous {
+				t.Fatalf("earlier image = %q, read error: %v", data, err)
+			}
+			b.requireNoScratch()
+		})
+	}
+}
+
+func TestRootfsUsesEffectiveGoArchitecture(t *testing.T) {
+	t.Parallel()
+	requireMkfs(t)
+	b := newRootfsBuild(t)
+	const goEnv = `#!/usr/bin/env bash
+set -eu
+[[ "$GOOS" = linux && "$*" = "env GOARCH" ]]
+printf 'arm64\n'
+`
+	if err := os.WriteFile(filepath.Join(b.dir, "bin", "go"), []byte(goEnv), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := b.run(stubApplets, "GOARCH=", "STUB_BUSYBOX_FILE_DESCRIPTION="+arm64Executable, "STUB_GUEST_FILE_DESCRIPTION="+arm64Executable)
+	if err != nil {
+		t.Fatalf("the arm64 build failed: %v\n%s", err, out)
+	}
+	b.requireOutputDirEntries("rootfs.ext4")
 }
