@@ -520,11 +520,9 @@ func (r *Runtime) lookup(id string) (*vm, error) {
 // process tree. Pause signals each worker group and waits until all its
 // live members have stopped.
 //
-// A failed Pause rolls back: the caller keeps the sandbox in the running
-// state when Pause fails, and a later Resume of that state does not reach the
-// runtime, so a half-stopped sandbox would stay frozen. The rollback
-// continues the helper and every worker group that Pause enumerated, and it
-// does not use ctx, because ctx can be the reason that Pause failed.
+// After a partial pause, rollback continues the helper and every enumerated
+// worker group. Rollback can run after the caller's context ends. If rollback
+// fails, the caller must reconcile the uncertain runtime state.
 func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	v, err := r.lookup(m.SandboxID())
 	if err != nil {
@@ -553,8 +551,9 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 		rollbackErr := errors.Join(r.signalGroups(v, groups, sigCont), ignoreExited(v.signalHelper(sigCont)))
 		if rollbackErr != nil {
 			r.logger.Error("process sandbox pause rollback failed; the sandbox may stay stopped", "sandbox_id", v.id, "error", rollbackErr)
+			return errors.Join(err, rollbackErr, vmruntime.ErrStateUncertain)
 		}
-		return errors.Join(err, rollbackErr)
+		return err
 	}
 	return nil
 }
@@ -606,14 +605,9 @@ func (v *vm) waitWorkersStopped(ctx context.Context, groups []int) error {
 // Resume continues the process groups of the exec workers and then the
 // helper's process group.
 //
-// A failed Resume keeps the sandbox stopped: the caller keeps the sandbox in
-// the paused state when Resume fails, and a later Pause of that state does not
-// reach the runtime, so a helper that ran again while its workers stayed
-// stopped would be recorded as paused. The helper is still stopped from the
-// Pause, so no worker starts while Resume enumerates the process tree. When
-// the enumeration fails, Resume leaves the helper stopped. When a signal
-// fails, Resume stops the groups that it continued again, and it leaves the
-// helper stopped. A retry of Resume then continues the whole sandbox.
+// The helper stays stopped while Resume enumerates workers. If a signal fails,
+// rollback stops the worker groups and the helper again. If rollback also
+// fails, the caller must reconcile the uncertain runtime state.
 func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 	v, err := r.lookup(m.SandboxID())
 	if err != nil {
@@ -638,8 +632,9 @@ func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 		rollbackErr := errors.Join(r.signalGroups(v, groups, sigStop), ignoreExited(v.signalHelper(sigStop)))
 		if rollbackErr != nil {
 			r.logger.Error("process sandbox resume rollback failed; the sandbox may run partly", "sandbox_id", v.id, "error", rollbackErr)
+			return errors.Join(err, rollbackErr, vmruntime.ErrStateUncertain)
 		}
-		return errors.Join(err, rollbackErr)
+		return err
 	}
 	return nil
 }
