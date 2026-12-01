@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -22,6 +23,37 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 )
+
+func TestGetCapacityEffectiveVCPULimit(t *testing.T) {
+	t.Parallel()
+	w := newWorkWorld(t, devsession.Timing{})
+	w.fake.SetDevices(w.osOrg,
+		&ownsandv1.Device{DeviceId: "legacy-limit", EffectiveVcpuLimit: 16},
+		&ownsandv1.Device{DeviceId: "exact-limit", EffectiveVcpuLimit: math.MaxInt32, EffectiveVcpuLimitCount: math.MaxInt32 + 1},
+		&ownsandv1.Device{DeviceId: "zero-limit"},
+	)
+	work := w.env.User(w.org.Member).Work
+	resp, err := work.GetCapacity(t.Context(), connect.NewRequest(&sandrunv1.GetCapacityRequest{OrganizationId: w.org.ID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int64{"legacy-limit": 16, "exact-limit": math.MaxInt32 + 1, "zero-limit": 0}
+	if len(resp.Msg.GetDevices()) != len(want) {
+		t.Fatalf("GetCapacity returned %d devices, want %d", len(resp.Msg.GetDevices()), len(want))
+	}
+	for _, device := range resp.Msg.GetDevices() {
+		id := device.GetOwnsandDeviceId()
+		limit, ok := want[id]
+		if !ok {
+			t.Errorf("GetCapacity returned unexpected device %q", id)
+			continue
+		}
+		if got := device.GetEffectiveVcpuLimit(); got != limit {
+			t.Errorf("effective vCPU limit for %q = %d, want %d", id, got, limit)
+		}
+		delete(want, id)
+	}
+}
 
 func TestGetCapacityRunnerCounts(t *testing.T) {
 	t.Parallel()
