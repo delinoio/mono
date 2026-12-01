@@ -1100,6 +1100,155 @@ describe("new-session form", () => {
 });
 
 describe("chat view", () => {
+  async function holdMockAgentStep(browser: WebFixtures["browser"]) {
+    await browser.evaluate(() => {
+      // Pause the mock's 400 ms reply step so the test can act during a turn.
+      const timers: Pick<Window, "setTimeout"> = window;
+      const original = timers.setTimeout;
+      const held: Array<() => void> = [];
+      timers.setTimeout = (callback, ms, ...args) => {
+        if (ms === 400 && typeof callback === "function") {
+          held.push(() => callback(...args));
+          return 0;
+        }
+        return original(callback, ms, ...args);
+      };
+      window.addEventListener(
+        "release-mock-agent-step",
+        () => {
+          timers.setTimeout = original;
+          for (const run of held) run();
+        },
+        { once: true },
+      );
+      return null;
+    });
+  }
+
+  async function releaseMockAgentStep(browser: WebFixtures["browser"]) {
+    await browser.evaluate(() =>
+      window.dispatchEvent(new Event("release-mock-agent-step")),
+    );
+  }
+
+  test("keeps followed replies above a growing composer and preserves scrollback", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1000, height: 720 });
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
+    );
+    await screen.getByRole("button", "Allow once").tap();
+    const endedTurns = screen.getByText("Turn ended", { exact: true });
+    await expect(endedTurns).toHaveCount(2);
+    const composer = screen.getByRole("textbox", "Message", { exact: true });
+    const draft = Array.from(
+      { length: 15 },
+      (_, i) => `Draft line ${i + 1}`,
+    ).join("\n");
+    const startTurn = async (prompt: string) => {
+      await composer.fill(prompt);
+      await holdMockAgentStep(browser);
+      await screen.getByRole("button", "Send", { exact: true }).tap();
+      await expect(screen.getByRole("button", "Stop")).toBeVisible();
+    };
+    const replyText = (prompt: string) => `I read your message: ${prompt}`;
+    const expectReplyAboveComposer = async (prompt: string) => {
+      const text = replyText(prompt);
+      await expect(screen.getByText(text, { exact: true })).toHaveCount(1);
+      await expect
+        .poll(() =>
+          browser.evaluate((text) => {
+            const reply = Array.from(
+              document.querySelectorAll(".chat-agent"),
+            ).find((element) => element.textContent === text);
+            const composer = document.querySelector(".composer");
+            if (!reply || !composer) return false;
+            const bounds = reply.getBoundingClientRect();
+            return (
+              bounds.top >= 0 &&
+              bounds.bottom <= composer.getBoundingClientRect().top
+            );
+          }, text),
+        )
+        .toBe(true);
+    };
+
+    await startTurn("Follow this reply");
+    const composerHeight = () =>
+      browser.evaluate(
+        () =>
+          document.querySelector(".composer")!.getBoundingClientRect().height,
+      );
+    const singleLineHeight = await composerHeight();
+    await composer.fill(draft);
+    await expect.poll(composerHeight).toBeGreaterThan(singleLineHeight);
+    await releaseMockAgentStep(browser);
+    await expectReplyAboveComposer("Follow this reply");
+    await app.screenshot("followed-reply-above-multiline-composer");
+    await expect(endedTurns).toHaveCount(3);
+
+    await startTurn("Keep reading earlier output");
+    await composer.fill(draft);
+    const readingPosition = await browser.evaluate(async () => {
+      window.scrollBy(0, -180);
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      const composerTop = document
+        .querySelector(".composer")!
+        .getBoundingClientRect().top;
+      const headerBottom = document
+        .querySelector(".topbar")!
+        .getBoundingClientRect().bottom;
+      const items = Array.from(document.querySelector(".chat")!.children);
+      const index = items.findIndex((item) => {
+        const bounds = item.getBoundingClientRect();
+        return bounds.top >= headerBottom && bounds.bottom <= composerTop;
+      });
+      const item = items[index];
+      if (!item) throw new Error("No transcript item is visible in scrollback");
+      return {
+        index,
+        text: item.textContent,
+        top: item.getBoundingClientRect().top,
+      };
+    });
+    await releaseMockAgentStep(browser);
+    await expect(
+      screen.getByText(replyText("Keep reading earlier output"), {
+        exact: true,
+      }),
+    ).toHaveCount(1);
+    await expect(endedTurns).toHaveCount(4);
+    // Browser scroll anchoring can adjust scrollY when earlier content grows.
+    // Compare the visible item's position in the viewport.
+    expect(
+      await browser.evaluate((index) => {
+        const item = document.querySelector(".chat")!.children[index];
+        return {
+          index,
+          text: item.textContent,
+          top: item.getBoundingClientRect().top,
+        };
+      }, readingPosition.index),
+    ).toEqual(readingPosition);
+
+    await browser.evaluate(async () => {
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      return null;
+    });
+    await startTurn("Resume following");
+    await releaseMockAgentStep(browser);
+    await expectReplyAboveComposer("Resume following");
+  });
+
   test("shows line ending changes and final newline edits in tool diffs", async ({
     app,
     browser,
@@ -1398,28 +1547,7 @@ describe("chat view", () => {
     const normalEnds = screen.getByText("Turn ended", { exact: true });
     await expect(normalEnds).toHaveCount(2);
 
-    await browser.evaluate(() => {
-      // Hold the mock's 400 ms agent step until the Stop RPC completes.
-      const timers: Pick<Window, "setTimeout"> = window;
-      const original = timers.setTimeout;
-      const held: Array<() => void> = [];
-      timers.setTimeout = (callback, ms, ...args) => {
-        if (ms === 400 && typeof callback === "function") {
-          held.push(() => callback(...args));
-          return 0;
-        }
-        return original(callback, ms, ...args);
-      };
-      window.addEventListener(
-        "release-mock-agent-step",
-        () => {
-          timers.setTimeout = original;
-          for (const run of held) run();
-        },
-        { once: true },
-      );
-      return null;
-    });
+    await holdMockAgentStep(browser);
     await message.tap();
     await browser.keyboard.type("Delayed reply");
     await send.tap();
@@ -1427,9 +1555,7 @@ describe("chat view", () => {
     const cancelledEnds = screen.getByText("Turn stopped", { exact: true });
     await expect(cancelledEnds).toHaveCount(1);
 
-    await browser.evaluate(() =>
-      window.dispatchEvent(new Event("release-mock-agent-step")),
-    );
+    await releaseMockAgentStep(browser);
     await message.tap();
     await browser.keyboard.type("Next prompt");
     await send.tap();

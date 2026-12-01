@@ -24,6 +24,8 @@ import { Textarea } from "delino-ui/textarea";
 import {
   type FormEvent,
   type KeyboardEvent,
+  type RefObject,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -158,6 +160,7 @@ function OwnerChat({ session }: { session: Session }) {
     [transcriptState.events],
   );
   const ended = session.state === SessionState.ENDED;
+  const composerRef = useRef<HTMLFormElement>(null);
   const [deleting, setDeleting] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   // An expired login fails these actions while the page and its stream stay
@@ -233,6 +236,7 @@ function OwnerChat({ session }: { session: Session }) {
         loaded={transcriptState.loaded}
         loadError={transcriptState.loadError}
         onRetry={transcriptState.retryLoad}
+        composerRef={ended ? undefined : composerRef}
         answer={
           ended
             ? undefined
@@ -251,6 +255,7 @@ function OwnerChat({ session }: { session: Session }) {
         <EndedPanel session={session} transcript={transcript} />
       ) : (
         <Composer
+          ref={composerRef}
           session={session}
           transcript={transcript}
           onSessionChange={onSessionChange}
@@ -384,12 +389,8 @@ export function StateBanner({
   }
 }
 
-/**
- * How far below the bottom of the window the end of the transcript can be
- * while the view still follows new output, in pixels. The sticky composer
- * covers the end of the transcript.
- */
-const FOLLOW_SLACK_PX = 240;
+// Keep following within a small distance of the unobstructed viewport edge.
+const FOLLOW_SLACK_PX = 24;
 
 /** Renders the transcript and follows new output like a chat. */
 export function TranscriptView({
@@ -397,12 +398,14 @@ export function TranscriptView({
   loaded,
   loadError,
   onRetry,
+  composerRef,
   answer,
 }: {
   transcript: Transcript;
   loaded: boolean;
   loadError: unknown;
   onRetry: () => void;
+  composerRef?: RefObject<HTMLFormElement | null>;
   answer?: (permissionRequestId: string, optionId: string) => Promise<unknown>;
 }) {
   const { t } = useI18n();
@@ -412,20 +415,36 @@ export function TranscriptView({
   // or that grows (streamed message chunks merge into one item) scrolls the
   // view only then, so a user who scrolled away keeps their position.
   const following = useRef(true);
+  const composerHeight = useCallback(
+    () => composerRef?.current?.getBoundingClientRect().height ?? 0,
+    [composerRef],
+  );
+  const followEnd = useCallback(() => {
+    const marker = end.current;
+    if (!following.current || !marker) return;
+    marker.style.scrollMarginBlockEnd = `${composerHeight()}px`;
+    marker.scrollIntoView?.({ block: "end" });
+  }, [composerHeight]);
   useEffect(() => {
     const onScroll = () => {
       const marker = end.current;
       if (!marker) return;
       following.current =
         marker.getBoundingClientRect().top <=
-        window.innerHeight + FOLLOW_SLACK_PX;
+        window.innerHeight - composerHeight() + FOLLOW_SLACK_PX;
     };
     window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
+    const composer = composerRef?.current;
+    const resize = composer ? new ResizeObserver(followEnd) : undefined;
+    if (composer) resize?.observe(composer, { box: "border-box" });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      resize?.disconnect();
+    };
+  }, [composerRef, composerHeight, followEnd]);
   useLayoutEffect(() => {
-    if (following.current) end.current?.scrollIntoView?.({ block: "end" });
-  }, [transcript]);
+    followEnd();
+  }, [followEnd, loaded, transcript]);
   if (loadError !== undefined && !loaded) {
     return (
       <ErrorNotice
@@ -451,11 +470,13 @@ export function TranscriptView({
 }
 
 function Composer({
+  ref,
   session,
   transcript,
   onSessionChange,
   onActionError,
 }: {
+  ref: RefObject<HTMLFormElement | null>;
   session: Session;
   transcript: Transcript;
   onSessionChange: (res: { session?: Session }) => void;
@@ -524,7 +545,7 @@ function Composer({
   };
 
   return (
-    <form className="composer" onSubmit={submit} noValidate>
+    <form ref={ref} className="composer" onSubmit={submit} noValidate>
       <Textarea
         label={t("chat.composer.label")}
         description={t("chat.composer.help")}
