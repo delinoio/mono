@@ -399,7 +399,7 @@ index a357f3947..6d44a3a76 100644
  }
  export declare function SearchPanel({ focused, setFocused }: SearchPanelProps): import("react").JSX.Element | null;
 diff --git a/dist/theme/components/Search/SearchPanel.js b/dist/theme/components/Search/SearchPanel.js
-index 4444445d0..7a5869570 100644
+index 4444445d0..815f6dfff 100644
 --- a/dist/theme/components/Search/SearchPanel.js
 +++ b/dist/theme/components/Search/SearchPanel.js
 @@ -1,19 +1,27 @@
@@ -449,7 +449,7 @@ index 4444445d0..7a5869570 100644
      const searchResultRef = useRef(null);
      const searchResultTabRef = useRef(null);
      const mousePositionRef = useRef({
-@@ -51,72 +61,70 @@ function SearchPanel({ focused, setFocused }) {
+@@ -51,72 +61,68 @@ function SearchPanel({ focused, setFocused }) {
          focused,
          searchInputRef
      });
@@ -548,8 +548,6 @@ index 4444445d0..7a5869570 100644
 +    }, [focused, opener, searchEnabled, setFocused, setCurrentSuggestionIndex, setResultTabIndex]);
 +    if (!searchEnabled) return null;
 +    const onInputKeyDown = (e)=>{
-+                    // Claim Escape while search is open so it does not also close the Guide drawer.
-+                    if (focused) e.preventDefault();
 +        if (e.nativeEvent.isComposing || !query || isSearching || query !== e.currentTarget.value ||
 +            currentRenderType !== RenderType.Default || !currentSuggestions.length || initStatus !== 'inited') return;
 +        switch (e.key) {
@@ -577,7 +575,7 @@ index 4444445d0..7a5869570 100644
      const renderSearchResult = (result)=>{
          if (1 === result.length) {
              const currentSearchResult = result[0].result;
-@@ -192,17 +200,23 @@ function SearchPanel({ focused, setFocused }) {
+@@ -192,17 +198,31 @@ function SearchPanel({ focused, setFocused }) {
                      href: searchIndexURL
                  })
              }),
@@ -597,6 +595,14 @@ index 4444445d0..7a5869570 100644
 +                    if (e.target === e.currentTarget) dismissSearch();
 +                },
 +                onKeyDown: (e)=>{
++                    if (e.key === 'Escape') {
++                        // Claim Escape here so the window handler that closes the Guide
++                        // drawer sees a handled key and leaves the drawer open. Dismiss
++                        // the search ourselves because this also cancels the dialog event.
++                        e.preventDefault();
++                        dismissSearch();
++                        return;
++                    }
 +                    if (e.key === 'Tab') keepTabInside(e);
                  },
                  children: /*#__PURE__*/ jsxs("div", {
@@ -608,7 +614,7 @@ index 4444445d0..7a5869570 100644
                      children: [
                          /*#__PURE__*/ jsxs("div", {
                              className: "rp-search-panel__header",
-@@ -210,7 +224,8 @@ function SearchPanel({ focused, setFocused }) {
+@@ -210,7 +230,8 @@ function SearchPanel({ focused, setFocused }) {
                                  /*#__PURE__*/ jsxs("div", {
                                      className: "rp-search-panel__input-form",
                                      children: [
@@ -618,7 +624,7 @@ index 4444445d0..7a5869570 100644
                                              children: /*#__PURE__*/ jsx(SvgWrapper, {
                                                  icon: IconSearch,
                                                  className: `rp-search-panel__search-icon${'initing' === initStatus || isSearching ? ' rp-search-panel__search-icon--loading' : ''}`
-@@ -220,43 +235,48 @@ function SearchPanel({ focused, setFocused }) {
+@@ -220,43 +241,48 @@ function SearchPanel({ focused, setFocused }) {
                                              className: "rp-search-panel__input",
                                              ref: searchInputRef,
                                              placeholder: t('searchPlaceholderText'),
