@@ -441,6 +441,13 @@ func (h *Handler) UnlinkGitHubInstallation(ctx context.Context, req *connect.Req
 		if deleted, err = l.deactivateTx(ctx, tx, cur, skip); err != nil {
 			return err
 		}
+		// The exclusive installation lock puts this update after any JIT
+		// attempt. Only rows that still prove no attempt can release here.
+		if _, err := tx.Exec(ctx, `UPDATE github_runners SET registration_removed = true
+			WHERE organization_id = $1 AND github_installation_id = $2
+			  AND github_runner_id IS NULL AND jit_not_attempted AND NOT registration_removed`, cur.OrganizationID, cur.GitHubID); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, "DELETE FROM github_installations WHERE installation_id = $1", inst.ID); err != nil {
 			return err
 		}

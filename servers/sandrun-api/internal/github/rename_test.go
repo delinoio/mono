@@ -309,6 +309,7 @@ type renameQueryKey struct{}
 
 type renameQueryGate struct {
 	fragment string
+	armOn    string
 	after    bool
 	armed    atomic.Bool
 	entered  chan struct{}
@@ -339,6 +340,9 @@ func (g *renameQueryGate) install(t *testing.T) func(*app.Options) {
 }
 
 func (g *renameQueryGate) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if g.armOn != "" && strings.Contains(q.SQL, g.armOn) {
+		g.armed.Store(true)
+	}
 	if !strings.Contains(q.SQL, g.fragment) || !g.armed.CompareAndSwap(true, false) {
 		return ctx
 	}

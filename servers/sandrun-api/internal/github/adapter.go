@@ -190,6 +190,11 @@ func (l *Layer) startRegistration(ctx context.Context, r *work.Runner) (*githuba
 		if pending == nil || pending.removed || pending.githubRunnerID != 0 || pending.label != label {
 			return errDeletedWhileStarting
 		}
+		if pending.jitNotAttempted {
+			if err := l.markJITAttempt(ctx, r.ID); err != nil {
+				return err
+			}
+		}
 		jit, err = l.generateJITConfig(ctx, inst, r.ID, label)
 		if err != nil {
 			return err
@@ -237,6 +242,26 @@ func (l *Layer) startRegistration(ctx context.Context, r *work.Runner) (*githuba
 	return jit, nil
 }
 
+// Commit before contacting GitHub so a lost response or a rollback of the
+// registration transaction cannot make an attempted JIT look unstarted.
+// The caller holds the installation and start locks. A pooled connection
+// could wait behind requests blocked on those locks.
+func (l *Layer) markJITAttempt(ctx context.Context, runnerID string) error {
+	conn, err := l.svc.DB.ConnectSession(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close(ctx)
+	tag, err := conn.Exec(ctx, "UPDATE github_runners SET jit_not_attempted = false WHERE runner_id = $1 AND NOT registration_removed", runnerID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return errDeletedWhileStarting
+	}
+	return nil
+}
+
 // publishRegistrationLabel serializes the label read and write with profile
 // updates. A rename that follows this commit can see the old label while
 // the GitHub request is still in flight.
@@ -262,6 +287,7 @@ func (l *Layer) publishRegistrationLabel(ctx context.Context, r *work.Runner, in
 		if err != nil {
 			return err
 		}
+		jitNotAttempted := true
 		if prev != nil && !prev.removed {
 			var state int16
 			if err := tx.QueryRow(ctx, "SELECT state FROM runners WHERE runner_id = $1", r.ID).Scan(&state); err != nil {
@@ -270,8 +296,11 @@ func (l *Layer) publishRegistrationLabel(ctx context.Context, r *work.Runner, in
 			if !canPublishRegistration(sandrunv1.RunnerState(state)) {
 				return errDeletedWhileStarting
 			}
-			if err := l.deleteStoredRegistration(ctx, current, r.ID, prev); err != nil {
-				return fmt.Errorf("remove the previous registration: %w", err)
+			if !prev.jitNotAttempted {
+				jitNotAttempted, err = l.deleteStoredRegistration(ctx, current, r.ID, prev)
+				if err != nil {
+					return fmt.Errorf("remove the previous registration: %w", err)
+				}
 			}
 		}
 		if err := profile.LockShare(ctx, tx, r.OrganizationID, r.ProfileID); err != nil {
@@ -289,9 +318,14 @@ func (l *Layer) publishRegistrationLabel(ctx context.Context, r *work.Runner, in
 			return errDeletedWhileStarting
 		}
 		label = p.GitHubLabel()
-		_, err = tx.Exec(ctx, `INSERT INTO github_runners (runner_id, organization_id, github_installation_id, github_label) VALUES ($1, $2, $3, $4)
+		_, err = tx.Exec(ctx, `INSERT INTO github_runners (runner_id, organization_id, github_installation_id, github_label, jit_not_attempted) VALUES ($1, $2, $3, $4, $5)
 			ON CONFLICT (runner_id) DO UPDATE SET github_label = EXCLUDED.github_label, github_runner_id = NULL, registration_removed = false`,
-			r.ID, r.OrganizationID, inst.GitHubID, label)
+			r.ID, r.OrganizationID, inst.GitHubID, label, jitNotAttempted)
+		if err == nil && prev != nil && jitNotAttempted {
+			// The reset trigger clears the marker on an existing row so older
+			// processes cannot issue JIT with a marker left by this version.
+			_, err = tx.Exec(ctx, "UPDATE github_runners SET jit_not_attempted = true WHERE runner_id = $1", r.ID)
+		}
 		return err
 	})
 	return label, err

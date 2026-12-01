@@ -118,7 +118,7 @@ func (l *Layer) retireForLabelClaim(ctx context.Context, p *profile.Profile, run
 		// A terminated runner can have an unsettled registration after cleanup
 		// gives up or a JIT response is lost. The start lock makes a lookup by
 		// name safe: no start can publish a JIT configuration while we check.
-		if err := l.deleteStoredRegistration(ctx, current, runnerID, reg); errors.Is(err, githubapi.ErrRunnerRefused) {
+		if _, err := l.deleteStoredRegistration(ctx, current, runnerID, reg); errors.Is(err, githubapi.ErrRunnerRefused) {
 			return nil
 		} else if err != nil {
 			return err
@@ -138,23 +138,26 @@ func lockRegistrationStart(ctx context.Context, tx pgx.Tx, runnerID string) erro
 }
 
 // deleteStoredRegistration uses the name when the JIT response could not
-// commit a runner ID. The caller holds the registration start lock.
-func (l *Layer) deleteStoredRegistration(ctx context.Context, inst *Installation, runnerID string, reg *registration) error {
+// commit a runner ID. It reports whether GitHub confirmed deletion by ID.
+// An empty name lookup can miss an attempt whose response was lost. The
+// caller holds the registration start lock.
+func (l *Layer) deleteStoredRegistration(ctx context.Context, inst *Installation, runnerID string, reg *registration) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	id := reg.githubRunnerID
 	if id == 0 {
 		found, err := l.gh.FindRunner(ctx, inst.GitHubID, inst.Login, RunnerNamePrefix+runnerID)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if found == nil {
-			return nil
+			return false, nil
 		}
 		id = found.ID
 		if id == 0 {
-			return errors.New("GitHub returned a registration without an ID")
+			return false, errors.New("GitHub returned a registration without an ID")
 		}
 	}
-	return l.gh.DeleteRunner(ctx, inst.GitHubID, inst.Login, id)
+	err := l.gh.DeleteRunner(ctx, inst.GitHubID, inst.Login, id)
+	return err == nil, err
 }
