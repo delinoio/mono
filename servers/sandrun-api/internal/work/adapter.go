@@ -164,6 +164,7 @@ const (
 	DeleteByUser DeleteCause = iota + 1
 	DeleteMemberRemoved
 	DeleteCleanUp
+	DeleteOwnSandUnlink
 )
 
 // Guest is the sandbox of a runner during Prepare and Start.

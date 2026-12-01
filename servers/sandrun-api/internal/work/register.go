@@ -57,7 +57,7 @@ func Register(r *app.Registry, links *link.Links, profiles *profile.Profiles, m 
 	links.OnRemoval(link.RemovalHook{
 		Name: "work",
 		Prepare: func(ctx context.Context, orgID string) error {
-			return e.cleanUpOrganizationRunners(ctx, orgID)
+			return e.cleanUpOrganizationRunners(ctx, orgID, DeleteOwnSandUnlink)
 		},
 		InTx: func(ctx context.Context, tx pgx.Tx, orgID string) (func(context.Context), error) {
 			ended, err := e.endOpenTx(ctx, tx, orgID, "", RequestEnd{State: reqCanceled, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_INTEGRATION_REMOVED})
@@ -70,7 +70,7 @@ func Register(r *app.Registry, links *link.Links, profiles *profile.Profiles, m 
 	profiles.OnDeletion(profile.DeletionHook{
 		Name: "work",
 		Prepare: func(ctx context.Context, orgID, profileID string) error {
-			return e.cleanUpRunners(ctx, orgID, func(r *Runner) bool {
+			return e.cleanUpRunners(ctx, orgID, DeleteCleanUp, func(r *Runner) bool {
 				return r.ProfileID == profileID && r.State != runBusy && (r.RequestID == "" || r.State == runWaiting)
 			})
 		},
@@ -89,7 +89,7 @@ func Register(r *app.Registry, links *link.Links, profiles *profile.Profiles, m 
 				links.ReleaseRemoval(ctx, claim)
 			}
 			if claim.HasLink() {
-				if err := e.cleanUpOrganizationRunners(cleanupCtx, d.OrganizationID); err != nil {
+				if err := e.cleanUpOrganizationRunners(cleanupCtx, d.OrganizationID, DeleteCleanUp); err != nil {
 					abort(ctx)
 					return api.OrganizationDeletionSteps{}, err
 				}
@@ -166,8 +166,8 @@ func (e *Engine) releaseClaims(ctx context.Context, requests []*Request) {
 // cleanUpOrganizationRunners runs before the organization loses its OwnSand
 // key. List pending terminal work after cleaning open runners because an open
 // runner can fail to start during cleanup.
-func (e *Engine) cleanUpOrganizationRunners(ctx context.Context, orgID string) error {
-	if err := e.cleanUpRunners(ctx, orgID, func(*Runner) bool { return true }); err != nil {
+func (e *Engine) cleanUpOrganizationRunners(ctx context.Context, orgID string, cause DeleteCause) error {
+	if err := e.cleanUpRunners(ctx, orgID, cause, func(*Runner) bool { return true }); err != nil {
 		return err
 	}
 	rows, err := e.svc.DB.Pool.Query(ctx, "SELECT runner_id::text FROM runners WHERE organization_id = $1 AND sandbox_cleanup AND state IN ($2, $3)",
@@ -191,10 +191,10 @@ func (e *Engine) cleanUpOrganizationRunners(ctx context.Context, orgID string) e
 	return errors.Join(errs...)
 }
 
-// cleanUpRunners deletes the open runners that match: each one is DELETING
-// (CLEAN_UP) with its request ended, then its sandbox is deleted. It fails
-// when a sandbox cannot be deleted, so the caller keeps the OwnSand key.
-func (e *Engine) cleanUpRunners(ctx context.Context, orgID string, match func(*Runner) bool) error {
+// cleanUpRunners marks matching open runners DELETING (CLEAN_UP) and
+// applies the request outcome for cause before it deletes each sandbox.
+// It fails when a sandbox cannot be deleted, so the caller keeps the OwnSand key.
+func (e *Engine) cleanUpRunners(ctx context.Context, orgID string, cause DeleteCause, match func(*Runner) bool) error {
 	runners, err := e.openRunners(ctx, orgID)
 	if err != nil {
 		return err
@@ -208,7 +208,7 @@ func (e *Engine) cleanUpRunners(ctx context.Context, orgID string, match func(*R
 		if err := api.CheckTeardown(ctx); err != nil {
 			return err
 		}
-		r, err := e.deleteRunnerMatching(ctx, context.WithoutCancel(ctx), orgID, r.ID, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP, DeleteCleanUp, match)
+		r, err := e.deleteRunnerMatching(ctx, context.WithoutCancel(ctx), orgID, r.ID, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP, cause, match)
 		if err != nil {
 			if isCode(err, connect.CodeNotFound) {
 				// OwnSand rejected the creation and the dispatcher removed
