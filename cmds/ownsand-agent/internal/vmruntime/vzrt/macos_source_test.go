@@ -287,10 +287,10 @@ func TestMacOSDiskPreparationUsesOnlySnapshotInputs(t *testing.T) {
 func TestMacOSSnapshotDiskCapacityChecksCopiedDisk(t *testing.T) {
 	dir := t.TempDir()
 	snapshot := filepath.Join(dir, "snapshot")
-	writeMacOSGeneration(t, snapshot, "A", 2, 4096, 32)
+	writeMacOSGeneration(t, snapshot, "A", 2, 4096, 4)
 	spec := vmruntime.Spec{
 		Dir:       filepath.Join(dir, "sandbox"),
-		Resources: &ownsandv1.Resources{DiskGib: 32},
+		Resources: &ownsandv1.Resources{DiskGib: 4},
 		Snapshot:  &vmruntime.SnapshotSource{Dir: snapshot},
 	}
 	_, err := prepareMacOSSource(t.Context(), spec, "", func([]byte) bool { return true },
@@ -301,16 +301,16 @@ func TestMacOSSnapshotDiskCapacityChecksCopiedDisk(t *testing.T) {
 			if err := copyMacOSMarker(ctx, src, dst); err != nil {
 				return err
 			}
-			return os.Truncate(dst, 64<<30)
+			return os.Truncate(dst, 8<<30)
 		})
 	if !errors.Is(err, vmruntime.ErrUnsupported) ||
-		!strings.Contains(err.Error(), "requires 68719476736 bytes, but the request allocates 34359738368 bytes") {
+		!strings.Contains(err.Error(), "requires 8589934592 bytes, but the request allocates 4294967296 bytes") {
 		t.Fatalf("prepare = %v, want capacity error for the copied disk", err)
 	}
 	if _, err := os.Stat(spec.Dir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("sandbox directory after rejection: %v", err)
 	}
-	if info, err := os.Stat(filepath.Join(snapshot, images.MacOSDisk)); err != nil || info.Size() != 32<<30 {
+	if info, err := os.Stat(filepath.Join(snapshot, images.MacOSDisk)); err != nil || info.Size() != 4<<30 {
 		t.Fatalf("snapshot disk changed: %v, %v", info, err)
 	}
 }
