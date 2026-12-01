@@ -864,7 +864,7 @@ describe("Slider", () => {
     expected: [number | number[], number | number[]];
   }>([
     { defaultValue: [40], rejected: [[25, 75], []], expected: [[50], [60]] },
-    { defaultValue: 40, rejected: [[]], expected: [50, 60] },
+    { defaultValue: 40, rejected: [[25, 75], []], expected: [50, 60] },
   ])(
     "keeps controller writes and form data aligned for a single thumb starting at $defaultValue",
     async ({ defaultValue, rejected, expected }) => {
