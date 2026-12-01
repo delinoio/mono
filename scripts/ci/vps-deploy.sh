@@ -369,7 +369,7 @@ main() {
     fail "a container named $new already exists; nothing was changed."
   fi
   if (( ${#publish[@]} == 0 )); then
-    require_unused_upstream_alias "$network" "$upstream"
+    check_network_inventory alias "$network" "$upstream" "${old[@]}"
   fi
   local sandrun_kind="" sandrun_status="" sandrun_cancel=""
   if [[ "$service" == sandrun-api ]]; then
@@ -1006,29 +1006,6 @@ prune_env_snapshots() {
   done
 }
 
-# Check all attached containers, including ones managed outside this service.
-# Docker also resolves container names on the network.
-require_unused_upstream_alias() {
-  local network="$1" upstream="$2"
-  local attached names name
-  attached="$(docker network inspect --format '{{range $id, $_ := .Containers}}{{println $id}}{{end}}' "$network")" ||
-    fail "could not list containers on network $network to check alias $upstream; no replacement was started."
-  if [[ -z "$attached" ]]; then
-    return 0
-  fi
-
-  local -a ids
-  mapfile -t ids <<< "$attached"
-  names="$(docker inspect --type container --format "{{println .Name}}{{with index .NetworkSettings.Networks \"$network\"}}{{range .Aliases}}{{println .}}{{end}}{{end}}" "${ids[@]}")" ||
-    fail "could not inspect containers on network $network to check alias $upstream; no replacement was started."
-  while IFS= read -r name; do
-    name="${name#/}"
-    if [[ "${name,,}" == "$upstream" ]]; then
-      fail "network alias $upstream is already in use on $network; no replacement was started. Retry with a fresh deployment UUID."
-    fi
-  done <<< "$names"
-}
-
 # Prints the unique network alias of a replacement container. The alias is a
 # DNS label, which has at most 63 characters, but a service name can use all of
 # them. The alias keeps the first 30 characters of the service name (without a
@@ -1292,10 +1269,8 @@ if active_dials:
 ' "$hostnames" "$dial"
 }
 
-# Resolve the live Docker name against attached endpoints and the pre-existing
-# service inventory. Docker keeps the configured network aliases of stopped
-# containers, but omits their endpoints from network inspect.
-resolve_live_deployment() {
+# Check a replacement alias or resolve the live route using the Docker network.
+check_network_inventory() {
   python3 -c '
 import hashlib
 import json
@@ -1304,15 +1279,75 @@ import re
 import subprocess
 import sys
 
-service, network, dial, snapshots, manual_env, *old_ids = sys.argv[1:]
-host, port = dial.rsplit(":", 1)
-image_pattern = r"[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}"
-digest_pattern = r"sha256:[0-9a-f]{64}"
+mode, network, *args = sys.argv[1:]
 
 def docker(*args):
     return subprocess.check_output(
         ["docker", *args], stderr=subprocess.DEVNULL, timeout=25
     )
+
+def network_ids():
+    return docker(
+        "network", "inspect", "--format",
+        "{{range $id, $_ := .Containers}}{{println $id}}{{end}}", network
+    ).decode().split()
+
+def inspect_network(attached, old_ids, template=None):
+    # The route check also needs stopped service containers: Docker keeps
+    # their configured aliases but omits their endpoints from network inspect.
+    explicit_ids = old_ids if template is None else []
+    flags = [] if template is None else ["--format", template]
+    for attempt in range(2):
+        ids = list(dict.fromkeys([*explicit_ids, *attached]))
+        if not ids:
+            return "[]" if template is None else ""
+        result = subprocess.run(
+            ["docker", "inspect", "--type", "container", *flags, *ids],
+            capture_output=True, text=True, timeout=25
+        )
+        if result.returncode == 0:
+            return result.stdout
+        if attempt or result.returncode != 1:
+            result.check_returncode()
+
+        # Another service can remove its outgoing container after releasing the
+        # proxy lock. Retry only if every Docker error names an unrelated
+        # attachment that the fresh listing confirms has gone.
+        missing = set()
+        for line in result.stderr.splitlines():
+            match = re.fullmatch(r"(?:Error response from daemon|Error): No such (?:container|object): (.+)", line)
+            if match is None:
+                result.check_returncode()
+            container_id = match[1]
+            if container_id not in attached or any(container_id.startswith(old_id) for old_id in old_ids):
+                result.check_returncode()
+            missing.add(container_id)
+        if not missing:
+            result.check_returncode()
+        attached = network_ids()
+        if missing.intersection(attached):
+            result.check_returncode()
+
+if mode == "alias":
+    upstream, *old_ids = args
+    try:
+        attached = network_ids()
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        sys.exit(f"::error::could not list containers on network {network} to check alias {upstream}; no replacement was started.")
+    # Docker resolves container names as well as aliases on the network.
+    template = "{{println .Name}}{{with index .NetworkSettings.Networks " + json.dumps(network) + "}}{{range .Aliases}}{{println .}}{{end}}{{end}}"
+    try:
+        names = inspect_network(attached, old_ids, template)
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        sys.exit(f"::error::could not inspect containers on network {network} to check alias {upstream}; no replacement was started.")
+    if any(name.removeprefix("/").lower() == upstream for name in names.splitlines()):
+        sys.exit(f"::error::network alias {upstream} is already in use on {network}; no replacement was started. Retry with a fresh deployment UUID.")
+    sys.exit(0)
+
+service, dial, snapshots, manual_env, *old_ids = args
+host, port = dial.rsplit(":", 1)
+image_pattern = r"[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}"
+digest_pattern = r"sha256:[0-9a-f]{64}"
 
 def environment(entries):
     values = {}
@@ -1363,13 +1398,8 @@ def legacy_snapshot(container):
     raise ValueError
 
 try:
-    attached = docker(
-        "network", "inspect", "--format",
-        "{{range $id, $_ := .Containers}}{{println $id}}{{end}}", network
-    ).decode().split()
-    ids = [*dict.fromkeys([*old_ids, *attached])]
     matches = {}
-    containers = json.loads(docker("inspect", "--type", "container", *ids)) if ids else []
+    containers = json.loads(inspect_network(network_ids(), old_ids))
     for container in containers:
         endpoint = container["NetworkSettings"]["Networks"].get(network)
         if endpoint is None:
@@ -1477,7 +1507,7 @@ write_route() {
     echo "::error::could not read the live Caddy configuration and tag for $service." >&2
   elif outgoing_dial="$(check_proxy_routes "$hostnames" "$upstream:$port" "$candidate" "${snapshot%$'\n'*}")" &&
     { [[ -z "$outgoing_dial" ]] ||
-      outgoing="$(resolve_live_deployment "$service" "$network" "$outgoing_dial" "$snapshots" "$manual_env" "$@")"; }; then
+      outgoing="$(check_network_inventory route "$network" "$service" "$outgoing_dial" "$snapshots" "$manual_env" "$@")"; }; then
     etag="${snapshot##*$'\n'}"
     # Each successful switch uses a unique alias, which changes the tag and
     # prevents a delayed load from bringing back a removed upstream.
