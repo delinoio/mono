@@ -45,7 +45,7 @@ func (r *Runtime) macOSImage() ([]byte, string) {
 	}
 	// Resolve first restores the previous image when an image build ended
 	// between the two renames of its install.
-	if _, err := images.Resolve(dir); err != nil {
+	if _, err := images.Resolve(dir, ownsandv1.GuestOs_GUEST_OS_MACOS); err != nil {
 		return nil, "the macOS base image is not built; run `ownsand-agent image build`"
 	}
 	if _, err := images.MacOSStorage(dir); err != nil {

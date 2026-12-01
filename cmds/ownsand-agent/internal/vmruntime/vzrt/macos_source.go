@@ -11,6 +11,7 @@ import (
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
 func checkBaseDiskCapacity(sourceBytes, requestedBytes int64) error {
@@ -71,7 +72,7 @@ func prepareMacOSSource(ctx context.Context, spec vmruntime.Spec, baseDir string
 		return nil, fmt.Errorf("%w: no macOS image directory is configured", vmruntime.ErrUnsupported)
 	}
 	var model []byte
-	err := images.WithBaseImage(ctx, baseDir, func() error {
+	err := images.WithBaseImage(ctx, baseDir, ownsandv1.GuestOs_GUEST_OS_MACOS, func() error {
 		if err := checkMacOSBaseImage(baseDir, spec); err != nil {
 			return err
 		}
@@ -79,6 +80,9 @@ func prepareMacOSSource(ctx context.Context, spec vmruntime.Spec, baseDir string
 		model, err = prepare(baseDir)
 		return err
 	})
+	if errors.Is(err, images.ErrIncompleteBaseImage) {
+		return nil, fmt.Errorf("%w: the macOS base image is incomplete; build it again: %w", vmruntime.ErrUnsupported, err)
+	}
 	return model, err
 }
 

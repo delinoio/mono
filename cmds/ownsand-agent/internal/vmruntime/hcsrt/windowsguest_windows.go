@@ -49,7 +49,7 @@ func (r *Runtime) recoverWindowsImage() {
 	if r.opts.WindowsImage == "" {
 		return
 	}
-	if _, err := images.Recover(r.opts.WindowsImage); err != nil {
+	if _, err := images.Recover(r.opts.WindowsImage, ownsandv1.GuestOs_GUEST_OS_WINDOWS); err != nil {
 		slog.Warn("recover the Windows base image failed", "image_dir", r.opts.WindowsImage, "error", err)
 	}
 }
@@ -138,9 +138,12 @@ func (r *Runtime) prepareWindowsDisk(ctx context.Context, spec vmruntime.Spec, o
 		if baseDir == "" {
 			return vmSpec{}, 0, fmt.Errorf("%w: the Windows base image is not built", vmruntime.ErrUnsupported)
 		}
-		err = images.WithBaseImage(ctx, baseDir, func() error {
+		err = images.WithBaseImage(ctx, baseDir, ownsandv1.GuestOs_GUEST_OS_WINDOWS, func() error {
 			return copySource(baseDir, images.WindowsDisk)
 		})
+		if errors.Is(err, images.ErrIncompleteBaseImage) {
+			return vmSpec{}, 0, fmt.Errorf("%w: the Windows base image is not built or is incomplete: %w", vmruntime.ErrUnsupported, err)
+		}
 	}
 	if err != nil {
 		return vmSpec{}, 0, err

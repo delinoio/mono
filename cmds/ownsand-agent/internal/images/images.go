@@ -143,41 +143,48 @@ func MacOSStorage(dir string) (os.FileInfo, error) {
 	return disk, nil
 }
 
-// Complete reports whether dir holds a complete locally built image: a
-// readable image.json of a macOS or Windows image and every file that the
-// guest OS needs. A directory that Complete rejects is never an image that a
-// runtime can boot.
-func Complete(dir string) bool {
-	_, err := readCompleteMetadata(dir)
-	return err == nil
+// Complete reports whether dir has metadata for guestOS and all files that
+// the guest OS needs.
+func Complete(dir string, guestOS ownsandv1.GuestOs) bool {
+	return validateComplete(dir, guestOS) == nil
 }
 
-// readCompleteMetadata checks the required regular files for the guest OS.
-func readCompleteMetadata(dir string) (Metadata, error) {
+func readMetadataForGuestOS(dir string, guestOS ownsandv1.GuestOs) (Metadata, error) {
 	m, err := ReadMetadata(dir)
 	if err != nil {
 		return Metadata{}, err
 	}
+	if m.GuestOS != guestOS {
+		return Metadata{}, fmt.Errorf("%s declares guest OS %v, want %v", MetadataFile, m.GuestOS, guestOS)
+	}
+	return m, nil
+}
+
+// validateComplete checks the required regular files for the guest OS.
+func validateComplete(dir string, guestOS ownsandv1.GuestOs) error {
+	if _, err := readMetadataForGuestOS(dir, guestOS); err != nil {
+		return err
+	}
 	var name string
-	switch m.GuestOS {
+	switch guestOS {
 	case ownsandv1.GuestOs_GUEST_OS_MACOS:
 		if _, err := MacOSStorage(dir); err != nil {
-			return Metadata{}, err
+			return err
 		}
 		name = MacOSHardwareModel
 	case ownsandv1.GuestOs_GUEST_OS_WINDOWS:
 		name = WindowsDisk
 	default:
-		return Metadata{}, fmt.Errorf("%s declares guest OS %v, which has no locally built image", MetadataFile, m.GuestOS)
+		return fmt.Errorf("%s declares guest OS %v, which has no locally built image", MetadataFile, guestOS)
 	}
 	info, err := os.Stat(filepath.Join(dir, name))
 	if err != nil {
-		return Metadata{}, err
+		return err
 	}
 	if !info.Mode().IsRegular() {
-		return Metadata{}, fmt.Errorf("%s is not a regular file", name)
+		return fmt.Errorf("%s is not a regular file", name)
 	}
-	return m, nil
+	return nil
 }
 
 // RecoverResult is the outcome of Recover.
@@ -219,18 +226,18 @@ func (r RecoverResult) String() string {
 // moves the old image to `<dir>.old` and then renames the build directory to
 // dir, so a process that ended between the two renames leaves no dir and the
 // only complete image in `<dir>.old`. When dir is missing or not a complete
-// image and `<dir>.old` is a complete image, Recover renames the backup back
-// to dir (an invalid dir moves to `<dir>.invalid` first). A complete dir
-// takes precedence over any leftover backup, and Recover never touches the
-// build directory.
+// image for guestOS and `<dir>.old` is a complete image for guestOS, Recover
+// renames the backup back to dir (an invalid dir moves to `<dir>.invalid`
+// first). A complete dir takes precedence over any leftover backup, and
+// Recover never touches the build directory.
 //
 // Recover takes the build and publication locks without waiting when there
 // is a backup to restore. It returns RecoverDeferred if either lock is busy.
-func Recover(dir string) (RecoverResult, error) {
-	if res, needed := recoveryNeeded(dir); !needed {
+func Recover(dir string, guestOS ownsandv1.GuestOs) (RecoverResult, error) {
+	if res, needed := recoveryNeeded(dir, guestOS); !needed {
 		return res, nil
 	}
-	res, err := recoverWithLocks(dir, tryLock)
+	res, err := recoverWithLocks(dir, guestOS, tryLock)
 	if errors.Is(err, ErrLocked) {
 		slog.Debug("image recovery deferred: another process holds an image lock", "dir", dir)
 		return RecoverDeferred, nil
@@ -238,7 +245,7 @@ func Recover(dir string) (RecoverResult, error) {
 	return res, err
 }
 
-func recoverWithLocks(dir string, acquire func(string, lockMode) (*Lock, error)) (RecoverResult, error) {
+func recoverWithLocks(dir string, guestOS ownsandv1.GuestOs, acquire func(string, lockMode) (*Lock, error)) (RecoverResult, error) {
 	build, err := acquire(LockPath(dir), exclusiveLock)
 	if err != nil {
 		return RecoverNone, fmt.Errorf("images: recover %s: %w", dir, err)
@@ -249,28 +256,35 @@ func recoverWithLocks(dir string, acquire func(string, lockMode) (*Lock, error))
 		return RecoverNone, fmt.Errorf("images: recover %s: %w", dir, err)
 	}
 	defer publication.releaseAndLog()
-	return recoverLocked(dir)
+	return recoverLocked(dir, guestOS)
 }
 
-// WithBaseImage keeps the installed image stable until read returns. Read
-// must finish all validation and copies that use the base directory before
-// returning. When a backup needs recovery, release shared access before
+// ErrIncompleteBaseImage means the published directory does not hold a
+// complete image for the requested guest OS.
+var ErrIncompleteBaseImage = errors.New("images: incomplete base image")
+
+// WithBaseImage validates the installed image for guestOS and keeps it stable
+// until read returns. Read must finish all work that uses the base directory
+// before returning. When a backup needs recovery, release shared access before
 // taking the build and publication locks, then select the image again.
-func WithBaseImage(ctx context.Context, dir string, read func() error) error {
+func WithBaseImage(ctx context.Context, dir string, guestOS ownsandv1.GuestOs, read func() error) error {
 	for {
 		lock, err := waitLock(ctx, publicationLockPath(dir), sharedLock)
 		if err != nil {
 			return fmt.Errorf("images: read %s: %w", dir, err)
 		}
-		if _, needed := recoveryNeeded(dir); !needed {
+		if validationErr := validateComplete(dir, guestOS); validationErr == nil || !Complete(OldDir(dir), guestOS) {
 			defer lock.releaseAndLog()
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			if validationErr != nil {
+				return fmt.Errorf("%w: %s: %w", ErrIncompleteBaseImage, dir, validationErr)
+			}
 			return read()
 		}
 		lock.releaseAndLog()
-		if _, err := recoverWithLocks(dir, func(path string, mode lockMode) (*Lock, error) {
+		if _, err := recoverWithLocks(dir, guestOS, func(path string, mode lockMode) (*Lock, error) {
 			return waitLock(ctx, path, mode)
 		}); err != nil {
 			return err
@@ -280,19 +294,19 @@ func WithBaseImage(ctx context.Context, dir string, read func() error) error {
 
 // recoveryNeeded reports whether a backup should be restored. A caller
 // that will rename directories must recheck under exclusive publication access.
-func recoveryNeeded(dir string) (RecoverResult, bool) {
-	if Complete(dir) {
+func recoveryNeeded(dir string, guestOS ownsandv1.GuestOs) (RecoverResult, bool) {
+	if Complete(dir, guestOS) {
 		return RecoverNone, false
 	}
-	if !Complete(OldDir(dir)) {
+	if !Complete(OldDir(dir), guestOS) {
 		return RecoverNoBackup, false
 	}
 	return RecoverNone, true
 }
 
 // recoverLocked requires the build lock and exclusive publication access.
-func recoverLocked(dir string) (RecoverResult, error) {
-	if res, needed := recoveryNeeded(dir); !needed {
+func recoverLocked(dir string, guestOS ownsandv1.GuestOs) (RecoverResult, error) {
+	if res, needed := recoveryNeeded(dir, guestOS); !needed {
 		return res, nil
 	}
 	old := OldDir(dir)
@@ -316,15 +330,13 @@ func recoverLocked(dir string) (RecoverResult, error) {
 	return RecoverRestored, nil
 }
 
-// Resolve recovers dir (see Recover) and reads its image.json. Readers use
-// it where they need the metadata of the base image. A recovery failure is
-// logged and does not hide the read result, because the image directory may
-// be usable anyway.
-func Resolve(dir string) (Metadata, error) {
-	if _, err := Recover(dir); err != nil {
+// Resolve tries to recover dir, then reads its metadata for guestOS.
+// A recovery failure is logged before checking the canonical directory.
+func Resolve(dir string, guestOS ownsandv1.GuestOs) (Metadata, error) {
+	if _, err := Recover(dir, guestOS); err != nil {
 		slog.Warn("image recovery failed", "dir", dir, "error", err)
 	}
-	return ReadMetadata(dir)
+	return readMetadataForGuestOS(dir, guestOS)
 }
 
 // Install replaces the image directory dir with the finished build
@@ -336,8 +348,9 @@ func Resolve(dir string) (Metadata, error) {
 // so at every point of the exchange one complete image exists, under dir or
 // under `<dir>.old`. Install first recovers the backup, so an exchange that an
 // earlier process left half done is repaired instead of deleted, and it
-// removes a leftover `<dir>.old` only when dir holds a complete image. When
-// the second rename fails, the old image moves back. Canceling ctx before
+// removes a leftover `<dir>.old` if dir holds a complete image for guestOS
+// or the backup is incomplete for guestOS. When the second rename fails,
+// the old image moves back. Canceling ctx before
 // the exchange leaves the current image (including any recovered backup) in
 // place. Once the exchange starts, Install follows the recovery rules above
 // even if ctx ends.
@@ -347,21 +360,16 @@ func Install(ctx context.Context, dir string, guestOS ownsandv1.GuestOs) error {
 		return fmt.Errorf("images: install %s: %w", dir, err)
 	}
 	defer lock.releaseAndLog()
-	if _, err := recoverLocked(dir); err != nil {
+	if _, err := recoverLocked(dir, guestOS); err != nil {
 		return err
 	}
 	build := BuildDir(dir)
-	metadata, err := readCompleteMetadata(build)
-	if err != nil {
+	if err := validateComplete(build, guestOS); err != nil {
 		return fmt.Errorf("images: validate staged image %s: %w", build, err)
 	}
-	if metadata.GuestOS != guestOS {
-		return fmt.Errorf("images: validate staged image %s: %s declares guest OS %v, want %v", build, MetadataFile, metadata.GuestOS, guestOS)
-	}
 	old := OldDir(dir)
-	// After recoverLocked, a complete backup implies a complete dir, so
-	// whatever is left in old is stale and the only complete generation is
-	// not at risk.
+	// If a complete backup remains, recoverLocked found a complete canonical
+	// image for this guest OS. Otherwise the backup cannot serve this slot.
 	if err := os.RemoveAll(old); err != nil {
 		return err
 	}

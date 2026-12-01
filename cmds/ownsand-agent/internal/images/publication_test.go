@@ -15,6 +15,15 @@ import (
 
 func TestPublicationLockBlocksNewReadersUntilRelease(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), WindowsDir)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteMetadata(dir, Metadata{GuestOS: ownsandv1.GuestOs_GUEST_OS_WINDOWS}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, WindowsDisk), []byte("A"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	writer, err := tryLock(publicationLockPath(dir), exclusiveLock)
 	if err != nil {
 		t.Fatal(err)
@@ -26,7 +35,7 @@ func TestPublicationLockBlocksNewReadersUntilRelease(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
-	if err := WithBaseImage(ctx, dir, read); !errors.Is(err, context.DeadlineExceeded) || called {
+	if err := WithBaseImage(ctx, dir, ownsandv1.GuestOs_GUEST_OS_WINDOWS, read); !errors.Is(err, context.DeadlineExceeded) || called {
 		t.Errorf("read during publication = %v, called = %t", err, called)
 	}
 	if err := writer.Release(); err != nil {
@@ -34,7 +43,7 @@ func TestPublicationLockBlocksNewReadersUntilRelease(t *testing.T) {
 	}
 	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
 	defer stop()
-	if err := WithBaseImage(ctx, dir, read); err != nil || !called {
+	if err := WithBaseImage(ctx, dir, ownsandv1.GuestOs_GUEST_OS_WINDOWS, read); err != nil || !called {
 		t.Fatalf("read after publication = %v, called = %t", err, called)
 	}
 }
@@ -60,13 +69,13 @@ func TestRecoverDefersWhilePublicationHasReaders(t *testing.T) {
 		_ = reader.Release()
 		t.Fatal(err)
 	}
-	if res, err := Recover(dir); res != RecoverDeferred || err != nil {
+	if res, err := Recover(dir, ownsandv1.GuestOs_GUEST_OS_WINDOWS); res != RecoverDeferred || err != nil {
 		t.Errorf("Recover with two readers = %v, %v", res, err)
 	}
 	if err := errors.Join(second.Release(), reader.Release()); err != nil {
 		t.Fatal(err)
 	}
-	if res, err := Recover(dir); res != RecoverRestored || err != nil {
+	if res, err := Recover(dir, ownsandv1.GuestOs_GUEST_OS_WINDOWS); res != RecoverRestored || err != nil {
 		t.Fatalf("Recover after both readers release = %v, %v", res, err)
 	}
 }
