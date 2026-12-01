@@ -127,6 +127,7 @@ Every sandbox is a VM. The agent never runs sandbox code in a host process or co
 ### Guest helper
 
 - `ownsand-guest` starts with the guest and listens on the hypervisor socket of the platform: vsock on Firecracker-class microVMs, a Virtualization.framework virtio socket device on macOS hosts and a Hyper-V socket on Windows hosts. It does not listen on any guest network interface.
+- On Linux and macOS, the vsock listener retries immediately if an accept call is interrupted or a pending connection aborts. If the accept call would block, the listener waits for socket readiness. It returns other errors, including descriptor setup failures, to the caller.
 - The agent sends `DataFrame` exec and file requests to the guest helper and forwards its responses to the data path. The guest helper serves the `GuestService` of the [protos contract](protos-ownsand-api-contract.md#guest-channel).
 - The agent accepts a successful readiness reply only while the caller context is active and before its deadline. Each readiness RPC has a two-second timeout within the overall wait. If the wait ends after a failed RPC, the error includes both the context error and the last RPC error.
 - The guest helper is part of every base image. For locally built macOS and Windows images, the image build installs it.
