@@ -22,6 +22,7 @@ import (
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/sandboxes"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -226,6 +227,61 @@ func TestProcessPauseRollsBackFailedWorkerConfirmation(t *testing.T) {
 			assertProgress()
 			t.Log("Failed confirmation kept RUNNING and continued the helper and both workers. Retry paused successfully and resume restored progress.")
 		})
+	}
+}
+
+func TestProcessTransitionRollbackUncertainty(t *testing.T) {
+	moveErr := errors.New("injected transition failure")
+	rollbackErr := errors.New("injected rollback signal failure")
+	for _, transition := range []string{"pause", "resume"} {
+		for _, failRollback := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/rollbackFails=%t", transition, failRollback), func(t *testing.T) {
+				rt := newRuntime(t)
+				target := createSandbox(t, rt).(*vm)
+				_, worker, _ := startProgressWorker(t, target)
+				ctx := t.Context()
+				signalHelper := target.helper.signal
+				t.Cleanup(func() { target.helper.signal = signalHelper })
+
+				move, undo, rollbackSignal := rt.Pause, rt.Resume, sigCont
+				if transition == "pause" {
+					target.observeWorkerStopped = func(context.Context, int) (bool, error) {
+						return false, moveErr
+					}
+				} else {
+					if err := rt.Pause(ctx, target); err != nil {
+						t.Fatal(err)
+					}
+					move, undo, rollbackSignal = rt.Resume, rt.Pause, sigStop
+				}
+				target.helper.signal = func(sig syscall.Signal) error {
+					if transition == "resume" && sig == sigCont {
+						// Fail the helper signal after the worker groups have continued.
+						return moveErr
+					}
+					if failRollback && sig == rollbackSignal {
+						return rollbackErr
+					}
+					return signalHelper(sig)
+				}
+
+				err := move(ctx, target)
+				target.helper.signal = signalHelper
+				target.observeWorkerStopped = nil
+				if !errors.Is(err, moveErr) || errors.Is(err, rollbackErr) != failRollback ||
+					errors.Is(err, vmruntime.ErrStateUncertain) != failRollback {
+					t.Fatalf("%s = %v, want move failure with rollback failure and uncertainty = %t", transition, err, failRollback)
+				}
+				if transition == "pause" {
+					waitState(t, "worker after pause rollback", worker, "S", "R")
+				} else {
+					waitState(t, "worker after resume rollback", worker, "T")
+				}
+				if err := undo(ctx, target); err != nil {
+					t.Fatalf("reconcile after %s: %v", transition, err)
+				}
+			})
+		}
 	}
 }
 
