@@ -1109,23 +1109,6 @@ func waitExportVerifySignal(t *testing.T, signal <-chan struct{}, event string) 
 	}
 }
 
-func waitExportVerifyLock(t *testing.T, f *exportVerifyFixture, query string) int {
-	t.Helper()
-	var pid int
-	testenv.Eventually(t, "verification query to wait on a lock", func() bool {
-		err := f.env.DB.Pool.QueryRow(t.Context(), `SELECT pid FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE $1`, query).Scan(&pid)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return false
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		return true
-	})
-	return pid
-}
-
 func TestExportVerificationHandoverCancelsListing(t *testing.T) {
 	t.Parallel()
 	f := newExportVerifyFixture(t, func(o *app.Options) {
@@ -1200,27 +1183,24 @@ func TestExportVerificationLeaseReacquisitionFencesApply(t *testing.T) {
 	f := newExportVerifyFixture(t, func(o *app.Options) { o.LeaseRenewTicks = ticks })
 	oldEpoch, _ := f.env.App.Lease.Ownership()
 	before := manifestHashes(t, f.env, f.snapID)
-	tx, err := f.env.DB.Pool.Begin(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(t.Context()) }()
+	tx := beginFixtureLock(t, f.env.DB.Pool)
+	defer rollbackFixtureLock(t, tx)
 	f.env.Clock.Advance(verifyDelay)
 	// Keep the snapshot locked until after same-instance reacquisition.
 	done := startExportVerifyApply(t, f, func(ctx context.Context) error {
+		ctx, cancel := context.WithTimeout(ctx, fixtureLockTimeout)
+		defer cancel()
 		_, err := tx.Exec(ctx, "SELECT 1 FROM snapshots WHERE snapshot_id = $1 FOR UPDATE", f.snapID)
 		return err
 	})
-	pid := waitExportVerifyLock(t, f, "%SELECT export_state,%FROM snapshots%FOR UPDATE%")
+	pid := waitForBlockedFixtureQuery(t, f.env, "SELECT export_state,%FROM snapshots%FOR UPDATE", tx.Conn().PgConn().PID())
 	f.env.App.Lease.Release()
 	ticks <- time.Now()
 	f.env.WaitForLease()
 	if epoch, held := f.env.App.Lease.Ownership(); !held || epoch == oldEpoch {
 		t.Fatal("original holder did not acquire a new lease period")
 	}
-	if err := tx.Rollback(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	finishFixtureLock(t, "roll back", tx.Rollback)
 	waitExportVerifySignal(t, done, "the old apply to exit")
 	f.wantExported(t, false)
 	if got := manifestHashes(t, f.env, f.snapID); !slices.EqualFunc(got, before, bytes.Equal) {
@@ -1231,15 +1211,18 @@ func TestExportVerificationLeaseReacquisitionFencesApply(t *testing.T) {
 	}
 	// The canceled connection can still hold the row until PostgreSQL
 	// finishes the transaction. A claim skips locked snapshots.
-	testenv.Eventually(t, "canceled apply transaction to end", func() bool {
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
+	expected := fmt.Sprintf("canceled export verification apply transaction (PID %d) to end", pid)
+	if err := pollFixtureLockWait(ctx, t, f.env.DB.Pool, expected, func(ctx context.Context, conn *pgx.Conn) (bool, error) {
 		var ended bool
-		err := f.env.DB.Pool.QueryRow(t.Context(), `SELECT NOT EXISTS (
-			SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND xact_start IS NOT NULL)`, pid).Scan(&ended)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return ended
-	})
+		err := conn.QueryRow(ctx, `SELECT NOT EXISTS (
+			SELECT 1 FROM pg_catalog.pg_stat_activity
+			WHERE datname = current_database() AND pid = $1 AND xact_start IS NOT NULL)`, int32(pid)).Scan(&ended)
+		return ended, err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	f.env.App.Service.Objects = f.env.Objects
 	f.run(verifyPoll)
 	f.wantExported(t, true)
@@ -1253,24 +1236,16 @@ func TestExportVerificationLeaseTakeoverFencesClaim(t *testing.T) {
 	})
 	peer := f.env.StartPeer()
 	_, _, original := f.verification(t)
-	tx, err := f.env.DB.Pool.Begin(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(t.Context()) }()
 	// Claims skip locked rows, so use a table lock to pause the statement
 	// after the pass has captured its period and before it can lock rows.
-	if _, err := tx.Exec(t.Context(), "LOCK TABLE snapshots IN EXCLUSIVE MODE"); err != nil {
-		t.Fatal(err)
-	}
+	tx := holdFixtureLock(t, f.env.DB.Pool, "LOCK TABLE snapshots IN EXCLUSIVE MODE")
+	defer rollbackFixtureLock(t, tx)
 	f.env.Clock.Advance(verifyDelay)
 	done := startExportVerifyPass(t, f)
-	waitExportVerifyLock(t, f, "%FROM snapshots WHERE export_state%FOR UPDATE SKIP LOCKED%")
+	waitForBlockedFixtureQuery(t, f.env, "%FROM snapshots WHERE export_state%FOR UPDATE SKIP LOCKED", tx.Conn().PgConn().PID())
 	f.env.App.Lease.Release()
 	runHandoverLease(t, peer)
-	if err := tx.Rollback(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	finishFixtureLock(t, "roll back", tx.Rollback)
 	waitExportVerifySignal(t, done, "the old claim to exit")
 	f.wantExported(t, false)
 	if _, _, after := f.verification(t); after == nil || !after.Equal(*original) {
@@ -1296,12 +1271,11 @@ func TestExportVerificationLeaseDatabaseExpiryFencesWrites(t *testing.T) {
 				o.LeaseRenewTicks = make(chan time.Time)
 			})
 			_, _, original := f.verification(t)
-			tx, err := f.env.DB.Pool.Begin(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = tx.Rollback(t.Context()) }()
+			tx := beginFixtureLock(t, f.env.DB.Pool)
+			defer rollbackFixtureLock(t, tx)
 			lock := func(ctx context.Context) error {
+				ctx, cancel := context.WithTimeout(ctx, fixtureLockTimeout)
+				defer cancel()
 				_, err := tx.Exec(ctx, "SELECT 1 FROM instance_leases WHERE lease_name = $1 FOR UPDATE", lease.Name)
 				return err
 			}
@@ -1315,14 +1289,14 @@ func TestExportVerificationLeaseDatabaseExpiryFencesWrites(t *testing.T) {
 			} else {
 				done = startExportVerifyApply(t, f, lock)
 			}
-			waitExportVerifyLock(t, f, "%FROM instance_leases%FOR SHARE%")
+			waitForBlockedFixtureQuery(t, f.env, "%FROM instance_leases%FOR SHARE", tx.Conn().PgConn().PID())
 			// Expire the shared row while the local period still reports held.
-			if _, err := tx.Exec(t.Context(), "UPDATE instance_leases SET expire_time = clock_timestamp() WHERE lease_name = $1", lease.Name); err != nil {
+			expireCtx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+			defer cancel()
+			if _, err := tx.Exec(expireCtx, "UPDATE instance_leases SET expire_time = clock_timestamp() WHERE lease_name = $1", lease.Name); err != nil {
 				t.Fatal(err)
 			}
-			if err := tx.Commit(t.Context()); err != nil {
-				t.Fatal(err)
-			}
+			finishFixtureLock(t, "commit", tx.Commit)
 			waitExportVerifySignal(t, done, "the attempt with an expired database lease to exit")
 			if !f.env.App.Lease.Held() {
 				t.Fatal("local lease ended before the write guard could be observed")
