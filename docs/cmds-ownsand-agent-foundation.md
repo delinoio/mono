@@ -200,6 +200,8 @@ The agent stores the idle and maximum deadlines of each sandbox in its state dir
 
 The agent checks the maximum deadline before it starts the runtime and each time it tries to publish `RUNNING`. At or after the deadline, a create ends as `DELETED` with `MAX_TTL_EXPIRED`. If startup has already begun, the agent uses the TTL teardown path and retries failed cleanup on a later tick.
 
+After the runtime confirms a pause or resume, the agent checks that the sandbox still owns a live record before it saves the new state. If a TTL has expired or teardown has already claimed the sandbox, the command returns `ABORTED` without a new pause or resume revision.
+
 ### Images
 
 - `LINUX` base image: built and signed by the OwnSand release process and verified with the same built-in keys as agent releases. Record the distribution, the kernel source and the image format with the Linux runtime implementation.
