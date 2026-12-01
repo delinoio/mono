@@ -245,7 +245,7 @@ func TestOrganizationNoticeDescribesTransitionAfterRecovery(t *testing.T) {
 			id, key := f.organizationNotice(account, test.kind)
 			admin, _ := f.resendRecipients(account)
 			adminKey := key + "/" + admin
-			provider := &notificationProvider{}
+			provider := &notificationProvider{clock: f.clock}
 			f.useNotificationProvider(provider)
 			f.s.email = &hookSender{next: f.s.email, before: func(_ context.Context, msg email.Message) error {
 				if msg.IdempotencyKey != adminKey {
@@ -300,7 +300,7 @@ func TestOrganizationNoticeLegacyPayloadConflict(t *testing.T) {
 	f, account, _ := organizationNoticeFixture(t)
 	id, key := f.organizationNotice(account, NotifyOrganizationBlocked)
 	admin, owner := f.resendRecipients(account)
-	provider := &notificationProvider{}
+	provider := &notificationProvider{clock: f.clock}
 	logs := f.useNotificationProvider(provider)
 
 	// Simulate an accepted pre-deployment payload with no local receipt.
