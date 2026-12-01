@@ -2457,6 +2457,22 @@ func TestImportBeforeWaitExpiryCreates(t *testing.T) {
 		t.Fatalf("destination copy rows before create request = %d, want 0", n)
 	}
 
+	// A deferred trigger holds the copy transaction at COMMIT. The advisory
+	// lock leaves the sandbox reservation and the outbound channel available.
+	const copyCommitLock = "SELECT pg_advisory_xact_lock(hashtextextended('fixture:import-copy-commit', 0))"
+	if _, err := env.DB.Pool.Exec(ctx, `
+		CREATE FUNCTION gate_import_copy_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			PERFORM pg_advisory_xact_lock(hashtextextended('fixture:import-copy-commit', 0));
+			RETURN NEW;
+		END;
+		$$;
+		CREATE CONSTRAINT TRIGGER gate_import_copy_commit AFTER INSERT ON snapshot_copies
+		DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION gate_import_copy_commit();
+	`); err != nil {
+		t.Fatal(err)
+	}
+
 	replyToCreate := make(chan struct{})
 	agentB.SetOnCommand(func(fa *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
 		if cmd.GetImportSnapshot() != nil {
@@ -2477,6 +2493,9 @@ func TestImportBeforeWaitExpiryCreates(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := created.Msg.GetSandbox().GetSandboxId()
+	isCreate := func(cmd *ownsandv1.AgentCommand) bool {
+		return cmd.GetCreateSandbox().GetSandboxId() == id
+	}
 	importCmd := agentB.WaitFor("import command for the requested snapshot", func(e *ownsandv1.AgentEnvelope) bool {
 		return e.GetCommand().GetImportSnapshot().GetSnapshot().GetSnapshotId() == snapID
 	}).GetCommand()
@@ -2495,16 +2514,30 @@ func TestImportBeforeWaitExpiryCreates(t *testing.T) {
 	agentB.WaitFor("heartbeat acknowledgement during import", func(e *ownsandv1.AgentEnvelope) bool {
 		return e.GetHeartbeatAck().GetSequence() == sequence
 	})
-	for _, cmd := range agentB.Commands() {
-		if cmd.GetCreateSandbox().GetSandboxId() == id {
-			t.Fatal("create command arrived before the import result was sent")
-		}
+	if slices.ContainsFunc(agentB.Commands(), isCreate) {
+		t.Fatal("create command arrived before the import result was sent")
 	}
 
+	gate := holdFixtureLock(t, env.DB.Pool, copyCommitLock)
 	agentB.AddSnapshot(importCmd.GetImportSnapshot().GetSnapshot())
 	sendImportResult(agentB, importID)
+	waitForBlockedFixtureQuery(t, env, "commit", gate.Conn().PgConn().PID())
+	if n := copyRowCount(t, env, snapID, devB.ID); n != 0 {
+		t.Fatalf("destination copy rows with commit blocked = %d, want 0", n)
+	}
+	// Give a premature dispatch time to reach the agent on the open stream.
+	select {
+	case <-agentB.Closed():
+		t.Fatalf("agent channel closed while copy commit was blocked: %v", agentB.CloseErr())
+	case <-time.After(250 * time.Millisecond):
+	}
+	if slices.ContainsFunc(agentB.Commands(), isCreate) {
+		t.Fatal("create command arrived while copy commit was blocked")
+	}
+
+	finishFixtureLock(t, "release copy commit gate", gate.Rollback)
 	agentB.WaitFor("create command after import", func(e *ownsandv1.AgentEnvelope) bool {
-		return e.GetCommand().GetCreateSandbox().GetSandboxId() == id
+		return isCreate(e.GetCommand())
 	})
 	if n := copyRowCount(t, env, snapID, devB.ID); n != 1 {
 		t.Fatalf("destination copy rows when create arrived = %d, want 1", n)
