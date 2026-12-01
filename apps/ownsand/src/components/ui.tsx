@@ -39,7 +39,8 @@ import { ACCOUNTS_URL } from "../config.ts";
 import { errorMessage, labels } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import type { FollowedPages } from "../pagination.ts";
-import { enumText, type MessageKey, sourceText, type Text } from "../text.ts";
+import { useRouter } from "../router.tsx";
+import { enumText, type MessageKey } from "../text.ts";
 
 export function PageHeader({
   title,
@@ -65,22 +66,36 @@ export function PageHeader({
   );
 }
 
-/**
- * Shows a failed action in a toast. A billing error also gets a link
- * action to the billing site, because toast text cannot hold a link.
- * Components pass `useI18n()` as `text`.
- */
-export function toastError(
-  error: unknown,
-  text: Pick<Text, "t"> = sourceText,
-): void {
-  if (billingReasonOf(error) !== undefined) {
-    toast.error(errorMessage(error, text), {
-      action: { label: text.t("common.openBilling"), href: ACCOUNTS_URL },
-    });
-    return;
+/** Reports direct action failures while keeping loaded page data visible. */
+export function useActionSignInNotice() {
+  const i18n = useI18n();
+  const { isCurrentVisit } = useRouter();
+  const [failure, setFailure] = useState<{
+    visit: typeof isCurrentVisit;
+    error: ConnectError;
+  }>();
+
+  function reportActionError(error: unknown) {
+    if (error instanceof ConnectError && error.code === Code.Unauthenticated) {
+      if (isCurrentVisit()) setFailure({ visit: isCurrentVisit, error });
+      return;
+    }
+
+    const message = errorMessage(error, i18n);
+    if (billingReasonOf(error) !== undefined) {
+      toast.error(message, {
+        action: { label: i18n.t("common.openBilling"), href: ACCOUNTS_URL },
+      });
+      return;
+    }
+    toast.error(message);
   }
-  toast.error(errorMessage(error, text));
+
+  return {
+    // A batched leave and return can reuse this component for a new visit.
+    signInError: failure?.visit === isCurrentVisit ? failure.error : undefined,
+    reportActionError,
+  };
 }
 
 /** A loading placeholder for a list. */
@@ -130,10 +145,10 @@ function SignInButton({ onSignIn }: { onSignIn?: () => void | Promise<void> }) {
   return (
     <>
       <Button
+        type="button"
         variant={ButtonVariant.Secondary}
-        onClick={() => {
-          void (onSignIn ?? auth.signIn)();
-        }}
+        pendingAnnouncement={t("common.loading")}
+        onClick={onSignIn ?? auth.signIn}
       >
         {t("common.signInWithDelino")}
       </Button>

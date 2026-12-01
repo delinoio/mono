@@ -27,13 +27,14 @@ import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
   Empty,
+  ErrorNotice,
   FormDialog,
   ListNoun,
   MorePagesNotice,
   PageHeader,
   QueryBoundary,
   SecretDialog,
-  toastError,
+  useActionSignInNotice,
   isTerminalError,
 } from "../components/ui.tsx";
 import { formatTime, labels } from "../format.ts";
@@ -60,6 +61,7 @@ function displayName(m: Member): string {
 export function MembersPage() {
   const { organizationId, role } = useOrg();
   const { userId } = useAuth();
+  const { signInError, reportActionError } = useActionSignInNotice();
   const i18n = useI18n();
   const { t, lang } = i18n;
   const { navigate } = useRouter();
@@ -156,6 +158,7 @@ export function MembersPage() {
           ) : undefined
         }
       />
+      {signInError ? <ErrorNotice error={signInError} /> : null}
       <QueryBoundary
         query={membersBoundary(members)}
         loading={t("members.loading")}
@@ -232,7 +235,7 @@ export function MembersPage() {
                               });
                               toast.success(t("members.roleChanged"));
                             } catch (error) {
-                              toastError(error, i18n);
+                              reportActionError(error);
                             }
                           }}
                         >

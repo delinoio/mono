@@ -37,7 +37,7 @@ import {
   SandboxStateBadge,
   showsFullError,
   ShortId,
-  toastError,
+  useActionSignInNotice,
 } from "../components/ui.tsx";
 import { formatDuration, formatTime, labels } from "../format.ts";
 import { useI18n } from "../i18n.ts";
@@ -86,6 +86,7 @@ function sourceText(
 /** Route `sandbox`: one sandbox with pause, resume, snapshot and delete. */
 export function SandboxPage({ sandboxId }: { sandboxId: string }) {
   const { organizationId } = useOrg();
+  const { signInError, reportActionError } = useActionSignInNotice();
   const i18n = useI18n();
   const { t, lang } = i18n;
   const queryClient = useQueryClient();
@@ -161,7 +162,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
     try {
       notify(await run());
     } catch (error) {
-      toastError(error, i18n);
+      reportActionError(error);
     }
   };
   async function confirmDeleteSandbox() {
@@ -275,6 +276,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
           </div>
         }
       />
+      {signInError ? <ErrorNotice error={signInError} /> : null}
       <dl className="details">
         <Detail term={t("sandbox.details.state")}>
           <SandboxStateBadge

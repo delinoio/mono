@@ -79,6 +79,48 @@ describe("invitation sign-in handoff", () => {
     await app.screenshot("invitation-sign-in-after-concurrent-token-failure");
   });
 
+  test("an ended invitation session can retry sign-in with its secret", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open(
+      `/invitation-sign-in.html?ended-session#secret=${FIRST_SECRET}`,
+    );
+    await screen.getByRole("button", "Accept invitation").tap();
+    const signIn = screen.getByRole("button", "Sign in with Delino");
+    const html = browser.locator("html");
+    await signIn.tap();
+    await expect(signIn).toHaveAttribute("aria-busy", "true");
+    await browser.evaluate(() => {
+      const button = document.querySelector<HTMLButtonElement>(
+        "main .notice button[data-pending]",
+      );
+      if (!button) throw new Error("Missing pending sign-in button");
+      button.click();
+      return null;
+    });
+    await expect(html).toHaveAttribute("data-sign-in-attempts", "1");
+    expect(await storedInvitation(browser)).toBe(FIRST_SECRET);
+    await app.screenshot("invitation-recovery-sign-in-pending");
+
+    await finishSignIn(browser, "fail");
+    const failure = screen.getByText("Sign-in did not start.", {
+      exact: false,
+    });
+    await expect(failure).toBeVisible();
+    await expect(signIn).toBeEnabled();
+    expect(await storedInvitation(browser)).toBe(FIRST_SECRET);
+    await app.screenshot("invitation-recovery-sign-in-failed");
+    await signIn.tap();
+    await expect(failure).toHaveCount(0);
+    await expect(html).toHaveAttribute("data-sign-in-attempts", "2");
+    expect(await storedInvitation(browser)).toBe(FIRST_SECRET);
+    await finishSignIn(browser, "complete");
+    await expect(signIn).toBeEnabled();
+    expect(await acceptances(browser)).toEqual([FIRST_SECRET]);
+  });
+
   for (const scenario of [
     "signed-out",
     "ended-session",
