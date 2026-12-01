@@ -71,7 +71,7 @@ type Fake struct {
 	released        map[string]int
 	claimsN         map[string]int
 	streams         map[int]chan string
-	closing         bool
+	closing         chan struct{}
 	nextID          int
 	pages           []Page
 	listCalls       []ListCall
@@ -86,7 +86,7 @@ type Fake struct {
 // New starts a fake for a pool with one service account key.
 func New(t testing.TB, key, pool string) *Fake {
 	f := &Fake{Key: key, Pool: pool, claims: map[string]liveClaim{}, connected: map[string]bool{}, failed: map[string]string{},
-		failAttempts: map[string]int{}, releaseAttempts: map[string]int{}, released: map[string]int{}, claimsN: map[string]int{}, streams: map[int]chan string{}}
+		failAttempts: map[string]int{}, releaseAttempts: map[string]int{}, released: map[string]int{}, claimsN: map[string]int{}, streams: map[int]chan string{}, closing: make(chan struct{})}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.close)
 	return f
@@ -94,11 +94,22 @@ func New(t testing.TB, key, pool string) *Fake {
 
 func (f *Fake) close() {
 	f.mu.Lock()
-	f.closing = true
-	f.dropStreamsLocked()
+	if !f.isClosing() {
+		close(f.closing)
+		f.dropStreamsLocked()
+	}
 	f.mu.Unlock()
 
 	f.Server.Close()
+}
+
+func (f *Fake) isClosing() bool {
+	select {
+	case <-f.closing:
+		return true
+	default:
+		return false
+	}
 }
 
 func (f *Fake) authorized(r *http.Request) bool {
@@ -156,6 +167,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			f.mu.Unlock()
 			select {
 			case <-block.resume:
+			case <-f.closing:
 			case <-r.Context().Done():
 				close(block.canceled)
 				return
@@ -163,6 +175,10 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			f.mu.Lock()
 		}
 		defer f.mu.Unlock()
+		if f.isClosing() {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "server closing"})
+			return
+		}
 		if _, ok := f.claims[body.ID]; ok {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "already claimed"})
 			return
@@ -275,7 +291,7 @@ func (f *Fake) stream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.mu.Lock()
-	if f.closing {
+	if f.isClosing() {
 		f.mu.Unlock()
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "server closing"})
 		return
@@ -358,8 +374,9 @@ func (f *Fake) SendRawToStreams(frame string) int {
 	return sent
 }
 
-// HoldClaim blocks the next claim of id until resume closes or the caller
-// cancels the HTTP request. The returned channel closes on cancellation.
+// HoldClaim blocks the next claim of id until resume closes, the caller
+// cancels the HTTP request, or the fake closes. The returned channel closes
+// when the handler observes client cancellation.
 func (f *Fake) HoldClaim(id string, resume <-chan struct{}) <-chan struct{} {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -17,7 +17,7 @@ import (
 func TestCloseRejectsLateStream(t *testing.T) {
 	t.Parallel()
 
-	f := &Fake{Key: "test-key", Pool: "test-pool", streams: make(map[int]chan string)}
+	f := &Fake{Key: "test-key", Pool: "test-pool", streams: make(map[int]chan string), closing: make(chan struct{})}
 	entered := make(chan struct{})
 	resume := make(chan struct{})
 	f.Server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
