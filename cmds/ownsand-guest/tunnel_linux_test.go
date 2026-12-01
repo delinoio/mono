@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -270,47 +271,103 @@ func (c *tunnelReadCounter) Read(p []byte) (int, error) {
 }
 
 func TestTunnelShutdownClosesPendingAcceptBeforeNotify(t *testing.T) {
-	tap, listener := newFakeTap(), newFakeListener()
-	l := &pausedTunnelAccept{
-		Listener: listener,
-		accepted: make(chan struct{}),
-		release:  make(chan struct{}),
-	}
-	release := sync.OnceFunc(func() { close(l.release) })
+	synctest.Test(t, func(t *testing.T) {
+		tap, listener := newFakeTap(), newFakeListener()
+		l := &pausedTunnelAccept{
+			Listener: listener,
+			accepted: make(chan struct{}),
+			release:  make(chan struct{}),
+		}
+		release := sync.OnceFunc(func() { close(l.release) })
 
-	agent, guest := net.Pipe()
-	t.Cleanup(func() { agent.Close(); guest.Close() })
-	pending := &tunnelReadCounter{Conn: guest}
-	listener.conns <- pending
+		agent, guest := net.Pipe()
+		t.Cleanup(func() { agent.Close(); guest.Close() })
+		pending := &tunnelReadCounter{Conn: guest}
+		listener.conns <- pending
 
-	tun := newTunnel(tap, l, testLogger())
-	startTunnelFixture(t, tun)
-	// Cleanups run in reverse order. Unblock Accept before joining the workers.
-	t.Cleanup(release)
-	select {
-	case <-l.accepted:
-	case <-time.After(testTimeout):
-		t.Fatal("listener did not accept the pending connection")
-	}
+		tun := newTunnel(tap, l, testLogger())
+		startTunnelFixture(t, tun)
+		// Cleanups run in reverse order. Unblock Accept before joining the workers.
+		t.Cleanup(release)
+		select {
+		case <-l.accepted:
+		case <-time.After(testTimeout):
+			t.Fatal("listener did not accept the pending connection")
+		}
 
-	readErr := errors.New("tap gone")
-	tap.failC <- readErr
-	waitFor(t, "listener close", listener.isClosed)
-	waitFor(t, "TAP close", tap.isClosed)
-	select {
-	case err := <-tun.fatal:
-		t.Fatalf("reported %v before closing the pending connection", err)
-	default:
-	}
+		readErr := errors.New("tap gone")
+		tap.failC <- readErr
+		// Keep Accept paused until every runnable shutdown goroutine has run.
+		synctest.Wait()
+		select {
+		case err := <-tun.fatal:
+			t.Fatalf("reported %v before closing the pending connection", err)
+		default:
+		}
+		if !listener.isClosed() || !tap.isClosed() {
+			t.Fatal("shutdown did not close the listener and TAP device")
+		}
 
-	release()
-	if err := expectFatal(t, tun); !errors.Is(err, readErr) {
-		t.Fatalf("fatal error %v, want it to wrap %v", err, readErr)
-	}
-	expectClosed(t, agent)
-	if reads := pending.reads.Load(); reads != 0 {
-		t.Fatalf("started reading from the pending connection: %d reads", reads)
-	}
+		release()
+		if err := expectFatal(t, tun); !errors.Is(err, readErr) {
+			t.Fatalf("fatal error %v, want it to wrap %v", err, readErr)
+		}
+		expectClosed(t, agent)
+		if reads := pending.reads.Load(); reads != 0 {
+			t.Fatalf("started reading from the pending connection: %d reads", reads)
+		}
+	})
+}
+
+// pausedTunnelTapRead holds an idle TAP read after Close interrupts it.
+type pausedTunnelTapRead struct {
+	*fakeTap
+	reading chan struct{}
+	release chan struct{}
+}
+
+func (tap *pausedTunnelTapRead) Read([]byte) (int, error) {
+	close(tap.reading)
+	<-tap.closed
+	<-tap.release
+	return 0, net.ErrClosed
+}
+
+func TestTunnelShutdownJoinsTapReaderBeforeNotify(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tap := &pausedTunnelTapRead{
+			fakeTap: newFakeTap(),
+			reading: make(chan struct{}),
+			release: make(chan struct{}),
+		}
+		release := sync.OnceFunc(func() { close(tap.release) })
+		listener := newFakeListener()
+		tun := newTunnel(tap, listener, testLogger())
+		startTunnelFixture(t, tun)
+		t.Cleanup(release)
+		select {
+		case <-tap.reading:
+		case <-time.After(testTimeout):
+			t.Fatal("TAP worker did not start reading")
+		}
+
+		acceptErr := errors.New("vsock listener failed")
+		listener.failC <- acceptErr
+		synctest.Wait()
+		select {
+		case err := <-tun.fatal:
+			t.Fatalf("reported %v before the idle TAP reader returned", err)
+		default:
+		}
+		if !tap.isClosed() {
+			t.Fatal("listener failure did not close the TAP device")
+		}
+
+		release()
+		if err := expectFatal(t, tun); !errors.Is(err, acceptErr) {
+			t.Fatalf("fatal error %v, want it to wrap %v", err, acceptErr)
+		}
+	})
 }
 
 func TestTunnelAcceptErrorIsFatalAndClosesEverything(t *testing.T) {
