@@ -5,7 +5,9 @@ package ops
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
@@ -81,7 +83,6 @@ func TestGuestExecAttemptReleasesStream(t *testing.T) {
 func TestGuestExecAttemptCancellationUnblocksReceive(t *testing.T) {
 	d := &Dispatcher{}
 	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
 	receiving := make(chan struct{})
 	requestClosed := make(chan struct{})
 	stream := &execAttemptStream{
@@ -90,7 +91,7 @@ func TestGuestExecAttemptCancellationUnblocksReceive(t *testing.T) {
 			select {
 			case <-requestClosed:
 				return ctx.Err()
-			case <-time.After(5 * time.Second):
+			case <-time.After(guestExecFixtureTimeout):
 				return errors.New("request side stayed open")
 			}
 		},
@@ -105,9 +106,90 @@ func TestGuestExecAttemptCancellationUnblocksReceive(t *testing.T) {
 		}, nil, nil)
 		result <- err
 	}()
-	<-receiving
+	if err := cancelGuestExecAfterReceive(cancel, receiving, result); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const guestExecFixtureTimeout = 5 * time.Second
+
+func cancelGuestExecAfterReceive(cancel context.CancelFunc, receiving <-chan struct{}, result <-chan error) error {
+	defer cancel()
+	select {
+	case <-receiving:
+	case err := <-result:
+		if err == nil {
+			return errors.New("guest exec ended before receive")
+		}
+		return fmt.Errorf("guest exec ended before receive: %w", err)
+	case <-time.After(guestExecFixtureTimeout):
+		return errors.New("guest exec did not enter receive before the timeout")
+	}
+
 	cancel()
-	if err := <-result; err != context.Canceled {
-		t.Fatalf("receive after cancel: %v", err)
+	select {
+	case err := <-result:
+		if err != context.Canceled {
+			return fmt.Errorf("receive after cancel: got %v, want %v", err, context.Canceled)
+		}
+		return nil
+	case <-time.After(guestExecFixtureTimeout):
+		return errors.New("guest exec did not return after cancellation")
+	}
+}
+
+func TestCancelGuestExecAfterReceiveFailure(t *testing.T) {
+	earlyErr := errors.New("guest stream lost")
+	for _, test := range []struct {
+		name    string
+		worker  func(context.Context, chan struct{}, chan error)
+		want    string
+		elapsed time.Duration
+	}{
+		{
+			name: "early worker error",
+			worker: func(_ context.Context, _ chan struct{}, result chan error) {
+				result <- earlyErr
+			},
+			want: "guest exec ended before receive: guest stream lost",
+		},
+		{
+			name: "missing receive phase",
+			worker: func(ctx context.Context, _ chan struct{}, result chan error) {
+				<-ctx.Done()
+				result <- ctx.Err()
+			},
+			want:    "guest exec did not enter receive before the timeout",
+			elapsed: guestExecFixtureTimeout,
+		},
+		{
+			name: "missing result after cancellation",
+			worker: func(ctx context.Context, receiving chan struct{}, _ chan error) {
+				close(receiving)
+				<-ctx.Done()
+			},
+			want:    "guest exec did not return after cancellation",
+			elapsed: guestExecFixtureTimeout,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				receiving := make(chan struct{})
+				result := make(chan error, 1)
+				start := time.Now()
+				go test.worker(ctx, receiving, result)
+
+				if err := cancelGuestExecAfterReceive(cancel, receiving, result); err == nil || err.Error() != test.want {
+					t.Errorf("fixture error = %v, want %q", err, test.want)
+				}
+				if elapsed := time.Since(start); elapsed != test.elapsed {
+					t.Errorf("fixture returned after %v, want %v", elapsed, test.elapsed)
+				}
+				if ctx.Err() != context.Canceled {
+					t.Errorf("worker context after fixture failure = %v, want %v", ctx.Err(), context.Canceled)
+				}
+			})
+		})
 	}
 }
