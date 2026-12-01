@@ -377,7 +377,9 @@ func (op *execOp) run(ctx context.Context) (*ExecResult, error) {
 					op.needExec = true
 					continue
 				}
-				if sess == nil && at.sentExec && op.generatedID && !priorExecAttempt && !at.accepted && !op.started {
+				var peerStatus *frameError
+				if (sess == nil || errors.As(err, &peerStatus)) &&
+					at.sentExec && op.generatedID && !priorExecAttempt && !at.accepted && !at.served && !op.started {
 					// A fresh SDK ID with no evidence of admission has
 					// no earlier execution whose result could be missing.
 					return nil, op.dpErr(err, false)
