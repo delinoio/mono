@@ -117,7 +117,7 @@ const memberRemovalTest = test.extend<{
 
 describe("member removal identity", () => {
   memberRemovalTest(
-    "identifies both members and removes only the confirmed second member",
+    "identifies both members and removes only the confirmed member without toReversed",
     async ({
       app,
       browser,
@@ -163,6 +163,12 @@ describe("member removal identity", () => {
       await expect(dialog).toBeVisible();
       expect(await removalRequests()).toEqual([]);
       await screenshotConfirmation("members-collision-second-confirmation");
+      expect(
+        await browser.evaluate(() => {
+          Reflect.deleteProperty(Array.prototype, "toReversed");
+          return typeof Array.prototype.toReversed;
+        }),
+      ).toBe("undefined");
       await dialog.getByRole("button", "Remove member").tap();
       await expect(
         members.getByRole("button", "Remove Alex Kim", { exact: true }),

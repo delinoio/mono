@@ -1308,7 +1308,7 @@ describe("member removal confirmation", () => {
     expect(seen.ListMembers).toBe(reads + 1);
   });
 
-  test.each(["missing", "owner"])(
+  test.each(["missing", "an owner in the latest row"])(
     "checks the cache when the target becomes %s before the dialog renders again",
     async (reason) => {
       const { transport, queryClient, seen } = fullListRefresh(
@@ -1335,23 +1335,29 @@ describe("member removal confirmation", () => {
       });
 
       await act(async () => {
-        queryClient.setQueryData(
-          key,
-          (data) =>
-            data && {
+        queryClient.setQueryData(key, (data) => {
+          if (data === undefined) return data;
+          const page = data.pages[0]!;
+          if (reason === "missing") {
+            return {
               ...data,
-              pages: data.pages.map((page) => ({
-                ...page,
-                members: page.members.flatMap((m) =>
-                  m.userId !== target
-                    ? [m]
-                    : reason === "missing"
-                      ? []
-                      : [{ ...m, role: Role.OWNER }],
-                ),
-              })),
-            },
-        );
+              pages: [
+                {
+                  ...page,
+                  members: page.members.filter((m) => m.userId !== target),
+                },
+              ],
+            };
+          }
+          const member = page.members.find((m) => m.userId === target)!;
+          return {
+            pages: [
+              { ...page, nextPageToken: "page-2" },
+              { ...page, members: [member, { ...member, role: Role.OWNER }] },
+            ],
+            pageParams: [...data.pageParams, "page-2"],
+          };
+        });
         fireEvent.click(confirm);
       });
 
