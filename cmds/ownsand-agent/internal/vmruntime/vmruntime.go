@@ -66,15 +66,15 @@ type SnapshotInfo struct {
 	// MacOSHardwareModel is the opaque Virtualization.framework hardware
 	// model of a macOS guest snapshot, and nil for other guests.
 	MacOSHardwareModel []byte
-	// SourceState reports a state change of the source sandbox that the
-	// snapshot attempt left behind, and is valid together with a non-nil
-	// error. SANDBOX_STATE_UNSPECIFIED means that the attempt left the source
-	// in the state that the manager recorded. SANDBOX_STATE_PAUSED means that
-	// the runtime paused a running source for the capture and could not resume
-	// it, so the VM is still paused while the manager records it as running;
-	// the manager then records the sandbox as paused, so that a later explicit
-	// resume reaches the runtime. No other value is valid.
+	// SourceState is valid when the snapshot returns an error. UNSPECIFIED
+	// leaves the source record as it is. PAUSED tells the manager to record
+	// the source as paused after a failed resume. This is a conservative
+	// state when SourceStateUncertain is true.
 	SourceState ownsandv1.SandboxState
+	// SourceStateUncertain means the runtime could not establish the live
+	// source state. The manager must require a successful Pause or Resume
+	// before admitting another capture.
+	SourceStateUncertain bool
 }
 
 // MacOSHardwareModelChecker is implemented by runtimes that run macOS

@@ -753,7 +753,7 @@ func (r *Runtime) recoverSnapshotPause(ctx context.Context, v *vm) vmruntime.Sna
 		v.setPaused(true)
 		return vmruntime.SnapshotInfo{SourceState: ownsandv1.SandboxState_SANDBOX_STATE_PAUSED}
 	}
-	return vmruntime.SnapshotInfo{}
+	return vmruntime.SnapshotInfo{SourceStateUncertain: true}
 }
 
 // Snapshot writes the disk and, for NONE sandboxes, the memory state.
@@ -800,6 +800,7 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (inf
 			info = vmruntime.SnapshotInfo{}
 			if !v.hasExited() {
 				info.SourceState = ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
+				info.SourceStateUncertain = errors.Is(rerr, vmruntime.ErrStateUncertain)
 			}
 			if err == nil {
 				err = fmt.Errorf("fcrt: resume after snapshot: %w", rerr)

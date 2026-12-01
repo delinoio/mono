@@ -79,8 +79,9 @@ type fakeRuntime struct {
 	snapshotErr error
 	// snapshotSourceState is the SourceState that Snapshot returns with
 	// snapshotErr, like a runtime that paused the source and could not resume
-	// it (PAUSED); the fake does not pause anything for it.
-	snapshotSourceState ownsandv1.SandboxState
+	// it (PAUSED). The fake does not pause the VM for this outcome.
+	snapshotSourceState     ownsandv1.SandboxState
+	snapshotSourceUncertain bool
 	// snapshotViaHelper makes Snapshot behave like the macOS and Hyper-V
 	// runtimes: it runs the capture through vmruntime.SnapshotWithPause, with
 	// the Pause and Resume of the fake, so a resumeErr models a rejected
@@ -213,10 +214,11 @@ func (r *fakeRuntime) Snapshot(ctx context.Context, vm vmruntime.VM, dir string)
 			return vmruntime.SnapshotInfo{}, fmt.Errorf("write fake snapshot disk: %w", err)
 		}
 		r.mu.Lock()
-		snapshotErr, sourceState := r.snapshotErr, r.snapshotSourceState
+		snapshotErr := r.snapshotErr
+		outcome := vmruntime.SnapshotInfo{SourceState: r.snapshotSourceState, SourceStateUncertain: r.snapshotSourceUncertain}
 		r.mu.Unlock()
 		if snapshotErr != nil {
-			return vmruntime.SnapshotInfo{SourceState: sourceState}, snapshotErr
+			return outcome, snapshotErr
 		}
 		return vmruntime.SnapshotInfo{SizeBytes: 4}, nil
 	}

@@ -99,11 +99,11 @@ type sandbox struct {
 	// pauseResumeSavePending tracks an unsaved runtime move independently
 	// of whether the control plane acknowledged the record.
 	pauseResumeSavePending bool
-	// runtimeStateUncertain prevents an unconfirmed transition or a failed
-	// undo from confirming the old record.
+	// runtimeStateUncertain requires Pause or Resume to confirm the live
+	// state before the manager can admit another snapshot.
 	runtimeStateUncertain bool
-	// snapshotPausedVM owns a runtime-confirmed pause until the new record
-	// is saved. The visible record keeps its previous state and revision.
+	// snapshotPausedVM tracks a pause reported by the runtime until the new
+	// record is saved. The visible record keeps its previous state and revision.
 	snapshotPausedVM vmruntime.VM
 	// vmExitPending is set when a confirmed VM exit could not be recorded
 	// as DELETING. Tick retries the end until the record enters DELETING.
