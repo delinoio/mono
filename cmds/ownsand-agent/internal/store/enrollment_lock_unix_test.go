@@ -129,7 +129,12 @@ func requireStatePathMode(t *testing.T, path string, want os.FileMode) {
 func TestStateLayoutRejectsWrongDirectoryTypes(t *testing.T) {
 	for _, relative := range []string{"state", filepath.Join("state", SandboxesDir)} {
 		t.Run(relative, func(t *testing.T) {
-			dir := t.TempDir()
+			// The error names the physical path, so resolve the temporary directory
+			// first (macOS resolves /var to /private/var).
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
 			path := filepath.Join(dir, relative)
 			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				t.Fatal(err)

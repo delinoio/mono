@@ -93,10 +93,11 @@ exec "$OWNSAND_TEST_REAL_GUEST" "$@"
 			args := strings.Split(strings.TrimSuffix(string(info), "\n"), "\n")
 			// The agent hands the guest the physical sandbox and state paths, so
 			// resolve the temporary directory's symbolic link (/var -> /private/var).
-			physicalState, err := filepath.EvalSymlinks(guestState)
+			physicalParent, err := filepath.EvalSymlinks(filepath.Dir(guestState))
 			if err != nil {
 				t.Fatal(err)
 			}
+			physicalState := filepath.Join(physicalParent, filepath.Base(guestState))
 			want := []string{cwd, cwd, stage,
 				"--listen", "unix://" + filepath.Join(socketDir, "g.sock"),
 				"--state-dir", physicalState, "--clock", "ignore"}
