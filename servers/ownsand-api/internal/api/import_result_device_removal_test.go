@@ -50,8 +50,8 @@ func TestImportResultWaitsForInFlightDeviceRemoval(t *testing.T) {
 	sendImportResult(agentB, cmdID)
 	waitForBlockedFixtureQuery(t, env, "SELECT state FROM devices WHERE device_id = $1 FOR SHARE", tx.Conn().PgConn().PID())
 	finishFixtureLock(t, "commit", tx.Commit)
-	testenv.Eventually(t, "removed-device result logged", func() bool {
-		return strings.Contains(env.Logs.String(), `"snapshot_import_result_device_removed"`)
+	testenv.Eventually(t, "import result skipped for the removed device", func() bool {
+		return importResultEventLogged(env, "snapshot_import_result_device_removed", cmdID, "")
 	})
 	if n := copyRowCount(t, env, snapID, devB.ID); n != 0 {
 		t.Fatalf("copy rows after the removal committed = %d, want 0", n)
@@ -64,12 +64,9 @@ func TestImportResultWaitsForInFlightDeviceRemoval(t *testing.T) {
 	}
 }
 
-// TestImportResultAfterDeviceRemovalRegistersNoCopy checks the other order:
-// a result that is handled after the removal committed, while its channel is
-// still open (the removal closes the channel after its transaction), writes no
-// copy row. The removal runs through the RPC; the result that the agent sends
-// after it may reach the server before or after the channel closes, and
-// neither order may leave a row.
+// TestImportResultAfterDeviceRemovalRegistersNoCopy sends a late result
+// after RemoveDevice returns. The old stream must end before the test checks
+// for a copy row, whether or not the server received the result.
 func TestImportResultAfterDeviceRemovalRegistersNoCopy(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -80,7 +77,13 @@ func TestImportResultAfterDeviceRemovalRegistersNoCopy(t *testing.T) {
 
 	removeDeviceRPCForCopyTest(t, org, devB.ID)
 	sendImportResult(agentB, cmdID)
-	time.Sleep(500 * time.Millisecond)
+	// The RPC can return before the stream ends. Any result the server
+	// handles on this stream finishes before the stream handler returns.
+	select {
+	case <-agentB.Closed():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the agent channel stayed open after device removal")
+	}
 	if n := copyRowCount(t, env, snapID, devB.ID); n != 0 {
 		t.Fatalf("copy rows after the removal = %d, want 0", n)
 	}
@@ -91,9 +94,8 @@ func TestImportResultAfterDeviceRemovalRegistersNoCopy(t *testing.T) {
 
 // TestImportResultOnOpenChannelAfterRemovalCommitRegistersNoCopy checks that a result
 // that the server handles on a still-open channel after the removal committed
-// registers no row. The removal is committed directly in the database in the
-// order of removeDeviceTx, so the channel stays open and the result is
-// handled; it is the window between the commit and the channel closure.
+// registers no row. Marking the device removed directly in the database
+// keeps the channel open so the server receives the late result.
 func TestImportResultOnOpenChannelAfterRemovalCommitRegistersNoCopy(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -107,8 +109,8 @@ func TestImportResultOnOpenChannelAfterRemovalCommitRegistersNoCopy(t *testing.T
 		t.Fatal(err)
 	}
 	sendImportResult(agentB, cmdID)
-	testenv.Eventually(t, "removed-device result logged", func() bool {
-		return strings.Contains(env.Logs.String(), `"snapshot_import_result_device_removed"`)
+	testenv.Eventually(t, "import result skipped for the removed device", func() bool {
+		return importResultEventLogged(env, "snapshot_import_result_device_removed", cmdID, "")
 	})
 	if n := copyRowCount(t, env, snapID, devB.ID); n != 0 {
 		t.Fatalf("copy rows for a removed device = %d, want 0", n)
