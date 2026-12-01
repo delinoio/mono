@@ -66,7 +66,10 @@ func exportOneSnapshot(ctx context.Context, t *testing.T, s *stack, c *ownsand.C
 		t.Fatalf("ExportSnapshot: %v", err)
 	}
 	waitExported(ctx, t, c, snapID)
-	attempts := s.exportAttempts(snapID)
+	attempts, err := s.exportAttempts(snapID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(attempts) != 1 {
 		t.Fatalf("export attempts %v, want one", attempts)
 	}

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"testing"
@@ -42,22 +43,33 @@ func (s *stack) exportAttemptsPrefix(snapID string) string {
 
 // exportAttempts returns the exported parts of a snapshot by attempt ID: the
 // size of each object by its part number.
-func (s *stack) exportAttempts(snapID string) map[string]map[int]int {
+func (s *stack) exportAttempts(snapID string) (map[string]map[int]int, error) {
 	attempts := map[string]map[int]int{}
 	prefix := s.exportAttemptsPrefix(snapID)
-	for k, size := range s.objects.sizes(prefix) {
-		rest := strings.TrimPrefix(k, prefix)
-		attempt, part, _ := strings.Cut(rest, "/")
-		n, err := strconv.Atoi(part)
+	for key, size := range s.objects.sizes(prefix) {
+		attempt, n, err := parseExportPartKey(prefix, key)
 		if err != nil {
-			n = -1
+			return nil, err
 		}
 		if attempts[attempt] == nil {
 			attempts[attempt] = map[int]int{}
 		}
+		if _, exists := attempts[attempt][n]; exists {
+			return nil, fmt.Errorf("duplicate export part key %q", key)
+		}
 		attempts[attempt][n] = size
 	}
-	return attempts
+	return attempts, nil
+}
+
+func parseExportPartKey(prefix, key string) (string, int, error) {
+	rest, belongsToSnapshot := strings.CutPrefix(key, prefix)
+	attempt, part, hasPart := strings.Cut(rest, "/")
+	n, err := strconv.Atoi(part)
+	if !belongsToSnapshot || attempt == "" || !hasPart || err != nil || n < 1 || strconv.Itoa(n) != part {
+		return "", 0, fmt.Errorf("invalid export part key %q", key)
+	}
+	return attempt, n, nil
 }
 
 // checkExportParts checks the parts of one complete export attempt: they are
@@ -150,7 +162,10 @@ func TestSnapshotExportImport(t *testing.T) {
 	}
 	waitExported(ctx, t, c, snapID)
 	// Each export attempt writes its parts under its own prefix.
-	attempts := s.exportAttempts(snapID)
+	attempts, err := s.exportAttempts(snapID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(attempts) != 1 {
 		t.Fatalf("exported attempts %v, want one", attempts)
 	}
@@ -195,6 +210,57 @@ func TestSnapshotExportImport(t *testing.T) {
 	s.waitLocalSnapshotGone(t, b, snapID)
 }
 
+func TestExportAttemptsRejectsAliasedPartKey(t *testing.T) {
+	t.Parallel()
+	s := &stack{orgID: "org", objects: newFakeS3(t)}
+	const snapID = "snapshot"
+	prefix := s.exportAttemptsPrefix(snapID) + "attempt/"
+	client := &http.Client{Timeout: 10 * time.Second}
+	for i, contents := range []string{"abcd", "efgh", "ij"} {
+		if err := putFakeS3Object(client, s.objects, prefix+strconv.Itoa(i+1), contents); err != nil {
+			t.Fatal(err)
+		}
+	}
+	attempts, err := s.exportAttempts(snapID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(attempts) != 1 {
+		t.Fatalf("exported attempts %v, want one", attempts)
+	}
+	if err := checkExportParts(attempts["attempt"], 4, 3); err != nil {
+		t.Fatal(err)
+	}
+
+	alias := prefix + "01"
+	if err := putFakeS3Object(client, s.objects, alias, "abcd"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.exportAttempts(snapID); err == nil || !strings.Contains(err.Error(), alias) {
+		t.Fatalf("exportAttempts with alias %q: got error %v, want the invalid key", alias, err)
+	}
+}
+
+func TestParseExportPartKeyRejectsInvalidKeys(t *testing.T) {
+	t.Parallel()
+	const prefix = "attempts/"
+	for _, key := range []string{
+		"other/attempt/1",
+		prefix + "/1",
+		prefix + "attempt",
+		prefix + "attempt/",
+		prefix + "attempt/0",
+		prefix + "attempt/-1",
+		prefix + "attempt/+1",
+		prefix + "attempt/1/2",
+		prefix + "attempt/999999999999999999999",
+	} {
+		if _, _, err := parseExportPartKey(prefix, key); err == nil {
+			t.Errorf("parseExportPartKey(%q) accepted an invalid key", key)
+		}
+	}
+}
+
 // TestCheckExportParts checks the part rules of an export attempt, which the
 // export tests apply to every runtime: a VM snapshot has many more parts
 // than the three of the process runtime.
@@ -213,7 +279,7 @@ func TestCheckExportParts(t *testing.T) {
 		{name: "count differs from the wanted count", parts: map[int]int{1: size, 2: size, 3: size, 4: 1}, want: 3},
 		{name: "one part", parts: map[int]int{1: 4}},
 		{name: "gap", parts: map[int]int{1: size, 3: 4}},
-		{name: "unparsable part number", parts: map[int]int{1: size, -1: 4}},
+		{name: "negative part number", parts: map[int]int{1: size, -1: 4}},
 		{name: "short middle part", parts: map[int]int{1: size, 2: 9, 3: 4}},
 		{name: "empty last part", parts: map[int]int{1: size, 2: 0}},
 		{name: "oversized last part", parts: map[int]int{1: size, 2: size + 1}},
