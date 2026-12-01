@@ -113,6 +113,13 @@ func newImageBuild(t *testing.T) *imageBuild {
 	if err := os.WriteFile(script, real, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	worker, err := os.ReadFile("build-worker.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(scripts, "build-worker.sh"), worker, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(scripts, "build-kernel.sh"), []byte(stubKernel), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +142,7 @@ func newImageBuild(t *testing.T) *imageBuild {
 			t.Fatal(err)
 		}
 	}
-	for name, body := range map[string]string{"go": stubGo, "docker": stubDocker} {
+	for name, body := range map[string]string{"go": stubGo, "docker": withDockerLifecycle(stubDocker)} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}

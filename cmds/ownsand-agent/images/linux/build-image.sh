@@ -42,16 +42,31 @@ out_dir="${out_dir%$'\n.'}"
 
 # Keep staging on the destination file system so publication uses renames.
 # Docker Desktop already needs access to the output directory.
-stage="$(mktemp -d "$out_dir/.ownsand-image-stage.XXXXXX")"
+stage=
 outputs=(vmlinux vmlinux.config rootfs.ext4)
 # Share the final-directory lock with build-kernel.sh. The nested kernel build
 # publishes into its own private destination inside the image stage.
 publish_lock="$out_dir/.ownsand-kernel-publish.lock"
 publishing=false
+source "$here/build-worker.sh"
 
 cleanup() {
-  local status=$? name keep_stage=false
+  local status=$? name nested_stage keep_stage=false
   trap '' HUP INT TERM
+  if [ -z "$stage" ]; then
+    exit "$status"
+  fi
+  stop_build_worker
+  if ! remove_build_container; then
+    echo "could not remove the root file system build container; retaining $stage" >&2
+    exit "$((status == 0 ? 1 : status))"
+  fi
+  for nested_stage in "$stage/out"/.ownsand-kernel-stage.*; do
+    if [ -d "$nested_stage" ]; then
+      echo "kernel staging cleanup incomplete; retaining $stage" >&2
+      exit "$((status == 0 ? 1 : status))"
+    fi
+  done
   if "$publishing"; then
     for name in "${outputs[@]}"; do
       # Each staged file disappears only when its rename completes.
@@ -80,10 +95,11 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+stage="$(mktemp -d "$out_dir/.ownsand-image-stage.XXXXXX")"
 mkdir -- "$stage/guest" "$stage/out" "$stage/previous"
-(cd "$repo" && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -buildvcs=false -o "$stage/guest/ownsand-guest" ./cmds/ownsand-guest)
+run_build_worker group build_go linux "$arch" -trimpath -buildvcs=false -o "$stage/guest/ownsand-guest" ./cmds/ownsand-guest
 
-docker run --rm --platform "linux/$arch" \
+run_build_container "linux/$arch" \
   -v "$repo/cmds/ownsand-agent/images/linux:/scripts:ro" \
   -v "$stage/guest:/stage:ro" \
   -v "$stage/out:/out" \
@@ -96,7 +112,7 @@ docker run --rm --platform "linux/$arch" \
     GUEST_BINARY=/stage/ownsand-guest BUSYBOX=/bin/busybox \
       /work/cmds/ownsand-agent/images/linux/build-rootfs.sh /out/rootfs.ext4 "$SIZE_MIB"
   '
-"$here/build-kernel.sh" "$arch" "$stage/out/vmlinux"
+run_build_worker wrapper "$here/build-kernel.sh" "$arch" "$stage/out/vmlinux"
 for name in "${outputs[@]}"; do
   if [ ! -f "$stage/out/$name" ] || [ -L "$stage/out/$name" ]; then
     echo "build did not produce a regular file: $name" >&2
@@ -106,8 +122,8 @@ done
 
 host_os="$(go env GOHOSTOS)"
 host_arch="$(go env GOHOSTARCH)"
-(cd "$repo" && CGO_ENABLED=0 GOOS="$host_os" GOARCH="$host_arch" \
-  go build -mod=readonly -trimpath -buildvcs=false -o "$stage/publish-lock" "$here/publishlock/main.go")
+run_build_worker group build_go "$host_os" "$host_arch" \
+  -mod=readonly -trimpath -buildvcs=false -o "$stage/publish-lock" "$here/publishlock/main.go"
 
 if [ ! -L "$publish_lock" ] && [ -d "$publish_lock" ]; then
   echo "legacy image publication lock directory: $publish_lock" >&2
