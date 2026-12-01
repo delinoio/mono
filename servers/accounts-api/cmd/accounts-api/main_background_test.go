@@ -25,17 +25,25 @@ import (
 // does not implement net.Error with Temporary, so net/http does not retry it.
 var errMetricsAccept = errors.New("metrics accept failed permanently")
 
-func TestRunServersSkipsPreCanceledStartup(t *testing.T) {
+func TestRunServersSkipsCanceledStartup(t *testing.T) {
+	t.Parallel()
+
 	for _, tt := range []struct {
-		name        string
-		withMetrics bool
+		name          string
+		cancelOnStart bool
+		withMetrics   bool
 	}{
-		{name: "with metrics", withMetrics: true},
-		{name: "without metrics"},
+		{name: "before startup with metrics", withMetrics: true},
+		{name: "before startup without metrics"},
+		{name: "during startup with metrics", cancelOnStart: true, withMetrics: true},
+		{name: "during startup without metrics", cancelOnStart: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
-			cancel()
+			defer cancel()
+			if !tt.cancelOnStart {
+				cancel()
+			}
 			logs := &syncBuffer{}
 			logger := slog.New(slog.NewJSONHandler(logs, nil))
 			listener := newTestListener(t)
@@ -43,7 +51,10 @@ func TestRunServersSkipsPreCanceledStartup(t *testing.T) {
 
 			stopCalls := 0
 			stop := func() { stopCalls++ }
-			onStart := func() { logger.Info("server_started") }
+			onStart := func() {
+				logger.Info("server_started")
+				cancel()
+			}
 			var workerCalls, metricsCalls atomic.Int32
 			worker := func(context.Context) {
 				workerCalls.Add(1)
@@ -65,13 +76,21 @@ func TestRunServersSkipsPreCanceledStartup(t *testing.T) {
 				t.Errorf("calls to stop, worker and metrics = %d, %d, %d, want 1, 0, 0",
 					stopCalls, workerCalls.Load(), metricsCalls.Load())
 			}
+			if srv.BaseContext != nil {
+				t.Error("public server started after startup cancellation")
+			}
 			conn, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
 			if err == nil {
 				_ = conn.Close()
 				t.Error("public listener accepted a connection after canceled startup")
 			}
-			if output := logs.String(); output != "" {
-				t.Errorf("logs after canceled startup = %q, want no logs", output)
+			output := logs.String()
+			if tt.cancelOnStart {
+				if !strings.Contains(output, `"msg":"server_started"`) || strings.Count(output, "\n") != 1 {
+					t.Errorf("logs after cancellation during startup = %q, want only server_started", output)
+				}
+			} else if output != "" {
+				t.Errorf("logs after cancellation before startup = %q, want no logs", output)
 			}
 		})
 	}

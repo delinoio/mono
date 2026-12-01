@@ -174,8 +174,8 @@ func run(dispatchWorker workerDispatcher) (runErr error) {
 // returned, so no task outlives it. A Paddle charge that has started can
 // finish its request and attempt to record the outcome before shutdown.
 //
-// If ctx is already canceled, runServers closes listener and skips onStart
-// and all serving and background work.
+// Cancellation before onStart skips the callback. Cancellation before or
+// during onStart closes listener and skips all serving and background work.
 //
 // The metrics listener is not optional infrastructure once it is bound: when
 // serveMetrics fails by itself (for example a permanent Accept error), runServers
@@ -189,13 +189,13 @@ func run(dispatchWorker workerDispatcher) (runErr error) {
 // without OS signals.
 func runServers(ctx context.Context, stop func(), srv *http.Server, listener net.Listener, logger *slog.Logger, timeout time.Duration,
 	onStart func(), worker func(context.Context), dispatchWorker workerDispatcher, serveMetrics func(context.Context) error) error {
+	if ctx.Err() == nil && onStart != nil {
+		onStart()
+	}
 	if ctx.Err() != nil {
 		stop()
 		_ = listener.Close()
 		return nil
-	}
-	if onStart != nil {
-		onStart()
 	}
 
 	// Only the original context tells us that a signal arrived.
