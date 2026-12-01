@@ -536,7 +536,7 @@
   "integrations.github.unlink": "Verknüpfung aufheben",
   "integrations.github.unlinkDialog.title": "Verknüpfung mit {name} aufheben?",
   "integrations.github.unlinkDialog.titleUnnamed": "Verknüpfung mit dieser Installation aufheben?",
-  "integrations.github.unlinkDialog.description": "SandRun storniert die Anfragen dieser Installation in der Warteschlange und löscht ihre wartenden Runner. Die GitHub App bleibt in GitHub installiert, bis du sie dort deinstallierst.",
+  "integrations.github.unlinkDialog.description": "SandRun storniert die Anfragen dieser Installation in der Warteschlange und löscht ihre wartenden Runner. SandRun beendet die Anfragen dieser Installation, die gerade starten oder laufen, und stellt ihre Nachverfolgung ein. Jobs auf beschäftigten Runnern können in GitHub weiterlaufen und abgeschlossen werden. Die GitHub App bleibt in GitHub installiert, bis du sie dort deinstallierst.",
   "integrations.github.groupDialog.title": "Runner-Gruppe ändern",
   "integrations.github.groupDialog.description": "Die Einstellungen der Runner-Gruppe in GitHub legen fest, welche Repositorys die SandRun-Runner verwenden können.",
   "integrations.github.groupDialog.loading": "Runner-Gruppen werden geladen",

@@ -541,7 +541,7 @@
   "integrations.github.unlink": "Unlink",
   "integrations.github.unlinkDialog.title": "Unlink {name}?",
   "integrations.github.unlinkDialog.titleUnnamed": "Unlink this installation?",
-  "integrations.github.unlinkDialog.description": "SandRun cancels the queued requests of this installation and deletes its waiting runners. The GitHub App stays installed in GitHub until you uninstall it there.",
+  "integrations.github.unlinkDialog.description": "SandRun cancels the queued requests of this installation and deletes its waiting runners. SandRun ends this installation's starting and running requests and stops tracking them. Jobs on busy runners can still finish in GitHub. The GitHub App stays installed in GitHub until you uninstall it there.",
   "integrations.github.groupDialog.title": "Change the runner group",
   "integrations.github.groupDialog.description": "GitHub's runner group settings control which repositories can use the SandRun runners.",
   "integrations.github.groupDialog.loading": "Loading runner groups",

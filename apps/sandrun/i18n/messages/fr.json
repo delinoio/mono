@@ -536,7 +536,7 @@
   "integrations.github.unlink": "Dissocier",
   "integrations.github.unlinkDialog.title": "Dissocier {name} ?",
   "integrations.github.unlinkDialog.titleUnnamed": "Dissocier cette installation ?",
-  "integrations.github.unlinkDialog.description": "SandRun annule les demandes en file d’attente de cette installation et supprime ses runners en attente. L’application GitHub reste installée sur GitHub tant que vous ne l’y désinstallez pas.",
+  "integrations.github.unlinkDialog.description": "SandRun annule les demandes en file d’attente de cette installation et supprime ses runners en attente. SandRun met fin aux demandes de cette installation en cours de démarrage ou d’exécution et cesse de les suivre. Les tâches sur des runners occupés peuvent encore se terminer sur GitHub. L’application GitHub reste installée sur GitHub tant que vous ne l’y désinstallez pas.",
   "integrations.github.groupDialog.title": "Changer le groupe de runners",
   "integrations.github.groupDialog.description": "Les paramètres du groupe de runners dans GitHub déterminent quels dépôts peuvent utiliser les runners SandRun.",
   "integrations.github.groupDialog.loading": "Chargement des groupes de runners",
