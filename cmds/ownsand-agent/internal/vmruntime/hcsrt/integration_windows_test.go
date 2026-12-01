@@ -48,8 +48,8 @@ import (
 // OWNSAND_HV_TEST_OUTBOUND=1 also runs the OUTBOUND network policy checks,
 // which need internet access. OWNSAND_HV_TEST_LAN_ADDR names the host LAN
 // address to probe (default: the first non-loopback IPv4 address).
-// OWNSAND_HV_TEST_STATE_DIR keeps the agent state (VM directories with
-// console.log) in a directory instead of a temporary one.
+// OWNSAND_HV_TEST_STATE_DIR keeps each fixture's agent state (VM directories
+// with console.log) in its own subdirectory instead of a temporary one.
 const (
 	envKernel   = "OWNSAND_HV_TEST_KERNEL"
 	envRootfs   = "OWNSAND_HV_TEST_ROOTFS"
@@ -59,6 +59,26 @@ const (
 )
 
 const orgID = "0192f4b6-7c3a-7def-8abc-0123456789ab"
+
+func fixtureID(t *testing.T) string {
+	t.Helper()
+	id, err := uuidv7.NewString()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func hyperVFixtureState(t *testing.T) (owner, stateDir string) {
+	t.Helper()
+	owner = "ownsand-hv-test-" + fixtureID(t)
+	root := os.Getenv(envStateDir)
+	if root == "" {
+		root = t.TempDir()
+	}
+	// Store.Open creates the state directory with the service ACL.
+	return owner, filepath.Join(root, owner)
+}
 
 type sink struct {
 	mu     sync.Mutex
@@ -80,7 +100,7 @@ type env struct {
 
 func (e *env) create(snapshotID string, memMiB int64, network ownsandv1.NetworkMode) *ownsandv1.SandboxStateEntry {
 	e.t.Helper()
-	entry, err := e.m.Create(context.Background(), createCommand(snapshotID, memMiB, 2, network))
+	entry, err := e.m.Create(context.Background(), createCommand(e.t, snapshotID, memMiB, 2, network))
 	if err != nil {
 		e.t.Fatalf("create: %v", err)
 	}
@@ -90,11 +110,11 @@ func (e *env) create(snapshotID string, memMiB int64, network ownsandv1.NetworkM
 	return entry
 }
 
-func createCommand(snapshotID string, memMiB, diskGiB int64, network ownsandv1.NetworkMode) *ownsandv1.CreateSandboxCommand {
-	id, _ := uuidv7.NewString()
+func createCommand(t *testing.T, snapshotID string, memMiB, diskGiB int64, network ownsandv1.NetworkMode) *ownsandv1.CreateSandboxCommand {
+	t.Helper()
 	now := time.Now()
 	cmd := &ownsandv1.CreateSandboxCommand{
-		SandboxId:            id,
+		SandboxId:            fixtureID(t),
 		Source:               &ownsandv1.CreateSandboxCommand_BaseImage{BaseImage: ownsandv1.BaseImage_BASE_IMAGE_LINUX},
 		Resources:            &ownsandv1.Resources{VcpuCount: 2, MemoryMib: memMiB, DiskGib: diskGiB},
 		NetworkMode:          network,
@@ -194,22 +214,21 @@ func testHyperVIntegration(t *testing.T, diskSizing bool) {
 	if os.Getenv("OWNSAND_TEST_VERBOSE") != "" {
 		logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	}
-	stateDir := os.Getenv(envStateDir)
-	if stateDir == "" {
-		stateDir = t.TempDir()
-	} else if err := os.MkdirAll(stateDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	owner, stateDir := hyperVFixtureState(t)
 	st, err := store.Open(stateDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	vmsDir := st.Path(store.VMsDir)
-	rt, err := hcsrt.New(hcsrt.Options{Kernel: kernel, Rootfs: rootfs, VMsDir: vmsDir, Logger: logger})
+	rt, err := hcsrt.New(hcsrt.Options{Kernel: kernel, Rootfs: rootfs, VMsDir: vmsDir, Owner: owner, Logger: logger})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { rt.Close() })
+	t.Cleanup(func() {
+		if err := rt.Close(); err != nil {
+			t.Errorf("close fixture runtime: %v", err)
+		}
+	})
 	defer logFailedVMConsoles(t, vmsDir)
 	caps := rt.Capabilities(context.Background())
 	for _, c := range caps.Checks {
@@ -292,7 +311,7 @@ func testHyperVIntegration(t *testing.T, diskSizing bool) {
 	if out, _ := e.exec(sb.GetSandboxId(), "/bin/cat", "/root/marker"); out != "state\n" {
 		t.Fatalf("after resume %q", out)
 	}
-	snapID, _ := uuidv7.NewString()
+	snapID := fixtureID(t)
 	start = time.Now()
 	snap, err := m.CreateSnapshot(context.Background(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: sb.GetSandboxId()})
 	if err != nil {
@@ -398,7 +417,7 @@ func (e *env) checkBaseDiskSizing(rt vmruntime.Runtime, rootfs, vmsDir string) {
 	}
 	original := digest()
 	ctx := e.t.Context()
-	cmd := createCommand("", 512, 1, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
+	cmd := createCommand(e.t, "", 512, 1, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
 	cmd.Limits.DiskGib = 1
 	entry, err := e.m.Create(ctx, cmd)
 	var commandErr *sandboxes.CommandError
@@ -417,7 +436,7 @@ func (e *env) checkBaseDiskSizing(rt vmruntime.Runtime, rootfs, vmsDir string) {
 		e.t.Fatalf("undersized create left a VM directory: %v", err)
 	}
 	for _, diskGiB := range []int64{2, 3} {
-		cmd := createCommand("", 512, diskGiB, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
+		cmd := createCommand(e.t, "", 512, diskGiB, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
 		cmd.Limits.DiskGib = diskGiB
 		entry, err := e.m.Create(ctx, cmd)
 		if err != nil || entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {

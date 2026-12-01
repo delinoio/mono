@@ -22,7 +22,6 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/sandboxes"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime/hcsrt"
-	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
@@ -76,12 +75,7 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	if os.Getenv("OWNSAND_TEST_VERBOSE") != "" {
 		logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	}
-	stateDir := os.Getenv(envStateDir)
-	if stateDir == "" {
-		stateDir = t.TempDir()
-	} else if err := os.MkdirAll(stateDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	owner, stateDir := hyperVFixtureState(t)
 	st, err := store.Open(stateDir)
 	if err != nil {
 		t.Fatal(err)
@@ -101,11 +95,15 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 			t.Fatalf("sandbox %s metadata differs from the source image", sandboxID)
 		}
 	}
-	rt, err := hcsrt.New(hcsrt.Options{WindowsImage: imageDir, VMsDir: vmsDir, Logger: logger})
+	rt, err := hcsrt.New(hcsrt.Options{WindowsImage: imageDir, VMsDir: vmsDir, Owner: owner, Logger: logger})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { rt.Close() })
+	t.Cleanup(func() {
+		if err := rt.Close(); err != nil {
+			t.Errorf("close fixture runtime: %v", err)
+		}
+	})
 	defer logFailedVMConsoles(t, vmsDir)
 	caps := rt.Capabilities(context.Background())
 	windowsCheck := false
@@ -135,7 +133,7 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	e := &env{t: t, m: m, d: d}
 	vcpus, mem := max(meta.MinimumCPUCount, 2), max(meta.MinimumMemoryMiB, 4096)
 	create := func(snapshotID string, network ownsandv1.NetworkMode) (*ownsandv1.SandboxStateEntry, error) {
-		id, _ := uuidv7.NewString()
+		id := fixtureID(t)
 		return m.Create(context.Background(), windowsCommand(id, snapshotID, vcpus, mem, network))
 	}
 
@@ -144,14 +142,14 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	if _, err := create("", ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND); err == nil || !strings.Contains(err.Error(), "could not start") {
 		t.Fatalf("OUTBOUND Windows create: %v", err)
 	}
-	id, _ := uuidv7.NewString()
+	id := fixtureID(t)
 	if _, err := m.Create(context.Background(), windowsCommand(id, "", vcpus, meta.MinimumMemoryMiB-2, ownsandv1.NetworkMode_NETWORK_MODE_NONE)); err == nil {
 		t.Fatal("a create below the memory minimum succeeded")
 	}
 	// A disk request below the virtual size of the image fails as a failed
 	// precondition before any VM starts, and its VM directory is removed.
 	vmDirsBefore, _ := os.ReadDir(vmsDir)
-	id, _ = uuidv7.NewString()
+	id = fixtureID(t)
 	small := windowsCommand(id, "", vcpus, mem, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
 	small.Resources.DiskGib = 1
 	if sb, _ := m.Create(context.Background(), small); sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_FAILED {
@@ -243,7 +241,7 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	if out, _ := e.exec(sb.GetSandboxId(), "cmd.exe", "/c", `type C:\marker.txt`); out != "state\r\n" {
 		t.Fatalf("after resume %q", out)
 	}
-	snapID, _ := uuidv7.NewString()
+	snapID := fixtureID(t)
 	start = time.Now()
 	snap, err := m.CreateSnapshot(context.Background(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: sb.GetSandboxId()})
 	if err != nil {

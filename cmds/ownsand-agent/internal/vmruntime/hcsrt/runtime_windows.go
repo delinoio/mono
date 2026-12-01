@@ -87,24 +87,32 @@ func New(opts Options) (vmruntime.Runtime, error) {
 // Kind returns RuntimeKindHyperV.
 func (r *Runtime) Kind() config.RuntimeKind { return config.RuntimeKindHyperV }
 
+func (r *Runtime) owner() string {
+	if r.opts.Owner != "" {
+		return r.opts.Owner
+	}
+	return Owner
+}
+
 func fileExists(p string) bool {
 	st, err := os.Stat(p)
 	return err == nil && st.Mode().IsRegular()
 }
 
 // hyperVCheck reports whether the HCS is reachable from this process.
-func hyperVCheck(isElevated func() bool) (bool, string) {
+func (r *Runtime) hyperVCheck(isElevated func() bool) (bool, string) {
 	if err := hcsLoadFunc(); err != nil {
 		return false, fmt.Sprintf("the Host Compute Service API (computecore.dll) is not available; enable Hyper-V: %v", err)
 	}
 	if !isElevated() {
 		return false, "the agent process is not elevated; the Host Compute Service needs an Administrator or SYSTEM"
 	}
-	systems, err := enumerateSystemsFunc(Owner)
+	owner := r.owner()
+	systems, err := enumerateSystemsFunc(owner)
 	if err != nil {
 		return false, fmt.Sprintf("the Host Compute Service is not reachable: %v", err)
 	}
-	return true, fmt.Sprintf("the Host Compute Service is reachable (%d compute systems of %s)", len(systems), Owner)
+	return true, fmt.Sprintf("the Host Compute Service is reachable (%d compute systems of %s)", len(systems), owner)
 }
 
 // Capabilities runs the hypervisor checks.
@@ -113,7 +121,7 @@ func (r *Runtime) Capabilities(context.Context) vmruntime.Capabilities {
 	check := func(id string, passed bool, detail string) {
 		caps.Checks = append(caps.Checks, &ownsandv1.HypervisorCheck{CheckId: id, Passed: passed, Detail: detail})
 	}
-	hv, detail := hyperVCheck(windows.GetCurrentProcessToken().IsElevated)
+	hv, detail := r.hyperVCheck(windows.GetCurrentProcessToken().IsElevated)
 	check(checkHyperV, hv, detail)
 	image := fileExists(r.opts.Kernel) && fileExists(r.opts.Rootfs)
 	if image {
@@ -415,6 +423,7 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 		return nil, err
 	}
 	vs.ConsolePipe = consolePipe(v.id)
+	vs.Owner = r.owner()
 	vs.VCPUs, vs.MemoryMiB = spec.Resources.GetVcpuCount(), spec.Resources.GetMemoryMib()
 	diskReady := time.Now()
 	r.mu.Lock()
@@ -867,6 +876,23 @@ func (r *Runtime) stopOrphan(sandboxID string) error {
 		r.logger.Warn("open compute system failed", "sandbox_id", sandboxID, "error", err)
 		return fmt.Errorf("hcsrt: open the compute system of sandbox %s: %w", sandboxID, err)
 	}
+	// HCS IDs are host-wide. Check ownership through the same handle that
+	// would terminate the system, since an ID can be reused after enumeration.
+	props, err := sys.properties()
+	if err != nil {
+		sys.close()
+		if isNotFoundOrStopped(err) {
+			return nil
+		}
+		return fmt.Errorf("hcsrt: read the compute system owner of sandbox %s: %w", sandboxID, err)
+	}
+	if props.Owner != r.owner() {
+		sys.close()
+		if props.Owner == "" {
+			return fmt.Errorf("hcsrt: no compute system owner for sandbox %s", sandboxID)
+		}
+		return nil
+	}
 	r.logger.Warn("stopping a compute system without a tracked VM", "sandbox_id", sandboxID)
 	return r.stopSystem(sandboxID, sys)
 }
@@ -890,7 +916,7 @@ func (r *Runtime) Delete(_ context.Context, sandboxID string) error {
 			delete(r.vms, sandboxID)
 		}
 		r.mu.Unlock()
-	} else if hcsLoad() == nil {
+	} else if hcsLoadFunc() == nil {
 		if err := r.stopOrphan(sandboxID); err != nil {
 			r.logger.Warn("delete keeps the VM directory because the compute system state is unknown", "sandbox_id", sandboxID, "error", err)
 			return err
@@ -910,7 +936,7 @@ var (
 )
 
 // Running lists the sandboxes with a running or paused VM, including
-// compute systems of an earlier agent process (owner ownsand-agent), so
+// compute systems of an earlier process with the same runtime owner, so
 // that the agent stops them after a restart. When the HCS loads but the
 // enumeration of its compute systems fails, the inventory is incomplete:
 // Running then returns the IDs of the tracked VMs together with an error
@@ -933,14 +959,15 @@ func (r *Runtime) Running(context.Context) ([]string, error) {
 	if hcsLoadFunc() != nil {
 		return ids, nil
 	}
-	systems, err := enumerateSystemsFunc(Owner)
+	owner := r.owner()
+	systems, err := enumerateSystemsFunc(owner)
 	if err != nil {
 		r.logger.Warn("list compute systems failed", "error", err)
 		return ids, fmt.Errorf("hcsrt: list compute systems: %w", err)
 	}
 	for _, s := range systems {
 		id, ok := strings.CutPrefix(s.ID, systemIDPrefix)
-		if !ok || seen[id] {
+		if s.Owner != owner || !ok || seen[id] {
 			continue
 		}
 		seen[id] = true

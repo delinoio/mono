@@ -22,6 +22,8 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/sandboxes"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -113,6 +115,7 @@ func TestDeleteRemovesVMDirWhenSystemAbsent(t *testing.T) {
 func fakeSystem(terminate func(s *system) error) *system {
 	s := newSystem("fake", 0)
 	s.terminateFn = func() error { return terminate(s) }
+	s.propertiesFn = func() (systemProperties, error) { return systemProperties{Owner: Owner}, nil }
 	return s
 }
 
@@ -375,6 +378,7 @@ func TestFailedCreateReleasesWatcherAndKeepsUnconfirmedVM(t *testing.T) {
 	shortStopTimeout(t)
 	const id = "failed-create"
 	r, dir := newDeleteTestRuntime(t, id)
+	r.opts.Owner = "ownsand-hv-test-create"
 	r.opts.Kernel = filepath.Join(r.opts.VMsDir, "kernel")
 	if err := os.WriteFile(r.opts.Kernel, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -401,7 +405,10 @@ func TestFailedCreateReleasesWatcherAndKeepsUnconfirmedVM(t *testing.T) {
 			}
 			return nil
 		},
-		createSystem: func(string, any) (*system, error) {
+		createSystem: func(computeID string, doc any) (*system, error) {
+			if computeID != systemID(id) || doc.(computeSystemDoc).Owner != r.opts.Owner {
+				t.Fatalf("createSystem(%q, %+v): unexpected compute system ID or owner", computeID, doc)
+			}
 			cancel()
 			return sys, nil
 		},
@@ -845,13 +852,13 @@ func TestResetVMDirStopsLeftoverSystemBeforeRemovingDir(t *testing.T) {
 
 // stubInventory supplies the HCS load and owner inventory results for tests
 // without a Hyper-V host.
-func stubInventory(t *testing.T, loadErr error, systems []systemProperties, enumErr error) {
+func stubInventory(t *testing.T, wantOwner string, loadErr error, systems []systemProperties, enumErr error) {
 	t.Helper()
 	origLoad, origEnum := hcsLoadFunc, enumerateSystemsFunc
 	hcsLoadFunc = func() error { return loadErr }
 	enumerateSystemsFunc = func(owner string) ([]systemProperties, error) {
-		if owner != Owner {
-			t.Errorf("enumerated owner %q, want %q", owner, Owner)
+		if owner != wantOwner {
+			t.Errorf("enumerated owner %q, want %q", owner, wantOwner)
 		}
 		return systems, enumErr
 	}
@@ -881,7 +888,7 @@ func TestRunningEnumerationFailureReturnsError(t *testing.T) {
 		{"one tracked VM", true, []string{"tracked"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			stubInventory(t, nil, nil, cause)
+			stubInventory(t, Owner, nil, nil, cause)
 			r := newRunningTestRuntime()
 			if !tc.tracked {
 				r.vms = map[string]*vm{}
@@ -898,11 +905,12 @@ func TestRunningEnumerationFailureReturnsError(t *testing.T) {
 }
 
 func TestRunningListsSurvivorsOfThisOwner(t *testing.T) {
-	stubInventory(t, nil, []systemProperties{
+	stubInventory(t, Owner, nil, []systemProperties{
 		{ID: systemIDPrefix + "survivor", Owner: Owner},
 		{ID: systemIDPrefix + "tracked", Owner: Owner},  // already tracked: listed once
 		{ID: systemIDPrefix + "survivor", Owner: Owner}, // duplicate entry
 		{ID: "other-" + "system", Owner: Owner},         // no sandbox prefix
+		{ID: systemIDPrefix + "image-build", Owner: BuildOwner},
 	}, nil)
 	ids, err := newRunningTestRuntime().Running(t.Context())
 	if err != nil {
@@ -917,14 +925,100 @@ func TestRunningListsSurvivorsOfThisOwner(t *testing.T) {
 	}
 }
 
+func TestFixtureReconcilesOnlyOwnedSystems(t *testing.T) {
+	const fixtureOwner = "ownsand-hv-test-reconcile"
+	const survivorID = "fixture-survivor"
+	const trackedID = "fixture-tracked"
+	type ownedSystem struct {
+		id    string
+		owner string
+	}
+	inventory := []ownedSystem{
+		{survivorID, fixtureOwner},
+		{"production-survivor", Owner},
+		{"another-fixture-survivor", "ownsand-hv-test-other"},
+		{"image-build", BuildOwner},
+	}
+	var systems []systemProperties
+	var opened, terminated []string
+	fakes := make(map[string]*system, len(inventory))
+	for _, entry := range inventory {
+		id := systemID(entry.id)
+		props := systemProperties{ID: id, Owner: entry.owner}
+		systems = append(systems, props)
+		sys := fakeSystem(func(s *system) error {
+			terminated = append(terminated, entry.id)
+			return exitsOnTerminate(s)
+		})
+		sys.propertiesFn = func() (systemProperties, error) { return props, nil }
+		fakes[id] = sys
+	}
+	stubInventory(t, fixtureOwner, nil, systems, nil)
+	origOpen := openSystemFunc
+	openSystemFunc = func(id string) (*system, error) {
+		opened = append(opened, id)
+		if sys := fakes[id]; sys != nil {
+			return sys, nil
+		}
+		t.Fatalf("opened unexpected system %q", id)
+		return nil, nil
+	}
+	t.Cleanup(func() { openSystemFunc = origOpen })
+
+	// Use test directories so this fake does not need the Windows service ACL.
+	st, err := store.OpenForRead(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{store.SandboxesDir, store.SnapshotsDir, store.VMsDir} {
+		if err := os.Mkdir(st.Path(dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	rt, err := New(Options{Owner: fixtureOwner, VMsDir: st.Path(store.VMsDir), Logger: logger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := rt.(*Runtime)
+	manager, err := sandboxes.New(t.Context(), sandboxes.Options{Store: st, Runtime: r, Logger: logger})
+	if err != nil {
+		r.Close()
+		t.Fatal(err)
+	}
+	manager.Close()
+	if !slices.Equal(opened, []string{systemID(survivorID)}) {
+		r.Close()
+		t.Fatalf("startup opened systems %v, want only %s", opened, survivorID)
+	}
+	// A direct delete may have a stale sandbox ID that now belongs to a
+	// foreign HCS system. Lookup must still leave that system running.
+	if err := r.Delete(t.Context(), "production-survivor"); err != nil {
+		r.Close()
+		t.Fatal(err)
+	}
+	tracked := fakeSystem(func(s *system) error {
+		terminated = append(terminated, trackedID)
+		return exitsOnTerminate(s)
+	})
+	r.vms[trackedID] = &vm{id: trackedID, sys: tracked, exited: make(chan struct{}), stopping: make(chan struct{})}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(terminated, []string{survivorID, trackedID}) {
+		t.Fatalf("terminated systems %v, want %s and %s", terminated, survivorID, trackedID)
+	}
+	waitForSignal(t, fakes[systemID("production-survivor")].closed, "foreign handle closed")
+}
+
 func TestRunningEmptyEnumeration(t *testing.T) {
-	stubInventory(t, nil, []systemProperties{}, nil)
+	stubInventory(t, Owner, nil, []systemProperties{}, nil)
 	r := &Runtime{logger: slog.New(slog.NewTextHandler(io.Discard, nil)), vms: map[string]*vm{}}
 	ids, err := r.Running(t.Context())
 	if err != nil || len(ids) != 0 {
 		t.Fatalf("Running = %v, %v, want no IDs and no error", ids, err)
 	}
-	passed, detail := hyperVCheck(func() bool { return true })
+	passed, detail := r.hyperVCheck(func() bool { return true })
 	if !passed || !strings.Contains(detail, "0 compute systems") {
 		t.Errorf("hyperVCheck = %t, %q, want success with zero compute systems", passed, detail)
 	}
@@ -943,7 +1037,7 @@ func TestMissingInventory(t *testing.T) {
 			if !errors.Is(err, errMissingSystemList) {
 				t.Fatalf("decodeSystemList(%q) error = %v, want %v", tc.doc, err, errMissingSystemList)
 			}
-			stubInventory(t, nil, list, err)
+			stubInventory(t, Owner, nil, list, err)
 			r := newRunningTestRuntime()
 			ids, err := r.Running(t.Context())
 			if !slices.Equal(ids, []string{"tracked"}) || !errors.Is(err, errMissingSystemList) {
@@ -954,7 +1048,7 @@ func TestMissingInventory(t *testing.T) {
 			if len(ids) != 0 || !errors.Is(err, errMissingSystemList) {
 				t.Errorf("Running = %v, %v, want no IDs and an error wrapping %v", ids, err, errMissingSystemList)
 			}
-			passed, detail := hyperVCheck(func() bool { return true })
+			passed, detail := r.hyperVCheck(func() bool { return true })
 			if passed || !strings.Contains(detail, errMissingSystemList.Error()) {
 				t.Errorf("hyperVCheck = %t, %q, want failure with %v", passed, detail, errMissingSystemList)
 			}
@@ -966,7 +1060,7 @@ func TestMissingInventory(t *testing.T) {
 // DLL is not an inventory error: no VM can run there, so the tracked VMs are
 // the complete list.
 func TestRunningLoadFailureKeepsTrackedVMs(t *testing.T) {
-	stubInventory(t, errors.New("computecore.dll is missing"), nil, errors.New("must not be called"))
+	stubInventory(t, Owner, errors.New("computecore.dll is missing"), nil, errors.New("must not be called"))
 	ids, err := newRunningTestRuntime().Running(t.Context())
 	if err != nil {
 		t.Fatalf("Running = %v, want no error", err)

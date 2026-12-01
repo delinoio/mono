@@ -164,6 +164,7 @@ type system struct {
 	closeOnce      sync.Once
 	cbKey          uintptr
 	terminateFn    func() error
+	propertiesFn   func() (systemProperties, error)
 }
 
 // Exit callbacks. windows.NewCallback never releases a callback, so one
@@ -321,6 +322,9 @@ func (s *system) terminate() error {
 }
 
 func (s *system) properties() (systemProperties, error) {
+	if s.propertiesFn != nil {
+		return s.propertiesFn()
+	}
 	doc, err := s.call("HcsGetComputeSystemProperties", procHcsGetComputeSystemProperties, "")
 	if err != nil {
 		return systemProperties{}, err

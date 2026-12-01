@@ -84,5 +84,8 @@ type Options struct {
 	WindowsImage string
 	// VMsDir holds the VM directories (<state>/vms).
 	VMsDir string
+	// Owner scopes the HCS inventory to this runtime. Empty uses the agent's
+	// stable Owner so startup can reconcile VMs from an earlier process.
+	Owner  string
 	Logger *slog.Logger
 }
