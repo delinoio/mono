@@ -19,6 +19,60 @@ async function releaseDirectAction() {
   return true;
 }
 
+describe("language of member action notices", () => {
+  for (const [action, english, german] of [
+    ["UpdateMemberRole", "The role is changed.", "Die Rolle wurde geändert."],
+    [
+      "RevokeInvitation",
+      "The invitation is revoked.",
+      "Die Einladung wurde widerrufen.",
+    ],
+  ] as const) {
+    for (const switchLanguage of [false, true]) {
+      const language = switchLanguage ? "German" : "English";
+      test(`${action} shows one success toast in ${language}`, async ({
+        app,
+        browser,
+        screen,
+      }) => {
+        await browser.setViewport({ width: 1280, height: 900 });
+        await app.open(
+          `/direct-action-fixture.html?action=${action}&outcomes=held-success`,
+        );
+        if (action === "UpdateMemberRole") {
+          await screen.getByRole("combobox", "Role of Ada Park").tap();
+          await screen.getByRole("option", "Member", { exact: true }).tap();
+        } else {
+          await screen.getByRole("button", "Revoke", { exact: true }).tap();
+        }
+        await expect(browser.locator("body")).toHaveAttribute(
+          "data-action-requests",
+          "1",
+        );
+
+        if (switchLanguage) {
+          await screen.getByRole("combobox", "Language").tap();
+          await screen.getByRole("option", "Deutsch").tap();
+          await expect(screen.getByRole("combobox", "Sprache")).toBeVisible();
+        }
+        const notifications = screen.getByRole(
+          "region",
+          switchLanguage ? "Benachrichtigungen" : "Notifications",
+        );
+        const toasts = notifications.getByRole("listitem");
+        await expect(toasts).toHaveCount(0);
+
+        await browser.evaluate(releaseDirectAction);
+        await expect(toasts).toHaveCount(1);
+        await expect(
+          toasts.getByText(switchLanguage ? german : english, { exact: true }),
+        ).toBeVisible();
+        await app.screenshot(`${action}-success-${language.toLowerCase()}`);
+      });
+    }
+  }
+});
+
 describe("sign-in recovery from direct actions", () => {
   for (const [action, page, list] of [
     ["UpdateMemberRole", "members", "Members"],

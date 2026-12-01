@@ -21,7 +21,7 @@ import {
   MemberService,
 } from "@delino/sandrun-protos/v1/member_pb";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
-import { useId, useMemo, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { collect, paginate } from "sandrun-sdk";
 import {
   invalidateServices,
@@ -43,15 +43,24 @@ import {
   useActionSignInNotice,
 } from "../components/ui.tsx";
 import { formatTime, labels } from "../format.ts";
-import { useI18n } from "../i18n.ts";
+import { type MessageKey, type Translate, useI18n } from "../i18n.ts";
 import { invitationLink } from "../invitation.ts";
 import { displayName, memberIdentity, useMembers } from "../members.ts";
 import { can, canManageMember, Permission } from "../roles.ts";
 import { useRouter } from "../router.tsx";
 
+function useSuccessToast(t: Translate) {
+  const translateOnCompletion = useRef(t);
+  useLayoutEffect(() => {
+    translateOnCompletion.current = t;
+  }, [t]);
+  return (key: MessageKey) => toast.success(translateOnCompletion.current(key));
+}
+
 /** Route `members`: members, roles, leaving and invitations. */
 export function MembersPage() {
   const { lang, t } = useI18n();
+  const showSuccessToast = useSuccessToast(t);
   const { organizationId, role } = useOrg();
   const { userId } = useAuth();
   const { navigate } = useRouter();
@@ -154,7 +163,7 @@ export function MembersPage() {
                             role: Number(v) as Role,
                           });
                           action.reportSuccess();
-                          toast.success(t("members.roleChanged"));
+                          showSuccessToast("members.roleChanged");
                         } catch (error) {
                           action.reportError(error);
                         }
@@ -243,6 +252,7 @@ function Invitations({
   startAction: ReturnType<typeof useActionSignInNotice>["startAction"];
 }) {
   const { lang, t, rich } = useI18n();
+  const showSuccessToast = useSuccessToast(t);
   const { organizationId } = useOrg();
   const transport = useTransport();
   const queryClient = useQueryClient();
@@ -326,7 +336,7 @@ function Invitations({
                           invitationId: i.invitationId,
                         });
                         action.reportSuccess();
-                        toast.success(t("members.invitations.revoked"));
+                        showSuccessToast("members.invitations.revoked");
                       } catch (error) {
                         action.reportError(error);
                         if (

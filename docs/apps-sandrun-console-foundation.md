@@ -170,6 +170,7 @@ Organization owners, admins and members who sign in with Logto.
 
 - The console follows the [localization contract](repository-localization-contract.md#react-apps) with the [`delino-i18n`](packages-delino-i18n-foundation.md) runtime. The source catalog is `apps/sandrun/i18n/messages/en.json`, the registry is `apps/sandrun/i18n/locales.json`, and `src/i18n.ts` creates the provider. `src/index.tsx` loads the selected catalog before the first render and wraps the whole console, so the sign-in, callback and setup pages are translated too.
 - The language menu is in the top bar: at the start of the account links on signed-in pages, and alone in the top bar of the signed-out sign-in page and of a failed sign-in callback.
+- After a successful member role change or invitation revocation, the console shows one success notice in the language active when the action completes.
 - Product, vendor and guest OS names, identifiers, commands, `runs-on` labels and server error text stay unchanged. Dates, durations and lists use `Intl` with the selected language.
 
 ## Storage
