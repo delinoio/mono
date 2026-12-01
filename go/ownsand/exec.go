@@ -604,6 +604,14 @@ func (op *execOp) handleEvent(ctx context.Context, ev *ownsandv1.ExecEvent, at *
 		if op.onEvent == nil {
 			return true
 		}
+		// One peer frame can deliver a gap and an output event. Check the
+		// handle again before invoking the callback for each event.
+		if transport == ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_PEER_TO_PEER {
+			if err := peerReceiveError(ctx, op.s.dp.done); err != nil {
+				at.err = err
+				return false
+			}
+		}
 		e.ExecID = op.execID
 		if err := op.onEvent(e); err != nil {
 			at.err = &callbackError{err: err}

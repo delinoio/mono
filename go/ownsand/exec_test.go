@@ -1452,20 +1452,37 @@ func TestOutputTruncatedPeerToPeer(t *testing.T) {
 func TestExecOutputGap(t *testing.T) {
 	t.Parallel()
 	sentinel := errors.New("stop from gap callback")
+	tests := []struct {
+		name         string
+		cancelCaller bool
+		closeHandle  bool
+		callbackErr  error
+		wantErr      error
+	}{
+		{name: "live"},
+		{name: "cancel", cancelCaller: true, wantErr: context.Canceled},
+		{name: "callback-error", cancelCaller: true, callbackErr: sentinel, wantErr: sentinel},
+		{name: "close", closeHandle: true, wantErr: errHandleClosed},
+		{name: "cancel-and-close", cancelCaller: true, closeHandle: true, wantErr: context.Canceled},
+		{name: "callback-error-and-close", closeHandle: true, callbackErr: sentinel, wantErr: sentinel},
+	}
 	for _, tr := range []Transport{TransportRelay, TransportPeerToPeer} {
 		for _, method := range []string{"Exec", "AttachExec"} {
 			for _, kind := range []ExecEventKind{ExecEventStdout, ExecEventStderr} {
-				for _, tc := range []struct {
-					name        string
-					callbackErr error
-					wantErr     error
-				}{
-					{name: "live"},
-					{name: "cancel", wantErr: context.Canceled},
-					{name: "callback-error", callbackErr: sentinel, wantErr: sentinel},
-				} {
+				for _, tc := range tests {
+					if tc.closeHandle && tr != TransportPeerToPeer {
+						continue
+					}
 					t.Run(fmt.Sprintf("%s/%s/%s/%s", tr, method, kind, tc.name), func(t *testing.T) {
-						testExecOutputGap(t, tr, method, kind, tc.callbackErr, tc.wantErr)
+						testExecOutputGap(t, tr, method, kind, tc.wantErr, func(s *Sandbox, cancel context.CancelFunc) error {
+							if tc.cancelCaller {
+								cancel()
+							}
+							if tc.closeHandle {
+								_ = s.Close()
+							}
+							return tc.callbackErr
+						})
 					})
 				}
 			}
@@ -1473,7 +1490,7 @@ func TestExecOutputGap(t *testing.T) {
 	}
 }
 
-func testExecOutputGap(t *testing.T, tr Transport, method string, kind ExecEventKind, callbackErr, wantErr error) {
+func testExecOutputGap(t *testing.T, tr Transport, method string, kind ExecEventKind, wantErr error, onGap func(*Sandbox, context.CancelFunc) error) {
 	t.Helper()
 	streamIndex := 0
 	var missingStdout, missingStderr ByteRange
@@ -1501,10 +1518,7 @@ func testExecOutputGap(t *testing.T, tr Transport, method string, kind ExecEvent
 				t.Errorf("gap stdout = %+v, stderr = %+v, want %+v and %+v",
 					ev.MissingStdout, ev.MissingStderr, missingStdout, missingStderr)
 			}
-			if wantErr != nil {
-				cancel()
-			}
-			return callbackErr
+			return onGap(s, cancel)
 		case ExecEventStdout, ExecEventStderr:
 			if ev.Offset != 2 || string(ev.Data) != "x" {
 				t.Errorf("output at %d = %q, want x at offset 2", ev.Offset, ev.Data)
