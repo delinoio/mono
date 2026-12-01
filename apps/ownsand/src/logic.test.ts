@@ -226,7 +226,7 @@ describe("console configuration", () => {
     }
   });
 
-  test.each(["", "   ", "\t\n"])(
+  test.each(["", "   ", "\t\n", "\u00a0"])(
     "falls back to the default API origin for the blank value %j",
     (value) => {
       expect(
@@ -236,18 +236,23 @@ describe("console configuration", () => {
     },
   );
 
-  test("omits the rejected value from the origin error", () => {
-    expect(() =>
-      readConsoleConfig(
-        { PUBLIC_API_ORIGIN: "https://secret.example.test\\tenant\\.." },
-        { production: false },
-      ),
-    ).toThrow(
-      new Error(
-        "PUBLIC_API_ORIGIN must be an origin without a path, query or fragment",
-      ),
-    );
-  });
+  test.each([
+    [
+      "https://secret.example.test\\tenant\\..",
+      "must be an origin without a path, query or fragment",
+    ],
+    [
+      "\u00a0https://secret.example.test:\u00a0",
+      "must specify a port after the colon",
+    ],
+  ])(
+    "omits the rejected value from the origin error for %j",
+    (value, message) => {
+      expect(() =>
+        readConsoleConfig({ PUBLIC_API_ORIGIN: value }, { production: false }),
+      ).toThrow(new Error("PUBLIC_API_ORIGIN " + message));
+    },
+  );
 
   test.each([
     ["https://api.example.test", "https://api.example.test"],
@@ -257,6 +262,7 @@ describe("console configuration", () => {
     [" \thttp://[::1]:18300/ \n", "http://[::1]:18300"],
     ["HTTPS://api.example.test", "https://api.example.test"],
     ["  https://api.example.test/  ", "https://api.example.test"],
+    ["\u00a0https://api.example.test/\u00a0", "https://api.example.test"],
   ])("accepts the origin %s", (value, origin) => {
     expect(
       readConsoleConfig({ PUBLIC_API_ORIGIN: value }, { production: false })
