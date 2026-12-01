@@ -5,10 +5,13 @@
 package store
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -17,27 +20,152 @@ import (
 const enrollmentLockUmaskTestDir = "OWNSAND_ENROLLMENT_LOCK_UMASK_TEST_DIR"
 
 func TestEnrollmentLockRestrictiveUmask(t *testing.T) {
+	layouts := []string{"absent/parent", "empty", "legacy"}
 	if dir := os.Getenv(enrollmentLockUmaskTestDir); dir != "" {
 		// Change the process-wide umask only in this dedicated subprocess.
 		defer unix.Umask(unix.Umask(0o600))
-		lockEnrollment(t, openStore(t, dir))()
+		for _, layout := range layouts {
+			t.Run(layout, func(t *testing.T) {
+				checkStateLayoutUnderUmask(t, filepath.Join(dir, layout, "state"), layout == "legacy")
+			})
+		}
 		return
 	}
 	dir := t.TempDir()
+	for _, layout := range []string{"empty", "legacy"} {
+		if err := os.MkdirAll(filepath.Join(dir, layout, "state"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	legacy := filepath.Join(dir, "legacy", "state", SandboxesDir)
+	if err := os.Mkdir(legacy, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacy, "legacy.json"), []byte("{\"legacy\":true}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacyRoot := filepath.Dir(legacy)
+	t.Cleanup(func() {
+		// Make the fixture removable even if setup fails before repair.
+		if err := os.Chmod(legacyRoot, 0o700); err != nil {
+			t.Error(err)
+		}
+		if err := os.Chmod(legacy, 0o700); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := os.Chmod(legacy, 0o100); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(legacyRoot, 0o100); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestEnrollmentLockRestrictiveUmask$")
 	cmd.Env = append(os.Environ(), enrollmentLockUmaskTestDir+"="+dir)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("restrictive umask subprocess: %v\n%s", err, output)
 	}
-	s := openStore(t, dir)
-	info, err := os.Stat(s.Path(EnrollmentLockFile))
+	for _, layout := range layouts {
+		s := openStore(t, filepath.Join(dir, layout, "state"))
+		requireStatePathMode(t, s.Path(EnrollmentLockFile), 0o600)
+		lockEnrollment(t, s)()
+	}
+}
+
+func checkStateLayoutUnderUmask(t *testing.T, root string, legacy bool) {
+	t.Helper()
+	s, err := Open(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("lock mode = %04o, want 0600", info.Mode().Perm())
+	requireStatePathMode(t, root, 0o700)
+	for _, name := range stateSubdirs {
+		path := s.Path(name)
+		requireStatePathMode(t, path, 0o700)
+		if _, err := os.ReadDir(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const sandboxID = "00000000-0000-7000-8000-000000000001"
+	if err := s.SaveSandbox(sandboxID, map[string]bool{"saved": true}); err != nil {
+		t.Fatal(err)
+	}
+	requireStatePathMode(t, s.Path(SandboxesDir, sandboxID+".json"), 0o600)
+	s, err = Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var records []string
+	if err := s.LoadSandboxes(func(data []byte) error {
+		records = append(records, string(data))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"{\n  \"saved\": true\n}\n"}
+	if legacy {
+		want = append(want, "{\"legacy\":true}\n")
+		requireStatePathMode(t, s.Path(SandboxesDir, "legacy.json"), 0o600)
+	}
+	if !slices.Equal(records, want) {
+		t.Fatalf("sandbox records = %q, want %q", records, want)
 	}
 	lockEnrollment(t, s)()
+	requireStatePathMode(t, s.Path(EnrollmentLockFile), 0o600)
+}
+
+func requireStatePathMode(t *testing.T, path string, want os.FileMode) {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != want {
+		t.Fatalf("%s mode = %04o, want %04o", path, info.Mode().Perm(), want)
+	}
+}
+
+func TestStateLayoutRejectsWrongDirectoryTypes(t *testing.T) {
+	for _, relative := range []string{"state", filepath.Join("state", SandboxesDir)} {
+		t.Run(relative, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, relative)
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			target := t.TempDir()
+			if err := os.Chmod(target, 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, path); err != nil {
+				t.Fatal(err)
+			}
+			requireStateLayoutError(t, dir, path)
+			requireStatePathMode(t, target, 0o750)
+
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			data := []byte("keep existing contents")
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			requireStateLayoutError(t, dir, path)
+			requireStatePathMode(t, path, 0o600)
+			got, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(got, data) {
+				t.Fatalf("existing file = %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func requireStateLayoutError(t *testing.T, dir, path string) {
+	t.Helper()
+	s, err := Open(filepath.Join(dir, "state"))
+	if s != nil || err == nil || !strings.Contains(err.Error(), "restrict state directory "+path) {
+		t.Fatalf("Open() = %v, %v, want restriction error for %s", s, err, path)
+	}
 }
 
 func TestEnrollmentLockRepairsLegacyMode(t *testing.T) {
