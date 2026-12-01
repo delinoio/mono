@@ -3,6 +3,7 @@ import { beforeEach, describe, test, type WebFixtures } from "@e2e-dev/web";
 import { expect, type TestFixtures } from "e2e";
 import { Code } from "@connectrpc/connect";
 import { Role } from "@delino/sandrun-protos/v1/common_pb";
+import { isUuidV7 } from "sandrun-sdk";
 import {
   DELETION_RUNNER_ID,
   DELETION_SESSION_LABEL,
@@ -2301,7 +2302,7 @@ describe("audit", () => {
   const seededRows = [
     { action: "Dev session created", targetId: MOCK_IDS.queuedDev },
     { action: "Dev session created", targetId: MOCK_IDS.devSessionOther },
-    { action: "OwnSand link set", targetId: MOCK_IDS.acme },
+    { action: "OwnSand link set", targetId: MOCK_IDS.ownsandAcmeLink },
   ];
 
   test("loads each older audit event once when a new event arrives", async ({
@@ -2836,7 +2837,23 @@ describe("Dev Sessions after member removal", () => {
                 ?.querySelector("code")?.title ?? null,
           ),
         ).toBe(REMOVED_MEMBER_KEY_ID);
-        await expect(audit.getByRole("cell", "Member removed")).toBeVisible();
+        const removal = audit
+          .getByRole("row")
+          .filter({ has: screen.getByRole("cell", "Member removed") });
+        await expect(
+          removal.getByRole("cell", REMOVED_MEMBER_ID, { exact: true }),
+        ).toBeVisible();
+        const membershipId = await browser.evaluate(
+          () =>
+            Array.from(
+              document.querySelectorAll<HTMLTableRowElement>(
+                'table[aria-label="Audit events"] tbody tr',
+              ),
+            )
+              .find((row) => row.cells[1]?.textContent === "Member removed")
+              ?.cells[3]?.querySelector("code")?.title ?? "",
+        );
+        expect(isUuidV7(membershipId)).toBe(true);
         await app.screenshot("member-removal-audit");
         await screen.getByRole("link", "API keys").tap();
         await expect(
@@ -4138,7 +4155,16 @@ describe("integrations", () => {
 
     await screen.getByRole("link", "Audit events", { exact: true }).tap();
     const audit = screen.getByRole("table", "Audit events");
-    await expect(audit.getByRole("cell", "OwnSand link removed")).toBeVisible();
+    const removals = audit.getByRole("row").filter({
+      has: screen.getByRole("cell", "OwnSand link removed"),
+    });
+    await expect(removals).toHaveCount(1);
+    await expect(
+      removals.filter({
+        has: browser.locator(`code[title="${MOCK_IDS.ownsandAcmeLink}"]`),
+      }),
+    ).toBeVisible();
+    await app.screenshot("ownsand-link-removal-audit");
   });
 
   test("opens management actions for an integration on the next page", async ({

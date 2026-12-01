@@ -319,10 +319,70 @@ describe("mock invitation lifecycle", () => {
       expect(events).toHaveLength(1);
       expect(events[0]).toMatchObject({
         action: AuditAction.MEMBER_JOINED,
-        targetId: MOCK_USER,
+        actorUserId: MOCK_USER,
+        subjectUserId: MOCK_USER,
       });
     },
   );
+
+  test("audits each membership under its own ID when the same user rejoins", async () => {
+    const userId = "mock-invitee";
+    const { members, audit } = connectToMock({
+      invitationAcceptor: () => userId,
+    });
+    const org = { organizationId: MOCK_IDS.globex };
+    const join = async () => {
+      const { invitationSecret } = await members.createInvitation({
+        ...org,
+        role: Role.MEMBER,
+      });
+      const { member } = await members.acceptInvitation({ invitationSecret });
+      expect(member?.userId).toBe(userId);
+    };
+    const membershipEvents = async () =>
+      (await audit.listAuditEvents(org)).events.filter(
+        (event) => event.targetKind === AuditTargetKind.MEMBERSHIP,
+      );
+
+    await join();
+    const [firstJoin] = await membershipEvents();
+    expect(firstJoin?.targetId).not.toBe(userId);
+    expect(firstJoin?.targetId).toBeTruthy();
+    await members.updateMemberRole({ ...org, userId, role: Role.ADMIN });
+    await members.removeMember({ ...org, userId });
+    await join();
+
+    const [secondJoin] = await membershipEvents();
+    expect(secondJoin?.targetId).not.toBe(firstJoin?.targetId);
+    expect(secondJoin?.targetId).not.toBe(userId);
+    expect(secondJoin?.targetId).toBeTruthy();
+    expect(await membershipEvents()).toMatchObject([
+      {
+        action: AuditAction.MEMBER_JOINED,
+        targetId: secondJoin?.targetId,
+        actorUserId: userId,
+        subjectUserId: userId,
+      },
+      {
+        action: AuditAction.MEMBER_REMOVED,
+        targetId: firstJoin?.targetId,
+        actorUserId: MOCK_USER,
+        subjectUserId: userId,
+      },
+      {
+        action: AuditAction.MEMBER_ROLE_CHANGED,
+        targetId: firstJoin?.targetId,
+        actorUserId: MOCK_USER,
+        subjectUserId: userId,
+      },
+      {
+        action: AuditAction.MEMBER_JOINED,
+        targetId: firstJoin?.targetId,
+        actorUserId: userId,
+        subjectUserId: userId,
+      },
+    ]);
+  });
 
   test("an existing member cannot consume an eligible link", async () => {
     const { members, audit } = connectToMock();

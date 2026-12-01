@@ -208,9 +208,14 @@ const dur = (seconds: number): Duration =>
 
 type PersonalApiKey = ApiKey & { userId: string };
 
+interface MockMembership {
+  readonly membershipId: string;
+  member: Member;
+}
+
 interface OrgState {
   organization: Organization;
-  members: Member[];
+  members: MockMembership[];
   invitations: (Invitation & { secret: string })[];
   link: OwnSandLink | undefined;
   installations: GitHubInstallation[];
@@ -244,20 +249,23 @@ function isEligibleInvitation(invitation: Invitation, at: number): boolean {
   );
 }
 
-function member(
+function newMembership(
   organizationId: string,
   userId: string,
   role: Role,
   displayName: string,
   joinTime = ts(-30 * 86400),
-): Member {
-  return create(MemberSchema, {
-    organizationId,
-    userId,
-    role,
-    displayName,
-    joinTime,
-  });
+): MockMembership {
+  return {
+    membershipId: uuidV7(),
+    member: create(MemberSchema, {
+      organizationId,
+      userId,
+      role,
+      displayName,
+      joinTime,
+    }),
+  };
 }
 
 function emptyOrg(organizationId: string, name: string): OrgState {
@@ -341,15 +349,15 @@ function seed(
     maxDevSessionsPerUser: 2,
   };
   acme.members.push(
-    member(MOCK_IDS.acme, userId, Role.OWNER, "Mina Kim"),
-    member(MOCK_IDS.acme, OTHER_ADMIN, Role.ADMIN, "Ada Park"),
-    member(MOCK_IDS.acme, OTHER_MEMBER, Role.MEMBER, ""),
+    newMembership(MOCK_IDS.acme, userId, Role.OWNER, "Mina Kim"),
+    newMembership(MOCK_IDS.acme, OTHER_ADMIN, Role.ADMIN, "Ada Park"),
+    newMembership(MOCK_IDS.acme, OTHER_MEMBER, Role.MEMBER, ""),
   );
   // Fill the first page and give the console one more member to load.
   const filledLength = fillAcmeRoster ? 200 : acme.members.length;
   for (let index = acme.members.length; index < filledLength; index++) {
     acme.members.push(
-      member(
+      newMembership(
         MOCK_IDS.acme,
         `mock-user-roster-${index}`,
         Role.MEMBER,
@@ -358,7 +366,7 @@ function seed(
     );
   }
   acme.members.push(
-    member(MOCK_IDS.acme, LATER_MEMBER, Role.MEMBER, "Nora Lee"),
+    newMembership(MOCK_IDS.acme, LATER_MEMBER, Role.MEMBER, "Nora Lee"),
   );
   acme.link = create(OwnSandLinkSchema, {
     organizationId: MOCK_IDS.acme,
@@ -727,7 +735,7 @@ function seed(
       action: AuditAction.OWNSAND_LINK_SET,
       actorUserId: userId,
       targetKind: AuditTargetKind.OWNSAND_LINK,
-      targetId: MOCK_IDS.acme,
+      targetId: acme.link.ownsandLinkId,
       createTime: ts(-10 * 86400),
     }),
     create(AuditEventSchema, {
@@ -756,8 +764,8 @@ function seed(
 
   const northwind = emptyOrg(MOCK_IDS.northwind, "Northwind Labs");
   northwind.members.push(
-    member(MOCK_IDS.northwind, OTHER_ADMIN, Role.OWNER, "Ada Park"),
-    member(MOCK_IDS.northwind, userId, Role.MEMBER, "Mina Kim"),
+    newMembership(MOCK_IDS.northwind, OTHER_ADMIN, Role.OWNER, "Ada Park"),
+    newMembership(MOCK_IDS.northwind, userId, Role.MEMBER, "Mina Kim"),
   );
   northwind.link = create(OwnSandLinkSchema, {
     organizationId: MOCK_IDS.northwind,
@@ -820,7 +828,7 @@ function seed(
 
   const contoso = emptyOrg(MOCK_IDS.contoso, "Contoso");
   contoso.members.push(
-    member(MOCK_IDS.contoso, OTHER_ADMIN, Role.OWNER, "Ada Park"),
+    newMembership(MOCK_IDS.contoso, OTHER_ADMIN, Role.OWNER, "Ada Park"),
   );
   contoso.invitations.push(
     Object.assign(
@@ -841,8 +849,8 @@ function seed(
 
   const globex = emptyOrg(MOCK_IDS.globex, "Globex");
   globex.members.push(
-    member(MOCK_IDS.globex, OTHER_ADMIN, Role.OWNER, "Ada Park"),
-    member(MOCK_IDS.globex, userId, Role.ADMIN, "Mina Kim"),
+    newMembership(MOCK_IDS.globex, OTHER_ADMIN, Role.OWNER, "Ada Park"),
+    newMembership(MOCK_IDS.globex, userId, Role.ADMIN, "Mina Kim"),
   );
   orgs.set(MOCK_IDS.globex, globex);
   return { orgs, devicePools };
@@ -1012,7 +1020,7 @@ export function createMockTransport(
 
   const membership = (orgId: string): { org: OrgState; role: Role } => {
     const org = orgs.get(orgId);
-    const m = org?.members.find((x) => x.userId === userId);
+    const m = org?.members.find((x) => x.member.userId === userId)?.member;
     if (org === undefined || m === undefined) {
       throw new ConnectError("organization not found", Code.NotFound);
     }
@@ -1221,7 +1229,7 @@ export function createMockTransport(
         requireValidDisplayName(name, ORGANIZATION_NAME_LIMIT);
         const id = uuidV7();
         const org = emptyOrg(id, name);
-        org.members.push(member(id, userId, Role.OWNER, "Mina Kim"));
+        org.members.push(newMembership(id, userId, Role.OWNER, "Mina Kim"));
         orgs.set(id, org);
         audit(
           org,
@@ -1237,7 +1245,7 @@ export function createMockTransport(
       },
       listOrganizations(req) {
         const mine = [...orgs.values()].flatMap((org) => {
-          const m = org.members.find((x) => x.userId === userId);
+          const m = org.members.find((x) => x.member.userId === userId)?.member;
           return m === undefined ? [] : [withRole(org, m.role)];
         });
         const p = page(mine, req);
@@ -1252,11 +1260,14 @@ export function createMockTransport(
       transferOwnership(req) {
         const { org, role } = membership(req.organizationId);
         requireOwner(role);
-        const target = org.members.find((m) => m.userId === req.userId);
+        const target = org.members.find(
+          (m) => m.member.userId === req.userId,
+        )?.member;
         if (target === undefined || target.userId === userId)
           throw new ConnectError("not a member", Code.FailedPrecondition);
         target.role = Role.OWNER;
-        org.members.find((m) => m.userId === userId)!.role = Role.ADMIN;
+        org.members.find((m) => m.member.userId === userId)!.member.role =
+          Role.ADMIN;
         audit(
           org,
           AuditAction.OWNERSHIP_TRANSFERRED,
@@ -1380,31 +1391,31 @@ export function createMockTransport(
               x.secret === req.invitationSecret && isEligibleInvitation(x, at),
           );
           if (i === undefined) continue;
-          if (org.members.some((m) => m.userId === acceptorId))
+          if (org.members.some((m) => m.member.userId === acceptorId))
             throw new ConnectError(
               "you are already a member",
               Code.AlreadyExists,
             );
           i.state = InvitationState.ACCEPTED;
           const joinTime = timestampFromMs(at);
-          const m = member(
+          const joined = newMembership(
             org.organization.organizationId,
             acceptorId,
             i.role,
             "Mina Kim",
             joinTime,
           );
-          org.members.push(m);
+          org.members.push(joined);
           audit(
             org,
             AuditAction.MEMBER_JOINED,
             AuditTargetKind.MEMBERSHIP,
-            acceptorId,
+            joined.membershipId,
             acceptorId,
             joinTime,
             acceptorId,
           );
-          return { organization: withRole(org, i.role), member: m };
+          return { organization: withRole(org, i.role), member: joined.member };
         }
         throw new ConnectError(
           "invitation not found or no longer valid",
@@ -1414,7 +1425,7 @@ export function createMockTransport(
       listMembers(req) {
         const { org } = membership(req.organizationId);
         // A full page can be followed by an empty terminal page.
-        const { items: members, nextPageToken } = page(org.members, req, true);
+        const { items, nextPageToken } = page(org.members, req, true);
         if (
           req.organizationId === MOCK_IDS.acme &&
           req.pageToken !== "" &&
@@ -1424,14 +1435,15 @@ export function createMockTransport(
           failAcmeContinuation = false;
           throw new ConnectError("mock member page failure", Code.Internal);
         }
-        return { members, nextPageToken };
+        return { members: items.map(({ member }) => member), nextPageToken };
       },
       updateMemberRole(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
-        const m = org.members.find((x) => x.userId === req.userId);
-        if (m === undefined)
+        const target = org.members.find((x) => x.member.userId === req.userId);
+        if (target === undefined)
           throw new ConnectError("member not found", Code.NotFound);
+        const { member: m, membershipId } = target;
         if (m.role === Role.OWNER || m.userId === userId)
           throw new ConnectError(
             "cannot change this role",
@@ -1453,16 +1465,17 @@ export function createMockTransport(
           org,
           AuditAction.MEMBER_ROLE_CHANGED,
           AuditTargetKind.MEMBERSHIP,
-          m.userId,
+          membershipId,
           m.userId,
         );
         return { member: m };
       },
       removeMember(req) {
         const { org, role } = membership(req.organizationId);
-        const m = org.members.find((x) => x.userId === req.userId);
-        if (m === undefined)
+        const target = org.members.find((x) => x.member.userId === req.userId);
+        if (target === undefined)
           throw new ConnectError("member not found", Code.NotFound);
+        const { member: m, membershipId } = target;
         if (m.role === Role.OWNER)
           throw new ConnectError(
             "the owner cannot leave or be removed",
@@ -1470,7 +1483,7 @@ export function createMockTransport(
           );
         if (m.userId !== userId) requireAdmin(role);
         revokeInvitationsByCreator(org, m.userId);
-        org.members = org.members.filter((x) => x.userId !== req.userId);
+        org.members = org.members.filter((x) => x.member.userId !== req.userId);
         for (const key of org.apiKeys) {
           if (key.userId === m.userId) revokePersonalKey(org, key);
         }
@@ -1491,7 +1504,7 @@ export function createMockTransport(
           org,
           AuditAction.MEMBER_REMOVED,
           AuditTargetKind.MEMBERSHIP,
-          m.userId,
+          membershipId,
           m.userId,
         );
         return {};
@@ -1562,7 +1575,7 @@ export function createMockTransport(
           org,
           AuditAction.OWNSAND_LINK_SET,
           AuditTargetKind.OWNSAND_LINK,
-          req.organizationId,
+          org.link.ownsandLinkId,
         );
         return { link: org.link };
       },
@@ -1576,6 +1589,7 @@ export function createMockTransport(
         requireExpectedOwnSandLink(req.expectedOwnsandLinkId, org.link);
         if (org.link === undefined)
           throw new ConnectError("OwnSand link not found", Code.NotFound);
+        const { ownsandLinkId } = org.link;
         const requestsOnNewlyDeletedRunners = new Set<string>();
         for (const runner of org.runners) {
           if (TERMINAL_RUNNER_STATES.has(runner.state)) continue;
@@ -1629,7 +1643,7 @@ export function createMockTransport(
           org,
           AuditAction.OWNSAND_LINK_REMOVED,
           AuditTargetKind.OWNSAND_LINK,
-          req.organizationId,
+          ownsandLinkId,
         );
         return {};
       },
@@ -1670,7 +1684,7 @@ export function createMockTransport(
           if (issued.organizationId !== req.organizationId) {
             const issuerRole = orgs
               .get(issued.organizationId)
-              ?.members.find((member) => member.userId === userId)?.role;
+              ?.members.find((x) => x.member.userId === userId)?.member.role;
             if (can(issuerRole, Permission.ManageIntegrations)) {
               throw new ConnectError(
                 invalidState,
