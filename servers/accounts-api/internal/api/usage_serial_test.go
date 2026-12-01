@@ -327,6 +327,88 @@ func TestFirstLinkTimeFollowsCommittedUnattributedReport(t *testing.T) {
 	}
 }
 
+func TestLinkRenameAuditTimeFollowsConcurrentCreation(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	f := newFixture(t, env)
+	org := newOrg(t)
+
+	// Keep the holder off the application pool so both requests can reach
+	// PostgreSQL even when the pool has only two connections.
+	setupCtx, cancelSetup := context.WithTimeout(t.Context(), usageFixtureTimeout)
+	defer cancelSetup()
+	holder, err := pgx.ConnectConfig(setupCtx, env.DB.Pool.Config().ConnConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeLockObserver(holder) })
+	tx, err := holder.Begin(setupCtx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rollbackLockHolder(t, tx) })
+	if err := billing.LockOrganization(setupCtx, tx, "ownsand", org); err != nil {
+		t.Fatal(err)
+	}
+
+	rpcCtx, cancelRPC := context.WithTimeout(t.Context(), time.Minute)
+	defer cancelRPC()
+	callLink := func(name string) error {
+		_, err := env.Service().LinkOrganization(rpcCtx, connect.NewRequest(&accountsv1.LinkOrganizationRequest{
+			Service: ownsand, OrganizationId: org, BillingAccountId: f.AccountID, UserId: f.Owner.ID, OrganizationName: name,
+		}))
+		return err
+	}
+	created := make(chan error, 1)
+	go func() { created <- callLink("Original") }()
+	waitAdvisoryWaiters(t, env, 1) // creation holds the account lock and waits for the organization lock
+	renamed := make(chan error, 1)
+	go func() { renamed <- callLink("Renamed") }()
+	waitRowLockWaiters(t, env, 1) // rename waits for creation to release the account lock
+	env.Clock.Advance(time.Minute)
+	releaseCtx, cancelRelease := context.WithTimeout(t.Context(), usageFixtureTimeout)
+	defer cancelRelease()
+	if err := tx.Commit(releaseCtx); err != nil {
+		t.Fatal(err)
+	}
+	waitLink(t, created, false)
+	waitLink(t, renamed, false)
+	if err := callLink("Renamed"); err != nil {
+		t.Fatalf("repeat LinkOrganization: %v", err)
+	}
+
+	var name string
+	var linkTime time.Time
+	if err := env.DB.Pool.QueryRow(rpcCtx, `SELECT organization_name, link_time FROM organization_links
+		WHERE service = 'ownsand' AND organization_id = $1 AND unlink_time IS NULL`, org).Scan(&name, &linkTime); err != nil {
+		t.Fatal(err)
+	}
+	if name != "Renamed" {
+		t.Errorf("organization_name = %q, want Renamed", name)
+	}
+
+	rows, err := env.DB.Pool.Query(rpcCtx, `SELECT kind, create_time FROM billing_audit_events
+		WHERE billing_account_id = $1 AND kind IN ('organization_linked', 'organization_link_renamed')
+		ORDER BY create_time, audit_event_id`, f.AccountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type auditEvent struct {
+		Kind string
+		Time time.Time
+	}
+	events, err := pgx.CollectRows(rows, pgx.RowToStructByPos[auditEvent])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 2 || events[0].Kind != "organization_linked" || events[1].Kind != "organization_link_renamed" {
+		t.Fatalf("link audit events = %+v, want creation followed by one rename", events)
+	}
+	if !events[0].Time.Equal(linkTime) {
+		t.Errorf("create audit time = %s, want link_time %s", events[0].Time, linkTime)
+	}
+}
+
 // TestFirstLinkStartsInsideWindowOfEarlyUnattributedReport pauses an
 // unattributed report of a window that ends 30 seconds after the server time
 // (a window may end up to 1 minute ahead) after it holds the organization

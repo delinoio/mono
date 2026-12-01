@@ -265,7 +265,6 @@ func (h *UsageHandler) LinkOrganization(ctx context.Context, req *connect.Reques
 	if _, err := h.usageClient(ctx, m.GetService()); err != nil {
 		return nil, err
 	}
-	now := h.timestamp()
 	var account billingAccount
 	var status billing.OrganizationStatus
 	var created bool
@@ -278,7 +277,7 @@ func (h *UsageHandler) LinkOrganization(ctx context.Context, req *connect.Reques
 		if err := require(account, PermissionManage); err != nil {
 			return err
 		}
-		created, err = h.link(ctx, tx, audit, service, orgID, accountID, userID, name, now)
+		created, err = h.link(ctx, tx, audit, service, orgID, accountID, userID, name)
 		if err != nil {
 			return err
 		}
@@ -311,10 +310,9 @@ func (h *UsageHandler) LinkOrganization(ctx context.Context, req *connect.Reques
 
 // link creates the link of the organization to the billing account, which
 // tx holds locked, or changes the name of an existing link to it. A link to
-// another billing account is already_exists. now is the time of a rename; a
-// new link takes its time after it holds the organization lock. The bool
-// reports whether link inserted a new row.
-func (h *UsageHandler) link(ctx context.Context, tx pgx.Tx, audit *auditLog, service, orgID, accountID, userID, name string, now time.Time) (bool, error) {
+// another billing account is already_exists. The bool reports whether link
+// inserted a new row.
+func (h *UsageHandler) link(ctx context.Context, tx pgx.Tx, audit *auditLog, service, orgID, accountID, userID, name string) (bool, error) {
 	var linkID, linkedAccount, oldName string
 	err := tx.QueryRow(ctx, `SELECT organization_link_id::text, billing_account_id::text, organization_name
 		FROM organization_links WHERE service = $1 AND organization_id = $2 AND unlink_time IS NULL FOR UPDATE`,
@@ -326,6 +324,7 @@ func (h *UsageHandler) link(ctx context.Context, tx pgx.Tx, audit *auditLog, ser
 		if oldName == name {
 			return false, nil
 		}
+		now := h.timestamp()
 		if _, err := tx.Exec(ctx, `UPDATE organization_links SET organization_name = $2 WHERE organization_link_id = $1`,
 			linkID, name); err != nil {
 			return false, err
@@ -346,18 +345,16 @@ func (h *UsageHandler) link(ctx context.Context, tx pgx.Tx, audit *auditLog, ser
 	if err := billing.LockOrganization(ctx, tx, service, orgID); err != nil {
 		return false, err
 	}
-	// A new link takes effect when it holds both locks: read the clock
-	// again, because the caller read it before it waited for the billing
-	// account lock and for the organization lock. The locks order this
-	// transaction after a report that committed as unattributed while it
-	// waited; they do not order the clock against the end of that report's
-	// window, which may be up to maxWindowEndAheadOfServer after the server
+	// Read the clock for the new link after it holds both locks. The locks
+	// order this transaction after a report that committed as unattributed
+	// while it waited. The locks do not order the clock against that report's
+	// window end, which may be up to maxWindowEndAheadOfServer after the server
 	// time. The link time can therefore still be before the window end, and
 	// the stored unattributed result stands (a retry replays it and charges
 	// nothing to this link). A link whose time is at or after the window end
 	// (link_time < window end is false) does not overlap the half-open
 	// window. The audit event of the link uses the same time.
-	now = h.timestamp()
+	now := h.timestamp()
 	if _, err := tx.Exec(ctx, `INSERT INTO organization_links (organization_link_id, service, organization_id,
 			billing_account_id, organization_name, link_time) VALUES ($1, $2, $3, $4, $5, $6)`,
 		linkID, service, orgID, accountID, name, now); err != nil {
