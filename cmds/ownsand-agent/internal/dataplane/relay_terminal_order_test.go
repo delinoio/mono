@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/ops"
 	"github.com/delinoio/mono/go/ownsand/datapath"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -158,6 +159,75 @@ func TestRelayTerminalFollowsQueuedFrames(t *testing.T) {
 				if terminal.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
 					t.Fatalf("last frame %v, want dispatcher error", terminal)
 				}
+			}
+		})
+	}
+}
+
+func TestRelayFileGrantCompletion(t *testing.T) {
+	t.Parallel()
+	read := ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_READ_FILE
+	write := ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_WRITE_FILE
+	for _, tc := range []struct {
+		name       string
+		kind       ownsandv1.RelayOperationKind
+		outcome    ops.Outcome
+		closeFirst bool
+		replace    bool
+		release    bool
+	}{
+		{name: "read outcome first", kind: read, outcome: ops.Outcome{Finished: true}, release: true},
+		{name: "read close first", kind: read, outcome: ops.Outcome{Finished: true}, closeFirst: true, release: true},
+		{name: "final write outcome first", kind: write, outcome: ops.Outcome{Finished: true}, release: true},
+		{name: "final write close first", kind: write, outcome: ops.Outcome{Finished: true}, closeFirst: true, release: true},
+		{name: "intermediate write", kind: write, closeFirst: true},
+		{name: "late terminal error", kind: read, outcome: ops.Outcome{Terminal: true}, closeFirst: true},
+		{name: "superseded grant", kind: read, outcome: ops.Outcome{Finished: true}, closeFirst: true, replace: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRevokeFixture(t, 2)
+			g, streams := f.grant(time.Hour, time.Now(), 1, 2)
+			g.kind = tc.kind
+			window := f.r.limits.StreamReceiveWindow
+			f.c.credit = 2 * window
+			f.r.wake = make(chan struct{}, 1)
+			closeFirstStream := func() { f.r.onFrame(f.c, closeFrame(1)) }
+			if tc.closeFirst {
+				closeFirstStream()
+				<-f.r.wake
+			}
+			// Use the same map key to require identity, not just presence.
+			if tc.replace {
+				replacement := *g
+				replacement.streams = nil
+				replacement.idleSince = time.Now()
+				f.r.grants[g.id] = &replacement
+			}
+			f.r.finishStream(streams[0], &tc.outcome, nil)
+			if !tc.closeFirst {
+				closeFirstStream()
+			}
+			if g.done != tc.release {
+				t.Fatalf("grant completed = %t, want %t", g.done, tc.release)
+			}
+			if pending := len(f.r.wake) > 0; pending != tc.release {
+				t.Fatalf("sweep requested = %t, want %t", pending, tc.release)
+			}
+			if f.c.credit != window || f.c.streams[1] != nil || streams[0].ctx.Err() != context.Canceled {
+				t.Fatalf("first stream teardown left credit %d and context error %v", f.c.credit, streams[0].ctx.Err())
+			}
+			f.r.sweep(time.Now())
+			ch := g.ch.(*fakeChannel)
+			if ch.released(g.id) {
+				t.Fatal("grant released before its last stream closed")
+			}
+			f.r.onFrame(f.c, closeFrame(2))
+			f.r.sweep(time.Now())
+			if released := ch.released(g.id); released != tc.release {
+				t.Fatalf("grant released = %t, want %t", released, tc.release)
+			}
+			if f.c.credit != 0 || len(f.c.out) != 0 {
+				t.Fatalf("finished streams left credit %d and %d outbound frames", f.c.credit, len(f.c.out))
 			}
 		})
 	}
