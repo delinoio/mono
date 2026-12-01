@@ -4,11 +4,13 @@ package api_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -146,19 +148,17 @@ func TestStateReportMatchesSnapshotIDsByValue(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	snapshotDevice := func(id string) (device *string, found bool) {
-		rows, err := f.env.DB.Pool.Query(ctx, "SELECT device_id::text FROM snapshots WHERE snapshot_id = $1", id)
+	snapshotDevice := func(id string) (*string, bool) {
+		t.Helper()
+		var device *string
+		err := f.env.DB.Pool.QueryRow(ctx, "SELECT device_id::text FROM snapshots WHERE snapshot_id = $1", id).Scan(&device)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, false
+		}
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("read device for snapshot %s: %v", id, err)
 		}
-		defer rows.Close()
-		for rows.Next() {
-			found = true
-			if err := rows.Scan(&device); err != nil {
-				t.Fatal(err)
-			}
-		}
-		return device, found
+		return device, true
 	}
 	if d, ok := snapshotDevice(exported); !ok || d == nil || *d != f.dev.ID {
 		t.Fatalf("the exported snapshot lost its device: found=%v device=%v", ok, d)
