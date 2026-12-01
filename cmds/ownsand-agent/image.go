@@ -81,7 +81,7 @@ func imageBuild(cfg config.Config, f imageBuildFlags, stdout, stderr io.Writer, 
 		return exitError
 	}
 	defer unlock()
-	st, err = store.Open(cfg.StateDir)
+	st, err = store.Open(st.Dir())
 	if err != nil {
 		fmt.Fprintln(stderr, "ownsand-agent:", err)
 		return exitError

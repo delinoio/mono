@@ -98,31 +98,39 @@ var stateSubdirs = [...]string{SandboxesDir, SnapshotsDir, VMsDir, ImagesDir, Up
 
 // Store is the agent state directory. It is safe for concurrent use.
 type Store struct {
-	dir string
-	mu  sync.Mutex
+	dir        string
+	unresolved bool
+	mu         sync.Mutex
 }
 
-// OpenForRead returns a store for read operations without accessing the
-// filesystem. Each read reports errors for its own path.
+// OpenForRead returns a store without creating the state layout. Each read
+// reports errors for its own path, including when the root cannot be resolved.
 func OpenForRead(dir string) (*Store, error) {
 	if dir == "" {
 		return nil, errors.New("store: state directory is required")
 	}
-	return &Store{dir: dir}, nil
+	resolved, err := resolveStateDir(dir)
+	if err != nil {
+		return &Store{dir: dir, unresolved: true}, nil
+	}
+	return &Store{dir: resolved}, nil
 }
 
 // Open creates the state directory and its subdirectories and restricts the
 // directory to the service account: mode 0700 on Linux and macOS, and a
 // protected ACL for SYSTEM and Administrators on Windows.
 func Open(dir string) (*Store, error) {
-	s, err := OpenForRead(dir)
+	if dir == "" {
+		return nil, errors.New("store: state directory is required")
+	}
+	resolved, err := resolveStateDir(dir)
 	if err != nil {
+		return nil, fmt.Errorf("store: resolve state directory %s: %w", dir, err)
+	}
+	if err := prepareStateLayout(resolved); err != nil {
 		return nil, err
 	}
-	if err := prepareStateLayout(dir); err != nil {
-		return nil, err
-	}
-	return s, nil
+	return &Store{dir: resolved}, nil
 }
 
 // Dir returns the state directory.
@@ -130,6 +138,13 @@ func (s *Store) Dir() string { return s.dir }
 
 // Path returns a path inside the state directory.
 func (s *Store) Path(elem ...string) string {
+	if s.unresolved {
+		// Keep the original traversal so the filesystem reports its error.
+		if suffix := filepath.Join(elem...); suffix != "" {
+			return s.dir + string(filepath.Separator) + suffix
+		}
+		return s.dir
+	}
 	return filepath.Join(append([]string{s.dir}, elem...)...)
 }
 

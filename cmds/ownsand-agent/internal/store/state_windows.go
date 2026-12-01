@@ -17,6 +17,8 @@ import (
 
 const stateRootSDDL = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
 
+func resolveStateDir(dir string) (string, error) { return dir, nil }
+
 // PrepareDir creates and verifies the root before the service opens its log.
 func PrepareDir(dir string) error {
 	root, _, err := prepareWindowsRoot(dir, true)

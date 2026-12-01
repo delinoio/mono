@@ -20,7 +20,11 @@ func PrepareDir(dir string) error {
 	if dir == "" {
 		return errors.New("store: state directory is required")
 	}
-	return makeStateRoot(filepath.Clean(dir), true)
+	resolved, err := resolveStateDir(dir)
+	if err != nil {
+		return fmt.Errorf("store: resolve state directory %s: %w", dir, err)
+	}
+	return makeStateRoot(resolved, true)
 }
 
 // Make each missing ancestor usable before trying to create its child.
@@ -42,9 +46,8 @@ func makeStateRoot(dir string, restrictExisting bool) error {
 	return restrictStateDir(unix.AT_FDCWD, dir, dir)
 }
 
-func prepareStateLayout(dir string) error {
-	root := filepath.Clean(dir)
-	if err := PrepareDir(root); err != nil {
+func prepareStateLayout(root string) error {
+	if err := makeStateRoot(root, true); err != nil {
 		return err
 	}
 	fd, err := unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)

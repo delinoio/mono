@@ -6,6 +6,7 @@ package store
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -157,6 +158,42 @@ func TestStateLayoutRejectsWrongDirectoryTypes(t *testing.T) {
 				t.Fatalf("existing file = %q, %v", got, err)
 			}
 		})
+	}
+}
+
+func TestOpenForReadDefersStatePathErrors(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("absent-target", filepath.Join(root, "dangling")); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path    string
+		readErr error
+		openErr error
+	}{
+		{"file/../state", unix.ENOTDIR, unix.ENOTDIR},
+		{"missing/../state", ErrNotFound, os.ErrNotExist},
+		{"dangling/state", ErrNotFound, os.ErrNotExist},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			configured := root + "/" + tc.path
+			s, err := OpenForRead(configured)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.LoadIdentity(); !errors.Is(err, tc.readErr) {
+				t.Fatalf("LoadIdentity error = %v, want %v", err, tc.readErr)
+			}
+			if _, err := Open(configured); !errors.Is(err, tc.openErr) {
+				t.Fatalf("Open error = %v, want %v", err, tc.openErr)
+			}
+		})
+	}
+	if _, err := os.Lstat(filepath.Join(root, "state")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("lexical state: %v, want missing path", err)
 	}
 }
 
