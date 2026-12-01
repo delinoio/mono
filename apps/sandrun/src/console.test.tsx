@@ -653,7 +653,7 @@ describe("organizations", () => {
     expect(input.getAttribute("autocapitalize")).toBe("off");
     expect(input.getAttribute("autocorrect")).toBe("off");
     expect(input.getAttribute("spellcheck")).toBe("false");
-    expect(document.activeElement).not.toBe(input);
+    expect(document.activeElement).toBe(input);
     expect(toggle.getAttribute("type")).toBe("button");
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
 

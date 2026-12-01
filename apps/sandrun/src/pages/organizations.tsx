@@ -102,6 +102,7 @@ export function OrganizationsPage() {
               }}
               error={linkError && t(linkError)}
               autoComplete="off"
+              autoFocus
             />
             <Button type="submit" variant={ButtonVariant.Secondary}>
               {t("organizations.join.continue")}

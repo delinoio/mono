@@ -680,7 +680,9 @@ describe("organization creation", () => {
     await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
     await screen.getByRole("button", "Create organization").tap();
     const dialog = screen.getByRole("dialog", "Create an organization");
-    await dialog.getByLabel("Organization name").fill(name);
+    const nameInput = dialog.getByLabel("Organization name");
+    await expect(nameInput).toBeFocused();
+    await nameInput.fill(name);
     await dialog.getByRole("button", "Create").tap();
 
     await expect
@@ -6994,6 +6996,7 @@ describe("invitations", () => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
     await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
+    await app.open("/");
     const input = screen.getByLabel("Invitation link or secret");
     const toggle = screen.getByRole("button", "Show invitation");
     const maskedInput = browser.locator('main form input[type="password"]');
@@ -7001,7 +7004,7 @@ describe("invitations", () => {
     await expect(maskedInput).toBeVisible();
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
 
-    await input.tap();
+    await expect(input).toBeFocused();
     await browser.keyboard.type("not a valid secret");
     await toggle.tap();
     await expect(revealedInput).toBeVisible();
