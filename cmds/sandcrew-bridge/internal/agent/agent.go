@@ -438,6 +438,10 @@ func (a *ACPAgent) Prompt(ctx context.Context, text string, sent func(), complet
 			complete("", err)
 			return
 		}
+		if resp.StopReason == "" {
+			complete("", errors.New("agent: session/prompt result has no stop reason"))
+			return
+		}
 		complete(resp.StopReason, nil)
 	}()
 }

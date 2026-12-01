@@ -25,6 +25,8 @@ import (
 //   - "permission": asks for permission and ends the turn after the answer.
 //   - "block": ends the turn with cancelled after session/cancel.
 //   - "wait": ends the turn with end_turn after release is closed.
+//   - "null result", "missing stop reason", "null stop reason", "empty stop reason", and
+//     "valid stop reason": answer with the corresponding prompt result.
 //   - "close stdin": closes stdin after release, then requests permission.
 //   - "close stdout": closes stdout after release and keeps running.
 //   - "exit": sends a final update and ends the process with exit code 7.
@@ -340,6 +342,16 @@ func (f *fakeAgent) handle(m rpc) {
 
 func (f *fakeAgent) prompt(id json.RawMessage, text string) {
 	switch text {
+	case "null result":
+		f.reply(id, nil)
+	case "missing stop reason":
+		f.reply(id, map[string]any{})
+	case "null stop reason":
+		f.reply(id, map[string]any{"stopReason": nil})
+	case "empty stop reason":
+		f.reply(id, map[string]any{"stopReason": ""})
+	case "valid stop reason":
+		f.reply(id, map[string]any{"stopReason": "end_turn"})
 	case "all-updates":
 		f.update(map[string]any{"sessionUpdate": "user_message_chunk", "content": map[string]any{"type": "text", "text": "replayed"}})
 		f.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "hello"}})

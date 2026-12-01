@@ -571,6 +571,52 @@ func TestNormalizesEveryUpdateKind(t *testing.T) {
 	h.checkLog()
 }
 
+func TestPromptResultRequiresStopReason(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		prompt string
+		reason sandcrewv1.StopReason
+	}{
+		{"null result", sandcrewv1.StopReason_STOP_REASON_UNSPECIFIED},
+		{"missing stop reason", sandcrewv1.StopReason_STOP_REASON_UNSPECIFIED},
+		{"null stop reason", sandcrewv1.StopReason_STOP_REASON_UNSPECIFIED},
+		{"empty stop reason", sandcrewv1.StopReason_STOP_REASON_UNSPECIFIED},
+		{"valid stop reason", sandcrewv1.StopReason_STOP_REASON_END_TURN},
+	} {
+		t.Run(tc.prompt, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHarness(t)
+			h.run()
+			idle := h.waitIdle()
+			h.write(prompt(tc.prompt))
+			working := h.waitState(idle+1, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
+			end := h.waitKind(working+1, "turn_ended")
+			nextIdle := h.waitState(end+1, sandcrewv1.AgentActivity_AGENT_ACTIVITY_IDLE)
+			events := h.events()
+			want := []string{"turn_ended", "session_state"}
+			if tc.reason == sandcrewv1.StopReason_STOP_REASON_UNSPECIFIED {
+				want = append([]string{"bridge_error"}, want...)
+			}
+			if got := kinds(events[working+1 : nextIdle+1]); !slices.Equal(got, want) {
+				t.Fatalf("events after WORKING = %v, want %v", got, want)
+			}
+			if tc.reason == sandcrewv1.StopReason_STOP_REASON_UNSPECIFIED {
+				diagnostic := events[working+1].GetBridgeError()
+				if diagnostic.GetKind() != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR ||
+					diagnostic.GetMessage() != "session/prompt failed: the request failed" {
+					t.Fatalf("unexpected bridge error: %v", diagnostic)
+				}
+			}
+			if got := events[end].GetTurnEnded().GetStopReason(); got != tc.reason {
+				t.Fatalf("stop reason = %s, want %s", got, tc.reason)
+			}
+			h.checkLog()
+		})
+	}
+}
+
 func TestPromptDuringTurnIsQueued(t *testing.T) {
 	h := newHarness(t)
 	h.run()
