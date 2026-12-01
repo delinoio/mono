@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -271,6 +272,144 @@ func TestStalledAuthenticationBacksOffAndRetries(t *testing.T) {
 		t.Fatalf("the agent stopped: %v", err)
 	default:
 	}
+}
+
+type reconnectAttempt struct {
+	name            string
+	authDelay       time.Duration
+	authFailed      bool
+	responseDelay   time.Duration
+	channelUptime   time.Duration
+	noResponse      bool
+	wantBackoffStep time.Duration
+}
+
+type reconnectControl struct {
+	started  chan time.Time
+	attempts []reconnectAttempt
+	attempt  reconnectAttempt
+}
+
+func (c *reconnectControl) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
+	return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+		switch req.Spec().Procedure {
+		case ownsandv1connect.AgentServiceCreateChallengeProcedure:
+			select {
+			case c.started <- time.Now():
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			if len(c.attempts) == 0 {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			c.attempt, c.attempts = c.attempts[0], c.attempts[1:]
+			return connect.NewResponse(&ownsandv1.CreateChallengeResponse{Nonce: []byte("nonce")}), nil
+		case ownsandv1connect.AgentServiceAuthenticateProcedure:
+			time.Sleep(c.attempt.authDelay)
+			if c.attempt.authFailed {
+				return nil, connect.NewError(connect.CodeUnavailable, errors.New("authentication failed"))
+			}
+			return connect.NewResponse(&ownsandv1.AuthenticateResponse{Result: &ownsandv1.AuthenticateResponse_Session{
+				Session: &ownsandv1.DeviceSession{DeviceSessionCredential: "test-session"},
+			}}), nil
+		default:
+			return next(ctx, req)
+		}
+	}
+}
+
+func (c *reconnectControl) WrapStreamingClient(next connect.StreamingClientFunc) connect.StreamingClientFunc {
+	return func(ctx context.Context, spec connect.Spec) connect.StreamingClientConn {
+		return &reconnectStream{StreamingClientConn: next(ctx, spec), attempt: c.attempt}
+	}
+}
+
+func (*reconnectControl) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
+	return next
+}
+
+type reconnectStream struct {
+	connect.StreamingClientConn
+	attempt reconnectAttempt
+	replied bool
+}
+
+func (*reconnectStream) Send(any) error      { return nil }
+func (*reconnectStream) CloseRequest() error { return nil }
+
+func (s *reconnectStream) Receive(dst any) error {
+	if !s.replied {
+		time.Sleep(s.attempt.responseDelay)
+		if s.attempt.noResponse {
+			return io.EOF
+		}
+		dst.(*ownsandv1.ChannelResponse).Envelope = &ownsandv1.AgentEnvelope{
+			Message: &ownsandv1.AgentEnvelope_Configuration{Configuration: &ownsandv1.AgentConfiguration{}},
+		}
+		s.replied = true
+		return nil
+	}
+	time.Sleep(s.attempt.channelUptime)
+	return io.EOF
+}
+
+const reconnectTeardownTime = 30 * time.Second
+
+type slowReconnectTeardown struct{ NoDataPath }
+
+func (slowReconnectTeardown) ChannelLost(Channel) { time.Sleep(reconnectTeardownTime) }
+
+func TestChannelReconnectBackoffUsesEstablishedUptime(t *testing.T) {
+	t.Parallel()
+	attempts := []reconnectAttempt{
+		{name: "first authentication failure", authFailed: true, wantBackoffStep: time.Second},
+		{name: "slow authentication and short channel", authDelay: 25 * time.Second, channelUptime: 40 * time.Second, wantBackoffStep: 2 * time.Second},
+		{name: "exactly one minute", channelUptime: time.Minute, wantBackoffStep: 4 * time.Second},
+		{name: "late first response and short channel", responseDelay: 30 * time.Second, channelUptime: 40 * time.Second, wantBackoffStep: 8 * time.Second},
+		{name: "more than one minute", channelUptime: time.Minute + time.Nanosecond, wantBackoffStep: time.Second},
+		{name: "stream failed before first response", responseDelay: 65 * time.Second, noResponse: true, wantBackoffStep: 2 * time.Second},
+		{name: "slow authentication failure", authDelay: 65 * time.Second, authFailed: true, wantBackoffStep: 4 * time.Second},
+	}
+	cp := testcp.New(t)
+	st, id := enrollDevice(t, cp)
+	synctest.Test(t, func(t *testing.T) {
+		control := &reconnectControl{started: make(chan time.Time), attempts: attempts}
+		a := newAgent(t, cp, st, id, func(o *Options) {
+			o.Control.Agent = ownsandv1connect.NewAgentServiceClient(o.Control.HTTP, o.Control.APIURL, connect.WithInterceptors(control))
+			o.Control.AuthTimeout = 2 * time.Minute
+			o.BackoffMin, o.BackoffMax = time.Second, 30*time.Second
+			o.HeartbeatInterval = time.Hour
+			o.NewDataPath = func(*Agent) DataPath { return slowReconnectTeardown{} }
+		})
+		defer a.shutdown()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			a.channelLoop(ctx)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+
+		started := <-control.started
+		for _, attempt := range attempts {
+			next := <-control.started
+			delay := next.Sub(started) - attempt.authDelay - attempt.responseDelay - attempt.channelUptime
+			if !attempt.authFailed {
+				delay -= reconnectTeardownTime
+			}
+			minDelay := attempt.wantBackoffStep - attempt.wantBackoffStep/5
+			if delay < minDelay || delay > attempt.wantBackoffStep {
+				t.Errorf("%s: reconnect delay = %v, want %v to %v", attempt.name, delay, minDelay, attempt.wantBackoffStep)
+			}
+			started = next
+		}
+		// The last challenge blocks until canceled. Shutdown must not retry it.
+	})
 }
 
 // newURLRequestAgent builds an agent with a live channel connection and no

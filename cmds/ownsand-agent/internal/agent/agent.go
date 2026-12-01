@@ -281,8 +281,7 @@ func (a *Agent) shutdown() {
 func (a *Agent) channelLoop(ctx context.Context) {
 	b := backoff.Backoff{Min: a.opts.BackoffMin, Max: a.opts.BackoffMax}
 	for {
-		started := time.Now()
-		err := a.runChannel(ctx)
+		uptime, err := a.runChannel(ctx)
 		select {
 		case <-a.removal:
 			return
@@ -290,7 +289,7 @@ func (a *Agent) channelLoop(ctx context.Context) {
 			return
 		default:
 		}
-		if time.Since(started) > time.Minute {
+		if uptime > time.Minute {
 			b.Reset()
 		}
 		delay := b.Next()
