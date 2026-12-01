@@ -7,9 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,6 +27,7 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/cursor"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/cursor/cursorfake"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/jobs"
@@ -71,7 +75,9 @@ func startCursorWorldRelisting(t *testing.T, guest sandrunv1.GuestOs, timing age
 // options. It sets the Cursor API origin to the fake.
 func startCursorWorldWithOptions(t *testing.T, guest sandrunv1.GuestOs, layerOpts layers.Options, fake *cursorfake.Fake, opts ...testenv.Option) *cursorWorld {
 	t.Helper()
-	layerOpts.Cursor.BaseURL = fake.Server.URL
+	if layerOpts.Cursor.BaseURL == "" {
+		layerOpts.Cursor.BaseURL = fake.Server.URL
+	}
 	w := newAgentWorld(t, layerOpts, opts...)
 	cw := &cursorWorld{agentWorld: w, cursor: fake}
 	cw.integrationID = w.createIntegration(t, &sandrunv1.CreateAgentIntegrationRequest{
@@ -85,6 +91,90 @@ func startCursorWorldWithOptions(t *testing.T, guest sandrunv1.GuestOs, layerOpt
 	}
 	cw.profileID = w.createProfile(t, p)
 	return cw
+}
+
+func TestCursorClaimExpiryDoesNotBlockDispatch(t *testing.T) {
+	t.Parallel()
+	fake := cursorfake.New(t, cursorKey, "sandrun-pool")
+	releaseStarted, finishRelease := make(chan struct{}), make(chan struct{})
+	unblockRelease := sync.OnceFunc(func() { close(finishRelease) })
+	defer unblockRelease()
+	var blocked atomic.Bool
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/fail") && blocked.CompareAndSwap(false, true) {
+			close(releaseStarted)
+			select {
+			case <-finishRelease:
+				http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+			case <-r.Context().Done():
+			}
+			return
+		}
+		fake.Server.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(func() {
+		fake.DropStreams()
+		vendor.Close()
+	})
+	w := startCursorWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX,
+		layers.Options{Cursor: cursor.Options{BaseURL: vendor.URL, RelistInterval: time.Hour}}, fake)
+	eventually(t, "the Cursor stream", func() bool { return fake.Streams() == 1 })
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("no capacity"))
+	})
+
+	other := &workWorld{
+		world: &world{env: w.env, fake: w.fake, l: w.l, org: w.env.NewOrg("bob")},
+		osOrg: api.NewID(),
+	}
+	other.fake.AddOrg(other.osOrg, ownsandKey('b'))
+	if _, err := other.setLink(other.org.Admin, other.osOrg, ownsandKey('b')); err != nil {
+		t.Fatal(err)
+	}
+	profileID := other.createProfile(t, devProfileProto("linux-dev", 0, 0))
+
+	keys := []string{"bc-blocked-expiry-one", "bc-blocked-expiry-two"}
+	requestIDs := make([]string, 0, len(keys))
+	for _, key := range keys {
+		fake.AddRequest(key, true)
+		req := w.requestBySource(t, key)
+		if _, held := fake.Claim(key); !held || req.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+			t.Fatalf("expected a held claim and queued request, got %v", req)
+		}
+		requestIDs = append(requestIDs, req.GetRequestId())
+	}
+
+	w.env.Clock.Advance(time.Hour)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	select {
+	case <-releaseStarted:
+	case <-ctx.Done():
+		t.Fatal("the vendor did not receive a release attempt")
+	}
+
+	session := other.createSession(t, w.env.User(other.org.Owner), profileID)
+	for _, id := range requestIDs {
+		assertQueueExpiry(t, w.waitRequest(t, id, sandrunv1.RequestState_REQUEST_STATE_EXPIRED))
+	}
+	other.waitState(t, session.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+	for _, id := range requestIDs {
+		claim, err := w.l.Agents.Claim(t.Context(), id)
+		if err != nil || claim.State != agent.ClaimHeld {
+			t.Fatalf("claim %s while the first release is blocked = %v, %v, want held", id, claim, err)
+		}
+	}
+	t.Log("Both requests expired and the other organization started a dev session while Cursor held the first release response.")
+
+	unblockRelease()
+	for i, id := range requestIDs {
+		eventually(t, "the expired claim to settle", func() bool {
+			claim, err := w.l.Agents.Claim(t.Context(), id)
+			message, ok := fake.Failed(keys[i])
+			return err == nil && claim.State == agent.ClaimReleased && ok && strings.Contains(message, "maximum queue wait")
+		})
+	}
+	t.Log("After the first release returned HTTP 503, the poller settled both claims, including the retry.")
 }
 
 func TestCursorColdReservationReleasesExpiredClaim(t *testing.T) {

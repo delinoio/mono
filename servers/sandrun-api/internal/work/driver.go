@@ -905,6 +905,7 @@ func (e *Engine) startFailed(ctx context.Context, runner *Runner, cause string) 
 		if (rejectedCreate || cause == createSandboxAbsent) && (cur.State != runCreating || cur.SandboxID != "") {
 			return nil
 		}
+		var expired bool
 		if rejectedCreate {
 			start, err := e.bindStartTx(ctx, tx, cur, cur.RequestID)
 			if isCode(err, connect.CodeNotFound) {
@@ -914,9 +915,9 @@ func (e *Engine) startFailed(ctx context.Context, runner *Runner, cause string) 
 			if err != nil {
 				return err
 			}
-			ended = start.expired
+			expired = start.expired
 		}
-		if cur.RequestID != "" && ended == nil && !cur.hasUnresolvedCursorStart() {
+		if cur.RequestID != "" && !expired && !cur.hasUnresolvedCursorStart() {
 			ended, err = e.finishStartFailureTx(ctx, tx, cur)
 			if isCode(err, connect.CodeNotFound) {
 				r, err = e.retireOrphanTx(ctx, tx, cur)
