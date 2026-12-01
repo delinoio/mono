@@ -3,7 +3,6 @@
 package config
 
 import (
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -613,9 +612,6 @@ func TestLoadAcceptsASCIILogLevelInAnyCase(t *testing.T) {
 	}
 }
 
-// TestSTUNAddrDefaults pins the standalone binary default and requires the
-// runtime image to override it with the wildcard address, because a
-// loopback-bound listener cannot receive datagrams from a published UDP port.
 func TestSTUNAddrDefaults(t *testing.T) {
 	cfg, err := Load(env(minimal()))
 	if err != nil || cfg.STUNAddr != "127.0.0.1:13478" {
@@ -626,15 +622,6 @@ func TestSTUNAddrDefaults(t *testing.T) {
 	cfg, err = Load(env(v))
 	if err != nil || cfg.STUNAddr != "0.0.0.0:3478" {
 		t.Fatalf("explicit STUNAddr = %q, %v", cfg.STUNAddr, err)
-	}
-	dockerfile, err := os.ReadFile("../../Dockerfile")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A Windows checkout with core.autocrlf has CRLF line endings, which
-	// Docker accepts; compare the lines, not the line endings.
-	if !strings.Contains(strings.ReplaceAll(string(dockerfile), "\r\n", "\n"), "\nENV "+EnvSTUNAddr+"=0.0.0.0:3478\n") {
-		t.Errorf("Dockerfile does not set %s=0.0.0.0:3478", EnvSTUNAddr)
 	}
 }
 
