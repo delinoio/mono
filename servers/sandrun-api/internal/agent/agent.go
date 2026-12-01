@@ -358,6 +358,24 @@ type claimLock struct {
 // session, and the vendor queues the follow-up of such a request only after
 // that release took effect.
 func (h *Hub) lockVendorRequest(ctx context.Context, key vendorRequestKey) (func(), error) {
+	l, unlock := h.refVendorRequestLock(key)
+	if err := l.gate.Acquire(ctx, 1); err != nil {
+		unlock(false)
+		return nil, err
+	}
+	return func() { unlock(true) }, nil
+}
+
+func (h *Hub) tryLockVendorRequest(key vendorRequestKey) (func(), bool) {
+	l, unlock := h.refVendorRequestLock(key)
+	if !l.gate.TryAcquire(1) {
+		unlock(false)
+		return nil, false
+	}
+	return func() { unlock(true) }, true
+}
+
+func (h *Hub) refVendorRequestLock(key vendorRequestKey) (*claimLock, func(bool)) {
 	h.claimLocksMu.Lock()
 	l := h.claimLocks[key]
 	if l == nil {
@@ -366,21 +384,16 @@ func (h *Hub) lockVendorRequest(ctx context.Context, key vendorRequestKey) (func
 	}
 	l.users++
 	h.claimLocksMu.Unlock()
-	unref := func() {
+	return l, func(acquired bool) {
+		if acquired {
+			l.gate.Release(1)
+		}
 		h.claimLocksMu.Lock()
 		if l.users--; l.users == 0 {
 			delete(h.claimLocks, key)
 		}
 		h.claimLocksMu.Unlock()
 	}
-	if err := l.gate.Acquire(ctx, 1); err != nil {
-		unref()
-		return nil, err
-	}
-	return func() {
-		l.gate.Release(1)
-		unref()
-	}, nil
 }
 
 // releaseClaim asks the vendor to release c and marks it released when the
@@ -460,9 +473,9 @@ func (h *Hub) prepareOrgDeletionWithCleanup(ctx context.Context, d api.Organizat
 }
 
 func (h *Hub) releaseOrgClaims(ctx context.Context, orgID string) error {
-	// The deletion intent prevents new pending admissions. Check before
-	// reading held claims, since an admission can promote its marker to a
-	// held claim in the meantime.
+	// The deletion intent prevents new admissions and renewals. Check
+	// before reading held claims, since an in-flight call can turn its
+	// marker into a held claim in the meantime.
 	var pending bool
 	err := api.OrganizationDeletionQuerier(ctx, h.svc.DB.Pool).QueryRow(ctx,
 		"SELECT EXISTS (SELECT 1 FROM pending_agent_claims WHERE organization_id = $1)", orgID).Scan(&pending)

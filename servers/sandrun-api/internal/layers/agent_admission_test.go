@@ -9,6 +9,8 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,9 +23,11 @@ import (
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/cursor"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/cursor/cursorfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/devin"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/devin/devinfake"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
@@ -151,6 +155,274 @@ func TestDevinAdmissionConfirmedRollback(t *testing.T) {
 		t.Fatalf("replica DeleteOrganization after confirmed release: %v", err)
 	}
 	t.Log("The replica refused organization deletion during the Devin release failure. The original lease holder released the claim on its next poll. The replica then deleted the organization.")
+}
+
+func TestCursorAdmissionRecoveryAfterRestart(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []struct {
+		name          string
+		lostVendorAck bool
+	}{
+		{name: "before_vendor_call"},
+		{name: "after_vendor_accepted", lostVendorAck: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			const key = "bc-restart-admission"
+			const guest = sandrunv1.GuestOs_GUEST_OS_LINUX
+			fake := cursorfake.New(t, cursorKey, "sandrun-pool")
+			timing := fastAgentTiming()
+			timing.PollInterval = 50 * time.Millisecond
+			firstTiming := timing
+			firstTiming.PollInterval = time.Hour
+			opts := layers.Options{AgentTiming: firstTiming, Cursor: cursor.Options{BaseURL: fake.Server.URL}}
+			var extra []testenv.Option
+			if scenario.lostVendorAck {
+				vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method == http.MethodPost && r.URL.Path == "/v0/private-workers/claim" {
+						fake.Server.Config.Handler.ServeHTTP(httptest.NewRecorder(), r)
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
+					fake.Server.Config.Handler.ServeHTTP(w, r)
+				}))
+				t.Cleanup(vendor.Close)
+				opts.Cursor.BaseURL = vendor.URL
+			} else {
+				proxy := newAdmissionProxy(t, admissionDropAck)
+				proxy.commitAfterQuery = "INSERT INTO pending_agent_claims"
+				extra = append(extra, proxy.option(t, &atomic.Int32{}))
+			}
+			w := startCursorWorldWithOptions(t, guest, opts, fake, extra...)
+			eventually(t, "the original Cursor stream", func() bool { return fake.Streams() == 1 })
+			fake.AddRequest(key, true)
+			eventually(t, "admission to stop at the fault", func() bool {
+				return strings.Contains(w.env.Logs.String(), "agent_admit_failed")
+			})
+			var oldID string
+			if err := w.env.DB.Pool.QueryRow(t.Context(), `SELECT request_id FROM pending_agent_claims
+				WHERE organization_id = $1 AND vendor_request_id = $2`, w.org.ID, key).Scan(&oldID); err != nil {
+				t.Fatal(err)
+			}
+			wantCalls := 0
+			if scenario.lostVendorAck {
+				wantCalls = 1
+			}
+			if got := fake.ClaimCount(key); got != wantCalls {
+				t.Fatalf("original instance took %d claims, want %d", got, wantCalls)
+			}
+			w.assertNoRequestsOrClaims(t)
+			w.env.Stop()
+
+			var next layers.Layers
+			replica := w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{
+				OwnSand: w.fake, AgentTiming: timing, Cursor: cursor.Options{BaseURL: fake.Server.URL, RelistInterval: time.Second},
+			}, &next))
+			rw := &agentWorld{workWorld: &workWorld{world: &world{env: replica, fake: w.fake, l: &next, org: w.org}, osOrg: w.osOrg}}
+			req := rw.requestBySource(t, key)
+			if (req.GetRequestId() == oldID) != scenario.lostVendorAck {
+				t.Fatalf("recovered request %s, previous pending ID %s", req.GetRequestId(), oldID)
+			}
+			claim, err := next.Agents.Claim(t.Context(), req.GetRequestId())
+			if err != nil || claim.State != agent.ClaimHeld {
+				t.Fatalf("recovered claim = %v, error = %v", claim, err)
+			}
+			if worker, held := fake.Claim(key); !held || worker != claim.WorkerID {
+				t.Fatalf("vendor owns %q, held = %t, want %q", worker, held, claim.WorkerID)
+			}
+			if requests := rw.requests(t); len(requests) != 1 || fake.ClaimCount(key) != 1 || fake.ReleaseAttempts(key) != 0 {
+				t.Fatalf("after recovery: %d requests, %d vendor claims, %d release attempts", len(requests), fake.ClaimCount(key), fake.ReleaseAttempts(key))
+			}
+			assertNoPendingAdmission(t, replica, w.org.ID)
+			t.Log("The new SandRun instance settled the old marker with one live Cursor claim and one SandRun request.")
+		})
+	}
+}
+
+func TestDevinRenewalAfterOrganizationDeletionIntent(t *testing.T) {
+	t.Parallel()
+	const sid = "ses-renew-deletion"
+	fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+	timing := fastAgentTiming()
+	// Keep the cross-replica watcher active long enough to see the release.
+	timing.SyncInterval = 4 * time.Second
+	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
+		layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: fake.Server.URL}})
+	w.full()
+	eventually(t, "the Devin stream", func() bool { return fake.Streams() == 1 })
+	fake.AddSession(sid, true)
+	req := w.requestBySource(t, sid)
+	if req.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+		t.Fatalf("initial request state = %s, want QUEUED", req.GetState())
+	}
+	fake.ExpireClaim(sid)
+	eventually(t, "a normal renewal before deletion", func() bool { return fake.Claims(sid) == 2 })
+	eventually(t, "the renewal marker to settle", func() bool { return pendingAdmissions(t, w.env, w.org.ID) == 0 })
+
+	prepared, finish := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(finish) })
+	defer unblock()
+	replica := w.env.NewReplica(t,
+		testenv.WithLayerOptions(layers.Options{OwnSand: w.fake, Devin: devin.Options{BaseURL: fake.Server.URL}}, &layers.Layers{}),
+		testenv.WithExtension(func(r *app.Registry) error {
+			r.OnOrganizationDeletion(api.OrganizationDeletionHook{
+				Name: "pause_after_vendor_release",
+				Prepare: func(ctx context.Context, _ api.OrganizationDeletion) (api.OrganizationDeletionSteps, error) {
+					close(prepared)
+					select {
+					case <-finish:
+						return api.OrganizationDeletionSteps{}, nil
+					case <-ctx.Done():
+						return api.OrganizationDeletionSteps{}, ctx.Err()
+					}
+				},
+			})
+			return nil
+		}))
+	if !w.env.App.Lease.Held() || replica.App.Lease.Held() {
+		t.Fatal("organization deletion must run on the replica without the watcher lease")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	deleted := make(chan error, 1)
+	go func() { deleted <- deleteSandRunOrg(ctx, replica, w.org) }()
+	select {
+	case <-prepared:
+	case err := <-deleted:
+		t.Fatalf("organization deletion finished before the pause: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if fake.Releases(sid) != 1 || fake.Streams() != 1 {
+		t.Fatalf("at the pause, vendor releases = %d and open streams = %d, want 1 each", fake.Releases(sid), fake.Streams())
+	}
+	stays(t, "the released session stays pending while deletion is paused", func() bool {
+		phase, _ := fake.State(sid)
+		return phase == "pending" && fake.Claims(sid) == 2
+	})
+	unblock()
+	if err := <-deleted; err != nil {
+		t.Fatal(err)
+	}
+	t.Log("The lease holder renewed before deletion. It left the vendor entry pending after the other instance committed deletion intent and released the claim.")
+}
+
+func TestDevinInFlightRenewalKeepsOrganization(t *testing.T) {
+	t.Parallel()
+	const sid = "ses-renew-in-flight"
+	fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+	started, finish := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(finish) })
+	defer unblock()
+	var calls atomic.Int32
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/"+sid+"/claim") && calls.Add(1) == 2 {
+			close(started)
+			select {
+			case <-finish:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		fake.Server.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(vendor.Close)
+	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
+		layers.Options{Devin: devin.Options{BaseURL: vendor.URL}})
+	w.full()
+	replica := w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{
+		OwnSand: w.fake, Devin: devin.Options{BaseURL: fake.Server.URL},
+	}, &layers.Layers{}))
+	eventually(t, "the original instance to start the Devin watch", func() bool {
+		return w.env.App.Lease.Held() && !replica.App.Lease.Held() && fake.Streams() == 1
+	})
+	fake.AddSession(sid, true)
+	req := w.requestBySource(t, sid)
+	fake.ExpireClaim(sid)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := deleteSandRunOrg(ctx, replica, w.org); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("deletion while renewal is in flight = %v, want failed_precondition", err)
+	}
+	w.assertAdmissionCredential(t, sandrunv1.AgentCredential_AGENT_CREDENTIAL_API_TOKEN, devinAPIToken)
+	if fake.ReleaseAttempts(sid) != 0 {
+		t.Fatal("deletion called release while a renewal was in flight")
+	}
+	unblock()
+	eventually(t, "the admitted renewal to settle", func() bool {
+		phase, acceptor := fake.State(sid)
+		return phase == "claimed" && acceptor == "sandrun-"+req.GetRequestId() && pendingAdmissions(t, w.env, w.org.ID) == 0
+	})
+	if err := deleteSandRunOrg(ctx, replica, w.org); err != nil {
+		t.Fatalf("deletion retry after renewal: %v", err)
+	}
+	if phase, acceptor := fake.State(sid); phase != "pending" || acceptor != "" || fake.Releases(sid) != 1 {
+		t.Fatalf("after deletion: session phase %s, acceptor %q, releases %d", phase, acceptor, fake.Releases(sid))
+	}
+	t.Log("Deletion retained the credential while the renewal was in flight. The retry released the renewed claim before deleting the organization.")
+}
+
+func TestDevinAdmissionRecoversLegacyMarker(t *testing.T) {
+	t.Parallel()
+	const sid = "ses-legacy-admission"
+	fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+	timing := fastAgentTiming()
+	timing.PollInterval = time.Hour
+	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
+		layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: fake.Server.URL}})
+	eventually(t, "the original Devin stream", func() bool { return fake.Streams() == 1 })
+	fake.AddSession(sid, false)
+	fake.ClaimElsewhere(sid)
+	_, err := w.env.DB.Pool.Exec(t.Context(), `INSERT INTO pending_agent_claims
+		(request_id, organization_id, agent_integration_id, vendor, vendor_request_id)
+		SELECT $1, organization_id, agent_integration_id, $2, $3
+		FROM runner_profiles WHERE runner_profile_id = $4`, api.NewID(), int16(sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN), sid, w.profileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.env.Stop()
+
+	fake.FailLookups(true)
+	var next layers.Layers
+	replica := w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{
+		OwnSand: w.fake, AgentTiming: timing, Devin: devin.Options{BaseURL: fake.Server.URL},
+	}, &next))
+	eventually(t, "the restarted poller to encounter a vendor lookup error", func() bool {
+		return strings.Contains(replica.Logs.String(), "agent_pending_claim_recovery_failed")
+	})
+	if err := deleteSandRunOrg(t.Context(), replica, w.org); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("deletion with unresolved legacy marker = %v, want failed_precondition", err)
+	}
+	fake.FailLookups(false)
+	next.Agents.Poll(t.Context())
+	assertNoPendingAdmission(t, replica, w.org.ID)
+	if err := deleteSandRunOrg(t.Context(), replica, w.org); err != nil {
+		t.Fatalf("deletion after exact ownership lookup: %v", err)
+	}
+	if phase, acceptor := fake.State(sid); phase != "claimed" || acceptor != "someone-else" || fake.ReleaseAttempts(sid) != 0 {
+		t.Fatalf("after recovery of a foreign claim: phase %s, acceptor %q, release attempts %d", phase, acceptor, fake.ReleaseAttempts(sid))
+	}
+	t.Log("A vendor lookup failure kept the legacy marker. An exact lookup then resolved it without releasing the foreign claim.")
+}
+
+func pendingAdmissions(t *testing.T, env *testenv.Env, orgID string) int {
+	t.Helper()
+	var count int
+	if err := env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM pending_agent_claims WHERE organization_id = $1", orgID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count
+}
+
+func assertNoPendingAdmission(t *testing.T, env *testenv.Env, orgID string) {
+	t.Helper()
+	if count := pendingAdmissions(t, env, orgID); count != 0 {
+		t.Fatalf("pending admissions in the organization = %d, want none", count)
+	}
 }
 
 func (w *agentWorld) admissionReplica(t *testing.T) *testenv.Env {
