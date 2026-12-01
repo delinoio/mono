@@ -40,8 +40,9 @@ func hashState(state string) []byte {
 }
 
 // gitHubUnavailable maps a GitHub call error of an RPC.
-func (l *Layer) gitHubUnavailable(ctx context.Context, op string, err error) error {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+func (l *Layer) gitHubUnavailable(ctx context.Context, op string) error {
+	// The GitHub HTTP client can time out while the RPC context is still active.
+	if err := ctx.Err(); err != nil {
 		return l.svc.Internal(ctx, op, err)
 	}
 	return api.ErrUnavailable("GitHub is unavailable or refused the call; try again")
@@ -118,11 +119,11 @@ func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Reque
 		return nil, api.ErrInvalidf("invalid code: GitHub rejected it; start the installation again")
 	}
 	if err != nil {
-		return nil, l.gitHubUnavailable(ctx, "exchange oauth code", err)
+		return nil, l.gitHubUnavailable(ctx, "exchange oauth code")
 	}
 	list, err := l.gh.UserInstallations(ctx, token)
 	if err != nil {
-		return nil, l.gitHubUnavailable(ctx, "list user installations", err)
+		return nil, l.gitHubUnavailable(ctx, "list user installations")
 	}
 	var found *githubapi.Installation
 	for i := range list {
@@ -141,7 +142,7 @@ func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Reque
 	}
 	groups, err := l.gh.RunnerGroups(ctx, ghID, found.Account.Login)
 	if err != nil {
-		return nil, l.gitHubUnavailable(ctx, "list runner groups", err)
+		return nil, l.gitHubUnavailable(ctx, "list runner groups")
 	}
 	var group *githubapi.RunnerGroup
 	for i := range groups {
@@ -178,7 +179,7 @@ func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Reque
 			return api.ErrPrecondition("the installation is no longer present in GitHub")
 		}
 		if err != nil {
-			return l.gitHubUnavailable(ctx, "get installation state", err)
+			return l.gitHubUnavailable(ctx, "get installation state")
 		}
 		if current.Suspended {
 			return api.ErrPrecondition("the installation is suspended in GitHub; unsuspend it first")
@@ -350,7 +351,7 @@ func (h *Handler) ListGitHubRunnerGroups(ctx context.Context, req *connect.Reque
 	}
 	groups, err := l.gh.RunnerGroups(ctx, inst.GitHubID, inst.Login)
 	if err != nil {
-		return nil, l.gitHubUnavailable(ctx, "list runner groups", err)
+		return nil, l.gitHubUnavailable(ctx, "list runner groups")
 	}
 	resp := &sandrunv1.ListGitHubRunnerGroupsResponse{}
 	for _, g := range groups {
@@ -375,7 +376,7 @@ func (h *Handler) UpdateGitHubInstallation(ctx context.Context, req *connect.Req
 	}
 	groups, err := l.gh.RunnerGroups(ctx, inst.GitHubID, inst.Login)
 	if err != nil {
-		return nil, l.gitHubUnavailable(ctx, "list runner groups", err)
+		return nil, l.gitHubUnavailable(ctx, "list runner groups")
 	}
 	var group *githubapi.RunnerGroup
 	for i := range groups {
