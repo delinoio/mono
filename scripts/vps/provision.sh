@@ -47,6 +47,10 @@ if ! command -v flock > /dev/null; then
   echo "error: provision.sh needs flock (util-linux) for the proxy lock." >&2
   exit 2
 fi
+if ! command -v ssh-keygen > /dev/null; then
+  echo "error: provision.sh needs ssh-keygen (OpenSSH) to validate the deployment key." >&2
+  exit 2
+fi
 
 public_key_file="$1"
 acme_email="$2"
@@ -62,7 +66,9 @@ if [[ ! "$acme_email" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]]; the
   exit 1
 fi
 public_key="$(< "$public_key_file")"
-if [[ ! "$public_key" =~ ^(ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa)\ [A-Za-z0-9+/=]+(\ [^[:cntrl:]]*)?$ ]]; then
+# Validate the same key text that will go into authorized_keys.
+if [[ ! "$public_key" =~ ^(ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa)\ [A-Za-z0-9+/=]+(\ [^[:cntrl:]]*)?$ ]] ||
+  ! ssh-keygen -l -f /dev/stdin <<< "$public_key" > /dev/null 2>&1; then
   echo "error: $public_key_file does not hold one SSH public key." >&2
   exit 1
 fi
