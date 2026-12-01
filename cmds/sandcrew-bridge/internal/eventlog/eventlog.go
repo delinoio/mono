@@ -138,8 +138,8 @@ func (l *Log) recover(path string) (bool, error) {
 		// sequence or apply its input again.
 		if len(bytes.TrimSpace(line)) > 0 {
 			var event sandcrewv1.BridgeEvent
-			if uerr := unmarshal.Unmarshal(bytes.TrimSpace(line), &event); uerr != nil {
-				l.opts.Logger.Warn("event log line does not parse", "log_end_offset", l.offset, "error", uerr)
+			if unmarshal.Unmarshal(bytes.TrimSpace(line), &event) != nil {
+				l.opts.Logger.Warn("event log line does not parse", "log_end_offset", l.offset)
 			} else {
 				l.sequence = max(l.sequence, event.GetSequence())
 				l.rememberInput(&event)
