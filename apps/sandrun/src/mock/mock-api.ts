@@ -8,7 +8,6 @@ import {
 import {
   type Duration,
   DurationSchema,
-  type FieldMask,
   type Timestamp,
   timestampFromMs,
   timestampMs,
@@ -26,6 +25,7 @@ import {
   AgentIntegrationSchema,
   AgentIntegrationService,
   type CreateAgentIntegrationRequest,
+  UpdateAgentIntegrationRequestSchema,
 } from "@delino/sandrun-protos/v1/agent_integration_pb";
 import {
   type ApiKey,
@@ -911,10 +911,6 @@ function requireValidDisplayName(name: string, limit: number): void {
       : `name must have 1 to ${limit} characters`,
     Code.InvalidArgument,
   );
-}
-
-function hasPath(mask: FieldMask | undefined, path: string): boolean {
-  return mask?.paths.includes(path) ?? false;
 }
 
 export interface MockTransportOptions {
@@ -1890,8 +1886,53 @@ export function createMockTransport(
       updateAgentIntegration(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
+        const paths = req.updateMask?.paths;
+        if (!paths?.length) {
+          throw new ConnectError(
+            "invalid update_mask: must name at least one path",
+            Code.InvalidArgument,
+          );
+        }
         const i = findIntegration(org, req.agentIntegrationId);
-        const updateName = hasPath(req.updateMask, "name");
+        let updateName = false;
+        let updateSettings = false;
+        let replaceCredentials = false;
+        for (const path of paths) {
+          switch (path) {
+            case "name":
+              updateName = true;
+              break;
+            case "settings":
+              updateSettings = true;
+              break;
+            case "credentials":
+              replaceCredentials = true;
+              break;
+            default: {
+              const field = UpdateAgentIntegrationRequestSchema.fields.find(
+                (field) => field.name === path,
+              );
+              const group = field?.oneof?.localName;
+              if (
+                field === undefined ||
+                (group !== "settings" && group !== "credentials")
+              ) {
+                throw new ConnectError(
+                  `invalid update_mask: unknown path ${JSON.stringify(path)}`,
+                  Code.InvalidArgument,
+                );
+              }
+              if (req[group].case !== field.localName) {
+                throw new ConnectError(
+                  `invalid update_mask: path ${JSON.stringify(path)} must match the request ${group}`,
+                  Code.InvalidArgument,
+                );
+              }
+              if (group === "settings") updateSettings = true;
+              else replaceCredentials = true;
+            }
+          }
+        }
         let name = i.name;
         if (updateName) {
           name = req.name.trim();
@@ -1904,9 +1945,17 @@ export function createMockTransport(
               Code.AlreadyExists,
             );
         }
-        const updateSettings = hasPath(req.updateMask, "settings");
+        if (
+          updateSettings &&
+          (req.settings.case === undefined ||
+            req.settings.case !== VENDOR_SETTINGS_CASE[i.vendor])
+        ) {
+          throw new ConnectError(
+            `invalid settings: must be the settings of ${AgentVendor[i.vendor]}`,
+            Code.InvalidArgument,
+          );
+        }
         const settings = updateSettings ? req.settings : i.settings;
-        const replaceCredentials = hasPath(req.updateMask, "credentials");
         const credentials = replaceCredentials
           ? credentialStates(i.vendor, req, i.credentials)
           : i.credentials;
@@ -2619,7 +2668,21 @@ export function createMockTransport(
   });
 }
 
-const VENDOR_CREDENTIAL_CASE: Record<AgentVendor, string | undefined> = {
+const VENDOR_SETTINGS_CASE: Record<
+  AgentVendor,
+  AgentIntegration["settings"]["case"]
+> = {
+  [AgentVendor.UNSPECIFIED]: undefined,
+  [AgentVendor.CLAUDE_CODE]: "claudeCode",
+  [AgentVendor.CURSOR]: "cursor",
+  [AgentVendor.OPENAI_CODEX]: "openaiCodex",
+  [AgentVendor.DEVIN]: "devin",
+};
+
+const VENDOR_CREDENTIAL_CASE: Record<
+  AgentVendor,
+  CreateAgentIntegrationRequest["credentials"]["case"]
+> = {
   [AgentVendor.UNSPECIFIED]: undefined,
   [AgentVendor.CLAUDE_CODE]: "claudeCodeCredentials",
   [AgentVendor.CURSOR]: "cursorCredentials",

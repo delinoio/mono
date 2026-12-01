@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { create } from "@bufbuild/protobuf";
+import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import {
   durationFromMs,
   DurationSchema,
@@ -10,6 +10,7 @@ import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import {
   AgentCredential,
   AgentIntegrationService,
+  UpdateAgentIntegrationRequestSchema,
 } from "@delino/sandrun-protos/v1/agent_integration_pb";
 import { ApiKeyService } from "@delino/sandrun-protos/v1/api_key_pb";
 import {
@@ -3343,6 +3344,16 @@ test("a rejected combined update preserves the integration and its audit history
 
     const saved = await integrations.updateAgentIntegration({
       ...update,
+      updateMask: {
+        paths: [
+          "name",
+          "settings",
+          "cursor",
+          "credentials",
+          "cursor_credentials",
+          "cursor_credentials",
+        ],
+      },
       credentials: {
         case: "cursorCredentials",
         value: { serviceAccountApiKey: "synthetic-cursor-after" },
@@ -3480,6 +3491,233 @@ test("credential-only and settings-only edits add one audit event each", async (
       }),
       ...replacementEvents,
     ]);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+type IntegrationUpdate = MessageInitShape<
+  typeof UpdateAgentIntegrationRequestSchema
+>;
+
+const concreteIntegrationMasks: Array<
+  Required<Pick<IntegrationUpdate, "settings" | "credentials">> & {
+    vendor: AgentVendor;
+    settingsPath: string;
+    credentialsPath: string;
+  }
+> = [
+  {
+    settingsPath: "claude_code",
+    credentialsPath: "claude_code_credentials",
+    vendor: AgentVendor.CLAUDE_CODE,
+    settings: { case: "claudeCode", value: {} },
+    credentials: {
+      case: "claudeCodeCredentials",
+      value: { environmentKey: "synthetic-claude" },
+    },
+  },
+  {
+    settingsPath: "cursor",
+    credentialsPath: "cursor_credentials",
+    vendor: AgentVendor.CURSOR,
+    settings: { case: "cursor", value: { poolName: "new-pool" } },
+    credentials: {
+      case: "cursorCredentials",
+      value: { serviceAccountApiKey: "synthetic-cursor" },
+    },
+  },
+  {
+    settingsPath: "openai_codex",
+    credentialsPath: "openai_codex_credentials",
+    vendor: AgentVendor.OPENAI_CODEX,
+    settings: { case: "openaiCodex", value: {} },
+    credentials: {
+      case: "openaiCodexCredentials",
+      value: {
+        environmentKey: "synthetic-codex-environment",
+        webhookSecret: "synthetic-codex-webhook",
+        apiKey: "synthetic-codex-api",
+      },
+    },
+  },
+  {
+    settingsPath: "devin",
+    credentialsPath: "devin_credentials",
+    vendor: AgentVendor.DEVIN,
+    settings: { case: "devin", value: { outpostName: "new-outpost" } },
+    credentials: {
+      case: "devinCredentials",
+      value: {
+        apiToken: "synthetic-devin-api",
+        outpostToken: "synthetic-devin-outpost",
+      },
+    },
+  },
+];
+
+test.each(concreteIntegrationMasks)(
+  "applies the concrete $settingsPath settings and credential masks independently",
+  async ({ vendor, settingsPath, credentialsPath, settings, credentials }) => {
+    const clock = rs.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 0, 1));
+    try {
+      const transport = createMockTransport();
+      const integrations = createClient(AgentIntegrationService, transport);
+      const audit = createClient(AuditService, transport);
+      const organizationId = MOCK_IDS.acme;
+      const { integration } = await integrations.createAgentIntegration({
+        organizationId,
+        vendor,
+        name: "mask-fixture",
+        credentials,
+      });
+      if (integration === undefined) throw new Error("Expected an integration");
+      const before = structuredClone(integration);
+      const auditBefore = structuredClone(
+        await audit.listAuditEvents({ organizationId }),
+      );
+      const id = {
+        organizationId,
+        agentIntegrationId: before.agentIntegrationId,
+      };
+
+      const settingsAt = Date.UTC(2026, 0, 2);
+      clock.mockReturnValue(settingsAt);
+      const afterSettings = await integrations.updateAgentIntegration({
+        ...id,
+        settings,
+        updateMask: { paths: [settingsPath] },
+      });
+      expect(afterSettings.integration).toEqual({
+        ...before,
+        settings: create(UpdateAgentIntegrationRequestSchema, { settings })
+          .settings,
+        updateTime: timestampFromMs(settingsAt),
+      });
+      const settingsSaved = structuredClone(afterSettings.integration);
+
+      const replacementAt = Date.UTC(2026, 0, 3);
+      const replacementTime = timestampFromMs(replacementAt);
+      clock.mockReturnValue(replacementAt);
+      const afterCredentials = await integrations.updateAgentIntegration({
+        ...id,
+        credentials,
+        updateMask: { paths: [credentialsPath] },
+      });
+      expect(afterCredentials.integration).toEqual({
+        ...settingsSaved,
+        credentials: before.credentials.map((state) => ({
+          ...state,
+          credentialSetAt: replacementTime,
+        })),
+        updateTime: replacementTime,
+      });
+      expect((await integrations.getAgentIntegration(id)).integration).toEqual(
+        afterCredentials.integration,
+      );
+      const target = {
+        targetKind: AuditTargetKind.AGENT_INTEGRATION,
+        targetId: id.agentIntegrationId,
+      };
+      expect((await audit.listAuditEvents({ organizationId })).events).toEqual([
+        expect.objectContaining({
+          ...target,
+          action: AuditAction.AGENT_INTEGRATION_CREDENTIALS_REPLACED,
+          createTime: replacementTime,
+        }),
+        expect.objectContaining({
+          ...target,
+          action: AuditAction.AGENT_INTEGRATION_UPDATED,
+          createTime: timestampFromMs(settingsAt),
+        }),
+        ...auditBefore.events,
+      ]);
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+test("rejects invalid integration masks before changing fields, timestamps or audit history", async () => {
+  const clock = rs.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 0, 1));
+  try {
+    const transport = createMockTransport();
+    const integrations = createClient(AgentIntegrationService, transport);
+    const audit = createClient(AuditService, transport);
+    const organizationId = MOCK_IDS.acme;
+    const id = {
+      organizationId,
+      agentIntegrationId: MOCK_IDS.claudeIntegration,
+    };
+    const before = structuredClone(await integrations.getAgentIntegration(id));
+    const auditBefore = structuredClone(
+      await audit.listAuditEvents({ organizationId }),
+    );
+
+    const claudeSettings = { case: "claudeCode", value: {} } as const;
+    const cursorSettings = {
+      case: "cursor",
+      value: { poolName: "other-pool" },
+    } as const;
+    const claudeCredentials = {
+      case: "claudeCodeCredentials",
+      value: { environmentKey: "synthetic-claude" },
+    } as const;
+    const cursorCredentials = {
+      case: "cursorCredentials",
+      value: { serviceAccountApiKey: "synthetic-cursor" },
+    } as const;
+
+    const invalidUpdates: IntegrationUpdate[] = [
+      {},
+      { updateMask: { paths: [] } },
+      { updateMask: { paths: ["name", "vendor"] } },
+      {
+        updateMask: {
+          paths: ["name", "claude_code_credentials.environment_key"],
+        },
+        credentials: claudeCredentials,
+      },
+      { updateMask: { paths: ["name", "claude_code"] } },
+      { updateMask: { paths: ["name", "claude_code_credentials"] } },
+      { updateMask: { paths: ["name", "settings"] } },
+      {
+        updateMask: { paths: ["name", "settings", "cursor"] },
+        settings: claudeSettings,
+      },
+      {
+        updateMask: { paths: ["name", "credentials", "cursor_credentials"] },
+        credentials: claudeCredentials,
+      },
+      {
+        updateMask: { paths: ["name", "cursor"] },
+        settings: cursorSettings,
+      },
+      {
+        updateMask: { paths: ["name", "settings"] },
+        settings: cursorSettings,
+      },
+      {
+        updateMask: { paths: ["name", "claude_code", "cursor_credentials"] },
+        settings: claudeSettings,
+        credentials: cursorCredentials,
+      },
+    ];
+
+    clock.mockReturnValue(Date.UTC(2026, 0, 2));
+    for (const update of invalidUpdates) {
+      await expect(
+        integrations.updateAgentIntegration({
+          ...id,
+          name: "changed",
+          ...update,
+        }),
+      ).rejects.toMatchObject({ code: Code.InvalidArgument });
+      expect(await integrations.getAgentIntegration(id)).toEqual(before);
+      expect(await audit.listAuditEvents({ organizationId })).toEqual(
+        auditBefore,
+      );
+    }
   } finally {
     clock.mockRestore();
   }

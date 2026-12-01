@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { equals } from "@bufbuild/protobuf";
+import { equals, type MessageInitShape } from "@bufbuild/protobuf";
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
-import { Code, ConnectError, createClient } from "@connectrpc/connect";
+import { ConnectError, createClient } from "@connectrpc/connect";
 import {
   AgentCredential,
   AgentIntegrationService,
   GetAgentIntegrationResponseSchema,
+  UpdateAgentIntegrationRequestSchema,
 } from "@delino/sandrun-protos/v1/agent_integration_pb";
 import {
   AuditAction,
@@ -31,33 +32,46 @@ async function checkCredentialReplacement() {
     if (before.integration === undefined)
       throw new Error("Missing fixture integration");
 
+    async function checkRejectedUpdate(
+      patch: MessageInitShape<typeof UpdateAgentIntegrationRequestSchema>,
+    ) {
+      const error = await integrations
+        .updateAgentIntegration({ ...id, name: "codex-renamed", ...patch })
+        .then(
+          () => undefined,
+          (cause: unknown) => ConnectError.from(cause),
+        );
+      return {
+        errorCode: error?.code,
+        unchangedIntegration: equals(
+          GetAgentIntegrationResponseSchema,
+          await read(),
+          before,
+        ),
+        unchangedAudit: equals(
+          ListAuditEventsResponseSchema,
+          await history(),
+          auditBefore,
+        ),
+      };
+    }
+
     now += 1_234;
-    const error = await integrations
-      .updateAgentIntegration({
-        ...id,
-        name: "codex-renamed",
-        settings: { case: "openaiCodex", value: {} },
-        credentials: { case: "openaiCodexCredentials", value: {} },
-        updateMask: { paths: ["name", "settings", "credentials"] },
-      })
-      .then(
-        () => undefined,
-        (cause: unknown) => ConnectError.from(cause),
-      );
-    const emptyRejected =
-      error?.code === Code.InvalidArgument &&
-      error.rawMessage ===
-        "invalid credentials: set at least one credential to replace";
-    const unchangedIntegration = equals(
-      GetAgentIntegrationResponseSchema,
-      await read(),
-      before,
-    );
-    const unchangedAudit = equals(
-      ListAuditEventsResponseSchema,
-      await history(),
-      auditBefore,
-    );
+    const missingMask = await checkRejectedUpdate({});
+    const emptyCredentials = await checkRejectedUpdate({
+      settings: { case: "openaiCodex", value: {} },
+      credentials: { case: "openaiCodexCredentials", value: {} },
+      updateMask: {
+        paths: ["name", "openai_codex", "openai_codex_credentials"],
+      },
+    });
+    const conflictingConcretePath = await checkRejectedUpdate({
+      credentials: {
+        case: "openaiCodexCredentials",
+        value: { apiKey: "synthetic-api-replacement" },
+      },
+      updateMask: { paths: ["name", "credentials", "cursor_credentials"] },
+    });
 
     now += 1_234;
     const rotationTime = timestampFromMs(now);
@@ -67,7 +81,7 @@ async function checkCredentialReplacement() {
         case: "openaiCodexCredentials",
         value: { apiKey: "synthetic-api-replacement" },
       },
-      updateMask: { paths: ["credentials"] },
+      updateMask: { paths: ["openai_codex_credentials"] },
     });
     const expected = {
       ...before,
@@ -128,9 +142,9 @@ async function checkCredentialReplacement() {
       );
 
     return {
-      emptyRejected,
-      unchangedIntegration,
-      unchangedAudit,
+      missingMask,
+      emptyCredentials,
+      conflictingConcretePath,
       replacementExact,
       replacementAudited,
       nameOnlyPreserved,
