@@ -411,7 +411,7 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 	if memoryRestore {
 		err := r.restoreMemory(ctx, v, spec)
 		if err == nil && ctx.Err() == nil {
-			err = syncRestoreClock(ctx, r.logger, v.id, func(ctx context.Context, now time.Time) error {
+			err = syncRestoreClock(ctx, r.logger, v.id, v.Exited(), func(ctx context.Context, now time.Time) error {
 				return ops.setClock(ctx, v, now)
 			})
 		}

@@ -38,6 +38,7 @@ func (e *env) checkRestoreClock(t *testing.T, snapshotID string, guestOS ownsand
 	for _, tc := range []struct {
 		name        string
 		cancel      bool
+		exit        bool
 		wait        bool
 		clockErr    error
 		stopErr     error
@@ -46,6 +47,8 @@ func (e *env) checkRestoreClock(t *testing.T, snapshotID string, guestOS ownsand
 		{name: "parent-canceled", cancel: true, wait: true},
 		{name: "parent-canceled-as-clock-succeeds", cancel: true},
 		{name: "unconfirmed-stop-retry", cancel: true, wait: true, stopErr: stopFailure},
+		{name: "VM-exits-during-clock", exit: true, clockErr: clockFailure},
+		{name: "parent-canceled-after-VM-exit", exit: true, cancel: true},
 		{name: "clock-error-only", clockErr: clockFailure, wantWarning: true},
 		{name: "clock-deadline-only", wait: true, wantWarning: true},
 	} {
@@ -88,8 +91,13 @@ func (e *env) checkRestoreClock(t *testing.T, snapshotID string, guestOS ownsand
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			calls := 0
-			got, err := rt.(*vzrt.Runtime).CreateWithRestoreClockForTest(ctx, spec, func(clockCtx context.Context, _ time.Time) error {
+			got, err := rt.(*vzrt.Runtime).CreateWithRestoreClockForTest(ctx, spec, func(clockCtx context.Context, _ time.Time, stopVM func() error) error {
 				calls++
+				if tc.exit {
+					if err := stopVM(); err != nil {
+						t.Fatalf("stop restored VM during clock sync: %v", err)
+					}
+				}
 				if tc.cancel {
 					cancel()
 				}
@@ -99,16 +107,24 @@ func (e *env) checkRestoreClock(t *testing.T, snapshotID string, guestOS ownsand
 				}
 				return tc.clockErr
 			}, tc.stopErr)
-			if calls != 1 || fallback.Load() {
-				t.Fatalf("clock calls = %d, disk fallback = %t, create error = %v", calls, fallback.Load(), err)
+			wantFallback := tc.exit && !tc.cancel
+			if calls != 1 || fallback.Load() != wantFallback {
+				t.Fatalf("clock calls = %d, disk fallback = %t, want one clock call and fallback = %t (create error: %v)", calls, fallback.Load(), wantFallback, err)
 			}
 			if warned := clockWarning.Load(); warned != tc.wantWarning {
 				t.Fatalf("clock warning = %t, want %t", warned, tc.wantWarning)
 			}
 
 			if !tc.cancel {
-				if err != nil || got == nil || got.RestorePath() != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE {
-					t.Fatalf("create = %v, %v, want MEMORY_STATE", got, err)
+				wantPath := ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE
+				if wantFallback {
+					wantPath = ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_DISK_COLD_BOOT
+				}
+				if err != nil || got == nil || got.RestorePath() != wantPath {
+					t.Fatalf("create = %v, %v, want %s", got, err, wantPath)
+				}
+				if ids, err := rt.Running(t.Context()); err != nil || !slices.Equal(ids, []string{id}) {
+					t.Fatalf("running VM IDs = %v, error = %v, want only %s", ids, err, id)
 				}
 				return
 			}

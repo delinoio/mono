@@ -101,7 +101,7 @@ func (r *Runtime) createMacOS(ctx context.Context, spec vmruntime.Spec, ops vmCr
 	if memoryRestore {
 		err := r.restoreMacOS(ctx, v, spec)
 		if err == nil && ctx.Err() == nil {
-			err = syncRestoreClock(ctx, r.logger, v.id, func(ctx context.Context, now time.Time) error {
+			err = syncRestoreClock(ctx, r.logger, v.id, v.Exited(), func(ctx context.Context, now time.Time) error {
 				return ops.setClock(ctx, v, now)
 			})
 		}

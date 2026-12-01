@@ -27,14 +27,19 @@ func waitGuestResult(ready <-chan error, exited <-chan struct{}) error {
 	}
 }
 
-// syncRestoreClock returns the create context error when it ends during the
-// clock RPC. A clock failure alone does not invalidate a memory restore.
-func syncRestoreClock(ctx context.Context, logger *slog.Logger, sandboxID string, setClock func(context.Context, time.Time) error) error {
+// syncRestoreClock accepts the restore only if create is active and the VM
+// has no confirmed exit. A clock failure on a live VM only produces a warning.
+func syncRestoreClock(ctx context.Context, logger *slog.Logger, sandboxID string, exited <-chan struct{}, setClock func(context.Context, time.Time) error) error {
 	clockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	clockErr := setClock(clockCtx, time.Now())
 	cancel()
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	select {
+	case <-exited:
+		return errors.New("vzrt: the VM stopped during restore clock sync")
+	default:
 	}
 	if clockErr != nil {
 		logger.Warn("set guest clock after memory restore failed", "sandbox_id", sandboxID, "error", clockErr)

@@ -11,9 +11,14 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 )
 
-func (r *Runtime) CreateWithRestoreClockForTest(ctx context.Context, spec vmruntime.Spec, setClock func(context.Context, time.Time) error, unconfirmedStop error) (vmruntime.VM, error) {
+func (r *Runtime) CreateWithRestoreClockForTest(ctx context.Context, spec vmruntime.Spec, setClock func(context.Context, time.Time, func() error) error, unconfirmedStop error) (vmruntime.VM, error) {
 	ops := r.createOps()
-	ops.setClock = func(ctx context.Context, _ *vm, now time.Time) error { return setClock(ctx, now) }
+	ops.setClock = func(ctx context.Context, v *vm, now time.Time) error {
+		return setClock(ctx, now, func() error {
+			// Stop this attempt in the hypervisor. Leave resource cleanup to Create.
+			return v.watcher.stop(vzMachine{v.machine}, StopTimeout)
+		})
+	}
 	if unconfirmedStop != nil {
 		ops.stopRestore = func(*vm) error { return unconfirmedStop }
 	}
