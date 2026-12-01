@@ -4,6 +4,7 @@ package layers_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 )
 
 func TestCursorExpiryClaimReleaseStopsWithLease(t *testing.T) {
@@ -31,7 +33,7 @@ func TestCursorExpiryClaimReleaseStopsWithLease(t *testing.T) {
 		{
 			name:       "lookup",
 			lockSQL:    "LOCK TABLE agent_claims IN ACCESS EXCLUSIVE MODE",
-			blockedSQL: "FROM agent_claims c WHERE c.request_id = $1",
+			blockedSQL: "FROM agent_claims c JOIN requests r",
 		},
 		{
 			name:       "settlement",
@@ -43,9 +45,13 @@ func TestCursorExpiryClaimReleaseStopsWithLease(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			w := newQueuedCursorWorld(t)
+			w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+				o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("no capacity"))
+			})
 			const vendorID = "expiry-during-lease-loss"
-			requestID := w.queueCursorClaim(t, vendorID)
+			w.cursor.AddRequest(vendorID, true)
+			requestID := w.requestBySource(t, vendorID).GetRequestId()
 			var args []any
 			if tc.lockRow {
 				args = append(args, requestID)
@@ -55,7 +61,7 @@ func TestCursorExpiryClaimReleaseStopsWithLease(t *testing.T) {
 			w.l.Engine.Kick(w.org.ID)
 			waiterPID := waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: tc.blockedSQL})
 
-			assertQueueExpiry(t, w.request(t, requestID))
+			assertQueueExpiry(t, w.waitRequest(t, requestID, sandrunv1.RequestState_REQUEST_STATE_EXPIRED))
 			if _, ok := w.cursor.Failed(vendorID); ok != tc.vendorDone {
 				t.Fatalf("Cursor confirmed release = %v, want %v", ok, tc.vendorDone)
 			}

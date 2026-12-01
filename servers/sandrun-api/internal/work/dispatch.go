@@ -242,33 +242,29 @@ func (e *Engine) expire(ctx context.Context, orgID string) error {
 		return err
 	}
 	for _, id := range ids {
-		var ended *Request
 		err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
 			r, err := e.LockRequest(ctx, tx, id)
 			if err != nil {
 				return err
 			}
-			ended, err = e.expireQueuedTx(ctx, tx, r)
+			_, err = e.expireQueuedTx(ctx, tx, r)
 			return err
 		})
 		if err != nil {
 			return err
-		}
-		if ended != nil {
-			e.releaseClaim(ctx, ended)
 		}
 	}
 	return nil
 }
 
 // expireQueuedTx ends a locked request if it is still queued at its deadline.
-// The caller releases the returned request's claim after commit.
-func (e *Engine) expireQueuedTx(ctx context.Context, tx pgx.Tx, req *Request) (*Request, error) {
+// The leased claim poller releases any held claim after the expiry commits.
+func (e *Engine) expireQueuedTx(ctx context.Context, tx pgx.Tx, req *Request) (bool, error) {
 	if req.State != reqQueued || e.svc.NowUTC().Before(req.QueueDeadline) {
-		return nil, nil
+		return false, nil
 	}
 	ended, _, err := e.endRequestTx(ctx, tx, req.ID, RequestEnd{State: reqExpired, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT})
-	return ended, err
+	return ended != nil, err
 }
 
 // queue returns the QUEUED requests in queue order: priority (HIGH first),
@@ -436,9 +432,6 @@ func (e *Engine) assignWarm(ctx context.Context, req *Request, warm *Runner) (wa
 		}
 		return warmUnavailable, err
 	}
-	if start.expired != nil {
-		e.releaseClaim(ctx, start.expired)
-	}
 	if start.bound {
 		e.kickRunner(warm.ID)
 		return warmBound, nil
@@ -565,7 +558,7 @@ func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, 
 		e.svc.Logger.WarnContext(ctx, "dispatch_create_runner_failed", slog.String("organization_id", p.OrganizationID), slog.Any("error", err))
 		return createFailed
 	}
-	var expired *Request
+	var expired bool
 	err = e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if err := api.LockOrganizationShare(ctx, tx, p.OrganizationID); err != nil {
 			return err
@@ -612,7 +605,7 @@ func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, 
 			}
 			if bind {
 				expired, err = e.expireQueuedTx(ctx, tx, cur)
-				if err != nil || expired != nil {
+				if err != nil || expired {
 					return err
 				}
 				// The request stays QUEUED until OwnSand creates the sandbox.
@@ -649,8 +642,7 @@ func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, 
 		e.svc.Logger.WarnContext(ctx, "dispatch_create_runner_failed", slog.String("organization_id", p.OrganizationID), slog.Any("error", err))
 		return createFailed
 	}
-	if expired != nil {
-		e.releaseClaim(ctx, expired)
+	if expired {
 		return createSkipped
 	}
 	stored = true
@@ -688,7 +680,6 @@ var (
 
 // applyCreate applies a CreateSandbox result to a stored CREATING runner.
 func (e *Engine) applyCreate(ctx context.Context, r *Runner, sb *ownsandv1.Sandbox, err error) createResult {
-	var start bindingResult
 	switch {
 	case err == nil:
 		uerr := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
@@ -712,7 +703,7 @@ func (e *Engine) applyCreate(ctx context.Context, r *Runner, sb *ownsandv1.Sandb
 				// the sandbox, and starts nothing.
 				return nil
 			}
-			start, err = e.bindStartTx(ctx, tx, cur, cur.RequestID)
+			_, err = e.bindStartTx(ctx, tx, cur, cur.RequestID)
 			if isCode(err, connect.CodeNotFound) {
 				// Keep the sandbox ID so cleanup can delete it directly.
 				_, err = e.retireOrphanTx(ctx, tx, cur)
@@ -723,9 +714,6 @@ func (e *Engine) applyCreate(ctx context.Context, r *Runner, sb *ownsandv1.Sandb
 			// The driver will recover the sandbox from OwnSand.
 			e.svc.Logger.WarnContext(ctx, "runner_sandbox_store_failed", slog.String("runner_id", r.ID), slog.Any("error", uerr))
 			return createStoreFailed
-		}
-		if start.expired != nil {
-			e.releaseClaim(ctx, start.expired)
 		}
 		e.ensureDriver(r.ID)
 		e.kickRunner(r.ID)
@@ -820,8 +808,8 @@ func (e *Engine) dropRunner(ctx context.Context, r *Runner, noDevice bool) {
 		if err != nil || req.State != reqQueued {
 			return err
 		}
-		ended, err = e.expireQueuedTx(ctx, tx, req)
-		if err != nil || ended != nil {
+		expired, err := e.expireQueuedTx(ctx, tx, req)
+		if err != nil || expired {
 			return err
 		}
 		ended, _, err = e.endRequestTx(ctx, tx, requestID, RequestEnd{State: reqFailed, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_NO_ELIGIBLE_DEVICE})
@@ -838,12 +826,11 @@ func (e *Engine) dropRunner(ctx context.Context, r *Runner, noDevice bool) {
 
 type bindingResult struct {
 	bound   bool
-	expired *Request
+	expired bool
 }
 
 // bindStartTx checks the locked request's deadline before binding a runner
-// or counting a start attempt. The caller releases an expired request's
-// claim after commit.
+// or counting a start attempt.
 func (e *Engine) bindStartTx(ctx context.Context, tx pgx.Tx, r *Runner, requestID string) (bindingResult, error) {
 	if requestID == "" {
 		return bindingResult{}, nil
@@ -853,7 +840,7 @@ func (e *Engine) bindStartTx(ctx context.Context, tx pgx.Tx, r *Runner, requestI
 		return bindingResult{}, err
 	}
 	expired, err := e.expireQueuedTx(ctx, tx, req)
-	if err != nil || expired != nil {
+	if err != nil || expired {
 		return bindingResult{expired: expired}, err
 	}
 	if r.State == runWarm {

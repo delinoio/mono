@@ -20,10 +20,10 @@
 //     to 1 minute), counting sandrun_vendor_watch_reconnects_total{vendor}.
 //   - Claims (claims.go): Watch.Admit claims a vendor request and creates
 //     the SandRun request with its claim row in one transaction, so a repeated
-//     event never creates a second request. Claims of ended requests are
-//     released by Adapter.ReleaseClaim at once and by the claim poller until
-//     the vendor confirms; the poller also reports runners as BUSY when the
-//     vendor says that the runner program took its session.
+//     event never creates a second request. The claim poller releases held
+//     claims of ended requests until the vendor confirms. Some end paths also
+//     attempt immediate release with Adapter.ReleaseClaim. The poller reports
+//     runners as BUSY when the vendor says the runner program took its session.
 //   - Pushed demand (direct.go): a vendor that pushes its demand to SandRun
 //     (the Claude Code spawn-runner hook, OpenAI webhooks) creates the
 //     request and its claim row with CreateDirectTx in its own
