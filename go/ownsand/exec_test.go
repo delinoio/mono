@@ -605,17 +605,49 @@ func TestConcurrentExecsShareOneSession(t *testing.T) {
 	}
 }
 
-func TestRelayUnlimitedRotationsReuseGrant(t *testing.T) {
-	t.Parallel()
-	cp := newFakeCP(t)
-	cp.agent.run = lineRun(12, 5*time.Millisecond)
+func runRotatingRelayExec(t *testing.T, cp *fakeCP, lines int) int {
+	t.Helper()
+	const chunkSize = len("line 0\n")
+	const stderr = "done\n"
+	stdout := expectedLines(lines)
+	// Buffer all stdout in one write so the fake's chunk size fixes the
+	// event boundaries even when the producer and relay run at different speeds.
+	cp.agent.execChunk = chunkSize
+	cp.agent.run = func(_ []string, e *fakeExec) {
+		e.write(0, []byte(stdout))
+		e.write(1, []byte(stderr))
+		e.finish(exitedEvent(3))
+	}
 	cp.relayScript = func(string, int) relayAction { return relayAction{endAfter: 1} }
 	s := cp.handle(t, cp.client(t, TransportRelay))
 	res, r := runExec(t, s)
-	checkLines(t, res, r, 12)
-	if cp.relayCount("AttachExec") < 10 {
-		t.Fatalf("only %d rotations", cp.relayCount("AttachExec"))
+	checkLines(t, res, r, lines)
+
+	stdoutChunks := (len(stdout) + chunkSize - 1) / chunkSize
+	wantRotations := stdoutChunks + 1 // Each stdout chunk and the single stderr chunk rotate.
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	if len(cp.relayExecs) != 1 || len(cp.relayAttaches) != wantRotations {
+		t.Fatalf("recorded %d Exec and %d AttachExec requests, want 1 and %d", len(cp.relayExecs), len(cp.relayAttaches), wantRotations)
 	}
+	execID := cp.relayExecs[0].GetExecId()
+	for i, req := range cp.relayAttaches {
+		outOff := int64(min((i+1)*chunkSize, len(stdout)))
+		var errOff int64
+		if i == stdoutChunks {
+			errOff = int64(len(stderr))
+		}
+		if req.GetExecId() != execID || req.GetStdoutOffset() != outOff || req.GetStderrOffset() != errOff {
+			t.Fatalf("AttachExec %d: exec ID %q and offsets (%d, %d), want %q and (%d, %d)", i+1, req.GetExecId(), req.GetStdoutOffset(), req.GetStderrOffset(), execID, outOff, errOff)
+		}
+	}
+	return wantRotations
+}
+
+func TestRelayUnlimitedRotationsReuseGrant(t *testing.T) {
+	t.Parallel()
+	cp := newFakeCP(t)
+	runRotatingRelayExec(t, cp, 12)
 	if n := len(cp.authRequests()); n != 1 {
 		t.Fatalf("%d authorizations, want 1 (grant reuse)", n)
 	}
@@ -627,14 +659,13 @@ func TestRelayRenewsGrantAtRotation(t *testing.T) {
 	// The grant expires before a new stream could end (relay stream limit
 	// plus 30 seconds, scaled), so every rotation renews it.
 	cp.expiresIn = 900 * time.Millisecond
-	cp.agent.run = lineRun(4, 5*time.Millisecond)
-	cp.relayScript = func(string, int) relayAction { return relayAction{endAfter: 1} }
-	s := cp.handle(t, cp.client(t, TransportRelay))
-	res, r := runExec(t, s)
-	checkLines(t, res, r, 4)
+	wantAuths := 1 + runRotatingRelayExec(t, cp, 4)
 	auths := cp.authRequests()
-	if len(auths) < 4 {
-		t.Fatalf("%d authorizations, want one per stream", len(auths))
+	if len(auths) != wantAuths {
+		t.Fatalf("%d authorizations, want %d (one per stream)", len(auths), wantAuths)
+	}
+	if auths[0].ReplacesGrantId != nil {
+		t.Fatal("initial authorization replaced a grant")
 	}
 	cp.mu.Lock()
 	defer cp.mu.Unlock()
