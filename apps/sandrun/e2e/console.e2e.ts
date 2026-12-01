@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { beforeEach, describe, test, type WebFixtures } from "@e2e-dev/web";
 import { expect, type TestFixtures } from "e2e";
+import {
+  API_KEY_FIXTURE_TIME,
+  API_KEY_REVOKE_FIXTURE,
+  DISTINCT_KEY_ID,
+  EXPIRED_KEY_ID,
+  SHARED_PREFIX_KEY_ID,
+} from "./api-key-revoke-fixture.ts";
 import { Code } from "@connectrpc/connect";
 import { Role } from "@delino/sandrun-protos/v1/common_pb";
 import {
@@ -76,6 +83,7 @@ const CONTOSO = "0193b000-0000-7000-8000-000000000003";
 const GLOBEX = "0193b000-0000-7000-8000-000000000004";
 const UNKNOWN_ORG = "0193b000-0000-7000-8000-0000000000ff";
 const INVITATION_SECRET = "sri_mock_contoso_invitation";
+const SEEDED_KEY_REVOKE = "Revoke claude-on-laptop (sandrun_k3Jd…)";
 
 describe("sign-in", () => {
   for (const { url, cleanPath, notice } of [
@@ -5990,7 +5998,7 @@ describe("personal API keys", () => {
 
     const title = screen.getByText(name + " · Active", { exact: true });
     const row = screen.getByRole("listitem").filter({ hasText: name });
-    const revoke = row.getByRole("button", "Revoke", { exact: true });
+    const revoke = row.getByRole("button", /^Revoke /);
     await expect(title).toBeVisible();
     await expect(revoke).toBeVisible();
 
@@ -6003,9 +6011,10 @@ describe("personal API keys", () => {
     expect(layout.documentWidth).toBe(layout.viewportWidth);
 
     await revoke.tap();
-    const confirmation = screen.getByRole("alertdialog", `Revoke ${name}?`, {
-      exact: true,
-    });
+    const confirmation = screen.getByRole(
+      "alertdialog",
+      new RegExp(`^Revoke ${name} \\(`),
+    );
     await expect(confirmation).toBeVisible();
     await confirmation.getByRole("button", "Cancel").tap();
     await expect(confirmation).toBeHidden();
@@ -6029,7 +6038,7 @@ describe("personal API keys", () => {
       row.getByText(name + " · Active", { exact: true }),
     ).toBeVisible();
     await expect(
-      row.getByRole("button", "Revoke", { exact: true }),
+      row.getByRole("button", SEEDED_KEY_REVOKE, { exact: true }),
     ).toBeVisible();
 
     const layout = await browser.evaluate(measureApiKeyTitle, name);
@@ -6092,7 +6101,7 @@ describe("personal API keys", () => {
     const row = screen
       .getByRole("listitem")
       .filter({ hasText: "expiring-key" });
-    const revoke = row.getByRole("button", "Revoke", { exact: true });
+    const revoke = row.getByRole("button", /^Revoke expiring-key /);
     await expect(row).toContainText("expiring-key · Active");
     await expect(revoke).toBeVisible();
 
@@ -6108,7 +6117,7 @@ describe("personal API keys", () => {
     await screen.getByRole("link", "API keys", { exact: true }).tap();
 
     await expect(row).toContainText("expiring-key · Expired");
-    await expect(revoke).toBeHidden();
+    await expect(revoke).toBeVisible();
   });
 
   test("creates a key without an expiry when Never is selected", async ({
@@ -6138,12 +6147,100 @@ describe("personal API keys", () => {
 });
 
 describe("API key revocation", () => {
+  for (const { apiKeyId, prefix, showId, status } of [
+    { apiKeyId: DISTINCT_KEY_ID, prefix: "sandrun_2aBc…", status: "Active" },
+    {
+      apiKeyId: EXPIRED_KEY_ID,
+      prefix: "sandrun_9xYz…",
+      showId: true,
+      status: "Expired",
+    },
+  ]) {
+    test(`revokes only the selected ${status.toLowerCase()} key among same-named keys`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await expect(
+        screen.getByRole("list", "Your organizations"),
+      ).toBeVisible();
+      await browser.evaluate((key) => {
+        sessionStorage.setItem(key, "enabled");
+        return null;
+      }, API_KEY_REVOKE_FIXTURE);
+      await app.open(`/orgs/${ACME}/api-keys`);
+      await browser.evaluate((now) => {
+        Date.now = () => now;
+        return null;
+      }, API_KEY_FIXTURE_TIME);
+
+      const list = screen.getByRole("list", "Personal API keys");
+      const reference = showId ? `${prefix} · Key ID: ${apiKeyId}` : prefix;
+      const keyLabel = `deploy-bot (${reference})`;
+      const action = list.getByRole("button", `Revoke ${keyLabel}`, {
+        exact: true,
+      });
+      const row = list
+        .getByRole("listitem")
+        .filter({ hasText: prefix })
+        .filter({ hasText: status });
+      const otherActiveKey = list.getByRole(
+        "button",
+        `Revoke deploy-bot (sandrun_9xYz… · Key ID: ${SHARED_PREFIX_KEY_ID})`,
+        { exact: true },
+      );
+      const revokedKey = list
+        .getByRole("listitem")
+        .filter({ hasText: "old-deploy · Revoked" });
+      await expect(row).toContainText(`deploy-bot · ${status}`);
+      if (showId) await expect(row).toContainText(`Key ID: ${apiKeyId}`);
+      await expect(action).toBeVisible();
+      await expect(otherActiveKey).toBeVisible();
+      await expect(revokedKey).toBeVisible();
+      await expect(revokedKey.getByRole("button")).toHaveCount(0);
+
+      await action.tap();
+      const dialog = screen.getByRole("alertdialog", `Revoke ${keyLabel}?`, {
+        exact: true,
+      });
+      await expect(dialog).toBeVisible();
+      await app.screenshot(
+        `personal-key-${status.toLowerCase()}-revoke-confirmation`,
+      );
+      await dialog.getByRole("button", "Revoke key").tap();
+      await expect(dialog).toBeHidden();
+      await waitForDialogExit(browser);
+      await expect(action).toHaveCount(0);
+      await expect(
+        list.getByRole("listitem").filter({ hasText: "deploy-bot · Revoked" }),
+      ).toHaveCount(1);
+      await expect(otherActiveKey).toBeVisible();
+      await app.screenshot(`personal-key-${status.toLowerCase()}-revoked`);
+
+      await screen.getByRole("link", "Audit events").tap();
+      const revocations = screen
+        .getByRole("table", "Audit events")
+        .getByRole("row")
+        .filter({ hasText: "API key revoked" });
+      await expect(revocations).toHaveCount(1);
+      await expect(
+        revocations.filter({
+          has: browser.locator(`code[title="${apiKeyId}"]`),
+        }),
+      ).toBeVisible();
+    });
+  }
+
   test("Cancel keeps the key active", async ({ app, screen }) => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
     await app.open(`/orgs/${ACME}/api-keys`);
-    const revoke = screen.getByRole("button", "Revoke", { exact: true });
-    const dialog = screen.getByRole("alertdialog", "Revoke claude-on-laptop?");
+    const revoke = screen.getByRole("button", SEEDED_KEY_REVOKE, {
+      exact: true,
+    });
+    const dialog = screen.getByRole("alertdialog", `${SEEDED_KEY_REVOKE}?`);
 
     await revoke.tap();
     await dialog.getByRole("button", "Cancel").tap();
@@ -6171,8 +6268,8 @@ describe("API key revocation", () => {
     await expect(events).toBeVisible();
     await expect(revoked).toHaveCount(0);
     await screen.getByRole("link", "API keys").tap();
-    await screen.getByRole("button", "Revoke", { exact: true }).tap();
-    const dialog = screen.getByRole("alertdialog", "Revoke claude-on-laptop?");
+    await screen.getByRole("button", SEEDED_KEY_REVOKE, { exact: true }).tap();
+    const dialog = screen.getByRole("alertdialog", `${SEEDED_KEY_REVOKE}?`);
     await dialog.getByRole("button", "Revoke key").tap();
     await waitForDialogExit(browser);
     await expect(screen.getByText("claude-on-laptop · Revoked")).toBeVisible();

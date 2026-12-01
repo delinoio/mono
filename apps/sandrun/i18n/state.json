@@ -259,9 +259,9 @@
     "messages/apiKeys.secretDialog.title": "8068355307b65c202ce78044a36c5b74e89d7a05598397fd3f587a11e3305c79",
     "messages/apiKeys.secretDialog.label": "16f0ee47f993d6270c9059450473eea493ca8ae037f8877782ae2bc176f24d18",
     "messages/apiKeys.secretDialog.hint": "1ab2f8b120a43e608454424e0a879ed71b7c1481091a6acefa53ef25a50524e7",
-    "messages/apiKeys.revokeDialog.title": "ac32fedf0c9842972f734ba05f7ea4edd6627d33c60e7fb1db673f2ba54b7848",
+    "messages/apiKeys.revokeDialog.title": "db52056383af69b7b7666595f9fda346c5ad367ba5abc9f0bbbe71f1c5addef9",
     "messages/apiKeys.revokeDialog.titleUnnamed": "f8a611ce0685db95227e1a9c88ab20c46fb64d766a68d54c3448688d8c20ede0",
-    "messages/apiKeys.revokeDialog.description": "2b651766e9437b23fdbb752d86292d88676f82823b49d518ea0ddc00657f825c",
+    "messages/apiKeys.revokeDialog.description": "65b20315ac79f64b8d5cb1e5ad078208ee59341c3ed8b6efee89eccbbeb3fd82",
     "messages/apiKeys.revokeDialog.confirm": "e29abcb7ef37b92d5f772a0c41c717098ce8af9997509f02c84354c1bce01e15",
     "messages/common.delete": "e2d0a54968ead24efc0dffa6ac78fc606dceec34a0f586177a74a54cc2272cf8",
     "messages/common.you": "d1eb47c7757662c8610c7f80bda382d39eee60bf5652a6749657dafd820d9421",
@@ -592,7 +592,9 @@
     "messages/integrations.agent.dialog.reenterCredential": "d00b1b445a22461537191d047b49f9318f73138bcbba7e68517760755780a5d1",
     "messages/devSessions.tableRegion": "68f3ff89972a236988f7ede236ef9c5b84fe3c263d68c0c6be2dcaf840ac6840",
     "messages/runners.tableRegion": "9e6aafb4e03e19a95694155cb238db5a08d12bbfadbfc9c4591d3485ef8674d5",
-    "messages/requests.tableRegion": "5b44a2585a06e6ebef5c52601d445b4a908b72c64f73f05db76e6fe2f4eaef8c"
+    "messages/requests.tableRegion": "5b44a2585a06e6ebef5c52601d445b4a908b72c64f73f05db76e6fe2f4eaef8c",
+    "messages/apiKeys.revokeAction": "de5a9e0f08f419ea5fe50985ec0fa11d993e73f818e279b30820e05cee041e6c",
+    "messages/apiKeys.keyId": "047995f18d3d53eabc8f3c9d238fc820d132c63645946e8815a06fe356625f1d"
   },
   "ja": {
     "messages/common.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -854,9 +856,9 @@
     "messages/apiKeys.secretDialog.title": "8068355307b65c202ce78044a36c5b74e89d7a05598397fd3f587a11e3305c79",
     "messages/apiKeys.secretDialog.label": "16f0ee47f993d6270c9059450473eea493ca8ae037f8877782ae2bc176f24d18",
     "messages/apiKeys.secretDialog.hint": "1ab2f8b120a43e608454424e0a879ed71b7c1481091a6acefa53ef25a50524e7",
-    "messages/apiKeys.revokeDialog.title": "ac32fedf0c9842972f734ba05f7ea4edd6627d33c60e7fb1db673f2ba54b7848",
+    "messages/apiKeys.revokeDialog.title": "db52056383af69b7b7666595f9fda346c5ad367ba5abc9f0bbbe71f1c5addef9",
     "messages/apiKeys.revokeDialog.titleUnnamed": "f8a611ce0685db95227e1a9c88ab20c46fb64d766a68d54c3448688d8c20ede0",
-    "messages/apiKeys.revokeDialog.description": "2b651766e9437b23fdbb752d86292d88676f82823b49d518ea0ddc00657f825c",
+    "messages/apiKeys.revokeDialog.description": "65b20315ac79f64b8d5cb1e5ad078208ee59341c3ed8b6efee89eccbbeb3fd82",
     "messages/apiKeys.revokeDialog.confirm": "e29abcb7ef37b92d5f772a0c41c717098ce8af9997509f02c84354c1bce01e15",
     "messages/common.delete": "e2d0a54968ead24efc0dffa6ac78fc606dceec34a0f586177a74a54cc2272cf8",
     "messages/common.you": "d1eb47c7757662c8610c7f80bda382d39eee60bf5652a6749657dafd820d9421",
@@ -1187,7 +1189,9 @@
     "messages/integrations.agent.dialog.reenterCredential": "d00b1b445a22461537191d047b49f9318f73138bcbba7e68517760755780a5d1",
     "messages/devSessions.tableRegion": "68f3ff89972a236988f7ede236ef9c5b84fe3c263d68c0c6be2dcaf840ac6840",
     "messages/runners.tableRegion": "9e6aafb4e03e19a95694155cb238db5a08d12bbfadbfc9c4591d3485ef8674d5",
-    "messages/requests.tableRegion": "5b44a2585a06e6ebef5c52601d445b4a908b72c64f73f05db76e6fe2f4eaef8c"
+    "messages/requests.tableRegion": "5b44a2585a06e6ebef5c52601d445b4a908b72c64f73f05db76e6fe2f4eaef8c",
+    "messages/apiKeys.revokeAction": "de5a9e0f08f419ea5fe50985ec0fa11d993e73f818e279b30820e05cee041e6c",
+    "messages/apiKeys.keyId": "047995f18d3d53eabc8f3c9d238fc820d132c63645946e8815a06fe356625f1d"
   },
   "zh-Hans": {
     "messages/common.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -1449,9 +1453,9 @@
     "messages/apiKeys.secretDialog.title": "8068355307b65c202ce78044a36c5b74e89d7a05598397fd3f587a11e3305c79",
     "messages/apiKeys.secretDialog.label": "16f0ee47f993d6270c9059450473eea493ca8ae037f8877782ae2bc176f24d18",
     "messages/apiKeys.secretDialog.hint": "1ab2f8b120a43e608454424e0a879ed71b7c1481091a6acefa53ef25a50524e7",
-    "messages/apiKeys.revokeDialog.title": "ac32fedf0c9842972f734ba05f7ea4edd6627d33c60e7fb1db673f2ba54b7848",
+    "messages/apiKeys.revokeDialog.title": "db52056383af69b7b7666595f9fda346c5ad367ba5abc9f0bbbe71f1c5addef9",
     "messages/apiKeys.revokeDialog.titleUnnamed": "f8a611ce0685db95227e1a9c88ab20c46fb64d766a68d54c3448688d8c20ede0",
-    "messages/apiKeys.revokeDialog.description": "2b651766e9437b23fdbb752d86292d88676f82823b49d518ea0ddc00657f825c",
+    "messages/apiKeys.revokeDialog.description": "65b20315ac79f64b8d5cb1e5ad078208ee59341c3ed8b6efee89eccbbeb3fd82",
     "messages/apiKeys.revokeDialog.confirm": "e29abcb7ef37b92d5f772a0c41c717098ce8af9997509f02c84354c1bce01e15",
     "messages/common.delete": "e2d0a54968ead24efc0dffa6ac78fc606dceec34a0f586177a74a54cc2272cf8",
     "messages/common.you": "d1eb47c7757662c8610c7f80bda382d39eee60bf5652a6749657dafd820d9421",
@@ -1782,7 +1786,9 @@
     "messages/integrations.agent.dialog.reenterCredential": "d00b1b445a22461537191d047b49f9318f73138bcbba7e68517760755780a5d1",
     "messages/devSessions.tableRegion": "68f3ff89972a236988f7ede236ef9c5b84fe3c263d68c0c6be2dcaf840ac6840",
     "messages/runners.tableRegion": "9e6aafb4e03e19a95694155cb238db5a08d12bbfadbfc9c4591d3485ef8674d5",
-    "messages/requests.tableRegion": "5b44a2585a06e6ebef5c52601d445b4a908b72c64f73f05db76e6fe2f4eaef8c"
+    "messages/requests.tableRegion": "5b44a2585a06e6ebef5c52601d445b4a908b72c64f73f05db76e6fe2f4eaef8c",
+    "messages/apiKeys.revokeAction": "de5a9e0f08f419ea5fe50985ec0fa11d993e73f818e279b30820e05cee041e6c",
+    "messages/apiKeys.keyId": "047995f18d3d53eabc8f3c9d238fc820d132c63645946e8815a06fe356625f1d"
   },
   "es": {
     "messages/common.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -2044,9 +2050,9 @@
     "messages/apiKeys.secretDialog.title": "8068355307b65c202ce78044a36c5b74e89d7a05598397fd3f587a11e3305c79",
     "messages/apiKeys.secretDialog.label": "16f0ee47f993d6270c9059450473eea493ca8ae037f8877782ae2bc176f24d18",
     "messages/apiKeys.secretDialog.hint": "1ab2f8b120a43e608454424e0a879ed71b7c1481091a6acefa53ef25a50524e7",
-    "messages/apiKeys.revokeDialog.title": "ac32fedf0c9842972f734ba05f7ea4edd6627d33c60e7fb1db673f2ba54b7848",
+    "messages/apiKeys.revokeDialog.title": "db52056383af69b7b7666595f9fda346c5ad367ba5abc9f0bbbe71f1c5addef9",
     "messages/apiKeys.revokeDialog.titleUnnamed": "f8a611ce0685db95227e1a9c88ab20c46fb64d766a68d54c3448688d8c20ede0",
-    "messages/apiKeys.revokeDialog.description": "2b651766e9437b23fdbb752d86292d88676f82823b49d518ea0ddc00657f825c",
+    "messages/apiKeys.revokeDialog.description": "65b20315ac79f64b8d5cb1e5ad078208ee59341c3ed8b6efee89eccbbeb3fd82",
     "messages/apiKeys.revokeDialog.confirm": "e29abcb7ef37b92d5f772a0c41c717098ce8af9997509f02c84354c1bce01e15",
     "messages/common.delete": "e2d0a54968ead24efc0dffa6ac78fc606dceec34a0f586177a74a54cc2272cf8",
     "messages/common.you": "d1eb47c7757662c8610c7f80bda382d39eee60bf5652a6749657dafd820d9421",
@@ -2377,7 +2383,9 @@
     "messages/integrations.agent.dialog.reenterCredential": "d00b1b445a22461537191d047b49f9318f73138bcbba7e68517760755780a5d1",
     "messages/devSessions.tableRegion": "68f3ff89972a236988f7ede236ef9c5b84fe3c263d68c0c6be2dcaf840ac6840",
     "messages/runners.tableRegion": "9e6aafb4e03e19a95694155cb238db5a08d12bbfadbfc9c4591d3485ef8674d5",
-    "messages/requests.tableRegion": "5b44a2585a06e6ebef5c52601d445b4a908b72c64f73f05db76e6fe2f4eaef8c"
+    "messages/requests.tableRegion": "5b44a2585a06e6ebef5c52601d445b4a908b72c64f73f05db76e6fe2f4eaef8c",
+    "messages/apiKeys.revokeAction": "de5a9e0f08f419ea5fe50985ec0fa11d993e73f818e279b30820e05cee041e6c",
+    "messages/apiKeys.keyId": "047995f18d3d53eabc8f3c9d238fc820d132c63645946e8815a06fe356625f1d"
   },
   "fr": {
     "messages/common.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -2639,9 +2647,9 @@
     "messages/apiKeys.secretDialog.title": "8068355307b65c202ce78044a36c5b74e89d7a05598397fd3f587a11e3305c79",
     "messages/apiKeys.secretDialog.label": "16f0ee47f993d6270c9059450473eea493ca8ae037f8877782ae2bc176f24d18",
     "messages/apiKeys.secretDialog.hint": "1ab2f8b120a43e608454424e0a879ed71b7c1481091a6acefa53ef25a50524e7",
-    "messages/apiKeys.revokeDialog.title": "ac32fedf0c9842972f734ba05f7ea4edd6627d33c60e7fb1db673f2ba54b7848",
+    "messages/apiKeys.revokeDialog.title": "db52056383af69b7b7666595f9fda346c5ad367ba5abc9f0bbbe71f1c5addef9",
     "messages/apiKeys.revokeDialog.titleUnnamed": "f8a611ce0685db95227e1a9c88ab20c46fb64d766a68d54c3448688d8c20ede0",
-    "messages/apiKeys.revokeDialog.description": "2b651766e9437b23fdbb752d86292d88676f82823b49d518ea0ddc00657f825c",
+    "messages/apiKeys.revokeDialog.description": "65b20315ac79f64b8d5cb1e5ad078208ee59341c3ed8b6efee89eccbbeb3fd82",
     "messages/apiKeys.revokeDialog.confirm": "e29abcb7ef37b92d5f772a0c41c717098ce8af9997509f02c84354c1bce01e15",
     "messages/common.delete": "e2d0a54968ead24efc0dffa6ac78fc606dceec34a0f586177a74a54cc2272cf8",
     "messages/common.you": "d1eb47c7757662c8610c7f80bda382d39eee60bf5652a6749657dafd820d9421",
@@ -2972,7 +2980,9 @@
     "messages/integrations.agent.dialog.reenterCredential": "d00b1b445a22461537191d047b49f9318f73138bcbba7e68517760755780a5d1",
     "messages/devSessions.tableRegion": "68f3ff89972a236988f7ede236ef9c5b84fe3c263d68c0c6be2dcaf840ac6840",
     "messages/runners.tableRegion": "9e6aafb4e03e19a95694155cb238db5a08d12bbfadbfc9c4591d3485ef8674d5",
-    "messages/requests.tableRegion": "5b44a2585a06e6ebef5c52601d445b4a908b72c64f73f05db76e6fe2f4eaef8c"
+    "messages/requests.tableRegion": "5b44a2585a06e6ebef5c52601d445b4a908b72c64f73f05db76e6fe2f4eaef8c",
+    "messages/apiKeys.revokeAction": "de5a9e0f08f419ea5fe50985ec0fa11d993e73f818e279b30820e05cee041e6c",
+    "messages/apiKeys.keyId": "047995f18d3d53eabc8f3c9d238fc820d132c63645946e8815a06fe356625f1d"
   },
   "de": {
     "messages/common.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -3234,9 +3244,9 @@
     "messages/apiKeys.secretDialog.title": "8068355307b65c202ce78044a36c5b74e89d7a05598397fd3f587a11e3305c79",
     "messages/apiKeys.secretDialog.label": "16f0ee47f993d6270c9059450473eea493ca8ae037f8877782ae2bc176f24d18",
     "messages/apiKeys.secretDialog.hint": "1ab2f8b120a43e608454424e0a879ed71b7c1481091a6acefa53ef25a50524e7",
-    "messages/apiKeys.revokeDialog.title": "ac32fedf0c9842972f734ba05f7ea4edd6627d33c60e7fb1db673f2ba54b7848",
+    "messages/apiKeys.revokeDialog.title": "db52056383af69b7b7666595f9fda346c5ad367ba5abc9f0bbbe71f1c5addef9",
     "messages/apiKeys.revokeDialog.titleUnnamed": "f8a611ce0685db95227e1a9c88ab20c46fb64d766a68d54c3448688d8c20ede0",
-    "messages/apiKeys.revokeDialog.description": "2b651766e9437b23fdbb752d86292d88676f82823b49d518ea0ddc00657f825c",
+    "messages/apiKeys.revokeDialog.description": "65b20315ac79f64b8d5cb1e5ad078208ee59341c3ed8b6efee89eccbbeb3fd82",
     "messages/apiKeys.revokeDialog.confirm": "e29abcb7ef37b92d5f772a0c41c717098ce8af9997509f02c84354c1bce01e15",
     "messages/common.delete": "e2d0a54968ead24efc0dffa6ac78fc606dceec34a0f586177a74a54cc2272cf8",
     "messages/common.you": "d1eb47c7757662c8610c7f80bda382d39eee60bf5652a6749657dafd820d9421",
@@ -3567,7 +3577,9 @@
     "messages/integrations.agent.dialog.reenterCredential": "d00b1b445a22461537191d047b49f9318f73138bcbba7e68517760755780a5d1",
     "messages/devSessions.tableRegion": "68f3ff89972a236988f7ede236ef9c5b84fe3c263d68c0c6be2dcaf840ac6840",
     "messages/runners.tableRegion": "9e6aafb4e03e19a95694155cb238db5a08d12bbfadbfc9c4591d3485ef8674d5",
-    "messages/requests.tableRegion": "5b44a2585a06e6ebef5c52601d445b4a908b72c64f73f05db76e6fe2f4eaef8c"
+    "messages/requests.tableRegion": "5b44a2585a06e6ebef5c52601d445b4a908b72c64f73f05db76e6fe2f4eaef8c",
+    "messages/apiKeys.revokeAction": "de5a9e0f08f419ea5fe50985ec0fa11d993e73f818e279b30820e05cee041e6c",
+    "messages/apiKeys.keyId": "047995f18d3d53eabc8f3c9d238fc820d132c63645946e8815a06fe356625f1d"
   },
   "pt-BR": {
     "messages/common.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -3829,9 +3841,9 @@
     "messages/apiKeys.secretDialog.title": "8068355307b65c202ce78044a36c5b74e89d7a05598397fd3f587a11e3305c79",
     "messages/apiKeys.secretDialog.label": "16f0ee47f993d6270c9059450473eea493ca8ae037f8877782ae2bc176f24d18",
     "messages/apiKeys.secretDialog.hint": "1ab2f8b120a43e608454424e0a879ed71b7c1481091a6acefa53ef25a50524e7",
-    "messages/apiKeys.revokeDialog.title": "ac32fedf0c9842972f734ba05f7ea4edd6627d33c60e7fb1db673f2ba54b7848",
+    "messages/apiKeys.revokeDialog.title": "db52056383af69b7b7666595f9fda346c5ad367ba5abc9f0bbbe71f1c5addef9",
     "messages/apiKeys.revokeDialog.titleUnnamed": "f8a611ce0685db95227e1a9c88ab20c46fb64d766a68d54c3448688d8c20ede0",
-    "messages/apiKeys.revokeDialog.description": "2b651766e9437b23fdbb752d86292d88676f82823b49d518ea0ddc00657f825c",
+    "messages/apiKeys.revokeDialog.description": "65b20315ac79f64b8d5cb1e5ad078208ee59341c3ed8b6efee89eccbbeb3fd82",
     "messages/apiKeys.revokeDialog.confirm": "e29abcb7ef37b92d5f772a0c41c717098ce8af9997509f02c84354c1bce01e15",
     "messages/common.delete": "e2d0a54968ead24efc0dffa6ac78fc606dceec34a0f586177a74a54cc2272cf8",
     "messages/common.you": "d1eb47c7757662c8610c7f80bda382d39eee60bf5652a6749657dafd820d9421",
@@ -4162,6 +4174,8 @@
     "messages/integrations.agent.dialog.reenterCredential": "d00b1b445a22461537191d047b49f9318f73138bcbba7e68517760755780a5d1",
     "messages/devSessions.tableRegion": "68f3ff89972a236988f7ede236ef9c5b84fe3c263d68c0c6be2dcaf840ac6840",
     "messages/runners.tableRegion": "9e6aafb4e03e19a95694155cb238db5a08d12bbfadbfc9c4591d3485ef8674d5",
-    "messages/requests.tableRegion": "5b44a2585a06e6ebef5c52601d445b4a908b72c64f73f05db76e6fe2f4eaef8c"
+    "messages/requests.tableRegion": "5b44a2585a06e6ebef5c52601d445b4a908b72c64f73f05db76e6fe2f4eaef8c",
+    "messages/apiKeys.revokeAction": "de5a9e0f08f419ea5fe50985ec0fa11d993e73f818e279b30820e05cee041e6c",
+    "messages/apiKeys.keyId": "047995f18d3d53eabc8f3c9d238fc820d132c63645946e8815a06fe356625f1d"
   }
 }

@@ -258,9 +258,9 @@
   "apiKeys.secretDialog.title": "新しい個人用APIキー",
   "apiKeys.secretDialog.label": "APIキー",
   "apiKeys.secretDialog.hint": "開発セッションでのみ使用できます。SandRun CLIまたは{command}で使うには、このキーを{variable}に設定してください。",
-  "apiKeys.revokeDialog.title": "{name}を無効にしますか？",
+  "apiKeys.revokeDialog.title": "{name}（{reference}）を無効にしますか？",
   "apiKeys.revokeDialog.titleUnnamed": "このキーを無効にしますか？",
-  "apiKeys.revokeDialog.description": "このキーを使うプログラムはすぐに動作しなくなります。この操作は取り消せません。",
+  "apiKeys.revokeDialog.description": "無効化すると、プログラムはこのキーを使えなくなります。この操作は取り消せません。",
   "apiKeys.revokeDialog.confirm": "キーを無効にする",
   "common.delete": "削除",
   "common.you": "（自分）",
@@ -591,5 +591,7 @@
   "integrations.agent.dialog.reenterCredential": "保存する前に、置き換える値をもう一度入力してください。",
   "devSessions.tableRegion": "開発セッション一覧",
   "runners.tableRegion": "ランナー一覧",
-  "requests.tableRegion": "リクエスト一覧"
+  "requests.tableRegion": "リクエスト一覧",
+  "apiKeys.revokeAction": "{name}（{reference}）を無効化",
+  "apiKeys.keyId": "キー ID: {id}"
 }

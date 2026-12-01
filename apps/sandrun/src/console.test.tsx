@@ -7209,7 +7209,9 @@ describe("personal API keys", () => {
       const creating = method === "CreateApiKey";
       await click(
         screen.getByRole("button", {
-          name: creating ? "Create API key" : "Revoke",
+          name: creating
+            ? "Create API key"
+            : "Revoke claude-on-laptop (sandrun_k3Jd…)",
         }),
       );
       const dialog = within(
@@ -7720,7 +7722,7 @@ describe("personal API key pages", () => {
       if (succeeds) {
         const row = screen.getByText("deploy-bot · Active").closest("li")!;
         expect(
-          within(row).getByRole("button", { name: "Revoke" }),
+          within(row).getByRole("button", { name: /^Revoke deploy-bot \(/ }),
         ).toBeTruthy();
         expect(requests).toEqual([request, request]);
       } else {
@@ -8612,8 +8614,10 @@ describe("confirmation dialog requests", () => {
     const row = (await screen.findByText(new RegExp(`^${name} ·`))).closest(
       "li",
     )!;
-    await click(within(row).getByRole("button", { name: "Revoke" }));
-    return screen.findByRole("alertdialog", { name: `Revoke ${name}?` });
+    const prefix = within(row).getByText(/^sandrun_.*…$/).textContent;
+    const action = `Revoke ${name} (${prefix})`;
+    await click(within(row).getByRole("button", { name: action }));
+    return screen.findByRole("alertdialog", { name: `${action}?` });
   }
 
   function confirmButton(dialog: HTMLElement) {
@@ -8676,7 +8680,7 @@ describe("confirmation dialog requests", () => {
     await act(async () => calls[0].settle());
     expect(await screen.findByText(`${seededKey} · Revoked`)).toBeTruthy();
     expect(
-      screen.getByRole("alertdialog", { name: "Revoke deploy-bot?" }),
+      screen.getByRole("alertdialog", { name: /^Revoke deploy-bot \(/ }),
     ).toBe(second);
     expect(confirmButton(second).disabled).toBe(false);
     await click(confirmButton(second));

@@ -21,6 +21,10 @@ import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { PAGE_SIZE } from "../src/api.ts";
 import { MOCK_IDS, type MockTransportOptions } from "../src/mock/mock-api.ts";
 import {
+  API_KEY_REVOKE_FIXTURE,
+  apiKeyRevokeFixtures,
+} from "./api-key-revoke-fixture.ts";
+import {
   COMPLETE_LIST_FIXTURE,
   completeListFixture,
 } from "./complete-list-fixture.ts";
@@ -159,6 +163,13 @@ declare global {
 }
 
 export function createMockTransport(options?: MockTransportOptions): Transport {
+  if (sessionStorage.getItem(API_KEY_REVOKE_FIXTURE) === "enabled") {
+    return createSettingsMock({
+      ...options,
+      apiKeyFixtures: apiKeyRevokeFixtures,
+    });
+  }
+
   if (sessionStorage.getItem(CREDENTIAL_REENTRY_FIXTURE) === "enabled") {
     const { transport, fixture } = credentialReentryFixture(
       createSettingsMock(options),
