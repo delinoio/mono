@@ -82,11 +82,17 @@ export const e2eWorkspacePackages = [
   "protos/delino/sandrun/",
 ];
 
+// pnpm checks these patch files against the lockfile during frozen install.
+function isPnpmPatchInput(path) {
+  return path.startsWith("patches/") && path.endsWith(".patch");
+}
+
 // Paths inside an app package or inside a workspace package that an app
 // depends on select the app e2e suites.
 export function isE2eInput(path) {
   return (
     e2eInputs.has(path) ||
+    isPnpmPatchInput(path) ||
     /^apps\/[^/]+\//.test(path) ||
     e2eWorkspacePackages.some((prefix) => path.startsWith(prefix))
   );
@@ -146,6 +152,7 @@ const workspaceTaskInputs = new Set([
 export function isWorkspaceInput(path) {
   return (
     workspaceTaskInputs.has(path) ||
+    isPnpmPatchInput(path) ||
     path === workspaceNodeHelper ||
     path === relayDigestVectors ||
     isWorkspaceManifest(path) ||
