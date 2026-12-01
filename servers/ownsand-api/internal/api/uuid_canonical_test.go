@@ -553,6 +553,7 @@ func TestUppercaseStaleAndUnknownSandboxUpdatesKeepWaiter(t *testing.T) {
 	})
 	w := startDeleteWaiter(t, env, org, id)
 
+	beforeStale := readSandboxRecord(t, env, id)
 	current := agent.Sandbox(id)
 	stale := withUpperID(t, current)
 	stale.State = ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
@@ -562,6 +563,17 @@ func TestUppercaseStaleAndUnknownSandboxUpdatesKeepWaiter(t *testing.T) {
 		a := e.GetStateAck().GetSandboxUpdate()
 		return strings.EqualFold(a.GetSandboxId(), id) && a.GetRevision().GetCounter() == stale.GetRevision().GetCounter()
 	})
+	// GetSandbox shows DELETING while the delete is pending.
+	// Read the stored record before the next update can change it.
+	afterStale := readSandboxRecord(t, env, id)
+	if afterStale.state != beforeStale.state {
+		t.Errorf("stored agent state after stale update = %v, want %v", afterStale.state, beforeStale.state)
+	}
+	if afterStale.epoch != beforeStale.epoch || afterStale.counter != beforeStale.counter {
+		t.Errorf("stored revision after stale update = (%q, %d), want (%q, %d)",
+			afterStale.epoch, afterStale.counter, beforeStale.epoch, beforeStale.counter)
+	}
+
 	unknownID, err := uuidv7.NewString()
 	if err != nil {
 		t.Fatal(err)
@@ -576,15 +588,18 @@ func TestUppercaseStaleAndUnknownSandboxUpdatesKeepWaiter(t *testing.T) {
 	if w.wait(300 * time.Millisecond) {
 		t.Fatalf("a stale or unknown update ended the delete: %v %v", w.resp, w.err)
 	}
-	// The delete is pending, so the state is DELETING; the stale PAUSED
-	// state must not show.
-	if st := getSandbox(t, c, org.ID, id).GetState(); st == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED || st == ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
-		t.Fatalf("stale update applied: %v", st)
+	if st := getSandbox(t, c, org.ID, id).GetState(); st != ownsandv1.SandboxState_SANDBOX_STATE_DELETING {
+		t.Fatalf("sandbox state while delete is pending = %v, want DELETING", st)
 	}
-	// End the waiter so the test does not hold a call for the command wait.
 	agent.SendUpdate(agent.SetSandbox(id, ownsandv1.SandboxState_SANDBOX_STATE_DELETED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER))
 	if !w.wait(5 * time.Second) {
 		t.Fatal("the delete did not return")
+	}
+	if w.err != nil {
+		t.Fatal(w.err)
+	}
+	if st := w.resp.Msg.GetSandbox().GetState(); st != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
+		t.Fatalf("sandbox state after terminal update = %v, want DELETED", st)
 	}
 }
 
