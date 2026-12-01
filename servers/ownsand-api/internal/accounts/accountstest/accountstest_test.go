@@ -911,6 +911,58 @@ func TestReportUsagePersistsDueSuspensionsBeforeReturningStatuses(t *testing.T) 
 	}
 }
 
+func TestLinkOrganizationPersistsDueSuspensionsBeforeReturningStatus(t *testing.T) {
+	t.Parallel()
+	const (
+		account = "ba-1"
+		other   = "ba-2"
+		user    = "owner"
+		service = accountsv1.ServiceId_SERVICE_ID_OWNSAND
+	)
+	start := time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC)
+	var elapsed atomic.Int64
+	f := New(t, func() time.Time { return start.Add(time.Duration(elapsed.Load())) })
+	for _, id := range []string{account, other} {
+		f.AddAccount(id, "Account", map[string]accountsv1.BillingAccountRole{user: accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER})
+	}
+	client := f.Client()
+	linkOrg := func(org, accountID string) *accountsv1.OrganizationBillingStatus {
+		t.Helper()
+		resp, err := client.LinkOrganization(t.Context(), connect.NewRequest(&accountsv1.LinkOrganizationRequest{
+			Service: service, BillingAccountId: accountID, OrganizationId: org, UserId: user,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.Msg.GetStatus()
+	}
+
+	linkOrg("org-b", account)
+	allowed := linkOrg("org-a", account)
+	linkOrg("org-c", other)
+	if got := linkOrg("org-a", account); got.GetStatus() != accountsv1.BillingStatus_BILLING_STATUS_ALLOWED || !proto.Equal(got, allowed) {
+		t.Fatalf("repeat link in good standing = %v, want %v", got, allowed)
+	}
+	f.SetAccountStatus(account, accountsv1.BillingStatus_BILLING_STATUS_BLOCKED, start)
+	f.SetAccountStatus(other, accountsv1.BillingStatus_BILLING_STATUS_BLOCKED, start)
+	blocked, peer, unrelated := f.Status("org-a"), f.Status("org-b"), f.Status("org-c")
+	predeadline := 72*time.Hour - time.Nanosecond
+	elapsed.Store(int64(predeadline))
+	if got := linkOrg("org-a", account); got.GetStatus() != accountsv1.BillingStatus_BILLING_STATUS_BLOCKED || !proto.Equal(got, blocked) {
+		t.Fatalf("repeat link before deadline = %v, want %v", got, blocked)
+	}
+
+	elapsed.Store(int64(72 * time.Hour))
+	sequence := unrelated.GetSequence() + 1
+	assertSuspendedStatus(t, blocked, linkOrg("org-a", account), sequence)
+	assertSuspendedStatus(t, peer, f.Status("org-b"), sequence+1)
+	if got := f.Status("org-c"); !proto.Equal(got, unrelated) {
+		t.Fatalf("unrelated status = %v, want %v", got, unrelated)
+	}
+	elapsed.Store(int64(73 * time.Hour))
+	assertSuspendedStatus(t, blocked, linkOrg("org-a", account), sequence)
+}
+
 func TestReportUsageRefreshesBillingStatusOnBalanceExhaustion(t *testing.T) {
 	const (
 		account   = "ba-1"
@@ -1061,7 +1113,7 @@ func TestReportUsageUsesBillingLinkHistory(t *testing.T) {
 		b    = "ba-b"
 	)
 	type linkChange struct {
-		minute        int64
+		offset        time.Duration
 		account, name string // An empty account unlinks the organization.
 	}
 	tests := []struct {
@@ -1071,50 +1123,59 @@ func TestReportUsageUsesBillingLinkHistory(t *testing.T) {
 	}{
 		{
 			name:    "delayed after relink",
-			changes: []linkChange{{0, a, "Org"}, {minute: 6}, {7, b, "Org"}},
+			changes: []linkChange{{0, a, "Org"}, {offset: 6 * time.Minute}, {7 * time.Minute, b, "Org"}},
 			charged: a, active: b, activeName: "Org",
 		},
 		{
 			name:    "delayed after unlink",
-			changes: []linkChange{{0, a, "Org"}, {minute: 6}},
+			changes: []linkChange{{0, a, "Org"}, {offset: 6 * time.Minute}},
 			charged: a,
 		},
 		{
 			name:    "latest overlap ends inside window",
-			changes: []linkChange{{0, a, "Org"}, {minute: 2}, {3, b, "Org"}, {minute: 4}},
+			changes: []linkChange{{0, a, "Org"}, {offset: 2 * time.Minute}, {3 * time.Minute, b, "Org"}, {offset: 4 * time.Minute}},
 			charged: b,
 		},
 		{
 			name:    "unlink at window start",
-			changes: []linkChange{{-2, a, "Org"}, {minute: 0}, {minute: 8}},
+			changes: []linkChange{{-2 * time.Minute, a, "Org"}, {}, {offset: 8 * time.Minute}},
 		},
 		{
 			name:    "link at window end",
-			changes: []linkChange{{5, a, "Org"}},
+			changes: []linkChange{{5 * time.Minute, a, "Org"}},
 			active:  a, activeName: "Org",
 		},
 		{
 			name:    "ignore empty latest interval",
-			changes: []linkChange{{0, a, "Org"}, {minute: 2}, {3, b, "Org"}, {minute: 3}},
+			changes: []linkChange{{0, a, "Org"}, {offset: 2 * time.Minute}, {3 * time.Minute, b, "Org"}, {offset: 3 * time.Minute}},
+			charged: a,
+		},
+		{
+			name:    "ignore interval within one stored microsecond",
+			changes: []linkChange{{200 * time.Nanosecond, a, "Org"}, {offset: 800 * time.Nanosecond}},
+		},
+		{
+			name:    "attribute interval across stored microseconds",
+			changes: []linkChange{{800 * time.Nanosecond, a, "Org"}, {offset: 1200 * time.Nanosecond}},
 			charged: a,
 		},
 		{
 			name:    "link retry preserves start and updates name",
-			changes: []linkChange{{0, a, "Org"}, {6, a, "Renamed"}},
+			changes: []linkChange{{0, a, "Org"}, {6 * time.Minute, a, "Renamed"}},
 			charged: a, active: a, activeName: "Renamed",
 		},
 	}
 	window := time.Date(2026, time.March, 31, 12, 0, 0, 0, time.UTC)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var minute atomic.Int64
-			f := New(t, func() time.Time { return window.Add(time.Duration(minute.Load()) * time.Minute) })
+			var elapsed atomic.Int64
+			f := New(t, func() time.Time { return window.Add(time.Duration(elapsed.Load())) })
 			members := map[string]accountsv1.BillingAccountRole{user: accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER}
 			f.AddAccount(a, "Account A", members)
 			f.AddAccount(b, "Account B", members)
 			client := f.Client()
 			for _, change := range tt.changes {
-				minute.Store(change.minute)
+				elapsed.Store(int64(change.offset))
 				if change.account == "" {
 					if _, err := client.UnlinkOrganization(t.Context(), connect.NewRequest(&accountsv1.UnlinkOrganizationRequest{OrganizationId: org})); err != nil {
 						t.Fatal(err)
@@ -1129,7 +1190,7 @@ func TestReportUsageUsesBillingLinkHistory(t *testing.T) {
 				t.Fatalf("current link = (%q, %q, %t), want account %q and name %q", id, name, ok, tt.active, tt.activeName)
 			}
 
-			minute.Store(10)
+			elapsed.Store(int64(10 * time.Minute))
 			report := &accountsv1.UsageReport{
 				Service: accountsv1.ServiceId_SERVICE_ID_OWNSAND, OrganizationId: org,
 				Meter: accountsv1.Meter_METER_OWNSAND_CLASS_A_RPC, WindowStart: timestamppb.New(window),

@@ -614,6 +614,7 @@ func (f *Server) linkOrganization(m *accountsv1.LinkOrganizationRequest) (*accou
 	if role != accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER && role != accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_ADMIN {
 		return nil, nil, connect.NewError(connect.CodePermissionDenied, errors.New("the user must be owner or admin of the billing account"))
 	}
+	now := f.now().UTC()
 	org := m.GetOrganizationId()
 	if l, ok := f.links[org]; ok {
 		if l.account != a.id {
@@ -621,11 +622,12 @@ func (f *Server) linkOrganization(m *accountsv1.LinkOrganizationRequest) (*accou
 		}
 		l.name = m.GetOrganizationName()
 	} else {
-		l := &link{account: a.id, name: m.GetOrganizationName(), since: f.now().UTC()}
+		l := &link{account: a.id, name: m.GetOrganizationName(), since: now.Truncate(time.Microsecond)}
 		f.links[org] = l
 		f.linkHistory[org] = append(f.linkHistory[org], l)
 		f.refreshLocked(org)
 	}
+	f.suspendDueLinksLocked(a, now)
 	if err := f.replyFailures[MethodLinkOrganization]; err != nil {
 		return nil, nil, err
 	}
@@ -641,7 +643,7 @@ func (h handler) UnlinkOrganization(_ context.Context, req *connect.Request[acco
 	f.mu.Lock()
 	org := req.Msg.GetOrganizationId()
 	if l, ok := f.links[org]; ok {
-		unlinkedAt := f.now().UTC()
+		unlinkedAt := f.now().UTC().Truncate(time.Microsecond)
 		l.unlinkedAt = &unlinkedAt
 		delete(f.links, org)
 	}
