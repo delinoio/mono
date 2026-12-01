@@ -57,11 +57,10 @@ export function resolveOrigin(
   value: string | undefined,
   fallback: string,
 ): string {
-  const raw =
-    value === undefined || /^[\t-\r ]*$/.test(value) ? fallback : value;
+  const origin = value?.trim() || fallback;
   let url: URL;
   try {
-    url = new URL(raw);
+    url = new URL(origin);
   } catch {
     throw new Error(`${name} is not a valid URL`);
   }
@@ -73,7 +72,7 @@ export function resolveOrigin(
   }
   // The URL parser can normalize extra or missing scheme slashes, backslashes
   // and dot segments to a bare origin. Check the written shape as well.
-  const authority = /^https?:\/\/([^/?#\\]+)\/?$/i.exec(raw.trim())?.[1];
+  const authority = /^https?:\/\/([^/?#\\]+)\/?$/i.exec(origin)?.[1];
   if (url.pathname !== "/" || authority === undefined) {
     throw new Error(
       `${name} must be an origin without a path, query or fragment`,

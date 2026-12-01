@@ -31,7 +31,10 @@ describe("e2e app command", () => {
       directory: "ownsand",
       config: ownsandConfig,
       configArgs: ["--config", "e2e/rsbuild.config.ts"],
-      env: { PUBLIC_OWNSAND_MOCK_API: " true " },
+      env: {
+        PUBLIC_OWNSAND_MOCK_API: " true ",
+        PUBLIC_API_ORIGIN: "\u00a0https://api.example.test/\u00a0",
+      },
     },
     {
       directory: "sandrun",

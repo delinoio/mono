@@ -42,7 +42,11 @@ export default {
           // trim it so the mock sign-in and the mock transport agree; if the
           // trimming in rsbuild.config.ts is reverted, sign-in succeeds but
           // the console calls the real API and the seeded data never loads.
-          env: { PUBLIC_OWNSAND_MOCK_API: " true " },
+          env: {
+            PUBLIC_OWNSAND_MOCK_API: " true ",
+            // The app must start with nonbreaking spaces around the origin.
+            PUBLIC_API_ORIGIN: "\u00a0https://api.example.test/\u00a0",
+          },
           log: ".e2e/logs/app.log",
         },
       },
