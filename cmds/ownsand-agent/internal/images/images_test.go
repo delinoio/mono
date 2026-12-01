@@ -414,24 +414,33 @@ func TestInstallCancellationAroundExchange(t *testing.T) {
 
 func TestInstallKeepsTheOldImageWhenThePublishAndTheRestoreFail(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), images.MacOSDir)
+	build := images.BuildDir(dir)
+	old := images.OldDir(dir)
 	writeImage(t, dir, "old")
-	writeImage(t, images.BuildDir(dir), "new")
+	writeImage(t, build, "new")
 
 	// Fail the rename of the build directory (a failed install) and the
 	// rename back (as if the process ended there): the backup keeps the image.
-	injected := errors.New("injected rename failure")
+	publishErr := errors.New("injected publish failure")
+	restoreErr := errors.New("injected restore failure")
 	restore := images.SetRename(func(from, to string) error {
-		if from == images.BuildDir(dir) || from == dir+".old" {
-			return injected
+		switch from {
+		case build:
+			return publishErr
+		case old:
+			return restoreErr
 		}
 		return os.Rename(from, to)
 	})
 	err := images.Install(t.Context(), dir, macOS)
 	restore()
-	if !errors.Is(err, injected) {
-		t.Fatalf("Install = %v", err)
+	if !errors.Is(err, publishErr) {
+		t.Errorf("Install error = %v, want publish failure", err)
 	}
-	if exists(dir) || diskOf(t, dir+".old") != "old" {
+	if !errors.Is(err, restoreErr) {
+		t.Errorf("Install error = %v, want restore failure", err)
+	}
+	if exists(dir) || diskOf(t, old) != "old" {
 		t.Fatal("the old image is not kept in the backup")
 	}
 
