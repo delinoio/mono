@@ -5,6 +5,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -286,6 +287,9 @@ func (s *Statuses) Poll(ctx context.Context) error {
 		resp, err := s.client.ListBillingStatusChanges(ctx, connect.NewRequest(&accountsv1.ListBillingStatusChangesRequest{
 			Service: ServiceID, AfterSequence: after, PageSize: StatusPageSize,
 		}))
+		if err == nil && len(resp.Msg.GetStatuses()) > 0 && resp.Msg.GetNextSequence() <= after {
+			err = connect.NewError(connect.CodeDataLoss, fmt.Errorf("billing status page returned next sequence %d after %d", resp.Msg.GetNextSequence(), after))
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return err
@@ -314,8 +318,7 @@ func (s *Statuses) Poll(ctx context.Context) error {
 		if deferredStatus == nil {
 			next = resp.Msg.GetNextSequence()
 		}
-		advanced := next > after
-		if advanced {
+		if next > after {
 			if _, err := s.db.Pool.Exec(ctx, "UPDATE billing_status_cursor SET after_sequence = $1 WHERE singleton AND after_sequence < $1", next); err != nil {
 				return err
 			}
@@ -327,8 +330,7 @@ func (s *Statuses) Poll(ctx context.Context) error {
 				slog.Int64("sequence", deferredStatus.GetSequence()), slog.Int64("after_sequence", after))
 			return nil
 		}
-		full := len(resp.Msg.GetStatuses()) >= StatusPageSize
-		if !full || !advanced {
+		if len(resp.Msg.GetStatuses()) < StatusPageSize {
 			break
 		}
 	}
@@ -336,7 +338,8 @@ func (s *Statuses) Poll(ctx context.Context) error {
 		WHERE billing_account_id IS NOT NULL AND (status_sync_time IS NULL OR status_sync_time < $1)`, start); err != nil {
 		return err
 	}
-	if _, err := s.db.Pool.Exec(ctx, "UPDATE billing_status_cursor SET poll_time = $1 WHERE singleton", start); err != nil {
+	if _, err := s.db.Pool.Exec(ctx, `UPDATE billing_status_cursor SET poll_time = $1
+		WHERE singleton AND (poll_time IS NULL OR poll_time < $1)`, start); err != nil {
 		return err
 	}
 	s.logger.DebugContext(ctx, "billing_status_polled", slog.Int("statuses", handled), slog.Int64("after_sequence", after))

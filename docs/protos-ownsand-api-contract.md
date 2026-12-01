@@ -288,7 +288,7 @@ Billing errors:
 `BillingService` messages:
 
 - Access: every RPC takes an `organization_id` and needs a membership in the organization; a caller without one gets `not_found`. A role that the [authorization matrix](servers-ownsand-api-foundation.md#authorization) does not allow, and an API key on any RPC other than `GetBillingStatus`, get `permission_denied`. An RPC that needs `delino-accounts` fails with `unavailable` while it cannot be reached. The RPCs are never billed and never rejected by billing enforcement.
-- `GetBillingStatus` returns `OrganizationBilling` and reads only the status cache of the control plane:
+- `GetBillingStatus` returns `OrganizationBilling` and reads only the control plane’s [billing status cache](servers-ownsand-api-foundation.md#billing-status-cache):
   - `phase` (`BillingPhase`): the phase that enforcement applies now. When the cached status of a linked organization is older than 1 hour, the control plane fails open and reports `ALLOWED`.
   - `reason` (`BillingReason`): the reason that a rejected RPC carries: `UNSPECIFIED` for `ALLOWED`, `ACCOUNT_REQUIRED` for a `BLOCKED` organization without a link, `BLOCKED` for a `BLOCKED` organization with a link and `SUSPENDED` for `SUSPENDED`.
   - `linked`, `blocked_since` and `suspend_time` (`blocked_since` plus 3 days); the two times are set for `BLOCKED` and `SUSPENDED`. For an organization without a link, `blocked_since` is the time when the link went missing: its creation, its unlink or ownership transfer, or the billing launch for an organization that existed before. When the organization was already in non-payment at that time, the earlier start is kept, so an unlink or a new link never restarts the 3-day period.
