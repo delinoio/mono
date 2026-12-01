@@ -2,6 +2,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import type { Transport } from "@connectrpc/connect";
+import { createConnectQueryKey } from "@connectrpc/connect-query";
+import { QueryClient, type InfiniteData } from "@tanstack/react-query";
+import { InvitationState } from "@delino/ownsand-protos/v1/common_pb";
+import {
+  MemberService,
+  type ListInvitationsResponse,
+} from "@delino/ownsand-protos/v1/member_pb";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
 import { toast } from "delino-ui/toast";
 import {
@@ -68,6 +75,56 @@ async function press(element: HTMLElement) {
 }
 
 const noticeIn = (dialog: HTMLElement) => dialog.querySelector(".notice-error");
+
+test.each([InvitationState.ACCEPTED, InvitationState.EXPIRED])(
+  "blocks a stale confirmation click after the list cache changes to state %s",
+  async (invitationState) => {
+    const { transport, state } = revokeTransport("RevokeInvitation");
+    const queryClient = new QueryClient();
+    renderConsole(`/orgs/${MOCK_IDS.acme}/members`, { transport, queryClient });
+
+    await press(
+      await screen.findByRole("button", {
+        name: "Revoke Member invitation osi_7f3a",
+      }),
+    );
+    const confirm = within(await screen.findByRole("alertdialog")).getByRole(
+      "button",
+      { name: "Revoke invitation" },
+    );
+    const list = queryClient.getQueryCache().find({
+      queryKey: createConnectQueryKey({
+        schema: MemberService.method.listInvitations,
+        cardinality: "infinite",
+      }),
+      exact: false,
+    });
+    expect(list).toBeDefined();
+
+    await act(async () => {
+      queryClient.setQueryData<InfiniteData<ListInvitationsResponse>>(
+        list!.queryKey,
+        (data) =>
+          data && {
+            ...data,
+            pages: data.pages.map((page) => ({
+              ...page,
+              invitations: page.invitations.map((invitation) => ({
+                ...invitation,
+                state: invitationState,
+              })),
+            })),
+          },
+      );
+      // React still shows the old confirmation when this click arrives.
+      expect(confirm.isConnected).toBe(true);
+      fireEvent.click(confirm);
+    });
+
+    expect(state.calls).toBe(0);
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  },
+);
 
 interface Flow {
   name: string;
