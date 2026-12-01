@@ -137,6 +137,7 @@ createRoot(document.getElementById("root")!).render(
         isAuthenticated: true,
         userId: ADMIN,
         signIn: async () => {},
+        signInPending: false,
         signInFailed: false,
         signOut: async () => {},
         getAccessToken: async () => undefined,

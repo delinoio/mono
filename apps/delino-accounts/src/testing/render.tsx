@@ -73,6 +73,7 @@ export function renderApp(
     signIn: async () => {
       signIns.push(1);
     },
+    signInPending: false,
     signInFailed: options.signInFailed ?? false,
     signOut: async () => {},
     getAccessToken: options.getAccessToken ?? (async () => "token"),

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useHandleSignInCallback } from "@logto/react";
 import { useEffect, useRef, useState } from "react";
-import { Button, ButtonVariant } from "delino-ui/button";
+import { ButtonVariant } from "delino-ui/button";
+import { LogtoSignInRedirect, readLogtoSignInRedirect } from "../auth.tsx";
 import {
-  LogtoSignInRedirect,
-  readLogtoSignInRedirect,
-  useAuth,
-} from "../auth.tsx";
-import { Loading, SignInFailureNotice } from "../components/ui.tsx";
+  Loading,
+  SignInButton,
+  SignInFailureNotice,
+} from "../components/ui.tsx";
 import { useI18n } from "../i18n.ts";
 import { pendingInvitation } from "../invitation.ts";
 import { RouteId, routePath, useRouter } from "../router.tsx";
@@ -52,19 +52,12 @@ function UnreadableSignInSession() {
 }
 
 function SignInRecovery() {
-  const auth = useAuth();
   const { t } = useI18n();
   return (
     <main className="content content-narrow">
       <div className="notice notice-error" role="alert">
         <p>{t("auth.callbackFailed")}</p>
-        <Button
-          variant={ButtonVariant.Secondary}
-          pendingAnnouncement={t("auth.signingIn")}
-          onClick={() => auth.signIn()}
-        >
-          {t("auth.signInWithDelino")}
-        </Button>
+        <SignInButton variant={ButtonVariant.Secondary} />
       </div>
       <SignInFailureNotice />
     </main>

@@ -87,6 +87,7 @@ const AUTH: Auth = {
   signIn: async () => {
     signIns++;
   },
+  signInPending: false,
   signInFailed: false,
   signOut: async () => {},
   getAccessToken: async () => undefined,
