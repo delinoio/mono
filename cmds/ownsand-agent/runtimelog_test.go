@@ -35,6 +35,9 @@ func (p *failingLogProcessor) Shutdown(context.Context) error {
 
 func TestUnenrolledAgentBridgesStartupError(t *testing.T) {
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
+	// Use SDK defaults so inherited limits cannot drop or truncate the component.
+	t.Setenv("OTEL_LOGRECORD_ATTRIBUTE_COUNT_LIMIT", "128")
+	t.Setenv("OTEL_LOGRECORD_ATTRIBUTE_VALUE_LENGTH_LIMIT", "-1")
 	path := filepath.Join(t.TempDir(), "agent.log")
 	file, err := os.Create(path)
 	if err != nil {
