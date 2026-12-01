@@ -26,6 +26,7 @@ api.userId = VIEWER;
 
 const usageSummaryMethod = "ListUsageSummary";
 const account = api.accounts.get(ACCOUNT_ID)!;
+const queryClient = createQueryClient();
 const fixture = {
   seedKeyboardScroll() {
     account.usage = [
@@ -43,6 +44,39 @@ const fixture = {
   seedPagination() {
     account.usage.length = 0;
     addUsageRows(account, 201, 1_000_000n);
+  },
+  seedLegacyMeters() {
+    account.usage.length = 0;
+    addUsageRows(account, 199);
+    account.usage.push(
+      {
+        service: ServiceId.OWNSAND,
+        organizationId: "usage-org-legacy",
+        meter: Meter.UNSPECIFIED,
+        quantity: 11n,
+        amountUsdMicros: 1_100n,
+      },
+      {
+        service: ServiceId.OWNSAND,
+        organizationId: "usage-org-legacy",
+        meter: Meter.UNSPECIFIED,
+        quantity: 13n,
+        amountUsdMicros: 1_300n,
+      },
+    );
+  },
+  async refreshLegacyMeters() {
+    account.usage = [
+      {
+        service: ServiceId.OWNSAND,
+        organizationId: "usage-org-first",
+        meter: Meter.OWNSAND_RELAY_EGRESS,
+        quantity: 1n,
+        amountUsdMicros: 5_000n,
+      },
+      ...account.usage.slice(-2).reverse(),
+    ];
+    await queryClient.refetchQueries({ type: "active" });
   },
   summaryMonths() {
     return api.calls
@@ -88,7 +122,7 @@ createRoot(document.getElementById("root")!).render(
     <Accounts
       config={ACCOUNTS_CONFIG}
       transport={api.transport}
-      queryClient={createQueryClient()}
+      queryClient={queryClient}
       checkout={undefined}
     />
   </AuthContextProvider>,

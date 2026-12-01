@@ -5,6 +5,7 @@ import { expect } from "e2e";
 declare global {
   interface Window {
     usageWallTime: number;
+    usageDuplicateKeyWarnings: string[];
   }
 }
 
@@ -205,6 +206,75 @@ describe("billing usage pagination", () => {
       [2026, 12],
     ]);
     await app.screenshot("usage-successful-retry");
+  });
+
+  test("keeps separate legacy meter rows across pages and refresh", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.addInitScript(() => {
+      window.usageDuplicateKeyWarnings = [];
+      const error = console.error.bind(console);
+      console.error = (...args: unknown[]) => {
+        const message = String(args[0]);
+        if (message.includes("Encountered two children with the same key")) {
+          window.usageDuplicateKeyWarnings.push(message);
+        }
+        error(...args);
+      };
+    });
+    await app.open("/billing-usage");
+    await browser.evaluate(() => {
+      window.billingUsageFixture.seedLegacyMeters();
+      return null;
+    });
+    await screen.getByRole("tab", "Usage").click();
+
+    const rows = browser.locator("table tbody tr");
+    const legacy = rows.filter({ hasText: "usage-org-legacy" });
+    const total = screen.getByLabel("Usage total");
+    const verifyRow = async (
+      position: number,
+      quantity: string,
+      cost: string,
+    ) => {
+      const row = legacy.nth(position);
+      await expect(
+        row.getByRole("cell", "Unknown meter", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        row.getByRole("cell", quantity, { exact: true }),
+      ).toBeVisible();
+      await expect(row.getByRole("cell", cost, { exact: true })).toBeVisible();
+    };
+
+    await expect(rows).toHaveCount(200);
+    await expect(legacy).toHaveCount(1);
+    await expect(total).toHaveText("$0.002599");
+    await verifyRow(0, "11", "$0.0011");
+    await screen.getByRole("button", "Show more usage").click();
+    await expect(rows).toHaveCount(201);
+    await expect(legacy).toHaveCount(2);
+    await expect(total).toHaveText("$0.002599");
+    await verifyRow(0, "11", "$0.0011");
+    await verifyRow(1, "13", "$0.0013");
+
+    await browser.evaluate(async () => {
+      await window.billingUsageFixture.refreshLegacyMeters();
+      return null;
+    });
+    await expect(rows).toHaveCount(3);
+    await expect(rows.first().getByText("usage-org-first")).toBeVisible();
+    await expect(legacy).toHaveCount(2);
+    await expect(total).toHaveText("$0.0074");
+    await verifyRow(0, "13", "$0.0013");
+    await verifyRow(1, "11", "$0.0011");
+    await expect(screen.getByRole("button", "Show more usage")).toBeHidden();
+    expect(
+      await browser.evaluate(() => window.usageDuplicateKeyWarnings),
+    ).toEqual([]);
+    await app.screenshot("usage-legacy-meters-after-refresh");
   });
 
   test("updates the monthly total on an empty continuation", async ({
