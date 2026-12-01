@@ -50,6 +50,144 @@ describe("guide", () => {
   );
 });
 
+describe("Guide sidebar keyboard navigation", () => {
+  const sidebar = ".rp-doc-layout__sidebar";
+  const openSidebar = ".rp-doc-layout__sidebar--open";
+  const introduction = `${sidebar} a[href="/guide/introduction"]`;
+  const backdrop = ".rp-sidebar-menu__mask";
+
+  const focusMenu = (browser: WebFixtures["browser"]) =>
+    browser.evaluate(() => {
+      const menu = document.querySelector<HTMLButtonElement>(
+        ".rp-sidebar-menu__left",
+      );
+      menu?.focus();
+      return menu === document.activeElement;
+    });
+
+  for (const width of [375, 768]) {
+    test(`tabs into the drawer only while it is open at ${width}px`, async ({
+      app,
+      browser,
+    }) => {
+      await browser.setViewport({ width, height: 800 });
+      await app.open("/guide/introduction");
+
+      const menu = browser.locator(".rp-sidebar-menu__left");
+      const firstLink = browser.locator(introduction);
+      await expect(menu).toBeVisible();
+      await expect(browser.locator(sidebar)).toHaveAttribute("inert", "");
+      await focusMenu(browser);
+      await expect(menu).toBeFocused();
+      await browser.keyboard.press("Tab");
+      await expect(firstLink).not.toBeFocused();
+
+      await browser.keyboard.press("Shift+Tab");
+      await expect(menu).toBeFocused();
+      await browser.keyboard.press("Enter");
+      await expect(browser.locator(openSidebar)).toBeVisible();
+      await browser.keyboard.press("Tab");
+      await expect(firstLink).toBeFocused();
+    });
+  }
+
+  test("Escape dismisses the drawer and releases the body scroll lock", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 375, height: 800 });
+    await app.open("/guide/introduction");
+
+    const menu = browser.locator(".rp-sidebar-menu__left");
+    await expect(menu).toBeVisible();
+    await focusMenu(browser);
+    await expect(menu).toBeFocused();
+    await browser.keyboard.press("Enter");
+    await expect(browser.locator(openSidebar)).toBeVisible();
+    await expect(browser.locator(backdrop)).toBeVisible();
+    const bodyOverflow = () =>
+      browser.evaluate(() => document.body.style.overflow);
+    await expect.poll(bodyOverflow).toBe("hidden");
+
+    await browser.keyboard.press("Escape");
+
+    await expect(browser.locator(openSidebar)).not.toBeVisible();
+    await expect(browser.locator(backdrop)).not.toBeVisible();
+    await expect.poll(bodyOverflow).toBe("");
+  });
+
+  test("leaves an already handled Escape to the active disclosure", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 375, height: 800 });
+    await app.open("/guide/introduction");
+    await browser.locator(".rp-sidebar-menu__left").click();
+    await expect(browser.locator(openSidebar)).toBeVisible();
+    await browser.evaluate(() => {
+      document.addEventListener(
+        "keydown",
+        (event) => {
+          event.preventDefault();
+        },
+        { once: true },
+      );
+      return null;
+    });
+
+    await browser.keyboard.press("Escape");
+    await expect(browser.locator(openSidebar)).toBeVisible();
+
+    await browser.keyboard.press("Escape");
+    await expect(browser.locator(openSidebar)).not.toBeVisible();
+  });
+
+  test("dismisses search before the drawer when both are open", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 375, height: 800 });
+    await app.open("/guide/introduction");
+    await browser.locator(".rp-sidebar-menu__left").click();
+    await expect(browser.locator(openSidebar)).toBeVisible();
+    await browser.keyboard.press("ControlOrMeta+k");
+    const search = screen.getByRole("textbox", "Search", { exact: true });
+    await expect(search).toBeFocused();
+
+    await browser.keyboard.press("Escape");
+    await expect(search).not.toBeVisible();
+    await expect(browser.locator(openSidebar)).toBeVisible();
+
+    await browser.keyboard.press("Escape");
+    await expect(browser.locator(openSidebar)).not.toBeVisible();
+  });
+
+  test("keeps wide sidebar links in keyboard order after resizing", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 768, height: 800 });
+    await app.open("/guide/introduction");
+    await expect(browser.locator(sidebar)).toHaveAttribute("inert", "");
+
+    await browser.setViewport({ width: 1440, height: 800 });
+    const firstLink = browser.locator(introduction);
+    for (let step = 0; step < 20; step++) {
+      await browser.keyboard.press("Tab");
+      if (
+        await browser.evaluate(
+          (selector) => document.activeElement?.matches(selector) ?? false,
+          introduction,
+        )
+      ) {
+        break;
+      }
+    }
+    await expect(firstLink).toBeFocused();
+  });
+});
+
 describe("search", () => {
   for (const { route, label, query, title } of [
     {
