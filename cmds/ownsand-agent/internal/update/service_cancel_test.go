@@ -8,6 +8,7 @@ import (
 	"os"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -66,48 +67,62 @@ func TestServiceCancellationBeforeInstallAdmission(t *testing.T) {
 func TestServiceCancellationDrainsAdmittedInstall(t *testing.T) {
 	r := newRelease(t, nil)
 	u, _, restarts := newUpdater(t, r, "1.0.0", &atomic.Bool{})
-	installer := &gatedInstall{started: make(chan struct{}), release: make(chan struct{})}
-	u.opts.Installer = installer
-	defer installer.open()
 	if err := update(u, "1.1.0", false); err != nil {
 		t.Fatal(err)
 	}
 	artifact := u.artifact
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		u.Run(ctx)
-	}()
-	select {
-	case <-installer.started:
-	case <-time.After(gateTimeout):
-		t.Fatal("installer did not start")
-	}
-	cancel()
-	select {
-	case <-done:
-		t.Fatal("updater returned while installation was blocked")
-	default:
-	}
-	if got, err := u.opts.Store.LoadAgent(); err != nil || got.PendingUpdate == nil || got.PendingUpdate.TargetVersion != "1.1.0" || got.PendingUpdate.PreviousVersion != "1.0.0" {
-		t.Fatalf("pending update during installation: state = %+v, err = %v", got, err)
-	}
-	if restarts.Load() != 0 {
-		t.Fatal("updater signaled restart while installation was blocked")
-	}
 
-	installer.open()
-	select {
-	case <-done:
-	case <-time.After(gateTimeout):
-		t.Fatal("updater did not return after installation finished")
-	}
-	if restarts.Load() != 1 {
-		t.Fatalf("restarts = %d, want 1", restarts.Load())
-	}
-	if _, err := os.Stat(artifact); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("installer cleanup left staged artifact: %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		// Requeue the wake on a bubble-owned channel so synctest can track Run.
+		u.wake = make(chan struct{}, 1)
+		u.poke()
+		installer := &gatedInstall{started: make(chan struct{}), release: make(chan struct{})}
+		u.opts.Installer = installer
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		defer func() {
+			cancel()
+			installer.open()
+			<-done
+		}()
+		go func() {
+			defer close(done)
+			u.Run(ctx)
+		}()
+
+		synctest.Wait()
+		select {
+		case <-installer.started:
+		default:
+			t.Fatal("installer did not start")
+		}
+
+		cancel()
+		// Wait until Run has returned or is blocked with the installer gate still closed.
+		synctest.Wait()
+		select {
+		case <-done:
+			t.Fatal("updater returned while installation was blocked")
+		default:
+		}
+		if got, err := u.opts.Store.LoadAgent(); err != nil || got.PendingUpdate == nil || got.PendingUpdate.TargetVersion != "1.1.0" || got.PendingUpdate.PreviousVersion != "1.0.0" {
+			t.Fatalf("pending update during installation: state = %+v, err = %v", got, err)
+		}
+		if restarts.Load() != 0 {
+			t.Fatal("updater signaled restart while installation was blocked")
+		}
+
+		installer.open()
+		select {
+		case <-done:
+		case <-time.After(gateTimeout):
+			t.Fatal("updater did not return after installation finished")
+		}
+		if restarts.Load() != 1 {
+			t.Fatalf("restarts = %d, want 1", restarts.Load())
+		}
+		if _, err := os.Stat(artifact); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("installer cleanup left staged artifact: %v", err)
+		}
+	})
 }
