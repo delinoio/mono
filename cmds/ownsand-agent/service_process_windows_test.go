@@ -21,6 +21,115 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/config"
 )
 
+func TestLauncherSkipsCanceledPayloadStart(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	ops := windowsPayloadProcessOps()
+	starts := 0
+	ops.start = func(context.Context, windows.Handle, string, []string, *os.File) (windows.ProcessInformation, error) {
+		starts++
+		return windows.ProcessInformation{}, errors.New("unexpected payload start")
+	}
+	code, err := runPayloadProcessWith(ctx, os.Args[0], nil, nil, ops)
+	if code != exitOK || err != nil || starts != 0 {
+		t.Fatalf("canceled launch: code %d, error %v, start calls %d", code, err, starts)
+	}
+}
+
+func TestLauncherSkipsCanceledNativeProcessCreation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ops := windowsPayloadProcessOps()
+	var process windows.Handle
+	ops.start = func(ctx context.Context, job windows.Handle, exe string, args []string, stderr *os.File) (windows.ProcessInformation, error) {
+		cancel()
+		child, err := startPayloadProcess(ctx, job, exe, args, stderr)
+		process = child.Process
+		return child, err
+	}
+	ops.signal = func(uint32) error { return errors.New("unexpected payload process") }
+	ops.freeConsole = func() {}
+	code, err := runPayloadProcessWith(ctx, os.Args[0], []string{"-test.run=^$"}, nil, ops)
+	if code != exitOK || err != nil || process != 0 {
+		t.Fatalf("canceled native launch: code %d, error %v, process handle %v", code, err, process)
+	}
+}
+
+func TestHandlerStopsDuringPayloadPreparation(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cmd  svc.Cmd
+	}{
+		{"stop", svc.Stop},
+		{"shutdown", svc.Shutdown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deadline, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			preparing := make(chan struct{})
+			op := windowsPayloadProcessOps()
+			starts := 0
+			op.start = func(context.Context, windows.Handle, string, []string, *os.File) (windows.ProcessInformation, error) {
+				starts++
+				return windows.ProcessInformation{}, errors.New("unexpected payload start")
+			}
+			h := &handler{run: func(ctx context.Context, _ config.Config) (int, bool) {
+				close(preparing)
+				select {
+				case <-ctx.Done():
+				case <-deadline.Done():
+					return exitError, false
+				}
+				code, err := runPayloadProcessWith(ctx, os.Args[0], nil, nil, op)
+				if err != nil {
+					t.Errorf("launch payload after preparation: %v", err)
+					return exitError, false
+				}
+				return code, false
+			}}
+			requests := make(chan svc.ChangeRequest, 1)
+			status := make(chan svc.Status, 3)
+			type outcome struct {
+				specific bool
+				exit     uint32
+			}
+			result := make(chan outcome, 1)
+			go func() {
+				specific, exit := h.Execute(nil, requests, status)
+				result <- outcome{specific, exit}
+			}()
+			wantStatus := func(want svc.State) {
+				t.Helper()
+				select {
+				case got := <-status:
+					if got.State != want {
+						t.Fatalf("service status = %v, want %v", got.State, want)
+					}
+				case <-deadline.Done():
+					t.Fatalf("service did not report %v: %v", want, deadline.Err())
+				}
+			}
+			wantStatus(svc.StartPending)
+			wantStatus(svc.Running)
+			select {
+			case <-preparing:
+			case <-deadline.Done():
+				t.Fatal("the launcher did not enter preparation")
+			}
+			requests <- svc.ChangeRequest{Cmd: tc.cmd}
+			wantStatus(svc.StopPending)
+			select {
+			case got := <-result:
+				if got.specific || got.exit != 0 || h.code != exitOK || starts != 0 {
+					t.Fatalf("service exit: specific %t, status %d, code %d, payload start calls %d", got.specific, got.exit, h.code, starts)
+				}
+			case <-deadline.Done():
+				t.Fatal("the service did not finish after cancellation")
+			}
+		})
+	}
+}
+
 func TestLauncherStopsPayloadProcess(t *testing.T) {
 	const role = "OWNSAND_TEST_LAUNCHER_ROLE"
 	const readyPath = "OWNSAND_TEST_PAYLOAD_READY"
@@ -192,7 +301,7 @@ func TestHandlerCompletesAfterPayloadTerminationFails(t *testing.T) {
 			var jobCloses, processCloses, terminations int
 			waiterStarted := make(chan struct{})
 			waiterReturned := make(chan struct{})
-			ops.start = func(handle windows.Handle, exe string, args []string, stderr *os.File) (windows.ProcessInformation, error) {
+			ops.start = func(ctx context.Context, handle windows.Handle, exe string, args []string, stderr *os.File) (windows.ProcessInformation, error) {
 				// The extra job handle keeps the payload alive even after the
 				// launcher closes its handle. Cleanup then triggers kill-on-close.
 				duplicate := func(handle windows.Handle) (windows.Handle, error) {
@@ -208,7 +317,7 @@ func TestHandlerCompletesAfterPayloadTerminationFails(t *testing.T) {
 				if _, err := duplicate(job); err != nil {
 					return windows.ProcessInformation{}, err
 				}
-				child, err := startPayloadProcess(job, exe, args, stderr)
+				child, err := startPayloadProcess(ctx, job, exe, args, stderr)
 				if err != nil {
 					return child, err
 				}

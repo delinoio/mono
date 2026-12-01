@@ -36,7 +36,7 @@ var (
 )
 
 type payloadProcessOps struct {
-	start       func(windows.Handle, string, []string, *os.File) (windows.ProcessInformation, error)
+	start       func(context.Context, windows.Handle, string, []string, *os.File) (windows.ProcessInformation, error)
 	wait        func(windows.Handle, <-chan struct{}) (uint32, error)
 	signal      func(uint32) error
 	freeConsole func()
@@ -62,6 +62,9 @@ func runPayloadProcess(ctx context.Context, exe string, args []string, stderr *o
 }
 
 func runPayloadProcessWith(ctx context.Context, exe string, args []string, stderr *os.File, ops payloadProcessOps) (int, error) {
+	if ctx.Err() != nil {
+		return exitOK, nil
+	}
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return 0, fmt.Errorf("create the service payload job: %w", err)
@@ -80,8 +83,14 @@ func runPayloadProcessWith(ctx context.Context, exe string, args []string, stder
 	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
 		return 0, fmt.Errorf("set the service payload job limits: %w", err)
 	}
-	child, err := ops.start(job, exe, args, stderr)
+	if ctx.Err() != nil {
+		return exitOK, nil
+	}
+	child, err := ops.start(ctx, job, exe, args, stderr)
 	if err != nil {
+		if err == context.Canceled || err == context.DeadlineExceeded {
+			return exitOK, nil
+		}
 		return 0, fmt.Errorf("launch the service payload: %w", err)
 	}
 	defer ops.closeHandle(child.Process)
@@ -161,7 +170,7 @@ func waitPayloadProcess(process windows.Handle, cancel <-chan struct{}) (uint32,
 	}
 }
 
-func startPayloadProcess(job windows.Handle, exe string, args []string, stderr *os.File) (windows.ProcessInformation, error) {
+func startPayloadProcess(ctx context.Context, job windows.Handle, exe string, args []string, stderr *os.File) (windows.ProcessInformation, error) {
 	var child windows.ProcessInformation
 	app, err := windows.UTF16PtrFromString(exe)
 	if err != nil {
@@ -209,6 +218,9 @@ func startPayloadProcess(job windows.Handle, exe string, args []string, stderr *
 		ProcThreadAttributeList: attr.List(),
 	}
 	startup.Cb = uint32(unsafe.Sizeof(startup))
+	if err := ctx.Err(); err != nil {
+		return child, err
+	}
 	err = windows.CreateProcess(app, line, nil, nil, true, windows.EXTENDED_STARTUPINFO_PRESENT|windows.CREATE_NEW_CONSOLE,
 		nil, nil, &startup.StartupInfo, &child)
 	runtime.KeepAlive(stderr)
