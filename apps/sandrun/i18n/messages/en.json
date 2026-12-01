@@ -164,6 +164,7 @@
   "signIn.invitationNotice": "Sign in, then open the invitation link again.",
   "signIn.gitHubSetupNotice": "Sign in, then start the GitHub installation again from the integrations of your organization.",
   "signIn.notConfigured": "Sign-in is not configured for this build.",
+  "auth.storageUnavailable": "Sign-in is unavailable because your browser blocks local storage.",
   "signIn.signingIn": "Signing in",
   "invitation.title": "Accept an invitation",
   "invitation.description": "Join a SandRun organization with the one-time invitation that an admin sent you. An invitation works for 7 days.",

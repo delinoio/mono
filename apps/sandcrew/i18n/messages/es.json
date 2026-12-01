@@ -90,6 +90,7 @@
   "auth.signIn": "Iniciar sesión con Delino",
   "auth.signInFailed": "No se pudo iniciar el proceso de inicio de sesión. Comprueba tu conexión e inténtalo de nuevo.",
   "auth.notConfigured": "El inicio de sesión no está configurado en esta compilación.",
+  "auth.storageUnavailable": "No puedes iniciar sesión porque tu navegador bloquea el almacenamiento local.",
   "auth.signingIn": "Iniciando sesión",
   "auth.intro": "Inicia sesiones con agentes de programación en tus entornos aislados de SandRun y habla con el agente por chat.",
   "notFound.title": "Página no encontrada",

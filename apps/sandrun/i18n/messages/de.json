@@ -164,6 +164,7 @@
   "signIn.invitationNotice": "Melden Sie sich an und öffnen Sie dann den Einladungslink erneut.",
   "signIn.gitHubSetupNotice": "Melde dich an und starte dann die GitHub-Installation erneut im Bereich „Integrationen“ deiner Organisation.",
   "signIn.notConfigured": "Die Anmeldung ist für diesen Build nicht konfiguriert.",
+  "auth.storageUnavailable": "Die Anmeldung ist nicht verfügbar, da dein Browser den lokalen Speicher blockiert.",
   "signIn.signingIn": "Anmeldung läuft",
   "invitation.title": "Einladung annehmen",
   "invitation.description": "Tritt einer SandRun-Organisation mit der einmalig nutzbaren Einladung bei, die dir ein Admin geschickt hat. Die Einladung ist 7 Tage lang gültig.",

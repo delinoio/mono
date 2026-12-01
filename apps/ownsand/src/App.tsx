@@ -17,15 +17,19 @@ import {
   watchBillingErrors,
 } from "./api.ts";
 import {
-  type Auth,
   AuthContextProvider,
   LogtoAuthProvider,
   MockAuthProvider,
+  NOT_CONFIGURED,
   SIGN_IN_NOT_CONFIGURED,
   useAuth,
 } from "./auth.tsx";
 import { OrgShell, PublicTopBar, TopBar } from "./components/shell.tsx";
-import { PageHeader, SignInFailureNotice } from "./components/ui.tsx";
+import {
+  PageHeader,
+  SignInFailureNotice,
+  SignInStorageNotice,
+} from "./components/ui.tsx";
 import { AuthMode, type ConsoleConfig } from "./config.ts";
 import { useI18n } from "./i18n.ts";
 import { pendingInvitation } from "./invitation.ts";
@@ -129,16 +133,6 @@ function Toasts() {
   return <ToastRegion aria-label={t("common.notifications")} />;
 }
 
-const NOT_CONFIGURED: Auth = {
-  isLoading: false,
-  isAuthenticated: false,
-  userId: undefined,
-  signIn: async () => {},
-  signInFailed: false,
-  signOut: async () => {},
-  getAccessToken: async () => undefined,
-};
-
 function ApiProviders({
   config,
   transport,
@@ -175,6 +169,7 @@ function Routes({ config }: { config: ConsoleConfig }) {
   const configured =
     config.authMode === AuthMode.Mock || config.logto !== undefined;
   if (route.id === RouteId.Callback) {
+    if (auth.storageUnavailable) return <SignIn configured={false} />;
     if (config.authMode === AuthMode.Mock) {
       return <MockCallbackPage />;
     }
@@ -259,7 +254,9 @@ function SignIn({ configured }: { configured: boolean }) {
       <main className="sign-in">
         <h1>OwnSand</h1>
         <p className="muted">{t("signIn.tagline")}</p>
-        {configured ? (
+        {auth.storageUnavailable ? (
+          <SignInStorageNotice />
+        ) : configured ? (
           <>
             <Button
               pendingAnnouncement={t("common.loading")}

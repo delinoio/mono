@@ -164,6 +164,7 @@
   "signIn.invitationNotice": "Entre e abra o link do convite novamente.",
   "signIn.gitHubSetupNotice": "Entre e reinicie a instalação do GitHub na seção de integrações da sua organização.",
   "signIn.notConfigured": "O login não está configurado nesta versão.",
+  "auth.storageUnavailable": "Não é possível entrar porque seu navegador bloqueia o armazenamento local.",
   "signIn.signingIn": "Entrando",
   "invitation.title": "Aceitar um convite",
   "invitation.description": "Entre em uma organização do SandRun com o convite de uso único que um administrador enviou a você. O convite é válido por 7 dias.",

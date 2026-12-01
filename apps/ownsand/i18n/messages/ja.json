@@ -197,6 +197,7 @@
   "billingBanner.ownerMustLink": "組織のオーナーが請求先アカウントをリンクする必要があります。",
   "billingBanner.manageBilling": "{site} で請求を管理",
   "signIn.notConfigured": "このビルドではサインインが設定されていません。",
+  "auth.storageUnavailable": "ブラウザーがローカルストレージをブロックしているため、サインインできません。",
   "signIn.tagline": "チームがすでに所有しているデバイスでサンドボックスを実行できます。",
   "notFound.title": "ページが見つかりません",
   "common.create": "作成",

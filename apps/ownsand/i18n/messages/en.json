@@ -197,6 +197,7 @@
   "billingBanner.ownerMustLink": "The organization owner must link a billing account.",
   "billingBanner.manageBilling": "Manage billing at {site}",
   "signIn.notConfigured": "Sign-in is not configured for this build.",
+  "auth.storageUnavailable": "Sign-in is unavailable because your browser blocks local storage.",
   "signIn.tagline": "Run sandboxes on the devices your team already owns.",
   "notFound.title": "Page not found",
   "common.create": "Create",

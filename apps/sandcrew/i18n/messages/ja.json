@@ -90,6 +90,7 @@
   "auth.signIn": "Delino でサインイン",
   "auth.signInFailed": "サインインを開始できませんでした。接続を確認して、もう一度お試しください。",
   "auth.notConfigured": "このビルドではサインインが設定されていません。",
+  "auth.storageUnavailable": "ブラウザーがローカルストレージをブロックしているため、サインインできません。",
   "auth.signingIn": "サインイン中",
   "auth.intro": "SandRun のサンドボックスでコーディングエージェントのセッションを開始し、チャットでエージェントとやり取りできます。",
   "notFound.title": "ページが見つかりません",

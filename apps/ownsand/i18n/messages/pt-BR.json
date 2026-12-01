@@ -197,6 +197,7 @@
   "billingBanner.ownerMustLink": "O proprietário da organização precisa vincular uma conta de faturamento.",
   "billingBanner.manageBilling": "Gerenciar faturamento em {site}",
   "signIn.notConfigured": "O login não está configurado nesta compilação.",
+  "auth.storageUnavailable": "Não é possível entrar porque seu navegador bloqueia o armazenamento local.",
   "signIn.tagline": "Execute sandboxes nos dispositivos que sua equipe já possui.",
   "notFound.title": "Página não encontrada",
   "common.create": "Criar",

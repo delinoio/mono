@@ -20,6 +20,7 @@ export default mergeRsbuildConfig(consoleConfig, {
   source: {
     entry: {
       index: "./src/index.tsx",
+      "auth-storage": "./e2e/auth-storage-fixture.tsx",
       "credential-replacement-fixture":
         "./e2e/credential-replacement-fixture.ts",
       "github-setup-visit-fixture": "./e2e/github-setup-visit-fixture.tsx",

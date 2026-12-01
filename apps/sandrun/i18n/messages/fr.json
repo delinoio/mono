@@ -164,6 +164,7 @@
   "signIn.invitationNotice": "Connectez-vous, puis ouvrez de nouveau le lien d’invitation.",
   "signIn.gitHubSetupNotice": "Connectez-vous, puis relancez l’installation de GitHub depuis les intégrations de votre organisation.",
   "signIn.notConfigured": "La connexion n’est pas configurée pour cette version.",
+  "auth.storageUnavailable": "La connexion est indisponible, car votre navigateur bloque le stockage local.",
   "signIn.signingIn": "Connexion en cours",
   "invitation.title": "Accepter une invitation",
   "invitation.description": "Rejoignez une organisation SandRun à l’aide de l’invitation à usage unique envoyée par un administrateur. Une invitation est valable 7 jours.",

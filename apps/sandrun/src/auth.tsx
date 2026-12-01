@@ -16,6 +16,8 @@ import { API_RESOURCE, type LogtoSettings } from "./config.ts";
 export interface Auth {
   isLoading: boolean;
   isAuthenticated: boolean;
+  /** Browser policy prevented the initial Logto session read. */
+  storageUnavailable?: true;
   /** The Logto user ID (`sub`) of the signed-in user. */
   userId: string | undefined;
   signIn(): Promise<void>;
@@ -117,6 +119,34 @@ function browserSessionStorage(): Storage | undefined {
   }
 }
 
+/** The auth state of a build without a Logto registration. */
+export const NOT_CONFIGURED: Auth = {
+  isLoading: false,
+  isAuthenticated: false,
+  userId: undefined,
+  signIn: async () => {},
+  signInFailed: false,
+  signOut: async () => {},
+  getAccessToken: async () => undefined,
+};
+
+const STORAGE_UNAVAILABLE: Auth = {
+  ...NOT_CONFIGURED,
+  storageUnavailable: true,
+};
+
+function canReadLogtoSession(appId: string): boolean {
+  try {
+    // Logto 4.1.3 stays loading if its initial ID-token read rejects.
+    // Probe the same key before mounting. Remove this guard when the SDK
+    // handles denied storage.
+    window.localStorage.getItem(`logto:${appId}:${PersistKey.IdToken}`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Logto single-page application sign-in. The SDK requests access tokens for
  * the control plane API resource; the console never stores tokens itself.
@@ -128,6 +158,10 @@ export function LogtoAuthProvider({
   settings: LogtoSettings;
   children: ReactNode;
 }) {
+  const canRestoreSession = useMemo(
+    () => canReadLogtoSession(settings.appId),
+    [settings.appId],
+  );
   const config = useMemo(
     () => ({
       endpoint: settings.endpoint,
@@ -137,6 +171,13 @@ export function LogtoAuthProvider({
     }),
     [settings],
   );
+  if (!canRestoreSession) {
+    return (
+      <AuthContextProvider value={STORAGE_UNAVAILABLE}>
+        {children}
+      </AuthContextProvider>
+    );
+  }
   return (
     <LogtoProvider config={config}>
       <LogtoBridge>{children}</LogtoBridge>

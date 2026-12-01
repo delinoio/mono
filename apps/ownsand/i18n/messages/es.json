@@ -197,6 +197,7 @@
   "billingBanner.ownerMustLink": "El propietario de la organización debe vincular una cuenta de facturación.",
   "billingBanner.manageBilling": "Gestionar la facturación en {site}",
   "signIn.notConfigured": "El inicio de sesión no está configurado en esta compilación.",
+  "auth.storageUnavailable": "No puedes iniciar sesión porque tu navegador bloquea el almacenamiento local.",
   "signIn.tagline": "Ejecuta sandboxes en los dispositivos que tu equipo ya tiene.",
   "notFound.title": "Página no encontrada",
   "common.create": "Crear",

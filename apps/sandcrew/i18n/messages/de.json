@@ -90,6 +90,7 @@
   "auth.signIn": "Mit Delino anmelden",
   "auth.signInFailed": "Die Anmeldung konnte nicht gestartet werden. Überprüfe deine Verbindung und versuche es erneut.",
   "auth.notConfigured": "Die Anmeldung ist für diesen Build nicht konfiguriert.",
+  "auth.storageUnavailable": "Die Anmeldung ist nicht verfügbar, da dein Browser den lokalen Speicher blockiert.",
   "auth.signingIn": "Anmeldung läuft",
   "auth.intro": "Starte Sitzungen mit Coding-Agenten in deinen SandRun-Sandboxes und unterhalte dich im Chat mit dem Agenten.",
   "notFound.title": "Seite nicht gefunden",

@@ -197,6 +197,7 @@
   "billingBanner.ownerMustLink": "Le propriétaire de l’organisation doit associer un compte de facturation.",
   "billingBanner.manageBilling": "Gérer la facturation sur {site}",
   "signIn.notConfigured": "La connexion n’est pas configurée pour cette version.",
+  "auth.storageUnavailable": "La connexion est indisponible, car votre navigateur bloque le stockage local.",
   "signIn.tagline": "Exécutez des sandboxes sur les appareils que votre équipe possède déjà.",
   "notFound.title": "Page introuvable",
   "common.create": "Créer",
