@@ -140,6 +140,7 @@ createRoot(document.getElementById("root")!).render(
         signInPending: false,
         signInFailed: false,
         signOut: async () => {},
+        signOutFailed: false,
         getAccessToken: async () => undefined,
       }}
     >

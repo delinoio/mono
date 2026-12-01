@@ -33,7 +33,10 @@ export interface Auth {
    * token request or the callback) never sets it.
    */
   signInFailed: boolean;
+  /** Starts shared sign-out, or returns the active attempt. It resolves on failure. */
   signOut(): Promise<void>;
+  /** Whether the latest shared sign-out failed before the redirect started. */
+  signOutFailed: boolean;
   /** A current access token for the accounts-api resource. */
   getAccessToken(): Promise<string | undefined>;
 }
@@ -152,6 +155,7 @@ export const NOT_CONFIGURED: Auth = {
   signInPending: false,
   signInFailed: false,
   signOut: async () => {},
+  signOutFailed: false,
   getAccessToken: async () => undefined,
 };
 
@@ -219,7 +223,7 @@ function LogtoBridge({ children }: { children: ReactNode }) {
     getIdTokenClaims,
     getAccessToken,
     signInOrThrow,
-    signOut,
+    signOutOrThrow,
   } = useLogto();
   // Logto shows its sign-in pages in the selected language when the tenant
   // enables it (OIDC `ui_locales`), otherwise in its own default.
@@ -227,6 +231,8 @@ function LogtoBridge({ children }: { children: ReactNode }) {
   const activeSignIn = useRef<Promise<void> | undefined>(undefined);
   const [signInPending, setSignInPending] = useState(false);
   const [signInFailed, setSignInFailed] = useState(false);
+  const activeSignOut = useRef<Promise<void> | undefined>(undefined);
+  const [signOutFailed, setSignOutFailed] = useState(false);
   const [userId, setUserId] = useState<string | undefined>();
   const [initialized, setInitialized] = useState(false);
   // The SDK sets `isLoading` for every token request, not only while it
@@ -268,9 +274,21 @@ function LogtoBridge({ children }: { children: ReactNode }) {
       },
       signInPending,
       signInFailed,
-      signOut: async () => {
-        await signOut(window.location.origin);
+      signOut: () => {
+        if (activeSignOut.current) return activeSignOut.current;
+        // The pinned React SDK swallows sign-out errors. Use the patched method
+        // until the SDK reports the operation's failure while preserving cleanup.
+        activeSignOut.current = signOutOrThrow(window.location.origin)
+          .then(
+            () => setSignOutFailed(false),
+            () => setSignOutFailed(true),
+          )
+          .finally(() => {
+            activeSignOut.current = undefined;
+          });
+        return activeSignOut.current;
       },
+      signOutFailed,
       getAccessToken: async () =>
         (await getAccessToken(API_RESOURCE)) ?? undefined,
     }),
@@ -283,7 +301,8 @@ function LogtoBridge({ children }: { children: ReactNode }) {
       signInFailed,
       lang,
       signInOrThrow,
-      signOut,
+      signOutFailed,
+      signOutOrThrow,
       getAccessToken,
     ],
   );

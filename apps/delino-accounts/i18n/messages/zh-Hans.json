@@ -256,5 +256,7 @@
   "deleteAccount.title": "删除账单账户",
   "deleteAccount.description": "仅当账单账户余额不低于 {zero} 且未关联任何组织时，才能删除该账户。删除后，订阅将立即取消，剩余额度不予退还。",
   "deleteAccount.dialog.title": "要删除 {name} 吗？",
-  "deleteAccount.dialog.description": "删除后，订阅将立即终止，剩余额度将作废，所有成员都将失去访问权限。此操作无法撤销。"
+  "deleteAccount.dialog.description": "删除后，订阅将立即终止，剩余额度将作废，所有成员都将失去访问权限。此操作无法撤销。",
+  "auth.sharedSignOutFailed": "未能启动统一退出流程。您的 Delino 会话可能仍然有效。",
+  "auth.retrySignOut": "重试退出登录"
 }

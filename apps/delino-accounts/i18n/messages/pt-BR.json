@@ -256,5 +256,7 @@
   "deleteAccount.title": "Excluir conta de cobrança",
   "deleteAccount.description": "Você só pode excluir a conta de cobrança se o saldo for igual ou superior a {zero} e não houver nenhuma organização vinculada. A exclusão cancela a assinatura imediatamente, e o crédito restante não é reembolsado.",
   "deleteAccount.dialog.title": "Excluir {name}?",
-  "deleteAccount.dialog.description": "A assinatura termina imediatamente, o crédito restante é perdido e todos os membros perdem o acesso. Essa ação não pode ser desfeita."
+  "deleteAccount.dialog.description": "A assinatura termina imediatamente, o crédito restante é perdido e todos os membros perdem o acesso. Essa ação não pode ser desfeita.",
+  "auth.sharedSignOutFailed": "Não foi possível iniciar a saída compartilhada. Sua sessão do Delino talvez ainda esteja ativa.",
+  "auth.retrySignOut": "Tentar sair novamente"
 }

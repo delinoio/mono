@@ -76,6 +76,7 @@ export function renderApp(
     signInPending: false,
     signInFailed: options.signInFailed ?? false,
     signOut: async () => {},
+    signOutFailed: false,
     getAccessToken: options.getAccessToken ?? (async () => "token"),
   };
   const queryClient =

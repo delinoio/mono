@@ -256,5 +256,7 @@
   "deleteAccount.title": "Abrechnungskonto löschen",
   "deleteAccount.description": "Du kannst das Abrechnungskonto nur löschen, wenn der Kontostand mindestens {zero} beträgt und keine Organisation verknüpft ist. Beim Löschen endet das Abonnement sofort. Das Restguthaben wird nicht erstattet.",
   "deleteAccount.dialog.title": "{name} löschen?",
-  "deleteAccount.dialog.description": "Das Abonnement endet sofort, das Restguthaben verfällt und alle Mitglieder verlieren den Zugriff. Dies kann nicht rückgängig gemacht werden."
+  "deleteAccount.dialog.description": "Das Abonnement endet sofort, das Restguthaben verfällt und alle Mitglieder verlieren den Zugriff. Dies kann nicht rückgängig gemacht werden.",
+  "auth.sharedSignOutFailed": "Die gemeinsame Abmeldung konnte nicht gestartet werden. Ihre Delino-Sitzung ist möglicherweise noch aktiv.",
+  "auth.retrySignOut": "Abmeldung erneut versuchen"
 }

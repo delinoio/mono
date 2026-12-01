@@ -29,7 +29,7 @@ export function TopBar() {
           {t("nav.billing")}
         </Link>
         <LanguageSelect />
-        {auth.isAuthenticated ? (
+        {auth.isAuthenticated && !auth.signOutFailed ? (
           <Button
             variant={ButtonVariant.Secondary}
             size={ButtonSize.Small}
@@ -52,10 +52,24 @@ export function Page({
   children: ReactNode;
   narrow?: boolean;
 }) {
+  const auth = useAuth();
+  const { t } = useI18n();
   return (
     <>
       <TopBar />
       <main className={narrow ? "content content-narrow" : "content"}>
+        {auth.signOutFailed ? (
+          <div className="notice notice-error" role="alert">
+            <p>{t("auth.sharedSignOutFailed")}</p>
+            <Button
+              variant={ButtonVariant.Secondary}
+              pendingAnnouncement={t("common.loading")}
+              onClick={auth.signOut}
+            >
+              {t("auth.retrySignOut")}
+            </Button>
+          </div>
+        ) : null}
         {children}
       </main>
     </>
