@@ -1833,6 +1833,98 @@ func TestFailedImportReleasesTransferReservation(t *testing.T) {
 	f.h.requireRunResult(ErrRestart)
 }
 
+func TestUpdateWaitsForSnapshotExportCleanup(t *testing.T) {
+	for _, scenario := range []struct {
+		name         string
+		uploadStatus int
+		cancel       bool
+	}{
+		{name: "success"},
+		{name: "upload failure", uploadStatus: http.StatusForbidden},
+		{name: "channel cancellation", cancel: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			env := newUpdateEnv(t, true)
+			uploadStarted, uploadResume := make(chan struct{}), make(chan struct{})
+			resumeUpload := sync.OnceFunc(func() { close(uploadResume) })
+			firstUpload := sync.OnceFunc(func() { close(uploadStarted) })
+			var gateUpload atomic.Bool
+			f := newImportFixtureWith(t, func(r *http.Request) int {
+				if r.Method == http.MethodPut && gateUpload.Load() {
+					firstUpload()
+					select {
+					case <-uploadResume:
+					case <-r.Context().Done():
+					}
+					return scenario.uploadStatus
+				}
+				return 0
+			}, env.tweak)
+			t.Cleanup(resumeUpload)
+			resumeInstall := sync.OnceFunc(func() { close(env.unblock) })
+			t.Cleanup(resumeInstall)
+
+			snapshotID := f.snap.GetSnapshotId()
+			dir, err := f.h.st.SnapshotDir(snapshotID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			removal := newRemovalScript()
+			removal.set(false, true)
+			f.h.agent.Sandboxes.SetSnapshotRemovalHookForTest(removal.hook)
+			resumeRemoval := sync.OnceFunc(func() { close(removal.release) })
+			t.Cleanup(resumeRemoval)
+
+			gateUpload.Store(true)
+			exportID := f.h.sendCommand(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_ExportSnapshot{
+				ExportSnapshot: &ownsandv1.ExportSnapshotCommand{SnapshotId: snapshotID, PartSizeBytes: 512},
+			}})
+			waitClosed(t, uploadStarted, "the snapshot upload")
+			if res := f.h.command(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_DeleteSnapshot{
+				DeleteSnapshot: &ownsandv1.DeleteSnapshotCommand{SnapshotId: snapshotID},
+			}}); res.GetError() != nil {
+				t.Fatalf("delete snapshot: %v", res.GetError())
+			}
+			f.stageUpdate(t)
+
+			if scenario.cancel {
+				from := f.h.cp.Received()
+				f.h.cp.Current().Close()
+				f.h.wait(from, "state report after channel cancellation", func(e *ownsandv1.AgentEnvelope) bool {
+					return e.GetStateReport() != nil
+				})
+			} else {
+				resumeUpload()
+			}
+			waitClosed(t, removal.entered, "the deferred snapshot deletion")
+			env.requireDeferredInstall(t, f.h, "snapshot export cleanup")
+			if state, _ := f.h.agent.updater.State(); state != ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_PENDING_IDLE {
+				t.Fatalf("update state during cleanup = %v, want PENDING_IDLE", state)
+			}
+			resumeRemoval()
+
+			res := f.h.result(exportID)
+			if scenario.cancel || scenario.uploadStatus != 0 {
+				if res.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
+					t.Fatalf("interrupted snapshot export = %v, want UNAVAILABLE", res)
+				}
+			} else if res.GetError() != nil || len(res.GetExportSnapshot().GetParts()) == 0 {
+				t.Fatalf("snapshot export = %v, want uploaded parts", res)
+			}
+			if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) || f.h.agent.Sandboxes.HasSnapshot(snapshotID) {
+				t.Fatalf("snapshot remained after cleanup: stat = %v", err)
+			}
+			if got := removal.count(); got != 1 {
+				t.Fatalf("snapshot removal attempts = %d, want 1", got)
+			}
+			waitClosed(t, env.entered, "the installation after snapshot export cleanup")
+			resumeInstall()
+			f.h.requireRunResult(ErrRestart)
+			waitInstalls(t, env, 1)
+		})
+	}
+}
+
 // TestTransfersRefusedWhileUpdateInstalls checks that export and uncached
 // import commands fail with UNAVAILABLE before any transfer I/O once the
 // installation reserved the device, and that an import of a ready copy still
@@ -1841,7 +1933,15 @@ func TestTransfersRefusedWhileUpdateInstalls(t *testing.T) {
 	ready, _ := uuidv7.NewString()
 	fresh, _ := uuidv7.NewString()
 	env := newUpdateEnv(t, true)
-	gate, f := newGatedImportFixture(t, fresh, env.tweak)
+	gate := newGetGate(fresh)
+	var uploads atomic.Int32
+	f := newImportFixtureWith(t, func(r *http.Request) int {
+		if r.Method == http.MethodPut {
+			uploads.Add(1)
+		}
+		return gate.hook(r)
+	}, env.tweak)
+	t.Cleanup(gate.Release)
 	// Cleanups run last in, first out: release the installer before the agent
 	// cleanup waits for Run to end.
 	t.Cleanup(func() { close(env.unblock) })
@@ -1855,9 +1955,19 @@ func TestTransfersRefusedWhileUpdateInstalls(t *testing.T) {
 	// blocked installer keeps the installing flag set.
 	go f.h.agent.updater.TryInstall()
 	waitClosed(t, env.entered, "the installer")
-	export := &ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_ExportSnapshot{ExportSnapshot: &ownsandv1.ExportSnapshotCommand{SnapshotId: f.snap.GetSnapshotId(), PartSizeBytes: 512}}}
+	snapshotID := f.snap.GetSnapshotId()
+	uploadCount := uploads.Load()
+	export := &ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_ExportSnapshot{ExportSnapshot: &ownsandv1.ExportSnapshotCommand{SnapshotId: snapshotID, PartSizeBytes: 512}}}
 	if res := f.h.command(export); res.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
 		t.Fatalf("export during the installation = %v", res)
+	}
+	if n := uploads.Load() - uploadCount; n != 0 {
+		t.Fatalf("part uploads of the refused export = %d, want 0", n)
+	}
+	if res := f.h.command(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_DeleteSnapshot{
+		DeleteSnapshot: &ownsandv1.DeleteSnapshotCommand{SnapshotId: snapshotID},
+	}}); res.GetError() != nil || f.h.agent.Sandboxes.HasSnapshot(snapshotID) {
+		t.Fatalf("refused export kept a snapshot reader: delete result = %v", res)
 	}
 	if res := f.h.command(staged); res.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
 		t.Fatalf("import during the installation = %v", res)

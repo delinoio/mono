@@ -264,13 +264,15 @@ func (a *Agent) exportSnapshot(ctx context.Context, cmd *ownsandv1.ExportSnapsho
 	if !ok {
 		return nil, &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, Message: "snapshot is not ready on this device"}
 	}
-	defer release()
 	end, err := a.beginTransfer()
 	if err != nil {
 		a.logger.Warn("snapshot export refused", "snapshot_id", cmd.GetSnapshotId(), "error", err)
+		release()
 		return nil, err
 	}
 	defer end()
+	// The last reader may have to delete the snapshot before the updater can install.
+	defer release()
 	parts, size, err := a.transfer.Export(ctx, cmd.GetSnapshotId(), dir, cmd.GetPartSizeBytes())
 	if err != nil {
 		var tooMany *snapxfer.TooManyPartsError
