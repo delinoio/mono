@@ -126,6 +126,7 @@ type handler struct {
 func (h *handler) Execute(_ []string, requests <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
 	status <- svc.Status{State: svc.StartPending}
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	type outcome struct {
 		code    int
 		updated bool
@@ -139,20 +140,48 @@ func (h *handler) Execute(_ []string, requests <-chan svc.ChangeRequest, status 
 	for {
 		select {
 		case o := <-done:
-			cancel()
-			return h.finish(o.code, o.updated, false)
-		case r := <-requests:
-			switch r.Cmd {
-			case svc.Interrogate:
-				status <- r.CurrentStatus
-			case svc.Stop, svc.Shutdown:
-				status <- svc.Status{State: svc.StopPending}
+			return h.finishPayload(o.code, o.updated, requests, status)
+		case r, ok := <-requests:
+			if !ok {
+				requests = nil
+				continue
+			}
+			if reportServiceControl(r, status) {
 				cancel()
 				o := <-done
 				return h.finish(o.code, o.updated, true)
 			}
 		}
 	}
+}
+
+// A stop ready when the payload result is processed takes precedence over
+// that result. An interrogation can be ahead of the stop in the control stream.
+func (h *handler) finishPayload(code int, updated bool, requests <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
+	for {
+		select {
+		case r, ok := <-requests:
+			if !ok {
+				return h.finish(code, updated, false)
+			}
+			if reportServiceControl(r, status) {
+				return h.finish(code, updated, true)
+			}
+		default:
+			return h.finish(code, updated, false)
+		}
+	}
+}
+
+func reportServiceControl(request svc.ChangeRequest, status chan<- svc.Status) (stopRequested bool) {
+	switch request.Cmd {
+	case svc.Interrogate:
+		status <- request.CurrentStatus
+	case svc.Stop, svc.Shutdown:
+		status <- svc.Status{State: svc.StopPending}
+		return true
+	}
+	return false
 }
 
 // finish records the public exit code and returns the status for the service

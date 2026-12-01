@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -138,6 +139,58 @@ func TestHandlerReportsTheRestartStatus(t *testing.T) {
 		if h.code != tc.code {
 			t.Errorf("%s: public exit code = %d, want %d", tc.name, h.code, tc.code)
 		}
+	}
+}
+
+func TestHandlerFinishesPayloadWithPendingControls(t *testing.T) {
+	t.Parallel()
+	running := svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
+	interrogate := svc.ChangeRequest{Cmd: svc.Interrogate, CurrentStatus: running}
+	stop := svc.ChangeRequest{Cmd: svc.Stop}
+	shutdown := svc.ChangeRequest{Cmd: svc.Shutdown}
+	stopping := svc.Status{State: svc.StopPending}
+
+	for _, tc := range []struct {
+		name     string
+		code     int
+		updated  bool
+		requests []svc.ChangeRequest
+		statuses []svc.Status
+		specific bool
+		exit     uint32
+	}{
+		{name: "stop with failure", code: 1, requests: []svc.ChangeRequest{stop}, statuses: []svc.Status{stopping}},
+		{name: "stop after interrogation with update", updated: true, requests: []svc.ChangeRequest{interrogate, stop}, statuses: []svc.Status{running, stopping}},
+		{name: "shutdown with failure", code: 1, requests: []svc.ChangeRequest{shutdown}, statuses: []svc.Status{stopping}},
+		{name: "shutdown after interrogation with update", updated: true, requests: []svc.ChangeRequest{interrogate, shutdown}, statuses: []svc.Status{running, stopping}},
+		{name: "failure alone", code: 1, specific: true, exit: 1},
+		{name: "update with interrogation only", updated: true, requests: []svc.ChangeRequest{interrogate}, statuses: []svc.Status{running}, specific: true, exit: 75},
+		{name: "clean exit alone"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := make(chan svc.ChangeRequest, len(tc.requests))
+			for _, request := range tc.requests {
+				requests <- request
+			}
+			status := make(chan svc.Status, len(tc.requests))
+			h := &handler{}
+			// Enter the payload-result path with every test control already ready.
+			specific, exit := h.finishPayload(tc.code, tc.updated, requests, status)
+			if specific != tc.specific || exit != tc.exit {
+				t.Errorf("service status = (%v, %d), want (%v, %d)", specific, exit, tc.specific, tc.exit)
+			}
+			if h.code != tc.code {
+				t.Errorf("public exit code = %d, want %d", h.code, tc.code)
+			}
+			close(status)
+			var got []svc.Status
+			for item := range status {
+				got = append(got, item)
+			}
+			if !slices.Equal(got, tc.statuses) {
+				t.Errorf("status reports = %v, want %v", got, tc.statuses)
+			}
+		})
 	}
 }
 
