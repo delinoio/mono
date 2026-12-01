@@ -816,15 +816,70 @@ func pauseAfterAdmit() (hook func(), paused <-chan struct{}, resume func()) {
 	return hook, p, func() { rOnce.Do(func() { close(r) }) }
 }
 
-// closeInBackground calls f.Close in a goroutine and returns a channel that
-// closes when it returns.
-func closeInBackground(f *DNSForwarder) <-chan struct{} {
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		f.Close()
-	}()
-	return done
+// registerDNSShutdown gives the test body and cleanup the same Close result.
+// Cleanup releases any phase that can block Close before it waits.
+func registerDNSShutdown(t *testing.T, closeForwarder func(), bound time.Duration, release func()) func() <-chan struct{} {
+	t.Helper()
+	startClose := sync.OnceValue(func() <-chan struct{} {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			closeForwarder()
+		}()
+		return done
+	})
+	t.Cleanup(func() {
+		if release != nil {
+			release()
+		}
+		requireClosedWithin(t, "Close during cleanup", startClose(), bound)
+	})
+	return startClose
+}
+
+func TestDNSForwarderCloseFixtureJoinsAfterEarlyExit(t *testing.T) {
+	const bound = 3 * time.Second
+	for _, tc := range []struct {
+		name       string
+		beginClose bool
+	}{
+		{name: "before Close"},
+		{name: "during Close", beginClose: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hook, paused, resume := pauseAfterAdmit()
+			f := startTestDNS(t, "127.0.0.1:1", slog.New(slog.NewJSONHandler(io.Discard, nil)), dnsLimits{maxUDPQueries: 1, maxTCPConns: 1, afterAdmit: hook})
+			var calls atomic.Int32
+			var returned atomic.Bool
+			// This check runs after the shutdown cleanup.
+			t.Cleanup(func() {
+				if !returned.Load() {
+					t.Error("fixture cleanup returned before Close")
+				}
+				if n := calls.Load(); n != 1 {
+					t.Errorf("Close calls = %d, want 1", n)
+				}
+			})
+			startClose := registerDNSShutdown(t, func() {
+				calls.Add(1)
+				f.Close()
+				returned.Store(true)
+			}, bound, resume)
+
+			dnsTCPConn(t, f, "held")
+			requireClosedWithin(t, "serveTCP admission", paused, bound)
+			if tc.beginClose {
+				done := startClose()
+				requireClosedWithin(t, "forwarder cancellation", f.ctx.Done(), bound)
+				select {
+				case <-done:
+					t.Fatal("Close returned while serveTCP was paused")
+				default:
+				}
+			}
+			// Leave the hook blocked for cleanup to release.
+		})
+	}
 }
 
 func TestDNSForwarderRefusesConnAcceptedDuringClose(t *testing.T) {
@@ -833,13 +888,7 @@ func TestDNSForwarderRefusesConnAcceptedDuringClose(t *testing.T) {
 	up := startTCPUpstream(t, func(c net.Conn) { io.Copy(io.Discard, c) })
 	hook, paused, resume := pauseAfterAdmit()
 	f := startTestDNS(t, up, slog.New(slog.NewJSONHandler(io.Discard, nil)), dnsLimits{maxUDPQueries: 1, maxTCPConns: 2, afterAdmit: hook})
-	// Release the hook before Close: Close waits for serveTCP, which stays
-	// blocked in the hook until resume runs, so a t.Fatal between "paused" and
-	// the explicit resume would otherwise hang the test in Close.
-	defer func() {
-		resume()
-		f.Close()
-	}()
+	startClose := registerDNSShutdown(t, f.Close, 5*time.Second, resume)
 
 	c, err := net.Dial("tcp", f.Addr().String())
 	if err != nil {
@@ -853,7 +902,7 @@ func TestDNSForwarderRefusesConnAcceptedDuringClose(t *testing.T) {
 	}
 	// Close runs while the accept path holds an admitted, unregistered
 	// connection. Once Close has closed the listener, let the accept path go on.
-	done := closeInBackground(f)
+	done := startClose()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		select {
@@ -886,14 +935,7 @@ func TestDNSForwarderRefusesConnAcceptedDuringCloseAtCapacity(t *testing.T) {
 	up := startTCPUpstream(t, func(c net.Conn) { io.Copy(io.Discard, c) })
 	hook, paused, resume := pauseAfterAdmit()
 	f := startTestDNS(t, up, slog.New(slog.NewJSONHandler(io.Discard, nil)), dnsLimits{maxUDPQueries: 1, maxTCPConns: 1, afterAdmit: hook})
-	var done <-chan struct{}
-	defer func() {
-		// Close waits for serveTCP, so release the hook even on failure.
-		resume()
-		if done == nil {
-			f.Close()
-		}
-	}()
+	startClose := registerDNSShutdown(t, f.Close, 5*time.Second, resume)
 
 	// The paused connection holds the only TCP slot.
 	first, err := net.Dial("tcp", f.Addr().String())
@@ -912,7 +954,7 @@ func TestDNSForwarderRefusesConnAcceptedDuringCloseAtCapacity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer second.Close()
-	done = closeInBackground(f)
+	done := startClose()
 	select {
 	case <-f.closed:
 	case <-time.After(5 * time.Second):
@@ -1032,12 +1074,12 @@ func TestDNSForwarderCloseEndsSilentUpstreamConn(t *testing.T) {
 		close(upstreamEOF)
 	})
 	f := startTestDNS(t, up, slog.New(slog.NewJSONHandler(io.Discard, nil)), dnsLimits{maxUDPQueries: 1, maxTCPConns: 1})
-	defer f.Close()
+	startClose := registerDNSShutdown(t, f.Close, 3*time.Second, nil)
 
 	c := dnsTCPConn(t, f, query)
 	requireClosedWithin(t, "upstream query", upstreamReceived, 5*time.Second)
 	start := time.Now()
-	requireClosedWithin(t, "Close", closeInBackground(f), 3*time.Second)
+	requireClosedWithin(t, "Close", startClose(), 3*time.Second)
 	t.Logf("Close returned after %v", time.Since(start))
 	requireClosedWithin(t, "upstream EOF", upstreamEOF, 2*time.Second)
 	c.SetReadDeadline(time.Now().Add(2 * time.Second))
@@ -1060,11 +1102,11 @@ func TestDNSForwarderCloseEndsBlockedDial(t *testing.T) {
 		return nil, ctx.Err()
 	}
 	f := startTestDNS(t, "127.0.0.1:1", slog.New(slog.NewJSONHandler(io.Discard, nil)), dnsLimits{maxUDPQueries: 1, maxTCPConns: 1, dial: dial})
-	defer f.Close()
+	startClose := registerDNSShutdown(t, f.Close, 3*time.Second, nil)
 
 	c := dnsTCPConn(t, f, "blocked")
 	requireClosedWithin(t, "dial start", dialing, 5*time.Second)
-	requireClosedWithin(t, "Close", closeInBackground(f), 3*time.Second)
+	requireClosedWithin(t, "Close", startClose(), 3*time.Second)
 	c.SetReadDeadline(time.Now().Add(2 * time.Second))
 	if _, err := c.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("guest connection stayed open after Close: %v", err)
@@ -1094,18 +1136,11 @@ func TestDNSForwarderCloseDuringDialEndsUpstreamConn(t *testing.T) {
 		return d.DialContext(context.Background(), network, address)
 	}
 	f := startTestDNS(t, up, slog.New(slog.NewJSONHandler(io.Discard, nil)), dnsLimits{maxUDPQueries: 1, maxTCPConns: 1, dial: dial})
-	// Release the blocked dial before Close: Close waits for the worker that
-	// waits on finish, so an early t.Fatal would otherwise hang the test in
-	// Close. The release is idempotent; the normal flow releases it explicitly
-	// once the cancellation is observed.
-	defer func() {
-		release()
-		f.Close()
-	}()
+	startClose := registerDNSShutdown(t, f.Close, 3*time.Second, release)
 
 	c := dnsTCPConn(t, f, "late")
 	requireClosedWithin(t, "dial start", dialing, 5*time.Second)
-	done := closeInBackground(f)
+	done := startClose()
 	// Wait until Close has cancelled the forwarder context, then let the dial
 	// return a live connection.
 	deadline := time.Now().Add(5 * time.Second)
@@ -1235,7 +1270,7 @@ func TestDNSForwarderCloseDuringBackoff(t *testing.T) {
 	up.open()
 	logs := &syncBuffer{}
 	f := startTestDNS(t, up.addr, slog.New(slog.NewJSONHandler(logs, nil)), dnsLimits{maxUDPQueries: 1, maxTCPConns: 1})
-	defer f.Close()
+	startClose := registerDNSShutdown(t, f.Close, 2*time.Second, nil)
 
 	// Both loops fail on every call, so their back-off reaches its maximum.
 	f.tcp.SetDeadline(time.Now())
@@ -1245,7 +1280,7 @@ func TestDNSForwarderCloseDuringBackoff(t *testing.T) {
 
 	// Both loops now sleep for about a second. Close must not wait for it.
 	start := time.Now()
-	requireClosedWithin(t, "Close during back-off", closeInBackground(f), 2*time.Second)
+	requireClosedWithin(t, "Close during back-off", startClose(), 2*time.Second)
 	if elapsed := time.Since(start); elapsed > dnsServeBackoffMax/2 {
 		t.Fatalf("Close waited %v for a loop in back-off", elapsed)
 	}

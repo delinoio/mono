@@ -77,14 +77,14 @@ func (c *closeTrackedConn) SetWriteDeadline(time.Time) error { return nil }
 func TestDNSForwarderCloseEndsSilentUDPUpstream(t *testing.T) {
 	up, received := startSilentUDPUpstream(t)
 	f := startTestDNS(t, up, slog.New(slog.NewJSONHandler(io.Discard, nil)), dnsLimits{maxUDPQueries: 1, maxTCPConns: 1})
-	defer f.Close()
+	startClose := registerDNSShutdown(t, f.Close, udpShutdownBound, nil)
 
 	dnsUDPQuery(t, f, "silent")
 	// The query reached the upstream, so the worker waits for a reply that
 	// never comes.
 	requireClosedWithin(t, "upstream query", received, 5*time.Second)
 	start := time.Now()
-	requireClosedWithin(t, "Close", closeInBackground(f), udpShutdownBound)
+	requireClosedWithin(t, "Close", startClose(), udpShutdownBound)
 	t.Logf("Close returned after %v", time.Since(start))
 	if n := len(f.udpSlots); n != 0 {
 		t.Fatalf("udp slots in use after Close: %d", n)
@@ -101,11 +101,11 @@ func TestDNSForwarderCloseEndsBlockedUDPDial(t *testing.T) {
 		return nil, ctx.Err()
 	}
 	f := startTestDNS(t, "127.0.0.1:1", slog.New(slog.NewJSONHandler(io.Discard, nil)), dnsLimits{maxUDPQueries: 1, maxTCPConns: 1, dialUDP: dial})
-	defer f.Close()
+	startClose := registerDNSShutdown(t, f.Close, udpShutdownBound, nil)
 
 	dnsUDPQuery(t, f, "blocked")
 	requireClosedWithin(t, "dial start", dialing, 5*time.Second)
-	requireClosedWithin(t, "Close", closeInBackground(f), udpShutdownBound)
+	requireClosedWithin(t, "Close", startClose(), udpShutdownBound)
 	if n := len(f.udpSlots); n != 0 {
 		t.Fatalf("udp slots in use after Close: %d", n)
 	}
@@ -138,17 +138,16 @@ func TestDNSForwarderCloseDuringUDPDialClosesSocket(t *testing.T) {
 				return sock, nil
 			}
 			f := startTestDNS(t, "127.0.0.1:1", slog.New(slog.NewJSONHandler(io.Discard, nil)), dnsLimits{maxUDPQueries: 1, maxTCPConns: 1, dialUDP: dial})
-			// A second Close can return while the first still waits for workers.
-			startClose := sync.OnceValue(func() <-chan struct{} { return closeInBackground(f) })
 			t.Cleanup(func() {
+				if n := len(f.udpSlots); n != 0 {
+					t.Errorf("udp slots in use after cleanup: %d", n)
+				}
+			})
+			startClose := registerDNSShutdown(t, f.Close, udpShutdownBound, func() {
 				// Close waits for the dial. Release it even if it has yet to start.
 				releaseDial()
 				// Unblock the fixture read if the forwarder leaves it open.
 				sock.Close()
-				requireClosedWithin(t, "Close during cleanup", startClose(), udpShutdownBound)
-				if n := len(f.udpSlots); n != 0 {
-					t.Fatalf("udp slots in use after cleanup: %d", n)
-				}
 			})
 
 			dnsUDPQuery(t, f, "late")
