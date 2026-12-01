@@ -310,7 +310,8 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
   const profileDeletionMode = sessionStorage.getItem(PROFILE_DELETION_FIXTURE);
   if (profileDeletionMode === "success" || profileDeletionMode === "reject") {
     const { transport, fixture } = profileDeletionFixture(
-      createSettingsMock(options),
+      createSettingsMock,
+      options,
     );
     fixture.rejectDeletion = profileDeletionMode === "reject";
     window.sandrunProfileDeletionFixture = fixture;

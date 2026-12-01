@@ -1,12 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
+import { RunnerState, WorkloadKind } from "@delino/sandrun-protos/v1/common_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { RunnerProfileService } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
+import { MOCK_IDS, type MockTransportOptions } from "../src/mock/mock-api.ts";
 
 export const PROFILE_DELETION_FIXTURE = "sandrun-e2e-profile-deletion";
 export const PROFILE_DELETION_READ_ERROR = "Work list read failed.";
 export const PROFILE_DELETION_WRITE_ERROR = "Profile deletion failed.";
+
+export const PROFILE_DELETION_PENDING_RUNNERS = [
+  { runnerId: "creating-run", state: RunnerState.CREATING, label: "Creating" },
+  {
+    runnerId: "preparing-run",
+    state: RunnerState.PREPARING,
+    label: "Preparing",
+  },
+] as const;
 
 export const PROFILE_DELETION_CASES = [
   {
@@ -41,7 +52,27 @@ export const PROFILE_DELETION_CASES = [
   },
 ] as const;
 
-export function profileDeletionFixture(mock: Transport) {
+export function profileDeletionFixture(
+  createMock: (options?: MockTransportOptions) => Transport,
+  options?: MockTransportOptions,
+) {
+  const mock = createMock({
+    ...options,
+    workFixtures: [
+      ...(options?.workFixtures ?? []),
+      {
+        organizationId: MOCK_IDS.acme,
+        runners: PROFILE_DELETION_PENDING_RUNNERS.map(
+          ({ runnerId, state }) => ({
+            runnerId,
+            state,
+            runnerProfileId: MOCK_IDS.linuxProfile,
+            kind: WorkloadKind.GITHUB_JOB,
+          }),
+        ),
+      },
+    ],
+  });
   let deletedOrganizationId: string | undefined;
   let releaseRead: ((fail: boolean) => void) | undefined;
   let heldRead: Promise<boolean> | undefined;
