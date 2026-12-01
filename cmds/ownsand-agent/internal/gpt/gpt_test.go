@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // guidBytes encodes a GUID string in the mixed-endian GPT layout: the
@@ -256,6 +257,84 @@ func TestVerifyDetectsDamagedEntryArrays(t *testing.T) {
 			}
 			if err := tbl.verify(f); err == nil || !strings.Contains(err.Error(), c.name) {
 				t.Fatalf("verify of a damaged %s entry array = %v", c.name, err)
+			}
+		})
+	}
+}
+
+func TestFitChecksBothCopiesWithoutWriting(t *testing.T) {
+	const sectors = 1 << 14
+	for _, c := range []struct {
+		name   string
+		copy   string
+		mutate func(*header)
+	}{
+		{name: "intact"},
+		{name: "missing backup", copy: "backup", mutate: func(h *header) { clear(h.Signature[:]) }},
+		{name: "stale backup", copy: "backup", mutate: func(h *header) {
+			h.CurrentLBA--
+			h.LastUsableLBA--
+			h.EntriesLBA--
+		}},
+		{name: "wrong primary location", copy: "primary", mutate: func(h *header) { h.CurrentLBA++ }},
+		{name: "wrong primary link", copy: "primary", mutate: func(h *header) { h.BackupLBA-- }},
+		{name: "wrong backup link", copy: "backup", mutate: func(h *header) { h.BackupLBA++ }},
+		{name: "different usable range", copy: "backup", mutate: func(h *header) { h.FirstUsableLBA++ }},
+		{name: "different disk GUID", copy: "backup", mutate: func(h *header) { h.DiskGUID[0]++ }},
+		{name: "different entry shape", copy: "backup", mutate: func(h *header) {
+			h.NumEntries /= 2
+			h.EntrySize *= 2
+		}},
+		{name: "backup points to primary entries", copy: "backup", mutate: func(h *header) { h.EntriesLBA = 2 }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := newDisk(t, sectors)
+			f, err := os.OpenFile(path, os.O_RDWR, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { f.Close() })
+			if c.mutate != nil {
+				lba := int64(sectors - 1)
+				if c.copy == "primary" {
+					lba = 1
+				}
+				var buf [SectorSize]byte
+				if _, err := f.ReadAt(buf[:], lba*SectorSize); err != nil {
+					t.Fatal(err)
+				}
+				h, err := parseHeader(buf[:])
+				if err != nil {
+					t.Fatal(err)
+				}
+				c.mutate(&h)
+				sector, err := encodeHeader(h)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.WriteAt(sector, lba*SectorSize); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := diskDigest(t, f)
+			originalTime := time.Unix(1_700_000_000, 0)
+			if err := os.Chtimes(path, originalTime, originalTime); err != nil {
+				t.Fatal(err)
+			}
+			err = Fit(path)
+			if c.mutate == nil {
+				if err != nil {
+					t.Fatalf("Fit returned %v for an intact disk", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), c.copy) {
+				t.Fatalf("Fit returned %v, want an error for the %s copy", err, c.copy)
+			}
+			info, err := f.Stat()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !info.ModTime().Equal(originalTime) || diskDigest(t, f) != before {
+				t.Fatal("Fit wrote to the disk image")
 			}
 		})
 	}

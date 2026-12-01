@@ -222,7 +222,6 @@ func (t *Table) Write(f io.WriterAt) error {
 	if err != nil {
 		return err
 	}
-	last := t.sectors - 1
 	lastUsable := backupEntries - 1
 	for _, p := range t.Partitions() {
 		if p.LastLBA > lastUsable {
@@ -232,10 +231,7 @@ func (t *Table) Write(f io.WriterAt) error {
 	t.hdr.EntriesCRC = crc32.ChecksumIEEE(t.entries)
 	t.hdr.LastUsableLBA = lastUsable
 
-	primary := t.hdr
-	primary.CurrentLBA, primary.BackupLBA = 1, last
-	backup := t.hdr
-	backup.CurrentLBA, backup.BackupLBA, backup.EntriesLBA = last, 1, backupEntries
+	primary, backup := t.headers(backupEntries)
 
 	if _, err := f.WriteAt(t.entries, int64(primary.EntriesLBA)*SectorSize); err != nil {
 		return err
@@ -253,6 +249,16 @@ func (t *Table) Write(f io.WriterAt) error {
 		}
 	}
 	return writeProtectiveMBR(f, t.sectors)
+}
+
+func (t *Table) headers(backupEntries uint64) (primary, backup header) {
+	last := t.sectors - 1
+	primary = t.hdr
+	primary.HeaderCRC = 0
+	primary.CurrentLBA, primary.BackupLBA = 1, last
+	backup = primary
+	backup.CurrentLBA, backup.BackupLBA, backup.EntriesLBA = last, 1, backupEntries
+	return primary, backup
 }
 
 func encodeHeader(h header) ([]byte, error) {
@@ -294,27 +300,29 @@ func writeProtectiveMBR(f io.WriterAt, sectors uint64) error {
 	return nil
 }
 
-// verify reads the primary and the backup table back from the disk and
-// checks that each header is valid, that each entry array matches the
-// checksum of its header and that both arrays hold exactly the entries of t,
-// so a write that damaged an entry array fails instead of leaving a table
-// that a tool or the guest rejects.
+// verify checks both copies on the disk against the expected layout and entries.
 func (t *Table) verify(r io.ReaderAt) error {
-	last := t.sectors - 1
+	backupEntries, err := t.backupEntriesLBA()
+	if err != nil {
+		return err
+	}
+	primary, backup := t.headers(backupEntries)
 	for _, c := range []struct {
-		name      string
-		headerLBA uint64
-	}{{"primary", 1}, {"backup", last}} {
+		name string
+		want header
+	}{{"primary", primary}, {"backup", backup}} {
 		buf := make([]byte, SectorSize)
-		if _, err := r.ReadAt(buf, int64(c.headerLBA)*SectorSize); err != nil {
+		if _, err := r.ReadAt(buf, int64(c.want.CurrentLBA)*SectorSize); err != nil {
 			return fmt.Errorf("gpt: verify the %s header: %w", c.name, err)
 		}
 		h, err := parseHeader(buf)
 		if err != nil {
 			return fmt.Errorf("gpt: verify the %s header: %w", c.name, err)
 		}
-		if h.CurrentLBA != c.headerLBA {
-			return fmt.Errorf("gpt: the %s header is at sector %d but claims sector %d", c.name, c.headerLBA, h.CurrentLBA)
+		// parseHeader already checked the checksum, which differs by copy.
+		h.HeaderCRC = 0
+		if h != c.want {
+			return fmt.Errorf("gpt: the %s header does not match the expected partition table", c.name)
 		}
 		entries := make([]byte, len(t.entries))
 		if _, err := r.ReadAt(entries, int64(h.EntriesLBA)*SectorSize); err != nil {
@@ -390,9 +398,8 @@ func RemoveTrailing(path, typeGUID string) (int, error) {
 	return removed, f.Sync()
 }
 
-// Fit rewrites the table of the disk image at path for its current size,
-// after the file grew: the backup table moves to the new end and the free
-// space becomes usable.
+// Fit checks both tables of the disk image at path. If the file grew, Fit
+// moves the backup table to the new end and makes the free space usable.
 func Fit(path string) error {
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
@@ -408,7 +415,7 @@ func Fit(path string) error {
 		return err
 	}
 	if t.hdr.LastUsableLBA == t.sectors-1-t.entrySectors()-1 {
-		return nil
+		return t.verify(f)
 	}
 	oldBackup := t.hdr.BackupLBA
 	if err := t.Write(f); err != nil {
