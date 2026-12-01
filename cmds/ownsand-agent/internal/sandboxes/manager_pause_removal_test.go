@@ -12,6 +12,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
@@ -38,17 +39,23 @@ func TestQueuedPauseResumeRechecksAdmission(t *testing.T) {
 		for _, action := range []string{"pause", "resume"} {
 			t.Run(tc.name+"/"+action, func(t *testing.T) {
 				e := newEnv(t)
-				id := e.create(time.Hour, time.Hour).GetSandboxId()
+				e.rt.snapshotViaHelper = true
+				running := e.create(time.Hour, time.Hour)
+				id := running.GetSandboxId()
 				pause := &ownsandv1.PauseSandboxCommand{SandboxId: id}
 				resume := &ownsandv1.ResumeSandboxCommand{SandboxId: id}
-				if action == "resume" {
-					if _, err := e.m.Pause(t.Context(), pause); err != nil {
-						t.Fatal(err)
-					}
-				}
-				before := e.m.StateEntry(id)
 				updates := e.out.count()
+
+				restore := failRevisions(t, e.st)
+				e.rt.resumeErr = errors.New("resume rejected")
+				snapID, _ := uuidv7.NewString()
+				entry, err := e.m.CreateSnapshot(t.Context(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: id})
+				requireSnapshotFailedClean(t, e, snapID, entry, err)
+				restore()
 				paused, pauses, resumes := e.rt.vmState(id)
+				if !paused || !proto.Equal(e.m.StateEntry(id), running) || e.out.count() != updates {
+					t.Fatal("failed snapshot did not leave an unreported pause")
+				}
 
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
@@ -87,12 +94,20 @@ func TestQueuedPauseResumeRechecksAdmission(t *testing.T) {
 				if p, a, r := e.rt.vmState(id); p != paused || a != pauses || r != resumes {
 					t.Error("refused command reached the runtime")
 				}
-				if !proto.Equal(e.m.StateEntry(id), before) || e.out.count() != updates {
+				if !proto.Equal(e.m.StateEntry(id), running) || e.out.count() != updates {
 					t.Error("refused command changed or published sandbox state")
 				}
 				agent, err := e.st.LoadAgent()
-				if err != nil || agent.RevisionCounter != before.GetRevision().GetCounter() {
+				if err != nil || agent.RevisionCounter != running.GetRevision().GetCounter() {
 					t.Errorf("refused command changed the durable revision: %v, %v", agent, err)
+				}
+				if tc.name == "cancellation" {
+					e.m.Tick(t.Context(), false)
+					update := e.out.lastEntry(id)
+					if e.out.count() != updates+1 || update.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED ||
+						update.GetRevision().GetCounter() != running.GetRevision().GetCounter()+1 {
+						t.Fatalf("tick published %v and %d updates, want one newer PAUSED", update, e.out.count()-updates)
+					}
 				}
 			})
 		}

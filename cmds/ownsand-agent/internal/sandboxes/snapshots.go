@@ -424,53 +424,56 @@ func (m *Manager) recordSnapshotSourceOutcome(sb *sandbox, vm vmruntime.VM, info
 	}
 }
 
-// reconcileSnapshotPause saves the new revision before exposing the pause.
-// The caller holds sb.cmdMu through publication. A later Tick can retry
-// either storage write while the same VM and sandbox still own the pause.
+// reconcileSnapshotPause retries or records a snapshot pause independently of
+// pause and resume commands. The caller holds sb.cmdMu through publication.
 func (m *Manager) reconcileSnapshotPause(sb *sandbox) error {
 	m.mu.Lock()
+	entry, err := m.reconcileSnapshotPauseLocked(sb)
+	outbox := m.outbox
+	m.mu.Unlock()
+	if entry != nil {
+		m.sendUpdate(outbox, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, entry)
+	}
+	return err
+}
+
+// reconcileSnapshotPauseLocked saves the new revision before exposing the
+// pause. The caller holds both sb.cmdMu and m.mu. A later Tick can retry
+// either storage write while the same VM and sandbox still own the pause.
+func (m *Manager) reconcileSnapshotPauseLocked(sb *sandbox) (*ownsandv1.SandboxStateEntry, error) {
 	vm := sb.snapshotPausedVM
 	if vm == nil {
-		m.mu.Unlock()
-		return nil
+		return nil, nil
 	}
 	if m.closed || m.removing || sb.ending || sb.vmExitPending ||
 		m.sandboxes[sb.rec.SandboxID] != sb || sb.vm != vm ||
 		sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING ||
 		sb.endReasonAt(m.now()) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED {
-		m.mu.Unlock()
-		return errSandboxGone
+		return nil, errSandboxGone
 	}
 	select {
 	case <-vm.Exited():
-		m.mu.Unlock()
-		return errSandboxGone
+		return nil, errSandboxGone
 	default:
 	}
 	rec := sb.rec
 	if err := m.commitLocked(&rec, func(r *Record) {
 		r.State = ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
 	}); err != nil {
-		m.mu.Unlock()
-		return err
+		return nil, err
 	}
 	// The exit watcher waits for the command lock, but the VM can exit
 	// while the store writes. Let the watcher publish the terminal update.
 	select {
 	case <-vm.Exited():
-		m.mu.Unlock()
-		return errSandboxGone
+		return nil, errSandboxGone
 	default:
 	}
-	before := sb.rec.State
 	sb.rec.State, sb.rec.Revision, sb.rec.Acked = rec.State, rec.Revision, rec.Acked
 	sb.snapshotPausedVM = nil
 	sb.pauseResumeSavePending = false
 	sb.idleDirty = false
-	entry, outbox := sb.rec.Entry(m.epoch), m.outbox
-	m.mu.Unlock()
-	m.sendUpdate(outbox, before, entry)
-	return nil
+	return sb.rec.Entry(m.epoch), nil
 }
 
 // existingSnapshotEntry answers a create for a snapshot ID that the device
