@@ -1739,14 +1739,16 @@ func TestBillingLinkBoundsCallToRemainingWindow(t *testing.T) {
 	linkGate := f.fake.Hold(accountstest.MethodLinkOrganization)
 	t.Cleanup(linkGate.Release)
 	gate.Release()
-	linkGate.WaitForEntry(t, done)
+	// Wait for completion so the entry check also covers a delayed observer.
+	// The gate buffers the entry notification even if the caller times out.
+	result := linkGate.WaitForResult(t, done)
 	select {
-	case err := <-done:
-		if testenv.Code(err) != connect.CodeUnavailable {
-			t.Fatalf("link with a stalled call: %v, want unavailable", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for LinkOrganization result within the remaining dispatch window")
+	case <-linkGate.Entered:
+	default:
+		t.Fatalf("worker completed before LinkOrganization entered the gate (result: %v)", result)
+	}
+	if testenv.Code(result) != connect.CodeUnavailable {
+		t.Fatalf("link with a stalled call: %v, want unavailable", result)
 	}
 
 	// Move past the ordinary first retry delay while Accounts still holds
