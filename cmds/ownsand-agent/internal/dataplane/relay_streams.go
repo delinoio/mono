@@ -33,7 +33,12 @@ func (r *relay) onFrame(c *rconn, f *ownsandv1.DataFrame) {
 	switch p := f.GetPayload().(type) {
 	case *ownsandv1.DataFrame_RelayKeepalive:
 		if p.RelayKeepalive.GetEchoRequested() {
-			_ = c.enqueue(keepaliveFrame(false))
+			// Echoes carry no request ID. One pending reply gives the control
+			// plane receive activity for all requests that arrive before it.
+			select {
+			case c.pendingEcho <- struct{}{}:
+			default:
+			}
 		}
 	case *ownsandv1.DataFrame_SupportedFrameKinds:
 		r.mu.Lock()

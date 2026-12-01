@@ -24,6 +24,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/pion/webrtc/v4"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/cpclient"
@@ -1965,6 +1966,120 @@ func TestRelayProbeWithFullQueueSkipsEchoAndKeepsTimeout(t *testing.T) {
 		} else if f.c.ctx.Err() == nil || !f.c.probeFailed.Load() {
 			t.Fatal("the probe timeout did not cancel the idle connection")
 		}
+	}
+}
+
+func TestRelayEchoKeepsReadingWithFullQueue(t *testing.T) {
+	t.Parallel()
+	e := newRelayEnv(t, Timing{KeepaliveInterval: time.Hour, ProbeIdle: time.Hour}, RelayLimits{})
+	readerPaused := make(chan struct{})
+	resumeReader := make(chan struct{})
+	resume := sync.OnceFunc(func() { close(resumeReader) })
+	t.Cleanup(resume)
+	e.cp.SetRelayHandler(func(ctx context.Context, _ string, stream *connect.BidiStream[ownsandv1.ConnectRequest, ownsandv1.ConnectResponse]) error {
+		rc := &relayConn{t: t, ctx: ctx, frames: make(chan *ownsandv1.DataFrame, 512), stream: stream}
+		e.conns <- rc
+		for i := 0; ; i++ {
+			if i == 3 { // After the startup frames and the stream's first window.
+				close(readerPaused)
+				select {
+				case <-resumeReader:
+				case <-ctx.Done():
+					return nil
+				}
+			}
+			req, err := stream.Receive()
+			if err != nil {
+				return nil
+			}
+			rc.frames <- req.GetFrame()
+		}
+	})
+	g := e.execGrant(e.execReq("/bin/sh", "-c", ":"))
+	rc := e.conn()
+	e.openOK(rc, 1, g.GetGrantId())
+	select {
+	case <-readerPaused:
+	case <-time.After(5 * time.Second):
+		t.Fatal("relay did not pause its request reader")
+	}
+	e.dp.relay.mu.Lock()
+	c := e.dp.relay.conn
+	st := c.streams[1]
+	e.dp.relay.mu.Unlock()
+
+	// This frame exceeds the test server's 1 MiB HTTP/2 stream window.
+	// With the request reader paused, the transport cannot send it in full.
+	large := relayStdout(3, strings.Repeat("a", (1<<20)+(48<<10)))
+	if !c.tryEnqueue(large) {
+		t.Fatal("could not queue the frame that stalls the writer")
+	}
+	waitFor(t, "writer to take the large frame", func() bool { return len(c.out) == 0 })
+	payload := relayStdout(3, "payload")
+	for i := 0; i < cap(c.out)-1; i++ {
+		if !c.tryEnqueue(payload) {
+			t.Fatalf("payload %d did not fit in the outbound queue", i)
+		}
+	}
+	terminal := datapath.MustNewFrame(3, "sandbox", &ownsandv1.SessionEnd{Reason: ownsandv1.SessionEndReason_SESSION_END_REASON_EXPIRED})
+	if !c.tryEnqueue(terminal) || len(c.out) != cap(c.out) {
+		t.Fatal("outbound queue did not stay full")
+	}
+
+	for range 3 {
+		rc.send(keepaliveFrame(true))
+	}
+	const update = 128
+	credit := st.send.Available()
+	rc.send(datapath.MustNewFrame(1, e.sandbox, &ownsandv1.RelayWindowUpdate{IncrementBytes: update}))
+	rc.send(datapath.MustNewFrame(1, e.sandbox, &ownsandv1.RelayStreamClose{}))
+	select {
+	case <-st.ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("stream close did not reach the agent while its outbound queue was full")
+	}
+	if st.send.Available() != credit+update || len(c.out) != cap(c.out) || c.ctx.Err() != nil {
+		t.Fatal("the agent must process the window update and close while the writer is still stalled")
+	}
+	t.Log("the agent applied the window update and closed the stream with a full outbound queue")
+
+	resume()
+	ordinary, echoes := 0, 0
+	deadline := time.After(10 * time.Second)
+	for ordinary < cap(c.out)+1 || echoes == 0 {
+		select {
+		case f := <-rc.frames:
+			if echo := f.GetRelayKeepalive(); echo != nil {
+				if f.GetStreamId() != 0 || echo.GetEchoRequested() {
+					t.Fatalf("invalid echo reply: %v", f)
+				}
+				echoes++
+				continue
+			}
+			want := payload
+			switch ordinary {
+			case 0:
+				want = large
+			case cap(c.out):
+				want = terminal
+			}
+			if !proto.Equal(f, want) {
+				t.Fatalf("stream frame %d was out of order: got kind %s, want %s", ordinary, f.GetKind(), want.GetKind())
+			}
+			ordinary++
+		case <-deadline:
+			t.Fatalf("after the writer resumed, got %d stream frames and %d echoes", ordinary, echoes)
+		}
+	}
+	t.Logf("the relay received an echo and %d stream frames in queue order after resuming", ordinary)
+	rc.send(keepaliveFrame(true))
+	select {
+	case f := <-rc.frames:
+		if echo := f.GetRelayKeepalive(); f.GetStreamId() != 0 || echo == nil || echo.GetEchoRequested() {
+			t.Fatalf("invalid echo reply with an empty queue: %v", f)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no echo reply with an empty queue")
 	}
 }
 
