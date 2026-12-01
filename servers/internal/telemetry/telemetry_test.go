@@ -7,12 +7,14 @@ import (
 	"cmp"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -20,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
@@ -658,6 +661,85 @@ func TestShutdownWithoutLogExport(t *testing.T) {
 		t.Errorf("OTLP paths = %v", collector.paths)
 	}
 	collector.assertTestCounter(t)
+}
+
+func TestFailureDiagnosticsStayOnStdout(t *testing.T) {
+	clearResourceEnv(t)
+	clearOTLPEnv(t)
+	t.Setenv("OTEL_METRIC_EXPORT_INTERVAL", "3600000")
+	t.Setenv("OTEL_BLRP_SCHEDULE_DELAY", "3600000")
+	const marker = "collector_diagnostic_marker"
+	collector := &otlpServer{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/metrics" {
+			http.Error(w, marker, http.StatusBadRequest)
+			return
+		}
+		collector.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	t.Setenv(EnvOTLPEndpoint, srv.URL)
+
+	previous := otel.GetErrorHandler()
+	t.Cleanup(func() { otel.SetErrorHandler(previous) })
+	var out bytes.Buffer
+	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: &out})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type diagnostic struct {
+		event, class string
+	}
+	var want []diagnostic
+	for _, tc := range []struct {
+		err   error
+		class string
+	}{
+		{errors.New(marker + ": 401 Unauthorized"), "unclassified"},
+		{fmt.Errorf("%s: %w", marker, context.DeadlineExceeded), "deadline_exceeded"},
+		{errors.Join(errors.New(marker), context.Canceled), "canceled"},
+		{&url.Error{Op: "Post", URL: srv.URL, Err: errors.New(marker)}, "transport"},
+	} {
+		otel.Handle(tc.err)
+		want = append(want, diagnostic{"telemetry_export_failed", tc.class})
+	}
+
+	tel.Logger.Info("application_record")
+	ctx, cancel := context.WithTimeout(t.Context(), ShutdownTimeout)
+	defer cancel()
+	if err := tel.Shutdown(ctx); err == nil || !strings.Contains(err.Error(), marker) {
+		t.Error("Shutdown did not return the original provider error")
+	}
+	want = append(want, diagnostic{"telemetry_shutdown_failed", "unclassified"})
+
+	var got []diagnostic
+	for line := range strings.Lines(out.String()) {
+		if strings.Contains(line, marker) || strings.Contains(line, srv.URL) {
+			t.Error("stdout contains a collector diagnostic or endpoint")
+		}
+		var record map[string]string
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatal(err)
+		}
+		event := record["msg"]
+		if !strings.HasPrefix(event, "telemetry_") {
+			continue
+		}
+		if record["time"] == "" || record["level"] != "ERROR" || len(record) != 4 {
+			t.Errorf("unexpected fields in telemetry diagnostic: %v", record)
+		}
+		got = append(got, diagnostic{event, record["error_class"]})
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("failure diagnostics = %v, want %v", got, want)
+	}
+
+	collector.mu.Lock()
+	defer collector.mu.Unlock()
+	if !slices.Equal(collector.logs, []string{"application_record"}) {
+		t.Errorf("OTLP log bodies = %v, want only the application record", collector.logs)
+	}
 }
 
 // TestOTLPExportIgnoresInheritedSettings checks that OTLP settings that the

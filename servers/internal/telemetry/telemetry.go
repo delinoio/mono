@@ -81,6 +81,7 @@ type Telemetry struct {
 	registry       *prometheus.Registry
 	meterProvider  *sdkmetric.MeterProvider
 	loggerProvider *sdklog.LoggerProvider
+	failureLogger  *slog.Logger
 }
 
 // New sets up the OpenTelemetry SDK. Call Shutdown before the process exits
@@ -126,10 +127,13 @@ func New(ctx context.Context, opts Options) (*Telemetry, error) {
 		return nil, err
 	}
 
+	stdoutHandler := slog.NewJSONHandler(stdout, &slog.HandlerOptions{Level: level})
+	failureLogger := slog.New(stdoutHandler)
 	t := &Telemetry{
 		registry:      prometheus.NewRegistry(),
 		MetricsExport: envSet(lookup, EnvOTLPEndpoint) || envSet(lookup, EnvOTLPMetricsEndpoint),
 		LogsExport:    envSet(lookup, EnvOTLPEndpoint) || envSet(lookup, EnvOTLPLogsEndpoint),
+		failureLogger: failureLogger,
 	}
 
 	// The Prometheus exporter keeps the metric names that the internal
@@ -141,6 +145,11 @@ func New(ctx context.Context, opts Options) (*Telemetry, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Keep SDK failures on stdout so a failed export cannot trigger another
+	// export. Install the handler before either exporter can report failures.
+	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
+		logFailure(failureLogger, "telemetry_export_failed", err)
+	}))
 	meterOpts := []sdkmetric.Option{sdkmetric.WithResource(res), sdkmetric.WithReader(promExporter)}
 	if t.MetricsExport {
 		exp, err := otlpmetrichttp.New(ctx)
@@ -156,15 +165,6 @@ func New(ctx context.Context, opts Options) (*Telemetry, error) {
 		return nil, err
 	}
 
-	stdoutHandler := slog.NewJSONHandler(stdout, &slog.HandlerOptions{Level: level})
-	// The SDK reports export failures through the global error handler, which
-	// writes plain text to standard error by default. Write them as JSON to
-	// standard output instead, and only there: sending an export failure back
-	// to the OTLP log exporter would repeat it.
-	errorLogger := slog.New(stdoutHandler)
-	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
-		errorLogger.Error("telemetry_export_failed", slog.Any("error", err))
-	}))
 	handler := slog.Handler(stdoutHandler)
 	if t.LogsExport {
 		exp, err := otlploghttp.New(ctx, normalizedLogEndpointOptions()...)
@@ -192,7 +192,7 @@ func (t *Telemetry) MetricsHandler(errorLog *log.Logger) http.Handler {
 // latest. The metrics and the log export shut down in parallel under the same
 // ctx: run one after the other, a metrics collector that does not answer would
 // use up the whole deadline and the queued log records would never be sent.
-// The returned error joins the errors of both providers.
+// Shutdown reports failures on stdout and returns the joined provider errors.
 func (t *Telemetry) Shutdown(ctx context.Context) error {
 	var metricsErr, logsErr error
 	var wg sync.WaitGroup
@@ -201,7 +201,40 @@ func (t *Telemetry) Shutdown(ctx context.Context) error {
 		wg.Go(func() { logsErr = t.loggerProvider.Shutdown(ctx) })
 	}
 	wg.Wait()
-	return errors.Join(metricsErr, logsErr)
+	err := errors.Join(metricsErr, logsErr)
+	logFailure(t.failureLogger, "telemetry_shutdown_failed", err)
+	return err
+}
+
+type failureClass string
+
+const (
+	failureDeadlineExceeded failureClass = "deadline_exceeded"
+	failureCanceled         failureClass = "canceled"
+	failureTransport        failureClass = "transport"
+	failureUnclassified     failureClass = "unclassified"
+)
+
+func logFailure(logger *slog.Logger, event string, err error) {
+	if err != nil {
+		logger.Error(event, slog.String("error_class", string(classifyFailure(err))))
+	}
+}
+
+func classifyFailure(err error) failureClass {
+	var transportErr *url.Error
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return failureDeadlineExceeded
+	case errors.Is(err, context.Canceled):
+		return failureCanceled
+	case errors.As(err, &transportErr):
+		return failureTransport
+	default:
+		// The HTTP exporters put response status and diagnostics in free-form
+		// text. Keep those details out of logs.
+		return failureUnclassified
+	}
 }
 
 // ShutdownTimeout is a suitable bound for Shutdown at process exit.
