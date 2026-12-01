@@ -337,6 +337,9 @@ func (op *execOp) run(ctx context.Context) (*ExecResult, error) {
 			err = errNotAccepted
 		}
 		if sess != nil && s.dp.handleSessionError(sess, err) {
+			if cerr := ctx.Err(); cerr != nil {
+				return nil, cerr
+			}
 			if (at.accepted || at.served) && isRoutineSessionEnd(err) {
 				// A routine session end (idle, the 1-hour expiry) or a
 				// retirement (another request's interrupted send tore a
