@@ -445,8 +445,8 @@ func TestWriteRetiresWriteWhenStagingFileIsGone(t *testing.T) { //nolint:paralle
 	_, registered := f.m.entries[f.id]
 	_, expired := f.m.expired[f.id]
 	f.m.mu.Unlock()
-	if registered || !expired {
-		t.Fatalf("after the sweep: registered %v, expired %v", registered, expired)
+	if !registered || expired || !exists(f.m.publicationPath(f.id)) {
+		t.Fatalf("expected the publication fence to hold the expired ID after the sweep")
 	}
 	if exists(f.m.recordPath(f.id)) {
 		t.Fatal("record left after the sweep")

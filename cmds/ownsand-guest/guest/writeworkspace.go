@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package guest
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"strings"
+)
+
+// openWriteWorkspace pins the directory used for acquisition and verifies
+// that only the helper's account can add or replace entries in it.
+func openWriteWorkspace(path string, create bool) (*os.Root, fileIdentity, error) {
+	info, err := os.Lstat(path)
+	if create && errors.Is(err, fs.ErrNotExist) {
+		if err := mkdirWriteReservation(path); err != nil && !errors.Is(err, fs.ErrExist) {
+			return nil, fileIdentity{}, err
+		}
+		info, err = os.Lstat(path)
+	}
+	if err != nil {
+		return nil, fileIdentity{}, err
+	}
+	if !info.IsDir() {
+		return nil, fileIdentity{}, fs.ErrPermission
+	}
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return nil, fileIdentity{}, err
+	}
+	id, err := verifyWriteWorkspace(root)
+	if err == nil {
+		var same bool
+		same, err = checkWriteIdentity(path, id)
+		if err == nil && !same {
+			err = fs.ErrPermission
+		}
+	}
+	if err != nil {
+		root.Close()
+		return nil, fileIdentity{}, err
+	}
+	return root, id, nil
+}
+
+func verifyWriteWorkspace(root *os.Root) (fileIdentity, error) {
+	f, err := root.Open(".")
+	if err != nil {
+		return fileIdentity{}, err
+	}
+	defer f.Close()
+	if err := checkWriteWorkspaceAccess(f); err != nil {
+		return fileIdentity{}, err
+	}
+	return identityOfFile(f)
+}
+
+// removeAcquisition has no identity for the child yet. Its intent recorded
+// an unused name inside a private workspace that still matches its identity.
+// Only remove an empty directory at that name.
+func (r *writeReservation) removeAcquisition() error {
+	path, name := splitTarget(r.Dir)
+	path = strings.TrimRight(path, string(os.PathSeparator))
+	root, id, err := openWriteWorkspace(path, false)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if id != *r.Workspace {
+		return nil
+	}
+	info, err := root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil || !info.IsDir() {
+		return err
+	}
+	entries, err := fs.ReadDir(root.FS(), name)
+	if err != nil || len(entries) != 0 {
+		return err
+	}
+	if err := root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// validWriteWorkspace rejects records that point outside one of the helper's
+// workspaces, even if the path has the expected reservation name and owner.
+func (m *writeManager) validWriteWorkspace(rec writeRecord) bool {
+	r := rec.Reservation
+	if r == nil || r.Workspace == nil {
+		return true
+	}
+	_, name := splitTarget(r.Dir)
+	parent, _ := splitTarget(rec.TmpPath)
+	return r.Dir == siblingPath(m.reservationDir, name) ||
+		r.Dir == siblingPath(siblingPath(parent, m.reservationName), name)
+}

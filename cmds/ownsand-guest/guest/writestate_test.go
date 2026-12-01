@@ -274,10 +274,10 @@ func TestWriteRecoveryTimestampRange(t *testing.T) {
 			if err := json.Unmarshal(data, &fields); err != nil {
 				t.Fatal(err)
 			}
-			if len(fields) != 7 || string(fields["version"]) != "3" ||
+			if len(fields) != 7 || string(fields["version"]) != "4" ||
 				fields["last_chunk_unix_seconds"] == nil || fields["last_chunk_nanosecond"] == nil ||
 				fields["reservation"] == nil {
-				t.Fatalf("expected the version-3 record shape, got %s", data)
+				t.Fatalf("expected the version-4 record shape, got %s", data)
 			}
 
 			clock.Advance(30 * time.Second)
@@ -1101,26 +1101,110 @@ func TestWriteRecoveryRetriesStaleRecordRemoval(t *testing.T) { //nolint:paralle
 
 func TestWriteFinishedUploadSurvivesRestartAndExpiry(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, nil)
-	target := filepath.Join(t.TempDir(), "f")
-	releaseOnCleanup(t, h)
-	req := &ownsandv1.WriteFileRequest{SandboxId: testSandbox, WriteId: newID(t), Path: target, BindingSalt: make([]byte, 32), Data: []byte("final"), Finish: &ownsandv1.WriteFileFinish{SizeBytes: 5}}
-	first := &ownsandv1.WriteFileRequest{SandboxId: testSandbox, WriteId: req.GetWriteId(), Path: target, BindingSalt: make([]byte, 32), Data: []byte("fi")}
-	if _, errd := h.write(first); errd != nil {
-		t.Fatal(errd)
+	for _, multi := range []bool{false, true} {
+		name := "single chunk"
+		if multi {
+			name = "multiple chunks"
+		}
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			req := newInterruptedWrite(t, h)
+			target := req.GetPath()
+			req.Data = []byte("final")
+			req.Finish = &ownsandv1.WriteFileFinish{SizeBytes: 5}
+			if multi {
+				first := &ownsandv1.WriteFileRequest{SandboxId: testSandbox, WriteId: req.GetWriteId(), Path: target, BindingSalt: make([]byte, 32), Data: []byte("fi")}
+				if _, errd := h.write(first); errd != nil {
+					t.Fatal(errd)
+				}
+				req.Offset, req.Data = 2, []byte("nal")
+			}
+			if resp, errd := h.write(req); errd != nil || !resp.GetFinished() {
+				t.Fatalf("finish %v %v", resp, errd)
+			}
+			if got := recordFiles(t, h); len(got) != 0 {
+				t.Fatalf("staging record kept after finish: %v", got)
+			}
+			h = restart(t, h, nil)
+			fresh := &ownsandv1.WriteFileRequest{
+				SandboxId: testSandbox, WriteId: newID(t), Path: target, BindingSalt: make([]byte, 32),
+				Data: []byte("later"), Finish: &ownsandv1.WriteFileFinish{SizeBytes: 5},
+			}
+			if resp, errd := h.write(fresh); errd != nil || !resp.GetFinished() {
+				t.Fatalf("fresh finish %v %v", resp, errd)
+			}
+			assertWriteNotFound(t, h, req, "write completion is unknown after helper restart")
+			h.clock.Advance(OperationRetention)
+			h.srv.Sweep()
+			h = restart(t, h, nil)
+			assertWriteNotFound(t, h, req, "write completion is unknown after helper restart")
+			h.clock.Advance(ExpiredMemory)
+			h.srv.Sweep()
+			if exists(h.srv.writes.publicationPath(req.GetWriteId())) {
+				t.Fatal("publication fence kept after retention and expired memory")
+			}
+			if got, err := os.ReadFile(target); err != nil || string(got) != "later" {
+				t.Fatalf("target %q %v", got, err)
+			}
+		})
 	}
-	req.Offset, req.Data = 2, []byte("nal")
-	if resp, errd := h.write(req); errd != nil || !resp.GetFinished() {
-		t.Fatalf("finish %v %v", resp, errd)
+}
+
+func TestWritePublicationFencePrecedesRename(t *testing.T) { //nolint:paralleltest // Replaces publishStaging to interrupt completion.
+	h := newHarness(t, nil)
+	req := newInterruptedWrite(t, h)
+	req.Finish = &ownsandv1.WriteFileFinish{SizeBytes: int64(len(req.GetData()))}
+	stop := errors.New("simulated helper exit after rename")
+	original := publishStaging
+	defer func() { publishStaging = original }()
+	publishStaging = func(e *writeEntry, identity fileIdentity) error {
+		if !exists(h.srv.writes.publicationPath(e.id)) {
+			t.Fatal("publication fence missing before rename")
+		}
+		if err := original(e, identity); err != nil {
+			t.Fatal(err)
+		}
+		panic(stop)
+	}
+	func() {
+		defer func() {
+			if got := recover(); got != stop {
+				t.Fatalf("expected to interrupt publication, got %v", got)
+			}
+		}()
+		_, _ = h.srv.writes.apply(req)
+	}()
+
+	h = restart(t, h, nil)
+	assertWriteNotFound(t, h, req, "write completion is unknown after helper restart")
+	if got, err := os.ReadFile(req.GetPath()); err != nil || string(got) != "new" {
+		t.Fatalf("published target %q %v", got, err)
 	}
 	if got := recordFiles(t, h); len(got) != 0 {
-		t.Fatalf("record kept after finish: %v", got)
+		t.Fatalf("staging cleanup after interrupted publication: %v", got)
 	}
-	h2 := restart(t, h, nil)
-	h2.clock.Advance(time.Hour)
-	h2.srv.Sweep()
-	if got, err := os.ReadFile(target); err != nil || string(got) != "final" {
+}
+
+func TestWriteFinishRequiresPublicationFence(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, nil)
+	req := newInterruptedWrite(t, h)
+	req.Finish = &ownsandv1.WriteFileFinish{SizeBytes: int64(len(req.GetData()))}
+	blocker := h.srv.writes.publicationPath(req.GetWriteId()) + ".tmp"
+	if err := os.Mkdir(blocker, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, errd := h.write(req); errd == nil {
+		t.Fatal("finish succeeded without a publication fence")
+	}
+	if got, err := os.ReadFile(req.GetPath()); err != nil || string(got) != "old" {
 		t.Fatalf("target %q %v", got, err)
+	}
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	if resp, errd := h.write(req); errd != nil || !resp.GetFinished() {
+		t.Fatalf("finish retry %v %v", resp, errd)
 	}
 }
 
@@ -1168,8 +1252,8 @@ func TestWriteFinishedRecordFailureIsRetriedBySweep(t *testing.T) {
 	h.srv.writes.mu.Lock()
 	_, pending = h.srv.writes.entries[req.GetWriteId()]
 	h.srv.writes.mu.Unlock()
-	if pending {
-		t.Fatal("the entry stayed after its cleanup succeeded")
+	if !pending || exists(rec) {
+		t.Fatal("expected only the publication fence to remain after staging cleanup")
 	}
 }
 
