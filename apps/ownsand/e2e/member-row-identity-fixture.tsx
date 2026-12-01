@@ -105,14 +105,17 @@ const transport: typeof mock = {
   ...mock,
   async unary(method, signal, timeout, header, input, contextValues) {
     const isMemberMethod = method.parent.typeName === MemberService.typeName;
-    if (holdRoleUpdates && isMemberMethod) {
-      if (method.name === MemberService.method.updateMemberRole.name) {
-        const request = input as UpdateMemberRoleRequest;
-        roleUpdates.push(request);
-        sessionStorage.setItem(
-          "ownsand-e2e-role-updates",
-          JSON.stringify(roleUpdates),
-        );
+    if (
+      isMemberMethod &&
+      method.name === MemberService.method.updateMemberRole.name
+    ) {
+      const request = input as UpdateMemberRoleRequest;
+      roleUpdates.push(request);
+      sessionStorage.setItem(
+        "ownsand-e2e-role-updates",
+        JSON.stringify(roleUpdates),
+      );
+      if (holdRoleUpdates) {
         if (await waitForRoleUpdate(request.userId)) {
           throw new ConnectError(
             "The fixture rejected the role change.",
@@ -121,17 +124,24 @@ const transport: typeof mock = {
         }
         refreshAfterRoleUpdate = true;
       }
-      if (
-        method.name === MemberService.method.listMembers.name &&
-        refreshAfterRoleUpdate
-      ) {
-        roleRefreshCount += 1;
-        sessionStorage.setItem(
-          "ownsand-e2e-role-refreshes",
-          String(roleRefreshCount),
-        );
-        await roleRefresh;
+      if (collisions) {
+        input = {
+          ...input,
+          userId: mockIds.get(request.userId) ?? request.userId,
+        };
       }
+    }
+    if (
+      isMemberMethod &&
+      method.name === MemberService.method.listMembers.name &&
+      refreshAfterRoleUpdate
+    ) {
+      roleRefreshCount += 1;
+      sessionStorage.setItem(
+        "ownsand-e2e-role-refreshes",
+        String(roleRefreshCount),
+      );
+      await roleRefresh;
     }
     if (
       (collisions || longName) &&

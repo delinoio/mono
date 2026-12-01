@@ -315,6 +315,52 @@ const roleUpdateTest = test.extend<{
 
 describe("member role submissions", () => {
   roleUpdateTest(
+    "names each same-name member's selector and updates the matching user",
+    async ({ app, screen, roleUpdateTargets }) => {
+      await app.open("/member-row-identity.html?owner&collisions");
+      const members = screen.getByRole("list", "Members");
+      const first = members.getByRole(
+        "combobox",
+        `Role of Alex Kim (${FIRST_ALEX})`,
+        {
+          exact: true,
+        },
+      );
+      const second = members.getByRole(
+        "combobox",
+        `Role of Alex Kim (${SECOND_ALEX})`,
+        {
+          exact: true,
+        },
+      );
+      await expect(
+        members.getByRole("combobox", "Role of Jun Park", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        members.getByText(SECOND_ALEX, { exact: true }),
+      ).toBeVisible();
+      await app.screenshot("members-same-name-role-selectors");
+      await expect(first).toHaveText("Member");
+      await expect(second).toHaveText("Member");
+
+      const listbox = screen.getByRole("listbox");
+      await second.tap();
+      await listbox.getByRole("option", "Admin").tap();
+      await expect(listbox).toHaveCount(0);
+      await expect(second).toHaveText("Admin");
+      await expect(first).toHaveText("Member");
+      expect(await roleUpdateTargets()).toEqual([SECOND_ALEX]);
+
+      await first.tap();
+      await listbox.getByRole("option", "Admin").tap();
+      await expect(listbox).toHaveCount(0);
+      await expect(first).toHaveText("Admin");
+      expect(await roleUpdateTargets()).toEqual([SECOND_ALEX, FIRST_ALEX]);
+      await app.screenshot("members-same-name-roles-updated");
+    },
+  );
+
+  roleUpdateTest(
     "guards one selector through overlapping roster refreshes",
     async ({
       app,
@@ -435,7 +481,9 @@ describe("member row layout", () => {
       screen,
     }) => {
       const name = "W".repeat(100);
-      const roleLabel = `Role of ${name}`;
+      const roleLabel = duplicateNames
+        ? `Role of ${name} (${ADA})`
+        : `Role of ${name}`;
       const removeLabel = duplicateNames
         ? `Remove ${name} (${ADA})`
         : `Remove ${name}`;
@@ -499,6 +547,9 @@ describe("member row layout", () => {
               .getBoundingClientRect();
             const removeBox = remove.getBoundingClientRect();
             const id = row.querySelector("code");
+            const label = row.querySelector("label")!;
+            const visibleLabel =
+              label.querySelector('[aria-hidden="true"]') ?? label;
             const isInsideRow = (box: DOMRect) =>
               box.width > 0 &&
               box.height > 0 &&
@@ -520,7 +571,7 @@ describe("member row layout", () => {
               rowFits: rowBox.left >= 0 && rowBox.right <= doc.clientWidth,
               nameFits: textFits(row.querySelector(".list-title")!),
               idFits: id === null || textFits(id),
-              labelFits: textFits(row.querySelector("label")!),
+              labelFits: textFits(visibleLabel),
               roleFits: isInsideRow(role),
               removeFits: isInsideRow(removeBox),
               ...(short
