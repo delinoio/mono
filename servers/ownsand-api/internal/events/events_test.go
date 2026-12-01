@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/delinoio/mono/go/uuidv7"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
@@ -55,7 +56,10 @@ func rollback(t *testing.T, tx pgx.Tx) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+	// A canceled operation can close the connection and PostgreSQL then
+	// rolls back the transaction. Rollback still releases the pool slot.
+	if err := tx.Rollback(ctx); err != nil &&
+		!errors.Is(err, pgx.ErrTxClosed) && !errors.Is(err, pgconn.ErrConnClosed) {
 		t.Errorf("rollback event writer: %v", err)
 	}
 }
@@ -86,13 +90,16 @@ func sameDevices(got, want []string) bool {
 	return true
 }
 
+const eventOrderingTimeout = 10 * time.Second
+
 // TestReverseCommitOrderIsDeliveredOnce commits two event transactions in
 // the reverse order of their inserts with a poll in between. The event of
 // the transaction that commits second has the lower insert-time sequence
 // number, and the cursor must not skip it.
 func TestReverseCommitOrderIsDeliveredOnce(t *testing.T) {
 	d := dbtest.New(t)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(t.Context(), eventOrderingTimeout)
+	defer cancel()
 	start, err := events.LatestID(ctx, d.Pool)
 	if err != nil {
 		t.Fatal(err)
@@ -124,7 +131,8 @@ func TestReverseCommitOrderIsDeliveredOnce(t *testing.T) {
 // event and does not stall the events that commit around it.
 func TestRolledBackEventIsNeverDelivered(t *testing.T) {
 	d := dbtest.New(t)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(t.Context(), eventOrderingTimeout)
+	defer cancel()
 	start, err := events.LatestID(ctx, d.Pool)
 	if err != nil {
 		t.Fatal(err)
