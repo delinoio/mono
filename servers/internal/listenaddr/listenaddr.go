@@ -33,16 +33,15 @@ func Validate(name, value string) error {
 	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
 		return fmt.Errorf("%s port must be a number from 0 to 65535; got %q", name, port)
 	}
-	if !validHost(host) {
+	if host != "" && !ValidHost(host) {
 		return fmt.Errorf("%s host must be a hostname or IP address; got %q", name, host)
 	}
 	return nil
 }
 
-func validHost(host string) bool {
-	if host == "" {
-		return true
-	}
+// ValidHost reports whether host is an IP address (without brackets, with an
+// optional IPv6 zone) or an RFC 1123 hostname. It does not resolve the host.
+func ValidHost(host string) bool {
 	if _, err := netip.ParseAddr(host); err == nil {
 		return true
 	}
