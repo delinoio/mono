@@ -4,6 +4,7 @@ import "../src/index.css";
 import type { DescMethodUnary } from "@bufbuild/protobuf";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
+import { AgentIntegrationService } from "@delino/sandrun-protos/v1/agent_integration_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { GitHubService } from "@delino/sandrun-protos/v1/github_pb";
 import {
@@ -25,21 +26,27 @@ import { createMockTransport, MOCK_IDS } from "../src/mock/mock-api.ts";
 
 const reads = {
   overview: OwnSandLinkService.method.getOwnSandLink,
+  "agent-integrations": AgentIntegrationService.method.listAgentIntegrations,
   "dev-sessions": DevSessionService.method.listDevSessions,
   integrations: GitHubService.method.listGitHubInstallations,
   profiles: RunnerProfileService.method.listRunnerProfiles,
   requests: WorkService.method.listRequests,
+  runners: WorkService.method.listRunners,
 };
 const writes = new Set([
   "CancelRequest",
+  "DeleteAgentIntegration",
   "DeleteDevSession",
+  "DeleteRunner",
   "DeleteRunnerProfile",
   "UnlinkGitHubInstallation",
+  "UpdateAgentIntegration",
   "UpdateGitHubInstallation",
   "UpdateRunnerProfile",
 ]);
 
-const route = new URLSearchParams(window.location.search).get("page");
+const params = new URLSearchParams(window.location.search);
+const route = params.get("page");
 if (route === null || !Object.hasOwn(reads, route)) {
   throw new Error("Missing fixture page");
 }
@@ -51,14 +58,21 @@ const mutations: string[] = [];
 let error: Code | undefined;
 let replacementOrg: string | undefined;
 let nextStartAttempts: number | undefined;
-let resetGate: Promise<void> | undefined;
-let releaseReset: (() => void) | undefined;
+let listGate: Promise<void> | undefined;
+let releaseGate: (() => void) | undefined;
+function holdList() {
+  listGate = new Promise((resolve) => {
+    releaseGate = resolve;
+  });
+}
+if (params.has("hold-list")) holdList();
+
 const transport: Transport = {
   ...mock,
   async unary(method, ...args) {
     if (writes.has(method.name)) mutations.push(method.name);
     if (method.name !== read.name) return mock.unary(method, ...args);
-    if (resetGate !== undefined) await resetGate;
+    if (listGate !== undefined) await listGate;
     if (error !== undefined)
       throw new ConnectError("Fixture read failed", error);
     const response = await mock.unary(method, ...args);
@@ -89,7 +103,7 @@ const queryKey = createConnectQueryKey({
   cardinality: undefined,
 });
 const fixture = {
-  async refresh(code: Code, confirmLabel?: string) {
+  async refresh(code?: Code, confirmLabel?: string) {
     error = code;
     let clicked = false;
     const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
@@ -125,15 +139,13 @@ const fixture = {
     replacementOrg = nextOrganization;
   },
   resetRequests() {
-    resetGate = new Promise((resolve) => {
-      releaseReset = resolve;
-    });
+    holdList();
     void resetWorkLists(queryClient, transport, MOCK_IDS.acme);
   },
-  finishReset() {
-    releaseReset?.();
-    releaseReset = undefined;
-    resetGate = undefined;
+  releaseList() {
+    releaseGate?.();
+    releaseGate = undefined;
+    listGate = undefined;
   },
   async advanceRequestAttempt() {
     nextStartAttempts = 1;
@@ -150,10 +162,11 @@ declare global {
 
 window.sandrunCachedListActions = fixture;
 const orgPath = `/orgs/${MOCK_IDS.acme}`;
+const routePage = page === "agent-integrations" ? "integrations" : page;
 window.history.replaceState(
   null,
   "",
-  page === "overview" ? orgPath : `${orgPath}/${page}`,
+  routePage === "overview" ? orgPath : `${orgPath}/${routePage}`,
 );
 createRoot(document.getElementById("root")!).render(
   <MockAuthProvider>

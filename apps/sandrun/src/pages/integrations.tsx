@@ -926,8 +926,14 @@ function AgentIntegrationsSection({ admin }: { admin: boolean }) {
   const { t, rich } = i18n;
   const { organizationId } = useOrg();
   const queryClient = useQueryClient();
-  const { integrations, hasNextPage, hasTokenCycle, isLoadingMore, query } =
-    useAgentIntegrations(organizationId);
+  const {
+    integrations,
+    hasNextPage,
+    hasTokenCycle,
+    isLoadingMore,
+    query,
+    queryKey,
+  } = useAgentIntegrations(organizationId);
   const remove = useMutation(
     AgentIntegrationService.method.deleteAgentIntegration,
     {
@@ -936,10 +942,18 @@ function AgentIntegrationsSection({ admin }: { admin: boolean }) {
   );
   const [editing, setEditing] = useState<AgentIntegration | "new">();
   const [deleting, setDeleting] = useState<AgentIntegration>();
-  if (!admin && (editing !== undefined || deleting !== undefined)) {
+  const listAvailable = usableQueryData(query) !== undefined;
+  const editOpen =
+    admin && editing !== undefined && (editing === "new" || listAvailable);
+  const deleteOpen = admin && deleting !== undefined && listAvailable;
+  if (editing !== undefined && !editOpen) {
     setEditing(undefined);
+  }
+  if (deleting !== undefined && !deleteOpen) {
     setDeleting(undefined);
   }
+  const hasCurrentList = () =>
+    usableQueryData(queryClient.getQueryState(queryKey)) !== undefined;
 
   return (
     <section className="section" aria-labelledby="agents-title">
@@ -1042,14 +1056,15 @@ function AgentIntegrationsSection({ admin }: { admin: boolean }) {
           </>
         )}
       </QueryBoundary>
-      {admin && editing !== undefined ? (
+      {editOpen ? (
         <IntegrationDialog
           integration={editing === "new" ? undefined : editing}
+          hasCurrentList={hasCurrentList}
           onClose={() => setEditing(undefined)}
         />
       ) : null}
       <ConfirmDialog
-        open={admin && deleting !== undefined}
+        open={deleteOpen}
         onOpenChange={(open) => !open && setDeleting(undefined)}
         title={
           deleting === undefined
@@ -1061,7 +1076,7 @@ function AgentIntegrationsSection({ admin }: { admin: boolean }) {
         description={t("integrations.agent.deleteDialog.description")}
         confirmLabel={t("integrations.agent.deleteDialog.confirm")}
         onConfirm={async () => {
-          if (!admin || deleting === undefined) return;
+          if (!admin || deleting === undefined || !hasCurrentList()) return;
           await remove.mutateAsync({
             organizationId,
             agentIntegrationId: deleting.agentIntegrationId,
@@ -1074,9 +1089,11 @@ function AgentIntegrationsSection({ admin }: { admin: boolean }) {
 
 function IntegrationDialog({
   integration,
+  hasCurrentList,
   onClose,
 }: {
   integration: AgentIntegration | undefined;
+  hasCurrentList: () => boolean;
   onClose: () => void;
 }) {
   const i18n = useI18n();
@@ -1138,7 +1155,11 @@ function IntegrationDialog({
           : t("common.saveChanges")
       }
       onSubmit={async (opening) => {
-        if (!can(role, Permission.ManageIntegrations)) return;
+        if (
+          !can(role, Permission.ManageIntegrations) ||
+          (!creating && !hasCurrentList())
+        )
+          return;
         const found: Record<string, string> = {};
         const trimmedName = name.trim();
         const nameError = validateDisplayName(

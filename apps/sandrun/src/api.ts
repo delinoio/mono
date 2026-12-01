@@ -8,7 +8,8 @@ import {
 } from "@connectrpc/connect";
 import {
   createConnectQueryKey,
-  useInfiniteQuery,
+  createInfiniteQueryOptions,
+  useTransport,
 } from "@connectrpc/connect-query";
 import { createConnectTransport } from "@connectrpc/connect-web";
 import {
@@ -17,7 +18,7 @@ import {
 } from "@delino/sandrun-protos/v1/agent_integration_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, useInfiniteQuery } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 
 /** Page size of the console's lists. */
@@ -71,6 +72,19 @@ function refetchUnlessContinuationFailed(query: {
 
 /** Loads all integration pages into one query per organization. */
 export function useAgentIntegrations(organizationId: string) {
+  const transport = useTransport();
+  const listOptions = createInfiniteQueryOptions(
+    AgentIntegrationService.method.listAgentIntegrations,
+    { organizationId, pageSize: MAX_PAGE_SIZE, pageToken: "" },
+    {
+      transport,
+      pageParamKey: "pageToken",
+      getNextPageParam: (last, _pages, _lastPageParam, pageParams) =>
+        repeatsIntegrationToken(last.nextPageToken, pageParams)
+          ? undefined
+          : last.nextPageToken || undefined,
+    },
+  );
   const {
     data,
     error,
@@ -80,20 +94,12 @@ export function useAgentIntegrations(organizationId: string) {
     isFetchNextPageError,
     isPending,
     refetch,
-  } = useInfiniteQuery(
-    AgentIntegrationService.method.listAgentIntegrations,
-    { organizationId, pageSize: MAX_PAGE_SIZE, pageToken: "" },
-    {
-      pageParamKey: "pageToken",
-      getNextPageParam: (last, _pages, _lastPageParam, pageParams) =>
-        repeatsIntegrationToken(last.nextPageToken, pageParams)
-          ? undefined
-          : last.nextPageToken || undefined,
-      refetchOnMount: refetchUnlessContinuationFailed,
-      refetchOnReconnect: refetchUnlessContinuationFailed,
-      refetchOnWindowFocus: refetchUnlessContinuationFailed,
-    },
-  );
+  } = useInfiniteQuery({
+    ...listOptions,
+    refetchOnMount: refetchUnlessContinuationFailed,
+    refetchOnReconnect: refetchUnlessContinuationFailed,
+    refetchOnWindowFocus: refetchUnlessContinuationFailed,
+  });
   useEffect(() => {
     if (hasNextPage && !isFetching && !error) {
       void fetchNextPage({ cancelRefetch: false });
@@ -103,6 +109,7 @@ export function useAgentIntegrations(organizationId: string) {
   const hasTokenCycle = hasIntegrationTokenCycle(data);
   const refresh = () => refetch({ cancelRefetch: false });
   return {
+    queryKey: listOptions.queryKey,
     integrations: useMemo(() => {
       if (data === undefined) return EMPTY_INTEGRATIONS;
       const byId = new Map<string, AgentIntegration>();
