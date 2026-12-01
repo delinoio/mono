@@ -232,6 +232,72 @@ func TestJITRegistrationWaitsForUnlink(t *testing.T) {
 	t.Log("PostgreSQL observed the second JIT start waiting on unlink. One JIT call registered the first runner. The second start made no GitHub JIT call.")
 }
 
+func TestUnlinkReleasesLabelBeforeJIT(t *testing.T) {
+	t.Parallel()
+	gate := newRenameQueryGate("FROM github_installations WHERE github_installation_id = $1 FOR SHARE", false)
+	gate.armOn = "INSERT INTO github_runners"
+	w := newGHWorld(t, worldOpts{manualDispatch: true}, gate.install(t))
+	defer gate.release()
+	ctx := t.Context()
+	inst := w.link(t, 501, "acme")
+	profileID := w.createProfile(t, ghProfile("linux", 0))
+	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
+	w.l.Engine.Pass(ctx, w.org.ID)
+	done := make(chan error, 1)
+	go func() { done <- w.l.Engine.RunReconciler(ctx) }()
+	t.Cleanup(func() { <-done })
+	awaitUnlinkStep(t, "committed label reservation before the JIT transaction", gate.entered)
+	var runnerID string
+	if err := w.env.DB.Pool.QueryRow(ctx, "SELECT runner_id FROM github_runners WHERE NOT registration_removed").Scan(&runnerID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := w.unlink(t, inst.GetInstallationId()); err != nil {
+		t.Fatal(err)
+	}
+	w.assertUnlinkRetired(t, runnerID)
+	gate.release()
+	eventually(t, "the resumed start to observe the missing installation", func() bool {
+		return strings.Contains(w.env.Logs.String(), "the GitHub installation of the runner pool is not linked or not active")
+	})
+	renameGitHubProfile(t, w, profileID)
+	if _, err := claimLinuxLabel(t, w, ""); err != nil {
+		t.Fatalf("claim the released label: %v", err)
+	}
+	if calls := w.gh.Calls("generate_jitconfig"); calls != 0 {
+		t.Fatalf("GitHub JIT calls = %d, want 0", calls)
+	}
+	t.Log("Unlink released the committed reservation before JIT. A different profile claimed the old label.")
+}
+
+func TestUnlinkKeepsLabelAfterUncertainJIT(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	ctx := t.Context()
+	inst := w.link(t, 501, "acme")
+	profileID := w.createProfile(t, ghProfile("linux", 0))
+	w.gh.Update(func() { w.gh.FailJIT = http.StatusServiceUnavailable })
+	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
+	w.l.Engine.Pass(ctx, w.org.ID)
+	done := make(chan error, 1)
+	go func() { done <- w.l.Engine.RunReconciler(ctx) }()
+	t.Cleanup(func() { <-done })
+	eventually(t, "runner start to fail after the GitHub 503", func() bool {
+		return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_FAILED)) == 1
+	})
+	if calls := w.gh.Calls("generate_jitconfig"); calls != 1 {
+		t.Fatalf("GitHub JIT calls = %d, want 1", calls)
+	}
+
+	if err := w.unlink(t, inst.GetInstallationId()); err != nil {
+		t.Fatal(err)
+	}
+	renameGitHubProfile(t, w, profileID)
+	_, err := claimLinuxLabel(t, w, "")
+	wantCode(t, "reuse after an uncertain JIT attempt", err, connect.CodeFailedPrecondition)
+	t.Log("GitHub returned 503. Unlink succeeded and the unknown registration continued to block label reuse.")
+}
+
 func TestUnlinkRetiresRegisteredRunnersOnFailure(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
