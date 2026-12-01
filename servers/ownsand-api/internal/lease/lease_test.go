@@ -345,6 +345,7 @@ func TestLeaseExpiresWhileRenewalBlocked(t *testing.T) {
 	release := func() { once.Do(func() { close(unblock) }) }
 	t.Cleanup(func() {
 		cancel()
+		// The fake renewal ignores cancellation and must be released before the join.
 		release()
 		<-done
 	})
@@ -352,6 +353,17 @@ func TestLeaseExpiresWhileRenewalBlocked(t *testing.T) {
 	startupCtx, cancelStartup := context.WithTimeout(ctx, 5*time.Second)
 	defer cancelStartup()
 	go func() { defer close(done); a.Run(ctx) }()
+
+	waitForRenewal := func(checkpoint <-chan struct{}, what string) {
+		t.Helper()
+		select {
+		case <-checkpoint:
+		case <-done:
+			t.Fatalf("lease worker exited while waiting for %s", what)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
 
 	select {
 	case result := <-firstAcquisition:
@@ -367,7 +379,7 @@ func TestLeaseExpiresWhileRenewalBlocked(t *testing.T) {
 	if err := a.Wait(startupCtx); err != nil {
 		t.Fatalf("timed out waiting for local lease ownership: %v", err)
 	}
-	<-blocked
+	waitForRenewal(blocked, "the second renewal to block")
 	if !a.Held() {
 		t.Fatal("the instance does not hold the lease before the expiry")
 	}
@@ -389,7 +401,7 @@ func TestLeaseExpiresWhileRenewalBlocked(t *testing.T) {
 
 	// The blocked renewal now reports success of the lost period.
 	release()
-	<-third
+	waitForRenewal(third, "the third renewal after the blocked renewal returned")
 	if a.Held() {
 		t.Fatal("a late result reactivated the lost ownership")
 	}
