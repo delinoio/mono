@@ -22,6 +22,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/delinoio/mono/go/ownsand"
@@ -133,7 +134,8 @@ func TestJobLifecycle(t *testing.T) {
 	}
 	w.send(t, "workflow_job", job("completed", 501, 9001, sandRunLinux, "sandrun-"+r.GetRunnerId()))
 	w.l.GitHub.Wait()
-	if req = w.requestOfJob(t, 9001); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_ENDED || req.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED {
+	if req = w.requestOfJob(t, 9001); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_ENDED ||
+		req.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED || req.GetRunnerId() != r.GetRunnerId() {
 		t.Fatalf("request %v", req)
 	}
 	stays(t, "no new runner", func() bool { return len(w.runners(t)) == 1 })
@@ -1133,11 +1135,44 @@ func TestLostDeliveries(t *testing.T) {
 	if req := w.requestOfJob(t, 9); req == nil || req.GetState() != sandrunv1.RequestState_REQUEST_STATE_RUNNING || req.GetRunnerId() != r.GetRunnerId() {
 		t.Fatalf("request %v", req)
 	}
-	// A completed event whose in_progress was lost ends the request as
-	// COMPLETED when it names a SandRun runner.
-	w.send(t, "workflow_job", job("completed", 501, 8, sandRunLinux, "sandrun-"+w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)[0].GetRunnerId()))
-	if req := w.requestOfJob(t, 8); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_ENDED || req.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED {
-		t.Fatalf("request %v", req)
+	// A completed event that arrives first preserves the named runner in
+	// request history. The late in_progress delivery leaves that history intact.
+	runnerID := w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)[0].GetRunnerId()
+	runnerName := "sandrun-" + runnerID
+	w.send(t, "workflow_job", job("completed", 501, 8, sandRunLinux, runnerName))
+	ended := w.requestOfJob(t, 8)
+	if ended.GetState() != sandrunv1.RequestState_REQUEST_STATE_ENDED ||
+		ended.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED ||
+		ended.GetRunnerId() != runnerID || ended.GetStartedAt() != nil {
+		t.Fatalf("request %v, want completed with runner %s and no start time", ended, runnerID)
+	}
+	w.send(t, "workflow_job", job("in_progress", 501, 8, sandRunLinux, runnerName))
+	if got := w.requestOfJob(t, 8); !proto.Equal(got, ended) {
+		t.Fatalf("late in_progress changed the request: got %v, want %v", got, ended)
+	}
+	w.l.GitHub.Wait()
+}
+
+func TestCompletionWithoutMatchingRunner(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{})
+	w.link(t, 501, "acme")
+	w.createProfile(t, ghProfile("linux", 1))
+	w.createProfile(t, ghProfile("other", 0))
+	waiting := sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+	eventually(t, "a warm GitHub runner waiting for work", func() bool { return len(w.runnersIn(t, waiting)) == 1 })
+	runnerName := "sandrun-" + w.runnersIn(t, waiting)[0].GetRunnerId()
+
+	// No queued or in_progress delivery was received for either job.
+	w.send(t, "workflow_job", job("completed", 501, 1, sandRunLinux, ""))
+	if req := w.requestOfJob(t, 1); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_CANCELED ||
+		req.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_SOURCE || req.GetRunnerId() != "" {
+		t.Fatalf("request without runner %v", req)
+	}
+	w.send(t, "workflow_job", job("completed", 501, 2, []string{"sandrun-other"}, runnerName))
+	if req := w.requestOfJob(t, 2); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_ENDED ||
+		req.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED || req.GetRunnerId() != "" {
+		t.Fatalf("request with a runner from another profile %v", req)
 	}
 	w.l.GitHub.Wait()
 }

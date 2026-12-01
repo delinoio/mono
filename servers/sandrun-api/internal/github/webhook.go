@@ -430,14 +430,17 @@ func (l *Layer) jobCompleted(ctx context.Context, tx pgx.Tx, inst *Installation,
 		// when the completed event names a SandRun runner of the pool (the
 		// in_progress delivery was lost or came late).
 		started := req.State == sandrunv1.RequestState_REQUEST_STATE_RUNNING
+		end := work.RequestEnd{State: sandrunv1.RequestState_REQUEST_STATE_ENDED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED}
 		if !started {
 			r, err := l.sandRunRunner(ctx, tx, inst, ev.WorkflowJob.RunnerName)
 			if err != nil {
 				return err
 			}
 			started = r != nil
+			if r != nil && r.ProfileID == req.ProfileID && r.PoolKey == req.PoolKey {
+				end.RunnerID = r.ID
+			}
 		}
-		end := work.RequestEnd{State: sandrunv1.RequestState_REQUEST_STATE_ENDED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED}
 		if !started {
 			end = work.RequestEnd{State: sandrunv1.RequestState_REQUEST_STATE_CANCELED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_SOURCE}
 		}
