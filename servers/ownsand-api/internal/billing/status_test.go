@@ -147,13 +147,14 @@ func (f *statusFixture) load(t *testing.T, org string) billing.Status {
 	return st
 }
 
-func (f *statusFixture) pollCursor(t *testing.T) int64 {
+func (f *statusFixture) pollCheckpoint(t *testing.T) (int64, *time.Time) {
 	t.Helper()
 	var cursor int64
-	if err := f.db.Pool.QueryRow(t.Context(), "SELECT after_sequence FROM billing_status_cursor WHERE singleton").Scan(&cursor); err != nil {
+	var pollTime *time.Time
+	if err := f.db.Pool.QueryRow(t.Context(), "SELECT after_sequence, poll_time FROM billing_status_cursor WHERE singleton").Scan(&cursor, &pollTime); err != nil {
 		t.Fatal(err)
 	}
-	return cursor
+	return cursor, pollTime
 }
 
 func (f *statusFixture) assertPollLog(t *testing.T, logsBefore string, wantCursor int64, wantStatuses int) {
@@ -217,7 +218,7 @@ func TestStatusPollAndLinks(t *testing.T) {
 	if st.Phase != billing.PhaseBlocked || !st.BlockedSince.Equal(blockStart) || st.Sequence != f.fake.Status(org1).GetSequence() {
 		t.Fatalf("after poll = %+v", st)
 	}
-	cursor := f.pollCursor(t)
+	cursor, _ := f.pollCheckpoint(t)
 	if cursor != st.Sequence {
 		t.Fatalf("cursor = %d, want %d", cursor, st.Sequence)
 	}
@@ -231,10 +232,10 @@ func TestStatusPollAndLinks(t *testing.T) {
 	if err := f.statuses.Poll(ctx); err != nil {
 		t.Fatal(err)
 	}
-	f.assertPollLog(t, logsBefore, cursor, 0)
-	if got := f.pollCursor(t); got != cursor {
-		t.Fatalf("cursor after empty poll = %d, want %d", got, cursor)
+	if gotCursor, gotTime := f.pollCheckpoint(t); gotCursor != cursor || gotTime == nil || !gotTime.Equal(emptyPollTime) {
+		t.Fatalf("empty poll checkpoint = (%d, %v), want (%d, %v)", gotCursor, gotTime, cursor, emptyPollTime)
 	}
+	f.assertPollLog(t, logsBefore, cursor, 0)
 	f.clock.Advance(50 * time.Minute)
 	if st = f.load(t, org1); st.SyncTime == nil || !st.SyncTime.Equal(emptyPollTime) || st.Stale(f.clock.Now()) {
 		t.Fatalf("status after empty poll = %+v, want a fresh status synced at %v", st, emptyPollTime)
@@ -291,30 +292,42 @@ func TestStatusPollAndLinks(t *testing.T) {
 func TestStatusPollPagination(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name       string
-		replayPage bool
+		name          string
+		finalPageSize int
+		nextOffset    int64
 	}{
-		{name: "advancing short final page"},
-		{name: "non-advancing full page", replayPage: true},
+		{name: "advancing short final page", finalPageSize: 1, nextOffset: 1},
+		{name: "stalled full page", finalPageSize: billing.StatusPageSize},
+		{name: "backward short page", finalPageSize: 1, nextOffset: -1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newStatusFixture(t, time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC))
 			f.addOrg(t, org1)
-			linked := f.link(t, org1, accountA)
-			statuses := make([]*accountsv1.OrganizationBillingStatus, billing.StatusPageSize+1)
+			f.link(t, org1, accountA)
+			f.addOrg(t, org2)
+			f.link(t, org2, accountB)
+			if err := f.statuses.Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			initialCursor, _ := f.pollCheckpoint(t)
+			initialPollTime := f.clock.Now()
+			f.clock.Advance(time.Minute)
+
+			statuses := make([]*accountsv1.OrganizationBillingStatus, billing.StatusPageSize+tc.finalPageSize)
 			for i := range statuses {
 				statuses[i] = &accountsv1.OrganizationBillingStatus{
 					Service: billing.ServiceID, OrganizationId: org1, BillingAccountId: accountA,
-					Status: accountsv1.BillingStatus_BILLING_STATUS_ALLOWED, Sequence: linked.Sequence + int64(i) + 1,
+					Status: accountsv1.BillingStatus_BILLING_STATUS_ALLOWED, Sequence: initialCursor + int64(i) + 1,
 				}
 			}
 			fullPage := statuses[:billing.StatusPageSize]
 			finalPage := statuses[billing.StatusPageSize:]
-			if tc.replayPage {
-				finalPage = fullPage
+			firstPageCursor := fullPage[len(fullPage)-1].GetSequence()
+			pages := []*accountsv1.ListBillingStatusChangesResponse{
+				{Statuses: fullPage, NextSequence: firstPageCursor},
+				{Statuses: finalPage, NextSequence: firstPageCursor + tc.nextOffset},
 			}
-			pages := [][]*accountsv1.OrganizationBillingStatus{fullPage, finalPage}
-			requestCursors := []int64{f.pollCursor(t), fullPage[len(fullPage)-1].GetSequence()}
+			requestCursors := []int64{initialCursor, firstPageCursor}
 			var calls atomic.Int32
 			handler := connect.NewUnaryHandler(accountsv1connect.UsageServiceListBillingStatusChangesProcedure,
 				func(_ context.Context, req *connect.Request[accountsv1.ListBillingStatusChangesRequest]) (*connect.Response[accountsv1.ListBillingStatusChangesResponse], error) {
@@ -325,10 +338,7 @@ func TestStatusPollPagination(t *testing.T) {
 					if got, want := req.Msg.GetAfterSequence(), requestCursors[i]; got != want {
 						return nil, fmt.Errorf("poll request %d cursor = %d, want %d", i+1, got, want)
 					}
-					page := pages[i]
-					return connect.NewResponse(&accountsv1.ListBillingStatusChangesResponse{
-						Statuses: page, NextSequence: page[len(page)-1].GetSequence(),
-					}), nil
+					return connect.NewResponse(pages[i]), nil
 				})
 			server := httptest.NewServer(handler)
 			t.Cleanup(server.Close)
@@ -336,18 +346,31 @@ func TestStatusPollPagination(t *testing.T) {
 			poller := billing.NewStatuses(billing.StatusOptions{DB: f.db, Logger: f.logger, Now: f.clock.Now, Client: client})
 
 			logsBefore := f.logText()
-			if err := poller.Poll(t.Context()); err != nil {
-				t.Fatal(err)
-			}
+			err := poller.Poll(t.Context())
 			if got := int(calls.Load()); got != len(pages) {
 				t.Fatalf("poll requests = %d, want %d", got, len(pages))
 			}
-			wantCursor := finalPage[len(finalPage)-1].GetSequence()
-			cursor := f.pollCursor(t)
-			if cursor != wantCursor {
-				t.Fatalf("cursor = %d, want %d", cursor, wantCursor)
+			wantCursor, wantTime := firstPageCursor+tc.nextOffset, f.clock.Now()
+			if tc.nextOffset <= 0 {
+				if connect.CodeOf(err) != connect.CodeDataLoss {
+					t.Fatalf("Poll = %v, want data_loss", err)
+				}
+				wantCursor, wantTime = firstPageCursor, initialPollTime
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.assertPollLog(t, logsBefore, wantCursor, len(statuses))
 			}
-			f.assertPollLog(t, logsBefore, cursor, len(fullPage)+len(finalPage))
+			if cursor, pollTime := f.pollCheckpoint(t); cursor != wantCursor || pollTime == nil || !pollTime.Equal(wantTime) {
+				t.Fatalf("poll checkpoint = (%d, %v), want (%d, %v)", cursor, pollTime, wantCursor, wantTime)
+			}
+			if got := f.load(t, org1).Sequence; got != wantCursor {
+				t.Fatalf("applied status sequence = %d, want %d", got, wantCursor)
+			}
+			if got := f.load(t, org2).SyncTime; got == nil || !got.Equal(wantTime) {
+				t.Fatalf("untouched organization's sync time = %v, want %v", got, wantTime)
+			}
 		})
 	}
 }
