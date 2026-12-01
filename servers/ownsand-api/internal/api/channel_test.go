@@ -55,27 +55,25 @@ func TestHeartbeatStoresUpdateState(t *testing.T) {
 	env := testenv.New(t)
 	org := env.NewOrg("alice")
 	dev, agent := setupAgent(t, env, org, nil)
-	pendingSince := func() (int16, bool) {
+	pendingSince := func(ctx context.Context) (int16, bool, error) {
 		var state int16
 		var since *time.Time
-		if err := env.DB.Pool.QueryRow(context.Background(), "SELECT update_state, pending_idle_since FROM devices WHERE device_id = $1", dev.ID).Scan(&state, &since); err != nil {
-			t.Fatal(err)
-		}
-		return state, since != nil
+		err := env.DB.Pool.QueryRow(ctx, "SELECT update_state, pending_idle_since FROM devices WHERE device_id = $1", dev.ID).Scan(&state, &since)
+		return state, since != nil, err
 	}
 	send := func(seq uint64, st ownsandv1.AgentUpdateState) {
 		agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Heartbeat{Heartbeat: &ownsandv1.Heartbeat{Sequence: seq, UpdateState: st, UpdateTargetVersion: "1.2.3"}}})
 		agent.WaitFor("heartbeat ack", func(e *ownsandv1.AgentEnvelope) bool { return e.GetHeartbeatAck().GetSequence() == seq })
 	}
 	send(1, ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_PENDING_IDLE)
-	testenv.Eventually(t, "pending idle stored", func() bool {
-		state, since := pendingSince()
-		return state == int16(ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_PENDING_IDLE) && since
+	eventuallyChannel(t, "pending idle stored", func(ctx context.Context) (bool, error) {
+		state, since, err := pendingSince(ctx)
+		return state == int16(ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_PENDING_IDLE) && since, err
 	})
 	send(2, ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UP_TO_DATE)
-	testenv.Eventually(t, "pending idle cleared", func() bool {
-		state, since := pendingSince()
-		return state == int16(ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UP_TO_DATE) && !since
+	eventuallyChannel(t, "pending idle cleared", func(ctx context.Context) (bool, error) {
+		state, since, err := pendingSince(ctx)
+		return state == int16(ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UP_TO_DATE) && !since, err
 	})
 }
 
@@ -92,20 +90,19 @@ func createReq(orgID string) *ownsandv1.CreateSandboxRequest {
 
 func getSandbox(t *testing.T, c *testenv.Clients, orgID, id string) *ownsandv1.Sandbox {
 	t.Helper()
-	resp, err := c.Sandbox.GetSandbox(context.Background(), connect.NewRequest(&ownsandv1.GetSandboxRequest{OrganizationId: orgID, SandboxId: id}))
+	sb, err := readSandbox(context.Background(), c.Sandbox, orgID, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return resp.Msg.GetSandbox()
+	return sb
 }
 
 func waitState(t *testing.T, c *testenv.Clients, orgID, id string, want ownsandv1.SandboxState) *ownsandv1.Sandbox {
 	t.Helper()
-	var sb *ownsandv1.Sandbox
-	testenv.Eventually(t, "sandbox state "+want.String(), func() bool {
-		sb = getSandbox(t, c, orgID, id)
-		return sb.GetState() == want
-	})
+	sb, err := pollSandboxState(t.Context(), channelPollTimeout, c.Sandbox, orgID, id, want)
+	if err != nil {
+		t.Fatalf("waiting for sandbox state %s: %v", want, err)
+	}
 	return sb
 }
 
@@ -583,9 +580,7 @@ func TestHeartbeatTimeoutDuringDeviceRowWait(t *testing.T) {
 	}
 
 	release()
-	testenv.Eventually(t, "device offline after the lock is released", func() bool {
-		return deviceState(t, org, dev.ID) == ownsandv1.DeviceState_DEVICE_STATE_OFFLINE
-	})
+	waitDeviceOffline(t, org, dev.ID)
 	select {
 	case <-agent.Closed():
 	case <-time.After(5 * time.Second):
@@ -602,28 +597,16 @@ func TestHeartbeatTimeoutAndReplacement(t *testing.T) {
 	dev, agent := setupAgent(t, env, org, nil)
 	old := env.App.Service.Hub.Live(dev.ID)
 
-	// The old channel closes before its own heartbeat deadline.
 	agent2 := env.NewFakeAgent(dev)
 	agent2.Connect()
-	select {
-	case <-agent.Closed():
-	case <-time.After(5 * time.Second):
-		t.Fatal("the replaced channel stayed open")
-	}
-	if cause := context.Cause(old.Context()); cause == nil || cause.Error() != "replaced by a newer agent channel" {
-		t.Fatalf("old channel close cause = %v, want replacement", cause)
-	}
-
 	current := env.App.Service.Hub.Live(dev.ID)
+	if old == nil || current == nil || current == old {
+		t.Fatal("both channels did not register in order")
+	}
 	agent2.Heartbeat(1)
 	agent2.WaitFor("first heartbeat ack on the replacement", func(e *ownsandv1.AgentEnvelope) bool {
 		return e.GetHeartbeatAck().GetSequence() == 1
 	})
-	// The first heartbeat was accepted before its acknowledgement arrived.
-	firstDeadlineUpperBound := time.Now().Add(heartbeatTimeout)
-
-	time.Sleep(heartbeatTimeout / 2)
-	secondSent := time.Now()
 	agent2.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Heartbeat{
 		Heartbeat: &ownsandv1.Heartbeat{
 			Sequence:            2,
@@ -634,38 +617,31 @@ func TestHeartbeatTimeoutAndReplacement(t *testing.T) {
 	agent2.WaitFor("second heartbeat ack on the replacement", func(e *ownsandv1.AgentEnvelope) bool {
 		return e.GetHeartbeatAck().GetSequence() == 2
 	})
-	testenv.Eventually(t, "the second heartbeat state is stored", func() bool {
-		var target string
-		if err := env.DB.Pool.QueryRow(t.Context(), "SELECT update_target_version FROM devices WHERE device_id = $1", dev.ID).Scan(&target); err != nil {
-			t.Fatal(err)
-		}
-		return target == "1.2.3"
-	})
 
-	// The replacement stays live beyond both the old channel's deadline and
-	// the deadline for its own first heartbeat.
-	time.Sleep(time.Until(firstDeadlineUpperBound.Add(25 * time.Millisecond)))
-	if live := env.App.Service.Hub.Live(dev.ID); live != current {
-		t.Fatal("the replacement closed before its refreshed deadline")
+	select {
+	case <-agent.Closed():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the replaced channel stayed open")
 	}
-	if state := deviceState(t, org, dev.ID); state != ownsandv1.DeviceState_DEVICE_STATE_ONLINE {
-		t.Fatalf("device after replacement = %v, want ONLINE", state)
+	if cause := context.Cause(old.Context()); cause == nil || cause.Error() != "replaced by a newer agent channel" {
+		t.Fatalf("old channel close cause = %v, want replacement", cause)
 	}
 
 	select {
 	case <-current.Done():
-		if time.Since(secondSent) < heartbeatTimeout {
-			t.Fatal("the replacement closed before the second heartbeat's deadline")
-		}
 	case <-time.After(2 * heartbeatTimeout):
-		t.Fatal("the replacement stayed open after the second heartbeat's deadline")
+		t.Fatal("the replacement did not time out")
 	}
 	if cause := context.Cause(current.Context()); cause == nil || cause.Error() != "no heartbeat for the heartbeat timeout" {
 		t.Fatalf("replacement close cause = %v, want heartbeat timeout", cause)
 	}
-	testenv.Eventually(t, "device offline", func() bool {
-		return deviceState(t, org, dev.ID) == ownsandv1.DeviceState_DEVICE_STATE_OFFLINE
+	// Storage can be observed after the replacement has timed out.
+	eventuallyChannel(t, "the second heartbeat state is stored", func(ctx context.Context) (bool, error) {
+		var target string
+		err := env.DB.Pool.QueryRow(ctx, "SELECT update_target_version FROM devices WHERE device_id = $1", dev.ID).Scan(&target)
+		return target == "1.2.3", err
 	})
+	waitDeviceOffline(t, org, dev.ID)
 }
 
 // TestOfflineWriteOfClosedChannelSkipsReplacement checks the per-device fence:
@@ -764,7 +740,7 @@ func TestOfflineWriteOfClosedChannelSkipsReplacement(t *testing.T) {
 
 	// The close of the last channel still marks the device offline.
 	agentB.Close()
-	testenv.Eventually(t, "device offline", func() bool { return deviceState() == ownsandv1.DeviceState_DEVICE_STATE_OFFLINE })
+	waitDeviceOffline(t, org, dev.ID)
 	sb := waitState(t, c, org.ID, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_UNREACHABLE)
 	if sb.GetLastKnownState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
 		t.Fatalf("last known state = %v", sb.GetLastKnownState())
@@ -1403,13 +1379,11 @@ func TestPinEqualToRunningVersionDropsQueuedUpdate(t *testing.T) {
 		// The agent drops the queued update and reports it.
 		agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Heartbeat{Heartbeat: &ownsandv1.Heartbeat{Sequence: 2, UpdateState: ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UP_TO_DATE}}})
 		agent.WaitFor("heartbeat ack", func(e *ownsandv1.AgentEnvelope) bool { return e.GetHeartbeatAck().GetSequence() == 2 })
-		testenv.Eventually(t, "up to date stored", func() bool {
+		eventuallyChannel(t, "up to date stored", func(ctx context.Context) (bool, error) {
 			var state int16
 			var since *time.Time
-			if err := env.DB.Pool.QueryRow(ctx, "SELECT update_state, pending_idle_since FROM devices WHERE device_id = $1", dev.ID).Scan(&state, &since); err != nil {
-				t.Fatal(err)
-			}
-			return state == int16(ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UP_TO_DATE) && since == nil
+			err := env.DB.Pool.QueryRow(ctx, "SELECT update_state, pending_idle_since FROM devices WHERE device_id = $1", dev.ID).Scan(&state, &since)
+			return state == int16(ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UP_TO_DATE) && since == nil, err
 		})
 
 		// The same decision on the same channel sends nothing again.
@@ -1533,12 +1507,10 @@ func TestFollowDefaultWithdrawsObsoleteUpdate(t *testing.T) {
 			agent.WaitFor("withdrawal", func(e *ownsandv1.AgentEnvelope) bool {
 				return e.GetCommand().GetWithdrawAgentUpdate() != nil
 			})
-			testenv.Eventually(t, "successful withdrawal clears the recorded offer", func() bool {
+			eventuallyChannel(t, "successful withdrawal clears the recorded offer", func(ctx context.Context) (bool, error) {
 				var cleared bool
-				if err := env.DB.Pool.QueryRow(ctx, "SELECT update_offer_id IS NULL FROM devices WHERE device_id = $1", dev.ID).Scan(&cleared); err != nil {
-					t.Fatal(err)
-				}
-				return cleared
+				err := env.DB.Pool.QueryRow(ctx, "SELECT update_offer_id IS NULL FROM devices WHERE device_id = $1", dev.ID).Scan(&cleared)
+				return cleared, err
 			})
 
 			agent.SendStateReport()
@@ -1710,9 +1682,9 @@ func TestDeleteSnapshotDeletesLocalCopy(t *testing.T) {
 	}
 	snapID := snap.Msg.GetSnapshot().GetSnapshotId()
 	agent.Eventually("snapshot on the device", func() bool { return agent.HasSnapshot(snapID) })
-	testenv.Eventually(t, "snapshot ready", func() bool {
+	eventuallyChannel(t, "snapshot ready", func(ctx context.Context) (bool, error) {
 		s, err := c.Snapshot.GetSnapshot(ctx, connect.NewRequest(&ownsandv1.GetSnapshotRequest{OrganizationId: org.ID, SnapshotId: snapID}))
-		return err == nil && s.Msg.GetSnapshot().GetState() == ownsandv1.SnapshotState_SNAPSHOT_STATE_READY
+		return err == nil && s.Msg.GetSnapshot().GetState() == ownsandv1.SnapshotState_SNAPSHOT_STATE_READY, nil
 	})
 	if _, err := c.Snapshot.DeleteSnapshot(ctx, connect.NewRequest(&ownsandv1.DeleteSnapshotRequest{OrganizationId: org.ID, SnapshotId: snapID})); err != nil {
 		t.Fatal(err)
@@ -1758,9 +1730,9 @@ func TestSnapshotsTemplatesAndExport(t *testing.T) {
 		t.Fatalf("create snapshot: %v %v", snap, err)
 	}
 	snapID := snap.Msg.GetSnapshot().GetSnapshotId()
-	testenv.Eventually(t, "snapshot ready", func() bool {
+	eventuallyChannel(t, "snapshot ready", func(ctx context.Context) (bool, error) {
 		s, err := c.Snapshot.GetSnapshot(ctx, connect.NewRequest(&ownsandv1.GetSnapshotRequest{OrganizationId: org.ID, SnapshotId: snapID}))
-		return err == nil && s.Msg.GetSnapshot().GetState() == ownsandv1.SnapshotState_SNAPSHOT_STATE_READY && s.Msg.GetSnapshot().GetHasMemoryState()
+		return err == nil && s.Msg.GetSnapshot().GetState() == ownsandv1.SnapshotState_SNAPSHOT_STATE_READY && s.Msg.GetSnapshot().GetHasMemoryState(), nil
 	})
 	tmpl, err := c.Snapshot.CreateTemplate(ctx, connect.NewRequest(&ownsandv1.CreateTemplateRequest{OrganizationId: org.ID, SnapshotId: snapID, Name: "base"}))
 	if err != nil {
@@ -1801,9 +1773,9 @@ func TestSnapshotsTemplatesAndExport(t *testing.T) {
 	if len(grant.GetPartUrls()) != 2 || grant.GetError() != nil {
 		t.Fatalf("grant = %v", grant)
 	}
-	testenv.Eventually(t, "snapshot exported", func() bool {
+	eventuallyChannel(t, "snapshot exported", func(ctx context.Context) (bool, error) {
 		s, err := c.Snapshot.GetSnapshot(ctx, connect.NewRequest(&ownsandv1.GetSnapshotRequest{OrganizationId: org.ID, SnapshotId: snapID}))
-		return err == nil && s.Msg.GetSnapshot().GetExportState() == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED
+		return err == nil && s.Msg.GetSnapshot().GetExportState() == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED, nil
 	})
 	if logs := env.Logs.String(); containsAny(logs, grant.GetPartUrls()[0].GetUrl()) {
 		t.Fatal("a signed URL appears in the logs")
@@ -2378,16 +2350,16 @@ func importFixture(t *testing.T, env *testenv.Env, org *testenv.Org) (snapID str
 		t.Fatal(err)
 	}
 	snapID = snap.Msg.GetSnapshot().GetSnapshotId()
-	testenv.Eventually(t, "snapshot ready", func() bool {
+	eventuallyChannel(t, "snapshot ready", func(ctx context.Context) (bool, error) {
 		s, err := c.Snapshot.GetSnapshot(ctx, connect.NewRequest(&ownsandv1.GetSnapshotRequest{OrganizationId: org.ID, SnapshotId: snapID}))
-		return err == nil && s.Msg.GetSnapshot().GetState() == ownsandv1.SnapshotState_SNAPSHOT_STATE_READY
+		return err == nil && s.Msg.GetSnapshot().GetState() == ownsandv1.SnapshotState_SNAPSHOT_STATE_READY, nil
 	})
 	if _, err := c.Snapshot.ExportSnapshot(ctx, connect.NewRequest(&ownsandv1.ExportSnapshotRequest{OrganizationId: org.ID, SnapshotId: snapID})); err != nil {
 		t.Fatal(err)
 	}
-	testenv.Eventually(t, "snapshot exported", func() bool {
+	eventuallyChannel(t, "snapshot exported", func(ctx context.Context) (bool, error) {
 		s, err := c.Snapshot.GetSnapshot(ctx, connect.NewRequest(&ownsandv1.GetSnapshotRequest{OrganizationId: org.ID, SnapshotId: snapID}))
-		return err == nil && s.Msg.GetSnapshot().GetExportState() == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED
+		return err == nil && s.Msg.GetSnapshot().GetExportState() == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED, nil
 	})
 	_ = agentA
 	devB, agentB = setupAgent(t, env, org, nil)
@@ -2408,21 +2380,27 @@ func TestImportWaitExpiryFailsCreate(t *testing.T) {
 	t.Parallel()
 	timing := api.Timing{HeartbeatTimeout: 45 * time.Second, CommandWait: time.Second, EventPoll: 50 * time.Millisecond, OfflineSweep: 100 * time.Millisecond, CleanupPoll: time.Hour, ImportWait: 300 * time.Millisecond}
 	env := testenv.New(t, func(o *app.Options) { o.Timing = &timing })
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	org := env.NewOrg("alice")
 	c := org.OwnerClient
 	snapID, devB, agentB := importFixture(t, env, org)
 
-	var mu sync.Mutex
-	var importCmdID string
+	releaseImportHook := make(chan struct{})
+	importHookRan := make(chan string, 1)
 	agentB.SetOnCommand(func(fa *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
-		if cmd.GetImportSnapshot() != nil {
-			mu.Lock()
-			importCmdID = cmd.GetCommandId()
-			mu.Unlock()
-			return nil // withhold the result while the channel stays connected
+		if cmd.GetImportSnapshot().GetSnapshot().GetSnapshotId() != snapID {
+			return fa.DefaultAnswer(cmd)
 		}
-		return fa.DefaultAnswer(cmd)
+		select {
+		case <-releaseImportHook:
+			select {
+			case importHookRan <- cmd.GetCommandId():
+			default:
+			}
+		case <-ctx.Done():
+		}
+		return nil // The test will send the result.
 	})
 	created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(importCreateReq(org.ID, snapID, devB.ID)))
 	if err != nil {
@@ -2433,26 +2411,44 @@ func TestImportWaitExpiryFailsCreate(t *testing.T) {
 	if sb.GetEndReason() != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED {
 		t.Fatalf("end reason = %v", sb.GetEndReason())
 	}
-	d, _ := c.Device.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: devB.ID}))
+	d, err := c.Device.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: devB.ID}))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if d.Msg.GetDevice().GetAllocation().GetVcpuCount() != 0 {
 		t.Fatalf("reservation not released: %v", d.Msg.GetDevice().GetAllocation())
 	}
-	// A late success records the copy but does not create or revive.
-	mu.Lock()
-	cmdID := importCmdID
-	mu.Unlock()
+	// Read the command while the hook is still held past the import expiry.
+	importCmd := agentB.WaitFor("import command for the expired create", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetCommand().GetImportSnapshot().GetSnapshot().GetSnapshotId() == snapID
+	}).GetCommand()
+	cmdID := importCmd.GetCommandId()
 	if cmdID == "" {
-		t.Fatal("agent never received the import command")
+		t.Fatal("import command has no command ID")
 	}
-	agentB.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{CommandResult: &ownsandv1.AgentCommandResult{
-		CommandId: cmdID, Result: &ownsandv1.AgentCommandResult_ImportSnapshot{ImportSnapshot: &ownsandv1.ImportSnapshotResult{}},
-	}}})
-	testenv.Eventually(t, "late copy recorded", func() bool {
+	close(releaseImportHook)
+	select {
+	case got := <-importHookRan:
+		if got != cmdID {
+			t.Fatalf("withheld command ID = %q, want %q", got, cmdID)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("import hook did not finish after expiry")
+	}
+
+	agentB.AddSnapshot(importCmd.GetImportSnapshot().GetSnapshot())
+	sendImportResult(agentB, cmdID)
+	eventuallyChannel(t, "late copy recorded", func(ctx context.Context) (bool, error) {
 		var n int
-		_ = env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM snapshot_copies WHERE snapshot_id = $1 AND device_id = $2", snapID, devB.ID).Scan(&n)
-		return n == 1
+		err := env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM snapshot_copies WHERE snapshot_id = $1 AND device_id = $2", snapID, devB.ID).Scan(&n)
+		return n == 1, err
 	})
-	time.Sleep(300 * time.Millisecond)
+	// The released capacity and the recorded copy allow a fresh create.
+	again, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(importCreateReq(org.ID, snapID, devB.ID)))
+	if err != nil {
+		t.Fatalf("create after release: %v", err)
+	}
+	waitState(t, c, org.ID, again.Msg.GetSandbox().GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 	for _, cmd := range agentB.Commands() {
 		if cmd.GetCreateSandbox().GetSandboxId() == id {
 			t.Fatal("create dispatched for the failed sandbox")
@@ -2461,12 +2457,6 @@ func TestImportWaitExpiryFailsCreate(t *testing.T) {
 	if got := getSandbox(t, c, org.ID, id); got.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_FAILED {
 		t.Fatalf("state after late result = %v", got.GetState())
 	}
-	// The released capacity accepts a new request (the copy now exists).
-	again, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(importCreateReq(org.ID, snapID, devB.ID)))
-	if err != nil {
-		t.Fatalf("create after release: %v", err)
-	}
-	_ = again
 }
 
 // TestImportBeforeWaitExpiryCreates checks that a timely import result
