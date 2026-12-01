@@ -2,6 +2,7 @@
 //
 // Fixtures for the shell steps of `.github/workflows/deploy.yml`:
 // `check-pending-changesets.sh` (against a stubbed `gh`),
+// `select-deploy-artifacts.sh` (against paginated Actions responses),
 // `deploy-provider.sh` and `deploy-targets.sh` (against stubbed CLIs),
 // `vps-deploy.sh` (against stubbed `docker` and stubbed or real `curl`),
 // `provision.sh` (against stubbed host commands),
@@ -121,6 +122,9 @@ calls[key] = count + 1;
 fs.writeFileSync(dir + "/calls.json", JSON.stringify(calls));
 const list = responses[key];
 const response = list[Math.min(count, list.length - 1)];
+if (response.args && JSON.stringify(args.slice(2)) !== JSON.stringify(response.args)) {
+  process.stderr.write("gh: unexpected arguments\\n"); process.exit(1);
+}
 if (response.error) { process.stderr.write(response.error + "\\n"); process.exit(1); }
 if (response.stderr) process.stderr.write(response.stderr + "\\n");
 const body = response.raw ?? JSON.stringify(response.body);
@@ -2060,6 +2064,353 @@ function deployJob(workflow, job) {
     )?.[0] ?? ""
   );
 }
+
+const jobsEndpoint =
+  "repos/owner/repo/actions/runs/42/jobs?filter=all&per_page=100";
+const artifactsEndpoint =
+  "repos/owner/repo/actions/runs/42/artifacts?per_page=100";
+const artifactSelector = join(root, "scripts/ci/select-deploy-artifacts.sh");
+
+function artifactPages(field, entries, count = entries.length) {
+  // Put the first entry on a separate page. Some required jobs and artifacts
+  // are available only on the second page.
+  const pages =
+    entries.length > 1 ? [entries.slice(0, 1), entries.slice(1)] : [entries];
+  return [
+    {
+      args: ["--paginate", "--slurp"],
+      body: pages.map((rows) => ({ total_count: count, [field]: rows })),
+    },
+  ];
+}
+
+function buildJob(name, attempt, conclusion = "success") {
+  return {
+    name: `Build server ${name}`,
+    run_attempt: attempt,
+    status: "completed",
+    conclusion,
+  };
+}
+
+function buildArtifact(
+  id,
+  name,
+  { attempt = 1, plan = 20, expired = false } = {},
+) {
+  return {
+    id,
+    name:
+      name === "static-sites"
+        ? `${name}-${plan}-${attempt}`
+        : `server-${plan}-${attempt}-${name}`,
+    expired,
+  };
+}
+
+function selectArtifacts(
+  t,
+  target,
+  {
+    jobs = [],
+    artifacts,
+    attempt = 2,
+    plan = 20,
+    siteId = "",
+    hasSites = Boolean(siteId),
+    jobCount = jobs.length,
+  },
+) {
+  const dir = scratch(t);
+  const bin = stubGh(dir, {
+    ...(target === "servers" && {
+      [jobsEndpoint]: artifactPages("jobs", jobs, jobCount),
+    }),
+    [artifactsEndpoint]: artifactPages("artifacts", artifacts),
+  });
+  const output = join(dir, "output");
+  writeFileSync(output, "");
+  const result = spawnSync(artifactSelector, [target], {
+    encoding: "utf8",
+    env: {
+      ...baseEnv,
+      PATH: `${bin}${delimiter}${baseEnv.PATH}`,
+      CHANGESET_PLAN_ARTIFACT_ID: String(plan),
+      GITHUB_REPOSITORY: "owner/repo",
+      GITHUB_RUN_ID: "42",
+      GITHUB_RUN_ATTEMPT: String(attempt),
+      GITHUB_OUTPUT: output,
+      SERVERS: JSON.stringify([
+        { name: "accounts-api" },
+        { name: "ownsand-api" },
+      ]),
+      HAS_STATIC_SITES: String(hasSites),
+      SITE_ARTIFACT_ID: String(siteId),
+    },
+  });
+  return { ...result, output: readFileSync(output, "utf8") };
+}
+
+test(
+  "deploy selects artifacts for full, downstream-only and mixed reruns",
+  { skip },
+  async (t) => {
+    const oldArtifacts = [
+      buildArtifact(101, "accounts-api"),
+      buildArtifact(102, "ownsand-api"),
+      buildArtifact(103, "static-sites"),
+    ];
+    const oldJobs = [buildJob("accounts-api", 1), buildJob("ownsand-api", 1)];
+    for (const scenario of [
+      {
+        title: "full rerun replaces the plan and all builds",
+        plan: 30,
+        builds: [
+          buildArtifact(201, "accounts-api", { attempt: 2, plan: 30 }),
+          buildArtifact(202, "ownsand-api", { attempt: 2, plan: 30 }),
+          buildArtifact(203, "static-sites", { attempt: 2, plan: 30 }),
+        ],
+        jobs: [buildJob("accounts-api", 2), buildJob("ownsand-api", 2)],
+        servers: "201,202",
+        siteId: 203,
+      },
+      {
+        title: "downstream-only rerun reuses both servers and the site",
+        builds: [],
+        jobs: [],
+        servers: "101,102",
+        siteId: 103,
+      },
+      {
+        title: "mixed retry combines a rebuilt server and an unchanged sibling",
+        builds: [buildArtifact(201, "accounts-api", { attempt: 2 })],
+        jobs: [buildJob("accounts-api", 2)],
+        servers: "201,102",
+        siteId: 103,
+      },
+    ]) {
+      await t.test(scenario.title, (t) => {
+        const data = {
+          plan: scenario.plan,
+          jobs: [...oldJobs, ...scenario.jobs],
+          artifacts: [...oldArtifacts, ...scenario.builds],
+          siteId: scenario.siteId,
+        };
+        for (const [target, ids] of [
+          ["servers", scenario.servers],
+          ["static-sites", scenario.siteId],
+        ]) {
+          const result = selectArtifacts(t, target, data);
+          assert.equal(result.status, 0, result.stderr);
+          assert.equal(result.output, `ids=${ids}\n`);
+        }
+      });
+    }
+  },
+);
+
+test(
+  "deploy fails closed when a build artifact or its producer is invalid",
+  { skip },
+  async (t) => {
+    const accounts = buildArtifact(101, "accounts-api");
+    const ownsand = buildArtifact(102, "ownsand-api");
+    const sites = buildArtifact(103, "static-sites");
+    const jobs = [buildJob("accounts-api", 1), buildJob("ownsand-api", 1)];
+    for (const [label, target, data, error] of [
+      [
+        "missing",
+        "servers",
+        { artifacts: [ownsand] },
+        /artifact named server-20-1-accounts-api, found 0/,
+      ],
+      [
+        "wrong plan",
+        "servers",
+        {
+          artifacts: [
+            ownsand,
+            buildArtifact(201, "accounts-api", { plan: 30 }),
+          ],
+        },
+        /artifact named server-20-1-accounts-api, found 0/,
+      ],
+      [
+        "expired",
+        "servers",
+        { artifacts: [ownsand, { ...accounts, expired: true }] },
+        /Unusable artifact server-20-1-accounts-api/,
+      ],
+      [
+        "ambiguous",
+        "servers",
+        { artifacts: [ownsand, accounts, { ...accounts, id: 201 }] },
+        /artifact named server-20-1-accounts-api, found 2/,
+      ],
+      [
+        "ambiguous producer",
+        "servers",
+        { jobs: [...jobs, buildJob("accounts-api", 1)] },
+        /latest build job for accounts-api, found 2/,
+      ],
+      [
+        "incomplete jobs pagination",
+        "servers",
+        { jobCount: 3 },
+        /Incomplete jobs list/,
+      ],
+      [
+        "failed producer after upload",
+        "servers",
+        {
+          jobs: [...jobs, buildJob("accounts-api", 2, "failure")],
+          artifacts: [
+            accounts,
+            ownsand,
+            buildArtifact(201, "accounts-api", { attempt: 2 }),
+          ],
+        },
+        /Latest build of accounts-api did not succeed/,
+      ],
+      [
+        "rebuilt server missing an upload",
+        "servers",
+        {
+          jobs: [...jobs, buildJob("accounts-api", 2)],
+        },
+        /artifact named server-20-2-accounts-api, found 0/,
+      ],
+      [
+        "expired site before server deployment",
+        "servers",
+        {
+          artifacts: [accounts, ownsand, { ...sites, expired: true }],
+          siteId: 103,
+        },
+        /Unusable artifact static-sites-20-1/,
+      ],
+      [
+        "empty site ID",
+        "static-sites",
+        { hasSites: true },
+        /No valid static-site build artifact ID/,
+      ],
+      [
+        "missing site artifact",
+        "static-sites",
+        { artifacts: [accounts, ownsand], siteId: 103 },
+        /static-site artifact with ID 103, found 0/,
+      ],
+      [
+        "wrong site plan",
+        "static-sites",
+        {
+          artifacts: [buildArtifact(103, "static-sites", { plan: 30 })],
+          siteId: 103,
+        },
+        /does not belong to plan 20/,
+      ],
+    ]) {
+      await t.test(label, (t) => {
+        const result = selectArtifacts(t, target, {
+          jobs,
+          artifacts: [accounts, ownsand, sites],
+          ...data,
+        });
+        assert.ok(result.status > 0, result.stderr);
+        assert.match(result.stderr, error);
+        assert.equal(result.output, "");
+      });
+    }
+  },
+);
+
+test("deploy.yml connects immutable build artifacts to each consumer", () => {
+  const workflow = readYamlFixture(".github/workflows/deploy.yml");
+  const builds = deployJob(workflow, "build-servers");
+  assert.ok(builds.includes("name: Build server ${{ matrix.server.name }}"));
+  assert.ok(
+    builds.includes(
+      "name: server-${{ needs.plan.outputs.changeset_plan_artifact_id }}-${{ github.run_attempt }}-${{ matrix.server.name }}",
+    ),
+  );
+  const sites = deployJob(workflow, "build-static-sites");
+  assert.ok(
+    sites.includes(
+      "name: static-sites-${{ needs.plan.outputs.changeset_plan_artifact_id }}-${{ github.run_attempt }}",
+    ),
+  );
+  assert.ok(
+    sites.includes(
+      "artifact_id: ${{ steps.site-artifact.outputs.artifact-id }}",
+    ),
+  );
+  assert.match(sites, /id: site-artifact\n +uses: actions\/upload-artifact@/);
+  for (const target of ["servers", "static-sites"]) {
+    const deploy = deployJob(workflow, `deploy-${target}`);
+    assert.ok(
+      deploy.includes(
+        "SITE_ARTIFACT_ID: ${{ needs.build-static-sites.outputs.artifact_id }}",
+      ),
+    );
+    const select = deploy.indexOf(
+      `run: scripts/ci/select-deploy-artifacts.sh ${target}`,
+    );
+    const consume = deploy.indexOf(
+      "artifact-ids: ${{ steps.build-artifacts.outputs.ids }}",
+    );
+    const mutate = deploy.indexOf(`scripts/ci/deploy-targets.sh ${target}`);
+    assert.ok(
+      select > deploy.indexOf("run: scripts/ci/check-pending-changesets.sh"),
+    );
+    assert.ok(consume > select && mutate > consume);
+    assert.match(
+      deploy,
+      /if: \$\{\{ steps\.build-artifacts\.outputs\.ids != '' \}\}\n +uses: actions\/download-artifact@/,
+    );
+    assert.doesNotMatch(deploy, /pattern: server-|name: static-sites\n/);
+  }
+});
+
+test(
+  "deploy.yml stops before registry login when a server download is partial",
+  { skip },
+  (t) => {
+    const workflow = readYamlFixture(".github/workflows/deploy.yml");
+    const job = deployJob(workflow, "deploy-servers");
+    const check = job.indexOf(
+      "- name: Check that every server archive was downloaded",
+    );
+    const login = job.indexOf("- name: Log in to the registry");
+    assert.ok(check > 0 && check < login);
+    const gate = job.slice(check, login).split("run: |\n")[1];
+    assert.ok(gate);
+    const dir = scratch(t);
+    const servers = join(dir, "servers");
+    mkdirSync(servers);
+    writeFileSync(join(servers, "accounts-api.tar.gz"), "fixture image");
+    const env = {
+      ...baseEnv,
+      RUNNER_TEMP: dir,
+      SERVERS: JSON.stringify([
+        { name: "accounts-api" },
+        { name: "ownsand-api" },
+      ]),
+    };
+    const partial = spawnSync("bash", ["-eo", "pipefail", "-c", gate], {
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(partial.status, 1);
+    assert.match(partial.stderr, /Missing server archive for ownsand-api/);
+    writeFileSync(join(servers, "ownsand-api.tar.gz"), "fixture image");
+    const complete = spawnSync("bash", ["-eo", "pipefail", "-c", gate], {
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(complete.status, 0, complete.stderr);
+  },
+);
 
 test("deploy.yml passes the immutable artifact ID to every plan consumer", () => {
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
