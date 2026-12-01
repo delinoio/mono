@@ -2115,8 +2115,11 @@ export function createMockTransport(
         for (const r of org.runners) {
           if (
             r.runnerProfileId === p.runnerProfileId &&
-            (r.state === RunnerState.WARM ||
-              r.state === RunnerState.WAITING_FOR_WORK)
+            (r.state === RunnerState.WAITING_FOR_WORK ||
+              (r.requestId === "" &&
+                (r.state === RunnerState.CREATING ||
+                  r.state === RunnerState.PREPARING ||
+                  r.state === RunnerState.WARM)))
           )
             endRunner(org, r, RunnerEndReason.CLEAN_UP);
         }

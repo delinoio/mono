@@ -40,6 +40,7 @@ import { MOCK_IDS } from "../src/mock/mock-api.ts";
 import {
   PROFILE_DELETION_CASES,
   PROFILE_DELETION_FIXTURE,
+  PROFILE_DELETION_PENDING_RUNNERS,
   PROFILE_DELETION_READ_ERROR,
   PROFILE_DELETION_WRITE_ERROR,
 } from "./profile-deletion-fixture.ts";
@@ -5016,6 +5017,13 @@ describe("runner profile deletion refresh", () => {
       const table = screen.getByRole("table", scenario.page);
       const row = table.getByRole("row").filter({ hasText: scenario.row });
       const busy = table.getByRole("row").filter({ hasText: "0193b000…00f1" });
+      const pendingRunners =
+        scenario.route === "runners"
+          ? PROFILE_DELETION_PENDING_RUNNERS.map(({ runnerId, label }) => ({
+              row: table.getByRole("row").filter({ hasText: runnerId }),
+              label,
+            }))
+          : [];
       const showEnded = screen.getByRole(
         "checkbox",
         `Show ended ${scenario.page.toLowerCase()}`,
@@ -5026,6 +5034,11 @@ describe("runner profile deletion refresh", () => {
       await expect(action).toBeVisible();
       if (scenario.route === "runners") {
         await expect(busy.getByRole("cell", "Busy")).toBeVisible();
+      }
+      for (const pending of pendingRunners) {
+        await expect(
+          pending.row.getByRole("cell", pending.label),
+        ).toBeVisible();
       }
       await showEnded.tap();
       await expect(action).toBeVisible();
@@ -5098,6 +5111,9 @@ describe("runner profile deletion refresh", () => {
           : table;
       await expect(defaultContent).toBeVisible();
       await expect(row).toHaveCount(0);
+      for (const pending of pendingRunners) {
+        await expect(pending.row).toHaveCount(0);
+      }
       if (scenario.route === "runners") {
         await expect(busy.getByRole("cell", "Busy")).toBeVisible();
       }
@@ -5106,6 +5122,10 @@ describe("runner profile deletion refresh", () => {
       await expect(row.getByRole("cell", scenario.ended)).toBeVisible();
       await expect(row.getByRole("cell", scenario.reason)).toBeVisible();
       await expect(action).toHaveCount(0);
+      for (const pending of pendingRunners) {
+        await expect(pending.row.getByRole("cell", "Deleted")).toBeVisible();
+        await expect(pending.row.getByRole("cell", "Clean up")).toBeVisible();
+      }
       await app.screenshot(`profile-deletion-${scenario.route}-history`);
       const acmeReads = await browser.evaluate(
         ({ method, organizationId }) =>

@@ -24,6 +24,7 @@ import {
   WorkloadKind,
 } from "@delino/sandrun-protos/v1/common_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
+import { RunnerProfileService } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import {
   CancelRequestRequestSchema,
   GetRunnerRequestSchema,
@@ -217,6 +218,122 @@ test.each([RunnerState.DELETED, RunnerState.DELETING, RunnerState.FAILED])(
 );
 
 const organizationId = MOCK_IDS.acme;
+
+test("profile deletion ends unbound runners and publishes their cleanup", async () => {
+  const now = Date.UTC(2026, 0, 1);
+  rs.setSystemTime(now);
+  const runnerProfileId = MOCK_IDS.linuxProfile;
+  const requestId = "bound-profile-request";
+  const boundRunnerId = "bound-preparing-runner";
+  const otherRunnerId = "other-profile-runner";
+  const { transport, work, stream } = openWatch(organizationId, {
+    workFixtures: [
+      {
+        organizationId,
+        requests: [
+          {
+            requestId,
+            runnerId: boundRunnerId,
+            runnerProfileId,
+            state: RequestState.STARTING,
+          },
+        ],
+        runners: [
+          {
+            runnerId: "creating-runner",
+            runnerProfileId,
+            state: RunnerState.CREATING,
+          },
+          {
+            runnerId: "preparing-runner",
+            runnerProfileId,
+            state: RunnerState.PREPARING,
+          },
+          {
+            runnerId: "waiting-runner",
+            runnerProfileId,
+            state: RunnerState.WAITING_FOR_WORK,
+          },
+          {
+            runnerId: boundRunnerId,
+            runnerProfileId,
+            state: RunnerState.PREPARING,
+            requestId,
+          },
+          {
+            runnerId: otherRunnerId,
+            runnerProfileId: MOCK_IDS.codexProfile,
+            state: RunnerState.PREPARING,
+          },
+        ],
+      },
+    ],
+  });
+  const profiles = createClient(RunnerProfileService, transport);
+  const cleanupIds = [
+    MOCK_IDS.warmRunner,
+    "creating-runner",
+    "preparing-runner",
+    "waiting-runner",
+  ];
+  const { runners: before } = structuredClone(
+    await work.listRunners({ organizationId }),
+  );
+  const { request: boundBefore } = structuredClone(
+    await work.getRequest({ organizationId, requestId }),
+  );
+
+  try {
+    await readSnapshot(stream);
+    await profiles.deleteRunnerProfile({ organizationId, runnerProfileId });
+
+    expect((await work.listRunners({ organizationId })).runners).toEqual(
+      before.filter((runner) => !cleanupIds.includes(runner.runnerId)),
+    );
+    expect(
+      (await work.getRequest({ organizationId, requestId })).request,
+    ).toEqual(boundBefore);
+    const { runners } = await work.listRunners({
+      organizationId,
+      runnerProfileId,
+      states: [RunnerState.DELETED],
+    });
+    const cleaned = runners.filter((runner) =>
+      cleanupIds.includes(runner.runnerId),
+    );
+    expect(cleaned.map((runner) => runner.runnerId)).toEqual(cleanupIds);
+    for (const runner of cleaned) {
+      expect(runner).toMatchObject({
+        endReason: RunnerEndReason.CLEAN_UP,
+        endedAt: timestampFromMs(now),
+      });
+    }
+    await expect(stream.next()).resolves.toMatchObject({
+      value: {
+        event: {
+          case: "request",
+          value: {
+            requestId: MOCK_IDS.queuedJob,
+            endReason: RequestEndReason.PROFILE_DELETED,
+          },
+        },
+      },
+    });
+    for (const runner of cleaned) {
+      await expect(stream.next()).resolves.toMatchObject({
+        value: { event: { case: "runner", value: runner } },
+      });
+    }
+    const next = stream.next();
+    rs.advanceTimersByTime(10_000);
+    await expect(next).resolves.toMatchObject({
+      value: { event: { case: "keepalive" } },
+    });
+  } finally {
+    await stream.return?.();
+  }
+});
+
 const terminalRequestId = "terminal-agent-request";
 const terminalRunnerId = "runner-with-terminal-request";
 const terminalFixture: MockTransportOptions = {
