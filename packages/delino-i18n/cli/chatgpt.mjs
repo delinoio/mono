@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import {
   chmod,
@@ -130,6 +130,7 @@ export async function callbackListener(state, clientId, timeoutMs = 180_000) {
   return {
     redirectUri: `http://127.0.0.1:${server.address().port}/auth/callback`,
     result,
+    fail,
     close() {
       clearTimeout(timer);
       server.closeAllConnections();
@@ -146,15 +147,24 @@ function openBrowser(url) {
         ? ["rundll32", ["url.dll,FileProtocolHandler", url]]
         : ["xdg-open", [url]];
   return new Promise((resolve, reject) => {
-    execFile(command, args, (error) =>
-      error
-        ? reject(
-            new Error(
-              "Could not open the system browser. Run i18n:login on a desktop session.",
-            ),
-          )
-        : resolve(),
-    );
+    const child = spawn(command, args, {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    const launchFailed = () =>
+      reject(
+        new Error(
+          "Could not open the system browser. Run i18n:login on a desktop session.",
+        ),
+      );
+    child.once("error", launchFailed);
+    child.once("exit", (code) => {
+      if (code === 0) resolve();
+      else launchFailed();
+    });
+    // A foreground browser can outlive the CLI after a callback or timeout.
+    child.unref();
   });
 }
 
@@ -292,14 +302,27 @@ export class ChatGPT {
     return next;
   }
 
-  async login(profileId, { browser = openBrowser } = {}) {
-    const id =
-      profileId === "--new"
-        ? randomUUID()
-        : (profileId ?? this.state.active ?? randomUUID());
-    if (profileId && profileId !== "--new" && !this.state.profiles[id])
+  async login(profileId, { browser = openBrowser, callbackTimeoutMs } = {}) {
+    const { active, profiles } = this.state;
+    if (
+      profileId != null &&
+      profileId !== "--new" &&
+      !Object.hasOwn(profiles, profileId)
+    )
       throw new Error("Unknown ChatGPT profile.");
-    const profile = this.state.profiles[id] ?? {};
+
+    let id = profileId === "--new" ? randomUUID() : (profileId ?? active);
+    if (id == null) {
+      const pending = Object.keys(profiles).filter(
+        (key) => profiles[key].clientId && !profiles[key].subject,
+      );
+      if (pending.length > 1)
+        throw new Error(
+          "Multiple ChatGPT registrations are pending. Run pnpm i18n:profiles to list them, then run pnpm i18n:login <profile-id> to select one or pnpm i18n:login --new to register again.",
+        );
+      id = pending[0] ?? randomUUID();
+    }
+    const profile = profiles[id] ?? {};
     const random = () => randomBytes(32).toString("base64url");
     const transaction = {
       state: random(),
@@ -309,19 +332,21 @@ export class ChatGPT {
     const listener = await callbackListener(
       transaction.state,
       profile.clientId,
+      callbackTimeoutMs,
     );
     try {
       console.log(
         "Continue with ChatGPT in your browser. Authorize ChatGPT plan usage for Delino Translations.",
       );
-      await browser(
-        authorizationUrl(
-          profile,
-          this.state.hostId,
-          listener.redirectUri,
-          transaction,
-        ),
+      const url = authorizationUrl(
+        profile,
+        this.state.hostId,
+        listener.redirectUri,
+        transaction,
       );
+      Promise.resolve()
+        .then(() => browser(url))
+        .catch(listener.fail);
       const callback = await listener.result;
       // Retain the issued registration even if the single-use authorization code expires.
       const registered = { ...profile, clientId: callback.clientId };
