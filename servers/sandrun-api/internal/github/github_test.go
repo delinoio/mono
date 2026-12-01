@@ -1865,6 +1865,52 @@ func TestLinkFlow(t *testing.T) {
 	}
 }
 
+func TestLinkGitHubInstallationUpstreamTimeout(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/login/oauth/access_token" {
+			t.Errorf("unexpected GitHub request %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if err := r.ParseForm(); err != nil {
+			t.Errorf("parse OAuth form: %v", err)
+			return
+		}
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(func() {
+		close(release)
+		upstream.Close()
+	})
+	fake := githubfake.New(nil)
+	t.Cleanup(fake.Server.Close)
+	cfg := fake.Config()
+	cfg.WebOrigin = upstream.URL
+	client := upstream.Client()
+	client.Timeout = 500 * time.Millisecond
+	opts := layers.Options{GitHub: github.Options{
+		Client:        githubapi.New(cfg, client, slog.New(slog.DiscardHandler), nil),
+		WebhookSecret: fake.WebhookSecret,
+	}}
+	var registered layers.Layers
+	env := testenv.New(t, testenv.WithLayerOptions(opts, &registered))
+	w := &ghWorld{env: env, org: env.NewOrg("alice")}
+	state := w.installState(t, w.org.Admin)
+
+	_, err := env.User(w.org.Admin).GitHub.LinkGitHubInstallation(t.Context(), connect.NewRequest(&sandrunv1.LinkGitHubInstallationRequest{
+		OrganizationId: w.org.ID, GithubInstallationId: 501, Code: "test-code", State: state,
+	}))
+	wantCode(t, "GitHub client timeout", err, connect.CodeUnavailable)
+	if !connect.IsWireError(err) {
+		t.Fatalf("expected an RPC response, got %v", err)
+	}
+}
+
 func TestLinkGitHubInstallationAppID(t *testing.T) {
 	t.Parallel()
 	w := newGHWorld(t, worldOpts{manualDispatch: true})
