@@ -4,13 +4,53 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	ownsand "github.com/delinoio/mono/go/ownsand"
 )
+
+func TestLoginInterruptedBeforeTokenRequest(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	provider := &fakeLogto{}
+	server := httptest.NewServer(provider.handler(t))
+	t.Cleanup(server.Close)
+	env := map[string]string{
+		EnvConfigDir:     t.TempDir(),
+		EnvLogtoEndpoint: server.URL,
+		EnvLogtoAppID:    "app",
+	}
+	var stdout, stderr bytes.Buffer
+	code := Run(ctx, Env{
+		Args:   []string{"--no-color", "login"},
+		Stdout: &stdout,
+		Stderr: outputWriterFunc(func(p []byte) (int, error) {
+			if bytes.HasPrefix(p, []byte("Open ")) {
+				cancel()
+			}
+			return stderr.Write(p)
+		}),
+		LookupEnv: func(key string) (string, bool) {
+			value, ok := env[key]
+			return value, ok
+		},
+	})
+	wantStderr := "Open https://login.example/device in a browser and enter the code ABCD-EFGH to sign in.\nerror: interrupted\n"
+	if code != ExitInterrupted || stdout.Len() != 0 || stderr.String() != wantStderr {
+		t.Fatalf("exit %d, stdout %q, stderr %q; want exit %d, empty stdout, stderr %q", code, stdout.String(), stderr.String(), ExitInterrupted, wantStderr)
+	}
+	provider.mu.Lock()
+	defer provider.mu.Unlock()
+	if provider.polls != 0 {
+		t.Fatalf("token requests = %d, want 0", provider.polls)
+	}
+}
 
 // TestLoginPromptWriteFailureStopsBeforePolling runs login with a standard
 // error that rejects the sign-in instructions. The user cannot enter a code
