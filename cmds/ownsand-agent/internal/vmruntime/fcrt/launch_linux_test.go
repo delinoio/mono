@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -368,54 +369,84 @@ func TestObservationErrorsNeitherExitNorReap(t *testing.T) {
 func TestStopRacesRealChildExit(t *testing.T) {
 	bin := helperBinary(t)
 	t.Setenv(helperEnv, "1")
-	for i := 0; i < 20; i++ {
-		vms := t.TempDir()
-		r, err := newRuntime(Options{Binary: bin, VMsDir: vms, Logger: quiet()}, func() error { return nil })
-		if err != nil {
-			t.Fatal(err)
-		}
-		r.stopTimeout = 5 * time.Second
-		dir := filepath.Join(vms, "sb1")
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		dirFile, err := os.Open(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		v := &vm{id: "sb1", dir: dir, dirFile: dirFile, network: ownsandv1.NetworkMode_NETWORK_MODE_NONE}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
-		// The stand-in serves no API socket, so the start fails after the launch.
-		_ = r.startProcess(ctx, v)
-		cancel()
-		if v.cmd == nil {
-			t.Fatal("no child started")
-		}
-		l := v.launch
-		realSignal := r.signalGroup
-		r.signalGroup = func(pid int) error {
-			// The callback runs under the launch gate.
-			if l.reaping {
-				t.Error("a group signal began after the reaping transition")
+	for range 20 {
+		t.Run("launch", func(t *testing.T) {
+			vms := t.TempDir()
+			r, err := newRuntime(Options{Binary: bin, VMsDir: vms, Logger: quiet()}, func() error { return nil })
+			if err != nil {
+				t.Fatal(err)
 			}
-			return realSignal(pid)
-		}
-		proc := v.cmd.Process // stop clears v.cmd
-		forced := make(chan struct{})
-		go func() {
-			defer close(forced)
-			// os.Process.Kill never signals a reaped child's PID.
-			if err := proc.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-				t.Errorf("force the exit: %v", err)
+			r.stopTimeout = barrierWait
+			dir := filepath.Join(vms, "sb1")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
 			}
-		}()
-		if err := r.stop(v); err != nil {
-			t.Fatalf("stop %d: %v", i, err)
-		}
-		<-forced
-		if !closed(l.exited) {
-			t.Fatalf("stop %d returned before the completion", i)
-		}
-		dirFile.Close()
+			dirFile, err := os.Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := dirFile.Close(); err != nil {
+					t.Errorf("close VM directory: %v", err)
+				}
+			})
+			v := &vm{id: "sb1", dir: dir, dirFile: dirFile, network: ownsandv1.NetworkMode_NETWORK_MODE_NONE}
+			t.Cleanup(func() {
+				if v.cmd != nil {
+					if err := v.cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+						t.Errorf("kill fixture child during cleanup: %v", err)
+					}
+				}
+				if v.launch != nil {
+					recvOrFatal(t, v.launch.exited, "fixture child cleanup")
+				}
+			})
+			ctx, cancel := context.WithTimeout(t.Context(), barrierWait)
+			defer cancel()
+			launchProcess := r.launchProcess
+			r.launchProcess = func(ctx context.Context, cmd *exec.Cmd) error {
+				// Pass the former 30 ms deadline before starting the child.
+				time.Sleep(50 * time.Millisecond)
+				if err := launchProcess(ctx, cmd); err != nil {
+					return err
+				}
+				// The child has started and serves no API socket.
+				cancel()
+				return nil
+			}
+			err = r.startProcess(ctx, v)
+			if !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "fcrt: API socket not ready:") {
+				t.Fatalf("startProcess error = %v, want API readiness cancellation", err)
+			}
+			if v.cmd == nil {
+				t.Fatal("no child started")
+			}
+			l := v.launch
+			realSignal := r.signalGroup
+			r.signalGroup = func(pid int) error {
+				// The callback runs under the launch gate.
+				if l.reaping {
+					t.Error("a group signal began after the reaping transition")
+				}
+				return realSignal(pid)
+			}
+			proc := v.cmd.Process // stop clears v.cmd
+			forced := make(chan struct{})
+			go func() {
+				defer close(forced)
+				// os.Process.Kill never signals a reaped child's PID.
+				if err := proc.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+					t.Errorf("force the exit: %v", err)
+				}
+			}()
+			err = r.stop(v)
+			<-forced
+			if err != nil {
+				t.Fatalf("stop: %v", err)
+			}
+			if !closed(l.exited) {
+				t.Fatal("stop returned before the completion")
+			}
+		})
 	}
 }
