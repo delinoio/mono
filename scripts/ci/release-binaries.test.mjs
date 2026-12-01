@@ -2287,7 +2287,7 @@ function artifactStore() {
       const retentionDays = Number(
         step.match(/^ {10}retention-days: (\d+)$/m)?.[1],
       );
-      assert.equal(retentionDays, isUnsigned ? 30 : 7);
+      assert.equal(retentionDays, 30, `${expectedName} retention days`);
       assert.equal(
         step.match(/^ {10}if-no-files-found: (.+)$/m)?.[1],
         isUnsigned && job === "build-binaries" ? "ignore" : "error",
@@ -2431,45 +2431,66 @@ test("binary artifact retries select only successful producer outputs", async (t
   // A signing-only retry can use both unsigned artifacts on day 29.
   assert.deepEqual(signInputs(signNeeds, 29), unsignedFiles);
 
-  for (const runAttempt of [2, 3]) {
-    const signedFiles = {
+  const signedArtifacts = [2, 3].map((runAttempt) => {
+    const files = {
       [macArm]: `signed cgo ${runAttempt}`,
       [macAmd]: `signed cross ${runAttempt}`,
     };
-    // A retry after the signed upload persists can publish a new signed ID.
-    const signedId = store.upload(
+    // A signing retry can upload its own artifact while the earlier one exists.
+    const id = store.upload(
       signJob,
       signed,
       `binaries-signed-darwin-${attempt}`,
       runAttempt,
-      signedFiles,
+      files,
     );
+    return { id, files };
+  });
+  const downloads = publishSteps().filter((step) =>
+    step.startsWith("uses: actions/download-artifact@"),
+  );
+  const paths = ["tools", "release", "signed"];
+  const artifactDir = "${{ runner.temp }}/artifacts";
+  assert.equal(downloads.length, paths.length);
+
+  for (const { id, files } of signedArtifacts) {
     const publishNeeds = {
       plan: { outputs: { has_darwin_binaries: true } },
       [crossJob]: cross,
-      [signJob]: { [signed]: signedId },
+      [signJob]: { [signed]: id },
     };
-    const downloads = publishSteps().filter((step) =>
-      step.startsWith("uses: actions/download-artifact@"),
-    );
-    const paths = ["tools", "release", "signed"];
-    const artifactDir = "${{ runner.temp }}/artifacts";
-    assert.equal(downloads.length, paths.length);
-    const publishInputs = (ageInDays) =>
-      downloads.map((step, i) =>
-        store.download(
-          step,
-          publishNeeds,
-          `${artifactDir}/${paths[i]}`,
-          ageInDays,
-        ),
+    const download = (i, ageInDays) =>
+      store.download(
+        downloads[i],
+        publishNeeds,
+        `${artifactDir}/${paths[i]}`,
+        ageInDays,
       );
-    assert.deepEqual(publishInputs(0), [toolFiles, releaseFiles, signedFiles]);
-    // The publication-only retry gets exactly the same IDs from earlier jobs.
-    assert.deepEqual(publishInputs(1), [toolFiles, releaseFiles, signedFiles]);
+    const publishInputs = (ageInDays) =>
+      downloads.map((_, i) => download(i, ageInDays));
+    // Publication-only retries reuse the IDs from the successful producers.
+    for (const ageInDays of [0, 8, 29]) {
+      assert.deepEqual(publishInputs(ageInDays), [
+        toolFiles,
+        releaseFiles,
+        files,
+      ]);
+    }
+    for (const [i, expiredId] of [
+      cross[manifest],
+      cross[release],
+      id,
+    ].entries()) {
+      assert.throws(() => download(i, 30), {
+        message: `artifact ${expiredId} is unavailable`,
+      });
+    }
+
     publishNeeds.plan.outputs.has_darwin_binaries = false;
     delete publishNeeds[signJob];
-    assert.deepEqual(publishInputs(1), [toolFiles, releaseFiles, {}]);
+    for (const ageInDays of [8, 29]) {
+      assert.deepEqual(publishInputs(ageInDays), [toolFiles, releaseFiles, {}]);
+    }
   }
 
   await t.test(
