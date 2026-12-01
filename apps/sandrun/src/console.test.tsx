@@ -2338,6 +2338,93 @@ describe("work management dialogs and organization role refresh", () => {
 });
 
 describe("integrations", () => {
+  test.each(["success", "rejected"] as const)(
+    "scopes work cache resets after GitHub unlink (%s)",
+    async (result) => {
+      const mock = createMockTransport();
+      const { transport, calls } = gatedTransport(
+        GitHubService.method.unlinkGitHubInstallation.name,
+        mock,
+      );
+      const queryClient = renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
+        transport,
+        staleTime: Infinity,
+      });
+      function prime(
+        schema: DescMethodUnary,
+        organizationId: string,
+        includeEnded: boolean,
+        scopedTransport = transport,
+      ) {
+        const queryKey = createConnectQueryKey({
+          schema,
+          input: { organizationId, includeEnded, pageSize: PAGE_SIZE },
+          pageParamKey: "pageToken",
+          transport: scopedTransport,
+          cardinality: "infinite",
+        });
+        const cachedPages = {
+          pages: [create(schema.output), create(schema.output)],
+          pageParams: ["", "next"],
+        };
+        queryClient.setQueryData(queryKey, cachedPages);
+        return { queryKey, cachedPages };
+      }
+
+      const requests = WorkService.method.listRequests;
+      const runners = WorkService.method.listRunners;
+      const affected = [requests, runners].flatMap((method) => [
+        prime(method, MOCK_IDS.acme, false),
+        prime(method, MOCK_IDS.acme, true),
+      ]);
+      const unaffected = [
+        prime(requests, MOCK_IDS.northwind, false),
+        prime(runners, MOCK_IDS.northwind, true),
+        prime(requests, MOCK_IDS.acme, true, mock),
+        prime(runners, MOCK_IDS.acme, false, mock),
+        prime(DevSessionService.method.listDevSessions, MOCK_IDS.acme, true),
+      ];
+      const installation = (
+        await screen.findByText("acme-robotics · Active")
+      ).closest("li")!;
+      await click(within(installation).getByRole("button", { name: "Unlink" }));
+      const dialog = await screen.findByRole("alertdialog", {
+        name: "Unlink acme-robotics?",
+      });
+      const submit = within(dialog).getByRole<HTMLButtonElement>("button", {
+        name: "Unlink",
+      });
+      await click(submit);
+      expect(calls).toHaveLength(1);
+      for (const { queryKey, cachedPages } of affected) {
+        expect(queryClient.getQueryData(queryKey)).toBe(cachedPages);
+      }
+
+      if (result === "rejected") {
+        await act(() =>
+          calls[0].settle(
+            new ConnectError("Unlink rejected", Code.FailedPrecondition),
+          ),
+        );
+        expect(await within(dialog).findByText("Unlink rejected")).toBeTruthy();
+        expect(submit.disabled).toBe(false);
+        expect(installation.isConnected).toBe(true);
+      } else {
+        await act(() => calls[0].settle());
+        await waitFor(() => expect(installation.isConnected).toBe(false));
+      }
+
+      for (const { queryKey, cachedPages } of affected) {
+        expect(queryClient.getQueryData(queryKey)).toBe(
+          result === "success" ? undefined : cachedPages,
+        );
+      }
+      for (const { queryKey, cachedPages } of unaffected) {
+        expect(queryClient.getQueryData(queryKey)).toBe(cachedPages);
+      }
+    },
+  );
+
   function renderIntegrationPermissionFixture(unlinked = false) {
     const fixture = integrationPermissionFixture(
       createMockTransport(),
