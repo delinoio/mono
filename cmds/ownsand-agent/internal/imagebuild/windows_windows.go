@@ -166,7 +166,11 @@ func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 	if err != nil {
 		return err
 	}
-	defer vm.Close()
+	defer func() {
+		if closeErr := vm.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
+	}()
 	helperVersion, err := vm.WaitReady(ctx, windowsSetupTimeout, setupProgress)
 	if err != nil {
 		return err
@@ -184,7 +188,8 @@ func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 	if err := waitForWindowsShutdown(ctx, logger, code, execErr, vm.WaitExit); err != nil {
 		return err
 	}
-	vm.Close()
+	// WaitExit already confirmed shutdown. Close the handle before sizing the disk.
+	_ = vm.Close()
 	size, err := hcsrt.VHDXSize(disk)
 	if err != nil {
 		return err

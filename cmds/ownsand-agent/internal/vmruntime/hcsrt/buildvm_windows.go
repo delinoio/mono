@@ -49,6 +49,7 @@ type BuildVM struct {
 	stop      chan struct{}
 	console   chan struct{}
 	closeOnce sync.Once
+	closeErr  error
 }
 
 // CheckHost reports whether this process can create Hyper-V VMs.
@@ -163,16 +164,20 @@ func (b *BuildVM) WaitExit(ctx context.Context, timeout time.Duration) error {
 	return nil
 }
 
-// Close terminates the VM, if it still runs, and releases it. It is
-// idempotent.
-func (b *BuildVM) Close() { b.closeOnce.Do(b.close) }
+// Close terminates the VM if it still runs and releases its handle. It
+// returns the same result on each call, with an error if exit is unconfirmed.
+func (b *BuildVM) Close() error {
+	b.closeOnce.Do(func() { b.closeErr = b.close() })
+	return b.closeErr
+}
 
-func (b *BuildVM) close() {
+func (b *BuildVM) close() error {
 	close(b.stop)
+	var termErr, waitErr error
 	if !b.sys.exitConfirmed() {
-		_ = b.sys.terminate()
+		termErr = b.sys.terminate()
 		ctx, cancel := context.WithTimeout(context.Background(), stopSystemTimeout)
-		_ = b.sys.waitExit(ctx)
+		waitErr = b.sys.waitExit(ctx)
 		cancel()
 	}
 	b.sys.close()
@@ -180,6 +185,10 @@ func (b *BuildVM) close() {
 	case <-b.console:
 	case <-time.After(stopTimeout):
 	}
+	if b.sys.exitConfirmed() {
+		return nil
+	}
+	return fmt.Errorf("hcsrt: stop of build VM %q is unconfirmed: %w", b.sys.id, errors.Join(termErr, waitErr))
 }
 
 // copyConsole keeps the first 1 MiB of COM1 output across pipe redials.
