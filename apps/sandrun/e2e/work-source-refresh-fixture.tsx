@@ -45,6 +45,7 @@ function createFixture() {
   const firstRead = deferred<void>();
   const otherRead = deferred<void>();
   let writeStarted = false;
+  let writeStatus: "success" | "error" | null = null;
   let readCount = 0;
   let readReleased = false;
   let firstSignal: AbortSignal | undefined;
@@ -54,8 +55,19 @@ function createFixture() {
     async unary(method, ...args) {
       if (method.name === writeMethod) {
         writeStarted = true;
-        if (await write.promise) {
-          throw new ConnectError("Setup write rejected", Code.InvalidArgument);
+        try {
+          if (await write.promise) {
+            throw new ConnectError(
+              "Setup write rejected",
+              Code.InvalidArgument,
+            );
+          }
+          const response = await mock.unary(method, ...args);
+          writeStatus = "success";
+          return response;
+        } catch (error) {
+          writeStatus = "error";
+          throw error;
         }
       }
       const path = window.location.pathname;
@@ -90,8 +102,7 @@ function createFixture() {
   const fixture = {
     state: () => ({
       writeStarted,
-      writeStatus:
-        queryClient.getMutationCache().getAll()[0]?.state.status ?? null,
+      writeStatus,
       readCount,
       readReleased,
       readAborted: firstSignal?.aborted ?? null,

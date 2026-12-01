@@ -6111,14 +6111,26 @@ describe("API key revocation", () => {
     await expect(screen.getByText("claude-on-laptop · Active")).toBeVisible();
   });
 
-  test("confirming revokes the key and records it in Audit events", async ({
+  test("revoking a key refreshes the already loaded Audit events", async ({
     app,
     browser,
     screen,
   }) => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${ACME}/api-keys`);
+    await app.open(`/orgs/${ACME}/audit`);
+    await browser.evaluate(() => {
+      const now = Date.now();
+      Date.now = () => now;
+      return null;
+    });
+    const events = screen.getByRole("table", "Audit events");
+    const revoked = events
+      .getByRole("row")
+      .filter({ hasText: "API key revoked" });
+    await expect(events).toBeVisible();
+    await expect(revoked).toHaveCount(0);
+    await screen.getByRole("link", "API keys").tap();
     await screen.getByRole("button", "Revoke", { exact: true }).tap();
     const dialog = screen.getByRole("alertdialog", "Revoke claude-on-laptop?");
     await dialog.getByRole("button", "Revoke key").tap();
@@ -6127,8 +6139,13 @@ describe("API key revocation", () => {
 
     await screen.getByRole("link", "Audit events").tap();
     await expect(browser).toHaveURL(`/orgs/${ACME}/audit`);
-    const events = screen.getByRole("table", "Audit events");
-    await expect(events.getByRole("cell", "API key revoked")).toBeVisible();
+    await expect(revoked).toHaveCount(1);
+    await expect(
+      revoked.filter({
+        has: browser.locator(`code[title="${MOCK_IDS.apiKey}"]`),
+      }),
+    ).toBeVisible();
+    await app.screenshot("audit-shows-revoked-key");
   });
 });
 
@@ -6212,7 +6229,7 @@ describe("invitations", () => {
     await expect(screen.getByText(invalidInvitationNotice)).toBeVisible();
   });
 
-  test("keeps a replacement link after a late incomplete invitation response", async ({
+  test("keeps a reopened invitation pending until its original request settles", async ({
     app,
     browser,
     screen,
@@ -6240,6 +6257,16 @@ describe("invitations", () => {
       return null;
     }, followUpSecret);
     await expect(join).toBeEnabled();
+    await join.tap();
+    await expect(screen.getByText(invalidInvitationNotice)).toBeVisible();
+    await browser.evaluate((secret) => {
+      window.location.hash = `secret=${secret}`;
+      return null;
+    }, INVITATION_SECRET);
+    await expect(browser).toHaveURL(invitationPath);
+    await expect(join).toBeDisabled();
+    await expect(screen.getByText(invalidInvitationNotice)).toHaveCount(0);
+    await app.screenshot("reopened-invitation-pending");
     await browser.evaluate(async () => {
       window.dispatchEvent(new Event("sandrun-e2e-release-invitation"));
       // Let the successful response and its cache refresh settle.
@@ -6250,8 +6277,7 @@ describe("invitations", () => {
     await expect(browser).toHaveURL(invitationPath);
     await expect(screen.getByText(recoveryNotice)).toHaveCount(0);
     await expect(join).toBeEnabled();
-    await join.tap();
-    await expect(screen.getByText(invalidInvitationNotice)).toBeVisible();
+    await expect(screen.getByText(invalidInvitationNotice)).toHaveCount(0);
     await screen.getByRole("link", "SandRun", { exact: true }).tap();
     await expect(screen.getByRole("link", "Contoso Member")).toBeVisible();
   });

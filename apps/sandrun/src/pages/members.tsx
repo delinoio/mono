@@ -267,11 +267,6 @@ function Invitations({
     await queryClient.cancelQueries({ queryKey: query.queryKey, exact: true });
     await invalidateServices(queryClient, MemberService);
   };
-  const createInvitation = useMutation(MemberService.method.createInvitation, {
-    onSuccess: () => {
-      void refresh();
-    },
-  });
   const revoke = useMutation(MemberService.method.revokeInvitation, {
     onSuccess: refresh,
   });
@@ -359,10 +354,12 @@ function Invitations({
         description={t("members.invitations.createDialog.description")}
         submitLabel={t("members.invitations.createDialog.submit")}
         onSubmit={async (opening) => {
-          const res = await createInvitation.mutateAsync({
-            organizationId,
-            role: Number(inviteRole) as Role,
-          });
+          const res = await callUnaryMethod(
+            transport,
+            MemberService.method.createInvitation,
+            { organizationId, role: Number(inviteRole) as Role },
+          );
+          void refresh();
           if (!opening.isCurrent()) return;
           setCreating(false);
           setLink(invitationLink(window.location.origin, res.invitationSecret));

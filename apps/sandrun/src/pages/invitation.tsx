@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createConnectQueryKey, useMutation } from "@connectrpc/connect-query";
+import {
+  callUnaryMethod,
+  createConnectQueryKey,
+  useTransport,
+} from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { PasswordInput } from "delino-ui/password-input";
 import { Button } from "delino-ui/button";
@@ -29,25 +33,16 @@ export function InvitationPage({
   const { t } = useI18n();
   const { isCurrentVisit, navigate } = useRouter();
   const queryClient = useQueryClient();
+  const transport = useTransport();
   const [value, setValue] = useState(initialSecret ?? "");
   const [inputError, setInputError] = useState<MessageKey>();
+  const [acceptError, setAcceptError] = useState<unknown>();
   const [showRecovery, setShowRecovery] = useState(false);
   const currentAttempt = useRef(0);
-  const accept = useMutation(MemberService.method.acceptInvitation, {
-    // Joining changes the organization list even if the user has moved on.
-    onSuccess: async () => {
-      await Promise.all([
-        refreshOrganizations(queryClient),
-        queryClient.invalidateQueries({
-          queryKey: createConnectQueryKey({
-            schema: OrganizationService.method.getOrganization,
-            cardinality: undefined,
-          }),
-        }),
-      ]);
-    },
-  });
-  const resetAccept = accept.reset;
+  const pending = useRef(new Set<string>());
+  const [pendingSecrets, setPendingSecrets] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   useEffect(() => {
     const consumeInvitation = () => {
       if (parseRoute(window.location.pathname).id !== RouteId.Invitation) {
@@ -60,8 +55,8 @@ export function InvitationPage({
       currentAttempt.current += 1;
       setValue(secret);
       setInputError(undefined);
+      setAcceptError(undefined);
       setShowRecovery(false);
-      resetAccept();
     };
     window.addEventListener("hashchange", consumeInvitation);
     consumeInvitation();
@@ -69,7 +64,7 @@ export function InvitationPage({
       window.removeEventListener("hashchange", consumeInvitation);
       currentAttempt.current += 1;
     };
-  }, [resetAccept]);
+  }, []);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -78,17 +73,33 @@ export function InvitationPage({
       setInputError("invitation.inputRequired");
       return;
     }
+    if (pending.current.has(secret)) return;
+    pending.current.add(secret);
+    setPendingSecrets(new Set(pending.current));
+    setAcceptError(undefined);
     const attempt = ++currentAttempt.current;
+    // The address can change before React unmounts or hashchange runs.
+    const isCurrentAttempt = () =>
+      attempt === currentAttempt.current &&
+      isCurrentVisit() &&
+      secretFromFragment(window.location.hash) === undefined;
     try {
-      const res = await accept.mutateAsync({ invitationSecret: secret });
-      // The address can change before React unmounts or hashchange runs.
-      if (
-        attempt !== currentAttempt.current ||
-        !isCurrentVisit() ||
-        secretFromFragment(window.location.hash) !== undefined
-      ) {
-        return;
-      }
+      const res = await callUnaryMethod(
+        transport,
+        MemberService.method.acceptInvitation,
+        { invitationSecret: secret },
+      );
+      // Joining changes the organization list even if the user has moved on.
+      await Promise.all([
+        refreshOrganizations(queryClient),
+        queryClient.invalidateQueries({
+          queryKey: createConnectQueryKey({
+            schema: OrganizationService.method.getOrganization,
+            cardinality: undefined,
+          }),
+        }),
+      ]);
+      if (!isCurrentAttempt()) return;
       setValue("");
       const organizationId = res.organization?.organizationId;
       if (!organizationId?.trim()) {
@@ -98,11 +109,15 @@ export function InvitationPage({
       navigate(orgPath(RouteId.Overview, organizationId), {
         replace: true,
       });
-    } catch {
-      // The notice below shows the error.
+    } catch (error) {
+      if (isCurrentAttempt()) setAcceptError(error);
+    } finally {
+      pending.current.delete(secret);
+      if (isCurrentVisit()) setPendingSecrets(new Set(pending.current));
     }
   };
 
+  const currentSecret = secretFromInput(value);
   return (
     <>
       <TopBar />
@@ -126,15 +141,21 @@ export function InvitationPage({
                 currentAttempt.current += 1;
                 setValue(v);
                 setInputError(undefined);
-                resetAccept();
+                setAcceptError(undefined);
               }}
               error={inputError && t(inputError)}
               autoFocus
               autoComplete="off"
             />
-            {accept.error ? <ErrorNotice error={accept.error} /> : null}
+            {acceptError ? <ErrorNotice error={acceptError} /> : null}
             <div className="actions">
-              <Button type="submit" disabled={accept.isPending}>
+              <Button
+                type="submit"
+                disabled={
+                  currentSecret !== undefined &&
+                  pendingSecrets.has(currentSecret)
+                }
+              >
                 {t("invitation.join")}
               </Button>
             </div>
