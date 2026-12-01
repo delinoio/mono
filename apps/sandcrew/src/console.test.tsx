@@ -33,9 +33,11 @@ import {
 } from "@delino/sandcrew-protos/v1/organization_pb";
 import {
   GetAgentOptionsResponseSchema,
+  SessionSchema,
   SessionService,
   TranscriptEventSchema,
   WatchSessionResponseSchema,
+  WatchSessionsResponseSchema,
   type GetSessionResponse,
   type ListSessionsRequest,
   type ListSessionsResponse,
@@ -372,6 +374,140 @@ describe("session list", () => {
     ).toBeTruthy();
   });
 
+  test.each([
+    "missing",
+    "listed",
+    "another owner",
+    "deleted",
+    "cached",
+    "failed",
+  ] as const)(
+    "reconciles a %s session received during the first list fetch",
+    async (scenario) => {
+      const base = createMockTransport();
+      const initialSnapshot = holdResponse();
+      const releaseSnapshot = holdResponse();
+      const publishChanges = holdResponse();
+      const changesDelivered = holdResponse();
+      const queryClient = testQueryClient();
+      const created = create(SessionSchema, {
+        sessionId: "new-session",
+        organizationId: ACME,
+        ownerUserId: scenario === "another owner" ? "another-user" : MOCK_USER,
+        label: "Created during the first fetch",
+        vendor: AgentVendor.CLAUDE_CODE,
+        state: SessionState.QUEUED,
+      });
+      let listRequests = 0;
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...args) {
+          if (method.name !== "ListSessions")
+            return base.unary(method, ...args);
+          const request = ++listRequests;
+          const response = await base.unary(method, ...args);
+          const page = response.message as ListSessionsResponse;
+          if (request === 1) initialSnapshot.resolve();
+          if (request <= 2) await releaseSnapshot.promise;
+          if (request === 2 && scenario === "failed") {
+            throw new ConnectError(
+              "sessions are unavailable",
+              Code.Unavailable,
+            );
+          }
+          if (request > 2 || (request === 2 && scenario === "listed")) {
+            page.sessions.unshift(
+              request === 2 ? { ...created, label: "Stale title" } : created,
+            );
+          }
+          return response;
+        },
+        async stream(method, ...args) {
+          const response = await base.stream(method, ...args);
+          if (method.name !== "WatchSessions") return response;
+          return {
+            ...response,
+            message: (async function* () {
+              await initialSnapshot.promise;
+              for await (const keepalive of response.message) {
+                yield keepalive;
+                await publishChanges.promise;
+                yield create(WatchSessionsResponseSchema, {
+                  event: { case: "session", value: created },
+                }) as unknown as typeof keepalive;
+                if (scenario === "deleted") {
+                  yield create(WatchSessionsResponseSchema, {
+                    event: {
+                      case: "sessionDeleted",
+                      value: { sessionId: created.sessionId },
+                    },
+                  }) as unknown as typeof keepalive;
+                }
+                changesDelivered.resolve();
+              }
+            })(),
+          };
+        },
+      };
+      const queryKey = createConnectQueryKey({
+        schema: SessionService.method.listSessions,
+        input: { organizationId: ACME },
+        transport,
+        cardinality: "infinite",
+      });
+      const waitForIdle = () =>
+        waitFor(() =>
+          expect(
+            queryClient.getQueryCache().find({ queryKey, exact: false })?.state
+              .fetchStatus,
+          ).toBe("idle"),
+        );
+      try {
+        renderConsole(`/orgs/${ACME}/sessions`, { transport, queryClient });
+        await waitFor(() => expect(listRequests).toBe(2));
+        if (scenario === "cached") {
+          await act(async () => releaseSnapshot.resolve());
+          await screen.findByRole("list", { name: "Sessions" });
+          await waitForIdle();
+        }
+        await act(async () => {
+          publishChanges.resolve();
+          await changesDelivered.promise;
+        });
+        expect(listRequests).toBe(scenario === "cached" ? 3 : 2);
+        await act(async () => releaseSnapshot.resolve());
+        if (scenario === "failed") {
+          const retry = await screen.findByRole("button", {
+            name: "Try again",
+          });
+          expect(listRequests).toBe(2);
+          await click(retry);
+        }
+        const list = await screen.findByRole("list", { name: "Sessions" });
+        await waitForIdle();
+
+        const needsAnotherRequest =
+          scenario === "missing" ||
+          scenario === "cached" ||
+          scenario === "failed";
+        expect(listRequests).toBe(needsAnotherRequest ? 3 : 2);
+        if (needsAnotherRequest || scenario === "listed") {
+          expect(within(list).getAllByRole("link")[0]?.textContent).toBe(
+            created.label,
+          );
+        } else {
+          expect(
+            within(list).queryByRole("link", { name: created.label }),
+          ).toBeNull();
+        }
+      } finally {
+        initialSnapshot.resolve();
+        releaseSnapshot.resolve();
+        publishChanges.resolve();
+      }
+    },
+  );
+
   test("keeps a streamed deletion from the first page while loading another page", async () => {
     const base = createMockTransport({ singleRowListPages: true });
     const client = createClient(SessionService, base);
@@ -523,6 +659,16 @@ describe("session list", () => {
             await held;
             for await (const message of response.message) {
               yield message;
+              yield create(WatchSessionsResponseSchema, {
+                event: {
+                  case: "session",
+                  value: {
+                    sessionId: "unseen-session",
+                    organizationId: ACME,
+                    ownerUserId: MOCK_USER,
+                  },
+                },
+              }) as unknown as typeof message;
               registered = true;
             }
           })(),

@@ -138,6 +138,7 @@ enum SessionRefreshFixture {
   SnapshotFirst = "snapshot-first",
   WatchFirst = "watch-first",
   CachedList = "cached-list",
+  CreationDuringFirstList = "creation-during-first-list",
 }
 
 enum ChatActionFixture {
@@ -1746,7 +1747,7 @@ export function createMockTransport(
         }
         return { session };
       },
-      async listSessions(req) {
+      async listSessions(req, { signal }) {
         await respond();
         orgFor(req.organizationId);
         if (failSessionList) {
@@ -1773,6 +1774,39 @@ export function createMockTransport(
         const { rows, nextPageToken } = listPage(list, req);
         let snapshot = rows.map(visibleSession);
         const fixture = options.sessionRefreshFixture?.();
+        if (
+          !usedSessionRefreshFixture &&
+          fixture === SessionRefreshFixture.CreationDuringFirstList &&
+          req.organizationId === MOCK_IDS.acme
+        ) {
+          if (sessionListeners.size === 0) {
+            captureListSnapshot();
+            // The first keepalive cancels this request and starts another.
+            if (!signal.aborted) {
+              await new Promise<void>((resolve) =>
+                signal.addEventListener("abort", () => resolve(), {
+                  once: true,
+                }),
+              );
+            }
+          } else {
+            usedSessionRefreshFixture = true;
+            publishSession(
+              addSession({
+                sessionId: uuidV7(),
+                organizationId: req.organizationId,
+                ownerUserId: MOCK_USER,
+                label: "Created during the first fetch",
+                vendor: AgentVendor.CLAUDE_CODE,
+                state: SessionState.QUEUED,
+                createdAt: timestampFromMs(now()),
+                startedAt: undefined,
+              }),
+            );
+            // Deliver the watch event before returning this earlier snapshot.
+            await delay(0);
+          }
+        }
         if (
           !usedSessionRefreshFixture &&
           req.organizationId === MOCK_IDS.acme &&
@@ -2073,6 +2107,13 @@ export function createMockTransport(
           throw new ConnectError("session watch failed", error);
         }
         const fixture = options.sessionRefreshFixture?.();
+        if (
+          fixture === SessionRefreshFixture.CreationDuringFirstList &&
+          req.organizationId === MOCK_IDS.acme
+        ) {
+          await listSnapshotCaptured;
+          if (ctx.signal.aborted) return;
+        }
         if (
           !usedSessionRefreshFixture &&
           req.organizationId === MOCK_IDS.acme &&

@@ -699,6 +699,31 @@ describe("session list", () => {
     await app.screenshot("list-registration-cached-filter");
   });
 
+  test("shows a live creation missed by the first list response", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, "/");
+    await browser.evaluate(() => {
+      sessionStorage.setItem(
+        "sandcrew.mock-session-refresh",
+        "creation-during-first-list",
+      );
+      return null;
+    });
+    await app.open(`/orgs/${ACME}/sessions`);
+
+    const list = screen.getByRole("list", "Sessions");
+    await expect(
+      list.getByRole("link", "Created during the first fetch"),
+    ).toHaveCount(1);
+    await expect(
+      list.getByRole("link", "Fix the flaky upload test"),
+    ).toBeVisible();
+    await app.screenshot("live-creation-after-first-list");
+  });
+
   test("reconciles a deletion missed on reconnect", async ({
     app,
     browser,
