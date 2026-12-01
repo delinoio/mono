@@ -929,6 +929,8 @@ export interface MockTransportOptions {
     runners?: readonly MessageInitShape<typeof RunnerSchema>[];
     devSessions?: readonly MessageInitShape<typeof DevSessionSchema>[];
   }[];
+  /** Gives a fixture access to each organization's backing request records. */
+  onSeededRequests?: (organizationId: string, requests: Request[]) => void;
   /** Adds personal API keys for fixture members. */
   apiKeyFixtures?: readonly (MessageInitShape<typeof ApiKeySchema> & {
     organizationId: string;
@@ -986,6 +988,11 @@ export function createMockTransport(
         create(DevSessionSchema, { ...s, organizationId }),
       ),
     );
+  }
+  if (options.onSeededRequests !== undefined) {
+    for (const [organizationId, org] of orgs) {
+      options.onSeededRequests(organizationId, org.requests);
+    }
   }
   for (const { userId, ...key } of options.apiKeyFixtures ?? []) {
     const org = orgs.get(key.organizationId);

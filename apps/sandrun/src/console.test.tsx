@@ -6781,7 +6781,7 @@ describe("work", () => {
     test.each(["running", "ended", "requeued"] as const)(
       "retires the rejected queue attempt while refreshing a %s request",
       async (outcome) => {
-        const fixture = requestCancellationFixture(createMockTransport());
+        const fixture = requestCancellationFixture(createMockTransport);
         renderConsole(requestPage, { transport: fixture.transport });
 
         await submitCancellation();
@@ -6811,7 +6811,7 @@ describe("work", () => {
     );
 
     test("keeps the stale action hidden when refresh fails, including after returning to Requests", async () => {
-      const fixture = requestCancellationFixture(createMockTransport());
+      const fixture = requestCancellationFixture(createMockTransport);
       renderConsole(requestPage, { transport: fixture.transport });
       await submitCancellation();
       await act(async () => {
@@ -6834,7 +6834,7 @@ describe("work", () => {
     });
 
     test("refreshes after a late rejection and preserves the next confirmation", async () => {
-      const fixture = requestCancellationFixture(createMockTransport());
+      const fixture = requestCancellationFixture(createMockTransport);
       renderConsole(requestPage, { transport: fixture.transport });
       const first = await submitCancellation();
       await click(first.getByRole("button", { name: "Cancel" }));
@@ -6856,7 +6856,7 @@ describe("work", () => {
     });
 
     test("allows a retry after Unavailable and refreshes after success", async () => {
-      const fixture = requestCancellationFixture(createMockTransport());
+      const fixture = requestCancellationFixture(createMockTransport);
       renderConsole(requestPage, { transport: fixture.transport });
       const confirmation = await submitCancellation();
       await act(async () => fixture.completeCancellation("unavailable"));
