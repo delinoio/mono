@@ -112,60 +112,71 @@ const VENDOR_GUEST_OSES: Readonly<
 };
 
 // Keep these checks in sync with ValidWorkspacePath in the control plane.
-function workspacePathError(
+export function workspacePathIssue(
   guestOs: GuestOs,
   path: string,
-  t: Translate,
-): string | undefined {
+): Parameters<Translate> | undefined {
   if (path.trim() === "") {
-    return t("profiles.form.workspacePath.required");
+    return ["profiles.form.workspacePath.required"];
   }
   if (
     path.length > MAX_WORKSPACE_PATH_BYTES ||
     utf8.encode(path).length > MAX_WORKSPACE_PATH_BYTES
   ) {
-    return t("profiles.form.workspacePath.tooLong");
+    return ["profiles.form.workspacePath.tooLong"];
   }
   if (WORKSPACE_PATH_INVALID_CHARACTER.test(path)) {
-    return t("profiles.form.workspacePath.invalidCharacter");
+    return ["profiles.form.workspacePath.invalidCharacter"];
   }
 
   const windows = guestOs === GuestOs.WINDOWS;
   if (windows) {
     if (!WINDOWS_DRIVE_ROOT.test(path)) {
-      return t("profiles.form.workspacePath.windowsAbsolute", {
-        example: "C:\\work",
-      });
+      return [
+        "profiles.form.workspacePath.windowsAbsolute",
+        {
+          example: "C:\\work",
+        },
+      ];
     }
   } else if (
     (guestOs !== GuestOs.LINUX && guestOs !== GuestOs.MACOS) ||
     !path.startsWith("/")
   ) {
-    return t("profiles.form.workspacePath.absolute", {
-      example: "/home/dev/work",
-    });
+    return [
+      "profiles.form.workspacePath.absolute",
+      {
+        example: "/home/dev/work",
+      },
+    ];
   }
 
   const components = path.slice(windows ? 3 : 1).split(windows ? "\\" : "/");
   for (const component of components) {
     if (component === "" || component === "." || component === "..") {
-      return t("profiles.form.workspacePath.components");
+      return ["profiles.form.workspacePath.components"];
     }
     if (!windows) continue;
     if (WINDOWS_PATH_INVALID_CHARACTER.test(component)) {
-      return t("profiles.form.workspacePath.windowsCharacters", {
-        characters: '/ : * ? " < > |',
-      });
+      return [
+        "profiles.form.workspacePath.windowsCharacters",
+        {
+          characters: '/ : * ? " < > |',
+        },
+      ];
     }
     if (component.endsWith(".") || component.endsWith(" ")) {
-      return t("profiles.form.workspacePath.windowsTrailing");
+      return ["profiles.form.workspacePath.windowsTrailing"];
     }
     // Windows reserves device names even before extensions and ASCII spaces.
     const base = component.split(".", 1)[0]!.replace(/ +$/, "").toUpperCase();
     if (WINDOWS_DEVICE_NAME.test(base)) {
-      return t("profiles.form.workspacePath.windowsDeviceName", {
-        examples: "NUL, AUX, COM1",
-      });
+      return [
+        "profiles.form.workspacePath.windowsDeviceName",
+        {
+          examples: "NUL, AUX, COM1",
+        },
+      ];
     }
   }
   return undefined;
@@ -217,8 +228,8 @@ export function profileErrors(
     errors.agentIntegrationId = t("profiles.form.integrationRequired");
   }
   if (values.workloadKind === WorkloadKind.DEV_SESSION) {
-    const error = workspacePathError(values.guestOs, values.workspacePath, t);
-    if (error !== undefined) errors.workspacePath = error;
+    const issue = workspacePathIssue(values.guestOs, values.workspacePath);
+    if (issue !== undefined) errors.workspacePath = t(...issue);
   }
   if (codex && guestOses?.length === 0) {
     errors.guestOs = t(CODEX_GUEST_OS_UNAVAILABLE);

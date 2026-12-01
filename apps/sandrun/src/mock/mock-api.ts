@@ -117,6 +117,7 @@ import {
   MAX_QUEUE_WAIT_MS,
   MAX_TTL_MS,
   MAX_VCPU_COUNT,
+  workspacePathIssue,
 } from "../forms.ts";
 import {
   AGENT_INTEGRATION_NAME_LIMIT,
@@ -331,6 +332,7 @@ function seed(
   runnerProfileCount: number,
   agentIntegrationPageSize: number | undefined,
   fillAcmeRoster: boolean,
+  acmeDevWorkspacePath: string,
 ) {
   const orgs = new Map<string, OrgState>();
   const devicePools = new Map<string, DeviceCapacity[]>();
@@ -467,7 +469,7 @@ function seed(
       runnerProfileId: MOCK_IDS.devProfile,
       name: "windows-dev",
       workloadKind: WorkloadKind.DEV_SESSION,
-      workspacePath: "C:\\work",
+      workspacePath: acmeDevWorkspacePath,
       guestOs: GuestOs.WINDOWS,
       source: {
         case: "ownsandTemplateId",
@@ -912,6 +914,8 @@ export interface MockTransportOptions {
   userId?: string;
   /** The Acme runner profile count. Larger lists put linux-build last. */
   runnerProfileCount?: number;
+  /** Seeds the Acme dev profile path directly, including paths from older profiles. */
+  acmeDevWorkspacePath?: string;
   /** Fail the first Acme roster continuation for retry tests. Default: true. */
   failFirstAcmeMemberContinuation?: boolean;
   /**
@@ -965,6 +969,7 @@ export function createMockTransport(
     options.runnerProfileCount ?? 3,
     options.agentIntegrationPageSize,
     options.fillAcmeRoster ?? true,
+    options.acmeDevWorkspacePath ?? "C:\\work",
   );
   for (const {
     organizationId,
@@ -1936,7 +1941,13 @@ export function createMockTransport(
         const input = req.profile;
         if (input === undefined)
           throw new ConnectError("profile is required", Code.InvalidArgument);
-        const source = validateProfile(input);
+        const priority =
+          input.priority === Priority.UNSPECIFIED
+            ? input.workloadKind === WorkloadKind.GITHUB_JOB
+              ? Priority.HIGH
+              : Priority.NORMAL
+            : input.priority;
+        const source = validateProfile({ ...input, priority });
         if (org.profiles.some((p) => p.name === input.name))
           throw new ConnectError(
             "a runner profile with this name exists",
@@ -1948,12 +1959,7 @@ export function createMockTransport(
           ...input,
           source,
           runnerProfileId: uuidV7(),
-          priority:
-            input.priority === Priority.UNSPECIFIED
-              ? input.workloadKind === WorkloadKind.GITHUB_JOB
-                ? Priority.HIGH
-                : Priority.NORMAL
-              : input.priority,
+          priority,
           createTime: ts(),
           updateTime: ts(),
         });
@@ -2017,7 +2023,9 @@ export function createMockTransport(
               next.guestOs = input.guestOs;
               break;
             case "source":
-              next.source = input.source;
+            case "base_image":
+            case "ownsand_template_id":
+              // Validate and apply the source paths together below.
               break;
             case "resources":
               next.resources = input.resources;
@@ -2050,12 +2058,6 @@ export function createMockTransport(
               next.maxTtl = input.maxTtl;
               break;
             case "priority":
-              // Like the server: an update requires a concrete priority.
-              if (input.priority === Priority.UNSPECIFIED)
-                throw new ConnectError(
-                  "invalid priority: must be HIGH, NORMAL or LOW",
-                  Code.InvalidArgument,
-                );
               next.priority = input.priority;
               break;
             case "max_queue_wait":
@@ -2071,6 +2073,21 @@ export function createMockTransport(
               );
           }
         }
+        const updateBaseImage = paths.includes("base_image");
+        const updateTemplate = paths.includes("ownsand_template_id");
+        if (
+          (updateBaseImage || updateTemplate) &&
+          !(
+            (updateBaseImage && input.source.case === "baseImage") ||
+            (updateTemplate && input.source.case === "ownsandTemplateId")
+          )
+        )
+          throw new ConnectError(
+            "invalid update_mask: source must select a named oneof member",
+            Code.InvalidArgument,
+          );
+        if (updateBaseImage || updateTemplate || paths.includes("source"))
+          next.source = input.source;
         next.source = validateProfile(next);
         if (
           org.profiles.some(
@@ -2625,6 +2642,13 @@ function validateProfile(p: RunnerProfile): RunnerProfile["source"] {
   if (p.workloadKind !== WorkloadKind.DEV_SESSION && p.workspacePath !== "")
     fail("workspace_path is only for DEV_SESSION");
   if (p.guestOs === GuestOs.UNSPECIFIED) fail("guest_os is required");
+  if (
+    p.workloadKind === WorkloadKind.DEV_SESSION &&
+    workspacePathIssue(p.guestOs, p.workspacePath) !== undefined
+  )
+    fail("invalid workspace_path: must be a valid absolute path for guest_os");
+  if (![Priority.HIGH, Priority.NORMAL, Priority.LOW].includes(p.priority))
+    fail("invalid priority: must be HIGH, NORMAL or LOW");
   let source = p.source;
   if (source.case === "baseImage" && source.value !== p.guestOs)
     fail("the base image must be of guest_os");

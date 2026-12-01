@@ -5464,19 +5464,14 @@ describe("runner profiles", () => {
   test.each(["entered", "legacy"] as const)(
     "replaces a %s reserved Windows workspace path in one edit",
     async (origin) => {
-      const mock = createMockTransport();
       const invalid = "C:\\work\\nUl.tar.gz";
+      const mock = createMockTransport({
+        acmeDevWorkspacePath: origin === "legacy" ? invalid : undefined,
+      });
       const target = {
         organizationId: MOCK_IDS.acme,
         runnerProfileId: MOCK_IDS.devProfile,
       };
-      if (origin === "legacy") {
-        await createClient(RunnerProfileService, mock).updateRunnerProfile({
-          ...target,
-          profile: { workspacePath: invalid },
-          updateMask: { paths: ["workspace_path"] },
-        });
-      }
       const updates: UpdateRunnerProfileRequest[] = [];
       renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
         transport: {

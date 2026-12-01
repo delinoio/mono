@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from "@connectrpc/connect";
-import { GuestOs } from "@delino/sandrun-protos/v1/common_pb";
+import { GuestOs, Priority } from "@delino/sandrun-protos/v1/common_pb";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
@@ -18,7 +18,7 @@ describe("mock runner profile update masks", () => {
       unchangedProfile: true,
       unchangedAudit: true,
     };
-    await expect(browser.locator("output")).toHaveText(
+    await expect(browser.locator("#masks")).toHaveText(
       JSON.stringify({
         omitted: rejection,
         empty: rejection,
@@ -28,6 +28,36 @@ describe("mock runner profile update masks", () => {
         addedOneUpdateEvent: true,
       }),
     );
+  });
+
+  test("repairs a seeded legacy profile and audits only the valid update", async ({
+    app,
+    browser,
+  }) => {
+    await app.open("/runner-profile-update-mask-fixture.html");
+
+    await expect(browser.locator("#validation")).toHaveText(
+      JSON.stringify({
+        seededLegacyPath: "C:\\work\\nul.txt",
+        relativePath: Code.InvalidArgument,
+        unknownPriority: Code.InvalidArgument,
+        mismatchedSource: Code.InvalidArgument,
+        profileUnchanged: true,
+        auditUnchanged: true,
+        saved: {
+          workspacePath: "C:\\projects",
+          guestOs: GuestOs.WINDOWS,
+          priority: Priority.LOW,
+          source: {
+            case: "ownsandTemplateId",
+            value: "0193a000-0000-7000-8000-0000000000ca",
+          },
+        },
+        responseMatchesStored: true,
+        addedOneUpdateEvent: true,
+      }),
+    );
+    await app.screenshot("mock-runner-profile-validation");
   });
 });
 

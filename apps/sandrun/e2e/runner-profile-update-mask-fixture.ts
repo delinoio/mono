@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { equals } from "@bufbuild/protobuf";
+import { equals, type MessageInitShape } from "@bufbuild/protobuf";
 import { ConnectError, createClient } from "@connectrpc/connect";
 import {
   AuditAction,
@@ -7,8 +7,10 @@ import {
   AuditTargetKind,
   ListAuditEventsResponseSchema,
 } from "@delino/sandrun-protos/v1/audit_pb";
+import { Priority } from "@delino/sandrun-protos/v1/common_pb";
 import {
   GetRunnerProfileResponseSchema,
+  RunnerProfileSchema,
   RunnerProfileService,
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { createMockTransport, MOCK_IDS } from "../src/mock/mock-api.ts";
@@ -78,7 +80,96 @@ async function checkRunnerProfileUpdateMasks() {
   };
 }
 
+async function checkRunnerProfileValidation() {
+  const legacyPath = "C:\\work\\nul.txt";
+  const validPath = "C:\\projects";
+  const transport = createMockTransport({ acmeDevWorkspacePath: legacyPath });
+  const profiles = createClient(RunnerProfileService, transport);
+  const audit = createClient(AuditService, transport);
+  const org = { organizationId: MOCK_IDS.acme };
+  const id = { ...org, runnerProfileId: MOCK_IDS.devProfile };
+  const read = () => profiles.getRunnerProfile(id);
+  const readAudit = () => audit.listAuditEvents(org);
+  const before = structuredClone(await read());
+  const auditBefore = structuredClone(await readAudit());
+  const template = {
+    case: "ownsandTemplateId",
+    value: "0193a000-0000-7000-8000-0000000000ca",
+  } as const;
+  const workspacePath = { workspacePath: validPath };
+
+  async function tryUpdate(
+    profile: MessageInitShape<typeof RunnerProfileSchema>,
+    paths: string[],
+  ) {
+    return profiles
+      .updateRunnerProfile({ ...id, profile, updateMask: { paths } })
+      .then(
+        () => null,
+        (error: unknown) => ConnectError.from(error).code,
+      );
+  }
+
+  const relativePath = await tryUpdate({ workspacePath: "work" }, [
+    "workspace_path",
+  ]);
+  const unknownPriority = await tryUpdate(
+    { ...workspacePath, priority: 99 as Priority },
+    ["workspace_path", "priority"],
+  );
+  const mismatchedSource = await tryUpdate(
+    { ...workspacePath, source: template },
+    ["workspace_path", "source", "base_image"],
+  );
+  const profileUnchanged = equals(
+    GetRunnerProfileResponseSchema,
+    await read(),
+    before,
+  );
+  const auditUnchanged = equals(
+    ListAuditEventsResponseSchema,
+    await readAudit(),
+    auditBefore,
+  );
+
+  const { profile } = await profiles.updateRunnerProfile({
+    ...id,
+    profile: { ...workspacePath, priority: Priority.LOW, source: template },
+    updateMask: {
+      paths: ["workspace_path", "priority", "ownsand_template_id", "source"],
+    },
+  });
+  const saved = await read();
+  const after = await readAudit();
+  const [updated, ...events] = after.events;
+
+  return {
+    seededLegacyPath: before.profile?.workspacePath,
+    relativePath,
+    unknownPriority,
+    mismatchedSource,
+    profileUnchanged,
+    auditUnchanged,
+    saved: {
+      workspacePath: saved.profile?.workspacePath,
+      guestOs: saved.profile?.guestOs,
+      priority: saved.profile?.priority,
+      source: saved.profile?.source,
+    },
+    responseMatchesStored: equals(
+      GetRunnerProfileResponseSchema,
+      { ...saved, profile },
+      saved,
+    ),
+    addedOneUpdateEvent:
+      updated?.action === AuditAction.RUNNER_PROFILE_UPDATED &&
+      updated.targetId === id.runnerProfileId &&
+      equals(ListAuditEventsResponseSchema, { ...after, events }, auditBefore),
+  };
+}
+
 const output = document.createElement("output");
+output.id = "masks";
 document.body.append(output);
 void checkRunnerProfileUpdateMasks().then(
   (result) => {
@@ -86,5 +177,17 @@ void checkRunnerProfileUpdateMasks().then(
   },
   () => {
     output.textContent = "Runner profile update mask fixture failed";
+  },
+);
+
+const validation = document.createElement("output");
+validation.id = "validation";
+document.body.append(validation);
+void checkRunnerProfileValidation().then(
+  (result) => {
+    validation.textContent = JSON.stringify(result);
+  },
+  () => {
+    validation.textContent = "Runner profile validation fixture failed";
   },
 );
