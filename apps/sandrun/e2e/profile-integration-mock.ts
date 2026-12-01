@@ -104,7 +104,9 @@ import {
 import {
   linkedSetupTransport,
   SETUP_GUIDANCE_FIXTURE,
+  SetupGitHubRefresh,
   setupWithGitHubInstallations,
+  setupWithGitHubRefresh,
   setupWithLinkRefresh,
 } from "./setup-guidance-fixture.ts";
 
@@ -509,6 +511,16 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
   }
 
   switch (setup) {
+    case SetupGitHubRefresh.Empty:
+    case SetupGitHubRefresh.Active:
+    case SetupGitHubRefresh.Agent: {
+      const { transport, ...fixture } = setupWithGitHubRefresh(
+        createSettingsMock(options),
+        setup,
+      );
+      window.sandrunSetupGitHubRefreshFixture = fixture;
+      return transport;
+    }
     case "link-refresh": {
       const { transport, ...fixture } = setupWithLinkRefresh(
         createSettingsMock(options),

@@ -101,7 +101,7 @@ const listGitHubInstallations = GitHubService.method.listGitHubInstallations;
 
 function useActiveGitHubInstallation(organizationId: string) {
   const transport = useTransport();
-  return useReactQuery({
+  const { data, isError } = useReactQuery({
     queryKey: [
       ...createConnectQueryKey({
         schema: listGitHubInstallations,
@@ -126,7 +126,8 @@ function useActiveGitHubInstallation(organizationId: string) {
       }
       return false;
     },
-  }).data;
+  });
+  return isError ? undefined : data;
 }
 
 function useSetupGuidance(organizationId: string) {

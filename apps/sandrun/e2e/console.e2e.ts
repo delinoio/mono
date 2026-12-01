@@ -66,7 +66,10 @@ import {
   ORGANIZATION_SWITCHER_FIXTURE,
 } from "./organization-switcher-fixture.ts";
 import { HOLD_SETTINGS_UPDATE } from "./settings-mock.ts";
-import { SETUP_GUIDANCE_FIXTURE } from "./setup-guidance-fixture.ts";
+import {
+  SETUP_GUIDANCE_FIXTURE,
+  SetupGitHubRefresh,
+} from "./setup-guidance-fixture.ts";
 
 import {
   editProfile,
@@ -2165,6 +2168,78 @@ describe("setup with inactive GitHub installations", () => {
           .filter({ hasText: "github-second-page · Deleted" });
         await expect(deleted.getByRole("button", "Unlink")).toBeVisible();
         await app.screenshot("setup-inactive-github-integrations");
+      }
+    });
+  }
+});
+
+describe("setup after a GitHub scan fails to refresh", () => {
+  for (const mode of Object.values(SetupGitHubRefresh)) {
+    test(`uses current work-source evidence for ${mode}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      await browser.evaluate(
+        ({ key, mode }) => {
+          sessionStorage.setItem(key, mode);
+          return null;
+        },
+        { key: SETUP_GUIDANCE_FIXTURE, mode },
+      );
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await app.open(`/orgs/${ACME}`);
+
+      const checklist = screen.getByRole("region", "Set up SandRun");
+      const action =
+        mode === SetupGitHubRefresh.Empty
+          ? "Connect GitHub or create an agent integration"
+          : "Create a runner profile";
+      await expect(checklist.getByRole("link", action)).toBeVisible();
+      await app.screenshot(`setup-${mode}-before`);
+
+      await browser.evaluate(() => {
+        window.sandrunSetupGitHubRefreshFixture!.refresh(true);
+        return null;
+      });
+      await expect
+        .poll(() =>
+          browser.evaluate(() =>
+            window.sandrunSetupGitHubRefreshFixture!.failedScans(),
+          ),
+        )
+        .toBeGreaterThan(0);
+      if (mode === SetupGitHubRefresh.Agent) {
+        await expect(checklist.getByRole("link", action)).toBeVisible();
+      } else {
+        await expect(checklist).toBeHidden();
+      }
+      await app.screenshot(`setup-${mode}-failed-overview`);
+
+      await screen.getByRole("link", "Runners").tap();
+      const emptyAction = screen.getByRole("link", action);
+      if (mode === SetupGitHubRefresh.Agent) {
+        await expect(emptyAction).toBeVisible();
+      } else {
+        await expect(
+          screen.getByText("Runners start for waiting requests", {
+            exact: false,
+          }),
+        ).toBeVisible();
+        await expect(emptyAction).toBeHidden();
+      }
+      await app.screenshot(`setup-${mode}-failed-runners`);
+
+      if (mode !== SetupGitHubRefresh.Agent) {
+        await browser.evaluate(() => {
+          window.sandrunSetupGitHubRefreshFixture!.refresh(false);
+          return null;
+        });
+        await expect(emptyAction).toBeVisible();
+        await screen.getByRole("link", "Overview").tap();
+        await expect(checklist.getByRole("link", action)).toBeVisible();
+        await app.screenshot(`setup-${mode}-recovered`);
       }
     });
   }
