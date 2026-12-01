@@ -24,6 +24,7 @@ const params = new URLSearchParams(window.location.search);
 const action = params.get("action");
 const failure = params.get("failure");
 const delay = params.get("delay") === "true";
+const outcomes = params.get("outcomes")?.split(",");
 
 async function start() {
   const mock = createMockTransport({ failFirstAcmeMemberContinuation: false });
@@ -40,18 +41,27 @@ async function start() {
     async unary(method, ...args) {
       if (method.name !== action) return mock.unary(method, ...args);
       document.body.dataset.actionRequests = String(++actionRequests);
-      if (delay) {
-        if (actionRequests > 1) return mock.unary(method, ...args);
+      const outcome =
+        outcomes?.[actionRequests - 1] ??
+        (delay && actionRequests > 1 ? "success" : failure);
+      if (
+        (delay && actionRequests === 1) ||
+        outcome === "held-success" ||
+        outcome === "held-session"
+      ) {
         await new Promise<void>((resolve) => {
           window.addEventListener("release-direct-action", () => resolve(), {
             once: true,
           });
         });
       }
+      if (outcome === "success" || outcome === "held-success") {
+        return mock.unary(method, ...args);
+      }
       document.body.dataset.actionRejected = "true";
       throw new ConnectError(
         "Fixture direct action failure",
-        failure === "permission" ? Code.PermissionDenied : Code.Unauthenticated,
+        outcome === "permission" ? Code.PermissionDenied : Code.Unauthenticated,
       );
     },
   };

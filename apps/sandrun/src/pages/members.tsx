@@ -55,7 +55,7 @@ export function MembersPage() {
   const { organizationId, role } = useOrg();
   const { userId } = useAuth();
   const { navigate } = useRouter();
-  const { signInError, reportActionError } = useActionSignInNotice();
+  const { signInError, startAction } = useActionSignInNotice();
   const queryClient = useQueryClient();
   const transport = useTransport();
   const refresh = () =>
@@ -146,15 +146,17 @@ export function MembersPage() {
                       value={String(m.role)}
                       onValueChange={async (v) => {
                         if (v === null || Number(v) === m.role) return;
+                        const action = startAction();
                         try {
                           await updateRole.mutateAsync({
                             organizationId,
                             userId: m.userId,
                             role: Number(v) as Role,
                           });
+                          action.reportSuccess();
                           toast.success(t("members.roleChanged"));
                         } catch (error) {
-                          reportActionError(error);
+                          action.reportError(error);
                         }
                       }}
                     >
@@ -185,7 +187,7 @@ export function MembersPage() {
         </ul>
       </MemberListStatus>
       {can(role, Permission.ManageInvitations) ? (
-        <Invitations reportActionError={reportActionError} />
+        <Invitations startAction={startAction} />
       ) : null}
       <ConfirmDialog
         open={removingUserId !== undefined && !removalInvalid}
@@ -236,9 +238,9 @@ export function MembersPage() {
 }
 
 function Invitations({
-  reportActionError,
+  startAction,
 }: {
-  reportActionError: (error: unknown) => void;
+  startAction: ReturnType<typeof useActionSignInNotice>["startAction"];
 }) {
   const { lang, t, rich } = useI18n();
   const { organizationId } = useOrg();
@@ -317,14 +319,16 @@ function Invitations({
                     size={ButtonSize.Small}
                     pendingAnnouncement={t("common.loading")}
                     onClick={async () => {
+                      const action = startAction();
                       try {
                         await revoke.mutateAsync({
                           organizationId,
                           invitationId: i.invitationId,
                         });
+                        action.reportSuccess();
                         toast.success(t("members.invitations.revoked"));
                       } catch (error) {
-                        reportActionError(error);
+                        action.reportError(error);
                         if (
                           error instanceof ConnectError &&
                           error.code === Code.FailedPrecondition
