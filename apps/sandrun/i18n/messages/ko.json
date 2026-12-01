@@ -586,6 +586,7 @@
   "integrations.agent.dialog.vendor": "공급업체",
   "integrations.agent.dialog.vendorValue": "공급업체: {vendor}",
   "integrations.agent.dialog.replaceHint": "{state}. 교체하려면 새 값을 입력하세요.",
+  "integrations.agent.dialog.reenterCredential": "저장하려면 교체할 값을 다시 입력하세요.",
   "devSessions.tableRegion": "개발 세션 표",
   "runners.tableRegion": "러너 표",
   "requests.tableRegion": "요청 표"

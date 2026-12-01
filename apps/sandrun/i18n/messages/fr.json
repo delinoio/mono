@@ -586,6 +586,7 @@
   "integrations.agent.dialog.vendor": "Fournisseur",
   "integrations.agent.dialog.vendorValue": "Fournisseur : {vendor}",
   "integrations.agent.dialog.replaceHint": "{state}. Saisissez une nouvelle valeur pour la remplacer.",
+  "integrations.agent.dialog.reenterCredential": "Saisissez à nouveau la valeur de remplacement avant d’enregistrer.",
   "devSessions.tableRegion": "Tableau des sessions de développement",
   "runners.tableRegion": "Tableau des exécuteurs",
   "requests.tableRegion": "Tableau des demandes"

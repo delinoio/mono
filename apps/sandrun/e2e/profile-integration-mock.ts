@@ -25,6 +25,10 @@ import {
   completeListFixture,
 } from "./complete-list-fixture.ts";
 import {
+  CREDENTIAL_REENTRY_FIXTURE,
+  credentialReentryFixture,
+} from "./credential-reentry-fixture.ts";
+import {
   DEV_SESSION_DELETION_FIXTURE,
   devSessionDeletionFixtures,
 } from "./dev-session-deletion-fixture.ts";
@@ -98,6 +102,9 @@ import {
 declare global {
   interface Window {
     sandrunCompleteList?: ReturnType<typeof completeListFixture>["state"];
+    sandrunCredentialReentry?: ReturnType<
+      typeof credentialReentryFixture
+    >["fixture"];
     sandrunProfileDeletionFixture?: ReturnType<
       typeof profileDeletionFixture
     >["fixture"];
@@ -142,6 +149,14 @@ declare global {
 }
 
 export function createMockTransport(options?: MockTransportOptions): Transport {
+  if (sessionStorage.getItem(CREDENTIAL_REENTRY_FIXTURE) === "enabled") {
+    const { transport, fixture } = credentialReentryFixture(
+      createSettingsMock(options),
+    );
+    window.sandrunCredentialReentry = fixture;
+    return transport;
+  }
+
   const completeListMode = sessionStorage.getItem(COMPLETE_LIST_FIXTURE);
   if (
     completeListMode === "repeat-organization" ||

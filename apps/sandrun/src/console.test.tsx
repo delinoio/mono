@@ -2751,6 +2751,118 @@ describe("integrations", () => {
     expect(list.getByText("claude-team · Claude Code")).toBeTruthy();
   });
 
+  async function openCodexIntegrationEdit() {
+    const row = (await screen.findByText("codex-prod · OpenAI Codex")).closest(
+      "li",
+    )!;
+    await click(within(row).getByRole("button", { name: "Edit" }));
+    return screen.findByRole("dialog", { name: "Edit codex-prod" });
+  }
+
+  test.each([
+    { scenario: "credential-only", rename: false },
+    { scenario: "mixed", rename: true },
+  ])(
+    "requires every submitted credential again after a failed $scenario edit",
+    async ({ rename }) => {
+      const { transport, calls } = gatedTransport("UpdateAgentIntegration");
+      renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, { transport });
+      const dialog = await openCodexIntegrationEdit();
+      const form = within(dialog);
+      const submit = form.getByRole<HTMLButtonElement>("button", {
+        name: "Save changes",
+      });
+      const environmentKey =
+        form.getByLabelText<HTMLInputElement>("Environment key");
+      const webhookSecret =
+        form.getByLabelText<HTMLInputElement>("Webhook secret");
+      const apiKey = form.getByLabelText<HTMLInputElement>(
+        "OpenAI API key (api.agents.read)",
+      );
+      if (rename) {
+        await type(
+          form.getByRole("textbox", { name: "Name" }),
+          "codex-renamed",
+        );
+      }
+      await type(environmentKey, "synthetic-first-environment");
+      await type(webhookSecret, "synthetic-first-webhook");
+      await click(submit);
+      expect(calls).toHaveLength(1);
+      expect(environmentKey.value).toBe("");
+      expect(webhookSecret.value).toBe("");
+      await act(async () =>
+        calls[0].settle(new ConnectError("Update failed", Code.Unavailable)),
+      );
+      expect(
+        await form.findByText(
+          "SandRun is not available right now. Try again in a moment.",
+        ),
+      ).toBeTruthy();
+      expect(environmentKey.getAttribute("aria-invalid")).toBe("true");
+      expect(webhookSecret.getAttribute("aria-invalid")).toBe("true");
+      expect(apiKey.getAttribute("aria-invalid")).not.toBe("true");
+
+      await click(submit);
+      expect(calls).toHaveLength(1);
+      expect(dialog.isConnected).toBe(true);
+      expect(
+        form.getAllByText("Enter the replacement again before saving."),
+      ).toHaveLength(2);
+
+      await type(environmentKey, "synthetic-retry-environment");
+      await click(submit);
+      expect(calls).toHaveLength(1);
+      expect(environmentKey.getAttribute("aria-invalid")).not.toBe("true");
+      expect(webhookSecret.getAttribute("aria-invalid")).toBe("true");
+      await type(webhookSecret, "synthetic-retry-webhook");
+      await click(submit);
+      expect(calls).toHaveLength(2);
+      expect(calls[1].input).toMatchObject({
+        name: rename ? "codex-renamed" : "codex-prod",
+        updateMask: {
+          paths: rename ? ["name", "credentials"] : ["credentials"],
+        },
+        credentials: {
+          case: "openaiCodexCredentials",
+          value: {
+            environmentKey: "synthetic-retry-environment",
+            webhookSecret: "synthetic-retry-webhook",
+          },
+        },
+      });
+      await act(async () => calls[1].settle());
+      await waitFor(() => expect(dialog.isConnected).toBe(false));
+    },
+  );
+
+  test("ignores a failed replacement from a dismissed integration edit", async () => {
+    const { transport, calls } = gatedTransport("UpdateAgentIntegration");
+    renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, { transport });
+    const first = await openCodexIntegrationEdit();
+    await type(
+      within(first).getByLabelText("Environment key"),
+      "synthetic-dismissed-key",
+    );
+    await click(within(first).getByRole("button", { name: "Save changes" }));
+    expect(calls).toHaveLength(1);
+    await act(async () => fireEvent.keyDown(first, { key: "Escape" }));
+    await waitFor(() => expect(first.isConnected).toBe(false));
+
+    const second = await openCodexIntegrationEdit();
+    const form = within(second);
+    await act(async () =>
+      calls[0].settle(new ConnectError("Update failed", Code.Unavailable)),
+    );
+    expect(form.queryByRole("alert")).toBeNull();
+    expect(
+      form.queryByText("Enter the replacement again before saving."),
+    ).toBeNull();
+    await click(form.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(second.isConnected).toBe(false));
+    expect(calls).toHaveLength(1);
+  });
+
   test("shows the OpenAI webhook URL and the credential state without values", async () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`);
     const url = await screen.findByLabelText("webhook URL of codex-prod");

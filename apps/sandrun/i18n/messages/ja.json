@@ -586,6 +586,7 @@
   "integrations.agent.dialog.vendor": "ベンダー",
   "integrations.agent.dialog.vendorValue": "ベンダー：{vendor}",
   "integrations.agent.dialog.replaceHint": "{state}。置き換えるには新しい値を入力してください。",
+  "integrations.agent.dialog.reenterCredential": "保存する前に、置き換える値をもう一度入力してください。",
   "devSessions.tableRegion": "開発セッション一覧",
   "runners.tableRegion": "ランナー一覧",
   "requests.tableRegion": "リクエスト一覧"

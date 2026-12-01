@@ -588,5 +588,6 @@
   "integrations.agent.dialog.nameInvalid": "Enter a name of 1 to {max} characters.",
   "integrations.agent.dialog.vendor": "Vendor",
   "integrations.agent.dialog.vendorValue": "Vendor: {vendor}",
-  "integrations.agent.dialog.replaceHint": "{state}. Enter a new value to replace it."
+  "integrations.agent.dialog.replaceHint": "{state}. Enter a new value to replace it.",
+  "integrations.agent.dialog.reenterCredential": "Enter the replacement again before saving."
 }
