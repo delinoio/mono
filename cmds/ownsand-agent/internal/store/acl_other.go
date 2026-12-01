@@ -5,37 +5,69 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"golang.org/x/sys/unix"
 )
+
+const stateDirMode = 0o700
 
 // PrepareDir creates the state directory and limits access to its owner.
 func PrepareDir(dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if dir == "" {
+		return errors.New("store: state directory is required")
+	}
+	return makeStateRoot(filepath.Clean(dir), true)
+}
+
+// Make each missing ancestor usable before trying to create its child.
+// Existing ancestors can be shared and keep their original permissions.
+func makeStateRoot(dir string, restrictExisting bool) error {
+	err := os.Mkdir(dir, stateDirMode)
+	if parent := filepath.Dir(dir); errors.Is(err, os.ErrNotExist) && parent != dir {
+		if err := makeStateRoot(parent, false); err != nil {
+			return err
+		}
+		err = os.Mkdir(dir, stateDirMode)
+	}
+	if err != nil && !errors.Is(err, os.ErrExist) {
 		return fmt.Errorf("store: create %s: %w", dir, err)
 	}
-	return restrictStateDir(dir)
+	if err != nil && !restrictExisting {
+		return nil
+	}
+	return restrictStateDir(unix.AT_FDCWD, dir, dir)
 }
 
 func prepareStateLayout(dir string) error {
 	root := filepath.Clean(dir)
-	if err := os.MkdirAll(root, 0o700); err != nil {
-		return fmt.Errorf("store: create %s: %w", root, err)
+	if err := PrepareDir(root); err != nil {
+		return err
 	}
+	fd, err := unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("store: open state directory %s: %w", root, err)
+	}
+	defer unix.Close(fd)
+
 	for _, sub := range stateSubdirs {
-		path := filepath.Join(dir, sub)
-		if err := os.MkdirAll(path, 0o700); err != nil {
+		path := filepath.Join(root, sub)
+		if err := unix.Mkdirat(fd, sub, stateDirMode); err != nil && !errors.Is(err, os.ErrExist) {
 			return fmt.Errorf("store: create %s: %w", path, err)
 		}
+		if err := restrictStateDir(fd, sub, path); err != nil {
+			return err
+		}
 	}
-	return restrictStateDir(dir)
+	return nil
 }
 
-// The directory may exist with wider permissions from an operator.
-func restrictStateDir(dir string) error {
-	if err := os.Chmod(dir, 0o700); err != nil {
-		return fmt.Errorf("store: restrict state directory: %w", err)
+func restrictStateDir(parent int, name, path string) error {
+	if err := chmodStateDirectory(parent, name); err != nil {
+		return fmt.Errorf("store: restrict state directory %s: %w", path, err)
 	}
 	return nil
 }
