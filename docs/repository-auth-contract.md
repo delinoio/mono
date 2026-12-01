@@ -24,6 +24,10 @@ Every service uses [`delino-accounts`](project-delino-accounts.md) for account m
 - Services read shared account data from the `delino-accounts` API at `https://accounts.api.delino.io`. Record each consuming service in the [API server contract](servers-accounts-api-foundation.md) before it calls the API.
 - Sign-in, sign-up and sign-in method management stay in Logto, according to the identity provider rules above.
 
+## Browser sign-in sessions
+
+Delino Accounts, OwnSand, SandRun and SandCrew use the same Logto browser storage. The SDK falls back to the legacy sign-in session key when the current key for that application is absent. When the SDK consumes the sign-in session, it clears both keys for that application so revisiting the callback uses the app's idle route. Remove the browser SDK patch when the pinned SDK clears both keys or drops the legacy fallback.
+
 ## Token validation
 
 Backend services must validate every Logto access token before they trust it. Follow [Logto's access token validation guide](https://docs.logto.io/authorization/validate-access-tokens).

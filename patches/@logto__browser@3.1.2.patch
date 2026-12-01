@@ -1,0 +1,13 @@
+diff --git a/lib/storage.js b/lib/storage.js
+index b300f59c5fddaaa4ed1a12b299b6927ed7189301..cc1ec7e03a025c23942bd27d7efb981ab3e9fa8a 100644
+--- a/lib/storage.js
++++ b/lib/storage.js
+@@ -37,6 +37,8 @@ class BrowserStorage {
+             return;
+         }
+         if (key === 'signInSession') {
++            // Clear the legacy fallback too so a consumed session cannot reappear.
++            sessionStorage.removeItem(this.getKey());
+             sessionStorage.removeItem(this.getKey(key));
+             return;
+         }

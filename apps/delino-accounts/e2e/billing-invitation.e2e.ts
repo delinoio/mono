@@ -257,6 +257,105 @@ function storedToken(browser: Browser) {
 }
 
 describe("billing invitation sign-in", () => {
+  for (const session of [
+    "legacy-only",
+    "current with legacy fallback",
+  ] as const) {
+    test(`consumes the ${session} callback and keeps the invitation on an idle visit`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const logto = await stubLogto(browser);
+      logto.release(200);
+
+      const legacyKey = `logto:${LOGTO_APP_ID}`;
+      const currentKey = `${legacyKey}:signInSession`;
+      const otherLegacyKey = "logto:other-e2e";
+      const otherCurrentKey = `${otherLegacyKey}:signInSession`;
+      await browser.addInitScript(
+        ({
+          appOrigin,
+          currentKey,
+          legacyKey,
+          otherCurrentKey,
+          otherLegacyKey,
+          invitationKey,
+          token,
+          session,
+        }) => {
+          if (
+            location.origin !== appOrigin ||
+            location.pathname !== "/callback"
+          )
+            return;
+          if (!new URLSearchParams(location.search).has("code")) return;
+
+          const pending = {
+            redirectUri: `${appOrigin}/callback`,
+            codeVerifier: "fixture-verifier",
+            state: "fixture-state",
+          };
+          sessionStorage.setItem(invitationKey, token);
+          sessionStorage.setItem(otherLegacyKey, JSON.stringify(pending));
+          sessionStorage.setItem(otherCurrentKey, JSON.stringify(pending));
+          if (session === "legacy-only") {
+            sessionStorage.setItem(legacyKey, JSON.stringify(pending));
+          } else {
+            sessionStorage.setItem(currentKey, JSON.stringify(pending));
+            sessionStorage.setItem(
+              legacyKey,
+              JSON.stringify({ ...pending, state: "previous-attempt" }),
+            );
+          }
+        },
+        {
+          appOrigin: app.baseUrl,
+          currentKey,
+          legacyKey,
+          otherCurrentKey,
+          otherLegacyKey,
+          invitationKey: PENDING_INVITATION_KEY,
+          token: FIRST_TOKEN,
+          session,
+        },
+      );
+
+      const accept = screen.getByRole("button", "Accept invitation");
+      await app.open("/callback?code=fixture-code&state=fixture-state");
+      await expect(accept).toBeVisible();
+      expect(await browser.evaluate(() => location.pathname)).toBe(
+        INVITATION_PATH,
+      );
+      await app.open("/callback");
+      await expect(accept).toBeVisible();
+      expect(await browser.evaluate(() => location.pathname)).toBe(
+        INVITATION_PATH,
+      );
+      expect(await storedToken(browser)).toBe(FIRST_TOKEN);
+
+      const storage = await browser.evaluate(
+        ({ currentKey, legacyKey, otherCurrentKey, otherLegacyKey }) => ({
+          current: sessionStorage.getItem(currentKey),
+          legacy: sessionStorage.getItem(legacyKey),
+          otherApp: [otherCurrentKey, otherLegacyKey].every(
+            (key) => sessionStorage.getItem(key) !== null,
+          ),
+          tokens: ["idToken", "accessToken", "refreshToken"].every(
+            (key) => localStorage.getItem(`${legacyKey}:${key}`) !== null,
+          ),
+        }),
+        { currentKey, legacyKey, otherCurrentKey, otherLegacyKey },
+      );
+      expect(storage).toEqual({
+        current: null,
+        legacy: null,
+        otherApp: true,
+        tokens: true,
+      });
+    });
+  }
+
   for (const replacement of [
     "during sign-in",
     "same token during sign-in",
