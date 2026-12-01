@@ -306,7 +306,8 @@ func (s *Sandbox) Snapshot(ctx context.Context) (*ownsandv1.Snapshot, error) {
 // Interrupted peer operations and later operations on a closed peer-capable
 // handle return the same error directly. Before delivering a peer exec event
 // or file result, the SDK checks the caller's context and then the handle.
-// A result that has already passed this check may finish processing. The
+// A result that has already passed this check may finish processing. Close
+// also stops a peer exec that is waiting for the sandbox to resume. The
 // operation keeps bytes it has already delivered or acknowledged. Running
 // execs continue on the agent and can be attached again with a new handle.
 // Close is idempotent.
@@ -353,13 +354,38 @@ func (e *ErrSandboxEnded) Error() string {
 // WaitStable polls GetSandbox until the sandbox is RUNNING, PAUSED, FAILED
 // or DELETED and returns that record. Transient errors are retried.
 func (s *Sandbox) WaitStable(ctx context.Context) (*ownsandv1.Sandbox, error) {
-	return s.waitFor(ctx, IsStable)
+	return s.waitFor(ctx, nil, IsStable)
 }
 
-// waitFor polls until cond holds for the sandbox state.
-func (s *Sandbox) waitFor(ctx context.Context, cond func(ownsandv1.SandboxState) bool) (*ownsandv1.Sandbox, error) {
+// waitFor polls until cond holds for the sandbox state. A non-nil handleDone
+// cancels a peer exec's poll RPC or sleep when the handle closes.
+func (s *Sandbox) waitFor(ctx context.Context, handleDone <-chan struct{}, cond func(ownsandv1.SandboxState) bool) (*ownsandv1.Sandbox, error) {
+	pollCtx := ctx
+	if handleDone != nil {
+		var cancel context.CancelFunc
+		pollCtx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		go func() {
+			select {
+			case <-handleDone:
+				cancel()
+			case <-pollCtx.Done():
+			}
+		}()
+	}
 	for {
-		sb, err := s.Get(ctx)
+		if err := peerReceiveError(ctx, handleDone); err != nil {
+			return nil, err
+		}
+		sb, err := s.getSandbox(pollCtx)
+		// A decoded reply can return after cancellation. Check before
+		// using the reply or updating the cached sandbox record.
+		if waitErr := peerReceiveError(ctx, handleDone); waitErr != nil {
+			return nil, waitErr
+		}
+		if err == nil {
+			sb, err = s.accept("GetSandbox", sb)
+		}
 		if err != nil {
 			if kind, _ := classify(ctx, err); kind == failTerminal {
 				return nil, err
@@ -367,7 +393,10 @@ func (s *Sandbox) waitFor(ctx context.Context, cond func(ownsandv1.SandboxState)
 		} else if cond(sb.GetState()) {
 			return sb, nil
 		}
-		if err := sleep(ctx, s.c.timing.pollInterval); err != nil {
+		if err := sleep(pollCtx, s.c.timing.pollInterval); err != nil {
+			if waitErr := peerReceiveError(ctx, handleDone); waitErr != nil {
+				return nil, waitErr
+			}
 			return nil, err
 		}
 	}
@@ -375,9 +404,9 @@ func (s *Sandbox) waitFor(ctx context.Context, cond func(ownsandv1.SandboxState)
 
 // waitForResume waits until the sandbox is RUNNING. It returns
 // ErrSandboxEnded when the sandbox ends first.
-func (s *Sandbox) waitForResume(ctx context.Context) error {
+func (s *Sandbox) waitForResume(ctx context.Context, handleDone <-chan struct{}) error {
 	s.c.logger.DebugContext(ctx, "ownsand waiting for sandbox resume", "sandbox_id", s.id)
-	sb, err := s.waitFor(ctx, func(st ownsandv1.SandboxState) bool {
+	sb, err := s.waitFor(ctx, handleDone, func(st ownsandv1.SandboxState) bool {
 		return st == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING || IsTerminal(st)
 	})
 	if err != nil {

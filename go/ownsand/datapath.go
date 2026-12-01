@@ -42,7 +42,7 @@ type dataPath struct {
 	// operation can stop waiting when its own context ends.
 	openSlot chan struct{}
 	// done is closed by close. It wakes setup waiters and peer exec
-	// receivers, and cancels the setup that is in flight.
+	// receivers, and cancels in-flight setup and peer exec resume polling.
 	done chan struct{}
 
 	mu     sync.Mutex

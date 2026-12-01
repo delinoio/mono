@@ -282,7 +282,9 @@ func (op *execOp) run(ctx context.Context) (*ExecResult, error) {
 			return nil, op.dpErr(err, false)
 		}
 		var at attempt
+		var handleDone <-chan struct{}
 		if sess != nil {
+			handleDone = s.dp.done
 			at = op.p2pAttempt(ctx, sess)
 		} else {
 			at = op.relayAttempt(ctx)
@@ -301,9 +303,9 @@ func (op *execOp) run(ctx context.Context) (*ExecResult, error) {
 		}
 		if at.paused {
 			// A paused event ends the recovery window; wait for the
-			// sandbox to resume, end, or the caller to cancel.
+			// sandbox to resume or end, or for the operation to stop.
 			op.rec.reset()
-			if err := s.waitForResume(ctx); err != nil {
+			if err := s.waitForResume(ctx, handleDone); err != nil {
 				var ended *ErrSandboxEnded
 				if errors.As(err, &ended) {
 					return op.sandboxEnded(ended), nil
@@ -394,7 +396,7 @@ func (op *execOp) run(ctx context.Context) (*ExecResult, error) {
 					// recovery window and send the identical request after
 					// the resume.
 					op.rec.reset()
-					if werr := s.waitForResume(ctx); werr != nil {
+					if werr := s.waitForResume(ctx, handleDone); werr != nil {
 						var ended *ErrSandboxEnded
 						if errors.As(werr, &ended) {
 							return op.sandboxEnded(ended), nil

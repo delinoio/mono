@@ -103,15 +103,16 @@ func runExec(t *testing.T, s *Sandbox) (*ExecResult, *recorder) {
 	return res, r
 }
 
-type authorizeLogGate struct {
+type rpcLogGate struct {
 	slog.Handler
+	method  string
 	entered chan struct{}
 	release chan struct{}
 	callCtx chan context.Context
 	once    *sync.Once
 }
 
-func (h *authorizeLogGate) Handle(ctx context.Context, record slog.Record) error {
+func (h *rpcLogGate) Handle(ctx context.Context, record slog.Record) error {
 	if record.Message == "ownsand rpc" {
 		var procedure string
 		record.Attrs(func(attr slog.Attr) bool {
@@ -120,7 +121,7 @@ func (h *authorizeLogGate) Handle(ctx context.Context, record slog.Record) error
 			}
 			return true
 		})
-		if strings.Contains(procedure, "AuthorizeRelay") {
+		if strings.HasSuffix(procedure, "/"+h.method) {
 			h.once.Do(func() {
 				close(h.entered)
 				if h.callCtx != nil {
@@ -133,12 +134,16 @@ func (h *authorizeLogGate) Handle(ctx context.Context, record slog.Record) error
 	return h.Handler.Handle(ctx, record)
 }
 
-func (h *authorizeLogGate) WithAttrs(attrs []slog.Attr) slog.Handler {
-	return &authorizeLogGate{Handler: h.Handler.WithAttrs(attrs), entered: h.entered, release: h.release, callCtx: h.callCtx, once: h.once}
+func (h *rpcLogGate) WithAttrs(attrs []slog.Attr) slog.Handler {
+	gate := *h
+	gate.Handler = h.Handler.WithAttrs(attrs)
+	return &gate
 }
 
-func (h *authorizeLogGate) WithGroup(name string) slog.Handler {
-	return &authorizeLogGate{Handler: h.Handler.WithGroup(name), entered: h.entered, release: h.release, callCtx: h.callCtx, once: h.once}
+func (h *rpcLogGate) WithGroup(name string) slog.Handler {
+	gate := *h
+	gate.Handler = h.Handler.WithGroup(name)
+	return &gate
 }
 
 func TestLateAuthorizeRelaySuccessIsDiscarded(t *testing.T) {
@@ -152,8 +157,9 @@ func TestLateAuthorizeRelaySuccessIsDiscarded(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cp := newFakeCP(t)
-			gate := &authorizeLogGate{
+			gate := &rpcLogGate{
 				Handler: slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}),
+				method:  "AuthorizeRelay",
 				entered: make(chan struct{}),
 				release: make(chan struct{}),
 				once:    new(sync.Once),
@@ -218,8 +224,9 @@ func TestLateAuthorizeRelaySuccessPreservesPreviousGrant(t *testing.T) {
 	cp := newFakeCP(t)
 	c := cp.client(t, TransportRelay)
 	c.timing.recoveryWindow = time.Second
-	gate := &authorizeLogGate{
+	gate := &rpcLogGate{
 		Handler: slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}),
+		method:  "AuthorizeRelay",
 		entered: make(chan struct{}),
 		release: make(chan struct{}),
 		callCtx: make(chan context.Context, 1),
@@ -269,8 +276,9 @@ func TestTimelyAuthorizeRelaySuccessStillStartsExec(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)
 	cp.agent.run = lineRun(1, 0)
-	gate := &authorizeLogGate{
+	gate := &rpcLogGate{
 		Handler: slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}),
+		method:  "AuthorizeRelay",
 		entered: make(chan struct{}),
 		release: make(chan struct{}),
 		once:    new(sync.Once),
