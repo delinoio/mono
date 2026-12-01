@@ -312,7 +312,7 @@ func (h AgentHandler) Channel(ctx context.Context, stream *connect.BidiStream[ow
 	}()
 
 	if err := h.sendConfiguration(conn.Context(), conn); err != nil {
-		return channelReadLimitError(context.Cause(conn.Context()))
+		return streamReadLimitError(context.Cause(conn.Context()))
 	}
 	refreshHeartbeat := startHeartbeatWatchdog(conn, log, h.Timing.HeartbeatTimeout)
 	var stateReport stateReportAssembly
@@ -329,11 +329,11 @@ func (h AgentHandler) Channel(ctx context.Context, stream *connect.BidiStream[ow
 			}
 			if env.GetHeartbeat() != nil && !refreshHeartbeat() {
 				<-conn.Done()
-				return channelReadLimitError(context.Cause(conn.Context()))
+				return streamReadLimitError(context.Cause(conn.Context()))
 			}
 			h.handleEnvelope(conn.Context(), conn, env)
 		case <-conn.Done():
-			return channelReadLimitError(context.Cause(conn.Context()))
+			return streamReadLimitError(context.Cause(conn.Context()))
 		}
 	}
 }
@@ -383,11 +383,9 @@ func startHeartbeatWatchdog(conn *hub.Conn, log *slog.Logger, timeout time.Durat
 	}
 }
 
-// channelReadLimitError returns the error that ends the channel handler when
-// the inbound reader stopped because a message exceeded MaxRequestBytes, so
-// that the agent sees resource_exhausted and not a clean end of stream. Every
-// other cause ends the handler without an error, as before.
-func channelReadLimitError(cause error) error {
+// streamReadLimitError passes the Connect decoder's message size error
+// through to the agent. Other causes retain normal stream closure.
+func streamReadLimitError(cause error) error {
 	var ce *connect.Error
 	if errors.As(cause, &ce) && ce.Code() == connect.CodeResourceExhausted {
 		return ce

@@ -47,6 +47,10 @@ const MaxRequestBytes = 2 << 20
 // to spare; it fails to build when MaxFrameSize grows past the limit.
 const _ = uint(MaxRequestBytes - datapath.MaxFrameSize - 1)
 
+// relayAgentTerminalWriteTimeout bounds Connect's final status write when
+// the relay writer stopped but the peer still has no receive window.
+const relayAgentTerminalWriteTimeout = 5 * time.Second
+
 // RelayAgentHandler serves RelayAgentService.
 type RelayAgentHandler struct {
 	*DataPlane
@@ -92,7 +96,12 @@ func (h RelayAgentHandler) Connect(ctx context.Context, stream *connect.BidiStre
 	}()
 	err = serveRelayConn(ctx, conn, stream, h.S.now)
 	log.InfoContext(context.WithoutCancel(ctx), "relay_connection_closed", slog.String("cause", fmt.Sprint(err)), slog.Int("open_streams", conn.StreamCount()))
-	return nil
+	if rc, _ := ctx.Value(relayAgentControllerKey{}).(*http.ResponseController); rc != nil && ctx.Err() == nil {
+		// Connect writes and flushes the terminal envelope after this
+		// handler returns. That write can also wait for flow control.
+		_ = rc.SetWriteDeadline(time.Now().Add(relayAgentTerminalWriteTimeout))
+	}
+	return streamReadLimitError(err)
 }
 
 // relayAgentControllerKey carries the response controller of an agent relay
@@ -125,7 +134,7 @@ func relaySendInterrupt(ctx context.Context) func() error {
 		return nil
 	}
 	// A deadline in the past fails the pending and every later write.
-	return func() error { return rc.SetWriteDeadline(time.Now()) }
+	return func() error { return rc.SetWriteDeadline(time.Unix(1, 0)) }
 }
 
 // serveRelayConn runs conn over the Connect stream until it closes. It
