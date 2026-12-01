@@ -199,6 +199,92 @@ func TestQueuedRenameCleanupSurvivesLeaseRestart(t *testing.T) {
 	t.Log("The new lease holder removed the old registration and sandbox, registered new-label capacity, and preserved the original request without another webhook.")
 }
 
+func TestConfirmedRenameRetirementSurvivesLeaseHandover(t *testing.T) {
+	t.Parallel()
+	gate := newRenameQueryGate("runner_profile_id = $2 FOR SHARE", false)
+	w := newGHWorld(t, worldOpts{manualDispatch: true}, gate.install(t))
+	defer gate.release()
+	w.link(t, 501, "acme")
+	profileID := w.createProfile(t, ghProfile("linux", 2))
+	stopDrivers := runSurplusTestDrivers(t, w)
+	w.l.Engine.Pass(t.Context(), w.org.ID)
+	waiting := sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+	eventually(t, "two idle runners with the original label", func() bool { return len(w.runnersIn(t, waiting)) == 2 })
+	originals := w.runnersIn(t, waiting)
+	for _, r := range originals {
+		assertRegistrationLabel(t, w, r.GetRunnerId(), "sandrun-linux", "acme")
+	}
+
+	renameGitHubProfile(t, w, profileID)
+	w.send(t, "workflow_job", job("queued", 501, 1, []string{renamedLabel}, ""))
+	req := w.requestOfJob(t, 1)
+	w.gh.Update(func() { w.gh.DeleteGate = func(int64) { gate.armed.Store(true) } })
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.l.GitHub.CheckSurplusOnce(ctx)
+	}()
+	awaitUnlinkStep(t, "local retirement after GitHub deregistration", gate.entered)
+
+	var old, healthy *sandrunv1.Runner
+	for _, r := range originals {
+		var removed bool
+		if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT registration_removed FROM github_runners WHERE runner_id = $1",
+			r.GetRunnerId()).Scan(&removed); err != nil {
+			t.Fatal(err)
+		}
+		if removed {
+			old = r
+		} else {
+			healthy = r
+		}
+	}
+	if old == nil || healthy == nil || w.runner(t, old.GetRunnerId()).GetState() != waiting {
+		t.Fatal("expected one committed removal while the old runner was still waiting")
+	}
+	if _, ok := w.gh.RunnerByName("sandrun-" + old.GetRunnerId()); ok || w.os.Calls("DeleteSandbox") != 0 || pendingSurplusGeneration(t, w) == "" {
+		t.Fatal("expected GitHub deregistration with local retirement still pending")
+	}
+	cancel()
+	awaitUnlinkStep(t, "interrupted rename cleanup", done)
+	stopDrivers()
+	setGitHubProfileName(t, w, profileID, "linux")
+	w.env.Stop()
+	t.Log("The first worker stopped after committing GitHub deregistration. The original label was restored before the next instance started.")
+
+	if _, err := w.env.DB.Pool.Exec(t.Context(), "DELETE FROM instance_leases WHERE lease_name = $1 AND holder = 'manual-dispatch'", lease.Name); err != nil {
+		t.Fatal(err)
+	}
+	w.env = w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{OwnSand: w.os, GitHub: w.githubOptions(w.env.Clock.Now)}, &layers.Layers{}))
+	eventually(t, "deregistered runner retirement by the new lease holder", func() bool {
+		return w.runner(t, old.GetRunnerId()).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+	})
+	if got := w.runner(t, old.GetRunnerId()).GetEndReason(); got != sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP {
+		t.Fatalf("deregistered runner end reason = %v, want CLEAN_UP", got)
+	}
+	for _, s := range w.os.Sandboxes(w.osOrg) {
+		if s.GetSandboxId() == old.GetOwnsandSandboxId() && s.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
+			t.Fatal("the new lease holder kept the deregistered runner's sandbox")
+		}
+	}
+	eventually(t, "healthy runner and replacement capacity under the restored label", func() bool {
+		return len(w.runnersIn(t, waiting)) == 3
+	})
+	if w.runner(t, healthy.GetRunnerId()).GetState() != waiting || w.gh.Calls("delete_runner") != 1 {
+		t.Fatal("the new lease holder removed a healthy runner or repeated GitHub deregistration")
+	}
+	for _, r := range w.runnersIn(t, waiting) {
+		assertRegistrationLabel(t, w, r.GetRunnerId(), "sandrun-linux", "acme")
+	}
+	eventually(t, "cleanup check acknowledged", func() bool { return pendingSurplusGeneration(t, w) == "" })
+	if got := w.requestOfJob(t, 1); got.GetRequestId() != req.GetRequestId() || got.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+		t.Fatalf("replacement capacity changed the queued request: %v", got)
+	}
+	t.Log("The new lease holder retired the deregistered runner and its sandbox, kept the healthy registration, and started capacity under the restored label.")
+}
+
 func TestSurplusRetriesRenamedRunnerRemoval(t *testing.T) {
 	t.Parallel()
 	w := newGHWorld(t, worldOpts{manualDispatch: true})

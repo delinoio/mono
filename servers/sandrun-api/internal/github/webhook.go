@@ -457,9 +457,10 @@ func (l *Layer) jobCompleted(ctx context.Context, tx pgx.Tx, inst *Installation,
 // renamed): jobs with the new label never go to them, but the dispatcher
 // counts them as runners of the pool, so the new jobs would wait. They are
 // removed with removeIdleRunner (CLEAN_UP), and the dispatcher starts
-// runners with the new label. A runner whose removal GitHub refuses took a
-// job of the old label and stays. A false result defers surplus cleanup
-// until a later attempt.
+// runners with the current label. Finish any committed deregistration even
+// if the profile label has since changed back. A runner whose removal GitHub
+// refuses took a job of the old label and stays. A false result defers surplus
+// cleanup until a later attempt.
 func (l *Layer) retireRenamed(ctx context.Context, orgID, profileID, pool string) bool {
 	p, err := l.profiles.Get(ctx, l.svc.DB.Pool, orgID, profileID)
 	if connect.CodeOf(err) == connect.CodeNotFound {
@@ -471,7 +472,8 @@ func (l *Layer) retireRenamed(ctx context.Context, orgID, profileID, pool string
 	}
 	rows, err := l.svc.DB.Pool.Query(ctx, `SELECT r.runner_id::text FROM runners r JOIN github_runners g ON g.runner_id = r.runner_id
 		WHERE r.organization_id = $1 AND r.runner_profile_id = $2 AND r.pool_key = $3 AND r.request_id IS NULL AND r.state = ANY($4)
-		AND lower(g.github_label) <> lower($5) ORDER BY r.create_time, r.runner_id`, orgID, profileID, pool,
+		AND (lower(g.github_label) <> lower($5) OR (g.registration_removed AND g.github_runner_id IS NOT NULL))
+		ORDER BY r.create_time, r.runner_id`, orgID, profileID, pool,
 		[]int16{int16(sandrunv1.RunnerState_RUNNER_STATE_CREATING), int16(sandrunv1.RunnerState_RUNNER_STATE_PREPARING), int16(sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)},
 		p.GitHubLabel())
 	if err != nil {
@@ -533,7 +535,6 @@ type renamePool struct {
 // a registered runner stays.
 func (l *Layer) removeIdleRunner(ctx context.Context, inst *Installation, orgID, runnerID string, reason sandrunv1.RunnerEndReason, rename *renamePool) (bool, error) {
 	// Two rounds: the registration removal, then the deletion.
-	var removedID int64
 	for range 2 {
 		registered := false
 		var d *work.Runner
@@ -545,7 +546,7 @@ func (l *Layer) removeIdleRunner(ctx context.Context, inst *Installation, orgID,
 			if reason == sandrunv1.RunnerEndReason_RUNNER_END_REASON_SURPLUS && (current == nil || !current.Active()) {
 				return nil
 			}
-			reg, idle, err := l.idleRunnerRegistration(ctx, tx, orgID, runnerID, lockUpdate, rename, removedID)
+			reg, idle, err := l.idleRunnerRegistration(ctx, tx, orgID, runnerID, lockUpdate, rename)
 			if err != nil || !idle {
 				return err
 			}
@@ -597,7 +598,7 @@ func (l *Layer) removeIdleRunner(ctx context.Context, inst *Installation, orgID,
 			if rename != nil {
 				// Recheck under the profile lock, which stays held through
 				// deregistration. Job deliveries can still update the runner.
-				reg, idle, err := l.idleRunnerRegistration(ctx, tx, orgID, runnerID, lockNone, rename, 0)
+				reg, idle, err := l.idleRunnerRegistration(ctx, tx, orgID, runnerID, lockNone, rename)
 				if err != nil || !idle || reg.githubRunnerID == 0 {
 					return err
 				}
@@ -607,7 +608,6 @@ func (l *Layer) removeIdleRunner(ctx context.Context, inst *Installation, orgID,
 						return err
 					}
 				}
-				removedID = reg.githubRunnerID
 				removed = true
 				return nil
 			}
@@ -627,7 +627,7 @@ func (l *Layer) removeIdleRunner(ctx context.Context, inst *Installation, orgID,
 
 // idleRunnerRegistration rechecks a rename candidate using the current profile
 // label. Take the profile lock before the runner lock, as label publication does.
-func (l *Layer) idleRunnerRegistration(ctx context.Context, tx pgx.Tx, orgID, runnerID string, lock rowLock, rename *renamePool, removedID int64) (*registration, bool, error) {
+func (l *Layer) idleRunnerRegistration(ctx context.Context, tx pgx.Tx, orgID, runnerID string, lock rowLock, rename *renamePool) (*registration, bool, error) {
 	var label string
 	if rename != nil {
 		if err := profile.LockShare(ctx, tx, orgID, rename.profileID); err != nil {
@@ -665,14 +665,13 @@ func (l *Layer) idleRunnerRegistration(ctx context.Context, tx pgx.Tx, orgID, ru
 		return nil, false, err
 	}
 	if rename != nil {
-		if reg == nil {
+		if reg == nil || (rename.claimedLabel != "" && !strings.EqualFold(reg.label, rename.claimedLabel)) {
 			return nil, false, nil
 		}
-		// Finish retirement of this registration if GitHub already accepted
-		// removal based on a mismatch. A new registration must qualify again.
-		confirmed := removedID != 0 && reg.removed && reg.githubRunnerID == removedID
-		if !confirmed && (strings.EqualFold(reg.label, label) ||
-			rename.claimedLabel != "" && !strings.EqualFold(reg.label, rename.claimedLabel)) {
+		// Completion can resume after a lease handover. A new registration
+		// clears the removal flag under the runner row lock.
+		confirmed := reg.removed && reg.githubRunnerID != 0
+		if !confirmed && strings.EqualFold(reg.label, label) {
 			return nil, false, nil
 		}
 	}
