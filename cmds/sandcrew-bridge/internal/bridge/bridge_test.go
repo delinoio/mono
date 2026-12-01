@@ -1775,6 +1775,21 @@ type exitCallbackBarrier struct {
 	releaseProtocol <-chan struct{}
 	protocolDone    chan struct{}
 	permissionDone  chan acp.PermissionOutcome
+	releaseWait     <-chan struct{}
+}
+
+type heldPermissionWait struct {
+	context.Context
+	release <-chan struct{}
+}
+
+func (c heldPermissionWait) Done() <-chan struct{} {
+	// Hold the callback at its select until the ACP context is canceled
+	// and the test has let turn cleanup or a user answer settle the request.
+	done := c.Context.Done()
+	<-done
+	<-c.release
+	return done
 }
 
 func (h exitCallbackBarrier) ProtocolError(err error) {
@@ -1785,6 +1800,9 @@ func (h exitCallbackBarrier) ProtocolError(err error) {
 }
 
 func (h exitCallbackBarrier) RequestPermission(ctx context.Context, request acp.RequestPermissionRequest) (acp.PermissionOutcome, error) {
+	if h.releaseWait != nil {
+		ctx = heldPermissionWait{Context: ctx, release: h.releaseWait}
+	}
 	outcome, err := h.Handler.RequestPermission(ctx, request)
 	h.permissionDone <- outcome
 	return outcome, err
@@ -1804,13 +1822,14 @@ IFS= read -r line || exit 1
 echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture"}}'
 IFS= read -r line || exit 1
 if [ "$1" != clean ]; then
-  echo '{"jsonrpc":"2.0","id":"ask","method":"session/request_permission","params":{"toolCall":{"toolCallId":"fixture"},"options":[]}}'
+  echo '{"jsonrpc":"2.0","id":"ask","method":"session/request_permission","params":{"toolCall":{"toolCallId":"fixture"},"options":[{"optionId":"once","name":"Allow once","kind":"allow_once"}]}}'
   echo '{"jsonrpc":"2.0","id":"unsupported","method":"fixture/unsupported"}'
+  while [ ! -f "$2" ]; do sleep 0.01; done
 fi
 exit 7
 `
 
-	for _, name := range []string{"buffered", "deadline", "clean"} {
+	for _, name := range []string{"buffered", "deadline", "turn-first", "answered", "clean"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
@@ -1820,34 +1839,74 @@ exit 7
 			protocolDone := make(chan struct{})
 			permissionDone := make(chan acp.PermissionOutcome, 1)
 			release := sync.OnceFunc(func() { close(released) })
+			promptReady, promptReleased := make(chan struct{}), make(chan struct{})
+			releasePrompt := sync.OnceFunc(func() { close(promptReleased) })
+			waitReleased := make(chan struct{})
+			releaseWait := sync.OnceFunc(func() { close(waitReleased) })
 			defer release()
+			defer releasePrompt()
+			defer releaseWait()
+			exitGate := filepath.Join(h.stateDir, "exit-gate")
 			h.cfg.StartAgent = func(ctx context.Context, launch Launch) (agent.Agent, error) {
 				launch.Name = sh
-				launch.Args = []string{"-c", adapter, "adapter", name}
-				launch.Handler = exitCallbackBarrier{
+				launch.Args = []string{"-c", adapter, "adapter", name, filepath.ToSlash(exitGate)}
+				handler := exitCallbackBarrier{
 					Handler: launch.Handler, protocolStarted: started,
 					releaseProtocol: released, protocolDone: protocolDone, permissionDone: permissionDone,
 				}
-				return startProcessAgent(ctx, launch)
+				if name == "turn-first" || name == "answered" {
+					handler.releaseWait = waitReleased
+				}
+				launch.Handler = handler
+				a, err := startProcessAgent(ctx, launch)
+				if err != nil {
+					return nil, err
+				}
+				if name == "buffered" || name == "deadline" {
+					a = heldPromptResult{Agent: a, ready: promptReady, release: promptReleased, onStop: func() {}}
+				}
+				return a, nil
 			}
 			h.run()
 			idle := h.waitIdle()
 			startedAt := time.Now()
 			h.write(prompt("exit"))
+			wantOutcome := acp.PermissionOutcome{Outcome: acp.OutcomeCancelled}
+			wantResponse := &sandcrewv1.PermissionResponse{Outcome: sandcrewv1.PermissionOutcome_PERMISSION_OUTCOME_CANCELLED}
 			if name != "clean" {
 				select {
 				case <-started:
 				case <-time.After(5 * time.Second):
 					t.Fatal("the unsupported-method callback did not start")
 				}
+				request := h.waitKind(idle, "permission_request")
+				waiting := h.waitState(request, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WAITING_FOR_PERMISSION)
+				wantResponse.PermissionRequestId = h.events()[request].GetPermissionRequest().GetPermissionRequestId()
+				if name == "answered" {
+					wantOutcome = acp.PermissionOutcome{Outcome: acp.OutcomeSelected, OptionID: "once"}
+					wantResponse.Outcome = sandcrewv1.PermissionOutcome_PERMISSION_OUTCOME_SELECTED
+					wantResponse.OptionId = wantOutcome.OptionID
+					h.write(&sandcrewv1.BridgeInput{Input: &sandcrewv1.BridgeInput_PermissionAnswer{PermissionAnswer: &sandcrewv1.PermissionAnswerInput{
+						PermissionRequestId: wantResponse.PermissionRequestId, OptionId: wantResponse.OptionId,
+					}}})
+					h.waitKind(waiting, "permission_response")
+				}
+				if err := os.WriteFile(exitGate, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if name == "turn-first" || name == "answered" {
+					h.waitKind(waiting, "turn_ended")
+					releaseWait()
+				}
 				select {
 				case outcome := <-permissionDone:
-					if outcome.Outcome != acp.OutcomeCancelled {
-						t.Fatalf("unanswered permission outcome = %q, want cancelled", outcome.Outcome)
+					if outcome != wantOutcome {
+						t.Fatalf("permission callback outcome = %+v, want %+v", outcome, wantOutcome)
 					}
 				case <-time.After(5 * time.Second):
-					t.Fatal("adapter EOF did not cancel the unanswered permission")
+					t.Fatal("permission callback did not settle after adapter EOF")
 				}
+				releasePrompt()
 			}
 			if name == "buffered" {
 				// The reader has canceled the ASK wait. The bridge must
@@ -1858,6 +1917,8 @@ exit 7
 					t.Fatal("the bridge exited while the protocol callback was still held")
 				case <-time.After(50 * time.Millisecond):
 				}
+			}
+			if name != "deadline" {
 				release()
 			}
 			if code := h.wait(); code != ExitAgentExited {
@@ -1875,13 +1936,21 @@ exit 7
 			if got := events[len(events)-1].GetAgentExited(); got == nil || got.GetExitCode() != 7 {
 				t.Fatalf("expected a final agent_exited with exit code 7: %v", kinds(events))
 			}
-			exits, requests, protocolErrors := 0, 0, 0
+			exits, requests, responses, protocolErrors := 0, 0, 0, 0
+			turnEnded := false
 			for _, event := range events[idle:] {
 				switch {
 				case event.GetAgentExited() != nil:
 					exits++
 				case event.GetPermissionRequest().GetToolCallId() == "fixture":
 					requests++
+				case event.GetPermissionResponse() != nil:
+					responses++
+					if response := event.GetPermissionResponse(); turnEnded || !proto.Equal(response, wantResponse) {
+						t.Fatalf("permission_response = %v, want %v before turn_ended: %v", response, wantResponse, kinds(events))
+					}
+				case event.GetTurnEnded() != nil:
+					turnEnded = true
 				case event.GetBridgeError().GetKind() == sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR &&
 					strings.Contains(event.GetBridgeError().GetMessage(), "fixture/unsupported"):
 					protocolErrors++
@@ -1891,10 +1960,10 @@ exit 7
 			if name != "clean" {
 				wantRequests = 1
 			}
-			if name == "buffered" {
+			if name != "clean" && name != "deadline" {
 				wantErrors = 1
 			}
-			if exits != 1 || requests != wantRequests || protocolErrors != wantErrors {
+			if !turnEnded || exits != 1 || requests != wantRequests || responses != wantRequests || protocolErrors != wantErrors {
 				t.Fatalf("unexpected events: %v", kinds(events))
 			}
 			h.checkLog()
