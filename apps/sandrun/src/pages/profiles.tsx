@@ -35,6 +35,7 @@ import {
   emptyProfileForm,
   formFromProfile,
   MAX_WARM_COUNT,
+  parseProfileResourceDraft,
   type ProfileErrors,
   profileErrors,
   type ProfileFormValues,
@@ -598,10 +599,9 @@ function ProfileDialog({
             inputMode="decimal"
             step="any"
             defaultValue={String(initial[field] ?? "")}
-            onChange={(event) => {
-              const value = event.currentTarget.valueAsNumber;
-              set(field, Number.isNaN(value) ? null : value);
-            }}
+            onChange={(event) =>
+              set(field, parseProfileResourceDraft(event.currentTarget.value))
+            }
             error={errors[field]}
           />
         ))}

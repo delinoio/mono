@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { beforeEach, describe, test, type WebFixtures } from "@e2e-dev/web";
+import {
+  beforeEach,
+  type Browser,
+  describe,
+  test,
+  type WebFixtures,
+} from "@e2e-dev/web";
 import { expect, type TestFixtures } from "e2e";
 import {
   API_KEY_FIXTURE_TIME,
@@ -52,6 +58,7 @@ import {
   PROFILE_DELETION_READ_ERROR,
   PROFILE_DELETION_WRITE_ERROR,
 } from "./profile-deletion-fixture.ts";
+import { PROFILE_SAVE_FIXTURE } from "./profile-integration-fixture.ts";
 import { REQUEST_CANCELLATION_FIXTURE } from "./request-cancellation-fixture.ts";
 import { DISPLAY_NAME_FIXTURE } from "./display-name-fixture.ts";
 import { waitForDialogExit } from "./dialog-exit.ts";
@@ -86,6 +93,37 @@ const GLOBEX = "0193b000-0000-7000-8000-000000000004";
 const UNKNOWN_ORG = "0193b000-0000-7000-8000-0000000000ff";
 const INVITATION_SECRET = "sri_mock_contoso_invitation";
 const SEEDED_KEY_REVOKE = "Revoke claude-on-laptop (sandrun_k3Jd…)";
+
+async function enableProfileSaveRecorder(browser: Browser) {
+  await browser.evaluate((key) => {
+    sessionStorage.setItem(key, "enabled");
+    return null;
+  }, PROFILE_SAVE_FIXTURE);
+}
+
+function profileSaveAttempts(browser: Browser) {
+  return browser.evaluate(() => {
+    const fixture = window.sandrunProfileSaveFixture;
+    if (!fixture) throw new Error("Expected the runner profile save recorder");
+    const counts = (profile: (typeof fixture.creates)[number]["profile"]) => {
+      const resources = profile?.resources;
+      return resources
+        ? {
+            vcpuCount: resources.vcpuCount,
+            memoryMib: String(resources.memoryMib),
+            diskGib: String(resources.diskGib),
+          }
+        : null;
+    };
+    return {
+      creates: fixture.creates.map((request) => counts(request.profile)),
+      updates: fixture.updates.map((request) => ({
+        resources: counts(request.profile),
+        mask: request.updateMask?.paths ?? null,
+      })),
+    };
+  });
+}
 
 describe("sign-in", () => {
   for (const { url, cleanPath, notice } of [
@@ -5821,9 +5859,11 @@ describe("runner profiles", () => {
 
   test("closes the runner profile editor after an unchanged save", async ({
     app,
+    browser,
     screen,
   }) => {
     await app.open("/");
+    await enableProfileSaveRecorder(browser);
     await screen.getByRole("button", "Sign in with Delino").tap();
     await app.open(`/orgs/${ACME}/profiles`);
 
@@ -5835,6 +5875,8 @@ describe("runner profiles", () => {
     await dialog.getByRole("button", "Save changes").tap();
     await expect(dialog).toBeHidden();
     await expect(profile).toBeVisible();
+    await expect((await profileSaveAttempts(browser)).updates).toEqual([]);
+    await app.screenshot("runner-profile-unchanged-save");
   });
 
   test("lets the user retry an edit when a runner profile name already exists", async ({
@@ -6014,6 +6056,7 @@ describe("runner profiles", () => {
       browser,
     }) => {
       await app.open("/");
+      await enableProfileSaveRecorder(browser);
       await screen.getByRole("button", "Sign in with Delino").tap();
       await app.open(`/orgs/${ACME}/profiles`);
 
@@ -6048,6 +6091,10 @@ describe("runner profiles", () => {
       await expect(dialog.getByText("Enter at least 1 vCPU.")).toBeVisible();
       await expect(vcpus).toHaveAttribute("aria-invalid", "true");
       await expect(vcpus).toHaveValue("0");
+      await expect(await profileSaveAttempts(browser)).toEqual({
+        creates: [],
+        updates: [],
+      });
 
       await setField("vCPUs", "1.5");
       await browser.keyboard.press("Enter");
@@ -6056,33 +6103,58 @@ describe("runner profiles", () => {
       ).toBeVisible();
       await expect(vcpus).toHaveAttribute("aria-invalid", "true");
       await expect(vcpus).toHaveValue("1.5");
+      await expect(await profileSaveAttempts(browser)).toEqual({
+        creates: [],
+        updates: [],
+      });
 
       const resources = [
         [
           "vCPUs",
+          "1.0000000000000001",
           "3000000000",
-          "1024",
+          "1.024e+3",
           "Enter a whole number of vCPUs from 1 to 1024.",
         ],
         [
           "Memory (MiB)",
+          "16777216.000000001",
           "10000000000000000000",
-          "16777216",
+          "16777216.000",
           "Enter a whole number of MiB from 1 to 16777216.",
         ],
         [
           "Disk (GiB)",
+          "1048576.0000000001",
           "1048577",
-          "1048576",
+          "104857600e-2",
           "Enter a whole number of GiB from 1 to 1048576.",
         ],
       ] as const;
-      for (const [label, invalid] of resources) {
-        await setField(label, invalid);
+      for (const [label, fraction] of resources) {
+        await setField(label, fraction);
+        await expect(dialog.getByLabel(label)).toHaveValue(fraction);
       }
       await submit.tap();
+      for (const [label, fraction, , , message] of resources) {
+        await expect(dialog.getByLabel(label)).toHaveValue(fraction);
+        await expect(dialog.getByLabel(label)).toHaveAttribute(
+          "aria-invalid",
+          "true",
+        );
+        await expect(dialog.getByText(message)).toBeVisible();
+      }
+      await expect(await profileSaveAttempts(browser)).toEqual({
+        creates: [],
+        updates: [],
+      });
+      await app.screenshot(`runner-profile-${mode}-fraction-errors`);
 
-      for (const [label, , , message] of resources) {
+      for (const [label, , oversized] of resources) {
+        await setField(label, oversized);
+      }
+      await submit.tap();
+      for (const [label, , , , message] of resources) {
         await expect(dialog.getByLabel(label)).toHaveAttribute(
           "aria-invalid",
           "true",
@@ -6092,9 +6164,15 @@ describe("runner profiles", () => {
       await expect(
         dialog.getByText("Something went wrong. Try again."),
       ).toBeHidden();
+      await expect(await profileSaveAttempts(browser)).toEqual({
+        creates: [],
+        updates: [],
+      });
 
-      for (const [label, , maximum] of resources) {
-        await setField(label, creating ? maximum : "1");
+      for (const [label, , , maximum] of resources) {
+        const value = creating ? maximum : "10e-1";
+        await setField(label, value);
+        await expect(dialog.getByLabel(label)).toHaveValue(value);
       }
       if (creating) {
         await setField("Idle TTL (minutes)", "60");
@@ -6108,6 +6186,29 @@ describe("runner profiles", () => {
           ? "1024 vCPU · 16777216 MiB · 1048576 GiB"
           : "1 vCPU · 1 MiB · 1 GiB",
       );
+      await expect(await profileSaveAttempts(browser)).toEqual(
+        creating
+          ? {
+              creates: [
+                { vcpuCount: 1024, memoryMib: "16777216", diskGib: "1048576" },
+              ],
+              updates: [],
+            }
+          : {
+              creates: [],
+              updates: [
+                {
+                  resources: { vcpuCount: 1, memoryMib: "1", diskGib: "1" },
+                  mask: [
+                    "resources.vcpu_count",
+                    "resources.memory_mib",
+                    "resources.disk_gib",
+                  ],
+                },
+              ],
+            },
+      );
+      await app.screenshot(`runner-profile-${mode}-resources-saved`);
     });
   }
 });
