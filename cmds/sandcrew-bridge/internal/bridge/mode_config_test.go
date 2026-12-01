@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package bridge
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/acp"
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/agent"
+	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
+)
+
+func modeInput(id string) *sandcrewv1.BridgeInput {
+	return &sandcrewv1.BridgeInput{Input: &sandcrewv1.BridgeInput_SetMode{SetMode: &sandcrewv1.SetModeInput{
+		Target: &sandcrewv1.SetModeInput_ModeId{ModeId: id},
+	}}}
+}
+
+func configInput(id, value string) *sandcrewv1.BridgeInput {
+	return &sandcrewv1.BridgeInput{Input: &sandcrewv1.BridgeInput_SetConfigOption{SetConfigOption: &sandcrewv1.SetConfigOptionInput{
+		ConfigOptionId: id, ValueId: value,
+	}}}
+}
+
+func configSnapshot(options ...map[string]any) map[string]any {
+	return map[string]any{"configOptions": options}
+}
+
+func (h *harness) requireProjectedMode(from int, current string, available int, permission sandcrewv1.PermissionMode) int {
+	h.t.Helper()
+	index := h.waitKind(from, "mode_changed")
+	mode := h.events()[index].GetModeChanged()
+	if mode.GetCurrentModeId() != current || len(mode.GetAvailableModes()) != available || mode.GetPermissionMode() != permission {
+		h.t.Fatalf("mode event = %v, want mode %q, %d dedicated modes and %s", mode, current, available, permission)
+	}
+	return index
+}
+
+func TestModeOptionProjection(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t, func(_ *harness, start *sandcrewv1.BridgeStartConfig) {
+		start.PermissionMode = sandcrewv1.PermissionMode_PERMISSION_MODE_ASK
+	})
+	h.agent.withoutModes = true
+	h.agent.modeOption = "quiet"
+	h.agent.configReply = func(id json.RawMessage, _ map[string]any) {
+		h.agent.reply(id, configSnapshot(modeOption("quick")))
+	}
+	h.run()
+	idle := h.waitIdle()
+	permission := sandcrewv1.PermissionMode_PERMISSION_MODE_ASK
+	initial := h.requireProjectedMode(0, "quiet", 0, permission)
+	if initial >= idle {
+		t.Fatalf("initial mode event at %d, want before IDLE %d", initial, idle)
+	}
+
+	accepted := h.waitAccepted(idle+1, h.write(modeInput("quiet")))
+	config := h.waitKind(accepted+1, "config_options")
+	if got := h.events()[config].GetConfigOptions().GetOptions()[0].GetCurrentValueId(); got != "quick" {
+		t.Fatalf("mode option after set = %q, want quick", got)
+	}
+	changed := h.requireProjectedMode(config+1, "quick", 0, permission)
+
+	model := map[string]any{"id": "model", "category": "model", "currentValue": "fixture-model"}
+	h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{modeOption("quiet"), model}})
+	updated := h.requireProjectedMode(changed+1, "quiet", 0, permission)
+	h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{modeOption("quiet")}})
+	h.agent.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "barrier"}})
+	barrier := h.waitKind(updated+1, "agent_message_chunk")
+	if got := kinds(h.events()[updated+1 : barrier]); !slices.Equal(got, []string{"config_options"}) {
+		t.Fatalf("events for an unrelated change = %v, want only config_options", got)
+	}
+	h.checkLog()
+}
+
+func TestConfigRepliesRequireConfirmedOptions(t *testing.T) {
+	t.Parallel()
+
+	for _, route := range []string{"direct option", "mode by option"} {
+		t.Run(route, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHarness(t)
+			h.agent.withoutModes = true
+			h.agent.modeOption = "quiet"
+			h.agent.configReply = func(id json.RawMessage, params map[string]any) {
+				switch params["value"] {
+				case "null":
+					h.agent.reply(id, nil)
+				case "missing":
+					h.agent.reply(id, map[string]any{})
+				case "null-list":
+					h.agent.reply(id, map[string]any{"configOptions": nil})
+				case "wrong-result":
+					h.agent.reply(id, "synthetic-adapter-payload")
+				case "wrong-list":
+					h.agent.reply(id, map[string]any{"configOptions": "synthetic-adapter-payload"})
+				case "wrong-entry":
+					h.agent.reply(id, configSnapshot(map[string]any{"id": "synthetic-adapter-payload", "currentValue": 3}))
+				case "rejected":
+					h.agent.replyError(id, acp.CodeInvalidParams, "synthetic-adapter-payload")
+				case "populated":
+					h.agent.reply(id, configSnapshot(modeOption("quick")))
+				case "empty":
+					h.agent.reply(id, map[string]any{"configOptions": []any{}})
+				}
+			}
+			h.run()
+			last := h.waitIdle()
+			write := func(value string) string {
+				if route == "direct option" {
+					return h.write(configInput("mode", value))
+				}
+				return h.write(modeInput(value))
+			}
+			for _, value := range []string{"null", "missing", "null-list", "wrong-result", "wrong-list", "wrong-entry", "rejected"} {
+				accepted := h.waitAccepted(last+1, write(value))
+				if accepted != last+1 {
+					t.Fatalf("events after previous error = %v", kinds(h.events()[last+1:accepted]))
+				}
+				failed := h.waitKind(accepted+1, "bridge_error")
+				if failed != accepted+1 {
+					t.Fatalf("events before error for %s = %v", value, kinds(h.events()[accepted+1:failed]))
+				}
+				message := h.events()[failed].GetBridgeError()
+				if value == "rejected" {
+					if message.GetKind() != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_OPTION_REJECTED ||
+						!strings.Contains(message.GetMessage(), "JSON-RPC error -32602") ||
+						strings.Contains(message.GetMessage(), "synthetic-adapter-payload") {
+						t.Fatalf("adapter rejection diagnostic = %v", message)
+					}
+				} else if message.GetKind() != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR ||
+					message.GetMessage() != "agent: session/set_config_option requires a valid configOptions array" {
+					t.Fatalf("malformed reply for %s: %v", value, message)
+				}
+				last = failed
+			}
+
+			accepted := h.waitAccepted(last+1, write("populated"))
+			if accepted != last+1 {
+				t.Fatalf("events after rejection = %v", kinds(h.events()[last+1:accepted]))
+			}
+			permission := sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE
+			changed := h.requireProjectedMode(accepted+1, "quick", 0, permission)
+			if got := h.events()[changed-1].GetConfigOptions().GetOptions()[0].GetCurrentValueId(); got != "quick" {
+				t.Fatalf("populated reply current option = %q, want quick", got)
+			}
+
+			accepted = h.waitAccepted(changed+1, write("empty"))
+			cleared := h.waitKind(accepted+1, "config_options")
+			if options := h.events()[cleared].GetConfigOptions().GetOptions(); len(options) != 0 {
+				t.Fatalf("empty reply kept options: %v", options)
+			}
+			h.requireProjectedMode(cleared+1, "", 0, permission)
+			h.checkLog()
+		})
+	}
+}
+
+func TestDedicatedModeFallbackPreservesEffectiveMode(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.agent.modeOption = "quiet"
+	h.agent.fallbackModes = map[string]string{"plan": "bypassPermissions"}
+	h.run()
+	idle := h.waitIdle()
+	permission := sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE
+	h.requireProjectedMode(0, "bypassPermissions", 3, permission)
+
+	accepted := h.waitAccepted(idle+1, h.write(modeInput("plan")))
+	fallback := h.requireProjectedMode(accepted+1, "bypassPermissions", 3, permission)
+	accepted = h.waitAccepted(fallback+1, h.write(modeInput("default")))
+	if accepted != fallback+1 {
+		t.Fatalf("events after confirmed fallback = %v", kinds(h.events()[fallback+1:accepted]))
+	}
+	ordinary := h.requireProjectedMode(accepted+1, "default", 3, permission)
+
+	h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{modeOption("quick")}})
+	h.agent.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "barrier"}})
+	barrier := h.waitKind(ordinary+1, "agent_message_chunk")
+	if got := kinds(h.events()[ordinary+1 : barrier]); !slices.Equal(got, []string{"config_options"}) {
+		t.Fatalf("events for a config update with dedicated modes = %v, want only config_options", got)
+	}
+	h.checkLog()
+}
+
+type gatedConfigReply struct {
+	agent.Agent
+	received chan<- struct{}
+	release  <-chan struct{}
+}
+
+func (g gatedConfigReply) SetConfigOption(ctx context.Context, id string, value any) ([]json.RawMessage, acp.Sequence, error) {
+	options, sequence, err := g.Agent.SetConfigOption(ctx, id, value)
+	close(g.received)
+	select {
+	case <-g.release:
+		return options, sequence, err
+	case <-ctx.Done():
+		return nil, 0, ctx.Err()
+	}
+}
+
+func TestConfigSnapshotsFollowACPArrivalOrder(t *testing.T) {
+	t.Parallel()
+
+	for _, order := range []string{"reply then update", "update then reply", "reply only"} {
+		t.Run(order, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHarness(t)
+			h.agent.withoutModes = true
+			h.agent.modeOption = "initial"
+			update := func() {
+				h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{modeOption("update")}})
+			}
+			h.agent.configReply = func(id json.RawMessage, _ map[string]any) {
+				if order == "update then reply" {
+					update()
+				}
+				h.agent.reply(id, configSnapshot(modeOption("reply")))
+			}
+			received := make(chan struct{})
+			release := make(chan struct{})
+			startAgent := h.cfg.StartAgent
+			h.cfg.StartAgent = func(ctx context.Context, launch Launch) (agent.Agent, error) {
+				a, err := startAgent(ctx, launch)
+				return gatedConfigReply{Agent: a, received: received, release: release}, err
+			}
+
+			h.run()
+			idle := h.waitIdle()
+			accepted := h.waitAccepted(idle+1, h.write(modeInput("requested")))
+			select {
+			case <-received:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the ACP caller did not receive the reply")
+			}
+			if order == "reply then update" {
+				update()
+			}
+			if order != "reply only" {
+				h.requireProjectedMode(accepted+1, "update", 0, sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE)
+			}
+			close(release)
+
+			barrier := h.waitAccepted(accepted+1, h.write(prompt("barrier")))
+			var options, modes []string
+			for _, event := range h.events()[accepted+1 : barrier] {
+				if config := event.GetConfigOptions(); config != nil {
+					options = append(options, config.GetOptions()[0].GetCurrentValueId())
+				}
+				if mode := event.GetModeChanged(); mode != nil {
+					modes = append(modes, mode.GetCurrentModeId())
+				}
+			}
+			want := []string{"reply"}
+			switch order {
+			case "reply then update":
+				want = []string{"update"}
+			case "update then reply":
+				want = []string{"update", "reply"}
+			}
+			if !slices.Equal(options, want) || !slices.Equal(modes, want) {
+				t.Fatalf("snapshots = %v, projected modes = %v, want %v", options, modes, want)
+			}
+			h.checkLog()
+		})
+	}
+}

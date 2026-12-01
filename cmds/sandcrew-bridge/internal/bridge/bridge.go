@@ -47,7 +47,7 @@ type ExitCode int
 
 // Exit codes.
 const (
-	// ExitAgentExited: the agent process ended (agent_exited was written).
+	// ExitAgentExited: the agent ended or the bridge stopped before launch.
 	ExitAgentExited ExitCode = 0
 	// ExitUsage: invalid arguments or an unusable state directory.
 	ExitUsage ExitCode = 1
@@ -193,7 +193,10 @@ func (c *Config) defaults() error {
 	return nil
 }
 
-func startProcessAgent(_ context.Context, launch Launch) (agent.Agent, error) {
+func startProcessAgent(ctx context.Context, launch Launch) (agent.Agent, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	process, err := agent.ExecProcess(launch.Name, launch.Args, launch.Dir, launch.Env, launch.Stderr)
 	if err != nil {
 		return nil, err
@@ -239,13 +242,17 @@ type Bridge struct {
 	turnActive bool
 	// promptSent is closed when the session/prompt of the active turn is
 	// written, so cancel_turn sends session/cancel after it.
-	promptSent     chan struct{}
-	queue          []string
-	pending        map[string]*pendingPermission
-	permissionMode sandcrewv1.PermissionMode
-	currentModeID  string
-	availableModes []acp.SessionMode
-	configOptions  []normalize.ConfigOption
+	promptSent        chan struct{}
+	queue             []string
+	pending           map[string]*pendingPermission
+	permissionMode    sandcrewv1.PermissionMode
+	currentModeID     string
+	availableModes    []acp.SessionMode
+	sessionModeUpdate acp.Sequence
+	modeFromConfig    bool
+	configOptions     []normalize.ConfigOption
+	configSequence    acp.Sequence
+	configReady       bool
 }
 
 // Run runs the bridge until the agent ends, the start fails or the event
@@ -329,7 +336,7 @@ func (b *Bridge) run(ctx context.Context) ExitCode {
 }
 
 // startAgent runs the start sequence up to the first IDLE. It writes the
-// terminal event on failure or shutdown and returns false with the exit code.
+// failure or agent exit event when applicable and returns false with the exit code.
 func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool) {
 	fail := func(kind sandcrewv1.BridgeErrorKind, message string) (ExitCode, bool) {
 		b.logger.Error("start failed", "error_kind", kind.String(), "error", message)
@@ -364,6 +371,9 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 	}
 
 	installed, err := b.cfg.Install(ctx, b.start.GetVendor())
+	if ctx.Err() != nil {
+		return b.stopAndReportExit(), false
+	}
 	if err != nil {
 		kind := sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_INSTALL_FAILED
 		if installErr, ok := install.IsError(err); ok {
@@ -384,6 +394,9 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 		Stderr:       b.cfg.AgentStderr,
 	})
 	if err != nil {
+		if stopErr := ctx.Err(); stopErr != nil && errors.Is(err, stopErr) {
+			return b.stopAndReportExit(), false
+		}
 		return fail(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, fmt.Sprintf("the agent process did not start: %v", err))
 	}
 	b.agent = a
@@ -410,25 +423,31 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 	if err != nil {
 		b.ProtocolError(err)
 	}
+	permissionMode := b.start.GetPermissionMode()
+	if permissionMode == sandcrewv1.PermissionMode_PERMISSION_MODE_UNSPECIFIED {
+		permissionMode = sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE
+	}
 	b.mu.Lock()
 	if info.Modes != nil {
-		b.currentModeID = info.Modes.CurrentModeID
+		if b.sessionModeUpdate < info.Sequence {
+			b.currentModeID = info.Modes.CurrentModeID
+		}
 		b.availableModes = info.Modes.AvailableModes
 	}
-	b.configOptions = options
-	b.permissionMode = b.start.GetPermissionMode()
-	if b.permissionMode == sandcrewv1.PermissionMode_PERMISSION_MODE_UNSPECIFIED {
-		b.permissionMode = sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE
+	if err == nil && info.ConfigOptions != nil {
+		b.replaceConfigOptionsLocked(options, info.Sequence, false)
 	}
-	if len(options) > 0 {
+	b.permissionMode = permissionMode
+	b.configReady = true
+	b.projectConfigModeLocked()
+	if b.configSequence != 0 {
 		b.emitConfigOptionsLocked()
 	}
 	b.mu.Unlock()
 
 	// Apply the start configuration: the permission mode first, then the
-	// requested agent mode and the configuration options. A rejected value
-	// writes OPTION_REJECTED and the session continues with the default.
-	b.applyPermissionMode(b.permissionMode, false)
+	// requested agent mode and the configuration options.
+	b.applyPermissionMode(permissionMode, false)
 	if modeID := b.start.GetModeId(); modeID != "" {
 		b.applyModeID(modeID)
 	}
@@ -907,11 +926,11 @@ func (b *Bridge) modeConfigOptionLocked() (normalize.ConfigOption, bool) {
 
 // setAgentMode switches the agent mode with session/set_mode, or with the
 // configuration option of category MODE when the agent has no session
-// modes. It must be called without b.mu: the agent can send updates before
-// it answers.
-func (b *Bridge) setAgentMode(id string) error {
+// modes. Without emitMode, the caller publishes mode and permission together.
+func (b *Bridge) setAgentMode(id string, emitMode bool) error {
 	b.mu.Lock()
 	useModes := len(b.availableModes) > 0
+	lastModeUpdate := b.sessionModeUpdate
 	modeOption, hasModeOption := b.modeConfigOptionLocked()
 	b.mu.Unlock()
 	ctx, cancel := context.WithTimeout(b.ctx, callTimeout)
@@ -921,29 +940,27 @@ func (b *Bridge) setAgentMode(id string) error {
 		if err := b.agent.SetMode(ctx, id); err != nil {
 			return err
 		}
-	case hasModeOption:
-		raws, err := b.agent.SetConfigOption(ctx, modeOption.Option.GetConfigOptionId(), id)
-		if err != nil {
-			return err
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		// An update during the request can report a different effective mode.
+		if b.sessionModeUpdate == lastModeUpdate {
+			b.currentModeID = id
+			if emitMode {
+				b.emitModeChangedLocked()
+			}
 		}
-		b.replaceConfigOptions(raws)
+		return nil
+	case hasModeOption:
+		return b.setConfigOption(ctx, modeOption.Option.GetConfigOptionId(), id, emitMode)
 	default:
 		return errors.New("the agent offers no modes")
 	}
-	b.mu.Lock()
-	b.currentModeID = id
-	b.mu.Unlock()
-	return nil
 }
 
 func (b *Bridge) applyModeID(id string) {
-	if err := b.setAgentMode(id); err != nil {
-		b.optionRejected(fmt.Sprintf("the agent rejected mode %q: %s", id, rpcSummary(err)))
-		return
+	if err := b.setAgentMode(id, true); err != nil {
+		b.optionChangeError(err, fmt.Sprintf("the agent rejected mode %q: %s", id, rpcSummary(err)))
 	}
-	b.mu.Lock()
-	b.emitModeChangedLocked()
-	b.mu.Unlock()
 }
 
 // applyPermissionMode switches between AUTO_APPROVE and ASK: it switches
@@ -964,13 +981,17 @@ func (b *Bridge) applyPermissionMode(mode sandcrewv1.PermissionMode, keepOnRejec
 	b.mu.Lock()
 	offered := target != "" && b.modeOfferedLocked(target)
 	switchMode := offered && b.currentModeID != target
+	if switchMode && !keepOnReject && b.modeFromConfig {
+		// Publish the advertised option mode before applying the startup switch.
+		b.emitModeChangedLocked()
+	}
 	b.mu.Unlock()
 	if target != "" && !offered {
 		b.logger.Info("the agent does not offer the vendor mode; the bridge answers permission requests", "mode_id", target, "permission_mode", mode.String())
 	}
 	if switchMode {
-		if err := b.setAgentMode(target); err != nil {
-			b.optionRejected(fmt.Sprintf("the agent rejected mode %q: %s", target, rpcSummary(err)))
+		if err := b.setAgentMode(target, false); err != nil {
+			b.optionChangeError(err, fmt.Sprintf("the agent rejected mode %q: %s", target, rpcSummary(err)))
 			if keepOnReject {
 				return
 			}
@@ -1010,34 +1031,67 @@ func (b *Bridge) applyConfigOption(configID, valueID string) {
 	b.mu.Unlock()
 	ctx, cancel := context.WithTimeout(b.ctx, callTimeout)
 	defer cancel()
-	raws, err := b.agent.SetConfigOption(ctx, configID, value)
-	if err != nil {
-		b.optionRejected(fmt.Sprintf("the agent rejected value %q of option %q: %s", valueID, configID, rpcSummary(err)))
-		return
+	if err := b.setConfigOption(ctx, configID, value, true); err != nil {
+		b.optionChangeError(err, fmt.Sprintf("the agent rejected value %q of option %q: %s", valueID, configID, rpcSummary(err)))
 	}
-	b.replaceConfigOptions(raws)
 }
 
-// replaceConfigOptions stores the option list that the agent returned and
-// writes config_options.
-func (b *Bridge) replaceConfigOptions(raws []json.RawMessage) {
-	if raws == nil {
-		return
+func (b *Bridge) setConfigOption(ctx context.Context, configID string, value any, emitMode bool) error {
+	raws, sequence, err := b.agent.SetConfigOption(ctx, configID, value)
+	if err != nil {
+		return err
 	}
 	options, err := normalize.ConfigOptions(raws)
 	if err != nil {
-		b.ProtocolError(err)
-		return
+		return agent.ErrMalformedConfigOptionsReply
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.configOptions = options
-	b.emitConfigOptionsLocked()
+	b.replaceConfigOptionsLocked(options, sequence, emitMode)
+	return nil
 }
 
-func (b *Bridge) optionRejected(message string) {
-	b.logger.Warn("option rejected", "error_kind", "OPTION_REJECTED", "error", message)
-	b.emitError(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_OPTION_REJECTED, message)
+// replaceConfigOptionsLocked accepts snapshots in wire order. A notification
+// can reach the bridge while a caller is still waiting to apply an earlier reply.
+func (b *Bridge) replaceConfigOptionsLocked(options []normalize.ConfigOption, sequence acp.Sequence, emitMode bool) {
+	if sequence <= b.configSequence {
+		return
+	}
+	b.configSequence = sequence
+	b.configOptions = options
+	if b.configReady {
+		modeChanged := b.projectConfigModeLocked()
+		b.emitConfigOptionsLocked()
+		if modeChanged && emitMode {
+			b.emitModeChangedLocked()
+		}
+	}
+}
+
+// projectConfigModeLocked uses the MODE option when the agent offers no
+// dedicated session modes. Removing the option clears the mode it supplied.
+func (b *Bridge) projectConfigModeLocked() bool {
+	if len(b.availableModes) > 0 {
+		return false
+	}
+	previous := b.currentModeID
+	if option, ok := b.modeConfigOptionLocked(); ok {
+		b.currentModeID = option.Option.GetCurrentValueId()
+		b.modeFromConfig = true
+	} else if b.modeFromConfig {
+		b.currentModeID = ""
+		b.modeFromConfig = false
+	}
+	return b.currentModeID != previous
+}
+
+func (b *Bridge) optionChangeError(err error, rejection string) {
+	if errors.Is(err, agent.ErrMalformedConfigOptionsReply) {
+		b.ProtocolError(err)
+		return
+	}
+	b.logger.Warn("option rejected", "error_kind", "OPTION_REJECTED", "error", rejection)
+	b.emitError(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_OPTION_REJECTED, rejection)
 }
 
 // watchCredential runs watcher, which was created with err before the
@@ -1069,7 +1123,7 @@ func (b *Bridge) watchCredential(ctx context.Context, watcher *credwatch.Watcher
 }
 
 // SessionUpdate implements agent.Handler.
-func (b *Bridge) SessionUpdate(raw json.RawMessage) {
+func (b *Bridge) SessionUpdate(raw json.RawMessage, sequence acp.Sequence) {
 	update, err := normalize.SessionUpdate(raw)
 	if err != nil {
 		b.ProtocolError(err)
@@ -1082,10 +1136,11 @@ func (b *Bridge) SessionUpdate(raw json.RawMessage) {
 		b.emit(update.Event)
 	case update.CurrentModeID != nil:
 		b.currentModeID = *update.CurrentModeID
+		b.sessionModeUpdate = sequence
+		b.modeFromConfig = false
 		b.emitModeChangedLocked()
 	case update.ConfigOptions != nil:
-		b.configOptions = update.ConfigOptions
-		b.emitConfigOptionsLocked()
+		b.replaceConfigOptionsLocked(update.ConfigOptions, sequence, true)
 	}
 }
 

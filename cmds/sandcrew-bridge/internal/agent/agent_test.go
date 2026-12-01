@@ -22,7 +22,7 @@ type countingHandler struct {
 	updates int
 }
 
-func (h *countingHandler) SessionUpdate(json.RawMessage) {
+func (h *countingHandler) SessionUpdate(json.RawMessage, acp.Sequence) {
 	h.mu.Lock()
 	h.updates++
 	h.mu.Unlock()
