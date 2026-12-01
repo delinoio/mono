@@ -206,26 +206,40 @@ func TestFailedCreateCleanupResyncsAfterMarkerRemoval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cause := errors.New("injected directory sync failure")
-	var fail bool
-	calls := recordSyncDir(t, func(string) error {
-		if fail {
-			return cause
+	const id = "sandbox"
+	dir := st.Path(SandboxesDir)
+	marker := filepath.Join(dir, id+sandboxCleanupSuffix)
+	assertMarkerAbsent := func(when string) {
+		t.Helper()
+		if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("stat cleanup marker %s = %v, want %v", when, err, os.ErrNotExist)
 		}
-		return nil
+	}
+	cause := errors.New("injected directory sync failure")
+	var deleting bool
+	var syncErr error
+	calls := recordSyncDir(t, func(string) error {
+		if deleting {
+			assertMarkerAbsent("at delete-time directory sync")
+		}
+		return syncErr
 	})
-	if err := st.SaveSandboxCleanup("sandbox"); err != nil {
+	if err := st.SaveSandboxCleanup(id); err != nil {
 		t.Fatal(err)
 	}
-	fail = true
-	if err := st.DeleteSandboxCleanup("sandbox"); !errors.Is(err, cause) {
+	if _, err := os.Lstat(marker); err != nil {
+		t.Fatalf("stat saved cleanup marker: %v", err)
+	}
+	deleting = true
+	syncErr = cause
+	if err := st.DeleteSandboxCleanup(id); !errors.Is(err, cause) {
 		t.Fatalf("clear marker = %v, want a directory sync error", err)
 	}
-	fail = false
-	if err := st.DeleteSandboxCleanup("sandbox"); err != nil {
+	assertMarkerAbsent("after failed directory sync")
+	syncErr = nil
+	if err := st.DeleteSandboxCleanup(id); err != nil {
 		t.Fatal(err)
 	}
-	dir := st.Path(SandboxesDir)
 	if want := []string{dir, dir, dir}; !slices.Equal(*calls, want) {
 		t.Fatalf("directory sync calls = %v, want %v", *calls, want)
 	}
