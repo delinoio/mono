@@ -12,11 +12,15 @@ import (
 )
 
 func TestWithTestPoolDefault(t *testing.T) {
+	// The socket URL case also parses its input in dbtesturl.Child.
+	t.Setenv("PGSERVICE", "")
+
 	const admin = "postgresql://fixture@localhost/admin"
 	const generated = "ownsand_test_generated"
 	tests := []struct {
 		name        string
 		adminURL    string
+		envAppName  string
 		wantAppend  bool
 		wantMax     int32
 		wantAppName string
@@ -33,6 +37,7 @@ func TestWithTestPoolDefault(t *testing.T) {
 		{
 			name:        "query order and session value",
 			adminURL:    admin + "?dbname=other&application_name=a;b+c%20d&application_name=last;+value&database=other",
+			envAppName:  "local-dev",
 			wantAppend:  true,
 			wantMax:     32,
 			wantAppName: "last;+value",
@@ -52,6 +57,7 @@ func TestWithTestPoolDefault(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("PGAPPNAME", tt.envAppName)
 			child, err := dbtesturl.Child(tt.adminURL, generated)
 			if err != nil {
 				t.Fatal(err)

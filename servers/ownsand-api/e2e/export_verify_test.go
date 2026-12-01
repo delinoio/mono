@@ -225,8 +225,12 @@ func TestSnapshotExportVerification(t *testing.T) {
 	}
 }
 
-func TestDirectTestDatabaseConfig(t *testing.T) {
-	t.Parallel()
+func TestDirectTestDatabaseConfig(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
+	// Not parallel: the test clears PGSERVICE, which t.Setenv forbids in a
+	// parallel test. The subtests still run in parallel with each other.
+	// Skip service lookup so the synthetic URLs reach the pool-option
+	// assertions even when the caller selects an unavailable profile.
+	t.Setenv("PGSERVICE", "")
 
 	const adminURL = "postgresql://fixture@127.0.0.1:5432/postgres?sslmode=disable&application_name=ownsand-e2e"
 	const poolOptions = "&pool_max_conns=4&pool_min_conns=1"
