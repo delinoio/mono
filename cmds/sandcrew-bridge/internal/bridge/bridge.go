@@ -47,7 +47,7 @@ type ExitCode int
 
 // Exit codes.
 const (
-	// ExitAgentExited: the agent process ended (agent_exited was written).
+	// ExitAgentExited: the agent ended or the bridge stopped before launch.
 	ExitAgentExited ExitCode = 0
 	// ExitUsage: invalid arguments or an unusable state directory.
 	ExitUsage ExitCode = 1
@@ -193,7 +193,10 @@ func (c *Config) defaults() error {
 	return nil
 }
 
-func startProcessAgent(_ context.Context, launch Launch) (agent.Agent, error) {
+func startProcessAgent(ctx context.Context, launch Launch) (agent.Agent, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	process, err := agent.ExecProcess(launch.Name, launch.Args, launch.Dir, launch.Env, launch.Stderr)
 	if err != nil {
 		return nil, err
@@ -329,7 +332,7 @@ func (b *Bridge) run(ctx context.Context) ExitCode {
 }
 
 // startAgent runs the start sequence up to the first IDLE. It writes the
-// terminal event on failure or shutdown and returns false with the exit code.
+// failure or agent exit event when applicable and returns false with the exit code.
 func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool) {
 	fail := func(kind sandcrewv1.BridgeErrorKind, message string) (ExitCode, bool) {
 		b.logger.Error("start failed", "error_kind", kind.String(), "error", message)
@@ -364,6 +367,9 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 	}
 
 	installed, err := b.cfg.Install(ctx, b.start.GetVendor())
+	if ctx.Err() != nil {
+		return b.stopAndReportExit(), false
+	}
 	if err != nil {
 		kind := sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_INSTALL_FAILED
 		if installErr, ok := install.IsError(err); ok {
@@ -384,6 +390,9 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 		Stderr:       b.cfg.AgentStderr,
 	})
 	if err != nil {
+		if stopErr := ctx.Err(); stopErr != nil && errors.Is(err, stopErr) {
+			return b.stopAndReportExit(), false
+		}
 		return fail(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, fmt.Sprintf("the agent process did not start: %v", err))
 	}
 	b.agent = a

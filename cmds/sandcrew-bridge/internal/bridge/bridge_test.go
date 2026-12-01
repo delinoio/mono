@@ -1501,6 +1501,65 @@ exit 7
 	}
 }
 
+func TestStopDuringAdapterInstall(t *testing.T) {
+	t.Parallel()
+
+	for _, cached := range []bool{false, true} {
+		name := "canceled install"
+		if cached {
+			name = "cached success"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHarness(t)
+			installing := make(chan struct{})
+			h.cfg.Install = func(ctx context.Context, _ sandcrewv1.AgentVendor) (install.Result, error) {
+				close(installing)
+				<-ctx.Done()
+				if cached {
+					return install.Result{RuntimePath: "cached runtime"}, nil
+				}
+				return install.Result{}, ctx.Err()
+			}
+			h.run()
+			select {
+			case <-installing:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the bridge did not enter the installer")
+			}
+			if code := h.stop(); code != ExitAgentExited || len(h.launches) != 0 {
+				t.Fatalf("exit code = %d, adapter launches = %d, want 0 and 0", code, len(h.launches))
+			}
+			if got := kinds(h.events()); !slices.Equal(got, []string{"hello", "session_state"}) {
+				t.Fatalf("events during pre-launch stop: %v", got)
+			}
+			h.checkLog()
+		})
+	}
+}
+
+func TestAdapterInstallFailureStillFailsStartup(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.cfg.Install = func(context.Context, sandcrewv1.AgentVendor) (install.Result, error) {
+		return install.Result{}, errors.New("installer failed")
+	}
+	h.run()
+	if code := h.wait(); code != ExitStartFailed || len(h.launches) != 0 {
+		t.Fatalf("exit code = %d, adapter launches = %d, want %d and 0", code, len(h.launches), ExitStartFailed)
+	}
+	events := h.events()
+	if got := kinds(events); !slices.Equal(got, []string{"hello", "session_state", "bridge_error"}) {
+		t.Fatalf("events after install failure: %v", got)
+	}
+	if got := events[2].GetBridgeError().GetKind(); got != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_INSTALL_FAILED {
+		t.Fatalf("error kind = %s, want AGENT_INSTALL_FAILED", got)
+	}
+	h.checkLog()
+}
+
 func TestStopDuringStartupRPC(t *testing.T) {
 	t.Parallel()
 
