@@ -11,7 +11,6 @@ import (
 	"runtime"
 	"sort"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -57,6 +56,8 @@ type execManager struct {
 	// pending SIGKILL. Tests replace them to control timer and poll delivery
 	// and to record signals.
 	escalationHooks escalationHooks
+	// timeoutAfterFunc lets tests deliver the first timeout after the child is ready.
+	timeoutAfterFunc func(time.Duration, func()) func() bool
 }
 
 // escalationHooks is the seam between a pending SIGKILL and the clock and the
@@ -100,6 +101,9 @@ func newExecManager(now func() time.Time, logger *slog.Logger) *execManager {
 		logger:    logger,
 
 		escalationHooks: defaultEscalationHooks(),
+		timeoutAfterFunc: func(d time.Duration, fire func()) func() bool {
+			return time.AfterFunc(d, fire).Stop
+		},
 	}
 }
 
@@ -282,6 +286,12 @@ func (m *execManager) run(req *ownsandv1.ExecRequest, l *execlog.Log) {
 	cmd.Stderr = outputWriter(l.WriteStderr)
 	cmd.WaitDelay = pipeWaitDelay
 	procgroup.Set(cmd)
+	m.mu.Lock()
+	grace := m.killGrace
+	poll := m.groupPoll
+	hooks := m.escalationHooks
+	afterTimeout := m.timeoutAfterFunc
+	m.mu.Unlock()
 	if err := cmd.Start(); err != nil {
 		ev := startFailure(err)
 		l.Start(now)
@@ -289,55 +299,55 @@ func (m *execManager) run(req *ownsandv1.ExecRequest, l *execlog.Log) {
 		logger.Info("exec failed to start", "reason", ev.GetFailed().GetReason().String())
 		return
 	}
-	l.Start(now)
-	logger.Info("exec started", "pid", cmd.Process.Pid)
+	// The logger may block. The queue holds both records that can follow
+	// startup, so a blocked writer cannot delay signaling or reaping.
+	diagnostics := make(chan func(), 2)
+	defer close(diagnostics)
 
-	var timedOut atomic.Bool
-	var timeoutTimer *time.Timer
+	var timedOut bool
+	var stopTimeout func() bool
 	var timersMu sync.Mutex
 	// waited is set under timersMu once cmd.Wait returned; a timeout that
 	// fires later belongs to a command that already ended and does nothing.
 	waited := false
-	m.mu.Lock()
-	grace := m.killGrace
-	poll := m.groupPoll
-	hooks := m.escalationHooks
-	m.mu.Unlock()
 	if timeout := req.GetTimeout(); timeout != nil && timeout.AsDuration() > 0 {
-		timersMu.Lock()
-		timeoutTimer = time.AfterFunc(timeout.AsDuration(), func() {
+		stopTimeout = afterTimeout(timeout.AsDuration(), func() {
 			timersMu.Lock()
 			defer timersMu.Unlock()
-			// cmd.Wait can still be draining the output pipes, which a
-			// descendant may hold for up to pipeWaitDelay after the direct
-			// child exited. The command already ended then, so the timeout
-			// must neither mark it timed out nor signal a reaped group.
+			// Wait reaps the direct child before draining output pipes. If the
+			// child has already ended, leave its descendants alone.
 			if waited || processExited(cmd.Process) {
 				return
 			}
-			timedOut.Store(true)
-			logger.Info("exec timeout reached; terminating")
+			timedOut = true
 			terminate(cmd.Process)
 			if forceAfterTerminate {
 				m.escalate(cmd.Process, grace, poll, hooks, logger)
 			}
+			diagnostics <- func() { logger.Info("exec timeout reached; terminating") }
 		})
-		timersMu.Unlock()
 	}
+	go func() {
+		logger.Info("exec started", "pid", cmd.Process.Pid)
+		for report := range diagnostics {
+			report()
+		}
+	}()
+	l.Start(now)
 	waitErr := cmd.Wait()
 	timersMu.Lock()
 	waited = true
 	// A command that ended before its timeout leaves no timer behind. After a
 	// timeout on Linux and macOS the escalation started by the timeout keeps
 	// running on its own, without delaying the exited event.
-	if timeoutTimer != nil {
-		timeoutTimer.Stop()
+	if stopTimeout != nil {
+		stopTimeout()
 	}
 	timersMu.Unlock()
-	exited := &ownsandv1.ExecExited{TimedOut: timedOut.Load(), EndTime: timestamppb.New(m.now())}
+	exited := &ownsandv1.ExecExited{TimedOut: timedOut, EndTime: timestamppb.New(m.now())}
 	if cmd.ProcessState == nil {
-		logger.Warn("exec wait failed", "error", waitErr)
 		l.Finish(failedEvent(ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_OTHER, "process state unavailable"), m.now())
+		diagnostics <- func() { logger.Warn("exec wait failed", "error", waitErr) }
 		return
 	}
 	code, signal, signaled := exitStatus(cmd.ProcessState)
@@ -347,7 +357,9 @@ func (m *execManager) run(req *ownsandv1.ExecRequest, l *execlog.Log) {
 		exited.Status = &ownsandv1.ExecExited_ExitCode{ExitCode: code}
 	}
 	l.Finish(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Exited{Exited: exited}}, m.now())
-	logger.Info("exec exited", "exit_code", code, "signal", signal, "timed_out", exited.GetTimedOut())
+	diagnostics <- func() {
+		logger.Info("exec exited", "exit_code", code, "signal", signal, "timed_out", exited.GetTimedOut())
+	}
 }
 
 // escalate sends SIGKILL to the process group of p after grace, unless the
@@ -381,8 +393,8 @@ func (m *execManager) escalate(p *os.Process, grace, poll time.Duration, hooks e
 				}
 			case <-deadline:
 				if hooks.groupAlive(p) {
-					logger.Info("exec process group did not stop after SIGTERM; killing")
 					hooks.killGroup(p)
+					go logger.Info("exec process group did not stop after SIGTERM; killing")
 				}
 				return
 			}

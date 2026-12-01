@@ -6,6 +6,7 @@ package guest
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -106,7 +107,7 @@ func TestExecStartFailures(t *testing.T) {
 	}
 }
 
-func TestExecTimeoutTerminatesThenKills(t *testing.T) {
+func TestExecTimeoutTerminatesWithSIGTERM(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
 	req := execReq(t, "/bin/sh", "-c", "sleep 30")
@@ -120,17 +121,35 @@ func TestExecTimeoutTerminatesThenKills(t *testing.T) {
 	if time.Since(start) > 5*time.Second {
 		t.Fatal("timeout took too long")
 	}
+}
 
+func TestExecTimeoutKillsAfterDelayedTrapSetup(t *testing.T) {
+	t.Parallel()
+	const message = "exec process group did not stop after SIGTERM; killing"
+	h, handler, release := blockExecDiagnostic(t, message)
 	h.srv.execs.mu.Lock()
 	h.srv.execs.killGrace = 300 * time.Millisecond
 	h.srv.execs.mu.Unlock()
-	req = execReq(t, "/bin/sh", "-c", "trap '' TERM; echo ready; while :; do sleep 0.05; done")
+	armed := controlExecTimeout(h)
+	ready := filepath.Join(t.TempDir(), "leader.pid")
+	// Delay trap installation past the former 200 ms first timeout.
+	req := execReq(t, "/bin/sh", "-c", `sleep 0.6
+trap '' TERM
+printf '%s\n' "$$" > "$READY_FILE"
+exec sleep 30`)
+	req.Env = map[string]string{"READY_FILE": ready}
 	req.Timeout = durationpb.New(200 * time.Millisecond)
-	evs = h.runExec(req)
-	ex = evs[len(evs)-1].GetExited()
+	collect := h.startExecWithin(req)
+	readPidFile(t, ready)
+	deliverExecTimeout(t, armed)
+	waitForExecDiagnostic(t, message, handler.entered)
+	evs := collect()
+	ex := evs[len(evs)-1].GetExited()
 	if !ex.GetTimedOut() || ex.GetSignal() != int32(syscall.SIGKILL) {
-		t.Fatalf("exited after ignored SIGTERM: %v", ex)
+		t.Fatalf("expected SIGKILL before unblocking %q, got %v", message, ex)
 	}
+	waitForEscalation(t, &h.srv.execs.escalations)
+	release()
 }
 
 // pidRunning reports whether pid is a live process. A zombie that nothing
@@ -150,17 +169,50 @@ func pidRunning(pid int) bool {
 // readPidFile waits for the fixture to write the pid of its background child.
 func readPidFile(t *testing.T, path string) int {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	pid, err := waitForExecPID(ctx, path)
+	if err != nil {
+		t.Fatalf("wait for pid file %s: %v", path, err)
+	}
+	return pid
+}
+
+func waitForExecPID(ctx context.Context, path string) (int, error) {
+	poll := time.NewTicker(10 * time.Millisecond)
+	defer poll.Stop()
+	for {
 		if b, err := os.ReadFile(path); err == nil {
 			if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && pid > 0 {
-				return pid
+				return pid, nil
 			}
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-poll.C:
+		}
 	}
-	t.Fatalf("pid file %s was not written", path)
-	return 0
+}
+
+func TestExecTimeoutReadinessWaitIsBounded(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, nil)
+	armed := controlExecTimeout(h)
+	req := execReq(t, "/bin/sleep", "30")
+	req.Timeout = durationpb.New(10 * time.Millisecond)
+	collect := h.startExecWithin(req)
+	missing := filepath.Join(t.TempDir(), "missing.pid")
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := waitForExecPID(ctx, missing); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected missing readiness to hit its deadline, got %v", err)
+	}
+	deliverExecTimeout(t, armed)
+	evs := collect()
+	if ex := evs[len(evs)-1].GetExited(); !ex.GetTimedOut() || ex.GetSignal() != int32(syscall.SIGTERM) {
+		t.Fatalf("exited %v", ex)
+	}
 }
 
 func TestExecTimeoutKillsGroupAfterParentExits(t *testing.T) {
@@ -173,15 +225,18 @@ func TestExecTimeoutKillsGroupAfterParentExits(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
 	// The leader exits on SIGTERM while its background child ignores SIGTERM.
 	// The child has no output pipe, so cmd.Wait returns when the leader exits.
-	// Its 30-second sleep outlasts the escalation check and bounds a failed run.
+	// The child installs its trap after the former 500 ms first timeout.
 	script := `trap 'exit 0' TERM
-sh -c 'trap "" TERM; echo $$ > "$1"; exec sleep 30' sh "$PID_FILE" >/dev/null 2>&1 &
+sh -c 'sleep 0.6; trap "" TERM; printf "%s\n" "$$" > "$1"; exec sleep 30' sh "$PID_FILE" >/dev/null 2>&1 &
 while :; do sleep 0.05; done`
 	req := execReq(t, "/bin/sh", "-c", script)
 	req.Env = map[string]string{"PID_FILE": pidFile}
 	req.Timeout = durationpb.New(500 * time.Millisecond)
-	evs := h.runExec(req)
+	armed := controlExecTimeout(h)
+	collect := h.startExecWithin(req)
 	childPid := readPidFile(t, pidFile)
+	deliverExecTimeout(t, armed)
+	evs := collect()
 	if err := requireExplicitZeroExit(evs[len(evs)-1], true); err != nil {
 		t.Fatal(err)
 	}
@@ -210,27 +265,36 @@ func TestExecTimeoutDropsKillWhenGroupEmpties(t *testing.T) {
 	h.srv.execs.killGrace = 30 * time.Second
 	h.srv.execs.groupPoll = 20 * time.Millisecond
 	h.srv.execs.mu.Unlock()
-	// The leader exits on SIGTERM. Its background child ignores SIGTERM, as
-	// does the sleep it runs, and ends by itself 0.4 seconds later.
+	dir := t.TempDir()
+	pidFile, exitFile := filepath.Join(dir, "child.pid"), filepath.Join(dir, "exit")
+	releaseChild := func() {
+		if err := os.WriteFile(exitFile, nil, 0o600); err != nil {
+			t.Errorf("release fixture child: %v", err)
+		}
+	}
+	t.Cleanup(releaseChild)
+	// The child ignores SIGTERM and exits on its own after the test observes
+	// that it survived the leader's exit.
 	script := `trap 'exit 0' TERM
-sh -c 'trap "" TERM; sleep 0.4' >/dev/null 2>&1 &
+sh -c 'trap "" TERM; printf "%s\n" "$$" > "$PID_FILE"
+while [ ! -e "$EXIT_FILE" ]; do sleep 0.05; done' >/dev/null 2>&1 &
 while :; do sleep 0.05; done`
 	req := execReq(t, "/bin/sh", "-c", script)
+	req.Env = map[string]string{"PID_FILE": pidFile, "EXIT_FILE": exitFile}
 	req.Timeout = durationpb.New(200 * time.Millisecond)
-	evs := h.runExec(req)
-	if ex := evs[len(evs)-1].GetExited(); !ex.GetTimedOut() {
-		t.Fatalf("exited %v", ex)
+	armed := controlExecTimeout(h)
+	collect := h.startExecWithin(req)
+	childPid := readPidFile(t, pidFile)
+	deliverExecTimeout(t, armed)
+	evs := collect()
+	if err := requireExplicitZeroExit(evs[len(evs)-1], true); err != nil {
+		t.Fatal(err)
 	}
-	done := make(chan struct{})
-	go func() {
-		h.srv.execs.escalations.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the pending SIGKILL outlived its empty process group")
+	if !pidRunning(childPid) {
+		t.Fatal("the child did not survive SIGTERM")
 	}
+	releaseChild()
+	waitForEscalation(t, &h.srv.execs.escalations)
 }
 
 func TestExecNoKillWhenCommandEndsBeforeTimeout(t *testing.T) {
@@ -269,26 +333,45 @@ func TestExecNoTimeoutWhenDescendantHoldsPipeAfterExit(t *testing.T) {
 	h.srv.execs.killGrace = 100 * time.Millisecond
 	h.srv.execs.mu.Unlock()
 	pidFile, stopFile := execSurvivorFiles(t)
-	// The descendant inherits stdout, so cmd.Wait drains the pipe for
-	// pipeWaitDelay after the foreground shell exited, across the timeout.
-	req := execReq(t, "/bin/sh", "-c", `"$@" & echo $! > "$PID_FILE"`,
-		"sh", helperCommand()[0], helperCommand()[1])
+	leaderFile := filepath.Join(filepath.Dir(pidFile), "leader.pid")
+	// The descendant inherits the output pipes. Once Wait reaps the shell, the
+	// guest must continue to drain its output without signaling the descendant.
+	req := execReq(t, "/bin/sh", "-c", `"$@" &
+printf '%s\n' "$!" > "$PID_FILE"
+printf '%s\n' "$$" > "$LEADER_FILE"`, "sh", helperCommand()[0], helperCommand()[1])
 	req.Env = map[string]string{
 		"PID_FILE":        pidFile,
+		"LEADER_FILE":     leaderFile,
 		helperModeEnv:     "sleep",
 		helperPidFileEnv:  "",
 		helperLifetimeEnv: helperLifetime.String(),
 		helperStopFileEnv: stopFile,
 	}
 	req.Timeout = durationpb.New(300 * time.Millisecond)
-	evs := h.runExec(req)
+	armed := controlExecTimeout(h)
+	collect := h.startExecWithin(req)
+	leaderPid := readPidFile(t, leaderFile)
 	childPid := readPidFile(t, pidFile)
+	waitFor(t, "the foreground shell to be reaped", func() bool {
+		return errors.Is(syscall.Kill(leaderPid, 0), syscall.ESRCH)
+	})
+	log, ok := h.srv.execs.lookup(req.GetExecId())
+	if !ok {
+		t.Fatal("exec log is missing")
+	}
+	if ev := log.Final(); ev != nil {
+		t.Fatalf("exec ended before timeout delivery during drain: %v", ev)
+	}
+	deliverExecTimeout(t, armed)
+	if ev := log.Final(); ev != nil {
+		t.Fatalf("timeout ended the exec while the drain was pending: %v", ev)
+	}
+	evs := collect()
 	if err := requireExplicitSuccess(evs[len(evs)-1]); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(500 * time.Millisecond)
 	if !pidRunning(childPid) {
-		t.Fatal("a command that exited before its timeout had its process group signalled")
+		t.Fatal("a command that exited before its timeout had its process group signaled")
 	}
 }
 

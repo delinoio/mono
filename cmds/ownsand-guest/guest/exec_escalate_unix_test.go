@@ -5,16 +5,14 @@
 package guest
 
 import (
-	"context"
 	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"google.golang.org/protobuf/types/known/durationpb"
-
-	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
 // escalationProbe controls grace timer and poll delivery and records SIGKILL
@@ -113,61 +111,24 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// runExecWithin runs req like harness.runExec but fails the test, and does
-// not block it, when the terminal event does not arrive within bound. The
-// events are read in a helper goroutine, because a blocked Receive does not
-// return on a canceled context in every transport state. The goroutine ends
-// when the guest closes the stream, which the test cleanup guarantees.
-func (h *harness) runExecWithin(req *ownsandv1.ExecRequest, bound time.Duration) []*ownsandv1.ExecEvent {
-	h.t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	h.t.Cleanup(cancel)
-	s := h.open(ctx)
-	s.send(1, req)
-	type result struct {
-		evs []*ownsandv1.ExecEvent
-		err error
-	}
-	done := make(chan result, 1)
-	go func() {
-		var evs []*ownsandv1.ExecEvent
-		for {
-			resp, err := s.s.Receive()
-			if err != nil {
-				done <- result{evs, err}
-				return
-			}
-			ev := resp.GetFrame().GetExecEvent()
-			if ev.GetKeepalive() != nil {
-				continue
-			}
-			evs = append(evs, ev)
-			switch ev.GetEvent().(type) {
-			case *ownsandv1.ExecEvent_Exited, *ownsandv1.ExecEvent_Failed:
-				done <- result{evs, nil}
-				return
-			}
-		}
-	}()
-	select {
-	case r := <-done:
-		if r.err != nil {
-			h.t.Fatalf("receive: %v", r.err)
-		}
-		_ = s.s.CloseRequest()
-		return r.evs
-	case <-time.After(bound):
-		h.t.Fatalf("no terminal event within %v", bound)
-		return nil
-	}
-}
-
-// timedOutLeaderRequest returns an exec whose leader exits on SIGTERM when its
-// timeout fires. The probe, not the leader, decides whether the group lives.
-func timedOutLeaderRequest(t *testing.T) *ownsandv1.ExecRequest {
-	req := execReq(t, "/bin/sh", "-c", `trap 'exit 0' TERM; echo ready; while :; do sleep 0.05; done`)
+// runTimedOutLeader waits for the leader to install its trap before delivering
+// the timeout. The escalation probe controls group-liveness checks.
+func runTimedOutLeader(t *testing.T, h *harness) {
+	t.Helper()
+	armed := controlExecTimeout(h)
+	req := execReq(t, "/bin/sh", "-c", `trap 'exit 0' TERM
+printf '%s\n' "$$" > "$READY_FILE"
+while :; do sleep 0.05; done`)
+	ready := filepath.Join(t.TempDir(), "leader.pid")
+	req.Env = map[string]string{"READY_FILE": ready}
 	req.Timeout = durationpb.New(300 * time.Millisecond)
-	return req
+	collect := h.startExecWithin(req)
+	readPidFile(t, ready)
+	deliverExecTimeout(t, armed)
+	evs := collect()
+	if err := requireExplicitZeroExit(evs[len(evs)-1], true); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // The group SIGKILL must wait for the grace timer, and the terminal event must
@@ -176,14 +137,9 @@ func TestExecTimeoutEscalationKillsGroupOnlyAfterGraceTimer(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
 	p := newEscalationProbe(h, true)
-	evs := h.runExecWithin(timedOutLeaderRequest(t), 10*time.Second)
+	runTimedOutLeader(t, h)
 
-	// The terminal event is in hand and the grace timer is still held, so the
-	// event was published before the escalation could finish.
-	ex := evs[len(evs)-1].GetExited()
-	if !ex.GetTimedOut() {
-		t.Fatalf("exited %v", ex)
-	}
+	// The terminal event arrived while the grace timer was still held.
 	p.waitForTimerStart(t)
 	// The escalation polls the group while its timer is held, and it must
 	// not signal the group in that time.
@@ -212,10 +168,7 @@ func TestExecTimeoutEscalationSkipsKillWhenGroupGoneAtGraceTimer(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
 	p := newEscalationProbe(h, true)
-	evs := h.runExecWithin(timedOutLeaderRequest(t), 10*time.Second)
-	if ex := evs[len(evs)-1].GetExited(); !ex.GetTimedOut() {
-		t.Fatalf("exited %v", ex)
-	}
+	runTimedOutLeader(t, h)
 	p.waitForTimerStart(t)
 	// Keep the poll channel empty so only the grace timer can trigger a
 	// group liveness check.
