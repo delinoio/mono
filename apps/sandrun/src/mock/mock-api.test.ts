@@ -633,7 +633,7 @@ test("paginates filtered requests in queue order before ended requests", async (
     MOCK_IDS.runningJob,
     MOCK_IDS.queuedJob,
   ]);
-  expect(first.nextPageToken).not.toBe("");
+  expect(first.nextPageToken).toBe("2");
 
   const last = await work.listRequests({
     ...request,
@@ -643,6 +643,134 @@ test("paginates filtered requests in queue order before ended requests", async (
     MOCK_IDS.endedJob,
   ]);
   expect(last.nextPageToken).toBe("");
+});
+
+test.each([" ", "0x1", "1e0", "1.0", "1\n", "+1", "-0", "9007199254740992"])(
+  "rejects malformed page token %j",
+  async (pageToken) => {
+    const work = createClient(WorkService, createMockTransport());
+    const page = { organizationId: MOCK_IDS.acme, pageSize: 1, pageToken };
+    await Promise.all(
+      [
+        work.listRequests({ ...page, includeEnded: true }),
+        work.listRequests(page),
+        work.listRunners(page),
+      ].map((response) =>
+        expect(response).rejects.toMatchObject({
+          code: Code.InvalidArgument,
+          rawMessage: "invalid page_token",
+        }),
+      ),
+    );
+  },
+);
+
+test("resumes the active request page after the last request is canceled", async () => {
+  const work = createClient(WorkService, createMockTransport());
+  const org = { organizationId: MOCK_IDS.acme };
+  const page = {
+    ...org,
+    includeEnded: true,
+    states: [RequestState.QUEUED],
+    pageSize: 1,
+  };
+  const first = await work.listRequests({ ...page, pageToken: "" });
+  expect(first.requests.map((request) => request.requestId)).toEqual([
+    MOCK_IDS.queuedJob,
+  ]);
+  expect(first.nextPageToken).not.toBe("");
+
+  const resume = { ...page, pageToken: first.nextPageToken };
+  const control = await work.listRequests(resume);
+  expect(control.requests.map((request) => request.requestId)).toEqual([
+    MOCK_IDS.queuedAgent,
+  ]);
+
+  await work.cancelRequest({ ...org, requestId: MOCK_IDS.queuedJob });
+  expect(await work.listRequests(resume)).toEqual(control);
+  expect(
+    await work.listRequests({ ...org, states: [RequestState.CANCELED] }),
+  ).toMatchObject({ requests: [{ requestId: MOCK_IDS.queuedJob }] });
+  await expect(
+    work.listRequests({
+      ...resume,
+      states: [RequestState.QUEUED, RequestState.CANCELED],
+    }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  await expect(
+    work.listRunners({ ...org, pageToken: first.nextPageToken }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+});
+
+test("uses priority, nanosecond queue time and request ID as the active request boundary", async () => {
+  const organizationId = MOCK_IDS.globex;
+  const requests = [
+    { requestId: "a-later", priority: Priority.NORMAL, nanos: 2 },
+    { requestId: "z-tied", priority: Priority.NORMAL, nanos: 1 },
+    { requestId: "b-high", priority: Priority.HIGH, nanos: 3 },
+    { requestId: "m-earlier", priority: Priority.NORMAL, nanos: 1 },
+  ].map(({ nanos, ...request }) => ({
+    ...request,
+    queuedAt: { seconds: 1n, nanos },
+    state: RequestState.QUEUED,
+  }));
+  const work = createClient(
+    WorkService,
+    createMockTransport({ workFixtures: [{ organizationId, requests }] }),
+  );
+  const page = { organizationId, pageSize: 1 };
+  let pageToken = "";
+  for (const requestId of ["b-high", "m-earlier", "z-tied", "a-later"]) {
+    const response = await work.listRequests({ ...page, pageToken });
+    expect(response.requests.map((request) => request.requestId)).toEqual([
+      requestId,
+    ]);
+    pageToken = response.nextPageToken;
+  }
+  expect(pageToken).toBe("");
+});
+
+test("resumes active runners in runner ID order after earlier runners end", async () => {
+  const org = { organizationId: MOCK_IDS.acme };
+  const runnerProfileId = MOCK_IDS.linuxProfile;
+  const firstRunnerId = "0193b000-0000-7000-8000-0000000000f0";
+  const work = createClient(
+    WorkService,
+    createMockTransport({
+      workFixtures: [
+        {
+          ...org,
+          runners: [
+            {
+              runnerId: firstRunnerId,
+              runnerProfileId,
+              state: RunnerState.WARM,
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  const page = { ...org, runnerProfileId, pageSize: 2 };
+  const first = await work.listRunners(page);
+  expect(first.runners.map((runner) => runner.runnerId)).toEqual([
+    firstRunnerId,
+    MOCK_IDS.busyRunner,
+  ]);
+  expect(first.nextPageToken).not.toBe("");
+
+  const resume = { ...page, pageToken: first.nextPageToken };
+  const control = await work.listRunners(resume);
+  expect(control.runners.map((runner) => runner.runnerId)).toEqual([
+    MOCK_IDS.warmRunner,
+  ]);
+
+  await work.deleteRunner({ ...org, runnerId: firstRunnerId });
+  await work.deleteRunner({ ...org, runnerId: MOCK_IDS.busyRunner });
+  expect(await work.listRunners(resume)).toEqual(control);
+  await expect(
+    work.listRequests({ ...org, pageToken: first.nextPageToken }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
 });
 
 async function runnerProfileFixture() {

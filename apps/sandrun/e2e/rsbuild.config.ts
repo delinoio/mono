@@ -32,6 +32,7 @@ export default mergeRsbuildConfig(consoleConfig, {
       "cached-list-actions-fixture": "./e2e/cached-list-actions-fixture.tsx",
       "runner-profile-update-mask-fixture":
         "./e2e/runner-profile-update-mask-fixture.ts",
+      "work-pagination-fixture": "./e2e/work-pagination-fixture.ts",
     },
   },
 });

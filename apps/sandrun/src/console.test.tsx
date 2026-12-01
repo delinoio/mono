@@ -8732,7 +8732,16 @@ describe("failed query refreshes", () => {
           mock,
         ).listAuditEvents({ organizationId: MOCK_IDS.acme });
         nextPage = events.at(-1)!.auditEventId;
+      } else if (route === "requests" || route === "runners") {
+        const work = createClient(WorkService, mock);
+        const firstPage = { organizationId: MOCK_IDS.acme, pageSize: 1 };
+        const response =
+          route === "requests"
+            ? await work.listRequests(firstPage)
+            : await work.listRunners(firstPage);
+        nextPage = response.nextPageToken;
       }
+      expect(nextPage).not.toBe("");
       const fixture = queryFixture(method, nextPage, mock);
       renderConsole(`/orgs/${MOCK_IDS.acme}/${route}`, fixture);
       const list = await screen.findByRole(role, { name });
