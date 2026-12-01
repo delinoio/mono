@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useQuery } from "@connectrpc/connect-query";
+import { Code, ConnectError } from "@connectrpc/connect";
+import {
+  callUnaryMethod,
+  createQueryOptions,
+  useQuery,
+  useTransport,
+} from "@connectrpc/connect-query";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Select, SelectOption } from "delino-ui/select";
 import {
@@ -11,6 +17,7 @@ import {
   OrganizationService,
 } from "@delino/sandrun-protos/v1/organization_pb";
 import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
+import { useQuery as useReactQuery } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext } from "react";
 import { useAuth } from "../auth.tsx";
 import { ACCOUNTS_URL, OWNSAND_CONSOLE_URL } from "../config.ts";
@@ -252,9 +259,25 @@ export function OrgShell({
   const { route } = useRouter();
   const auth = useAuth();
   const { t } = useI18n();
-  const org = useQuery(OrganizationService.method.getOrganization, {
-    organizationId,
+  const transport = useTransport();
+  const method = OrganizationService.method.getOrganization;
+  const input = { organizationId: organizationId.toLowerCase() };
+  const org = useReactQuery({
+    ...createQueryOptions(method, input, { transport }),
+    queryFn: async ({ signal }) => {
+      const response = await callUnaryMethod(transport, method, input, {
+        signal,
+      });
+      if (response.organization === undefined) {
+        throw new ConnectError(
+          "GetOrganization omitted the organization",
+          Code.Internal,
+        );
+      }
+      return response;
+    },
   });
+  const organization = org.data?.organization;
   let body: ReactNode;
   if (showsFullError(org)) {
     body = (
@@ -262,15 +285,14 @@ export function OrgShell({
         <ErrorNotice error={org.error} onRetry={() => void org.refetch()} />
       </main>
     );
-  } else if (org.data === undefined) {
+  } else if (organization === undefined) {
     body = <Loading label={t("orgShell.loading")} />;
   } else {
-    const organization = org.data.organization!;
     const role = organization.callerRole;
     body = (
       <OrgContext.Provider
         value={{
-          organizationId,
+          organizationId: organization.organizationId,
           name: organization.name,
           role,
           organization,
@@ -301,7 +323,7 @@ export function OrgShell({
           </nav>
           <main className="content">
             {org.error ? <RefreshFailedNotice query={org} /> : null}
-            <InvalidLinkBanner organizationId={organizationId} />
+            <InvalidLinkBanner organizationId={organization.organizationId} />
             {canOpenSection(role, route.id) ? (
               children
             ) : (

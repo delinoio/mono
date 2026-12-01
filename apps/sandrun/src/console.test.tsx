@@ -113,6 +113,7 @@ import {
   organizationCreationFixture,
   OrganizationCreationMode,
 } from "../e2e/organization-creation-fixture.ts";
+import { omitOrganizationResponse } from "../e2e/organization-response-fixture.ts";
 import {
   ACME_UUID_SPELLINGS,
   caseInsensitiveAcmeTransport,
@@ -1649,6 +1650,53 @@ describe("direct action failures", () => {
 }, 20_000);
 
 describe("failed requests", () => {
+  test("recovers from missing organizations on load and refresh", async () => {
+    let shouldOmit = true;
+    const transport = omitOrganizationResponse(
+      createMockTransport(),
+      () => shouldOmit,
+    );
+    const queryClient = renderConsole(`/orgs/${MOCK_IDS.acme}/requests`, {
+      transport,
+    });
+    const retry = { name: "Try again" };
+    const navigation = { name: "Organization" };
+
+    expect(
+      await screen.findByText("Something went wrong. Try again."),
+    ).toBeTruthy();
+    expect(screen.getByRole("link", { name: "SandRun" })).toBeTruthy();
+    expect(await screen.findByRole("combobox", navigation)).toBeTruthy();
+
+    shouldOmit = false;
+    await click(screen.getByRole("button", retry));
+    const nav = await screen.findByRole("navigation", navigation);
+    const requests = await screen.findByRole("table", { name: "Requests" });
+    expect(screen.queryByRole("button", retry)).toBeNull();
+
+    shouldOmit = true;
+    const queryKey = createConnectQueryKey({
+      schema: OrganizationService.method.getOrganization,
+      input: { organizationId: MOCK_IDS.acme },
+      transport,
+      cardinality: "finite",
+    });
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey, exact: true });
+    });
+    expect(await screen.findByText(/The last refresh failed/)).toBeTruthy();
+    expect(screen.getByRole("navigation", navigation)).toBe(nav);
+    expect(screen.getByRole("table", { name: "Requests" })).toBe(requests);
+    expect(queryClient.getQueryData(queryKey)?.organization?.name).toBe(
+      "Acme Robotics",
+    );
+
+    shouldOmit = false;
+    await click(screen.getByRole("button", retry));
+    expect(screen.queryByText(/The last refresh failed/)).toBeNull();
+    expect(screen.getByRole("table", { name: "Requests" })).toBe(requests);
+  });
+
   test.each([
     ["/", "ListOrganizations"],
     [`/orgs/${MOCK_IDS.acme}`, "GetOrganization"],
