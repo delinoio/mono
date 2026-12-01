@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,57 +16,99 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/accounts/accountstest"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
 func TestBillingLinkOwnershipQueryTimesOut(t *testing.T) {
 	t.Parallel()
 	const lookupBudget = time.Second
-	lookup := make(chan context.Context, 1)
-	startQuery := make(chan struct{})
-	var f *linkAttemptFixture
-	f = newLinkAttemptFixture(t, "stalled-lookup", func(o *app.Options) {
-		o.DB = linkDispatchDB(t, o.DB, linkDispatchTrace{
-			insert: func() { f.env.Clock.Advance(billing.LinkCallTimeout - lookupBudget) },
-			lookupStart: func(ctx context.Context) {
-				lookup <- ctx
+	committed := make(chan struct{})
+	startLookup := make(chan struct{})
+	type lookupObservation struct {
+		ctx    context.Context
+		budget time.Duration
+	}
+	lookup := make(chan lookupObservation, 1)
+	f := newLinkAttemptFixture(t, "stalled-lookup", func(o *app.Options) {
+		o.DB = linkDispatchDB(t, o.DB, &linkDispatchTrace{
+			afterAttemptCommit: func(ctx context.Context) {
+				close(committed)
 				select {
-				case <-startQuery:
-				case <-t.Context().Done():
+				case <-startLookup:
+				case <-ctx.Done():
 				}
 			},
-			lookupEnd: func() {},
+			lookupStart: func(ctx context.Context) {
+				deadline, _ := ctx.Deadline()
+				lookup <- lookupObservation{ctx: ctx, budget: time.Until(deadline)}
+			},
 		})
 	})
 
-	done := make(chan error, 1)
-	go func() { done <- f.linkWithContext(t.Context(), f.org.OwnerClient, billingAccountA) }()
-	var lookupCtx context.Context
+	done := startFixtureLockWorker(t, "billing link", func(ctx context.Context) error {
+		return f.linkWithContext(ctx, f.org.OwnerClient, billingAccountA)
+	})
 	select {
-	case lookupCtx = <-lookup:
+	case <-committed:
 	case err := <-done:
-		t.Fatalf("link returned before the ownership lookup: %v", err)
+		t.Fatalf("link returned before the attempt committed: %v", err)
 	case <-time.After(5 * time.Second):
-		t.Fatal("ownership lookup did not start")
+		t.Fatal("link attempt did not commit")
 	}
-	deadline, ok := lookupCtx.Deadline()
-	if !ok || time.Until(deadline) > lookupBudget {
-		t.Fatalf("ownership lookup deadline = %v, want at most %v remaining", deadline, lookupBudget)
+
+	// Staging can take longer than the lookup budget. Keep the handler at
+	// the successful COMMIT until the holder and observer are ready.
+	stagingDelay := lookupBudget + 100*time.Millisecond
+	time.Sleep(stagingDelay)
+	t.Logf("delayed lock setup by %v after commit", stagingDelay)
+	tx := beginFixtureLock(t, f.env.DB.Pool)
+	stageCtx, cancelStage := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancelStage()
+	before := f.readPendingLinkAttempt(t, stageCtx, tx)
+	if _, err := tx.Exec(stageCtx, "LOCK TABLE billing_pending_unlinks IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatalf("lock billing_pending_unlinks: %v", err)
 	}
-	before := f.pendingLinkAttempt(t)
-	tx := f.holdLinkDBLock(t, "LOCK TABLE billing_pending_unlinks IN ACCESS EXCLUSIVE MODE")
-	if err := lookupCtx.Err(); err != nil {
-		t.Fatalf("ownership lookup ran out of time before the lock was in place: %v", err)
+	cancelStage()
+
+	f.env.Clock.Advance(billing.LinkCallTimeout - lookupBudget)
+	releaseLookup := sync.OnceFunc(func() { close(startLookup) })
+	holderPID := int32(tx.Conn().PgConn().PID())
+	observeCtx, cancelObserve := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancelObserve()
+	var waiterPID int32
+	started := time.Now()
+	if err := pollFixtureLockWait(observeCtx, t, f.env.DB.Pool, "the billing link ownership lookup blocked by the fixture holder",
+		func(ctx context.Context, conn *pgx.Conn) (bool, error) {
+			releaseLookup()
+			err := conn.QueryRow(ctx, `SELECT pid FROM pg_catalog.pg_stat_activity
+				WHERE datname = current_database() AND state = 'active' AND wait_event_type = 'Lock'
+					AND starts_with(query, $1) AND $2 = ANY(pg_blocking_pids(pid))
+				LIMIT 1`, linkDispatchLookupPrefix, holderPID).Scan(&waiterPID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return false, nil
+			}
+			return err == nil, err
+		}); err != nil {
+		t.Fatal(err)
 	}
-	close(startQuery)
+	t.Logf("ownership lookup backend %d blocked by holder %d", waiterPID, holderPID)
+	var observed lookupObservation
+	select {
+	case observed = <-lookup:
+	default:
+		t.Fatal("ownership lookup context was not captured")
+	}
+	if observed.budget <= 0 || observed.budget > lookupBudget {
+		t.Fatalf("ownership lookup budget = %v, want (0, %v]", observed.budget, lookupBudget)
+	}
 
 	// The table lock blocks both the SELECT and the fallback DELETE. Keep it
 	// held through the return to exercise the lookup and cleanup deadlines.
-	started := time.Now()
 	f.wantLinkResult(t, done, connect.CodeUnavailable, lookupBudget+20*time.Second)
 	t.Logf("ownership lookup and abandon returned after %v", time.Since(started))
-	if !errors.Is(lookupCtx.Err(), context.DeadlineExceeded) {
-		t.Fatalf("ownership lookup context ended with %v, want deadline exceeded", lookupCtx.Err())
+	if !errors.Is(observed.ctx.Err(), context.DeadlineExceeded) {
+		t.Fatalf("ownership lookup context ended with %v, want deadline exceeded", observed.ctx.Err())
 	}
 	for _, event := range []string{"billing_link_attempt_expired_before_dispatch", "billing_link_attempt_abandon_failed"} {
 		if !strings.Contains(f.env.Logs.String(), event) {
@@ -75,9 +118,7 @@ func TestBillingLinkOwnershipQueryTimesOut(t *testing.T) {
 	if got := f.fake.Calls(accountstest.MethodLinkOrganization); got != 0 {
 		t.Errorf("Accounts link calls = %d, want zero", got)
 	}
-	if err := tx.Rollback(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	finishFixtureLock(t, "roll back", tx.Rollback)
 	f.checkPendingLinkRecovery(t, before, false)
 }
 
@@ -211,8 +252,13 @@ type pendingLinkAttempt struct {
 
 func (f *linkAttemptFixture) pendingLinkAttempt(t *testing.T) pendingLinkAttempt {
 	t.Helper()
+	return f.readPendingLinkAttempt(t, t.Context(), f.env.DB.Pool)
+}
+
+func (f *linkAttemptFixture) readPendingLinkAttempt(t *testing.T, ctx context.Context, q db.Querier) pendingLinkAttempt {
+	t.Helper()
 	var row pendingLinkAttempt
-	err := f.env.DB.Pool.QueryRow(t.Context(), `SELECT link_attempt_id::text, link_call_deadline, next_attempt_time, attempts
+	err := q.QueryRow(ctx, `SELECT link_attempt_id::text, link_call_deadline, next_attempt_time, attempts
 		FROM billing_pending_unlinks WHERE organization_id = $1`, f.org.ID).Scan(&row.id, &row.deadline, &row.nextRetry, &row.attempts)
 	if err != nil {
 		t.Fatal(err)

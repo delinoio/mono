@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,28 +23,47 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
-// linkDispatchTrace controls the service clock around the actual Postgres
-// queries. The lookup end hook runs after the ownership result was read.
+const linkDispatchLookupPrefix = "SELECT EXISTS (SELECT 1 FROM billing_pending_unlinks"
+
+// linkDispatchTrace controls the schedule around the actual Postgres queries.
 type linkDispatchTrace struct {
-	insert, lookupEnd func()
-	lookupStart       func(context.Context)
+	insert, lookupEnd  func()
+	lookupStart        func(context.Context)
+	afterAttemptCommit func(context.Context)
+	attemptConn        atomic.Pointer[pgx.Conn]
 }
 
 type linkDispatchLookupKey struct{}
+type linkDispatchCommitKey struct{}
 
-func (q linkDispatchTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+func (q *linkDispatchTrace) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	switch {
 	case strings.HasPrefix(data.SQL, "INSERT INTO billing_pending_unlinks") && strings.Contains(data.SQL, "link_attempt_id"):
-		q.insert()
-	case strings.HasPrefix(data.SQL, "SELECT EXISTS (SELECT 1 FROM billing_pending_unlinks") && strings.Contains(data.SQL, "link_call_deadline IS NOT NULL"):
+		if q.insert != nil {
+			q.insert()
+		}
+		if q.afterAttemptCommit != nil {
+			q.attemptConn.Store(conn)
+		}
+	case data.SQL == "commit" && q.attemptConn.CompareAndSwap(conn, nil):
+		return context.WithValue(ctx, linkDispatchCommitKey{}, true)
+	case data.SQL == "rollback":
+		q.attemptConn.CompareAndSwap(conn, nil)
+	case strings.HasPrefix(data.SQL, linkDispatchLookupPrefix) && strings.Contains(data.SQL, "link_call_deadline IS NOT NULL"):
 		q.lookupStart(ctx)
 		return context.WithValue(ctx, linkDispatchLookupKey{}, true)
 	}
 	return ctx
 }
 
-func (q linkDispatchTrace) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
-	if ctx.Value(linkDispatchLookupKey{}) != nil && data.Err == nil {
+func (q *linkDispatchTrace) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	if data.Err != nil {
+		return
+	}
+	if ctx.Value(linkDispatchCommitKey{}) != nil && data.CommandTag.String() == "COMMIT" {
+		q.afterAttemptCommit(ctx)
+	}
+	if q.lookupEnd != nil && ctx.Value(linkDispatchLookupKey{}) != nil {
 		q.lookupEnd()
 	}
 }
@@ -249,7 +269,7 @@ func TestBillingLinkDispatchAfterOwnershipLookup(t *testing.T) {
 					t.Error(err)
 				}
 			}
-			trace := linkDispatchTrace{
+			trace := &linkDispatchTrace{
 				insert: func() {
 					f.env.Clock.Advance(time.Duration(tc.lookupStartSeconds) * time.Second)
 				},
@@ -337,7 +357,7 @@ func TestBillingLinkDispatchAfterOwnershipLookup(t *testing.T) {
 	}
 }
 
-func linkDispatchDB(t *testing.T, database *db.DB, trace linkDispatchTrace) *db.DB {
+func linkDispatchDB(t *testing.T, database *db.DB, trace *linkDispatchTrace) *db.DB {
 	t.Helper()
 	cfg := database.Pool.Config()
 	cfg.ConnConfig.Tracer = trace
