@@ -593,6 +593,52 @@ func TestFakeRunnerSnapshotsIsolateLabels(t *testing.T) {
 	}
 }
 
+func TestDeleteRunnerSecondaryRateLimitBody(t *testing.T) {
+	t.Parallel()
+	const message = "You have exceeded a secondary rate limit. Private response detail."
+	const response = `{"message":"` + message + `"}`
+	for _, tc := range []struct {
+		name        string
+		body        string
+		rateLimited bool
+	}{
+		{name: "message", body: response, rateLimited: true},
+		{name: "nested message", body: `{"errors":[` + response + `]}`},
+		{name: "malformed JSON", body: response + " trailing data"},
+		{name: "oversized body", body: response + strings.Repeat(" ", 64<<10)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := githubfake.New(nil)
+			t.Cleanup(fake.Server.Close)
+			fake.AddInstallation(1, "acme", "Organization")
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodDelete {
+					fake.Server.Config.Handler.ServeHTTP(w, r)
+					return
+				}
+				w.Header().Set("X-RateLimit-Remaining", "10")
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = fmt.Fprint(w, tc.body)
+			}))
+			t.Cleanup(server.Close)
+			cfg := fake.Config()
+			cfg.APIOrigin = server.URL
+			var logs bytes.Buffer
+			c := githubapi.New(cfg, server.Client(), slog.New(slog.NewJSONHandler(&logs, nil)), nil)
+			err := c.DeleteRunner(t.Context(), 1, "acme", 42)
+			if got := githubapi.RunnerDeletionStatus(err); got != http.StatusForbidden {
+				t.Fatalf("runner deletion status = %d (%v), want 403", got, err)
+			}
+			if got := githubapi.IsRateLimited(err); got != tc.rateLimited {
+				t.Errorf("rate limited = %t, want %t", got, tc.rateLimited)
+			}
+			if err.Error() != "github delete_runner: HTTP 403" || strings.Contains(logs.String(), "Private response detail") {
+				t.Fatal("unexpected diagnostics for GitHub 403")
+			}
+		})
+	}
+}
+
 func TestFakeDeleteRunnerOrganization(t *testing.T) {
 	c, f, _ := newClient(t)
 	const ownerID, otherID = 1, 2

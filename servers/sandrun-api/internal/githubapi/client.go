@@ -44,6 +44,9 @@ const APIVersion = "2026-03-10"
 // maxResponseBytes bounds a GitHub response body that SandRun reads.
 const maxResponseBytes = 4 << 20
 
+// maxRateLimitBodyBytes bounds the JSON error body inspected for a secondary limit.
+const maxRateLimitBodyBytes = 8 << 10
+
 // tokenRefreshMargin renews a cached installation token this long before it
 // expires.
 const tokenRefreshMargin = 5 * time.Minute
@@ -115,7 +118,7 @@ func StatusOf(err error) int {
 	return 0
 }
 
-// IsRateLimited reports a 429 or a 403 with GitHub rate-limit headers.
+// IsRateLimited reports a 429 or a 403 with a GitHub rate-limit header or message.
 func IsRateLimited(err error) bool {
 	var e *Error
 	return errors.As(err, &e) && (e.Status == http.StatusTooManyRequests || e.rateLimited)
@@ -228,19 +231,32 @@ func (c *Client) do(ctx context.Context, r request) (http.Header, error) {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBytes))
 		return resp.Header, nil
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBytes))
+	errorBody := io.LimitReader(resp.Body, maxResponseBytes)
+	apiErr := &Error{Op: r.op, Status: resp.StatusCode}
+	if resp.StatusCode == http.StatusForbidden {
+		// GitHub can report a secondary limit in the message alone.
+		_, retryAfterErr := strconv.ParseUint(resp.Header.Get("Retry-After"), 10, 64)
+		apiErr.rateLimited = resp.Header.Get("X-RateLimit-Remaining") == "0" ||
+			retryAfterErr == nil || secondaryRateLimitMessage(errorBody)
+	}
+	_, _ = io.Copy(io.Discard, errorBody)
 	if resp.StatusCode == http.StatusUnauthorized && r.installationID != 0 {
 		c.dropToken(r.installationID, r.auth)
 	}
 	c.logger.WarnContext(ctx, "github_api_error", slog.String("op", r.op), slog.Int("status", resp.StatusCode))
-	apiErr := &Error{Op: r.op, Status: resp.StatusCode}
-	if resp.StatusCode == http.StatusForbidden {
-		// GitHub signals exhausted primary quota with remaining=0 and can
-		// supply Retry-After in seconds for a secondary limit.
-		_, retryAfterErr := strconv.ParseUint(resp.Header.Get("Retry-After"), 10, 64)
-		apiErr.rateLimited = resp.Header.Get("X-RateLimit-Remaining") == "0" || retryAfterErr == nil
-	}
 	return nil, apiErr
+}
+
+func secondaryRateLimitMessage(body io.Reader) bool {
+	data, err := io.ReadAll(io.LimitReader(body, maxRateLimitBodyBytes+1))
+	if err != nil || len(data) > maxRateLimitBodyBytes {
+		return false
+	}
+	var response struct {
+		Message string `json:"message"`
+	}
+	return json.Unmarshal(data, &response) == nil &&
+		strings.HasPrefix(strings.ToLower(response.Message), "you have exceeded a secondary rate limit")
 }
 
 func (c *Client) api(path string) string { return c.cfg.APIOrigin + path }
