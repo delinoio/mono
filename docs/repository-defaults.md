@@ -29,6 +29,7 @@ These rules are not defaults; project and domain contracts must not deviate from
 - User charges use USD with 0.000001 USD precision. See `docs/repository-billing-contract.md`.
 - Account management and billing for every service use `delino-accounts`. See `docs/repository-auth-contract.md`, `docs/repository-billing-contract.md` and `docs/project-delino-accounts.md`.
 - Metrics, logs and traces are instrumented with the OpenTelemetry SDK. Go code keeps `log/slog` and Rust code keeps `tracing` as the logging API, and sends the log records to the OpenTelemetry SDK through its log bridge. The observability backend that receives this data is a default; see [Default Technology Choices](#default-technology-choices).
+- The shared Go server telemetry package writes `telemetry_export_failed` and `telemetry_shutdown_failed` at error level to standard output only. These records carry a fixed `error_class` value (`deadline_exceeded`, `canceled`, `transport` or `unclassified`). Collector response text and endpoint details stay out of these records.
 
 ## Documentation Requirements
 

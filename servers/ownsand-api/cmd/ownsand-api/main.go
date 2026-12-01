@@ -295,9 +295,7 @@ func finalizeRun(logger *slog.Logger, runErr error, shutdownTelemetry func(conte
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), telemetry.ShutdownTimeout)
 	defer cancel()
-	if err := shutdownTelemetry(ctx); err != nil {
-		logger.Error("telemetry_shutdown_failed", slog.Any("error", err))
-	}
+	_ = shutdownTelemetry(ctx)
 }
 
 // runServers drains public HTTP and finishes usage before closing metrics.

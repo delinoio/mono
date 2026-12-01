@@ -73,7 +73,10 @@ try {
           console.log(`${model.slug}\t${model.display_name ?? model.slug}`);
         return;
       }
-      const models = await client.models();
+      const profileId = await client.run(({ state }) => state.active ?? null, {
+        wait: true,
+      });
+      const models = await client.models(profileId);
       const model = process.env.DELINO_TRANSLATION_MODEL ?? models[0].slug;
       if (!models.some((entry) => entry.slug === model))
         throw new Error(
@@ -99,6 +102,7 @@ try {
               "Keys that end in .zero, .one, .two, .few, .many or .other are plural forms of one message. Translate each as the form for that grammatical number in the target language.",
               "Keep user interface text concise and use the conventional terms of the target language for software interfaces.",
             ].join("\n"),
+            profileId,
           );
           try {
             return JSON.parse(text);

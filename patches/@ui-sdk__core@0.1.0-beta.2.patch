@@ -71,6 +71,27 @@ index c779e644be509861cb92a50518f8152c4e508aed..b9a80a78199f3c225b0aa14a2fbbda69
          report("loading", "src-change");
        }
      };
+diff --git a/dist/components/slider/slider-api.js b/dist/components/slider/slider-api.js
+--- a/dist/components/slider/slider-api.js
++++ b/dist/components/slider/slider-api.js
+@@ -134,7 +134,16 @@ function sliderApiBody(context) {
+   }
+   const thumbInput = (index) => element("thumb-input", String(index));
+   function setValue(value, reason, event) {
+-    const sorted = valuesOf(normalized(value, options()));
++    const sliderOptions = options();
++    // Shaping discards extra values for a scalar slider before its callback.
++    // Remove this guard when the SDK rejects raw mode changes for uncontrolled writes.
++    if (sliderOptions.value === void 0) {
++      const count = Array.isArray(value) ? value.length : 1;
++      if (count === 0 || (count > 1) !== (values().length > 1)) {
++        return false;
++      }
++    }
++    const sorted = valuesOf(normalized(value, sliderOptions));
+     const next = sorted.reduce(
+       (result, item, index) => moveThumb(result, index, item, range()),
+       sorted
 diff --git a/dist/foundation/number/steps.js b/dist/foundation/number/steps.js
 --- a/dist/foundation/number/steps.js
 +++ b/dist/foundation/number/steps.js

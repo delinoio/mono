@@ -377,7 +377,7 @@ export class ChatGPT {
     }
   }
 
-  async accessToken() {
+  async accessToken(profileId) {
     // Inference does not hold the auth lock. Reload under the lock for every
     // request so concurrent processes cannot reuse a rotated refresh token.
     if (!this.state)
@@ -385,9 +385,9 @@ export class ChatGPT {
         directory: this.directory,
         fetcher: this.fetcher,
         verify: this.verify,
-      }).run((client) => client.accessToken(), { wait: true });
-    const id = this.state.active;
-    let profile = this.state.profiles[id];
+      }).run((client) => client.accessToken(profileId), { wait: true });
+    const id = profileId === undefined ? this.state.active : profileId;
+    let profile = id ? this.state.profiles[id] : undefined;
     if (!profile?.accessToken || !profile.scopes?.includes(SCOPE))
       throw new Error("Run i18n:login and authorize ChatGPT plan usage first.");
     if (profile.expiresAt <= Date.now() + 60_000) {
@@ -411,9 +411,9 @@ export class ChatGPT {
     return profile.accessToken;
   }
 
-  async models() {
+  async models(profileId) {
     const response = await this.request(`${RESOURCE}/models`, {
-      headers: { Authorization: `Bearer ${await this.accessToken()}` },
+      headers: { Authorization: `Bearer ${await this.accessToken(profileId)}` },
     });
     const data = await response.json();
     const models = data.models?.filter(
@@ -424,11 +424,11 @@ export class ChatGPT {
     return models;
   }
 
-  async translate(model, input, instructions) {
+  async translate(model, input, instructions, profileId) {
     const response = await this.request(`${RESOURCE}/responses`, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${await this.accessToken()}`,
+        Authorization: `Bearer ${await this.accessToken(profileId)}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({

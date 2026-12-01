@@ -95,9 +95,7 @@ func run(ctx context.Context, stop context.CancelFunc, quiescedV9Upgrade bool) (
 		if tel != nil {
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), telemetry.ShutdownTimeout)
 			defer cancel()
-			if shutdownErr := tel.Shutdown(shutdownCtx); shutdownErr != nil {
-				logger.Error("telemetry_shutdown_failed", slog.Any("error", shutdownErr))
-			}
+			_ = tel.Shutdown(shutdownCtx)
 		}
 	}()
 

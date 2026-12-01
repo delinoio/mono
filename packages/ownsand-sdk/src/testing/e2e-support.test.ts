@@ -587,6 +587,90 @@ describe("runCleanup", () => {
 });
 
 describe("withCleanup", () => {
+  test.each(["creating", "polling"])(
+    "runs lifecycle cleanup when the body deadline expires while %s a snapshot",
+    async (phase) => {
+      const clock = new VirtualClock();
+      const creation = Promise.withResolvers<{ snapshotId: string }>();
+      const state = Promise.withResolvers<SnapshotStatus>();
+      const get = rs.fn((_signal: AbortSignal) => state.promise);
+      const create = rs.fn((_: AbortSignal) => creation.promise);
+      const steps: [string, number, AbortSignal][] = [];
+      const reported: unknown[] = [];
+      let snapshotId = "";
+      const wait = withCleanup(
+        ({ signal }) =>
+          waitForSnapshotReady(get, {
+            signal,
+            clock,
+            timeoutMs: 60_000,
+            pollMs: 200,
+            creation: {
+              request: create,
+              recordId: (id) => {
+                snapshotId = id;
+              },
+            },
+          }),
+        [
+          (signal) => {
+            if (snapshotId === "") return;
+            expect(signal.aborted).toBe(false);
+            steps.push([`deleteSnapshot:${snapshotId}`, clock.now(), signal]);
+            return new Promise(() => {});
+          },
+          (signal) => {
+            expect(signal.aborted).toBe(false);
+            steps.push(["deleteSandbox", clock.now(), signal]);
+          },
+          (signal) => {
+            expect(signal.aborted).toBe(false);
+            steps.push(["close", clock.now(), signal]);
+          },
+        ],
+        {
+          bodyDeadline: 1_000,
+          stepTimeoutMs: CLEANUP_STEP_TIMEOUT_MS,
+          clock,
+          onCleanupError: (error) => reported.push(error),
+        },
+      );
+      if (phase === "polling") creation.resolve({ snapshotId: "snapshot" });
+      await expect(clock.run(wait)).rejects.toThrow(
+        "fixture body deadline exceeded",
+      );
+
+      const requestSignal = create.mock.calls[0]![0];
+      expect(requestSignal.aborted).toBe(true);
+      expect(
+        new Set([requestSignal, ...steps.map(([, , signal]) => signal)]).size,
+      ).toBe(steps.length + 1);
+      const timing = steps.map(([step, at]) => [step, at]);
+      if (phase === "polling") {
+        expect(timing).toEqual([
+          ["deleteSnapshot:snapshot", 1_000],
+          ["deleteSandbox", 16_000],
+          ["close", 16_000],
+        ]);
+        expect(get).toHaveBeenCalledOnce();
+        expect(reported).toHaveLength(1);
+        expect(reported[0]).toEqual(
+          new Error("cleanup step timed out after 15000 ms"),
+        );
+      } else {
+        expect(timing).toEqual([
+          ["deleteSandbox", 1_000],
+          ["close", 1_000],
+        ]);
+        creation.resolve({ snapshotId: "late snapshot" });
+        await clock.settle();
+        expect(snapshotId).toBe("");
+        expect(get).not.toHaveBeenCalled();
+        expect(reported).toEqual([]);
+      }
+    },
+  );
+
   test("returns the body result after the steps ran", async () => {
     const clock = new VirtualClock();
     const ran: string[] = [];
@@ -621,6 +705,7 @@ describe("withCleanup", () => {
         () => void ran.push("close"),
       ],
       {
+        bodyDeadline: 1_000,
         stepTimeoutMs: 1_000,
         clock,
         onCleanupError: (error) => reported.push(error),
@@ -756,6 +841,48 @@ describe("withBillingCleanup", () => {
       ) => run(() => transitionBilling({ get }, billingUrl, status, { clock })),
     };
   }
+
+  test("restores billing and deletes the sandbox when a body operation stalls", async () => {
+    const cleanup = fixture(() => new Promise<Response>(() => {}));
+    const operation = Promise.withResolvers<void>();
+    const recover = rs.fn();
+    const run = rs.fn((_signal: AbortSignal) => operation.promise);
+    const wait = withBillingCleanup(
+      async ({ signal, checkDeadline }) => {
+        await run(signal);
+        checkDeadline();
+        recover();
+      },
+      billingUrl,
+      cleanup.sandbox,
+      {
+        bodyDeadline: 1_000,
+        stepTimeoutMs: CLEANUP_STEP_TIMEOUT_MS,
+        clock: cleanup.clock,
+        onCleanupError: (error) => cleanup.reported.push(error),
+      },
+    );
+
+    await expect(cleanup.clock.run(wait)).rejects.toThrow(
+      "fixture body deadline exceeded",
+    );
+    expect(cleanup.clock.now()).toBe(16_000);
+    expect(cleanup.steps).toEqual(["restore", "delete", "close"]);
+    const bodySignal = run.mock.calls[0]![0];
+    const restoreSignal = cleanup.restoreFetch.mock.calls[0]![1]?.signal;
+    const deleteSignal = cleanup.sandbox.delete.mock.calls[0]![0];
+    expect(bodySignal.aborted).toBe(true);
+    expect(restoreSignal?.aborted).toBe(true);
+    expect(new Set([bodySignal, restoreSignal, deleteSignal]).size).toBe(3);
+    expect(cleanup.reported).toHaveLength(1);
+    expect(cleanup.reported[0]).toEqual(
+      new Error("cleanup step timed out after 15000 ms"),
+    );
+
+    operation.resolve();
+    await cleanup.clock.settle();
+    expect(recover).not.toHaveBeenCalled();
+  });
 
   test("reaches billing cleanup when the startup read stalls", async () => {
     const cleanup = fixture();

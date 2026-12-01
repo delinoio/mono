@@ -39,9 +39,9 @@ export interface WriteFileResult {
 
 /**
  * Splits a source into chunks of exactly `size` bytes, except the last one.
- * It reads one chunk ahead so that the last chunk is known. An abort of
- * `signal` ends the iteration with the signal's reason, also while the source
- * has not produced its next piece.
+ * One byte after a full chunk establishes that the chunk is not the last.
+ * An abort of `signal` ends the iteration with the signal's reason, even while
+ * the source is idle.
  */
 export async function* chunkSource(
   source: WriteSource,
@@ -57,7 +57,6 @@ export async function* chunkSource(
   let head = 0;
   let offset = 0;
   let pendingLength = 0;
-  let held: Uint8Array | undefined;
   const take = (n: number): Uint8Array => {
     const out = new Uint8Array(n);
     let filled = 0;
@@ -94,20 +93,11 @@ export async function* chunkSource(
     // return a view over the same memory, so `piece.slice()` would alias it.
     pieces.push(new Uint8Array(piece));
     pendingLength += piece.length;
-    while (pendingLength >= size) {
-      if (held !== undefined) {
-        yield { data: held, last: false };
-      }
-      held = take(size);
+    while (pendingLength > size) {
+      yield { data: take(size), last: false };
     }
   }
-  if (pendingLength > 0) {
-    if (held !== undefined) {
-      yield { data: held, last: false };
-    }
-    held = take(pendingLength);
-  }
-  yield { data: held ?? new Uint8Array(0), last: true };
+  yield { data: take(pendingLength), last: true };
 }
 
 function ignoreFailure(): void {}

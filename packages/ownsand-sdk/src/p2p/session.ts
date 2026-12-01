@@ -186,12 +186,18 @@ export class PeerSession {
     Peer: PeerConnectionConstructor,
     signal: AbortSignal | undefined,
   ): Promise<PeerSession> {
+    signal?.throwIfAborted();
     let ice: Awaited<ReturnType<typeof ctx.dataPath.getIceServers>>;
     try {
-      ice = await ctx.dataPath.getIceServers(
-        { organizationId: ctx.organizationId },
-        { signal },
+      // A custom transport can leave a signaling call pending after abort.
+      ice = await rejectOnAbort(
+        ctx.dataPath.getIceServers(
+          { organizationId: ctx.organizationId },
+          { signal },
+        ),
+        signal,
       );
+      signal?.throwIfAborted();
     } catch (error) {
       if (
         signal?.aborted ||
@@ -248,14 +254,19 @@ export class PeerSession {
       }
       let answer: string;
       try {
-        const res = await ctx.dataPath.openSession(
-          {
-            organizationId: ctx.organizationId,
-            sandboxId: ctx.sandboxId,
-            sdpOffer: offer,
-          },
-          { signal },
+        signal?.throwIfAborted();
+        const res = await rejectOnAbort(
+          ctx.dataPath.openSession(
+            {
+              organizationId: ctx.organizationId,
+              sandboxId: ctx.sandboxId,
+              sdpOffer: offer,
+            },
+            { signal },
+          ),
+          signal,
         );
+        signal?.throwIfAborted();
         answer = res.sdpAnswer;
       } catch (error) {
         if (signal?.aborted) {
