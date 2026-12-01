@@ -12,7 +12,7 @@ import {
   within,
 } from "@testing-library/react";
 import { Accounts } from "./App.tsx";
-import { LogtoAuthProvider } from "./auth.tsx";
+import { LogtoAuthProvider, useAuth } from "./auth.tsx";
 import { PENDING_INVITATION_KEY } from "./invitation.ts";
 import { createFakeApi } from "./testing/fake-api.ts";
 import { seedLogtoIdToken } from "./testing/logto-session.ts";
@@ -104,6 +104,27 @@ async function click(name: string) {
     fireEvent.click(screen.getByRole("button", { name }));
   });
 }
+
+function FixtureCaller() {
+  return <p>{useAuth().userId}</p>;
+}
+
+test(
+  "the stored Logto session resolves the fixture caller",
+  async () => {
+    seedLogtoIdToken(SETTINGS);
+    render(
+      <LogtoAuthProvider settings={SETTINGS}>
+        <FixtureCaller />
+      </LogtoAuthProvider>,
+    );
+
+    expect(
+      await screen.findByText("user-owner", {}, { timeout: SDK_WAIT_MS }),
+    ).toBeTruthy();
+  },
+  TEST_TIMEOUT_MS,
+);
 
 /** Waits for the redirect start: the SDK saved its sign-in session. */
 async function expectRedirectStarted() {
