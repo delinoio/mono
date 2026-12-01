@@ -326,8 +326,17 @@ func TestDevinInFlightRenewalKeepsOrganization(t *testing.T) {
 		fake.Server.Config.Handler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(vendor.Close)
+	// The replica's deletion sets the deletion intent first. When the lease
+	// holder's watcher sync runs after that, it stops the watcher and
+	// cancels the blocked renewal call, so the marker is probed and removed
+	// and the deletion can finish instead of failing. Use a sync interval
+	// that is long compared with the first deletion attempt, so the renewal
+	// stays in flight until the test ends it. The watcher still starts at the
+	// first sync tick, within the wait below.
+	timing := fastAgentTiming()
+	timing.SyncInterval = 4 * time.Second
 	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
-		layers.Options{Devin: devin.Options{BaseURL: vendor.URL}})
+		layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: vendor.URL}})
 	w.full()
 	replica := w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{
 		OwnSand: w.fake, Devin: devin.Options{BaseURL: fake.Server.URL},
