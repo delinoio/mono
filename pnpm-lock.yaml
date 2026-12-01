@@ -5,6 +5,9 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
+  '@logto/browser@3.1.2':
+    hash: 53ab0544a75e74253e1f419b94bd86edc89e6c4fcb18470b143658cd18484e46
+    path: patches/@logto__browser@3.1.2.patch
   '@logto/react@4.1.3':
     hash: 03096ae94f923ae6862bf4f30d34dd8276f042bb376bcfbedce25e1bb669288d
     path: patches/@logto__react@4.1.3.patch
@@ -4021,7 +4024,7 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.3
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@logto/browser@3.1.2':
+  '@logto/browser@3.1.2(patch_hash=53ab0544a75e74253e1f419b94bd86edc89e6c4fcb18470b143658cd18484e46)':
     dependencies:
       '@logto/client': 3.2.2
       '@silverhand/essentials': 2.9.3
@@ -4041,7 +4044,7 @@ snapshots:
 
   '@logto/react@4.1.3(patch_hash=03096ae94f923ae6862bf4f30d34dd8276f042bb376bcfbedce25e1bb669288d)(react@19.3.1)':
     dependencies:
-      '@logto/browser': 3.1.2
+      '@logto/browser': 3.1.2(patch_hash=53ab0544a75e74253e1f419b94bd86edc89e6c4fcb18470b143658cd18484e46)
       '@silverhand/essentials': 2.9.3
       react: 19.3.1
 
