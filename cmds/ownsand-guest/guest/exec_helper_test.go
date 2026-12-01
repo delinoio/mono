@@ -10,6 +10,10 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/types/known/durationpb"
+
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
 const (
@@ -64,6 +68,25 @@ func TestHelperProcess(t *testing.T) {
 		os.Exit(0)
 	}
 	os.Exit(4)
+}
+
+// helperExecReq returns an exec request that runs the test binary as a helper
+// in the given mode. The request supplies its own lifetime and stop file
+// defaults because exec also inherits the test runner's environment.
+func helperExecReq(t *testing.T, mode, pidFile string, timeout time.Duration) *ownsandv1.ExecRequest {
+	t.Helper()
+	return &ownsandv1.ExecRequest{
+		SandboxId: testSandbox,
+		ExecId:    newID(t),
+		Command:   helperCommand(),
+		Env: map[string]string{
+			helperModeEnv:     mode,
+			helperPidFileEnv:  pidFile,
+			helperLifetimeEnv: helperLifetime.String(),
+			helperStopFileEnv: "",
+		},
+		Timeout: durationpb.New(timeout),
+	}
 }
 
 func helperCommand() []string {

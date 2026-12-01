@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package guest
+
+import (
+	"context"
+	"log/slog"
+	"sync"
+	"testing"
+	"time"
+
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+)
+
+const execFixtureBound = 10 * time.Second
+
+// controlExecTimeout holds the first timeout until the test delivers it. A
+// fallback timer bounds cleanup if an assertion fails before delivery.
+func controlExecTimeout(h *harness) <-chan func() bool {
+	armed := make(chan func() bool, 1)
+	h.srv.execs.mu.Lock()
+	h.srv.execs.timeoutAfterFunc = func(_ time.Duration, fire func()) func() bool {
+		fallback := time.AfterFunc(2*execFixtureBound, fire)
+		armed <- func() bool {
+			if !fallback.Stop() {
+				return false
+			}
+			fire()
+			return true
+		}
+		return fallback.Stop
+	}
+	h.srv.execs.mu.Unlock()
+	return armed
+}
+
+func deliverExecTimeout(t *testing.T, armed <-chan func() bool) {
+	t.Helper()
+	select {
+	case fire := <-armed:
+		if !fire() {
+			t.Fatal("the exec timeout was no longer pending")
+		}
+	case <-time.After(execFixtureBound):
+		t.Fatal("the exec did not arm its timeout")
+	}
+}
+
+// startExecWithin starts a stream and returns a bounded wait for its terminal
+// event. The test can observe readiness and deliver the timeout in between.
+func (h *harness) startExecWithin(req *ownsandv1.ExecRequest) func() []*ownsandv1.ExecEvent {
+	h.t.Helper()
+	ctx, cancel := context.WithTimeout(h.t.Context(), execFixtureBound)
+	h.t.Cleanup(cancel)
+	s := h.open(ctx)
+	s.send(1, req)
+	type result struct {
+		evs []*ownsandv1.ExecEvent
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		defer s.s.CloseRequest()
+		var evs []*ownsandv1.ExecEvent
+		for {
+			resp, err := s.s.Receive()
+			if err != nil {
+				done <- result{evs, err}
+				return
+			}
+			ev := resp.GetFrame().GetExecEvent()
+			if ev.GetKeepalive() != nil {
+				continue
+			}
+			evs = append(evs, ev)
+			switch ev.GetEvent().(type) {
+			case *ownsandv1.ExecEvent_Exited, *ownsandv1.ExecEvent_Failed:
+				done <- result{evs, nil}
+				return
+			}
+		}
+	}()
+	return func() []*ownsandv1.ExecEvent {
+		h.t.Helper()
+		defer cancel()
+		select {
+		case r := <-done:
+			if r.err != nil {
+				h.t.Fatalf("receive exec events: %v", r.err)
+			}
+			return r.evs
+		case <-ctx.Done():
+			h.t.Fatalf("no terminal event within %v: %v", execFixtureBound, ctx.Err())
+			return nil
+		}
+	}
+}
+
+type blockingExecHandler struct {
+	slog.Handler
+	message string
+	entered chan struct{}
+	release chan struct{}
+	exited  chan struct{}
+}
+
+func (h blockingExecHandler) Enabled(_ context.Context, level slog.Level) bool {
+	return level >= slog.LevelInfo
+}
+
+func (h blockingExecHandler) WithAttrs(_ []slog.Attr) slog.Handler { return h }
+
+func (h blockingExecHandler) Handle(_ context.Context, record slog.Record) error {
+	if record.Message == h.message {
+		close(h.entered)
+		<-h.release
+	}
+	if record.Message == "exec exited" {
+		close(h.exited)
+	}
+	return nil
+}
+
+func blockExecDiagnostic(t *testing.T, message string) (*harness, blockingExecHandler, func()) {
+	t.Helper()
+	handler := blockingExecHandler{
+		Handler: slog.DiscardHandler,
+		message: message,
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+		exited:  make(chan struct{}),
+	}
+	h := newHarness(t, func(cfg *Config) { cfg.Logger = slog.New(handler) })
+	release := sync.OnceFunc(func() { close(handler.release) })
+	t.Cleanup(release)
+	return h, handler, release
+}
+
+func waitForExecDiagnostic(t *testing.T, message string, done <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(execFixtureBound):
+		t.Fatalf("diagnostic %q was not emitted", message)
+	}
+}
+
+func TestExecTimeoutWithBlockedDiagnostics(t *testing.T) {
+	t.Parallel()
+	for _, message := range []string{"exec started", "exec timeout reached; terminating"} {
+		t.Run(message, func(t *testing.T) {
+			h, handler, release := blockExecDiagnostic(t, message)
+			req := helperExecReq(t, "sleep", "", 200*time.Millisecond)
+			collect := h.startExecWithin(req)
+			waitForExecDiagnostic(t, message, handler.entered)
+			evs := collect()
+			if ex := evs[len(evs)-1].GetExited(); !ex.GetTimedOut() {
+				t.Fatalf("expected the child to time out before unblocking %q, got %v", message, ex)
+			}
+			release()
+			waitForExecDiagnostic(t, "exec exited", handler.exited)
+		})
+	}
+}

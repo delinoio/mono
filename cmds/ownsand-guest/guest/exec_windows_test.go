@@ -14,9 +14,6 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
-	"google.golang.org/protobuf/types/known/durationpb"
-
-	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
 func TestProcessChildren(t *testing.T) {
@@ -103,25 +100,6 @@ func TestTerminateEndsTheProcessTree(t *testing.T) {
 		}
 	}
 	_ = cmd.Wait()
-}
-
-// helperExecReq returns an exec request that runs the test binary as a helper
-// in the given mode. The request supplies its own lifetime and stop file
-// defaults because exec also inherits the test runner's environment.
-func helperExecReq(t *testing.T, mode, pidFile string, timeout time.Duration) *ownsandv1.ExecRequest {
-	t.Helper()
-	return &ownsandv1.ExecRequest{
-		SandboxId: testSandbox,
-		ExecId:    newID(t),
-		Command:   helperCommand(),
-		Env: map[string]string{
-			helperModeEnv:     mode,
-			helperPidFileEnv:  pidFile,
-			helperLifetimeEnv: helperLifetime.String(),
-			helperStopFileEnv: "",
-		},
-		Timeout: durationpb.New(timeout),
-	}
 }
 
 // waitForPidFile waits for a helper to write its pid file.
