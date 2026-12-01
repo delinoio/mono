@@ -1427,6 +1427,143 @@ async function batchProject(t) {
   return loadProject(data.root);
 }
 
+test("translate pins its registration across batches and lets a new run use the active registration", async (t) => {
+  const installProvider = async (completed) => {
+    const { appendFile } = await import("node:fs/promises");
+    const { ChatGPT } = await import(process.env.TEST_CHATGPT_MODULE);
+    const credentials = new ChatGPT();
+    let batches = 0;
+    globalThis.fetch = async (url, { body, headers }) => {
+      const path = new URL(url).pathname;
+      const authorization = headers.Authorization ?? body.get("refresh_token");
+      await appendFile(
+        process.env.TEST_REQUEST_LOG,
+        `${path} ${authorization}\n`,
+      );
+      if (path === "/api/accounts/oauth/token") {
+        return Response.json({
+          access_token: "refreshed-first",
+          refresh_token: "rotated-first",
+          token_type: "Bearer",
+          expires_in: 3600,
+        });
+      }
+      if (path === "/v1/models") {
+        return Response.json({
+          models: [{ slug: "model", visibility: "list" }],
+        });
+      }
+      if (path !== "/v1/responses") throw new Error("Unexpected request");
+      if (++batches === 1 && authorization === "Bearer first") {
+        await credentials.run(async (auth) => {
+          auth.state.active = "second";
+          if (process.env.TEST_REMOVE_PROFILE === "1") {
+            delete auth.state.profiles.first;
+          } else {
+            auth.state.profiles.first.expiresAt = 0;
+          }
+          await auth.save();
+        });
+      }
+      const input = JSON.parse(body).input[0].content[0].text;
+      return new Response(`data: ${JSON.stringify(completed(input))}\n\n`);
+    };
+  };
+
+  for (const remove of [false, true]) {
+    await t.test(
+      remove ? "removed registration" : "changed active registration",
+      async (t) => {
+        const { root } = await batchProject(t);
+        const home = await temporary(t);
+        const requestLog = join(home, "requests.log");
+        const directory = join(home, ".config", "delino-translations");
+        await new ChatGPT({ directory }).run(async (auth) => {
+          auth.state.active = "first";
+          for (const id of ["first", "second"]) {
+            auth.state.profiles[id] = {
+              clientId: id,
+              accessToken: id,
+              refreshToken: `refresh-${id}`,
+              expiresAt: Date.now() + 3600_000,
+              scopes: ["chatgpt.tokens.use.direct"],
+            };
+          }
+          await auth.save();
+        });
+        const translate = () =>
+          spawnSync(
+            process.execPath,
+            [
+              "--import",
+              `data:text/javascript,${encodeURIComponent(`await (${installProvider})(${completed});`)}`,
+              fileURLToPath(new URL("./cli.mjs", import.meta.url)),
+              "translate",
+              "ko",
+            ],
+            {
+              cwd: root,
+              encoding: "utf8",
+              timeout: 10_000,
+              env: {
+                HOME: home,
+                USERPROFILE: home,
+                TMPDIR: tmpdir(),
+                TMP: tmpdir(),
+                TEMP: tmpdir(),
+                DELINO_TRANSLATION_CONCURRENCY: "1",
+                TEST_CHATGPT_MODULE: new URL("./chatgpt.mjs", import.meta.url)
+                  .href,
+                TEST_REQUEST_LOG: requestLog,
+                TEST_REMOVE_PROFILE: remove ? "1" : "0",
+              },
+            },
+          );
+
+        const first = translate();
+        assert.equal(first.status, remove ? 1 : 0, first.error ?? first.stderr);
+        assert.deepEqual(
+          (await readFile(requestLog, "utf8")).trimEnd().split("\n"),
+          [
+            "/v1/models Bearer first",
+            "/v1/responses Bearer first",
+            ...(remove
+              ? []
+              : [
+                  "/api/accounts/oauth/token refresh-first",
+                  "/v1/responses Bearer refreshed-first",
+                  "/v1/responses Bearer refreshed-first",
+                ]),
+          ],
+        );
+        if (remove) {
+          assert.deepEqual(JSON.parse(first.stderr), {
+            event: "localization_failed",
+            message: "Run i18n:login and authorize ChatGPT plan usage first.",
+          });
+        } else {
+          const sourcePath = join(root, "i18n/messages/en.json");
+          const source = JSON.parse(await readFile(sourcePath, "utf8"));
+          source.greeting = "Hi {name}";
+          await writeJson(sourcePath, source);
+        }
+        await writeFile(requestLog, "");
+        const next = translate();
+        assert.equal(next.status, 0, next.error ?? next.stderr);
+        assert.deepEqual(
+          (await readFile(requestLog, "utf8")).trimEnd().split("\n"),
+          [
+            "/v1/models Bearer second",
+            "/v1/responses Bearer second",
+            ...(remove ? ["/v1/responses Bearer second"] : []),
+          ],
+        );
+        assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+      },
+    );
+  }
+});
+
 test(
   "generation overlaps two requests and serializes catalog and state writes",
   { timeout: 5000 },
