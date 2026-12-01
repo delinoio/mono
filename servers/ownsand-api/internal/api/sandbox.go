@@ -201,7 +201,27 @@ func (s *Service) resolveSource(ctx context.Context, q db.Querier, orgID string,
 	if snapshotID == "" {
 		return nil, nil
 	}
-	sn, err := loadSnapshot(ctx, q, orgID, snapshotID, false)
+	// Read the state and its manifest from one statement snapshot. The
+	// verifier can change the state and delete the manifest in one commit.
+	// This query does not take snapshot row locks before the device locks.
+	const query = `SELECT ` + snapshotColumns + `,
+		ARRAY(SELECT device_id::text FROM snapshot_copies WHERE snapshot_id = snapshots.snapshot_id),
+		manifest.numbers, manifest.sizes, manifest.hashes
+	FROM snapshots
+	CROSS JOIN LATERAL (
+		SELECT array_agg(part_number ORDER BY part_number) AS numbers,
+			array_agg(size_bytes ORDER BY part_number) AS sizes,
+			array_agg(sha256 ORDER BY part_number) AS hashes
+		FROM snapshot_parts WHERE snapshot_id = snapshots.snapshot_id
+	) AS manifest
+	WHERE organization_id = $1 AND snapshot_id = $2`
+	var numbers []int32
+	var sizes []int64
+	var hashes [][]byte
+	sn, err := scanSnapshot(q.QueryRow(ctx, query, orgID, snapshotID), &res.copies, &numbers, &sizes, &hashes)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errNotFound("snapshot")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -209,35 +229,12 @@ func (s *Service) resolveSource(ctx context.Context, q db.Querier, orgID string,
 		return nil, errPrecondition("the snapshot is not ready")
 	}
 	res.snapshot = sn
-	rows, err := q.Query(ctx, "SELECT device_id::text FROM snapshot_copies WHERE snapshot_id = $1", snapshotID)
-	if err != nil {
-		return nil, err
+	for i, number := range numbers {
+		res.parts = append(res.parts, &ownsandv1.SnapshotPart{
+			PartNumber: number, SizeBytes: sizes[i], Sha256: hashes[i],
+		})
 	}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		res.copies = append(res.copies, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	partRows, err := q.Query(ctx, "SELECT part_number, size_bytes, sha256 FROM snapshot_parts WHERE snapshot_id = $1 ORDER BY part_number", snapshotID)
-	if err != nil {
-		return nil, err
-	}
-	defer partRows.Close()
-	for partRows.Next() {
-		var p ownsandv1.SnapshotPart
-		if err := partRows.Scan(&p.PartNumber, &p.SizeBytes, &p.Sha256); err != nil {
-			return nil, err
-		}
-		res.parts = append(res.parts, &p)
-	}
-	return &res, partRows.Err()
+	return &res, nil
 }
 
 func schedulerCode(err error) error {
@@ -331,7 +328,7 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 			sreq.GuestOS = sn.GetGuestOs()
 			sreq.Snapshot = &scheduler.Snapshot{
 				ID: sn.GetSnapshotId(), DeviceID: sn.GetDeviceId(), CopyDeviceIDs: src.copies,
-				Exported: sn.GetExportState() == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED,
+				Exported: sn.GetExportState() == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED && len(src.parts) > 0,
 				HostOS:   sn.GetHostOs(), Arch: sn.GetArch(), GuestOS: sn.GetGuestOs(), VCPUCount: sn.GetResources().GetVcpuCount(),
 				MemoryMiB: sn.GetResources().GetMemoryMib(), DiskGiB: sn.GetResources().GetDiskGib(), NetworkMode: sn.GetNetworkMode(), HasMemoryState: sn.GetHasMemoryState(),
 				MacOSHardwareModel: sn.GetMacosHardwareModel(),

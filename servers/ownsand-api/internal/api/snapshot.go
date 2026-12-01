@@ -46,15 +46,16 @@ type snapshotRow struct {
 	exportChannelID string
 }
 
-func scanSnapshot(row pgx.Row) (*snapshotRow, error) {
+func scanSnapshot(row pgx.Row, extraDest ...any) (*snapshotRow, error) {
 	var sn ownsandv1.Snapshot
 	var state, export, guest, host, arch, network, kind int16
 	var createdBy, lineage, exportCommand, exportChannel string
 	var created time.Time
 	var res ownsandv1.Resources
-	if err := row.Scan(&sn.SnapshotId, &sn.OrganizationId, &sn.SourceSandboxId, &sn.DeviceId, &state, &export, &guest, &host, &arch,
+	dest := []any{&sn.SnapshotId, &sn.OrganizationId, &sn.SourceSandboxId, &sn.DeviceId, &state, &export, &guest, &host, &arch,
 		&res.VcpuCount, &res.MemoryMib, &res.DiskGib, &network, &sn.HasMemoryState, &sn.SizeBytes, &sn.MacosHardwareModel, &lineage,
-		&kind, &createdBy, &created, &exportCommand, &exportChannel); err != nil {
+		&kind, &createdBy, &created, &exportCommand, &exportChannel}
+	if err := row.Scan(append(dest, extraDest...)...); err != nil {
 		return nil, err
 	}
 	sn.State = ownsandv1.SnapshotState(state)
