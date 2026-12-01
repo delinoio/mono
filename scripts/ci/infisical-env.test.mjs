@@ -53,6 +53,7 @@ function run(
     loginStatus = 200,
     loginBody,
     secretsStatus = 200,
+    incompleteTransfer,
     env = {},
     args = ["/servers/accounts-api"],
     trace = false,
@@ -134,6 +135,10 @@ esac
 cp "$STUB_DIR/responses/$name.body" "$output"
 file_mode "$output" >> "$STUB_DIR/request-$n.modes"
 printf '%s' "$(cat "$STUB_DIR/responses/$name.status")"
+if [[ "$name" == "$INCOMPLETE_TRANSFER" ]]; then
+  cat "$STUB_DIR/responses/$name.body" >&2
+  exit 18
+fi
 `,
   );
   chmodSync(curl, 0o755);
@@ -147,6 +152,7 @@ printf '%s' "$(cat "$STUB_DIR/responses/$name.status")"
         STUB_DIR: dir,
         REAL_JQ: realJq,
         RUNNER_TEMP: runnerTemp,
+        INCOMPLETE_TRANSFER: incompleteTransfer ?? "",
         INFISICAL_API_URL: "https://infisical.example/",
         INFISICAL_IDENTITY_ID: "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
         INFISICAL_PROJECT_ID: "0190a1b2-c3d4-7e5f-8a9b-000000000001",
@@ -287,6 +293,19 @@ test(
         /"LOG-LEVEL" is not a valid variable name/,
       ],
       [
+        "trailing line feed in name",
+        [secret("LOG_LEVEL\n", "value-marker")],
+        /"LOG_LEVEL\\n" is not a valid variable name/,
+      ],
+      [
+        "embedded line feed in repeated name",
+        [
+          secret("LOG_LEVEL\nTOKEN", "value-marker"),
+          secret("LOG_LEVEL\nTOKEN", "value-marker"),
+        ],
+        /"LOG_LEVEL\\nTOKEN" is not a valid variable name/,
+      ],
+      [
         "ADDR",
         [secret("ADDR", ":9000")],
         /ADDR is set by the deployment and must not be a secret/,
@@ -323,6 +342,7 @@ test(
       assert.equal(result.stdout, "", name);
       assert.match(result.stderr, message, name);
       assert.ok(!result.stderr.includes("value-marker"), name);
+      assert.doesNotMatch(result.stderr, /: LOG_LEVEL\.$/m, name);
       assert.deepEqual(result.runnerTempEntries, [], name);
     }
   },
@@ -355,6 +375,27 @@ test(
       ],
       ["not JSON", { secretsBody: "<html>" }, /response .* that is not JSON/],
       [
+        "empty response",
+        { secretsBody: "" },
+        /the response must contain exactly one JSON document/,
+      ],
+      [
+        "whitespace-only response",
+        { secretsBody: " \t\r\n" },
+        /the response must contain exactly one JSON document/,
+      ],
+      [
+        "two complete secrets objects",
+        {
+          secretsBody: [accessToken, "value-marker"]
+            .map((value) =>
+              JSON.stringify({ secrets: [secret("TOKEN", value)] }),
+            )
+            .join("\n"),
+        },
+        /the response must contain exactly one JSON document/,
+      ],
+      [
         "no list",
         { secretsBody: { secrets: {} } },
         /the response has no list of secrets/,
@@ -364,6 +405,7 @@ test(
       assert.equal(result.status, 1, name);
       assert.equal(result.stdout, "", name);
       assert.match(result.stderr, message, name);
+      assert.ok(!result.stderr.includes("value-marker"), name);
       assertTokensPrivate(result);
       assert.deepEqual(result.runnerTempEntries, [], name);
       if (name === "login rejected") {
@@ -378,6 +420,23 @@ test(
     }
   },
 );
+
+test("rejects incomplete transfers that report HTTP 200", { skip }, (t) => {
+  for (const [incompleteTransfer, requestCount, message] of [
+    ["oidc", 1, /GitHub did not issue an OIDC token \(HTTP status none\)/],
+    ["login", 2, /rejected the OIDC login .* \(HTTP status none\)/],
+    ["secrets", 3, /did not list the secrets .* \(HTTP status none\)/],
+  ]) {
+    const result = run(t, { incompleteTransfer });
+    assert.equal(result.status, 1, incompleteTransfer);
+    assert.equal(result.stdout, "", incompleteTransfer);
+    assert.match(result.stderr, message, incompleteTransfer);
+    assert.equal(result.requests.length, requestCount, incompleteTransfer);
+    assert.ok(!result.stderr.includes("value-marker"), incompleteTransfer);
+    assertTokensPrivate(result);
+    assert.deepEqual(result.runnerTempEntries, [], incompleteTransfer);
+  }
+});
 
 test("rejects an invalid OIDC response before login", { skip }, (t) => {
   for (const [name, oidcBody] of [
