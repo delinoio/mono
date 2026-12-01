@@ -58,6 +58,63 @@ export function linkedSetupTransport(
 
 export const SETUP_GUIDANCE_FIXTURE = "sandrun-e2e-setup-guidance";
 
+export enum SetupGitHubRefresh {
+  Empty = "refresh-empty-github",
+  Active = "refresh-active-github",
+  Agent = "refresh-github-with-agent",
+}
+
+export function setupWithGitHubRefresh(
+  mock: Transport,
+  mode: SetupGitHubRefresh,
+) {
+  let fail = false;
+  let failedScans = 0;
+  const empty: Parameters<typeof linkedSetupTransport>[1] = [
+    "ListRunnerProfiles",
+  ];
+  if (mode !== SetupGitHubRefresh.Agent) empty.push("ListAgentIntegrations");
+  const transport = linkedSetupTransport(
+    mock,
+    empty,
+    OwnSandLinkState.ACTIVE,
+    ({ organizationId }) => {
+      if (fail) {
+        failedScans++;
+        throw new ConnectError("GitHub setup scan failed", Code.Internal);
+      }
+      if (mode !== SetupGitHubRefresh.Active) return {};
+      return {
+        installations: [
+          {
+            organizationId,
+            installationId: "fixture-active-installation",
+            state: GitHubInstallationState.ACTIVE,
+          },
+        ],
+      };
+    },
+  );
+
+  return {
+    transport,
+    failedScans: () => failedScans,
+    refresh(shouldFail: boolean) {
+      fail = shouldFail;
+      // Age the cached result and simulate returning to the tab.
+      const now = Date.now;
+      Date.now = () => now() + 10_001;
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        value: "hidden",
+      });
+      window.dispatchEvent(new Event("visibilitychange"));
+      Reflect.deleteProperty(document, "visibilityState");
+      window.dispatchEvent(new Event("visibilitychange"));
+    },
+  };
+}
+
 export function setupWithLinkRefresh(mock: Transport) {
   let linkError: Code | undefined;
   const { getOwnSandLink } = OwnSandLinkService.method;
@@ -84,6 +141,10 @@ export function setupWithLinkRefresh(mock: Transport) {
 
 declare global {
   interface Window {
+    sandrunSetupGitHubRefreshFixture?: Omit<
+      ReturnType<typeof setupWithGitHubRefresh>,
+      "transport"
+    >;
     sandrunSetupLinkRefreshFixture?: Omit<
       ReturnType<typeof setupWithLinkRefresh>,
       "transport"
