@@ -22,6 +22,7 @@ import {
   ErrorNotice,
   FormDialog,
   ListNoun,
+  MorePagesNotice,
   PageHeader,
   QueryBoundary,
   ShortId,
@@ -388,8 +389,9 @@ function ShowMore({
   list: ReturnType<typeof useSnapshots> | ReturnType<typeof useTemplates>;
 }) {
   const { t } = useI18n();
-  const { boundary, pages, fetchNextPage } = list;
+  const { boundary, pages, hasNextPage, fetchNextPage } = list;
   if (!pages.isIncomplete || isTerminalError(boundary.error)) return null;
+  if (!hasNextPage) return <MorePagesNotice noun={noun} pages={pages} />;
 
   return (
     <>

@@ -3,6 +3,40 @@ import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
 import { type BoundaryQuery, isTerminalError } from "./components/ui.tsx";
 
+interface TokenPage {
+  nextPageToken: string;
+}
+
+interface PagedData {
+  pages: readonly TokenPage[];
+  pageParams: readonly unknown[];
+}
+
+function wasTokenUsed(token: string, pageParams: readonly unknown[]): boolean {
+  return token !== "" && pageParams.includes(token);
+}
+
+export function hasRepeatedContinuation(data: PagedData | undefined): boolean {
+  if (data === undefined) return false;
+  const last = data.pages.at(-1);
+  return (
+    last !== undefined && wasTokenUsed(last.nextPageToken, data.pageParams)
+  );
+}
+
+function getNextPageParam(
+  last: TokenPage,
+  _pages: readonly TokenPage[],
+  _lastPageParam: unknown,
+  pageParams: readonly unknown[],
+): string | undefined {
+  return wasTokenUsed(last.nextPageToken, pageParams)
+    ? undefined
+    : last.nextPageToken || undefined;
+}
+
+const repeatedContinuationError = new Error("Repeated list continuation token");
+
 /** The part of a cached query that tells which request failed. */
 interface QueryRequestState {
   state: {
@@ -41,27 +75,37 @@ export function refetchUnlessRetryableLaterPageFailed(
 
 /**
  * Lets React Query refetch the entry on its own trigger (window focus,
- * reconnect, mount of an observer) unless a later page failed.
+ * reconnect, mount of an observer) unless a later page failed or the
+ * server returned a repeated continuation token.
  *
- * A refetch that succeeds reads the first page again and clears the error
- * flag, so the continuation effect of `useFollowAllPages` would then request
- * the failed page without the user's retry. Returning false keeps the flag
- * and the loaded pages until `retryLoadMore` or an invalidation runs.
+ * A refetch that succeeds can clear a later-page error and let
+ * `useFollowAllPages` request the failed page before the user retries.
+ * Keep the loaded pages and notice until the user retries or the list is
+ * invalidated. A terminal full refresh can still retry on these triggers.
  */
-function refetchUnlessLaterPageFailed(query: QueryRequestState): boolean {
-  return !lastRequestFailedOnLaterPage(query);
+function refetchUnlessContinuationFailed(
+  query: QueryRequestState & {
+    state: { data: PagedData | undefined; error: Error | null };
+  },
+): boolean {
+  return (
+    !lastRequestFailedOnLaterPage(query) &&
+    (!hasRepeatedContinuation(query.state.data) ||
+      isTerminalError(query.state.error))
+  );
 }
 
 /**
- * Options of an infinite query that reads every page of a `page_token` list.
- * Spread them into the options of `useInfiniteQuery` and pass the query to
+ * Options for an infinite query of a `page_token` list.
+ * Apply them to `useInfiniteQuery` and pass the query to
  * `useFollowAllPages`.
  */
 export const FOLLOW_ALL_PAGES_OPTIONS = {
   pageParamKey: "pageToken",
-  refetchOnWindowFocus: refetchUnlessLaterPageFailed,
-  refetchOnReconnect: refetchUnlessLaterPageFailed,
-  refetchOnMount: refetchUnlessLaterPageFailed,
+  getNextPageParam,
+  refetchOnWindowFocus: refetchUnlessContinuationFailed,
+  refetchOnReconnect: refetchUnlessContinuationFailed,
+  refetchOnMount: refetchUnlessContinuationFailed,
 } as const;
 
 /**
@@ -83,13 +127,14 @@ export function cancelUncachedList(
 
 /** The part of an infinite query result that `useFollowAllPages` reads. */
 export interface PagedQuery {
-  data: unknown;
+  data: PagedData | undefined;
   error: Error | null;
   hasNextPage: boolean;
   isFetching: boolean;
   isFetchingNextPage: boolean;
   isFetchNextPageError: boolean;
   fetchNextPage: (options?: { cancelRefetch?: boolean }) => unknown;
+  refetch: (options?: { cancelRefetch?: boolean }) => unknown;
 }
 
 /** The completeness of a list that the console reads page by page. */
@@ -100,9 +145,9 @@ export interface FollowedPages {
   isIncomplete: boolean;
   /** Whether the console is loading a later page now. */
   isLoadingMore: boolean;
-  /** The transient error of the last later-page request. */
+  /** A transient later-page failure or a repeated continuation token. */
   loadMoreError: Error | null;
-  /** Loads the pages that are missing again after `loadMoreError`. */
+  /** Retries the failed page or refreshes from the start after a repeated token. */
   retryLoadMore: () => void;
   /** The terminal error of the last later-page request. */
   terminalLoadMoreError: Error | null;
@@ -119,16 +164,24 @@ export interface FollowedPages {
  * A failed later-page request stops the loop. A transient error leaves the
  * list incomplete and lets the user retry from the last loaded page. A
  * terminal error replaces the list. Automatic refetch triggers leave the
- * failed query in place (see `FOLLOW_ALL_PAGES_OPTIONS`).
+ * failed query in place (see `FOLLOW_ALL_PAGES_OPTIONS`). A repeated token
+ * also leaves the list incomplete, but its retry starts at the first page.
  * A terminal full refresh also stops paging until a refresh succeeds.
  */
 export function useFollowAllPages(
   query: PagedQuery,
   enabled = true,
 ): FollowedPages {
-  const { data, hasNextPage, isFetching, isFetchNextPageError, fetchNextPage } =
-    query;
+  const {
+    data,
+    hasNextPage,
+    isFetching,
+    isFetchNextPageError,
+    fetchNextPage,
+    refetch,
+  } = query;
   const hasTerminalError = isTerminalError(query.error);
+  const repeatedContinuation = hasRepeatedContinuation(data);
 
   // Several surfaces can observe one entry, and all of them run this effect
   // in the same commit. `cancelRefetch: false` joins the request that is in
@@ -162,16 +215,26 @@ export function useFollowAllPages(
   const terminalLoadMoreError = isTerminalError(continuationError)
     ? continuationError
     : null;
-  const loadMoreError =
-    terminalLoadMoreError === null ? continuationError : null;
+  const loadMoreError = hasTerminalError
+    ? null
+    : repeatedContinuation
+      ? repeatedContinuationError
+      : continuationError;
 
   const retryLoadMore = useCallback(() => {
-    if (loadMoreError !== null) void fetchNextPage({ cancelRefetch: false });
-  }, [fetchNextPage, loadMoreError]);
+    if (loadMoreError === null) return;
+    if (repeatedContinuation) {
+      void refetch({ cancelRefetch: false });
+    } else {
+      void fetchNextPage({ cancelRefetch: false });
+    }
+  }, [fetchNextPage, loadMoreError, refetch, repeatedContinuation]);
 
   return {
     isIncomplete:
-      terminalLoadMoreError === null && data !== undefined && hasNextPage,
+      terminalLoadMoreError === null &&
+      data !== undefined &&
+      (hasNextPage || repeatedContinuation),
     isLoadingMore: query.isFetchingNextPage,
     loadMoreError,
     terminalLoadMoreError,

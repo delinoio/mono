@@ -14,6 +14,7 @@ import { isTerminalError, showsFullError } from "./components/ui.tsx";
 import {
   FOLLOW_ALL_PAGES_OPTIONS,
   boundaryOf,
+  hasRepeatedContinuation,
   lastRequestFailedOnLaterPage,
   uniqueRows,
   useFollowAllPages,
@@ -42,8 +43,7 @@ export function useSnapshots(
     { organizationId, pageSize: 200, pageToken: "" },
     {
       transport,
-      pageParamKey: "pageToken",
-      getNextPageParam: (last) => last.nextPageToken || undefined,
+      ...FOLLOW_ALL_PAGES_OPTIONS,
     },
   );
   const query = useInfiniteQuery({
@@ -55,7 +55,8 @@ export function useSnapshots(
       if (
         surface !== "management" ||
         isTerminalError(q.state.error) ||
-        lastRequestFailedOnLaterPage(q)
+        lastRequestFailedOnLaterPage(q) ||
+        hasRepeatedContinuation(q.state.data)
       ) {
         return false;
       }
@@ -81,12 +82,13 @@ export function useSnapshots(
     [data],
   );
   const isComplete =
-    query.isSuccess && query.fetchStatus === "idle" && !query.hasNextPage;
+    query.isSuccess && query.fetchStatus === "idle" && !pages.isIncomplete;
   return {
     rows,
     boundary,
     pages,
     isComplete,
+    hasNextPage: query.hasNextPage,
     fetchNextPage: query.fetchNextPage,
   };
 }
@@ -101,8 +103,7 @@ export function templateListOptions(
     { organizationId, pageSize: 200, pageToken: "" },
     {
       transport,
-      pageParamKey: "pageToken",
-      getNextPageParam: (last) => last.nextPageToken || undefined,
+      ...FOLLOW_ALL_PAGES_OPTIONS,
     },
   );
   return { ...options, queryKey: listKey(options.queryKey, surface) };
@@ -133,5 +134,11 @@ export function useTemplates(
       ),
     [data],
   );
-  return { rows, boundary, pages, fetchNextPage: query.fetchNextPage };
+  return {
+    rows,
+    boundary,
+    pages,
+    hasNextPage: query.hasNextPage,
+    fetchNextPage: query.fetchNextPage,
+  };
 }
