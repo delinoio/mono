@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useInfiniteQuery } from "@connectrpc/connect-query";
+import { Code, ConnectError } from "@connectrpc/connect";
 import {
+  createInfiniteQueryOptions,
+  useTransport,
+} from "@connectrpc/connect-query";
+import {
+  type ListMembersResponse,
   type Member,
   MemberService,
 } from "@delino/sandrun-protos/v1/member_pb";
+import { type InfiniteData, useInfiniteQuery } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { MAX_PAGE_SIZE } from "./api.ts";
+
+const pageTokensByFetch = new WeakMap<AbortSignal, Set<string>>();
 
 function refetchUnlessLaterPageFailed(query: {
   state: {
@@ -23,17 +31,46 @@ function refetchUnlessLaterPageFailed(query: {
 
 /** The shared roster for one organization. */
 export function useMembers(organizationId: string) {
-  const query = useInfiniteQuery(
+  const transport = useTransport();
+  const options = createInfiniteQueryOptions(
     MemberService.method.listMembers,
     { organizationId, pageSize: MAX_PAGE_SIZE, pageToken: "" },
     {
+      transport,
       pageParamKey: "pageToken",
       getNextPageParam: (last) => last.nextPageToken || undefined,
-      refetchOnMount: refetchUnlessLaterPageFailed,
-      refetchOnWindowFocus: refetchUnlessLaterPageFailed,
-      refetchOnReconnect: refetchUnlessLaterPageFailed,
     },
   );
+  const query = useInfiniteQuery({
+    ...options,
+    async queryFn(context) {
+      const { client, pageParam, queryKey, signal } = context;
+      let pageTokens = pageTokensByFetch.get(signal);
+      if (pageTokens === undefined) {
+        // React Query shares one signal across the pages of a fetch. A
+        // continuation starts with the cached prefix. A refresh starts over.
+        const cached = pageParam
+          ? client.getQueryData<InfiniteData<ListMembersResponse, string>>(
+              queryKey,
+            )
+          : undefined;
+        pageTokens = new Set(cached?.pageParams);
+        pageTokensByFetch.set(signal, pageTokens);
+      }
+      const page = await options.queryFn(context);
+      if (pageParam) pageTokens.add(pageParam);
+      if (page.nextPageToken && pageTokens.has(page.nextPageToken)) {
+        throw new ConnectError(
+          "member roster repeated a page token",
+          Code.Internal,
+        );
+      }
+      return page;
+    },
+    refetchOnMount: refetchUnlessLaterPageFailed,
+    refetchOnWindowFocus: refetchUnlessLaterPageFailed,
+    refetchOnReconnect: refetchUnlessLaterPageFailed,
+  });
   const { data, fetchNextPage, hasNextPage, isError, isFetching } = query;
 
   // Include data because a fast page can arrive before React renders the

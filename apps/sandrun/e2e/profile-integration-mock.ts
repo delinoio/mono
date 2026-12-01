@@ -50,6 +50,11 @@ import {
   memberIdentityFixture,
 } from "./member-identity-fixture.ts";
 import {
+  MEMBER_PAGINATION_FIXTURE,
+  MemberPaginationMode,
+  memberPaginationFixture,
+} from "./member-pagination-fixture.ts";
+import {
   MEMBERSHIP_INVITATION_FIXTURE,
   membershipInvitation,
 } from "./membership-invitation-fixture.ts";
@@ -190,6 +195,19 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     );
     window.sandrunCompleteList = state;
     return transport;
+  }
+
+  const memberPaginationMode = sessionStorage.getItem(
+    MEMBER_PAGINATION_FIXTURE,
+  );
+  if (
+    memberPaginationMode === MemberPaginationMode.Repeat ||
+    memberPaginationMode === MemberPaginationMode.Cycle
+  ) {
+    return memberPaginationFixture(
+      createSettingsMock(options),
+      memberPaginationMode,
+    );
   }
 
   const memberIdentityMode = sessionStorage.getItem(MEMBER_IDENTITY_FIXTURE);
