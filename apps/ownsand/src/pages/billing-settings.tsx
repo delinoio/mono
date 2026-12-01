@@ -46,6 +46,7 @@ import {
   labels,
 } from "../format.ts";
 import { useI18n } from "../i18n.ts";
+import { repeatedLabels } from "../revocation.ts";
 import { can, Permission } from "../roles.ts";
 import { enumText, type Text } from "../text.ts";
 
@@ -448,6 +449,14 @@ function LinkBillingDialog({
       </p>
     );
   } else {
+    const options = list.map(({ billingAccountId, name, role }) => ({
+      billingAccountId,
+      label: t("billing.linkDialog.accountOption", {
+        name,
+        role: enumText(i18n, labels.billingAccountRole, role),
+      }),
+    }));
+    const collisions = repeatedLabels(options.map(({ label }) => label));
     content = (
       <div
         ref={listRef}
@@ -485,16 +494,13 @@ function LinkBillingDialog({
           }}
           error={selectionError}
         >
-          {list.map((a, i) => (
+          {options.map(({ billingAccountId, label }, index) => (
             <RadioGroupItem
-              key={a.billingAccountId}
-              value={a.billingAccountId}
-              data-autofocus={i === 0 ? "" : undefined}
+              key={billingAccountId}
+              value={billingAccountId}
+              data-autofocus={index === 0 ? "" : undefined}
             >
-              {t("billing.linkDialog.accountOption", {
-                name: a.name,
-                role: enumText(i18n, labels.billingAccountRole, a.role),
-              })}
+              {collisions.has(label) ? `${label} (${billingAccountId})` : label}
             </RadioGroupItem>
           ))}
         </RadioGroup>

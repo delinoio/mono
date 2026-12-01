@@ -227,6 +227,50 @@ describe("billing dialogs after ownership changes", () => {
   }
 });
 
+describe("billing link account identity", () => {
+  const accountIds = [MOCK_IDS.acmeBillingAccount, MOCK_IDS.labBillingAccount];
+  for (const [index, billingAccountId] of accountIds.entries()) {
+    test(`submits the selected ID for matching account option ${index + 1}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await browser.evaluate(() => {
+        sessionStorage.setItem("ownsand-e2e-link-status-fixture", "true");
+        sessionStorage.setItem("ownsand-e2e-link-account-collision", "true");
+        return true;
+      });
+      await browser.setViewport({
+        width: index === 0 ? 320 : 1024,
+        height: 844,
+      });
+      await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
+      const billing = screen.getByRole("region", "Billing", { exact: true });
+      await billing.getByRole("button", settingsLink).tap();
+      const dialog = screen.getByRole("dialog", settingsLink);
+      const labels = accountIds.map((id) => `Shared credits · Owner (${id})`);
+      for (const label of [...labels, "Shared credits · Admin"]) {
+        await expect(dialog.getByText(label, { exact: true })).toBeVisible();
+        await expect(
+          dialog.getByRole("radio", label, { exact: true }),
+        ).toBeVisible();
+      }
+      await expect(dialog.getByRole("radio", labels[0])).toBeFocused();
+      const choice = dialog.getByRole("radio", labels[index]);
+      await choice.tap();
+      await expect(choice).toHaveAttribute("aria-checked", "true");
+      await app.screenshot(`billing-link-matching-account-${index + 1}`);
+      await dialog.getByRole("button", "Link").tap();
+      await expect(dialog).toBeHidden();
+      expect(await browser.evaluate(readLinkRequests)).toEqual([
+        billingAccountId,
+      ]);
+    });
+  }
+});
+
 describe("billing Link dialog status refresh", () => {
   test("closes on an external link and starts a fresh form after unlink", async ({
     app,
