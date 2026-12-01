@@ -103,6 +103,7 @@ run_build_container "linux/$arch" \
   -v "$repo/cmds/ownsand-agent/images/linux:/scripts:ro" \
   -v "$stage/guest:/stage:ro" \
   -v "$stage/out:/out" \
+  -e "GOARCH=$arch" \
   -e "SIZE_MIB=$size_mib" \
   "$image" bash -euo pipefail -c '
     apt-get update -qq >/dev/null

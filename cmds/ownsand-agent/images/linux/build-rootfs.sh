@@ -2,15 +2,16 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 #
 # Builds the minimal Linux base image root file system: an ext4 image with a
-# static BusyBox userland and the guest helper as /sbin/init. It needs Go, a
-# statically linked busybox and mkfs.ext4 (e2fsprogs 1.43 or later for -d);
-# it does not need root. build-image.sh runs it in a container for another
-# architecture or on a host without these tools.
+# static BusyBox userland and the guest helper as /sbin/init. It needs file,
+# a statically linked busybox and mkfs.ext4 (e2fsprogs 1.43 or later for -d).
+# It needs Go unless both GOARCH and GUEST_BINARY are set. It does not need
+# root. build-image.sh runs it in a container for another architecture or on
+# a host without these tools.
 #
 # Environment: GOARCH selects the guest architecture of the guest helper
 # (default: the Go default); GUEST_BINARY names a prebuilt linux guest
 # helper instead of building it; BUSYBOX names the busybox binary (default:
-# busybox on PATH). The busybox architecture must match GOARCH.
+# busybox on PATH). Both executables must match the guest architecture.
 #
 # Usage: build-rootfs.sh <output.ext4> [size-mib]
 set -euo pipefail
@@ -22,6 +23,29 @@ fi
 out="$1"
 size_mib="${2:-256}"
 repo="$(CDPATH= cd "$(dirname "$0")/../../../.." && pwd)"
+arch="${GOARCH:-}"
+if [ -z "$arch" ] && ! arch="$(cd "$repo" && GOOS=linux go env GOARCH)"; then
+  echo "could not determine the Linux guest architecture; set GOARCH to amd64 or arm64" >&2
+  exit 1
+fi
+case "$arch" in
+  amd64) machine="x86-64" ;;
+  arm64) machine="ARM aarch64" ;;
+  *)
+    echo "unsupported Linux guest architecture: $arch (want amd64 or arm64)" >&2
+    exit 2
+    ;;
+esac
+
+require_elf_architecture() {
+  local description="$1" name="$2" path="$3"
+  local executable="^ELF 64-bit LSB (pie )?executable, $machine, version 1 \\((SYSV|GNU/Linux)\\),"
+  if ! [[ "$description" =~ $executable ]]; then
+    printf '%s must be a Linux ELF executable for %s: %s (%s)\n' "$name" "$arch" "$path" "$description" >&2
+    exit 1
+  fi
+}
+
 work="$(mktemp -d "${TMPDIR:-/tmp}/ownsand-rootfs.XXXXXX")"
 # Keep staging beside the output so publication stays on one file system.
 stage=""
@@ -33,28 +57,39 @@ if [ -z "$busybox" ]; then
   echo "busybox is required" >&2
   exit 1
 fi
-# -b omits the input path so its text cannot match the linkage check.
-# -L describes the symlink target. A dangling link has no linkage description.
-# file prints "static-pie linked" for a static position-independent executable.
-if ! file -b -L -- "$busybox" | grep -Eq 'statically linked|static-pie linked'; then
+mkdir -p "$rootfs"/{bin,sbin,etc,proc,sys,dev,tmp,run,root,usr/bin,usr/sbin,var/lib/ownsand-guest}
+if [ ! -f "$busybox" ]; then
+  echo "busybox must be a regular file: $busybox" >&2
+  exit 1
+fi
+# Inspect the copies that will enter the image. -b omits the path from the
+# description. file prints "static-pie linked" for a static PIE executable.
+cp -- "$busybox" "$rootfs/bin/busybox"
+busybox_description="$(LC_ALL=C file -b -L -- "$rootfs/bin/busybox")"
+if ! grep -Eq 'statically linked|static-pie linked' <<< "$busybox_description"; then
   echo "busybox must be statically linked: $busybox" >&2
   exit 1
 fi
+require_elf_architecture "$busybox_description" busybox "$busybox"
 mkfs="$(command -v mkfs.ext4 || echo /usr/sbin/mkfs.ext4)"
 
-mkdir -p "$rootfs"/{bin,sbin,etc,proc,sys,dev,tmp,run,root,usr/bin,usr/sbin,var/lib/ownsand-guest}
 if [ -n "${GUEST_BINARY:-}" ]; then
-  cp "$GUEST_BINARY" "$rootfs/sbin/ownsand-guest"
+  if [ ! -f "$GUEST_BINARY" ]; then
+    echo "guest helper must be a regular file: $GUEST_BINARY" >&2
+    exit 1
+  fi
+  cp -- "$GUEST_BINARY" "$rootfs/sbin/ownsand-guest"
+  guest_description="$(LC_ALL=C file -b -L -- "$rootfs/sbin/ownsand-guest")"
+  require_elf_architecture "$guest_description" "guest helper" "$GUEST_BINARY"
   chmod 0755 "$rootfs/sbin/ownsand-guest"
 else
-  (cd "$repo" && CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false -o "$rootfs/sbin/ownsand-guest" ./cmds/ownsand-guest)
+  (cd "$repo" && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -buildvcs=false -o "$rootfs/sbin/ownsand-guest" ./cmds/ownsand-guest)
 fi
 ln -s ownsand-guest "$rootfs/sbin/init"
-cp "$busybox" "$rootfs/bin/busybox"
 # Capture the applet list in an assignment: a failing command substitution in
 # the word list of a for loop does not stop a set -e script, so a busybox
 # that cannot list its applets would otherwise produce an image without them.
-if ! applets="$("$busybox" --list)"; then
+if ! applets="$("$rootfs/bin/busybox" --list)"; then
   echo "busybox --list failed: $busybox" >&2
   exit 1
 fi
