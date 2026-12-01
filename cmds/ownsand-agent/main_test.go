@@ -637,12 +637,13 @@ func statusFixture(t *testing.T) *store.Store {
 	return st
 }
 
-// An absent status.json is the first-run case: the unknown line and exit 0.
+// Before the first status report, connection and capabilities are unknown.
 func TestStatusAbsentStatusFile(t *testing.T) {
 	statusFixture(t)
 	var out, errb bytes.Buffer
 	code := run([]string{"status", "--no-color"}, nil, &out, &errb)
-	if code != exitOK || !strings.Contains(out.String(), "Connection: unknown (the agent has not run)") || errb.Len() != 0 {
+	const want = "\nConnection: unknown (the agent has not run)\nCapabilities: unknown (no capability report yet)\n"
+	if code != exitOK || !strings.Contains(out.String(), want) || errb.Len() != 0 {
 		t.Fatalf("status: %d %q / %q", code, out.String(), errb.String())
 	}
 }
