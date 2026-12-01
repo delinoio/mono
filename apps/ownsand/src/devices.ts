@@ -15,10 +15,7 @@ export function useDevices(organizationId: string) {
   const query = useInfiniteQuery(
     DeviceService.method.listDevices,
     { organizationId, pageSize: 200, pageToken: "" },
-    {
-      ...FOLLOW_ALL_PAGES_OPTIONS,
-      getNextPageParam: (last) => last.nextPageToken || undefined,
-    },
+    FOLLOW_ALL_PAGES_OPTIONS,
   );
   const pages = useFollowAllPages(query);
   const boundary = boundaryOf(query, pages);
@@ -32,6 +29,6 @@ export function useDevices(organizationId: string) {
     [data],
   );
   const isComplete =
-    query.isSuccess && query.fetchStatus === "idle" && !query.hasNextPage;
+    query.isSuccess && query.fetchStatus === "idle" && !pages.isIncomplete;
   return { devices, boundary, pages, isComplete };
 }

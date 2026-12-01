@@ -562,7 +562,10 @@ export function createMockTransport(): Transport {
       extraMembers: Number(
         sessionStorage.getItem("ownsand-e2e-extra-members") ?? 0,
       ),
-      extraSnapshots: pageSources && !pageCollidingSnapshots ? 200 : 0,
+      extraSnapshots:
+        pageSources && !pageCollidingSnapshots
+          ? 200
+          : 2 * Number(methodName === "ListSnapshots"),
       extraSnapshotIds:
         snapshotCollision || pageCollidingSnapshots
           ? [FIRST_COLLIDING_SNAPSHOT_ID, SECOND_COLLIDING_SNAPSHOT_ID]
@@ -649,6 +652,47 @@ export function createMockTransport(): Transport {
   return {
     ...base,
     async unary(method, signal, timeout, header, input, contextValues) {
+      const continuation = sessionStorage.getItem("ownsand-e2e-continuation");
+      if (
+        continuation !== null &&
+        method.name === methodName &&
+        (method.name === "ListMembers" || method.name === "ListSnapshots")
+      ) {
+        const request = input as typeof input & { pageToken: string };
+        const tokens = ["", "page-2", "page-3", "empty"];
+        const page = tokens.indexOf(request.pageToken);
+        const response = await base.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          { ...request, pageToken: "" },
+          contextValues,
+        );
+        if (!signal?.aborted) {
+          const count = recordToken(
+            "ownsand-e2e-page-tokens",
+            request.pageToken,
+          );
+          if (count > 8)
+            throw new ConnectError("Too many pages", Code.InvalidArgument);
+        }
+        const field = method.name === "ListMembers" ? "members" : "snapshots";
+        const rows = (response.message as unknown as Record<string, unknown[]>)[
+          field
+        ]!;
+        const repeated =
+          (page === 1 && continuation === "repeat") ||
+          (page === 2 && continuation === "cycle");
+        return {
+          ...response,
+          message: {
+            ...response.message,
+            [field]: rows.slice(page, page + 1),
+            nextPageToken: repeated ? tokens[1] : (tokens[page + 1] ?? ""),
+          },
+        };
+      }
       if (
         snapshotCollision &&
         (method.name === "DeleteSnapshot" ||

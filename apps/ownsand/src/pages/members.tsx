@@ -313,8 +313,7 @@ function Invitations() {
       { organizationId: listOrganizationId, pageSize: 200, pageToken: "" },
       {
         transport,
-        pageParamKey: FOLLOW_ALL_PAGES_OPTIONS.pageParamKey,
-        getNextPageParam: (last) => last.nextPageToken || undefined,
+        ...FOLLOW_ALL_PAGES_OPTIONS,
       },
     );
   const list = useInfiniteQuery({

@@ -52,7 +52,6 @@ export function useMembers(organizationId: string): MembersResult {
   const query = useInfiniteQuery(schema, input, {
     ...FOLLOW_ALL_PAGES_OPTIONS,
     transport,
-    getNextPageParam: (last) => last.nextPageToken || undefined,
   });
   const pages = useFollowAllPages(query);
   const { data } = query;

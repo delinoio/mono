@@ -61,10 +61,7 @@ export function useOrganizations(): OrganizationsResult {
   const query = useInfiniteQuery(
     OrganizationService.method.listOrganizations,
     LIST_ORGANIZATIONS_REQUEST,
-    {
-      ...FOLLOW_ALL_PAGES_OPTIONS,
-      getNextPageParam: (last) => last.nextPageToken || undefined,
-    },
+    FOLLOW_ALL_PAGES_OPTIONS,
   );
   const pages = useFollowAllPages(query);
   const { data } = query;
