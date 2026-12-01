@@ -546,11 +546,15 @@ func TestAgentIntegrationReadSnapshot(t *testing.T) {
 			reads.Go(func() { gotIntegration, getErr = get() })
 			reads.Go(func() { gotPage, listErr = list() })
 
+			observer, closeObserver := openLockFixtureConn(t, ctx, w.env, "observer")
+			defer closeObserver()
+			blocker := int32(tx.Conn().PgConn().PID())
 			for {
 				var waiting int
-				err := w.env.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks AS l JOIN pg_stat_activity AS a USING (pid)
+				err := observer.QueryRow(ctx, `SELECT count(DISTINCT l.pid) FROM pg_locks AS l JOIN pg_stat_activity AS a USING (pid)
 					WHERE a.datname = current_database() AND a.query LIKE 'SELECT credential, set_time FROM agent_integration_credentials%'
-					  AND l.relation = 'agent_integration_credentials'::regclass AND l.mode = 'AccessShareLock' AND NOT l.granted`).Scan(&waiting)
+					  AND l.relation = 'agent_integration_credentials'::regclass AND l.mode = 'AccessShareLock' AND NOT l.granted
+					  AND $1::int = ANY(pg_blocking_pids(l.pid))`, blocker).Scan(&waiting)
 				if err != nil {
 					t.Fatalf("wait for both credential reads: %v", err)
 				}

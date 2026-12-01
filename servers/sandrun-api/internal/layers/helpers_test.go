@@ -74,6 +74,13 @@ func holdTx(t *testing.T, env *testenv.Env, sql string, args ...any) heldTx {
 	return holdTxOn(t, env.DB.Pool.Begin, sql, args...)
 }
 
+func holdTxOutsidePool(t *testing.T, env *testenv.Env, sql string, args ...any) heldTx {
+	t.Helper()
+	conn, closeHolder := openLockFixtureConn(t, t.Context(), env, "holder")
+	t.Cleanup(closeHolder)
+	return holdTxOn(t, conn.Begin, sql, args...)
+}
+
 func holdTxOn(t *testing.T, begin func(context.Context) (pgx.Tx, error), sql string, args ...any) heldTx {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), lockWaitTimeout)
@@ -115,21 +122,38 @@ func waitForLockWaiter(t *testing.T, env *testenv.Env, wait lockWait) int32 {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), lockWaitTimeout)
 	defer cancel()
-	// The holder and waiter can occupy every connection in the application pool.
-	observer, err := pgx.ConnectConfig(ctx, env.DB.Pool.Config().ConnConfig)
-	if err != nil {
-		t.Fatalf("connect PostgreSQL lock observer: %v", err)
-	}
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), lockWaitTimeout)
-		defer cancel()
-		_ = observer.Close(ctx)
-	}()
+	observer, closeObserver := openLockFixtureConn(t, ctx, env, "observer")
+	defer closeObserver()
 	pid, err := observeLockWaiter(ctx, observer, wait)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return pid
+}
+
+// Fixture sessions leave every application pool connection available to the
+// transactions under test.
+func openLockFixtureConn(t *testing.T, ctx context.Context, env *testenv.Env, role string) (*pgx.Conn, func()) {
+	t.Helper()
+	connectCtx, cancel := context.WithTimeout(ctx, lockWaitTimeout)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(connectCtx, env.DB.Pool.Config().ConnConfig)
+	if err != nil {
+		t.Fatalf("connect PostgreSQL lock %s: %v", role, err)
+	}
+	return conn, func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), lockWaitTimeout)
+		defer cancel()
+		if err := conn.Close(closeCtx); err != nil {
+			t.Errorf("close PostgreSQL lock %s: %v", role, err)
+		}
+		// pgx can close a canceled query's connection asynchronously.
+		select {
+		case <-conn.PgConn().CleanupDone():
+		case <-closeCtx.Done():
+			t.Errorf("wait for PostgreSQL lock %s to close: %v", role, closeCtx.Err())
+		}
+	}
 }
 
 type lockWaitQuerier interface {
