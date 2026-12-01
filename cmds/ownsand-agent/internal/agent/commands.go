@@ -101,6 +101,7 @@ func (a *Agent) handleCommand(chanCtx, agentCtx context.Context, cmd *ownsandv1.
 }
 
 type commandReceipt struct {
+	sandboxCreate      func(context.Context) (*ownsandv1.SandboxStateEntry, error)
 	snapshotCreate     *sandboxes.SnapshotCreateClaim
 	snapshotDelete     func() error
 	sandboxCommandDone chan struct{}
@@ -109,6 +110,8 @@ type commandReceipt struct {
 // receiveCommand registers commands in channel receive order, before their workers start.
 func (a *Agent) receiveCommand(cmd *ownsandv1.AgentCommand) commandReceipt {
 	switch c := cmd.GetCommand().(type) {
+	case *ownsandv1.AgentCommand_CreateSandbox:
+		return commandReceipt{sandboxCreate: a.Sandboxes.ReceiveCreate(c.CreateSandbox)}
 	case *ownsandv1.AgentCommand_CreateSnapshot:
 		return commandReceipt{snapshotCreate: a.Sandboxes.ClaimSnapshotCreate(c.CreateSnapshot.GetSnapshotId())}
 	case *ownsandv1.AgentCommand_DeleteSnapshot:
@@ -147,7 +150,7 @@ func (a *Agent) handleReceivedCommand(chanCtx, agentCtx context.Context, cmd *ow
 	switch c := cmd.GetCommand().(type) {
 	case *ownsandv1.AgentCommand_CreateSandbox:
 		var e *ownsandv1.SandboxStateEntry
-		e, err = a.Sandboxes.Create(agentCtx, c.CreateSandbox)
+		e, err = receipt.sandboxCreate(agentCtx)
 		if e != nil {
 			res.Result = &ownsandv1.AgentCommandResult_CreateSandbox{CreateSandbox: &ownsandv1.CreateSandboxResult{Sandbox: e}}
 		}

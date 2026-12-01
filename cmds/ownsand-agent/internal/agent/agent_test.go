@@ -2437,6 +2437,48 @@ func TestCreateSurvivesAgentChannelLoss(t *testing.T) {
 	}
 }
 
+func TestReconnectReportsCreateBeforeRegistration(t *testing.T) {
+	cp := testcp.New(t)
+	st, id := enrollDevice(t, cp)
+	h := start(t, cp, st, id)
+	h.wait(0, "initial state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+
+	gate := createAdmissionGate{entered: make(chan struct{}), resume: make(chan struct{}), finished: make(chan struct{})}
+	h.agent.Sandboxes.SetCreateGate(gate)
+	resumeCreate := sync.OnceFunc(func() { close(gate.resume) })
+	t.Cleanup(resumeCreate)
+	sandboxID, err := uuidv7.NewString()
+	if err != nil {
+		t.Fatal(err)
+	}
+	commandID := h.sendCommand(createCommand(sandboxID))
+	select {
+	case <-gate.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("create did not reach its admission gate")
+	}
+	if entries := h.agent.Sandboxes.Entries(); len(entries) != 0 {
+		t.Fatalf("registered sandboxes before admission = %v, want none", entries)
+	}
+
+	from := cp.Received()
+	cp.Current().Close()
+	env, _ := h.wait(from, "replacement state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+	report := env.GetStateReport()
+	if entries := report.GetSandboxes(); len(entries) != 1 ||
+		entries[0].GetSandboxId() != sandboxID || entries[0].GetState() != ownsandv1.SandboxState_SANDBOX_STATE_CREATING ||
+		entries[0].GetRevision().GetEpoch() != report.GetStateEpoch() || entries[0].GetRevision().GetCounter() != 0 {
+		t.Fatalf("replacement report = %v, want only the create receipt", report)
+	}
+
+	resumeCreate()
+	result := cp.CommandResult(10*time.Second, commandID)
+	entry := result.GetCreateSandbox().GetSandbox()
+	if result.GetError() != nil || entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING || entry.GetRevision().GetCounter() == 0 {
+		t.Fatalf("create result = %v, want a saved RUNNING revision", result)
+	}
+}
+
 func TestDeleteAfterChannelLossStillCancelsCreate(t *testing.T) {
 	h, gate, sandboxID, cp := startBlockedCreate(t)
 	res := h.command(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_DeleteSandbox{DeleteSandbox: &ownsandv1.DeleteSandboxCommand{SandboxId: sandboxID}}})

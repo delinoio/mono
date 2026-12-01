@@ -135,6 +135,10 @@ type cleanupAttempt struct {
 	err  error // Published by closing done.
 }
 
+type pendingSandboxCreate struct {
+	receipts int
+}
+
 // Options configure a Manager.
 type Options struct {
 	Store   *store.Store
@@ -162,6 +166,9 @@ type Manager struct {
 	epoch     string
 	sandboxes map[string]*sandbox
 	snapshots map[string]*snapshot
+	// pendingCreates holds validated create commands received before the
+	// manager records their sandbox or rejects the commands.
+	pendingCreates map[string]*pendingSandboxCreate
 	// pending holds the snapshots with a received create command that has
 	// not ended, by ID: the create waits for its sandbox or captures. They
 	// are not necessarily in snapshots, so they are not usable and not
@@ -721,9 +728,53 @@ func (m *Manager) existingCreateLocked(id string) (entry *ownsandv1.SandboxState
 // Create runs a create command. It returns the sandbox entry and, when the
 // create was rejected or failed, an error.
 func (m *Manager) Create(ctx context.Context, cmd *ownsandv1.CreateSandboxCommand) (*ownsandv1.SandboxStateEntry, error) {
+	return m.ReceiveCreate(cmd)(ctx)
+}
+
+// ReceiveCreate records a valid create in receive order and returns its
+// worker. The receipt only affects state reports. The worker still checks
+// admission before saving a sandbox or starting a VM.
+func (m *Manager) ReceiveCreate(cmd *ownsandv1.CreateSandboxCommand) func(context.Context) (*ownsandv1.SandboxStateEntry, error) {
 	if err := validateCreate(cmd); err != nil {
-		return nil, err
+		return func(context.Context) (*ownsandv1.SandboxStateEntry, error) { return nil, err }
 	}
+	id := cmd.GetSandboxId()
+	m.mu.Lock()
+	var pending *pendingSandboxCreate
+	if _, cleanup := m.cleanupPending[id]; !cleanup && !m.removing && m.sandboxes[id] == nil {
+		if m.pendingCreates == nil {
+			m.pendingCreates = make(map[string]*pendingSandboxCreate)
+		}
+		pending = m.pendingCreates[id]
+		if pending == nil {
+			pending = &pendingSandboxCreate{}
+			m.pendingCreates[id] = pending
+		}
+		pending.receipts++
+	}
+	m.mu.Unlock()
+	return func(ctx context.Context) (*ownsandv1.SandboxStateEntry, error) {
+		if pending != nil {
+			defer m.releaseCreateReceipt(id, pending)
+		}
+		return m.create(ctx, cmd)
+	}
+}
+
+func (m *Manager) releaseCreateReceipt(id string, pending *pendingSandboxCreate) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// A record may already have replaced this receipt. In that case its
+	// worker must leave any newer receipt for the same ID alone.
+	if m.pendingCreates[id] == pending {
+		pending.receipts--
+		if pending.receipts == 0 {
+			delete(m.pendingCreates, id)
+		}
+	}
+}
+
+func (m *Manager) create(ctx context.Context, cmd *ownsandv1.CreateSandboxCommand) (*ownsandv1.SandboxStateEntry, error) {
 	id := cmd.GetSandboxId()
 	deadline := cmd.GetMaxDeadline().AsTime()
 	m.mu.Lock()
@@ -824,6 +875,8 @@ func (m *Manager) Create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 		// keep the agent busy or appear in state reports, and so that a
 		// retry of the same command can create the sandbox.
 		delete(m.sandboxes, id)
+	} else {
+		delete(m.pendingCreates, id)
 	}
 	outbox := m.outbox
 	entry := sb.rec.Entry(m.epoch)
@@ -1202,6 +1255,8 @@ func (m *Manager) Delete(ctx context.Context, cmd *ownsandv1.DeleteSandboxComman
 			// Unpublish the unsaved marker, as Create does for its
 			// record, so that a retry of the delete saves it again.
 			delete(m.sandboxes, id)
+		} else {
+			delete(m.pendingCreates, id)
 		}
 		entry := sb.rec.Entry(m.epoch)
 		outbox := m.outbox
@@ -1774,15 +1829,29 @@ func (m *Manager) StateReport(seq uint64, builtImages []ownsandv1.BaseImage) *ow
 	defer m.mu.Unlock()
 	report := &ownsandv1.StateReport{ReportSequence: seq, StateEpoch: m.epoch, BuiltBaseImages: builtImages}
 	revs := map[string]uint64{}
-	ids := make([]string, 0, len(m.sandboxes))
+	ids := make([]string, 0, len(m.sandboxes)+len(m.pendingCreates))
 	for id := range m.sandboxes {
 		ids = append(ids, id)
 	}
+	if !m.removing {
+		for id := range m.pendingCreates {
+			ids = append(ids, id)
+		}
+	}
 	slices.Sort(ids)
 	for _, id := range ids {
-		sb := m.sandboxes[id]
-		report.Sandboxes = append(report.Sandboxes, sb.rec.Entry(m.epoch))
-		revs[id] = sb.rec.Revision
+		if sb := m.sandboxes[id]; sb != nil {
+			report.Sandboxes = append(report.Sandboxes, sb.rec.Entry(m.epoch))
+			revs[id] = sb.rec.Revision
+		} else {
+			// Counter zero precedes every saved revision in this epoch.
+			// A receipt has no record to acknowledge.
+			report.Sandboxes = append(report.Sandboxes, &ownsandv1.SandboxStateEntry{
+				SandboxId: id,
+				State:     ownsandv1.SandboxState_SANDBOX_STATE_CREATING,
+				Revision:  &ownsandv1.SandboxRevision{Epoch: m.epoch},
+			})
+		}
 	}
 	for _, snap := range m.snapshots {
 		report.Snapshots = append(report.Snapshots, snap.entry())
