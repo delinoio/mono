@@ -112,11 +112,16 @@ func NewWithOptions(opts Options) (*Runtime, error) {
 	if guestBinary == "" {
 		return nil, errors.New("processrt: guest helper binary not found; set " + config.EnvGuestBinary)
 	}
-	absBinary, err := filepath.Abs(guestBinary)
-	if err != nil {
-		return nil, fmt.Errorf("processrt: resolve guest helper binary %s: %w", guestBinary, err)
+	if !filepath.IsAbs(guestBinary) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return nil, fmt.Errorf("processrt: resolve guest helper binary %s: %w", guestBinary, err)
+		}
+		// Keep path components intact so the filesystem follows symlinks
+		// before it interprets "..".
+		separator := string(filepath.Separator)
+		guestBinary = strings.TrimSuffix(wd, separator) + separator + guestBinary
 	}
-	guestBinary = absBinary
 	if st, err := os.Stat(guestBinary); err != nil || st.IsDir() {
 		return nil, fmt.Errorf("processrt: guest helper binary %s is not a file", guestBinary)
 	}
