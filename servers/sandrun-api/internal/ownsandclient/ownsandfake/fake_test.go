@@ -13,6 +13,7 @@ import (
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/delinoio/mono/go/ownsand"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -20,6 +21,60 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 )
+
+func TestCreateSandboxDetachesStoredRequest(t *testing.T) {
+	t.Parallel()
+
+	const org, key = "org", "key"
+	fake := ownsandfake.New()
+	fake.AddOrg(org, key)
+	fake.SetTemplate(org, "original-template", ownsandv1.GuestOs_GUEST_OS_LINUX)
+	fake.SetTemplate(org, "changed-template", ownsandv1.GuestOs_GUEST_OS_LINUX)
+	client, err := fake.New(org, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := &ownsandv1.SandboxSource_TemplateId{TemplateId: "original-template"}
+	req := &ownsandv1.CreateSandboxRequest{
+		OrganizationId: org,
+		IdempotencyKey: "sandbox",
+		Source:         &ownsandv1.SandboxSource{Source: source},
+		Resources:      &ownsandv1.Resources{VcpuCount: 2},
+		Labels:         map[string]string{"runner": "original"},
+		IdleTtl:        durationpb.New(time.Minute),
+		MaxTtl:         durationpb.New(time.Hour),
+	}
+	replay := proto.CloneOf(req)
+	ctx := t.Context()
+	created, err := client.CreateSandbox(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	source.TemplateId = "changed-template"
+	req.Resources.VcpuCount++
+	req.Labels["runner"] = "changed"
+	req.IdleTtl.Seconds++
+	req.MaxTtl.Seconds++
+
+	checkSandbox := func(operation string, got *ownsandv1.Sandbox, err error) {
+		t.Helper()
+		if err != nil {
+			t.Errorf("%s: %v", operation, err)
+		} else if !proto.Equal(got, created) {
+			t.Errorf("%s returned %v, want %v", operation, got, created)
+		}
+	}
+	got, err := client.GetSandbox(ctx, created.GetSandboxId())
+	checkSandbox("get", got, err)
+	got, err = client.CreateSandbox(ctx, replay)
+	checkSandbox("replay", got, err)
+	got, err = client.GetSandboxByCreateRequest(ctx, replay)
+	checkSandbox("get by create request", got, err)
+	if _, err := client.CreateSandbox(ctx, req); connect.CodeOf(err) != connect.CodeAlreadyExists {
+		t.Errorf("replay with changed request returned %v, want already_exists", err)
+	}
+}
 
 type writerFunc func([]byte) (int, error)
 
