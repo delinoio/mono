@@ -321,26 +321,34 @@ describe("billing settings language changes", () => {
     await screen.getByRole("combobox", "Language").click();
     await screen.getByRole("option", "Español").click();
     await expect(browser.locator("html")).toHaveAttribute("lang", "es");
+    // The UI SDK copies each field error into a hidden live region
+    // ([data-ui-sdk-announcer]) 100 ms after it shows the error, and the e2e
+    // engine counts that copy as on screen. Query each message inside the form
+    // that shows it, so the check does not also match the copy when it runs
+    // later than 100 ms after the language change.
     const invalidFields = [
       {
+        form: screen.getByRole("form", "Nombre", { exact: true }),
         label: "Nombre de la cuenta de facturación",
         value: "",
         message: "Introduce un nombre.",
       },
       {
+        form: screen.getByRole("form", "Recarga automática"),
         label: "Importe de la recarga (USD)",
         value: "1",
         message: `Introduce un importe de al menos ${formatUsd(25_000_000n, "es")}.`,
       },
       {
+        form: screen.getByRole("form", "Alerta de saldo bajo"),
         label: "Umbral de alerta (USD)",
         value: "-1",
         message: "Introduce un importe en USD, por ejemplo, 25.00.",
       },
     ];
-    for (const { label, value, message } of invalidFields) {
-      await expect(screen.getByRole("textbox", label)).toHaveValue(value);
-      await expect(screen.getByText(message, { exact: true })).toBeVisible();
+    for (const { form, label, value, message } of invalidFields) {
+      await expect(form.getByRole("textbox", label)).toHaveValue(value);
+      await expect(form.getByText(message, { exact: true })).toBeVisible();
     }
     const errorAssociations = await browser.evaluate(() =>
       [...document.querySelectorAll("input[aria-invalid=true]")].map((input) =>
