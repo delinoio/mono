@@ -1299,6 +1299,8 @@ func TestUnlinkGateBypassesNotificationAfterRelease(t *testing.T) {
 func TestUnlinkGateReleaseUnblocksFullNotificationBuffer(t *testing.T) {
 	f := New(t, nil)
 	gate := holdUnlinkGate(t, f)
+	notificationBufferFull := make(chan struct{}, 1)
+	gate.notificationBufferFull = notificationBufferFull
 	client := f.Client()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -1309,13 +1311,9 @@ func TestUnlinkGateReleaseUnblocksFullNotificationBuffer(t *testing.T) {
 		results <- err
 	}
 
-	go unlink()
-	awaitHeldUnlink(t, ctx, gate, results)
-	gate.Entered <- struct{}{}
-
 	ticker := time.NewTicker(time.Millisecond)
 	defer ticker.Stop()
-	for range cap(gate.Entered) - 1 {
+	for range cap(gate.Entered) {
 		go unlink()
 	}
 	for len(gate.Entered) < cap(gate.Entered) {
@@ -1329,14 +1327,17 @@ func TestUnlinkGateReleaseUnblocksFullNotificationBuffer(t *testing.T) {
 	}
 
 	go unlink()
-	for f.Calls(MethodUnlinkOrganization) < wantCalls {
-		select {
-		case <-ticker.C:
-		case err := <-results:
-			t.Fatalf("unlink completed before release: %v", err)
-		case <-ctx.Done():
-			t.Fatal("timed out waiting for the extra unlink call to reach the gate")
-		}
+	select {
+	case <-notificationBufferFull:
+	case err := <-results:
+		t.Fatalf("unlink completed before release: %v", err)
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for an unlink call to reach the full notification buffer")
+	}
+	select {
+	case err := <-results:
+		t.Fatalf("unlink completed before release: %v", err)
+	default:
 	}
 	gate.Release()
 	gate.Release()
