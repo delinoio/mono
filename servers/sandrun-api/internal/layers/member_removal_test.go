@@ -97,7 +97,7 @@ func TestMembershipRemovalRacesWarmDispatch(t *testing.T) {
 
 			// Park the lease so the test controls when dispatch and the
 			// reconciler run and can observe the inline deletion attempt.
-			w.env.App.Lease.Release()
+			w.env.StopBackground()
 			parked := lease.Lease{DB: w.env.DB, InstanceID: "parked"}
 			if held, err := parked.TryAcquire(ctx); err != nil || !held {
 				t.Fatalf("park lease: held=%v, err=%v", held, err)

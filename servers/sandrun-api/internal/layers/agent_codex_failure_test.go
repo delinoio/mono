@@ -331,7 +331,7 @@ func TestCodexSessionFailedReleasesComputeDuringDispatch(t *testing.T) {
 
 			// Serialize dispatcher passes so neither background dispatch nor
 			// warm replenishment can change the fixture during the delivery.
-			w.env.App.Lease.Release()
+			w.env.StopBackground()
 			parked := lease.Lease{DB: w.env.DB, InstanceID: "parked"}
 			if held, err := parked.TryAcquire(ctx); err != nil || !held {
 				t.Fatalf("park lease: held=%v, err=%v", held, err)
