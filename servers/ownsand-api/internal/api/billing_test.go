@@ -38,8 +38,7 @@ const (
 )
 
 // billingEnv starts a control plane with a fake delino-accounts on the
-// test clock. The background status and suspension workers run rarely, so
-// the tests drive the poll and the suspension passes.
+// test clock. Tests drive the status polls and enforcement passes.
 func billingEnv(t *testing.T) (*testenv.Env, *accountstest.Server) {
 	t.Helper()
 	return billingEnvWith(t)
@@ -54,7 +53,7 @@ func billingEnvWith(t *testing.T, extra ...testenv.Option) (*testenv.Env, *accou
 	opts := append([]testenv.Option{testenv.WithAccounts(fake), func(o *app.Options) {
 		o.WriteOwnerUnlinks = true
 		o.BillingStatusTiming = &billing.StatusTiming{Poll: time.Hour, Tick: time.Hour, UnlinkBackoffMin: time.Second, UnlinkBackoffMax: 5 * time.Minute}
-		o.BillingEnforceInterval = time.Hour
+		o.ManualBillingEnforcement = true
 		// No usage report in the background: its statuses would refresh the
 		// sync time that the fail-open test lets age.
 		o.BillingTiming = &billing.Timing{Flush: time.Hour, Tick: time.Hour, Report: time.Hour, BackoffMin: time.Second, BackoffMax: time.Minute}
@@ -374,9 +373,7 @@ func pauseCommands(agent *testenv.FakeAgent, sandboxID string) int {
 // sandboxes and marks them, and the recovery resumes only those.
 func TestBillingPhasesOfLinkedOrganization(t *testing.T) {
 	t.Parallel()
-	env, fake := billingEnvWith(t, func(o *app.Options) {
-		o.ManualBillingEnforcement = true
-	})
+	env, fake := billingEnv(t)
 	ctx := context.Background()
 	org := linkedOrg(t, env, fake, "alice", billingAccountA)
 	_, agent := setupAgent(t, env, org, nil)

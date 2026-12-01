@@ -27,7 +27,6 @@ func TestBillingEnforcementDropsQueuedPauseAfterLeaseReacquisition(t *testing.T)
 			ticks := make(chan time.Time, 1)
 			f := newMarkerFixtureWith(t, func(o *app.Options) {
 				o.LeaseRenewTicks = ticks
-				o.ManualBillingEnforcement = true
 			})
 			sandboxID := f.create(t)
 			setOrgPhase(t, f.env, f.org, billing.PhaseSuspended)
@@ -98,7 +97,6 @@ func TestBillingEnforcementChecksDatabaseLeaseExpiryBeforeMark(t *testing.T) {
 	t.Parallel()
 	f := newMarkerFixtureWith(t, func(o *app.Options) {
 		o.LeaseRenewTicks = make(chan time.Time)
-		o.ManualBillingEnforcement = true
 	})
 	sandboxID := f.create(t)
 	setOrgPhase(t, f.env, f.org, billing.PhaseSuspended)

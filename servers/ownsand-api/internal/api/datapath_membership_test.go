@@ -256,7 +256,7 @@ func testDataPathMembershipReplacement(t *testing.T, withBillingWaiter bool) {
 		o.Timing.EventPoll = time.Hour
 		if withBillingWaiter {
 			// The test starts its own pass so it can observe and join it.
-			o.BillingEnforceInterval = time.Hour
+			o.ManualBillingEnforcement = true
 		}
 	})
 	org, agent, sandboxID := runningSandbox(t, env)

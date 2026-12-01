@@ -38,9 +38,8 @@ import (
 
 // setOrgPhase commits the billing phase of an organization the way the
 // status worker stores it (SUSPENDED after 4 days of non-payment, or
-// ALLOWED). The test writes the cache row directly, because a status change
-// that the control plane applies also kicks a background enforcement pass,
-// which would race with the pass under test.
+// ALLOWED). Tests write the cache row directly to set up the phase without
+// polling delino-accounts.
 func setOrgPhase(t *testing.T, env *testenv.Env, org *testenv.Org, phase ownsandv1.BillingPhase) {
 	t.Helper()
 	var err error

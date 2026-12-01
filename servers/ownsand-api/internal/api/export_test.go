@@ -107,6 +107,11 @@ func (c *Control) PollEventsForTest(ctx context.Context) {
 	c.processEvents(ctx)
 }
 
+// HasPendingKickForTest reports whether a kick is waiting for the worker.
+func (e *BillingEnforcer) HasPendingKickForTest() bool {
+	return len(e.kick) > 0
+}
+
 // PassWithTargetsForTest reports the selected sandbox IDs for this pass
 // after both queries succeed and before any command dispatch.
 func (e *BillingEnforcer) PassWithTargetsForTest(ctx context.Context, observe func(pause, resume []string)) error {
