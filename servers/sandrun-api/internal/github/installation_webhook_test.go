@@ -551,26 +551,31 @@ func TestInstallationLockObserverDeadline(t *testing.T) {
 
 func newGitHubLockObserver(t *testing.T, ctx context.Context, w *ghWorld) *pgx.Conn {
 	t.Helper()
-	// The barrier and application waiters can occupy every pool connection.
-	// Use a separate connection to the same child database to observe them.
+	return newGitHubLockFixtureConn(t, ctx, w, "lock observer")
+}
+
+// Use a separate connection to the same child database so the fixture can
+// operate while application waiters hold every pool connection.
+func newGitHubLockFixtureConn(t *testing.T, ctx context.Context, w *ghWorld, role string) *pgx.Conn {
+	t.Helper()
 	connectCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	conn, err := pgx.ConnectConfig(connectCtx, w.env.DB.Pool.Config().ConnConfig)
 	if err != nil {
-		t.Fatalf("connect GitHub lock observer: %v", err)
+		t.Fatalf("connect GitHub %s: %v", role, err)
 	}
 	t.Cleanup(func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := conn.Close(closeCtx); err != nil {
-			t.Errorf("close GitHub lock observer: %v", err)
+			t.Errorf("close GitHub %s: %v", role, err)
 		}
 		// pgx can close a canceled query's connection asynchronously.
 		// Wait for that cleanup before the fixture drops the database.
 		select {
 		case <-conn.PgConn().CleanupDone():
 		case <-closeCtx.Done():
-			t.Errorf("wait for GitHub lock observer to close: %v", closeCtx.Err())
+			t.Errorf("wait for GitHub %s to close: %v", role, closeCtx.Err())
 		}
 	})
 	return conn
