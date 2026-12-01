@@ -26,7 +26,7 @@ type recordingHandler struct {
 	malformed     []error
 }
 
-func (h *recordingHandler) HandleNotification(method string, _ json.RawMessage) {
+func (h *recordingHandler) HandleNotification(method string, _ json.RawMessage, _ Sequence) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.notifications = append(h.notifications, method)

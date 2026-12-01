@@ -50,11 +50,14 @@ func (e *RPCError) Error() string {
 // ErrClosed is returned by calls when the connection is closed.
 var ErrClosed = errors.New("acp: connection closed")
 
+// Sequence identifies a message's position in this connection's input stream.
+type Sequence uint64
+
 // Handler receives the messages that the agent sends to the client.
 type Handler interface {
 	// HandleNotification is called on the reader goroutine, in message
 	// order. It must not block for long.
-	HandleNotification(method string, params json.RawMessage)
+	HandleNotification(method string, params json.RawMessage, sequence Sequence)
 	// HandleRequest is called on its own goroutine. It returns the result
 	// or an error; an *RPCError is sent unchanged.
 	HandleRequest(ctx context.Context, method string, params json.RawMessage) (any, error)
@@ -82,8 +85,9 @@ type outgoingReply struct {
 }
 
 type response struct {
-	result json.RawMessage
-	err    error
+	result   json.RawMessage
+	err      error
+	sequence Sequence
 }
 
 func (r response) decode(ctx context.Context, method string, result any) error {
@@ -183,6 +187,16 @@ func (c *Conn) Call(ctx context.Context, method string, params any, result any) 
 // waiting for the write, before waiting for the response or returning a
 // send error. The writer keeps accepted messages in order.
 func (c *Conn) CallSent(ctx context.Context, method string, params any, result any, sent func()) error {
+	_, err := c.call(ctx, method, params, result, sent)
+	return err
+}
+
+// CallWithSequence is Call with the position of the reply in the input stream.
+func (c *Conn) CallWithSequence(ctx context.Context, method string, params any, result any) (Sequence, error) {
+	return c.call(ctx, method, params, result, nil)
+}
+
+func (c *Conn) call(ctx context.Context, method string, params any, result any, sent func()) (Sequence, error) {
 	var once sync.Once
 	markSent := func() {
 		if sent != nil {
@@ -193,7 +207,7 @@ func (c *Conn) CallSent(ctx context.Context, method string, params any, result a
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		return ErrClosed
+		return 0, ErrClosed
 	}
 	c.nextID++
 	id := strconv.FormatInt(c.nextID, 10)
@@ -204,7 +218,7 @@ func (c *Conn) CallSent(ctx context.Context, method string, params any, result a
 	raw, err := json.Marshal(params)
 	if err != nil {
 		c.forget(id, false)
-		return err
+		return 0, err
 	}
 	admitted, err := c.send(ctx, message{JSONRPC: "2.0", ID: json.RawMessage(id), Method: method, Params: raw})
 	if err != nil {
@@ -215,19 +229,19 @@ func (c *Conn) CallSent(ctx context.Context, method string, params any, result a
 			select {
 			case resp := <-ch:
 				markSent()
-				return resp.decode(ctx, method, result)
+				return resp.sequence, resp.decode(ctx, method, result)
 			default:
 			}
 		}
-		return err
+		return 0, err
 	}
 	markSent()
 	select {
 	case <-ctx.Done():
 		c.forget(id, true)
-		return ctx.Err()
+		return 0, ctx.Err()
 	case resp := <-ch:
-		return resp.decode(ctx, method, result)
+		return resp.sequence, resp.decode(ctx, method, result)
 	}
 }
 
@@ -349,12 +363,14 @@ func (c *Conn) closeCalls(err error) {
 func (c *Conn) read(r io.Reader) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 64<<10), maxMessageSize)
+	var sequence Sequence
 	for scanner.Scan() {
 		line := bytes.TrimSpace(scanner.Bytes())
 		if len(line) == 0 {
 			continue
 		}
-		c.dispatch(append([]byte(nil), line...))
+		sequence++
+		c.dispatch(append([]byte(nil), line...), sequence)
 	}
 	err := scanner.Err()
 	if err == nil {
@@ -366,7 +382,7 @@ func (c *Conn) read(r io.Reader) {
 	close(c.drained)
 }
 
-func (c *Conn) dispatch(line []byte) {
+func (c *Conn) dispatch(line []byte, sequence Sequence) {
 	var m incomingMessage
 	if err := json.Unmarshal(line, &m); err != nil {
 		c.handler.HandleMalformed(fmt.Errorf("acp: parse message: %w", err))
@@ -381,15 +397,15 @@ func (c *Conn) dispatch(line []byte) {
 	case m.Method != "" && hasID:
 		c.requests.Go(func() { c.serve(m.message) })
 	case m.Method != "":
-		c.handler.HandleNotification(m.Method, m.Params)
+		c.handler.HandleNotification(m.Method, m.Params, sequence)
 	case hasID:
-		c.resolve(m)
+		c.resolve(m, sequence)
 	default:
 		c.handler.HandleMalformed(errors.New("acp: message without method or id"))
 	}
 }
 
-func (c *Conn) resolve(m incomingMessage) {
+func (c *Conn) resolve(m incomingMessage, sequence Sequence) {
 	id := string(m.ID)
 	// The bridge sends numeric IDs; accept an agent that echoes them as
 	// strings.
@@ -422,6 +438,7 @@ func (c *Conn) resolve(m incomingMessage) {
 		c.handler.HandleMalformed(fmt.Errorf("acp: response to unknown request %s", id))
 	}
 	if ch != nil {
+		reply.sequence = sequence
 		ch <- reply
 	}
 }

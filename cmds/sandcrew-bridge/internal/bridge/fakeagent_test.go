@@ -59,6 +59,7 @@ type fakeAgent struct {
 	exitCode      int
 	exitSignal    string
 	withoutModes  bool
+	modeOption    string
 	// killDelay delays the process exit after Kill.
 	killDelay time.Duration
 	// holdMethod is observed on methodHeld without sending a reply.
@@ -71,6 +72,8 @@ type fakeAgent struct {
 	// incompleteReplyMode gets a response without a result or error.
 	incompleteReplyMode string
 	sessionNewError     string
+	fallbackModes       map[string]string
+	configReply         func(id json.RawMessage, params map[string]any)
 }
 
 func newFakeAgent(t *testing.T) *fakeAgent {
@@ -215,7 +218,7 @@ func (f *fakeAgent) serve() {
 func (f *fakeAgent) configOptions() []map[string]any {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return []map[string]any{
+	options := []map[string]any{
 		{
 			"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": f.modelValue,
 			"options": []map[string]any{
@@ -223,6 +226,17 @@ func (f *fakeAgent) configOptions() []map[string]any {
 			},
 		},
 		{"id": "fast", "name": "Fast", "category": "speed", "type": "boolean", "currentValue": f.fast},
+	}
+	if f.modeOption != "" {
+		options = append(options, modeOption(f.modeOption))
+	}
+	return options
+}
+
+func modeOption(current string) map[string]any {
+	return map[string]any{
+		"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": current,
+		"options": []map[string]any{{"value": "quiet", "name": "Quiet"}, {"value": "quick", "name": "Quick"}},
 	}
 }
 
@@ -283,8 +297,12 @@ func (f *fakeAgent) handle(m rpc) {
 		f.setModes = append(f.setModes, params.ModeID)
 		incomplete := f.incompleteReplyMode == params.ModeID
 		known := slices.Contains(f.modes, params.ModeID) && !slices.Contains(f.rejectModes, params.ModeID)
+		fallback := f.fallbackModes[params.ModeID]
 		if known && !incomplete {
 			f.currentMode = params.ModeID
+			if fallback != "" {
+				f.currentMode = fallback
+			}
 		}
 		f.mu.Unlock()
 		if incomplete {
@@ -295,12 +313,20 @@ func (f *fakeAgent) handle(m rpc) {
 			f.replyError(m.ID, -32602, "unknown mode")
 			return
 		}
+		if fallback != "" {
+			f.update(map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": fallback})
+		}
 		f.reply(m.ID, map[string]any{})
 	case "session/set_config_option":
 		var params map[string]any
 		_ = json.Unmarshal(m.Params, &params)
 		f.mu.Lock()
 		f.setOptions = append(f.setOptions, params)
+		if f.configReply != nil {
+			f.mu.Unlock()
+			f.configReply(m.ID, params)
+			return
+		}
 		ok := true
 		switch params["configId"] {
 		case "model":

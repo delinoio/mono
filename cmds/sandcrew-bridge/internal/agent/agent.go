@@ -25,11 +25,14 @@ import (
 	"github.com/delinoio/mono/internal/procgroup"
 )
 
+// ErrMalformedConfigOptionsReply means the reply did not confirm an option list.
+var ErrMalformedConfigOptionsReply = errors.New("agent: session/set_config_option requires a valid configOptions array")
+
 // Handler receives what the agent sends during a session.
 type Handler interface {
 	// SessionUpdate receives the `update` object of each ACP
 	// `session/update`, in order.
-	SessionUpdate(update json.RawMessage)
+	SessionUpdate(update json.RawMessage, sequence acp.Sequence)
 	// RequestPermission answers an ACP `session/request_permission`. It
 	// blocks until the bridge or the user answers or ctx ends.
 	RequestPermission(ctx context.Context, request acp.RequestPermissionRequest) (acp.PermissionOutcome, error)
@@ -47,6 +50,7 @@ type Info struct {
 	AgentVersion  string
 	Modes         *acp.SessionModeState
 	ConfigOptions []json.RawMessage
+	Sequence      acp.Sequence // position of the session/new reply
 	// WrappedHeadless is true for a HeadlessAdapter.
 	WrappedHeadless bool
 }
@@ -75,8 +79,8 @@ type Agent interface {
 	// SetMode switches the agent mode.
 	SetMode(ctx context.Context, modeID string) error
 	// SetConfigOption sets a configuration option and returns the new
-	// option list. value is a value ID, or a bool for boolean options.
-	SetConfigOption(ctx context.Context, configID string, value any) ([]json.RawMessage, error)
+	// option list and its reply's position. value is an ID or a boolean.
+	SetConfigOption(ctx context.Context, configID string, value any) ([]json.RawMessage, acp.Sequence, error)
 	// InputClosed reports whether the agent can no longer handle input.
 	InputClosed() bool
 	// Done closes after the adapter exits and process group cleanup finishes.
@@ -397,8 +401,9 @@ func (a *ACPAgent) Start(ctx context.Context, cwd string) (Info, error) {
 		}
 	}
 	var newResp acp.NewSessionResponse
-	if err := a.call(ctx, acp.MethodSessionNew, acp.NewSessionRequest{CWD: cwd, MCPServers: []any{}}, &newResp); err != nil {
-		return Info{}, fmt.Errorf("agent: session/new: %w", err)
+	sequence, err := a.conn.CallWithSequence(ctx, acp.MethodSessionNew, acp.NewSessionRequest{CWD: cwd, MCPServers: []any{}}, &newResp)
+	if err != nil {
+		return Info{}, fmt.Errorf("agent: session/new: %w", a.wrapClosed(err))
 	}
 	if newResp.SessionID == "" {
 		return Info{}, errors.New("agent: session/new returned no session ID")
@@ -412,6 +417,7 @@ func (a *ACPAgent) Start(ctx context.Context, cwd string) (Info, error) {
 		ResumeSession: initResp.AgentCapabilities.SessionCapabilities.SupportsResume(),
 		Modes:         newResp.Modes,
 		ConfigOptions: newResp.ConfigOptions,
+		Sequence:      sequence,
 	}
 	if initResp.AgentInfo != nil {
 		info.AgentName = initResp.AgentInfo.Name
@@ -453,16 +459,21 @@ func (a *ACPAgent) SetMode(ctx context.Context, modeID string) error {
 }
 
 // SetConfigOption implements Agent.
-func (a *ACPAgent) SetConfigOption(ctx context.Context, configID string, value any) ([]json.RawMessage, error) {
+func (a *ACPAgent) SetConfigOption(ctx context.Context, configID string, value any) ([]json.RawMessage, acp.Sequence, error) {
 	req := acp.SetConfigOptionRequest{SessionID: a.session(), ConfigID: configID, Value: value}
 	if _, ok := value.(bool); ok {
 		req.Type = "boolean"
 	}
-	var resp acp.SetConfigOptionResponse
-	if err := a.call(ctx, acp.MethodSessionSetConfig, req, &resp); err != nil {
-		return nil, err
+	var raw json.RawMessage
+	sequence, err := a.conn.CallWithSequence(ctx, acp.MethodSessionSetConfig, req, &raw)
+	if err != nil {
+		return nil, 0, a.wrapClosed(err)
 	}
-	return resp.ConfigOptions, nil
+	var resp acp.SetConfigOptionResponse
+	if err := json.Unmarshal(raw, &resp); err != nil || resp.ConfigOptions == nil {
+		return nil, 0, ErrMalformedConfigOptionsReply
+	}
+	return resp.ConfigOptions, sequence, nil
 }
 
 // InputClosed implements Agent.
@@ -521,7 +532,7 @@ func (a *ACPAgent) wrapClosed(err error) error {
 // connHandler adapts the ACP connection to Handler.
 type connHandler struct{ a *ACPAgent }
 
-func (h connHandler) HandleNotification(method string, params json.RawMessage) {
+func (h connHandler) HandleNotification(method string, params json.RawMessage, sequence acp.Sequence) {
 	if method != acp.MethodSessionUpdate {
 		h.a.logger.Debug("ignoring ACP notification", "method", method)
 		return
@@ -531,7 +542,7 @@ func (h connHandler) HandleNotification(method string, params json.RawMessage) {
 		h.a.handler.ProtocolError(fmt.Errorf("agent: malformed session/update"))
 		return
 	}
-	h.a.handler.SessionUpdate(notification.Update)
+	h.a.handler.SessionUpdate(notification.Update, sequence)
 }
 
 func (h connHandler) HandleRequest(ctx context.Context, method string, params json.RawMessage) (any, error) {
