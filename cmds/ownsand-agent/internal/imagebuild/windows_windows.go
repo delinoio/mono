@@ -88,6 +88,9 @@ func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 	if err := protectStagingInputs(build, stagingInput{"--guest-binary", opts.GuestBinary}); err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := os.RemoveAll(build); err != nil {
 		return fmt.Errorf("imagebuild: remove the earlier build directory: %w", err)
 	}
@@ -95,11 +98,11 @@ func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 		return err
 	}
 	// The build directory stays after a failure for inspection (its disk
-	// holds the Windows Setup logs in Windows\Panther); the next build
-	// removes it.
+	// holds the Windows Setup logs in Windows\Panther). A later build
+	// removes it when it starts staging.
 	defer func() {
 		if err != nil {
-			logger.Error("Windows image build failed; the build directory is kept until the next build", "dir", build, "error", err)
+			logger.Error("Windows image build failed; the build directory is kept until a later build resets staging", "dir", build, "error", err)
 		}
 	}()
 
