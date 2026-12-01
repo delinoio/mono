@@ -17,7 +17,8 @@
 // - the skill directory exists and holds `SKILL.md` and a `LICENSE` or
 //   `NOTICE` file;
 // - a `NOTICE` file names the source repository, skill path and commit exactly
-//   as the lock entry records them;
+//   as the lock entry records them and cites the upstream license declaration
+//   when it replaces a `LICENSE` file;
 // - the lock entry equals the snapshot in the manifest, so a change of the
 //   lock entry (which only the CLI should write) and the manifest change
 //   together;
@@ -315,6 +316,7 @@ export function verifyImportedSkills(root) {
     }
 
     const licenseStats = entryStats(join(directory, "LICENSE"));
+    const hasLicense = licenseStats?.isFile();
     const noticePath = join(directory, "NOTICE");
     const noticeStats = entryStats(noticePath);
     const invalidNotice = noticeStats !== undefined && !noticeStats.isFile();
@@ -347,8 +349,24 @@ export function verifyImportedSkills(root) {
           );
         }
       }
+      const licensePrefix = "License:";
+      if (
+        !hasLicense &&
+        !notice.some(
+          (line) =>
+            line.startsWith(licensePrefix) &&
+            line.slice(licensePrefix.length).trim() !== "",
+        )
+      ) {
+        hasValidNotice = false;
+        report(
+          ProblemKind.NoticeInvalid,
+          `${directoryPath}/NOTICE must cite the upstream license declaration on a "License:" line`,
+          { skill: name, path: "NOTICE" },
+        );
+      }
     }
-    if (!licenseStats?.isFile() && !hasValidNotice) {
+    if (!hasLicense && !hasValidNotice) {
       report(
         ProblemKind.LicenseMissing,
         licenseStats === undefined && noticeStats === undefined
