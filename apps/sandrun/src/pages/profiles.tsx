@@ -91,8 +91,13 @@ export function ProfilesPage() {
   const admin = can(role, Permission.ManageRunnerProfiles);
   const list = useRunnerProfiles(organizationId);
   const agentIntegrations = useAgentIntegrations(organizationId);
-  const { integrations, query: integrationQuery } = agentIntegrations;
-  const integrationsUnavailable = showsFullError(integrationQuery);
+  const {
+    integrations,
+    hasTokenCycle,
+    query: integrationQuery,
+  } = agentIntegrations;
+  const integrationsUnavailable =
+    hasTokenCycle || showsFullError(integrationQuery);
   const integrationNames = useMemo(
     () =>
       new Map(
@@ -299,7 +304,8 @@ function ProfileDialog({
   const [values, setValues] = useState<ProfileFormValues>(initial);
   const [errors, setErrors] = useState<ProfileErrors>({});
   const warmCountDraft = useRef<NumberInputDraft>(null);
-  const { integrations, hasNextPage, isLoadingMore, query } = agentIntegrations;
+  const { integrations, hasNextPage, hasTokenCycle, isLoadingMore, query } =
+    agentIntegrations;
   const refresh = () => refreshRunnerProfiles(queryClient);
   const createProfile = useMutation(
     RunnerProfileService.method.createRunnerProfile,
@@ -316,7 +322,7 @@ function ProfileDialog({
     setValues((v) => ({ ...v, [key]: value }));
     setErrors((e) => ({ ...e, [key]: undefined }));
   };
-  const integrationsUnavailable = showsFullError(query);
+  const integrationsUnavailable = hasTokenCycle || showsFullError(query);
   const integrationVendor = (id: string) =>
     integrationsUnavailable
       ? undefined
@@ -496,7 +502,7 @@ function ProfileDialog({
                   v && setAgentSelection(values.workloadKind, v)
                 }
                 error={errors.agentIntegrationId}
-                disabled={!creating}
+                disabled={!creating || hasTokenCycle}
               >
                 {integrations.map((i) => (
                   <SelectOption

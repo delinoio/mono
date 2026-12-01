@@ -28,16 +28,45 @@ export const MAX_PAGE_SIZE = 200;
 
 const EMPTY_INTEGRATIONS: readonly AgentIntegration[] = [];
 
-// A refetch starts from the first page. Keep the continuation error until
-// the user retries its cursor or a mutation invalidates the query.
+export const agentIntegrationListCycleError = new Error(
+  "Repeated agent integration continuation token",
+);
+
+function repeatsIntegrationToken(
+  token: string | undefined,
+  pageParams: readonly unknown[],
+): boolean {
+  return !!token && pageParams.includes(token);
+}
+
+type AgentIntegrationPages = {
+  pages: readonly { nextPageToken: string }[];
+  pageParams: readonly unknown[];
+};
+
+function hasIntegrationTokenCycle(
+  data: AgentIntegrationPages | undefined,
+): boolean {
+  return (
+    data !== undefined &&
+    repeatsIntegrationToken(data.pages.at(-1)?.nextPageToken, data.pageParams)
+  );
+}
+
+// Keep the continuation error until the user retries or a mutation
+// invalidates the query. Automatic refetch would restart at the first page.
 function refetchUnlessContinuationFailed(query: {
   state: {
     status: string;
     fetchMeta: { fetchMore?: { direction: string } } | null;
+    data: AgentIntegrationPages | undefined;
   };
 }): boolean {
-  const { status, fetchMeta } = query.state;
-  return status !== "error" || fetchMeta?.fetchMore?.direction !== "forward";
+  const { status, fetchMeta, data } = query.state;
+  return (
+    !hasIntegrationTokenCycle(data) &&
+    (status !== "error" || fetchMeta?.fetchMore?.direction !== "forward")
+  );
 }
 
 /** Loads all integration pages into one query per organization. */
@@ -56,7 +85,10 @@ export function useAgentIntegrations(organizationId: string) {
     { organizationId, pageSize: MAX_PAGE_SIZE, pageToken: "" },
     {
       pageParamKey: "pageToken",
-      getNextPageParam: (last) => last.nextPageToken || undefined,
+      getNextPageParam: (last, _pages, _lastPageParam, pageParams) =>
+        repeatsIntegrationToken(last.nextPageToken, pageParams)
+          ? undefined
+          : last.nextPageToken || undefined,
       refetchOnMount: refetchUnlessContinuationFailed,
       refetchOnReconnect: refetchUnlessContinuationFailed,
       refetchOnWindowFocus: refetchUnlessContinuationFailed,
@@ -68,22 +100,33 @@ export function useAgentIntegrations(organizationId: string) {
     }
   }, [data, error, fetchNextPage, hasNextPage, isFetching]);
 
+  const hasTokenCycle = hasIntegrationTokenCycle(data);
+  const refresh = () => refetch({ cancelRefetch: false });
   return {
-    integrations: useMemo(
-      () =>
-        data?.pages.flatMap((page) => page.integrations) ?? EMPTY_INTEGRATIONS,
-      [data],
-    ),
+    integrations: useMemo(() => {
+      if (data === undefined) return EMPTY_INTEGRATIONS;
+      const byId = new Map<string, AgentIntegration>();
+      for (const page of data.pages) {
+        for (const integration of page.integrations) {
+          byId.set(integration.agentIntegrationId, integration);
+        }
+      }
+      return [...byId.values()];
+    }, [data]),
     hasNextPage,
-    isLoadingMore: hasNextPage && !error,
+    hasTokenCycle,
+    isLoadingMore: (hasNextPage && !error) || (hasTokenCycle && isFetching),
     query: {
       data,
-      error,
+      error: error ?? (hasTokenCycle ? agentIntegrationListCycleError : null),
       isFetching,
-      isFetchNextPageError,
+      isFetchNextPageError: isFetchNextPageError || (hasTokenCycle && !error),
       isPending,
-      refetch: () => refetch({ cancelRefetch: false }),
-      retryNextPage: () => void fetchNextPage({ cancelRefetch: false }),
+      refetch: refresh,
+      retryNextPage: () => {
+        if (hasTokenCycle) void refresh();
+        else void fetchNextPage({ cancelRefetch: false });
+      },
     },
   };
 }

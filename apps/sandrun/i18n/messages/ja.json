@@ -21,6 +21,7 @@
   "errors.invalidArgument": "リクエストが無効です。",
   "errors.titled": "{title} {message}",
   "errors.refreshFailed": "前回の更新に失敗したため、このページの情報が古い可能性があります。{message}",
+  "errors.agentIntegrationListIncomplete": "エージェント連携の一覧が不完全です。",
   "duration.seconds": "{seconds}秒",
   "duration.minutes": "{minutes}分",
   "duration.hours": "{hours}時間",

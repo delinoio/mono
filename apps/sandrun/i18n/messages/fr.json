@@ -21,6 +21,7 @@
   "errors.invalidArgument": "La requête n’est pas valide.",
   "errors.titled": "{title} {message}",
   "errors.refreshFailed": "La dernière actualisation a échoué. Cette page n’est peut-être plus à jour. {message}",
+  "errors.agentIntegrationListIncomplete": "La liste des intégrations d’agents est incomplète.",
   "duration.seconds": "{seconds} s",
   "duration.minutes": "{minutes} min",
   "duration.hours": "{hours} h",

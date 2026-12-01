@@ -21,6 +21,7 @@
   "errors.invalidArgument": "요청이 올바르지 않습니다.",
   "errors.titled": "{title} {message}",
   "errors.refreshFailed": "마지막 새로 고침에 실패하여 이 페이지에 최신 정보가 표시되지 않을 수 있습니다. {message}",
+  "errors.agentIntegrationListIncomplete": "에이전트 연동 목록이 불완전합니다.",
   "duration.seconds": "{seconds}초",
   "duration.minutes": "{minutes}분",
   "duration.hours": "{hours}시간",

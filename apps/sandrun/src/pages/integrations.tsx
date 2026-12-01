@@ -876,7 +876,7 @@ function AgentIntegrationsSection({ admin }: { admin: boolean }) {
   const { t, rich } = i18n;
   const { organizationId } = useOrg();
   const queryClient = useQueryClient();
-  const { integrations, hasNextPage, isLoadingMore, query } =
+  const { integrations, hasNextPage, hasTokenCycle, isLoadingMore, query } =
     useAgentIntegrations(organizationId);
   const remove = useMutation(
     AgentIntegrationService.method.deleteAgentIntegration,
@@ -911,7 +911,7 @@ function AgentIntegrationsSection({ admin }: { admin: boolean }) {
             {isLoadingMore ? (
               <Loading label={t("profiles.loadingIntegrations")} />
             ) : null}
-            {integrations.length === 0 && !hasNextPage ? (
+            {integrations.length === 0 && !hasNextPage && !hasTokenCycle ? (
               <Empty title={t("integrations.agent.empty.title")}>
                 {admin
                   ? t("integrations.agent.empty.admin")

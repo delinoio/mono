@@ -21,6 +21,7 @@
   "errors.invalidArgument": "The request is not valid.",
   "errors.titled": "{title} {message}",
   "errors.refreshFailed": "The last refresh failed, so this page may be out of date. {message}",
+  "errors.agentIntegrationListIncomplete": "The agent integration list is incomplete.",
   "duration.seconds": "{seconds} s",
   "duration.minutes": "{minutes} min",
   "duration.hours": "{hours} h",

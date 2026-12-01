@@ -9,9 +9,10 @@ const missingIntegration =
 
 type Fixtures = WebFixtures & Pick<TestFixtures, "screen">;
 
-async function openProfile(
+async function openIntegrationFixture(
   { app, browser, screen }: Fixtures,
-  mode: "claude" | "missing",
+  mode: "claude" | "missing" | "repeat" | "cycle",
+  page: "profiles" | "integrations",
 ) {
   await app.open("/");
   await screen.getByRole("button", "Sign in with Delino").tap();
@@ -22,7 +23,15 @@ async function openProfile(
     },
     { key: PROFILE_INTEGRATION_FIXTURE, mode },
   );
-  await app.open(`/orgs/${MOCK_IDS.acme}/profiles`);
+  await app.open(`/orgs/${MOCK_IDS.acme}/${page}`);
+}
+
+async function openProfile(
+  fixtures: Fixtures,
+  mode: "claude" | "missing" | "cycle",
+) {
+  await openIntegrationFixture(fixtures, mode, "profiles");
+  const { screen } = fixtures;
   const row = screen
     .getByRole("listitem")
     .filter({ hasText: "claude-linux ·" });
@@ -113,4 +122,97 @@ test("explains why a profile with a missing saved integration cannot be saved", 
   await submitForm(browser);
   expect(await updateCount(browser)).toBe(0);
   await app.screenshot("profile-saved-integration-missing");
+});
+
+const incompleteList = "The agent integration list is incomplete.";
+
+const cycleTokens = (browser: Browser) =>
+  browser.evaluate(
+    () => window.sandrunAgentIntegrationCycleFixture!.pageTokens,
+  );
+
+async function repairIntegrationList(browser: Browser) {
+  await browser.evaluate(() => {
+    window.sandrunAgentIntegrationCycleFixture!.repair();
+    return null;
+  });
+}
+
+for (const mode of ["repeat", "cycle"] as const) {
+  test(`stops an agent integration token ${mode} and retries from the first page`, async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await openIntegrationFixture(
+      { app, browser, screen },
+      mode,
+      "integrations",
+    );
+    const section = screen.getByRole("region", "Agent integrations");
+    const alert = section.getByRole("alert").getByText(incompleteList);
+    const list = section.getByRole("list", "Agent integrations");
+    const codex = list.getByText("codex-prod · OpenAI Codex");
+    const claude = list.getByText("claude-team · Claude Code");
+    const initialTokens = mode === "repeat" ? ["", "1"] : ["", "1", "2"];
+
+    await expect(alert).toBeVisible();
+    await expect(list.getByRole("listitem")).toHaveCount(
+      mode === "repeat" ? 1 : 2,
+    );
+    await expect(codex).toHaveCount(1);
+    expect(await cycleTokens(browser)).toEqual(initialTokens);
+    await app.screenshot(`agent-integrations-token-${mode}`);
+    expect(await cycleTokens(browser)).toEqual(initialTokens);
+
+    await repairIntegrationList(browser);
+    await section.getByRole("button", "Try again").tap();
+    await expect(claude).toHaveCount(1);
+    await expect(alert).toBeHidden();
+    await expect(list.getByRole("listitem")).toHaveCount(2);
+    expect(await cycleTokens(browser)).toEqual([
+      ...initialTokens,
+      "",
+      "1",
+      "2",
+    ]);
+    await app.screenshot(`agent-integrations-token-${mode}-recovered`);
+  });
+}
+
+test("keeps an agent-session profile draft until the integration list recovers from a token cycle", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  const dialog = await openProfile({ app, browser, screen }, "cycle");
+  const alert = dialog.getByRole("alert").getByText(incompleteList);
+  const save = dialog.getByRole("button", "Save changes");
+  const name = dialog.getByLabel("Name");
+  const updates = () =>
+    browser.evaluate(
+      () => window.sandrunAgentIntegrationCycleFixture!.updates.length,
+    );
+
+  await expect(alert).toBeVisible();
+  await name.fill("claude-cycle-retry");
+  await expect(save).toBeDisabled();
+  await expect(dialog.getByText(missingIntegration)).toBeHidden();
+  await submitForm(browser);
+  expect(await updates()).toBe(0);
+  expect(await cycleTokens(browser)).toEqual(["", "1", "2"]);
+  await app.screenshot("profile-integration-token-cycle");
+
+  await repairIntegrationList(browser);
+  await dialog.getByRole("button", "Try again").tap();
+  await expect(alert).toBeHidden();
+  await expect(name).toHaveValue("claude-cycle-retry");
+  await expect(save).toBeEnabled();
+  expect(await cycleTokens(browser)).toEqual(["", "1", "2", "", "1", "2"]);
+  await app.screenshot("profile-integration-token-cycle-recovered");
+  await save.tap();
+  await expect(
+    screen.getByText("claude-cycle-retry · Agent session · Linux"),
+  ).toBeVisible();
+  expect(await updates()).toBe(1);
 });

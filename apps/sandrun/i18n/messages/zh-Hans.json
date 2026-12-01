@@ -21,6 +21,7 @@
   "errors.invalidArgument": "请求无效。",
   "errors.titled": "{title} {message}",
   "errors.refreshFailed": "上次刷新失败，此页面的信息可能不是最新的。{message}",
+  "errors.agentIntegrationListIncomplete": "智能体集成列表不完整。",
   "duration.seconds": "{seconds} 秒",
   "duration.minutes": "{minutes} 分钟",
   "duration.hours": "{hours} 小时",
