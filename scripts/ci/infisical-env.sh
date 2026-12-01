@@ -97,17 +97,18 @@ chmod 700 "$scratch"
 # body stay out of the process arguments) and writes the response body to
 # `$2`. Prints the HTTP status code; a transport failure prints nothing.
 request() {
-  local config="$1" body="$2"
-  curl --disable --silent --show-error --proto '=https' --max-time 30 \
-    --retry 2 --config "$config" --output "$body" --write-out '%{http_code}' || true
+  local config="$1" body="$2" status
+  status="$(curl --disable --silent --proto '=https' --max-time 30 \
+    --retry 2 --config "$config" --output "$body" --write-out '%{http_code}' 2>/dev/null)" ||
+    return $?
+  printf '%s' "$status"
 }
 
 # 1. GitHub OIDC token. The default audience is the URL of the repository
 #    owner, which is also the default audience of an Infisical OIDC identity.
 printf 'url = "%s"\nheader = "Authorization: bearer %s"\n' \
   "$token_url" "$token_request_token" > "$scratch/oidc.conf"
-status="$(request "$scratch/oidc.conf" "$scratch/oidc.json")"
-if [[ "$status" != 200 ]]; then
+if ! status="$(request "$scratch/oidc.conf" "$scratch/oidc.json")" || [[ "$status" != 200 ]]; then
   fail "GitHub did not issue an OIDC token (HTTP status ${status:-none})."
 fi
 
@@ -123,8 +124,7 @@ printf '%s\n' \
   "url = \"$api_url/api/v1/auth/oidc-auth/login\"" \
   'header = "Content-Type: application/json"' \
   "data-binary = \"@$scratch/login-body.json\"" > "$scratch/login.conf"
-status="$(request "$scratch/login.conf" "$scratch/login.json")"
-if [[ "$status" != 200 ]]; then
+if ! status="$(request "$scratch/login.conf" "$scratch/login.json")" || [[ "$status" != 200 ]]; then
   # Service error responses can include credentials from the request.
   fail "Infisical rejected the OIDC login of identity $identity_id (HTTP status ${status:-none})."
 fi
@@ -139,25 +139,28 @@ query+="&secretPath=$(jq -rn --arg path "$secret_path" '$path | @uri')"
 query+="&recursive=false&includeImports=false&expandSecretReferences=true&viewSecretValue=true"
 printf 'url = "%s"\nheader = "Authorization: Bearer %s"\n' \
   "$api_url/api/v4/secrets?$query" "$access_token" > "$scratch/secrets.conf"
-status="$(request "$scratch/secrets.conf" "$scratch/secrets.json")"
-if [[ "$status" != 200 ]]; then
+if ! status="$(request "$scratch/secrets.conf" "$scratch/secrets.json")" || [[ "$status" != 200 ]]; then
   fail "Infisical did not list the secrets of $environment:$secret_path (HTTP status ${status:-none})."
 fi
 
 # Each problem is one line that names the secret, never its value.
-problems="$(jq -r '
-  if (.secrets | type) != "array" then "the response has no list of secrets"
-  elif (.secrets | length) == 0 then "the folder has no secrets"
-  else
-    (.secrets[] | select((.secretKey | type) != "string") | "a secret has no name"),
-    (.secrets[] | select(.secretKey | type == "string") | .secretKey as $k |
-      if ($k | test("^[A-Za-z_][A-Za-z0-9_]*$") | not) then "\($k | @json) is not a valid variable name"
+problems="$(jq -rs '
+  def valid_name: test("\\A[A-Za-z_][A-Za-z0-9_]*\\z");
+  .[0] as $response |
+  if length != 1 then "the response must contain exactly one JSON document"
+  elif ($response | type != "object" or (.secrets | type) != "array") then "the response has no list of secrets"
+  elif ($response.secrets | length) == 0 then "the folder has no secrets"
+  else $response.secrets |
+    (.[] | select((.secretKey | type) != "string") | "a secret has no name"),
+    (.[] | select(.secretKey | type == "string") | .secretKey as $k |
+      if ($k | valid_name | not) then "\($k | @json) is not a valid variable name"
       elif $k == "ADDR" then "ADDR is set by the deployment and must not be a secret"
       elif .secretValueHidden == true then "the value of \($k) is hidden from the identity"
       elif (.secretValue | type) != "string" then "\($k) has no value"
       elif (.secretValue | test("[\n\r\u0000]")) then "the value of \($k) contains a line break or NUL"
       else empty end),
-    ([.secrets[] | .secretKey | strings] | group_by(.)[] | select(length > 1) | "\(.[0]) is listed more than once")
+    ([.[] | .secretKey | strings | select(valid_name)] |
+      group_by(.)[] | select(length > 1) | "\(.[0]) is listed more than once")
   end' "$scratch/secrets.json" 2>/dev/null)" ||
   fail "Infisical returned a response for $environment:$secret_path that is not JSON."
 if [[ -n "$problems" ]]; then
