@@ -302,9 +302,18 @@ func (h AgentHandler) Channel(ctx context.Context, stream *connect.BidiStream[ow
 		return channelReadLimitError(context.Cause(conn.Context()))
 	}
 	refreshHeartbeat := startHeartbeatWatchdog(conn, log, h.Timing.HeartbeatTimeout)
+	var stateReport stateReportAssembly
 	for {
 		select {
 		case env := <-inbound:
+			env, err := stateReport.receive(env, conn.Reconciled())
+			if err != nil {
+				conn.Close(err)
+				return err
+			}
+			if env == nil {
+				continue
+			}
 			if env.GetHeartbeat() != nil && !refreshHeartbeat() {
 				<-conn.Done()
 				return channelReadLimitError(context.Cause(conn.Context()))
@@ -481,6 +490,9 @@ func (s *Service) sendConfiguration(ctx context.Context, conn *hub.Conn) error {
 	}
 	return conn.Send(ctx, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Configuration{Configuration: &ownsandv1.AgentConfiguration{
 		StunUrls: s.STUNURLs, Limits: limits,
+		StateReportPaging: &ownsandv1.StateReportPaging{
+			MaxPageBytes: MaxRequestBytes, MaxPages: maxStateReportPages, MaxSnapshots: maxStateReportSnapshots,
+		},
 	}}})
 }
 

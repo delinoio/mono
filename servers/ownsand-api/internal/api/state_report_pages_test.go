@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package api
+
+import (
+	"testing"
+
+	"connectrpc.com/connect"
+
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+)
+
+func reportPageEnvelope(index uint32, final bool, report *ownsandv1.StateReport) *ownsandv1.AgentEnvelope {
+	return &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_StateReportPage{
+		StateReportPage: &ownsandv1.StateReportPage{PageIndex: index, FinalPage: final, Report: report},
+	}}
+}
+
+func TestStateReportAssembly(t *testing.T) {
+	t.Parallel()
+
+	const epoch = "019ae714-8010-7000-8000-000000000001"
+	start := &ownsandv1.StateReport{StateEpoch: epoch, ReportSequence: 7}
+	continuation := &ownsandv1.StateReport{Snapshots: []*ownsandv1.SnapshotStateEntry{{SnapshotId: epoch}}}
+	for _, tc := range []struct {
+		name       string
+		reconciled bool
+		first      *ownsandv1.AgentEnvelope
+		last       *ownsandv1.AgentEnvelope
+		code       connect.Code
+	}{
+		{name: "complete", first: reportPageEnvelope(0, false, start), last: reportPageEnvelope(1, true, continuation)},
+		{name: "skipped index", first: reportPageEnvelope(0, false, start), last: reportPageEnvelope(2, true, continuation), code: connect.CodeInvalidArgument},
+		{name: "repeated metadata", first: reportPageEnvelope(0, false, start), last: reportPageEnvelope(1, true, start), code: connect.CodeInvalidArgument},
+		{name: "interleaved heartbeat", first: reportPageEnvelope(0, false, start), last: &ownsandv1.AgentEnvelope{
+			Message: &ownsandv1.AgentEnvelope_Heartbeat{Heartbeat: &ownsandv1.Heartbeat{Sequence: 1}},
+		}, code: connect.CodeInvalidArgument},
+		{name: "interleaved legacy report", first: reportPageEnvelope(0, false, start), last: &ownsandv1.AgentEnvelope{
+			Message: &ownsandv1.AgentEnvelope_StateReport{StateReport: start},
+		}, code: connect.CodeInvalidArgument},
+		{name: "missing start on replacement channel", last: reportPageEnvelope(1, true, continuation), code: connect.CodeInvalidArgument},
+		{name: "already reconciled", reconciled: true, last: reportPageEnvelope(0, true, start), code: connect.CodeInvalidArgument},
+		{name: "too many snapshots", last: reportPageEnvelope(0, true, &ownsandv1.StateReport{
+			StateEpoch: epoch, Snapshots: make([]*ownsandv1.SnapshotStateEntry, maxStateReportSnapshots+1),
+		}), code: connect.CodeResourceExhausted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var assembly stateReportAssembly
+			if tc.first != nil {
+				// Assembly owns the received message and may add snapshots.
+				start := tc.first.GetStateReportPage().GetReport()
+				first := &ownsandv1.StateReport{StateEpoch: start.GetStateEpoch(), ReportSequence: start.GetReportSequence()}
+				if env, err := assembly.receive(reportPageEnvelope(0, false, first), false); err != nil || env != nil {
+					t.Fatalf("first page forwarded with error %v", err)
+				}
+			}
+			env, err := assembly.receive(tc.last, tc.reconciled)
+			if tc.code != 0 {
+				if connect.CodeOf(err) != tc.code || env != nil {
+					t.Fatalf("invalid page returned envelope %v and error %v, want %v", env, err, tc.code)
+				}
+				return
+			}
+			report := env.GetStateReport()
+			if err != nil || report.GetReportSequence() != 7 || report.GetStateEpoch() != epoch ||
+				len(report.GetSnapshots()) != 1 || report.GetSnapshots()[0].GetSnapshotId() != epoch {
+				t.Fatalf("assembled report = %v, error %v", report, err)
+			}
+		})
+	}
+}
+
+func TestStateReportAssemblyPageLimit(t *testing.T) {
+	t.Parallel()
+
+	var assembly stateReportAssembly
+	first := &ownsandv1.StateReport{StateEpoch: "019ae714-8010-7000-8000-000000000001"}
+	if env, err := assembly.receive(reportPageEnvelope(0, false, first), false); env != nil || err != nil {
+		t.Fatalf("first page returned envelope %v, error %v", env, err)
+	}
+	for i := uint32(1); i < maxStateReportPages; i++ {
+		page := reportPageEnvelope(i, false, &ownsandv1.StateReport{Snapshots: []*ownsandv1.SnapshotStateEntry{{}}})
+		env, err := assembly.receive(page, false)
+		if i == maxStateReportPages-1 {
+			if env != nil || connect.CodeOf(err) != connect.CodeResourceExhausted {
+				t.Fatalf("too many pages returned envelope %v, error %v", env, err)
+			}
+		} else if env != nil || err != nil {
+			t.Fatalf("page %d returned envelope %v, error %v", i, env, err)
+		}
+	}
+}

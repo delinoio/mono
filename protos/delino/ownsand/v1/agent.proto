@@ -158,6 +158,8 @@ message AgentEnvelope {
     RelayGrantAck relay_grant_ack = 16;
     // Agent to control plane.
     RelayGrantRelease relay_grant_release = 17;
+    // Agent to control plane, when the channel advertises paging.
+    StateReportPage state_report_page = 18;
   }
 }
 
@@ -220,6 +222,24 @@ message StateReport {
   repeated SandboxStateEntry sandboxes = 3;
   repeated SnapshotStateEntry snapshots = 4;
   repeated BaseImage built_base_images = 5;
+}
+
+// One page of the initial state report. The first page carries the report
+// sequence, state epoch, sandboxes and built base images. Only snapshots
+// may appear in subsequent pages. Send the pages consecutively on one
+// channel. The control plane acknowledges the completed report once.
+message StateReportPage {
+  StateReport report = 1;
+  // Starts at zero and increases by one per page.
+  uint32 page_index = 2;
+  bool final_page = 3;
+}
+
+message StateReportPaging {
+  // Maximum protobuf-encoded ChannelRequest bytes per page.
+  uint32 max_page_bytes = 1;
+  uint32 max_pages = 2;
+  uint32 max_snapshots = 3;
 }
 
 // One local change of a sandbox, including a moved idle deadline (at most
@@ -419,6 +439,8 @@ message AgentConfiguration {
   // For example `stun:ownsand-relay.api.delino.io:3478`.
   repeated string stun_urls = 1;
   DeviceLimits limits = 2;
+  // When present, this channel accepts a paged initial state report.
+  StateReportPaging state_report_paging = 3;
 }
 
 message SignalingOffer {
