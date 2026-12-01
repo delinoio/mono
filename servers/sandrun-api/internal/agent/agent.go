@@ -85,6 +85,12 @@ type Vendor interface {
 	Start(ctx context.Context, g *work.Guest, in integration.Integration, c *Claim) (work.StartResult, error)
 }
 
+// QueuedClaimChecker is an optional Vendor capability. A caller may dispatch
+// a queued request only when the vendor confirms that the stored claim is held.
+type QueuedClaimChecker interface {
+	CheckQueuedClaim(context.Context, integration.Integration, *Claim) (ClaimOwnership, error)
+}
+
 // Timing holds the intervals of the Hub.
 type Timing struct {
 	// SyncInterval is the interval of the watcher set check (integration,
@@ -223,6 +229,25 @@ func (*Adapter) Kind() sandrunv1.WorkloadKind {
 }
 
 func (*Adapter) BindsAtDispatch() bool { return true }
+
+// CheckDispatch verifies ownership for vendors that check queued claims.
+func (a *Adapter) CheckDispatch(ctx context.Context, req *work.Request) (bool, error) {
+	vendor, ok := a.h.bySource[req.Source].(QueuedClaimChecker)
+	if !ok {
+		return true, nil
+	}
+	c, err := a.h.claim(ctx, a.h.svc.DB.Pool, req.ID)
+	if err != nil || c.State != ClaimHeld {
+		return false, err
+	}
+	in, err := a.h.integrations.Get(ctx, a.h.svc.DB.Pool, c.OrganizationID, c.IntegrationID)
+	if err != nil {
+		return false, err
+	}
+	return a.h.checkQueuedClaim(ctx, c, func(ctx context.Context, c *Claim) (ClaimOwnership, error) {
+		return vendor.CheckQueuedClaim(ctx, in, c)
+	})
+}
 
 // Prepare installs the runner program of the profile's vendor. A warm
 // runner has no request, so the vendor comes from the profile.

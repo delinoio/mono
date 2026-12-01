@@ -243,6 +243,11 @@ func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch) error {
 			break
 		}
 	}
+	if err := w.ReconcileQueuedClaims(ctx, outpost, func(ctx context.Context, cl *agent.Claim) (agent.ClaimOwnership, error) {
+		return v.queuedClaimOwnership(ctx, c, cl)
+	}); err != nil {
+		return err
+	}
 	return v.watchQueue(ctx, w, c, outpost, cursor)
 }
 
@@ -361,6 +366,32 @@ func (v *Vendor) entry(ctx context.Context, c *vendorhttp.Client, sid string) (*
 	default:
 		return nil, errors.New("DEVIN get_queue_entry: invalid queue entry: incomplete or inconsistent status")
 	}
+}
+
+// CheckQueuedClaim confirms the ownership of a claim before dispatch.
+func (v *Vendor) CheckQueuedClaim(ctx context.Context, in integration.Integration, cl *agent.Claim) (agent.ClaimOwnership, error) {
+	c, err := v.api(ctx, in)
+	if err != nil {
+		return agent.ClaimOwnershipUnknown, err
+	}
+	return v.queuedClaimOwnership(ctx, c, cl)
+}
+
+func (v *Vendor) queuedClaimOwnership(ctx context.Context, c *vendorhttp.Client, cl *agent.Claim) (agent.ClaimOwnership, error) {
+	current, err := v.entry(ctx, c, cl.VendorRequestID)
+	if vendorhttp.Status(err) == http.StatusNotFound {
+		return agent.ClaimOwnershipLost, nil
+	}
+	if err != nil {
+		return agent.ClaimOwnershipUnknown, err
+	}
+	if current.Metadata.OutpostID != cl.Scope || current.Status.Phase != "claimed" {
+		return agent.ClaimOwnershipUnknown, nil
+	}
+	if current.Status.AcceptorID != cl.WorkerID {
+		return agent.ClaimOwnershipLost, nil
+	}
+	return agent.ClaimOwnershipHeld, nil
 }
 
 // CheckStarted reads the claims' queue entries: an entry that SandRun's

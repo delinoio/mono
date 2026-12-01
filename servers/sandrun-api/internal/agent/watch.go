@@ -43,7 +43,27 @@ func (w *Watch) Admit(ctx context.Context, d Demand) error {
 // Lost confirms loss of the observed claim before settling it. A QUEUED
 // request ends with CANCELED and CANCELED_BY_SOURCE.
 func (w *Watch) Lost(ctx context.Context, claim *Claim, confirm func(context.Context) (bool, error)) error {
-	return w.h.lost(ctx, claim, confirm)
+	return w.h.lost(ctx, claim, confirm, false)
+}
+
+// ReconcileQueuedClaims checks held queued claims for this integration and
+// vendor scope. A failed lookup leaves the claim eligible for a later check.
+func (w *Watch) ReconcileQueuedClaims(ctx context.Context, scope string, check func(context.Context, *Claim) (ClaimOwnership, error)) error {
+	claims, err := w.h.heldClaims(ctx, bestEffortClaimLookup,
+		"c.agent_integration_id = $1 AND c.scope = $2 AND r.state = $3",
+		w.In.ID, scope, int16(sandrunv1.RequestState_REQUEST_STATE_QUEUED))
+	if err != nil {
+		return err
+	}
+	for _, hc := range claims {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if _, err := w.h.checkQueuedClaim(ctx, hc.claim, check); err != nil && ctx.Err() == nil {
+			w.Logger.WarnContext(ctx, "agent_queued_claim_check_failed", slog.String("request_id", hc.claim.RequestID), slog.Any("error", err))
+		}
+	}
+	return ctx.Err()
 }
 
 // Claim returns the newest claim of a vendor request and its request, or
