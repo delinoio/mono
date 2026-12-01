@@ -51,6 +51,8 @@ var ErrRemoving = errors.New("update: device removal has started")
 // ErrRemovalAborted reports that device removal interrupted an admitted update command.
 var ErrRemovalAborted = errors.New("update: device removal interrupted the update")
 
+var errStaleArtifactAuthorization = errors.New("update: the accepted release manifest changed after the artifact was authorized")
+
 // Installer replaces the agent executable.
 type Installer interface {
 	Install(artifactPath string) error
@@ -147,6 +149,9 @@ type Updater struct {
 	creating       int
 	transfers      int
 	wake           chan struct{}
+	// artifactManifest identifies the manifest that authorized the queued artifact.
+	artifactManifest store.ManifestCheckpoint
+	acceptedManifest store.ManifestCheckpoint
 	// withdrawalCleanup holds paths withdrawn from installation admission
 	// whose files still need removal. Only eligible withdrawals retry them.
 	withdrawalCleanup []string
@@ -172,6 +177,9 @@ func New(opts Options) (*Updater, error) {
 	st, err := opts.Store.LoadAgent()
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, err
+	}
+	if st != nil && st.ReleaseManifest != nil {
+		u.acceptedManifest = *st.ReleaseManifest
 	}
 	if st != nil && st.PendingUpdate != nil {
 		pending := *st.PendingUpdate
@@ -542,9 +550,9 @@ func (u *Updater) prepareAdmittedUpdate(ctx context.Context, cmd *ownsandv1.Upda
 	if err := u.setStateFor(order, ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_DOWNLOADING, target); err != nil {
 		return err
 	}
-	data, err := u.download(ctx, target, order)
+	download, err := u.download(ctx, target, order)
 	if err == nil {
-		err = u.queueVerified(ctx, order, target, data)
+		err = u.queueVerified(ctx, order, target, download)
 	}
 	if err != nil {
 		if invalidated := u.setStateFor(order, ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_FAILED, target); invalidated != nil {
@@ -565,7 +573,7 @@ func (u *Updater) prepareAdmittedUpdate(ctx context.Context, cmd *ownsandv1.Upda
 // queueVerified holds the updater lock through the disk write and queue
 // publication. The last context check decides whether the update can pass
 // from the channel command to the process-level installer.
-func (u *Updater) queueVerified(ctx context.Context, order uint64, target string, data []byte) error {
+func (u *Updater) queueVerified(ctx context.Context, order uint64, target string, download verifiedDownload) error {
 	u.mu.Lock()
 	if err := u.commandInvalidationLocked(order); err != nil {
 		u.mu.Unlock()
@@ -576,9 +584,13 @@ func (u *Updater) queueVerified(ctx context.Context, order uint64, target string
 		u.mu.Unlock()
 		return err
 	}
+	if download.manifest != u.acceptedManifest {
+		u.mu.Unlock()
+		return errStaleArtifactAuthorization
+	}
 	// Each command has a unique artifact path.
 	path := u.opts.Store.Path(store.UpdateDir, fmt.Sprintf("ownsand-agent-%s-%d", target, order))
-	if err := store.WriteFileAtomic(path, data, 0o700); err != nil {
+	if err := store.WriteFileAtomic(path, download.data, 0o700); err != nil {
 		u.mu.Unlock()
 		return err
 	}
@@ -590,6 +602,7 @@ func (u *Updater) queueVerified(ctx context.Context, order uint64, target string
 		return err
 	}
 	u.artifact = path
+	u.artifactManifest = download.manifest
 	u.target = target
 	if u.revokedRunning {
 		u.state = ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_REVOKED_PENDING_IDLE
@@ -683,9 +696,7 @@ const (
 // A callback error skips the atomic write in Store.UpdateAgent.
 var errManifestAlreadyAccepted = errors.New("update: release manifest checkpoint already matches")
 
-func (u *Updater) acceptManifest(raw []byte, m *Manifest, order uint64, target string) error {
-	sum := sha256.Sum256(raw)
-	digest := hex.EncodeToString(sum[:])
+func (u *Updater) acceptManifest(checkpoint store.ManifestCheckpoint, order uint64, target string, runningRevoked bool) error {
 	var acceptedSequence uint64
 	var reason manifestRejectReason
 	var writeCheckpoint bool
@@ -704,27 +715,29 @@ func (u *Updater) acceptManifest(raw []byte, m *Manifest, order uint64, target s
 			acceptedSequence = accepted.Sequence
 		}
 		switch {
-		case m.Sequence == 0:
+		case checkpoint.Sequence == 0:
 			reason = manifestMissingSequence
 			return ErrManifestNoSequence
-		case m.Sequence < acceptedSequence:
+		case checkpoint.Sequence < acceptedSequence:
 			reason = manifestOlderSequence
 			return ErrManifestRollback
-		case m.Sequence == acceptedSequence:
-			if digest == accepted.SHA256 {
+		case checkpoint.Sequence == acceptedSequence:
+			if checkpoint.SHA256 == accepted.SHA256 {
 				return errManifestAlreadyAccepted
 			}
 			reason = manifestConflictingContent
 			return ErrManifestRollback
 		default:
-			st.ReleaseManifest = &store.ManifestCheckpoint{Sequence: m.Sequence, SHA256: digest}
+			st.ReleaseManifest = &checkpoint
 			writeCheckpoint = true
 			return nil
 		}
 	})
-	// The store checked the sequence but could not save it. A current
-	// command can still close the create gate for a verified revocation.
-	if err != nil && writeCheckpoint && u.commandInvalidationLocked(order) == nil && m.Revoked(u.opts.Running) {
+	if err == nil || errors.Is(err, errManifestAlreadyAccepted) {
+		u.acceptedManifest = checkpoint
+	} else if writeCheckpoint && u.commandInvalidationLocked(order) == nil && runningRevoked {
+		// A current command can still close the create gate for a verified
+		// revocation when the store accepts the sequence but cannot save it.
 		u.keepRunningRevocationLocked(target)
 	}
 	u.mu.Unlock()
@@ -733,57 +746,65 @@ func (u *Updater) acceptManifest(raw []byte, m *Manifest, order uint64, target s
 	case errors.Is(err, errManifestAlreadyAccepted):
 		return nil
 	case reason != "":
-		u.opts.Logger.Error("release manifest rejected", "manifest_sequence", m.Sequence,
+		u.opts.Logger.Error("release manifest rejected", "manifest_sequence", checkpoint.Sequence,
 			"accepted_sequence", acceptedSequence, "reason", reason)
 		return err
 	case err != nil:
 		return fmt.Errorf("update: store release manifest checkpoint: %w", err)
 	default:
-		u.opts.Logger.Info("release manifest accepted", "manifest_sequence", m.Sequence)
+		u.opts.Logger.Info("release manifest accepted", "manifest_sequence", checkpoint.Sequence)
 		return nil
 	}
 }
 
-func (u *Updater) download(ctx context.Context, target string, order uint64) ([]byte, error) {
+type verifiedDownload struct {
+	data     []byte
+	manifest store.ManifestCheckpoint
+}
+
+func (u *Updater) download(ctx context.Context, target string, order uint64) (verifiedDownload, error) {
 	manifest, err := u.fetch(ctx, u.opts.ManifestURL, maxManifestBytes)
 	if err != nil {
-		return nil, fmt.Errorf("update: download manifest: %w", err)
+		return verifiedDownload{}, fmt.Errorf("update: download manifest: %w", err)
 	}
 	sigText, err := u.fetch(ctx, u.opts.ManifestURL+".sig", 4096)
 	if err != nil {
-		return nil, fmt.Errorf("update: download manifest signature: %w", err)
+		return verifiedDownload{}, fmt.Errorf("update: download manifest signature: %w", err)
 	}
 	sig, err := DecodeSignature(sigText)
 	if err != nil {
-		return nil, err
+		return verifiedDownload{}, err
 	}
 	keys := append(append([]ed25519.PublicKey{}, BuiltinKeys...), u.opts.Keys...)
 	m, err := Verify(manifest, sig, keys)
 	if err != nil {
-		return nil, err
+		return verifiedDownload{}, err
 	}
-	if err := u.acceptManifest(manifest, m, order, target); err != nil {
-		return nil, err
+	digest := sha256.Sum256(manifest)
+	checkpoint := store.ManifestCheckpoint{Sequence: m.Sequence, SHA256: hex.EncodeToString(digest[:])}
+	runningRevoked := m.Revoked(u.opts.Running)
+	if err := u.acceptManifest(checkpoint, order, target, runningRevoked); err != nil {
+		return verifiedDownload{}, err
 	}
-	if err := u.recordRunningRevocation(order, m.Revoked(u.opts.Running), target); err != nil {
-		return nil, err
+	if err := u.recordRunningRevocation(order, runningRevoked, target); err != nil {
+		return verifiedDownload{}, err
 	}
 	if m.Revoked(target) {
-		return nil, ErrRevoked
+		return verifiedDownload{}, ErrRevoked
 	}
 	art, err := m.Artifact(target, u.opts.Platform)
 	if err != nil {
-		return nil, err
+		return verifiedDownload{}, err
 	}
 	data, err := u.fetchArtifact(ctx, art.URL, target, order)
 	if err != nil {
-		return nil, fmt.Errorf("update: download artifact: %w", err)
+		return verifiedDownload{}, fmt.Errorf("update: download artifact: %w", err)
 	}
 	sum := sha256.Sum256(data)
 	if hex.EncodeToString(sum[:]) != art.SHA256 {
-		return nil, ErrHashMismatch
+		return verifiedDownload{}, ErrHashMismatch
 	}
-	return data, nil
+	return verifiedDownload{data: data, manifest: checkpoint}, nil
 }
 
 // TryInstall installs a verified update when the device is idle and no
@@ -798,15 +819,22 @@ func (u *Updater) tryInstall(ctx context.Context) (bool, error) {
 		u.mu.Unlock()
 		return false, nil
 	}
-	// This check is the admission boundary. An admitted install runs to completion.
+	// Cancellation leaves the queued artifact for startup cleanup.
 	if ctx.Err() != nil {
 		u.mu.Unlock()
 		return false, nil
 	}
+	if u.artifactManifest != u.acceptedManifest {
+		u.clearPendingLocked()
+		u.setInstallFailureLocked()
+		u.mu.Unlock()
+		return false, errStaleArtifactAuthorization
+	}
+	// The admitted installation owns the file until it finishes.
 	u.installDone = make(chan struct{})
 	u.state = ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_INSTALLING
 	target, artifact := u.target, u.artifact
-	u.artifact = "" // The admitted installation owns the file until it finishes.
+	u.artifact = ""
 	u.mu.Unlock()
 	u.opts.Logger.Info("agent update installing", "target_version", target)
 	if _, err := u.opts.Store.UpdateAgent(func(a *store.AgentState) error {
@@ -844,6 +872,13 @@ func (u *Updater) finishInstall(target, artifact string, installed bool) {
 		return
 	}
 	u.installDone = nil
+	u.setInstallFailureLocked()
+	u.target = target
+}
+
+// setInstallFailureLocked reports a failed update and preserves the create
+// gate for a revoked running version. The caller holds u.mu.
+func (u *Updater) setInstallFailureLocked() {
 	// revokedRunning is deliberately kept: it describes the running version
 	// from a verified manifest, not the failed install attempt, so creates stay
 	// blocked until a later install replaces the revoked version. The reported
@@ -855,7 +890,6 @@ func (u *Updater) finishInstall(target, artifact string, installed bool) {
 	} else {
 		u.state = ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_FAILED
 	}
-	u.target = target
 }
 
 // Run tries the installation every 10 seconds and after each create.

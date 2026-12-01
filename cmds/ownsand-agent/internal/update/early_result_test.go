@@ -58,7 +58,7 @@ func TestEarlyUpdateResults(t *testing.T) {
 						u.applied = order
 						if scenario.err == ErrSuperseded {
 							u.applied = u.NextOrder()
-							if err := u.queueVerified(t.Context(), u.applied, "1.2.0", []byte("newer artifact")); err != nil {
+							if err := u.queueVerified(t.Context(), u.applied, "1.2.0", verifiedDownload{data: []byte("newer artifact")}); err != nil {
 								t.Fatal(err)
 							}
 							wantArtifact = u.artifact

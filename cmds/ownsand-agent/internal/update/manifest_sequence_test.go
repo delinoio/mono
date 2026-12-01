@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -110,7 +111,7 @@ func TestOlderManifestCannotInstallRevokedTarget(t *testing.T) {
 
 func TestManifestSameSequenceConflict(t *testing.T) {
 	r := newRelease(t, func(m *Manifest, _ *[]byte) { m.Sequence = 3 })
-	u, _, _ := newUpdater(t, r, "1.0.0", &atomic.Bool{})
+	u, installer, _ := newUpdater(t, r, "1.0.0", &atomic.Bool{})
 	var logs bytes.Buffer
 	u.opts.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	if err := update(u, "1.1.0", false); err != nil {
@@ -138,6 +139,9 @@ func TestManifestSameSequenceConflict(t *testing.T) {
 	}
 	if info, err := os.Stat(checkpointPath); err != nil || !info.ModTime().Equal(stamp) {
 		t.Fatalf("checkpoint was rewritten: %v, %v", info, err)
+	}
+	if installed, err := u.TryInstall(); !installed || err != nil || installer.installed.Load() != 1 {
+		t.Fatalf("identical manifest install: installed=%t error=%v calls=%d", installed, err, installer.installed.Load())
 	}
 }
 
@@ -247,6 +251,151 @@ func TestSupersededManifestAdvancesCheckpoint(t *testing.T) {
 	}
 }
 
+// stageWithDelayedManifest holds the first command at the signature response
+// for sequence 2. The next command gets sequence 1 and takes over the queue.
+func stageWithDelayedManifest(t *testing.T, running string, busy *atomic.Bool, holdArtifact bool) (*Updater, *fakeInstaller, *gateTransport, func()) {
+	t.Helper()
+	current := newRelease(t, nil)
+	later := newRelease(t, func(m *Manifest, _ *[]byte) {
+		m.Sequence = 2
+		m.RevokedVersions = []string{"1.1.0"}
+	})
+	signatureStarted := make(chan struct{})
+	releaseSignature := make(chan struct{})
+	open := sync.OnceFunc(func() { close(releaseSignature) })
+	var manifestRequests, signatureRequests atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/manifest.json", func(w http.ResponseWriter, _ *http.Request) {
+		if manifestRequests.Add(1) == 1 {
+			w.Write(later.manifest)
+			return
+		}
+		w.Write(current.manifest)
+	})
+	mux.HandleFunc("/manifest.json.sig", func(w http.ResponseWriter, req *http.Request) {
+		sig := current.sig
+		if signatureRequests.Add(1) == 1 {
+			close(signatureStarted)
+			select {
+			case <-releaseSignature:
+				sig = later.sig
+			case <-req.Context().Done():
+				return
+			}
+		}
+		w.Write([]byte(base64.StdEncoding.EncodeToString(sig)))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	t.Cleanup(open)
+	u, installer, _ := newUpdater(t, current, running, busy, current.pub, later.pub)
+	u.opts.ManifestURL = srv.URL + "/manifest.json"
+	var artifactGate *gateTransport
+	if holdArtifact {
+		artifactGate = newGateTransport(t, srv.Client().Transport)
+		u.opts.HTTP = &http.Client{Transport: artifactGate}
+	}
+	delayed, _ := startUpdateWorker(t, u, &ownsandv1.UpdateAgentCommand{TargetVersion: "1.1.0"}, u.NextOrder())
+	if err := waitStarted(signatureStarted, delayed, gateTimeout); err != nil {
+		t.Fatal(err)
+	}
+	return u, installer, artifactGate, func() {
+		open()
+		if err := awaitDone(t, delayed); !errors.Is(err, ErrSuperseded) {
+			t.Fatalf("delayed update: %v, want %v", err, ErrSuperseded)
+		}
+		requireManifestCheckpoint(t, u, later, 2)
+		if calls := later.artifactRequests.Load(); calls != 0 {
+			t.Fatalf("superseded artifact requests = %d, want zero", calls)
+		}
+	}
+}
+
+func TestStaleManifestCannotQueueVerifiedArtifact(t *testing.T) {
+	u, installer, artifactGate, advance := stageWithDelayedManifest(t, "1.0.0", &atomic.Bool{}, true)
+	current, _ := startUpdateWorker(t, u, &ownsandv1.UpdateAgentCommand{TargetVersion: "1.1.0"}, u.NextOrder())
+	artifactGate.awaitStartedOrEnd(t, current)
+	advance()
+	artifactGate.open()
+	if err := awaitDone(t, current); !errors.Is(err, errStaleArtifactAuthorization) {
+		t.Fatalf("current update: %v, want %v", err, errStaleArtifactAuthorization)
+	}
+	requireUpdateState(t, u, ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_FAILED, "1.1.0")
+	requireNoInstallOrStaging(t, u, installer)
+}
+
+func TestStaleManifestCannotInstallQueuedArtifact(t *testing.T) {
+	for _, tc := range []struct {
+		name, running string
+		queued, final ownsandv1.AgentUpdateState
+	}{
+		{"ordinary update", "1.0.0", ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_PENDING_IDLE, ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_FAILED},
+		{"revocation recovery", "0.9.0", ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_REVOKED_PENDING_IDLE, ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_REVOKED_PENDING_IDLE},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			busy := &atomic.Bool{}
+			busy.Store(true)
+			u, installer, _, advance := stageWithDelayedManifest(t, tc.running, busy, false)
+			if err := update(u, "1.1.0", false); err != nil {
+				t.Fatal(err)
+			}
+			requireUpdateState(t, u, tc.queued, "1.1.0")
+			advance()
+			requireUpdateState(t, u, tc.queued, "1.1.0")
+			busy.Store(false)
+			if installed, err := u.TryInstall(); installed || !errors.Is(err, errStaleArtifactAuthorization) {
+				t.Fatalf("stale queued artifact: installed=%t error=%v", installed, err)
+			}
+			requireUpdateState(t, u, tc.final, "1.1.0")
+			requireNoInstallOrStaging(t, u, installer)
+			if tc.final == ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_REVOKED_PENDING_IDLE {
+				requireRevokedCreate(t, u)
+				st, err := u.opts.Store.LoadAgent()
+				want := store.RunningRevocation{Version: tc.running, TargetVersion: "1.1.0"}
+				if err != nil || st.RunningRevocation == nil || *st.RunningRevocation != want {
+					t.Fatalf("expected the running revocation to remain recorded: state=%+v error=%v", st, err)
+				}
+			}
+		})
+	}
+}
+
+func TestManifestAdvancePreservesAdmittedInstall(t *testing.T) {
+	u, _, _, advance := stageWithDelayedManifest(t, "1.0.0", &atomic.Bool{}, false)
+	if err := update(u, "1.1.0", false); err != nil {
+		t.Fatal(err)
+	}
+	artifact := u.artifact
+	installer := startGatedInstall(t, u, nil)
+	if err := installer.awaitStarted(); err != nil {
+		t.Fatal(err)
+	}
+	advance()
+	requireUpdateState(t, u, ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_INSTALLING, "1.1.0")
+	if _, err := os.Stat(artifact); err != nil {
+		t.Fatalf("admitted installation lost its artifact: %v", err)
+	}
+	installer.open()
+	if installed, err := installer.awaitResult(t); !installed || err != nil {
+		t.Fatalf("admitted install: installed=%t error=%v", installed, err)
+	}
+}
+
+func requireNoInstallOrStaging(t *testing.T, u *Updater, installer *fakeInstaller) {
+	t.Helper()
+	if installed, err := u.TryInstall(); installed || err != nil || installer.installed.Load() != 0 {
+		t.Fatalf("unexpected install: installed=%t error=%v calls=%d", installed, err, installer.installed.Load())
+	}
+	entries, err := os.ReadDir(u.opts.Store.Path(store.UpdateDir))
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("staged artifacts = %v, want none: %v", entries, err)
+	}
+	st, err := u.opts.Store.LoadAgent()
+	if err != nil || st.PendingUpdate != nil {
+		t.Fatalf("expected no pending installation record: state=%+v error=%v", st, err)
+	}
+}
+
 func TestManifestSequenceIsAdditive(t *testing.T) {
 	r := newRelease(t, nil)
 	var old struct {
@@ -272,5 +421,11 @@ func requireManifestCheckpoint(t *testing.T, u *Updater, r *release, sequence ui
 	want := store.ManifestCheckpoint{Sequence: sequence, SHA256: hex.EncodeToString(sum[:])}
 	if state.ReleaseManifest == nil || *state.ReleaseManifest != want {
 		t.Fatalf("checkpoint = %+v, want %+v", state.ReleaseManifest, want)
+	}
+	u.mu.Lock()
+	accepted := u.acceptedManifest
+	u.mu.Unlock()
+	if accepted != want {
+		t.Fatalf("in-memory checkpoint = %+v, want %+v", accepted, want)
 	}
 }
