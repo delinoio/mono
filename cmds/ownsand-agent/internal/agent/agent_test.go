@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -479,7 +480,9 @@ func TestHeartbeatReportsSmallFreeDiskChangeAtPeriodicRefresh(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		c := &conn{queue: make(chan *ownsandv1.AgentEnvelope, sendQueue), done: make(chan struct{}), acked: time.Now()}
-		go a.heartbeats(ctx, c, cancel, time.Now(), lastFree)
+		initial := a.sampleCapabilities(ctx)
+		initial.GetCapabilities().FreeDiskBytes = lastFree
+		go a.heartbeats(ctx, c, cancel, time.Now(), initial)
 
 		time.Sleep(a.opts.HeartbeatInterval)
 		synctest.Wait()
@@ -494,6 +497,174 @@ func TestHeartbeatReportsSmallFreeDiskChangeAtPeriodicRefresh(t *testing.T) {
 		}
 		if got := (<-c.queue).GetCapabilityReport().GetCapabilities().GetFreeDiskBytes(); got != free {
 			t.Fatalf("periodic refresh free disk = %d, want %d", got, free)
+		}
+	})
+}
+
+type capabilityRuntime struct {
+	vmruntime.Runtime
+	probe func(context.Context) vmruntime.Capabilities
+}
+
+func (r capabilityRuntime) Capabilities(ctx context.Context) vmruntime.Capabilities {
+	return r.probe(ctx)
+}
+
+func TestHeartbeatReportsCapabilityChanges(t *testing.T) {
+	t.Parallel()
+	const free = 10 << 30
+	linux := ownsandv1.BaseImage_BASE_IMAGE_LINUX
+	macos := ownsandv1.BaseImage_BASE_IMAGE_MACOS
+	var published atomic.Pointer[vmruntime.Capabilities]
+	published.Store(&vmruntime.Capabilities{})
+	cp := testcp.New(t)
+	st, id := enrollDevice(t, cp)
+	a := newAgent(t, cp, st, id, func(opts *Options) {
+		opts.FreeDisk = func() (int64, error) { return free, nil }
+		opts.Runtime = capabilityRuntime{Runtime: opts.Runtime, probe: func(context.Context) vmruntime.Capabilities {
+			return *published.Load()
+		}}
+	})
+	t.Cleanup(a.shutdown)
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		c := &conn{queue: make(chan *ownsandv1.AgentEnvelope, sendQueue), done: make(chan struct{}), acked: time.Now()}
+		a.conn = c
+		sample := vmruntime.Capabilities{
+			GuestOSes:           []ownsandv1.GuestOs{ownsandv1.GuestOs_GUEST_OS_LINUX, ownsandv1.GuestOs_GUEST_OS_MACOS},
+			BaseImages:          []ownsandv1.BaseImage{linux, macos},
+			MacOSHardwareModels: [][]byte{{1}, {2}},
+			Checks: []*ownsandv1.HypervisorCheck{
+				{CheckId: "hypervisor", Passed: true},
+				{CheckId: "image", Passed: true},
+			},
+		}
+		publish := func() {
+			view := sample
+			published.Store(&view)
+		}
+		publish()
+		initial := a.sampleCapabilities(ctx)
+		a.setCapabilities(ctx, c, initial.GetCapabilities())
+		initialStatusAt := a.status.CapabilitiesAt
+		go a.heartbeats(ctx, c, cancel, time.Now(), initial)
+
+		tick := func(sequence uint64, wantReport bool) *ownsandv1.DeviceCapabilities {
+			t.Helper()
+			time.Sleep(a.opts.HeartbeatInterval)
+			synctest.Wait()
+			select {
+			case e := <-c.queue:
+				if got := e.GetHeartbeat().GetSequence(); got != sequence {
+					t.Fatalf("heartbeat sequence = %d, want %d", got, sequence)
+				}
+			default:
+				t.Fatalf("missing heartbeat %d", sequence)
+			}
+			select {
+			case e := <-c.queue:
+				caps := e.GetCapabilityReport().GetCapabilities()
+				if !wantReport || caps.GetFreeDiskBytes() != free {
+					t.Fatalf("unexpected capability report after heartbeat %d: %v", sequence, e)
+				}
+				return caps
+			default:
+				if wantReport {
+					t.Fatalf("missing capability report after heartbeat %d", sequence)
+				}
+				return nil
+			}
+		}
+
+		sample.GuestOSes = []ownsandv1.GuestOs{sample.GuestOSes[1], sample.GuestOSes[0]}
+		sample.BaseImages = []ownsandv1.BaseImage{macos, linux}
+		sample.MacOSHardwareModels = [][]byte{{2}, {1}}
+		sample.Checks = []*ownsandv1.HypervisorCheck{sample.Checks[1], sample.Checks[0]}
+		publish()
+		tick(1, false)
+		if !a.status.CapabilitiesAt.Equal(initialStatusAt) {
+			t.Fatal("reordering updated the last report time in local status")
+		}
+
+		sample.BaseImages = []ownsandv1.BaseImage{linux}
+		publish()
+		got := tick(2, true)
+		if !slices.Equal(got.GetBuiltBaseImages(), []ownsandv1.BaseImage{linux}) {
+			t.Fatalf("changed report images = %v, want only Linux", got.GetBuiltBaseImages())
+		}
+		if !a.status.CapabilitiesAt.After(initialStatusAt) || !slices.Equal(a.status.BaseImages, []string{linux.String()}) {
+			t.Fatal("the changed capability report did not update local status")
+		}
+		tick(3, false)
+
+		sample.Checks = []*ownsandv1.HypervisorCheck{sample.Checks[0], {CheckId: "hypervisor", Detail: "unavailable"}}
+		publish()
+		got = tick(4, true)
+		if check := got.GetHypervisorChecks()[1]; check.GetCheckId() != "hypervisor" || check.GetPassed() || check.GetDetail() != "unavailable" {
+			t.Fatalf("changed hypervisor check = %v", check)
+		}
+		tick(5, false)
+	})
+}
+
+func TestHeartbeatsAndAcksContinueDuringCapabilityProbe(t *testing.T) {
+	t.Parallel()
+	cp := testcp.New(t)
+	st, id := enrollDevice(t, cp)
+	var hold <-chan struct{}
+	var probes int
+	a := newAgent(t, cp, st, id, func(opts *Options) {
+		opts.HeartbeatInterval = time.Second
+		opts.AckTimeout = 3 * opts.HeartbeatInterval
+		opts.Runtime = capabilityRuntime{Runtime: opts.Runtime, probe: func(context.Context) vmruntime.Capabilities {
+			probes++
+			if hold != nil {
+				<-hold
+				return vmruntime.Capabilities{Checks: []*ownsandv1.HypervisorCheck{{CheckId: "changed"}}}
+			}
+			return vmruntime.Capabilities{}
+		}}
+	})
+	t.Cleanup(a.shutdown)
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		release := make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(release) })
+		defer unblock()
+		c := &conn{queue: make(chan *ownsandv1.AgentEnvelope, sendQueue), done: make(chan struct{}), acked: time.Now()}
+		initial := a.sampleCapabilities(ctx)
+		a.conn = c
+		hold = release
+		go a.heartbeats(ctx, c, cancel, time.Now(), initial)
+
+		for seq := uint64(1); seq <= 6; seq++ {
+			time.Sleep(a.opts.HeartbeatInterval)
+			synctest.Wait()
+			select {
+			case env := <-c.queue:
+				if got := env.GetHeartbeat().GetSequence(); got != seq {
+					t.Fatalf("heartbeat sequence = %d, want %d", got, seq)
+				}
+			default:
+				t.Fatalf("heartbeat %d stalled behind the capability probe", seq)
+			}
+			a.dispatch(ctx, ctx, c, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_HeartbeatAck{
+				HeartbeatAck: &ownsandv1.HeartbeatAck{Sequence: seq},
+			}})
+		}
+		if probes != 2 {
+			t.Fatalf("ran %d probes while blocked, want one initial and one blocked", probes)
+		}
+
+		cancel()
+		unblock()
+		synctest.Wait()
+		if probes != 2 || len(c.queue) != 0 || !a.status.CapabilitiesAt.IsZero() {
+			t.Fatal("the canceled probe published a report, updated status, or started another probe")
 		}
 	})
 }

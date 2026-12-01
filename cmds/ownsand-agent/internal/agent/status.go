@@ -42,7 +42,7 @@ type StatusCheck struct {
 // setCapabilities records the capabilities of a capability report in the
 // status and writes the status file, so that `ownsand-agent status` shows
 // the checks that decide which sandboxes the device can run.
-func (a *Agent) setCapabilities(ctx context.Context, c *ownsandv1.DeviceCapabilities) {
+func (a *Agent) setCapabilities(ctx context.Context, channel *conn, c *ownsandv1.DeviceCapabilities) {
 	var guests, images []string
 	for _, g := range c.GetGuestOses() {
 		guests = append(guests, g.String())
@@ -55,6 +55,10 @@ func (a *Agent) setCapabilities(ctx context.Context, c *ownsandv1.DeviceCapabili
 		checks = append(checks, StatusCheck{ID: ch.GetCheckId(), Passed: ch.GetPassed(), Detail: ch.GetDetail()})
 	}
 	a.mu.Lock()
+	if a.conn != channel {
+		a.mu.Unlock()
+		return
+	}
 	a.status.GuestOSes, a.status.BaseImages, a.status.Checks = guests, images, checks
 	a.status.CapabilitiesAt = time.Now()
 	a.mu.Unlock()
