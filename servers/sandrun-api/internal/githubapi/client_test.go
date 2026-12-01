@@ -902,12 +902,15 @@ func TestListDeliveriesPagination(t *testing.T) {
 	for _, tt := range []struct {
 		name      string
 		wantPages int32
-		wantID    int64
+		wantIDs   []int64
 	}{
-		{name: "end", wantPages: 1, wantID: 1},
-		{name: "cutoff", wantPages: 1, wantID: 1},
-		{name: "foreign origin", wantPages: 1, wantID: 1},
-		{name: "empty page with cursor", wantPages: 2, wantID: 2},
+		{name: "end", wantPages: 1, wantIDs: []int64{1}},
+		{name: "previous link only", wantPages: 1, wantIDs: []int64{1}},
+		{name: "split links", wantPages: 2, wantIDs: []int64{1, 2}},
+		{name: "combined links", wantPages: 2, wantIDs: []int64{1, 2}},
+		{name: "cutoff", wantPages: 1, wantIDs: []int64{1}},
+		{name: "foreign origin", wantPages: 1, wantIDs: []int64{1}},
+		{name: "empty page with cursor", wantPages: 2, wantIDs: []int64{2}},
 		{name: "cycle", wantPages: 2},
 		{name: "http error", wantPages: 2},
 		{name: "canceled", wantPages: 2},
@@ -928,6 +931,17 @@ func TestListDeliveriesPagination(t *testing.T) {
 				var next string
 				if page == 1 {
 					switch tt.name {
+					case "previous link only":
+						w.Header().Set("Link", fmt.Sprintf(`<%s/app/hook/deliveries?cursor=0>; rel="prev"`, origin))
+					case "split links", "combined links":
+						prevLink := fmt.Sprintf(`<%s/app/hook/deliveries?cursor=0>; rel="prev"`, origin)
+						nextLink := fmt.Sprintf(`<%s/app/hook/deliveries?cursor=2>; rel="next"`, origin)
+						if tt.name == "split links" {
+							w.Header().Add("Link", prevLink)
+							w.Header().Add("Link", nextLink)
+						} else {
+							w.Header().Set("Link", prevLink+", "+nextLink)
+						}
 					case "cutoff":
 						items = append(items, githubapi.Delivery{ID: 2, DeliveredAt: since.Add(-time.Second), StatusCode: 500})
 						next = "cursor=2"
@@ -941,6 +955,9 @@ func TestListDeliveriesPagination(t *testing.T) {
 						next = "cursor=2"
 					}
 				} else {
+					if cursor := r.URL.Query().Get("cursor"); cursor != "2" {
+						t.Errorf("requested cursor %q, want 2", cursor)
+					}
 					switch tt.name {
 					case "cycle":
 						next = "per_page=100"
@@ -984,8 +1001,12 @@ func TestListDeliveriesPagination(t *testing.T) {
 					t.Errorf("list error = %v", err)
 				}
 			}
-			if tt.wantID == 0 && len(list) != 0 || tt.wantID != 0 && (len(list) != 1 || list[0].ID != tt.wantID) {
-				t.Errorf("got %v, want only delivery %d (0 means none)", list, tt.wantID)
+			var ids []int64
+			for _, delivery := range list {
+				ids = append(ids, delivery.ID)
+			}
+			if !slices.Equal(ids, tt.wantIDs) {
+				t.Errorf("listed delivery IDs %v, want %v", ids, tt.wantIDs)
 			}
 			if pages := calls.Load(); pages != tt.wantPages {
 				t.Errorf("listed %d pages, want %d", pages, tt.wantPages)
