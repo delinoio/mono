@@ -207,6 +207,16 @@ func TestWaitForSandboxDeletion(t *testing.T) {
 	}
 }
 
+// requireLocalSnapshot fails unless the agent still holds its local copy of a
+// snapshot.
+func (s *stack) requireLocalSnapshot(t *testing.T, a agentProc, snapshotID string) {
+	t.Helper()
+	dir := filepath.Join(a.stateDir, "snapshots", snapshotID)
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("the agent has no local copy of snapshot %s before the delete: %v", snapshotID, err)
+	}
+}
+
 // waitLocalSnapshotGone waits until the agent deleted its local copy of a
 // snapshot.
 func (s *stack) waitLocalSnapshotGone(t *testing.T, a agentProc, snapshotID string) {

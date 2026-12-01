@@ -50,6 +50,13 @@ func waitHeartbeatAck(agent *testenv.FakeAgent, seq uint64) {
 	})
 }
 
+// syncAgentChannel uses a fresh heartbeat sequence to wait for earlier inbound
+// messages and commands already queued for the same outbound writer.
+func syncAgentChannel(agent *testenv.FakeAgent, seq uint64) {
+	agent.Heartbeat(seq)
+	waitHeartbeatAck(agent, seq)
+}
+
 // TestFailedInitialStateReportClosesChannel checks that a channel whose first
 // state report fails in the database is closed without an acknowledgement and
 // is not eligible, and that the replacement channel of the agent reconciles,

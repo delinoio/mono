@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"connectrpc.com/connect"
 
@@ -149,18 +148,27 @@ func TestImportResultBeforeSnapshotDeletionIsInFanout(t *testing.T) {
 	cmdID := startWithheldImport(t, org, snapID, devB.ID, agentB, importID)
 
 	sendImportResult(agentB, cmdID)
-	testenv.Eventually(t, "copy recorded", func() bool { return copyRowCount(t, env, snapID, devB.ID) == 1 })
+	syncAgentChannel(agentB, 1)
+	if n := copyRowCount(t, env, snapID, devB.ID); n != 1 {
+		t.Fatalf("copy rows after the import result = %d, want 1", n)
+	}
+	if n := deleteSnapshotCommands(agentB, snapID); n != 0 {
+		t.Fatalf("delete commands before DeleteSnapshot = %d, want 0", n)
+	}
+	if !agentB.HasSnapshot(snapID) {
+		t.Fatal("the importer lost its local copy before DeleteSnapshot")
+	}
 
 	deleteSnapshotRPC(t, org, snapID)
+	if n := countRows(t, env, `SELECT count(*) FROM control_events
+		WHERE organization_id = $1 AND snapshot_id = $2 AND device_id = $3 AND kind = $4`,
+		org.ID, snapID, devB.ID, int16(events.KindSnapshotDeleted)); n != 1 {
+		t.Fatalf("snapshot-deleted events for the importer = %d, want 1", n)
+	}
 	agentB.WaitFor("delete snapshot command", func(e *ownsandv1.AgentEnvelope) bool {
 		return e.GetCommand().GetDeleteSnapshot().GetSnapshotId() == snapID
 	})
 	agentB.Eventually("local copy removed", func() bool { return !agentB.HasSnapshot(snapID) })
-	// The result path sent nothing: exactly one command comes from the fanout.
-	time.Sleep(300 * time.Millisecond)
-	if n := deleteSnapshotCommands(agentB, snapID); n != 1 {
-		t.Fatalf("delete commands = %d, want 1", n)
-	}
 	if n := copyRowCount(t, env, snapID, devB.ID); n != 0 {
 		t.Fatalf("copy rows after deletion = %d, want 0", n)
 	}
