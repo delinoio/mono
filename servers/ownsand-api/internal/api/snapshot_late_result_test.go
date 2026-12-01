@@ -216,10 +216,8 @@ func TestSnapshotResultForExistingSnapshotKeepsCopy(t *testing.T) {
 			agent.Send(envelope)
 			waitSnapshotState(t, org, snapID, ownsandv1.SnapshotState_SNAPSHOT_STATE_READY)
 			agent.Send(envelope)
-			seq := agent.SendStateReport()
-			agent.WaitFor("state report acknowledgement", func(e *ownsandv1.AgentEnvelope) bool {
-				return e.GetStateAck().GetStateReport().GetReportSequence() == seq
-			})
+			agent.SendStateReport()
+			syncAgentChannel(agent, 1)
 			if got := deleteSnapshotCommands(agent, snapID); got != 0 || !agent.HasSnapshot(snapID) {
 				t.Fatalf("delete commands = %d, local copy = %t, want 0 and true", got, agent.HasSnapshot(snapID))
 			}

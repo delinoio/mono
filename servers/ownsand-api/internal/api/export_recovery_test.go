@@ -358,19 +358,8 @@ func TestHealthyExportRepeatDispatchesOnce(t *testing.T) {
 			t.Fatalf("repeat state = %v", got)
 		}
 	}
-	acks := func() int {
-		n := 0
-		for _, e := range agent.Received() {
-			if e.GetStateAck().GetStateReport() != nil {
-				n++
-			}
-		}
-		return n
-	}
-	before := acks()
 	agent.SendStateReport()
-	agent.Eventually("state report acknowledged", func() bool { return acks() > before })
-	time.Sleep(200 * time.Millisecond) // a wrongly dispatched command would have arrived by now
+	syncAgentChannel(agent, 1)
 	if ids := exportCommandIDs(agent); len(ids) != 1 || ids[0] != first {
 		t.Fatalf("export commands = %v, want only %s", ids, first)
 	}
