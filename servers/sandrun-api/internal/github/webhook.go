@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
@@ -26,9 +25,6 @@ import (
 
 // maxDeliveryIDLength bounds X-GitHub-Delivery (a GUID).
 const maxDeliveryIDLength = 100
-
-// installationStateTimeout leaves time for the database work within GitHub's 10-second delivery limit.
-const installationStateTimeout = 3 * time.Second
 
 // RunnerNamePrefix is the prefix of the GitHub runner name sandrun-<runner_id>.
 const RunnerNamePrefix = "sandrun-"
@@ -713,6 +709,9 @@ func (l *Layer) installationEvent(ctx context.Context, tx pgx.Tx, body []byte, o
 	o.action, o.githubInstID = ev.Action, ev.Installation.ID
 	if ev.Installation.ID <= 0 {
 		return o.ignore("no installation")
+	}
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock("+installationLifecycleKey+")", ev.Installation.ID); err != nil {
+		return err
 	}
 	inst, err := l.byGitHubID(ctx, tx, ev.Installation.ID, lockNone)
 	if err != nil {

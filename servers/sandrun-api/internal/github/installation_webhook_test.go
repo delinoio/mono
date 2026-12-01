@@ -17,8 +17,119 @@ import (
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi/githubfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/webhook"
 )
+
+func TestLinkGitHubInstallationAfterAcknowledgedLifecycleEvent(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		action string
+		change func(*githubfake.Fake, int64)
+	}{
+		{"suspend", func(gh *githubfake.Fake, id int64) { gh.SetSuspended(id, true) }},
+		{"deleted", (*githubfake.Fake).RemoveInstallation},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			gate := newRenameQueryGate("begin isolation level read committed", false)
+			w := newGHWorld(t, worldOpts{manualDispatch: true}, gate.install(t))
+			defer gate.release()
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+
+			const githubID = 501
+			w.gh.AddInstallation(githubID, "acme", "Organization", "octo")
+			client, req := newGitHubLinkAttempt(t, ctx, w, w.org, githubID, "delayed-link")
+			// Arm the gate after the OAuth state transaction, so it pauses the
+			// link after both GitHub authorization and runner group selection.
+			w.gh.Update(func() { w.gh.RunnerGroupsGate = func() { gate.armed.Store(true) } })
+			linked := make(chan error, 1)
+			go func() {
+				_, err := client.LinkGitHubInstallation(ctx, req)
+				linked <- err
+			}()
+			select {
+			case <-gate.entered:
+			case err := <-linked:
+				t.Fatalf("link returned before the write transaction: %v", err)
+			case <-ctx.Done():
+				t.Fatal("link did not reach the write transaction")
+			}
+
+			tc.change(w.gh, githubID)
+			w.send(t, "installation", installationEvent(tc.action, githubID, "acme"))
+			gate.release()
+			wantCode(t, "link after "+tc.action, <-linked, connect.CodeFailedPrecondition)
+
+			var exists bool
+			err := w.env.DB.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM github_installations WHERE github_installation_id = $1)", githubID).Scan(&exists)
+			if err != nil || exists {
+				t.Fatalf("link exists after %s = %t, query error = %v", tc.action, exists, err)
+			}
+		})
+	}
+}
+
+func TestInstallationWebhookWaitsForFirstLink(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	observer := newGitHubLockObserver(t, ctx, w)
+	pool := w.env.DB.Pool
+	if _, err := pool.Exec(ctx, `CREATE FUNCTION pause_link_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			PERFORM pg_advisory_xact_lock(501);
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER pause_link_insert BEFORE INSERT ON github_installations
+			FOR EACH ROW EXECUTE FUNCTION pause_link_insert()`); err != nil {
+		t.Fatal(err)
+	}
+	barrier, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollbackGitHubTestBarrier(t, barrier)
+	if _, err := barrier.Exec(ctx, "SELECT pg_advisory_xact_lock(501)"); err != nil {
+		t.Fatal(err)
+	}
+
+	const githubID = 501
+	w.gh.AddInstallation(githubID, "acme", "Organization", "octo")
+	client, req := newGitHubLinkAttempt(t, ctx, w, w.org, githubID, "first-link")
+	linked := make(chan error, 1)
+	go func() {
+		_, err := client.LinkGitHubInstallation(ctx, req)
+		linked <- err
+	}()
+	linkPID, _ := waitForInstallationTestBlock(t, ctx, observer, barrier.Conn().PgConn().PID(), "first link at insert")
+
+	w.gh.SetSuspended(githubID, true)
+	delivered := make(chan int, 1)
+	go func() {
+		_, status := w.gh.Send("installation", installationEvent("suspend", githubID, "acme"))
+		delivered <- status
+	}()
+	_, query := waitForInstallationTestBlock(t, ctx, observer, linkPID, "suspension behind the first link")
+	if !strings.Contains(query, "pg_advisory_xact_lock") {
+		t.Fatalf("suspension waited on %q, want the installation lifecycle lock", query)
+	}
+	if err := barrier.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-linked; err != nil {
+		t.Fatalf("active authorized link failed: %v", err)
+	}
+	if status := <-delivered; status != http.StatusNoContent {
+		t.Fatalf("suspension delivery = %d, want 204", status)
+	}
+	var state int16
+	err = pool.QueryRow(ctx, "SELECT state FROM github_installations WHERE github_installation_id = $1", githubID).Scan(&state)
+	if err != nil || sandrunv1.GitHubInstallationState(state) != sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_SUSPENDED {
+		t.Fatalf("linked installation state = %d, error = %v, want suspended", state, err)
+	}
+}
 
 func TestInstallationWebhookIgnoresStaleSuspension(t *testing.T) {
 	t.Parallel()
@@ -93,6 +204,7 @@ func TestInstallationWebhookLookupFailureCanRetry(t *testing.T) {
 	t.Parallel()
 	w := newGHWorld(t, worldOpts{manualDispatch: true})
 	w.link(t, 501, "acme")
+	before := w.gh.Calls("get_installation")
 	w.createProfile(t, ghProfile("linux", 0))
 	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
 
@@ -137,7 +249,7 @@ func TestInstallationWebhookLookupFailureCanRetry(t *testing.T) {
 	if got := w.webhookCounts(t)[string(webhook.ResultDuplicate)]; got != 1 {
 		t.Errorf("duplicates = %d, want 1", got)
 	}
-	if got := w.gh.Calls("get_installation"); got != 2 {
+	if got := w.gh.Calls("get_installation") - before; got != 2 {
 		t.Errorf("installation lookups = %d, want 2", got)
 	}
 	checkLink(suspended, "renamed")
