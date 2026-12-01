@@ -4,9 +4,16 @@ package billing_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"connectrpc.com/connect"
+	"go.opentelemetry.io/otel/attribute"
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
@@ -255,4 +262,122 @@ func TestRunReportsDueRowsAfterLeaseReacquisition(t *testing.T) {
 	if after, ok := f.outbox(t, org1, classA, window); !ok || after != before {
 		t.Fatalf("unsent row changed: before %+v, after %+v", before, after)
 	}
+}
+
+func TestReportRecordsCommittedAcknowledgementsAcrossLeaseHandover(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, t0.Add(time.Hour))
+	accounts, client := newFakeAccounts(t)
+	ctx := t.Context()
+	f.seedOutbox(t, org1, classA, t0, 1)
+	f.seedOutbox(t, org2, classB, t0, 1)
+	if _, err := f.db.Pool.Exec(ctx, "UPDATE usage_outbox SET attempts = 1 WHERE organization_id = $1", org2); err != nil {
+		t.Fatal(err)
+	}
+	accounts.unattributed[org2] = true
+	accounts.statuses = []*accountsv1.OrganizationBillingStatus{{OrganizationId: org1}}
+	sink := &statusRecorder{}
+	metrics := newTestMeter(t)
+	timing := billing.DefaultTiming()
+	timing.Flush, timing.Tick = time.Hour, time.Hour
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	var requests atomic.Int32
+	accounts.beforeRequest = func() {
+		if requests.Add(1) == 1 {
+			close(entered)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		}
+	}
+	var newHolder atomic.Bool
+	start := func(held func() bool) *fakeReportTimer {
+		t.Helper()
+		m := f.metering(client, func(o *billing.Options) {
+			o.Held, o.Timing, o.Metrics, o.Statuses = held, &timing, metrics, sink
+		})
+		timer, _ := runWithFakeReportTimer(t, m)
+		timer.Fire(t)
+		return timer
+	}
+	oldTimer := start(func() bool { return !newHolder.Load() })
+	select {
+	case <-entered:
+	case <-time.After(guardTimeout):
+		t.Fatal("the old holder did not start its report")
+	}
+
+	// The new holder's first report fails. The two rows have different
+	// attempts, so only the first row is due when the new holder retries.
+	newHolder.Store(true)
+	accounts.setFailing(connect.NewError(connect.CodeUnavailable, errors.New("fixture outage")))
+	newTimer := start(newHolder.Load)
+	newTimer.NextReset(t)
+	f.clock.Advance(timing.BackoffMin)
+	accounts.setFailing(nil)
+	newTimer.Fire(t)
+	newTimer.NextReset(t)
+
+	first, ok := f.outbox(t, org1, classA, t0)
+	if !ok || !first.reported || first.attempts != 2 {
+		t.Fatalf("first row after the new holder's retry: %+v, found=%t", first, ok)
+	}
+	if second, ok := f.outbox(t, org2, classB, t0); !ok || second.reported || second.attempts != 2 {
+		t.Fatalf("second row before the old holder finishes: %+v, found=%t", second, ok)
+	}
+
+	// The old holder receives a duplicate for the first row and an
+	// unattributed result for the second. Only the second row is still pending.
+	close(release)
+	oldTimer.NextReset(t)
+	if after, ok := f.outbox(t, org1, classA, t0); !ok || after != first {
+		t.Errorf("the late response changed the first row: before %+v, after %+v, found=%t", first, after, ok)
+	}
+	if second, ok := f.outbox(t, org2, classB, t0); !ok || !second.reported || second.attempts != 3 {
+		t.Errorf("second row after the old holder finishes: %+v, found=%t", second, ok)
+	}
+	if requests, keys := accounts.count(); requests != 3 || keys != 2 {
+		t.Errorf("Accounts received %d requests and %d unique keys, want 3 and 2", requests, keys)
+	}
+	sink.mu.Lock()
+	appliedStatuses := len(sink.seen)
+	sink.mu.Unlock()
+	if appliedStatuses != 2 {
+		t.Errorf("applied %d report statuses, want 2", appliedStatuses)
+	}
+
+	type reportLog struct {
+		Message string `json:"msg"`
+		Org     string `json:"organization_id"`
+		Result  string `json:"result"`
+		Account string `json:"billing_account_id"`
+		Attempt int    `json:"attempt"`
+	}
+	var logs []reportLog
+	for line := range strings.SplitSeq(strings.TrimSpace(f.logText()), "\n") {
+		var record reportLog
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatal(err)
+		}
+		if record.Message == "billing_usage_reported" {
+			logs = append(logs, record)
+		}
+	}
+	wantLogs := []reportLog{
+		{Message: "billing_usage_reported", Org: org1, Result: "charged", Account: "0190f3a4-0000-7000-8000-0000000000ba", Attempt: 2},
+		{Message: "billing_usage_reported", Org: org2, Result: "unattributed", Attempt: 3},
+	}
+	if !slices.Equal(logs, wantLogs) {
+		t.Errorf("report logs = %+v, want %+v", logs, wantLogs)
+	}
+	for result, want := range map[string]int64{"charged": 1, "duplicate": 0, "unattributed": 1} {
+		got := metrics.counter(t, "ownsand_billing_usage_reports", attribute.String("result", result))
+		if got != want {
+			t.Errorf("report metric for %s = %d, want %d", result, got, want)
+		}
+		t.Logf("report metric for %s = %d", result, got)
+	}
+	t.Logf("acknowledgement logs: %+v", logs)
 }

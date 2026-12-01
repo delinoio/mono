@@ -583,10 +583,22 @@ func (m *Metering) reportBatch(ctx context.Context, rows []outboxRow) error {
 	}
 	now := m.now()
 	orgs, meters, windows := rowKeys(rows)
-	if _, err := m.db.Pool.Exec(ctx, `UPDATE usage_outbox o SET report_time = $4, attempts = o.attempts + 1
-		FROM unnest($1::uuid[], $2::smallint[], $3::timestamptz[]) AS t(org, meter, w)
-		WHERE o.organization_id = t.org AND o.meter = t.meter AND o.window_start = t.w AND o.report_time IS NULL`,
-		orgs, meters, windows, now); err != nil {
+	// Return the request position with the stored attempt. A previous
+	// holder's response can arrive after another holder has updated some rows.
+	updated, err := m.db.Pool.Query(ctx, `UPDATE usage_outbox o SET report_time = $4, attempts = o.attempts + 1
+		FROM unnest($1::uuid[], $2::smallint[], $3::timestamptz[]) WITH ORDINALITY AS t(org, meter, w, report_number)
+		WHERE o.organization_id = t.org AND o.meter = t.meter AND o.window_start = t.w AND o.report_time IS NULL
+		RETURNING t.report_number, o.attempts`,
+		orgs, meters, windows, now)
+	type acknowledgement struct {
+		ReportNumber int
+		Attempt      int
+	}
+	var acknowledged []acknowledgement
+	if err == nil {
+		acknowledged, err = pgx.CollectRows(updated, pgx.RowToStructByPos[acknowledgement])
+	}
+	if err != nil {
 		// accounts-api accepted the reports; the next attempt is a duplicate
 		// that deducts nothing again.
 		m.logger.Warn("billing_usage_report_mark_failed", slog.Int("reports", len(rows)), slog.Any("error", err))
@@ -594,8 +606,9 @@ func (m *Metering) reportBatch(ctx context.Context, rows []outboxRow) error {
 		m.statuses.ApplyReportStatuses(ctx, resp.Msg.GetStatuses())
 		return err
 	}
-	for i, r := range rows {
-		res := resp.Msg.GetResults()[i]
+	for _, ack := range acknowledged {
+		i := ack.ReportNumber - 1
+		r, res := rows[i], resp.Msg.GetResults()[i]
 		result := resultCharged
 		switch {
 		case res.GetDuplicate():
@@ -606,7 +619,7 @@ func (m *Metering) reportBatch(ctx context.Context, rows []outboxRow) error {
 		add(m.metrics.reports, attribute.String("result", result))
 		m.logger.Info("billing_usage_reported", slog.String("organization_id", r.org), slog.String("meter", MeterID(r.meter)),
 			slog.Time("window_start", r.windowStart), slog.Int64("quantity", r.quantity), slog.Int64("amount_usd_micros", r.amount),
-			slog.String("result", result), slog.String("billing_account_id", res.GetBillingAccountId()), slog.Int("attempt", r.attempts+1))
+			slog.String("result", result), slog.String("billing_account_id", res.GetBillingAccountId()), slog.Int("attempt", ack.Attempt))
 	}
 	m.statuses.ApplyReportStatuses(ctx, resp.Msg.GetStatuses())
 	_ = m.RefreshMetrics(ctx)
