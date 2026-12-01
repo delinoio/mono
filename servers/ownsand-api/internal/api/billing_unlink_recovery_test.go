@@ -5,6 +5,7 @@ package api_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -141,24 +142,27 @@ func TestBillingLinkPresenceSerializesRelink(t *testing.T) {
 	f.fake.AddAccount(billingAccountB, "Replacement", map[string]accountsv1.BillingAccountRole{"ivy": accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER})
 
 	gate := f.fake.Hold(accountstest.MethodGetOrganizationBilling)
-	defer gate.Release()
+	ctx, cancel := context.WithCancel(t.Context())
+	var workers sync.WaitGroup
+	defer func() {
+		gate.Release()
+		cancel()
+		workers.Wait()
+	}()
+
 	scanned := make(chan error, 1)
-	go func() { scanned <- f.restart().CheckLinkPresence(t.Context()) }()
-	select {
-	case <-gate.Entered:
-	case <-time.After(4 * time.Second):
-		t.Fatal("presence lookup did not reach Accounts")
-	}
+	workers.Go(func() { scanned <- f.restart().CheckLinkPresence(ctx) })
+	gate.WaitForEntry(t, scanned)
 
 	linked := make(chan error, 1)
-	go func() { linked <- f.linkWithContext(t.Context(), f.org.OwnerClient, billingAccountB) }()
+	workers.Go(func() { linked <- f.linkWithContext(ctx, f.org.OwnerClient, billingAccountB) })
 	waitForLockWaiter(t, f.env, "FROM organizations", "FOR NO KEY UPDATE")
 	gate.Release()
-	if err := <-scanned; err != nil {
-		t.Fatal(err)
+	if err := accountstest.WaitForWorkerResult(t, "billing link presence scan", scanned); err != nil {
+		t.Fatalf("billing link presence scan: %v", err)
 	}
-	if err := <-linked; err != nil {
-		t.Fatal(err)
+	if err := accountstest.WaitForWorkerResult(t, "billing relink", linked); err != nil {
+		t.Fatalf("billing relink: %v", err)
 	}
 	f.wantCachedBillingAccount(t, billingAccountB)
 	if id, _, _ := f.fake.Link(f.org.ID); id != billingAccountB {
@@ -201,25 +205,25 @@ func TestBillingOwnerUnlinkSurvivesCancellation(t *testing.T) {
 	if err := f.link(f.org.OwnerClient, billingAccountA); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
 	f.fake.Fail(accountstest.MethodUnlinkOrganization, connect.NewError(connect.CodeUnavailable, errors.New("prevent mutation in the canceled call")))
 	gate := f.fake.Hold(accountstest.MethodUnlinkOrganization)
-	defer gate.Release()
+	ctx, cancel := context.WithCancel(t.Context())
+	var workers sync.WaitGroup
+	defer func() {
+		gate.Release()
+		cancel()
+		workers.Wait()
+	}()
 
 	done := make(chan error, 1)
-	go func() {
+	workers.Go(func() {
 		_, err := f.org.OwnerClient.Billing.UnlinkBillingAccount(ctx, connect.NewRequest(&ownsandv1.UnlinkBillingAccountRequest{OrganizationId: f.org.ID}))
 		done <- err
-	}()
-	select {
-	case <-gate.Entered:
-	case <-time.After(4 * time.Second):
-		t.Fatal("unlink did not reach Accounts")
-	}
+	})
+	gate.WaitForEntry(t, done)
 	f.wantOwnerUnlink(t, true)
 	cancel()
-	if err := <-done; testenv.Code(err) != connect.CodeCanceled {
+	if err := accountstest.WaitForWorkerResult(t, "canceled billing unlink client", done); testenv.Code(err) != connect.CodeCanceled {
 		t.Fatalf("canceled unlink = %v", err)
 	}
 	gate.Release()
