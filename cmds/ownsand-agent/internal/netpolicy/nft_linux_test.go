@@ -3,9 +3,11 @@
 package netpolicy
 
 import (
-	"bytes"
+	"fmt"
 	"net/netip"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -16,12 +18,6 @@ import (
 // The ruleset comes from fixture routes, not HostRoutes, so the test needs
 // neither the ip tool nor the host routing table.
 func TestRulesetParsesWithNft(t *testing.T) {
-	if _, err := exec.LookPath("nft"); err != nil {
-		t.Skip("nft not installed")
-	}
-	if _, err := exec.LookPath("unshare"); err != nil {
-		t.Skip("unshare not installed")
-	}
 	routes := []Route{
 		{Prefix: netip.MustParsePrefix("0.0.0.0/0"), Interface: "eth0"},
 		{Prefix: netip.MustParsePrefix("203.0.113.0/24"), Interface: "eth0"},
@@ -42,14 +38,70 @@ func TestRulesetParsesWithNft(t *testing.T) {
 			t.Fatalf("ruleset lacks %q:\n%s", want, ruleset)
 		}
 	}
+	if _, err := exec.LookPath("nft"); err != nil {
+		t.Skip("nft not installed")
+	}
+	if _, err := exec.LookPath("unshare"); err != nil {
+		t.Skip("unshare not installed")
+	}
+	unavailable, err := checkNftRuleset(ruleset)
+	if unavailable {
+		t.Skipf("no unprivileged namespaces: %v", err)
+	}
+	if err != nil {
+		t.Fatalf("nft rejected the ruleset: %v", err)
+	}
+}
+
+func checkNftRuleset(ruleset string) (bool, error) {
 	cmd := exec.Command("unshare", "-rn", "nft", "-c", "-f", "-")
+	// Use the C locale for the unshare diagnostics checked below.
+	cmd.Env = append(cmd.Environ(), "LC_ALL=C")
 	cmd.Stdin = strings.NewReader(ruleset)
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
-	if err := cmd.Run(); err != nil {
-		if strings.Contains(out.String(), "Operation not permitted") || strings.Contains(out.String(), "unshare failed") {
-			t.Skipf("no unprivileged namespaces: %s", out.String())
-		}
-		t.Fatalf("nft rejected the ruleset: %v\n%s", err, out.String())
+	output, err := cmd.CombinedOutput()
+	if err == nil {
+		return false, nil
+	}
+	diagnostic := strings.TrimSpace(string(output))
+	firstLine, _, _ := strings.Cut(diagnostic, "\n")
+	namespaceUnavailable := strings.HasPrefix(firstLine, "unshare: unshare failed: ") ||
+		(strings.HasPrefix(firstLine, "unshare: write failed /proc/self/") &&
+			strings.HasSuffix(firstLine, ": Operation not permitted"))
+	return namespaceUnavailable, fmt.Errorf("%w\n%s", err, diagnostic)
+}
+
+func TestNftRulesetCheckWithInheritedLocale(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		diagnostic  string
+		unavailable bool
+	}{
+		{"namespace denied", "unshare: unshare failed: Operation not permitted", true},
+		{"UID mapping denied", "unshare: write failed /proc/self/uid_map: Operation not permitted", true},
+		{"nft launch denied", "unshare: failed to execute nft: Operation not permitted", false},
+		{"nft error", "/dev/stdin:1:1: Error: Could not process rule: Operation not permitted", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("PATH", dir)
+			t.Setenv("LC_ALL", "de_DE.UTF-8")
+			t.Setenv("NFT_TEST_DIAGNOSTIC", tc.diagnostic)
+			// Check the subprocess locale without requiring a German locale on the host.
+			script := `#!/bin/sh
+if [ "$LC_ALL" != C ]; then
+    echo 'expected LC_ALL=C' >&2
+    exit 2
+fi
+printf '%s\n' "$NFT_TEST_DIAGNOSTIC" >&2
+exit 1
+`
+			if err := os.WriteFile(filepath.Join(dir, "unshare"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			unavailable, err := checkNftRuleset("")
+			if unavailable != tc.unavailable || err == nil || !strings.Contains(err.Error(), tc.diagnostic) {
+				t.Fatalf("checkNftRuleset = (%v, %v), want namespace unavailable %v and diagnostic %q", unavailable, err, tc.unavailable, tc.diagnostic)
+			}
+		})
 	}
 }
