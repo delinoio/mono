@@ -48,7 +48,7 @@ func TestCreateSnapshotCommitRecovery(t *testing.T) {
 			fault := newCommitReplyFault(t, func(query string) bool {
 				return strings.HasPrefix(query, "INSERT INTO snapshots (snapshot_id, organization_id, source_sandbox_id,")
 			}, tc.early, tc.rollback)
-			fault.acknowledgeRollback = tc.acknowledged
+			fault.deliverReply = tc.acknowledged
 			budget := 8 * time.Second
 			if tc.blockRecovery {
 				budget = 2 * time.Second

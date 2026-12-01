@@ -33,17 +33,16 @@ import (
 // An early drop closes the API connection first and holds COMMIT until release,
 // so the original transaction keeps its locks after the API sees the error.
 type transactionCommitFault struct {
-	ctx                 context.Context
-	early               bool
-	rollback            bool
-	deliverReply        bool
-	acknowledgeRollback bool
-	matches             func(string) bool
-	triggered           atomic.Bool
-	intercepted         chan struct{}
-	outcome             chan string
-	gate                chan struct{}
-	release             func()
+	ctx          context.Context
+	early        bool
+	rollback     bool
+	deliverReply bool
+	matches      func(string) bool
+	triggered    atomic.Bool
+	intercepted  chan struct{}
+	outcome      chan string
+	gate         chan struct{}
+	release      func()
 }
 
 func newTransactionCommitFault(t *testing.T, early, rollback bool, matches func(string) bool) *transactionCommitFault {
@@ -111,45 +110,47 @@ func (f *transactionCommitFault) waitGate() bool {
 }
 
 func (f *transactionCommitFault) serve(client net.Conn, upstream *pgconn.Config) {
-	defer client.Close()
+	closeClient := closeCommitFaultConnOnCancel(f.ctx, client)
+	defer closeClient()
 	startup, err := postgresPacket(client, true)
 	// Suppress CancelRequest. Losing the application connection must not
 	// cancel the independent server connection that still owns the claim.
 	if err != nil || binary.BigEndian.Uint32(startup[4:8])>>16 != pgproto3.ProtocolVersion30>>16 {
 		return
 	}
-	server, err := dialCommitFaultUpstream(f.ctx, upstream)
+	server, closeServer, err := dialCommitFaultUpstream(f.ctx, upstream)
 	if err != nil {
 		return
 	}
-	var dropping atomic.Bool
+	deliverReply := f.deliverReply
+	var intercepting atomic.Bool
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		defer client.Close()
+		defer closeClient()
 		var outcome string
 		for {
 			pkt, err := postgresPacket(server, false)
 			if err != nil {
 				return
 			}
-			intercepted := dropping.Load()
+			intercepted := intercepting.Load()
 			if intercepted {
 				switch pkt[0] {
 				case 'C': // CommandComplete
 					outcome = string(bytes.TrimRight(pkt[5:], "\x00"))
 				case 'Z': // ReadyForQuery
 					f.outcome <- outcome
-					if !f.deliverReply {
+					if !deliverReply {
 						if !f.early {
 							f.waitGate()
 						}
 						return
 					}
-					dropping.Store(false)
+					intercepting.Store(false)
 				}
 			}
-			if !intercepted || f.deliverReply {
+			if !intercepted || deliverReply {
 				if _, err := client.Write(pkt); err != nil {
 					return
 				}
@@ -157,7 +158,8 @@ func (f *transactionCommitFault) serve(client net.Conn, upstream *pgconn.Config)
 		}
 	}()
 	defer func() {
-		_ = server.Close()
+		closeServer()
+		closeClient()
 		<-done
 	}()
 	if _, err := server.Write(startup); err != nil {
@@ -185,24 +187,21 @@ func (f *transactionCommitFault) serve(client net.Conn, upstream *pgconn.Config)
 		case 'Q': // Query
 			query := string(bytes.TrimRight(pkt[5:], "\x00"))
 			if claim && query == "commit" && f.triggered.CompareAndSwap(false, true) {
-				dropping.Store(true)
+				intercepting.Store(true)
 				close(f.intercepted)
 				if f.early {
-					_ = client.Close()
+					closeClient()
 					if !f.waitGate() {
 						return
 					}
 				}
 				if f.rollback {
 					pkt, _ = (&pgproto3.Query{String: "rollback"}).Encode(nil)
-					if f.acknowledgeRollback {
-						f.deliverReply = true
-					}
 				}
 				if _, err := server.Write(pkt); err != nil {
 					return
 				}
-				if !f.deliverReply {
+				if !deliverReply {
 					<-done
 					return
 				}
@@ -219,26 +218,38 @@ func (f *transactionCommitFault) serve(client net.Conn, upstream *pgconn.Config)
 	}
 }
 
+// Close the socket on fixture cancellation even when its handler is waiting
+// for I/O or for the other goroutine to return.
+func closeCommitFaultConnOnCancel(ctx context.Context, conn net.Conn) func() {
+	closeConn := sync.OnceFunc(func() { _ = conn.Close() })
+	stop := context.AfterFunc(ctx, closeConn)
+	return func() {
+		stop()
+		closeConn()
+	}
+}
+
 // dialCommitFaultUpstream establishes the transport before the proxy forwards
 // startup. The application-facing connection stays plaintext for inspection.
-func dialCommitFaultUpstream(ctx context.Context, upstream *pgconn.Config) (net.Conn, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+func dialCommitFaultUpstream(ctx context.Context, upstream *pgconn.Config) (net.Conn, func(), error) {
+	dialCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	network, address := pgconn.NetworkAddress(upstream.Host, upstream.Port)
-	conn, err := (&net.Dialer{}).DialContext(ctx, network, address)
+	conn, err := (&net.Dialer{}).DialContext(dialCtx, network, address)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	closeServer := closeCommitFaultConnOnCancel(ctx, conn)
 	if network == "unix" || upstream.TLSConfig == nil {
-		return conn, nil
+		return conn, closeServer, nil
 	}
 
-	server, err := negotiateCommitFaultTLS(ctx, conn, upstream)
+	server, err := negotiateCommitFaultTLS(dialCtx, conn, upstream)
 	if err != nil {
-		_ = conn.Close()
-		return nil, err
+		closeServer()
+		return nil, nil, err
 	}
-	return server, nil
+	return server, closeServer, nil
 }
 
 func negotiateCommitFaultTLS(ctx context.Context, conn net.Conn, upstream *pgconn.Config) (net.Conn, error) {
