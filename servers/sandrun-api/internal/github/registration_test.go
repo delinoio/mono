@@ -333,14 +333,19 @@ func TestRateLimitedRegistrationCleanup(t *testing.T) {
 		name    string
 		status  int
 		headers http.Header
+		message string
 		retry   bool
 		giveUp  bool
 	}{
 		{name: "primary limit", status: http.StatusForbidden, headers: http.Header{"X-Ratelimit-Remaining": {"0"}}, retry: true},
-		{name: "secondary limit", status: http.StatusForbidden, headers: http.Header{"Retry-After": {"60"}}, retry: true},
+		{name: "secondary limit header", status: http.StatusForbidden, headers: http.Header{"Retry-After": {"60"}}, retry: true},
+		{name: "secondary limit body", status: http.StatusForbidden, headers: http.Header{"X-Ratelimit-Remaining": {"1"}},
+			message: "You have exceeded a secondary rate limit. Please wait a few minutes before you try again.", retry: true},
 		{name: "429", status: http.StatusTooManyRequests, retry: true},
 		{name: "rejected token", status: http.StatusUnauthorized, retry: true},
 		{name: "forbidden", status: http.StatusForbidden, headers: http.Header{"X-Ratelimit-Remaining": {"1"}, "Retry-After": {"invalid"}}},
+		{name: "forbidden body", status: http.StatusForbidden, headers: http.Header{"X-Ratelimit-Remaining": {"1"}},
+			message: "Resource not accessible by integration"},
 		{name: "not found", status: http.StatusNotFound},
 		{name: "busy", status: http.StatusUnprocessableEntity},
 		{name: "give up", status: http.StatusForbidden, headers: http.Header{"X-Ratelimit-Remaining": {"0"}}, retry: true, giveUp: true},
@@ -363,6 +368,7 @@ func TestRateLimitedRegistrationCleanup(t *testing.T) {
 			w.gh.Update(func() {
 				w.gh.FailDelete = tc.status
 				w.gh.DeleteErrorHeaders = tc.headers
+				w.gh.DeleteErrorMessage = tc.message
 			})
 			// Prevent a warm replacement from obscuring sandbox counts.
 			w.os.Update(w.osOrg, func(o *ownsandfake.Org) {

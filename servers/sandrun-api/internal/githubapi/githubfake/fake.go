@@ -60,6 +60,8 @@ type Fake struct {
 	FailDelete int
 	// DeleteErrorHeaders supplies headers when FailDelete is set.
 	DeleteErrorHeaders http.Header
+	// DeleteErrorMessage supplies the JSON message when FailDelete is set.
+	DeleteErrorMessage string
 	// FailJIT makes generate-jitconfig answer this status once.
 	FailJIT int
 	// FailInstallationToken makes token issuance answer this status (0: normal).
@@ -503,7 +505,7 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 			for name, values := range f.DeleteErrorHeaders {
 				w.Header()[name] = values
 			}
-			writeJSON(w, f.FailDelete, map[string]string{"message": "failed"})
+			writeJSON(w, f.FailDelete, map[string]string{"message": cmp.Or(f.DeleteErrorMessage, "failed")})
 		case x == nil || !strings.EqualFold(x.Org, org):
 			writeJSON(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
 		case x.Busy:
