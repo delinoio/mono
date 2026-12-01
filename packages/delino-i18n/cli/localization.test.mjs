@@ -1193,6 +1193,137 @@ test("login reports a browser launch failure before the callback", async (t) => 
   await new ChatGPT({ directory }).run(() => {});
 });
 
+async function sendLoginCallback(link, issuedClientId) {
+  const authorization = new URL(link);
+  const callback = new URL(authorization.searchParams.get("redirect_uri"));
+  callback.searchParams.set("state", authorization.searchParams.get("state"));
+  callback.searchParams.set("code", "c");
+  if (issuedClientId) callback.searchParams.set("client_id", issuedClientId);
+  assert.equal((await fetch(callback)).status, 200);
+}
+
+test("login retry reuses the registration saved before a failed exchange", async (t) => {
+  const directory = await temporary(t);
+  const options = {
+    directory,
+    verify: async () => ({ sub: "subject" }),
+  };
+  let host;
+  const firstClient = new ChatGPT({
+    ...options,
+    fetcher: async () => new Response(null, { status: 503 }),
+  });
+  await assert.rejects(
+    firstClient.run((auth) =>
+      auth.login(undefined, {
+        browser: async (link) => {
+          const url = new URL(link);
+          assert.equal(
+            url.searchParams.get("client_id"),
+            "dynamic_agent_client",
+          );
+          host = url.searchParams.get("ext_agent_host_id");
+          await sendLoginCallback(link, "issued");
+        },
+        callbackTimeoutMs: 1000,
+      }),
+    ),
+    /HTTP 503/u,
+  );
+  const pending = JSON.parse(
+    await readFile(join(directory, "auth.json"), "utf8"),
+  );
+  assert.equal(pending.active, null);
+  const [id] = Object.keys(pending.profiles);
+  assert.deepEqual(pending.profiles, { [id]: { clientId: "issued" } });
+  const retryClient = new ChatGPT({
+    ...options,
+    fetcher: async (_url, { body }) => {
+      assert.equal(body.get("client_id"), "issued");
+      return Response.json({
+        access_token: "access",
+        id_token: "signed",
+        token_type: "Bearer",
+        expires_in: 3600,
+        scope: "chatgpt.tokens.use.direct",
+      });
+    },
+  });
+  await retryClient.run(async (auth) => {
+    await auth.login(undefined, {
+      browser: async (link) => {
+        const url = new URL(link);
+        assert.equal(url.searchParams.get("client_id"), "issued");
+        assert.equal(url.searchParams.get("ext_agent_host_id"), host);
+        await sendLoginCallback(link);
+      },
+      callbackTimeoutMs: 1000,
+    });
+    assert.equal(auth.state.active, id);
+    assert.deepEqual(Object.keys(auth.state.profiles), [id]);
+  });
+});
+
+test("login with multiple pending registrations requires a profile choice", async (t) => {
+  const client = new ChatGPT({
+    directory: await temporary(t),
+    fetcher: async () =>
+      Response.json({
+        access_token: "access",
+        id_token: "signed",
+        token_type: "Bearer",
+        expires_in: 3600,
+        scope: "chatgpt.tokens.use.direct",
+      }),
+    verify: async () => ({ sub: "subject" }),
+  });
+  await client.run(async (auth) => {
+    auth.state.profiles = {
+      first: { clientId: "issued-first" },
+      second: { clientId: "issued-second" },
+    };
+    const browser = t.mock.fn();
+    await assert.rejects(
+      auth.login(undefined, { browser, callbackTimeoutMs: 1000 }),
+      /i18n:profiles.*i18n:login <profile-id>/u,
+    );
+    assert.equal(browser.mock.callCount(), 0);
+    const openSecond = async (link) => {
+      assert.equal(
+        new URL(link).searchParams.get("client_id"),
+        "issued-second",
+      );
+      await sendLoginCallback(link);
+    };
+    await auth.login("second", {
+      browser: openSecond,
+      callbackTimeoutMs: 1000,
+    });
+    assert.equal(auth.state.active, "second");
+    await auth.login(undefined, {
+      browser: openSecond,
+      callbackTimeoutMs: 1000,
+    });
+    assert.equal(auth.state.active, "second");
+    await auth.login("--new", {
+      browser: async (link) => {
+        assert.equal(
+          new URL(link).searchParams.get("client_id"),
+          "dynamic_agent_client",
+        );
+        await sendLoginCallback(link, "issued-new");
+      },
+      callbackTimeoutMs: 1000,
+    });
+    assert.deepEqual(Object.keys(auth.state.profiles), [
+      "first",
+      "second",
+      auth.state.active,
+    ]);
+    assert.equal(auth.state.profiles[auth.state.active].clientId, "issued-new");
+  });
+});
+
 test("token validation rejects missing identity, wrong account and identity-only permission", async (t) => {
   const client = new ChatGPT({
     directory: await temporary(t),

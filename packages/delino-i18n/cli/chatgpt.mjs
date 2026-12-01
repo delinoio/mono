@@ -303,13 +303,26 @@ export class ChatGPT {
   }
 
   async login(profileId, { browser = openBrowser, callbackTimeoutMs } = {}) {
-    const id =
-      profileId === "--new"
-        ? randomUUID()
-        : (profileId ?? this.state.active ?? randomUUID());
-    if (profileId && profileId !== "--new" && !this.state.profiles[id])
+    const { active, profiles } = this.state;
+    if (
+      profileId != null &&
+      profileId !== "--new" &&
+      !Object.hasOwn(profiles, profileId)
+    )
       throw new Error("Unknown ChatGPT profile.");
-    const profile = this.state.profiles[id] ?? {};
+
+    let id = profileId === "--new" ? randomUUID() : (profileId ?? active);
+    if (id == null) {
+      const pending = Object.keys(profiles).filter(
+        (key) => profiles[key].clientId && !profiles[key].subject,
+      );
+      if (pending.length > 1)
+        throw new Error(
+          "Multiple ChatGPT registrations are pending. Run pnpm i18n:profiles to list them, then run pnpm i18n:login <profile-id> to select one or pnpm i18n:login --new to register again.",
+        );
+      id = pending[0] ?? randomUUID();
+    }
+    const profile = profiles[id] ?? {};
     const random = () => randomBytes(32).toString("base64url");
     const transaction = {
       state: random(),

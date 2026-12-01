@@ -50,7 +50,7 @@ The package installs the `delino-i18n` bin. Apps call it from package scripts; a
 
 - `delino-i18n check`: validates catalog keys, document coverage, protected syntax and source fingerprints of the app in the current directory. It needs no network access and no credentials, and it never writes.
 - `delino-i18n translate [lang]`: generates missing, invalid or source-changed translations of the app in the current directory, for all target languages or for `lang`. If the selected targets are current, the command exits with code 0 and does not authenticate or call the provider. `DELINO_TRANSLATION_MODEL` selects a model slug from the account catalog; otherwise the first listed model is used.
-- `delino-i18n login [profile-id|--new]`: continues with ChatGPT in the system browser and authorizes ChatGPT plan usage. `--new` adds a separate registration; a profile ID reauthorizes and selects that registration.
+- `delino-i18n login [profile-id|--new]`: continues with ChatGPT in the system browser and authorizes ChatGPT plan usage. `--new` adds a separate registration. A profile ID reauthorizes and selects that registration. Without an argument, the tool uses the active profile or, if there is no active profile, reuses a single pending registration. If several registrations are pending, run `delino-i18n profiles` to find the ID to select.
 - `delino-i18n logout`: revokes the refresh token, clears the local credentials and keeps the host and registration identifiers.
 - `delino-i18n models`: lists the models available to the account.
 - `delino-i18n profiles`: lists the saved registrations and marks the active one.
