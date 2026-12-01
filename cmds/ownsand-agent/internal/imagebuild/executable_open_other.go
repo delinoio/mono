@@ -6,6 +6,6 @@ package imagebuild
 
 import "os"
 
-func openMachO(path string) (*os.File, error) {
+func openExecutableFile(path string) (*os.File, error) {
 	return os.Open(path)
 }

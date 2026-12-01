@@ -17,7 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func TestImageBuildRejectsMacOSHelperFIFO(t *testing.T) {
+func TestImageBuildRejectsHelperFIFO(t *testing.T) {
 	if len(os.Args) > 2 && os.Args[2] == "--" {
 		clearAgentEnv(t)
 		os.Exit(run(os.Args[3:], nil, os.Stdout, os.Stderr))
@@ -47,32 +47,43 @@ func TestImageBuildRejectsMacOSHelperFIFO(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, path := range []string{fifo, link} {
-		for _, state := range []string{absent, existing} {
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestImageBuildRejectsMacOSHelperFIFO$", "--",
-				"image", "build", "--os", "macos", "--guest-binary", path, "--state-dir", state, "--no-color")
-			out, err := cmd.CombinedOutput()
-			cancel()
-			exit, ok := errors.AsType[*exec.ExitError](err)
-			if !ok || exit.ExitCode() != exitUsage || !strings.Contains(string(out), path) ||
-				!strings.Contains(string(out), "a regular executable file is required") {
-				t.Fatalf("helper %s, state %s: got %v and %q, want exit %d and a regular-file diagnostic", path, state, err, out, exitUsage)
+	for _, target := range []struct {
+		name string
+		args []string
+	}{
+		{name: "macos", args: []string{"--os", "macos"}},
+		{name: "windows", args: []string{"--os", "windows", "--iso", "placeholder.iso"}},
+	} {
+		t.Run(target.name, func(t *testing.T) {
+			for _, path := range []string{fifo, link} {
+				for _, state := range []string{absent, existing} {
+					ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+					args := []string{"-test.run=^TestImageBuildRejectsHelperFIFO$", "--",
+						"image", "build", "--guest-binary", path, "--state-dir", state, "--no-color"}
+					cmd := exec.CommandContext(ctx, os.Args[0], append(args, target.args...)...)
+					out, err := cmd.CombinedOutput()
+					cancel()
+					exit, ok := errors.AsType[*exec.ExitError](err)
+					if !ok || exit.ExitCode() != exitUsage || !strings.Contains(string(out), path) ||
+						!strings.Contains(string(out), "a regular executable file is required") {
+						t.Fatalf("helper %s, state %s: got %v and %q, want exit %d and a regular-file diagnostic", path, state, err, out, exitUsage)
+					}
+					if _, err := os.Lstat(absent); !os.IsNotExist(err) {
+						t.Fatalf("absent state path changed: %v", err)
+					}
+					info, err := os.Stat(existing)
+					if err != nil || info.Mode().Perm() != 0o755 {
+						t.Fatalf("state permissions changed: %v, %v", info, err)
+					}
+					entries, err := os.ReadDir(existing)
+					if err != nil || len(entries) != 1 || entries[0].Name() != "sentinel" {
+						t.Fatalf("state entries changed: %v, %v", entries, err)
+					}
+					if data, err := os.ReadFile(sentinel); err != nil || string(data) != "keep" {
+						t.Fatalf("state sentinel changed: %q, %v", data, err)
+					}
+				}
 			}
-			if _, err := os.Lstat(absent); !os.IsNotExist(err) {
-				t.Fatalf("absent state path changed: %v", err)
-			}
-			info, err := os.Stat(existing)
-			if err != nil || info.Mode().Perm() != 0o755 {
-				t.Fatalf("state permissions changed: %v, %v", info, err)
-			}
-			entries, err := os.ReadDir(existing)
-			if err != nil || len(entries) != 1 || entries[0].Name() != "sentinel" {
-				t.Fatalf("state entries changed: %v, %v", entries, err)
-			}
-			if data, err := os.ReadFile(sentinel); err != nil || string(data) != "keep" {
-				t.Fatalf("state sentinel changed: %q, %v", data, err)
-			}
-		}
+		})
 	}
 }
