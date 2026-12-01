@@ -112,10 +112,17 @@ nap() {
 # Status read. `$1` is the project and `$2` the deployment ID.
 pages_status() {
   local project="$1" id="$2"
+  # Require one JSON value and three status tokens. jq -e counts a missing
+  # result as a failed read so poll can retry it.
   curl -fsS --retry 3 \
     -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
     "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$project/deployments/$id" \
-    | jq -r '.result | "\(.environment) \(.latest_stage.name) \(.latest_stage.status)"'
+    | jq -ers '
+        select(length == 1) | .[0].result
+        | [.environment, .latest_stage.name, .latest_stage.status]
+        | select(all(.[]; type == "string" and test("\\A[^[:space:][:cntrl:]]+\\z")))
+        | join(" ")
+      '
 }
 
 # A preview deployment never updates production, for example when the
