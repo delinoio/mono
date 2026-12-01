@@ -45,6 +45,104 @@ const pagedInvitations = test.extend<{
   },
 });
 
+async function refreshInvitations(mode: "hold" | "defer" | "restore") {
+  sessionStorage.setItem("ownsand-e2e-invitation-revoke-refresh", mode);
+  if (mode === "defer") {
+    sessionStorage.setItem("ownsand-e2e-page-error", "hold");
+  }
+  // Make the cached list stale for the normal tab-visibility refresh.
+  const now = Date.now;
+  Date.now = () => now() + 11_000;
+  try {
+    window.dispatchEvent(new Event("visibilitychange"));
+    await Promise.resolve();
+  } finally {
+    Date.now = now;
+  }
+  return null;
+}
+
+describe("invitation revocation after a list refresh", () => {
+  pagedInvitations(
+    "dismisses the confirmation and restores focus when the target disappears",
+    async ({ app, browser, screen, invitations }) => {
+      await invitations.open({ "extra-invitations": "0" });
+      const action = screen.getByRole(
+        "button",
+        "Revoke Member invitation osi_7f3a",
+      );
+      const dialog = screen.getByRole(
+        "alertdialog",
+        "Revoke invitation osi_7f3a…?",
+      );
+      await action.tap();
+
+      await browser.evaluate(refreshInvitations, "hold");
+      await expect
+        .poll(() => invitations.value("invitation-revoke-refresh"))
+        .toBe("held");
+      await expect(dialog).toBeVisible();
+      await app.screenshot("revoke-confirmation-during-refresh");
+
+      await browser.evaluate(() => {
+        const key = "ownsand-e2e-invitation-revoke-refresh";
+        sessionStorage.setItem(key, "missing");
+        window.dispatchEvent(new Event(`${key}-release`));
+        return null;
+      });
+
+      await expect(dialog).toBeHidden();
+      await expect(action).toBeHidden();
+      await expect(
+        screen.getByRole("heading", "Members", { exact: true }),
+      ).toBeFocused();
+      expect(await invitations.value("revoked-invitation")).toEqual("");
+      await app.screenshot("revoke-confirmation-dismissed");
+
+      await browser.evaluate(refreshInvitations, "restore");
+      await expect(action).toBeVisible();
+      await expect(dialog).toBeHidden();
+    },
+  );
+
+  pagedInvitations(
+    "keeps the confirmation usable when an active continuation fails",
+    async ({ app, browser, screen, invitations }) => {
+      await invitations.open({ "extra-invitations": "0" });
+      const action = screen.getByRole(
+        "button",
+        "Revoke Member invitation osi_7f3a",
+      );
+      const dialog = screen.getByRole(
+        "alertdialog",
+        "Revoke invitation osi_7f3a…?",
+      );
+      await action.tap();
+      await browser.evaluate(refreshInvitations, "defer");
+
+      await expect(
+        screen.getByText("Loading more pending invitations"),
+      ).toBeVisible();
+      await expect(dialog).toBeVisible();
+      await browser.evaluate((code) => {
+        sessionStorage.setItem("ownsand-e2e-page-error", String(code));
+        window.dispatchEvent(new Event("ownsand-e2e-release-page"));
+        return null;
+      }, Code.Internal);
+
+      await expect(screen.getByText(INCOMPLETE)).toBeVisible();
+      await expect(dialog).toBeVisible();
+      await app.screenshot("revoke-confirmation-after-continuation-failure");
+
+      await dialog.getByRole("button", "Revoke invitation").tap();
+      await expect(dialog).toBeHidden();
+      const sent = JSON.parse(await invitations.value("revoked-invitation"));
+      expect(sent.organizationId).toEqual(ACME);
+      expect(sent.invitationId).toMatch(/^[0-9a-f-]{36}$/);
+    },
+  );
+});
+
 describe("pending invitation pagination", () => {
   pagedInvitations(
     "can revoke an invitation created on page two after dismissing its form",

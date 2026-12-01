@@ -5,6 +5,8 @@ import {
   useTransport,
 } from "@connectrpc/connect-query";
 import {
+  type InfiniteData,
+  type QueryState,
   useInfiniteQuery,
   useMutationState,
   useQueryClient,
@@ -15,6 +17,7 @@ import { toast } from "delino-ui/toast";
 import { InvitationState, Role } from "@delino/ownsand-protos/v1/common_pb";
 import {
   type Invitation,
+  type ListInvitationsResponse,
   type Member,
   MemberService,
   type UpdateMemberRoleRequest,
@@ -319,6 +322,25 @@ export function MembersPage() {
   );
 }
 
+type InvitationListData = InfiniteData<ListInvitationsResponse>;
+
+function pendingInvitations(data: InvitationListData | undefined) {
+  return uniqueRows(
+    data?.pages.map((page) => page.invitations) ?? [],
+    (invitation) => invitation.invitationId,
+  ).filter((invitation) => invitation.state === InvitationState.PENDING);
+}
+
+function isCompleteInvitationList(
+  list: Pick<QueryState<InvitationListData>, "status" | "fetchStatus" | "data">,
+): boolean {
+  return (
+    list.status === "success" &&
+    list.fetchStatus === "idle" &&
+    list.data?.pages.at(-1)?.nextPageToken === ""
+  );
+}
+
 function Invitations() {
   const { organizationId } = useOrg();
   const i18n = useI18n();
@@ -335,19 +357,13 @@ function Invitations() {
         ...FOLLOW_ALL_PAGES_OPTIONS,
       },
     );
+  const options = listOptions(organizationId);
   const list = useInfiniteQuery({
-    ...listOptions(organizationId),
+    ...options,
     ...FOLLOW_ALL_PAGES_OPTIONS,
   });
   const pages = useFollowAllPages(list);
-  const pending = useMemo(
-    () =>
-      uniqueRows(
-        list.data?.pages.map((page) => page.invitations) ?? [],
-        (invitation) => invitation.invitationId,
-      ).filter((invitation) => invitation.state === InvitationState.PENDING),
-    [list.data],
-  );
+  const pending = useMemo(() => pendingInvitations(list.data), [list.data]);
   const collisions = useMemo(
     () => repeatedLabels(pending.map((invitation) => invitation.secretPrefix)),
     [pending],
@@ -375,7 +391,14 @@ function Invitations() {
     revoking && collisions.has(revoking.secretPrefix)
       ? ` (${revoking.invitationId})`
       : "";
-  if (isTerminalError(pages.error) && revoking !== undefined) {
+  if (
+    revoking !== undefined &&
+    (isTerminalError(pages.error) ||
+      (isCompleteInvitationList(list) &&
+        !pending.some(
+          ({ invitationId }) => invitationId === revoking.invitationId,
+        )))
+  ) {
     setRevoking(undefined);
   }
 
@@ -467,7 +490,22 @@ function Invitations() {
         description={t("invitations.revokeDialog.description")}
         confirmLabel={t("invitations.revokeDialog.confirm")}
         onConfirm={async () => {
-          if (!revoking) return;
+          if (!revoking) return false;
+          // A list response can update the cache before this handler re-renders.
+          const current = queryClient.getQueryState<InvitationListData>(
+            options.queryKey,
+          );
+          if (
+            isTerminalError(current?.error) ||
+            (current !== undefined &&
+              isCompleteInvitationList(current) &&
+              !pendingInvitations(current.data).some(
+                ({ invitationId }) => invitationId === revoking.invitationId,
+              ))
+          ) {
+            setRevoking(undefined);
+            return false;
+          }
           await revoke.mutateAsync({
             organizationId,
             invitationId: revoking.invitationId,

@@ -1673,6 +1673,40 @@ export function createMockTransport(): Transport {
         throw new ConnectError("Synthetic first page failure", Code.Internal);
       }
 
+      const invitationRefresh = "ownsand-e2e-invitation-revoke-refresh";
+      if (
+        pageInvitations &&
+        sessionStorage.getItem(invitationRefresh) === "hold"
+      ) {
+        await holdRequest(invitationRefresh);
+      }
+      const invitationResult = pageInvitations
+        ? sessionStorage.getItem(invitationRefresh)
+        : null;
+      if (invitationResult === "missing" || invitationResult === "defer") {
+        const response = await base.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          { ...request, pageToken: "" },
+          contextValues,
+        );
+        const { invitations } = response.message as ListInvitationsResponse;
+        return {
+          ...response,
+          message: {
+            ...response.message,
+            invitations: invitations.filter(
+              ({ secretPrefix }) =>
+                (secretPrefix === "osi_7f3a") === (token !== ""),
+            ),
+            nextPageToken:
+              invitationResult === "defer" && token === "" ? CONTINUATION : "",
+          },
+        };
+      }
+
       if (pagination === undefined) {
         const response = await base.unary(
           method,
