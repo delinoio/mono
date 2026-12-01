@@ -148,6 +148,85 @@ function countStatusReads() {
   return Number(sessionStorage.getItem("ownsand-e2e-link-status-reads"));
 }
 
+async function refreshBillingRole(role: "admin" | "owner") {
+  sessionStorage.setItem("ownsand-e2e-billing-role", role);
+  const now = Date.now;
+  // Make the organization query stale without remounting Settings.
+  Date.now = () => now() + 11_000;
+  try {
+    window.dispatchEvent(new Event("visibilitychange"));
+    await Promise.resolve();
+  } finally {
+    Date.now = now;
+  }
+  return true;
+}
+
+describe("billing dialogs after ownership changes", () => {
+  for (const action of ["link", "unlink"] as const) {
+    test(`discards the ${action} dialog when the owner becomes an admin`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await browser.evaluate(enableBillingLinkFixture);
+      const settings = `/orgs/${MOCK_IDS.acme}/settings`;
+      await app.open(settings);
+      const billing = screen.getByRole("region", "Billing", { exact: true });
+      const isLink = action === "link";
+      const opener = billing.getByRole(
+        "button",
+        isLink ? settingsLink : "Unlink billing account",
+      );
+      const dialog = isLink
+        ? screen.getByRole("dialog", settingsLink)
+        : screen.getByRole("alertdialog", "Unlink Research lab credits?");
+      const first = dialog.getByRole("radio", "Acme Robotics billing · Owner");
+      if (!isLink) {
+        await browser.evaluate(refreshBillingLinkStatus, "link");
+        await expect(billing.getByText("Research lab credits")).toBeVisible();
+      }
+      await opener.tap();
+      await expect(dialog).toBeVisible();
+      if (isLink) {
+        await first.tap();
+        await expect(first).toHaveAttribute("aria-checked", "true");
+      }
+
+      await browser.evaluate(refreshBillingRole, "admin");
+      await expect(opener).toBeHidden();
+      await expect(dialog).toBeHidden();
+      await expect(billing).toBeVisible();
+      await expect(browser).toHaveURL(settings);
+      await app.screenshot(`billing-${action}-dismissed-on-demotion`);
+
+      await browser.evaluate(refreshBillingRole, "owner");
+      await expect(screen.getByText("· Owner", { exact: true })).toBeVisible();
+      await expect(dialog).toBeHidden();
+      await expect(opener).toBeVisible();
+      expect(await browser.evaluate(readLinkRequests)).toEqual([]);
+      expect(await browser.evaluate(readUnlinkRequests)).toEqual([]);
+
+      await opener.tap();
+      await expect(dialog).toBeVisible();
+      if (isLink) {
+        await expect(first).toBeFocused();
+        await expect(first).toHaveAttribute("aria-checked", "false");
+      } else {
+        await expect(dialog.getByRole("button", "Cancel")).toBeFocused();
+        await dialog.getByRole("button", "Unlink billing account").tap();
+        await expect(dialog).toBeHidden();
+        expect(await browser.evaluate(readUnlinkRequests)).toEqual([
+          MOCK_IDS.labBillingAccount,
+        ]);
+      }
+      await app.screenshot(`billing-${action}-after-ownership-restored`);
+    });
+  }
+});
+
 describe("billing Link dialog status refresh", () => {
   test("closes on an external link and starts a fresh form after unlink", async ({
     app,

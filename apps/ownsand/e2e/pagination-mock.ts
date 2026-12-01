@@ -219,6 +219,23 @@ function billingLinkRefreshTransport(relink: boolean): Transport {
         );
         return response;
       }
+      if (method.name === "GetOrganization") {
+        const response = await base.unary(method, ...args);
+        const { organization } = response.message as GetOrganizationResponse;
+        if (
+          organization?.organizationId === organizationId &&
+          sessionStorage.getItem("ownsand-e2e-billing-role") === "admin"
+        ) {
+          return {
+            ...response,
+            message: {
+              ...response.message,
+              organization: { ...organization, callerRole: Role.ADMIN },
+            },
+          };
+        }
+        return response;
+      }
       if (method.name === "UnlinkBillingAccount") {
         recordToken(
           "ownsand-e2e-unlink-requests",

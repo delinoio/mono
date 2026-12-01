@@ -167,8 +167,8 @@ export function BillingSection() {
   }>();
   const owner = can(role, Permission.ManageBillingLink);
   const statusUsable = hasUsableBillingStatus(status);
-  const linkOpen = statusUsable && linking && linked !== true;
-  const unlinkOpen = statusUsable && unlinkTarget !== undefined;
+  const linkOpen = owner && statusUsable && linking && linked !== true;
+  const unlinkOpen = owner && statusUsable && unlinkTarget !== undefined;
   // The cache can report a terminal error before the dialog has rerendered.
   const canSubmit = () =>
     hasUsableBillingStatus(queryClient.getQueryState(statusOptions.queryKey));
