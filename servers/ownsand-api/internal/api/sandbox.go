@@ -25,6 +25,7 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/lease"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/scheduler"
 )
 
@@ -974,6 +975,8 @@ const callerPauseFinishTimeout = 5 * time.Second
 var errSandboxCommandUnconfirmed = errors.New("the agent did not confirm the sandbox command")
 
 type pauseOrResumeHooks struct {
+	// billingPeriod guards dispatch for a scheduled billing pass.
+	billingPeriod *lease.Period
 	// beforeSend rechecks billing eligibility. errBillingStale drops obsolete
 	// work and passes through to the worker.
 	beforeSend func() error
@@ -1018,7 +1021,7 @@ func (s *Service) pauseOrResumeSandbox(ctx context.Context, orgID, sandboxID str
 	wait := s.Hub.Commands.Register(cmd.CommandId)
 	defer s.Hub.Commands.Cancel(cmd.CommandId)
 	send := func() error {
-		if _, err := s.sendCommand(ctx, conn, info, cmd); err != nil {
+		if _, err := s.sendBillingCommand(ctx, conn, hooks.billingPeriod, info, cmd); err != nil {
 			return errUnavailable("the agent channel closed")
 		}
 		return nil
