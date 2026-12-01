@@ -18,7 +18,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -779,29 +778,9 @@ func TestHelperStoppedObservesRealHelper(t *testing.T) {
 	}
 }
 
-// countingObserver returns an observer that reports the helper as not
-// stopped for the first falseCalls calls and then delegates to the real
-// observation, and a function that returns the number of calls. onFalse runs
-// before each call that reports not stopped.
-func countingObserver(falseCalls int, onFalse func(ctx context.Context, call int)) (func(context.Context, int) (bool, error), func() int) {
-	var calls atomic.Int32
-	observe := func(ctx context.Context, pid int) (bool, error) {
-		n := int(calls.Add(1))
-		if n <= falseCalls {
-			if onFalse != nil {
-				onFalse(ctx, n)
-			}
-			return false, nil
-		}
-		return processStopped(ctx, pid)
-	}
-	return observe, func() int { return int(calls.Load()) }
-}
-
-// TestPauseEnumeratesOnlyAfterHelperIsObservedStopped checks that Pause does
-// not stop the exec workers before it observes the helper stopped: while the
-// observation still reports a running helper, the worker keeps running, and
-// the worker stops only after the observation succeeded.
+// TestPauseEnumeratesOnlyAfterHelperIsObservedStopped checks that the workers
+// keep running during pending helper observations and that Pause lists them
+// only after the observer confirms the helper has stopped.
 func TestPauseEnumeratesOnlyAfterHelperIsObservedStopped(t *testing.T) {
 	rt := newRuntime(t)
 	m := createSandbox(t, rt)
@@ -810,26 +789,57 @@ func TestPauseEnumeratesOnlyAfterHelperIsObservedStopped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	observe, calls := countingObserver(3, func(ctx context.Context, call int) {
-		for _, pid := range []int{shell, sleeper} {
-			state, err := processState(ctx, pid)
-			if err != nil {
-				t.Errorf("worker %d before the helper was observed stopped (call %d): probe failed: %v", pid, call, err)
-			} else if strings.HasPrefix(state, "T") {
-				t.Errorf("worker %d stopped (state %q) before the helper was observed stopped (call %d)", pid, state, call)
+	const pendingObservations = 4
+	var observations, firstStoppedAt int
+	observe := func(ctx context.Context, pid int) (bool, error) {
+		observations++
+		var stopped bool
+		var err error
+		if observations > pendingObservations {
+			stopped, err = processStopped(ctx, pid)
+			if stopped && err == nil {
+				if firstStoppedAt == 0 {
+					firstStoppedAt = observations
+				}
+				return true, nil
 			}
 		}
-	})
+		for _, workerPID := range []int{shell, sleeper} {
+			state, err := processState(ctx, workerPID)
+			if err != nil {
+				t.Errorf("worker %d before the helper was observed stopped (call %d): probe failed: %v", workerPID, observations, err)
+			} else if strings.HasPrefix(state, "T") {
+				t.Errorf("worker %d stopped (state %q) before the helper was observed stopped (call %d)", workerPID, state, observations)
+			}
+		}
+		return stopped, err
+	}
 	useStopSeams(t, h, observe, 0)
+	var listedWorkers bool
+	h.listProcesses = func(ctx context.Context) ([]process, error) {
+		listedWorkers = true
+		if firstStoppedAt == 0 {
+			t.Errorf("worker enumeration started before helper stop confirmation (after %d observations)", observations)
+		}
+		return listProcesses(ctx)
+	}
+	t.Cleanup(func() { h.listProcesses = nil })
 	if err := rt.Pause(context.Background(), m); err != nil {
 		t.Fatal(err)
 	}
-	if got := calls(); got != 4 {
-		t.Errorf("observations of the helper = %d; want 4 (three not stopped, one stopped)", got)
+	if observations < pendingObservations+1 {
+		t.Errorf("observations of the helper = %d; want at least %d", observations, pendingObservations+1)
+	}
+	if firstStoppedAt == 0 {
+		t.Error("Pause returned without observing the helper stop")
+	}
+	if !listedWorkers {
+		t.Error("Pause returned without enumerating workers")
 	}
 	for _, pid := range []int{h.helper.pid, shell, sleeper} {
 		waitState(t, "process after Pause", pid, "T")
 	}
+	h.listProcesses = nil
 	useStopSeams(t, h, nil, 0)
 	if err := rt.Resume(context.Background(), m); err != nil {
 		t.Fatal(err)
