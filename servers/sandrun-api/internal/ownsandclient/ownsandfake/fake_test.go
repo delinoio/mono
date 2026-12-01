@@ -149,22 +149,65 @@ func TestReadFileCountsBytesAcceptedBeforeWriterError(t *testing.T) {
 	}
 }
 
-func TestActiveWritePathBinding(t *testing.T) {
+func TestReadBindingSalt(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const org, key, path = "org", "key", "/work/fixture.txt"
+	const original = "0123456789abcdef0123456789abcdef"
+	fake := ownsandfake.New()
+	fake.AddOrg(org, key)
+	client, err := fake.New(org, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb, err := client.CreateSandbox(ctx, &ownsandv1.CreateSandboxRequest{IdempotencyKey: "sandbox"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sandboxID := sb.GetSandboxId()
+	fake.SetFile(org, sandboxID, path, []byte("abc"))
+	p := ownsand.FileReadParams{ReadID: api.NewID(), Path: path, BindingSalt: []byte(original)}
+	if _, err := client.ReadFile(ctx, sandboxID, p, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	fake.SetFile(org, sandboxID, path, []byte("newer"))
+
+	p.Offset = 1
+	p.BindingSalt[0] = 'x' // The read record must own its binding.
+	var buf bytes.Buffer
+	_, err = client.ReadFile(ctx, sandboxID, p, &buf)
+	var wireErr *connect.Error
+	if !errors.As(err, &wireErr) || !connect.IsWireError(wireErr) ||
+		wireErr.Code() != connect.CodePermissionDenied ||
+		wireErr.Message() != "request does not match the recorded operation" || buf.Len() != 0 {
+		t.Fatalf("read with changed salt returned %q, %v", buf.String(), err)
+	}
+	p.BindingSalt = []byte(original)
+	size, err := client.ReadFile(ctx, sandboxID, p, &buf)
+	if err != nil || size != 3 || buf.String() != "bc" {
+		t.Fatalf("read with original salt returned %d, %q, %v", size, buf.String(), err)
+	}
+}
+
+func TestActiveWriteBinding(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
 		name   string
 		finish bool
+		salt   bool
 	}{
-		{name: "chunk"},
-		{name: "finish", finish: true},
+		{name: "chunk path"},
+		{name: "finish path", finish: true},
+		{name: "chunk salt", salt: true},
+		{name: "finish salt", finish: true, salt: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			const org, key = "org", "key"
 			const original, other = "/fixture/original.txt", "/fixture/other.txt"
-			salt := []byte("0123456789abcdef0123456789abcdef")
+			const salt = "0123456789abcdef0123456789abcdef"
 			fake := ownsandfake.New()
 			fake.AddOrg(org, key)
 			client, err := fake.New(org, key)
@@ -176,9 +219,9 @@ func TestActiveWritePathBinding(t *testing.T) {
 				t.Fatal(err)
 			}
 			sandboxID := sb.GetSandboxId()
-			open := func(id, path string) ownsandclient.FileWrite {
+			open := func(id, path string, bindingSalt []byte) ownsandclient.FileWrite {
 				t.Helper()
-				w, err := client.OpenFileWrite(sandboxID, ownsand.FileWriteParams{WriteID: id, Path: path, BindingSalt: salt})
+				w, err := client.OpenFileWrite(sandboxID, ownsand.FileWriteParams{WriteID: id, Path: path, BindingSalt: bindingSalt})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -193,12 +236,19 @@ func TestActiveWritePathBinding(t *testing.T) {
 			}
 
 			id := api.NewID()
-			if _, err := open(id, original).WriteChunk(ctx, 0, []byte("a")); err != nil {
+			bindingSalt := []byte(salt)
+			initial := open(id, original, bindingSalt)
+			if _, err := initial.WriteChunk(ctx, 0, []byte("a")); err != nil {
 				t.Fatal(err)
 			}
 			fake.SetFile(org, sandboxID, other, []byte("existing"))
 
-			changed := open(id, other)
+			changedPath := other
+			if tc.salt {
+				bindingSalt[0] = 'x'
+				changedPath = original
+			}
+			changed := open(id, changedPath, bindingSalt)
 			var res *ownsandv1.WriteFileResponse
 			if tc.finish {
 				res, err = changed.Finish(ctx, 1, []byte("x"), 2, 0o600)
@@ -206,11 +256,11 @@ func TestActiveWritePathBinding(t *testing.T) {
 				res, err = changed.WriteChunk(ctx, 1, []byte("x"))
 			}
 			if res != nil {
-				t.Fatalf("changed path returned an acknowledgment: %v", res)
+				t.Fatalf("changed binding returned an acknowledgment: %v", res)
 			}
 			var dpErr *ownsand.DataPathError
 			if !errors.As(err, &dpErr) || dpErr.Operation != "write-file" || dpErr.OperationID != id || dpErr.OutcomeUnknown {
-				t.Fatalf("changed path error = %v, want a write-file data path error for %s with a known outcome", err, id)
+				t.Fatalf("changed binding error = %v, want a write-file data path error for %s with a known outcome", err, id)
 			}
 			var wireErr *connect.Error
 			if !errors.As(dpErr.Err, &wireErr) || !connect.IsWireError(wireErr) ||
@@ -223,18 +273,109 @@ func TestActiveWritePathBinding(t *testing.T) {
 			}
 			checkFile(other, "existing")
 
-			res, err = open(id, original).Finish(ctx, 1, []byte("b"), 2, 0o600)
+			res, err = open(id, original, []byte(salt)).Finish(ctx, 1, []byte("b"), 2, 0o600)
 			if err != nil || !res.GetFinished() || res.GetSizeBytes() != 2 {
-				t.Fatalf("finish with original path = %v, %v, want a finished 2-byte write", res, err)
+				t.Fatalf("finish with original binding = %v, %v, want a finished 2-byte write", res, err)
 			}
 			checkFile(original, "ab")
 
-			res, err = open(api.NewID(), other).Finish(ctx, 0, []byte("new"), 3, 0o600)
+			res, err = open(api.NewID(), other, []byte(salt)).Finish(ctx, 0, []byte("new"), 3, 0o600)
 			if err != nil || !res.GetFinished() || res.GetSizeBytes() != 3 {
 				t.Fatalf("finish with new ID = %v, %v, want a finished 3-byte write", res, err)
 			}
 			checkFile(other, "new")
 		})
+	}
+}
+
+func TestFileWriteFinishValidatesBeforeHook(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const org, key, path = "org", "key", "/work/fixture.txt"
+	fake := ownsandfake.New()
+	fake.AddOrg(org, key)
+	client, err := fake.New(org, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb, err := client.CreateSandbox(ctx, &ownsandv1.CreateSandboxRequest{IdempotencyKey: "sandbox"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sandboxID := sb.GetSandboxId()
+	hooks := 0
+	fake.Update(org, func(o *ownsandfake.Org) {
+		o.OnFileWriteFinish = func(ctx context.Context, _ ownsand.FileWriteParams) error {
+			hooks++
+			// The hook can call back into the fake without holding its lock.
+			_, err := client.GetSandbox(ctx, sandboxID)
+			return err
+		}
+	})
+	for _, tc := range []struct {
+		name, org, key, sandboxID string
+		code                      connect.Code
+		message                   string
+	}{
+		{"missing org", "absent", key, sandboxID, connect.CodeNotFound, "organization not found"},
+		{"unknown key", org, "unknown", sandboxID, connect.CodeUnauthenticated, "invalid API key"},
+		{"missing sandbox", org, key, "absent", connect.CodeNotFound, "sandbox not found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			invalid, err := fake.New(tc.org, tc.key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write, err := invalid.OpenFileWrite(tc.sandboxID, ownsand.FileWriteParams{WriteID: api.NewID(), Path: path})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, call := range []func() (*ownsandv1.WriteFileResponse, error){
+				func() (*ownsandv1.WriteFileResponse, error) { return write.WriteChunk(ctx, 0, []byte("a")) },
+				func() (*ownsandv1.WriteFileResponse, error) { return write.Finish(ctx, 0, []byte("a"), 1, 0o600) },
+			} {
+				res, err := call()
+				var wireErr *connect.Error
+				if res != nil || !errors.As(err, &wireErr) || !connect.IsWireError(wireErr) ||
+					wireErr.Code() != tc.code || wireErr.Message() != tc.message {
+					t.Fatalf("write returned %v, %v, want wire error %s: %s", res, err, tc.code, tc.message)
+				}
+			}
+			if _, err := client.GetSandbox(ctx, sandboxID); err != nil {
+				t.Fatalf("fake unusable after invalid finish: %v", err)
+			}
+		})
+	}
+	if hooks != 0 {
+		t.Fatalf("invalid finishes called the hook %d times", hooks)
+	}
+	write, err := client.OpenFileWrite(sandboxID, ownsand.FileWriteParams{WriteID: api.NewID(), Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := fake.Calls("WriteFile")
+	res, err := write.Finish(ctx, 0, []byte("a"), 1, 0o600)
+	if err != nil || !res.GetFinished() || hooks != 1 || fake.Calls("WriteFile") != calls+1 {
+		t.Fatalf("valid finish returned %v, %v, hook calls %d, RPCs %d", res, err, hooks, fake.Calls("WriteFile")-calls)
+	}
+
+	fake.Update(org, func(o *ownsandfake.Org) {
+		o.OnFileWriteFinish = func(context.Context, ownsand.FileWriteParams) error {
+			fake.RevokeKey(org)
+			return nil
+		}
+	})
+	write, err = client.OpenFileWrite(sandboxID, ownsand.FileWriteParams{WriteID: api.NewID(), Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls = fake.Calls("WriteFile")
+	res, err = write.Finish(ctx, 0, []byte("x"), 1, 0o600)
+	if res != nil || connect.CodeOf(err) != connect.CodeUnauthenticated || fake.Calls("WriteFile") != calls+1 {
+		t.Fatalf("finish with revoked key returned %v, %v, RPCs %d", res, err, fake.Calls("WriteFile")-calls)
+	}
+	if data, ok := fake.File(org, sandboxID, path); !ok || string(data) != "a" {
+		t.Fatalf("file after rejected finish = %q (exists %t), want a", data, ok)
 	}
 }
 
@@ -322,13 +463,18 @@ func TestCompletedWriteReplay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		open := func(id string) ownsandclient.FileWrite {
+		const salt = "0123456789abcdef0123456789abcdef"
+		openBinding := func(id, path, salt string) ownsandclient.FileWrite {
 			t.Helper()
-			w, err := client.OpenFileWrite(sb.GetSandboxId(), ownsand.FileWriteParams{WriteID: id, Path: path})
+			w, err := client.OpenFileWrite(sb.GetSandboxId(), ownsand.FileWriteParams{WriteID: id, Path: path, BindingSalt: []byte(salt)})
 			if err != nil {
 				t.Fatal(err)
 			}
 			return w
+		}
+		open := func(id string) ownsandclient.FileWrite {
+			t.Helper()
+			return openBinding(id, path, salt)
 		}
 		checkFile := func(want string) {
 			t.Helper()
@@ -360,6 +506,22 @@ func TestCompletedWriteReplay(t *testing.T) {
 
 		if _, err := open(api.NewID()).Finish(ctx, 0, []byte("newer"), 5, 0o644); err != nil {
 			t.Fatal(err)
+		}
+		for _, changed := range []ownsandclient.FileWrite{
+			openBinding(id, path, "x"+salt[1:]),
+			openBinding(id, path+".other", salt),
+		} {
+			for _, err := range []error{
+				func() error { _, err := changed.WriteChunk(ctx, 3, []byte("def")); return err }(),
+				func() error { _, err := changed.Finish(ctx, 3, []byte("def"), 6, 0o600); return err }(),
+			} {
+				var wireErr *connect.Error
+				if !errors.As(err, &wireErr) || !connect.IsWireError(wireErr) ||
+					wireErr.Code() != connect.CodePermissionDenied ||
+					wireErr.Message() != "request does not match the recorded operation" {
+					t.Fatalf("completed write with changed binding returned %v", err)
+				}
+			}
 		}
 		for _, tc := range []struct {
 			name   string

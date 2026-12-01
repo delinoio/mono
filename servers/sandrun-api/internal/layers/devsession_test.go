@@ -31,6 +31,7 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/secrets"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
 )
@@ -1224,6 +1225,82 @@ func TestDevSessionFileReadSnapshotEOF(t *testing.T) {
 			t.Fatalf("read at EOF returned %v, error %v", events, err)
 		}
 	})
+}
+
+func TestDevSessionFilesAfterBindingSaltRotation(t *testing.T) {
+	t.Parallel()
+	w := newWorkWorld(t, devsession.Timing{})
+	session, sandboxID := w.runningSession(t)
+	const path = "/home/dev/work/transfer.txt"
+	w.fake.SetFile(w.osOrg, sandboxID, path, []byte("abc"))
+
+	newKey, err := secrets.GenerateKey("rotated")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyring, err := secrets.NewKeyring(newKey, w.env.SecretKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replica := w.env.NewReplica(t, testenv.WithLayers(w.fake, &layers.Layers{}),
+		func(o *app.Options) { o.Secrets = keyring })
+	original, rotated := w.env.User(w.org.Member), replica.User(w.org.Member)
+	readID, writeID := api.NewID(), api.NewID()
+	read := func(client *testenv.Clients, offset int64) (string, error) {
+		t.Helper()
+		stream, err := client.DevSession.ReadDevSessionFile(t.Context(), connect.NewRequest(&sandrunv1.ReadDevSessionFileRequest{
+			OrganizationId: w.org.ID, DevSessionId: session.GetDevSessionId(),
+			ReadId: readID, Path: path, Offset: offset,
+		}))
+		if err != nil {
+			return "", err
+		}
+		var chunks strings.Builder
+		for stream.Receive() {
+			chunks.Write(stream.Msg().GetChunk().GetData())
+		}
+		return chunks.String(), stream.Err()
+	}
+	write := func(client *testenv.Clients, offset int64, data string, final bool) error {
+		t.Helper()
+		_, err := client.DevSession.WriteDevSessionFile(t.Context(), connect.NewRequest(&sandrunv1.WriteDevSessionFileRequest{
+			OrganizationId: w.org.ID, DevSessionId: session.GetDevSessionId(),
+			WriteId: writeID, Path: path, Offset: offset, Data: []byte(data), Final: final,
+		}))
+		return err
+	}
+	wantRestart := func(err error) {
+		t.Helper()
+		const restart = "Restart the file transfer from the beginning with a new operation ID."
+		var ce *connect.Error
+		if !errors.As(err, &ce) || ce.Code() != connect.CodeFailedPrecondition || ce.Message() != restart {
+			t.Fatalf("rotated transfer returned %v, want failed_precondition with %q", err, restart)
+		}
+	}
+
+	if data, err := read(original, 0); err != nil || data != "abc" {
+		t.Fatalf("initial read = %q, %v", data, err)
+	}
+	if err := write(original, 0, "d", false); err != nil {
+		t.Fatal(err)
+	}
+	data, err := read(rotated, 1)
+	wantRestart(err)
+	if data != "" {
+		t.Fatalf("rotated read delivered %q before rejection", data)
+	}
+	wantRestart(write(rotated, 1, "x", false))
+	wantRestart(write(rotated, 1, "x", true))
+	if err := write(original, 1, "ef", true); err != nil {
+		t.Fatalf("complete write with original salt: %v", err)
+	}
+	if data, ok := w.fake.File(w.osOrg, sandboxID, path); !ok || string(data) != "def" {
+		t.Fatalf("file after original finish = %q (exists %t), want def", data, ok)
+	}
+	wantRestart(write(rotated, 1, "ef", true))
+	if data, err := read(original, 1); err != nil || data != "bc" {
+		t.Fatalf("read snapshot with original salt = %q, %v", data, err)
+	}
 }
 
 func TestDevSessionWindowsUNCPaths(t *testing.T) {
