@@ -289,3 +289,450 @@ index 31887574a42b4af868b42588e2448ad5bbc5dcea..bb01e12537858f80fcfaa289feccafcf
                      transition: 'grid-template-rows 0.2s ease-out'
                  },
                  children: /*#__PURE__*/ jsx("div", {
+diff --git a/dist/theme/components/Search/SearchButton.d.ts b/dist/theme/components/Search/SearchButton.d.ts
+index 243a0ae73..9c325bb2f 100644
+--- a/dist/theme/components/Search/SearchButton.d.ts
++++ b/dist/theme/components/Search/SearchButton.d.ts
+@@ -1,5 +1,5 @@
+ import './SearchButton.scss';
+ export interface SearchButtonProps {
+-    setFocused: (focused: boolean) => void;
++    setFocused: (focused: boolean, opener?: HTMLElement) => void;
+ }
+ export declare function SearchButton({ setFocused }: SearchButtonProps): import("react").JSX.Element;
+diff --git a/dist/theme/components/Search/SearchButton.js b/dist/theme/components/Search/SearchButton.js
+index e0df0e626..1972f9bf5 100644
+--- a/dist/theme/components/Search/SearchButton.js
++++ b/dist/theme/components/Search/SearchButton.js
+@@ -13,7 +13,7 @@ function SearchButton({ setFocused }) {
+         children: [
+             /*#__PURE__*/ jsxs("button", {
+                 className: "rp-search-button",
+-                onClick: ()=>setFocused(true),
++                onClick: (e)=>setFocused(true, e.currentTarget),
+                 children: [
+                     /*#__PURE__*/ jsxs("div", {
+                         className: "rp-search-button__content",
+@@ -46,7 +46,7 @@ function SearchButton({ setFocused }) {
+             }),
+             /*#__PURE__*/ jsx("div", {
+                 className: "rp-search-button--mobile",
+-                onClick: ()=>setFocused(true),
++                onClick: (e)=>setFocused(true, e.currentTarget),
+                 children: /*#__PURE__*/ jsx(SvgWrapper, {
+                     icon: IconSearch
+                 })
+diff --git a/dist/theme/components/Search/SearchPanel.css b/dist/theme/components/Search/SearchPanel.css
+index d47cc01c7..78d231ab9 100644
+--- a/dist/theme/components/Search/SearchPanel.css
++++ b/dist/theme/components/Search/SearchPanel.css
+@@ -1,9 +1,25 @@
++:root:has(.rp-search-panel__mask:modal) {
++  overflow: hidden;
++}
++
+ .rp-search-panel__mask {
+-  backdrop-filter: blur(5px);
+-  z-index: 1000;
+-  background: #3c3c3c66;
++  background: transparent;
++  color: inherit;
+   position: fixed;
+   inset: 0;
++  width: 100%;
++  height: 100%;
++  max-width: none;
++  max-height: none;
++  margin: 0;
++  border: 0;
++  padding: 0;
++  overflow: hidden;
++}
++
++.rp-search-panel__mask::backdrop {
++  backdrop-filter: blur(5px);
++  background: #3c3c3c66;
+ }
+
+ .rp-search-panel__modal {
+@@ -110,8 +126,27 @@
+   display: block;
+ }
+
+-.rp-search-panel__close:hover {
++.rp-search-panel__icon-button {
++  display: grid;
++  place-items: center;
++  flex-shrink: 0;
++  min-width: 32px;
++  min-height: 32px;
+   cursor: pointer;
++}
++
++@media (width <= 768px) {
++  .rp-search-panel__icon-button {
++    min-width: 44px;
++    min-height: 44px;
++  }
++
++  .rp-search-panel__icon-button--dismiss {
++    display: none;
++  }
++}
++
++.rp-search-panel__icon-button:hover .rp-search-panel__close {
+   color: var(--rp-c-brand);
+   transition: color .3s;
+ }
+diff --git a/dist/theme/components/Search/SearchPanel.d.ts b/dist/theme/components/Search/SearchPanel.d.ts
+index a357f3947..6d44a3a76 100644
+--- a/dist/theme/components/Search/SearchPanel.d.ts
++++ b/dist/theme/components/Search/SearchPanel.d.ts
+@@ -1,6 +1,8 @@
+ import './SearchPanel.scss';
+ export interface SearchPanelProps {
+     focused: boolean;
+-    setFocused: (focused: boolean) => void;
++    setFocused: (focused: boolean, opener?: HTMLElement) => void;
++    opener?: HTMLElement;
++    clearLabel?: string;
+ }
+ export declare function SearchPanel({ focused, setFocused }: SearchPanelProps): import("react").JSX.Element | null;
+diff --git a/dist/theme/components/Search/SearchPanel.js b/dist/theme/components/Search/SearchPanel.js
+index 4444445d0..5ab89bef8 100644
+--- a/dist/theme/components/Search/SearchPanel.js
++++ b/dist/theme/components/Search/SearchPanel.js
+@@ -1,19 +1,27 @@
+ import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+ import { Head, useI18n, useSearchHooks } from "@rspress/core/runtime";
+ import { IconClose, IconSearch, SvgWrapper, Tab, Tabs, useLinkNavigate } from "@rspress/core/theme";
+-import { useEffect, useRef, useState } from "react";
++import { useEffect, useLayoutEffect, useRef, useState } from "react";
+ import { createPortal } from "react-dom";
+ import { RenderType } from "./logic/types.js";
+ import { NoSearchResult } from "./NoSearchResult.js";
+ import "./SearchPanel.css";
+ import { SuggestItem } from "./SuggestItem.js";
+ import { useSearchPanel } from "./useSearchPanel.js";
+-const KEY_CODE = {
+-    ARROW_UP: 'ArrowUp',
+-    ARROW_DOWN: 'ArrowDown',
+-    ENTER: 'Enter',
+-    SEARCH: 'KeyK',
+-    ESC: 'Escape'
++const tabbableSelector = 'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable="true"]';
++const isVisible = (element)=>element.isConnected && element.getClientRects().length && getComputedStyle(element).visibility === 'visible';
++const keepTabInside = (event)=>{
++    const controls = Array.from(event.currentTarget.querySelectorAll(tabbableSelector)).filter((element)=>
++        element.tabIndex >= 0 && !element.matches(':disabled') && !element.closest('[inert]') && isVisible(element)
++    );
++    // Select the next control explicitly so platform Tab preferences cannot
++    // send focus to the browser chrome before the last control is reached.
++    const index = controls.indexOf(document.activeElement);
++    const nextIndex = event.shiftKey
++        ? (index <= 0 ? controls.length - 1 : index - 1)
++        : (index + 1) % controls.length;
++    event.preventDefault();
++    controls[nextIndex]?.focus();
+ };
+ const normalizeSuggestions = (suggestions)=>suggestions.reduce((groups, item)=>{
+         const group = item.title;
+@@ -21,8 +29,10 @@ const normalizeSuggestions = (suggestions)=>suggestions.reduce((groups, item)=>{
+         groups.get(group).push(item);
+         return groups;
+     }, new Map());
+-function SearchPanel({ focused, setFocused }) {
++function SearchPanel({ focused, setFocused, opener, clearLabel }) {
+     const searchInputRef = useRef(null);
++    const dialogRef = useRef(null);
++    const focusOnDismissRef = useRef(null);
+     const searchResultRef = useRef(null);
+     const searchResultTabRef = useRef(null);
+     const mousePositionRef = useRef({
+@@ -51,72 +61,68 @@ function SearchPanel({ focused, setFocused }) {
+         focused,
+         searchInputRef
+     });
+-    if (!searchEnabled) return null;
+     const clearSearchState = ()=>{
+         setFocused(false);
+         setResultTabIndex(0);
+         setCurrentSuggestionIndex(0);
+     };
++    const dismissSearch = ()=>{
++        focusOnDismissRef.current = opener;
++        clearSearchState();
++    };
++    useLayoutEffect(()=>{
++        const dialog = dialogRef.current;
++        if (dialog && !dialog.open) {
++            // Native modal dialogs make the rest of the page inert.
++            dialog.showModal();
++            searchInputRef.current?.focus();
++        }
++        if (!dialog) {
++            const target = focusOnDismissRef.current;
++            focusOnDismissRef.current = null;
++            // React has removed the dialog from the top layer. Restore focus
++            // only after dismissal, so a result link can manage route focus.
++            if (target && isVisible(target)) target.focus({ preventScroll: true });
++        }
++    }, [focused, searchEnabled]);
+     useEffect(()=>{
++        if (!searchEnabled) return;
+         const onKeyDown = (e)=>{
+-            switch(e.code){
+-                case KEY_CODE.SEARCH:
+-                    if (e.ctrlKey || e.metaKey) {
+-                        e.preventDefault();
+-                        setFocused(!focused);
+-                    }
+-                    break;
+-                case KEY_CODE.ARROW_DOWN:
+-                    if (e.isComposing) return;
+-                    if (focused) {
+-                        e.preventDefault();
+-                        if (currentSuggestions && currentRenderType === RenderType.Default) {
+-                            setCanScroll(true);
+-                            setCurrentSuggestionIndex((currentSuggestionIndex + 1) % currentSuggestions.length);
+-                        }
+-                    }
+-                    break;
+-                case KEY_CODE.ARROW_UP:
+-                    if (e.isComposing) return;
+-                    if (focused) {
+-                        e.preventDefault();
+-                        if (currentRenderType === RenderType.Default) {
+-                            const currentSuggestionsLength = currentSuggestions.length;
+-                            setCanScroll(true);
+-                            setCurrentSuggestionIndex((currentSuggestionIndex - 1 + currentSuggestionsLength) % currentSuggestionsLength);
+-                        }
+-                    }
+-                    break;
+-                case KEY_CODE.ENTER:
+-                    if (e.isComposing) return;
+-                    if (focused && currentSuggestionIndex >= 0 && currentRenderType === RenderType.Default) {
+-                        const flatSuggestions = Array.from(normalizeSuggestions(currentSuggestions).values()).flat();
+-                        const suggestion = flatSuggestions[currentSuggestionIndex];
+-                        if (suggestion) {
+-                            navigate(suggestion.link);
+-                            clearSearchState();
+-                        }
+-                    }
+-                    break;
+-                case KEY_CODE.ESC:
+-                    clearSearchState();
+-                    break;
+-                default:
+-                    break;
+-            }
++            if (e.code !== 'KeyK' || !(e.ctrlKey || e.metaKey) || e.isComposing) return;
++            e.preventDefault();
++            if (e.repeat) return;
++            if (focused) dismissSearch();
++            else setFocused(true, document.activeElement instanceof HTMLElement ? document.activeElement : void 0);
+         };
+         document.addEventListener('keydown', onKeyDown);
+-        return ()=>{
+-            document.removeEventListener('keydown', onKeyDown);
+-        };
+-    }, [
+-        setCurrentSuggestionIndex,
+-        setFocused,
+-        focused,
+-        resultTabIndex,
+-        currentSuggestions,
+-        currentSuggestionIndex
+-    ]);
++        return ()=>document.removeEventListener('keydown', onKeyDown);
++    }, [focused, opener, searchEnabled, setFocused, setCurrentSuggestionIndex, setResultTabIndex]);
++    if (!searchEnabled) return null;
++    const onInputKeyDown = (e)=>{
++        if (e.nativeEvent.isComposing || !query || isSearching || query !== e.currentTarget.value ||
++            currentRenderType !== RenderType.Default || !currentSuggestions.length || initStatus !== 'inited') return;
++        switch (e.key) {
++            case 'ArrowDown':
++            case 'ArrowUp': {
++                e.preventDefault();
++                const direction = e.key === 'ArrowDown' ? 1 : -1;
++                setCanScroll(true);
++                setCurrentSuggestionIndex((currentSuggestionIndex + direction + currentSuggestions.length) % currentSuggestions.length);
++                break;
++            }
++            case 'Enter': {
++                const suggestion = Array.from(normalizeSuggestions(currentSuggestions).values()).flat()[currentSuggestionIndex];
++                if (suggestion) {
++                    e.preventDefault();
++                    navigate(suggestion.link);
++                    clearSearchState();
++                }
++                break;
++            }
++            default:
++                break;
++        }
++    };
+     const renderSearchResult = (result)=>{
+         if (1 === result.length) {
+             const currentSearchResult = result[0].result;
+@@ -192,17 +198,23 @@ function SearchPanel({ focused, setFocused }) {
+                     href: searchIndexURL
+                 })
+             }),
+-            focused && /*#__PURE__*/ createPortal(/*#__PURE__*/ jsx("div", {
++            focused && /*#__PURE__*/ createPortal(/*#__PURE__*/ jsx("dialog", {
+                 className: "rp-search-panel__mask",
+-                onClick: ()=>{
+-                    clearSearchState();
++                ref: dialogRef,
++                "aria-label": t('searchPlaceholderText'),
++                "aria-modal": true,
++                onCancel: (e)=>{
++                    e.preventDefault();
++                    dismissSearch();
++                },
++                onClick: (e)=>{
++                    if (e.target === e.currentTarget) dismissSearch();
++                },
++                onKeyDown: (e)=>{
++                    if (e.key === 'Tab') keepTabInside(e);
+                 },
+                 children: /*#__PURE__*/ jsxs("div", {
+                     className: "rp-search-panel__modal",
+-                    onClick: (e)=>{
+-                        setFocused(true);
+-                        e.stopPropagation();
+-                    },
+                     children: [
+                         /*#__PURE__*/ jsxs("div", {
+                             className: "rp-search-panel__header",
+@@ -210,7 +222,8 @@ function SearchPanel({ focused, setFocused }) {
+                                 /*#__PURE__*/ jsxs("div", {
+                                     className: "rp-search-panel__input-form",
+                                     children: [
+-                                        /*#__PURE__*/ jsx("label", {
++                                        /*#__PURE__*/ jsx("span", {
++                                            "aria-hidden": true,
+                                             children: /*#__PURE__*/ jsx(SvgWrapper, {
+                                                 icon: IconSearch,
+                                                 className: `rp-search-panel__search-icon${'initing' === initStatus || isSearching ? ' rp-search-panel__search-icon--loading' : ''}`
+@@ -220,43 +233,48 @@ function SearchPanel({ focused, setFocused }) {
+                                             className: "rp-search-panel__input",
+                                             ref: searchInputRef,
+                                             placeholder: t('searchPlaceholderText'),
+-                                            "aria-label": "SearchPanelInput",
++                                            "aria-label": t('searchPlaceholderText'),
+                                             autoComplete: "off",
+-                                            autoFocus: true,
+                                             inputMode: "search",
++                                            onKeyDown: onInputKeyDown,
+                                             onChange: (e)=>{
+                                                 const value = e.target.value;
+                                                 handleQueryInput(value);
+                                             }
+                                         }),
+-                                        /*#__PURE__*/ jsx("label", {
+-                                            children: /*#__PURE__*/ jsx(SvgWrapper, {
+-                                                icon: IconClose,
+-                                                className: "rp-search-panel__close",
+-                                                onClick: (e)=>{
+-                                                    if (searchInputRef.current) {
+-                                                        e.stopPropagation();
+-                                                        if (query) {
+-                                                            searchInputRef.current.value = '';
+-                                                            clearQuery();
+-                                                        } else clearSearchState();
+-                                                    }
++                                        /*#__PURE__*/ jsx("button", {
++                                            type: "button",
++                                            className: query ? "rp-search-panel__icon-button" : "rp-search-panel__icon-button rp-search-panel__icon-button--dismiss",
++                                            "aria-label": query ? clearLabel ?? 'Clear search' : t('searchPanelCancelText'),
++                                            onClick: ()=>{
++                                                if (!query) {
++                                                    dismissSearch();
++                                                    return;
+                                                 }
++                                                const input = searchInputRef.current;
++                                                input.value = '';
++                                                clearQuery();
++                                                input.focus();
++                                            },
++                                            children: /*#__PURE__*/ jsx("span", {
++                                                "aria-hidden": true,
++                                                children: /*#__PURE__*/ jsx(SvgWrapper, {
++                                                    icon: IconClose,
++                                                    className: "rp-search-panel__close"
++                                                })
+                                             })
+                                         })
+                                     ]
+                                 }),
+-                                /*#__PURE__*/ jsx("h2", {
++                                /*#__PURE__*/ jsx("button", {
++                                    type: "button",
+                                     className: "rp-search-panel__cancel",
+-                                    onClick: (e)=>{
+-                                        e.stopPropagation();
+-                                        clearSearchState();
+-                                    },
++                                    onClick: dismissSearch,
+                                     children: t('searchPanelCancelText')
+                                 })
+                             ]
+                         }),
+-                        (query || 'error' === initStatus) && ('inited' === initStatus || 'error' === initStatus) ? /*#__PURE__*/ jsx("div", {
++                        !isSearching && (query || 'error' === initStatus) && ('inited' === initStatus || 'error' === initStatus) ? /*#__PURE__*/ jsx("div", {
+                             className: "rp-search-panel__results rp-scrollbar",
+                             ref: searchResultRef,
+                             children: 'error' === initStatus ? /*#__PURE__*/ jsxs("div", {
+diff --git a/dist/theme/components/Search/index.js b/dist/theme/components/Search/index.js
+index 50f4473b1..ec77cdb72 100644
+--- a/dist/theme/components/Search/index.js
++++ b/dist/theme/components/Search/index.js
+@@ -1,9 +1,15 @@
+ import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+ import { NoSSR } from "@rspress/core/runtime";
+ import { SearchButton, SearchPanel } from "@rspress/core/theme";
+-import { useState } from "react";
++import { useCallback, useState } from "react";
+ function Search() {
+-    const [focused, setFocused] = useState(false);
++    const [{ focused, opener }, setSearch] = useState({ focused: false });
++    const setFocused = useCallback((next, opener)=>{
++        setSearch((current)=>current.focused === next ? current : {
++            focused: next,
++            opener: next ? opener : void 0
++        });
++    }, []);
+     return /*#__PURE__*/ jsxs(Fragment, {
+         children: [
+             /*#__PURE__*/ jsx(SearchButton, {
+@@ -12,6 +18,7 @@ function Search() {
+             /*#__PURE__*/ jsx(NoSSR, {
+                 children: /*#__PURE__*/ jsx(SearchPanel, {
+                     focused: focused,
++                    opener: opener,
+                     setFocused: setFocused
+                 })
+             })
+diff --git a/dist/theme/components/Search/useSearchPanel.js b/dist/theme/components/Search/useSearchPanel.js
+index 970c744f3..860e95778 100644
+--- a/dist/theme/components/Search/useSearchPanel.js
++++ b/dist/theme/components/Search/useSearchPanel.js
+@@ -139,7 +139,6 @@ function useSearchPanel({ focused, searchInputRef }) {
+     const runQuery = async (value, requestId)=>{
+         const isCurrent = ()=>requestId === requestIdRef.current && searchInputRef.current?.value === value;
+         if (!isCurrent()) return;
+-        setQuery(value);
+         try {
+             const result = await searchDocs(value);
+             if (isCurrent()) {
+@@ -165,6 +164,8 @@ function useSearchPanel({ focused, searchInputRef }) {
+     const handleQueryInput = (value)=>{
+         if (!value) return void clearQuery();
+         const requestId = ++requestIdRef.current;
++        // Keep the visible query current while the previous request is invalidated.
++        setQuery(value);
+         setIsSearching(true);
+         scheduleQuery(()=>{
+             runQuery(value, requestId);

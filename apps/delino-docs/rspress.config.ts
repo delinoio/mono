@@ -117,6 +117,12 @@ export default defineConfig({
       navMenuLabel: Object.fromEntries(
         catalogs.map(({ lang, messages }) => [lang, messages["nav.menuLabel"]]),
       ),
+      searchClearLabel: Object.fromEntries(
+        catalogs.map(({ lang, messages }) => [
+          lang,
+          messages["search.clearLabel"],
+        ]),
+      ),
     };
   },
   title: "Delino Docs",
