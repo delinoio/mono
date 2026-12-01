@@ -136,7 +136,7 @@ func TestRelayAcceptanceWallClockSteps(t *testing.T) {
 			})
 			// The writer must finish confirming the request before writing the
 			// echo. Elapsed time stays at zero until we observe the echo.
-			awaitAcceptanceEcho(r)
+			awaitRelayEcho(r)
 
 			clock.Advance(10 * time.Second)
 			if tt.stepBefore {
@@ -144,7 +144,7 @@ func TestRelayAcceptanceWallClockSteps(t *testing.T) {
 			}
 			r.SendFrame(acceptanceTraffic(other, tt.traffic))
 			// The receive loop must dispatch the traffic before the echo.
-			awaitAcceptanceEcho(r)
+			awaitRelayEcho(r)
 			if tt.traffic == largeStreamFrame && !conn.LastLargeReceive().Equal(clock.Now()) {
 				t.Fatal("the large-frame observer did not report the wall time of receipt")
 			}
@@ -201,17 +201,9 @@ func TestRelayAcceptanceWallClockSteps(t *testing.T) {
 				return f.GetStreamId() == forwarded.GetStreamId() && f.GetRelayStreamClose() != nil
 			}
 			r.WaitFrame("acceptance timeout stream close", isClose)
-			// Open another stream as an outbound queue barrier before counting
-			// closes. A late acceptance on the closed stream has no effect.
+			// A late acceptance on the closed stream must send no second close.
 			r.SendFrame(datapath.MustNewFrame(forwarded.GetStreamId(), sandboxID, &ownsandv1.RequestAccepted{}))
-			barrier, err := conn.Open(ctx, "barrier-grant", sandboxID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer barrier.Close(false)
-			r.WaitFrame("stream open after timeout", func(f *ownsandv1.DataFrame) bool {
-				return f.GetStreamId() == barrier.ID && f.GetRelayStreamOpen() != nil
-			})
+			awaitRelayDispatchAndSend(t, ctx, r, conn, sandboxID)
 			closeCount := 0
 			for _, f := range r.Frames() {
 				if isClose(f) {
@@ -245,7 +237,25 @@ func acceptanceTraffic(other *relay.Stream, traffic acceptanceTrafficKind) *owns
 	}
 }
 
-func awaitAcceptanceEcho(r *testenv.FakeRelay) {
+func awaitRelayDispatchAndSend(t *testing.T, ctx context.Context, r *testenv.FakeRelay, conn *relay.Conn, sandboxID string) {
+	t.Helper()
+	// The echo confirms the reader dispatched earlier inbound frames. It can
+	// overtake queued replies, so wait for a stream open on the same FIFO
+	// queue as those replies before inspecting the captured frames.
+	awaitRelayEcho(r)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	marker, err := conn.Open(ctx, "barrier-grant", sandboxID)
+	if err != nil {
+		t.Fatalf("open relay marker stream: %v", err)
+	}
+	defer marker.Close(false)
+	r.WaitFrame("stream-open marker", func(f *ownsandv1.DataFrame) bool {
+		return f.GetStreamId() == marker.ID && f.GetRelayStreamOpen() != nil
+	})
+}
+
+func awaitRelayEcho(r *testenv.FakeRelay) {
 	keepalives := 0
 	for _, f := range r.Frames() {
 		if f.GetRelayKeepalive() != nil {
