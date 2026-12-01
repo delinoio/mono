@@ -4935,16 +4935,55 @@ test(
     assert.ok(
       !stopFailed.calls.some((call) => /^docker start api-/.test(call)),
     );
-    // A previous container that does not start again is named.
-    const restartFailed = runVps(t, udpArgs, {
-      old: ["old1"],
-      env: { STUB_HEALTHY: "0", STUB_START_FAIL: "old1" },
-    });
-    assert.equal(restartFailed.status, 1);
-    assert.match(
-      restartFailed.stderr,
-      /docker start failed for the previous container old1/,
-    );
+  },
+);
+
+test(
+  "vps deploy reports incomplete UDP recovery after attempting every restart",
+  { skip: skipVps },
+  (t) => {
+    for (const [label, env, reason] of [
+      [
+        "stop",
+        { STUB_STOP_FAIL: "old2" },
+        /docker stop failed for the previous container old2/,
+      ],
+      [
+        "start",
+        { STUB_START_FAIL: "@(api-*|old1)" },
+        /did not start or did not pass the health check/,
+      ],
+      [
+        "health",
+        { STUB_HEALTHY: "0" },
+        /did not start or did not pass the health check/,
+      ],
+      ["route", { STUB_RELOAD: "1" }, /route of api was not switched/],
+    ]) {
+      const result = runVps(t, udpArgs, {
+        old: ["old1", "old2"],
+        env: { STUB_START_FAIL: "old1", ...env },
+      });
+      assert.equal(result.status, 1, label);
+      assert.match(
+        result.stderr,
+        /docker start failed for the previous container old1/,
+        label,
+      );
+      const finalError = result.stderr.trimEnd().split("\n").at(-1);
+      assert.match(finalError, reason, label);
+      assert.match(finalError, /UDP recovery incomplete.+old1/, label);
+      assert.doesNotMatch(
+        result.stderr,
+        /the previous containers were started again/,
+        label,
+      );
+      assert.deepEqual(
+        result.calls.slice(-2),
+        ["docker start old1", "docker start old2"],
+        label,
+      );
+    }
   },
 );
 
@@ -5157,7 +5196,7 @@ test(
   { skip: skipVps },
   async (t) => {
     const setup = setupVps(t, udpArgs, {
-      old: ["old1"],
+      old: ["old1", "old2"],
       stubs: { curl: blockingCurl },
     });
     const run = startVps(t, setup, udpArgs, {
@@ -5176,6 +5215,14 @@ test(
       result.stderr,
       /docker start failed for the previous container old1; old1 does not serve/,
     );
+    assert.match(
+      result.stderr.trimEnd().split("\n").at(-1),
+      /UDP recovery incomplete.+old1/,
+    );
+    assert.deepEqual(setup.calls().slice(-2), [
+      "docker start old1",
+      "docker start old2",
+    ]);
   },
 );
 

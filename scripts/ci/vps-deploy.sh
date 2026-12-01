@@ -445,15 +445,15 @@ main() {
       echo "Stop the previous container $running_id to free the UDP ports"
       if ! docker stop --time "$stop_timeout" "$running_id" > /dev/null; then
         docker rm --force "$new" > /dev/null || true
-        restart_previous "${stopped[@]}"
-        fail "docker stop failed for the previous container $running_id; the replacement was removed and the previous containers were started again."
+        fail_udp_deployment "docker stop failed for the previous container $running_id" \
+          "the replacement was removed and the previous containers were started again." "${stopped[@]}"
       fi
     done
     echo "Start $new"
     if ! docker start "$new" > /dev/null || ! wait_healthy "$new" "$network" "$port" "$health_timeout"; then
       discard_replacement "$new" "$replacement_stop_timeout"
-      restart_previous "${stopped[@]}"
-      fail "$new did not start or did not pass the health check; the previous containers were started again."
+      fail_udp_deployment "$new did not start or did not pass the health check" \
+        "the previous containers were started again." "${stopped[@]}"
     fi
   fi
 
@@ -518,8 +518,7 @@ main() {
   if (( route_result == 1 )); then
     discard_replacement "$new" "$replacement_stop_timeout"
     if (( ${#stopped[@]} > 0 )); then
-      restart_previous "${stopped[@]}"
-      fail "$failure; the previous containers were started again."
+      fail_udp_deployment "$failure" "the previous containers were started again." "${stopped[@]}"
     fi
     fail "$failure; $previous_serving."
   fi
@@ -845,17 +844,30 @@ accounts_cap_cutover() {
 }
 
 # Starts the previous containers again after a failed replacement of a
-# service with UDP ports. The replacement is already removed, so the host
-# ports are free. A container that does not start is named, and the caller
-# still reports the deployment failure.
+# service with UDP ports. It attempts every restart and returns failure
+# with the IDs of any containers Docker could not start.
 restart_previous() {
+  local -n restart_failures="$1"
+  shift
   local id
   for id in "$@"; do
     echo "Start the previous container $id again"
     if ! docker start "$id" > /dev/null; then
       echo "::error::docker start failed for the previous container $id; $id does not serve until it is started by hand." >&2
+      restart_failures+=("$id")
     fi
   done
+  (( ${#restart_failures[@]} == 0 ))
+}
+
+fail_udp_deployment() {
+  local reason="$1" restored="$2"
+  shift 2
+  local -a failed_restarts=()
+  if restart_previous failed_restarts "$@"; then
+    fail "$reason; $restored"
+  fi
+  fail "$reason; UDP recovery incomplete. Failed to start previous containers: ${failed_restarts[*]}."
 }
 
 # Prints the number of a signal name that the deploy script traps.
@@ -882,7 +894,10 @@ interrupted() {
   if [[ -n "$proxy_lock_fd" ]]; then exec {proxy_lock_fd}>&-; fi
   echo "::error::received SIG$name before the route of the service switched; cleaning up the replacement $replacement." >&2
   discard_replacement "$replacement" "$stop_timeout"
-  restart_previous "$@"
+  local -a failed_restarts=()
+  if ! restart_previous failed_restarts "$@"; then
+    echo "::error::UDP recovery incomplete. Failed to start previous containers: ${failed_restarts[*]}." >&2
+  fi
   exit $((128 + $(signal_number "$name")))
 }
 
