@@ -2227,6 +2227,9 @@ func TestDrainedRequestBodyDoesNotMoveRejectionStart(t *testing.T) {
 		gap           = 300 * time.Millisecond
 		headerTimeout = 400 * time.Millisecond
 		postHead      = "POST /post HTTP/1.1\r\nHost: t\r\nContent-Length: 5\r\n\r\n"
+		// timeoutGap is the gap of the header read timeout case, whose
+		// duration check needs more headroom than the malformed case.
+		timeoutGap = 800 * time.Millisecond
 	)
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", "0")
@@ -2285,9 +2288,9 @@ func TestDrainedRequestBodyDoesNotMoveRejectionStart(t *testing.T) {
 		})
 		conn := dial(t, addr)
 		write(t, conn, postHead)
-		time.Sleep(gap)
+		time.Sleep(timeoutGap)
 		write(t, conn, "hello")
-		time.Sleep(gap)
+		time.Sleep(timeoutGap)
 		// The valid incomplete head closes silently when the timeout expires.
 		write(t, conn, "GET /next HTTP/1.1\r\nHost: t\r\n")
 		readUntilServerClose(t, conn)
@@ -2296,8 +2299,12 @@ func TestDrainedRequestBodyDoesNotMoveRejectionStart(t *testing.T) {
 			t.Fatalf("rejected records = %+v, want one header_read_timeout: %s", records, logs.String())
 		}
 		// The timeout runs from the first byte of the partial head, and the
-		// drained body arrived gap before it.
-		if ms := records[0].DurationMS; ms < headerTimeout.Milliseconds()-50 || ms > (headerTimeout+gap/2).Milliseconds() {
+		// drained body arrived timeoutGap before it. If the body counted, the
+		// duration would be at least headerTimeout+timeoutGap, so the upper
+		// bound leaves timeoutGap/2 for the timer and scheduler delay of a
+		// loaded CI runner. A smaller gap failed there with 655 ms for a
+		// 400 ms timeout.
+		if ms := records[0].DurationMS; ms < headerTimeout.Milliseconds()-50 || ms > (headerTimeout+timeoutGap/2).Milliseconds() {
 			t.Errorf("duration_ms = %d, want about %d: the drained body must not count", ms, headerTimeout.Milliseconds())
 		}
 	})
