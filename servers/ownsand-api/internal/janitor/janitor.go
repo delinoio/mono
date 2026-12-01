@@ -5,9 +5,9 @@
 // expiry passed, audit events older than 90 days, ended sandboxes older
 // than 30 days that no longer reserve a macOS machine identifier,
 // processed control events, usage outbox rows 35 days after accounts-api
-// accepted them and R2 storage sample records after 1 day. The control
-// event job runs only on the lease holder and deletes only events that the
-// holder has processed.
+// accepted them, expired flush receipts and R2 storage sample records
+// after 1 day. The control event job runs only on the lease holder and
+// deletes only events that the holder has processed.
 package janitor
 
 import (
@@ -15,13 +15,11 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 )
 
-// DefaultInterval is the interval of the retention jobs. The retention
-// periods are in the job queries: audit events 90 days, ended sandboxes 30
-// days, processed control events 1 hour, reported usage outbox rows 35 days
-// and storage sample records 1 day.
+// DefaultInterval is the interval of the retention jobs.
 const DefaultInterval = time.Hour
 
 // ControlCursor reports the delivery ID of the last control event that this
@@ -59,9 +57,6 @@ func jobs() []job {
 		// Only rows that accounts-api accepted; unreported rows stay until
 		// they are reported, also for deleted organizations.
 		{"usage_outbox", "DELETE FROM usage_outbox WHERE report_time < $1::timestamptz - interval '35 days'"},
-		// A flush receipt only guards the retry of its own batch; 7 days is
-		// billing.FlushReceiptRetention (the janitor does not import billing).
-		{"usage_flush_receipts", "DELETE FROM usage_flush_receipts WHERE create_time < $1::timestamptz - interval '7 days'"},
 		// A sample record only guards the sampling of its own window.
 		{"usage_storage_samples", "DELETE FROM usage_storage_samples WHERE window_start < $1::timestamptz - interval '1 day'"},
 	}
@@ -73,6 +68,9 @@ func RunOnce(ctx context.Context, d *db.DB, logger *slog.Logger, now time.Time, 
 	for _, j := range jobs() {
 		run(ctx, d, logger, j.name, j.sql, now)
 	}
+	// Use the same elapsed duration as billing retries across time zone and DST changes.
+	run(ctx, d, logger, "usage_flush_receipts", "DELETE FROM usage_flush_receipts WHERE create_time < $1",
+		now.Add(-billing.FlushReceiptRetention))
 	cutoff, cutoffRemainder := db.SplitTimestamp(now)
 	run(ctx, d, logger, "ended_sandboxes", endedSandboxesJob, cutoff, cutoffRemainder)
 	if cursor == nil {
@@ -85,8 +83,8 @@ func RunOnce(ctx context.Context, d *db.DB, logger *slog.Logger, now time.Time, 
 	run(ctx, d, logger, "control_events", controlEventsJob, now, id)
 }
 
-func run(ctx context.Context, d *db.DB, logger *slog.Logger, name, sql string, now time.Time, extra ...any) {
-	tag, err := d.Pool.Exec(ctx, sql, append([]any{now}, extra...)...)
+func run(ctx context.Context, d *db.DB, logger *slog.Logger, name, sql string, timestamp time.Time, extra ...any) {
+	tag, err := d.Pool.Exec(ctx, sql, append([]any{timestamp}, extra...)...)
 	if err != nil {
 		logger.WarnContext(ctx, "janitor_job_failed", slog.String("job", name), slog.Any("error", err))
 		return

@@ -4,11 +4,13 @@ package janitor_test
 
 import (
 	"context"
+	"net/url"
 	"testing"
 	"time"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/janitor"
@@ -104,6 +106,64 @@ func TestRetentionJobs(t *testing.T) {
 	}
 	if !exists("SELECT 1 FROM usage_storage_samples WHERE window_start = $1", now.Add(-23*time.Hour)) {
 		t.Fatal("fresh storage sample (now-23h) was deleted")
+	}
+}
+
+func TestFlushReceiptRetentionUsesElapsedHours(t *testing.T) {
+	t.Parallel()
+	// Noon in New York on the day after the spring DST transition.
+	now := time.Date(2026, time.March, 9, 16, 0, 0, 0, time.UTC)
+	for _, zone := range []string{"America/New_York", "UTC"} {
+		t.Run(zone, func(t *testing.T) {
+			ctx := t.Context()
+			testURL, err := url.Parse(dbtest.NewURL(t))
+			if err != nil {
+				t.Fatal("parse test database URL")
+			}
+			query := testURL.Query()
+			query.Set("timezone", zone)
+			testURL.RawQuery = query.Encode()
+			d, err := db.Open(ctx, testURL.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(d.Close)
+
+			var sessionZone string
+			if err := d.Pool.QueryRow(ctx, "SHOW TimeZone").Scan(&sessionZone); err != nil {
+				t.Fatal(err)
+			}
+			if sessionZone != zone {
+				t.Fatalf("session time zone = %q, want %q", sessionZone, zone)
+			}
+
+			receipts := []struct {
+				id   string
+				age  time.Duration
+				keep bool
+			}{
+				{"01900000-0000-7000-8000-0000000000a1", 167*time.Hour + 30*time.Minute, true},
+				{"01900000-0000-7000-8000-0000000000a2", 168 * time.Hour, true},
+				{"01900000-0000-7000-8000-0000000000a3", 168*time.Hour + 30*time.Minute, false},
+			}
+			for _, receipt := range receipts {
+				if _, err := d.Pool.Exec(ctx, "INSERT INTO usage_flush_receipts (batch_id, create_time) VALUES ($1, $2)", receipt.id, now.Add(-receipt.age)); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			janitor.RunOnce(ctx, d, testenv.Discard(), now, nil)
+
+			for _, receipt := range receipts {
+				var exists bool
+				if err := d.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM usage_flush_receipts WHERE batch_id = $1)", receipt.id).Scan(&exists); err != nil {
+					t.Fatal(err)
+				}
+				if exists != receipt.keep {
+					t.Errorf("receipt aged %s exists = %t, want %t", receipt.age, exists, receipt.keep)
+				}
+			}
+		})
 	}
 }
 
