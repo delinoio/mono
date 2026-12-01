@@ -119,8 +119,10 @@ type rconn struct {
 	out chan *ownsandv1.DataFrame
 	// outSpace is closed when the writer frees a slot. relay.mu guards it.
 	outSpace chan struct{}
-	ctx      context.Context
-	cancel   context.CancelFunc
+	// pendingEcho holds one connection-level reply while the writer is busy.
+	pendingEcho chan struct{}
+	ctx         context.Context
+	cancel      context.CancelFunc
 	// flushDeadline bounds the flush from channel loss; zero uses Timing's default.
 	flushDeadline time.Duration
 	// flushing records that channel loss claimed the flush. relay.mu guards it.
@@ -538,7 +540,8 @@ func (r *relay) connectOnce(ch agent.Channel, openedAt *time.Time) (bool, error)
 	// after they were sent.
 	ctx, cancel := context.WithCancel(r.ctx)
 	defer cancel()
-	c := &rconn{gen: ch.Generation(), out: make(chan *ownsandv1.DataFrame, 256), ctx: ctx, cancel: cancel, flushDeadline: r.d.timing.FlushDeadline,
+	c := &rconn{gen: ch.Generation(), out: make(chan *ownsandv1.DataFrame, 256), pendingEcho: make(chan struct{}, 1),
+		ctx: ctx, cancel: cancel, flushDeadline: r.d.timing.FlushDeadline,
 		streams: map[uint64]*rstream{}, kinds: map[ownsandv1.DataFrameKind]bool{}}
 	c.markRecv()
 	c.markSent()
@@ -577,10 +580,13 @@ func (r *relay) connectOnce(ch agent.Channel, openedAt *time.Time) (bool, error)
 	go func() {
 		defer close(writerDone)
 		for {
+			var f *ownsandv1.DataFrame
 			select {
 			case <-ctx.Done():
 				return
-			case f := <-c.out:
+			case <-c.pendingEcho:
+				f = keepaliveFrame(false)
+			case f = <-c.out:
 				r.outboundDequeued(c)
 				if f == nil {
 					// The flush marker of closeAfterFlush: end the request
@@ -590,12 +596,12 @@ func (r *relay) connectOnce(ch agent.Channel, openedAt *time.Time) (bool, error)
 					time.AfterFunc(2*time.Second, cancel)
 					return
 				}
-				if err := stream.Send(&ownsandv1.ConnectRequest{Frame: f}); err != nil {
-					cancel()
-					return
-				}
-				c.markSent()
 			}
+			if err := stream.Send(&ownsandv1.ConnectRequest{Frame: f}); err != nil {
+				cancel()
+				return
+			}
+			c.markSent()
 		}
 	}()
 	// The request headers go out with an initial keepalive at once, then
