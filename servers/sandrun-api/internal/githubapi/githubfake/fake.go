@@ -571,7 +571,7 @@ func (f *Fake) listDeliveries(w http.ResponseWriter, r *http.Request) {
 		if cursor != 0 && d.ID > cursor {
 			continue
 		}
-		if q.Get("status") == "failure" && d.StatusCode < 400 {
+		if q.Get("status") == "failure" && d.Succeeded() {
 			continue
 		}
 		list = append(list, d)
@@ -654,10 +654,18 @@ func (f *Fake) record(event, guid string, body []byte, code int, redelivery bool
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.nextDelivery++
-	status := "OK"
-	if code < 200 || code >= 300 {
-		status = http.StatusText(code)
+	delivery := githubapi.Delivery{
+		ID:          f.nextDelivery,
+		GUID:        guid,
+		DeliveredAt: f.now().UTC(),
+		Redelivery:  redelivery,
+		StatusCode:  code,
+		Event:       event,
 	}
-	f.deliveries = append(f.deliveries, &Delivery{Delivery: githubapi.Delivery{ID: f.nextDelivery, GUID: guid, DeliveredAt: f.now().UTC(), Redelivery: redelivery,
-		Status: status, StatusCode: code, Event: event}, body: body})
+	if delivery.Succeeded() {
+		delivery.Status = "OK"
+	} else {
+		delivery.Status = http.StatusText(code)
+	}
+	f.deliveries = append(f.deliveries, &Delivery{Delivery: delivery, body: body})
 }
