@@ -16,7 +16,7 @@ import {
   spawn,
   spawnSync,
 } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { once } from "node:events";
 import {
   chmodSync,
@@ -7758,10 +7758,29 @@ test(
 
 // --- provision.sh ----------------------------------------------------------
 
-const skipProvision = skip || (!realFlock && "flock is not installed");
+const hasSshKeygen =
+  spawnSync("sh", ["-c", "command -v ssh-keygen"]).status === 0;
+const skipProvision =
+  skip ||
+  (!realFlock && "flock is not installed") ||
+  (!hasSshKeygen && "ssh-keygen is not installed");
 const systemDockerHost = "unix:///var/run/docker.sock";
 const systemDocker = `docker --host ${systemDockerHost}`;
 const alternateDockerSelectors = ["host", "context", "saved context"];
+
+function provisioningPublicKey() {
+  const type = "ssh-ed25519";
+  const { publicKey } = generateKeyPairSync("ed25519");
+  const key = Buffer.from(publicKey.export({ format: "jwk" }).x, "base64url");
+  // OpenSSH encodes the key type and raw key as length-prefixed strings.
+  const blob = Buffer.concat([
+    Buffer.from([0, 0, 0, type.length]),
+    Buffer.from(type),
+    Buffer.from([0, 0, 0, key.length]),
+    key,
+  ]);
+  return `${type} ${blob.toString("base64")} provision fixture\n`;
+}
 
 function provisioningDockerEnv(dir, selector) {
   const config = join(dir, "docker-config");
@@ -7821,7 +7840,7 @@ function provisionFixture(
   );
   mkdirSync(join(dir, "apt", "sources.list.d"), { recursive: true });
   writeFileSync(join(dir, "os-release"), "VERSION_CODENAME=noble\n");
-  writeFileSync(join(dir, "key.pub"), "ssh-ed25519 AAAA fixture\n");
+  writeFileSync(join(dir, "key.pub"), provisioningPublicKey());
   writeFileSync(join(dir, "load-state"), loadState);
   // Keep a Docker CLI on the host out of the fresh-install fixture.
   for (const name of [
@@ -7831,6 +7850,7 @@ function provisionFixture(
     "dirname",
     "flock",
     "mkdir",
+    "ssh-keygen",
     "touch",
     ...(useLogHelpers
       ? ["cat", "cp", "mktemp", "python3", "rm", "timeout"]
@@ -8035,6 +8055,52 @@ const networkCreateCalls = [
   `${systemDocker} network inspect delino`,
   `${systemDocker} network create delino`,
 ];
+
+test(
+  "provision rejects a parser-invalid deployment SSH key before changing the credential",
+  { skip: skipProvision },
+  (t) => {
+    const fixture = provisionFixture(t);
+    const sshDir = join(fixture.dir, "home", ".ssh");
+    const authorizedKeys = join(sshDir, "authorized_keys");
+    const keyPath = join(fixture.dir, "key.pub");
+    const sentinel = "previous authorized key\n";
+    mkdirSync(sshDir, { recursive: true });
+    writeFileSync(authorizedKeys, sentinel);
+    writeFileSync(keyPath, "ssh-ed25519 AAAA parser-invalid fixture\n");
+
+    const result = fixture.run();
+
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.equal(
+      result.stderr,
+      `error: ${keyPath} does not hold one SSH public key.\n`,
+    );
+    assert.deepEqual(result.calls, []);
+    assert.deepEqual(result.dockerCalls, []);
+    assert.equal(readFileSync(authorizedKeys, "utf8"), sentinel);
+  },
+);
+
+test(
+  "provision installs the validated deployment SSH key with its restriction",
+  { skip: skipProvision },
+  (t) => {
+    const fixture = provisionFixture(t);
+    const sshDir = join(fixture.dir, "home", ".ssh");
+    const authorizedKeys = join(sshDir, "authorized_keys");
+    const key = readFileSync(join(fixture.dir, "key.pub"), "utf8");
+    mkdirSync(sshDir, { recursive: true });
+    writeFileSync(authorizedKeys, "previous authorized key\n");
+
+    const result = fixture.run();
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(authorizedKeys, "utf8"), `restrict ${key}`);
+    assert.equal(statSync(authorizedKeys).mode & 0o777, 0o600);
+  },
+);
 
 test(
   "provision creates the network on the system daemon",
