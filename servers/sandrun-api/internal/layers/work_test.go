@@ -1827,7 +1827,7 @@ func TestTeardownSandboxDeleteAttemptTimeout(t *testing.T) {
 				})
 
 				// Park the lease to keep reconciliation from racing the teardown retry.
-				w.env.App.Lease.Release()
+				w.env.StopBackground()
 				other := lease.Lease{DB: w.env.DB, InstanceID: "other-instance"}
 				if held, err := other.TryAcquire(t.Context()); err != nil || !held {
 					t.Fatalf("could not park the lease: held=%v, err=%v", held, err)
