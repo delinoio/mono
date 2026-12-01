@@ -47,13 +47,8 @@ func TestRelayWriteFileTerminalBeforeCredit(t *testing.T) {
 				t.Fatalf("open streams after agent ended the call = %d, want 0", got)
 			}
 
-			// The echo follows the late credit through the relay reader and
-			// writer. Inspect all frames up to that point for a write or close.
 			c.relay.SendFrame(datapath.MustNewFrame(c.stream, c.sandboxID, &ownsandv1.RelayWindowUpdate{IncrementBytes: 8 << 20}))
-			c.relay.SendFrame(datapath.MustNewFrame(0, "", &ownsandv1.RelayKeepalive{EchoRequested: true}))
-			c.relay.WaitFrame("keepalive echo", func(f *ownsandv1.DataFrame) bool {
-				return f.GetStreamId() == 0 && f.GetRelayKeepalive() != nil && !f.GetRelayKeepalive().GetEchoRequested()
-			})
+			awaitRelayDispatchAndSend(t, t.Context(), c.relay, conn, c.sandboxID)
 			for _, f := range c.relay.Frames() {
 				if f.GetStreamId() == c.stream && (f.GetFileWriteChunk() != nil || f.GetRelayStreamClose() != nil) {
 					t.Fatalf("agent saw %s for a write it rejected before credit", f.GetKind())
