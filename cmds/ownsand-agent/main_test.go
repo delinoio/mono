@@ -1007,6 +1007,58 @@ func TestStatusMissingStateDirectory(t *testing.T) {
 	}
 }
 
+func TestRunAndStatusUsePhysicalStateDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix state path semantics")
+	}
+	clearAgentEnv(t)
+	t.Setenv(config.EnvRuntime, "process")
+	root := t.TempDir()
+	target := filepath.Join(root, "physical", "target")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(filepath.Join("physical", "target"), link); err != nil {
+		t.Fatal(err)
+	}
+	configured := link + "/../state/nested"
+	physical := filepath.Join(root, "physical", "state", "nested")
+
+	invoke := func(command, dir string, wantCode int) string {
+		t.Helper()
+		var out, errb bytes.Buffer
+		if code := run([]string{command, "--state-dir", dir, "--no-color"}, nil, &out, &errb); code != wantCode || errb.Len() != 0 {
+			t.Fatalf("%s with %s: exit %d, stdout %q, stderr %q", command, dir, code, out.String(), errb.String())
+		}
+		return out.String()
+	}
+	if report := invoke("status", configured, exitNotEnrolled); report != "Enrollment: not enrolled\n" {
+		t.Fatalf("status before startup = %q", report)
+	}
+	if _, err := os.Lstat(filepath.Dir(physical)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("physical state before startup: %v, want missing path", err)
+	}
+
+	invoke("run", configured, exitNotEnrolled)
+	if _, err := os.Stat(filepath.Join(physical, store.SnapshotsDir)); err != nil {
+		t.Fatalf("initialized state: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "state")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("lexical state: %v, want missing path", err)
+	}
+	st, err := store.Open(physical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveIdentity(&store.Identity{DeviceID: "fixture-device", OrganizationID: "fixture-org", PrivateKeySeed: make([]byte, 32)}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := invoke("status", configured, exitOK), invoke("status", physical, exitOK); got != want {
+		t.Fatalf("configured status = %q, physical status = %q", got, want)
+	}
+}
+
 // A sandbox record that cannot be read makes the count unavailable: the
 // partial count of the records read before it is not shown, the diagnostic
 // names the sandbox inventory, the snapshot count still prints and the exit

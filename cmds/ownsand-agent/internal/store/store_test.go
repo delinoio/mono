@@ -181,7 +181,12 @@ func TestLoadSnapshotsRemovesAbandonedTransferArchives(t *testing.T) {
 // so that a stuck log file never keeps identity.json on disk, and it reports
 // the failure.
 func TestResetDeletesIdentityWhenAnotherEntryFails(t *testing.T) {
-	dir := t.TempDir()
+	// Open resolves the state directory, so seam the removal with the physical path
+	// (macOS resolves /var to /private/var).
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	// "a-stuck" sorts first, so the failure comes before every other entry,
 	// as the first failing entry of a lexical removal order. The removal of
 	// a tree makes its read-only directories writable, so a read-only
