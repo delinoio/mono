@@ -1,10 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
-import { describe, test } from "@e2e-dev/web";
+import { type Browser, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
 const koreanCatalog = "**/i18n_messages_ko_json.js";
 const frenchCatalog = "**/i18n_messages_fr_json.js";
 const failedMessage = "The language could not be loaded. Try again.";
+const acmeSandboxes = "/orgs/0193a000-0000-7000-8000-000000000001/sandboxes";
+
+async function waitForFrenchFailure(browser: Browser) {
+  // The chunk loader removes the script when it handles the failed request.
+  await expect(
+    browser.locator('script[src$="/i18n_messages_fr_json.js"]'),
+  ).toHaveCount(0);
+  // Let the rejection handler render its toast, if any, before sampling.
+  await browser.evaluate(async () => {
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    return null;
+  });
+}
 
 describe("language selection", () => {
   test("keeps English when a superseded Korean catalog arrives", async ({
@@ -89,9 +103,8 @@ describe("language selection", () => {
       await expect(html).toHaveAttribute("lang", "ko");
 
       releaseFrench();
-      // The chunk loader removes the script when it handles the failed request.
-      await expect(frenchScript).toHaveCount(0);
-      await expect(screen.getByText(failedMessage)).toHaveCount(0);
+      await waitForFrenchFailure(browser);
+      expect(await screen.getByRole("region", "알림").count()).toBe(0);
       await expect(screen.getByRole("combobox", "언어")).toHaveText("한국어");
       await expect(screen.getByRole("button", "Delino로 로그인")).toBeVisible();
       await expect(html).toHaveAttribute("lang", "ko");
@@ -99,6 +112,68 @@ describe("language selection", () => {
         await browser.evaluate(() => localStorage.getItem("delino.language")),
       ).toBe("ko");
       await app.screenshot("korean-after-failed-french-catalog");
+    } finally {
+      releaseFrench();
+    }
+  });
+
+  test("keeps Korean without a toast when French fails after an organization switch", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    let releaseFrench!: () => void;
+    const frenchGate = new Promise<void>((resolve) => {
+      releaseFrench = resolve;
+    });
+    await browser.route(frenchCatalog, async (route) => {
+      await frenchGate;
+      await route.abort();
+    });
+
+    await browser.addInitScript(() =>
+      localStorage.setItem("delino.language", "en"),
+    );
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(acmeSandboxes);
+    const organization = screen.getByRole("combobox", "Organization");
+    const menu = screen.getByRole("combobox", "Language");
+    const html = browser.locator("html");
+    const storedLanguage = () =>
+      browser.evaluate(() => localStorage.getItem("delino.language"));
+    const frenchScript = browser.locator(
+      'script[src$="/i18n_messages_fr_json.js"]',
+    );
+
+    try {
+      await expect(organization).toHaveText("Acme Robotics");
+      await menu.click();
+      await screen.getByRole("option", "Français").click();
+      await expect(frenchScript).toHaveCount(1);
+
+      await organization.click();
+      await screen.getByRole("option", "Northwind Labs").click();
+      await expect(organization).toHaveText("Northwind Labs");
+      // The original import is still pending in the same document.
+      await expect(frenchScript).toHaveCount(1);
+      await expect(html).toHaveAttribute("lang", "en");
+      expect(await storedLanguage()).toBe("en");
+      await menu.click();
+      await screen.getByRole("option", "한국어").click();
+      await expect(html).toHaveAttribute("lang", "ko");
+
+      releaseFrench();
+      await waitForFrenchFailure(browser);
+      expect(await screen.getByRole("region", "알림").count()).toBe(0);
+      await expect(screen.getByRole("combobox", "언어")).toHaveText("한국어");
+      await expect(
+        screen.getByRole("heading", "샌드박스", { level: 1 }),
+      ).toBeVisible();
+      expect(await storedLanguage()).toBe("ko");
+      await app.screenshot(
+        "korean-after-organization-switch-and-failed-french-catalog",
+      );
     } finally {
       releaseFrench();
     }
@@ -119,9 +194,13 @@ describe("language selection", () => {
     await menu.click();
     await screen.getByRole("option", "Français").click();
 
-    const retry = screen.getByText(failedMessage);
+    const notifications = screen.getByRole("region", "Notifications");
+    const retry = notifications.getByText(failedMessage, { exact: true });
+    const announcement = browser.locator('[aria-live="assertive"]');
+    // Count after the delayed live announcement has copied the message.
+    await expect(announcement).toContainText(failedMessage);
+    expect(await retry.count()).toBe(1);
     await expect(retry).toBeVisible();
-    await expect(retry).toHaveCount(1);
     await expect(menu).toHaveText("English");
     await expect(
       screen.getByRole("button", "Sign in with Delino"),
@@ -131,5 +210,11 @@ describe("language selection", () => {
       await browser.evaluate(() => localStorage.getItem("delino.language")),
     ).toBe("en");
     await app.screenshot("retry-after-failed-current-catalog");
+
+    await menu.click();
+    await screen.getByRole("option", "Français").click();
+    await expect(retry).toHaveCount(2);
+    await notifications.hover();
+    await app.screenshot("two-visible-retry-toasts");
   });
 });

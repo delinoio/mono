@@ -19,7 +19,11 @@ import { createI18n } from "delino-i18n/react";
 import { toast } from "delino-ui/toast";
 import registry from "../i18n/locales.json";
 import { App } from "./App.tsx";
-import { LanguageMenu, LanguageSelect } from "./components/language-select.tsx";
+import {
+  LanguageMenu,
+  LanguageSelect,
+  LanguageSelectionProvider,
+} from "./components/language-select.tsx";
 import { API_RESOURCE, AuthMode } from "./config.ts";
 import {
   formatByteCount,
@@ -81,7 +85,9 @@ async function renderMenu(load = loadTestCatalog) {
   const initial = await loadInitialLanguage(["en-US"]);
   render(
     <I18nProvider initial={initial}>
-      <Harness />
+      <LanguageSelectionProvider>
+        <Harness />
+      </LanguageSelectionProvider>
     </I18nProvider>,
   );
 }
@@ -169,8 +175,12 @@ describe("language menu", () => {
   });
 
   test("lists every registered language by its native label", async () => {
-    // Outside a provider the console shows the source language.
-    render(<LanguageSelect />);
+    // Outside the i18n provider, the console shows the source language.
+    render(
+      <LanguageSelectionProvider>
+        <LanguageSelect />
+      </LanguageSelectionProvider>,
+    );
     await act(async () => {
       fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
     });

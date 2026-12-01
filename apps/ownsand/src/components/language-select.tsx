@@ -2,8 +2,30 @@
 import type { Locale } from "delino-i18n";
 import { Select, SelectOption } from "delino-ui/select";
 import { toast } from "delino-ui/toast";
-import { useRef } from "react";
+import {
+  createContext,
+  type ReactNode,
+  type RefObject,
+  useContext,
+  useRef,
+} from "react";
 import { useI18n } from "../i18n.ts";
+
+const LatestLanguageSelection = createContext<RefObject<number> | null>(null);
+
+/** Keeps selection order when navigation replaces a shell and its menu. */
+export function LanguageSelectionProvider({
+  children,
+}: {
+  children: ReactNode;
+}) {
+  const latestSelection = useRef(0);
+  return (
+    <LatestLanguageSelection value={latestSelection}>
+      {children}
+    </LatestLanguageSelection>
+  );
+}
 
 export interface LanguageMenuProps {
   /** The selected language. */
@@ -32,7 +54,10 @@ export function LanguageMenu({
   failedMessage,
   className,
 }: LanguageMenuProps) {
-  const latestSelection = useRef(0);
+  const latestSelection = useContext(LatestLanguageSelection);
+  if (latestSelection === null) {
+    throw new Error("LanguageMenu needs a LanguageSelectionProvider");
+  }
 
   return (
     <div
