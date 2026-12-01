@@ -375,6 +375,65 @@ func TestStatusPollPagination(t *testing.T) {
 	}
 }
 
+func TestStatusPollKeepsNewerSuccessfulStart(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)
+	f := newStatusFixture(t, start)
+	f.addOrg(t, org1)
+	f.link(t, org1, accountA)
+	if cursor, pollTime := f.pollCheckpoint(t); cursor != 0 || pollTime != nil {
+		t.Fatalf("initial checkpoint = (%d, %v), want (0, nil)", cursor, pollTime)
+	}
+
+	olderReachedAccounts := make(chan int64, 1)
+	releaseOlder := make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	handler := connect.NewUnaryHandler(accountsv1connect.UsageServiceListBillingStatusChangesProcedure,
+		func(ctx context.Context, req *connect.Request[accountsv1.ListBillingStatusChangesRequest]) (*connect.Response[accountsv1.ListBillingStatusChangesResponse], error) {
+			resp, err := f.fake.Client().ListBillingStatusChanges(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			olderReachedAccounts <- resp.Msg.GetNextSequence()
+			select {
+			case <-releaseOlder:
+				return resp, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		})
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	older := billing.NewStatuses(billing.StatusOptions{DB: f.db, Logger: f.logger, Now: f.clock.Now,
+		Client: accountsv1connect.NewUsageServiceClient(server.Client(), server.URL)})
+	done := make(chan error, 1)
+	go func() { done <- older.Poll(ctx) }()
+	olderCursor := receive(t, olderReachedAccounts, "older poll's page")
+
+	f.clock.Advance(time.Minute)
+	newerStart := f.clock.Now()
+	f.fake.SetAccountStatus(accountA, accountsv1.BillingStatus_BILLING_STATUS_BLOCKED, newerStart)
+	newerCursor := f.fake.Status(org1).GetSequence()
+	if olderCursor <= 0 || newerCursor <= olderCursor {
+		t.Fatalf("poll sequence range = (%d, %d), want two advancing cursors", olderCursor, newerCursor)
+	}
+	if err := f.statuses.Poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if cursor, pollTime := f.pollCheckpoint(t); cursor != newerCursor || pollTime == nil || !pollTime.Equal(newerStart) {
+		t.Fatalf("newer poll checkpoint = (%d, %v), want (%d, %v)", cursor, pollTime, newerCursor, newerStart)
+	}
+
+	close(releaseOlder)
+	if err := receive(t, done, "older poll's completion"); err != nil {
+		t.Fatal(err)
+	}
+	if cursor, pollTime := f.pollCheckpoint(t); cursor != newerCursor || pollTime == nil || !pollTime.Equal(newerStart) {
+		t.Fatalf("older poll left checkpoint = (%d, %v), want (%d, %v)", cursor, pollTime, newerCursor, newerStart)
+	}
+}
+
 // TestLinkKeepsEarlierBlockStart checks that linking an organization in
 // non-payment to a billing account in non-payment keeps the earlier block
 // start, and that an unlink of an allowed organization starts a new block.

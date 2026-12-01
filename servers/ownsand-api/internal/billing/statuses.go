@@ -338,7 +338,8 @@ func (s *Statuses) Poll(ctx context.Context) error {
 		WHERE billing_account_id IS NOT NULL AND (status_sync_time IS NULL OR status_sync_time < $1)`, start); err != nil {
 		return err
 	}
-	if _, err := s.db.Pool.Exec(ctx, "UPDATE billing_status_cursor SET poll_time = $1 WHERE singleton", start); err != nil {
+	if _, err := s.db.Pool.Exec(ctx, `UPDATE billing_status_cursor SET poll_time = $1
+		WHERE singleton AND (poll_time IS NULL OR poll_time < $1)`, start); err != nil {
 		return err
 	}
 	s.logger.DebugContext(ctx, "billing_status_polled", slog.Int("statuses", handled), slog.Int64("after_sequence", after))
