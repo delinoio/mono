@@ -15,6 +15,7 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime/hcsrt"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime/processrt"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime/vzrt"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
 // New returns the runtime of cfg.
@@ -26,12 +27,12 @@ func New(cfg config.Config, st *store.Store, logger *slog.Logger) (vmruntime.Run
 		return newFirecracker(cfg, st, logger)
 	case config.RuntimeKindVirtualization:
 		kernel, rootfs := linuxImage(cfg, st)
-		recoverImage(st.Path(store.ImagesDir, images.MacOSDir), logger)
+		recoverImage(st.Path(store.ImagesDir, images.MacOSDir), ownsandv1.GuestOs_GUEST_OS_MACOS, logger)
 		return vzrt.New(vzrt.Options{Kernel: kernel, Rootfs: rootfs, MacOSImage: st.Path(store.ImagesDir, images.MacOSDir),
 			VMsDir: st.Path(store.VMsDir), Logger: logger})
 	case config.RuntimeKindHyperV:
 		kernel, rootfs := linuxImage(cfg, st)
-		recoverImage(st.Path(store.ImagesDir, images.WindowsDir), logger)
+		recoverImage(st.Path(store.ImagesDir, images.WindowsDir), ownsandv1.GuestOs_GUEST_OS_WINDOWS, logger)
 		return hcsrt.New(hcsrt.Options{Kernel: kernel, Rootfs: rootfs, WindowsImage: st.Path(store.ImagesDir, images.WindowsDir),
 			VMsDir: st.Path(store.VMsDir), Logger: logger})
 	}
@@ -42,8 +43,8 @@ func New(cfg config.Config, st *store.Store, logger *slog.Logger) (vmruntime.Run
 // ended between the two renames of its install, so the first capability
 // report of the agent already sees the image (see images.Recover). A failure
 // is logged and does not stop the agent: the image then reads as not built.
-func recoverImage(dir string, logger *slog.Logger) {
-	res, err := images.Recover(dir)
+func recoverImage(dir string, guestOS ownsandv1.GuestOs, logger *slog.Logger) {
+	res, err := images.Recover(dir, guestOS)
 	if err != nil {
 		logger.Warn("recover the base image failed", "image_dir", dir, "error", err)
 		return

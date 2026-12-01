@@ -232,17 +232,17 @@ func exists(p string) bool {
 
 func TestCompleteNeedsTheFilesOfTheGuestOS(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), images.MacOSDir)
-	if images.Complete(dir) {
+	if images.Complete(dir, macOS) {
 		t.Fatal("a missing directory is complete")
 	}
 	writeImage(t, dir, "one")
-	if !images.Complete(dir) {
+	if !images.Complete(dir, macOS) {
 		t.Fatal("a complete macOS image is not complete")
 	}
 	if err := os.Remove(filepath.Join(dir, images.MacOSAuxStorage)); err != nil {
 		t.Fatal(err)
 	}
-	if images.Complete(dir) {
+	if images.Complete(dir, macOS) {
 		t.Fatal("an image without aux.img is complete")
 	}
 	win := filepath.Join(t.TempDir(), images.WindowsDir)
@@ -252,13 +252,13 @@ func TestCompleteNeedsTheFilesOfTheGuestOS(t *testing.T) {
 	if err := images.WriteMetadata(win, images.Metadata{GuestOS: ownsandv1.GuestOs_GUEST_OS_WINDOWS}); err != nil {
 		t.Fatal(err)
 	}
-	if images.Complete(win) {
+	if images.Complete(win, windows) {
 		t.Fatal("a Windows image without disk.vhdx is complete")
 	}
 	if err := os.WriteFile(filepath.Join(win, images.WindowsDisk), []byte("d"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if !images.Complete(win) {
+	if !images.Complete(win, windows) {
 		t.Fatal("a complete Windows image is not complete")
 	}
 }
@@ -277,18 +277,18 @@ func TestMacOSImageRecoveryRejectsLinkedStorage(t *testing.T) {
 			if err := os.Symlink(target, file); err != nil {
 				t.Skipf("cannot create a symlink on this system: %v", err)
 			}
-			if images.Complete(dir) {
+			if images.Complete(dir, macOS) {
 				t.Fatalf("image with linked %s is complete", name)
 			}
-			if res, err := images.Recover(dir); err != nil || res != images.RecoverNoBackup {
+			if res, err := images.Recover(dir, macOS); err != nil || res != images.RecoverNoBackup {
 				t.Fatalf("Recover without backup = %v, %v", res, err)
 			}
 
 			writeImage(t, images.OldDir(dir), "backup")
-			if res, err := images.Recover(dir); err != nil || res != images.RecoverRestored {
+			if res, err := images.Recover(dir, macOS); err != nil || res != images.RecoverRestored {
 				t.Fatalf("Recover with backup = %v, %v", res, err)
 			}
-			if got := diskOf(t, dir); got != "backup" || !images.Complete(dir) || exists(images.OldDir(dir)) {
+			if got := diskOf(t, dir); got != "backup" || !images.Complete(dir, macOS) || exists(images.OldDir(dir)) {
 				t.Fatalf("backup was not installed as a complete image: disk marker %q", got)
 			}
 			if got, err := os.Readlink(filepath.Join(dir+".invalid", name)); err != nil || got != target {
@@ -309,7 +309,7 @@ func TestRecoverRestoresTheBackupAfterAnInterruptedExchange(t *testing.T) {
 	writeImage(t, dir+".old", "old")
 	writeImage(t, images.BuildDir(dir), "new")
 
-	res, err := images.Recover(dir)
+	res, err := images.Recover(dir, macOS)
 	if err != nil || res != images.RecoverRestored {
 		t.Fatalf("Recover = %v %v", res, err)
 	}
@@ -322,7 +322,7 @@ func TestRecoverRestoresTheBackupAfterAnInterruptedExchange(t *testing.T) {
 	if got := diskOf(t, images.BuildDir(dir)); got != "new" {
 		t.Fatalf("Recover touched the build directory: %q", got)
 	}
-	if res, err := images.Recover(dir); err != nil || res != images.RecoverNone {
+	if res, err := images.Recover(dir, macOS); err != nil || res != images.RecoverNone {
 		t.Fatalf("second Recover = %v %v", res, err)
 	}
 }
@@ -469,7 +469,7 @@ func TestInstallRestoresTheOldImageWhenOnlyThePublishFails(t *testing.T) {
 func TestRecoverNeverConsumesTheBuildDirectory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), images.MacOSDir)
 	writeImage(t, images.BuildDir(dir), "unfinished")
-	res, err := images.Recover(dir)
+	res, err := images.Recover(dir, macOS)
 	if err != nil || res != images.RecoverNoBackup {
 		t.Fatalf("Recover = %v %v", res, err)
 	}
@@ -480,7 +480,7 @@ func TestRecoverNeverConsumesTheBuildDirectory(t *testing.T) {
 	if err := os.MkdirAll(dir+".old", 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if res, err := images.Recover(dir); err != nil || res != images.RecoverNoBackup {
+	if res, err := images.Recover(dir, macOS); err != nil || res != images.RecoverNoBackup {
 		t.Fatalf("Recover with an empty backup = %v %v", res, err)
 	}
 	if exists(dir) {
@@ -493,7 +493,7 @@ func TestRecoverPrefersAValidCanonicalImage(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), images.MacOSDir)
 	writeImage(t, dir, "current")
 	writeImage(t, dir+".old", "stale")
-	res, err := images.Recover(dir)
+	res, err := images.Recover(dir, macOS)
 	if err != nil || res != images.RecoverNone {
 		t.Fatalf("Recover = %v %v", res, err)
 	}
@@ -522,7 +522,7 @@ func TestRecoverReplacesAnInvalidCanonicalDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeImage(t, dir+".old", "old")
-	if res, err := images.Recover(dir); err != nil || res != images.RecoverRestored {
+	if res, err := images.Recover(dir, macOS); err != nil || res != images.RecoverRestored {
 		t.Fatalf("Recover = %v %v", res, err)
 	}
 	if got := diskOf(t, dir); got != "old" {
@@ -554,7 +554,7 @@ func TestRecoverWaitsForARunningInstall(t *testing.T) {
 			t.Errorf("release the build lock: %v", err)
 		}
 	})
-	res, err := images.Recover(dir)
+	res, err := images.Recover(dir, macOS)
 	if err != nil || res != images.RecoverDeferred {
 		t.Fatalf("Recover under the lock = %v %v", res, err)
 	}
@@ -564,7 +564,7 @@ func TestRecoverWaitsForARunningInstall(t *testing.T) {
 	if err := release(); err != nil {
 		t.Fatalf("release the build lock: %v", err)
 	}
-	if res, err := images.Recover(dir); err != nil || res != images.RecoverRestored {
+	if res, err := images.Recover(dir, macOS); err != nil || res != images.RecoverRestored {
 		t.Fatalf("Recover after the release = %v %v", res, err)
 	}
 }
@@ -573,7 +573,7 @@ func TestRecoverCreatesNoLockFileWhenNothingIsToRestore(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, images.MacOSDir)
 	writeImage(t, dir, "current")
-	if _, err := images.Recover(dir); err != nil {
+	if _, err := images.Recover(dir, macOS); err != nil {
 		t.Fatal(err)
 	}
 	if exists(images.LockPath(dir)) {
@@ -584,11 +584,154 @@ func TestRecoverCreatesNoLockFileWhenNothingIsToRestore(t *testing.T) {
 func TestResolveRecoversAndReadsTheMetadata(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), images.MacOSDir)
 	writeImage(t, dir+".old", "old")
-	m, err := images.Resolve(dir)
+	m, err := images.Resolve(dir, macOS)
 	if err != nil || m.Source != "old" {
 		t.Fatalf("Resolve = %+v %v", m, err)
 	}
-	if _, err := images.Resolve(filepath.Join(t.TempDir(), images.WindowsDir)); err == nil {
+	if _, err := images.Resolve(filepath.Join(t.TempDir(), images.WindowsDir), windows); err == nil {
 		t.Fatal("Resolve of a missing image succeeded")
+	}
+}
+
+func TestImageSelectionRequiresTheSlotGuestOS(t *testing.T) {
+	for _, slot := range []struct {
+		name                string
+		guest, foreign      ownsandv1.GuestOs
+		files, foreignFiles []string
+	}{
+		{"macOS", macOS, windows, macOSFiles, []string{images.WindowsDisk}},
+		{"Windows", windows, macOS, []string{images.WindowsDisk}, macOSFiles},
+	} {
+		t.Run(slot.name, func(t *testing.T) {
+			for _, tc := range []struct {
+				name                  string
+				canonicalOS, backupOS ownsandv1.GuestOs
+				want                  images.RecoverResult
+			}{
+				{"foreign canonical and valid backup", slot.foreign, slot.guest, images.RecoverRestored},
+				{"valid canonical and foreign backup", slot.guest, slot.foreign, images.RecoverNone},
+				{"foreign canonical and foreign backup", slot.foreign, slot.foreign, images.RecoverNoBackup},
+				{"missing canonical and foreign backup", ownsandv1.GuestOs_GUEST_OS_UNSPECIFIED, slot.foreign, images.RecoverNoBackup},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					for _, operation := range []string{"Recover", "Resolve", "WithBaseImage"} {
+						t.Run(operation, func(t *testing.T) {
+							// A caller may select an image directory with a custom name.
+							dir := filepath.Join(t.TempDir(), "custom-base")
+							backup := images.OldDir(dir)
+							write := func(path, marker string, guestOS ownsandv1.GuestOs) {
+								switch guestOS {
+								case slot.guest:
+									writeImageFiles(t, path, marker, guestOS, slot.files)
+								case slot.foreign:
+									writeImageFiles(t, path, marker, guestOS, slot.foreignFiles)
+								}
+							}
+							write(dir, "canonical", tc.canonicalOS)
+							write(backup, "backup", tc.backupOS)
+							wantMarker := "canonical"
+							if tc.want == images.RecoverRestored {
+								wantMarker = "backup"
+							}
+							switch operation {
+							case "Recover":
+								if result, err := images.Recover(dir, slot.guest); err != nil || result != tc.want {
+									t.Fatalf("Recover = %v, %v, want %v", result, err, tc.want)
+								}
+							case "Resolve":
+								metadata, err := images.Resolve(dir, slot.guest)
+								if tc.want == images.RecoverNoBackup {
+									if err == nil {
+										t.Fatal("Resolve accepted a slot without a matching image")
+									}
+								} else if err != nil || metadata.GuestOS != slot.guest || metadata.Source != wantMarker {
+									t.Fatalf("Resolve = %+v, %v, want %q for %v", metadata, err, wantMarker, slot.guest)
+								}
+							case "WithBaseImage":
+								read := false
+								err := images.WithBaseImage(t.Context(), dir, slot.guest, func() error {
+									read = true
+									assertImageFiles(t, dir, wantMarker, slot.guest, slot.files)
+									return nil
+								})
+								if tc.want == images.RecoverNoBackup {
+									if read || !errors.Is(err, images.ErrIncompleteBaseImage) {
+										t.Fatalf("WithBaseImage = %v, read = %t, want an incomplete base image error without a read", err, read)
+									}
+								} else if err != nil || !read {
+									t.Fatalf("WithBaseImage = %v, read = %t, want a successful read", err, read)
+								}
+							}
+							switch tc.want {
+							case images.RecoverRestored:
+								assertImageFiles(t, dir, "backup", slot.guest, slot.files)
+								assertImageFiles(t, dir+".invalid", "canonical", slot.foreign, slot.foreignFiles)
+								assertAbsent(t, backup)
+							case images.RecoverNone:
+								assertImageFiles(t, dir, "canonical", slot.guest, slot.files)
+								assertImageFiles(t, backup, "backup", slot.foreign, slot.foreignFiles)
+							case images.RecoverNoBackup:
+								assertImageFiles(t, backup, "backup", slot.foreign, slot.foreignFiles)
+								if tc.canonicalOS == slot.foreign {
+									assertImageFiles(t, dir, "canonical", slot.foreign, slot.foreignFiles)
+								} else {
+									assertAbsent(t, dir)
+								}
+							}
+						})
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestInstallPreservesMatchingBackupWhenPublicationFails(t *testing.T) {
+	for _, rollbackFails := range []bool{false, true} {
+		name := "rollback succeeds"
+		if rollbackFails {
+			name = "rollback fails"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), images.WindowsDir)
+			backup := images.OldDir(dir)
+			stage := images.BuildDir(dir)
+			writeImage(t, dir, "foreign")
+			writeImageFiles(t, backup, "previous", windows, []string{images.WindowsDisk})
+			writeImageFiles(t, stage, "staged", windows, []string{images.WindowsDisk})
+			lock, err := images.TryLock(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := lock.Release(); err != nil {
+					t.Error(err)
+				}
+			})
+			injected := errors.New("injected rename failure")
+			publicationFailed := false
+			t.Cleanup(images.SetRename(func(from, to string) error {
+				if from == stage {
+					publicationFailed = true
+					return injected
+				}
+				if rollbackFails && publicationFailed && from == backup {
+					return injected
+				}
+				return os.Rename(from, to)
+			}))
+			if err := images.Install(t.Context(), dir, windows); !errors.Is(err, injected) || !publicationFailed {
+				t.Fatalf("Install = %v, publication failed = %t", err, publicationFailed)
+			}
+			if rollbackFails {
+				assertAbsent(t, dir)
+				assertImageFiles(t, backup, "previous", windows, []string{images.WindowsDisk})
+			} else {
+				assertImageFiles(t, dir, "previous", windows, []string{images.WindowsDisk})
+				assertAbsent(t, backup)
+			}
+			assertImageFiles(t, dir+".invalid", "foreign", macOS, macOSFiles)
+			assertImageFiles(t, stage, "staged", windows, []string{images.WindowsDisk})
+		})
 	}
 }
