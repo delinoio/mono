@@ -203,6 +203,10 @@ func TestSnapshotExportImport(t *testing.T) {
 			t.Fatalf("Delete: %v", err)
 		}
 	}
+	// Both local copies must exist right before the delete. Otherwise a copy
+	// that vanished earlier would satisfy the absence checks below.
+	s.requireLocalSnapshot(t, a, snapID)
+	s.requireLocalSnapshot(t, b, snapID)
 	if _, err := c.Snapshots().Delete(ctx, &ownsandv1.DeleteSnapshotRequest{SnapshotId: snapID}); err != nil {
 		t.Fatalf("DeleteSnapshot: %v", err)
 	}
