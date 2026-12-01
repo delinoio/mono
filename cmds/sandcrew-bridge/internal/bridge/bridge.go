@@ -1113,9 +1113,10 @@ func (b *Bridge) RequestPermission(ctx context.Context, request acp.RequestPermi
 		return outcome, nil
 	case <-ctx.Done():
 		b.mu.Lock()
-		delete(b.pending, requestID)
+		b.resolveLocked(requestID, acp.PermissionOutcome{Outcome: acp.OutcomeCancelled}, false)
 		b.mu.Unlock()
-		return acp.PermissionOutcome{Outcome: acp.OutcomeCancelled}, nil
+		// The resolver keeps any outcome already queued by another path.
+		return <-pending.answer, nil
 	}
 }
 
