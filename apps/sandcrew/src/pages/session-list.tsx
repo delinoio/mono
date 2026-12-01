@@ -72,6 +72,7 @@ function createSessionListOptions(
   transport: Transport,
   organizationId: string,
   filter: SessionFilter,
+  userId: string | undefined,
 ) {
   const options = createInfiniteQueryOptions(
     SessionService.method.listSessions,
@@ -97,6 +98,7 @@ function createSessionListOptions(
     | {
         signal: AbortSignal;
         isPending: () => boolean;
+        refreshAfterCommit: () => void;
         lastPage?: ListSessionsResponse;
         changes: Map<string, Session | undefined>;
       }
@@ -118,6 +120,16 @@ function createSessionListOptions(
                 !signal.aborted && status !== undefined && status !== "idle"
               );
             },
+            refreshAfterCommit: () => {
+              void client.invalidateQueries({
+                queryKey,
+                exact: true,
+                type: "active",
+                predicate: (query) =>
+                  query.state.status === "success" &&
+                  query.state.fetchStatus === "idle",
+              });
+            },
             changes: new Map(),
           };
         }
@@ -133,8 +145,20 @@ function createSessionListOptions(
         const pending = snapshot;
         if (pending?.lastPage && data.pages.includes(pending.lastPage)) {
           snapshot = undefined;
+          let missingSession = false;
           for (const [sessionId, session] of pending.changes) {
-            data = updateSessionPages(data, sessionId, session).data ?? data;
+            const result = updateSessionPages(data, sessionId, session);
+            data = result.data ?? data;
+            missingSession ||=
+              oldData === undefined &&
+              !result.found &&
+              session !== undefined &&
+              (filter === SessionFilter.All || session.ownerUserId === userId);
+          }
+          if (missingSession) {
+            // Invalidating during the uncached fetch reuses that fetch.
+            // Wait for Query to commit the result before asking for a new page.
+            queueMicrotask(pending.refreshAfterCommit);
           }
         }
         return options.structuralSharing(oldData, data);
@@ -225,7 +249,8 @@ function useWatchSessions(
         if (
           !found &&
           next !== undefined &&
-          (filter === SessionFilter.All || next.ownerUserId === userId)
+          (filter === SessionFilter.All || next.ownerUserId === userId) &&
+          queryClient.getQueryData(activeKey) !== undefined
         ) {
           void queryClient.invalidateQueries({ queryKey });
         }
@@ -248,14 +273,16 @@ export function SessionListPage() {
         transport,
         organizationId,
         SessionFilter.Mine,
+        userId,
       ),
       [SessionFilter.All]: createSessionListOptions(
         transport,
         organizationId,
         SessionFilter.All,
+        userId,
       ),
     }),
-    [organizationId, transport],
+    [organizationId, transport, userId],
   );
   const list = useInfiniteQuery(lists[filter].queryOptions);
   const watch = useWatchSessions(organizationId, userId, filter, lists);
