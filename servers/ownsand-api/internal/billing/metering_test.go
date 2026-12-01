@@ -205,7 +205,12 @@ func (w lockedWriter) Write(p []byte) (int, error) {
 }
 
 func newFixture(t *testing.T, start time.Time) *fixture {
-	f := &fixture{db: dbtest.New(t), clock: &clock{now: start}, logs: &strings.Builder{}, logMu: &sync.Mutex{}}
+	t.Helper()
+	return newFixtureWithDB(dbtest.New(t), start)
+}
+
+func newFixtureWithDB(d *db.DB, start time.Time) *fixture {
+	f := &fixture{db: d, clock: &clock{now: start}, logs: &strings.Builder{}, logMu: &sync.Mutex{}}
 	f.logger = slog.New(slog.NewJSONHandler(lockedWriter{f.logMu, f.logs}, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	return f
 }

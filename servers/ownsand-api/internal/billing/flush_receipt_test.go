@@ -6,9 +6,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
-	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
@@ -29,21 +32,22 @@ import (
 // the client connection. The client then sees a broken connection after it
 // sent the commit, which is the outcome that Metering.Flush cannot classify.
 type commitProxy struct {
-	addr     string
-	upstream string
-	armed    atomic.Int32
-	lost     atomic.Int32
-	wg       sync.WaitGroup
-	ln       net.Listener
+	addr   string
+	armed  atomic.Int32
+	lost   atomic.Int32
+	wg     sync.WaitGroup
+	ln     net.Listener
+	cancel context.CancelFunc
 }
 
-func newCommitProxy(t *testing.T, upstream string) *commitProxy {
+func newCommitProxy(t *testing.T, ctx context.Context, network, address string) *commitProxy {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &commitProxy{addr: ln.Addr().String(), upstream: upstream, ln: ln}
+	ctx, cancel := context.WithCancel(ctx)
+	p := &commitProxy{addr: ln.Addr().String(), ln: ln, cancel: cancel}
 	p.wg.Add(1)
 	go func() {
 		defer p.wg.Done()
@@ -53,11 +57,20 @@ func newCommitProxy(t *testing.T, upstream string) *commitProxy {
 				return
 			}
 			p.wg.Add(1)
-			go func() { defer p.wg.Done(); p.serve(c) }()
+			go func() {
+				defer p.wg.Done()
+				p.serve(ctx, c, network, address)
+			}()
 		}
 	}()
-	t.Cleanup(func() { _ = ln.Close(); p.wg.Wait() })
+	t.Cleanup(p.close)
 	return p
+}
+
+func (p *commitProxy) close() {
+	p.cancel()
+	_ = p.ln.Close()
+	p.wg.Wait()
 }
 
 // loseNext arms the proxy to lose the response of the next n commits.
@@ -76,39 +89,55 @@ func (p *commitProxy) claim() bool {
 	}
 }
 
-func (p *commitProxy) serve(client net.Conn) {
-	server, err := net.Dial("tcp", p.upstream)
+func (p *commitProxy) serve(ctx context.Context, client net.Conn, network, address string) {
+	var dialer net.Dialer
+	server, err := dialer.DialContext(ctx, network, address)
 	if err != nil {
 		_ = client.Close()
 		return
 	}
 	var dropping atomic.Bool
-	done := make(chan struct{})
-	var once sync.Once
-	closeBoth := func() { once.Do(func() { _ = client.Close(); _ = server.Close(); close(done) }) }
-	defer closeBoth()
-
-	// Server to client: framed messages. While a commit response is being
-	// dropped, discard messages up to ReadyForQuery, then cut the connection.
+	requestsDone, responsesDone := make(chan struct{}), make(chan struct{})
 	go func() {
-		defer closeBoth()
-		for {
-			typ, body, err := readTyped(server)
-			if err != nil {
-				return
-			}
-			if dropping.Load() {
-				if typ == 'Z' {
-					return
-				}
-				continue
-			}
-			if err := writeTyped(client, typ, body); err != nil {
-				return
-			}
-		}
+		defer close(requestsDone)
+		p.forwardRequests(client, server, &dropping, responsesDone)
 	}()
+	go func() {
+		defer close(responsesDone)
+		forwardCommitResponses(client, server, &dropping)
+	}()
+	select {
+	case <-ctx.Done():
+	case <-requestsDone:
+	case <-responsesDone:
+	}
+	// Closing both sockets unblocks any pending reads and writes before joining.
+	_ = client.Close()
+	_ = server.Close()
+	<-requestsDone
+	<-responsesDone
+}
 
+// While dropping a commit response, discard messages through ReadyForQuery.
+func forwardCommitResponses(client, server net.Conn, dropping *atomic.Bool) {
+	for {
+		typ, body, err := readTyped(server)
+		if err != nil {
+			return
+		}
+		if dropping.Load() {
+			if typ == 'Z' {
+				return
+			}
+			continue
+		}
+		if err := writeTyped(client, typ, body); err != nil {
+			return
+		}
+	}
+}
+
+func (p *commitProxy) forwardRequests(client, server net.Conn, dropping *atomic.Bool, responsesDone <-chan struct{}) {
 	// Client to server. The proxy refuses SSL and GSS encryption itself, so
 	// every message of the server side is framed from the first byte.
 	for {
@@ -143,7 +172,7 @@ func (p *commitProxy) serve(client net.Conn) {
 			if err := writeTyped(server, typ, body); err != nil {
 				return
 			}
-			<-done
+			<-responsesDone
 			return
 		}
 		if err := writeTyped(server, typ, body); err != nil {
@@ -186,6 +215,7 @@ func writeTyped(w io.Writer, typ byte, body []byte) error {
 type proxiedFixture struct {
 	*fixture
 	proxy *commitProxy
+	ctx   context.Context
 	// writer is the pool of the proxied Metering instances.
 	writer *db.DB
 }
@@ -193,59 +223,54 @@ type proxiedFixture struct {
 func newProxiedFixture(t *testing.T, start time.Time) *proxiedFixture {
 	t.Helper()
 	direct := dbtest.NewURL(t)
-	proxy := newCommitProxy(t, commitProxyUpstream(t, direct))
-	ctx := context.Background()
-	writer, err := db.Open(ctx, commitProxyWriterURL(t, direct, proxy.addr))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(writer.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	t.Cleanup(cancel)
 	reader, err := db.Open(ctx, direct)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(reader.Close)
-	f := newFixture(t, start)
-	f.db = reader
-	return &proxiedFixture{fixture: f, proxy: proxy, writer: writer}
-}
 
-func commitProxyUpstream(t *testing.T, direct string) string {
-	t.Helper()
-	cfg, err := pgxpool.ParseConfig(direct)
+	directConfig := reader.Pool.Config()
+	network, address := pgconn.NetworkAddress(directConfig.ConnConfig.Host, directConfig.ConnConfig.Port)
+	proxy := newCommitProxy(t, ctx, network, address)
+	pool, err := pgxpool.NewWithConfig(ctx, commitProxyWriterConfig(t, directConfig, proxy.addr))
 	if err != nil {
-		t.Fatal("parse commit proxy upstream: invalid database configuration")
+		t.Fatal(err)
 	}
-	conn := cfg.ConnConfig
-	return net.JoinHostPort(conn.Host, strconv.Itoa(int(conn.Port)))
+	writer := &db.DB{Pool: pool}
+	t.Cleanup(writer.Close)
+	if err := pool.Ping(ctx); err != nil {
+		t.Fatalf("ping commit proxy writer: %v", err)
+	}
+	return &proxiedFixture{fixture: newFixtureWithDB(reader, start), proxy: proxy, ctx: ctx, writer: writer}
 }
 
-func commitProxyWriterURL(t *testing.T, direct, proxyAddr string) string {
+func commitProxyWriterConfig(t *testing.T, direct *pgxpool.Config, proxyAddr string) *pgxpool.Config {
 	t.Helper()
-	u, err := url.Parse(direct)
+	host, rawPort, err := net.SplitHostPort(proxyAddr)
 	if err != nil {
-		t.Fatal("rewrite commit proxy writer: invalid database URL")
+		t.Fatal(err)
 	}
-	u.Host = proxyAddr
-
-	// Remove host and port overrides so pgx uses the proxy listener.
-	// Keep the other pairs verbatim and in order to preserve their values
-	// and the generated database. The final sslmode overrides earlier TLS settings.
-	var query []string
-	for pair := range strings.SplitSeq(u.RawQuery, "&") {
-		rawKey, _, _ := strings.Cut(pair, "=")
-		key, _ := url.PathUnescape(strings.Trim(rawKey, " "))
-		switch key {
-		case "", "host", "port":
-			continue
-		}
-		query = append(query, pair)
+	port, err := strconv.ParseUint(rawPort, 10, 16)
+	if err != nil {
+		t.Fatal(err)
 	}
-	u.RawQuery = strings.Join(append(query, "sslmode=disable"), "&")
-	return u.String()
+	writer := direct.Copy()
+	conn := writer.ConnConfig
+	conn.Host, conn.Port = host, uint16(port)
+	// Clear TLS and all fallback destinations after pgx has resolved the URL
+	// and environment. The writer must only connect to the plaintext proxy.
+	conn.TLSConfig = nil
+	conn.SSLNegotiation = ""
+	conn.SSLCertMode = "disable"
+	conn.ChannelBinding = "disable"
+	conn.Fallbacks = nil
+	return writer
 }
 
-func TestCommitProxyEndpoints(t *testing.T) {
+func TestCommitProxyEndpoints(t *testing.T) { //nolint:paralleltest // This test changes PostgreSQL environment variables.
+	// Not parallel: pgx reads the process environment during configuration.
 	t.Setenv("PGSERVICE", "")
 	t.Setenv("PGSERVICEFILE", "")
 
@@ -254,6 +279,7 @@ func TestCommitProxyEndpoints(t *testing.T) {
 		authority string
 		pgport    string
 		query     string
+		network   string
 		upstream  string
 	}{
 		{name: "default port", authority: "127.0.0.1", upstream: "127.0.0.1:5432"},
@@ -268,6 +294,19 @@ func TestCommitProxyEndpoints(t *testing.T) {
 			query:     "&host=127.0.0.2&port=55433&%70ort=55434&ssl=true",
 			upstream:  "127.0.0.2:55434",
 		},
+		{
+			name:      "Unix socket in authority",
+			authority: "%2Fvar%2Frun%2Fpostgresql:55435",
+			network:   "unix",
+			upstream:  filepath.Join("/var/run/postgresql", ".s.PGSQL.55435"),
+		},
+		{
+			name:      "Unix socket in host query",
+			authority: "127.0.0.1:55433",
+			query:     "&host=%2Fvar%2Frun%2Fpostgresql&port=55435",
+			network:   "unix",
+			upstream:  filepath.Join("/var/run/postgresql", ".s.PGSQL.55435"),
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("PGPORT", test.pgport)
@@ -275,19 +314,27 @@ func TestCommitProxyEndpoints(t *testing.T) {
 			const proxyAddr = "127.0.0.1:55555"
 			direct := "postgres://fixture@" + test.authority + "/" + database +
 				"?sslmode=disable&database=postgres&application_name=receipt+test" + test.query + "&dbname=" + database
-			if upstream := commitProxyUpstream(t, direct); upstream != test.upstream {
-				t.Fatalf("proxy upstream = %q, want %q", upstream, test.upstream)
-			}
-			cfg, err := pgxpool.ParseConfig(commitProxyWriterURL(t, direct, proxyAddr))
+			cfg, err := pgxpool.ParseConfig(direct)
 			if err != nil {
-				t.Fatal("parse proxy writer: invalid database configuration")
+				t.Fatalf("parse direct URL: %v", err)
 			}
-			conn := cfg.ConnConfig
+			wantNetwork := test.network
+			if wantNetwork == "" {
+				wantNetwork = "tcp"
+			}
+			network, upstream := pgconn.NetworkAddress(cfg.ConnConfig.Host, cfg.ConnConfig.Port)
+			if network != wantNetwork || upstream != test.upstream {
+				t.Fatalf("proxy upstream = %s %q, want %s %q", network, upstream, wantNetwork, test.upstream)
+			}
+			conn := commitProxyWriterConfig(t, cfg, proxyAddr).ConnConfig
 			if conn.Host != "127.0.0.1" || conn.Port != 55555 {
 				t.Fatalf("writer host and port = %q and %d, want %s", conn.Host, conn.Port, proxyAddr)
 			}
 			if conn.Database != database || conn.TLSConfig != nil {
 				t.Fatalf("writer database = %q and TLS enabled = %t, want %q and plaintext", conn.Database, conn.TLSConfig != nil, database)
+			}
+			if len(conn.Fallbacks) != 0 {
+				t.Fatalf("writer has %d fallback destinations, want none", len(conn.Fallbacks))
 			}
 			if name := conn.RuntimeParams["application_name"]; name != "receipt+test" {
 				t.Fatalf("writer application_name = %q, want receipt+test", name)
@@ -304,9 +351,9 @@ func TestCommitProxyEndpoints(t *testing.T) {
 		password string
 	}{
 		{
-			name: "preserve raw query",
+			name: "preserve resolved query options",
 			query: "application_name=OwnSand%20billing+tests%2B&password=example%20phrase" +
-				"&sslmode=prefer&ssl=true&dbname=discarded&database=ignored&dbname=" + database,
+				"&pool_max_conns=6&sslmode=prefer&ssl=true&dbname=discarded&database=ignored&dbname=" + database,
 			appName:  "OwnSand billing+tests+",
 			password: "example phrase",
 		},
@@ -314,19 +361,11 @@ func TestCommitProxyEndpoints(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			direct := "postgres://fixture@127.0.0.1:5432/" + database + "?" + test.query
-			writer := commitProxyWriterURL(t, direct, proxyAddr)
-			if want := "postgres://fixture@" + proxyAddr + "/" + database + "?" + test.query + "&sslmode=disable"; writer != want {
-				t.Fatalf("writer URL = %q, want %q", writer, want)
-			}
-
 			readerConfig, err := pgxpool.ParseConfig(direct)
 			if err != nil {
 				t.Fatalf("parse direct URL: %v", err)
 			}
-			writerConfig, err := pgxpool.ParseConfig(writer)
-			if err != nil {
-				t.Fatalf("parse writer URL: %v", err)
-			}
+			writerConfig := commitProxyWriterConfig(t, readerConfig, proxyAddr)
 			readerConn, writerConn := readerConfig.ConnConfig, writerConfig.ConnConfig
 			if readerConn.Host != "127.0.0.1" || readerConn.Port != 5432 {
 				t.Fatalf("reader host and port = %q and %d, want 127.0.0.1:5432", readerConn.Host, readerConn.Port)
@@ -347,9 +386,122 @@ func TestCommitProxyEndpoints(t *testing.T) {
 				if readerConn.Password != test.password || writerConn.Password != readerConn.Password {
 					t.Fatal("reader and writer must both preserve the fixture password")
 				}
+				if readerConfig.MaxConns != 6 || writerConfig.MaxConns != 6 {
+					t.Fatal("reader and writer must both preserve the configured pool size")
+				}
 			}
 		})
 	}
+}
+
+func TestCommitProxyWriterTLS(t *testing.T) { //nolint:paralleltest // This test changes PostgreSQL environment variables.
+	// Not parallel: pgx reads the process environment during configuration.
+	t.Setenv("PGSERVICE", "")
+	t.Setenv("PGSERVICEFILE", "")
+
+	for _, source := range []string{"URL", "environment"} {
+		t.Run(source, func(t *testing.T) {
+			// The second host guarantees the direct config also has a TLS fallback.
+			direct := "postgres://fixture@127.0.0.1:5432,127.0.0.2:5432/fixture" +
+				"?sslmode=disable&sslnegotiation=direct&sslcertmode=require&channel_binding=require"
+			t.Setenv("PGSSLROOTCERT", "")
+			if source == "URL" {
+				direct += "&sslrootcert=system"
+			} else {
+				t.Setenv("PGSSLROOTCERT", "system")
+			}
+			cfg, err := pgxpool.ParseConfig(direct)
+			if err != nil {
+				t.Fatalf("parse direct config: %v", err)
+			}
+			writer := commitProxyWriterConfig(t, cfg, "127.0.0.1:55555").ConnConfig
+			if writer.TLSConfig != nil || writer.SSLNegotiation != "" ||
+				writer.SSLCertMode != "disable" || writer.ChannelBinding != "disable" || len(writer.Fallbacks) != 0 {
+				t.Fatal("writer must connect only to the proxy using plaintext")
+			}
+			conn := cfg.ConnConfig
+			if conn.TLSConfig == nil || conn.TLSConfig.ServerName != "127.0.0.1" ||
+				conn.SSLNegotiation != "direct" || conn.SSLCertMode != "require" || conn.ChannelBinding != "require" ||
+				len(conn.Fallbacks) != 1 || conn.Fallbacks[0].TLSConfig == nil {
+				t.Fatal("direct config must retain its TLS settings and fallback")
+			}
+		})
+	}
+}
+
+func TestCommitProxyClosesStalledCommit(t *testing.T) {
+	t.Parallel()
+
+	upstream, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upstream.Close()
+
+	// The peer deadlines are guards. The proxy's own deadline must close the
+	// connections first, while the upstream is still holding ReadyForQuery.
+	const guard = 10 * time.Second
+	guardDeadline := time.Now().Add(guard)
+	if err := upstream.SetDeadline(guardDeadline); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	proxy := newCommitProxy(t, ctx, "tcp", upstream.Addr().String())
+	client, err := net.DialTimeout("tcp", proxy.addr, guard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	server, err := upstream.AcceptTCP()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	for _, conn := range []net.Conn{client, server} {
+		if err := conn.SetDeadline(guardDeadline); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	startup := pgproto3.StartupMessage{ProtocolVersion: pgproto3.ProtocolVersion30}
+	packet, err := startup.Encode(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Write(packet); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := readStartup(server); err != nil {
+		t.Fatalf("receive forwarded startup: %v", err)
+	}
+	if err := writeTyped(server, 'Z', []byte{'I'}); err != nil {
+		t.Fatal(err)
+	}
+	if typ, _, err := readTyped(client); err != nil || typ != 'Z' {
+		t.Fatalf("receive startup ReadyForQuery: type %q, error %v", typ, err)
+	}
+
+	proxy.loseNext(1)
+	if err := writeTyped(client, 'Q', []byte("COMMIT\x00")); err != nil {
+		t.Fatal(err)
+	}
+	if typ, body, err := readTyped(server); err != nil || typ != 'Q' || string(body) != "COMMIT\x00" {
+		t.Fatalf("receive forwarded COMMIT: type %q, body %q, error %v", typ, body, err)
+	}
+	if err := writeTyped(server, 'C', []byte("COMMIT\x00")); err != nil {
+		t.Fatal(err)
+	}
+	if typ, _, err := readTyped(client); !errors.Is(err, io.EOF) {
+		t.Fatalf("stalled commit client: type %q, error %v, want EOF", typ, err)
+	}
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		t.Fatalf("proxy context error = %v, want deadline exceeded", ctx.Err())
+	}
+	if _, _, err := readTyped(server); !errors.Is(err, io.EOF) {
+		t.Fatalf("stalled commit upstream: error %v, want EOF", err)
+	}
+	proxy.close()
 }
 
 func (f *proxiedFixture) meteringViaProxy() *billing.Metering {
@@ -359,7 +511,7 @@ func (f *proxiedFixture) meteringViaProxy() *billing.Metering {
 func (f *proxiedFixture) receipts(t *testing.T) int {
 	t.Helper()
 	var n int
-	if err := f.db.Pool.QueryRow(context.Background(), "SELECT count(*) FROM usage_flush_receipts").Scan(&n); err != nil {
+	if err := f.db.Pool.QueryRow(f.ctx, "SELECT count(*) FROM usage_flush_receipts").Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -372,13 +524,16 @@ func TestFlushLostCommitResponseCountsOnce(t *testing.T) {
 	t.Parallel()
 	f := newProxiedFixture(t, t0.Add(time.Minute))
 	m := f.meteringViaProxy()
-	ctx := context.Background()
+	ctx := f.ctx
 
 	m.Add(org1, classA, t0.Add(time.Minute), 3)
 	m.Add(org2, relay, t0.Add(time.Minute), gib)
 	f.proxy.loseNext(1)
 	if err := m.Flush(ctx); err == nil {
 		t.Fatal("flush succeeded although its commit response was lost")
+	}
+	if err := ctx.Err(); err != nil {
+		t.Fatalf("fixture deadline expired before the commit response was dropped: %v", err)
 	}
 	if f.proxy.lost.Load() != 1 {
 		t.Fatalf("lost commits = %d, want 1", f.proxy.lost.Load())
@@ -467,7 +622,7 @@ func TestFlushLostCommitThenSealAddsNothingToTheOpenWindow(t *testing.T) {
 	t.Parallel()
 	f := newProxiedFixture(t, t0.Add(time.Minute))
 	m := f.meteringViaProxy()
-	ctx := context.Background()
+	ctx := f.ctx
 	m.Add(org1, classA, t0.Add(time.Minute), 3)
 	f.proxy.loseNext(1)
 	if err := m.Flush(ctx); err == nil {
@@ -537,7 +692,7 @@ func TestFlushFinalRetriesTheLostBatchOnce(t *testing.T) {
 	t.Parallel()
 	f := newProxiedFixture(t, t0.Add(time.Minute))
 	m := f.meteringViaProxy()
-	ctx := context.Background()
+	ctx := f.ctx
 	m.Add(org1, classA, t0.Add(time.Minute), 3)
 	f.proxy.loseNext(1)
 	if err := m.FlushFinal(ctx); err == nil {
@@ -561,7 +716,7 @@ func TestFlushLostCommitsWithConcurrentAdds(t *testing.T) {
 	t.Parallel()
 	f := newProxiedFixture(t, t0.Add(time.Minute))
 	m := f.meteringViaProxy()
-	ctx := context.Background()
+	ctx := f.ctx
 	const writers, adds = 8, 200
 	var wg sync.WaitGroup
 	stop := make(chan struct{})
@@ -615,7 +770,7 @@ func TestFlushLogsAStaleBatchRetry(t *testing.T) {
 	t.Parallel()
 	f := newProxiedFixture(t, t0.Add(time.Minute))
 	m := f.meteringViaProxy()
-	ctx := context.Background()
+	ctx := f.ctx
 	m.Add(org1, classA, t0.Add(time.Minute), 3)
 	f.proxy.loseNext(1)
 	if err := m.Flush(ctx); err == nil {
