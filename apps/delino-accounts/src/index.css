@@ -315,6 +315,15 @@ h2 {
   gap: 8px;
 }
 
+.member-actions,
+.member-actions > .dui-text-field {
+  min-width: 0;
+}
+
+.member-actions > .dui-text-field {
+  overflow-wrap: anywhere;
+}
+
 .list-amount {
   display: flex;
   flex-direction: column;

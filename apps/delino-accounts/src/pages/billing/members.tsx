@@ -10,7 +10,7 @@ import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Select, SelectOption } from "delino-ui/select";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import {
   cancelPendingFirstRead,
   invalidateServices,
@@ -33,7 +33,7 @@ import {
 } from "../../components/ui.tsx";
 import { checkEmail } from "../../forms.ts";
 import { formatDate, labels } from "../../format.ts";
-import { useI18n } from "../../i18n.ts";
+import { useCurrentI18n, useI18n } from "../../i18n.ts";
 import { useAllPages } from "../../paging.ts";
 import {
   type BillingAccountMember,
@@ -57,7 +57,9 @@ export function MembersSection() {
   const { navigate } = useRouter();
   const queryClient = useQueryClient();
   const roleFailure = useActionFailure();
-  const { lang, t } = useI18n();
+  const i18n = useI18n();
+  const { lang, t } = i18n;
+  const currentI18n = useCurrentI18n(i18n);
   const refresh = () => invalidateServices(queryClient, BillingAccountService);
   const members = useAllPages(
     BillingAccountService.method.listMembers,
@@ -71,6 +73,11 @@ export function MembersSection() {
       onSuccess: refresh,
     },
   );
+  const roleUpdates = useRef(new Set<string>());
+  const [pendingRoleIds, setPendingRoleIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const rowPrefix = useId();
   const removeMember = useMutation(BillingAccountService.method.removeMember, {
     onSuccess: refresh,
   });
@@ -93,6 +100,17 @@ export function MembersSection() {
     hasCallerId &&
     member.userId !== userId &&
     canManageMember(role, member.role);
+  const nameCounts = new Map<string, number>();
+  for (const member of members.items) {
+    const name = displayName(member);
+    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  }
+  const hasNameCollision = (member: BillingAccountMember) =>
+    (nameCounts.get(displayName(member)) ?? 0) > 1;
+  const memberLabel = (member: BillingAccountMember) =>
+    member.displayName !== "" && hasNameCollision(member)
+      ? `${member.displayName} (${member.userId})`
+      : displayName(member);
   const removing = members.items.find(
     (member) => member.userId === removingId && manageable(member),
   );
@@ -136,13 +154,17 @@ export function MembersSection() {
         ) : (
           <>
             <ul className="list" aria-label={t("members.title")}>
-              {members.items.map((m) => {
+              {members.items.map((m, index) => {
                 const self = hasCallerId && m.userId === userId;
+                const collision = hasNameCollision(m);
+                const nameId = `${rowPrefix}-${index}-name`;
+                const transferId = `${rowPrefix}-${index}-transfer`;
+                const removeId = `${rowPrefix}-${index}-remove`;
                 return (
                   <li key={m.userId} className="list-row">
                     <div className="list-main">
-                      <span className="list-title">
-                        {displayName(m)}
+                      <span className="list-title" id={nameId}>
+                        {memberLabel(m)}
                         {self ? (
                           <span className="muted"> {t("members.you")}</span>
                         ) : null}
@@ -154,14 +176,23 @@ export function MembersSection() {
                       </span>
                     </div>
                     {manageable(m) ? (
-                      <div className="list-actions">
+                      <div className="list-actions member-actions">
                         <Select
                           label={t("members.roleOf", {
-                            name: displayName(m),
+                            name: memberLabel(m),
                           })}
                           value={String(m.role)}
+                          disabled={pendingRoleIds.has(m.userId)}
                           onValueChange={async (v) => {
-                            if (v === null || Number(v) === m.role) return;
+                            if (
+                              v === null ||
+                              Number(v) === m.role ||
+                              roleUpdates.current.has(m.userId)
+                            ) {
+                              return;
+                            }
+                            roleUpdates.current.add(m.userId);
+                            setPendingRoleIds(new Set(roleUpdates.current));
                             try {
                               await updateRole.mutateAsync({
                                 billingAccountId,
@@ -169,9 +200,14 @@ export function MembersSection() {
                                 role: Number(v) as BillingAccountRole,
                               });
                               roleFailure.clear();
-                              toast.success(t("members.roleChanged"));
+                              toast.success(
+                                currentI18n.current.t("members.roleChanged"),
+                              );
                             } catch (error) {
                               roleFailure.report(error);
+                            } finally {
+                              roleUpdates.current.delete(m.userId);
+                              setPendingRoleIds(new Set(roleUpdates.current));
                             }
                           }}
                         >
@@ -190,6 +226,10 @@ export function MembersSection() {
                           <Button
                             variant={ButtonVariant.Secondary}
                             size={ButtonSize.Small}
+                            id={transferId}
+                            aria-labelledby={
+                              collision ? `${transferId} ${nameId}` : undefined
+                            }
                             onClick={() => setTransferringId(m.userId)}
                           >
                             {t("members.makeOwner")}
@@ -198,6 +238,10 @@ export function MembersSection() {
                         <Button
                           variant={ButtonVariant.Danger}
                           size={ButtonSize.Small}
+                          id={removeId}
+                          aria-labelledby={
+                            collision ? `${removeId} ${nameId}` : undefined
+                          }
                           onClick={() => setRemovingId(m.userId)}
                         >
                           {t("members.remove")}
@@ -219,7 +263,7 @@ export function MembersSection() {
         open={removing !== undefined}
         onOpenChange={(open) => !open && setRemovingId(undefined)}
         title={t("members.removeDialog.title", {
-          name: removing ? displayName(removing) : "",
+          name: removing ? memberLabel(removing) : "",
         })}
         description={t("members.removeDialog.description")}
         confirmLabel={t("members.removeDialog.confirm")}
@@ -235,7 +279,7 @@ export function MembersSection() {
         open={transferring !== undefined}
         onOpenChange={(open) => !open && setTransferringId(undefined)}
         title={t("members.transferDialog.title", {
-          name: transferring ? displayName(transferring) : "",
+          name: transferring ? memberLabel(transferring) : "",
         })}
         description={t("members.transferDialog.description")}
         confirmLabel={t("members.transferDialog.confirm")}
@@ -245,7 +289,7 @@ export function MembersSection() {
             billingAccountId,
             userId: transferring.userId,
           });
-          toast.success(t("members.transferred"));
+          toast.success(currentI18n.current.t("members.transferred"));
         }}
       />
       <ConfirmDialog
