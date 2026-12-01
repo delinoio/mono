@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -154,30 +153,100 @@ func (f *markerFixture) suspendAll(t *testing.T, ids ...string) {
 // PauseSandbox on a sandbox that billing already paused confirms its state
 // with the agent, removes the billing mark, and a later recovery resumes only the
 // sandbox that no caller paused.
-func TestCallerPauseAdoptsBillingPause(t *testing.T) {
+func TestCallerPauseAdoptsBillingPause(t *testing.T) { //nolint:paralleltest // The two-connection subtest sets the fixture database environment variable.
+	// Not parallel: t.Setenv requires that this test and its subtests stay serial.
 	t.Run("fixture_pool", func(t *testing.T) {
 		testCallerPauseAdoptsBillingPause(t, 0)
 	})
 	t.Run("two_connections", func(t *testing.T) {
-		databaseURL, err := url.Parse(dbtest.URL(t))
-		if err != nil {
-			t.Fatal("invalid test database URL")
-		}
-		if databaseURL.RawQuery != "" {
-			databaseURL.RawQuery += "&"
-		}
-		databaseURL.RawQuery += "pool_max_conns=2"
-		t.Setenv(dbtest.EnvTestDatabaseURL, databaseURL.String())
+		t.Setenv(dbtest.EnvTestDatabaseURL, twoConnectionPauseTestURL(dbtest.URL(t)))
 		testCallerPauseAdoptsBillingPause(t, 2)
+	})
+}
+
+func twoConnectionPauseTestURL(databaseURL string) string {
+	// Keep the raw authority for pgx's percent-encoded Unix socket URLs.
+	// Match pgx's userinfo boundary because a password can contain a literal '?'.
+	_, hostAndPath, _ := strings.Cut(databaseURL, "://")
+	if i := strings.IndexAny(hostAndPath, "@/"); i >= 0 && hostAndPath[i] == '@' {
+		hostAndPath = hostAndPath[i+1:]
+	}
+	_, query, hasQuery := strings.Cut(hostAndPath, "?")
+	switch {
+	case !hasQuery:
+		databaseURL += "?"
+	case query != "" && !strings.HasSuffix(query, "&"):
+		databaseURL += "&"
+	}
+	// pgx uses the last value for a repeated query key.
+	return databaseURL + "pool_max_conns=2"
+}
+
+func TestTwoConnectionPauseTestURL(t *testing.T) {
+	t.Parallel()
+	const options = "sslmode=disable&pool_max_conns=8&pool%5Fmax_conns=12&application_name=fixture+pause%26local"
+	cases := []struct {
+		name        string
+		databaseURL string
+		wantHost    string
+	}{
+		{
+			name:        "socket authority",
+			databaseURL: "postgresql://fixture@%2Fvar%2Frun%2Fpostgresql/postgres?" + options,
+			wantHost:    "/var/run/postgresql",
+		},
+		{
+			name:        "socket query",
+			databaseURL: "postgresql://fixture@/postgres?host=%2Fvar%2Frun%2Fpostgresql&" + options,
+			wantHost:    "/var/run/postgresql",
+		},
+		{
+			name:        "tcp",
+			databaseURL: "postgresql://fixture@127.0.0.1/postgres?" + options + "&",
+			wantHost:    "127.0.0.1",
+		},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			original, err := pgxpool.ParseConfig(tt.databaseURL)
+			if err != nil {
+				t.Fatal("parse original test database configuration")
+			}
+			if got := original.MaxConns; got != 12 {
+				t.Fatalf("original pool maximum = %d, want 12", got)
+			}
+			cfg, err := pgxpool.ParseConfig(twoConnectionPauseTestURL(tt.databaseURL))
+			if err != nil {
+				t.Fatal("parse two-connection test database configuration")
+			}
+			if got := cfg.MaxConns; got != 2 {
+				t.Fatalf("pool maximum = %d, want 2", got)
+			}
+			if got := cfg.ConnConfig.Host; got != tt.wantHost {
+				t.Fatalf("database host = %q, want %q", got, tt.wantHost)
+			}
+			const wantAppName = "fixture+pause&local"
+			if got := cfg.ConnConfig.RuntimeParams["application_name"]; got != wantAppName {
+				t.Fatalf("application_name = %q, want %q", got, wantAppName)
+			}
+		})
+	}
+	t.Run("no query", func(t *testing.T) {
+		const databaseURL = "postgresql://fixture:synthetic?password@%2Fvar%2Frun%2Fpostgresql/postgres"
+		if twoConnectionPauseTestURL(databaseURL) != databaseURL+"?pool_max_conns=2" {
+			t.Fatal("pool override should start a query after the database path")
+		}
 	})
 }
 
 func testCallerPauseAdoptsBillingPause(t *testing.T, poolMaxConns int32) {
 	t.Helper()
 	f := newMarkerFixture(t)
-	if got := f.env.DB.Pool.Config().MaxConns; poolMaxConns != 0 && got != poolMaxConns {
+	got := f.env.DB.Pool.Config().MaxConns
+	if poolMaxConns != 0 && got != poolMaxConns {
 		t.Fatalf("pool maximum = %d, want %d", got, poolMaxConns)
 	}
+	t.Logf("pool maximum = %d", got)
 	adopted, control := f.create(t), f.create(t)
 	f.suspendAll(t, adopted, control)
 	pauses := pauseCommands(f.agent, adopted)
