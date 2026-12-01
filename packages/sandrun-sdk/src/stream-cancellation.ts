@@ -29,7 +29,14 @@ export function withStreamCancellation<T>(
     if (signal.aborted) {
       return;
     }
-    const { promise, resolve, reject } = Promise.withResolvers<T | undefined>();
+    // Promise.withResolvers is not in the ES library target that the console
+    // apps use when they compile this source, so create the deferred by hand.
+    let resolve!: (value: T | undefined) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T | undefined>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
     const onAbort = () => resolve(undefined);
     signal.addEventListener("abort", onAbort, { once: true });
     try {
