@@ -375,8 +375,20 @@ func TestOTLPLogEndpointWhitespace(t *testing.T) {
 			genericLogs: "/ingest/v1/logs",
 		},
 		{
-			name:        "malformed override keeps SDK fallback",
+			name:        "malformed override falls back to clean generic",
 			genericEnv:  "{generic}/ingest",
+			logsEnv:     padding + "http://%" + padding,
+			genericLogs: "/ingest/v1/logs",
+		},
+		{
+			name:        "malformed override falls back to padded generic",
+			genericEnv:  padding + "{generic}/ingest/" + padding,
+			logsEnv:     "http://%",
+			genericLogs: "/ingest/v1/logs",
+		},
+		{
+			name:        "padded malformed override falls back to padded generic",
+			genericEnv:  padding + "{generic}/ingest/" + padding,
 			logsEnv:     padding + "http://%" + padding,
 			genericLogs: "/ingest/v1/logs",
 		},

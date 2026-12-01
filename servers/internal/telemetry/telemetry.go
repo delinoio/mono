@@ -246,41 +246,45 @@ func envSet(lookup func(string) (string, bool), name string) bool {
 }
 
 // normalizedLogEndpointOptions works around the log exporter's use of raw
-// endpoint values. Use SDK defaults and environment parsing unless trimming
-// changes the selected URL or skips a blank logs override. Remove this
-// workaround when the SDK trims ASCII whitespace and skips blank overrides.
+// endpoint values. Remove this workaround when the SDK trims ASCII
+// whitespace and falls back to the generic URL for blank or invalid overrides.
 func normalizedLogEndpointOptions() []otlploghttp.Option {
 	const asciiWhitespace = " \t\n\v\f\r"
 	rawLogs := os.Getenv(EnvOTLPLogsEndpoint)
-	endpoint := strings.Trim(rawLogs, asciiWhitespace)
-	signalSpecific := endpoint != ""
-	if signalSpecific {
-		if endpoint == rawLogs {
+	logs := strings.Trim(rawLogs, asciiWhitespace)
+	u := parseLogEndpoint(logs)
+	if u != nil {
+		if logs == rawLogs {
 			return nil
+		}
+		// The SDK uses the signal-specific path as parsed.
+		if u.Path == "" {
+			u.Path = "/"
 		}
 	} else {
 		rawGeneric := os.Getenv(EnvOTLPEndpoint)
-		endpoint = strings.Trim(rawGeneric, asciiWhitespace)
-		if rawLogs == "" && endpoint == rawGeneric {
+		generic := strings.Trim(rawGeneric, asciiWhitespace)
+		if rawLogs == "" && generic == rawGeneric {
 			return nil
 		}
+		u = parseLogEndpoint(generic)
+		if u == nil {
+			return nil
+		}
+		// The SDK appends the signal suffix to the generic base path.
+		u.Path = path.Join(u.Path, "/v1/logs")
 	}
 
+	resolved := url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}
+	return []otlploghttp.Option{otlploghttp.WithEndpointURL(resolved.String())}
+}
+
+func parseLogEndpoint(endpoint string) *url.URL {
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil
 	}
-
-	// Match the SDK's environment resolver. The generic base path is joined
-	// with the signal suffix, and the signal-specific path is used as parsed.
-	exportPath := u.Path
-	if !signalSpecific {
-		exportPath = path.Join(exportPath, "/v1/logs")
-	} else if exportPath == "" {
-		exportPath = "/"
-	}
-	resolved := url.URL{Scheme: u.Scheme, Host: u.Host, Path: exportPath}
-	return []otlploghttp.Option{otlploghttp.WithEndpointURL(resolved.String())}
+	return u
 }
 
 // levelHandler drops records below level. The OpenTelemetry log bridge is
