@@ -186,6 +186,20 @@ function positive(value: number | null): boolean {
   return value !== null && Number.isFinite(value) && value > 0;
 }
 
+/** Converts a native number field draft. NaN sends a fraction to range validation. */
+export function parseProfileResourceDraft(draft: string): number | null {
+  if (draft === "") return null;
+  if (draft.startsWith("-")) return Number(draft);
+
+  const [coefficient = "", exponent = "0"] = draft.split(/[eE]/, 2);
+  const [whole = "", fraction = ""] = coefficient.split(".", 2);
+  // Move the decimal point according to the exponent and check the fractional
+  // digits before Number can round the draft to a whole value.
+  const decimalPoint = Math.max(0, whole.length + Number(exponent));
+  if (/[1-9]/.test((whole + fraction).slice(decimalPoint))) return NaN;
+  return Number(draft);
+}
+
 function normalizedDurationMs(value: number, unitMs: number): number {
   const ms = value * unitMs;
   const nearest = Math.round(ms);

@@ -29,6 +29,7 @@ import { formatDuration, formatSpan, queueWaitMs } from "./format.ts";
 import {
   emptyProfileForm,
   formFromProfile,
+  parseProfileResourceDraft,
   type ProfileFormValues,
   profileErrors as localizedProfileErrors,
   profileFromForm,
@@ -331,6 +332,25 @@ describe("roles", () => {
 });
 
 describe("runner profile form", () => {
+  test.each([
+    ["", null],
+    ["0.000", 0],
+    ["-1.5", -1.5],
+    ["1", 1],
+    ["001.000", 1],
+    ["1.024e+3", 1024],
+    [".1E1", 1],
+    ["1677721600e-2", 16777216],
+    ["1.5", NaN],
+    ["1.0000000000000001", NaN],
+    ["16777216.000000001", NaN],
+    ["1048576.0000000001", NaN],
+    ["10000000000000001e-16", NaN],
+    ["1e-400", NaN],
+  ])("parses the exact whole resource draft %j", (draft, expected) => {
+    expect(parseProfileResourceDraft(draft)).toBe(expected);
+  });
+
   test.each([
     {
       field: "vcpuCount",

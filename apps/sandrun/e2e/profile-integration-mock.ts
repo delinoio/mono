@@ -100,6 +100,8 @@ import {
   cyclingAgentIntegrations,
   pagedProfileIntegrations,
   PROFILE_INTEGRATION_FIXTURE,
+  PROFILE_SAVE_FIXTURE,
+  recordProfileSaves,
 } from "./profile-integration-fixture.ts";
 import {
   linkedSetupTransport,
@@ -117,6 +119,10 @@ import {
 
 declare global {
   interface Window {
+    sandrunProfileSaveFixture?: Omit<
+      ReturnType<typeof recordProfileSaves>,
+      "transport"
+    >;
     sandrunCompleteList?: ReturnType<typeof completeListFixture>["state"];
     sandrunCredentialReentry?: ReturnType<
       typeof credentialReentryFixture
@@ -565,6 +571,14 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
       permission === "unlinked",
     );
     window.sandrunIntegrationPermissionFixture = fixture;
+    return transport;
+  }
+
+  if (sessionStorage.getItem(PROFILE_SAVE_FIXTURE) === "enabled") {
+    const { transport, ...fixture } = recordProfileSaves(
+      createSettingsMock(options),
+    );
+    window.sandrunProfileSaveFixture = fixture;
     return transport;
   }
 

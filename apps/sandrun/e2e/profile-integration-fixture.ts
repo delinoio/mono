@@ -14,6 +14,8 @@ import {
   ListAgentIntegrationsResponseSchema,
 } from "@delino/sandrun-protos/v1/agent_integration_pb";
 import {
+  type CreateRunnerProfileRequest,
+  CreateRunnerProfileRequestSchema,
   type UpdateRunnerProfileRequest,
   UpdateRunnerProfileRequestSchema,
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
@@ -22,6 +24,26 @@ import { MOCK_IDS } from "../src/mock/mock-api.ts";
 import { createRequestHolds } from "./request-holds.ts";
 
 export const PROFILE_INTEGRATION_FIXTURE = "sandrun.profileIntegrationFixture";
+export const PROFILE_SAVE_FIXTURE = "sandrun.profileSaveFixture";
+
+export function recordProfileSaves(base: Transport) {
+  const creates: CreateRunnerProfileRequest[] = [];
+  const updates: UpdateRunnerProfileRequest[] = [];
+  const transport: Transport = {
+    ...base,
+    unary(method, ...args) {
+      const request = create(method.input, args[3]);
+      if (isMessage(request, CreateRunnerProfileRequestSchema)) {
+        creates.push(request);
+      }
+      if (isMessage(request, UpdateRunnerProfileRequestSchema)) {
+        updates.push(request);
+      }
+      return base.unary(method, ...args);
+    },
+  };
+  return { transport, creates, updates };
+}
 
 export function pagedProfileIntegrations(
   base: Transport,
