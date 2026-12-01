@@ -57,6 +57,33 @@ func TestSupervisorStartStop(t *testing.T) {
 	s.Stop()
 }
 
+func TestSupervisorSkipsRetryAfterCancellation(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	waits := 0
+	s := &Supervisor{
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		sleep: func(context.Context, time.Duration) error {
+			waits++
+			// The timer won the select as the context was canceled.
+			cancel()
+			return nil
+		},
+	}
+	runs := 0
+	s.supervise(ctx, ComponentFunc{
+		ComponentName: "retry",
+		RunFunc: func(context.Context) error {
+			runs++
+			return errors.New("retry")
+		},
+	})
+	if runs != 1 || waits != 1 {
+		t.Fatalf("component ran %d times and waited %d times, want one of each", runs, waits)
+	}
+}
+
 // TestSupervisorWithLease checks that the lease starts the components when
 // it is acquired and stops them when it is released.
 func TestSupervisorWithLease(t *testing.T) {
@@ -75,6 +102,7 @@ func TestSupervisorWithLease(t *testing.T) {
 	}})
 	l.OnAcquire = func(context.Context) { s.Start() }
 	l.OnLose = s.Stop
+	l.OnDrain = s.BeginStop
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); l.Run(ctx) }()

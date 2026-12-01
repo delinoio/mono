@@ -8,10 +8,9 @@
 // the last renewal, so a crashed holder loses it. A holder that cannot
 // confirm a renewal stops owning the lease at its last confirmed local
 // deadline, whether or not the renewal call has returned. A draining
-// instance lets a renewal call in flight finish (for at most
-// RenewalDrainGrace) and then releases the lease. The lease runs the
-// registered components through a Supervisor. The owning contract is the Runtime and
-// Language section of docs/servers-sandrun-api-foundation.md.
+// instance renews its existing lease while the registered components stop,
+// up to ComponentDrainTimeout, and then releases it. The owning contract
+// is the Runtime and Language section of docs/servers-sandrun-api-foundation.md.
 package lease
 
 import (
@@ -37,6 +36,10 @@ const (
 	// RenewalDrainGrace bounds how long a renewal call in flight can
 	// continue after the context of Run ends, before Run releases the lease.
 	RenewalDrainGrace = 2 * time.Second
+	// ComponentDrainTimeout allows 55 seconds for the Claude Code
+	// orchestrator and its spawn hooks, plus one second to propagate the
+	// stop signal through the supervisor, within the container stop budget.
+	ComponentDrainTimeout = 56 * time.Second
 )
 
 // Reasons of the lease_lost log.
@@ -61,14 +64,17 @@ type Lease struct {
 	// waits for it, so any I/O of OnAcquire must stop with its context.
 	OnAcquire func(ctx context.Context)
 	OnLose    func()
+	// OnDrain starts cleanup in place of OnLose during process shutdown.
+	// It must return without blocking. Its channel closes when cleanup
+	// finishes. A nil channel indicates that no cleanup is pending.
+	OnDrain func() <-chan struct{}
 
-	// Test seams of this package: the renewal call, the renewal interval,
-	// the watcher poll interval and the renewal drain grace. Zero values
-	// select the production behavior.
-	renew      func(ctx context.Context) (bool, error)
-	renewEvery time.Duration
-	poll       time.Duration
-	drainGrace time.Duration
+	// Test overrides. Zero values select the production behavior.
+	renew                 func(ctx context.Context) (bool, error)
+	renewEvery            time.Duration
+	poll                  time.Duration
+	drainGrace            time.Duration
+	componentDrainTimeout time.Duration
 
 	// transitionMu serializes ownership transitions together with their
 	// callbacks, so OnAcquire and OnLose of different transitions never
@@ -78,6 +84,7 @@ type Lease struct {
 
 	mu            sync.Mutex
 	held          bool
+	draining      bool      // ownership remains confirmed, but work cannot start
 	expireAt      time.Time // confirmed expiry of the current ownership period
 	epoch         uint64    // changes at every acquisition and every loss
 	acquired      chan struct{}
@@ -106,15 +113,13 @@ func (l *Lease) deadlineNow() time.Time {
 	return time.Now()
 }
 
-// heldLocked reports ownership: the flag is set and the confirmed expiry has
-// not passed. The expiry rule applies here as well as in the watcher, so an
-// instance never reports the lease after its deadline, even in the interval
-// before the watcher runs the loss transition. l.mu must be held.
+// heldLocked reports whether this instance can start work: it holds the
+// lease with a current deadline and has not started to drain. l.mu must be held.
 func (l *Lease) heldLocked() bool {
-	return l.held && l.deadlineNow().Before(l.expireAt)
+	return l.held && !l.draining && l.deadlineNow().Before(l.expireAt)
 }
 
-// Held reports whether this instance holds the lease.
+// Held reports whether this instance holds the lease and can start work.
 func (l *Lease) Held() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -140,8 +145,8 @@ func (l *Lease) WhileHeld(fn func()) bool {
 	return true
 }
 
-// Wait blocks until the instance holds a lease whose confirmed deadline is
-// still in the future or ctx ends. An expired period requests loss
+// Wait blocks until the instance can start work with a held lease or
+// ctx ends. An expired period requests loss
 // asynchronously so ctx can end while a transition or OnLose is pending.
 func (l *Lease) Wait(ctx context.Context) error {
 	l.init()
@@ -152,7 +157,10 @@ func (l *Lease) Wait(ctx context.Context) error {
 			return nil
 		}
 		ch := l.acquired
-		if l.held {
+		switch {
+		case l.draining:
+			ch = l.changed
+		case l.held:
 			// The closed acquisition channel refers to an expired period.
 			if l.pendingExpiry == nil {
 				l.pendingExpiry = make(chan struct{})
@@ -191,11 +199,21 @@ func (l *Lease) TryAcquire(ctx context.Context) (bool, error) {
 	return holder == l.InstanceID, nil
 }
 
+// renewExisting extends only a live row that still belongs to this holder.
+// An abandoned call can never recreate the row after shutdown deletes it.
+func (l *Lease) renewExisting(ctx context.Context) (bool, error) {
+	result, err := l.DB.Pool.Exec(ctx, `UPDATE instance_leases SET expire_time = now() + make_interval(secs => $3)
+		WHERE lease_name = $1 AND holder = $2 AND expire_time > now()`, Name, l.InstanceID, TTL.Seconds())
+	return result.RowsAffected() == 1, err
+}
+
 // loseLocked ends the current ownership period. The caller holds
 // transitionMu and mu and has checked that the instance owns the lease;
-// loseLocked releases mu and runs the callback.
+// loseLocked releases mu and runs OnLose if cleanup has not started.
 func (l *Lease) loseLocked(reason string) {
+	draining := l.draining
 	l.held = false
+	l.draining = false
 	l.expireAt = time.Time{}
 	l.epoch++
 	l.acquired = make(chan struct{})
@@ -203,7 +221,7 @@ func (l *Lease) loseLocked(reason string) {
 	l.completeExpiryRequestLocked()
 	l.mu.Unlock()
 	l.Logger.Warn("lease_lost", slog.String("instance_id", l.InstanceID), slog.String("reason", reason))
-	if l.OnLose != nil {
+	if !draining && l.OnLose != nil {
 		l.OnLose()
 	}
 }
@@ -365,6 +383,10 @@ func (l *Lease) renewOnceWithin(ctx, callParent context.Context) {
 	if renew == nil {
 		renew = l.TryAcquire
 	}
+	l.confirmRenewal(ctx, callCtx, renew, epoch, start)
+}
+
+func (l *Lease) confirmRenewal(ctx, callCtx context.Context, renew func(context.Context) (bool, error), epoch uint64, start time.Time) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -384,7 +406,8 @@ func (l *Lease) renewOnceWithin(ctx, callParent context.Context) {
 	l.applyRenewal(epoch, ok, reasonNotHolder, start.Add(TTL))
 }
 
-// Run keeps the lease until ctx ends and then releases it.
+// Run keeps the lease while ctx is active. On shutdown it starts draining
+// the components, renews only the current lease, and then releases it.
 func (l *Lease) Run(ctx context.Context) {
 	l.init()
 	interval := l.renewEvery
@@ -393,10 +416,14 @@ func (l *Lease) Run(ctx context.Context) {
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	watchCtx, stopWatch := context.WithCancel(context.WithoutCancel(ctx))
 	var watcher sync.WaitGroup
 	watcher.Add(1)
-	go func() { defer watcher.Done(); l.watch(ctx) }()
-	defer watcher.Wait()
+	go func() { defer watcher.Done(); l.watch(watchCtx) }()
+	defer func() {
+		stopWatch()
+		watcher.Wait()
+	}()
 	// A renewal call in flight when ctx ends must finish before the release
 	// deletes the row. pgx stops a canceled statement only with an
 	// asynchronous cancel request, so the server can still run an abandoned
@@ -422,9 +449,79 @@ func (l *Lease) Run(ctx context.Context) {
 				continue
 			}
 		}
-		l.Release()
+		break
+	}
+	l.drain(ctx, interval)
+	l.Release()
+}
+
+func (l *Lease) beginDrain() <-chan struct{} {
+	if l.OnDrain == nil {
+		return nil
+	}
+	l.transitionMu.Lock()
+	defer l.transitionMu.Unlock()
+	l.mu.Lock()
+	if !l.heldLocked() {
+		l.mu.Unlock()
+		return nil
+	}
+	l.draining = true
+	l.signalChangeLocked()
+	l.mu.Unlock()
+	return l.OnDrain()
+}
+
+func (l *Lease) drain(ctx context.Context, interval time.Duration) {
+	timeout := l.componentDrainTimeout
+	if timeout <= 0 {
+		timeout = ComponentDrainTimeout
+	}
+	drainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+	drained := l.beginDrain()
+	if drained == nil {
 		return
 	}
+	go func() {
+		select {
+		case <-drained:
+			cancel()
+		case <-drainCtx.Done():
+		}
+	}()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-drained:
+			return
+		case <-drainCtx.Done():
+			if errors.Is(drainCtx.Err(), context.DeadlineExceeded) {
+				l.Logger.Warn("lease_component_drain_timed_out", slog.Duration("timeout", timeout))
+			}
+			return
+		default:
+		}
+		l.renewWhileDraining(drainCtx)
+		select {
+		case <-drained:
+			return
+		case <-drainCtx.Done():
+		case <-ticker.C:
+		}
+	}
+}
+
+func (l *Lease) renewWhileDraining(ctx context.Context) {
+	epoch, expireAt, held := l.snapshot()
+	start := l.deadlineNow()
+	if !held || !start.Before(expireAt) {
+		return
+	}
+	callCtx, cancel := context.WithTimeout(ctx, expireAt.Sub(start))
+	defer cancel()
+	l.confirmRenewal(ctx, callCtx, l.renewExisting, epoch, start)
 }
 
 // afterEnd returns a context that ends grace after ctx ends, or when the
@@ -448,10 +545,10 @@ func afterEnd(ctx context.Context, grace time.Duration) (context.Context, contex
 	return extended, cancel
 }
 
-// Release gives the lease up at once, for example when the instance starts
-// to drain. It ends a local ownership period when there is one (and runs
-// OnLose then), and it always deletes the row of this instance. The row can
-// exist without a confirmed ownership period: an acquisition whose call was
+// Release gives the lease up. It ends a local ownership period when there
+// is one, runs OnLose if OnDrain did not already start cleanup, and always
+// deletes the row of this instance. The row can exist without a confirmed
+// ownership period: an acquisition whose call was
 // canceled or failed after the database committed it never set the local
 // ownership, and its row would otherwise block the replacement until the
 // TTL ends. The delete is scoped to this holder, so the row of another
