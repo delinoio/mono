@@ -21,13 +21,13 @@ const queryKey = createConnectQueryKey({
 });
 
 function holdRefresh() {
-  const release = fixture.holdLists();
+  const hold = fixture.holdLists();
   const refreshed = queryClient.refetchQueries({ queryKey, type: "active" });
   return async (result?: "default-only" | "failure" | "permission-denied") => {
     if (result === "default-only") fixture.setGroups([1n]);
     if (result === "failure") fixture.fail(Code.Internal);
     if (result === "permission-denied") fixture.fail(Code.PermissionDenied);
-    release();
+    await hold.release();
     await refreshed;
     fixture.fail();
   };
@@ -37,7 +37,7 @@ declare global {
   interface Window {
     sandrunRunnerGroupFixture: {
       holdLists: typeof fixture.holdLists;
-      releaseList?: ReturnType<typeof fixture.holdLists>;
+      listHold?: ReturnType<typeof fixture.holdLists>;
       holdRefresh: typeof holdRefresh;
       releaseRefresh?: ReturnType<typeof holdRefresh>;
       updates: typeof fixture.updates;
