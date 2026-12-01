@@ -76,16 +76,7 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	if os.Getenv("OWNSAND_TEST_VERBOSE") != "" {
 		logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	}
-	stateDir := os.Getenv(envStateDir)
-	if stateDir == "" {
-		stateDir = t.TempDir()
-	} else if err := os.MkdirAll(stateDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	st, err := store.Open(stateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	st, scope := hyperVFixtureStore(t)
 	vmsDir := st.Path(store.VMsDir)
 	imageMetadata, err := os.ReadFile(filepath.Join(imageDir, images.MetadataFile))
 	if err != nil {
@@ -101,11 +92,15 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 			t.Fatalf("sandbox %s metadata differs from the source image", sandboxID)
 		}
 	}
-	rt, err := hcsrt.New(hcsrt.Options{WindowsImage: imageDir, VMsDir: vmsDir, Logger: logger})
+	rt, err := hcsrt.New(hcsrt.Options{WindowsImage: imageDir, VMsDir: vmsDir, InventoryScope: scope, Logger: logger})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { rt.Close() })
+	t.Cleanup(func() {
+		if err := rt.Close(); err != nil {
+			t.Errorf("close Hyper-V fixture runtime: %v", err)
+		}
+	})
 	defer logFailedVMConsoles(t, vmsDir)
 	caps := rt.Capabilities(context.Background())
 	windowsCheck := false

@@ -38,7 +38,8 @@ func startConsoleFixture(t *testing.T, name string) *consoleFixture {
 	t.Helper()
 	// Include the process ID because Windows pipe names are shared across test processes.
 	sandboxID := fmt.Sprintf("%s-%d", name, os.Getpid())
-	pipe := consolePipe(sandboxID)
+	r := &Runtime{logger: slog.New(slog.NewJSONHandler(io.Discard, nil))}
+	pipe := r.consolePipe(sandboxID)
 	l, err := winio.ListenPipe(pipe, nil)
 	if err != nil {
 		t.Fatalf("listen on %s: %v", pipe, err)
@@ -58,7 +59,6 @@ func startConsoleFixture(t *testing.T, name string) *consoleFixture {
 			consoleDone: make(chan struct{}),
 		},
 	}
-	r := &Runtime{logger: slog.New(slog.NewJSONHandler(io.Discard, nil))}
 	go r.copyConsole(f.v)
 	t.Cleanup(f.cleanup)
 	return f

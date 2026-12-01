@@ -84,5 +84,8 @@ type Options struct {
 	WindowsImage string
 	// VMsDir holds the VM directories (<state>/vms).
 	VMsDir string
-	Logger *slog.Logger
+	// InventoryScope gives lifecycle fixtures separate HCS owners and system IDs.
+	// Empty keeps the device agent's stable identities for startup recovery.
+	InventoryScope string
+	Logger         *slog.Logger
 }

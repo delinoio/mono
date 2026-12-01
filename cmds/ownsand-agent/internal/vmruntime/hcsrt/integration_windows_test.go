@@ -48,8 +48,8 @@ import (
 // OWNSAND_HV_TEST_OUTBOUND=1 also runs the OUTBOUND network policy checks,
 // which need internet access. OWNSAND_HV_TEST_LAN_ADDR names the host LAN
 // address to probe (default: the first non-loopback IPv4 address).
-// OWNSAND_HV_TEST_STATE_DIR keeps the agent state (VM directories with
-// console.log) in a directory instead of a temporary one.
+// OWNSAND_HV_TEST_STATE_DIR keeps each fixture's agent state (including
+// VM console.log files) in a per-test subdirectory of the configured root.
 const (
 	envKernel   = "OWNSAND_HV_TEST_KERNEL"
 	envRootfs   = "OWNSAND_HV_TEST_ROOTFS"
@@ -59,6 +59,39 @@ const (
 )
 
 const orgID = "0192f4b6-7c3a-7def-8abc-0123456789ab"
+
+// hyperVFixtureStore gives each test its own state and HCS identity. Keeping
+// the identity stable for a retained directory lets a later run recover it.
+func hyperVFixtureStore(t *testing.T) (*store.Store, string) {
+	t.Helper()
+	root := os.Getenv(envStateDir)
+	if root == "" {
+		root = t.TempDir()
+	} else if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateDir, err := filepath.Abs(filepath.Join(root, t.Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	unlock, err := st.LockEnrollment(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(unlock)
+	sum := sha256.Sum256([]byte(strings.ToLower(stateDir)))
+	return st, fmt.Sprintf("%x", sum[:16])
+}
 
 type sink struct {
 	mu     sync.Mutex
@@ -194,22 +227,17 @@ func testHyperVIntegration(t *testing.T, diskSizing bool) {
 	if os.Getenv("OWNSAND_TEST_VERBOSE") != "" {
 		logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	}
-	stateDir := os.Getenv(envStateDir)
-	if stateDir == "" {
-		stateDir = t.TempDir()
-	} else if err := os.MkdirAll(stateDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	st, err := store.Open(stateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	st, scope := hyperVFixtureStore(t)
 	vmsDir := st.Path(store.VMsDir)
-	rt, err := hcsrt.New(hcsrt.Options{Kernel: kernel, Rootfs: rootfs, VMsDir: vmsDir, Logger: logger})
+	rt, err := hcsrt.New(hcsrt.Options{Kernel: kernel, Rootfs: rootfs, VMsDir: vmsDir, InventoryScope: scope, Logger: logger})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { rt.Close() })
+	t.Cleanup(func() {
+		if err := rt.Close(); err != nil {
+			t.Errorf("close Hyper-V fixture runtime: %v", err)
+		}
+	})
 	defer logFailedVMConsoles(t, vmsDir)
 	caps := rt.Capabilities(context.Background())
 	for _, c := range caps.Checks {

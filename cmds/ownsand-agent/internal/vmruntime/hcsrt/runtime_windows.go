@@ -92,19 +92,33 @@ func fileExists(p string) bool {
 	return err == nil && st.Mode().IsRegular()
 }
 
+func (r *Runtime) owner() string {
+	if r.opts.InventoryScope == "" {
+		return Owner
+	}
+	return "ownsand-hv-test-" + r.opts.InventoryScope
+}
+
+func (r *Runtime) systemPrefix() string {
+	if r.opts.InventoryScope == "" {
+		return systemIDPrefix
+	}
+	return r.owner() + "-"
+}
+
 // hyperVCheck reports whether the HCS is reachable from this process.
-func hyperVCheck(isElevated func() bool) (bool, string) {
+func (r *Runtime) hyperVCheck(isElevated func() bool) (bool, string) {
 	if err := hcsLoadFunc(); err != nil {
 		return false, fmt.Sprintf("the Host Compute Service API (computecore.dll) is not available; enable Hyper-V: %v", err)
 	}
 	if !isElevated() {
 		return false, "the agent process is not elevated; the Host Compute Service needs an Administrator or SYSTEM"
 	}
-	systems, err := enumerateSystemsFunc(Owner)
+	systems, err := enumerateSystemsFunc(r.owner())
 	if err != nil {
 		return false, fmt.Sprintf("the Host Compute Service is not reachable: %v", err)
 	}
-	return true, fmt.Sprintf("the Host Compute Service is reachable (%d compute systems of %s)", len(systems), Owner)
+	return true, fmt.Sprintf("the Host Compute Service is reachable (%d compute systems of %s)", len(systems), r.owner())
 }
 
 // Capabilities runs the hypervisor checks.
@@ -113,7 +127,7 @@ func (r *Runtime) Capabilities(context.Context) vmruntime.Capabilities {
 	check := func(id string, passed bool, detail string) {
 		caps.Checks = append(caps.Checks, &ownsandv1.HypervisorCheck{CheckId: id, Passed: passed, Detail: detail})
 	}
-	hv, detail := hyperVCheck(windows.GetCurrentProcessToken().IsElevated)
+	hv, detail := r.hyperVCheck(windows.GetCurrentProcessToken().IsElevated)
 	check(checkHyperV, hv, detail)
 	image := fileExists(r.opts.Kernel) && fileExists(r.opts.Rootfs)
 	if image {
@@ -211,7 +225,7 @@ func (v *vm) Dial(ctx context.Context) (net.Conn, error) { return v.dialPort(ctx
 
 func (r *Runtime) vmDir(id string) string { return filepath.Join(r.opts.VMsDir, id) }
 
-func systemID(sandboxID string) string { return systemIDPrefix + sandboxID }
+func (r *Runtime) systemID(sandboxID string) string { return r.systemPrefix() + sandboxID }
 
 var procCopyFileExW = windows.NewLazySystemDLL("kernel32.dll").NewProc("CopyFileExW")
 
@@ -311,7 +325,9 @@ func (r *Runtime) resetVMDir(sandboxID, dir string) error {
 }
 
 // consolePipe is the named pipe of the COM1 port of a sandbox VM.
-func consolePipe(sandboxID string) string { return `\\.\pipe\ownsand-` + sandboxID + `-com1` }
+func (r *Runtime) consolePipe(sandboxID string) string {
+	return `\\.\pipe\` + r.systemID(sandboxID) + "-com1"
+}
 
 // Create boots a VM for the sandbox.
 func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM, error) {
@@ -409,12 +425,13 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 		cleanup()
 		return nil, err
 	}
-	id := systemID(v.id)
+	id := r.systemID(v.id)
 	if err := ops.grantVM(id, vs.Disk); err != nil {
 		cleanup()
 		return nil, err
 	}
-	vs.ConsolePipe = consolePipe(v.id)
+	vs.ConsolePipe = r.consolePipe(v.id)
+	vs.Owner = r.owner()
 	vs.VCPUs, vs.MemoryMiB = spec.Resources.GetVcpuCount(), spec.Resources.GetMemoryMib()
 	diskReady := time.Now()
 	r.mu.Lock()
@@ -547,7 +564,7 @@ func (r *Runtime) copyConsole(v *vm) {
 	if dial == nil {
 		dial = func() (net.Conn, error) {
 			timeout := time.Second
-			return winio.DialPipe(consolePipe(v.id), &timeout)
+			return winio.DialPipe(r.consolePipe(v.id), &timeout)
 		}
 	}
 	copyConsoleLoop(dial, out, v.stopping, v.exited)
@@ -859,7 +876,7 @@ var openSystemFunc = openSystem
 // reason and when the system opened but its exit is not confirmed (the error
 // wraps errStopUnconfirmed).
 func (r *Runtime) stopOrphan(sandboxID string) error {
-	sys, err := openSystemFunc(systemID(sandboxID))
+	sys, err := openSystemFunc(r.systemID(sandboxID))
 	if err != nil {
 		if isNotFoundOrStopped(err) {
 			return nil
@@ -890,7 +907,7 @@ func (r *Runtime) Delete(_ context.Context, sandboxID string) error {
 			delete(r.vms, sandboxID)
 		}
 		r.mu.Unlock()
-	} else if hcsLoad() == nil {
+	} else if hcsLoadFunc() == nil {
 		if err := r.stopOrphan(sandboxID); err != nil {
 			r.logger.Warn("delete keeps the VM directory because the compute system state is unknown", "sandbox_id", sandboxID, "error", err)
 			return err
@@ -910,7 +927,7 @@ var (
 )
 
 // Running lists the sandboxes with a running or paused VM, including
-// compute systems of an earlier agent process (owner ownsand-agent), so
+// compute systems from earlier processes of the same runtime scope, so
 // that the agent stops them after a restart. When the HCS loads but the
 // enumeration of its compute systems fails, the inventory is incomplete:
 // Running then returns the IDs of the tracked VMs together with an error
@@ -933,14 +950,14 @@ func (r *Runtime) Running(context.Context) ([]string, error) {
 	if hcsLoadFunc() != nil {
 		return ids, nil
 	}
-	systems, err := enumerateSystemsFunc(Owner)
+	systems, err := enumerateSystemsFunc(r.owner())
 	if err != nil {
 		r.logger.Warn("list compute systems failed", "error", err)
 		return ids, fmt.Errorf("hcsrt: list compute systems: %w", err)
 	}
 	for _, s := range systems {
-		id, ok := strings.CutPrefix(s.ID, systemIDPrefix)
-		if !ok || seen[id] {
+		id, ok := strings.CutPrefix(s.ID, r.systemPrefix())
+		if !ok || seen[id] || (r.opts.InventoryScope != "" && s.Owner != r.owner()) {
 			continue
 		}
 		seen[id] = true

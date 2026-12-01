@@ -22,6 +22,8 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/sandboxes"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -396,7 +398,7 @@ func TestFailedCreateReleasesWatcherAndKeepsUnconfirmedVM(t *testing.T) {
 		},
 		makeFixedVHD: func(_ string, size int64, _ bool) (int64, error) { return size, nil },
 		grantVM: func(computeID, path string) error {
-			if computeID != systemID(id) || path != filepath.Join(dir, diskFile) {
+			if computeID != r.systemID(id) || path != filepath.Join(dir, diskFile) {
 				t.Fatalf("grantVM(%q, %q): unexpected compute system ID or disk path", computeID, path)
 			}
 			return nil
@@ -466,7 +468,7 @@ func testDeleteWithTerminalStatus(t *testing.T, hr uint32, tracked bool) {
 	registerFakeCallback(t, sys)
 	orig := openSystemFunc
 	openSystemFunc = func(computeID string) (*system, error) {
-		if tracked || computeID != systemID(id) {
+		if tracked || computeID != r.systemID(id) {
 			t.Fatalf("unexpected open of compute system %q", computeID)
 		}
 		return sys, nil
@@ -917,6 +919,79 @@ func TestRunningListsSurvivorsOfThisOwner(t *testing.T) {
 	}
 }
 
+func TestFixtureReconciliationStopsOnlyScopedVMs(t *testing.T) {
+	const sandboxID = "0192f4b6-7c3a-7def-8abc-0123456789ab"
+	st, err := store.OpenForRead(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{store.SandboxesDir, store.SnapshotsDir, store.VMsDir} {
+		if err := os.Mkdir(st.Path(dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	opts := Options{InventoryScope: "fixture-1", VMsDir: st.Path(store.VMsDir),
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	first := &Runtime{opts: opts}
+	regular := &Runtime{}
+	other := &Runtime{opts: Options{InventoryScope: "fixture-2"}}
+	computeID := first.systemID(sandboxID)
+	if regular.owner() != Owner || regular.systemID(sandboxID) != systemIDPrefix+sandboxID {
+		t.Fatal("the regular agent's HCS identity changed")
+	}
+	if first.owner() == regular.owner() || computeID == regular.systemID(sandboxID) ||
+		first.consolePipe(sandboxID) == regular.consolePipe(sandboxID) || computeID == other.systemID(sandboxID) {
+		t.Fatal("fixture and regular runtimes share a host-wide identity")
+	}
+	origLoad, origEnum, origOpen := hcsLoadFunc, enumerateSystemsFunc, openSystemFunc
+	t.Cleanup(func() { hcsLoadFunc, enumerateSystemsFunc, openSystemFunc = origLoad, origEnum, origOpen })
+	hcsLoadFunc = func() error { return nil }
+	enumerateSystemsFunc = func(owner string) ([]systemProperties, error) {
+		if owner != first.owner() {
+			t.Fatalf("enumerated owner %q, want %q", owner, first.owner())
+		}
+		return []systemProperties{
+			{ID: regular.systemID(sandboxID), Owner: Owner},
+			{ID: other.systemID(sandboxID), Owner: other.owner()},
+			{ID: first.systemID("foreign"), Owner: other.owner()},
+			{ID: regular.systemID("unscoped"), Owner: first.owner()},
+			{ID: computeID, Owner: first.owner()},
+		}, nil
+	}
+	var opened, terminated []string
+	openSystemFunc = func(id string) (*system, error) {
+		opened = append(opened, id)
+		return fakeSystem(func(s *system) error {
+			terminated = append(terminated, id)
+			s.markExited()
+			return nil
+		}), nil
+	}
+	if err := os.Mkdir(first.vmDir(sandboxID), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := reopened.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	m, err := sandboxes.New(t.Context(), sandboxes.Options{Store: st, Runtime: reopened, Logger: opts.Logger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	if !slices.Equal(opened, []string{computeID}) || !slices.Equal(terminated, []string{computeID}) {
+		t.Fatalf("reconciliation opened %v and terminated %v, want only %q", opened, terminated, computeID)
+	}
+	if _, err := os.Stat(first.vmDir(sandboxID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("reconciliation left the fixture VM directory: %v", err)
+	}
+}
+
 func TestRunningEmptyEnumeration(t *testing.T) {
 	stubInventory(t, nil, []systemProperties{}, nil)
 	r := &Runtime{logger: slog.New(slog.NewTextHandler(io.Discard, nil)), vms: map[string]*vm{}}
@@ -924,7 +999,7 @@ func TestRunningEmptyEnumeration(t *testing.T) {
 	if err != nil || len(ids) != 0 {
 		t.Fatalf("Running = %v, %v, want no IDs and no error", ids, err)
 	}
-	passed, detail := hyperVCheck(func() bool { return true })
+	passed, detail := r.hyperVCheck(func() bool { return true })
 	if !passed || !strings.Contains(detail, "0 compute systems") {
 		t.Errorf("hyperVCheck = %t, %q, want success with zero compute systems", passed, detail)
 	}
@@ -954,7 +1029,7 @@ func TestMissingInventory(t *testing.T) {
 			if len(ids) != 0 || !errors.Is(err, errMissingSystemList) {
 				t.Errorf("Running = %v, %v, want no IDs and an error wrapping %v", ids, err, errMissingSystemList)
 			}
-			passed, detail := hyperVCheck(func() bool { return true })
+			passed, detail := r.hyperVCheck(func() bool { return true })
 			if passed || !strings.Contains(detail, errMissingSystemList.Error()) {
 				t.Errorf("hyperVCheck = %t, %q, want failure with %v", passed, detail, errMissingSystemList)
 			}
