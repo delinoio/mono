@@ -1,17 +1,18 @@
 diff --git a/lib/hooks/index.d.ts b/lib/hooks/index.d.ts
-index 656ac65211ecc842a29c243fd8b21faa07bcf626..200197150f3d1ea4f1231025aa55bdefa7b92c6a 100644
+index 656ac65211ecc842a29c243fd8b21faa07bcf626..da155db181dda279d6ce154d4ed6f003a401cc80 100644
 --- a/lib/hooks/index.d.ts
 +++ b/lib/hooks/index.d.ts
-@@ -7,6 +7,7 @@ type Logto = {
+@@ -7,6 +7,8 @@ type Logto = {
      isAuthenticated: boolean;
      isLoading: boolean;
      error?: Error;
 +    signInOrThrow: LogtoClient['signIn'];
++    signOutOrThrow: LogtoClient['signOut'];
  } & OptionalPromiseReturn<Pick<LogtoClient, 'getRefreshToken' | 'getAccessToken' | 'getAccessTokenClaims' | 'getOrganizationToken' | 'getOrganizationTokenClaims' | 'getIdToken' | 'getIdTokenClaims' | 'signOut' | 'fetchUserInfo' | 'clearAccessToken' | 'clearAllTokens'>> & Pick<LogtoClient, 'signIn'>;
  declare const useHandleSignInCallback: (callback?: () => void) => {
      isLoading: boolean;
 diff --git a/lib/hooks/index.js b/lib/hooks/index.js
-index 1e56129a72e1d1b52c2cb16749edbf65aa440f5c..53a37518bf07579e749183a7988f10ea2b691b1f 100644
+index 1e56129a72e1d1b52c2cb16749edbf65aa440f5c..5ced41666328dc4c1e44fd38741ab4e3b32d4a4f 100644
 --- a/lib/hooks/index.js
 +++ b/lib/hooks/index.js
 @@ -54,8 +54,9 @@ const useLogto = () => {
@@ -41,7 +42,7 @@ index 1e56129a72e1d1b52c2cb16749edbf65aa440f5c..53a37518bf07579e749183a7988f10ea
                      setIsLoading(false);
                  }
              }
-@@ -101,6 +107,10 @@ const useLogto = () => {
+@@ -101,7 +107,12 @@ const useLogto = () => {
              signIn: proxy(client.signIn.bind(client), {
                  resetLoadingState: false,
              }),
@@ -50,5 +51,7 @@ index 1e56129a72e1d1b52c2cb16749edbf65aa440f5c..53a37518bf07579e749183a7988f10ea
 +                rethrowError: true,
 +            }),
              signOut: proxy(signOut),
++            signOutOrThrow: proxy(signOut, { rethrowError: true }),
              fetchUserInfo: proxy(client.fetchUserInfo.bind(client)),
              clearAccessToken: proxy(client.clearAccessToken.bind(client)),
+             clearAllTokens: proxy(clearAllTokens),

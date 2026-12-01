@@ -13,9 +13,16 @@ export function seedLogtoIdToken({
   appId,
   endpoint,
 }: Pick<LogtoSettings, "appId" | "endpoint">): void {
+  const now = Math.floor(Date.now() / 1000);
   const idToken = [
     base64Url({ alg: "ES384", typ: "JWT" }),
-    base64Url({ sub: "user-owner", iss: `${endpoint}/oidc` }),
+    base64Url({
+      sub: "user-owner",
+      iss: `${endpoint}/oidc`,
+      aud: appId,
+      iat: now,
+      exp: now + 3600,
+    }),
     "signature",
   ].join(".");
   window.localStorage.setItem(`logto:${appId}:idToken`, idToken);

@@ -256,5 +256,7 @@
   "deleteAccount.title": "결제 계정 삭제",
   "deleteAccount.description": "잔액이 {zero} 이상이고 연결된 조직이 없는 경우에만 결제 계정을 삭제할 수 있습니다. 삭제하면 구독이 즉시 해지되며 남은 크레딧은 환불되지 않습니다.",
   "deleteAccount.dialog.title": "{name}을(를) 삭제하시겠습니까?",
-  "deleteAccount.dialog.description": "구독이 즉시 종료되고 남은 크레딧이 소멸되며 모든 멤버의 접근 권한이 사라집니다. 이 작업은 되돌릴 수 없습니다."
+  "deleteAccount.dialog.description": "구독이 즉시 종료되고 남은 크레딧이 소멸되며 모든 멤버의 접근 권한이 사라집니다. 이 작업은 되돌릴 수 없습니다.",
+  "auth.sharedSignOutFailed": "Delino 전체 로그아웃을 시작하지 못했습니다. Delino 세션이 아직 활성 상태일 수 있습니다.",
+  "auth.retrySignOut": "다시 로그아웃"
 }

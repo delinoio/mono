@@ -7,13 +7,22 @@ export const LOGTO_ENDPOINT = "https://logto.test";
 export const LOGTO_APP_ID = "accounts-e2e";
 export const FIXTURE_USER_ID = "fixture-user";
 
-export async function seedFixtureSession(browser: Browser, appOrigin: string) {
+export async function seedFixtureSession(
+  browser: Browser,
+  appOrigin: string,
+  { once = false }: { once?: boolean } = {},
+) {
   // Let the real SDK read a fixture session. Its tokens are only usable with
   // the browser's intercepted responses.
   await browser.addInitScript(
-    ({ appId, appOrigin, endpoint, resource, userId }) => {
+    ({ appId, appOrigin, endpoint, once, resource, userId }) => {
       if (location.origin !== appOrigin) return;
       const prefix = `logto:${appId}`;
+      if (once) {
+        const seeded = `${prefix}:seeded-fixture`;
+        if (sessionStorage.getItem(seeded)) return;
+        sessionStorage.setItem(seeded, "true");
+      }
       const header = btoa(JSON.stringify({ alg: "ES384", typ: "JWT" }));
       const now = Math.floor(Date.now() / 1000);
       const claims = btoa(
@@ -41,6 +50,7 @@ export async function seedFixtureSession(browser: Browser, appOrigin: string) {
       appId: LOGTO_APP_ID,
       appOrigin,
       endpoint: LOGTO_ENDPOINT,
+      once,
       resource: API_RESOURCE,
       userId: FIXTURE_USER_ID,
     },

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
-import { Button, ButtonVariant } from "delino-ui/button";
+import { Button, type ButtonProps, ButtonVariant } from "delino-ui/button";
 import {
   AlertDialog,
   AlertDialogActions,
@@ -228,19 +228,36 @@ function SignInAgainButton({
 }: {
   onSignIn: (() => Promise<void> | void) | undefined;
 }) {
+  return (
+    <>
+      <SignInButton variant={ButtonVariant.Secondary} onSignIn={onSignIn} />
+      <SignInFailureNotice />
+    </>
+  );
+}
+
+/** Shares the provider's pending state across all sign-in controls. */
+export function SignInButton({
+  children,
+  onSignIn,
+  pendingAnnouncement,
+  variant,
+}: Pick<ButtonProps, "children" | "pendingAnnouncement" | "variant"> & {
+  onSignIn?: () => Promise<void> | void;
+}) {
   const auth = useAuth();
   const { t } = useI18n();
   return (
-    <>
-      <Button
-        variant={ButtonVariant.Secondary}
-        pendingAnnouncement={t("auth.signingIn")}
-        onClick={() => (onSignIn ? onSignIn() : auth.signIn())}
-      >
-        {t("auth.signInWithDelino")}
-      </Button>
-      <SignInFailureNotice />
-    </>
+    <Button
+      variant={variant}
+      disabled={auth.signInPending}
+      focusableWhenDisabled
+      aria-busy={auth.signInPending || undefined}
+      pendingAnnouncement={pendingAnnouncement ?? t("auth.signingIn")}
+      onClick={onSignIn ?? auth.signIn}
+    >
+      {children ?? t("auth.signInWithDelino")}
+    </Button>
   );
 }
 

@@ -12,7 +12,7 @@ import {
   within,
 } from "@testing-library/react";
 import { Accounts } from "./App.tsx";
-import { LogtoAuthProvider } from "./auth.tsx";
+import { type Auth, LogtoAuthProvider, useAuth } from "./auth.tsx";
 import { PENDING_INVITATION_KEY } from "./invitation.ts";
 import { createFakeApi } from "./testing/fake-api.ts";
 import { seedLogtoIdToken } from "./testing/logto-session.ts";
@@ -20,9 +20,8 @@ import { TEST_CONFIG } from "./testing/render.tsx";
 
 /**
  * Runs the real Logto SDK against a tenant whose OIDC discovery request fails
- * or succeeds as the test says. `signIn` of the SDK
- * never rejects: it stores the failure in its error state and resolves, so
- * these tests check what the page shows, not a rejected promise.
+ * or succeeds as the test says. The Accounts sign-in action resolves in
+ * both cases so callers can show the result through the auth context.
  */
 const SETTINGS = { endpoint: "https://logto.test", appId: "app", scopes: [] };
 const SIGN_IN_SESSION_KEY = `logto:${SETTINGS.appId}:signInSession`;
@@ -105,6 +104,27 @@ async function click(name: string) {
   });
 }
 
+function FixtureCaller() {
+  return <p>{useAuth().userId}</p>;
+}
+
+test(
+  "the stored Logto session resolves the fixture caller",
+  async () => {
+    seedLogtoIdToken(SETTINGS);
+    render(
+      <LogtoAuthProvider settings={SETTINGS}>
+        <FixtureCaller />
+      </LogtoAuthProvider>,
+    );
+
+    expect(
+      await screen.findByText("user-owner", {}, { timeout: SDK_WAIT_MS }),
+    ).toBeTruthy();
+  },
+  TEST_TIMEOUT_MS,
+);
+
 /** Waits for the redirect start: the SDK saved its sign-in session. */
 async function expectRedirectStarted() {
   await waitFor(
@@ -115,6 +135,54 @@ async function expectRedirectStarted() {
 }
 
 describe("sign-in that fails before the redirect", () => {
+  test(
+    "concurrent callers share sign-in while an unrelated token request fails",
+    async () => {
+      let auth!: Auth;
+      function AuthProbe() {
+        auth = useAuth();
+        return null;
+      }
+
+      render(
+        <LogtoAuthProvider settings={SETTINGS}>
+          <AuthProbe />
+        </LogtoAuthProvider>,
+      );
+      await waitFor(() => expect(auth.isLoading).toBe(false));
+      discoveryWorks = true;
+      let releaseDiscovery!: () => void;
+      discoveryGate = new Promise<void>((resolve) => {
+        releaseDiscovery = resolve;
+      });
+      let signIn!: Promise<void>;
+
+      try {
+        await act(async () => {
+          signIn = auth.signIn();
+          expect(auth.signIn()).toBe(signIn);
+        });
+        await waitFor(() => expect(discoveryRequests).toBe(1));
+        expect(auth.signInPending).toBe(true);
+        await act(async () => {
+          expect(await auth.getAccessToken()).toBeUndefined();
+        });
+        expect(auth.signInFailed).toBe(false);
+      } finally {
+        await act(async () => {
+          releaseDiscovery();
+          await signIn;
+        });
+      }
+
+      await expectRedirectStarted();
+      expect(discoveryRequests).toBe(1);
+      expect(auth.signInPending).toBe(false);
+      expect(auth.signInFailed).toBe(false);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
   test(
     "the billing sign-in view shows an alert, keeps the button, and a retry recovers",
     async () => {

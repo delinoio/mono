@@ -2,7 +2,6 @@
 import type { Transport } from "@connectrpc/connect";
 import { TransportProvider } from "@connectrpc/connect-query";
 import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Button } from "delino-ui/button";
 import { ToastRegion } from "delino-ui/toast";
 import {
   type ReactNode,
@@ -21,6 +20,7 @@ import {
 import { Page } from "./components/shell.tsx";
 import {
   PageHeader,
+  SignInButton,
   SignInFailureNotice,
   SignInUnavailableNotice,
 } from "./components/ui.tsx";
@@ -229,12 +229,7 @@ function SignIn({ configured }: { configured: boolean }) {
       />
       {configured && !auth.storageUnavailable ? (
         <>
-          <Button
-            pendingAnnouncement={t("common.loading")}
-            onClick={() => auth.signIn()}
-          >
-            {t("auth.signInWithDelino")}
-          </Button>
+          <SignInButton pendingAnnouncement={t("common.loading")} />
           <SignInFailureNotice />
         </>
       ) : (

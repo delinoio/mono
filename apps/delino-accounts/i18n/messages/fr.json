@@ -256,5 +256,7 @@
   "deleteAccount.title": "Supprimer le compte de facturation",
   "deleteAccount.description": "Vous ne pouvez supprimer le compte de facturation que si son solde est d’au moins {zero} et qu’aucune organisation n’y est associée. La suppression met immédiatement fin à l’abonnement et le crédit restant n’est pas remboursé.",
   "deleteAccount.dialog.title": "Supprimer {name} ?",
-  "deleteAccount.dialog.description": "L’abonnement prend fin immédiatement, le crédit restant est perdu et tous les membres perdent leur accès. Cette action est irréversible."
+  "deleteAccount.dialog.description": "L’abonnement prend fin immédiatement, le crédit restant est perdu et tous les membres perdent leur accès. Cette action est irréversible.",
+  "auth.sharedSignOutFailed": "La déconnexion partagée n’a pas pu démarrer. Votre session Delino est peut-être encore active.",
+  "auth.retrySignOut": "Réessayer de se déconnecter"
 }

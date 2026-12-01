@@ -9,6 +9,7 @@ import { Page } from "../components/shell.tsx";
 import {
   ErrorNotice,
   PageHeader,
+  SignInButton,
   SignInFailureNotice,
   SignInUnavailableNotice,
 } from "../components/ui.tsx";
@@ -172,12 +173,12 @@ export function InvitationPage({ configured }: { configured: boolean }) {
         />
         {configured && !auth.storageUnavailable ? (
           <>
-            <Button
+            <SignInButton
               pendingAnnouncement={t("common.loading")}
-              onClick={() => signIn(token)}
+              onSignIn={() => signIn(token)}
             >
               {t("invitation.signIn.action")}
-            </Button>
+            </SignInButton>
             <SignInFailureNotice />
           </>
         ) : (
