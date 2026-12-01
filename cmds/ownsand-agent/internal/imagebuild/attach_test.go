@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -378,7 +379,8 @@ func TestWithAttachedDiskRecoversMissingDevice(t *testing.T) {
 				t.Fatal("staging cleanup should preserve the build without checking mounts")
 				return nil, nil
 			}, build, logger, err)
-			if !strings.Contains(err.Error(), build) || !errors.Is(err, errDiskDetachUnconfirmed) {
+			// The cleanup error quotes the retained path, which escapes Windows separators.
+			if !strings.Contains(err.Error(), strconv.Quote(build)) || !errors.Is(err, errDiskDetachUnconfirmed) {
 				t.Fatalf("cleanup error = %v, want retained staging path and unconfirmed detach", err)
 			}
 			if _, err := os.Stat(disk); err != nil {
