@@ -33,10 +33,8 @@ type fakeChild struct {
 	// observeResults feeds the observer: each receive of the fake returns
 	// the next value, and a nil value reports the (non-reaping) exit.
 	observeResults chan error
-	// waitCalled closes when the destructive wait starts; released is set
-	// right before it returns, which models the release of the PID.
+	// waitCalled closes when the destructive wait starts.
 	waitCalled chan struct{}
-	released   atomic.Bool
 	waits      atomic.Int32
 	// finishRelease unblocks the output/log finalization.
 	finishRelease chan struct{}
@@ -58,7 +56,6 @@ func (f *fixture) fakeLaunch(id string, pid int) *fakeChild {
 		wait: func() {
 			c.waits.Add(1)
 			close(c.waitCalled)
-			c.released.Store(true)
 		},
 		finish: func() {
 			<-c.finishRelease
@@ -202,15 +199,20 @@ func TestStopSignalFinishesBeforeTheReaperReaps(t *testing.T) {
 // callback; a later launch has its own gate and stays stoppable.
 func TestStopAfterReapingCommitDoesNotSignal(t *testing.T) {
 	f := newFixture(t)
-	f.r.stopTimeout = 150 * time.Millisecond
-	c := f.fakeLaunch("sb1", 321)
-	other := f.fakeLaunch("sb2", 654)
-	var signalled sync.Map
+	const firstStopTimeout = 150 * time.Millisecond
+	f.r.stopTimeout = firstStopTimeout
+	const firstPID, otherPID = 321, 654
+	c := f.fakeLaunch("sb1", firstPID)
+	other := f.fakeLaunch("sb2", otherPID)
+	var firstSignalled atomic.Bool
+	otherSignalled := make(chan struct{})
 	f.r.signalGroup = func(pid int) error {
-		if pid == 321 && c.released.Load() {
-			t.Error("a group signal began after the child was released")
+		switch pid {
+		case firstPID:
+			firstSignalled.Store(true)
+		case otherPID:
+			close(otherSignalled)
 		}
-		signalled.Store(pid, true)
 		return nil
 	}
 	c.exit(t)
@@ -222,34 +224,44 @@ func TestStopAfterReapingCommitDoesNotSignal(t *testing.T) {
 	if closed(c.l.exited) {
 		t.Fatal("completion published before the finalization")
 	}
-	if _, ok := signalled.Load(321); ok {
+	if firstSignalled.Load() {
 		t.Fatal("signalled a child whose reaping began")
 	}
 	if c.v.cmd == nil {
 		t.Fatal("process reference dropped while the stop failed")
 	}
-	// The later launch is independent of the pending finalization of A.
+	// Give the second stop its own budget after the first stop returns.
+	f.r.stopTimeout = barrierWait
 	otherDone := make(chan error, 1)
 	go func() { otherDone <- f.r.stop(other.v) }()
-	deadline := time.Now().Add(barrierWait)
-	for {
-		if _, ok := signalled.Load(654); ok {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the other launch was not signalled")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	recvOrFatal(t, otherSignalled, "the other launch's signal")
 	other.exit(t)
+	recvOrFatal(t, other.waitCalled, "the other launch's destructive wait")
+	// Keep finalization pending past the first stop's deadline.
+	select {
+	case err := <-otherDone:
+		t.Fatalf("stop of the other launch returned before finalization: %v", err)
+	case <-time.After(2 * firstStopTimeout):
+	}
 	other.finish()
-	if err := <-otherDone; err != nil {
-		t.Fatalf("stop of the other launch: %v", err)
+	select {
+	case err := <-otherDone:
+		if err != nil {
+			t.Fatalf("stop of the other launch: %v", err)
+		}
+	case <-time.After(barrierWait):
+		t.Fatal("timed out waiting for the other launch's stop")
+	}
+	if closed(c.l.exited) {
+		t.Fatal("first launch completed before its finalization was released")
 	}
 	c.finish()
 	recvOrFatal(t, c.l.exited, "the completion")
 	if err := f.r.stop(c.v); err != nil {
 		t.Fatalf("retry after the finalization: %v", err)
+	}
+	if firstSignalled.Load() {
+		t.Fatal("signalled the first launch after reaping began")
 	}
 	if c.v.cmd != nil {
 		t.Fatal("stopped child still referenced")
