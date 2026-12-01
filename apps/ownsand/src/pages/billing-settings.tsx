@@ -2,6 +2,7 @@
 import { type Timestamp, timestampDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
+  createConnectQueryKey,
   createQueryOptions,
   useMutation,
   useQuery,
@@ -20,6 +21,7 @@ import {
   type BillingMeterUsage,
   BillingService,
 } from "@delino/ownsand-protos/v1/billing_pb";
+import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { useEffect, useRef, useState } from "react";
 import { invalidateServices } from "../api.ts";
 import { useOrg } from "../components/shell.tsx";
@@ -28,6 +30,7 @@ import {
   Detail,
   ErrorNotice,
   FormDialog,
+  isTerminalError,
   Loading,
   RefreshFailedNotice,
   showsFullError,
@@ -84,6 +87,12 @@ function AccountsLink() {
   );
 }
 
+function hasUsableBillingStatus(
+  status: { data: unknown; error: unknown } | undefined,
+): boolean {
+  return status?.data !== undefined && !isTerminalError(status.error);
+}
+
 /**
  * The billing section of the `settings` route, for the owner and admins:
  * the linked billing account, its balance and this UTC month's usage and
@@ -95,12 +104,15 @@ export function BillingSection() {
   const i18n = useI18n();
   const { t, lang, rich } = i18n;
   const queryClient = useQueryClient();
-  const status = useQuery(BillingService.method.getBillingStatus, {
-    organizationId,
-  });
+  const transport = useTransport();
+  const statusOptions = createQueryOptions(
+    BillingService.method.getBillingStatus,
+    { organizationId },
+    { transport },
+  );
+  const status = useReactQuery(statusOptions);
   const linked = status.data?.billing?.linked;
   const billingAccountId = status.data?.billingAccountId;
-  const transport = useTransport();
   const usageOptions = createQueryOptions(
     BillingService.method.getBillingUsage,
     linked === true ? { organizationId } : skipToken,
@@ -154,14 +166,20 @@ export function BillingSection() {
     name: string | undefined;
   }>();
   const owner = can(role, Permission.ManageBillingLink);
+  const statusUsable = hasUsableBillingStatus(status);
+  const linkOpen = statusUsable && linking && linked !== true;
+  const unlinkOpen = statusUsable && unlinkTarget !== undefined;
+  // The cache can report a terminal error before the dialog has rerendered.
+  const canSubmit = () =>
+    hasUsableBillingStatus(queryClient.getQueryState(statusOptions.queryKey));
 
-  // End the opening so a later unlink cannot reopen the dialog.
-  if (linking && linked === true) setLinking(false);
+  if (linking && !linkOpen) setLinking(false);
+  if (unlinkTarget !== undefined && !unlinkOpen) setUnlinkTarget(undefined);
 
   let body;
   if (status.isPending) {
     body = <Loading label={t("billing.loadingStatus")} />;
-  } else if (status.data === undefined || showsFullError(status)) {
+  } else if (!statusUsable) {
     body = (
       <ErrorNotice error={status.error} onRetry={() => void status.refetch()} />
     );
@@ -271,7 +289,7 @@ export function BillingSection() {
       <p className="muted">
         {rich("billing.description", { site: <AccountsLink /> })}
       </p>
-      {status.error && !showsFullError(status) ? (
+      {status.error && statusUsable ? (
         <RefreshFailedNotice query={status} />
       ) : null}
       {usage.error && !usageAccountMismatch && !showsFullError(usage) ? (
@@ -281,11 +299,12 @@ export function BillingSection() {
       {owner ? (
         <>
           <LinkBillingDialog
-            open={linking && linked !== true}
+            open={linkOpen}
+            canSubmit={canSubmit}
             onOpenChange={setLinking}
           />
           <ConfirmDialog
-            open={unlinkTarget !== undefined}
+            open={unlinkOpen}
             onOpenChange={(open) => {
               if (!open) setUnlinkTarget(undefined);
             }}
@@ -297,7 +316,7 @@ export function BillingSection() {
             description={t("billing.unlinkDialog.description")}
             confirmLabel={t("billing.unlink")}
             onConfirm={async (opening) => {
-              if (unlinkTarget === undefined) return;
+              if (!unlinkOpen || !canSubmit()) return false;
               try {
                 await unlink.mutateAsync({
                   organizationId,
@@ -325,9 +344,11 @@ export function BillingSection() {
  */
 function LinkBillingDialog({
   open,
+  canSubmit,
   onOpenChange,
 }: {
   open: boolean;
+  canSubmit: () => boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const { organizationId, name } = useOrg();
@@ -339,7 +360,23 @@ function LinkBillingDialog({
     open ? { organizationId, pageSize: 200 } : skipToken,
   );
   const link = useMutation(BillingService.method.linkBillingAccount, {
-    onSuccess: () => invalidateServices(queryClient, BillingService),
+    onSuccess: (_response, { organizationId }) => {
+      void queryClient.invalidateQueries({
+        queryKey: createConnectQueryKey({
+          schema: SandboxService.method.getSandbox,
+          cardinality: "finite",
+          input: { organizationId },
+        }),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: createConnectQueryKey({
+          schema: SandboxService.method.listSandboxes,
+          cardinality: "infinite",
+          input: { organizationId },
+        }),
+      });
+      return invalidateServices(queryClient, BillingService);
+    },
   });
   const [selected, setSelected] = useState<string | null>(null);
   const [selectionError, setSelectionError] = useState<string>();
@@ -474,6 +511,7 @@ function LinkBillingDialog({
       submitLabel={t("billing.linkDialog.submit")}
       submitDisabled={!open || list === undefined || list.length === 0}
       onSubmit={async (opening) => {
+        if (!open || !canSubmit()) return;
         if (selectedId === undefined) {
           setSelectionError(t("billing.linkDialog.chooseAccount"));
           return;
