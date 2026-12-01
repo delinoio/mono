@@ -37,13 +37,19 @@ func (g *Gate) AwaitEntry(results <-chan error, timeout time.Duration) error {
 // WaitForResult waits for the worker that calls the held method to finish.
 func (g *Gate) WaitForResult(t testing.TB, done <-chan error) error {
 	t.Helper()
+	return WaitForWorkerResult(t, g.method, done)
+}
+
+// WaitForWorkerResult fails the test if the named worker does not report a result.
+func WaitForWorkerResult(t testing.TB, worker string, done <-chan error) error {
+	t.Helper()
 	timer := time.NewTimer(gateWaitTimeout)
 	defer timer.Stop()
 	select {
 	case err := <-done:
 		return err
 	case <-timer.C:
-		t.Fatalf("timed out waiting for %s worker result", g.method)
+		t.Fatalf("timed out waiting for %s worker result", worker)
 		return nil
 	}
 }
