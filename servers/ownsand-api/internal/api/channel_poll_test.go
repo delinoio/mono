@@ -5,6 +5,8 @@ package api_test
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"testing/synctest"
@@ -95,31 +97,31 @@ func waitDeviceOffline(t *testing.T, org *testenv.Org, deviceID string) {
 	})
 }
 
-// sandboxPollService serves GetSandbox over Connect and also lets the clock
-// tests call the same probe without opening a network connection.
-type sandboxPollService struct {
+type sandboxPollClient struct {
 	ownsandv1connect.UnimplementedSandboxServiceHandler
 	get func(context.Context) (*connect.Response[ownsandv1.GetSandboxResponse], error)
 }
 
-func (s sandboxPollService) GetSandbox(ctx context.Context, _ *connect.Request[ownsandv1.GetSandboxRequest]) (*connect.Response[ownsandv1.GetSandboxResponse], error) {
+func (s sandboxPollClient) GetSandbox(ctx context.Context, _ *connect.Request[ownsandv1.GetSandboxRequest]) (*connect.Response[ownsandv1.GetSandboxResponse], error) {
 	return s.get(ctx)
 }
 
 func TestSandboxStatePollCancelsHeldRPC(t *testing.T) {
 	t.Parallel()
 	canceled := make(chan struct{})
-	svc := sandboxPollService{get: func(ctx context.Context) (*connect.Response[ownsandv1.GetSandboxResponse], error) {
-		select {
-		case <-ctx.Done():
-			close(canceled)
-			return nil, ctx.Err()
-		case <-time.After(5 * time.Second):
-			return nil, errors.New("GetSandbox request outlasted the test bound")
+	// Hold the HTTP response until the client's request context is canceled.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.Copy(io.Discard, r.Body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
-	}}
-	_, handler := ownsandv1connect.NewSandboxServiceHandler(svc)
-	server := httptest.NewServer(handler)
+		select {
+		case <-r.Context().Done():
+			close(canceled)
+		case <-time.After(5 * time.Second):
+			http.Error(w, "GetSandbox request outlasted the test bound", http.StatusGatewayTimeout)
+		}
+	}))
 	defer server.Close()
 	client := ownsandv1connect.NewSandboxServiceClient(server.Client(), server.URL)
 
@@ -151,7 +153,7 @@ func TestSandboxStatePollDeadline(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				attempts := 0
 				var deadline time.Time
-				client := sandboxPollService{get: func(ctx context.Context) (*connect.Response[ownsandv1.GetSandboxResponse], error) {
+				client := sandboxPollClient{get: func(ctx context.Context) (*connect.Response[ownsandv1.GetSandboxResponse], error) {
 					attempts++
 					got, ok := ctx.Deadline()
 					if !ok {
