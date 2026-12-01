@@ -32,6 +32,7 @@ import {
   type GetOrganizationSettingsResponse,
 } from "@delino/sandcrew-protos/v1/organization_pb";
 import {
+  GetAgentOptionsResponseSchema,
   SessionService,
   TranscriptEventSchema,
   WatchSessionResponseSchema,
@@ -648,6 +649,145 @@ describe("new-session form", () => {
     expect(screen.queryByRole("combobox", { name: "Model" })).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Mode" })).toBeNull();
   });
+
+  test.each([
+    {
+      scenario: "mode",
+      removed: "mode",
+      mode: "Agent default",
+      model: "Opus",
+      modeId: "",
+      modelId: "opus",
+    },
+    {
+      scenario: "model value",
+      removed: "model value",
+      mode: "Plan",
+      model: "Agent default",
+      modeId: "plan",
+      modelId: "",
+    },
+    {
+      scenario: "model option",
+      removed: "model option",
+      mode: "Plan",
+      model: null,
+      modeId: "plan",
+      modelId: "",
+    },
+    {
+      scenario: "all options",
+      removed: "all options",
+      mode: null,
+      model: null,
+      modeId: "",
+      modelId: "",
+    },
+    {
+      scenario: "all options and then brings them back",
+      removed: "all options",
+      mode: null,
+      model: null,
+      modeId: "",
+      modelId: "",
+      restore: true,
+    },
+  ])(
+    "reconciles agent choices when a refresh removes $scenario",
+    async ({ removed, mode, model, modeId, modelId, restore }) => {
+      const mock = createMockTransport({ agentStepMs: 5 });
+      let changed = false;
+      const { transport, calls } = recording({
+        ...mock,
+        async unary(method, ...rest) {
+          const response = await mock.unary(method, ...rest);
+          if (
+            changed &&
+            isMessage(response.message, GetAgentOptionsResponseSchema)
+          ) {
+            const options = response.message;
+            if (removed === "mode") {
+              options.availableModes = options.availableModes.filter(
+                (mode) => mode.modeId !== "plan",
+              );
+            }
+            if (removed === "model value") {
+              for (const option of options.configOptions) {
+                option.values = option.values.filter(
+                  (value) => value.valueId !== "opus",
+                );
+              }
+            }
+            if (removed === "model option" || removed === "all options") {
+              options.configOptions = [];
+            }
+            if (removed === "all options") options.availableModes = [];
+          }
+          return response;
+        },
+      });
+      const queryClient = testQueryClient();
+      renderConsole(`/orgs/${ACME}/sessions/new`, { transport, queryClient });
+      const message = await screen.findByRole("textbox", {
+        name: "First message",
+      });
+      const label = screen.getByRole("textbox", { name: "Label (optional)" });
+      await type(message, "Keep this message");
+      await type(label, "Keep this label");
+      await choose(
+        await screen.findByRole("combobox", { name: "Mode" }),
+        "Plan",
+      );
+      await choose(screen.getByRole("combobox", { name: "Model" }), "Opus");
+
+      changed = true;
+      await act(() => invalidateServices(queryClient, SessionService));
+      await waitFor(() => {
+        for (const [name, expected] of [
+          ["Mode", mode],
+          ["Model", model],
+        ] as const) {
+          const picker = screen.queryByRole("combobox", { name });
+          if (expected === null) {
+            expect(picker).toBeNull();
+          } else {
+            expect(picker?.textContent).toBe(expected);
+          }
+        }
+      });
+
+      if (restore) {
+        changed = false;
+        await act(() => invalidateServices(queryClient, SessionService));
+        for (const name of ["Mode", "Model"]) {
+          const picker = await screen.findByRole("combobox", { name });
+          expect(picker.textContent).toBe("Agent default");
+        }
+      }
+
+      await click(screen.getByRole("button", { name: "Start session" }));
+      expect(calls.filter((call) => call.method === "CreateSession")).toEqual([
+        {
+          method: "CreateSession",
+          input: expect.objectContaining({
+            vendor: AgentVendor.CLAUDE_CODE,
+            modeId,
+            configOptions:
+              modelId === ""
+                ? []
+                : [
+                    expect.objectContaining({
+                      configOptionId: "model",
+                      valueId: modelId,
+                    }),
+                  ],
+            firstMessage: "Keep this message",
+            label: "Keep this label",
+          }),
+        },
+      ]);
+    },
+  );
 
   test("focuses the first message and starts a session with the selected secret", async () => {
     const { transport, calls } = recording(

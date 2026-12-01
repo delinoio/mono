@@ -166,6 +166,8 @@ export interface MockTransportOptions {
   failWatchSessions?: () => Code | undefined;
   /** Fails GetAgentOptions while the browser test holds the failure. */
   failAgentOptions?: () => boolean;
+  /** Removes a mode from the advertised options during browser tests. */
+  removedAgentMode?: () => string | null;
   /** Simulates an administrator disallowing a profile outside the current page. */
   disallowedRunnerProfile?: () => string | null;
   /** Simulates a secret removed outside the current page. */
@@ -2009,7 +2011,14 @@ export function createMockTransport(
         if (options.failAgentOptions?.()) {
           throw new ConnectError("agent options unavailable", Code.Unavailable);
         }
-        return mockAgentOptions(req.vendor);
+        const { availableModes, configOptions } = mockAgentOptions(req.vendor);
+        const removedModeId = options.removedAgentMode?.();
+        return {
+          availableModes: availableModes.filter(
+            (mode) => mode.modeId !== removedModeId,
+          ),
+          configOptions,
+        };
       },
       async listSessionEvents(req) {
         await respond();

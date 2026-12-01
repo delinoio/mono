@@ -53,7 +53,9 @@ export function SessionNewPage() {
   const [label, setLabel] = useState("");
   const [secretIds, setSecretIds] = useState<ReadonlySet<string>>(new Set());
   const [modeId, setModeId] = useState(AGENT_DEFAULT);
-  const [optionValues, setOptionValues] = useState<Record<string, string>>({});
+  const [optionValues, setOptionValues] = useState(
+    () => new Map<string, string>(),
+  );
   const [errors, setErrors] = useState<{
     message?: MessageKey;
     label?: MessageKey;
@@ -83,6 +85,26 @@ export function SessionNewPage() {
     (o) => o.category === ConfigOptionCategory.MODEL,
   );
   const modes = options.data?.availableModes ?? [];
+  const selectedModeId = modes.some((mode) => mode.modeId === modeId)
+    ? modeId
+    : AGENT_DEFAULT;
+  const selectedOptionValues = new Map(
+    modelOptions.flatMap(({ configOptionId, values }) => {
+      const valueId = optionValues.get(configOptionId);
+      return valueId !== undefined &&
+        values.some((value) => value.valueId === valueId)
+        ? [[configOptionId, valueId] as const]
+        : [];
+    }),
+  );
+  // React Query keeps the last successful response during a failed refresh.
+  // Clear removed choices so they stay cleared if the agent offers them again.
+  if (options.data !== undefined) {
+    if (selectedModeId !== modeId) setModeId(selectedModeId);
+    if (selectedOptionValues.size !== optionValues.size) {
+      setOptionValues(selectedOptionValues);
+    }
+  }
 
   const availableSecretIds = new Set(
     secrets.data?.map((secret) => secret.sessionSecretId),
@@ -121,10 +143,14 @@ export function SessionNewPage() {
         firstMessage: text,
         label: trimmedLabel,
         sessionSecretIds: selectedSecretIds,
-        modeId,
-        configOptions: Object.entries(optionValues)
-          .filter(([, valueId]) => valueId !== AGENT_DEFAULT)
-          .map(([configOptionId, valueId]) => ({ configOptionId, valueId })),
+        modeId: selectedModeId,
+        configOptions: Array.from(
+          selectedOptionValues,
+          ([configOptionId, valueId]) => ({
+            configOptionId,
+            valueId,
+          }),
+        ),
       });
       if (stillHere()) {
         navigate(sessionPath(organizationId, res.session!.sessionId));
@@ -171,7 +197,7 @@ export function SessionNewPage() {
                   if (v === null) return;
                   setVendor(Number(v) as AgentVendor);
                   setModeId(AGENT_DEFAULT);
-                  setOptionValues({});
+                  setOptionValues(new Map());
                 }}
               >
                 {VENDORS.map((v) => (
@@ -248,7 +274,7 @@ export function SessionNewPage() {
               {modes.length > 0 ? (
                 <Select
                   label={t("newSession.mode")}
-                  value={modeId}
+                  value={selectedModeId}
                   onValueChange={(v) => setModeId(v ?? AGENT_DEFAULT)}
                 >
                   <SelectOption value={AGENT_DEFAULT}>
@@ -265,12 +291,19 @@ export function SessionNewPage() {
                 <Select
                   key={o.configOptionId}
                   label={o.name}
-                  value={optionValues[o.configOptionId] ?? AGENT_DEFAULT}
+                  value={
+                    selectedOptionValues.get(o.configOptionId) ?? AGENT_DEFAULT
+                  }
                   onValueChange={(v) =>
-                    setOptionValues((current) => ({
-                      ...current,
-                      [o.configOptionId]: v ?? AGENT_DEFAULT,
-                    }))
+                    setOptionValues((current) => {
+                      const next = new Map(current);
+                      if (v === null || v === AGENT_DEFAULT) {
+                        next.delete(o.configOptionId);
+                      } else {
+                        next.set(o.configOptionId, v);
+                      }
+                      return next;
+                    })
                   }
                 >
                   <SelectOption value={AGENT_DEFAULT}>
