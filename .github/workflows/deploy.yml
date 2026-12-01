@@ -121,7 +121,8 @@ jobs:
           if-no-files-found: error
 
   build-servers:
-    name: Build ${{ matrix.server.name }}
+    # The artifact selector matches this job name for each server in the plan.
+    name: Build server ${{ matrix.server.name }}
     needs: plan
     if: needs.plan.outputs.has_servers == 'true'
     runs-on: ubuntu-latest
@@ -189,7 +190,7 @@ jobs:
           docker save "$NAME:$SHA" | gzip > "$RUNNER_TEMP/$NAME.tar.gz"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: server-${{ matrix.server.name }}
+          name: server-${{ needs.plan.outputs.changeset_plan_artifact_id }}-${{ github.run_attempt }}-${{ matrix.server.name }}
           path: ${{ runner.temp }}/${{ matrix.server.name }}.tar.gz
           if-no-files-found: error
           retention-days: 7
@@ -235,6 +236,7 @@ jobs:
             scripts/ci/deploy-provider.sh
             scripts/ci/deploy-targets.sh
             scripts/ci/infisical-env.sh
+            scripts/ci/select-deploy-artifacts.sh
             scripts/ci/vps-deploy.sh
           sparse-checkout-cone-mode: false
       - name: Download the changeset plan
@@ -255,11 +257,37 @@ jobs:
           WORKFLOW: deploy.yml
           GH_TOKEN: ${{ github.token }}
         run: scripts/ci/check-pending-changesets.sh
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Select the planned build artifacts
+        id: build-artifacts
+        env:
+          CHANGESET_PLAN_ARTIFACT_ID: ${{ needs.plan.outputs.changeset_plan_artifact_id }}
+          SERVERS: ${{ needs.plan.outputs.servers }}
+          HAS_STATIC_SITES: ${{ needs.plan.outputs.has_static_sites }}
+          SITE_ARTIFACT_ID: ${{ needs.build-static-sites.outputs.artifact_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/select-deploy-artifacts.sh servers
+      - name: Download the server images
+        if: ${{ steps.build-artifacts.outputs.ids != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: server-*
+          artifact-ids: ${{ steps.build-artifacts.outputs.ids }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
           path: ${{ runner.temp }}/servers
           merge-multiple: true
+      - name: Check that every server archive was downloaded
+        env:
+          SERVERS: ${{ needs.plan.outputs.servers }}
+        shell: bash
+        run: |
+          # The download action can succeed when it found only some IDs.
+          jq -r '.[].name' <<< "$SERVERS" | while IFS= read -r name; do
+            archive="$RUNNER_TEMP/servers/$name.tar.gz"
+            if [[ ! -f "$archive" || ! -s "$archive" || -L "$archive" ]]; then
+              echo "::error::Missing server archive for $name." >&2
+              exit 1
+            fi
+          done
       - name: Log in to the registry and configure SSH
         env:
           REGISTRY_TOKEN: ${{ github.token }}
@@ -332,6 +360,8 @@ jobs:
     if: needs.plan.outputs.has_static_sites == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      artifact_id: ${{ steps.site-artifact.outputs.artifact-id }}
     # No deployment environment and no secrets: the build runs third-party
     # build plugins, so it runs on its own runner. The deploy job receives
     # only the built output, never this workspace.
@@ -365,9 +395,10 @@ jobs:
           set -euo pipefail
           mapfile -t outputs < <(jq -r '.[].output' <<< "$SITES")
           tar -czf "$RUNNER_TEMP/static-sites.tar.gz" -- "${outputs[@]}"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: site-artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: static-sites
+          name: static-sites-${{ needs.plan.outputs.changeset_plan_artifact_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/static-sites.tar.gz
           if-no-files-found: error
           retention-days: 7
@@ -407,6 +438,14 @@ jobs:
           WORKFLOW: deploy.yml
           GH_TOKEN: ${{ github.token }}
         run: scripts/ci/check-pending-changesets.sh
+      - name: Select the planned build artifact
+        id: build-artifacts
+        env:
+          CHANGESET_PLAN_ARTIFACT_ID: ${{ needs.plan.outputs.changeset_plan_artifact_id }}
+          HAS_STATIC_SITES: ${{ needs.plan.outputs.has_static_sites }}
+          SITE_ARTIFACT_ID: ${{ needs.build-static-sites.outputs.artifact_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/select-deploy-artifacts.sh static-sites
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
@@ -415,10 +454,15 @@ jobs:
       # Wrangler is a root devDependency, so the lockfile pins it. No build
       # runs in this job, and `--ignore-scripts` runs no install scripts.
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Download the static-site archive
+        if: ${{ steps.build-artifacts.outputs.ids != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: static-sites
+          artifact-ids: ${{ steps.build-artifacts.outputs.ids }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
           path: ${{ runner.temp }}/static-sites
+          merge-multiple: true
       - name: Unpack the build output
         # Unpack outside the checkout, and only the planned output
         # directories, so that the artifact of the build job cannot replace a
