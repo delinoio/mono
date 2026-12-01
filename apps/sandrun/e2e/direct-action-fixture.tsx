@@ -12,6 +12,7 @@ import { MemberService } from "@delino/sandrun-protos/v1/member_pb";
 import { createRoot } from "react-dom/client";
 import { App } from "../src/App.tsx";
 import { API_RESOURCE, AuthMode, REQUIRED_API_SCOPE } from "../src/config.ts";
+import { I18nProvider, loadInitialLanguage } from "../src/i18n.ts";
 import {
   createMockTransport,
   MOCK_IDS,
@@ -92,15 +93,18 @@ async function start() {
   );
   const page = action === "CreateGitHubInstallUrl" ? "integrations" : "members";
   window.history.replaceState(null, "", `/orgs/${MOCK_IDS.acme}/${page}`);
+  const initial = await loadInitialLanguage();
   createRoot(document.getElementById("root")!).render(
-    <App
-      config={{
-        apiOrigin: API_RESOURCE,
-        authMode: AuthMode.Logto,
-        logto: { endpoint, appId, scopes: [REQUIRED_API_SCOPE] },
-      }}
-      mockTransport={transport}
-    />,
+    <I18nProvider initial={initial}>
+      <App
+        config={{
+          apiOrigin: API_RESOURCE,
+          authMode: AuthMode.Logto,
+          logto: { endpoint, appId, scopes: [REQUIRED_API_SCOPE] },
+        }}
+        mockTransport={transport}
+      />
+    </I18nProvider>,
   );
 }
 
