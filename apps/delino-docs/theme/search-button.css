@@ -4,7 +4,15 @@ div.rp-search-button--mobile {
   display: none;
 }
 
-button.rp-search-button--mobile:focus-visible {
+.rp-search-panel__icon-button,
+.rp-search-panel__cancel {
+  background: transparent;
+}
+
+.rp-search-button:focus-visible,
+button.rp-search-button--mobile:focus-visible,
+.rp-search-panel__icon-button:focus-visible,
+.rp-search-panel__cancel:focus-visible {
   outline: 2px solid var(--rp-c-brand);
   outline-offset: 2px;
 }

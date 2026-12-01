@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: Apache-2.0
+import { describe, test } from "@e2e-dev/web";
+import { expect } from "e2e";
+
+describe("search keyboard", () => {
+  for (const width of [375, 1440]) {
+    const opener =
+      width === 375
+        ? "button.rp-search-button--mobile"
+        : "button.rp-search-button";
+
+    test(`keeps focus in the search dialog and returns it at ${width}px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 800 });
+      await app.open("/");
+
+      const trigger = browser.locator(opener);
+      const dialog = screen.getByRole("dialog", "Search", { exact: true });
+      const textbox = screen.getByRole("textbox", "Search", { exact: true });
+      await expect(trigger).toBeVisible();
+      for (let step = 0; step < 10; step++) {
+        await browser.keyboard.press("Tab");
+        if (
+          await browser.evaluate(
+            (selector) => document.activeElement?.matches(selector) ?? false,
+            opener,
+          )
+        ) {
+          break;
+        }
+      }
+      await expect(trigger).toBeFocused();
+      await browser.keyboard.press("Enter");
+      await expect(dialog).toHaveAttribute("aria-modal", "true");
+      await expect(textbox).toBeFocused();
+
+      for (const populated of [false, true]) {
+        if (populated) {
+          await textbox.fill("placeholder");
+          await expect(
+            browser.locator(".rp-suggest-item--current a"),
+          ).toBeVisible();
+        }
+        for (const key of ["Tab", "Shift+Tab"]) {
+          for (let step = 0; step < 6; step++) {
+            await browser.keyboard.press(key);
+            expect(
+              await browser.evaluate(
+                () =>
+                  document.activeElement
+                    ?.closest("dialog")
+                    ?.matches(":modal") ?? false,
+              ),
+            ).toBe(true);
+          }
+        }
+      }
+
+      await browser.keyboard.press("Escape");
+      await expect(dialog).not.toBeVisible();
+      await expect(trigger).toBeFocused();
+      await browser.keyboard.press("Tab");
+      await expect(trigger).not.toBeFocused();
+      expect(
+        await browser.evaluate(() => document.activeElement?.tagName ?? null),
+      ).not.toBe("BODY");
+    });
+  }
+
+  test("activates localized Clear and Cancel on mobile", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 375, height: 800 });
+    await app.open("/ko/");
+
+    const trigger = screen.getByRole("button", "검색", { exact: true });
+    const dialog = screen.getByRole("dialog", "검색", { exact: true });
+    const textbox = screen.getByRole("textbox", "검색", { exact: true });
+    const clear = screen.getByRole("button", "검색어 지우기", { exact: true });
+    const cancel = screen.getByRole("button", "취소", { exact: true });
+    await trigger.click();
+    await expect(dialog).toBeVisible();
+    for (const key of ["Enter", "Space"]) {
+      await textbox.fill("임시");
+      await expect(
+        browser.locator(".rp-suggest-item--current a"),
+      ).toBeVisible();
+      await browser.keyboard.press("Tab");
+      await expect(clear).toBeFocused();
+      await browser.keyboard.press(key);
+      await expect(textbox).toBeFocused();
+      expect(
+        await browser.evaluate(
+          () =>
+            document.querySelector<HTMLInputElement>("dialog input")?.value ??
+            null,
+        ),
+      ).toBe("");
+      await expect(dialog).toBeVisible();
+    }
+
+    await textbox.fill("임시");
+    await expect(browser.locator(".rp-suggest-item--current a")).toBeVisible();
+    await browser.keyboard.press("Tab");
+    await browser.keyboard.press("Tab");
+    await expect(cancel).toBeFocused();
+    await browser.keyboard.press("Enter");
+    await expect(dialog).not.toBeVisible();
+    await expect(trigger).toBeFocused();
+    await expect(browser).toHaveURL("/ko/");
+  });
+
+  test("opens only a selected result for the current query", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1440, height: 800 });
+    await app.open("/");
+    await browser.keyboard.press("ControlOrMeta+k");
+    const textbox = screen.getByRole("textbox", "Search", { exact: true });
+    const result = browser.locator(".rp-suggest-item--current a");
+
+    await textbox.fill("placeholder");
+    await expect(result).toBeVisible();
+    await textbox.fill("");
+    await browser.keyboard.press("Enter");
+    await expect(textbox).toBeFocused();
+    await expect(browser).toHaveURL("/");
+
+    await textbox.fill("placeholder");
+    await expect(result).toBeVisible();
+    await textbox.fill("unmatched-search-keyboard-value");
+    await browser.keyboard.press("Enter");
+    await expect(textbox).toBeFocused();
+    await expect(browser).toHaveURL("/");
+
+    await textbox.fill("placeholder");
+    await expect(result).toBeVisible();
+    await browser.keyboard.press("ArrowDown");
+    const href = await browser.evaluate(
+      () =>
+        document
+          .querySelector(".rp-suggest-item--current a")
+          ?.getAttribute("href") ?? null,
+    );
+    if (typeof href !== "string")
+      throw new Error("Missing selected result link");
+    await browser.keyboard.press("Enter");
+    await expect(browser).toHaveURL(href);
+    await expect(textbox).not.toBeVisible();
+  });
+});
