@@ -106,9 +106,10 @@ type Grant struct {
 	// acknowledgement names the swap; Successor is the pending successor.
 	Replaces  string
 	Successor string
-	// done is closed when the outcome is known; outcome is written before.
-	done    chan struct{}
-	outcome Outcome
+	// done closes after the registry records the outcome and its time.
+	done      chan struct{}
+	outcome   Outcome
+	outcomeAt time.Time
 }
 
 // Done is closed when the grant is accepted, rejected or removed.
@@ -117,6 +118,14 @@ func (g *Grant) Done() <-chan struct{} { return g.done }
 // Outcome reports how the grant left the pending state; it is OutcomeNone
 // until Done is closed. Read it only after Done is closed.
 func (g *Grant) Outcome() Outcome { return g.outcome }
+
+// finish publishes the outcome under the registry mutex. Use the same
+// monotonic clock as the RPC wait. The registry clock tracks grant lifetime.
+func (g *Grant) finish(outcome Outcome) {
+	g.outcomeAt = time.Now()
+	g.outcome = outcome
+	close(g.done)
+}
 
 // Errors of Reserve.
 var (
@@ -140,6 +149,17 @@ func New(now func() time.Time) *Registry {
 		now = time.Now
 	}
 	return &Registry{Now: now, byID: map[string]*Grant{}, byAuth: map[string]*Grant{}}
+}
+
+// OutcomeBefore returns the outcome recorded before the caller's deadline.
+// The mutex keeps the timeout check in sync with outcome publication.
+func (r *Registry) OutcomeBefore(g *Grant, deadline time.Time) Outcome {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if g.outcomeAt.Before(deadline) {
+		return g.outcome
+	}
+	return OutcomeNone
 }
 
 // RevocableUntil returns the end of the time in which g still counts as
@@ -199,8 +219,7 @@ func (r *Registry) removeLocked(id string, outcome Outcome) {
 	select {
 	case <-g.done:
 	default:
-		g.outcome = outcome
-		close(g.done)
+		g.finish(outcome)
 	}
 }
 
@@ -299,7 +318,6 @@ func (r *Registry) Ack(grantID string, result ownsandv1.RelayGrantResult, replac
 		return
 	}
 	g.State = Installed
-	g.outcome = OutcomeAccepted
 	g.AckAt = r.Now()
 	if replacedID != "" && replacedID == g.Replaces {
 		r.removeLocked(replacedID, OutcomeRemoved)
@@ -312,7 +330,7 @@ func (r *Registry) Ack(grantID string, result ownsandv1.RelayGrantResult, replac
 		}
 	}
 	g.Replaces = ""
-	close(g.done)
+	g.finish(OutcomeAccepted)
 }
 
 // RemoveUndelivered removes the pending grant grantID after the lease holder

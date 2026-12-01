@@ -794,34 +794,49 @@ func (h DataPathHandler) AuthorizeRelay(ctx context.Context, req *connect.Reques
 	if existing {
 		h.observeGrantWait(g.ID)
 	}
-	timer := time.NewTimer(h.Timing.GrantAck)
-	defer timer.Stop()
-	select {
-	case <-g.Done():
-	case <-timer.C:
-		// The pending grant stays until it stops being admittable: a late
-		// acknowledgement installs it and a retry returns it.
-		return nil, errUnavailable("the agent did not acknowledge the relay grant")
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	switch g.Outcome() {
-	case grants.OutcomeAccepted:
-	case grants.OutcomeRejectedLimit:
-		return nil, errRateLimited(time.Second)
-	case grants.OutcomeDeliveryFailed:
-		// Another call of the same authorization_id failed to queue the grant;
-		// the reservation is gone, so a retry sends it again.
-		return nil, errUnavailable("the relay grant could not be delivered to the agent")
-	default:
-		// The pending grant was removed without an acknowledgement (the agent
-		// channel closed, a revocation, a release or the expiry): not a
-		// capacity rejection, so the caller retries without the grant-limit delay.
-		return nil, errUnavailable("the agent channel closed before it acknowledged the relay grant")
+	deadline := time.Now().Add(h.Timing.GrantAck)
+	if err := h.waitForRelayGrant(ctx, g, deadline); err != nil {
+		return nil, err
 	}
 	now := h.S.now()
 	h.S.Logger.InfoContext(ctx, "relay_grant_issued", slog.String("grant_id", g.ID), slog.String("sandbox_id", g.SandboxID),
 		slog.String("operation_kind", g.Kind.String()), slog.Bool("retry", existing), slog.Bool("replacement", m.ReplacesGrantId != nil),
 		slog.String("transport", ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_RELAY.String()))
 	return connect.NewResponse(&ownsandv1.AuthorizeRelayResponse{GrantId: g.ID, ExpireTime: ts(g.ExpireAt), ExpiresIn: durationpb.New(g.ExpireAt.Sub(now)), RelayOrigin: h.S.RelayOrigin}), nil
+}
+
+func (h DataPathHandler) waitForRelayGrant(ctx context.Context, g *grants.Grant, deadline time.Time) error {
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	select {
+	case <-g.Done():
+	case <-timer.C:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	// Both the timer and grant can be ready. Use the published outcome time
+	// for either wakeup, then check whether the caller is still waiting.
+	outcome := h.Grants.OutcomeBefore(g, deadline)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	switch outcome {
+	case grants.OutcomeAccepted:
+		return nil
+	case grants.OutcomeNone:
+		// The pending grant stays until it stops being admittable: a late
+		// acknowledgement installs it and a retry returns it.
+		return errUnavailable("the agent did not acknowledge the relay grant")
+	case grants.OutcomeRejectedLimit:
+		return errRateLimited(time.Second)
+	case grants.OutcomeDeliveryFailed:
+		// Another call of the same authorization_id failed to queue the grant;
+		// the reservation is gone, so a retry sends it again.
+		return errUnavailable("the relay grant could not be delivered to the agent")
+	default:
+		// The pending grant was removed without an acknowledgement (the agent
+		// channel closed, a revocation, a release or the expiry): not a
+		// capacity rejection, so the caller retries without the grant-limit delay.
+		return errUnavailable("the agent channel closed before it acknowledged the relay grant")
+	}
 }
