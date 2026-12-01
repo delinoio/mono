@@ -280,35 +280,41 @@ func TestLinkAfterUnlinkKeepsEarlierStartAndLaterPollsDoNotReset(t *testing.T) {
 	t0 := time.Date(2026, 11, 6, 9, 0, 0, 0, time.UTC)
 	f := newStatusFixture(t, t0)
 	f.addOrg(t, org1)
-	// The organization has been blocked locally since t0 (creation). The
-	// account is in non-payment since the link time, which is later.
+	// Non-payment predates both links. Accounts starts its block at the
+	// link time, while OwnSand keeps the organization creation time.
 	f.clock.Advance(24 * time.Hour)
-	f.fake.SetAccountStatus(accountB, remoteBlocked, t0.Add(-time.Hour))
+	firstLinkAt := f.clock.Now()
+	accountBlockedSince := t0.Add(-time.Hour)
+	f.fake.SetAccountStatus(accountB, remoteBlocked, accountBlockedSince)
 	st := f.link(t, org1, accountB)
-	reported := f.fake.Status(org1).GetBlockedSince().AsTime()
-	if !reported.After(t0) || !equalTime(st.BlockedSince, t0) || !equalTime(st.RemoteBlockedSince, reported) {
-		t.Fatalf("link in non-payment = %+v (reported start %v)", st, reported)
+	if !equalTime(st.BlockedSince, t0) || !equalTime(st.RemoteBlockedSince, firstLinkAt) {
+		t.Fatalf("first link = %+v, want local start %v and remote start %v", st, t0, firstLinkAt)
 	}
 
-	// Unlink and link again: the reported start is not an earlier interval
-	// of the new link, so the earlier local start stays.
+	// Close the Accounts link so the same-account relink creates a new link.
+	if _, err := f.fake.Client().UnlinkOrganization(t.Context(), connect.NewRequest(&accountsv1.UnlinkOrganizationRequest{
+		Service: billing.ServiceID, OrganizationId: org1,
+	})); err != nil {
+		t.Fatal(err)
+	}
 	f.removeLink(t, org1, billing.SourceUnlink)
-	if got := f.load(t, org1); got.RemoteBlockedSince != nil || !equalTime(got.BlockedSince, t0) {
+	if got := f.load(t, org1); got.Linked() || got.RemoteBlockedSince != nil || !equalTime(got.BlockedSince, t0) {
 		t.Fatalf("after unlink = %+v", got)
 	}
 	f.clock.Advance(time.Hour)
+	relinkedAt := f.clock.Now()
 	st = f.link(t, org1, accountB)
-	if !equalTime(st.BlockedSince, t0) || !equalTime(st.RemoteBlockedSince, reported) {
-		t.Fatalf("after relink = %+v", st)
+	if st.Phase != billing.PhaseBlocked || !equalTime(st.BlockedSince, t0) || !equalTime(st.RemoteBlockedSince, relinkedAt) {
+		t.Fatalf("after relink = %+v, want BLOCKED with local start %v and remote start %v", st, t0, relinkedAt)
 	}
 
 	// The same remote interval later becomes SUSPENDED, and a poll repeats:
 	// the local start stays.
-	f.fake.SetAccountStatus(accountB, remoteSuspended, t0.Add(-time.Hour))
+	f.fake.SetAccountStatus(accountB, remoteSuspended, accountBlockedSince)
 	f.poll(t)
 	f.poll(t)
 	st = f.load(t, org1)
-	if st.Phase != billing.PhaseSuspended || !equalTime(st.BlockedSince, t0) || !equalTime(st.RemoteBlockedSince, reported) {
+	if st.Phase != billing.PhaseSuspended || !equalTime(st.BlockedSince, t0) || !equalTime(st.RemoteBlockedSince, relinkedAt) {
 		t.Fatalf("same interval after the relink = %+v", st)
 	}
 
