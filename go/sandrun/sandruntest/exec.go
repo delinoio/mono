@@ -17,7 +17,7 @@ func newExecCommand(ctx context.Context, args []string, requestEnv map[string]st
 	env := os.Environ()
 	pathExt := os.Getenv("PATHEXT")
 	var searchPath string
-	var hasSearchPath bool
+	var hasSearchPath, hasPathExt bool
 	keys := maps.Keys(requestEnv)
 	if runtime.GOOS == "windows" {
 		// Match the OwnSand guest. The last spelling wins in both lookup
@@ -31,12 +31,20 @@ func newExecCommand(ctx context.Context, args []string, requestEnv map[string]st
 		case key == "PATH" || runtime.GOOS == "windows" && strings.EqualFold(key, "PATH"):
 			searchPath, hasSearchPath = value, true
 		case runtime.GOOS == "windows" && strings.EqualFold(key, "PATHEXT"):
-			pathExt = value
+			pathExt, hasPathExt = value, true
 		}
 	}
 
 	program := args[0]
 	var err error
+	if !hasSearchPath && hasPathExt {
+		// A request that overrides only PATHEXT still needs the fake to pick
+		// the executable by that PATHEXT, as the OwnSand guest does.
+		// CommandContext would apply the host PATHEXT, so resolve the name
+		// against the inherited process PATH ourselves. Only Windows sets
+		// hasPathExt.
+		searchPath, hasSearchPath = os.Getenv("PATH"), true
+	}
 	if hasSearchPath && program != "" && !hasProgramPath(program) {
 		// CommandContext uses the host PATH for bare names. Resolve the name
 		// first so each request can supply its own search path.
