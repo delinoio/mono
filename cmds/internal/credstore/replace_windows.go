@@ -112,13 +112,34 @@ func readFileRetry(ctx context.Context, deadline time.Time, path string, read fu
 // by a rename, or if Windows rename semantics that ignore open handles
 // (FILE_RENAME_FLAG_POSIX_SEMANTICS) are used instead.
 func replaceFile(src, dst string) error {
-	deadline := time.Now().Add(replaceRetryTimeout)
+	return retryTransient(replaceRetryTimeout, replaceRetrySleep, func() error {
+		return os.Rename(src, dst)
+	})
+}
+
+// replaceRetrySleep pauses between two replace attempts. Tests replace it.
+var replaceRetrySleep = time.Sleep
+
+// retryTransient runs op once and, while op fails with a transient replace
+// error, runs it again after a pause. Each pause is capped at the remaining
+// budget, and op never starts at or after the deadline, so the call returns
+// the last transient error once the timeout is used up. A nil or
+// non-transient error returns at once.
+func retryTransient(timeout time.Duration, sleep func(time.Duration), op func() error) error {
+	deadline := time.Now().Add(timeout)
 	for {
-		err := os.Rename(src, dst)
-		if err == nil || !isTransientReplaceError(err) || time.Now().After(deadline) {
+		err := op()
+		if err == nil || !isTransientReplaceError(err) {
 			return err
 		}
-		time.Sleep(replaceRetryInterval)
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return err
+		}
+		sleep(min(replaceRetryInterval, remaining))
+		if !time.Now().Before(deadline) {
+			return err
+		}
 	}
 }
 
@@ -140,17 +161,13 @@ var removeRetrySleep = time.Sleep
 // replaceFile. The retry applies only to the credential file removal on
 // Windows. Remove it together with the replaceFile retry.
 func removeFile(path string) error {
-	deadline := time.Now().Add(removeRetryTimeout)
-	for {
+	return retryTransient(removeRetryTimeout, removeRetrySleep, func() error {
 		err := os.Remove(path)
-		if err == nil || errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
-		if !isTransientReplaceError(err) || time.Now().After(deadline) {
-			return err
-		}
-		removeRetrySleep(replaceRetryInterval)
-	}
+		return err
+	})
 }
 
 func isTransientReplaceError(err error) bool {
