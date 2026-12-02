@@ -838,69 +838,184 @@ console.log(JSON.stringify({ noticeDir, cliPid: process.pid }));
   );
 }
 
-test(
-  "waits for active Linux hook processes after the CLI exits on SIGTERM",
-  { ...linuxOnly, timeout: 5000 },
-  async (t) => {
-    const { root, staging, start } = fixture(t);
-    const hook = join(root, "held-hook.mjs");
-    const hookExit = join(root, "hook-exit");
-    writeFileSync(
-      hook,
-      `import { existsSync, writeFileSync } from "node:fs";
+const READINESS_TIMEOUT_MS = 3000;
+const CLEANUP_TIMEOUT_MS = 2000;
+
+// Reject when the next fixture line does not arrive before the deadline, so a
+// held hook fails the test instead of hanging it until the test timeout.
+async function nextLine(lines, timeoutMs, what) {
+  let timer;
+  try {
+    const line = await Promise.race([
+      lines.next(),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`Timed out waiting for ${what}`)),
+          timeoutMs,
+        );
+      }),
+    ]);
+    return JSON.parse(line.value);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function isAlive(pid) {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat[stat.lastIndexOf(")") + 2] !== "Z";
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+// Kill every tracked fixture group and bound the wait for the wrapper to
+// close, so a process that never reports ready cannot hang cleanup.
+async function reapFixture(wrapper, closed, pids) {
+  killFixtureGroups(...pids, wrapper.pid);
+  for (const pid of pids) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch (error) {
+      if (error.code !== "ESRCH") throw error;
+    }
+  }
+  let timer;
+  try {
+    await Promise.race([
+      closed,
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("Fixture did not close after SIGKILL")),
+          CLEANUP_TIMEOUT_MS,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// The fixture CLI reports its own pid first and each hook pid as soon as the
+// hook is spawned, before it waits for the hooks to become ready. A hook run
+// in "held" mode never reports ready.
+function writeHookFixture(root, hook, hookExit, heldMode) {
+  writeFileSync(
+    hook,
+    `import { existsSync, writeFileSync } from "node:fs";
 const [mode, hookExit] = process.argv.slice(2);
 const hold = setInterval(() => {}, 1000);
 process.on("SIGTERM", () => {
-  if (mode === "stubborn") return;
+  if (mode === "stubborn" || mode === "held") return;
   setTimeout(() => {
     writeFileSync(hookExit, String(existsSync(process.env.DELIDEV_CEF_NOTICE_DIR)));
     clearInterval(hold);
   }, 100);
 });
-console.log(process.pid);`,
-    );
-    writeFileSync(
-      join(root, "cargo-tauri"),
-      `#!/usr/bin/env node
+if (mode !== "held") console.log(process.pid);`,
+  );
+  writeFileSync(
+    join(root, "cargo-tauri"),
+    `#!/usr/bin/env node
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 
-const children = await Promise.all(["cooperative", "stubborn"].map(async (mode) => {
+console.log(JSON.stringify({ cliPid: process.pid }));
+const children = await Promise.all(${JSON.stringify(["cooperative", heldMode])}.map(async (mode) => {
   const child = spawn(process.execPath, [${JSON.stringify(hook)}, mode, ${JSON.stringify(hookExit)}], {
     stdio: ["ignore", "pipe", "inherit"],
   });
+  console.log(JSON.stringify({ hookPid: child.pid }));
   await once(child.stdout, "data");
   return child.pid;
 }));
-console.log(JSON.stringify({ cliPid: process.pid, children }));`,
-    );
-    const wrapper = start(debianArgs("bundle"));
-    const closed = once(wrapper, "close");
-    let cliPid;
-    let completed = false;
-    t.after(async () => {
-      if (!completed) killFixtureGroups(cliPid, wrapper.pid);
-      await closed;
-    });
+console.log(JSON.stringify({ children }));`,
+  );
+}
 
-    const lines = createInterface({ input: wrapper.stdout })[
-      Symbol.asyncIterator
-    ]();
-    const ready = JSON.parse((await lines.next()).value);
-    cliPid = ready.cliPid;
-    wrapper.kill("SIGTERM");
-    assert.deepEqual(await closed, [143, null]);
-    assert.equal(readFileSync(hookExit, "utf8"), "true");
-    for (const pid of ready.children) {
-      try {
-        const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-        assert.equal(stat[stat.lastIndexOf(")") + 2], "Z");
-      } catch (error) {
-        if (error.code !== "ENOENT") throw error;
-      }
+async function startHookFixture(t, heldMode) {
+  const { root, staging, start } = fixture(t);
+  const hookExit = join(root, "hook-exit");
+  writeHookFixture(root, join(root, "held-hook.mjs"), hookExit, heldMode);
+  const wrapper = start(debianArgs("bundle"));
+  const closed = once(wrapper, "close");
+  const tracked = [];
+  let completed = false;
+  t.after(async () => {
+    if (!completed) await reapFixture(wrapper, closed, tracked);
+  });
+  const lines = createInterface({ input: wrapper.stdout })[
+    Symbol.asyncIterator
+  ]();
+  return {
+    staging,
+    hookExit,
+    wrapper,
+    closed,
+    lines,
+    tracked,
+    complete: () => {
+      completed = true;
+    },
+  };
+}
+
+test(
+  "waits for active Linux hook processes after the CLI exits on SIGTERM",
+  { ...linuxOnly, timeout: 10000 },
+  async (t) => {
+    const fx = await startHookFixture(t, "stubborn");
+    const { cliPid } = await nextLine(fx.lines, READINESS_TIMEOUT_MS, "cliPid");
+    fx.tracked.push(cliPid);
+    let ready;
+    while (!ready) {
+      const message = await nextLine(fx.lines, READINESS_TIMEOUT_MS, "hooks");
+      if (message.hookPid) fx.tracked.push(message.hookPid);
+      else ready = message;
     }
-    assert.deepEqual(readdirSync(staging), []);
-    completed = true;
+    fx.wrapper.kill("SIGTERM");
+    assert.deepEqual(await fx.closed, [143, null]);
+    assert.equal(readFileSync(fx.hookExit, "utf8"), "true");
+    for (const pid of ready.children) assert.equal(isAlive(pid), false);
+    assert.deepEqual(readdirSync(fx.staging), []);
+    fx.complete();
+  },
+);
+
+test(
+  "cleans up detached fixture processes when a hook never reports ready",
+  { ...linuxOnly, timeout: 10000 },
+  async (t) => {
+    const fx = await startHookFixture(t, "held");
+    const { cliPid } = await nextLine(fx.lines, READINESS_TIMEOUT_MS, "cliPid");
+    fx.tracked.push(cliPid);
+    // Both hook pids are tracked before readiness, so the held hook is known.
+    for (let hooks = 0; hooks < 2; hooks++) {
+      const { hookPid } = await nextLine(
+        fx.lines,
+        READINESS_TIMEOUT_MS,
+        "hook pid",
+      );
+      fx.tracked.push(hookPid);
+    }
+    // The held hook never prints, so the readiness deadline must expire.
+    await assert.rejects(
+      nextLine(fx.lines, 300, "readiness"),
+      /Timed out waiting for readiness/,
+    );
+    for (const pid of fx.tracked) assert.equal(isAlive(pid), true);
+
+    await reapFixture(fx.wrapper, fx.closed, fx.tracked);
+    for (const pid of [...fx.tracked, fx.wrapper.pid]) {
+      assert.equal(
+        isAlive(pid),
+        false,
+        `fixture process ${pid} is still alive`,
+      );
+    }
+    fx.complete();
   },
 );
 
