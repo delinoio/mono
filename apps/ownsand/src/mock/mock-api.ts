@@ -379,14 +379,22 @@ function applyBillingState(org: OrgState, state: MockBillingState): void {
         blockedSinceMs: now() - 4 * DAY_MS,
         usage: seededUsage(),
       };
-      // Like the suspension worker: running sandboxes are paused.
-      for (const s of org.sandboxes) {
-        if (s.state === SandboxState.RUNNING) {
-          org.billingPausedSandboxIds.add(s.sandboxId);
-          s.state = SandboxState.PAUSED;
-        }
-      }
+      pauseSandboxesForSuspension(org);
       return;
+  }
+}
+
+/**
+ * Like the suspension worker: running sandboxes are paused and remembered in
+ * billingPausedSandboxIds so a payment resumes only them. Idempotent: an
+ * already-paused sandbox is neither changed nor recorded.
+ */
+function pauseSandboxesForSuspension(org: OrgState) {
+  for (const s of org.sandboxes) {
+    if (s.state === SandboxState.RUNNING) {
+      org.billingPausedSandboxIds.add(s.sandboxId);
+      s.state = SandboxState.PAUSED;
+    }
   }
 }
 
@@ -1299,6 +1307,11 @@ function createMockTransportFor(
     )?.member;
     if (org === undefined || m === undefined) {
       throw new ConnectError("organization not found", Code.NotFound);
+    }
+    // Lazy transition: a block that outlived the suspension deadline pauses
+    // the sandboxes the first time the organization is touched afterwards.
+    if (billingOf(org).phase === BillingPhase.SUSPENDED) {
+      pauseSandboxesForSuspension(org);
     }
     return { org, role: m.role };
   };
