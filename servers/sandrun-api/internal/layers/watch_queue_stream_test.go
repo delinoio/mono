@@ -695,6 +695,65 @@ func TestWatchQueueRotationDuringRead(t *testing.T) {
 	}
 }
 
+func TestWatchQueueKeepaliveDuringBlockedRead(t *testing.T) {
+	t.Parallel()
+	timing := work.WatchQueueTiming{
+		Lifetime: 10 * time.Second, WriteGrace: 250 * time.Millisecond,
+		Poll: 20 * time.Millisecond, Keepalive: 100 * time.Millisecond,
+	}
+	// Keep background work off this replica so only the watch reads runners.
+	primary := testenv.New(t)
+	eventually(t, "core instance holds lease", primary.App.Lease.Held)
+	env := primary.NewReplica(t, testenv.WithLayerOptions(layers.Options{
+		OwnSand: ownsandfake.New(), WatchQueueTiming: timing,
+	}, &layers.Layers{}))
+	org := env.NewOrg("alice")
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	watch := startQueueWatch(t, ctx, env, org)
+	t.Cleanup(func() { _ = watch.Close() })
+	if event := nextQueueWatchEvent(t, watch); event.GetSnapshotComplete() == nil {
+		t.Fatalf("expected snapshot_complete, got %v", event)
+	}
+
+	// Block the next post-snapshot poll on the runners table.
+	writer := beginQueueWatchWriter(t, ctx, env)
+	if _, err := writer.Exec(ctx, "LOCK TABLE runners IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	waitForWatchQueueRead(t, env, writer.Conn().PgConn().PID())
+	// The read stays blocked, so every event below must be a keepalive that the
+	// stream sent on its own timer. Wait for several keepalive intervals.
+	for i := range 3 {
+		if event := nextQueueWatchEvent(t, watch); event.GetKeepalive() == nil {
+			t.Fatalf("event %d during the blocked read = %v, want keepalive", i, event)
+		}
+	}
+	t.Log("Three keepalives arrived while the poll was blocked on a table lock.")
+
+	// Release the read: updates continue in order after the blocked poll returns.
+	if err := writer.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	first := seedQueueWatchRow(t, env, org.ID, false)
+	event := nextQueueWatchEvent(t, watch)
+	for event.GetKeepalive() != nil {
+		event = nextQueueWatchEvent(t, watch)
+	}
+	expectQueueWatchState(t, event, first, watchRequestOpen, watchRunnerOpen)
+	second := seedQueueWatchRow(t, env, org.ID, true)
+	event = nextQueueWatchEvent(t, watch)
+	for event.GetKeepalive() != nil {
+		event = nextQueueWatchEvent(t, watch)
+	}
+	expectQueueWatchState(t, event, second, watchRequestOpen, watchRunnerOpen)
+
+	// Cancel the client; the handler must stop its reader and return.
+	cancel()
+	for watch.Receive() {
+	}
+}
+
 func TestWatchQueueRotationDuringMembershipLookup(t *testing.T) {
 	t.Parallel()
 	timing := work.WatchQueueTiming{
