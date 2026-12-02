@@ -692,7 +692,7 @@ export function createMockTransport(
     return record;
   };
 
-  const hello = (vendor: AgentVendor): EventInit => ({
+  const hello = (vendor: AgentVendor, guestOs: GuestOs): EventInit => ({
     case: "hello",
     value: {
       bridgeVersion: "1.0.0",
@@ -700,7 +700,7 @@ export function createMockTransport(
       vendor,
       agentVersion: "2.1.0",
       adapterVersion: "0.9.0",
-      guestOs: GuestOs.LINUX,
+      guestOs,
     },
   });
 
@@ -745,7 +745,7 @@ export function createMockTransport(
       }),
     },
     [
-      hello(AgentVendor.CLAUDE_CODE),
+      hello(AgentVendor.CLAUDE_CODE, GuestOs.LINUX),
       {
         case: "modeChanged",
         value: {
@@ -1036,7 +1036,7 @@ export function createMockTransport(
       resumeWaitExpired: true,
     },
     [
-      hello(AgentVendor.CLAUDE_CODE),
+      hello(AgentVendor.CLAUDE_CODE, GuestOs.LINUX),
       { case: "userMessageChunk", value: text("Upgrade the build tools.") },
       { case: "agentMessageChunk", value: text("Done. Anything else?") },
       { case: "turnEnded", value: { stopReason: StopReason.END_TURN } },
@@ -1057,7 +1057,7 @@ export function createMockTransport(
       endedAt: timestampFromMs(now() - DAY_MS),
     },
     [
-      hello(AgentVendor.CLAUDE_CODE),
+      hello(AgentVendor.CLAUDE_CODE, GuestOs.LINUX),
       { case: "userMessageChunk", value: text("Write the release notes.") },
       { case: "agentMessageChunk", value: text("The notes are in NOTES.md.") },
       { case: "turnEnded", value: { stopReason: StopReason.END_TURN } },
@@ -1082,7 +1082,7 @@ export function createMockTransport(
       endedAt: timestampFromMs(now() - 2 * DAY_MS),
     },
     [
-      hello(AgentVendor.OPENAI_CODEX),
+      hello(AgentVendor.OPENAI_CODEX, GuestOs.MACOS),
       {
         case: "bridgeError",
         value: {
@@ -1124,7 +1124,7 @@ export function createMockTransport(
       guestOs: GuestOs.MACOS,
       state: SessionState.DISCONNECTED,
     },
-    [hello(AgentVendor.CLAUDE_CODE)],
+    [hello(AgentVendor.CLAUDE_CODE, GuestOs.MACOS)],
   );
 
   // ---- Helpers ------------------------------------------------------------
@@ -1515,7 +1515,7 @@ export function createMockTransport(
       });
       await delay(stepMs);
       if (!isLiveSession(record)) return;
-      append(record, hello(init.vendor));
+      append(record, hello(init.vendor, profile.guestOs));
       const { availableModes, configOptions } = mockAgentOptions(init.vendor);
       const rejectOption = (message: string) => {
         append(record, {
