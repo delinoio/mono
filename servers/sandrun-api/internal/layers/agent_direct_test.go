@@ -76,15 +76,34 @@ func holdDirectAdmission(t *testing.T, database *db.DB) heldTx {
 	return holdTxOn(t, conn.Begin, "SELECT pg_advisory_xact_lock(42)")
 }
 
-func waitForDirectAdmission(t *testing.T, observer *pgx.Conn, blockerPID int32, query string) int32 {
+// waitForDirectAdmission waits for a lock waiter. A hook worker sends its
+// fixture setup error to setupErrs (nil for no workers); the wait then ends at
+// once and the test reports that error instead of timing out.
+func waitForDirectAdmission(t *testing.T, observer *pgx.Conn, blockerPID int32, query string, setupErrs <-chan error) int32 {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), lockWaitTimeout)
 	defer cancel()
-	pid, err := observeLockWaiter(ctx, observer, lockWait{blockerPID: blockerPID, query: query})
-	if err != nil {
-		t.Fatal(err)
+	type observed struct {
+		pid int32
+		err error
 	}
-	return pid
+	found := make(chan observed, 1)
+	go func() {
+		pid, err := observeLockWaiter(ctx, observer, lockWait{blockerPID: blockerPID, query: query})
+		found <- observed{pid: pid, err: err}
+	}()
+	select {
+	case o := <-found:
+		if o.err != nil {
+			t.Fatal(o.err)
+		}
+		return o.pid
+	case err := <-setupErrs:
+		cancel()
+		<-found
+		t.Fatalf("direct-admission fixture setup failed: %v", err)
+		return 0
+	}
 }
 
 func requireDirectAdmissionRows(t *testing.T, observer *pgx.Conn, w *agentWorld, requests, workOrders int) {
@@ -102,11 +121,17 @@ func requireDirectAdmissionRows(t *testing.T, observer *pgx.Conn, w *agentWorld,
 	}
 }
 
-func directAdmissionResult[T any](t *testing.T, done <-chan T, description string) T {
+// directAdmissionResult waits for a worker result. A worker setup error on
+// setupErrs (nil for no workers) fails the test at once.
+func directAdmissionResult[T any](t *testing.T, done <-chan T, description string, setupErrs <-chan error) T {
 	t.Helper()
 	timer := time.NewTimer(lockWaitTimeout)
 	defer timer.Stop()
 	select {
+	case err := <-setupErrs:
+		t.Fatalf("direct-admission fixture setup failed while waiting for %s: %v", description, err)
+		var zero T
+		return zero
 	case result, ok := <-done:
 		if !ok {
 			t.Fatalf("%s exited without a result", description)
@@ -157,25 +182,32 @@ func TestClaudeDirectAdmission(t *testing.T) {
 				code    int
 				message string
 			}
+			// Workers never fail the test; they send fixture setup errors here.
+			setupErrs := make(chan error, 3)
 			spawn := func(orderID, reason string) <-chan result {
 				done := make(chan result, 1)
 				hooks.Go(func() {
 					defer close(done)
-					code, message := proc.Spawn(claudefake.Spawn{
+					// A worker returns fixture errors; only the test goroutine may fail the test.
+					code, message, err := proc.SpawnErr(claudefake.Spawn{
 						OrderID: orderID, SessionID: "session_concurrent", Reason: reason, WorkOrder: claudeWorkOrder,
 					})
+					if err != nil {
+						setupErrs <- err
+						return
+					}
 					done <- result{code: code, message: message}
 				})
 				return done
 			}
 			first := spawn(concurrentDemandID, name)
-			firstPID := waitForDirectAdmission(t, observer, holder.pid, "commit")
+			firstPID := waitForDirectAdmission(t, observer, holder.pid, "commit", setupErrs)
 			second := spawn(concurrentDemandID, "redelivery")
-			waitForDirectAdmission(t, observer, firstPID, "SELECT pg_advisory_xact_lock(")
+			waitForDirectAdmission(t, observer, firstPID, "SELECT pg_advisory_xact_lock(", setupErrs)
 
 			// A different order in the same organization and profile can
 			// finish while both calls for the shared order are waiting.
-			other := directAdmissionResult(t, spawn("other_order", "session_created"), "the unrelated hook")
+			other := directAdmissionResult(t, spawn("other_order", "session_created"), "the unrelated hook", setupErrs)
 			if other.code != 0 || !strings.Contains(other.message, "queued") {
 				t.Fatalf("unrelated hook = %+v, want a queued request", other)
 			}
@@ -189,8 +221,8 @@ func TestClaudeDirectAdmission(t *testing.T) {
 			requireDirectAdmissionRows(t, observer, w.agentWorld, 1, 1)
 
 			holder.commit()
-			a := directAdmissionResult(t, first, "the first hook")
-			b := directAdmissionResult(t, second, "the second hook")
+			a := directAdmissionResult(t, first, "the first hook", setupErrs)
+			b := directAdmissionResult(t, second, "the second hook", setupErrs)
 			if name == "rollback" {
 				if a.code != 1 || b.code != 0 || !strings.Contains(b.message, "queued") {
 					t.Fatalf("hook results = %+v and %+v, want retry and queued", a, b)
@@ -246,13 +278,13 @@ func TestCodexDirectAdmission(t *testing.T) {
 		return done
 	}
 	first := deliver("wh_concurrent_1")
-	firstPID := waitForDirectAdmission(t, observer, holder.pid, "commit")
+	firstPID := waitForDirectAdmission(t, observer, holder.pid, "commit", nil)
 	second := deliver("wh_concurrent_2")
-	waitForDirectAdmission(t, observer, firstPID, "SELECT pg_advisory_xact_lock(")
+	waitForDirectAdmission(t, observer, firstPID, "SELECT pg_advisory_xact_lock(", nil)
 	requireDirectAdmissionRows(t, observer, w.agentWorld, 0, 0)
 	holder.commit()
-	a := directAdmissionResult(t, first, "the first delivery")
-	b := directAdmissionResult(t, second, "the second delivery")
+	a := directAdmissionResult(t, first, "the first delivery", nil)
+	b := directAdmissionResult(t, second, "the second delivery", nil)
 	if a != http.StatusOK || b != http.StatusOK {
 		t.Fatalf("delivery status = %d and %d, want 200 for both", a, b)
 	}
@@ -268,7 +300,7 @@ func TestCodexDirectAdmission(t *testing.T) {
 	req := w.requestBySource(t, baseKey)
 	w.cancel(t, req.GetRequestId())
 	w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_CANCELED)
-	if code := directAdmissionResult(t, deliver("wh_concurrent_3"), "the follow-up delivery"); code != http.StatusOK {
+	if code := directAdmissionResult(t, deliver("wh_concurrent_3"), "the follow-up delivery", nil); code != http.StatusOK {
 		t.Fatalf("follow-up status = %d, want 200", code)
 	}
 	w.requestBySource(t, baseKey+"#2")
