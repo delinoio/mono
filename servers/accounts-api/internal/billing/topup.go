@@ -32,6 +32,11 @@ const (
 	// billing account lock and the write: the unknown result must not be
 	// lost to a deadline that the call already spent.
 	topUpOutcomeTimeout = 10 * time.Second
+	// ManualTopUpDrainTimeout bounds the shutdown wait for the manual
+	// top-ups that were admitted before the drain: the Paddle call plus the
+	// outcome transaction. The time that the creating transaction still needs
+	// is small, because the server cancels its request context first.
+	ManualTopUpDrainTimeout = paddleCallTimeout + topUpOutcomeTimeout
 	// autoTopUpBudget limits new claims in one run. A committed claim can
 	// still spend up to paddleCallTimeout plus topUpOutcomeTimeout.
 	autoTopUpBudget = 30 * time.Second
@@ -147,16 +152,26 @@ func (s *Service) queueAutoTopUp(ctx context.Context, tx pgx.Tx, acct *accountSt
 // transaction has committed, before the Paddle charge, so a caller logs the
 // events of created only for a recorded top-up. The Paddle charge runs after
 // that transaction commits, so a concurrent retry with the same key finds the
-// recorded top-up and charges nothing again.
+// recorded top-up and charges nothing again. CreateTopUp registers with
+// DrainManualTopUps first and returns an unavailable error once that drain
+// has started.
 func (s *Service) CreateTopUp(ctx context.Context, accountID, actorUserID, key string, amount int64, authorize func(pgx.Tx) error, created func(pgx.Tx, string) error, committed func()) error {
 	if err := ValidateTopUpAmount(amount); err != nil {
 		return err
 	}
+	// Register before the creating transaction can commit, so that a drain
+	// that starts afterwards waits for the charge of a committed row. The
+	// HTTP server does not join its handlers when its drain deadline expires.
+	release, err := s.admitManualTopUp()
+	if err != nil {
+		return err
+	}
+	defer release()
 	// A retry that starts inside the replay window stays eligible during the lock wait.
 	requestTime := s.timestamp()
 	var t topUp
 	var existing bool
-	err := s.db.InTx(ctx, func(tx pgx.Tx) error {
+	err = s.db.InTx(ctx, func(tx pgx.Tx) error {
 		if err := authorize(tx); err != nil {
 			return err
 		}
