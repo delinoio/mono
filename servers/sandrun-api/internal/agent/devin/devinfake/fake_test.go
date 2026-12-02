@@ -3,6 +3,7 @@
 package devinfake
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"io"
@@ -28,13 +29,13 @@ func TestDefaultQueuePageAfterMutation(t *testing.T) {
 		{
 			name:       "claim the first session",
 			sessionIDs: []string{"ses-1", "ses-2"},
-			lastCursor: "page-2",
+			lastCursor: "page-2@1",
 		},
 		{
 			name:       "delete the first two sessions",
 			sessionIDs: []string{"ses-1", "ses-2", "ses-3"},
 			delete:     true,
-			lastCursor: "page-3",
+			lastCursor: "page-3@1",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -60,21 +61,26 @@ func TestDefaultQueuePageAfterRecreation(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		remove func(*testing.T, *Fake)
+		// lastCursor carries the number of events announced by remove.
+		lastCursor string
 	}{
 		{
-			name: "delete",
+			name:       "delete",
+			lastCursor: "page-3@1",
 			remove: func(t *testing.T, fake *Fake) {
 				fake.DeleteSession("ses-1")
 			},
 		},
 		{
-			name: "forget",
+			name:       "forget",
+			lastCursor: "page-3@0",
 			remove: func(t *testing.T, fake *Fake) {
 				fake.Forget("ses-1")
 			},
 		},
 		{
-			name: "release a terminated session",
+			name:       "release a terminated session",
+			lastCursor: "page-3@2",
 			remove: func(t *testing.T, fake *Fake) {
 				const acceptor = `{"acceptor_id":"test-acceptor"}`
 				queueRequest(t, fake, http.MethodPost, "/ses-1/claim", acceptor, http.StatusOK, nil)
@@ -82,7 +88,7 @@ func TestDefaultQueuePageAfterRecreation(t *testing.T) {
 				queueRequest(t, fake, http.MethodPost, "/ses-1/release", acceptor, http.StatusNoContent, nil)
 			},
 		},
-		{name: "replace without deletion"},
+		{name: "replace without deletion", lastCursor: "page-3@0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := New(t, "token", "outpost")
@@ -94,7 +100,7 @@ func TestDefaultQueuePageAfterRecreation(t *testing.T) {
 			fake.AddSession("ses-1", false)
 
 			cursor := checkQueuePage(t, fake, "", "ses-2", "page-2", true, 2)
-			checkQueuePage(t, fake, cursor, "ses-1", "page-3", false, 2)
+			checkQueuePage(t, fake, cursor, "ses-1", tc.lastCursor, false, 2)
 		})
 	}
 }
@@ -120,6 +126,81 @@ func queueRequest(t *testing.T, fake *Fake, method, suffix, body string, wantSta
 			t.Fatal(err)
 		}
 	}
+}
+
+// TestWatchReplaysEventsAnnouncedAfterList covers the list-to-watch interval:
+// a session announced after the last list page shows up on a watch opened
+// with that page's cursor, a silent change does not, and a cursor of another
+// shape replays nothing.
+func TestWatchReplaysEventsAnnouncedAfterList(t *testing.T) {
+	t.Parallel()
+
+	fake := New(t, "token", "outpost")
+	fake.AddSession("ses-before", true)
+	cursor := checkQueuePage(t, fake, "", "ses-before", "page-1@1", false, 1)
+	fake.AddSession("ses-announced", true)
+	fake.AddSession("ses-silent", false)
+	fake.SetSessionStatusSilently("ses-before", "running")
+
+	for _, tc := range []struct {
+		name   string
+		cursor string
+		want   []string
+	}{
+		{name: "list cursor", cursor: cursor, want: []string{"ses-announced"}},
+		{name: "foreign cursor", cursor: "current"},
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		res, err := fake.Server.Client().Do(watchRequest(t, ctx, fake, tc.cursor))
+		if err != nil {
+			cancel()
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		var got []string
+		events := readEventSessions(t, res.Body)
+		for range tc.want {
+			got = append(got, <-events)
+		}
+		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Fatalf("%s: replayed %v, want %v", tc.name, got, tc.want)
+		}
+		if len(tc.want) == 0 {
+			// A live event arrives first, with nothing replayed before it.
+			fake.AddSession("ses-live", true)
+			if first := <-events; first != "ses-live" {
+				t.Fatalf("%s: first event = %q, want the live one", tc.name, first)
+			}
+		}
+		cancel()
+		res.Body.Close()
+	}
+}
+
+// readEventSessions returns the session IDs of the watch events in order.
+func readEventSessions(t *testing.T, body io.Reader) <-chan string {
+	t.Helper()
+	out := make(chan string, 16)
+	go func() {
+		defer close(out)
+		sc := bufio.NewScanner(body)
+		for sc.Scan() {
+			data, ok := strings.CutPrefix(sc.Text(), "data: ")
+			if !ok {
+				continue
+			}
+			var ev struct {
+				Object struct {
+					Metadata struct {
+						ID string `json:"session_id"`
+					}
+				}
+			}
+			if err := json.Unmarshal([]byte(data), &ev); err == nil {
+				out <- ev.Object.Metadata.ID
+			}
+		}
+	}()
+	return out
 }
 
 func checkQueuePage(t *testing.T, fake *Fake, cursor, wantID, wantCursor string, wantNext bool, wantTotal int) string {

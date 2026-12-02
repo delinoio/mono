@@ -1251,8 +1251,9 @@ func TestDevinWatchDefaultPagination(t *testing.T) {
 	if got := fake.Lists(); got != 2 {
 		t.Fatalf("list requests = %d, want 2", got)
 	}
-	if got := fake.WatchCursors(); !slices.Equal(got, []string{"page-2"}) {
-		t.Fatalf("watch cursors = %q, want [page-2]", got)
+	// The claim of ses-1 between the two list pages announced one event.
+	if got := fake.WatchCursors(); !slices.Equal(got, []string{"page-2@1"}) {
+		t.Fatalf("watch cursors = %q, want [page-2@1]", got)
 	}
 	var sources []string
 	for _, req := range w.requests(t) {
