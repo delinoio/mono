@@ -870,15 +870,19 @@ export enum BillingStatusReason {
   NONE = 1,
 
   /**
-   * The subscription of the billing account is not ACTIVE. When the balance
-   * is also not greater than zero, this reason wins.
+   * The subscription of the billing account is not effectively active: its
+   * stored status is not ACTIVE, or a confirmed cancellation at the end of
+   * the paid period has reached current_period_end while the stored status is
+   * still ACTIVE. When the balance is also not greater than zero, this reason
+   * wins.
    *
    * @generated from enum value: BILLING_STATUS_REASON_NO_ACTIVE_SUBSCRIPTION = 2;
    */
   NO_ACTIVE_SUBSCRIPTION = 2,
 
   /**
-   * The subscription is ACTIVE, and the balance is zero or negative.
+   * The subscription is effectively active, and the balance is zero or
+   * negative.
    *
    * @generated from enum value: BILLING_STATUS_REASON_NON_POSITIVE_BALANCE = 3;
    */

@@ -84,10 +84,14 @@ const (
 	BillingStatusReason_BILLING_STATUS_REASON_UNSPECIFIED BillingStatusReason = 0
 	// The status is ALLOWED.
 	BillingStatusReason_BILLING_STATUS_REASON_NONE BillingStatusReason = 1
-	// The subscription of the billing account is not ACTIVE. When the balance
-	// is also not greater than zero, this reason wins.
+	// The subscription of the billing account is not effectively active: its
+	// stored status is not ACTIVE, or a confirmed cancellation at the end of
+	// the paid period has reached current_period_end while the stored status is
+	// still ACTIVE. When the balance is also not greater than zero, this reason
+	// wins.
 	BillingStatusReason_BILLING_STATUS_REASON_NO_ACTIVE_SUBSCRIPTION BillingStatusReason = 2
-	// The subscription is ACTIVE, and the balance is zero or negative.
+	// The subscription is effectively active, and the balance is zero or
+	// negative.
 	BillingStatusReason_BILLING_STATUS_REASON_NON_POSITIVE_BALANCE BillingStatusReason = 3
 )
 
