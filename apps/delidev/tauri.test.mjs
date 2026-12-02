@@ -1633,6 +1633,18 @@ test("flattens translucent pixels over white without an alpha channel", () => {
   assert.equal(flattenPng(flat), flat);
 });
 
+test("declares the CEF minimum macOS version in the bundle config", () => {
+  // The pinned CEF framework requires macOS 13.0. Tauri would otherwise write
+  // its 10.13 default as LSMinimumSystemVersion. Recheck on CEF pin changes.
+  const config = JSON.parse(
+    readFileSync(
+      new URL("./src-tauri/tauri.conf.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  assert.equal(config.bundle.macOS.minimumSystemVersion, "13.0");
+});
+
 test("tracks DeliDev mobile icons with an opaque iOS marketing icon", () => {
   const icons = new URL("./src-tauri/icons/", import.meta.url);
   const marketing = readFileSync(new URL("ios/AppIcon-512@2x.png", icons));
