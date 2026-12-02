@@ -794,3 +794,71 @@ describe("error mapping", () => {
     expect(connectCodeOf(new Error("plain"))).toBeUndefined();
   });
 });
+
+describe("raw stream opening failure", () => {
+  // A raw server stream starts when the call is made, but Connect first awaits
+  // the opening when the caller reads. A failure before the first read must not
+  // raise a process-level unhandled rejection, and the later read must still
+  // reject with the original error. Node reports an unhandled rejection after a
+  // macrotask turn, so wait for two before the listener is removed.
+  async function withUnhandledListener(body: () => Promise<void>) {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown) => unhandled.push(e);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      await body();
+      await nextMacrotask();
+      await nextMacrotask();
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+    return unhandled;
+  }
+
+  const request = { organizationId: ORG, devSessionId: "dev-session" };
+
+  test("token provider failure is observed and the first read rejects with the cause", async () => {
+    const cause = new Error("provider failed");
+    const client = new SandRunClient({
+      origin: FAKE_ORIGIN,
+      fetch: async () => new Response(null),
+      token: async () => {
+        throw cause;
+      },
+    });
+    let stream: AsyncIterable<unknown> | undefined;
+    const unhandled = await withUnhandledListener(async () => {
+      stream = client.devSessions.execDevSession(request);
+    });
+    expect(unhandled).toEqual([]);
+    const error = await stream!
+      [Symbol.asyncIterator]()
+      .next()
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ConnectError);
+    const wrapped = ConnectError.from(error).cause;
+    expect(wrapped).toBeInstanceOf(SandRunConfigError);
+    expect((wrapped as SandRunConfigError).cause).toBe(cause);
+  });
+
+  test("fetch failure is observed and the first read rejects with the original error", async () => {
+    const client = new SandRunClient({
+      origin: FAKE_ORIGIN,
+      fetch: async () => {
+        throw new TypeError("network down");
+      },
+      token: "token",
+    });
+    let stream: AsyncIterable<unknown> | undefined;
+    const unhandled = await withUnhandledListener(async () => {
+      stream = client.devSessions.execDevSession(request);
+    });
+    expect(unhandled).toEqual([]);
+    const error = await stream!
+      [Symbol.asyncIterator]()
+      .next()
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ConnectError);
+    expect(ConnectError.from(error).rawMessage).toContain("network down");
+  });
+});

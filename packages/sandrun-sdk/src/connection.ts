@@ -90,12 +90,24 @@ export function createApiTransport(options: ConnectionOptions): Transport {
   if (typeof options.token === "string" && options.token.trim() === "") {
     throw new SandRunConfigError("token must not be empty");
   }
-  return createConnectTransport({
+  const transport = createConnectTransport({
     baseUrl: options.origin,
     useBinaryFormat: true,
     fetch: guardedFetch(options.origin, options.fetch),
     interceptors: [credentialInterceptor(options)],
   });
+  return {
+    unary: transport.unary,
+    stream(...args) {
+      const opening = transport.stream(...args);
+      // Connect starts the call now and first awaits it when the caller reads.
+      // Handle an early rejection (for example a token source failure) so an
+      // unread raw stream raises no unhandled rejection, while the original
+      // promise still rejects with the original error on a later read.
+      void opening.catch(() => {});
+      return opening;
+    },
+  };
 }
 
 async function currentToken(
