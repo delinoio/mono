@@ -413,3 +413,50 @@ func TestParseCents(t *testing.T) {
 		t.Fatal("decimal accepted")
 	}
 }
+
+func TestClientResponseSizeCap(t *testing.T) {
+	const capBytes = 1 << 20 // mirrors the unexported maxResponseBytes
+	const valid = `{"data":{"id":"sub_1","status":"active"}}`
+	pad := func(prefix string, size int, fill byte) string {
+		return prefix + strings.Repeat(string(fill), size-len(prefix))
+	}
+	errBody := `{"error":{"type":"request_error","code":"not_found"},"meta":{"request_id":"req_1"}}`
+	for _, tc := range []struct {
+		name     string
+		status   int
+		body     io.Reader
+		wantOK   bool
+		wantText string
+		wantAPI  string // expected APIError code when non-empty
+	}{
+		{name: "2xx exactly at the cap", status: 200, body: strings.NewReader(pad(valid, capBytes, ' ')), wantOK: true},
+		{name: "2xx one byte over with trailing garbage", status: 200, body: strings.NewReader(pad(valid, capBytes+1, 'x')), wantText: "paddle response too large"},
+		{name: "2xx one byte over with trailing space", status: 200, body: strings.NewReader(pad(valid, capBytes+1, ' ')), wantText: "paddle response too large"},
+		{name: "non-2xx oversized keeps the status", status: 404, body: strings.NewReader(pad(errBody, capBytes+10, ' ')), wantAPI: "not_found"},
+		{name: "non-2xx oversized garbage keeps the status", status: 500, body: strings.NewReader(strings.Repeat("x", capBytes+10)), wantAPI: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := paddle.New(paddle.Config{BaseURL: "http://paddle.example.test", APIKey: "k", Client: &http.Client{
+				Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: tc.status, Header: http.Header{}, Body: io.NopCloser(tc.body), Request: r}, nil
+				}),
+			}})
+			sub, err := client.GetSubscription(context.Background(), "sub_1")
+			var apiErr *paddle.APIError
+			switch {
+			case tc.wantOK:
+				if err != nil || sub.ID != "sub_1" {
+					t.Fatalf("GetSubscription = %+v, %v", sub, err)
+				}
+			case tc.wantText != "":
+				if err == nil || err.Error() != tc.wantText || errors.As(err, &apiErr) {
+					t.Fatalf("error = %v, want %q", err, tc.wantText)
+				}
+			default:
+				if !errors.As(err, &apiErr) || apiErr.Status != tc.status || apiErr.Code != tc.wantAPI {
+					t.Fatalf("error = %v, want APIError status %d code %q", err, tc.status, tc.wantAPI)
+				}
+			}
+		})
+	}
+}
