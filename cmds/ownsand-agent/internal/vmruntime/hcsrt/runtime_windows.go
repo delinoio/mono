@@ -776,10 +776,34 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (vmr
 	// A paused VM was flushed by its Pause; Pause flushes a running one. A
 	// failed resume after a completed capture fails the snapshot, so no READY
 	// record is saved for a VM that stays paused.
-	return vmruntime.SnapshotWithPause(r.logger, v.id, wasPaused,
+	info, err := vmruntime.SnapshotWithPause(r.logger, v.id, wasPaused,
 		func() error { return r.Pause(ctx, m) },
 		func() error { return r.Resume(context.Background(), m) },
 		func() (vmruntime.SnapshotInfo, error) { return r.captureDisk(ctx, v, dir) })
+	// The helper reports PAUSED for any failed resume. A VM whose exit is
+	// already confirmed is not paused, and the manager must not record it as
+	// paused: the exit watcher finalizes the sandbox with its real end reason.
+	if err != nil && info.SourceState == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED && v.exitConfirmed() {
+		r.logger.Info("snapshot source exited during the snapshot; not reporting it as paused", "sandbox_id", v.id)
+		info.SourceState = ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED
+	}
+	return info, err
+}
+
+// exitConfirmed reports without blocking whether the exit of the compute
+// system is confirmed. It checks the native exit signal of the system as well
+// as the VM's own exit channel, because the runtime watcher forwards the
+// native signal to the channel asynchronously.
+func (v *vm) exitConfirmed() bool {
+	select {
+	case <-v.exited:
+		return true
+	default:
+	}
+	v.mu.Lock()
+	sys := v.sys
+	v.mu.Unlock()
+	return sys != nil && sys.exitConfirmed()
 }
 
 // captureDisk copies the disk of the paused VM v into dir. The copy ends
