@@ -323,6 +323,9 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 		if !fileExists(r.opts.Kernel) {
 			return nil, fmt.Errorf("%w: the Linux kernel is missing", vmruntime.ErrUnsupported)
 		}
+		if err := checkFixedVHDDiskGiB(spec.Resources.GetDiskGib()); err != nil {
+			return nil, fmt.Errorf("%w: %v", vmruntime.ErrUnsupported, err)
+		}
 		if spec.Snapshot == nil {
 			if err := vmruntime.CheckLinuxBaseDiskSize(r.opts.Rootfs, spec.Resources.GetDiskGib()); err != nil {
 				return nil, err
@@ -495,6 +498,11 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 // system or a snapshot disk.
 func (r *Runtime) prepareLinuxDisk(ctx context.Context, spec vmruntime.Spec, ops vmCreateOps) (vmSpec, int64, error) {
 	if err := grantKernelRead(r.opts.Kernel); err != nil {
+		return vmSpec{}, 0, err
+	}
+	// Defense in depth: Create already checks, but nothing may be copied for an
+	// oversized disk.
+	if err := checkFixedVHDDiskGiB(spec.Resources.GetDiskGib()); err != nil {
 		return vmSpec{}, 0, err
 	}
 	src, hasFooter := r.opts.Rootfs, false

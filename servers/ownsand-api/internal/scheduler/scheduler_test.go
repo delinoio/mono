@@ -714,3 +714,55 @@ func TestMacOSSnapshotUnknownModel(t *testing.T) {
 		t.Fatalf("snapshot without a model = %+v, %v", dec, err)
 	}
 }
+
+func TestHyperVLinuxDiskLimit(t *testing.T) {
+	windows := linuxDevice("hyper-v")
+	windows.HostOS = ownsandv1.HostOs_HOST_OS_WINDOWS
+	windows.Limits.DiskGib = 5000
+	windows.Capabilities.FreeDiskBytes = 5000 << 30
+	windows.Capabilities.GuestOses = append(windows.Capabilities.GuestOses, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
+	windows.Capabilities.BuiltBaseImages = append(windows.Capabilities.BuiltBaseImages, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS)
+	linux := linuxDevice("linux")
+	linux.Limits.DiskGib = 5000
+	linux.Capabilities.FreeDiskBytes = 5000 << 30
+	mac := macDevice("mac")
+	mac.Limits.DiskGib = 5000
+	mac.Capabilities.BuiltBaseImages = append(mac.Capabilities.BuiltBaseImages, ownsandv1.BaseImage_BASE_IMAGE_LINUX)
+	mac.Capabilities.FreeDiskBytes = 5000 << 30
+
+	req := func(gib int64) Request {
+		r := linuxRequest()
+		r.DiskGiB = gib
+		return r
+	}
+	winGuest := func(gib int64) Request {
+		r := req(gib)
+		r.GuestOS, r.BaseImage, r.NetworkMode = ownsandv1.GuestOs_GUEST_OS_WINDOWS, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS, ownsandv1.NetworkMode_NETWORK_MODE_NONE
+		return r
+	}
+	for _, tc := range []struct {
+		name string
+		req  Request
+		dev  Device
+		want Outcome
+	}{
+		{"Windows host 2040", req(2040), windows, Eligible},
+		{"Windows host 2041", req(2041), windows, Permanent},
+		{"Linux host 2041", req(2041), linux, Eligible},
+		{"macOS host 2041", req(2041), mac, Eligible},
+		{"Windows guest 2041 on Windows host", winGuest(2041), windows, Eligible},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, reason := Evaluate(tc.req, tc.dev, now); got != tc.want {
+				t.Fatalf("Evaluate = %v (%s), want %v", got, reason, tc.want)
+			}
+		})
+	}
+	d, err := Place(req(2041), []Device{windows, linux}, now)
+	if err != nil || d.DeviceID != "linux" {
+		t.Fatalf("Place = %+v, %v, want the Linux host", d, err)
+	}
+	if _, err := Place(req(2041), []Device{windows}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION {
+		t.Fatalf("Place on a Windows host only = %v, want an error", err)
+	}
+}

@@ -42,6 +42,12 @@ const (
 	// integer (disk_gib << 30), so a larger value would wrap to a negative or
 	// smaller size.
 	MaxDiskGiB int64 = math.MaxInt64 >> 30
+	// MaxHyperVLinuxDiskGiB is the largest disk_gib of a Linux guest on a
+	// Windows (Hyper-V) host: Hyper-V attaches a fixed VHD of at most 2040
+	// GiB. The scheduler skips Windows hosts above it, and the Windows agent
+	// rejects the spec before it allocates a disk. Windows guests use VHDX
+	// and have no such limit.
+	MaxHyperVLinuxDiskGiB int64 = 2040
 	// MaxTTL is the largest max_ttl (exactly 7 days is valid).
 	MaxTTL = 7 * 24 * time.Hour
 	// DefaultPageSize and MaxPageSize apply to every list RPC.
