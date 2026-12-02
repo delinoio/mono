@@ -2227,6 +2227,21 @@ describe("exec over the relay", () => {
     expect(timeout.nanos).toBe(0);
   });
 
+  test("accepts a timeout within the last second of the protobuf Duration maximum", async () => {
+    const h = setup();
+    h.api.stream(RelayService, "Exec", function* () {
+      yield execMsg(ev.started());
+      yield execMsg(ev.exited(0));
+    });
+    const sandbox = h.client.sandbox(SANDBOX);
+    await h.clock.run(
+      sandbox.exec({ command: ["x"], timeoutMs: 315_576_000_000_500 }).wait(),
+    );
+    const timeout = (h.api.callsOf("Exec")[0]!.request as any).timeout;
+    expect(timeout.seconds).toBe(315_576_000_000n);
+    expect(timeout.nanos).toBe(500_000_000);
+  });
+
   test("sends a fractional millisecond timeout at nanosecond precision", async () => {
     const h = setup();
     h.api.stream(RelayService, "Exec", function* () {
