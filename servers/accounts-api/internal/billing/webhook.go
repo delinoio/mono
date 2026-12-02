@@ -538,9 +538,9 @@ func (s *Service) onPaymentFailed(ctx context.Context, tx pgx.Tx, observations *
 			out.Result = webhookIgnored
 			return out, nil
 		}
-		completed, err := hasSubscriptionCreditGrant(ctx, tx, accountID, txn.ID)
+		completed, err := hasSubscriptionPaymentCompleted(ctx, tx, accountID, txn.ID)
 		if err != nil {
-			return out, fmt.Errorf("read subscription credit grant: %w", err)
+			return out, fmt.Errorf("read subscription payment completion: %w", err)
 		}
 		if completed {
 			out.Result = webhookIgnored
