@@ -24,3 +24,18 @@ export function pushBodyKey(reason: unknown): keyof PushCatalog {
   }
   return "push.attention";
 }
+
+/**
+ * Selects the notification title. The server sends the session label only
+ * when the user set one; an omitted or empty label is the unlabeled form, for
+ * which the title is the generated, localized text of the receiving locale. A
+ * user label is kept as is, even when it equals the English generated text.
+ */
+export function pushTitle(
+  label: unknown,
+  catalog: Pick<PushCatalog, "session.untitled">,
+): string {
+  return typeof label === "string" && label !== ""
+    ? label
+    : catalog["session.untitled"];
+}
