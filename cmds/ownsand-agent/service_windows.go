@@ -40,7 +40,8 @@ func runUnmigratedService(ctx context.Context, cfg config.Config, _ *os.File) (i
 	return runAgentWithInstaller(ctx, cfg, unmigratedServiceInstaller{})
 }
 
-// runConfigError ends `run` when its configuration does not parse. Under the
+// runConfigError ends `run` when its configuration or command line does not
+// parse (cfgErr can be a usageError). Under the
 // service control manager the process still connects to the manager and
 // reports the usage exit code as a service-specific error, like every other
 // nonzero exit of run: a service process that exits before it connects is
@@ -50,7 +51,7 @@ func runUnmigratedService(ctx context.Context, cfg config.Config, _ *os.File) (i
 func runConfigError(cfgErr error, explicitStateDir string, stderr io.Writer) int {
 	isService, err := svc.IsWindowsService()
 	if err != nil || !isService {
-		fmt.Fprintln(stderr, "ownsand-agent:", cfgErr)
+		printConfigError(stderr, cfgErr)
 		return exitUsage
 	}
 	return runServiceConfigError(cfgErr, explicitStateDir, svc.Run, writeStartupEvent)
@@ -107,12 +108,12 @@ func runUnderServiceManager(cfg config.Config, cfgErr error, dispatch func(strin
 		if logFailure != "" {
 			message := logFailure
 			if cfgErr != nil {
-				message += ". " + config.RedactedError(cfgErr)
+				message += ". " + redactedConfigError(cfgErr)
 			}
 			// Reporting is best effort. SCM still receives the agent's exit status.
 			_ = reportStartupError(message)
 		} else if cfgErr != nil {
-			slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("component", "ownsand-agent").Error("invalid configuration", "error", config.RedactedError(cfgErr))
+			slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("component", "ownsand-agent").Error("invalid configuration", "error", redactedConfigError(cfgErr))
 		}
 		if cfgErr != nil {
 			return exitUsage, false

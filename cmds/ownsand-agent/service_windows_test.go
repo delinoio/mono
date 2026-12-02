@@ -252,6 +252,70 @@ func TestStartupDiagnosticForInvalidConfiguration(t *testing.T) {
 	}
 }
 
+// TestStartupDiagnosticForInvalidRunArguments checks that an invalid `run`
+// command line with a valid environment connects to the service control
+// manager and reports the usage error through the service log, in the direct
+// and the launcher form.
+func TestStartupDiagnosticForInvalidRunArguments(t *testing.T) {
+	clearAgentEnv(t)
+	const rawFlag = "secret-flag-name"
+	for _, tc := range []struct {
+		name     string
+		args     func(explicit string) []string
+		fallback bool
+		want     string
+	}{
+		{"missing value", func(string) []string { return []string{"run", "--state-dir"} }, true, "invalid run arguments: flag needs an argument: -state-dir"},
+		{"unknown flag", func(dir string) []string { return []string{"run", "--state-dir=" + dir, "--" + rawFlag} }, true, "invalid run arguments: unknown flag"},
+		{"launcher unknown flag", func(string) []string { return []string{"service", "launch", "run", "--" + rawFlag} }, true, "invalid run arguments: unknown flag"},
+		{"service manager", func(dir string) []string { return []string{"run", "--state-dir", dir, "--service-manager=" + rawFlag} }, false, "invalid run arguments: unknown service manager"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requireElevatedServiceLogTest(t)
+			root := t.TempDir()
+			explicit := filepath.Join(root, "Explicit State")
+			fallback := filepath.Join(root, "Fallback State")
+			t.Setenv(config.EnvStateDir, fallback)
+			// A parse error hides the flags, so the diagnostic goes to the
+			// environment directory.
+			dir, otherDir := explicit, fallback
+			if tc.fallback {
+				dir, otherDir = fallback, explicit
+			}
+			dispatched := false
+			dispatch := func(name string, h svc.Handler) error {
+				dispatched = true
+				specific, exit := h.Execute(nil, make(chan svc.ChangeRequest), make(chan svc.Status, 8))
+				if !specific || exit != exitUsage {
+					t.Fatalf("Execute = (%v, %d), want (true, %d)", specific, exit, exitUsage)
+				}
+				return nil
+			}
+			var events []string
+			writeEvent := func(message string) error { events = append(events, message); return nil }
+			var stderr bytes.Buffer
+			report := func(err error, explicitStateDir string, _ io.Writer) int {
+				return runServiceConfigError(err, explicitStateDir, dispatch, writeEvent)
+			}
+			code := runWithConfigErrorHandler(tc.args(explicit), nil, io.Discard, &stderr, report)
+			if code != exitUsage || !dispatched || stderr.Len() != 0 || len(events) != 0 {
+				t.Fatalf("run = %d, dispatched = %v, stderr = %q, events = %q", code, dispatched, stderr.String(), events)
+			}
+			if _, err := os.Stat(otherDir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("unexpected use of directory %q: %v", otherDir, err)
+			}
+			data, err := os.ReadFile(filepath.Join(dir, "agent.log"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			log := string(data)
+			if strings.Count(log, `"msg":"invalid configuration"`) != 1 || !strings.Contains(log, tc.want) || strings.Contains(log, rawFlag) {
+				t.Fatalf("unexpected log contents: %s", log)
+			}
+		})
+	}
+}
+
 func TestConfigErrorStateDir(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

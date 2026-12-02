@@ -6,6 +6,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -86,6 +87,55 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return runWithConfigErrorHandler(args, stdin, stdout, stderr, runConfigError)
 }
 
+// usageError is a `run` command-line error (a flag that does not parse or an
+// unknown service manager). It goes through the same handler as a
+// configuration error, so that a Windows service reports it to the service
+// control manager. It carries the text for an interactive terminal and a
+// diagnostic that holds no argument value.
+type usageError struct {
+	cause      error
+	output     string
+	diagnostic string
+}
+
+func (e *usageError) Error() string { return e.cause.Error() }
+
+// flagDiagnostic describes a flag parse error without argument values: the
+// text of a flag error can echo a value or an unknown flag that the caller
+// typed. The name in "flag needs an argument" is a defined flag.
+func flagDiagnostic(err error) string {
+	switch msg := err.Error(); {
+	case errors.Is(err, flag.ErrHelp):
+		return "invalid run arguments: help requested"
+	case strings.HasPrefix(msg, "flag needs an argument: -"):
+		return "invalid run arguments: " + msg
+	case strings.HasPrefix(msg, "flag provided but not defined:"):
+		return "invalid run arguments: unknown flag"
+	default:
+		return "invalid run arguments: invalid flag value"
+	}
+}
+
+// redactedConfigError describes a configuration or usage error without
+// environment or argument values.
+func redactedConfigError(err error) string {
+	var usage *usageError
+	if errors.As(err, &usage) {
+		return usage.diagnostic
+	}
+	return config.RedactedError(err)
+}
+
+// printConfigError writes the error of an interactive `run` to stderr.
+func printConfigError(stderr io.Writer, err error) {
+	var usage *usageError
+	if errors.As(err, &usage) {
+		fmt.Fprint(stderr, usage.output)
+		return
+	}
+	fmt.Fprintln(stderr, "ownsand-agent:", err)
+}
+
 func runWithConfigErrorHandler(args []string, stdin io.Reader, stdout, stderr io.Writer, reportConfigError func(error, string, io.Writer) int) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
@@ -109,10 +159,17 @@ func runWithConfigErrorHandler(args []string, stdin io.Reader, stdout, stderr io
 		return exitUsage
 	}
 	fs := flag.NewFlagSet("ownsand-agent "+cmd, flag.ContinueOnError)
-	if cfgErr != nil {
+	// The flag package prints a parse error and the usage to its output. `run`
+	// keeps the text, so that a Windows service can report the error to the
+	// service control manager instead of printing it.
+	var flagOutput bytes.Buffer
+	switch {
+	case cfgErr != nil:
 		// Resolve the service log directory without replacing the configuration error.
 		fs.SetOutput(io.Discard)
-	} else {
+	case cmd == "run":
+		fs.SetOutput(&flagOutput)
+	default:
 		fs.SetOutput(stderr)
 	}
 	fs.StringVar(&cfg.StateDir, "state-dir", cfg.StateDir, "state directory")
@@ -147,6 +204,9 @@ func runWithConfigErrorHandler(args []string, stdin io.Reader, stdout, stderr io
 		return reportConfigError(cfgErr, explicitStateDir, stderr)
 	}
 	if parseErr != nil {
+		if cmd == "run" {
+			return reportConfigError(&usageError{cause: parseErr, output: flagOutput.String(), diagnostic: flagDiagnostic(parseErr)}, explicitStateDir, stderr)
+		}
 		return exitUsage
 	}
 	if (cmd == "reset" || cmd == "image build") && fs.NArg() > 0 {
@@ -156,7 +216,11 @@ func runWithConfigErrorHandler(args []string, stdin io.Reader, stdout, stderr io
 	switch service.Manager(*manager) {
 	case "", service.ManagerLaunchd:
 	default:
-		fmt.Fprintf(stderr, "ownsand-agent: unknown service manager %q\n", *manager)
+		text := fmt.Sprintf("ownsand-agent: unknown service manager %q\n", *manager)
+		if cmd == "run" {
+			return reportConfigError(&usageError{cause: errors.New(strings.TrimSpace(strings.TrimPrefix(text, "ownsand-agent: "))), output: text, diagnostic: "invalid run arguments: unknown service manager"}, explicitStateDir, stderr)
+		}
+		fmt.Fprint(stderr, text)
 		return exitUsage
 	}
 	// The service definition carries the state directory only when the flag
