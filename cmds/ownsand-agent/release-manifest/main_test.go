@@ -318,6 +318,27 @@ func TestSignAndVerifyRequireSequence(t *testing.T) {
 	}
 }
 
+func TestVerifyEnforcesManifestSizeLimit(t *testing.T) {
+	f := newFixture(t)
+	base := `{"schema":1,"sequence":1,"releases":[],"revoked_versions":[]}`
+	for _, c := range []struct {
+		name string
+		size int
+		want error
+	}{
+		{"at the limit", maxManifestBytes, nil},
+		{"above the limit", maxManifestBytes + 1, errManifestTooLong},
+	} {
+		path := filepath.Join(f.dir, strings.ReplaceAll(c.name, " ", "-")+".json")
+		// Trailing whitespace keeps the JSON valid and the signature correct.
+		raw := []byte(base + strings.Repeat(" ", c.size-len(base)))
+		f.writeSignedCurrent(t, path, raw)
+		if err := f.run(t, "verify", "--manifest", path, "--signature", path+".sig"); !errors.Is(err, c.want) {
+			t.Errorf("%s: verify error %v, want %v", c.name, err, c.want)
+		}
+	}
+}
+
 func TestAddReleaseRejections(t *testing.T) {
 	f := newFixture(t)
 	current := filepath.Join(f.dir, "current.json")

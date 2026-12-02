@@ -392,6 +392,11 @@ func runVerify(args []string, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	// The agent refuses a manifest above this size, so a larger one must
+	// not verify even when its signature and structure are valid.
+	if len(manifestBytes) > maxManifestBytes {
+		return errManifestTooLong
+	}
 	sigText, err := os.ReadFile(*sigPath)
 	if err != nil {
 		return err
