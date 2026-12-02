@@ -3,6 +3,8 @@
 package guest
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -99,7 +101,10 @@ type readManager struct {
 	// dir is the snapshot directory of this manager: a directory with a
 	// unique name inside the reads directory of the state directory (see
 	// newReadManager).
-	dir     string
+	dir string
+	// idDir holds one durable marker file per read_id whose snapshot was
+	// prepared. Unlike dir, it survives a helper restart (see readIDMarker).
+	idDir   string
 	entries map[string]*readEntry
 	expired map[string]time.Time
 	// pending tracks queued, active and failed removals independently of
@@ -159,9 +164,15 @@ func newReadManager(root string, now func() time.Time, logger *slog.Logger) (*re
 	if err != nil {
 		return nil, fmt.Errorf("guest: create read snapshot directory: %w", pathFree(err))
 	}
+	idDir := filepath.Join(filepath.Dir(root), readIDDirName)
+	if err := mkdirPrivateAll(idDir); err != nil {
+		return nil, fmt.Errorf("guest: create read marker directory: %w", pathFree(err))
+	}
+	pruneReadIDMarkers(idDir, now(), logger)
 	return &readManager{
 		stop:      make(chan struct{}),
 		dir:       dir,
+		idDir:     idDir,
 		entries:   map[string]*readEntry{},
 		expired:   map[string]time.Time{},
 		pending:   map[string]*readRemoval{},
@@ -174,6 +185,62 @@ func newReadManager(root string, now func() time.Time, logger *slog.Logger) (*re
 // snapshotDirPrefix is the name prefix of the unique snapshot directory of one
 // read manager.
 const snapshotDirPrefix = "snapshots-"
+
+// readIDDirName is the directory next to the reads directory that keeps the
+// read_id markers. clearReadRoot never touches it.
+const readIDDirName = "read-ids"
+
+// A read_id marker records that a snapshot became ready for the read_id. The
+// snapshots of an earlier helper process are deleted at start, and a resumed
+// read that re-snapshotted the file could return bytes of a newer version after
+// bytes of the older one, which the agent cannot detect. A marker without an
+// in-memory entry therefore means "the snapshot was lost": begin fails the call
+// instead of snapshotting again. The marker name is a hash of the read_id, so
+// it needs no escaping. Its modification time is the last call end.
+func (m *readManager) readIDMarker(readID string) string {
+	sum := sha256.Sum256([]byte(readID))
+	return filepath.Join(m.idDir, hex.EncodeToString(sum[:]))
+}
+
+// touchReadIDMarker creates the marker or refreshes its modification time.
+func (m *readManager) touchReadIDMarker(readID string) error {
+	path := m.readIDMarker(readID)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Chtimes(path, m.now(), m.now())
+}
+
+// removeReadIDMarker deletes the marker; a missing marker is not an error.
+func (m *readManager) removeReadIDMarker(readID string) {
+	if err := os.Remove(m.readIDMarker(readID)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		m.logger.Warn("remove read marker failed", "read_id", readID, "error", sanitizedError(err))
+	}
+}
+
+// pruneReadIDMarkers removes the markers that no call has touched for the
+// retention time. The device agent no longer resumes such a read_id: its
+// snapshot would have expired even without a restart.
+func pruneReadIDMarkers(dir string, now time.Time, logger *slog.Logger) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		logger.Warn("list read markers failed", "error", sanitizedError(err))
+		return
+	}
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil || now.Sub(info.ModTime()) < OperationRetention {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			logger.Warn("remove old read marker failed", "error", sanitizedError(err))
+		}
+	}
+}
 
 // begin registers one call for readID. The first call starts a worker to
 // settle any pending removal and prepare the snapshot.
@@ -199,6 +266,12 @@ func (m *readManager) begin(readID, path string) (*readEntry, error) {
 		}
 		e.open++
 		return e, nil
+	}
+	// No entry: either a new read_id, or one whose snapshot an earlier helper
+	// process owned. Never snapshot the second kind again (see readIDMarker).
+	if _, err := os.Stat(m.readIDMarker(readID)); err == nil {
+		m.logger.Warn("read snapshot lost after helper restart", "read_id", readID)
+		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "read: the snapshot was lost after the helper restarted")
 	}
 	e := &readEntry{
 		path:     nativePath(path),
@@ -265,6 +338,10 @@ func (m *readManager) end(readID string, e *readEntry) {
 	defer m.mu.Unlock()
 	e.open--
 	e.lastEnd = m.now()
+	if e.err == nil {
+		// Best effort: a stale time only makes the marker expire earlier.
+		_ = os.Chtimes(m.readIDMarker(readID), e.lastEnd, e.lastEnd)
+	}
 	if e.open == 0 {
 		select {
 		case <-e.ready:
@@ -311,6 +388,15 @@ func (m *readManager) prepare(readID string, e *readEntry, removal *readRemoval)
 		// being prepared, so no path forgets the entry before this point.
 		// Treat a snapshot with no entry as a preparation failure.
 		err = errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "read expired")
+	}
+	if err == nil {
+		// Record the snapshot before any call can read from it. A preparation
+		// that fails or ends with the helper serves nothing, so it leaves no
+		// marker and a retry may snapshot again.
+		if markErr := m.touchReadIDMarker(readID); markErr != nil {
+			err = fsError("read snapshot", markErr)
+			created = true
+		}
 	}
 	if err != nil {
 		// makeSnapshot has closed its handles. Only remove a file that it
@@ -513,6 +599,7 @@ func (m *readManager) sweep(now time.Time) {
 		delete(m.entries, id)
 		m.pending[id] = &readRemoval{path: e.snapshot}
 		m.expired[id] = now
+		m.removeReadIDMarker(id)
 		expired = append(expired, id)
 	}
 	for id, at := range m.expired {
