@@ -24,6 +24,7 @@ import (
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/acp"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/agent"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/eventlog"
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/inbox"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/install"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/pins"
 	"github.com/delinoio/mono/go/uuidv7"
@@ -1278,21 +1279,57 @@ func TestInputsAreHandledInInputIDOrder(t *testing.T) {
 	}
 }
 
+// awaitInitialInboxScan writes a malformed sentinel input before the bridge
+// starts and waits for its rejection. Only the initial scan can handle the
+// sentinel, because polling is disabled. The scan lists the inbox before it
+// applies any file, so an input written after the rejection is not part of
+// that scan: only a notification can deliver it.
+func awaitInitialInboxScan(h *harness) int {
+	h.t.Helper()
+	sentinel, err := uuidv7.NewString()
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.writeRaw(sentinel+".json", []byte("{"))
+	h.run()
+	h.waitIdle()
+	return h.waitRejected(0, sentinel, sandcrewv1.InputRejectionReason_INPUT_REJECTION_REASON_MALFORMED)
+}
+
 func TestInboxNotificationsDeliverInputs(t *testing.T) {
 	h := newHarness(t)
 	// Without notifications the bridge would not read the inbox again
 	// after its first read.
 	h.cfg.PollInterval = time.Hour
 	h.cfg.FallbackPollInterval = time.Hour
-	h.run()
-	idle := h.waitIdle()
+	scanned := awaitInitialInboxScan(h)
 	id := h.write(prompt("notified"))
-	accepted := h.waitAccepted(idle, id)
+	accepted := h.waitAccepted(scanned, id)
 	answer := h.waitFor(accepted, "answer", func(e *sandcrewv1.BridgeEvent) bool {
 		return e.GetAgentMessageChunk().GetContent().GetText() == "echo: notified"
 	})
 	h.waitState(h.waitKind(answer, "turn_ended"), sandcrewv1.AgentActivity_AGENT_ACTIVITY_IDLE)
 	h.checkLog()
+}
+
+func TestInboxWithoutNotificationsMissesInputsAfterTheInitialScan(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.PollInterval = time.Hour
+	h.cfg.FallbackPollInterval = time.Hour
+	h.cfg.NotifyInbox = func(*inbox.Inbox) (*inbox.Notifier, error) {
+		return nil, errors.New("notifications are not available")
+	}
+	scanned := awaitInitialInboxScan(h)
+	id := h.write(prompt("missed"))
+	time.Sleep(200 * time.Millisecond)
+	for _, e := range h.events()[scanned:] {
+		if e.GetInputAccepted().GetInputId() == id {
+			t.Fatalf("the input was handled without notifications or polling: %v", e)
+		}
+	}
+	if !slices.Contains(inboxFiles(t, h.stateDir), id+".json") {
+		t.Fatal("the input file was removed without notifications or polling")
+	}
 }
 
 func TestRestartContinuesTheLog(t *testing.T) {
