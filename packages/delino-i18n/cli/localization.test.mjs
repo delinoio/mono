@@ -227,6 +227,56 @@ test("translate reports zero work for current targets without provider access", 
   assert.match(failure.message, /fr: obsolete translation messages\/obsolete/u);
 });
 
+test("argument-free commands reject stray arguments before credentials or network", async (t) => {
+  const { root } = await project(t);
+  const home = await temporary(t);
+  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+  const run = (...args) =>
+    spawnSync(
+      process.execPath,
+      [
+        "--import",
+        'data:text/javascript,globalThis.fetch=()=>{throw new Error("Provider unavailable")}',
+        cli,
+        ...args,
+      ],
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: {
+          HOME: home,
+          USERPROFILE: home,
+          XDG_CONFIG_HOME: join(home, "xdg"),
+        },
+      },
+    );
+
+  for (const command of ["check", "logout", "models", "profiles"]) {
+    const result = run(command, "extra");
+    assert.equal(result.status, 1, command);
+    assert.equal(result.stdout, "", command);
+    assert.deepEqual(JSON.parse(result.stderr), {
+      event: "localization_failed",
+      message: `Unexpected argument for ${command}.`,
+    });
+  }
+  await assert.rejects(stat(join(home, ".config")), { code: "ENOENT" });
+  await assert.rejects(stat(join(home, "xdg")), { code: "ENOENT" });
+
+  // Controls: commands that take arguments still reach their own validation.
+  const translate = run("translate", "en");
+  assert.equal(translate.status, 1);
+  assert.equal(
+    JSON.parse(translate.stderr).message,
+    "Unknown target language.",
+  );
+  const check = run("check");
+  assert.equal(check.status, 0, check.stderr);
+  const login = run("login", "missing-profile");
+  assert.equal(login.status, 1);
+  assert.equal(JSON.parse(login.stderr).message, "Unknown ChatGPT profile.");
+});
+
 test("offline check detects catalog whitespace changes and generation saves exact hashes", async (t) => {
   const { root } = await project(t);
   const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
