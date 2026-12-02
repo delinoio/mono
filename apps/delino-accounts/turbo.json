@@ -31,6 +31,9 @@
         "$TURBO_ROOT$/apps/*/.env.example"
       ]
     },
+    "test:e2e": {
+      "dependsOn": ["^build"]
+    },
     "test:hosting": {
       "dependsOn": ["build"],
       "cache": false
