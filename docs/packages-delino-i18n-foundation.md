@@ -36,7 +36,7 @@ Each participating app owns these files:
 
 The tool hashes each decoded catalog value exactly, including leading and trailing whitespace and line endings. For Markdown, it converts CRLF to LF, removes leading blank lines and trims trailing whitespace before hashing. It keeps the indentation of the first content line because indentation can change Markdown structure. If an older catalog fingerprint differs from the exact hash, the next successful translation refreshes it.
 
-The CLI validates every registry tag with `Intl.getCanonicalLocales` before it reads any catalog. It also rejects tags that are unsafe in catalog paths and duplicate registry entries. It uses each accepted tag as written for paths and language selection.
+The CLI validates every registry tag with `Intl.getCanonicalLocales` before it reads any catalog. It also rejects tags that are unsafe in catalog paths and duplicate registry entries. Language tags are case-insensitive, so it compares the canonical form of each tag and rejects two entries that differ only in case, such as `pt-BR` and `pt-br`. It uses each accepted tag as written for paths and language selection.
 
 Placeholders use `{name}`. A plural group is a set of keys `<base>.<category>`, where the category is an `Intl.PluralRules` category (`zero`, `one`, `two`, `few`, `many`, `other`); the source catalog defines the categories that English needs (`one` and `other`) and `<base>.other` is required. The tool translates each key of a group as the form for that grammatical number.
 

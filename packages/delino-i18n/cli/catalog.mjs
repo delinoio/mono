@@ -692,16 +692,21 @@ export async function loadProject(root) {
     if (
       typeof locale.lang !== "string" ||
       !/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/u.test(locale.lang) ||
-      !locale.label?.trim() ||
-      seen.has(locale.lang)
+      !locale.label?.trim()
     )
       throw new Error("Invalid or duplicate language registry entry.");
+    let canonical;
     try {
-      Intl.getCanonicalLocales(locale.lang);
+      [canonical] = Intl.getCanonicalLocales(locale.lang);
     } catch {
       throw new Error(`Invalid language tag in registry: ${locale.lang}`);
     }
-    seen.add(locale.lang);
+    // Language tags are case-insensitive (BCP 47), so tags such as pt-BR and
+    // pt-br select the same language. Compare canonical forms; paths and
+    // language selection keep the spelling written in the registry.
+    if (seen.has(canonical))
+      throw new Error("Invalid or duplicate language registry entry.");
+    seen.add(canonical);
   }
   const messages = await json(join(root, `i18n/messages/${sourceLang}.json`));
   if (
