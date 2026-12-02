@@ -677,6 +677,8 @@ func TestRootTerminatorUsageAndHelp(t *testing.T) {
 		{"global flag operands", statusUsage, []string{"--", "status", "--output", "invalid"}},
 		{"command-level global flag operands", statusUsage, []string{"status", "--", "--output", "invalid"}},
 		{"literal value before root terminator", statusUsage, []string{"--org", "--", "--", "status", "--help"}},
+		{"terminated long help token", `unknown command "--help"`, []string{"--", "--help"}},
+		{"terminated short help token", `unknown command "-h"`, []string{"--", "-h"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := f.run("", tc.args...)

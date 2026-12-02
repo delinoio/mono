@@ -358,8 +358,8 @@ func (a *app) run(ctx context.Context, args []string) error {
 		return &exitError{code: ExitUsage, usage: true}
 	}
 	group := rest[0]
-	switch group {
-	case "-h", "--help":
+	// After the flag terminator, "-h" and "--help" are operands, not help flags.
+	if !terminated && (group == "-h" || group == "--help") {
 		return a.usage(a.env.Stdout)
 	}
 	dispatch := func(cmd commandFunc, name string, operands []string) error {
