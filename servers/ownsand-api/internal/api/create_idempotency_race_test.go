@@ -13,6 +13,10 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
+// createDrainHeartbeatSequence is the heartbeat sequence that drains the agent
+// queue before the create commands are counted.
+const createDrainHeartbeatSequence uint64 = 1_252_001
+
 // TestConcurrentCreateIdempotencyForLastSlot sends two identical create
 // requests for the last slot of a device while a test transaction holds the
 // device row lock. Both requests pass the first key lookup (nothing is
@@ -86,8 +90,13 @@ func TestConcurrentCreateIdempotencyForLastSlot(t *testing.T) {
 		t.Fatalf("sandboxes = %d, SANDBOX_CREATED events = %d, want 1 and 1", sandboxes, audit)
 	}
 	agent.Eventually("create command", func() bool { return countCreateCommands(agent) >= 1 })
-	// Give a duplicate command the chance to arrive before counting.
-	time.Sleep(200 * time.Millisecond)
+	// Both create RPCs have returned, so any duplicate command is already
+	// queued on the outbound writer of the agent stream. A heartbeat with a
+	// sequence no other message in this test uses is acknowledged on that same
+	// writer, so its acknowledgement arrives after every earlier command. The
+	// count below therefore needs no sleep and does not depend on how fast the
+	// fake agent reads.
+	syncAgentChannel(agent, createDrainHeartbeatSequence)
 	if n := countCreateCommands(agent); n != 1 {
 		t.Fatalf("create commands = %d, want 1", n)
 	}
