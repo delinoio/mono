@@ -17,7 +17,11 @@ import {
   RunnerProfileService,
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { useMemo, useRef, useState } from "react";
-import { resetWorkLists, useAgentIntegrations } from "../api.ts";
+import {
+  invalidateOrganizationDevSessions,
+  resetWorkLists,
+  useAgentIntegrations,
+} from "../api.ts";
 import { SetupEmpty, SetupStep } from "../components/setup.tsx";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -344,9 +348,27 @@ function ProfileDialog({
     RunnerProfileService.method.createRunnerProfile,
     { onSuccess: refresh },
   );
+  const transport = useTransport();
   const updateProfile = useMutation(
     RunnerProfileService.method.updateRunnerProfile,
-    { onSuccess: refresh },
+    {
+      transport,
+      // Keep the issuing transport so a late response invalidates its own cache.
+      onMutate: () => transport,
+      onSuccess: async (_, { organizationId }, issuingTransport) => {
+        await Promise.all([
+          refresh(),
+          // A rename changes the profile name that Dev Sessions rows show.
+          organizationId === undefined
+            ? undefined
+            : invalidateOrganizationDevSessions(
+                queryClient,
+                organizationId,
+                issuingTransport,
+              ),
+        ]);
+      },
+    },
   );
   const set = <K extends keyof ProfileFormValues>(
     key: K,

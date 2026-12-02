@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0
+import { describe, test } from "@e2e-dev/web";
+import { expect } from "e2e";
+import { MOCK_IDS } from "../src/mock/mock-api.ts";
+
+describe("Dev Sessions after a runner profile rename", () => {
+  test("shows the new profile name when the cached list is revisited", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
+    await app.open(`/orgs/${MOCK_IDS.acme}/dev-sessions`);
+    const row = screen.getByRole("row").filter({ hasText: "msvc build" });
+    await expect(
+      row.getByRole("cell", "windows-dev", { exact: true }),
+    ).toBeVisible();
+    await app.screenshot("dev-sessions-before-profile-rename");
+
+    // Navigate inside the app so the cached Dev Sessions list survives.
+    await screen.getByRole("link", "Runner profiles").tap();
+    await screen
+      .getByRole("listitem")
+      .filter({ hasText: "windows-dev ·" })
+      .getByRole("button", "Edit")
+      .tap();
+    const dialog = screen.getByRole("dialog", "Edit windows-dev");
+    await dialog.getByLabel("Name").fill("windows-dev-renamed");
+    await dialog.getByRole("button", "Save changes").tap();
+    await expect(dialog).toBeHidden();
+
+    await screen.getByRole("link", "Dev sessions").tap();
+    await expect(
+      row.getByRole("cell", "windows-dev-renamed", { exact: true }),
+    ).toBeVisible();
+    await app.screenshot("dev-sessions-after-profile-rename");
+  });
+});

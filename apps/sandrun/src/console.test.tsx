@@ -4445,6 +4445,77 @@ describe("runner profiles", () => {
     }
   });
 
+  test("refreshes cached Dev Sessions lists of the organization after renaming a profile", async () => {
+    const transport = createMockTransport();
+    const otherTransport = createMockTransport();
+    const organizationId = MOCK_IDS.acme;
+    // An infinite freshness window keeps every revisited list cached unless the
+    // rename invalidates it.
+    const queryClient = renderConsole(`/orgs/${organizationId}/dev-sessions`, {
+      transport,
+      staleTime: Infinity,
+    });
+    const showEnded = () =>
+      screen.getByRole("checkbox", { name: "Show ended dev sessions" });
+    const sessionRow = async (label: string) =>
+      within(await screen.findByRole("row", { name: new RegExp(label) }));
+    // A revisited list renders its cached rows until the refetch settles.
+    const profileCell = (label: string, profile: string) =>
+      waitFor(async () =>
+        expect(
+          (await sessionRow(label)).getByRole("cell", { name: profile }),
+        ).toBeTruthy(),
+      );
+
+    // Load the default list and the list that includes ended sessions.
+    await profileCell("msvc build", "windows-dev");
+    await click(showEnded());
+    await profileCell("compiler check", "windows-dev");
+    await click(showEnded());
+    await profileCell("msvc build", "windows-dev");
+
+    const schema = DevSessionService.method.listDevSessions;
+    const input = { pageSize: PAGE_SIZE, pageToken: "" };
+    const retainedData = {
+      pages: [create(schema.output)],
+      pageParams: [""],
+    };
+    const retainedKeys = [
+      createConnectQueryKey({
+        schema,
+        transport,
+        cardinality: "infinite",
+        input: { ...input, organizationId: MOCK_IDS.northwind },
+      }),
+      createConnectQueryKey({
+        schema,
+        transport: otherTransport,
+        cardinality: "infinite",
+        input: { ...input, organizationId },
+      }),
+    ];
+    for (const key of retainedKeys) queryClient.setQueryData(key, retainedData);
+
+    await click(screen.getByRole("link", { name: "Runner profiles" }));
+    const dialog = await editProfile("windows-dev");
+    await type(
+      within(dialog).getByRole("textbox", { name: "Name" }),
+      "windows-dev-renamed",
+    );
+    await click(within(dialog).getByRole("button", { name: "Save changes" }));
+    await screen.findByText(/^windows-dev-renamed · /);
+
+    for (const key of retainedKeys) {
+      expect(queryClient.getQueryData(key)).toBe(retainedData);
+      expect(queryClient.getQueryState(key)?.isInvalidated).toBe(false);
+    }
+    await click(screen.getByRole("link", { name: "Dev sessions" }));
+    await profileCell("msvc build", "windows-dev-renamed");
+    await click(showEnded());
+    await profileCell("compiler check", "windows-dev-renamed");
+    await profileCell("msvc build", "windows-dev-renamed");
+  });
+
   const missingIntegration =
     "You cannot save this profile because its agent integration is missing.";
 
