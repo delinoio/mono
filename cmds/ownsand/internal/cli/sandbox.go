@@ -641,6 +641,10 @@ func (a *app) fileRead(ctx context.Context, name string, args []string) error {
 	if err := idArg("sandbox-id", rest[0]); err != nil {
 		return err
 	}
+	// Validate the guest path before loading credentials or touching local files.
+	if err := validate.GuestPath(rest[1]); err != nil {
+		return usageErr("%v", err)
+	}
 	org, err := a.orgSetup()
 	if err != nil {
 		return err
@@ -650,9 +654,6 @@ func (a *app) fileRead(ctx context.Context, name string, args []string) error {
 		return err
 	}
 	defer s.Close()
-	if err := validate.GuestPath(rest[1]); err != nil {
-		return usageErr("%v", err)
-	}
 	var w io.Writer = a.env.Stdout
 	var dst *downloadTarget
 	if *to != "" {
@@ -901,6 +902,10 @@ func (a *app) fileWrite(ctx context.Context, name string, args []string) error {
 	if err := idArg("sandbox-id", rest[0]); err != nil {
 		return err
 	}
+	// Validate the guest path before loading credentials or touching local files.
+	if err := validate.GuestPath(rest[1]); err != nil {
+		return usageErr("%v", err)
+	}
 	m, err := strconv.ParseUint(*mode, 8, 32)
 	// The SDK treats a zero mode as "use 0644", so --mode 0 would silently
 	// write a 0644 file; reject it instead of ignoring the requested mode.
@@ -916,9 +921,6 @@ func (a *app) fileWrite(ctx context.Context, name string, args []string) error {
 		return err
 	}
 	defer s.Close()
-	if err := validate.GuestPath(rest[1]); err != nil {
-		return usageErr("%v", err)
-	}
 	// Standard input can block without data, for example on a terminal, and a
 	// blocked read cannot observe ctx: read it through a reader that returns
 	// when an interrupt cancels ctx.

@@ -1399,6 +1399,42 @@ func TestFileReadInvalidGuestPathBeforeSettingUpDestination(t *testing.T) {
 	}
 }
 
+// TestFileGuestPathValidatedBeforeCredentials checks that file read and file
+// write reject a relative guest path with the same usage error whether or not
+// credentials exist, and before any API call or local file access.
+func TestFileGuestPathValidatedBeforeCredentials(t *testing.T) {
+	for _, withCredentials := range []bool{true, false} {
+		for _, cmd := range []string{"read", "write"} {
+			name := cmd + "/no-credentials"
+			if withCredentials {
+				name = cmd + "/credentials"
+			}
+			t.Run(name, func(t *testing.T) {
+				r := newRunner(t)
+				if !withCredentials {
+					delete(r.env, ownsand.EnvAPIKey)
+					delete(r.env, ownsand.EnvOrganization)
+				}
+				local := filepath.Join(t.TempDir(), "missing", "local.txt")
+				flag := "--to"
+				if cmd == "write" {
+					flag = "--from"
+				}
+				res := r.run("--no-color", "file", cmd, flag, local, r.f.sb, "relative.txt")
+				if res != (result{code: ExitUsage, stderr: invalidGuestPathStderr}) {
+					t.Errorf("want the invalid guest path usage error, got %+v", res)
+				}
+				if calls := r.f.callNames(); len(calls) != 0 {
+					t.Errorf("API received calls for an invalid guest path: %v", calls)
+				}
+				if _, err := os.Stat(filepath.Dir(local)); !os.IsNotExist(err) {
+					t.Errorf("local path was touched: %v", err)
+				}
+			})
+		}
+	}
+}
+
 func TestFileReadDotDotAfterMissingDirectory(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows can normalize user-typed paths before lookup")
