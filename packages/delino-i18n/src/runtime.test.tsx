@@ -307,6 +307,131 @@ describe("createI18n", () => {
     await act(async () => root.unmount());
   });
 
+  it("orders persistence writes so the worker keeps the latest language", async () => {
+    const worker: string[] = [];
+    const started: string[] = [];
+    const releases: Array<() => void> = [];
+    const i18n = createI18n({
+      registry,
+      source,
+      storageKey: "test.language",
+      load: async (lang) => {
+        if (lang === "ko") return korean;
+        if (lang === "fr") return { greeting: "Bonjour {name}" };
+        throw new Error("missing catalog");
+      },
+      persistEffectiveLanguage: (lang) => {
+        started.push(lang);
+        return new Promise<void>((resolve) => {
+          releases.push(() => {
+            worker.push(lang);
+            resolve();
+          });
+        });
+      },
+    });
+    let api: ReturnType<typeof i18n.useI18n> | undefined;
+    function Probe() {
+      api = i18n.useI18n();
+      return <p>{api.t("greeting", { name: "Ada" })}</p>;
+    }
+    container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+          <Probe />
+        </i18n.I18nProvider>,
+      );
+    });
+
+    let first: Promise<void> | undefined;
+    let second: Promise<void> | undefined;
+    await act(async () => {
+      first = api!.setLanguage("ko");
+      await Promise.resolve();
+    });
+    await act(async () => {
+      second = api!.setLanguage("fr");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    // The page shows the latest language while the first write is held, and
+    // the second write has not started.
+    expect(container.textContent).toBe("Bonjour Ada");
+    expect(document.documentElement.lang).toBe("fr");
+    expect(api!.pendingLanguage).toBe("fr");
+    expect(started).toEqual(["ko"]);
+
+    await act(async () => {
+      releases[0]!();
+      await first;
+    });
+    expect(started).toEqual(["ko", "fr"]);
+    expect(api!.pendingLanguage).toBe("fr");
+    await act(async () => {
+      releases[1]!();
+      await second;
+    });
+    expect(worker).toEqual(["ko", "fr"]);
+    expect(worker.at(-1)).toBe(api!.lang);
+    expect(api!.pendingLanguage).toBeNull();
+    await act(async () => root.unmount());
+  });
+
+  it("runs a persistence write after an earlier write failed", async () => {
+    const worker: string[] = [];
+    let failFirst: ((error: Error) => void) | undefined;
+    const i18n = createI18n({
+      registry,
+      source,
+      storageKey: "test.language",
+      load: async (lang) => (lang === "ko" ? korean : { greeting: "Bonjour" }),
+      persistEffectiveLanguage: (lang) => {
+        if (lang === "ko") {
+          return new Promise<void>((_, reject) => {
+            failFirst = reject;
+          });
+        }
+        worker.push(lang);
+        return Promise.resolve();
+      },
+    });
+    let api: ReturnType<typeof i18n.useI18n> | undefined;
+    function Probe() {
+      api = i18n.useI18n();
+      return null;
+    }
+    container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+          <Probe />
+        </i18n.I18nProvider>,
+      );
+    });
+    let first: Promise<void> | undefined;
+    let second: Promise<void> | undefined;
+    await act(async () => {
+      first = api!.setLanguage("ko");
+      await Promise.resolve();
+    });
+    await act(async () => {
+      second = api!.setLanguage("fr");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await act(async () => {
+      failFirst!(new Error("storage failed"));
+      await expect(first).rejects.toThrow("storage failed");
+      await second;
+    });
+    expect(worker).toEqual(["fr"]);
+    expect(api!.lang).toBe("fr");
+    await act(async () => root.unmount());
+  });
+
   it("uses the source language outside a provider", () => {
     const { i18n } = setup();
     function Probe() {
