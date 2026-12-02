@@ -123,6 +123,11 @@ const checkout =
         environment: PaddleEnvironment.Sandbox,
       });
 const openedTransactions: string[] = [];
+const openedLocales: (string | null)[] = [];
+// Holds every GetBalance read that starts after `holdBalanceReads()`, so a
+// test can observe checkout opening while a post-start credit read is pending.
+let balanceHold: ReturnType<typeof deferred<void>> | undefined;
+let balanceReadStarted = deferred<void>();
 const responseReady = deferred<void>();
 const releaseResponse = deferred<void>();
 let scriptReady = deferred<HTMLScriptElement>();
@@ -145,6 +150,14 @@ function failCheckout() {
 const transport: Transport = {
   ...api.transport,
   async unary(method, ...args) {
+    if (
+      method.parent.typeName === CreditService.typeName &&
+      method.name === "GetBalance" &&
+      balanceHold !== undefined
+    ) {
+      balanceReadStarted.resolve();
+      await balanceHold.promise;
+    }
     const response = api.transport.unary(method, ...args);
     if (
       method.parent.typeName !== CreditService.typeName ||
@@ -223,8 +236,15 @@ function installPaddle(
         paddleEvent = options.eventCallback;
       },
       Checkout: {
-        open({ transactionId }: { transactionId: string }) {
+        open({
+          transactionId,
+          settings,
+        }: {
+          transactionId: string;
+          settings?: { locale?: string };
+        }) {
           openedTransactions.push(transactionId);
+          openedLocales.push(settings?.locale ?? null);
           const outcome =
             openedTransactions.length === 1 ? firstLaunch : "loaded";
           if (outcome === "error") failCheckout();
@@ -246,6 +266,17 @@ const fixture = {
   },
   releaseStartResponse() {
     releaseResponse.resolve();
+  },
+  holdBalanceReads() {
+    balanceHold = deferred<void>();
+    balanceReadStarted = deferred<void>();
+  },
+  async waitForHeldBalanceRead() {
+    await balanceReadStarted.promise;
+  },
+  releaseBalanceReads() {
+    balanceHold?.resolve();
+    balanceHold = undefined;
   },
   async waitForPaddleScript() {
     await scriptReady.promise;
@@ -279,6 +310,7 @@ const fixture = {
   checkoutState() {
     return {
       openedTransactions,
+      openedLocales,
       paddleInitializations,
       balanceReads: api.calls.filter(({ method }) => method === "GetBalance")
         .length,

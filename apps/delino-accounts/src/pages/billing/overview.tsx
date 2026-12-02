@@ -234,15 +234,18 @@ function SubscriptionCard() {
     setStartError(undefined);
     try {
       const res = await start.mutateAsync({ billingAccountId });
-      // A stale request still refreshes the reads of its own account.
-      await refresh();
+      // A stale request still refreshes the reads of its own account. The
+      // checkout needs nothing from these reads, so a slow read must not
+      // delay the overlay. A failed read only leaves stale data.
+      void refresh().catch(() => undefined);
       if (signal.aborted) return;
-      // Read the stored subscription status again when checkout closes.
+      // Read the stored subscription status again when checkout closes. The
+      // language is read when the SDK opens the overlay, after the awaits.
       await checkout.open(
         res.paddleTransactionId,
         () => void refresh(),
         signal,
-        lang,
+        () => currentI18n.current.lang,
       );
     } catch (error) {
       if (!signal.aborted) setStartError(error);
