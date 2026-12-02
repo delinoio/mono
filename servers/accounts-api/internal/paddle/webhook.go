@@ -173,4 +173,7 @@ const (
 	OriginAPI                   = "api"
 	OriginSubscriptionCharge    = "subscription_charge"
 	OriginSubscriptionRecurring = "subscription_recurring"
+	// OriginSubscriptionUpdate is the payment of an immediate subscription
+	// change. It is not a renewal.
+	OriginSubscriptionUpdate = "subscription_update"
 )
