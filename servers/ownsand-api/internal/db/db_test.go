@@ -151,13 +151,14 @@ func withApplicationName(databaseURL, name string) string {
 }
 
 func TestOpenWithDirectUsesSessionPoolForMigrations(t *testing.T) {
+	// Both endpoints are disposable generated databases at the same start
+	// version, so a migration that runs on the wrong one is observable.
 	url := dbtest.NewURLAtVersion(t, 1)
+	requestURL := dbtest.NewURLAtVersion(t, 1)
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 
-	// The request pool connects to the admin database, so the migrations
-	// reach the test database only through the direct URL.
-	d, err := db.OpenWithDirect(ctx, withApplicationName(dbtest.URL(t), "ownsand_pool"), withApplicationName(url, "ownsand_direct"))
+	d, err := db.OpenWithDirect(ctx, withApplicationName(requestURL, "ownsand_pool"), withApplicationName(url, "ownsand_direct"))
 	if err != nil {
 		t.Fatalf("OpenWithDirect() error = %v", err)
 	}
@@ -181,12 +182,19 @@ func TestOpenWithDirectUsesSessionPoolForMigrations(t *testing.T) {
 	if err := d.Migrate(ctx, testenv.Discard()); err != nil {
 		t.Fatalf("Migrate() error = %v", err)
 	}
-	var version int64
-	if err := d.SessionPool().QueryRow(ctx, "SELECT max(version_id) FROM goose_db_version WHERE is_applied").Scan(&version); err != nil {
-		t.Fatalf("read migration version: %v", err)
+	readVersion := func(pool *pgxpool.Pool) int64 {
+		t.Helper()
+		var version int64
+		if err := pool.QueryRow(ctx, "SELECT max(version_id) FROM goose_db_version WHERE is_applied").Scan(&version); err != nil {
+			t.Fatalf("read migration version: %v", err)
+		}
+		return version
 	}
-	if version <= 1 {
-		t.Errorf("migration version = %d, want the latest migration", version)
+	if version := readVersion(d.SessionPool()); version <= 1 {
+		t.Errorf("direct database migration version = %d, want the latest migration", version)
+	}
+	if version := readVersion(d.Pool); version != 1 {
+		t.Errorf("request database migration version = %d, want it unchanged at 1", version)
 	}
 
 	shared, err := db.Open(ctx, url)
