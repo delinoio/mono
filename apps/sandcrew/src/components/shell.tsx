@@ -36,6 +36,7 @@ import { LanguageSelect } from "./language-select.tsx";
 import {
   ErrorNotice,
   Loading,
+  OrganizationLossContext,
   RefreshFailedNotice,
   showsFullError,
 } from "./ui.tsx";
@@ -87,7 +88,13 @@ export function OrgContextProvider({
   value: OrgContextValue;
   children: ReactNode;
 }) {
-  return <OrgContext.Provider value={value}>{children}</OrgContext.Provider>;
+  return (
+    <OrgContext.Provider value={value}>
+      <OrganizationLossContext.Provider value={value.leaveOnNotFound}>
+        {children}
+      </OrganizationLossContext.Provider>
+    </OrgContext.Provider>
+  );
 }
 
 const SECTIONS: {
@@ -280,7 +287,7 @@ export function OrgShell({
     const allowed =
       route.id !== RouteId.SettingsOrg || canManageOrganization(value.role);
     body = (
-      <OrgContext.Provider value={value}>
+      <OrgContextProvider value={value}>
         <div className="org-layout">
           <nav className="sidenav" aria-label={t("shell.organization")}>
             <p className="sidenav-org">
@@ -331,7 +338,7 @@ export function OrgShell({
             )}
           </main>
         </div>
-      </OrgContext.Provider>
+      </OrgContextProvider>
     );
   }
   return (

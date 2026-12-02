@@ -21,8 +21,11 @@ import {
 import { Skeleton } from "delino-ui/skeleton";
 import { toast } from "delino-ui/toast";
 import {
+  createContext,
   type FormEvent,
   type ReactNode,
+  useContext,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -228,18 +231,57 @@ export function RefreshFailedNotice({
   );
 }
 
+/**
+ * Returns to the organization picker when an error says the caller lost the
+ * organization. OrgShell and OrgContextProvider provide it; defined here
+ * because shell.tsx imports this module.
+ */
+export const OrganizationLossContext = createContext<
+  ((error: unknown) => boolean) | undefined
+>(undefined);
+
+/**
+ * Leaves the organization when an organization-scoped read fails with
+ * NotFound. Child-specific reads (a deleted session) and user-scoped reads
+ * must not use it: their NotFound does not mean the membership is gone.
+ */
+export function useLeaveOnOrganizationLoss(error: unknown) {
+  const leaveOnNotFound = useContext(OrganizationLossContext);
+  useEffect(() => {
+    if (error != null) leaveOnNotFound?.(error);
+  }, [error, leaveOnNotFound]);
+}
+
+function OrganizationLossWatcher({ error }: { error: unknown }) {
+  useLeaveOnOrganizationLoss(error);
+  return null;
+}
+
 /** Keeps loaded content mounted during a transient refresh failure. */
 export function QueryBoundary<T>({
   query,
   loading,
   errorTitle,
+  organizationScoped = false,
   children,
 }: {
   query: BoundaryQuery<T>;
   loading: string;
   errorTitle?: string;
+  /** Set for organization-scoped reads: NotFound then leaves the organization. */
+  organizationScoped?: boolean;
   children: (data: T) => ReactNode;
 }) {
+  if (organizationScoped) {
+    return (
+      <>
+        <OrganizationLossWatcher error={query.error} />
+        <QueryBoundary query={query} loading={loading} errorTitle={errorTitle}>
+          {children}
+        </QueryBoundary>
+      </>
+    );
+  }
   if (showsFullError(query)) {
     return (
       <ErrorNotice
