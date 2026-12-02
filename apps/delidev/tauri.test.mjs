@@ -871,6 +871,18 @@ function isAlive(pid) {
   }
 }
 
+// Wait until a killed process has left the process table or become a zombie.
+// SIGKILL is asynchronous and a dying process closes its file descriptors
+// before the kernel marks it a zombie, so a wrapper "close" event can arrive
+// while /proc still lists a live process. Bound the wait so a process that
+// survives SIGKILL still fails the test.
+async function waitUntilDead(pid) {
+  const deadline = Date.now() + CLEANUP_TIMEOUT_MS;
+  while (isAlive(pid) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
 // Kill every tracked fixture group and bound the wait for the wrapper to
 // close, so a process that never reports ready cannot hang cleanup.
 async function reapFixture(wrapper, closed, pids) {
@@ -978,7 +990,10 @@ test(
     fx.wrapper.kill("SIGTERM");
     assert.deepEqual(await fx.closed, [143, null]);
     assert.equal(readFileSync(fx.hookExit, "utf8"), "true");
-    for (const pid of ready.children) assert.equal(isAlive(pid), false);
+    for (const pid of ready.children) {
+      await waitUntilDead(pid);
+      assert.equal(isAlive(pid), false);
+    }
     assert.deepEqual(readdirSync(fx.staging), []);
     fx.complete();
   },
@@ -1009,6 +1024,7 @@ test(
 
     await reapFixture(fx.wrapper, fx.closed, fx.tracked);
     for (const pid of [...fx.tracked, fx.wrapper.pid]) {
+      await waitUntilDead(pid);
       assert.equal(
         isAlive(pid),
         false,
