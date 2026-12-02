@@ -17,11 +17,7 @@ import (
 // function ends the holder transaction.
 func holdAccountRow(t *testing.T, env *testenv.Env, accountID string) (release func()) {
 	t.Helper()
-	tx, err := env.DB.Pool.Begin(ctx())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { rollbackLockHolder(t, tx) })
+	tx := beginDedicatedHolder(t, env)
 	if _, err := tx.Exec(ctx(), `SELECT 1 FROM billing_accounts WHERE billing_account_id = $1 FOR UPDATE`, accountID); err != nil {
 		t.Fatal(err)
 	}
