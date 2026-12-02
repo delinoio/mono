@@ -282,7 +282,37 @@ func wrapLimit(err error) error {
 type downloadPublication struct {
 	parent os.FileInfo
 	name   string
-	done   chan struct{}
+	// distinctNames reports that the parent directory's volume provably keeps
+	// names that differ in case or Unicode normalization as separate entries.
+	// Only then can a different basename address a different entry.
+	distinctNames bool
+	done          chan struct{}
+}
+
+// probeDistinctNames is a variable only so that tests can simulate a volume
+// that aliases names.
+var probeDistinctNames = namesProvablyDistinct
+
+// namesProvablyDistinct creates a probe file inside dir and reports whether
+// its case-changed and Unicode-renormalized spellings address no entry. Any
+// probe failure, such as a read-only directory, returns false, which keeps
+// the lock conservative: all destinations of one parent then serialize.
+func namesProvablyDistinct(dir string) bool {
+	probe, err := os.MkdirTemp(dir, ".sandrun-probe-*")
+	if err != nil {
+		return false
+	}
+	defer func() { _ = os.RemoveAll(probe) }()
+	const nfc = "Caf\u00e9"
+	if err := os.WriteFile(filepath.Join(probe, nfc), nil, 0o600); err != nil {
+		return false
+	}
+	for _, alias := range []string{"cAf\u00e9", "Cafe\u0301"} {
+		if _, err := os.Lstat(filepath.Join(probe, alias)); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+	return true
 }
 
 var downloadPublications = struct {
@@ -296,13 +326,19 @@ func lockDownloadDestination(ctx context.Context, dest string) (func(), error) {
 		return nil, err
 	}
 	publication := &downloadPublication{parent: parent, name: filepath.Base(dest), done: make(chan struct{})}
+	publication.distinctNames = probeDistinctNames(filepath.Dir(dest))
 	for {
 		downloadPublications.Lock()
 		var wait <-chan struct{}
 		for active := range downloadPublications.active {
 			// Compare the parent directories by identity. The final entry
-			// can be absent during replacement, or itself be a symlink.
-			if active.name == publication.name && os.SameFile(active.parent, publication.parent) {
+			// can be absent during replacement, or itself be a symlink, so
+			// entries are matched by name. A case-insensitive or normalizing
+			// volume can address one entry by different spellings. Unless both
+			// probes proved that names stay distinct, serialize on the parent.
+			sameEntry := active.name == publication.name ||
+				!(active.distinctNames && publication.distinctNames)
+			if sameEntry && os.SameFile(active.parent, publication.parent) {
 				wait = active.done
 				break
 			}
