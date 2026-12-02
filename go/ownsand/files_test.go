@@ -1636,6 +1636,10 @@ func TestWriteFileRetryStartedBeforeDeadlineMayFinishAfterIt(t *testing.T) {
 		return relayAction{}
 	}
 	c := recoveryDeadlineClient(t, cp, 150*time.Millisecond)
+	// Keep the per-attempt deadline well above the 400ms scripted delay so a
+	// loaded host cannot push the answer past the attempt deadline; this test
+	// covers only the recovery window.
+	c.timing.writeAttemptDeadline = 2 * time.Second
 	s := cp.handle(t, c)
 	if err := s.WriteFileBytes(context.Background(), "/w", []byte("data"), WriteOptions{}); err != nil {
 		t.Fatalf("a retry that started in time must finish: %v", err)
