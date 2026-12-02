@@ -62,6 +62,53 @@ func (l *CleanupLock) Reset() error {
 	return resetContents(l.store.dir)
 }
 
+// FinishRemoval deletes the state of a device whose removal the control plane
+// confirmed, under the held cleanup lock. It deletes every entry except the
+// enrollment lock and agent.json, including the identity, and attempts all of
+// them even when one fails. It deletes agent.json, which holds the confirmed
+// removal record, only after every other deletion succeeded. A failure or an
+// interruption therefore leaves the confirmed record for the next start.
+func (l *CleanupLock) FinishRemoval() error {
+	return finishRemovalContents(l.store.dir)
+}
+
+// ConfirmedRemoval reports whether agent.json holds a confirmed removal
+// record. A missing or unreadable agent.json counts as no record, so that the
+// ordinary start reports it as before.
+func (s *Store) ConfirmedRemoval() bool {
+	state, err := s.LoadAgent()
+	return err == nil && state.Removal.Confirmed
+}
+
+// FinishConfirmedRemoval finishes the final deletion of a confirmed removal
+// without the control plane. It takes the cleanup lock and checks the record
+// again under it, so a concurrent process that finished the deletion or a new
+// enrollment is not touched. It reports whether it finished a confirmed
+// removal and returns the deletion errors of an unfinished one.
+func (s *Store) FinishConfirmedRemoval(ctx context.Context) (bool, error) {
+	if !s.ConfirmedRemoval() {
+		return false, nil
+	}
+	lock, err := s.LockCleanup(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer lock.Close()
+	return s.FinishConfirmedRemovalLocked()
+}
+
+// FinishConfirmedRemovalLocked is FinishConfirmedRemoval for a caller that
+// already holds the enrollment lock, such as enrollment.
+func (s *Store) FinishConfirmedRemovalLocked() (bool, error) {
+	if !s.ConfirmedRemoval() {
+		return false, nil
+	}
+	if err := finishRemovalContents(s.dir); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // ResetDir deletes the state directory contents, including the identity,
 // while holding the enrollment lock. The directory and lock file stay.
 // ResetDir needs no Store and works when the runtime layout is damaged.
@@ -113,6 +160,24 @@ func resetDirContext(ctx context.Context, dir string, beforeWipe func() error) e
 }
 
 func resetContents(dir string) error {
+	return deleteContents(dir, "")
+}
+
+// finishRemovalContents deletes everything except the enrollment lock and
+// agent.json, and then agent.json.
+func finishRemovalContents(dir string) error {
+	if err := deleteContents(dir, AgentFile); err != nil {
+		return err
+	}
+	if err := removeAll(filepath.Join(dir, AgentFile)); err != nil {
+		return err
+	}
+	return nil
+}
+
+// deleteContents deletes the entries of dir except the enrollment lock and
+// the entry named keep (when not empty). It attempts every deletion.
+func deleteContents(dir, keep string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return fmt.Errorf("store: read state directory: %w", err)
@@ -120,6 +185,9 @@ func resetContents(dir string) error {
 	var errs []error
 	for _, e := range entries {
 		path := filepath.Join(dir, e.Name())
+		if keep != "" && e.Name() == keep {
+			continue
+		}
 		// A process waiting on the open file must still share this lock
 		// with processes that open it after reset.
 		if e.Name() == EnrollmentLockFile {
