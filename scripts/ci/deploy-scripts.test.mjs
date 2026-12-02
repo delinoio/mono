@@ -6395,6 +6395,12 @@ test(
         "A=1\r\n",
         /line 1 that is not a NAME=value line/,
       ],
+      [
+        "NUL byte",
+        snapshotArgs("A=1\0\nB=2\n"),
+        "A=1\0\nB=2\n",
+        /env payload contains a NUL byte/,
+      ],
       // An empty payload is no payload, so the snapshot must exist already.
       ["empty", snapshotArgs(""), "", /does not exist; nothing was changed/],
       [
@@ -6470,6 +6476,26 @@ test(
     assert.equal(tampered.status, 1);
     assert.match(tampered.stderr, /does not match the digest/);
     assert.deepEqual(tampered.calls, [""]);
+
+    // A retained snapshot with a NUL byte has a matching digest, and still
+    // fails before any docker command without printing a value.
+    const nulContent = "SECRET=secret-marker\0\n";
+    const nulArgs = snapshotArgs(nulContent);
+    const nul = runVps(t, nulArgs, {
+      old: ["old1"],
+      envFile: null,
+      prepare: (deployRoot) => {
+        mkdirSync(join(deployRoot, "env", "api"), { mode: 0o700 });
+        writeFileSync(
+          join(deployRoot, "env", "api", `${envDigest(nulContent)}.env`),
+          nulContent,
+        );
+      },
+    });
+    assert.equal(nul.status, 1);
+    assert.match(nul.stderr, /env snapshot .* contains a NUL byte/);
+    assert.ok(!nul.stderr.includes("secret-marker"));
+    assert.deepEqual(nul.calls, [""]);
   },
 );
 

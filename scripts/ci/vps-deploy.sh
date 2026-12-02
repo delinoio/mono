@@ -959,7 +959,7 @@ store_env_snapshot() {
 }
 
 # Prints the problem of an env snapshot file and returns 1, or returns 0 when
-# the file has the SHA-256 digest `$2` and only `NAME=value` lines. Docker keeps
+# the file has the SHA-256 digest `$2`, no NUL byte and only `NAME=value` lines. Docker keeps
 # the value of such a line as written. A line with only a name would copy the
 # variable from the environment of the Docker CLI, so a snapshot allows none,
 # and no comment or empty line either. The deployment sets `ADDR`.
@@ -968,6 +968,12 @@ env_file_problem() {
   actual="$(sha256sum < "$file" | cut -d ' ' -f 1)" || actual=""
   if [[ "$actual" != "$digest" ]]; then
     echo "does not match the digest sha256:$digest"
+    return 1
+  fi
+  # `read` drops a NUL byte without notice, so the line checks below cannot see
+  # it, while Docker would read the file with it. The message names no value.
+  if ! LC_ALL=C tr -d '\0' < "$file" | cmp -s - "$file"; then
+    echo "contains a NUL byte"
     return 1
   fi
   while IFS= read -r line || [[ -n "$line" ]]; do
