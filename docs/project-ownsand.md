@@ -46,7 +46,7 @@ The project has one hosted server deployable (the control plane on the shared VP
 | `ownsand-agent`   | `cmds/ownsand-agent/`       | Host service binary   | GitHub Release, signed manifest, self-updating                            |
 | `ownsand-guest`   | `cmds/ownsand-guest/`       | Guest helper binary   | Installed into each guest image                                           |
 | `ownsand-cli`     | `cmds/ownsand/`             | CLI binary            | GitHub Release                                                            |
-| `ownsand-sdk-ts`  | `packages/ownsand-sdk/`     | TypeScript package    | npm package                                                               |
+| `ownsand-sdk-ts`  | `packages/ownsand-sdk/`     | TypeScript package    | Private workspace package (unpublished)                                   |
 | `ownsand-sdk-go`  | `go/ownsand/`               | Go package            | Root Go module import path                                                |
 | `ownsand-protos`  | `protos/delino/ownsand/v1/` | Schemas and bindings  | Root Go module and generated TS code                                      |
 

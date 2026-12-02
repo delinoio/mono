@@ -45,14 +45,14 @@ The project has one hosted server deployable (the control plane on the shared VP
 
 ### Components
 
-| Component ID      | Path                        | Kind                  | Production origin or distribution    |
-| ----------------- | --------------------------- | --------------------- | ------------------------------------ |
-| `sandrun-api`     | `servers/sandrun-api/`      | VPS server            | `https://sandrun.api.delino.io`      |
-| `sandrun-console` | `apps/sandrun/`             | Cloudflare Pages site | `https://sandrun.delino.io`          |
-| `sandrun-cli`     | `cmds/sandrun/`             | CLI binary            | Release artifact                     |
-| `sandrun-sdk-ts`  | `packages/sandrun-sdk/`     | TypeScript package    | npm package                          |
-| `sandrun-sdk-go`  | `go/sandrun/`               | Go package            | Root Go module import path           |
-| `sandrun-protos`  | `protos/delino/sandrun/v1/` | Schemas and bindings  | Root Go module and generated TS code |
+| Component ID      | Path                        | Kind                  | Production origin or distribution       |
+| ----------------- | --------------------------- | --------------------- | --------------------------------------- |
+| `sandrun-api`     | `servers/sandrun-api/`      | VPS server            | `https://sandrun.api.delino.io`         |
+| `sandrun-console` | `apps/sandrun/`             | Cloudflare Pages site | `https://sandrun.delino.io`             |
+| `sandrun-cli`     | `cmds/sandrun/`             | CLI binary            | Release artifact                        |
+| `sandrun-sdk-ts`  | `packages/sandrun-sdk/`     | TypeScript package    | Private workspace package (unpublished) |
+| `sandrun-sdk-go`  | `go/sandrun/`               | Go package            | Root Go module import path              |
+| `sandrun-protos`  | `protos/delino/sandrun/v1/` | Schemas and bindings  | Root Go module and generated TS code    |
 
 ### Layering on OwnSand
 
