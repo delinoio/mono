@@ -53,6 +53,16 @@ export function validateSandboxSource(
   return selected;
 }
 
+/** Checks the interval between two `GetSandbox` polls in milliseconds. */
+export function validatePollMs(pollMs: number): void {
+  if (!Number.isFinite(pollMs) || pollMs < 0) {
+    throw new OwnSandValidationError(
+      "pollMs",
+      "must be a finite number of milliseconds that is not negative",
+    );
+  }
+}
+
 /** Checks `idle_ttl` and `max_ttl` in milliseconds. Both are required. */
 export function validateTtl(
   idleTtlMs: number | undefined,

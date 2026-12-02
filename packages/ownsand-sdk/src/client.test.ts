@@ -1731,6 +1731,26 @@ describe("createSandbox", () => {
     expect(stable.state).toBe(SandboxState.RUNNING);
     expect(sandbox.info?.state).toBe(SandboxState.RUNNING);
   });
+
+  test("rejects an unusable poll interval before any request", async () => {
+    const h = setup();
+    h.api.unary(SandboxService, "CreateSandbox", () => ({
+      sandbox: { sandboxId: SANDBOX, state: SandboxState.CREATING },
+    }));
+    let gets = 0;
+    h.api.unary(SandboxService, "GetSandbox", () => {
+      gets++;
+      return { sandbox: { sandboxId: SANDBOX, state: SandboxState.RUNNING } };
+    });
+    const sandbox = await h.clock.run(h.client.createSandbox(validCreate));
+    const before = gets;
+    for (const pollMs of [Number.NaN, Number.POSITIVE_INFINITY, -1]) {
+      await expect(sandbox.waitUntilStable({ pollMs })).rejects.toBeInstanceOf(
+        OwnSandValidationError,
+      );
+    }
+    expect(gets).toBe(before);
+  });
 });
 
 describe("sandbox ID canonicalization", () => {

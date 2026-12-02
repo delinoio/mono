@@ -34,6 +34,7 @@ import {
   validateExecId,
   validateGuestPath,
   validateOffset,
+  validatePollMs,
 } from "./validate.ts";
 import { MissingSandboxError, OwnSandError } from "./errors.ts";
 
@@ -145,12 +146,15 @@ export class Sandbox {
   async waitUntilStable(
     options: { pollMs?: number; signal?: AbortSignal } = {},
   ): Promise<SandboxMessage> {
+    // Reject an unusable interval before the first request, not after it.
+    const pollMs = options.pollMs ?? 1000;
+    validatePollMs(pollMs);
     for (;;) {
       const sandbox = await this.get(options.signal);
       if (STABLE_STATES.has(sandbox.state)) {
         return sandbox;
       }
-      await this.#ctx.clock.sleep(options.pollMs ?? 1000, options.signal);
+      await this.#ctx.clock.sleep(pollMs, options.signal);
     }
   }
 
