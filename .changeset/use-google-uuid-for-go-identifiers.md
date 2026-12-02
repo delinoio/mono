@@ -3,7 +3,6 @@
 "ownsand-agent": patch
 "ownsand-api": patch
 "ownsand-cli": patch
-"sandcrew-bridge": patch
 "sandrun-api": patch
 "sandrun-cli": patch
 ---
