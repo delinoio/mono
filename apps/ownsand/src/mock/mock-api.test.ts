@@ -2310,6 +2310,88 @@ describe("mock organization list paging", () => {
   });
 });
 
+describe("mock timed billing suspension", () => {
+  const organizationId = MOCK_IDS.acme;
+  const sandboxId = MOCK_IDS.runningSandbox;
+  const dayMs = 24 * 60 * 60 * 1000;
+  const startTime = 1_750_000_000_000;
+
+  afterEach(() => {
+    rs.useRealTimers();
+  });
+
+  const setup = () => {
+    rs.useFakeTimers({ toFake: ["Date"] });
+    rs.setSystemTime(startTime);
+    const transport = createMockTransport({
+      billing: { [organizationId]: MockBillingState.AllowedLinked },
+    });
+    return {
+      billing: createClient(BillingService, transport),
+      sandboxes: createClient(SandboxService, transport),
+    };
+  };
+  const stateOf = async (sandboxes: ReturnType<typeof setup>["sandboxes"]) =>
+    (await sandboxes.getSandbox({ organizationId, sandboxId })).sandbox?.state;
+
+  test("keeps sandboxes running until the suspension deadline", async () => {
+    const { billing, sandboxes } = setup();
+    await billing.unlinkBillingAccount({ organizationId });
+
+    rs.setSystemTime(startTime + 3 * dayMs - 1);
+    expect(
+      (await billing.getBillingStatus({ organizationId })).billing?.phase,
+    ).toBe(BillingPhase.BLOCKED);
+    expect(await stateOf(sandboxes)).toBe(SandboxState.RUNNING);
+  });
+
+  test("pauses running sandboxes once the deadline passes", async () => {
+    const { billing, sandboxes } = setup();
+    await billing.unlinkBillingAccount({ organizationId });
+
+    rs.setSystemTime(startTime + 3 * dayMs + 60_000);
+    expect(
+      (await billing.getBillingStatus({ organizationId })).billing?.phase,
+    ).toBe(BillingPhase.SUSPENDED);
+    expect(await stateOf(sandboxes)).toBe(SandboxState.PAUSED);
+    const listed = await sandboxes.listSandboxes({ organizationId });
+    expect(listed.sandboxes.find((s) => s.sandboxId === sandboxId)?.state).toBe(
+      SandboxState.PAUSED,
+    );
+  });
+
+  test("pauses on a sandbox read alone and resumes only billing-paused sandboxes on payment", async () => {
+    const { billing, sandboxes } = setup();
+    await billing.unlinkBillingAccount({ organizationId });
+    rs.setSystemTime(startTime + 3 * dayMs + 60_000);
+    // No billing read first: the sandbox read triggers the transition.
+    expect(await stateOf(sandboxes)).toBe(SandboxState.PAUSED);
+    // Repeated reads stay paused (idempotent).
+    expect(await stateOf(sandboxes)).toBe(SandboxState.PAUSED);
+
+    const linkable = await billing.listLinkableBillingAccounts({
+      organizationId,
+    });
+    const account = linkable.billingAccounts[0];
+    if (!account) throw new Error("no linkable billing account");
+    await billing.linkBillingAccount({
+      organizationId,
+      billingAccountId: account.billingAccountId,
+    });
+    expect(await stateOf(sandboxes)).toBe(SandboxState.RUNNING);
+  });
+
+  test("keeps a seeded suspension paused", async () => {
+    rs.useFakeTimers({ toFake: ["Date"] });
+    rs.setSystemTime(startTime);
+    const transport = createMockTransport({
+      billing: { [organizationId]: MockBillingState.Suspended },
+    });
+    const sandboxes = createClient(SandboxService, transport);
+    expect(await stateOf(sandboxes)).toBe(SandboxState.PAUSED);
+  });
+});
+
 describe("mock updateMemberRole", () => {
   const organizationId = MOCK_IDS.acme;
   const ada = "user-member-ada";
