@@ -20,7 +20,7 @@ const FAILURE_TEXT =
 const SESSION_ENDED_TEXT = "Your session ended. Sign in again.";
 const DIAGNOSTIC = "synthetic discovery diagnostic";
 const SDK_WAIT = { timeout: 10_000 };
-const ORGANIZATION_ID = "0193b000-0000-7000-8000-000000000001";
+const ORGANIZATION_ID = "0193b00c-0000-7000-8000-000000000001";
 const ORGANIZATION_RPC = `${API_RESOURCE}/delino.sandrun.v1.OrganizationService`;
 
 const config = {
