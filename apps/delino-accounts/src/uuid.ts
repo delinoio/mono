@@ -19,3 +19,12 @@ export function uuidV7(now: number = Date.now()): string {
   );
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
+
+/**
+ * Whether two billing account IDs name the same account. UUIDs are
+ * case-insensitive, so a route that keeps the case of a typed URL must still
+ * match the lowercase ID that accounts-api returns.
+ */
+export function sameBillingAccountId(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
+}
