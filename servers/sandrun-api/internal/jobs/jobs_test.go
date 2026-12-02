@@ -35,6 +35,53 @@ func TestDailyContinuesAfterFailure(t *testing.T) {
 	}
 }
 
+func TestDailyRunOnceSkipsJobsOnCanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	calls := 0
+	d := &jobs.Daily{Logger: slog.New(slog.NewJSONHandler(&bytes.Buffer{}, nil)), Jobs: []jobs.Job{
+		{Name: "a", Run: func(context.Context, time.Time) (int64, error) { calls++; return 1, nil }},
+		{Name: "b", Run: func(context.Context, time.Time) (int64, error) { calls++; return 1, nil }},
+	}}
+	d.RunOnce(ctx, time.Now())
+	if calls != 0 {
+		t.Fatalf("calls = %d, want 0", calls)
+	}
+}
+
+func TestDailyRunOnceStopsAfterJobCancelsContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var ran []string
+	d := &jobs.Daily{Logger: slog.New(slog.NewJSONHandler(&bytes.Buffer{}, nil)), Jobs: []jobs.Job{
+		{Name: "first", Run: func(context.Context, time.Time) (int64, error) {
+			ran = append(ran, "first")
+			cancel()
+			return 2, nil
+		}},
+		{Name: "second", Run: func(context.Context, time.Time) (int64, error) { ran = append(ran, "second"); return 1, nil }},
+	}}
+	d.RunOnce(ctx, time.Now())
+	if strings.Join(ran, ",") != "first" {
+		t.Fatalf("ran %v, want only first", ran)
+	}
+}
+
+func TestDailyRunReturnsContextError(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	calls := 0
+	d := &jobs.Daily{Logger: slog.New(slog.NewJSONHandler(&bytes.Buffer{}, nil)), Jobs: []jobs.Job{
+		{Name: "a", Run: func(context.Context, time.Time) (int64, error) { calls++; return 0, nil }},
+	}}
+	if err := d.Run(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run = %v, want context.Canceled", err)
+	}
+	if calls != 0 {
+		t.Fatalf("calls = %d, want 0", calls)
+	}
+}
+
 func TestAuditRetention(t *testing.T) {
 	d := dbtest.New(t)
 	ctx := context.Background()
