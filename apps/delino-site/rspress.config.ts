@@ -55,6 +55,51 @@ const catalogs = registry.locales.map(({ lang, label }) => ({
 
 const THEME_PREFIX = "theme.";
 
+// Workaround: Rspress 2.1.3 skips every route whose pure route path is `/`
+// when it lists pages in `llms.txt`, and every language of this site has only
+// a home page, so the generated index would hold only a title and a
+// description. Append the home page of the language to the index with the
+// entry format of the default renderer (`- [title](link): description`).
+// Scope: the `llms.llmsTxt` option below. Remove when Rspress lists home pages
+// in `llms.txt` or when the site gets pages beyond its home page, and then
+// render the sections like the default renderer.
+const renderLlmsTxt = ({
+  title,
+  description,
+  lang,
+  base,
+  siteOrigin,
+  sections,
+}: {
+  title: string | undefined;
+  description: string | undefined;
+  lang: string;
+  base: string;
+  siteOrigin: string | undefined;
+  sections: { title: string; pages: LlmsPage[] }[];
+}): string => {
+  const pageTitle = title ?? "Delino";
+  const prefix = lang === registry.sourceLang ? "" : `${lang}/`;
+  const homeLink = `${siteOrigin ?? ""}${base.replace(/\/$/, "")}/${prefix}index.md`;
+  const entry = (page: LlmsPage) =>
+    `- [${page.title}](${page.link})${page.description ? `: ${page.description}` : ""}`;
+  const lines = [
+    `# ${pageTitle}`,
+    ...(description ? ["", `> ${description}`] : []),
+    "",
+    entry({
+      title: pageTitle,
+      link: homeLink,
+      ...(description ? { description } : {}),
+    }),
+  ];
+  for (const section of sections) {
+    lines.push("", `## ${section.title}`, "", ...section.pages.map(entry));
+  }
+  return lines.join("\n");
+};
+type LlmsPage = { title: string; link: string; description?: string };
+
 export default defineConfig({
   root: path.join(__dirname, "docs"),
   // Keep build output in the repository-wide ignored `dist` directory.
@@ -120,10 +165,17 @@ export default defineConfig({
       darkModeLabel: Object.fromEntries(
         catalogs.map(({ lang, messages }) => [lang, messages["nav.darkMode"]]),
       ),
+      featuresHeading: Object.fromEntries(
+        catalogs.map(({ lang, messages }) => [
+          lang,
+          messages["home.featuresHeading"],
+        ]),
+      ),
     };
   },
   title: "Delino",
   description: "Delino",
+  llms: { llmsTxt: renderLlmsTxt },
   icon: "/icon.svg",
   logo: "/icon.svg",
   logoText: "Delino",
