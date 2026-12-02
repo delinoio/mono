@@ -324,11 +324,41 @@ func TestOfflineDeleteLeavesNoWatchers(t *testing.T) {
 	waitState(t, c, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 	agent.Close()
 	waitState(t, c, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_UNREACHABLE)
+	// Count the nonterminal reads of each wait context. The first read happens
+	// on entry; a second read requires the fallback poll (or a notification,
+	// which this fixture never sends) to wake the waiter. Without the poll
+	// wake-up the waiter would read once and wait for the deadline.
+	var readsMu sync.Mutex
+	readsByWait := map[context.Context]int{}
+	env.App.Service.SetAfterSandboxWaitReadForTest(func(waitCtx context.Context, sandboxID string) {
+		if sandboxID != id {
+			return
+		}
+		readsMu.Lock()
+		readsByWait[waitCtx]++
+		readsMu.Unlock()
+	})
+	t.Cleanup(func() { env.App.Service.SetAfterSandboxWaitReadForTest(nil) })
 	for i := 0; i < 3; i++ {
+		readsMu.Lock()
+		clear(readsByWait)
+		readsMu.Unlock()
 		start := time.Now()
 		del, err := c.Sandbox.DeleteSandbox(ctx, connect.NewRequest(&ownsandv1.DeleteSandboxRequest{OrganizationId: org.ID, SandboxId: id}))
 		if err != nil || del.Msg.GetSandbox().GetState() != ownsandv1.SandboxState_SANDBOX_STATE_UNREACHABLE {
 			t.Fatalf("delete %d: %v %v", i, del, err)
+		}
+		readsMu.Lock()
+		waits := len(readsByWait)
+		minReads := -1
+		for _, n := range readsByWait {
+			if minReads < 0 || n < minReads {
+				minReads = n
+			}
+		}
+		readsMu.Unlock()
+		if waits != 1 || minReads < 2 {
+			t.Fatalf("delete %d: %d wait contexts, fewest reads %d; want one wait with at least 2 reads (initial and poll)", i, waits, minReads)
 		}
 		if time.Since(start) < time.Second {
 			t.Fatalf("delete %d returned before a poll: %v", i, time.Since(start))
