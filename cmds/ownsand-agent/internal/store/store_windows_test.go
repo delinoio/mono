@@ -123,7 +123,7 @@ func fullControlMaskError(path string, aces []aceInfo, system, admins *windows.S
 			}
 			count++
 			if a.mask != want {
-				errs = append(errs, fmt.Errorf("%s: %s has access mask %#08x, want %#08x", path, principal.name, uint32(a.mask), uint32(want)))
+				errs = append(errs, fmt.Errorf("%s: %s has access mask %#x, want %#x", path, principal.name, uint32(a.mask), uint32(want)))
 			}
 		}
 		if count != 1 {
