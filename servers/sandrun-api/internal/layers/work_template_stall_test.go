@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package layers_test
+
+import (
+	"context"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
+)
+
+// stalledTemplateProvider blocks the template lookups of the listed templates
+// until their context ends, like an OwnSand that does not answer.
+type stalledTemplateProvider struct {
+	*ownsandfake.Fake
+	// armed is set when the lookups may stall. Profile creation also looks
+	// the template up and must not stall.
+	armed   atomic.Bool
+	mu      sync.Mutex
+	stalled map[string]bool
+	lookups atomic.Int32
+}
+
+func (p *stalledTemplateProvider) New(orgID, key string) (ownsandclient.Client, error) {
+	client, err := p.Fake.New(orgID, key)
+	if err != nil {
+		return nil, err
+	}
+	return &stalledTemplateClient{Client: client, provider: p}, nil
+}
+
+type stalledTemplateClient struct {
+	ownsandclient.Client
+	provider *stalledTemplateProvider
+}
+
+func (c *stalledTemplateClient) TemplateGuestOS(ctx context.Context, templateID string) (ownsandv1.GuestOs, error) {
+	p := c.provider
+	p.mu.Lock()
+	stalled := p.stalled[templateID]
+	p.mu.Unlock()
+	if p.armed.Load() && stalled {
+		p.lookups.Add(1)
+		<-ctx.Done()
+		return ownsandv1.GuestOs_GUEST_OS_UNSPECIFIED, connect.NewError(connect.CodeDeadlineExceeded, ctx.Err())
+	}
+	return c.Client.TemplateGuestOS(ctx, templateID)
+}
+
+// TestStalledTemplateLookupEndsOrganizationPass verifies that a template
+// lookup that reaches CreateTimeout ends the organization's pass, so two
+// stalled templates delay the next organization by one budget, not two.
+func TestStalledTemplateLookupEndsOrganizationPass(t *testing.T) {
+	t.Parallel()
+	const budget = 2 * time.Second
+	timing := testenv.FastWorkTiming()
+	timing.CreateTimeout = budget
+	provider := &stalledTemplateProvider{Fake: ownsandfake.New(), stalled: map[string]bool{}}
+	w := newWorkWorldWithOptions(t, provider.Fake, layers.Options{OwnSand: provider, WorkTiming: &timing})
+	w.env.StopBackground()
+	ctx := t.Context()
+
+	// Two distinct stalled templates, each used by a warm profile.
+	var warmIDs []string
+	for _, name := range []string{"stalled-a", "stalled-b"} {
+		template := api.NewID()
+		w.fake.SetTemplate(w.osOrg, template, ownsandv1.GuestOs_GUEST_OS_LINUX)
+		p := devProfileProto(name, 1, 0)
+		p.Source = &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: template}
+		warmIDs = append(warmIDs, w.createProfile(t, p))
+		provider.stalled[template] = true
+	}
+
+	// A healthy second organization with a warm profile.
+	other := &workWorld{world: &world{env: w.env, fake: w.fake, l: w.l, org: w.env.NewOrg("bob")}, osOrg: api.NewID()}
+	w.fake.AddOrg(other.osOrg, ownsandKey('b'))
+	if _, err := other.setLink(other.org.Admin, other.osOrg, ownsandKey('b')); err != nil {
+		t.Fatal(err)
+	}
+	healthyID := other.createProfile(t, devProfileProto("healthy", 1, 0))
+
+	provider.armed.Store(true)
+	start := time.Now()
+	w.l.Engine.Pass(ctx, w.org.ID)
+	stalledPass := time.Since(start)
+	if n := provider.lookups.Load(); n != 1 {
+		t.Fatalf("stalled template lookups in one pass = %d, want 1 (the pass ends after the first stalled lookup)", n)
+	}
+	if stalledPass < budget || stalledPass >= 2*budget {
+		t.Fatalf("stalled pass took %s, want at least one and less than two budgets (%s)", stalledPass, budget)
+	}
+	w.l.Engine.Pass(ctx, other.org.ID)
+	if got := time.Since(start); got >= 2*budget+budget/2 {
+		t.Fatalf("healthy organization dispatched after %s, want within one stalled budget (%s)", got, budget)
+	}
+	if n := w.fake.Calls("CreateSandbox"); n != 1 {
+		t.Fatalf("CreateSandbox calls = %d, want 1 for the healthy organization", n)
+	}
+	runnersOf := func(profileID string) int {
+		t.Helper()
+		var n int
+		if err := w.env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM runners WHERE runner_profile_id = $1", profileID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := runnersOf(healthyID); n != 1 {
+		t.Fatalf("healthy organization runners = %d, want 1", n)
+	}
+	for _, id := range warmIDs {
+		if n := runnersOf(id); n != 0 {
+			t.Fatalf("runners of stalled profile %s = %d, want 0", id, n)
+		}
+	}
+}
