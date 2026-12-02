@@ -184,6 +184,61 @@ func TestSnapshotTerminalSourceReleasesCommandLock(t *testing.T) {
 	}
 }
 
+// TestSnapshotExitedSourceWithStalePausedOutcomeIsNotRecordedPaused checks
+// that a runtime outcome of PAUSED does not publish a PAUSED revision once
+// the source VM exited during the capture. The exit watcher waits for the
+// command lock, so the manager still sees a RUNNING record when the snapshot
+// returns; the end reason must stay the one of the original record.
+func TestSnapshotExitedSourceWithStalePausedOutcomeIsNotRecordedPaused(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		advance   time.Duration
+		wantState ownsandv1.SandboxState
+		want      ownsandv1.SandboxEndReason
+	}{
+		{"idle deadline passed", 11 * time.Minute, ownsandv1.SandboxState_SANDBOX_STATE_DELETED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED},
+		{"both deadlines in the future", 0, ownsandv1.SandboxState_SANDBOX_STATE_FAILED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+			snapID, err := uuidv7.NewString()
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := e.out.lastEntry(id)
+			started, release := make(chan struct{}), make(chan struct{})
+			e.rt.mu.Lock()
+			e.rt.snapStarted, e.rt.snapBlock = started, release
+			e.rt.snapshotErr = errors.New("resume after snapshot: VM reached a terminal state")
+			e.rt.snapshotSourceState = ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
+			e.rt.mu.Unlock()
+			source := e.rt.vms[id]
+			go func() {
+				<-started
+				e.clk.Advance(tc.advance)
+				source.stop()
+				close(release)
+			}()
+
+			entry, err := e.m.CreateSnapshot(context.Background(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: id})
+			requireSnapshotFailedClean(t, e, snapID, entry, err)
+			waitState(t, e.m, id, tc.wantState)
+			if reason := endReason(e.m, id); reason != tc.want {
+				t.Fatalf("source end reason %v, want %v", reason, tc.want)
+			}
+			for _, state := range e.out.states(id) {
+				if state == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+					t.Fatalf("outbox history %v holds a PAUSED update for an exited source", e.out.states(id))
+				}
+			}
+			if last := e.out.lastEntry(id); last.GetRevision().GetCounter() < before.GetRevision().GetCounter() {
+				t.Fatalf("last update %v is older than %v", last, before)
+			}
+		})
+	}
+}
+
 // TestSnapshotRuntimeReportedPausedSourceIsRecorded checks the outcome that a
 // runtime returns directly with its error, like the Firecracker runtime.
 func TestSnapshotRuntimeReportedPausedSourceIsRecorded(t *testing.T) {
