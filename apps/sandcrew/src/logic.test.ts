@@ -606,6 +606,36 @@ describe("diff", () => {
     expect(diffLines(crlf, crlf)).toEqual({ lines, lineEndingsChanged: false });
   });
 
+  test("reports a changed line ending next to a text edit in a large diff", () => {
+    const count = Math.floor(Math.sqrt(MAX_DIFF_CELLS)) + 1;
+    const make = (ending: string, edited: string) => [
+      `kept line${ending}`,
+      ...Array.from({ length: count - 2 }, (_, i) => `line ${i}\n`),
+      `${edited}${ending}`,
+    ];
+    const oldLines = make("\n", "tail old");
+    const newLines = make("\r\n", "tail new");
+    // Only the shared first line changes its ending; the last line edits text.
+    newLines.splice(1, count - 2, ...oldLines.slice(1, count - 1));
+    const diff = diffLines(oldLines.join(""), newLines.join(""));
+    expect(oldLines.length * newLines.length).toBeGreaterThan(MAX_DIFF_CELLS);
+    expect(diff.lineEndingsChanged).toBe(true);
+    expect(diff.lines).toHaveLength(oldLines.length + newLines.length);
+    expect(diff.lines.slice(0, count)).toEqual(
+      oldLines.map((line) => ({
+        kind: DiffLineKind.Removed,
+        text: line.replace(/\r?\n$/, ""),
+      })),
+    );
+    // LF on both sides is the control.
+    const lfNew = [...newLines];
+    lfNew[0] = "kept line\n";
+    lfNew[count - 1] = "tail new\n";
+    expect(
+      diffLines(oldLines.join(""), lfNew.join("")).lineEndingsChanged,
+    ).toBe(false);
+  });
+
   test("preserves every line in order in the large diff fallback", () => {
     const numberedLineCount = Math.floor(Math.sqrt(MAX_DIFF_CELLS));
     const oldLines = [
