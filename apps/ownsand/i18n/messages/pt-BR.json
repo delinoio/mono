@@ -246,7 +246,7 @@
   "sandboxes.source.template": "Modelo: {name}",
   "sandboxes.source.snapshot": "Snapshot {id} · {time}",
   "sandboxes.createDialog.title": "Criar um sandbox",
-  "sandboxes.createDialog.description": "Escolha a origem, os recursos e os limites de tempo. Não há TTL padrão.",
+  "sandboxes.createDialog.description": "Escolha a origem, os recursos e os limites de tempo. O TTL de inatividade e o TTL máximo começam em 60 minutos e 24 horas; altere-os se precisar.",
   "sandboxes.createDialog.retry": "Reenviar a solicitação original",
   "sandboxes.createDialog.loadingSources": "Carregando origens",
   "sandboxes.createDialog.source": "Origem",
