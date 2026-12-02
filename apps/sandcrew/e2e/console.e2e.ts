@@ -365,7 +365,9 @@ describe("organization list recovery", () => {
     await app.open(`/orgs/${ACME}/sessions`);
 
     await expect(
-      screen.getByText("Your session ended. Sign in again.", { exact: true }),
+      screen.getByText("Your session ended. Sign in again. (unauthenticated)", {
+        exact: true,
+      }),
     ).toHaveCount(1);
     await expect(screen.getByRole("main").getByRole("alert")).toBeVisible();
     await expect(screen.getByRole("button", "Sign in with Delino")).toHaveCount(
@@ -1181,7 +1183,7 @@ describe("new-session form", () => {
 
     await expect(
       screen.getByText(
-        "You have reached the session limit of this organization. Delete a session or ask an administrator.",
+        "You have reached the session limit of this organization. Delete a session or ask an administrator. (resource_exhausted)",
       ),
     ).toBeVisible();
   });
@@ -1591,7 +1593,9 @@ describe("chat view", () => {
     const allow = transcript
       .getByRole("article", "Permission request for go test ./...")
       .getByRole("button", "Allow once");
-    const notice = screen.getByText("Your session ended. Sign in again.");
+    const notice = screen.getByText(
+      "Your session ended. Sign in again. (unauthenticated)",
+    );
     const signIn = screen.getByRole("button", "Sign in with Delino");
 
     await setChatActionFixture(browser, "permission-expired");
@@ -1621,7 +1625,9 @@ describe("chat view", () => {
     const allow = screen
       .getByRole("article", "Permission request for go test ./...")
       .getByRole("button", "Allow once");
-    const denied = screen.getByText("You do not have permission to do this.");
+    const denied = screen.getByText(
+      "You do not have permission to do this. (permission_denied)",
+    );
     await setChatActionFixture(browser, "hold-permission-denied");
     await allow.tap();
     await expect(allow).toHaveAttribute("aria-busy", "true");
@@ -1851,7 +1857,7 @@ describe("chat view", () => {
     await composer.fill(prompt);
     await screen.getByRole("button", "Send and resume").tap();
     const failure = screen.getByText(
-      "SandCrew is not available right now. Try again in a moment.",
+      "SandCrew is not available right now. Try again in a moment. (unavailable)",
     );
     await expect(failure).toBeVisible();
     await expect(
@@ -2047,7 +2053,9 @@ describe("chat view", () => {
     );
 
     await expect(
-      screen.getByText("It was not found, or you no longer have access to it."),
+      screen.getByText(
+        "It was not found, or you no longer have access to it. (not_found)",
+      ),
     ).toBeVisible();
   });
 

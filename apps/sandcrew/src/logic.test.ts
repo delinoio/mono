@@ -35,6 +35,7 @@ import {
   readConsoleConfig,
   REQUIRED_API_SCOPE,
 } from "./config.ts";
+import { errorCodeLabel, errorMessageWithCode } from "./format.ts";
 import { diffLines, DiffLineKind, MAX_DIFF_CELLS } from "./diff.ts";
 import { safeHref } from "./markdown.tsx";
 import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
@@ -1152,5 +1153,32 @@ describe("web push", () => {
     },
   ])("labels the subscription $label", ({ label, userAgent }) => {
     expect(browserLabel(userAgent)).toBe(label);
+  });
+});
+
+describe("error codes", () => {
+  const t = ((key: string) => `<${key}>`) as never;
+
+  test("names the stable Connect code of a ConnectError", () => {
+    expect(errorCodeLabel(new ConnectError("x", Code.Unavailable))).toBe(
+      "unavailable",
+    );
+    expect(errorCodeLabel(new ConnectError("x", Code.PermissionDenied))).toBe(
+      "permission_denied",
+    );
+  });
+
+  test("shows no code for an error that is not a ConnectError", () => {
+    expect(errorCodeLabel(new Error("x"))).toBeUndefined();
+    expect(errorMessageWithCode(new Error("x"), t)).toBe("<errors.generic>");
+  });
+
+  test("appends the code to the message, or stands alone without one", () => {
+    expect(
+      errorMessageWithCode(new ConnectError("x", Code.Unavailable), t),
+    ).toBe("<errors.unavailable> (unavailable)");
+    expect(
+      errorMessageWithCode(new ConnectError("x", Code.Internal), t, ""),
+    ).toBe("(internal)");
   });
 });

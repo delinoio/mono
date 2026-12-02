@@ -28,7 +28,7 @@ import {
   useState,
 } from "react";
 import { useAuth } from "../auth.tsx";
-import { errorMessage } from "../format.ts";
+import { errorMessageWithCode } from "../format.ts";
 import { type Translate, useI18n } from "../i18n.ts";
 import { useRouter } from "../router.tsx";
 
@@ -54,7 +54,7 @@ export function PageHeader({
 
 /** Shows a failed action in a toast. */
 export function toastError(error: unknown, t: Translate): void {
-  toast.error(errorMessage(error, t));
+  toast.error(errorMessageWithCode(error, t));
 }
 
 /** Shows direct action feedback for the visit that started the action. */
@@ -152,7 +152,7 @@ export function ErrorNotice({
   if (error instanceof ConnectError && error.code === Code.Unauthenticated) {
     return (
       <div className="notice notice-error">
-        <p role="alert">{errorMessage(error, t)}</p>
+        <p role="alert">{errorMessageWithCode(error, t)}</p>
         <SignInAction variant={ButtonVariant.Secondary} />
       </div>
     );
@@ -161,7 +161,7 @@ export function ErrorNotice({
     <div className="notice notice-error" role="alert">
       <p>
         {title ? `${title} ` : null}
-        {errorMessage(error, t, title === undefined ? undefined : "")}
+        {errorMessageWithCode(error, t, title === undefined ? undefined : "")}
       </p>
       {onRetry ? (
         <Button
@@ -213,7 +213,7 @@ export function RefreshFailedNotice({
     <div className="notice notice-error" role="alert">
       <p>
         {t("errors.refreshFailed", {
-          message: errorMessage(query.error, t),
+          message: errorMessageWithCode(query.error, t),
         })}
       </p>
       <Button
