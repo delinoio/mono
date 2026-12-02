@@ -62,9 +62,13 @@ type Daily struct {
 func (d *Daily) Name() string { return "daily_jobs" }
 
 // RunOnce runs every job once at now. A failed job is logged and does not
-// stop the others.
+// stop the others. A pass stops starting jobs once ctx ends, so a shutdown
+// does not dispatch the remaining jobs.
 func (d *Daily) RunOnce(ctx context.Context, now time.Time) {
 	for _, j := range d.Jobs {
+		if ctx.Err() != nil {
+			return
+		}
 		n, err := j.Run(ctx, now)
 		if err != nil {
 			if ctx.Err() != nil {

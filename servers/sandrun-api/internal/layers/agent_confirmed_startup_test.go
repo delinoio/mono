@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package layers_test
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/codex/codexfake"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/devin"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/devin/devinfake"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
+)
+
+// lookupGate holds one vendor lookup at a barrier until the test releases it.
+type lookupGate struct {
+	armed    atomic.Bool
+	entered  chan struct{}
+	release  chan struct{}
+	enterOne sync.Once
+	releaseO sync.Once
+}
+
+func newLookupGate() *lookupGate {
+	return &lookupGate{entered: make(chan struct{}), release: make(chan struct{})}
+}
+
+// hold blocks the caller when the gate is armed, until release or ctx ends.
+func (g *lookupGate) hold(ctx context.Context) {
+	if !g.armed.Load() {
+		return
+	}
+	g.enterOne.Do(func() { close(g.entered) })
+	select {
+	case <-ctx.Done():
+	case <-g.release:
+	}
+}
+
+func (g *lookupGate) open() { g.releaseO.Do(func() { close(g.release) }) }
+
+// pollHeldAtGate runs one poll in a goroutine, waits until the gate holds a
+// lookup, and returns a function that waits for the poll to end.
+func pollHeldAtGate(t *testing.T, w *agentWorld, g *lookupGate) (wait func()) {
+	t.Helper()
+	g.armed.Store(true)
+	done := make(chan struct{})
+	t.Cleanup(g.open)
+	go func() {
+		defer close(done)
+		w.l.Agents.Poll(t.Context())
+	}()
+	select {
+	case <-g.entered:
+	case <-done:
+		t.Fatal("the poll ended before it reached the held lookup")
+	case <-time.After(lockWaitTimeout):
+		t.Fatal("the poll did not reach the held lookup")
+	}
+	return func() {
+		g.open()
+		select {
+		case <-done:
+		case <-time.After(lockWaitTimeout):
+			t.Fatal("the poll did not end after the lookup was released")
+		}
+	}
+}
+
+// assertConfirmedBeforeStalledLookup checks the state while the second claim
+// lookup of one poll is held: the first request already runs on a BUSY
+// runner, and the second one still waits.
+func assertConfirmedBeforeStalledLookup(t *testing.T, w *agentWorld, firstID, secondID string) {
+	t.Helper()
+	first := w.request(t, firstID)
+	if first.GetState() != sandrunv1.RequestState_REQUEST_STATE_RUNNING || w.runner(t, first.GetRunnerId()).GetState() != sandrunv1.RunnerState_RUNNER_STATE_BUSY {
+		t.Fatalf("first request %s, runner %s while the second lookup is held, want RUNNING and BUSY",
+			first.GetState(), w.runner(t, first.GetRunnerId()).GetState())
+	}
+	second := w.request(t, secondID)
+	if second.GetState() != sandrunv1.RequestState_REQUEST_STATE_STARTING || w.runner(t, second.GetRunnerId()).GetState() != sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK {
+		t.Fatalf("second request %s, runner %s while its lookup is held, want STARTING and WAITING_FOR_WORK",
+			second.GetState(), w.runner(t, second.GetRunnerId()).GetState())
+	}
+}
+
+func TestDevinPollPersistsConfirmationBeforeLaterLookup(t *testing.T) {
+	t.Parallel()
+	fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+	const first, second = "ses-first", "ses-second"
+	gate := newLookupGate()
+	proxy := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/opbeta/outposts/devins/"+second {
+			gate.hold(r.Context())
+		}
+		fake.Server.Config.Handler.ServeHTTP(rw, r)
+	}))
+	t.Cleanup(proxy.Close)
+	timing := fastAgentTiming()
+	timing.PollInterval = time.Hour // The test runs each poll explicitly.
+	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
+		layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: proxy.URL, ReleaseGrace: time.Minute}})
+	eventually(t, "the Devin watch", func() bool { return fake.Streams() == 1 })
+
+	fake.AddSession(first, true)
+	firstReq := w.requestBySource(t, first)
+	fake.AddSession(second, true)
+	secondReq := w.requestBySource(t, second)
+	for _, r := range []string{firstReq.GetRequestId(), secondReq.GetRequestId()} {
+		started := w.waitRequest(t, r, sandrunv1.RequestState_REQUEST_STATE_STARTING)
+		w.waitRunner(t, started.GetRunnerId(), sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)
+	}
+	// Silent changes: only the poll can find that the workers took the sessions.
+	fake.SetSessionStatusSilently(first, "running")
+	fake.SetSessionStatusSilently(second, "running")
+
+	wait := pollHeldAtGate(t, w.agentWorld, gate)
+	assertConfirmedBeforeStalledLookup(t, w.agentWorld, firstReq.GetRequestId(), secondReq.GetRequestId())
+	wait()
+	w.waitRequest(t, secondReq.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+}
+
+func TestCodexPollPersistsConfirmationBeforeLaterLookup(t *testing.T) {
+	t.Parallel()
+	for _, guest := range []sandrunv1.GuestOs{sandrunv1.GuestOs_GUEST_OS_LINUX, sandrunv1.GuestOs_GUEST_OS_MACOS} {
+		t.Run(guest.String(), func(t *testing.T) {
+			t.Parallel()
+			timing := fastAgentTiming()
+			timing.PollInterval = time.Hour // The test runs each poll explicitly.
+			w := newCodexWorldWithTiming(t, guest, timing)
+			const first, second = "sess_first", "sess_second"
+			w.openai.AddSession(first, "ccarenv_first")
+			if code := w.deliver(t, "wh_first", codexfake.ActionRequired(first)); code != http.StatusOK {
+				t.Fatalf("first delivery %d", code)
+			}
+			firstReq := w.requestBySource(t, first+":ccarenv_first")
+			w.openai.AddSession(second, "ccarenv_second")
+			if code := w.deliver(t, "wh_second", codexfake.ActionRequired(second)); code != http.StatusOK {
+				t.Fatalf("second delivery %d", code)
+			}
+			secondReq := w.requestBySource(t, second+":ccarenv_second")
+			for _, r := range []string{firstReq.GetRequestId(), secondReq.GetRequestId()} {
+				started := w.waitRequest(t, r, sandrunv1.RequestState_REQUEST_STATE_STARTING)
+				w.waitRunner(t, started.GetRunnerId(), sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)
+			}
+			gate := newLookupGate()
+			w.openai.SetReadHook(func(ctx context.Context, s codexfake.Session) {
+				if s.ID == second && !s.NeedsConnection {
+					gate.hold(ctx)
+				}
+			})
+			for _, id := range []string{first, second} {
+				w.openai.Update(id, func(s *codexfake.Session) { s.NeedsConnection, s.Status = false, "in_progress" })
+			}
+
+			wait := pollHeldAtGate(t, w.agentWorld, gate)
+			assertConfirmedBeforeStalledLookup(t, w.agentWorld, firstReq.GetRequestId(), secondReq.GetRequestId())
+			wait()
+			w.waitRequest(t, secondReq.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+		})
+	}
+}
+
+// A failed lookup of a later claim leaves the confirmation of the earlier one.
+func TestCodexPollKeepsConfirmationWhenLaterLookupFails(t *testing.T) {
+	t.Parallel()
+	timing := fastAgentTiming()
+	timing.PollInterval = time.Hour
+	w := newCodexWorldWithTiming(t, sandrunv1.GuestOs_GUEST_OS_LINUX, timing)
+	const first, second = "sess_ok", "sess_bad"
+	w.openai.AddSession(first, "ccarenv_ok")
+	if code := w.deliver(t, "wh_ok", codexfake.ActionRequired(first)); code != http.StatusOK {
+		t.Fatalf("first delivery %d", code)
+	}
+	firstReq := w.requestBySource(t, first+":ccarenv_ok")
+	w.openai.AddSession(second, "ccarenv_bad")
+	if code := w.deliver(t, "wh_bad", codexfake.ActionRequired(second)); code != http.StatusOK {
+		t.Fatalf("second delivery %d", code)
+	}
+	secondReq := w.requestBySource(t, second+":ccarenv_bad")
+	for _, r := range []string{firstReq.GetRequestId(), secondReq.GetRequestId()} {
+		started := w.waitRequest(t, r, sandrunv1.RequestState_REQUEST_STATE_STARTING)
+		w.waitRunner(t, started.GetRunnerId(), sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)
+	}
+	w.openai.Update(first, func(s *codexfake.Session) { s.NeedsConnection, s.Status = false, "in_progress" })
+	w.openai.Respond(second, http.StatusInternalServerError, "")
+
+	w.l.Agents.Poll(t.Context())
+	assertConfirmedBeforeStalledLookup(t, w.agentWorld, firstReq.GetRequestId(), secondReq.GetRequestId())
+}

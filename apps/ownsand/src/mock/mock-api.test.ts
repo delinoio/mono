@@ -2227,6 +2227,64 @@ describe("mock template names", () => {
   });
 });
 
+describe("mock display name control characters", () => {
+  const organizationId = MOCK_IDS.acme;
+  const invalid = {
+    code: Code.InvalidArgument,
+    rawMessage: "invalid name: must not contain control characters",
+  };
+  const names = [
+    "a\u0000b",
+    "a\u0001b",
+    "a\u001fb",
+    "a\u007fb",
+    "a\u0085b",
+    "a\u009fb",
+  ];
+
+  test("rejects interior control characters and leaves state unchanged", async () => {
+    const transport = createMockTransport();
+    const organizations = createClient(OrganizationService, transport);
+    const apiKeys = createClient(ApiKeyService, transport);
+    const snapshots = createClient(SnapshotService, transport);
+    const orgsBefore = await organizations.listOrganizations({});
+    const keysBefore = await apiKeys.listApiKeys({ organizationId });
+    const templatesBefore = await snapshots.listTemplates({ organizationId });
+
+    for (const name of names) {
+      await expect(
+        organizations.createOrganization({ name }),
+      ).rejects.toMatchObject(invalid);
+      await expect(
+        apiKeys.createApiKey({ organizationId, name }),
+      ).rejects.toMatchObject(invalid);
+      await expect(
+        snapshots.createTemplate({
+          organizationId,
+          snapshotId: MOCK_IDS.snapshot,
+          name,
+        }),
+      ).rejects.toMatchObject(invalid);
+    }
+    expect(await organizations.listOrganizations({})).toEqual(orgsBefore);
+    expect(await apiKeys.listApiKeys({ organizationId })).toEqual(keysBefore);
+    expect(await snapshots.listTemplates({ organizationId })).toEqual(
+      templatesBefore,
+    );
+  });
+
+  test("accepts trimmed names and valid Unicode", async () => {
+    const organizations = createClient(
+      OrganizationService,
+      createMockTransport(),
+    );
+    const { organization } = await organizations.createOrganization({
+      name: "  \n한글 \u{1F600} \ufffd Org\t ",
+    });
+    expect(organization?.name).toBe("한글 \u{1F600} \ufffd Org");
+  });
+});
+
 describe("mock billing", () => {
   const organizationId = MOCK_IDS.acme;
   const ADMIN = "user-admin-jun";

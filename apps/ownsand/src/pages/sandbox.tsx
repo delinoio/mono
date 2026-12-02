@@ -31,6 +31,7 @@ import {
   ConfirmDialog,
   Detail,
   ErrorNotice,
+  isTerminalError,
   Loading,
   PageHeader,
   RefreshFailedNotice,
@@ -94,6 +95,9 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
   const ids = { organizationId, sandboxId };
   const query = useQuery(SandboxService.method.getSandbox, ids, {
     refetchInterval: (q) => {
+      // Stale settling data must not poll after a terminal error; a manual
+      // retry that succeeds clears the error and restores polling.
+      if (isTerminalError(q.state.error)) return false;
       const s = q.state.data?.sandbox;
       return s !== undefined && sandboxSettling(s) ? POLL_INTERVAL_MS : false;
     },

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 /** The state of a long-running server stream. */
 export enum StreamStatus {
@@ -31,18 +31,24 @@ export function reconnectDelayMs(attempt: number): number {
   return Math.min(30_000, 1_000 * 2 ** attempt);
 }
 
-/** Whether the page is visible, from the Page Visibility API. */
+function subscribeToPageVisibility(onChange: () => void): () => void {
+  document.addEventListener("visibilitychange", onChange);
+  return () => document.removeEventListener("visibilitychange", onChange);
+}
+
+const pageVisibleSnapshot = () => document.visibilityState !== "hidden";
+
+/**
+ * Whether the page is visible, from the Page Visibility API. The store is
+ * read again when the subscription starts, so a change between the first
+ * render and the subscription is not lost.
+ */
 export function usePageVisible(): boolean {
-  const [visible, setVisible] = useState(
-    () =>
-      typeof document === "undefined" || document.visibilityState !== "hidden",
+  return useSyncExternalStore(
+    subscribeToPageVisibility,
+    pageVisibleSnapshot,
+    () => true,
   );
-  useEffect(() => {
-    const update = () => setVisible(document.visibilityState !== "hidden");
-    document.addEventListener("visibilitychange", update);
-    return () => document.removeEventListener("visibilitychange", update);
-  }, []);
-  return visible;
 }
 
 /**

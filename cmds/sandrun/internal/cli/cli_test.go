@@ -1321,6 +1321,33 @@ func TestOrgListMarksSelectedUUIDRegardlessOfCase(t *testing.T) {
 	}
 }
 
+// 'org use' writes config.json through a synced atomic replace: the file is
+// private on Linux and macOS and no temporary file stays in the directory.
+func TestOrgUseWritesPrivateSettingsWithoutLeftovers(t *testing.T) {
+	f := newFixture(t)
+	f.ok("", "org", "use", f.org)
+	path := filepath.Join(f.cfg, configFile)
+	b, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(b), f.org) {
+		t.Fatalf("settings file = %q, %v", b, err)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("settings mode = %v, %v; want 0600", info.Mode().Perm(), err)
+		}
+	}
+	entries, err := os.ReadDir(f.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.Contains(e.Name(), ".tmp") {
+			t.Fatalf("temporary file left behind: %s", e.Name())
+		}
+	}
+}
+
 func TestOrgUseAndSettings(t *testing.T) {
 	f := newFixture(t)
 	other := f.srv.AddOrganization("other").GetOrganizationId()

@@ -198,18 +198,15 @@ func (e *BillingEnforcer) targets(ctx context.Context, sql string, args ...any) 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []billingTarget
-	for rows.Next() {
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (billingTarget, error) {
 		var t billingTarget
 		var state int16
-		if err := rows.Scan(&t.orgID, &t.sandboxID, &t.deviceID, &state, &t.deletePending, &t.fencePending); err != nil {
-			return nil, err
+		if err := row.Scan(&t.orgID, &t.sandboxID, &t.deviceID, &state, &t.deletePending, &t.fencePending); err != nil {
+			return billingTarget{}, err
 		}
 		t.state = ownsandv1.SandboxState(state)
-		out = append(out, t)
-	}
-	return out, rows.Err()
+		return t, nil
+	})
 }
 
 // pause marks the sandbox as paused by billing and pauses it. The mark is

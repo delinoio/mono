@@ -632,6 +632,38 @@ func TestWindowsGuestOutboundPlacement(t *testing.T) {
 	}
 }
 
+// TestWindowsPlacementAcrossImageReplacement checks placement with the
+// built-image lists that a Windows agent reports around an image replacement:
+// the agent keeps BASE_IMAGE_WINDOWS while its probe is deferred and reports
+// the replacement afterwards, so the pinned device stays eligible. A report
+// that omitted the image (the failure that the agent no longer sends) makes
+// the placement permanently fail for that attempt.
+func TestWindowsPlacementAcrossImageReplacement(t *testing.T) {
+	windows := func(images ...ownsandv1.BaseImage) Device {
+		device := linuxDevice("windows-device")
+		device.HostOS = ownsandv1.HostOs_HOST_OS_WINDOWS
+		device.Capabilities.GuestOses = []ownsandv1.GuestOs{ownsandv1.GuestOs_GUEST_OS_LINUX, ownsandv1.GuestOs_GUEST_OS_WINDOWS}
+		device.Capabilities.BuiltBaseImages = images
+		return device
+	}
+	req := linuxRequest()
+	req.GuestOS, req.BaseImage, req.NetworkMode = ownsandv1.GuestOs_GUEST_OS_WINDOWS, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS, ownsandv1.NetworkMode_NETWORK_MODE_NONE
+	linux, win := ownsandv1.BaseImage_BASE_IMAGE_LINUX, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS
+
+	retained := windows(linux, win) // the last report kept during the install
+	if dec, err := Place(req, []Device{retained}, now); err != nil || dec.DeviceID != "windows-device" {
+		t.Errorf("placement with the retained capability = %+v, %v", dec, err)
+	}
+	refreshed := windows(linux, win) // the report of the replacement generation
+	if dec, err := Place(req, []Device{refreshed}, now); err != nil || dec.DeviceID != "windows-device" {
+		t.Errorf("placement with the refreshed capability = %+v, %v", dec, err)
+	}
+	omitted := windows(linux) // what a probe without a retained answer would report
+	if got, _ := Evaluate(req, omitted, now); got != Permanent {
+		t.Errorf("a report without BASE_IMAGE_WINDOWS evaluates as %v, want %v", got, Permanent)
+	}
+}
+
 // macSnapshot is an exported macOS snapshot that mac "holder" took.
 func macSnapshot(exported bool) *Snapshot {
 	return &Snapshot{ID: "s", DeviceID: "holder", Exported: exported, HostOS: ownsandv1.HostOs_HOST_OS_MACOS, Arch: ownsandv1.Arch_ARCH_ARM64,

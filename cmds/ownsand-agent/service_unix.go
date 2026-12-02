@@ -31,9 +31,10 @@ func serviceLauncherSetup(_ bool, _, stderr io.Writer) int {
 
 // runConfigError ends `run` when its configuration does not parse. systemd
 // and launchd read the standard error of the agent, so it only prints the
-// error and returns the usage exit code.
+// error and returns the usage exit code. It also handles a usage error of the
+// run flags (see usageError), which prints the flag package output.
 func runConfigError(cfgErr error, _ string, stderr io.Writer) int {
-	fmt.Fprintln(stderr, "ownsand-agent:", cfgErr)
+	printConfigError(stderr, cfgErr)
 	return exitUsage
 }
 

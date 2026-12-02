@@ -486,7 +486,7 @@ func TestHeartbeatReportsSmallFreeDiskChangeAtPeriodicRefresh(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		c := &conn{queue: make(chan *ownsandv1.AgentEnvelope, sendQueue), done: make(chan struct{}), acked: time.Now()}
-		initial := a.sampleCapabilities(ctx)
+		initial, _ := a.sampleCapabilities(ctx)
 		initial.GetCapabilities().FreeDiskBytes = lastFree
 		go a.heartbeats(ctx, c, cancel, time.Now(), initial)
 
@@ -552,7 +552,7 @@ func TestHeartbeatReportsCapabilityChanges(t *testing.T) {
 			published.Store(&view)
 		}
 		publish()
-		initial := a.sampleCapabilities(ctx)
+		initial, _ := a.sampleCapabilities(ctx)
 		a.setCapabilities(ctx, c, initial.GetCapabilities())
 		initialStatusAt := a.status.CapabilitiesAt
 		go a.heartbeats(ctx, c, cancel, time.Now(), initial)
@@ -642,7 +642,7 @@ func TestHeartbeatsAndAcksContinueDuringCapabilityProbe(t *testing.T) {
 		unblock := sync.OnceFunc(func() { close(release) })
 		defer unblock()
 		c := &conn{queue: make(chan *ownsandv1.AgentEnvelope, sendQueue), done: make(chan struct{}), acked: time.Now()}
-		initial := a.sampleCapabilities(ctx)
+		initial, _ := a.sampleCapabilities(ctx)
 		a.conn = c
 		hold = release
 		go a.heartbeats(ctx, c, cancel, time.Now(), initial)

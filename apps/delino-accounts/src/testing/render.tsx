@@ -5,6 +5,7 @@ import { act, render } from "@testing-library/react";
 import { Accounts } from "../App.tsx";
 import { type Auth, AuthContextProvider } from "../auth.tsx";
 import type { AccountsConfig } from "../config.ts";
+import { I18nProvider, loadInitialLanguage } from "../i18n.ts";
 import type { Checkout } from "../paddle.tsx";
 import { createFakeApi, type FakeApi } from "./fake-api.ts";
 
@@ -19,25 +20,43 @@ export function fakeCheckout(): Checkout & {
   opened: string[];
   /** The signal of every `open` call, in call order. */
   signals: (AbortSignal | undefined)[];
+  /** The locale of every opened checkout, resolved when it opened. */
+  locales: (string | undefined)[];
   close(): void;
 } {
   let onClosed: (() => void) | undefined;
   const opened: string[] = [];
   const signals: (AbortSignal | undefined)[] = [];
+  const locales: (string | undefined)[] = [];
   return {
     opened,
     signals,
-    async open(transactionId, closed, signal) {
+    locales,
+    async open(transactionId, closed, signal, locale) {
       signals.push(signal);
       // Like the Paddle adapter, an aborted request opens nothing.
       if (signal?.aborted) return;
       opened.push(transactionId);
+      locales.push(typeof locale === "function" ? locale() : locale);
       onClosed = closed;
     },
     close() {
       onClosed?.();
     },
   };
+}
+
+/**
+ * Renders the app inside the real `I18nProvider`, with the language that the
+ * browser storage selects, so a test can switch the language.
+ */
+export async function renderAppWithI18n(
+  path: string,
+  options: Parameters<typeof renderApp>[1] = {},
+) {
+  // Load the stored language before the first render, as `index.tsx` does.
+  const initial = await loadInitialLanguage();
+  return renderApp(path, { ...options, i18n: initial });
 }
 
 /** Renders the app at `path` against a fake API. */
@@ -58,6 +77,8 @@ export function renderApp(
     appTransport?: boolean;
     /** Reports a sign-in that failed before the redirect. */
     signInFailed?: boolean;
+    /** Wraps the app in `I18nProvider` with this initial language. */
+    i18n?: Awaited<ReturnType<typeof loadInitialLanguage>>;
     /** Renders inside `StrictMode`, as `index.tsx` does. */
     strict?: boolean;
   } = {},
@@ -97,7 +118,13 @@ export function renderApp(
       />
     </AuthContextProvider>
   );
-  render(options.strict ? <StrictMode>{app}</StrictMode> : app);
+  const wrapped =
+    options.i18n === undefined ? (
+      app
+    ) : (
+      <I18nProvider initial={options.i18n}>{app}</I18nProvider>
+    );
+  render(options.strict ? <StrictMode>{wrapped}</StrictMode> : wrapped);
   return { api, queryClient, signIns };
 }
 

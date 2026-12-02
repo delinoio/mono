@@ -775,16 +775,15 @@ func (h SnapshotHandler) ListSnapshots(ctx context.Context, req *connect.Request
 	if err != nil {
 		return nil, h.internal(ctx, "list snapshots", err)
 	}
-	defer rows.Close()
 	resp := &ownsandv1.ListSnapshotsResponse{}
-	for rows.Next() {
-		sn, err := scanSnapshot(rows)
+	resp.Snapshots, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (*ownsandv1.Snapshot, error) {
+		sn, err := scanSnapshot(row)
 		if err != nil {
-			return nil, h.internal(ctx, "list snapshots", err)
+			return nil, err
 		}
-		resp.Snapshots = append(resp.Snapshots, sn.pb)
-	}
-	if err := rows.Err(); err != nil {
+		return sn.pb, nil
+	})
+	if err != nil {
 		return nil, h.internal(ctx, "list snapshots", err)
 	}
 	last := ""
@@ -1043,16 +1042,11 @@ func (h SnapshotHandler) ListTemplates(ctx context.Context, req *connect.Request
 	if err != nil {
 		return nil, h.internal(ctx, "list templates", err)
 	}
-	defer rows.Close()
 	resp := &ownsandv1.ListTemplatesResponse{}
-	for rows.Next() {
-		t, err := scanTemplate(rows)
-		if err != nil {
-			return nil, h.internal(ctx, "list templates", err)
-		}
-		resp.Templates = append(resp.Templates, t)
-	}
-	if err := rows.Err(); err != nil {
+	resp.Templates, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (*ownsandv1.Template, error) {
+		return scanTemplate(row)
+	})
+	if err != nil {
 		return nil, h.internal(ctx, "list templates", err)
 	}
 	last := ""

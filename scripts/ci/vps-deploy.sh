@@ -374,8 +374,13 @@ main() {
   local sandrun_kind="" sandrun_status="" sandrun_cancel=""
   if [[ "$service" == sandrun-api ]]; then
     (( ${#publish[@]} == 0 )) || fail "SandRun rollback requires an HTTP-only deployment."
-    sandrun_kind="$(sandrun_image_kind "$state.removal-images" "$image")" ||
+    local sandrun_kind_status=0
+    sandrun_kind="$(sandrun_image_kind "$state.removal-images" "$image")" || sandrun_kind_status=$?
+    if (( sandrun_kind_status == 2 )); then
+      fail "SandRun target $image ignores Cursor start reservations (it lacks io.delino.sandrun.cursor-start=reservation-v1), so a lease handoff could start a second program for the same claim; the route was not changed."
+    elif (( sandrun_kind_status != 0 )); then
       fail "SandRun target $image has no verified OwnSand removal capability; the route was not changed."
+    fi
   fi
   local previous_serving="the previous container keeps serving"
   if [[ "$service" == accounts-api ]]; then
@@ -613,10 +618,20 @@ sandrun_guard_image() {
   docker image inspect --format '{{index .Config.Labels "io.delino.sandrun.ownsand-removal"}}' "$1" 2>/dev/null
 }
 
+# The second immutable label proves that the build recovers a pending Cursor
+# program start (the saved exec ID) on lease handoff. A guard build without it
+# would start a second program for the same claim, so reject it. Return 2 so
+# the caller can report that cause.
+sandrun_cursor_start_image() {
+  docker image inspect --format '{{index .Config.Labels "io.delino.sandrun.cursor-start"}}' "$1" 2>/dev/null
+}
+
 sandrun_image_kind() {
-  local allowlist="$1" image="$2" capability
+  local allowlist="$1" image="$2" capability cursor_start
   capability="$(sandrun_guard_image "$image")" || return 1
   if [[ "$capability" == rollback-guard-v1 ]]; then
+    cursor_start="$(sandrun_cursor_start_image "$image")" || return 1
+    [[ "$cursor_start" == reservation-v1 ]] || return 2
     echo guard
   elif [[ -z "$capability" && -f "$allowlist" ]]; then
     local pre_lease=0 lease=0

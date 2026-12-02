@@ -2,9 +2,13 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, test } from "@rstest/core";
 import { AgentIntegrationService } from "@delino/sandrun-protos/v1/agent_integration_pb";
+import { RequestState } from "@delino/sandrun-protos/v1/common_pb";
 import { ApiKeyService } from "@delino/sandrun-protos/v1/api_key_pb";
 import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
-import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
+import {
+  DevSessionService,
+  type ListDevSessionsRequest,
+} from "@delino/sandrun-protos/v1/dev_session_pb";
 import { GitHubService } from "@delino/sandrun-protos/v1/github_pb";
 import { MemberService } from "@delino/sandrun-protos/v1/member_pb";
 import {
@@ -121,6 +125,78 @@ describe("pagination", () => {
     expect(seen.map((r) => r.pageToken)).toEqual(["", "p2", "p3"]);
     expect(seen.every((r) => r.pageSize === 2 && r.includeEnded)).toBe(true);
     expect(seen.every((r) => r.organizationId === ORG)).toBe(true);
+  });
+
+  test("keeps the request fields captured at the first next() for every page", async () => {
+    const seen: ListRequestsRequest[] = [];
+    const server = fakeServer((router) => {
+      router.service(WorkService, {
+        listRequests: (req) => {
+          seen.push(req);
+          return {
+            requests: [{ requestId: `r-${req.pageToken}` }],
+            nextPageToken: req.pageToken === "" ? "p2" : "",
+          };
+        },
+      });
+    });
+    const client = new SandRunClient({
+      origin: FAKE_ORIGIN,
+      fetch: server.fetch,
+      token: "test-token",
+    });
+    const states = [RequestState.RUNNING];
+    const request = { organizationId: ORG, pageSize: 2, states };
+    const iterator = client.iterate.requests(request);
+    // Created but not started: edits before the first next() still apply.
+    request.pageSize = 3;
+    const first = await iterator.next();
+    expect(first.value?.requestId).toBe("r-");
+    request.organizationId = "other-organization";
+    request.pageSize = 9;
+    states.push(RequestState.QUEUED);
+    request.states = [RequestState.QUEUED];
+    const rest = await collect(iterator);
+    expect(rest.map((r) => r.requestId)).toEqual(["r-p2"]);
+    expect(seen.map((r) => r.pageToken)).toEqual(["", "p2"]);
+    expect(seen.every((r) => r.organizationId === ORG)).toBe(true);
+    expect(seen.every((r) => r.pageSize === 3)).toBe(true);
+    expect(seen.map((r) => r.states)).toEqual([
+      [RequestState.RUNNING],
+      [RequestState.RUNNING],
+    ]);
+  });
+
+  test("keeps the owner selector captured at the first next() for every page", async () => {
+    const seen: ListDevSessionsRequest[] = [];
+    const server = fakeServer((router) => {
+      router.service(DevSessionService, {
+        listDevSessions: (req) => {
+          seen.push(req);
+          return {
+            devSessions: [{ devSessionId: `d-${req.pageToken}` }],
+            nextPageToken: req.pageToken === "" ? "p2" : "",
+          };
+        },
+      });
+    });
+    const client = new SandRunClient({
+      origin: FAKE_ORIGIN,
+      fetch: server.fetch,
+      token: "test-token",
+    });
+    const owner = { case: "ownerUserId" as const, value: "user-1" };
+    const request = { organizationId: ORG, owner };
+    const iterator = client.iterate.devSessions(request);
+    await iterator.next();
+    owner.value = "user-2";
+    request.owner = { case: "ownedByCaller", value: true } as never;
+    await collect(iterator);
+    expect(seen.map((r) => r.owner)).toEqual([
+      { case: "ownerUserId", value: "user-1" },
+      { case: "ownerUserId", value: "user-1" },
+    ]);
+    expect(request.owner.case).toBe("ownedByCaller");
   });
 
   test("stops early when the caller stops iterating", async () => {

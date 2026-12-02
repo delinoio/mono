@@ -469,12 +469,11 @@ func workOrderAD(requestID string) []byte {
 // which the orchestrator sees that a runner registered, and the work order
 // binds the runner to its one session, so the runner program that started
 // with the work order has taken its session: every claim counts.
-func (v *Vendor) CheckStarted(_ context.Context, _ integration.Integration, claims []*agent.Claim) ([]string, error) {
-	out := make([]string, len(claims))
-	for i, c := range claims {
-		out[i] = c.RequestID
+func (v *Vendor) CheckStarted(_ context.Context, _ integration.Integration, claims []*agent.Claim, onStarted func(string)) error {
+	for _, c := range claims {
+		onStarted(c.RequestID)
 	}
-	return out, nil
+	return nil
 }
 
 // Release: Claude Code has no claim to give back. A spawn request that SandRun

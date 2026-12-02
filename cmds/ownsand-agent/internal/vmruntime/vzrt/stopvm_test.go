@@ -3,7 +3,9 @@
 package vzrt
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -247,6 +249,24 @@ func TestStopForCleanupRejectedStopReportsBothWithoutWaiting(t *testing.T) {
 	}
 }
 
+// TestStopForCleanupRejectedStopKeepsAParentContextError covers a build whose
+// context ended during first boot: the error that the cleanup returns still
+// matches the context error, the stop failure and ErrVMMayRun.
+func TestStopForCleanupRejectedStopKeepsAParentContextError(t *testing.T) {
+	rejected := errors.New("framework rejected the stop")
+	for _, primary := range []error{context.Canceled, context.DeadlineExceeded} {
+		t.Run(primary.Error(), func(t *testing.T) {
+			m := &fakeMachine{canStop: true, stopErr: rejected}
+			err := stopForCleanup(fmt.Errorf("provisioning interrupted: %w", primary), m, make(chan struct{}), time.Minute)
+			for _, want := range []error{primary, rejected, ErrVMMayRun} {
+				if !errors.Is(err, want) {
+					t.Fatalf("error %v does not wrap %v", err, want)
+				}
+			}
+		})
+	}
+}
+
 func TestStopForCleanupAcceptedStopWithoutTerminalTimesOut(t *testing.T) {
 	primary := errors.New("first boot failed")
 	m := &fakeMachine{canStop: true}
@@ -415,4 +435,87 @@ func TestStopForCleanupSharesDeadlineBetweenRequestAndTerminalWait(t *testing.T)
 			time.Sleep(delay)
 		}
 	})
+}
+
+// startErrorCleanup mirrors the first-boot failure path of the image build: a
+// failed Start returns primary, and the cleanup that firstBoot registered
+// before Start confirms the stop and releases the exit watcher.
+type startErrorCleanup struct {
+	primary error
+	w       *machineWatcher
+}
+
+func newStartErrorCleanup(t *testing.T) *startErrorCleanup {
+	t.Helper()
+	w := watchMachine(make(chan watchTestState), watchTestTerminal)
+	t.Cleanup(w.cancel)
+	return &startErrorCleanup{primary: errors.New("the framework rejected the start"), w: w}
+}
+
+func (c *startErrorCleanup) released() bool {
+	select {
+	case <-c.w.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func TestStopWatchedForCleanupAfterStartErrorOfAStoppedVM(t *testing.T) {
+	c := newStartErrorCleanup(t)
+	// A VM whose Start failed is already stopped: the state read confirms it
+	// and no stop request is needed.
+	m := &fakeMachine{terminal: true, canStop: false}
+	err := stopWatchedForCleanup(c.primary, c.w, m, testStopTimeout)
+	if err != c.primary {
+		t.Fatalf("error = %v, want the original start error unchanged", err)
+	}
+	if errors.Is(err, ErrVMMayRun) {
+		t.Fatal("a confirmed stop must not report ErrVMMayRun")
+	}
+	if m.stops != 0 {
+		t.Fatalf("Stop called %d times for a stopped VM", m.stops)
+	}
+	if !c.released() {
+		t.Fatal("the exit watcher was not released after the confirmed stop")
+	}
+}
+
+func TestStopWatchedForCleanupAfterStartErrorStopsARunningVM(t *testing.T) {
+	c := newStartErrorCleanup(t)
+	m := &fakeMachine{canStop: true, stopEnds: true}
+	if err := stopWatchedForCleanup(c.primary, c.w, m, testStopTimeout); err != c.primary {
+		t.Fatalf("error = %v, want the original start error unchanged", err)
+	}
+	if m.stops != 1 {
+		t.Fatalf("Stop called %d times, want 1", m.stops)
+	}
+	if !c.released() {
+		t.Fatal("the exit watcher was not released after the confirmed stop")
+	}
+}
+
+func TestStopWatchedForCleanupAfterStartErrorKeepsAnUnconfirmedVM(t *testing.T) {
+	rejected := errors.New("framework rejected the stop")
+	for _, tc := range []struct {
+		name    string
+		machine *fakeMachine
+		want    error
+	}{
+		{name: "stop timeout", machine: &fakeMachine{canStop: true}, want: errStopTimeout},
+		{name: "rejected stop", machine: &fakeMachine{canStop: true, stopErr: rejected}, want: rejected},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newStartErrorCleanup(t)
+			err := stopWatchedForCleanup(c.primary, c.w, tc.machine, testStopTimeout)
+			for _, want := range []error{c.primary, ErrVMMayRun, tc.want} {
+				if !errors.Is(err, want) {
+					t.Fatalf("error = %v, want it to wrap %v", err, want)
+				}
+			}
+			if c.released() {
+				t.Fatal("the exit watcher was released although the VM may still run")
+			}
+		})
+	}
 }

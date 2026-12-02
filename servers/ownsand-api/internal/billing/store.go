@@ -213,18 +213,15 @@ func dueRows(ctx context.Context, q interface {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []outboxRow
-	for rows.Next() {
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (outboxRow, error) {
 		var r outboxRow
 		var meter int16
-		if err := rows.Scan(&r.org, &meter, &r.windowStart, &r.quantity, &r.amount); err != nil {
-			return nil, err
+		if err := row.Scan(&r.org, &meter, &r.windowStart, &r.quantity, &r.amount); err != nil {
+			return outboxRow{}, err
 		}
 		r.meter, r.windowStart = ownsandv1.BillingMeter(meter), r.windowStart.UTC()
-		out = append(out, r)
-	}
-	return out, rows.Err()
+		return r, nil
+	})
 }
 
 // rowKeys returns the key arrays of rows for an unnest.

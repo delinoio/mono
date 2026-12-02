@@ -261,16 +261,23 @@ func (i *Installer) findRuntime(ctx context.Context, runtimePins pins.Runtime, a
 	return root, true
 }
 
+// regularFile reports whether path is an existing regular file.
+func regularFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
 func (i *Installer) installRuntime(ctx context.Context, name pins.RuntimeName, runtimePins pins.Runtime, archive pins.RuntimeArchive) (string, error) {
 	parent := filepath.Join(i.AgentsDir, string(name))
 	final := filepath.Join(parent, runtimePins.Version)
 	root := filepath.Join(final, filepath.FromSlash(archive.Root))
 	if marker(final) == archive.SHA256 {
 		node := filepath.Join(root, filepath.FromSlash(archive.Executable))
-		if info, err := os.Stat(node); err == nil && info.Mode().IsRegular() {
+		npm := filepath.Join(root, filepath.FromSlash(archive.NpmCli))
+		if regularFile(node) && regularFile(npm) {
 			return root, nil
 		}
-		i.Logger.Info("cached runtime executable missing or invalid", "runtime", name, "version", runtimePins.Version, "path", node)
+		i.Logger.Info("cached runtime executable or npm CLI missing or invalid", "runtime", name, "version", runtimePins.Version, "node", node, "npm", npm)
 	}
 	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return "", installFailed("create %s: %w", parent, err)

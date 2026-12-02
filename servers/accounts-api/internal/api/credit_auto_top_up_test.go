@@ -164,8 +164,10 @@ func TestUpdateAutoTopUpSettingsUsesMonthAfterAccountLock(t *testing.T) {
 				accountID, api.AuditAutoTopUpSettingsUpdated).Scan(&settingsTime, &auditTime); err != nil {
 				t.Fatal(err)
 			}
-			if !settingsTime.Equal(requestTime) || !auditTime.Equal(requestTime) {
-				t.Fatalf("settings time = %s, audit time = %s, want request time %s for both", settingsTime, auditTime, requestTime)
+			// The mutation is stamped after the account lock is acquired, so
+			// both rows carry the release time, not the pre-lock request time.
+			if !settingsTime.Equal(tc.releaseTime) || !auditTime.Equal(tc.releaseTime) {
+				t.Fatalf("settings time = %s, audit time = %s, want lock acquisition time %s for both", settingsTime, auditTime, tc.releaseTime)
 			}
 		})
 	}

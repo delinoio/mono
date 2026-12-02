@@ -45,17 +45,22 @@ import (
 //
 // The kernel and the root file system come from
 // cmds/ownsand-agent/images/linux/build-image.sh for amd64.
+// TestHyperVLinuxBaseDiskSizing reads its own base image from
+// OWNSAND_HV_TEST_DISK_SIZING_ROOTFS: a bootable ext4 image of exactly 2 GiB.
+// It skips when that variable is unset, so the lifecycle image alone never
+// runs it.
 // OWNSAND_HV_TEST_OUTBOUND=1 also runs the OUTBOUND network policy checks,
 // which need internet access. OWNSAND_HV_TEST_LAN_ADDR names the host LAN
 // address to probe (default: the first non-loopback IPv4 address).
 // OWNSAND_HV_TEST_STATE_DIR keeps the agent state (VM directories with
 // console.log) in a directory instead of a temporary one.
 const (
-	envKernel   = "OWNSAND_HV_TEST_KERNEL"
-	envRootfs   = "OWNSAND_HV_TEST_ROOTFS"
-	envOutbound = "OWNSAND_HV_TEST_OUTBOUND"
-	envLANAddr  = "OWNSAND_HV_TEST_LAN_ADDR"
-	envStateDir = "OWNSAND_HV_TEST_STATE_DIR"
+	envKernel           = "OWNSAND_HV_TEST_KERNEL"
+	envLifecycleRootfs  = "OWNSAND_HV_TEST_ROOTFS"
+	envDiskSizingRootfs = "OWNSAND_HV_TEST_DISK_SIZING_ROOTFS"
+	envOutbound         = "OWNSAND_HV_TEST_OUTBOUND"
+	envLANAddr          = "OWNSAND_HV_TEST_LAN_ADDR"
+	envStateDir         = "OWNSAND_HV_TEST_STATE_DIR"
 )
 
 const orgID = "0192f4b6-7c3a-7def-8abc-0123456789ab"
@@ -263,17 +268,17 @@ func logFailedVMConsoles(t *testing.T, vmsDir string) {
 }
 
 func TestHyperVIntegration(t *testing.T) {
-	testHyperVIntegration(t, false)
+	testHyperVIntegration(t, envLifecycleRootfs, false)
 }
 
 func TestHyperVLinuxBaseDiskSizing(t *testing.T) {
-	testHyperVIntegration(t, true)
+	testHyperVIntegration(t, envDiskSizingRootfs, true)
 }
 
-func testHyperVIntegration(t *testing.T, diskSizing bool) {
-	kernel, rootfs := os.Getenv(envKernel), os.Getenv(envRootfs)
+func testHyperVIntegration(t *testing.T, rootfsEnv string, diskSizing bool) {
+	kernel, rootfs := os.Getenv(envKernel), os.Getenv(rootfsEnv)
 	if kernel == "" || rootfs == "" {
-		t.Skipf("set %s and %s and run the test binary elevated to boot real VMs", envKernel, envRootfs)
+		t.Skipf("set %s and %s and run the test binary elevated to boot real VMs", envKernel, rootfsEnv)
 	}
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	if os.Getenv("OWNSAND_TEST_VERBOSE") != "" {

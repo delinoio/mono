@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Package atomicfile replaces a file atomically: it writes the new content to
+// a temporary file in the directory of the destination and renames that file
+// over the destination, so a reader sees either the old or the new content and
+// never a partial file.
+//
+// WriteFile sets the mode of the temporary file explicitly, before it holds
+// any data, so a process umask cannot change the result. It can sync the file
+// before the rename and remove the temporary file on every failure. On
+// Windows, Replace retries a rename that fails with access denied or a sharing
+// violation for a caller-chosen time, because another program (for example an
+// antivirus scanner) can hold the destination open for a short time; Linux and
+// macOS rename once. The package does not sync the directory: a caller that
+// needs the rename itself to survive a power loss syncs the directory.
+package atomicfile
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// Options controls WriteFile.
+type Options struct {
+	// Perm is the mode of the destination file. It is required (zero is an
+	// error) and is applied to the open temporary file before any data is
+	// written, so a restrictive umask cannot change it. A file system that
+	// does not support modes (errors.ErrUnsupported) keeps its default.
+	Perm fs.FileMode
+
+	// BeforeWrite, when set, runs after the temporary file is created and its
+	// mode is set, and before data is written. The file is empty then. A
+	// caller restricts access to the file here, for example with an ACL.
+	BeforeWrite func(*os.File) error
+
+	// Sync flushes the file content to stable storage before the rename.
+	Sync bool
+
+	// TempPath, when set, is the exact temporary file name instead of a
+	// random one in the destination directory. It must be in the directory of
+	// the destination and differ from the destination. The file is created
+	// with mode 0600 and truncated if it exists. A reader that settles
+	// leftovers of a crashed write by name needs a fixed name.
+	TempPath string
+
+	// ReplaceRetryTimeout bounds the retries of the final rename on Windows
+	// (see Replace). Zero means one attempt. Replace ignores it when Replace
+	// is set.
+	ReplaceRetryTimeout time.Duration
+
+	// Replace, when set, moves the finished temporary file src over dst
+	// instead of Replace. A caller that needs a different publication step,
+	// for example one under a cross-process lock, sets it. The temporary file
+	// is removed if Replace returns an error.
+	Replace func(src, dst string) error
+}
+
+// syncFile flushes f. It is a variable so that a test can count the calls.
+var syncFile = func(f *os.File) error { return f.Sync() }
+
+// WriteFile replaces path with data. It creates a temporary file in the
+// directory of path, sets its mode, calls BeforeWrite, writes data, syncs the
+// file when opts.Sync is set, closes it and replaces path with it. On any
+// failure it removes the temporary file, leaves path as it was and returns the
+// first error. On success no temporary file remains.
+func WriteFile(path string, data []byte, opts Options) (err error) {
+	if opts.Perm == 0 {
+		return errors.New("atomicfile: permission mode is required")
+	}
+	dir := filepath.Dir(path)
+	tmp, err := createTemp(path, dir, opts.TempPath)
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	closed := false
+	defer func() {
+		if !closed {
+			_ = tmp.Close()
+		}
+		if err != nil {
+			_ = os.Remove(name)
+		}
+	}()
+	if err := tmp.Chmod(opts.Perm); err != nil && !errors.Is(err, errors.ErrUnsupported) {
+		return err
+	}
+	if opts.BeforeWrite != nil {
+		if err := opts.BeforeWrite(tmp); err != nil {
+			return err
+		}
+	}
+	if _, err := tmp.Write(data); err != nil {
+		return err
+	}
+	if opts.Sync {
+		if err := syncFile(tmp); err != nil {
+			return err
+		}
+	}
+	closed = true
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if opts.Replace != nil {
+		return opts.Replace(name, path)
+	}
+	return Replace(name, path, opts.ReplaceRetryTimeout)
+}
+
+func createTemp(path, dir, tempPath string) (*os.File, error) {
+	if tempPath == "" {
+		return os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	}
+	if filepath.Clean(filepath.Dir(tempPath)) != filepath.Clean(dir) || filepath.Clean(tempPath) == filepath.Clean(path) {
+		return nil, fmt.Errorf("atomicfile: temporary path must be a different file in the directory of the destination")
+	}
+	return os.OpenFile(tempPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+}
+
+// Replace renames src over dst. On Linux and macOS it renames once. On
+// Windows it retries a rename that fails with access denied or a sharing
+// violation every 10 milliseconds until retryTimeout has passed, then returns
+// the last error; zero means one attempt, and any other error returns at once.
+func Replace(src, dst string, retryTimeout time.Duration) error {
+	return ReplaceContext(context.Background(), src, dst, retryTimeout)
+}
+
+// ReplaceContext is Replace for a caller with a context. It checks ctx before
+// every attempt and ends the wait between attempts when ctx ends, so a rename
+// that has not happened yet never happens after the cancellation. It then
+// returns the context error.
+func ReplaceContext(ctx context.Context, src, dst string, retryTimeout time.Duration) error {
+	return replaceWithRetry(ctx, src, dst, retryTimeout, os.Rename, IsTransientReplaceError, replaceRetryInterval)
+}
+
+// replaceRetryInterval is the pause between two attempts of a rename.
+const replaceRetryInterval = 10 * time.Millisecond
+
+// replaceWithRetry calls rename and, while it fails with an error for which
+// transient returns true, calls it again after a pause. Each pause is capped
+// at the remaining budget and rename never starts at or after the deadline,
+// so the call returns the last transient error once the timeout is used up.
+func replaceWithRetry(ctx context.Context, src, dst string, timeout time.Duration, rename func(string, string) error, transient func(error) bool, interval time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := rename(src, dst)
+		if err == nil || !transient(err) {
+			return err
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return err
+		}
+		timer := time.NewTimer(min(interval, remaining))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		if !time.Now().Before(deadline) {
+			return err
+		}
+	}
+}

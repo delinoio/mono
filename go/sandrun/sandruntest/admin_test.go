@@ -37,6 +37,46 @@ func assertInvalidListFilter(t *testing.T, err error, message string) {
 	}
 }
 
+func TestAddOrganizationReturnsCopy(t *testing.T) {
+	t.Parallel()
+
+	s := New()
+	t.Cleanup(s.Close)
+	ctx := t.Context()
+	orgs := sandrunv1connect.NewOrganizationServiceClient(http.DefaultClient, s.URL)
+	members := sandrunv1connect.NewMemberServiceClient(http.DefaultClient, s.URL)
+
+	seeded := s.AddOrganization("seeded")
+	orgID := seeded.GetOrganizationId()
+	seeded.OrganizationId = "mutated-id"
+	seeded.Name = "mutated"
+	seeded.Settings.MaxDevSessionsPerUser = proto.Int32(7)
+	seeded.CallerRole = sandrunv1.Role_ROLE_UNSPECIFIED
+
+	got, err := orgs.GetOrganization(ctx, listTestRequest(&sandrunv1.GetOrganizationRequest{OrganizationId: orgID}))
+	if err != nil {
+		t.Fatalf("get organization under its original ID: %v", err)
+	}
+	org := got.Msg.GetOrganization()
+	if org.GetOrganizationId() != orgID || org.GetName() != "seeded" ||
+		org.GetCallerRole() != sandrunv1.Role_ROLE_OWNER || org.GetSettings().MaxDevSessionsPerUser != nil {
+		t.Errorf("organization changed through the returned copy: %v", org)
+	}
+	if stored := s.Organizations(); len(stored) != 1 || stored[0].GetOrganizationId() != orgID {
+		t.Errorf("organizations = %v, want only the seeded organization", stored)
+	}
+	if _, err := orgs.GetOrganization(ctx, listTestRequest(&sandrunv1.GetOrganizationRequest{OrganizationId: "mutated-id"})); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("get organization under the mutated ID: got %v, want not_found", err)
+	}
+	list, err := members.ListMembers(ctx, listTestRequest(&sandrunv1.ListMembersRequest{OrganizationId: orgID}))
+	if err != nil {
+		t.Fatalf("list members under the original ID: %v", err)
+	}
+	if ms := list.Msg.GetMembers(); len(ms) != 1 || ms[0].GetUserId() != s.UserID || ms[0].GetRole() != sandrunv1.Role_ROLE_OWNER {
+		t.Errorf("members = %v, want the server's user as owner", ms)
+	}
+}
+
 func TestDeleteOrganizationRemovesProfilesAndOwnSandLink(t *testing.T) {
 	t.Parallel()
 
@@ -773,8 +813,8 @@ func TestListRunnersFilters(t *testing.T) {
 	}{
 		{"default open states", &sandrunv1.ListRunnersRequest{}, []string{"first-busy", "second-deleting"}},
 		{"profile", &sandrunv1.ListRunnersRequest{RunnerProfileId: strings.ToUpper(firstListProfile), IncludeEnded: true}, []string{"first-busy", "first-failed"}},
-		{"failed", &sandrunv1.ListRunnersRequest{States: []sandrunv1.RunnerState{failed}}, []string{"second-failed", "first-failed"}},
-		{"failed with include_ended", &sandrunv1.ListRunnersRequest{States: []sandrunv1.RunnerState{failed}, IncludeEnded: true}, []string{"second-failed", "first-failed"}},
+		{"failed", &sandrunv1.ListRunnersRequest{States: []sandrunv1.RunnerState{failed}}, []string{"first-failed", "second-failed"}},
+		{"failed with include_ended", &sandrunv1.ListRunnersRequest{States: []sandrunv1.RunnerState{failed}, IncludeEnded: true}, []string{"first-failed", "second-failed"}},
 		{"defined zero state", &sandrunv1.ListRunnersRequest{States: []sandrunv1.RunnerState{sandrunv1.RunnerState_RUNNER_STATE_UNSPECIFIED}}, []string{"unspecified"}},
 		{"intersection before pagination", &sandrunv1.ListRunnersRequest{RunnerProfileId: firstListProfile, States: []sandrunv1.RunnerState{failed}, PageSize: 1}, []string{"first-failed"}},
 	} {
@@ -802,6 +842,33 @@ func TestListRunnersFilters(t *testing.T) {
 			_, err := client.ListRunners(t.Context(), listTestRequest(&sandrunv1.ListRunnersRequest{OrganizationId: org, States: states, IncludeEnded: includeEnded}))
 			assertInvalidListFilter(t, err, "invalid states: must be a defined RunnerState value")
 		}
+	}
+}
+
+func TestListRunnersRunnerIDOrderAcrossPages(t *testing.T) {
+	t.Parallel()
+	s := New()
+	t.Cleanup(s.Close)
+	org := s.AddOrganization("first").GetOrganizationId()
+	for _, id := range []string{"runner-c", "runner-a", "runner-b"} {
+		s.AddRunner(&sandrunv1.Runner{RunnerId: id, OrganizationId: org, State: sandrunv1.RunnerState_RUNNER_STATE_BUSY})
+	}
+	client := sandrunv1connect.NewWorkServiceClient(http.DefaultClient, s.URL)
+	var ids []string
+	token := ""
+	for range 3 {
+		res, err := client.ListRunners(t.Context(), listTestRequest(&sandrunv1.ListRunnersRequest{OrganizationId: org, PageSize: 1, PageToken: token}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Msg.GetRunners()) != 1 {
+			t.Fatalf("got %d runners on a page, want 1", len(res.Msg.GetRunners()))
+		}
+		ids = append(ids, res.Msg.GetRunners()[0].GetRunnerId())
+		token = res.Msg.GetNextPageToken()
+	}
+	if want := []string{"runner-a", "runner-b", "runner-c"}; !slices.Equal(ids, want) || token != "" {
+		t.Errorf("got IDs %v and next token %q, want IDs %v and no next token", ids, token, want)
 	}
 }
 

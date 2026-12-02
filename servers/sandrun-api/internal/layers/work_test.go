@@ -149,7 +149,7 @@ func TestDispatchDemandAfterOwnSandLinkReplacement(t *testing.T) {
 			ctx := t.Context()
 			fake := ownsandfake.New()
 			factory := &dispatchLinkFactory{Fake: fake}
-			w := newWorkWorldWithProvider(t, devsession.Timing{}, fake, factory)
+			w := newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: factory, GitHub: githubAppOptions(t)})
 			p := devProfileProto("demand", 0, 0)
 			p.WorkloadKind = tc.kind
 			if tc.pool != "" {
@@ -266,7 +266,8 @@ func TestDispatchDemandAfterProfileUpdate(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/update=%t", tc.name, update), func(t *testing.T) {
 				timing := testenv.FastWorkTiming()
 				timing.CreateTimeout = 15 * time.Second
-				w := newWorkWorldWithTiming(t, devsession.Timing{}, &timing)
+				fake := ownsandfake.New()
+				w := newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: fake, WorkTiming: &timing, GitHub: githubAppOptions(t)})
 				w.env.StopBackground()
 				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 				defer cancel()

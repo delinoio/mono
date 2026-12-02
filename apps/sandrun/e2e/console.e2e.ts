@@ -2313,6 +2313,64 @@ describe("setup after a GitHub scan fails to refresh", () => {
   }
 });
 
+describe("requests", () => {
+  test("reflects explicit states in Show ended requests", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${ACME}/requests`);
+
+    const state = screen.getByRole("combobox", "State");
+    const showEnded = screen.getByRole("checkbox", "Show ended requests");
+    const requests = screen.getByRole("table", "Requests");
+    const running = requests.getByRole("cell", "Running", { exact: true });
+    const ended = requests.getByRole("cell", "Ended", { exact: true });
+
+    await expect(showEnded).toBeEnabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "false");
+    await expect(running).toBeVisible();
+    await expect(ended).toBeHidden();
+
+    await state.tap();
+    await screen.getByRole("option", "Ended", { exact: true }).tap();
+    await expect(showEnded).toBeDisabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "true");
+    await expect(ended).toBeVisible();
+    await expect(running).toBeHidden();
+    await app.screenshot("requests-filter-ended");
+
+    await state.tap();
+    await screen.getByRole("option", "Running", { exact: true }).tap();
+    await expect(showEnded).toBeDisabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "false");
+    await expect(running).toBeVisible();
+    await expect(ended).toBeHidden();
+    await app.screenshot("requests-filter-running");
+
+    await state.tap();
+    await screen.getByRole("option", "All states", { exact: true }).tap();
+    await expect(showEnded).toBeEnabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "false");
+    await showEnded.tap();
+    await expect(ended).toBeVisible();
+
+    await state.tap();
+    await screen.getByRole("option", "Running", { exact: true }).tap();
+    await expect(showEnded).toHaveAttribute("aria-checked", "false");
+    await expect(ended).toBeHidden();
+
+    await state.tap();
+    await screen.getByRole("option", "All states", { exact: true }).tap();
+    await expect(showEnded).toBeEnabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "true");
+    await expect(running).toBeVisible();
+    await expect(ended).toBeVisible();
+    await app.screenshot("requests-filter-all-states");
+  });
+});
+
 describe("runners", () => {
   test("reflects explicit states in Show ended runners", async ({
     app,
@@ -6061,7 +6119,7 @@ describe("runner profiles", () => {
     ).toHaveText("sandrun-linux-build-retry");
     await expect(
       screen.getByRole("listitem").filter({ hasText: "linux-build-retry ·" }),
-    ).toContainText("4 vCPU · 12288 MiB · 64 GiB");
+    ).toContainText("4 vCPU · 12,288 MiB · 64 GiB");
   });
 
   test("validates whole milliseconds on click and Enter", async ({
@@ -6326,7 +6384,7 @@ describe("runner profiles", () => {
       await expect(dialog).toBeHidden();
       await expect(row).toContainText(
         creating
-          ? "1024 vCPU · 16777216 MiB · 1048576 GiB"
+          ? "1,024 vCPU · 16,777,216 MiB · 1,048,576 GiB"
           : "1 vCPU · 1 MiB · 1 GiB",
       );
       await expect(await profileSaveAttempts(browser)).toEqual(

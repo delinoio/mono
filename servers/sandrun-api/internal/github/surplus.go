@@ -142,9 +142,25 @@ func (l *Layer) processSurplusCheck(ctx context.Context, check surplusCheck) {
 	// instead of stalling every pool behind this one.
 	ackCtx, ackCancel := context.WithTimeout(ctx, l.timing.SurplusAckTimeout)
 	defer ackCancel()
-	if _, err := conn.Exec(ackCtx, query, args...); err != nil {
+	if err := l.acknowledgeSurplus(ackCtx, conn, query, args); err != nil {
 		l.logSurplusError(ctx, check, "github_surplus_update_failed", "", err)
 	}
+}
+
+// acknowledgeSurplus runs the generation-checked statement on the claim
+// session. A timed-out or terminated check closes that session, and the
+// statement would then fail and leave the check first in line for every later
+// batch. The statement needs no advisory lock, so a closed session falls back
+// to the pool; the generation predicate still protects a newer check.
+func (l *Layer) acknowledgeSurplus(ctx context.Context, conn *pgx.Conn, query string, args []any) error {
+	if !conn.IsClosed() {
+		_, err := conn.Exec(ctx, query, args...)
+		if err == nil || !conn.IsClosed() {
+			return err
+		}
+	}
+	_, err := l.svc.DB.Pool.Exec(ctx, query, args...)
+	return err
 }
 
 func (l *Layer) logSurplusError(ctx context.Context, check surplusCheck, event, runnerID string, err error) {
@@ -231,8 +247,11 @@ var surplusIdleStates = []int16{
 }
 
 // surplusCapacity locks the eligible idle runners in ID order and measures
-// capacity against all queued demand. The caller holds the pool lock until
-// it commits any claim, so matching insertion cannot change that decision.
+// capacity against all queued demand. A runner that GitHub refused to remove
+// during this pass took a job, so it is not spare capacity: leave it locked
+// but out of the count so it cannot justify removing another runner. The
+// caller holds the pool lock until it commits any claim, so matching
+// insertion cannot change that decision.
 func surplusCapacity(ctx context.Context, tx pgx.Tx, inst *Installation, p *profile.Profile, refused []string) (candidate string, spare int, err error) {
 	err = tx.QueryRow(ctx, `WITH idle AS MATERIALIZED (
 		SELECT r.runner_id, r.create_time FROM runners r LEFT JOIN github_runners g USING (runner_id)
@@ -244,7 +263,7 @@ func surplusCapacity(ctx context.Context, tx pgx.Tx, inst *Installation, p *prof
 	)
 	SELECT COALESCE((SELECT runner_id::text FROM idle WHERE runner_id::text <> ALL($6)
 		ORDER BY create_time DESC, runner_id DESC LIMIT 1), ''),
-		(SELECT count(*) FROM idle) - (SELECT count(*) FROM requests
+		(SELECT count(*) FROM idle WHERE runner_id::text <> ALL($6)) - (SELECT count(*) FROM requests
 			WHERE organization_id = $1 AND runner_profile_id = $2 AND pool_key = $3 AND state = $7)`,
 		inst.OrganizationID, p.ID, inst.PoolKey(), surplusIdleStates, p.GitHubLabel(), refused,
 		int16(sandrunv1.RequestState_REQUEST_STATE_QUEUED)).Scan(&candidate, &spare)

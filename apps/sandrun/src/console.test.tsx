@@ -4445,6 +4445,77 @@ describe("runner profiles", () => {
     }
   });
 
+  test("refreshes cached Dev Sessions lists of the organization after renaming a profile", async () => {
+    const transport = createMockTransport();
+    const otherTransport = createMockTransport();
+    const organizationId = MOCK_IDS.acme;
+    // An infinite freshness window keeps every revisited list cached unless the
+    // rename invalidates it.
+    const queryClient = renderConsole(`/orgs/${organizationId}/dev-sessions`, {
+      transport,
+      staleTime: Infinity,
+    });
+    const showEnded = () =>
+      screen.getByRole("checkbox", { name: "Show ended dev sessions" });
+    const sessionRow = async (label: string) =>
+      within(await screen.findByRole("row", { name: new RegExp(label) }));
+    // A revisited list renders its cached rows until the refetch settles.
+    const profileCell = (label: string, profile: string) =>
+      waitFor(async () =>
+        expect(
+          (await sessionRow(label)).getByRole("cell", { name: profile }),
+        ).toBeTruthy(),
+      );
+
+    // Load the default list and the list that includes ended sessions.
+    await profileCell("msvc build", "windows-dev");
+    await click(showEnded());
+    await profileCell("compiler check", "windows-dev");
+    await click(showEnded());
+    await profileCell("msvc build", "windows-dev");
+
+    const schema = DevSessionService.method.listDevSessions;
+    const input = { pageSize: PAGE_SIZE, pageToken: "" };
+    const retainedData = {
+      pages: [create(schema.output)],
+      pageParams: [""],
+    };
+    const retainedKeys = [
+      createConnectQueryKey({
+        schema,
+        transport,
+        cardinality: "infinite",
+        input: { ...input, organizationId: MOCK_IDS.northwind },
+      }),
+      createConnectQueryKey({
+        schema,
+        transport: otherTransport,
+        cardinality: "infinite",
+        input: { ...input, organizationId },
+      }),
+    ];
+    for (const key of retainedKeys) queryClient.setQueryData(key, retainedData);
+
+    await click(screen.getByRole("link", { name: "Runner profiles" }));
+    const dialog = await editProfile("windows-dev");
+    await type(
+      within(dialog).getByRole("textbox", { name: "Name" }),
+      "windows-dev-renamed",
+    );
+    await click(within(dialog).getByRole("button", { name: "Save changes" }));
+    await screen.findByText(/^windows-dev-renamed · /);
+
+    for (const key of retainedKeys) {
+      expect(queryClient.getQueryData(key)).toBe(retainedData);
+      expect(queryClient.getQueryState(key)?.isInvalidated).toBe(false);
+    }
+    await click(screen.getByRole("link", { name: "Dev sessions" }));
+    await profileCell("msvc build", "windows-dev-renamed");
+    await click(showEnded());
+    await profileCell("compiler check", "windows-dev-renamed");
+    await profileCell("msvc build", "windows-dev-renamed");
+  });
+
   const missingIntegration =
     "You cannot save this profile because its agent integration is missing.";
 
@@ -5220,6 +5291,58 @@ describe("runner profiles", () => {
     expect(row.textContent).toContain("queue wait at most 300 ms");
   });
 
+  test("formats profile resource counts with the selected language", async () => {
+    const mock = createMockTransport();
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        const response = await mock.unary(method, ...args);
+        if (
+          method.name === RunnerProfileService.method.listRunnerProfiles.name
+        ) {
+          const message = response.message as ListRunnerProfilesResponse;
+          message.profiles = message.profiles.map((profile) =>
+            profile.runnerProfileId === MOCK_IDS.linuxProfile
+              ? {
+                  ...profile,
+                  warmCount: 1234,
+                  resources: {
+                    ...profile.resources!,
+                    vcpuCount: 1024,
+                    // Beyond Number.MAX_SAFE_INTEGER (9007199254740991).
+                    memoryMib: 9007199254740993n,
+                    diskGib: 4096n,
+                  },
+                }
+              : profile,
+          );
+        }
+        return response;
+      },
+    };
+    // loadInitialLanguage sets the document language. Later tests that type
+    // decimal values into number inputs expect the default one.
+    const documentLang = document.documentElement.lang;
+    const initial = await loadInitialLanguage(["de-DE"]);
+    try {
+      renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+        transport,
+        i18n: { initial, onState: () => {} },
+      });
+
+      const row = (
+        await screen.findByText("linux-build · GitHub-Job · Linux")
+      ).closest("li")!;
+      const summary = row.querySelector(".muted")!.textContent!;
+      expect(summary).toContain("1.024 vCPU");
+      expect(summary).toContain("9.007.199.254.740.993 MiB");
+      expect(summary).toContain("4.096 GiB");
+      expect(summary).toContain("1.234 vorgewärmt");
+    } finally {
+      document.documentElement.lang = documentLang;
+    }
+  });
+
   test("aborts a held runner profile continuation and restarts from the first page on refresh", async () => {
     const { transport, state } = completeListFixture(createMockTransport());
     const client = renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
@@ -5543,7 +5666,7 @@ describe("runner profiles", () => {
 
     const label = await screen.findByLabelText("runs-on label of linux-build");
     const row = within(label.closest("li")!);
-    expect(row.getByText(/2 vCPU · 4096 MiB · 32 GiB/)).toBeTruthy();
+    expect(row.getByText(/2 vCPU · 4,096 MiB · 32 GiB/)).toBeTruthy();
     await click(row.getByRole("button", { name: "Edit" }));
     const dialog = await screen.findByRole("dialog", {
       name: "Edit linux-build",
@@ -7000,6 +7123,68 @@ describe("work", () => {
       name: "Requests",
     });
     expect(requestIds(updatedTable)).toEqual([...active, MOCK_IDS.endedJob]);
+  });
+
+  test("reflects the selected state in Show ended requests", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/requests`);
+    await screen.findByRole("table", { name: "Requests" });
+    const showEnded = () =>
+      screen.getByRole<HTMLInputElement>("checkbox", {
+        name: "Show ended requests",
+      });
+    const requestIds = async () =>
+      within(await screen.findByRole("table", { name: "Requests" }))
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => row.querySelector("code")?.title);
+    const chooseState = async (name: string) => {
+      await click(screen.getByRole("combobox", { name: "State" }));
+      await click(await screen.findByRole("option", { name }));
+    };
+    const expectHistory = (checked: boolean, disabled: boolean) =>
+      waitFor(() => {
+        expect(showEnded().getAttribute("aria-checked")).toBe(String(checked));
+        expect(
+          showEnded().disabled || showEnded().ariaDisabled === "true",
+        ).toBe(disabled);
+      });
+
+    expect(showEnded().getAttribute("aria-checked")).toBe("false");
+
+    // An ended state is checked and disabled; All states restores the
+    // unchecked preference.
+    await chooseState("Ended");
+    await expectHistory(true, true);
+    await waitFor(async () =>
+      expect(await requestIds()).toEqual([MOCK_IDS.endedJob]),
+    );
+    await chooseState("All states");
+    await expectHistory(false, false);
+    await waitFor(async () =>
+      expect(await requestIds()).not.toContain(MOCK_IDS.endedJob),
+    );
+
+    // An active state is unchecked and disabled; All states restores the
+    // checked preference.
+    await click(showEnded());
+    await expectHistory(true, false);
+    await chooseState("Running");
+    await expectHistory(false, true);
+    await waitFor(async () =>
+      expect(await requestIds()).toEqual([MOCK_IDS.runningJob]),
+    );
+    await chooseState("All states");
+    await expectHistory(true, false);
+    await waitFor(async () =>
+      expect(await requestIds()).toEqual(
+        expect.arrayContaining([MOCK_IDS.runningJob, MOCK_IDS.endedJob]),
+      ),
+    );
+
+    // A terminal state without rows still shows the checked, disabled box.
+    await chooseState("Failed");
+    await expectHistory(true, true);
+    expect(await screen.findByText("No requests match")).toBeTruthy();
   });
 
   test("pages active requests before ended requests in descending end time", async () => {

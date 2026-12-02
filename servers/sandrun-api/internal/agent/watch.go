@@ -363,17 +363,18 @@ func (h *Hub) poll(ctx context.Context) {
 			reqs[hc.claim.RequestID] = hc.req
 		}
 		// A failed check of some claims does not discard the claims that the
-		// vendor confirmed: CheckStarted returns both.
-		taken, err := v.CheckStarted(ctx, in, claims)
-		if err != nil && ctx.Err() == nil {
-			h.log.WarnContext(ctx, "agent_session_check_failed", slog.String("organization_id", in.OrganizationID), slog.String("agent_integration_id", in.ID), slog.Any("error", err))
-		}
-		for _, reqID := range taken {
+		// vendor confirmed: CheckStarted reports each confirmation as it is made.
+		// Each confirmation marks its runner BUSY at once, so a stalled or
+		// failed lookup of a later claim leaves the earlier transition intact.
+		err = v.CheckStarted(ctx, in, claims, func(reqID string) {
 			if req := reqs[reqID]; req != nil {
 				if err := h.markBusy(ctx, req); err != nil {
 					h.log.WarnContext(ctx, "runner_update_failed", slog.String("request_id", reqID), slog.Any("error", err))
 				}
 			}
+		})
+		if err != nil && ctx.Err() == nil {
+			h.log.WarnContext(ctx, "agent_session_check_failed", slog.String("organization_id", in.OrganizationID), slog.String("agent_integration_id", in.ID), slog.Any("error", err))
 		}
 	}
 }

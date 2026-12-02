@@ -273,7 +273,13 @@ func (v *Vendor) watchQueue(ctx context.Context, w *agent.Watch, c *vendorhttp.C
 			w.Logger.WarnContext(ctx, "vendor_event_invalid", slog.String("event", e.Name))
 			return nil
 		}
-		v.handle(ctx, w, c, outpost, ev.Type, &ev.Object)
+		// Bound the inline handler by the rotation deadline: Stream returns only
+		// after this callback does, so a handler on the parent context could
+		// hold an admission past the documented rotation. A canceled admission
+		// leaves its pending-claim marker, which the next list's admission
+		// reconciliation and ReconcileQueuedClaims resolve without losing or
+		// duplicating the claim.
+		v.handle(streamCtx, w, c, outpost, ev.Type, &ev.Object)
 		return nil
 	})
 	switch {
@@ -423,12 +429,11 @@ func (v *Vendor) ObserveAdmission(ctx context.Context, in integration.Integratio
 
 // CheckStarted reads the claims' queue entries: an entry that SandRun's
 // acceptor ID holds and whose session runs means that the worker took it.
-func (v *Vendor) CheckStarted(ctx context.Context, in integration.Integration, claims []*agent.Claim) ([]string, error) {
+func (v *Vendor) CheckStarted(ctx context.Context, in integration.Integration, claims []*agent.Claim, onStarted func(string)) error {
 	c, err := v.api(ctx, in)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var out []string
 	var errs []error
 	for _, cl := range claims {
 		e, err := v.entry(ctx, c, cl.VendorRequestID)
@@ -437,10 +442,10 @@ func (v *Vendor) CheckStarted(ctx context.Context, in integration.Integration, c
 			continue
 		}
 		if e.Status.AcceptorID == cl.WorkerID && e.Status.SessionStatus == "running" {
-			out = append(out, cl.RequestID)
+			onStarted(cl.RequestID)
 		}
 	}
-	return out, errors.Join(errs...)
+	return errors.Join(errs...)
 }
 
 // operatorMessage is the banner that SandRun shows in a session that it gave

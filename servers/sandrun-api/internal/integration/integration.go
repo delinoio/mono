@@ -336,17 +336,14 @@ func (st *Store) Reencrypt(ctx context.Context, ring *secrets.Keyring) (int64, e
 		cred   int16
 		sealed secrets.Sealed
 	}
-	var todo []row
-	for rows.Next() {
+	todo, err := pgx.CollectRows(rows, func(rr pgx.CollectableRow) (row, error) {
 		var r row
-		if err := rows.Scan(&r.id, &r.cred, &r.sealed.KeyID, &r.sealed.Ciphertext); err != nil {
-			rows.Close()
-			return 0, err
+		if err := rr.Scan(&r.id, &r.cred, &r.sealed.KeyID, &r.sealed.Ciphertext); err != nil {
+			return row{}, err
 		}
-		todo = append(todo, r)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+		return r, nil
+	})
+	if err != nil {
 		return 0, err
 	}
 	var n int64

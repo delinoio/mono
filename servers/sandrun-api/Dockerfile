@@ -54,6 +54,9 @@ RUN base="https://downloads.claude.ai/claude-code-releases/${CLAUDE_VERSION}"; \
 
 FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
 LABEL io.delino.sandrun.ownsand-removal="rollback-guard-v1"
+# The build recovers a pending Cursor program start on lease handoff. The VPS
+# rollback rejects a target without this label (see scripts/ci/vps-deploy.sh).
+LABEL io.delino.sandrun.cursor-start="reservation-v1"
 COPY dist/sandrun-api /usr/local/bin/sandrun-api
 COPY --from=claude /claude/claude /usr/local/bin/claude
 # FSL-1.1-ALv2 terms and copyright notice (servers/LICENSE).

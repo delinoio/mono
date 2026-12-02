@@ -57,6 +57,8 @@ async function start() {
                 return Code.Unauthenticated;
             }
           },
+          repeatOrganizationsToken: () =>
+            mockSetting("sandcrew.mock-repeat-organizations-token") === "true",
           failWatchSessions: () => {
             switch (mockSetting("sandcrew.mock-watch-sessions-error")) {
               case "not_found":
