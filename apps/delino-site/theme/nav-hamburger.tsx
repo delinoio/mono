@@ -19,6 +19,9 @@ import "@rspress/core/dist/theme/components/NavHamburger/index.css";
 import "@rspress/core/dist/theme/components/HoverGroup/index.css";
 import "./compact-nav.css";
 
+// Keep these bounds equal to the medium range in `compact-nav.css`.
+const MEDIUM_NAV_QUERY = "(768px < width <= 1280px)";
+
 // These paths use the pinned Rspress 2.1.3 exports. Remove the site override
 // when upstream puts the medium popup after its trigger in keyboard order.
 export function NavHamburger(props: ComponentProps<typeof BaseNavHamburger>) {
@@ -84,6 +87,19 @@ function MediumNav({ label }: { label: string }) {
   const disclosure = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+
+  // The popup is hidden by CSS outside the medium range, so a state that
+  // stays open there would reappear expanded when the range returns. Reset it
+  // on leaving the range. An in-range resize does not fire a change event.
+  useEffect(() => {
+    const range = window.matchMedia(MEDIUM_NAV_QUERY);
+    function closeOutsideRange() {
+      if (!range.matches) setOpen(false);
+    }
+    closeOutsideRange();
+    range.addEventListener("change", closeOutsideRange);
+    return () => range.removeEventListener("change", closeOutsideRange);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
