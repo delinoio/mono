@@ -555,7 +555,18 @@ func TestCreateSnapshotSendFailCompensation(t *testing.T) {
 				testenv.Eventually(t, "snapshot FAILED", func() bool {
 					return snapshotStateOf(t, c, org.ID, snapID) == ownsandv1.SnapshotState_SNAPSHOT_STATE_FAILED
 				})
-				waitLog(t, env, `"msg":"snapshot_create_send_failed"`)
+				// The test cancels the request as soon as the CREATING row is
+				// visible, which can be before the handler reads the reply to
+				// its COMMIT. A cancellation that wins that race makes the
+				// commit outcome unknown, and the handler settles the record
+				// through recoverSnapshotCreateCommit
+				// (snapshot_create_commit_failed) instead of the send failure
+				// path (snapshot_create_send_failed). Both run the same retried
+				// transition, so either log ends the compensation.
+				testenv.Eventually(t, "log of the snapshot create compensation", func() bool {
+					logs := env.Logs.String()
+					return strings.Contains(logs, `"msg":"snapshot_create_send_failed"`) || strings.Contains(logs, `"msg":"snapshot_create_commit_failed"`)
+				})
 				logs := env.Logs.String()
 				for _, want := range []string{`"msg":"snapshot_create_fail_transition_retry"`, `"attempts":3`} {
 					if !strings.Contains(logs, want) {

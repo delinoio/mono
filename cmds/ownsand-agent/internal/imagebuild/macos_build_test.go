@@ -202,6 +202,121 @@ func TestFinishMacOSImageSkipsFirstBootWhenCanceled(t *testing.T) {
 	}
 }
 
+// TestFinishMacOSImageAfterCancelDuringDiskCleanup covers the handoff from
+// disk provisioning to first boot: the Data volume unmount and the detach run
+// on independent cleanup contexts and can succeed after the build ended, so
+// the first boot must still be skipped.
+func TestFinishMacOSImageAfterCancelDuringDiskCleanup(t *testing.T) {
+	const data = "disk5s1"
+	for _, tc := range []struct {
+		name         string
+		cancelIn     string // "unmount", "detach" or "provision"
+		deadline     bool
+		unmountErr   error
+		installed    bool
+		wantErr      error
+		wantUnmount  bool
+		wantBootSkip bool
+	}{
+		{name: "canceled in unmount, no installed image", cancelIn: "unmount", wantErr: context.Canceled},
+		{name: "canceled in detach, installed image kept", cancelIn: "detach", installed: true, wantErr: context.Canceled},
+		{name: "deadline in unmount", cancelIn: "unmount", deadline: true, wantErr: context.DeadlineExceeded},
+		{name: "deadline in detach, installed image kept", cancelIn: "detach", deadline: true, installed: true, wantErr: context.DeadlineExceeded},
+		{name: "unmount error wins over cancellation", cancelIn: "unmount", unmountErr: errors.New("unmount failed"), wantErr: errors.New("unmount failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), images.MacOSDir)
+			if tc.installed {
+				writeMacOSFixture(t, dir, "previous")
+				if err := images.WriteMetadata(dir, images.Metadata{GuestOS: ownsandv1.GuestOs_GUEST_OS_MACOS, GuestVersion: "previous"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mnt := filepath.Join(t.TempDir(), "mnt")
+			synctest.Test(t, func(t *testing.T) {
+				var ctx context.Context
+				var cancel context.CancelFunc
+				if tc.deadline {
+					ctx, cancel = context.WithTimeout(context.Background(), time.Minute)
+				} else {
+					ctx, cancel = context.WithCancel(context.Background())
+				}
+				defer cancel()
+				end := func() {
+					if tc.deadline {
+						// Sleep past the deadline; the fake clock makes this instant.
+						time.Sleep(2 * time.Minute)
+					} else {
+						cancel()
+					}
+				}
+				f := &fakeHdiutil{attachOut: attachPlist}
+				var order []string
+				run := func(toolCtx context.Context, name string, args ...string) ([]byte, error) {
+					if name == hdiutilPath {
+						if args[0] == "detach" {
+							order = append(order, "detach")
+							if _, ok := toolCtx.Deadline(); !ok || toolCtx.Err() != nil {
+								t.Errorf("detach context = %v, want a live bounded context", toolCtx.Err())
+							}
+							if tc.cancelIn == "detach" {
+								end()
+							}
+						}
+						return f.run(toolCtx, name, args...)
+					}
+					if args[0] == "unmount" {
+						order = append(order, "unmount")
+						if _, ok := toolCtx.Deadline(); !ok || toolCtx.Err() != nil {
+							t.Errorf("unmount context = %v, want a live bounded context", toolCtx.Err())
+						}
+						if tc.cancelIn == "unmount" {
+							end()
+						}
+						return nil, tc.unmountErr
+					}
+					return nil, nil
+				}
+				// Provisioning itself succeeds; only the cleanup crosses the end of the build.
+				err := withAttachedDisk(ctx, run, "/build/disk.img", discardLogger(), func(string) error {
+					return withMountedDataVolume(ctx, run, data, mnt, func() error { return nil })
+				})
+				if tc.unmountErr == nil && err != nil {
+					t.Fatalf("disk cleanup error = %v, want nil after successful cleanup commands", err)
+				}
+				if tc.unmountErr != nil && (err == nil || !strings.Contains(err.Error(), tc.unmountErr.Error())) {
+					t.Fatalf("disk cleanup error = %v, want the unmount error", err)
+				}
+				if got := strings.Join(order, ","); got != "unmount,detach" {
+					t.Errorf("cleanup order = %q, want unmount,detach", got)
+				}
+				bootCalls := 0
+				if err == nil {
+					err = finishMacOSImage(ctx, dir, images.Metadata{GuestOS: ownsandv1.GuestOs_GUEST_OS_MACOS}, "", os.Remove, func() (string, error) {
+						bootCalls++
+						return "helper", nil
+					})
+				}
+				if tc.unmountErr != nil {
+					if err == nil || !strings.Contains(err.Error(), tc.unmountErr.Error()) {
+						t.Fatalf("error = %v, want the unmount error", err)
+					}
+				} else if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("error = %v, want %v", err, tc.wantErr)
+				}
+				if bootCalls != 0 {
+					t.Errorf("first boot calls = %d, want 0", bootCalls)
+				}
+			})
+			if tc.installed {
+				assertMacOSFixture(t, dir, "previous", "previous")
+			} else if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("installed path after canceled build = %v, want os.ErrNotExist", err)
+			}
+		})
+	}
+}
+
 func TestMacOSRestoreDownloadCleanup(t *testing.T) {
 	t.Parallel()
 	errUnlink := errors.New("injected unlink failure")

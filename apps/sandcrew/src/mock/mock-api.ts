@@ -238,11 +238,20 @@ interface MockTurn {
   ended?: true;
   permission?: PermissionRequest;
   /**
-   * The option of the first accepted answer to `permission`. A later
-   * different answer fails as if the request were no longer pending, even
-   * while the first answer still waits in the input queue.
+   * The option of the first accepted answer to `permission`. An answer under
+   * another client message ID fails as if the request were no longer
+   * pending, even while the first answer still waits in the input queue. A
+   * replay of the accepted ID returns the first result instead.
    */
   answeredOptionId?: string;
+  /**
+   * Workaround for the seeded active session: its pending permission request
+   * has no running agent work behind it, and existing browser fixtures send a
+   * prompt to it directly. A prompt replaces this turn instead of queueing
+   * behind it, and the request stays answerable. Scope: the seeded turn only.
+   * Remove once those fixtures answer the seeded request before they send.
+   */
+  replaceableByPrompt?: true;
 }
 
 /** Why the bridge cannot take accepted inputs yet. */
@@ -251,6 +260,12 @@ enum InputHold {
   STARTUP = "startup",
   /** The session is resuming from a pause. */
   RESUME = "resume",
+}
+
+interface PendingInput {
+  run: () => void | Promise<void>;
+  /** The input is a prompt, which starts a turn when it is delivered. */
+  startsTurn: boolean;
 }
 
 interface SessionRecord {
@@ -263,7 +278,12 @@ interface SessionRecord {
   /** While set, accepted inputs wait in `pendingInputs`. */
   inputHold?: InputHold;
   /** Accepted inputs in acceptance order, each delivered once the hold ends. */
-  pendingInputs: Array<() => void | Promise<void>>;
+  pendingInputs: PendingInput[];
+  /**
+   * Prompts delivered while a turn is active, in acceptance order. The bridge
+   * runs one turn at a time, so each starts when the turn before it ends.
+   */
+  pendingPrompts: string[];
 }
 
 type Listener<T> = (value: T) => void;
@@ -694,6 +714,7 @@ export function createMockTransport(
       acceptedInputs: new Map(),
       permissionTurns: new Map(),
       pendingInputs: [],
+      pendingPrompts: [],
     };
     sessions.set(record.session.sessionId, record);
     for (const event of events) append(record, event);
@@ -1023,7 +1044,10 @@ export function createMockTransport(
     ],
   );
 
-  const seededTurn = { permission: seededPermission };
+  const seededTurn: MockTurn = {
+    permission: seededPermission,
+    replaceableByPrompt: true,
+  };
   activeSession.activeTurn = seededTurn;
   activeSession.permissionTurns.set(
     seededPermission.permissionRequestId,
@@ -1359,11 +1383,42 @@ export function createMockTransport(
     }
     append(record, { case: "turnEnded", value: { stopReason } });
     if (!isCurrent) return;
+    // A queued prompt starts at once, so the session never reports idle
+    // between the two turns.
+    if (startNextPrompt(record) || record.pendingInputs[0]?.startsTurn) return;
     append(record, {
       case: "sessionState",
       value: { state: AgentActivity.IDLE },
     });
     setState(record, SessionState.WAITING_FOR_INPUT);
+  };
+
+  /** Starts the oldest queued prompt. Returns false when none can start. */
+  const startNextPrompt = (record: SessionRecord): boolean => {
+    if (
+      record.pendingPrompts.length === 0 ||
+      (record.activeTurn !== undefined &&
+        !record.activeTurn.replaceableByPrompt)
+    ) {
+      return false;
+    }
+    if (!isLiveSession(record) || record.session.state === SessionState.ENDED) {
+      record.pendingPrompts.length = 0;
+      return false;
+    }
+    const prompt = record.pendingPrompts.shift()!;
+    void runTurn(record, startTurn(record), prompt);
+    return true;
+  };
+
+  /**
+   * Delivers a prompt. While a turn is active the prompt waits for the end of
+   * that turn, which includes a turn that waits for a permission answer or
+   * for CancelTurn.
+   */
+  const deliverPrompt = (record: SessionRecord, prompt: string) => {
+    record.pendingPrompts.push(prompt);
+    startNextPrompt(record);
   };
 
   const finishTurn = async (record: SessionRecord, turn: MockTurn) => {
@@ -1441,7 +1496,7 @@ export function createMockTransport(
       ) {
         break;
       }
-      await record.pendingInputs.shift()!();
+      await record.pendingInputs.shift()!.run();
     }
     releaseInputs(record);
   };
@@ -1478,11 +1533,12 @@ export function createMockTransport(
   const submitInput = (
     record: SessionRecord,
     run: () => void | Promise<void>,
+    startsTurn = false,
   ) => {
     if (record.inputHold !== undefined) {
-      record.pendingInputs.push(run);
+      record.pendingInputs.push({ run, startsTurn });
     } else if (isPaused(record)) {
-      record.pendingInputs.push(run);
+      record.pendingInputs.push({ run, startsTurn });
       void resume(record);
     } else {
       void run();
@@ -2240,9 +2296,7 @@ export function createMockTransport(
           requireNotEnded(record);
           // The turn starts at delivery, so a turn that runs later does not
           // replace the active turn of one that is still waiting.
-          submitInput(record, () =>
-            runTurn(record, startTurn(record), req.text),
-          );
+          submitInput(record, () => deliverPrompt(record, req.text), true);
         });
         if (options.dropSendMessageResponse?.()) {
           throw new ConnectError("send response was lost", Code.Unavailable);
@@ -2281,7 +2335,7 @@ export function createMockTransport(
       },
       async answerPermission(req, { signal }) {
         await respond();
-        const record = ownSession(req.organizationId, req.sessionId);
+        ownSession(req.organizationId, req.sessionId);
         const fixture = options.chatActionFixture?.();
         if (fixture === ChatActionFixture.HoldPermissionDenied) {
           await waitForActionRelease(signal);
@@ -2290,42 +2344,40 @@ export function createMockTransport(
         if (fixture === ChatActionFixture.PermissionExpired) {
           throw new ConnectError("expired", Code.Unauthenticated);
         }
-        requireNotEnded(record);
-        const turn = record.permissionTurns.get(req.permissionRequestId);
-        if (turn?.permission === undefined) {
-          throw new ConnectError(
-            "the permission request is not pending",
-            Code.FailedPrecondition,
-          );
-        }
-        if (
-          !turn.permission.options.some(
-            ({ optionId }) => optionId === req.optionId,
-          )
-        ) {
-          throw new ConnectError(
-            "the option was not offered for this permission request",
-            Code.InvalidArgument,
-          );
-        }
-        if (turn.answeredOptionId !== undefined) {
-          // The first accepted answer decides, even while it waits for the
-          // resume. Repeating that option is a retry.
-          if (turn.answeredOptionId !== req.optionId) {
+        const response = acceptInput(req, (accepting) => {
+          requireNotEnded(accepting);
+          const turn = accepting.permissionTurns.get(req.permissionRequestId);
+          // A request that is settled or already holds an accepted answer
+          // under another client message ID is not pending. A replay of the
+          // accepted ID never reaches this check: acceptInput returns the
+          // first result.
+          if (
+            turn?.permission === undefined ||
+            turn.answeredOptionId !== undefined
+          ) {
             throw new ConnectError(
               "the permission request is not pending",
               Code.FailedPrecondition,
             );
           }
-        } else {
+          if (
+            !turn.permission.options.some(
+              ({ optionId }) => optionId === req.optionId,
+            )
+          ) {
+            throw new ConnectError(
+              "the option was not offered for this permission request",
+              Code.InvalidArgument,
+            );
+          }
           turn.answeredOptionId = req.optionId;
-          submitInput(record, () =>
-            finishPermission(record, turn, req.optionId, false),
+          submitInput(accepting, () =>
+            finishPermission(accepting, turn, req.optionId, false),
           );
-        }
+        });
         return fixture === ChatActionFixture.PermissionWithoutSession
           ? {}
-          : { session: record.session };
+          : response;
       },
       async cancelTurn(req) {
         await respond();
