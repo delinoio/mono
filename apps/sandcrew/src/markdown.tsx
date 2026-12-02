@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createContext, useContext, useId, type ComponentProps } from "react";
+import {
+  createContext,
+  useContext,
+  useId,
+  useMemo,
+  type ComponentProps,
+} from "react";
 import ReactMarkdown, {
   type Components,
   type ExtraProps,
   type UrlTransform,
 } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { useI18n } from "./i18n.ts";
 
 const SAFE_PROTOCOLS: ReadonlySet<string> = new Set([
   "http:",
@@ -104,12 +111,31 @@ const COMPONENTS: Components = {
  */
 export function Markdown({ text }: { text: string }) {
   const footnotePrefix = `sandcrew-footnote-${useId()}-`;
+  const { t } = useI18n();
+  // `t` changes with the selected language, so rendered messages follow it.
+  const remarkRehypeOptions = useMemo(
+    () => ({
+      clobberPrefix: footnotePrefix,
+      footnoteLabel: t("chat.footnotes.label"),
+      // `rereferenceIndex` is 1 for the first reference of a footnote.
+      footnoteBackLabel: (referenceIndex: number, rereferenceIndex: number) =>
+        rereferenceIndex > 1
+          ? t("chat.footnotes.backToRepeatReference", {
+              reference: referenceIndex + 1,
+              occurrence: rereferenceIndex,
+            })
+          : t("chat.footnotes.backToReference", {
+              reference: referenceIndex + 1,
+            }),
+    }),
+    [footnotePrefix, t],
+  );
   return (
     <div className="markdown">
       <FootnoteLabelIdContext.Provider value={`${footnotePrefix}label`}>
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
-          remarkRehypeOptions={{ clobberPrefix: footnotePrefix }}
+          remarkRehypeOptions={remarkRehypeOptions}
           skipHtml
           urlTransform={transformUrl}
           components={COMPONENTS}
