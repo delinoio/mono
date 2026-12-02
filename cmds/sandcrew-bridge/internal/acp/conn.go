@@ -393,26 +393,44 @@ func (c *Conn) dispatch(line []byte, sequence Sequence) {
 		return
 	}
 	hasID := len(m.ID) > 0 && string(m.ID) != "null"
+	if m.Method != "" && (len(m.Result) > 0 || len(m.Error) > 0) {
+		// A request or notification must not carry a response outcome. Reject
+		// the envelope without running any handler. When its ID names an
+		// outstanding call, fail that call too so it does not wait for a reply
+		// that will not come.
+		mixedErr := errors.New("acp: message with both method and response outcome")
+		if hasID {
+			c.resolve(m, sequence, mixedErr)
+		} else {
+			c.handler.HandleMalformed(mixedErr)
+		}
+		return
+	}
 	switch {
 	case m.Method != "" && hasID:
 		c.requests.Go(func() { c.serve(m.message) })
 	case m.Method != "":
 		c.handler.HandleNotification(m.Method, m.Params, sequence)
 	case hasID:
-		c.resolve(m, sequence)
+		c.resolve(m, sequence, nil)
 	default:
 		c.handler.HandleMalformed(errors.New("acp: message without method or id"))
 	}
 }
 
-func (c *Conn) resolve(m incomingMessage, sequence Sequence) {
+// resolve completes the call named by the message ID. A non-nil forcedErr is a
+// protocol error that replaces the outcome the message carries.
+func (c *Conn) resolve(m incomingMessage, sequence Sequence, forcedErr error) {
 	id := string(m.ID)
 	// The bridge sends numeric IDs; accept an agent that echoes them as
 	// strings.
 	if unquoted, err := strconv.Unquote(id); err == nil {
 		id = unquoted
 	}
-	reply, protocolErr := m.outcome(id)
+	reply, protocolErr := response{}, forcedErr
+	if protocolErr == nil {
+		reply, protocolErr = m.outcome(id)
+	}
 	c.mu.Lock()
 	if c.err != nil {
 		// The transport has released all reply waiters. Buffered

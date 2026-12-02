@@ -793,3 +793,101 @@ func TestConcurrentTransportFailuresKeepFirstError(t *testing.T) {
 		}
 	})
 }
+
+func TestConnRejectsEnvelopesMixingMethodAndOutcome(t *testing.T) {
+	t.Parallel()
+	const exchangeTimeout = 5 * time.Second
+	const mixedDiagnostic = "acp: message with both method and response outcome"
+	for _, outcome := range []string{`"result":{}`, `"error":{"code":-32603,"message":"x"}`} {
+		t.Run("outstanding call "+outcome, func(t *testing.T) {
+			t.Parallel()
+			agentOut, connIn := net.Pipe()
+			t.Cleanup(func() { _ = agentOut.Close() })
+			t.Cleanup(func() { _ = connIn.Close() })
+			connOut, agentIn := net.Pipe()
+			t.Cleanup(func() { _ = connOut.Close() })
+			t.Cleanup(func() { _ = agentIn.Close() })
+			handler := &recordingHandler{}
+			conn := NewConn(agentOut, agentIn, handler)
+			t.Cleanup(conn.Close)
+			fromConn := bufio.NewScanner(connOut)
+
+			result := make(chan error, 1)
+			go func() { result <- conn.Call(t.Context(), "session/prompt", nil, nil) }()
+			if err := connOut.SetReadDeadline(time.Now().Add(exchangeTimeout)); err != nil {
+				t.Fatalf("set read deadline: %v", err)
+			}
+			if !fromConn.Scan() {
+				t.Fatalf("no request from the connection: %v", fromConn.Err())
+			}
+			var request map[string]any
+			if err := json.Unmarshal(fromConn.Bytes(), &request); err != nil {
+				t.Fatalf("decode request: %v", err)
+			}
+			line := `{"jsonrpc":"2.0","id":` + jsonText(request["id"]) + `,"method":"fs/read_text_file",` + outcome + `}` + "\n"
+			if err := connIn.SetWriteDeadline(time.Now().Add(exchangeTimeout)); err != nil {
+				t.Fatalf("set write deadline: %v", err)
+			}
+			if _, err := connIn.Write([]byte(line)); err != nil {
+				t.Fatalf("send mixed message: %v", err)
+			}
+			select {
+			case err := <-result:
+				if err == nil || err.Error() != mixedDiagnostic {
+					t.Fatalf("Call error = %v, want %q", err, mixedDiagnostic)
+				}
+			case <-time.After(exchangeTimeout):
+				t.Fatal("timed out waiting for the call to fail")
+			}
+			handler.checkMalformed(t, mixedDiagnostic)
+			// The request handler would have answered with a reply on the wire.
+			if err := connOut.SetReadDeadline(time.Now().Add(50 * time.Millisecond)); err != nil {
+				t.Fatalf("set read deadline: %v", err)
+			}
+			if fromConn.Scan() {
+				t.Fatalf("unexpected message after mixed envelope: %s", fromConn.Text())
+			}
+		})
+	}
+
+	t.Run("without ID", func(t *testing.T) {
+		t.Parallel()
+		agentOut, connIn := net.Pipe()
+		t.Cleanup(func() { _ = agentOut.Close() })
+		t.Cleanup(func() { _ = connIn.Close() })
+		connOut, agentIn := net.Pipe()
+		t.Cleanup(func() { _ = connOut.Close() })
+		t.Cleanup(func() { _ = agentIn.Close() })
+		handler := &recordingHandler{}
+		conn := NewConn(agentOut, agentIn, handler)
+		t.Cleanup(conn.Close)
+		go func() { _, _ = io.Copy(io.Discard, connOut) }()
+
+		write := func(line string) {
+			t.Helper()
+			if err := connIn.SetWriteDeadline(time.Now().Add(exchangeTimeout)); err != nil {
+				t.Fatalf("set write deadline: %v", err)
+			}
+			if _, err := connIn.Write([]byte(line + "\n")); err != nil {
+				t.Fatalf("send message: %v", err)
+			}
+		}
+		write(`{"jsonrpc":"2.0","method":"session/update","result":{}}`)
+		// The valid notification control is delivered after the mixed one.
+		write(`{"jsonrpc":"2.0","method":"session/update","params":{}}`)
+		deadline := time.Now().Add(exchangeTimeout)
+		for {
+			handler.mu.Lock()
+			notifications := len(handler.notifications)
+			handler.mu.Unlock()
+			if notifications == 1 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("timed out waiting for the valid notification")
+			}
+			time.Sleep(time.Millisecond)
+		}
+		handler.checkMalformed(t, mixedDiagnostic)
+	})
+}
