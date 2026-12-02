@@ -28,6 +28,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   statSync,
   rmSync,
   symlinkSync,
@@ -911,7 +912,7 @@ test(
     for (const [files, message] of [
       [
         [{ filename: "src/a.ts" }, { filename: "apps/web/package.json" }],
-        /main changed package manifests since the plan \(apps\/web\/package\.json\)/,
+        /main changed package manifests or Changesets files since the plan \(apps\/web\/package\.json\)/,
       ],
       [[{ filename: "pnpm-lock.yaml" }], /\(pnpm-lock\.yaml\)/],
       [
@@ -922,6 +923,20 @@ test(
           },
         ],
         /\(apps\/web\/package\.json\)/,
+      ],
+      [[{ filename: ".changeset/pre.json" }], /\(\.changeset\/pre\.json\)/],
+      [
+        [{ filename: ".changeset/config.json" }],
+        /\(\.changeset\/config\.json\)/,
+      ],
+      [
+        [
+          {
+            filename: ".changeset/pre.disabled",
+            previous_filename: ".changeset/pre.json",
+          },
+        ],
+        /\(\.changeset\/pre\.json\)/,
       ],
       [
         Array.from({ length: 300 }, (_, i) => ({ filename: `src/${i}.ts` })),
@@ -1702,6 +1717,74 @@ test(
       /main changed package manifests .*pkgs\/b\/package\.json/,
     );
     assert.equal(remoteGit(remote, "tag"), "");
+  },
+);
+
+test("release stops when main changed the prerelease state", { skip }, (t) => {
+  // Add, edit, remove and rename `.changeset/pre.json` between the deployed
+  // revision and the fetched tip. Each case needs its own checkout.
+  const pre = `${JSON.stringify({ mode: "exit", tag: "beta", initialVersions: { a: "0.0.0", b: "0.0.0" }, changesets: [] }, null, 2)}\n`;
+  for (const [name, prepare, change] of [
+    [
+      "add",
+      () => {},
+      (other) => writeFileSync(join(other, ".changeset/pre.json"), pre),
+    ],
+    [
+      "edit",
+      (work) => writeFileSync(join(work, ".changeset/pre.json"), pre),
+      (other) =>
+        writeFileSync(
+          join(other, ".changeset/pre.json"),
+          pre.replace("beta", "rc"),
+        ),
+    ],
+    [
+      "remove",
+      (work) => writeFileSync(join(work, ".changeset/pre.json"), pre),
+      (other) => rmSync(join(other, ".changeset/pre.json")),
+    ],
+    [
+      "rename",
+      (work) => writeFileSync(join(work, ".changeset/pre.json"), pre),
+      (other) =>
+        renameSync(
+          join(other, ".changeset/pre.json"),
+          join(other, ".changeset/pre.disabled"),
+        ),
+    ],
+  ]) {
+    const { dir, remote, work } = releaseFixture(t);
+    prepare(work);
+    const sha = addChangeset(work, "one", { a: "patch" });
+    const other = join(dir, `pre-${name}`);
+    git(dir, "clone", "--quiet", "--branch", "main", remote, other);
+    change(other);
+    commitAll(other, `pre ${name}`);
+    git(other, "push", "--quiet", "origin", "HEAD:refs/heads/main");
+    const result = runRelease(work, sha, [{ name: "a", version: "0.0.1" }]);
+    assert.equal(result.status, 1, name + result.stdout + result.stderr);
+    assert.match(
+      result.stdout,
+      /main changed package manifests or Changesets files .*\.changeset\/pre\.(json|disabled)/,
+      name,
+    );
+    assert.equal(remoteGit(remote, "tag"), "", name);
+  }
+});
+
+test(
+  "release replays the version commit after unrelated changes",
+  { skip },
+  (t) => {
+    // Control for the prerelease state check: a `.changeset` file that is not
+    // `config.json` or `pre.json` does not stop the retry.
+    const { dir, remote, work } = releaseFixture(t);
+    const sha = addChangeset(work, "one", { a: "patch" });
+    moveMain(dir, remote, "moved.txt", "moved\n");
+    const result = runRelease(work, sha, [{ name: "a", version: "0.0.1" }]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(remoteGit(remote, "cat-file", "-t", "a@0.0.1"), "tag");
   },
 );
 

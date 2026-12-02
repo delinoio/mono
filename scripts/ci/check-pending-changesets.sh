@@ -190,15 +190,16 @@ IFS=$'\t' read -r main_sha main_tree_sha <<< "$main_output"
 # code to deploy is no longer on `main`.
 # The same comparison lists the files that changed on `main` since the plan,
 # with both paths of a rename (a manifest renamed away also counts).
-# A changed package manifest, lockfile, workspace file or Changesets config
-# makes the release job refuse to version and tag, so stop before uploading.
+# A changed package manifest, lockfile, workspace file, Changesets config or
+# Changesets prerelease state (`.changeset/pre.json`) makes the release job
+# refuse to version and tag, so stop before uploading.
 # An `ahead` comparison must carry its `files` array: a response that omits
 # it (or has `null` or a non-array) would look like zero changed files and
 # could not prove that no manifest changed. `identical` lists no file, so a
 # missing list is accepted for it.
 status=0
 api "repos/$REPOSITORY/compare/$SHA...$main_sha?per_page=100" \
-  --jq '(if (.files | type) == "array" then .files else [] end) as $files | {status, files_listed: ((.files | type) == "array"), total: ($files | length), manifests: [$files[] | .filename, (.previous_filename // empty) | select(test("(^|/)package\\.json$") or . == "pnpm-lock.yaml" or . == "pnpm-workspace.yaml" or . == ".changeset/config.json")]}' \
+  --jq '(if (.files | type) == "array" then .files else [] end) as $files | {status, files_listed: ((.files | type) == "array"), total: ($files | length), manifests: [$files[] | .filename, (.previous_filename // empty) | select(test("(^|/)package\\.json$") or . == "pnpm-lock.yaml" or . == "pnpm-workspace.yaml" or . == ".changeset/config.json" or . == ".changeset/pre.json")]}' \
   || status=$?
 case "$status" in
   0) ;;
@@ -219,7 +220,7 @@ if [[ "$compare_status" == ahead && "$(jq -r '.files_listed' <<< "$compare")" !=
 fi
 manifests="$(jq -r '.manifests | join(", ")' <<< "$compare")"
 if [[ -n "$manifests" ]]; then
-  stale "main changed package manifests since the plan ($manifests); the release would not version or tag this deployment."
+  stale "main changed package manifests or Changesets files since the plan ($manifests); the release would not version or tag this deployment."
 fi
 # The compare API lists at most 300 changed files; a list that may be
 # truncated cannot prove that no manifest changed.

@@ -132,12 +132,14 @@ for (( attempt = 1; ; attempt++ )); do
   done <<< "$planned_changesets"
   # `changeset version` saw only the manifests of the deployed revision. A
   # manifest or lockfile change on `main` (for example a new exact workspace
-  # dependency on a released package) needs a fresh plan.
+  # dependency on a released package) needs a fresh plan. So does a change of
+  # the Changesets config or prerelease state (`.changeset/pre.json`), which
+  # `changeset version` reads to assemble the versions.
   # `--no-renames` lists both paths of a rename, so a manifest renamed away
   # also counts.
-  changed_manifests="$(git diff --no-renames --name-only "$SHA" "$tip" -- package.json '*/package.json' pnpm-lock.yaml pnpm-workspace.yaml .changeset/config.json)"
+  changed_manifests="$(git diff --no-renames --name-only "$SHA" "$tip" -- package.json '*/package.json' pnpm-lock.yaml pnpm-workspace.yaml .changeset/config.json .changeset/pre.json)"
   if [[ -n "$changed_manifests" ]]; then
-    echo "::error::main changed package manifests during the deployment (${changed_manifests//$'\n'/, }); start a new deployment. The version commit and tags were not pushed."
+    echo "::error::main changed package manifests or Changesets files during the deployment (${changed_manifests//$'\n'/, }); start a new deployment. The version commit and tags were not pushed."
     exit 1
   fi
   echo "::warning::main moved during the deployment; replaying the version commit (attempt $attempt of $max_attempts)."
