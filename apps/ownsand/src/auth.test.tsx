@@ -236,6 +236,71 @@ describe("LogtoCallbackPage", () => {
     expect(navigations).toEqual(["organizations"]);
   });
 
+  test("keeps the page after Back when the sign-in completes late", async () => {
+    storeSignInSession();
+    let release: () => void = () => {};
+    handleSignInCallback = () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    const { navigations } = renderCallback();
+    await settle();
+    // The user leaves the callback with Back while the exchange is held.
+    await act(async () => {
+      window.history.replaceState(null, "", "/orgs/org_1/devices");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    const before = [...navigations];
+    await act(async () => {
+      release();
+    });
+    await settle();
+    expect(window.location.pathname).toBe("/orgs/org_1/devices");
+    expect(navigations).toEqual(before);
+  });
+
+  test("keeps the page after Back for a pending invitation too", async () => {
+    storeSignInSession();
+    pendingInvitation.save("osi_pending");
+    let release: () => void = () => {};
+    handleSignInCallback = () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    const { navigations } = renderCallback();
+    await settle();
+    await act(async () => {
+      window.history.replaceState(null, "", "/orgs/org_1/devices");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    const before = [...navigations];
+    await act(async () => {
+      release();
+    });
+    await settle();
+    expect(window.location.pathname).toBe("/orgs/org_1/devices");
+    expect(navigations).toEqual(before);
+    expect(pendingInvitation.read()).toBe("osi_pending");
+  });
+
+  test("goes to the invitation after a held sign-in completes on the callback", async () => {
+    storeSignInSession();
+    pendingInvitation.save("osi_pending");
+    let release: () => void = () => {};
+    handleSignInCallback = () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    const { navigations } = renderCallback();
+    await settle();
+    await act(async () => {
+      release();
+    });
+    await settle();
+    expect(window.location.pathname).toBe("/invitations/accept");
+    expect(navigations).toEqual(["invitation"]);
+  });
+
   test("completes a redirect under StrictMode and navigates once", async () => {
     storeSignInSession();
     pendingInvitation.save("osi_pending");
