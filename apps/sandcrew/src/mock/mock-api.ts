@@ -1180,9 +1180,7 @@ export function createMockTransport(
       case: "agentMessageChunk",
       value: text(`I read your message: ${prompt}`),
     });
-    // A held turn stays running; CancelTurn ends it.
-    if (options.holdTurns) return;
-    await finishTurn(record, turn);
+    await finishUnlessHeld(record, turn);
   };
 
   const endTurn = (
@@ -1216,6 +1214,12 @@ export function createMockTransport(
   const finishTurn = async (record: SessionRecord, turn: MockTurn) => {
     await delay(stepMs / 2);
     endTurn(record, turn, StopReason.END_TURN);
+  };
+
+  /** Ends the turn unless `holdTurns` keeps it running until CancelTurn. */
+  const finishUnlessHeld = async (record: SessionRecord, turn: MockTurn) => {
+    if (options.holdTurns) return;
+    await finishTurn(record, turn);
   };
 
   const finishPermission = async (
@@ -1260,7 +1264,7 @@ export function createMockTransport(
         allowed ? "The command finished." : "I did not run the command.",
       ),
     });
-    await finishTurn(record, turn);
+    await finishUnlessHeld(record, turn);
   };
 
   /** Resumes a paused session in steps, then runs `then`. */

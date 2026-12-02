@@ -1068,3 +1068,65 @@ test("never returns secret values from the mock", async () => {
   );
   expect(serialized).not.toContain("synthetic-private-value");
 });
+
+test.each([
+  { holdTurns: true, ended: false },
+  { holdTurns: false, ended: true },
+])(
+  "keeps a permission turn running after the reply only when holdTurns is $holdTurns",
+  async ({ holdTurns, ended }) => {
+    rs.useFakeTimers();
+    try {
+      const client = createClient(
+        SessionService,
+        createMockTransport({ agentStepMs: 20, holdTurns }),
+      );
+      const target = {
+        organizationId: MOCK_IDS.acme,
+        sessionId: MOCK_IDS.activeSession,
+      };
+      await client.sendMessage({ ...target, text: "Request permission" });
+      await rs.advanceTimersByTimeAsync(20);
+      const pending = (await client.listSessionEvents(target)).events.findLast(
+        ({ event }) => event.case === "permissionRequest",
+      )?.event;
+      if (pending?.case !== "permissionRequest") {
+        throw new Error("Missing pending permission fixture");
+      }
+      const before = (await client.listSessionEvents(target)).events.length;
+      await client.answerPermission({
+        ...target,
+        permissionRequestId: pending.value.permissionRequestId,
+        optionId: "allow",
+      });
+      await rs.advanceTimersByTimeAsync(100);
+
+      const cases = async () =>
+        (await client.listSessionEvents(target)).events
+          .slice(before)
+          .map(({ event }) => event.case);
+      expect(await cases()).toEqual(
+        expect.arrayContaining([
+          "permissionResponse",
+          "toolCallUpdate",
+          "agentMessageChunk",
+        ]),
+      );
+      expect((await cases()).includes("turnEnded")).toBe(ended);
+      expect((await client.getSession(target)).session?.state).toBe(
+        ended ? SessionState.WAITING_FOR_INPUT : SessionState.RUNNING,
+      );
+
+      if (!ended) {
+        await client.cancelTurn({ ...target, clientMessageId: "cancel" });
+        await rs.advanceTimersByTimeAsync(100);
+        expect(await cases()).toContain("turnEnded");
+        expect((await client.getSession(target)).session?.state).toBe(
+          SessionState.WAITING_FOR_INPUT,
+        );
+      }
+    } finally {
+      rs.useRealTimers();
+    }
+  },
+);
