@@ -9,9 +9,10 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { constants, tmpdir } from "node:os";
-import { extname, join } from "node:path";
+import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { run } from "@tauri-apps/cli";
+import { flattenGeneratedIosIcons, syncMobileIcons } from "./mobile-icons.mjs";
 import { stopProcessGroup } from "./process-group.mjs";
 import { CliBuildCancelled, linuxCefCli } from "./tauri-debian-cli.mjs";
 
@@ -47,6 +48,44 @@ function requestedTarget(options) {
     if (target) {
       return (target[1] ?? target[2]) || options[index + 1];
     }
+  }
+}
+
+function requestedOutput(options) {
+  for (const [index, option] of options.entries()) {
+    const output = /^(?:--output(?:=(.*))?|-[dv]*o(?:=?(.*))?)$/.exec(option);
+    if (output) {
+      return (output[1] ?? output[2]) || options[index + 1];
+    }
+  }
+}
+
+// The pinned CLI's mobile init leaves the Tauri template artwork in the
+// generated projects, and its `icon` command writes an iOS marketing icon with
+// an alpha channel that Apple rejects. Apply the tracked DeliDev icons after a
+// successful init, and make the marketing icon opaque after `icon`.
+// Remove this when the pinned CLI does both itself.
+function afterTauriCommand() {
+  if (
+    tauriOptions.some(
+      (option) => option === "--help" || /^-[dv]*h$/.test(option),
+    )
+  ) {
+    return;
+  }
+  const tauriDir = fileURLToPath(new URL("./src-tauri/", import.meta.url));
+  const mobileCommand = tauriOptions.find((option) => !option.startsWith("-"));
+  if (
+    (command === "android" || command === "ios") &&
+    mobileCommand === "init"
+  ) {
+    const copied = syncMobileIcons(command, tauriDir);
+    console.error(`Applied ${copied} DeliDev ${command} icon files`);
+  } else if (command === "icon") {
+    const output = requestedOutput(tauriOptions);
+    flattenGeneratedIosIcons(
+      output === undefined ? join(tauriDir, "icons") : resolve(output),
+    );
   }
 }
 
@@ -421,6 +460,7 @@ try {
     process.exitCode = await runPatchedCli(cli, args, { stdio: "inherit" });
   } else {
     await run(args, "pnpm tauri");
+    afterTauriCommand();
   }
 } catch (error) {
   if (error instanceof CliBuildCancelled) {

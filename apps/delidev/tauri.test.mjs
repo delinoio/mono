@@ -18,6 +18,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
+import {
+  decodePng,
+  encodeRgbaPng,
+  flattenPng,
+  hasAlphaChannel,
+  readPngHeader,
+} from "./mobile-icons.mjs";
 import { patchCefLinuxDependencies } from "./tauri-debian-cli.mjs";
 
 function fixture(t, platform = process.platform) {
@@ -30,7 +37,12 @@ function fixture(t, platform = process.platform) {
   mkdirSync(configDir, { recursive: true });
   mkdirSync(npmCli, { recursive: true });
   mkdirSync(staging);
-  for (const file of ["tauri.mjs", "cef-notices.mjs", "process-group.mjs"])
+  for (const file of [
+    "tauri.mjs",
+    "cef-notices.mjs",
+    "mobile-icons.mjs",
+    "process-group.mjs",
+  ])
     copyFileSync(new URL(`./${file}`, import.meta.url), join(root, file));
   writeFileSync(
     join(root, "platform.cjs"),
@@ -63,7 +75,25 @@ function fixture(t, platform = process.platform) {
   writeFileSync(join(npmCli, "package.json"), '{"main":"index.js"}');
   writeFileSync(
     join(npmCli, "index.js"),
-    'exports.run = (args) => console.log(JSON.stringify({ cli: "stock", args }));',
+    `const { mkdirSync, writeFileSync } = require("node:fs");
+const { join } = require("node:path");
+exports.run = (args) => {
+  // The pinned CLI's mobile init writes the Tauri template artwork.
+  const [platform, subcommand] = args;
+  if (subcommand === "init" && !args.includes("--help")) {
+    const gen = join("src-tauri", "gen");
+    const icons =
+      platform === "ios"
+        ? join(gen, "apple", "Assets.xcassets", "AppIcon.appiconset")
+        : join(gen, "android", "app", "src", "main", "res", "mipmap-hdpi");
+    mkdirSync(icons, { recursive: true });
+    writeFileSync(
+      join(icons, platform === "ios" ? "AppIcon-512@2x.png" : "ic_launcher.png"),
+      "template",
+    );
+  }
+  console.log(JSON.stringify({ cli: "stock", args }));
+};`,
   );
   writeFileSync(
     join(npmCli, "tauri.js"),
@@ -1389,3 +1419,174 @@ for (const [signal, status] of [
     },
   );
 }
+
+function mobileIconFixture(t) {
+  const context = fixture(t);
+  const icons = join(context.root, "src-tauri", "icons");
+  const write = (path, content) => {
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, content);
+  };
+  // A marketing icon with a translucent pixel, as `tauri icon` writes it.
+  const pixels = new Uint8Array(2 * 2 * 4).fill(255);
+  pixels.set([0, 0, 0, 128], 4);
+  const marketing = encodeRgbaPng(2, 2, pixels);
+  write(join(icons, "ios", "AppIcon-512@2x.png"), marketing);
+  write(join(icons, "ios", "AppIcon-60x60@3x.png"), "ios launcher");
+  write(join(icons, "android", "mipmap-hdpi", "ic_launcher.png"), "launcher");
+  write(
+    join(icons, "android", "mipmap-anydpi-v26", "ic_launcher.xml"),
+    "<adaptive-icon/>",
+  );
+  write(
+    join(icons, "android", "values", "ic_launcher_background.xml"),
+    "<resources/>",
+  );
+  const generated = join(context.root, "src-tauri", "gen");
+  return {
+    ...context,
+    icons,
+    marketing,
+    appiconset: join(
+      generated,
+      "apple",
+      "Assets.xcassets",
+      "AppIcon.appiconset",
+    ),
+    res: join(generated, "android", "app", "src", "main", "res"),
+  };
+}
+
+test("applies the DeliDev icons after Android init", (t) => {
+  const { invoke, res } = mobileIconFixture(t);
+  const result = invoke(["android", "init", "--ci"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    cli: "stock",
+    args: ["android", "init", "--ci"],
+  });
+  assert.equal(
+    readFileSync(join(res, "mipmap-hdpi", "ic_launcher.png"), "utf8"),
+    "launcher",
+  );
+  assert.equal(
+    readFileSync(join(res, "mipmap-anydpi-v26", "ic_launcher.xml"), "utf8"),
+    "<adaptive-icon/>",
+  );
+  assert.equal(
+    readFileSync(join(res, "values", "ic_launcher_background.xml"), "utf8"),
+    "<resources/>",
+  );
+});
+
+test("applies the DeliDev icons and an opaque marketing icon after iOS init", (t) => {
+  const { invoke, appiconset, icons } = mobileIconFixture(t);
+  const result = invoke(["ios", "init"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    readFileSync(join(appiconset, "AppIcon-60x60@3x.png"), "utf8"),
+    "ios launcher",
+  );
+  const marketing = readFileSync(join(appiconset, "AppIcon-512@2x.png"));
+  assert.equal(hasAlphaChannel(marketing), false);
+  // The tracked icon is not modified by init.
+  assert.equal(
+    hasAlphaChannel(readFileSync(join(icons, "ios", "AppIcon-512@2x.png"))),
+    true,
+  );
+});
+
+test("changes no mobile project for commands other than init", (t) => {
+  const { invoke, root, appiconset, res } = mobileIconFixture(t);
+  for (const args of [
+    ["android", "init", "--help"],
+    ["android", "build"],
+    ["ios", "dev"],
+    ["build", "--no-bundle"],
+  ]) {
+    const result = invoke(args);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { cli: "stock", args });
+  }
+  assert.equal(existsSync(join(root, "src-tauri", "gen")), false);
+  assert.equal(existsSync(appiconset), false);
+  assert.equal(existsSync(res), false);
+});
+
+test("fails mobile init when the tracked icons are missing", (t) => {
+  const { invoke, icons } = mobileIconFixture(t);
+  rmSync(join(icons, "android"), { recursive: true });
+  const result = invoke(["android", "init"]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Missing android icons/);
+});
+
+test("makes the iOS marketing icon opaque after tauri icon", (t) => {
+  const { invoke, root, icons, marketing, appiconset } = mobileIconFixture(t);
+  const tracked = join(icons, "ios", "AppIcon-512@2x.png");
+  let result = invoke(["icon", "public/icon.svg", "-o", "src-tauri/icons"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(hasAlphaChannel(readFileSync(tracked)), false);
+
+  // Once the iOS project exists, `tauri icon` writes there instead.
+  mkdirSync(appiconset, { recursive: true });
+  writeFileSync(join(appiconset, "AppIcon-512@2x.png"), marketing);
+  writeFileSync(tracked, marketing);
+  result = invoke(["icon", "--output=src-tauri/icons"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    hasAlphaChannel(readFileSync(join(appiconset, "AppIcon-512@2x.png"))),
+    false,
+  );
+  assert.equal(hasAlphaChannel(readFileSync(tracked)), false);
+
+  // Another output directory is flattened without touching the project.
+  const other = join(root, "other");
+  mkdirSync(join(other, "ios"), { recursive: true });
+  writeFileSync(join(other, "ios", "AppIcon-512@2x.png"), marketing);
+  result = invoke(["icon", "-o", "other"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    hasAlphaChannel(readFileSync(join(other, "ios", "AppIcon-512@2x.png"))),
+    false,
+  );
+});
+
+test("flattens translucent pixels over white without an alpha channel", () => {
+  const pixels = Uint8Array.from([
+    // Opaque red, transparent black, half-transparent black, opaque blue.
+    255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 128, 0, 0, 255, 255,
+  ]);
+  const png = encodeRgbaPng(2, 2, pixels);
+  assert.equal(hasAlphaChannel(png), true);
+  const flat = flattenPng(png);
+  assert.equal(hasAlphaChannel(flat), false);
+  assert.equal(readPngHeader(flat).colorType, 2);
+  const { channels, pixels: rgb } = decodePng(flat);
+  assert.equal(channels, 3);
+  assert.deepEqual(
+    [...rgb],
+    [255, 0, 0, 255, 255, 255, 127, 127, 127, 0, 0, 255],
+  );
+  // Flattening an opaque PNG leaves it untouched.
+  assert.equal(flattenPng(flat), flat);
+});
+
+test("tracks DeliDev mobile icons with an opaque iOS marketing icon", () => {
+  const icons = new URL("./src-tauri/icons/", import.meta.url);
+  const marketing = readFileSync(new URL("ios/AppIcon-512@2x.png", icons));
+  const header = readPngHeader(marketing);
+  assert.equal(header.width, 1024);
+  assert.equal(header.height, 1024);
+  assert.equal(hasAlphaChannel(marketing), false);
+  for (const density of ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]) {
+    for (const file of ["ic_launcher", "ic_launcher_round"]) {
+      assert.ok(
+        existsSync(new URL(`android/mipmap-${density}/${file}.png`, icons)),
+      );
+    }
+  }
+  assert.ok(
+    existsSync(new URL("android/mipmap-anydpi-v26/ic_launcher.xml", icons)),
+  );
+});
