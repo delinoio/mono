@@ -38,17 +38,26 @@ function isUiSdkStylesheet(specifier: string): boolean {
 const cssComment = String.raw`\/\*[\s\S]*?(?:\*\/|$)`;
 const cssString = String.raw`"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'`;
 const cssTrivia = String.raw`(?:\s|${cssComment})*`;
-const cssToken = new RegExp(
-  String.raw`${cssComment}|${cssString}|\\[\s\S]|@[-\w\u0080-\uffff]+|\s+|.`,
-  "gs",
-);
 // A hex escape may consume one CSS whitespace character (CRLF counts as one).
 const cssHexEscape = String.raw`[0-9a-fA-F]{1,6}(?:\r\n|[ \t\r\n\f])?`;
 const cssSimpleEscape = String.raw`[^0-9a-fA-F\r\n\f]`;
-const cssUnquotedUrl = String.raw`(?:\\(?:${cssHexEscape}|${cssSimpleEscape})|[^\s"'()\\])+`;
+const cssEscape = String.raw`\\(?:${cssHexEscape}|${cssSimpleEscape})`;
+// An identifier may contain escapes, so `@\69mport` is the `@import` keyword.
+const cssIdentifier = String.raw`(?:[-\w\u0080-￿]|${cssEscape})+`;
+const cssToken = new RegExp(
+  String.raw`${cssComment}|${cssString}|@${cssIdentifier}|\\[\s\S]|\s+|.`,
+  "gs",
+);
+const cssUnquotedUrl = String.raw`(?:${cssEscape}|[^\s"'()\\])+`;
+// The import target is either a string or a function; the function name may
+// contain escapes, so it is decoded and checked before its body is parsed.
 const cssImportTarget = new RegExp(
-  String.raw`${cssTrivia}(?:(${cssString})|url\(${cssTrivia}(?:(${cssString})|(${cssUnquotedUrl}))${cssTrivia}\))`,
-  "iy",
+  String.raw`${cssTrivia}(?:(${cssString})|(${cssIdentifier})\()`,
+  "y",
+);
+const cssUrlBody = new RegExp(
+  String.raw`${cssTrivia}(?:(${cssString})|(${cssUnquotedUrl}))${cssTrivia}\)`,
+  "y",
 );
 
 const cssTargetEscape = new RegExp(
@@ -74,6 +83,31 @@ function decodeCssTarget(target: string): string {
   });
 }
 
+function cssImportSpecifier(source: string, start: number): string | undefined {
+  cssImportTarget.lastIndex = start;
+  const target = cssImportTarget.exec(source);
+  if (!target) {
+    return undefined;
+  }
+  let quoted = target[1];
+  let unquoted: string | undefined;
+  if (quoted === undefined) {
+    if (decodeCssTarget(target[2]).toLowerCase() !== "url") {
+      return undefined;
+    }
+    cssUrlBody.lastIndex = cssImportTarget.lastIndex;
+    const body = cssUrlBody.exec(source);
+    if (!body) {
+      return undefined;
+    }
+    quoted = body[1];
+    unquoted = body[2];
+  }
+  return decodeCssTarget(
+    quoted === undefined ? unquoted! : quoted.slice(1, -1),
+  );
+}
+
 function cssImportsUiSdkStylesheet(source: string): boolean {
   let depth = 0;
   let atRuleStart = true;
@@ -82,16 +116,14 @@ function cssImportsUiSdkStylesheet(source: string): boolean {
     if (token.startsWith("/*") || /^\s/.test(token)) {
       continue;
     }
-    if (atRuleStart && token.toLowerCase() === "@import") {
-      cssImportTarget.lastIndex = match.index + token.length;
-      const target = cssImportTarget.exec(source);
-      if (target) {
-        const quoted = target[1] ?? target[2];
-        const specifier =
-          quoted === undefined ? target[3] : quoted.slice(1, -1);
-        if (isUiSdkStylesheet(decodeCssTarget(specifier))) {
-          return true;
-        }
+    if (
+      atRuleStart &&
+      token.startsWith("@") &&
+      decodeCssTarget(token).toLowerCase() === "@import"
+    ) {
+      const specifier = cssImportSpecifier(source, match.index + token.length);
+      if (specifier !== undefined && isUiSdkStylesheet(specifier)) {
+        return true;
       }
     }
     // A CSS import starts a rule at the stylesheet's top level. Track
