@@ -60,13 +60,11 @@ func TestCodexConfirmedFailureBlocksDelayedConnection(t *testing.T) {
 	})
 	action := codexfake.ActionRequired(sessionID)
 	failed := codexfake.Event("agent.session.failed", sessionID)
-	done := make(chan int, 1)
-	deliveries.Go(func() {
-		defer close(done)
-		done <- w.deliver(t, actionID, action)
-	})
+	done := startDelivery(t, &deliveries, w.sender, codexfake.Delivery{ID: actionID, Body: action})
 	select {
 	case <-actionRead:
+	case err := <-done.errs:
+		t.Fatalf("connection webhook failed before the active session read: %v", err)
 	case <-time.After(lockWaitTimeout):
 		t.Fatal("connection webhook did not reach the active session read")
 	}
@@ -76,7 +74,7 @@ func TestCodexConfirmedFailureBlocksDelayedConnection(t *testing.T) {
 	})
 	failureStatus := w.deliver(t, failureID, failed)
 	release()
-	actionStatus := <-done
+	actionStatus := done.status(t, "connection webhook")
 	if requests := w.requests(t); len(requests) != 0 {
 		t.Fatalf("delayed connection created %d requests for a failed session", len(requests))
 	}
@@ -348,12 +346,15 @@ func TestCodexSessionFailedReleasesComputeDuringDispatch(t *testing.T) {
 			gate.requestID.Store(&id)
 			body := codexfake.Event("agent.session.failed", sid)
 			if dispatchFirst {
-				delivered := make(chan int, 1)
-				go func() { delivered <- w.deliver(t, "wh_failed", body) }()
+				var deliveries sync.WaitGroup
+				t.Cleanup(deliveries.Wait)
+				delivered := startDelivery(t, &deliveries, w.sender, codexfake.Delivery{ID: "wh_failed", Body: body})
 				select {
 				case <-gate.reached:
-				case code := <-delivered:
-					t.Fatalf("delivery returned %d before reading the queued request", code)
+				case err := <-delivered.errs:
+					t.Fatalf("failure delivery failed before reading the queued request: %v", err)
+				case r := <-delivered.result:
+					t.Fatalf("delivery returned %d before reading the queued request", r.status)
 				case <-ctx.Done():
 					t.Fatal("delivery did not read the queued request")
 				}
@@ -368,9 +369,12 @@ func TestCodexSessionFailedReleasesComputeDuringDispatch(t *testing.T) {
 				w.waitRunner(t, runnerID, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)
 				resume()
 				select {
-				case code := <-delivered:
-					if code != http.StatusOK {
-						t.Fatal(code)
+				case r := <-delivered.result:
+					if r.err != nil {
+						t.Fatalf("failure delivery failed: %v", r.err)
+					}
+					if r.status != http.StatusOK {
+						t.Fatal(r.status)
 					}
 				case <-ctx.Done():
 					t.Fatal("failure delivery did not finish")
