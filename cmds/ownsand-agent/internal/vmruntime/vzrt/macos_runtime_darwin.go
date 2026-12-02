@@ -7,6 +7,7 @@ package vzrt
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -34,8 +35,11 @@ func (r *Runtime) MacOSHardwareModelSupported(model []byte) bool {
 var _ vmruntime.MacOSHardwareModelChecker = (*Runtime)(nil)
 
 // macOSImage returns the hardware model of the built macOS base image, or
-// nil and the reason why there is no usable image.
-func (r *Runtime) macOSImage() ([]byte, string) {
+// nil and the reason why there is no usable image. It reads the model under
+// the shared publication lock, so an image install that replaces a complete
+// generation never exposes a half-replaced directory to the probe: the probe
+// waits for the install or reads the generation that is installed.
+func (r *Runtime) macOSImage(ctx context.Context) ([]byte, string) {
 	if !macOSGuestsSupported {
 		return nil, "macOS guests need an Apple silicon Mac"
 	}
@@ -43,22 +47,40 @@ func (r *Runtime) macOSImage() ([]byte, string) {
 	if dir == "" {
 		return nil, "no macOS image directory is configured"
 	}
-	// Resolve first restores the previous image when an image build ended
-	// between the two renames of its install.
-	if _, err := images.Resolve(dir, ownsandv1.GuestOs_GUEST_OS_MACOS); err != nil {
-		return nil, "the macOS base image is not built; run `ownsand-agent image build`"
-	}
-	if _, err := images.MacOSStorage(dir); err != nil {
-		return nil, "the macOS base image is incomplete; build it again"
-	}
-	model, err := os.ReadFile(filepath.Join(dir, images.MacOSHardwareModel))
-	if err != nil {
-		return nil, "the macOS base image has no hardware model; build it again"
+	var model []byte
+	err := images.WithBaseImage(ctx, dir, ownsandv1.GuestOs_GUEST_OS_MACOS, func() error {
+		var err error
+		model, err = os.ReadFile(filepath.Join(dir, images.MacOSHardwareModel))
+		return err
+	})
+	switch {
+	case err == nil:
+	case ctx.Err() != nil:
+		return nil, "the macOS base image check was canceled"
+	case errors.Is(err, images.ErrIncompleteBaseImage):
+		return nil, macOSIncompleteDetail(dir)
+	default:
+		return nil, macOSNotBuiltDetail
 	}
 	if !macOSHardwareModelSupported(model) {
 		return nil, "this Mac does not support the hardware model of the macOS base image"
 	}
 	return model, "the macOS base image is present"
+}
+
+const macOSNotBuiltDetail = "the macOS base image is not built; run `ownsand-agent image build`"
+
+// macOSIncompleteDetail explains why the published directory dir holds no
+// complete macOS image. The image is already known to be unusable, so a
+// change between the locked check and this diagnosis only affects the text.
+func macOSIncompleteDetail(dir string) string {
+	if _, err := images.Resolve(dir, ownsandv1.GuestOs_GUEST_OS_MACOS); err != nil {
+		return macOSNotBuiltDetail
+	}
+	if _, err := images.MacOSStorage(dir); err != nil {
+		return "the macOS base image is incomplete; build it again"
+	}
+	return "the macOS base image has no hardware model; build it again"
 }
 
 // reserveMachineID records id as the machine identifier of v unless another
