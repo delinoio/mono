@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
+	"github.com/delinoio/mono/go/ownsand"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
@@ -676,7 +677,7 @@ func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, 
 		return createFailed
 	}
 	sb, err := e.createSandbox(ctx, client, sreq)
-	res := e.applyCreate(ctx, r, sb, err)
+	res := e.applyCreate(ctx, client, r, sb, err, true)
 	if res == createFailed && ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || isCode(err, connect.CodeDeadlineExceeded)) {
 		return createStalled
 	}
@@ -704,7 +705,9 @@ var (
 )
 
 // applyCreate applies a CreateSandbox result to a stored CREATING runner.
-func (e *Engine) applyCreate(ctx context.Context, r *Runner, sb *ownsandv1.Sandbox, err error) createResult {
+// firstCall is true for the call that the dispatcher sends right after it
+// stored the runner: no earlier call exists for the key.
+func (e *Engine) applyCreate(ctx context.Context, client ownsandclient.Client, r *Runner, sb *ownsandv1.Sandbox, err error, firstCall bool) createResult {
 	switch {
 	case err == nil:
 		uerr := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
@@ -743,6 +746,9 @@ func (e *Engine) applyCreate(ctx context.Context, r *Runner, sb *ownsandv1.Sandb
 		e.ensureDriver(r.ID)
 		e.kickRunner(r.ID)
 		return createOK
+	case rejected(err, connect.CodeResourceExhausted) && ownsand.IsBillingError(err):
+		// Billing blocks the organization until its billing changes.
+		return e.holdBlockedCreate(ctx, client, r, firstCall)
 	case rejected(err, connect.CodeUnavailable):
 		// No device has free capacity: the sandbox does not exist, so the
 		// runner is removed and its request returns to the queue.
@@ -760,6 +766,7 @@ func (e *Engine) applyCreate(ctx context.Context, r *Runner, sb *ownsandv1.Sandb
 	default:
 		// The response may be lost: the runner stays CREATING while its
 		// driver resolves the original create.
+		e.markCreateUncertain(ctx, r)
 		e.ensureDriver(r.ID)
 		return createFailed
 	}
