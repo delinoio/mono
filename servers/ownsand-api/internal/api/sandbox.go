@@ -516,6 +516,13 @@ var errCreateReservationStale = errors.New("sandbox create reservation is no lon
 // reservation and channel. The sandbox lock orders publication against
 // terminal updates. The hub checks the generation at publication.
 func (s *Service) sendReservedCreateCommand(ctx context.Context, conn *hub.Conn, info commandInfo, cmd *ownsandv1.AgentCommand) error {
+	if create := cmd.GetCreateSandbox(); create != nil && create.GetLimits() != nil {
+		// Queue the newest configuration first, so a limit increase that
+		// the placement used has reached the agent before the create does.
+		if err := s.ensureConfigurationCurrent(ctx, conn, create.GetLimits()); err != nil {
+			return err
+		}
+	}
 	_, err := s.sendAgentCommand(ctx, conn, info, cmd, func(ctx context.Context, env *ownsandv1.AgentEnvelope) error {
 		return s.Hub.SendWithAdmission(ctx, conn, env, func(publish func() error) error {
 			dbCtx, cancel := context.WithTimeout(ctx, s.createFailTimeout())

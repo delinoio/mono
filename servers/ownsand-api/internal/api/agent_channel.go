@@ -476,6 +476,11 @@ func (s *Service) deviceLimits(ctx context.Context, deviceID string) (*ownsandv1
 	return &l, err
 }
 
+// configSentKey is the channel value that holds the device limits of the
+// configuration message that was queued last on the channel. It is only read
+// and written while the configuration lock is held.
+type configSentKey struct{}
+
 // sendConfiguration sends the STUN URLs and the device limits. The channel
 // handler and the control event processor both call it for one channel; the
 // per-channel configuration lock makes the read of the limits and the queueing
@@ -487,6 +492,34 @@ func (s *Service) sendConfiguration(ctx context.Context, conn *hub.Conn) error {
 		return err
 	}
 	defer unlock()
+	return s.sendConfigurationLocked(ctx, conn)
+}
+
+// ensureConfigurationCurrent queues a configuration message on the channel
+// unless the message that was queued last already carries limits. A create
+// command carries the limits that placement read. The agent checks a create
+// against the stricter of those limits and its last configuration, and it
+// cannot tell a limit increase that has not arrived yet from a stale command.
+// The channel keeps its order, so a configuration queued before the command is
+// applied before the agent starts the create. Without this step, a create that
+// is placed right after an increase can reach the agent before the control
+// event processor sends the new limits, and the agent rejects it with a
+// terminal error.
+func (s *Service) ensureConfigurationCurrent(ctx context.Context, conn *hub.Conn, limits *ownsandv1.DeviceLimits) error {
+	unlock, err := conn.LockConfig(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if sent, _ := conn.Value(configSentKey{}).(*ownsandv1.DeviceLimits); sent != nil && proto.Equal(sent, limits) {
+		return nil
+	}
+	return s.sendConfigurationLocked(ctx, conn)
+}
+
+// sendConfigurationLocked reads the device limits and queues the
+// configuration message. The caller holds the configuration lock of conn.
+func (s *Service) sendConfigurationLocked(ctx context.Context, conn *hub.Conn) error {
 	limits, err := s.deviceLimits(ctx, conn.DeviceID)
 	if hook := s.afterConfigLimitsRead.Load(); hook != nil && err == nil {
 		(*hook)(conn.DeviceID)
@@ -499,12 +532,16 @@ func (s *Service) sendConfiguration(ctx context.Context, conn *hub.Conn) error {
 		conn.Close(err)
 		return err
 	}
-	return conn.Send(ctx, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Configuration{Configuration: &ownsandv1.AgentConfiguration{
+	if err := conn.Send(ctx, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Configuration{Configuration: &ownsandv1.AgentConfiguration{
 		StunUrls: s.STUNURLs, Limits: limits,
 		StateReportPaging: &ownsandv1.StateReportPaging{
 			MaxPageBytes: MaxRequestBytes, MaxPages: maxStateReportPages, MaxSnapshots: maxStateReportSnapshots,
 		},
-	}}})
+	}}}); err != nil {
+		return err
+	}
+	conn.SetValue(configSentKey{}, limits)
+	return nil
 }
 
 // handleEnvelope dispatches one envelope from the agent.
