@@ -19,6 +19,10 @@ const LockFileName = "credentials.lock"
 // operations, so a longer wait means that a holder is stuck.
 const lockTimeout = 30 * time.Second
 
+// WaitLimit is the longest wait for the store lock that a context-aware
+// load grants itself. Callers bound LoadContext retry deadlines with it.
+const WaitLimit = lockTimeout
+
 // lockPollInterval is the pause between attempts to take a held lock.
 const lockPollInterval = 5 * time.Millisecond
 

@@ -521,3 +521,31 @@ func TestTokenSourceLimitsRefreshAttempts(t *testing.T) {
 		})
 	}
 }
+
+func TestRequestLoadDeadline(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	if got, want := requestLoadDeadline(t.Context(), now), now.Add(credstore.WaitLimit); !got.Equal(want) {
+		t.Fatalf("no caller deadline: got %v, want %v", got, want)
+	}
+	short, cancelShort := context.WithDeadline(t.Context(), now.Add(time.Second))
+	defer cancelShort()
+	if got, want := requestLoadDeadline(short, now), now.Add(time.Second); !got.Equal(want) {
+		t.Fatalf("short caller deadline: got %v, want %v", got, want)
+	}
+	long, cancelLong := context.WithDeadline(t.Context(), now.Add(time.Hour))
+	defer cancelLong()
+	if got, want := requestLoadDeadline(long, now), now.Add(credstore.WaitLimit); !got.Equal(want) {
+		t.Fatalf("long caller deadline: got %v, want %v", got, want)
+	}
+}
+
+func TestTokenSourceReturnsCancellationBeforeReload(t *testing.T) {
+	f := newRotationFixture(t, func(*rotationFixture, string, int) string { return tokenResponse("jwt", "rt-1", 3600) })
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := f.source(io.Discard)(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context cancellation", err)
+	}
+	f.assertCalls()
+}
