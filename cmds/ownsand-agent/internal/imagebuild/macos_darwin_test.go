@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -439,5 +440,207 @@ func TestBuildAndInstallMacOSPropagatesOrdinaryRestoreImageLoadError(t *testing.
 	err := buildAndInstallMacOS(t.Context(), t.TempDir(), build, Options{IPSW: filepath.Join(build, "restore.ipsw")}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if !errors.Is(err, want) || errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v; want the load error", err)
+	}
+}
+
+// gatedLookup replaces the restore image lookup with a fixture that signals
+// its entry, waits on a gate and then returns url or lookupErr. It counts the
+// calls and closes returned when the fixture has delivered its result.
+type gatedLookup struct {
+	started  chan struct{}
+	gate     chan struct{}
+	returned chan struct{}
+	calls    atomic.Int32
+	once     sync.Once
+}
+
+func holdLookup(t *testing.T, url string, lookupErr error) *gatedLookup {
+	t.Helper()
+	g := &gatedLookup{started: make(chan struct{}, 1), gate: make(chan struct{}), returned: make(chan struct{})}
+	orig := lookupLatestRestoreImageURL
+	t.Cleanup(func() {
+		g.open() // never leave the fixture goroutine blocked
+		lookupLatestRestoreImageURL = orig
+	})
+	lookupLatestRestoreImageURL = func() (string, error) {
+		g.calls.Add(1)
+		g.started <- struct{}{}
+		<-g.gate
+		defer close(g.returned)
+		return url, lookupErr
+	}
+	return g
+}
+
+func (g *gatedLookup) open() { g.once.Do(func() { close(g.gate) }) }
+
+// countingRestoreServer serves a small restore image and counts the requests.
+func countingRestoreServer(t *testing.T) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte("restore image bytes"))
+	}))
+	t.Cleanup(server.Close)
+	return server, &hits
+}
+
+func TestMacOSBuildHonorsContextEndDuringRestoreImageLookup(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		previous bool
+		newCtx   func(t *testing.T) (context.Context, func())
+		want     error
+		// end cancels the context after the lookup started; without it, the
+		// deadline ends the context.
+		end bool
+	}{
+		{name: "cancel/replacement", previous: true, want: context.Canceled, end: true, newCtx: func(t *testing.T) (context.Context, func()) {
+			ctx, cancel := context.WithCancel(t.Context())
+			return ctx, cancel
+		}},
+		{name: "cancel/first install", want: context.Canceled, end: true, newCtx: func(t *testing.T) (context.Context, func()) {
+			ctx, cancel := context.WithCancel(t.Context())
+			return ctx, cancel
+		}},
+		{name: "deadline/replacement", previous: true, want: context.DeadlineExceeded, newCtx: func(t *testing.T) (context.Context, func()) {
+			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+			return ctx, cancel
+		}},
+		{name: "deadline/first install", want: context.DeadlineExceeded, newCtx: func(t *testing.T) (context.Context, func()) {
+			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+			return ctx, cancel
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) { //nolint:paralleltest // Not parallel: the test replaces the package-level lookup seam.
+			server, hits := countingRestoreServer(t)
+			lookup := holdLookup(t, server.URL, nil)
+			root := t.TempDir()
+			dir := filepath.Join(root, images.MacOSDir)
+			if tt.previous {
+				writeMacOSFixture(t, dir, "previous")
+				if err := images.WriteMetadata(dir, images.Metadata{GuestOS: ownsandv1.GuestOs_GUEST_OS_MACOS, GuestVersion: "previous"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			lock, err := acquireBuildLock(dir, logger)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := tt.newCtx(t)
+			defer cancel()
+			run := func(ctx context.Context, _ string, _ ...string) ([]byte, error) {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				return []byte(emptyDiskInventory), nil
+			}
+			mountPoints := func() ([]string, error) { return nil, nil }
+			errc := make(chan error, 1)
+			go func() {
+				errc <- withMacOSBuildDir(ctx, dir, Options{}, logger, run, mountPoints, func(build string) error {
+					return buildAndInstallMacOS(ctx, dir, build, Options{}, logger)
+				})
+			}()
+			<-lookup.started
+			if tt.end {
+				cancel()
+			}
+			// The build returns while the lookup is still pending.
+			select {
+			case err = <-errc:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the build did not return while the lookup was pending")
+			}
+			select {
+			case <-lookup.returned:
+				t.Fatal("the lookup finished before the build returned; the fixture gate failed")
+			default:
+			}
+			if !errors.Is(err, tt.want) {
+				t.Fatalf("build error = %v, want %v", err, tt.want)
+			}
+			if _, err := os.Stat(images.BuildDir(dir)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("staging after the canceled build = %v, want os.ErrNotExist", err)
+			}
+			if err := lock.release(); err != nil {
+				t.Fatal(err)
+			}
+			again, err := acquireBuildLock(dir, logger)
+			if err != nil {
+				t.Fatalf("the build lock was not released: %v", err)
+			}
+			if err := again.release(); err != nil {
+				t.Fatal(err)
+			}
+			if tt.previous {
+				assertMacOSFixture(t, dir, "previous", "previous")
+			} else if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("installed image after a canceled first build = %v, want os.ErrNotExist", err)
+			}
+			// A late lookup result goes to the buffered channel: the worker
+			// ends without HTTP or file work and without a receiver.
+			lookup.open()
+			select {
+			case <-lookup.returned:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the late lookup did not finish")
+			}
+			if got := hits.Load(); got != 0 {
+				t.Fatalf("HTTP requests after a canceled lookup = %d, want 0", got)
+			}
+			if _, err := os.Stat(images.BuildDir(dir)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("staging after the late lookup result = %v, want os.ErrNotExist", err)
+			}
+		})
+	}
+}
+
+func TestDownloadRestoreImageStartsDownloadAfterLookup(t *testing.T) { //nolint:paralleltest // Not parallel: the test replaces the package-level lookup seam.
+	server, hits := countingRestoreServer(t)
+	lookup := holdLookup(t, server.URL, nil)
+	lookup.open()
+	path := filepath.Join(t.TempDir(), "restore.ipsw")
+	if err := downloadRestoreImage(t.Context(), path, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+		t.Fatal(err)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("HTTP requests = %d, want 1", got)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "restore image bytes" {
+		t.Fatalf("downloaded restore image = %q, %v", got, err)
+	}
+}
+
+func TestDownloadRestoreImageReportsLookupError(t *testing.T) { //nolint:paralleltest // Not parallel: the test replaces the package-level lookup seam.
+	server, hits := countingRestoreServer(t)
+	want := errors.New("lookup refused")
+	lookup := holdLookup(t, server.URL, want)
+	lookup.open()
+	err := downloadRestoreImage(t.Context(), filepath.Join(t.TempDir(), "restore.ipsw"), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if !errors.Is(err, want) || errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v; want the lookup error", err)
+	}
+	if got := hits.Load(); got != 0 {
+		t.Fatalf("HTTP requests after a failed lookup = %d, want 0", got)
+	}
+}
+
+func TestBuildAndInstallMacOSSkipsLookupWithIPSW(t *testing.T) { //nolint:paralleltest // Not parallel: the test replaces package-level native call seams.
+	lookup := holdLookup(t, "", errors.New("the lookup must not run"))
+	lookup.open()
+	origLoad := loadRestoreImageFromPath
+	t.Cleanup(func() { loadRestoreImageFromPath = origLoad })
+	want := errors.New("bad restore image")
+	loadRestoreImageFromPath = func(string) (*vz.MacOSRestoreImage, error) { return nil, want }
+	build := t.TempDir()
+	err := buildAndInstallMacOS(t.Context(), t.TempDir(), build, Options{IPSW: filepath.Join(build, "operator.ipsw")}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if !errors.Is(err, want) {
+		t.Fatalf("err = %v; want the load error", err)
+	}
+	if got := lookup.calls.Load(); got != 0 {
+		t.Fatalf("lookup calls with --ipsw = %d, want 0", got)
 	}
 }
