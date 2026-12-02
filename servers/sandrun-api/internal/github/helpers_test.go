@@ -128,27 +128,30 @@ func (p *programs) all() [][]string {
 }
 
 type ghWorld struct {
-	env    *testenv.Env
-	os     *ownsandfake.Fake
-	gh     *githubfake.Fake
-	l      *layers.Layers
-	org    testenv.Org
-	osOrg  string
-	progs  *programs
-	reader *sdkmetric.ManualReader
-	ghLogs *testenv.SafeBuffer
+	labelClaimTimeout time.Duration
+	env               *testenv.Env
+	os                *ownsandfake.Fake
+	gh                *githubfake.Fake
+	l                 *layers.Layers
+	org               testenv.Org
+	osOrg             string
+	progs             *programs
+	reader            *sdkmetric.ManualReader
+	ghLogs            *testenv.SafeBuffer
 }
 
 type worldOpts struct {
 	unconfigured   bool
 	manualDispatch bool
 	warm           int32
+	// labelClaimTimeout overrides the label claim cleanup budget when set.
+	labelClaimTimeout time.Duration
 }
 
 func newGHWorld(t *testing.T, o worldOpts, extra ...testenv.Option) *ghWorld {
 	t.Helper()
 	w := &ghWorld{os: ownsandfake.New(), l: &layers.Layers{}, progs: &programs{running: map[string]*runningProgram{}}, reader: sdkmetric.NewManualReader(),
-		ghLogs: &testenv.SafeBuffer{}}
+		ghLogs: &testenv.SafeBuffer{}, labelClaimTimeout: o.labelClaimTimeout}
 	// The fake GitHub and the client use the clock of the control plane,
 	// which exists only after testenv.New.
 	var clock atomic.Pointer[testenv.Clock]
@@ -204,7 +207,7 @@ func (w *ghWorld) githubOptions(now func() time.Time) github.Options {
 	return github.Options{
 		Client:        githubapi.New(w.gh.Config(), nil, slog.New(slog.NewJSONHandler(w.ghLogs, nil)), now),
 		WebhookSecret: w.gh.WebhookSecret,
-		Timing:        github.Timing{SurplusInterval: 50 * time.Millisecond, RedeliveryInterval: time.Hour, RedeliveryWindow: 24 * time.Hour, PrepareTimeout: time.Minute, RegistrationGiveUp: time.Minute},
+		Timing:        github.Timing{SurplusInterval: 50 * time.Millisecond, RedeliveryInterval: time.Hour, RedeliveryWindow: 24 * time.Hour, PrepareTimeout: time.Minute, RegistrationGiveUp: time.Minute, LabelClaimTimeout: w.labelClaimTimeout},
 	}
 }
 

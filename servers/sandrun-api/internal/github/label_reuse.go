@@ -41,17 +41,31 @@ func (l *Layer) checkLabelClaim(ctx context.Context, tx pgx.Tx, p *profile.Profi
 // prepareLabelClaim tries to retire the old registration in each affected
 // installation. The final check also covers starts or renames that race this
 // scan. Run provider calls outside the profile write transaction.
-func (l *Layer) prepareLabelClaim(ctx context.Context, p *profile.Profile) error {
+func (l *Layer) prepareLabelClaim(callerCtx context.Context, p *profile.Profile) error {
 	if !l.Configured() {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(callerCtx, l.labelClaimTimeout())
 	defer cancel()
+	// failed classifies an error of the cleanup. Cancellation or a deadline of
+	// the caller keeps its own code. The internal budget expiring while the
+	// caller still waits is a provider-side failure, so the caller can retry.
+	failed := func(err error) error {
+		if callerCtx.Err() != nil {
+			return callerCtx.Err()
+		}
+		if ctx.Err() == nil {
+			return err
+		}
+		l.svc.Logger.WarnContext(callerCtx, "github_label_cleanup_timed_out", slog.String("organization_id", p.OrganizationID),
+			slog.Duration("timeout", l.labelClaimTimeout()), slog.Any("error", err))
+		return api.ErrUnavailable("removing a previous runner registration from GitHub timed out; try again")
+	}
 	rows, err := l.svc.DB.Pool.Query(ctx, `SELECT r.runner_id::text, r.runner_profile_id::text, g.github_installation_id`+labelClaimCandidates+`
 		AND NOT EXISTS (SELECT 1 FROM runner_profiles WHERE organization_id = $1 AND name = $4)
 		ORDER BY r.runner_id`, p.OrganizationID, p.GitHubLabel(), p.ID, p.Name)
 	if err != nil {
-		return err
+		return failed(err)
 	}
 	type candidate struct {
 		RunnerID, ProfileID string
@@ -59,12 +73,12 @@ func (l *Layer) prepareLabelClaim(ctx context.Context, p *profile.Profile) error
 	}
 	candidates, err := pgx.CollectRows(rows, pgx.RowToStructByPos[candidate])
 	if err != nil {
-		return err
+		return failed(err)
 	}
 	for _, c := range candidates {
 		if err := l.retireForLabelClaim(ctx, p, c.RunnerID, c.ProfileID, c.InstallationID); err != nil {
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return failed(err)
 			}
 			l.svc.Logger.WarnContext(ctx, "github_label_retirement_failed", slog.String("organization_id", p.OrganizationID),
 				slog.String("runner_id", c.RunnerID), slog.Int64("github_installation_id", c.InstallationID), slog.Any("error", err))
@@ -72,6 +86,14 @@ func (l *Layer) prepareLabelClaim(ctx context.Context, p *profile.Profile) error
 		}
 	}
 	return nil
+}
+
+// labelClaimTimeout is the budget of one label claim cleanup.
+func (l *Layer) labelClaimTimeout() time.Duration {
+	if l.timing.LabelClaimTimeout > 0 {
+		return l.timing.LabelClaimTimeout
+	}
+	return DefaultTiming().LabelClaimTimeout
 }
 
 func (l *Layer) retireForLabelClaim(ctx context.Context, p *profile.Profile, runnerID, profileID string, installationID int64) error {

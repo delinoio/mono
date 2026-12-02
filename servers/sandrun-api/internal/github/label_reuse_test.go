@@ -3,11 +3,14 @@
 package github_test
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
@@ -164,9 +167,14 @@ func TestGitHubLabelReuseRechecksAfterPreflight(t *testing.T) {
 
 func claimLinuxLabel(t *testing.T, w *ghWorld, existing string) (string, error) {
 	t.Helper()
+	return claimLinuxLabelContext(t.Context(), t, w, existing)
+}
+
+func claimLinuxLabelContext(ctx context.Context, t *testing.T, w *ghWorld, existing string) (string, error) {
+	t.Helper()
 	client := w.env.User(w.org.Admin).Profile
 	if existing != "" {
-		response, err := client.UpdateRunnerProfile(t.Context(), connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
+		response, err := client.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
 			OrganizationId: w.org.ID, RunnerProfileId: existing, Profile: &sandrunv1.RunnerProfile{Name: "linux"},
 			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"name"}},
 		}))
@@ -175,7 +183,7 @@ func claimLinuxLabel(t *testing.T, w *ghWorld, existing string) (string, error) 
 		}
 		return response.Msg.GetProfile().GetRunnerProfileId(), nil
 	}
-	response, err := client.CreateRunnerProfile(t.Context(), connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{
+	response, err := client.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{
 		OrganizationId: w.org.ID, Profile: ghProfile("linux", 0),
 	}))
 	if err != nil {
@@ -216,4 +224,110 @@ func assignReusedLabelJob(t *testing.T, w *ghWorld, profileID string, jobID int6
 		req.GetRunnerId() != strings.TrimPrefix(name, "sandrun-") {
 		t.Fatalf("reused label request did not bind to the new profile: %v", req)
 	}
+}
+
+// TestGitHubLabelReuseCleanupTimeout holds the second registration deletion
+// past the injected cleanup budget. The first deletion has succeeded by then.
+func TestGitHubLabelReuseCleanupTimeout(t *testing.T) {
+	t.Parallel()
+	for _, update := range []bool{false, true} {
+		name := "create"
+		if update {
+			name = "rename"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			const budget = 400 * time.Millisecond
+			w := newGHWorld(t, worldOpts{labelClaimTimeout: budget})
+			w.link(t, 501, "acme")
+			w.link(t, 502, "beta")
+			var destination string
+			if update {
+				destination = w.createProfile(t, ghProfile("destination", 0))
+			}
+			original := w.createProfile(t, ghProfile("linux", 1))
+			eventually(t, "old profile warm in both pools", func() bool {
+				return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == 2
+			})
+			renameGitHubProfile(t, w, original)
+
+			// Hold every deletion after the first until the test ends. The
+			// server closes only after its handlers return.
+			stop := make(chan struct{})
+			t.Cleanup(func() { close(stop) })
+			var deletes atomic.Int32
+			w.gh.Update(func() {
+				w.gh.DeleteGate = func(int64) {
+					if deletes.Add(1) > 1 {
+						<-stop
+					}
+				}
+			})
+			profilesBefore, auditsBefore := labelClaimRows(t, w)
+			registrationsBefore := oldLabelRegistrations(w)
+
+			start := time.Now()
+			_, err := claimLinuxLabel(t, w, destination)
+			wantCode(t, "cleanup budget expired while the caller waits", err, connect.CodeUnavailable)
+			if elapsed := time.Since(start); elapsed < budget {
+				t.Fatalf("returned after %s, before the %s cleanup budget", elapsed, budget)
+			}
+			if profilesAfter, auditsAfter := labelClaimRows(t, w); profilesAfter != profilesBefore || auditsAfter != auditsBefore {
+				t.Fatalf("failed claim changed profiles %q -> %q or audit events %d -> %d", profilesBefore, profilesAfter, auditsBefore, auditsAfter)
+			}
+			if got := oldLabelRegistrations(w); got != registrationsBefore-1 {
+				t.Fatalf("GitHub registrations after the timeout = %d, want %d: the one retired before it stays removed", got, registrationsBefore-1)
+			}
+		})
+	}
+}
+
+// TestGitHubLabelReuseCallerDeadline is the control: when the caller gives up
+// before the cleanup budget, its own code reaches the client.
+func TestGitHubLabelReuseCallerDeadline(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{labelClaimTimeout: time.Minute})
+	w.link(t, 501, "acme")
+	original := w.createProfile(t, ghProfile("linux", 1))
+	eventually(t, "old profile warm", func() bool {
+		return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == 1
+	})
+	renameGitHubProfile(t, w, original)
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+	w.gh.Update(func() { w.gh.DeleteGate = func(int64) { <-stop } })
+	profilesBefore, auditsBefore := labelClaimRows(t, w)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	_, err := claimLinuxLabelContext(ctx, t, w, "")
+	wantCode(t, "caller deadline before the cleanup budget", err, connect.CodeDeadlineExceeded)
+	if profilesAfter, auditsAfter := labelClaimRows(t, w); profilesAfter != profilesBefore || auditsAfter != auditsBefore {
+		t.Fatalf("canceled claim changed profiles %q -> %q or audit events %d -> %d", profilesBefore, profilesAfter, auditsBefore, auditsAfter)
+	}
+}
+
+// oldLabelRegistrations counts the GitHub registrations that still carry the reused label.
+// A renamed profile may register replacement runners under its new label.
+func oldLabelRegistrations(w *ghWorld) int {
+	n := 0
+	for _, reg := range w.gh.Runners() {
+		if slices.ContainsFunc(reg.Labels, func(label string) bool { return strings.EqualFold(label, reusedGitHubLabel) }) {
+			n++
+		}
+	}
+	return n
+}
+
+// labelClaimRows returns the profile names and the audit event count of the organization.
+func labelClaimRows(t *testing.T, w *ghWorld) (string, int) {
+	t.Helper()
+	var names string
+	var audits int
+	if err := w.env.DB.Pool.QueryRow(t.Context(), `SELECT
+		(SELECT coalesce(string_agg(name, ',' ORDER BY name), '') FROM runner_profiles WHERE organization_id = $1),
+		(SELECT count(*) FROM audit_events WHERE organization_id = $1)`, w.org.ID).Scan(&names, &audits); err != nil {
+		t.Fatal(err)
+	}
+	return names, audits
 }
