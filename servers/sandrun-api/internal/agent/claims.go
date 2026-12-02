@@ -57,16 +57,20 @@ type Claim struct {
 	WorkspaceDirectory string
 	State              ClaimState
 	CreateTime         time.Time
+	// OperatorMessageTime is when the vendor confirmed the operator message
+	// of the claim; nil when SandRun sent none or the vendor did not confirm
+	// it. A retried release uses it to skip a message that is already shown.
+	OperatorMessageTime *time.Time
 }
 
 const claimColumns = `c.request_id::text, c.organization_id::text, c.agent_integration_id::text, c.vendor, c.vendor_request_id, c.demand_marker,
-	c.worker_id, c.scope, c.endpoint, c.workspace_directory, c.state, c.create_time`
+	c.worker_id, c.scope, c.endpoint, c.workspace_directory, c.state, c.create_time, c.operator_message_time`
 
 func scanClaim(row interface{ Scan(dest ...any) error }) (*Claim, error) {
 	var c Claim
 	var vendor, state int16
 	dest := []any{&c.RequestID, &c.OrganizationID, &c.IntegrationID, &vendor, &c.VendorRequestID, &c.DemandMarker,
-		&c.WorkerID, &c.Scope, &c.Endpoint, &c.WorkspaceDirectory, &state, &c.CreateTime}
+		&c.WorkerID, &c.Scope, &c.Endpoint, &c.WorkspaceDirectory, &state, &c.CreateTime, &c.OperatorMessageTime}
 	if err := row.Scan(dest...); err != nil {
 		return nil, err
 	}
@@ -92,6 +96,19 @@ func (h *Hub) Claim(ctx context.Context, requestID string) (*Claim, error) {
 
 func (h *Hub) setClaimState(ctx context.Context, q db.Querier, requestID string, from, to ClaimState) error {
 	_, err := q.Exec(ctx, "UPDATE agent_claims SET state = $3, update_time = $4 WHERE request_id = $1 AND state = $2", requestID, int16(from), int16(to), h.svc.NowUTC())
+	return err
+}
+
+// MarkOperatorMessageSent records that the vendor confirmed the operator
+// message of a held claim, so that a retried release does not send it again.
+// It keeps the first time and sets the field of cl.
+func (h *Hub) MarkOperatorMessageSent(ctx context.Context, cl *Claim) error {
+	now := h.svc.NowUTC()
+	_, err := h.svc.DB.Pool.Exec(ctx, "UPDATE agent_claims SET operator_message_time = $2, update_time = $2 WHERE request_id = $1 AND state = $3 AND operator_message_time IS NULL",
+		cl.RequestID, now, int16(ClaimHeld))
+	if err == nil && cl.OperatorMessageTime == nil {
+		cl.OperatorMessageTime = &now
+	}
 	return err
 }
 

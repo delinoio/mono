@@ -462,7 +462,9 @@ func operatorMessage(req *work.Request) string {
 // Release gives up a claim. For a session that a worker served, SandRun first
 // checks whether session_status is suspended or terminated. Once the release
 // grace passes, a lookup error also permits a release attempt. If SandRun
-// gave up before a worker took the session, it shows an operator message first.
+// gave up before a worker took the session, it shows an operator message first
+// and stores the confirmed message on the claim, so that a retry after a failed
+// release shows no second message.
 // The release returns the session to the queue at once. Devin documents no
 // release status codes: a 2xx and a 404 count as done, other 4xx answers
 // except 429 also count as done (the claim is not SandRun's), and 429 and
@@ -490,9 +492,15 @@ func (v *Vendor) Release(ctx context.Context, in integration.Integration, cl *ag
 		case !graceElapsed && e.Status.SessionStatus != "suspended" && e.Status.SessionStatus != "terminated":
 			return false, nil
 		}
-	} else if req.EndReason != sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_SOURCE {
+	} else if req.EndReason != sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_SOURCE && cl.OperatorMessageTime == nil {
+		// A confirmed message is stored on the claim, so a retry of a failed
+		// release does not show it twice. A failed message call stays
+		// best effort: the release goes on and nothing is stored.
 		if err := c.Do(ctx, "operator_message", http.MethodPost, base+"/operator-message", nil, map[string]string{"message": operatorMessage(req)}, nil); err != nil {
 			v.log.WarnContext(ctx, "devin_operator_message_failed", slog.String("request_id", req.ID), slog.Any("error", err))
+		} else if err := v.hub.MarkOperatorMessageSent(ctx, cl); err != nil {
+			// Without the stored mark a retry can send one more message.
+			v.log.WarnContext(ctx, "devin_operator_message_mark_failed", slog.String("request_id", req.ID), slog.Any("error", err))
 		}
 	}
 	err = c.Do(ctx, "release", http.MethodPost, base+"/release", nil, map[string]string{"acceptor_id": cl.WorkerID}, nil)

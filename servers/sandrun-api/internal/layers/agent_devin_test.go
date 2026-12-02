@@ -1542,3 +1542,47 @@ func TestDevinInstallScripts(t *testing.T) {
 		}
 	}
 }
+
+// TestDevinOperatorMessageSurvivesReleaseRetry: a release that fails after the
+// operator message keeps the claim held, and the retries show no second
+// message. After the release recovers, the claim is released and the session
+// has the one message.
+func TestDevinOperatorMessageSurvivesReleaseRetry(t *testing.T) {
+	t.Parallel()
+	const sid = "ses-message-retry"
+	w := newDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	w.full()
+	w.devin.AddSession(sid, true)
+	req := w.requestBySource(t, sid)
+	w.devin.FailReleases(true)
+	w.env.Clock.Advance(2 * time.Hour)
+	w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_EXPIRED)
+	eventually(t, "the first release attempt", func() bool { return w.devin.ReleaseAttempts(sid) >= 1 })
+	// Stop background polling so that each Poll below is one retry round.
+	w.env.Stop()
+	ctx := t.Context()
+	for range 3 {
+		w.l.Agents.Poll(ctx)
+	}
+	w.assertClaim(t, req.GetRequestId(), agent.ClaimHeld)
+	if attempts := w.devin.ReleaseAttempts(sid); attempts < 4 {
+		t.Fatalf("release attempts = %d, want at least 4 for the retries", attempts)
+	}
+	if m := w.devin.Messages(sid); len(m) != 1 || !strings.Contains(m[0], "maximum queue wait") {
+		t.Fatalf("operator messages during the release failures = %q, want one", m)
+	}
+	cl, err := w.l.Agents.Claim(ctx, req.GetRequestId())
+	if err != nil || cl.OperatorMessageTime == nil {
+		t.Fatalf("claim %+v %v: the confirmed message is not stored", cl, err)
+	}
+
+	w.devin.FailReleases(false)
+	w.l.Agents.Poll(ctx)
+	w.assertClaim(t, req.GetRequestId(), agent.ClaimReleased)
+	if releases := w.devin.Releases(sid); releases != 1 {
+		t.Fatalf("releases = %d, want 1", releases)
+	}
+	if m := w.devin.Messages(sid); len(m) != 1 {
+		t.Fatalf("operator messages after the release = %q, want one", m)
+	}
+}
