@@ -63,6 +63,34 @@ func TestCorruptFileErrorHidesContent(t *testing.T) {
 	}
 }
 
+func TestNullFileIsInvalid(t *testing.T) {
+	for _, content := range []string{"null", " null\n", "\tnull\r\n"} {
+		s := Store{Dir: t.TempDir(), Program: "ownsand"}
+		if err := os.WriteFile(s.Path(), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := s.Load()
+		if c != nil || err == nil || errors.Is(err, ErrNotFound) {
+			t.Fatalf("content %q: credentials %v, error %v", content, c, err)
+		}
+		want := "credstore: the credential file is not valid; run ownsand logout and ownsand login"
+		if err.Error() != want {
+			t.Fatalf("content %q: error %q, want %q", content, err, want)
+		}
+		// A write guarded by the session must not treat null as a session.
+		if err := s.SaveIfSession("", &Credentials{RefreshToken: "r"}); err == nil || errors.Is(err, ErrNotFound) {
+			t.Fatalf("content %q: SaveIfSession error %v", content, err)
+		}
+	}
+}
+
+func TestMissingFileIsNotFound(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	if _, err := s.Load(); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("error %v", err)
+	}
+}
+
 func TestSaveIfSession(t *testing.T) {
 	s := Store{Dir: t.TempDir()}
 	base := &Credentials{SessionID: "one", RefreshToken: "r1"}

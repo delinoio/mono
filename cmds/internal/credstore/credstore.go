@@ -91,15 +91,18 @@ func (s Store) load(read func(string) ([]byte, error)) (*Credentials, error) {
 	if err != nil {
 		return nil, fmt.Errorf("credstore: read: %w", err)
 	}
-	var c Credentials
-	if err := json.Unmarshal(b, &c); err != nil {
+	// Decode into a pointer so a file that holds the JSON literal null is
+	// detected: Unmarshal succeeds on null and leaves a value untouched, which
+	// would look like empty credentials instead of an invalid file.
+	var c *Credentials
+	if err := json.Unmarshal(b, &c); err != nil || c == nil {
 		// Never include the file content: it holds tokens.
 		if s.Program == "" {
 			return nil, errors.New("credstore: the credential file is not valid; sign out and sign in again")
 		}
 		return nil, fmt.Errorf("credstore: the credential file is not valid; run %s logout and %s login", s.Program, s.Program)
 	}
-	return &c, nil
+	return c, nil
 }
 
 // LoadContext reads stored credentials and respects caller cancellation.
