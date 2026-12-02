@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
-import { defineConfig } from "@rspress/core";
+import { defineConfig, type LlmsTxtRenderer } from "@rspress/core";
 import registry from "./i18n/locales.json" with { type: "json" };
 import { localizeCrossSiteHref } from "./theme/cross-site-link";
 
@@ -54,6 +54,36 @@ const catalogs = registry.locales.map(({ lang, label }) => ({
 }));
 
 const THEME_PREFIX = "theme.";
+
+// Workaround: Rspress 2.1.3 passes the top-level `description` (the English
+// source text) to the `llms.txt` generator of every language, so a localized
+// index would open with the English description. This renderer reproduces the
+// default Rspress `llms.txt` format (H1 title, `>` description, `##` route
+// sections with `- [title](link): description` entries) but takes the
+// description from the catalog of the index's language. `llms-full.txt` is
+// unaffected. Remove it when Rspress supplies the locale description to the
+// generator, which makes the default output localized.
+const renderLlmsTxt: LlmsTxtRenderer = ({ title, lang, sections }) => {
+  const description = catalogs.find((catalog) => catalog.lang === lang)
+    ?.messages.description;
+  const summary = title
+    ? `# ${title}${description ? `\n\n> ${description}` : ""}`
+    : "";
+  const lines: string[] = [];
+  for (const section of sections) {
+    lines.push(`\n## ${section.title}\n`);
+    lines.push(
+      ...section.pages.map(
+        (page) =>
+          `- [${page.title}](${page.link})${page.description ? `: ${page.description}` : ""}`,
+      ),
+    );
+  }
+  if (summary) {
+    return lines.length > 0 ? `${summary}\n${lines.join("\n")}` : summary;
+  }
+  return lines.join("\n").trimStart();
+};
 
 export default defineConfig({
   root: path.join(__dirname, "docs"),
@@ -127,6 +157,7 @@ export default defineConfig({
   },
   title: "Delino Docs",
   description: source.description,
+  llms: { llmsTxt: renderLlmsTxt },
   icon: "/icon.svg",
   logo: "/icon.svg",
   logoText: "Delino Docs",
