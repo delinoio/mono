@@ -369,6 +369,20 @@ test(
         /returned no access token/,
       ],
       [
+        "login truncated after a token",
+        { loginBody: `${JSON.stringify({ accessToken })}\n{` },
+        /returned no access token/,
+      ],
+      [
+        "two complete login documents",
+        {
+          loginBody: [accessToken, accessToken]
+            .map((value) => JSON.stringify({ accessToken: value }))
+            .join("\n"),
+        },
+        /returned no access token/,
+      ],
+      [
         "folder missing",
         { secretsStatus: 404, secretsBody: { error: tokenMarkers.join(" ") } },
         /did not list the secrets of prod:\/servers\/accounts-api \(HTTP status 404\)/,
@@ -408,6 +422,12 @@ test(
       assert.ok(!result.stderr.includes("value-marker"), name);
       assertTokensPrivate(result);
       assert.deepEqual(result.runnerTempEntries, [], name);
+      if (
+        name.startsWith("login truncated") ||
+        name.startsWith("two complete login")
+      ) {
+        assert.equal(result.requests.length, 2, name);
+      }
       if (name === "login rejected") {
         assert.equal(result.requests.length, 2);
         assert.deepEqual(result.requests[1].modes, [
