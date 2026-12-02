@@ -68,10 +68,7 @@ import {
   REPLACEMENT_DEVICE,
   REPLACEMENT_ORG,
 } from "./ownsand-capacity-fixture.ts";
-import {
-  ACME_UUID_SPELLINGS,
-  ORGANIZATION_SWITCHER_FIXTURE,
-} from "./organization-switcher-fixture.ts";
+import { ACME_UUID_SPELLINGS } from "./organization-switcher-fixture.ts";
 import { HOLD_SETTINGS_UPDATE } from "./settings-mock.ts";
 import {
   SETUP_GUIDANCE_FIXTURE,
@@ -90,7 +87,7 @@ import {
 // The suite runs the development server with PUBLIC_SANDRUN_MOCK_API=true (see
 // e2e.config.ts): an in-browser fake control plane and a fake signed-in
 // user. These IDs and the secret come from src/mock/mock-api.ts.
-const ACME = "0193b000-0000-7000-8000-000000000001";
+const ACME = "0193b00c-0000-7000-8000-000000000001";
 const NORTHWIND = "0193b000-0000-7000-8000-000000000002";
 const CONTOSO = "0193b000-0000-7000-8000-000000000003";
 const GLOBEX = "0193b000-0000-7000-8000-000000000004";
@@ -953,12 +950,6 @@ describe("organizations", () => {
       ["uppercase", ACME.toUpperCase()],
       ["mixed-case", ACME_UUID_SPELLINGS.mixed],
     ]) {
-      if (spelling === "mixed-case") {
-        await browser.evaluate((key) => {
-          sessionStorage.setItem(key, "true");
-          return null;
-        }, ORGANIZATION_SWITCHER_FIXTURE);
-      }
       const path = `/orgs/${organizationId}/requests`;
       await app.open(path);
       await expect(screen.getByRole("combobox", "Organization")).toContainText(
@@ -1788,14 +1779,10 @@ describe("organization settings", () => {
 });
 
 describe("organization switcher UUIDs", () => {
-  beforeEach(async ({ app, browser, screen }) => {
+  beforeEach(async ({ app, screen }) => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
     await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
-    await browser.evaluate((key) => {
-      sessionStorage.setItem(key, "true");
-      return null;
-    }, ORGANIZATION_SWITCHER_FIXTURE);
   });
 
   for (const [spelling, organizationId] of Object.entries(

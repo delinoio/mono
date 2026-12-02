@@ -466,30 +466,174 @@ test("ends the departing member's queued dev session and publishes one update", 
     expect(await getRequest(MOCK_IDS.queuedJob)).toEqual(queuedJob);
     expect(await getSession(MOCK_IDS.devSessionOther)).toEqual(endedSession);
 
-    // Publish another update to check that removal emitted exactly one.
-    const { request: canceledAgent } = await work.cancelRequest({
-      organizationId,
-      requestId: MOCK_IDS.queuedAgent,
+    // The stream of the removed membership ends instead of delivering the
+    // update that the removal queued, even after the member rejoined.
+    await expect(stream.next()).rejects.toMatchObject({
+      code: Code.NotFound,
+      rawMessage: "organization not found",
     });
-    for (const update of [request, canceledAgent]) {
-      await expect(stream.next()).resolves.toMatchObject({
-        done: false,
-        value: { event: { case: "request", value: update } },
+
+    // Rejoining requires a new stream. It starts from a fresh snapshot and
+    // receives only later updates.
+    const rejoined = work
+      .watchQueue({ organizationId }, { signal: watch.signal })
+      [Symbol.asyncIterator]();
+    try {
+      const rejoinedRequestIds: string[] = [];
+      for (;;) {
+        const { value, done } = await rejoined.next();
+        if (done) throw new Error("Expected a complete snapshot");
+        if (value.event.case === "snapshotComplete") break;
+        if (value.event.case === "request")
+          rejoinedRequestIds.push(value.event.value.requestId);
+      }
+      expect(rejoinedRequestIds).toContain(MOCK_IDS.queuedJob);
+      expect(rejoinedRequestIds).not.toContain(MOCK_IDS.queuedDev);
+      const { request: canceledAgent } = await work.cancelRequest({
+        organizationId,
+        requestId: MOCK_IDS.queuedAgent,
       });
+      await expect(rejoined.next()).resolves.toMatchObject({
+        done: false,
+        value: { event: { case: "request", value: canceledAgent } },
+      });
+    } finally {
+      watch.abort();
+      await rejoined.return?.();
     }
   } finally {
     watch.abort();
     await stream.return?.();
   }
+});
 
-  const rejoinedRequestIds: string[] = [];
-  for await (const { event } of work.watchQueue({ organizationId })) {
-    if (event.case === "snapshotComplete") break;
-    if (event.case === "request")
-      rejoinedRequestIds.push(event.value.requestId);
+test("delivers queue updates to a watcher opened with a mixed-case organization ID", async () => {
+  const transport = createMockTransport();
+  const work = createClient(WorkService, transport);
+  const organizationId = MOCK_IDS.acme;
+  const mixedCaseId = "0193B00c-0000-7000-8000-000000000001";
+  expect(mixedCaseId).not.toBe(organizationId);
+  expect(mixedCaseId).not.toBe(organizationId.toUpperCase());
+  expect(mixedCaseId.toLowerCase()).toBe(organizationId);
+
+  const watch = new AbortController();
+  const stream = work
+    .watchQueue({ organizationId: mixedCaseId }, { signal: watch.signal })
+    [Symbol.asyncIterator]();
+  try {
+    await readSnapshotRunnerIds(stream);
+    const { request } = await work.cancelRequest({
+      organizationId,
+      requestId: MOCK_IDS.queuedAgent,
+    });
+    await expect(stream.next()).resolves.toMatchObject({
+      done: false,
+      value: { event: { case: "request", value: request } },
+    });
+    // A request published through the mixed-case spelling reaches the same
+    // watcher, so both spellings address one watcher set.
+    const second = await work.cancelRequest({
+      organizationId: mixedCaseId,
+      requestId: MOCK_IDS.queuedJob,
+    });
+    await expect(stream.next()).resolves.toMatchObject({
+      done: false,
+      value: { event: { case: "request", value: second.request } },
+    });
+  } finally {
+    watch.abort();
+    await stream.return?.();
   }
-  expect(rejoinedRequestIds).toContain(MOCK_IDS.queuedJob);
-  expect(rejoinedRequestIds).not.toContain(MOCK_IDS.queuedDev);
+});
+
+test("ends a queue stream with not found when its member leaves the organization", async () => {
+  const transport = createMockTransport();
+  const members = createClient(MemberService, transport);
+  const work = createClient(WorkService, transport);
+  const organizationId = MOCK_IDS.northwind;
+
+  const watch = new AbortController();
+  const stream = work
+    .watchQueue(
+      { organizationId: organizationId.toUpperCase() },
+      { signal: watch.signal },
+    )
+    [Symbol.asyncIterator]();
+  try {
+    await readSnapshotRunnerIds(stream);
+    const next = stream.next();
+    // The stream waits on a ten second timer, so it has to wake on removal.
+    const settled = Promise.race([
+      next.then(
+        () => "delivered",
+        (error: unknown) => error,
+      ),
+      new Promise((resolve) => setTimeout(() => resolve("timeout"), 2_000)),
+    ]);
+    await members.removeMember({ organizationId, userId: MOCK_USER });
+    await expect(settled).resolves.toMatchObject({
+      code: Code.NotFound,
+      rawMessage: "organization not found",
+    });
+    // A finished stream stays finished.
+    await expect(stream.next()).resolves.toMatchObject({ done: true });
+    await expect(work.getCapacity({ organizationId })).rejects.toMatchObject({
+      code: Code.NotFound,
+    });
+  } finally {
+    watch.abort();
+    await stream.return?.();
+  }
+});
+
+test("ends a queue stream with not found before it delivers a queued update after its member left", async () => {
+  const transport = connectToAcmeWithRejoinInvitation();
+  const organizationId = MOCK_IDS.acme;
+  const members = createClient(MemberService, transport);
+  const organizations = createClient(OrganizationService, transport);
+  const work = createClient(WorkService, transport);
+  await organizations.transferOwnership({
+    organizationId,
+    userId: "mock-user-ada",
+  });
+
+  const watch = new AbortController();
+  const stream = work
+    .watchQueue({ organizationId }, { signal: watch.signal })
+    [Symbol.asyncIterator]();
+  try {
+    await readSnapshotRunnerIds(stream);
+    // Leaving cancels the queued dev session, which queues an update for the
+    // stream that the removed membership opened.
+    await members.removeMember({ organizationId, userId: MOCK_USER });
+    await members.acceptInvitation({
+      invitationSecret: rejoinInvitation.secret,
+    });
+    await expect(stream.next()).rejects.toMatchObject({
+      code: Code.NotFound,
+    });
+
+    // The rejoined member opens a separate stream.
+    const separate = work
+      .watchQueue({ organizationId }, { signal: watch.signal })
+      [Symbol.asyncIterator]();
+    try {
+      await readSnapshotRunnerIds(separate);
+      const { request } = await work.cancelRequest({
+        organizationId,
+        requestId: MOCK_IDS.queuedAgent,
+      });
+      await expect(separate.next()).resolves.toMatchObject({
+        done: false,
+        value: { event: { case: "request", value: request } },
+      });
+    } finally {
+      await separate.return?.();
+    }
+  } finally {
+    watch.abort();
+    await stream.return?.();
+  }
 });
 
 const invalidInstallationState = {

@@ -114,10 +114,7 @@ import {
   OrganizationCreationMode,
 } from "../e2e/organization-creation-fixture.ts";
 import { omitOrganizationResponse } from "../e2e/organization-response-fixture.ts";
-import {
-  ACME_UUID_SPELLINGS,
-  caseInsensitiveAcmeTransport,
-} from "../e2e/organization-switcher-fixture.ts";
+import { ACME_UUID_SPELLINGS } from "../e2e/organization-switcher-fixture.ts";
 import { pagedProfileIntegrations } from "../e2e/profile-integration-fixture.ts";
 import { requestCancellationFixture } from "../e2e/request-cancellation-fixture.ts";
 import { runnerGroupFixture } from "../e2e/runner-group-transport.ts";
@@ -8164,9 +8161,7 @@ describe("organization switcher UUIDs", () => {
 
   function openMembers(organizationId: string) {
     const path = `/orgs/${organizationId}/members`;
-    renderConsole(path, {
-      transport: caseInsensitiveAcmeTransport(createMockTransport()),
-    });
+    renderConsole(path, { transport: createMockTransport() });
     return path;
   }
 

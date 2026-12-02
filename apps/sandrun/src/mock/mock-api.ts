@@ -151,7 +151,7 @@ export const MOCK_API_ORIGIN = "https://sandrun.api.delino.io";
 
 export const MOCK_IDS = {
   /** Owner; fully set up. */
-  acme: "0193b000-0000-7000-8000-000000000001",
+  acme: "0193b00c-0000-7000-8000-000000000001",
   /** Member; the OwnSand link is INVALID. */
   northwind: "0193b000-0000-7000-8000-000000000002",
   /** Joined with the seeded invitation. */
@@ -1043,9 +1043,13 @@ export interface MockTransportOptions {
   watchQueueEndsAfterMs?: number;
 }
 
-/** A queue watcher of one organization. */
+/**
+ * A queue watcher of one organization. A published event is queued for the
+ * stream; `undefined` only wakes the stream so that it rechecks whether the
+ * membership that opened it still exists.
+ */
 type Watcher = (
-  event: MessageInitShape<typeof WatchQueueResponseSchema>,
+  event: MessageInitShape<typeof WatchQueueResponseSchema> | undefined,
 ) => void;
 
 /**
@@ -1117,7 +1121,9 @@ export function createMockTransport(
   >();
 
   const membership = (orgId: string): { org: OrgState; role: Role } => {
-    const org = orgs.get(orgId);
+    // Organization IDs are UUIDs whose hexadecimal letters the production API
+    // accepts in any case; the mock stores them in lowercase.
+    const org = orgs.get(orgId.toLowerCase());
     const m = org?.members.find((x) => x.member.userId === userId)?.member;
     if (org === undefined || m === undefined) {
       throw new ConnectError("organization not found", Code.NotFound);
@@ -1198,6 +1204,13 @@ export function createMockTransport(
       key.userId,
       revokedAt,
     );
+  };
+  // Wake the queue streams of an organization after its members changed, so
+  // that a stream whose membership ended stops instead of waiting for its
+  // next timer tick.
+  const wakeWatchers = (org: OrgState) => {
+    for (const w of watchers.get(org.organization.organizationId) ?? [])
+      w(undefined);
   };
   const publish = (
     org: OrgState,
@@ -1338,7 +1351,7 @@ export function createMockTransport(
         return { organization: withRole(org, Role.OWNER) };
       },
       getOrganization(req) {
-        const { org, role } = membership(req.organizationId.toLowerCase());
+        const { org, role } = membership(req.organizationId);
         return { organization: withRole(org, role) };
       },
       listOrganizations(req) {
@@ -1350,9 +1363,10 @@ export function createMockTransport(
         return { organizations: p.items, nextPageToken: p.nextPageToken };
       },
       deleteOrganization(req) {
-        const { role } = membership(req.organizationId);
+        const { org, role } = membership(req.organizationId);
         requireOwner(role);
-        orgs.delete(req.organizationId);
+        orgs.delete(org.organization.organizationId);
+        wakeWatchers(org);
         return {};
       },
       transferOwnership(req) {
@@ -1584,6 +1598,7 @@ export function createMockTransport(
         if (m.userId !== userId) requireAdmin(role);
         revokeInvitationsByCreator(org, m.userId);
         org.members = org.members.filter((x) => x.member.userId !== req.userId);
+        wakeWatchers(org);
         for (const key of org.apiKeys) {
           if (key.userId === m.userId) revokePersonalKey(org, key);
         }
@@ -2490,14 +2505,27 @@ export function createMockTransport(
       async *watchQueue(req, ctx: HandlerContext) {
         const { org } = membership(req.organizationId);
         const { signal } = ctx;
+        // The stream belongs to this membership. A removed member who rejoins
+        // gets a new membership object and has to open a new stream.
+        const original = org.members.find((x) => x.member.userId === userId);
+        const stillMember = () =>
+          orgs.get(org.organization.organizationId) === org &&
+          org.members.includes(original!);
+        const requireMembership = () => {
+          if (!stillMember())
+            throw new ConnectError("organization not found", Code.NotFound);
+        };
         const queue: MessageInitShape<typeof WatchQueueResponseSchema>[] = [];
         let wake: (() => void) | undefined;
         const watcher: Watcher = (event) => {
-          queue.push(event);
+          if (event !== undefined) queue.push(event);
           wake?.();
         };
-        const set = watchers.get(req.organizationId) ?? new Set<Watcher>();
-        watchers.set(req.organizationId, set);
+        // Register under the stored canonical ID that `publish` uses, not the
+        // request spelling.
+        const watcherKey = org.organization.organizationId;
+        const set = watchers.get(watcherKey) ?? new Set<Watcher>();
+        watchers.set(watcherKey, set);
         set.add(watcher);
         try {
           // Capture both collections before a yield lets another RPC mutate them.
@@ -2508,18 +2536,25 @@ export function createMockTransport(
             .filter((r) => !TERMINAL_RUNNER_STATES.has(r.state))
             .map((r) => clone(RunnerSchema, r));
           for (const request of requests) {
+            requireMembership();
             yield { event: { case: "request", value: request } };
           }
           for (const runner of runners) {
+            requireMembership();
             yield { event: { case: "runner", value: runner } };
           }
+          requireMembership();
           yield { event: { case: "snapshotComplete", value: {} } };
           const endAt =
             options.watchQueueEndsAfterMs === undefined
               ? undefined
               : now() + options.watchQueueEndsAfterMs;
           for (;;) {
-            while (queue.length > 0) yield queue.shift()!;
+            requireMembership();
+            while (queue.length > 0) {
+              yield queue.shift()!;
+              requireMembership();
+            }
             const remaining = endAt === undefined ? 10_000 : endAt - now();
             if (remaining <= 0 || signal.aborted) return;
             await new Promise<void>((resolve) => {
@@ -2534,6 +2569,7 @@ export function createMockTransport(
               signal.addEventListener("abort", finish);
             });
             if (signal.aborted) return;
+            requireMembership();
             if (queue.length === 0 && (endAt === undefined || now() < endAt)) {
               yield { event: { case: "keepalive", value: {} } };
             }

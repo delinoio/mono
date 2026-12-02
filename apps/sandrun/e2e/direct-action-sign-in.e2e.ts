@@ -2,7 +2,7 @@
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
-const ACME = "0193b000-0000-7000-8000-000000000001";
+const ACME = "0193b00c-0000-7000-8000-000000000001";
 const GLOBEX = "0193b000-0000-7000-8000-000000000004";
 const SESSION_ENDED = "Your session ended. Sign in again.";
 const SIGN_IN = "Sign in with Delino";
