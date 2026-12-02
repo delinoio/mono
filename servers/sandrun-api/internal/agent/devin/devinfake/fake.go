@@ -22,6 +22,10 @@ import (
 	"time"
 )
 
+// eventSeqSeparator splits the queue position from the event sequence number
+// in the cursor that the last list page returns.
+const eventSeqSeparator = "@"
+
 // Fake is the fake Fleet API.
 type Fake struct {
 	Server      *httptest.Server
@@ -29,13 +33,17 @@ type Fake struct {
 	OutpostID   string
 	OutpostName string
 
-	mu              sync.Mutex
-	closing         bool
-	entries         map[string]*entry
-	order           []string
-	streams         map[int]*stream
-	nextWatchReady  <-chan struct{}
-	nextID          int
+	mu             sync.Mutex
+	closing        bool
+	entries        map[string]*entry
+	order          []string
+	streams        map[int]*stream
+	nextWatchReady <-chan struct{}
+	nextID         int
+	// seq counts announced events; eventLog keeps them so that a watch opened
+	// with a list cursor replays the events announced after that list.
+	seq             int
+	eventLog        []loggedEvent
 	listTimes       []time.Time
 	failWatch       int
 	htmlWatches     int
@@ -48,6 +56,13 @@ type Fake struct {
 	releaseAttempts map[string]int
 	releases        map[string]int
 	messages        map[string][]string
+}
+
+// loggedEvent is one announced watch event with its place in the fake's
+// monotonic event sequence.
+type loggedEvent struct {
+	seq int
+	msg string
 }
 
 // stream is one open watch: ch carries its events, and stop is closed when
@@ -134,6 +149,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		// Use positions in the insertion order so claims and deletions do not shift the cursor.
 		start := 0
 		if c, ok := strings.CutPrefix(q.Get("cursor"), "page-"); ok {
+			c, _, _ = strings.Cut(c, eventSeqSeparator)
 			if position, err := strconv.Atoi(c); err == nil {
 				start = max(position, 0)
 			}
@@ -159,8 +175,15 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			remaining++
 		}
+		pageCursor := fmt.Sprintf("page-%d", cursor)
+		if remaining <= 1 {
+			// The last page carries the watch cursor: the end of the queue
+			// and the event sequence now, so a watch opened with it replays
+			// every event announced after this list.
+			pageCursor = fmt.Sprintf("page-%d%s%d", len(f.order), eventSeqSeparator, f.seq)
+		}
 		f.mu.Unlock()
-		writeJSON(w, http.StatusOK, map[string]any{"items": page, "has_next_page": remaining > 1, "cursor": fmt.Sprintf("page-%d", cursor), "total": total})
+		writeJSON(w, http.StatusOK, map[string]any{"items": page, "has_next_page": remaining > 1, "cursor": pageCursor, "total": total})
 	case strings.HasPrefix(path, "/opbeta/outposts/devins/"):
 		rest := strings.TrimPrefix(path, "/opbeta/outposts/devins/")
 		sid, action, _ := strings.Cut(rest, "/")
@@ -260,10 +283,14 @@ func (f *Fake) watch(w http.ResponseWriter, r *http.Request) {
 	}
 	st := &stream{ch: make(chan string, 64), stop: make(chan struct{})}
 	ch := st.ch
-	f.watchCursors = append(f.watchCursors, r.URL.Query().Get("cursor"))
+	cursor := r.URL.Query().Get("cursor")
+	f.watchCursors = append(f.watchCursors, cursor)
 	id := f.nextID
 	f.nextID++
 	f.streams[id] = st
+	// Take the backlog in the same critical section as the registration, so
+	// no event is lost or delivered twice between replay and live streaming.
+	backlog := f.replayLocked(cursor)
 	ready := f.nextWatchReady
 	f.nextWatchReady = nil
 	f.mu.Unlock()
@@ -286,6 +313,12 @@ func (f *Fake) watch(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		}
+	}
+	for _, msg := range backlog {
+		fmt.Fprint(w, msg)
+	}
+	if fl != nil && len(backlog) > 0 {
+		fl.Flush()
 	}
 	for {
 		select {
@@ -310,10 +343,33 @@ func (f *Fake) GateNextWatch(ready <-chan struct{}) {
 	f.nextWatchReady = ready
 }
 
+// replayLocked returns the logged events announced after the list that
+// issued cursor. A cursor without an event sequence (a scripted page cursor
+// or a test value) replays nothing, as before.
+func (f *Fake) replayLocked(cursor string) []string {
+	_, n, ok := strings.Cut(cursor, eventSeqSeparator)
+	if !ok {
+		return nil
+	}
+	after, err := strconv.Atoi(n)
+	if err != nil {
+		return nil
+	}
+	var msgs []string
+	for _, e := range f.eventLog {
+		if e.seq > after {
+			msgs = append(msgs, e.msg)
+		}
+	}
+	return msgs
+}
+
 func (f *Fake) broadcastLocked(typ string, e *entry) {
 	f.nextID++
+	f.seq++
 	b, _ := json.Marshal(map[string]any{"type": typ, "object": e.object(f.OutpostID), "cursor": fmt.Sprintf("ev-%d", f.nextID)})
 	msg := fmt.Sprintf("data: %s\n\n", b)
+	f.eventLog = append(f.eventLog, loggedEvent{seq: f.seq, msg: msg})
 	for _, st := range f.streams {
 		select {
 		case st.ch <- msg:
@@ -323,7 +379,8 @@ func (f *Fake) broadcastLocked(typ string, e *entry) {
 }
 
 // AddSession queues a pending session. With announce, open watches get a
-// MODIFIED event; without, only a list shows it (a lost event).
+// MODIFIED event, and a watch opened later with the cursor of an earlier
+// list replays it; without, only a list shows it (a lost event).
 func (f *Fake) AddSession(sid string, announce bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

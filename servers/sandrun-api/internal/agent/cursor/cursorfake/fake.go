@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -46,6 +47,17 @@ type blockedClaim struct {
 	canceled chan struct{}
 }
 
+// loggedEvent is one announced stream event with its place in the fake's
+// monotonic event sequence.
+type loggedEvent struct {
+	seq int
+	msg string
+}
+
+// streamCursorPrefix starts every stream cursor that the fake itself issues;
+// the rest is the event sequence number at list time.
+const streamCursorPrefix = "cursor-"
+
 type liveClaim struct {
 	workerID string
 	request  Request
@@ -73,12 +85,16 @@ type Fake struct {
 	streams         map[int]chan string
 	closing         chan struct{}
 	nextID          int
-	pages           []Page
-	listCalls       []ListCall
-	claimCalls      []string
-	blockedClaim    *blockedClaim
-	streamCursors   []string
-	auth            []string
+	// seq counts announced events; eventLog keeps them so that a stream
+	// opened with a list cursor replays the events announced after that list.
+	seq           int
+	eventLog      []loggedEvent
+	pages         []Page
+	listCalls     []ListCall
+	claimCalls    []string
+	blockedClaim  *blockedClaim
+	streamCursors []string
+	auth          []string
 	// failClaimCalls makes release and fail answer 503.
 	failClaimCalls bool
 }
@@ -144,7 +160,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		if len(f.pages) > 0 {
 			page, f.pages = f.pages[0], f.pages[1:]
 		} else {
-			page = Page{Requests: append([]Request{}, f.pending...), StreamCursor: fmt.Sprintf("cursor-%d", time.Now().UnixNano())}
+			page = Page{Requests: append([]Request{}, f.pending...), StreamCursor: streamCursorPrefix + strconv.Itoa(f.seq)}
 		}
 		f.mu.Unlock()
 		writeJSON(w, http.StatusOK, page)
@@ -300,6 +316,9 @@ func (f *Fake) stream(w http.ResponseWriter, r *http.Request) {
 	id := f.nextID
 	f.nextID++
 	f.streams[id] = ch
+	// Take the backlog in the same critical section as the registration, so
+	// no event is lost or delivered twice between replay and live streaming.
+	backlog := f.replayLocked(cursor)
 	f.mu.Unlock()
 	defer func() {
 		f.mu.Lock()
@@ -311,6 +330,12 @@ func (f *Fake) stream(w http.ResponseWriter, r *http.Request) {
 	fl, _ := w.(http.Flusher)
 	fmt.Fprint(w, ": connected\n\n")
 	if fl != nil {
+		fl.Flush()
+	}
+	for _, msg := range backlog {
+		fmt.Fprint(w, msg)
+	}
+	if fl != nil && len(backlog) > 0 {
 		fl.Flush()
 	}
 	hb := time.NewTicker(50 * time.Millisecond)
@@ -333,10 +358,33 @@ func (f *Fake) stream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// replayLocked returns the logged events announced after the list that
+// issued cursor. A cursor that the fake did not issue (a scripted page cursor)
+// replays nothing, as before.
+func (f *Fake) replayLocked(cursor string) []string {
+	n, ok := strings.CutPrefix(cursor, streamCursorPrefix)
+	if !ok {
+		return nil
+	}
+	after, err := strconv.Atoi(n)
+	if err != nil {
+		return nil
+	}
+	var msgs []string
+	for _, e := range f.eventLog {
+		if e.seq > after {
+			msgs = append(msgs, e.msg)
+		}
+	}
+	return msgs
+}
+
 func (f *Fake) broadcastLocked(event string, v any) {
 	b, _ := json.Marshal(v)
 	f.nextID++
+	f.seq++
 	msg := fmt.Sprintf("event: %s\nid: ev-%d\ndata: %s\n\n", event, f.nextID, b)
+	f.eventLog = append(f.eventLog, loggedEvent{seq: f.seq, msg: msg})
 	for _, ch := range f.streams {
 		select {
 		case ch <- msg:
@@ -346,7 +394,8 @@ func (f *Fake) broadcastLocked(event string, v any) {
 }
 
 // AddRequest queues a pending request. With announce, open streams get a
-// `created` event; without, only a list shows it (a dropped event).
+// `created` event, and a stream opened later with the cursor of an earlier
+// list replays it; without, only a list shows it (a dropped event).
 func (f *Fake) AddRequest(id string, announce bool) Request {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -3,12 +3,15 @@
 package cursorfake
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -105,6 +108,66 @@ func TestDropStreamsAllowsReconnect(t *testing.T) {
 		f.DropStreams()
 		if _, err := io.Copy(io.Discard, resp.Body); err != nil {
 			t.Fatalf("drain stream %d: %v", attempt, err)
+		}
+	}
+}
+
+// TestStreamReplaysEventsAnnouncedAfterList covers the list-to-watch interval:
+// a request announced after a list shows up on a stream opened with that
+// list's cursor, a silent request and an event before the list do not, and a
+// cursor that the fake did not issue replays nothing.
+func TestStreamReplaysEventsAnnouncedAfterList(t *testing.T) {
+	t.Parallel()
+
+	f := New(t, "test-key", "test-pool")
+	f.AddRequest("bc-before", true)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.Server.URL+"/v0/private-workers/pending-requests?pool="+f.Pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.SetBasicAuth(f.Key, "")
+	res, err := f.Server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page Page
+	err = json.NewDecoder(res.Body).Decode(&page)
+	res.Body.Close()
+	if err != nil || page.StreamCursor == "" {
+		t.Fatalf("list cursor = %q, err %v", page.StreamCursor, err)
+	}
+	f.AddRequest("bc-announced", true)
+	f.AddRequest("bc-silent", false)
+
+	for _, tc := range []struct{ name, cursor, want string }{
+		{name: "list cursor", cursor: page.StreamCursor, want: "bc-announced"},
+		{name: "foreign cursor", cursor: "c0"},
+	} {
+		resp, err := openStream(ctx, f, tc.cursor)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if tc.want == "" {
+			// A live event comes first when nothing replays.
+			f.AddRequest("bc-live", true)
+			tc.want = "bc-live"
+		}
+		var got []string
+		sc := bufio.NewScanner(resp.Body)
+		for sc.Scan() && len(got) == 0 {
+			if data, ok := strings.CutPrefix(sc.Text(), "data: "); ok && strings.Contains(data, `"id"`) {
+				var r Request
+				if err := json.Unmarshal([]byte(data), &r); err != nil {
+					t.Fatal(err)
+				}
+				got = append(got, r.ID)
+			}
+		}
+		resp.Body.Close()
+		if len(got) != 1 || got[0] != tc.want {
+			t.Fatalf("%s: first event = %v, want %q", tc.name, got, tc.want)
 		}
 	}
 }
