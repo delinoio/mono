@@ -236,7 +236,11 @@ export function OrganizationSettingsPage() {
         <p className="muted">{t("orgSettings.credentialsHelp")}</p>
         <VendorCredentialSection scope={CredentialScope.ORGANIZATION} />
       </section>
-      <QueryBoundary query={settings} loading={t("orgSettings.loading")}>
+      <QueryBoundary
+        query={settings}
+        loading={t("orgSettings.loading")}
+        organizationScoped
+      >
         {(data) => (
           <SettingsForm key={organizationId} settings={data.settings!} />
         )}
@@ -373,7 +377,11 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
             {t("orgSettings.manageProfiles")}
           </a>
         </p>
-        <QueryBoundary query={profiles} loading={t("profiles.loading")}>
+        <QueryBoundary
+          query={profiles}
+          loading={t("profiles.loading")}
+          organizationScoped
+        >
           {(list) => (
             <ProfileChoices
               profiles={list}

@@ -270,6 +270,72 @@ describe("organization picker", () => {
   });
 });
 
+describe("organization loss on organization-scoped reads", () => {
+  const lossNotice =
+    "You no longer have access to that organization. Select another one.";
+
+  /** Fails the named RPC with NotFound; everything else uses the mock. */
+  function notFoundOn(methodName: string) {
+    const mock = createMockTransport({ agentStepMs: 5 });
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        if (method.name === methodName) {
+          throw new ConnectError("not found", Code.NotFound);
+        }
+        return mock.unary(method, ...args);
+      },
+    };
+    return transport;
+  }
+
+  test.each([
+    ["ListRunnerProfiles", `/orgs/${ACME}/sessions/new`],
+    ["ListVendorCredentials", `/orgs/${ACME}/sessions/new`],
+    ["ListSessionSecrets", `/orgs/${ACME}/sessions/new`],
+    ["GetAgentOptions", `/orgs/${ACME}/sessions/new`],
+    ["ListSessionSecrets", `/orgs/${ACME}/settings`],
+    ["ListVendorCredentials", `/orgs/${ACME}/settings`],
+    ["GetOrganizationSettings", `/orgs/${ACME}/settings/organization`],
+    ["ListRunnerProfiles", `/orgs/${ACME}/settings/organization`],
+  ])(
+    "returns to the picker when %s reports NotFound on %s",
+    async (methodName, path) => {
+      window.localStorage.setItem("probe", "kept");
+      renderConsole(path, { transport: notFoundOn(methodName) });
+      expect(await screen.findByText(lossNotice)).toBeTruthy();
+      expect(window.location.pathname).toBe("/");
+      expect(storedText()).not.toContain(ACME);
+    },
+  );
+
+  test("keeps a deleted session local and the organization selected", async () => {
+    renderConsole(`/orgs/${ACME}/sessions/deleted-session`, {
+      transport: notFoundOn("GetSession"),
+    });
+    expect(
+      await screen.findByText(
+        "It was not found, or you no longer have access to it. (not_found)",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(lossNotice)).toBeNull();
+    expect(window.location.pathname).toBe(
+      `/orgs/${ACME}/sessions/deleted-session`,
+    );
+    expect(storedText()).toContain(ACME);
+  });
+
+  test("does not treat a user-scoped push subscription NotFound as organization loss", async () => {
+    renderConsole(`/orgs/${ACME}/settings`, {
+      transport: notFoundOn("ListPushSubscriptions"),
+    });
+    await settle(200);
+    expect(screen.queryByText(lossNotice)).toBeNull();
+    expect(window.location.pathname).toBe(`/orgs/${ACME}/settings`);
+    expect(storedText()).toContain(ACME);
+  });
+});
+
 describe("organization shell", () => {
   test("hides the organization settings from members", async () => {
     renderConsole(`/orgs/${MOCK_IDS.northwind}/settings/organization`);
