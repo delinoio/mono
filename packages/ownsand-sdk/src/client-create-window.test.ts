@@ -394,3 +394,71 @@ describe("createSandbox with a custom fetch that ignores abort", () => {
     expect(requests).toHaveLength(2);
   });
 });
+
+describe("an initial create with a custom fetch that ignores abort", () => {
+  function setupInitialHeldFetch(
+    hold: (response: Response) => Promise<Response>,
+  ) {
+    const clock = new VirtualClock();
+    const api = new FakeApi(clock);
+    const requests: RequestInit[] = [];
+    api.unary(SandboxService, "CreateSandbox", () => ({
+      sandbox: { sandboxId: SANDBOX, state: SandboxState.CREATING },
+    }));
+    const client = new OwnSandClient({
+      origin: api.origin,
+      apiKey: API_KEY,
+      organizationId: ORG,
+      clock,
+      env: {},
+      async fetch(url, options) {
+        requests.push(options!);
+        return hold(await api.fetch(url, options));
+      },
+    });
+    return { client, clock, requests };
+  }
+
+  test.each([
+    [
+      "the fetch",
+      (release: Promise<void>) => async (response: Response) => {
+        await release;
+        return response;
+      },
+    ],
+    [
+      "the response body",
+      (release: Promise<void>) => async (response: Response) =>
+        new Response(new ReadableStream<Uint8Array>({ start: () => release }), {
+          headers: response.headers,
+        }),
+    ],
+  ])(
+    "rejects with the caller's reason before %s settles",
+    async (_name, makeHold) => {
+      const release = Promise.withResolvers<void>();
+      const { client, clock, requests } = setupInitialHeldFetch(
+        makeHold(release.promise),
+      );
+      const abort = new AbortController();
+      const reason = new Error("caller canceled creation");
+      const outcome = client
+        .createSandbox({ ...validCreate, signal: abort.signal })
+        .catch((error: unknown) => error);
+
+      await clock.advance(1);
+      expect(requests).toHaveLength(1);
+      abort.abort(reason);
+      expect(await clock.run(outcome)).toBe(reason);
+      expect(requests[0]!.signal?.reason).toBe(reason);
+
+      // Releasing the held call later neither replaces the cancellation nor
+      // sends a retry.
+      release.resolve();
+      await clock.settle();
+      expect(await outcome).toBe(reason);
+      expect(requests).toHaveLength(1);
+    },
+  );
+});
