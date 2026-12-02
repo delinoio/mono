@@ -143,3 +143,75 @@ func TestWaitExitStopsAfterTerminalSignal(t *testing.T) {
 		}
 	}
 }
+
+func TestWatchExitConfirmsExitAfterDisconnect(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		confirmed  bool
+		wantExited bool
+	}{
+		{name: "stopped or absent", confirmed: true, wantExited: true},
+		{name: "still running"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var calls atomic.Int32
+				s := newSystemExit("vm-id", func(string, time.Time) (bool, error) {
+					calls.Add(1)
+					return tc.confirmed, nil
+				})
+				done := s.watchExit(ctx)
+				synctest.Wait()
+				if calls.Load() != 0 || s.exitConfirmed() {
+					t.Fatalf("before disconnect: calls = %d, exit confirmed = %v", calls.Load(), s.exitConfirmed())
+				}
+				close(s.disconnected)
+				synctest.Wait()
+				if s.exitConfirmed() != tc.wantExited || calls.Load() < 1 {
+					t.Errorf("exit confirmed = %v, calls = %d, want exit %v after a query", s.exitConfirmed(), calls.Load(), tc.wantExited)
+				}
+				select {
+				case <-done:
+					if !tc.wantExited {
+						t.Error("watcher returned while HCS still reports running")
+					}
+				default:
+					if tc.wantExited {
+						t.Error("watcher kept running after the exit was confirmed")
+					}
+				}
+				cancel()
+				synctest.Wait()
+				select {
+				case <-done:
+				default:
+					t.Error("watcher was not released by cancellation")
+				}
+			})
+		})
+	}
+}
+
+func TestWatchExitReleasedByCancellationWithoutDisconnect(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		s := newSystemExit("vm-id", func(string, time.Time) (bool, error) {
+			t.Error("status queried without a disconnect")
+			return false, nil
+		})
+		done := s.watchExit(ctx)
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			t.Fatal("watcher was not released by cancellation")
+		}
+		if s.exitConfirmed() {
+			t.Error("exit confirmed without an HCS confirmation")
+		}
+	})
+}
