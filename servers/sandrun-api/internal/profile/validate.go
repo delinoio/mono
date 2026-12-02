@@ -18,14 +18,20 @@ import (
 
 // Rules of the Runner profiles table of the contract.
 const (
-	maxNameLength           = 40
-	MaxQueueWait            = 24 * time.Hour
-	MaxCodexQueueWait       = 5 * time.Minute
-	MaxWarmCount            = 10
-	maxWorkspacePath        = 1024
-	maxVCPUCount            = 1024
-	maxMemoryMiB      int64 = 16 << 20
-	maxDiskGiB        int64 = 1 << 20
+	maxNameLength     = 40
+	MaxQueueWait      = 24 * time.Hour
+	MaxCodexQueueWait = 5 * time.Minute
+	MaxWarmCount      = 10
+	maxWorkspacePath  = 1024
+	// MaxWorkspaceFinalSegment is the largest final segment of a workspace
+	// path in UTF-8 bytes: 255 bytes (the file name limit of the guest
+	// filesystems) minus 64 bytes for the longest sibling suffix that sync
+	// and download append, `.sandrun-sync-<uuid>.replace-alias`. Keep it in
+	// sync with workspaceFinalSegmentLimit in go/sandrun/guest.go.
+	MaxWorkspaceFinalSegment       = 255 - 64
+	maxVCPUCount                   = 1024
+	maxMemoryMiB             int64 = 16 << 20
+	maxDiskGiB               int64 = 1 << 20
 )
 
 var namePattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
@@ -101,8 +107,10 @@ func DefaultPriority(kind sandrunv1.WorkloadKind) sandrunv1.Priority {
 // syntax of guest: `/...` for Linux and macOS, `X:\...` for Windows. The
 // path has no `.` or `..` segment, no empty segment and no trailing
 // separator, because sync keeps its manifest and lock next to the workspace
-// (`<workspace_path>.sandrun-sync.json`). Windows path segments also exclude
-// reserved device names.
+// (`<workspace_path>.sandrun-sync.json`). The final segment has at most
+// MaxWorkspaceFinalSegment UTF-8 bytes, so that those sibling names fit the
+// file name limit of the guest filesystem. Windows path segments also
+// exclude reserved device names.
 func ValidWorkspacePath(guest sandrunv1.GuestOs, path string) bool {
 	if path == "" || len(path) > maxWorkspacePath || !utf8.ValidString(path) {
 		return false
@@ -134,7 +142,11 @@ func ValidWorkspacePath(guest sandrunv1.GuestOs, path string) bool {
 	if rest == "" {
 		return false
 	}
-	for _, seg := range strings.Split(rest, sep) {
+	segments := strings.Split(rest, sep)
+	if len(segments[len(segments)-1]) > MaxWorkspaceFinalSegment {
+		return false
+	}
+	for _, seg := range segments {
 		if seg == "" || seg == "." || seg == ".." {
 			return false
 		}
@@ -202,9 +214,9 @@ func (rules Rules) Validate(p *Profile, vendor sandrunv1.AgentVendor) error {
 	if p.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION {
 		if !ValidWorkspacePath(p.GuestOS, p.WorkspacePath) {
 			if p.GuestOS == sandrunv1.GuestOs_GUEST_OS_WINDOWS {
-				return api.ErrInvalidf("invalid workspace_path: must be an absolute Windows path without reserved device names or a trailing separator")
+				return api.ErrInvalidf("invalid workspace_path: must be an absolute Windows path without reserved device names or a trailing separator, and its final segment has at most %d bytes", MaxWorkspaceFinalSegment)
 			}
-			return api.ErrInvalidf("invalid workspace_path: must be an absolute %s path without a trailing separator", p.GuestOS)
+			return api.ErrInvalidf("invalid workspace_path: must be an absolute %s path without a trailing separator, and its final segment has at most %d bytes", p.GuestOS, MaxWorkspaceFinalSegment)
 		}
 	} else if p.WorkspacePath != "" {
 		return api.ErrInvalidf("invalid workspace_path: must be absent for %s", p.Kind)

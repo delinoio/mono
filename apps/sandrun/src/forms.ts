@@ -45,6 +45,10 @@ export const MAX_DISK_GIB = 1_048_576;
 
 const PROFILE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_WORKSPACE_PATH_BYTES = 1024;
+// 255 bytes (the file name limit of the guest filesystems) minus 64 bytes for
+// the longest sibling name that sync and download add. Keep it equal to
+// MaxWorkspaceFinalSegment in servers/sandrun-api/internal/profile/validate.go.
+export const MAX_WORKSPACE_FINAL_SEGMENT_BYTES = 191;
 const WORKSPACE_PATH_INVALID_CHARACTER = /[\x00-\x1f\x7f\p{Surrogate}]/u;
 const WINDOWS_DRIVE_ROOT = /^[A-Za-z]:\\/;
 const WINDOWS_PATH_INVALID_CHARACTER = /[/:*?"<>|]/;
@@ -152,9 +156,18 @@ export function workspacePathIssue(
   }
 
   const components = path.slice(windows ? 3 : 1).split(windows ? "\\" : "/");
-  for (const component of components) {
+  for (const [index, component] of components.entries()) {
     if (component === "" || component === "." || component === "..") {
       return ["profiles.form.workspacePath.components"];
+    }
+    if (
+      index === components.length - 1 &&
+      utf8.encode(component).length > MAX_WORKSPACE_FINAL_SEGMENT_BYTES
+    ) {
+      return [
+        "profiles.form.workspacePath.finalSegmentTooLong",
+        { limit: String(MAX_WORKSPACE_FINAL_SEGMENT_BYTES) },
+      ];
     }
     if (!windows) continue;
     if (WINDOWS_PATH_INVALID_CHARACTER.test(component)) {

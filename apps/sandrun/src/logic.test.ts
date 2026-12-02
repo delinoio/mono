@@ -29,6 +29,7 @@ import { formatDuration, formatSpan, queueWaitMs } from "./format.ts";
 import {
   emptyProfileForm,
   formFromProfile,
+  MAX_WORKSPACE_FINAL_SEGMENT_BYTES,
   parseProfileResourceDraft,
   type ProfileFormValues,
   profileErrors as localizedProfileErrors,
@@ -628,7 +629,12 @@ describe("runner profile form", () => {
     },
   );
 
-  const maxWorkspacePath = "/" + "é".repeat(511) + "a";
+  // 1,024 bytes in total, with a final segment of the largest allowed size.
+  const maxWorkspacePath =
+    "/" +
+    "é".repeat(415) +
+    "a/" +
+    "a".repeat(MAX_WORKSPACE_FINAL_SEGMENT_BYTES);
   test("rejects oversized paths, control characters and unpaired surrogates", () => {
     const form = {
       ...emptyProfileForm(),
@@ -645,6 +651,64 @@ describe("runner profile form", () => {
         workspacePath: expect.any(String),
       });
     }
+  });
+
+  test.each([
+    [GuestOs.LINUX, "/".concat("a".repeat(MAX_WORKSPACE_FINAL_SEGMENT_BYTES))],
+    [
+      GuestOs.WINDOWS,
+      "C:\\work\\".concat("a".repeat(MAX_WORKSPACE_FINAL_SEGMENT_BYTES)),
+    ],
+    [GuestOs.MACOS, "/" + "é".repeat(MAX_WORKSPACE_FINAL_SEGMENT_BYTES >> 1)],
+  ] as const)(
+    "accepts a final workspace path segment at the limit for guest OS %s",
+    (guestOs, workspacePath) => {
+      const form = {
+        ...emptyProfileForm(),
+        name: "dev-session",
+        workloadKind: WorkloadKind.DEV_SESSION,
+        guestOs,
+        workspacePath,
+      };
+      expect(profileErrors(form, undefined)).toEqual({});
+    },
+  );
+
+  test.each([
+    [GuestOs.LINUX, "/home/" + "a".repeat(250)],
+    [GuestOs.LINUX, "/" + "a".repeat(MAX_WORKSPACE_FINAL_SEGMENT_BYTES + 1)],
+    [
+      GuestOs.MACOS,
+      "/" + "é".repeat((MAX_WORKSPACE_FINAL_SEGMENT_BYTES >> 1) + 1),
+    ],
+    [
+      GuestOs.WINDOWS,
+      "C:\\work\\" + "a".repeat(MAX_WORKSPACE_FINAL_SEGMENT_BYTES + 1),
+    ],
+  ] as const)(
+    "rejects a final workspace path segment over the limit for guest OS %s",
+    (guestOs, workspacePath) => {
+      const form = {
+        ...emptyProfileForm(),
+        name: "dev-session",
+        workloadKind: WorkloadKind.DEV_SESSION,
+        guestOs,
+        workspacePath,
+      };
+      expect(profileErrors(form, undefined).workspacePath).toContain(
+        `${MAX_WORKSPACE_FINAL_SEGMENT_BYTES} UTF-8 bytes`,
+      );
+    },
+  );
+
+  test("keeps long parent components of a workspace path", () => {
+    const form = {
+      ...emptyProfileForm(),
+      name: "dev-session",
+      workloadKind: WorkloadKind.DEV_SESSION,
+      workspacePath: "/" + "a".repeat(300) + "/work",
+    };
+    expect(profileErrors(form, undefined)).toEqual({});
   });
 
   test.each([

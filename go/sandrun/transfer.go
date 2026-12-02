@@ -373,7 +373,7 @@ func checkWriteAcknowledgement(req *sandrunv1.WriteDevSessionFileRequest, reply 
 }
 
 // runningSession reads the dev session and checks that it is RUNNING and
-// has a workspace path.
+// has a workspace path whose sibling file names fit the guest filesystem.
 func (c *Client) runningSession(ctx context.Context, org, id string) (*sandrunv1.DevSession, error) {
 	res, err := c.devSessions.GetDevSession(ctx, connect.NewRequest(&sandrunv1.GetDevSessionRequest{OrganizationId: org, DevSessionId: id}))
 	if err != nil {
@@ -385,6 +385,9 @@ func (c *Client) runningSession(ctx context.Context, org, id string) (*sandrunv1
 	}
 	if s.GetWorkspacePath() == "" {
 		return nil, localError(connect.CodeFailedPrecondition, errNoWorkspace)
+	}
+	if err := checkWorkspaceSiblingNames(s); err != nil {
+		return nil, err
 	}
 	if s.GetOrganizationId() == "" {
 		s.OrganizationId = org
