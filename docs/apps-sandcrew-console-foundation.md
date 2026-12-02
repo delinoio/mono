@@ -53,6 +53,7 @@ Members of SandRun organizations who sign in with Logto. `owner` and `admin` mem
 - If `GetAgentOptions` fails, the form shows an inline error with a retry for the selected vendor. Users can keep editing the draft and start a session with the agent defaults. A successful empty response leaves the optional controls hidden.
 - Without a vendor credential for the selected vendor (user or organization), the form explains it and links to the settings.
 - When `CreateSession` fails with `resource_exhausted` for the SandRun session limit, the form shows the server message: delete a session or ask an administrator.
+- A failed query or action shows its localized message followed by the stable, unlocalized Connect code of a `ConnectError` in parentheses, for example `(unavailable)`, in error notices, the refresh-failed notice and action toasts. An error that is not a `ConnectError` shows no code.
 - When no runner profile is eligible, the form tells members to ask an administrator and shows `owner` and `admin` a link to the organization settings.
 
 ### Chat view

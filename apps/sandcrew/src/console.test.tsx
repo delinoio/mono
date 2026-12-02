@@ -252,7 +252,7 @@ describe("organization picker", () => {
     renderConsole("/", { mock: { failOrganizations: () => Code.Unavailable } });
     expect(
       await screen.findByText(
-        "SandCrew is not available right now. Try again in a moment.",
+        "SandCrew is not available right now. Try again in a moment. (unavailable)",
       ),
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
@@ -1207,7 +1207,9 @@ describe("new-session form", () => {
       "Hello",
     );
     await click(screen.getByRole("button", { name: "Start session" }));
-    expect(await screen.findByText(SESSION_LIMIT_MESSAGE)).toBeTruthy();
+    expect(
+      await screen.findByText(`${SESSION_LIMIT_MESSAGE} (resource_exhausted)`),
+    ).toBeTruthy();
   });
 
   test("requires the first message", async () => {
@@ -2170,7 +2172,7 @@ describe("chat view", () => {
     );
     expect(
       await screen.findByText(
-        "It was not found, or you no longer have access to it.",
+        "It was not found, or you no longer have access to it. (not_found)",
       ),
     ).toBeTruthy();
   });
@@ -3229,7 +3231,7 @@ describe("web push opt-in", () => {
     await click(button);
     expect(
       await screen.findByText(
-        "SandCrew is not available right now. Try again in a moment.",
+        "SandCrew is not available right now. Try again in a moment. (unavailable)",
       ),
     ).toBeTruthy();
     expect(removals).toBe(1);
