@@ -2298,6 +2298,7 @@ func testSyncRetryFileToDirectory(t *testing.T, guestOS sandrunv1.GuestOs, forme
 			}
 
 			var guestOnly, linkTarget string
+			var journaled []string
 			strictFailure := scenario == "ordinary deletion failure"
 			switch scenario {
 			case "manifest write failure":
@@ -2317,7 +2318,9 @@ func testSyncRetryFileToDirectory(t *testing.T, guestOS sandrunv1.GuestOs, forme
 				if m := guestManifest(t, ds); m.Version != old.Version || !maps.Equal(m.Files, old.Files) {
 					t.Fatalf("manifest after failed write = %+v, want %+v", m, old)
 				}
-				checkCleanup()
+				// The failed sync journals the replaced file and its new child.
+				journaled = slices.Sorted(slices.Values([]string{former, child}))
+				checkCleanup(journaled...)
 				guestOnly = incoming + "/guest.txt"
 				if err := os.WriteFile(filepath.Join(ws, child), []byte("guest edit"), 0o644); err != nil {
 					t.Fatal(err)
@@ -2354,9 +2357,13 @@ func testSyncRetryFileToDirectory(t *testing.T, guestOS sandrunv1.GuestOs, forme
 			}
 
 			res, err := sync()
-			if scenario == "ordinary deletion failure" {
+			switch {
+			case scenario == "ordinary deletion failure":
 				checkCleanup(former)
-			} else {
+			case strictFailure:
+				// A failed apply keeps the pending list of the earlier failed sync.
+				checkCleanup(journaled...)
+			default:
 				checkCleanup()
 			}
 			if guestOnly != "" && readGuest(t, ds, guestOnly) != "keep" {
