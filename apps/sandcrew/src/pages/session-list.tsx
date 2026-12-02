@@ -240,17 +240,23 @@ function useWatchSessions(
         for (const list of Object.values(lists)) {
           list.recordChange(sessionId, next);
         }
-        let found = false;
+        // Presence is judged against the selected list only. Another filter's
+        // cache can hold the row while the selected list does not.
+        const activeData = queryClient.getQueryData<SessionPages>(activeKey);
+        const inActiveList = updateSessionPages(
+          activeData,
+          sessionId,
+          next,
+        ).found;
         queryClient.setQueriesData<SessionPages>({ queryKey }, (data) => {
           const result = updateSessionPages(data, sessionId, next);
-          found ||= result.found;
           return result.found ? result.data : undefined;
         });
         if (
-          !found &&
+          !inActiveList &&
           next !== undefined &&
           (filter === SessionFilter.All || next.ownerUserId === userId) &&
-          queryClient.getQueryData(activeKey) !== undefined
+          activeData !== undefined
         ) {
           void queryClient.invalidateQueries({ queryKey });
         }
