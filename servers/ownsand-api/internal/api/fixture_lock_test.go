@@ -164,6 +164,15 @@ func waitForBlockedFixtureQuery(t *testing.T, env *testenv.Env, pattern string, 
 // it reads the result. The test context is canceled before cleanup runs.
 func startFixtureLockWorker[T any](t *testing.T, name string, run func(context.Context) T) <-chan T {
 	t.Helper()
+	done, _ := startCancelableFixtureLockWorker(t, name, run)
+	return done
+}
+
+// startCancelableFixtureLockWorker is startFixtureLockWorker with a handle
+// that cancels the context of the worker, so a test can abandon an RPC that
+// does not finish.
+func startCancelableFixtureLockWorker[T any](t *testing.T, name string, run func(context.Context) T) (<-chan T, context.CancelFunc) {
+	t.Helper()
 	done := make(chan T, 1)
 	finished := make(chan struct{})
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
@@ -179,7 +188,22 @@ func startFixtureLockWorker[T any](t *testing.T, name string, run func(context.C
 			t.Errorf("%s did not finish during cleanup", name)
 		}
 	})
-	return done
+	return done, cancel
+}
+
+// awaitFixtureLockWorker returns the result of a worker within
+// fixtureLockTimeout. On a timeout it cancels the worker and fails with the
+// phase that did not finish.
+func awaitFixtureLockWorker[T any](t *testing.T, done <-chan T, cancel context.CancelFunc, phase string) T {
+	t.Helper()
+	select {
+	case out := <-done:
+		return out
+	case <-time.After(fixtureLockTimeout):
+		cancel()
+		t.Fatalf("%s did not finish within %s", phase, fixtureLockTimeout)
+		panic("unreachable")
+	}
 }
 
 // pollFixtureLockWait uses the same deadline for the connection, queries,
