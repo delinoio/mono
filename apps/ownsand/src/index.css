@@ -425,6 +425,22 @@ h1[tabindex="-1"]:focus {
   gap: 16px;
 }
 
+/* Agent update modes. A vertical control fills the form and its labels wrap
+   inside the buttons, so long localized labels never widen the page. The
+   horizontal control keeps its natural width. */
+.mode-control[data-orientation="vertical"] {
+  display: flex;
+  align-self: stretch;
+  max-width: 100%;
+}
+
+.mode-control .dui-segmented-control-item {
+  padding-block: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
 .field-row {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));

@@ -26,7 +26,13 @@ import {
 } from "@delino/ownsand-protos/v1/device_pb";
 import { MemberService } from "@delino/ownsand-protos/v1/member_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
-import { type FormEvent, useMemo, useRef, useState } from "react";
+import {
+  type FormEvent,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { invalidateServices } from "../api.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -54,6 +60,31 @@ const MODES = [
   AgentVersionPolicyMode.PIN,
   AgentVersionPolicyMode.HOLD,
 ] as const;
+
+// Widest viewport that stacks the update modes. The longest localized labels
+// (German) need over 300 px side by side, which does not fit a 320 px screen.
+const NARROW_MODES_QUERY = "(max-width: 480px)";
+
+/**
+ * Whether the viewport is narrow enough to stack the update modes. It is
+ * `false` where `matchMedia` is missing (server rendering, unit tests).
+ */
+function useNarrowModes(): boolean {
+  return useSyncExternalStore(
+    (notify) => {
+      if (typeof window.matchMedia !== "function") {
+        return () => {};
+      }
+      const query = window.matchMedia(NARROW_MODES_QUERY);
+      query.addEventListener("change", notify);
+      return () => query.removeEventListener("change", notify);
+    },
+    () =>
+      typeof window.matchMedia === "function" &&
+      window.matchMedia(NARROW_MODES_QUERY).matches,
+    () => false,
+  );
+}
 
 /**
  * Route `settings`: the agent version policy (read for members, changed by
@@ -122,6 +153,7 @@ function AgentPolicy() {
   const version = draft.version ?? current?.pinnedVersion ?? "";
   const pinnedVersion = version.trim();
   const isPin = mode === AgentVersionPolicyMode.PIN;
+  const narrowModes = useNarrowModes();
   // The mutation stays pending through the readback. The fields stay disabled
   // until the submitted draft is cleared. The ref guards a second submission
   // in the same tick, before React disables the button.
@@ -162,6 +194,8 @@ function AgentPolicy() {
         {() => (
           <form className="form" onSubmit={save}>
             <SegmentedControl
+              className="mode-control"
+              orientation={narrowModes ? "vertical" : "horizontal"}
               aria-label={t("agentPolicy.mode")}
               value={String(mode)}
               onValueChange={(value) => {
