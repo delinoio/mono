@@ -104,12 +104,15 @@ export async function files(directory) {
   }
 }
 
-const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u;
+// The block between the delimiters may be empty (`---\n---`). The empty
+// alternative comes first so that it ends at the first closing delimiter
+// instead of the lazy capture reaching a later `---` line.
+const FRONTMATTER = /^---\r?\n(?:---|([\s\S]*?)\r?\n---)(?:\r?\n|$)/u;
 
 function frontmatter(text) {
   const match = text.match(FRONTMATTER);
   return {
-    data: match ? yaml.load(match[1]) : null,
+    data: match ? (yaml.load(match[1] ?? "") ?? null) : null,
     body: match ? text.slice(match[0].length) : text,
   };
 }
@@ -391,7 +394,9 @@ function documentRoutes(text) {
   const match = text.match(FRONTMATTER);
   if (match) {
     const offset = text.match(/^---\r?\n/u)[0].length;
-    for (const { start, end, destination } of frontmatterLinkValues(match[1]))
+    for (const { start, end, destination } of frontmatterLinkValues(
+      match[1] ?? "",
+    ))
       routes.push({ start: start + offset, end: end + offset, destination });
   }
   routes.sort((left, right) => left.start - right.start);
