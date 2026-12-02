@@ -13,6 +13,12 @@ const [command, argument, ...extra] = process.argv
   .filter((arg) => arg !== "--");
 try {
   if (extra.length) throw new Error("Too many localization command arguments.");
+  // Argument-free commands reject stray arguments before any credential or network access.
+  if (
+    ["check", "logout", "models", "profiles"].includes(command) &&
+    argument !== undefined
+  )
+    throw new Error(`Unexpected argument for ${command}.`);
   if (command === "check") {
     const { issues, obsolete } = await inspect(
       await loadProject(process.cwd()),
