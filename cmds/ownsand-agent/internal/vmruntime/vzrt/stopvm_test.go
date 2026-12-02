@@ -3,7 +3,9 @@
 package vzrt
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -244,6 +246,24 @@ func TestStopForCleanupRejectedStopReportsBothWithoutWaiting(t *testing.T) {
 		if !errors.Is(err, want) {
 			t.Fatalf("error %v does not wrap %v", err, want)
 		}
+	}
+}
+
+// TestStopForCleanupRejectedStopKeepsAParentContextError covers a build whose
+// context ended during first boot: the error that the cleanup returns still
+// matches the context error, the stop failure and ErrVMMayRun.
+func TestStopForCleanupRejectedStopKeepsAParentContextError(t *testing.T) {
+	rejected := errors.New("framework rejected the stop")
+	for _, primary := range []error{context.Canceled, context.DeadlineExceeded} {
+		t.Run(primary.Error(), func(t *testing.T) {
+			m := &fakeMachine{canStop: true, stopErr: rejected}
+			err := stopForCleanup(fmt.Errorf("provisioning interrupted: %w", primary), m, make(chan struct{}), time.Minute)
+			for _, want := range []error{primary, rejected, ErrVMMayRun} {
+				if !errors.Is(err, want) {
+					t.Fatalf("error %v does not wrap %v", err, want)
+				}
+			}
+		})
 	}
 }
 
