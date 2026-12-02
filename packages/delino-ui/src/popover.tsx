@@ -10,6 +10,7 @@ import {
 import type * as React from "react";
 import { ButtonSize, ButtonVariant } from "./button.tsx";
 import { mergeClassName } from "./class-name.ts";
+import { usePanelInitialFocus } from "./panel-autofocus.ts";
 
 export { createPopoverController } from "@ui-sdk/react/popover";
 export type { PopoverController } from "@ui-sdk/react/popover";
@@ -71,17 +72,26 @@ export type PopoverContentProps = React.ComponentProps<
   typeof PopoverContentPart
 >;
 
-/** The popover panel. It opens 8px from the trigger by default. */
+/**
+ * The popover panel. It opens 8px from the trigger by default. When no
+ * initial focus target is set, it focuses the first tabbable field marked
+ * with `autoFocus`, else the first tabbable element.
+ */
 export function PopoverContent({
   className,
   sideOffset = 8,
+  initialFocus,
+  ref,
   ...props
 }: PopoverContentProps) {
+  const focus = usePanelInitialFocus(initialFocus, ref);
   return (
     <PopoverContentPart
       className={mergeClassName("dui-popover", className)}
       sideOffset={sideOffset}
       {...props}
+      ref={focus.ref}
+      initialFocus={focus.initialFocus}
     />
   );
 }

@@ -46,6 +46,13 @@ import {
 } from "./drawer.tsx";
 import { NumberInput } from "./number-input.tsx";
 import { PasswordInput } from "./password-input.tsx";
+import {
+  Popover,
+  PopoverClose,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+} from "./popover.tsx";
 import { Progress } from "./progress.tsx";
 import { RadioGroup, RadioGroupItem } from "./radio-group.tsx";
 import { Select, SelectOption } from "./select.tsx";
@@ -1148,6 +1155,212 @@ describe("panel autofocus boundaries", () => {
       expect(document.activeElement).toBe(
         screen.getByRole("button", { name: "Cancel" }),
       );
+    });
+  });
+
+  describe("AlertDialog and Drawer marked-field focus", () => {
+    for (const panel of [panels[1], panels[2]]) {
+      describe(panel.Root.name, () => {
+        test("focuses the first eligible marked field after an inert marked field", async () => {
+          render(
+            <PanelFixture panel={panel}>
+              <div inert>
+                <TextField label="Inert" autoFocus />
+              </div>
+              <TextField label="Critical" autoFocus />
+            </PanelFixture>,
+          );
+          const opener = await openPanel();
+          expect(
+            screen
+              .getByLabelText("Inert", { selector: "input" })
+              .closest("[inert]"),
+          ).not.toBeNull();
+          await waitFor(() => {
+            expect(document.activeElement).toBe(
+              screen.getByLabelText("Critical"),
+            );
+          });
+
+          await closePanel("Escape");
+          await waitFor(() => expect(document.activeElement).toBe(opener));
+        });
+
+        test("keeps the first tabbable fallback when no marker is eligible", async () => {
+          render(
+            <PanelFixture panel={panel}>
+              <div inert>
+                <TextField label="Inert" autoFocus />
+              </div>
+              <TextField label="Unmarked" />
+            </PanelFixture>,
+          );
+          await openPanel();
+          await waitFor(() => {
+            expect(document.activeElement).toBe(
+              screen.getByRole("button", { name: "Cancel" }),
+            );
+          });
+        });
+
+        test("keeps the caller ref on the content", async () => {
+          const ref = React.createRef<HTMLDivElement>();
+          render(
+            <panel.Root>
+              <panel.Trigger>Open</panel.Trigger>
+              <panel.Content ref={ref}>
+                <panel.Title>Rename</panel.Title>
+                <panel.Close>Cancel</panel.Close>
+              </panel.Content>
+            </panel.Root>,
+          );
+          await openPanel();
+          expect(ref.current).toBe(screen.getByRole(panel.role));
+        });
+      });
+    }
+
+    test("focuses the first answer button, not an earlier button, when no marker is eligible", async () => {
+      render(
+        <AlertDialog>
+          <AlertDialogTrigger>Open</AlertDialogTrigger>
+          <AlertDialogContent>
+            <AlertDialogTitle>Delete?</AlertDialogTitle>
+            <button type="button">Details</button>
+            <div inert>
+              <TextField label="Inert" autoFocus />
+            </div>
+            <AlertDialogActions>
+              <AlertDialogClose>Cancel</AlertDialogClose>
+              <AlertDialogClose value="confirm">Delete</AlertDialogClose>
+            </AlertDialogActions>
+          </AlertDialogContent>
+        </AlertDialog>,
+      );
+      await openPanel();
+      await waitFor(() => {
+        expect(document.activeElement).toBe(
+          screen.getByRole("button", { name: "Cancel" }),
+        );
+      });
+    });
+
+    test("focuses the first tabbable descendant of a Drawer without a close button first", async () => {
+      render(
+        <Drawer>
+          <DrawerTrigger>Open</DrawerTrigger>
+          <DrawerContent>
+            <DrawerTitle>Filters</DrawerTitle>
+            <button type="button">Details</button>
+            <DrawerClose>Cancel</DrawerClose>
+          </DrawerContent>
+        </Drawer>,
+      );
+      await openPanel();
+      await waitFor(() => {
+        expect(document.activeElement).toBe(
+          screen.getByRole("button", { name: "Details" }),
+        );
+      });
+    });
+  });
+
+  describe("Popover marked-field focus", () => {
+    function PopoverFixture({
+      children,
+      explicitFocus = false,
+    }: {
+      children?: React.ReactNode;
+      explicitFocus?: boolean;
+    }) {
+      const doneRef = React.useRef<HTMLButtonElement>(null);
+      return (
+        <Popover>
+          <PopoverTrigger>Open</PopoverTrigger>
+          <PopoverContent
+            initialFocus={explicitFocus ? () => doneRef.current : undefined}
+          >
+            <PopoverTitle>Rename</PopoverTitle>
+            <PopoverClose ref={doneRef}>Cancel</PopoverClose>
+            {children}
+          </PopoverContent>
+        </Popover>
+      );
+    }
+
+    test("focuses the marked field after a close button and returns focus to the trigger", async () => {
+      render(
+        <PopoverFixture>
+          <TextField label="Critical" autoFocus />
+        </PopoverFixture>,
+      );
+      const opener = await openPanel();
+      await waitFor(() => {
+        expect(document.activeElement).toBe(screen.getByLabelText("Critical"));
+      });
+
+      await closePanel("Escape");
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(document.activeElement).toBe(opener);
+      });
+    });
+
+    test("skips an inert marked field", async () => {
+      render(
+        <PopoverFixture>
+          <div inert>
+            <TextField label="Inert" autoFocus />
+          </div>
+          <TextField label="Critical" autoFocus />
+        </PopoverFixture>,
+      );
+      await openPanel();
+      await waitFor(() => {
+        expect(document.activeElement).toBe(screen.getByLabelText("Critical"));
+      });
+    });
+
+    test("keeps the first tabbable fallback for an unmarked field", async () => {
+      render(
+        <PopoverFixture>
+          <TextField label="Unmarked" />
+        </PopoverFixture>,
+      );
+      await openPanel();
+      await waitFor(() => {
+        expect(document.activeElement).toBe(
+          screen.getByRole("button", { name: "Cancel" }),
+        );
+      });
+    });
+
+    test("honors explicit initial focus over a marked field", async () => {
+      render(
+        <PopoverFixture explicitFocus>
+          <TextField label="Critical" autoFocus />
+        </PopoverFixture>,
+      );
+      await openPanel();
+      await waitFor(() => {
+        expect(document.activeElement).toBe(
+          screen.getByRole("button", { name: "Cancel" }),
+        );
+      });
+    });
+
+    test("keeps the caller ref on the content", async () => {
+      const ref = React.createRef<HTMLDivElement>();
+      render(
+        <Popover>
+          <PopoverTrigger>Open</PopoverTrigger>
+          <PopoverContent ref={ref}>
+            <PopoverTitle>Rename</PopoverTitle>
+          </PopoverContent>
+        </Popover>,
+      );
+      await openPanel();
+      expect(ref.current).toBe(screen.getByRole("dialog"));
     });
   });
 
