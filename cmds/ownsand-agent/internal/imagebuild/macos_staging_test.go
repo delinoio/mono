@@ -263,3 +263,61 @@ func TestMacOSFailedBuildKeepsStagingWhenTheFirstBootVMMayRun(t *testing.T) {
 		t.Fatalf("staging stat error = %v, want the directory retained", err)
 	}
 }
+
+// TestMacOSCanceledFirstBootStaging covers a build that ended because the
+// parent context ended during first boot. When the VM stop is unconfirmed, the
+// error matches the context error, the stop failure and vzrt.ErrVMMayRun, and
+// staging stays. When the stop is confirmed, the error is the context error
+// alone and staging is removed.
+func TestMacOSCanceledFirstBootStaging(t *testing.T) {
+	t.Parallel()
+	stopErr := errors.New("framework rejected the stop")
+	for _, tt := range []struct {
+		name         string
+		ctxErr       error
+		stopFailed   bool
+		wantStaging  bool
+		wantSentinel []error
+	}{
+		{name: "canceled with an unconfirmed stop", ctxErr: context.Canceled, stopFailed: true, wantStaging: true, wantSentinel: []error{context.Canceled, stopErr, vzrt.ErrVMMayRun}},
+		{name: "deadline with an unconfirmed stop", ctxErr: context.DeadlineExceeded, stopFailed: true, wantStaging: true, wantSentinel: []error{context.DeadlineExceeded, stopErr, vzrt.ErrVMMayRun}},
+		{name: "canceled with a confirmed stop", ctxErr: context.Canceled, wantSentinel: []error{context.Canceled}},
+		{name: "deadline with a confirmed stop", ctxErr: context.DeadlineExceeded, wantSentinel: []error{context.DeadlineExceeded}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := filepath.Join(t.TempDir(), images.MacOSDir)
+			build := images.BuildDir(dir)
+			run := func(context.Context, string, ...string) ([]byte, error) {
+				return []byte(emptyDiskInventory), nil
+			}
+			mountPoints := func() ([]string, error) { return nil, nil }
+			err := withMacOSBuildDir(t.Context(), dir, Options{}, slog.New(slog.NewTextHandler(io.Discard, nil)), run, mountPoints, func(build string) error {
+				writeMacOSFixture(t, build, "staged")
+				err := fmt.Errorf("imagebuild: provisioning command %q interrupted: %w", "/usr/sbin/networksetup", tt.ctxErr)
+				if tt.stopFailed {
+					return errors.Join(err, fmt.Errorf("%w: %w", vzrt.ErrVMMayRun, stopErr))
+				}
+				return err
+			})
+			for _, want := range tt.wantSentinel {
+				if !errors.Is(err, want) {
+					t.Fatalf("error = %v, want it to match %v", err, want)
+				}
+			}
+			if !tt.stopFailed && (errors.Is(err, vzrt.ErrVMMayRun) || errors.Is(err, stopErr)) {
+				t.Fatalf("error = %v, want no stop failure after a confirmed stop", err)
+			}
+			_, statErr := os.Stat(build)
+			if tt.wantStaging && statErr != nil {
+				t.Fatalf("staging stat error = %v, want the directory retained", statErr)
+			}
+			if !tt.wantStaging && !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("staging stat error = %v, want os.ErrNotExist", statErr)
+			}
+			if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("installed image stat error = %v, want os.ErrNotExist", err)
+			}
+		})
+	}
+}
