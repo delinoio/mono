@@ -37,6 +37,7 @@ import {
   MAX_WARM_COUNT,
   parseProfileResourceDraft,
   type ProfileErrors,
+  localizeProfileErrors,
   profileErrors,
   type ProfileFormValues,
   profileFromForm,
@@ -399,6 +400,8 @@ function ProfileDialog({
     }));
   };
   const creating = profile === undefined;
+  // Translate at render so the errors follow the selected language.
+  const errorText = localizeProfileErrors(errors, t);
 
   return (
     <FormDialog
@@ -431,7 +434,7 @@ function ProfileDialog({
         const submitted = warmCountDraft.current?.isInvalid()
           ? { ...values, warmCount: null }
           : values;
-        const found = profileErrors(submitted, vendor, t);
+        const found = profileErrors(submitted, vendor);
         if (Object.keys(found).length > 0) {
           setErrors(found);
           return;
@@ -462,7 +465,7 @@ function ProfileDialog({
         })}
         value={values.name}
         onValueChange={(v) => set("name", v)}
-        error={errors.name}
+        error={errorText.name}
         autoFocus
         maxLength={40}
         autoComplete="off"
@@ -503,7 +506,7 @@ function ProfileDialog({
           description={
             guestOsUnavailable ? t(CODEX_GUEST_OS_UNAVAILABLE) : undefined
           }
-          error={errors.guestOs}
+          error={errorText.guestOs}
         >
           {guestOsOptions.map((g) => (
             <SelectOption key={g} value={String(g)}>
@@ -542,7 +545,7 @@ function ProfileDialog({
                 onValueChange={(v) =>
                   v && setAgentSelection(values.workloadKind, v)
                 }
-                error={errors.agentIntegrationId}
+                error={errorText.agentIntegrationId}
                 disabled={!creating || hasTokenCycle}
               >
                 {integrations.map((i) => (
@@ -567,7 +570,7 @@ function ProfileDialog({
           description={t("profiles.dialog.workspacePathDescription")}
           value={values.workspacePath}
           onValueChange={(v) => set("workspacePath", v)}
-          error={errors.workspacePath}
+          error={errorText.workspacePath}
           required
           autoComplete="off"
           placeholder={
@@ -580,7 +583,7 @@ function ProfileDialog({
           label={t("profiles.dialog.source")}
           value={values.sourceKind}
           onValueChange={(v) => v && set("sourceKind", v as SourceKind)}
-          error={errors.sourceKind}
+          error={errorText.sourceKind}
         >
           <SelectOption value={SourceKind.BaseImage}>
             {t("profiles.dialog.sourceBaseImage")}
@@ -594,7 +597,7 @@ function ProfileDialog({
             label={t("profiles.dialog.templateId")}
             value={values.templateId}
             onValueChange={(v) => set("templateId", v)}
-            error={errors.templateId}
+            error={errorText.templateId}
             autoComplete="off"
           />
         ) : null}
@@ -611,7 +614,7 @@ function ProfileDialog({
             onChange={(event) =>
               set(field, parseProfileResourceDraft(event.currentTarget.value))
             }
-            error={errors[field]}
+            error={errorText[field]}
           />
         ))}
       </div>
@@ -628,7 +631,7 @@ function ProfileDialog({
               const value = event.currentTarget.valueAsNumber;
               set(field, Number.isNaN(value) ? null : value);
             }}
-            error={errors[field]}
+            error={errorText[field]}
           />
         ))}
       </div>
@@ -662,7 +665,7 @@ function ProfileDialog({
           validateDraftBounds
           min={0}
           max={MAX_WARM_COUNT}
-          error={errors.warmCount}
+          error={errorText.warmCount}
         />
       </div>
       <p className="muted">
