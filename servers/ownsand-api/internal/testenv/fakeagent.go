@@ -47,9 +47,17 @@ type FakeAgent struct {
 	// OnOffer answers a signaling offer; nil answers with a fixed SDP.
 	OnOffer func(o *ownsandv1.SignalingOffer) *ownsandv1.SignalingAnswer
 
+	// chanMu guards ctx, cancel, stream and closed, which OpenChannel
+	// replaces when the agent reconnects while a late command result, Send,
+	// Close or Closed call from an earlier stream is still running. Readers
+	// take one consistent snapshot with channel; OpenChannel publishes a
+	// fully built replacement under the write lock.
+	chanMu sync.RWMutex
 	ctx    context.Context
 	cancel context.CancelFunc
 	stream *connect.BidiStreamForClient[ownsandv1.ChannelRequest, ownsandv1.ChannelResponse]
+	closed chan struct{}
+	// sendMu serializes writes to the stream. Lock order: sendMu, then chanMu.
 	sendMu sync.Mutex
 
 	mu        sync.Mutex
@@ -58,7 +66,6 @@ type FakeAgent struct {
 	snapshots map[string]*ownsandv1.SnapshotStateEntry
 	received  []*ownsandv1.AgentEnvelope
 	changed   chan struct{}
-	closed    chan struct{}
 	closeErr  error
 	// openMark is the number of envelopes that the agent had received when
 	// OpenChannel started its stream, and openSeq is the sequence of the
@@ -132,14 +139,14 @@ func (a *FakeAgent) Connect() {
 	a.waitFrom(from, "the acknowledgement of the initial state report", func(e *ownsandv1.AgentEnvelope) bool {
 		ack := e.GetStateAck().GetStateReport()
 		return ack != nil && ack.GetReportSequence() == seq
-	}, a.closed)
+	}, a.Closed())
 	// The acknowledgement came over this agent's own stream, so the hub
 	// registered its channel. Pin that channel: readiness is a property of
 	// it, not of whichever channel is live for the device later.
 	var pinned *hub.Conn
 	a.Eventually("this agent's channel to be registered", func() bool {
 		pinned = ownChannel(h, a.Device.ID, after)
-		return pinned != nil || isClosed(a.closed)
+		return pinned != nil || isClosed(a.Closed())
 	})
 	if pinned == nil {
 		a.T.Fatalf("channel replaced before ready: the fake agent's channel closed before it was ready")
@@ -151,7 +158,7 @@ func (a *FakeAgent) Connect() {
 		case channelReplaced:
 			a.T.Fatalf("channel replaced before ready: generation %d is no longer the current channel of device %s", pinned.Generation, a.Device.ID)
 		}
-		if isClosed(a.closed) {
+		if isClosed(a.Closed()) {
 			a.T.Fatalf("channel replaced before ready: the fake agent's channel closed before it was ready")
 		}
 		return false
@@ -270,30 +277,60 @@ func (a *FakeAgent) OpenChannelWithoutStateReport() {
 	a.T.Helper()
 	a.Env.WaitForLease()
 	cred := a.Env.SessionCredential(a.Device)
-	a.ctx, a.cancel = context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
 	a.mu.Lock()
 	a.openMark = len(a.received)
 	a.mu.Unlock()
 	a.T.Cleanup(a.Close)
-	a.stream = a.Env.Clients(cred).Agent.Channel(a.ctx)
-	a.closed = make(chan struct{})
-	go a.read()
+	// Build the replacement locally and publish it as one unit, so a late
+	// Send or Close sees the old channel or the new one, never a mix. The
+	// read loop gets its own snapshot and keeps using it for its lifetime.
+	next := agentStream{
+		ctx: ctx, cancel: cancel,
+		stream: a.Env.Clients(cred).Agent.Channel(ctx),
+		closed: make(chan struct{}),
+	}
+	a.publishChannel(next)
+	go a.readChannel(next)
 	a.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: &ownsandv1.CapabilityReport{
 		HostOs: a.HostOS, Arch: a.Arch, AgentVersion: a.AgentVersion, Capabilities: a.Capabilities,
 		ResumeFenceSupported: a.ResumeFenceSupported, PauseFenceSupported: a.PauseFenceSupported,
 	}}})
 }
 
-// Close closes the channel.
+// agentStream is one consistent snapshot of the stream of an agent.
+type agentStream struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	stream *connect.BidiStreamForClient[ownsandv1.ChannelRequest, ownsandv1.ChannelResponse]
+	closed chan struct{}
+}
+
+// channel returns the current stream of the agent as one snapshot.
+func (a *FakeAgent) channel() agentStream {
+	a.chanMu.RLock()
+	defer a.chanMu.RUnlock()
+	return agentStream{ctx: a.ctx, cancel: a.cancel, stream: a.stream, closed: a.closed}
+}
+
+// publishChannel makes next the current channel of the agent.
+func (a *FakeAgent) publishChannel(next agentStream) {
+	a.chanMu.Lock()
+	defer a.chanMu.Unlock()
+	a.ctx, a.cancel, a.stream, a.closed = next.ctx, next.cancel, next.stream, next.closed
+}
+
+// Close closes the current channel.
 func (a *FakeAgent) Close() {
-	if a.cancel != nil {
-		a.cancel()
+	ch := a.channel()
+	if ch.cancel != nil {
+		ch.cancel()
 		a.sendMu.Lock()
-		_ = a.stream.CloseRequest()
+		_ = ch.stream.CloseRequest()
 		a.sendMu.Unlock()
-		_ = a.stream.CloseResponse()
+		_ = ch.stream.CloseResponse()
 		select {
-		case <-a.closed:
+		case <-ch.closed:
 		case <-time.After(5 * time.Second):
 			a.T.Errorf("the fake agent channel did not close")
 		}
@@ -301,7 +338,7 @@ func (a *FakeAgent) Close() {
 }
 
 // Closed is closed when the server ends the channel.
-func (a *FakeAgent) Closed() <-chan struct{} { return a.closed }
+func (a *FakeAgent) Closed() <-chan struct{} { return a.channel().closed }
 
 // CloseErr returns the error that ended the channel, or nil while the channel
 // is open or when it ended without an error. Read it after Closed is closed.
@@ -315,7 +352,10 @@ func (a *FakeAgent) CloseErr() error {
 func (a *FakeAgent) Send(env *ownsandv1.AgentEnvelope) {
 	a.sendMu.Lock()
 	defer a.sendMu.Unlock()
-	_ = a.stream.Send(&ownsandv1.ChannelRequest{Envelope: env})
+	// Take the stream after sendMu, so a result that completes after a
+	// replacement goes out on the current stream.
+	stream := a.channel().stream
+	_ = stream.Send(&ownsandv1.ChannelRequest{Envelope: env})
 }
 
 // Heartbeat sends one heartbeat.
@@ -387,8 +427,12 @@ func (a *FakeAgent) ResumeReads() {
 	}
 }
 
-func (a *FakeAgent) read() {
-	defer close(a.closed)
+// read runs the read loop on the current channel.
+func (a *FakeAgent) read() { a.readChannel(a.channel()) }
+
+// readChannel runs the read loop on ch, whatever the agent replaces later.
+func (a *FakeAgent) readChannel(ch agentStream) {
+	defer close(ch.closed)
 	// Release the gate before reporting that the channel has closed.
 	defer a.ResumeReads()
 	for {
@@ -398,10 +442,10 @@ func (a *FakeAgent) read() {
 		if gate != nil {
 			select {
 			case <-gate:
-			case <-a.ctx.Done():
+			case <-ch.ctx.Done():
 			}
 		}
-		resp, err := a.stream.Receive()
+		resp, err := ch.stream.Receive()
 		if err != nil {
 			a.mu.Lock()
 			a.closeErr = err
@@ -417,10 +461,10 @@ func (a *FakeAgent) read() {
 				a.readGate = make(chan struct{})
 			}
 		}
-		ch := a.changed
+		changed := a.changed
 		a.changed = make(chan struct{})
 		a.mu.Unlock()
-		close(ch)
+		close(changed)
 		if cmd := env.GetCommand(); cmd != nil {
 			go a.answer(cmd)
 		}
