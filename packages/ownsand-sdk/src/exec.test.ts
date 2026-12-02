@@ -481,6 +481,65 @@ describe("exec over the relay", () => {
     expect(await handle.wait()).toBe(result);
   });
 
+  describe("the first pending iterator read while wait() overlaps", () => {
+    const exited: ExecResult = {
+      kind: ExecResultKind.Exited,
+      exitCode: 0n,
+      signal: undefined,
+      timedOut: false,
+      complete: true,
+    };
+
+    /**
+     * Starts the exec at creation (`startNow`) on a stream that holds its first
+     * event, queues the iterator read and then wait() while the stream is held,
+     * then releases the event. Returns what the iterator's first read received and
+     * what every wait() returned.
+     */
+    async function overlap() {
+      const { gate, open } = openGate();
+      const generator = (async function* () {
+        await gate;
+        yield {
+          value: {
+            type: ExecEventType.Started,
+            execId: "e",
+          } as ExecStreamEvent,
+          peer: false,
+        };
+        return { value: exited, peer: false };
+      })();
+      const handle = new ExecHandle(
+        "e",
+        generator,
+        {} as DataPathSelector,
+        undefined,
+        true,
+      );
+      const iterator = handle[Symbol.asyncIterator]();
+      // The iterator read is pending first; wait() starts while it is pending.
+      const first = iterator.next();
+      const waited = handle.wait();
+      await settle();
+      open();
+      const firstRead = await first;
+      const result = await waited;
+      return { handle, firstRead, result };
+    }
+
+    test("the iterator read queued before wait() receives Started, and every wait() returns the same result", async () => {
+      const { handle, firstRead, result } = await overlap();
+      expect(firstRead.done).toBe(false);
+      expect(firstRead.value).toMatchObject({
+        type: ExecEventType.Started,
+        execId: "e",
+      });
+      expect(result).toBe(exited);
+      expect(await handle.wait()).toBe(result);
+      expect(await handle.wait()).toBe(result);
+    });
+  });
+
   test("reports a command that could not start, a timeout and a sandbox end as distinct results", async () => {
     const h = setup();
     let n = 0;
