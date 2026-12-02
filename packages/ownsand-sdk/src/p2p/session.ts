@@ -167,7 +167,17 @@ export class PeerSession {
     channel.addEventListener("error", () =>
       this.#terminate(new PeerUnavailableError("data channel failed")),
     );
+    // A failed ICE connection can leave the channel `open` with no close
+    // event, so the session would stay selected while no frame can arrive.
+    // Only `failed` ends the session: `disconnected` can recover.
+    pc.addEventListener("iceconnectionstatechange", this.#onIceState);
   }
+
+  readonly #onIceState = (): void => {
+    if (this.#pc.iceConnectionState === "failed") {
+      this.#terminate(new PeerUnavailableError("ICE connection failed"));
+    }
+  };
 
   /** The cause of termination, or undefined while the session is open. */
   get terminalError(): Error | undefined {
@@ -699,6 +709,7 @@ export class PeerSession {
       return;
     }
     this.#ended = error;
+    this.#pc.removeEventListener("iceconnectionstatechange", this.#onIceState);
     // Wake the senders that wait for buffer space; they see the end and stop
     // without a further send. The queued senders behind them follow in turn.
     for (const wake of [...this.#bufferWaiters]) {

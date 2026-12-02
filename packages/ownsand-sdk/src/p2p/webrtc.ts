@@ -30,6 +30,8 @@ export interface PeerConnectionLike {
   setLocalDescription(description: SessionDescriptionLike): Promise<void>;
   readonly localDescription: SessionDescriptionLike | null;
   readonly iceGatheringState: string;
+  /** Optional: a runtime without it never reports an ICE failure. */
+  readonly iceConnectionState?: string;
   setRemoteDescription(description: SessionDescriptionLike): Promise<void>;
   addEventListener(type: string, listener: (event: unknown) => void): void;
   removeEventListener(type: string, listener: (event: unknown) => void): void;

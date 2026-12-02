@@ -128,6 +128,11 @@ export interface FakeWebRtc {
   held(method: HoldableMethod): number;
   /** Lets every held call of `method` continue, and the later ones too. */
   release(method: HoldableMethod): void;
+  /**
+   * Sets `iceConnectionState` of the latest peer connection and emits
+   * `iceconnectionstatechange`, as a WebRTC stack does.
+   */
+  emitIceState(state: string): void;
   /** Peer connections that `close()` was called on. */
   closedConnections: number;
 }
@@ -188,6 +193,12 @@ export function fakeWebRtc(
     peers: [],
     channels: [],
     closedConnections: 0,
+    emitIceState: (state) => {
+      const pc = latestConnection;
+      if (pc === undefined) throw new Error("no peer connection");
+      pc.iceConnectionState = state;
+      pc.emit("iceconnectionstatechange");
+    },
     held: (method) => holds.get(method)?.waiting ?? 0,
     release: (method) => {
       const hold = holds.get(method);
@@ -219,8 +230,11 @@ export function fakeWebRtc(
       await hold.gate;
     }
   };
+  let latestConnection:
+    { iceConnectionState: string; emit(t: string): void } | undefined;
   class FakePeerConnection extends Emitter implements PeerConnectionLike {
     iceGatheringState = "new";
+    iceConnectionState = "new";
     localDescription: SessionDescriptionLike | null = null;
     channel: FakeChannel | undefined;
     readonly #config: PeerConnectionConfig;
@@ -228,6 +242,7 @@ export function fakeWebRtc(
     constructor(config: PeerConnectionConfig) {
       super();
       this.#config = config;
+      latestConnection = this;
     }
 
     createDataChannel(
