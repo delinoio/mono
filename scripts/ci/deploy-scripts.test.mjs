@@ -49,6 +49,12 @@ const guard = join(root, "scripts/ci/check-pending-changesets.sh");
 const release = join(root, "scripts/ci/deploy-release.sh");
 const recovery = join(root, "scripts/ci/release-recovery.sh");
 const baseEnv = isolateGitEnvironment({ ...process.env });
+// A host-exported retry limit would change the default outcomes of the
+// provider retry and release branch-movement fixtures; drop it so the scripts
+// run with their documented defaults. Per-test `env` overrides are spread after
+// baseEnv and still reach the child process.
+delete baseEnv.DEPLOY_POLL_ERRORS;
+delete baseEnv.DEPLOY_RELEASE_MAX_ATTEMPTS;
 const targetsEnv = { ...baseEnv };
 delete targetsEnv.BUILD_VARIABLES;
 delete targetsEnv.SITES_ROOT;
