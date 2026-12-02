@@ -376,6 +376,49 @@ describe("capacity after changing the OwnSand link", () => {
     });
   }
 
+  test("shows the key replacement guidance after capacity rejects the API key", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "enabled");
+      return null;
+    }, OWN_SAND_CAPACITY_FIXTURE);
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await screen.getByRole("link", "Acme Robotics Owner").tap();
+    const pool = screen.getByRole("region", "Device pool");
+    await expect(pool.getByText("build-box", { exact: true })).toBeVisible();
+
+    await browser.evaluate(() => {
+      window.sandrunOwnSandCapacityFixture!.rejectApiKey();
+      return null;
+    });
+    // Replacing the key resets the cached capacity, so the next Overview visit
+    // reads it again and meets the rejection.
+    await screen.getByRole("link", "Integrations", { exact: true }).tap();
+    await screen.getByRole("button", "Replace API key").tap();
+    const replace = screen.getByRole("dialog", "Replace the API key");
+    await replace.getByLabel("OwnSand API key").fill("osk_rejected_fixture");
+    await replace.getByRole("button", "Replace key").tap();
+    await expect(replace).toBeHidden();
+    await waitForDialogExit(browser);
+    await screen.getByRole("link", "Overview", { exact: true }).tap();
+    await expect(pool.getByRole("link", "Go to integrations")).toBeVisible();
+    await expect(pool.getByRole("button", "Try again")).toHaveCount(0);
+    await app.screenshot("capacity-rejected-key-guidance");
+    const reads = await browser.evaluate(
+      () => window.sandrunOwnSandCapacityFixture!.capacityReads.acme,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(
+      await browser.evaluate(
+        () => window.sandrunOwnSandCapacityFixture!.capacityReads.acme,
+      ),
+    ).toBe(reads);
+  });
+
   test("keeps the current capacity after a rejected removal", async ({
     app,
     browser,

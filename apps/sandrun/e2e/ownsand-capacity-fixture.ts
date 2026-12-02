@@ -46,7 +46,12 @@ export function ownSandCapacityFixture(base: Transport) {
   let rejectRemoval = false;
   let replacementCapacity = holdCapacity();
   let holdReads = false;
-  const capacityReads = { replacement: 0 };
+  // Models OwnSand rejecting the stored API key: the next Acme capacity read
+  // fails with `failed_precondition` and, as the service does, marks the link
+  // invalid from then on.
+  let rejectKey = false;
+  let linkInvalid = false;
+  const capacityReads = { replacement: 0, acme: 0 };
   const fixture = createRouterTransport((router) => {
     router.service(OwnSandLinkService, {
       getOwnSandLink(request) {
@@ -58,7 +63,9 @@ export function ownSandCapacityFixture(base: Transport) {
                   organizationId: request.organizationId,
                   ownsandLinkId: MOCK_IDS.ownsandAcmeLink,
                   ownsandOrganizationId,
-                  state: OwnSandLinkState.ACTIVE,
+                  state: linkInvalid
+                    ? OwnSandLinkState.INVALID
+                    : OwnSandLinkState.ACTIVE,
                   credentialSet: true,
                 },
               };
@@ -133,6 +140,21 @@ export function ownSandCapacityFixture(base: Transport) {
           return heldRead(args[0]);
         }
         if (
+          "organizationId" in args[3] &&
+          args[3].organizationId === MOCK_IDS.acme
+        ) {
+          capacityReads.acme++;
+          if (rejectKey || linkInvalid) {
+            linkInvalid = true;
+            return Promise.reject(
+              new ConnectError(
+                "OwnSand rejected the API key used for this capacity request.",
+                Code.FailedPrecondition,
+              ),
+            );
+          }
+        }
+        if (
           ("organizationId" in args[3] &&
             args[3].organizationId === MOCK_IDS.northwind) ||
           ownsandOrganizationId !== MOCK_IDS.ownsandAcme
@@ -146,6 +168,9 @@ export function ownSandCapacityFixture(base: Transport) {
   return {
     transport,
     capacityReads,
+    rejectApiKey() {
+      rejectKey = true;
+    },
     rejectNextRemoval() {
       rejectRemoval = true;
     },
