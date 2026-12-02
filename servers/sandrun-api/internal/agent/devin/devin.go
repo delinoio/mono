@@ -273,7 +273,13 @@ func (v *Vendor) watchQueue(ctx context.Context, w *agent.Watch, c *vendorhttp.C
 			w.Logger.WarnContext(ctx, "vendor_event_invalid", slog.String("event", e.Name))
 			return nil
 		}
-		v.handle(ctx, w, c, outpost, ev.Type, &ev.Object)
+		// Bound the inline handler by the rotation deadline: Stream returns only
+		// after this callback does, so a handler on the parent context could
+		// hold an admission past the documented rotation. A canceled admission
+		// leaves its pending-claim marker, which the next list's admission
+		// reconciliation and ReconcileQueuedClaims resolve without losing or
+		// duplicating the claim.
+		v.handle(streamCtx, w, c, outpost, ev.Type, &ev.Object)
 		return nil
 	})
 	switch {
