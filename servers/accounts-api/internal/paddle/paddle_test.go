@@ -321,7 +321,8 @@ func TestClientInvoiceAndAuth(t *testing.T) {
 		t.Fatalf("wrong key = %v", err)
 	}
 	unreachable := paddle.New(paddle.Config{BaseURL: "http://127.0.0.1:1", APIKey: "k"})
-	if _, err := unreachable.GetSubscription(ctx, "sub"); paddle.Classify(err) != paddle.OutcomeUnknown {
+	if _, err := unreachable.GetSubscription(ctx, "sub"); paddle.Classify(err) != paddle.OutcomeNotApplied {
+		// A refused first connection proves that no request byte was sent.
 		t.Fatalf("unreachable = %v", err)
 	}
 }

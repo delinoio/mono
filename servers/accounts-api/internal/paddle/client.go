@@ -18,9 +18,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -177,6 +179,47 @@ type notSentError struct{ err error }
 func (e *notSentError) Error() string { return e.err.Error() }
 func (e *notSentError) Unwrap() error { return e.err }
 
+// sendTrace records transport evidence for one call, including redirects. It
+// proves a request unsent only when a connection attempt failed and no
+// connection was ever obtained or written to; anything else stays ambiguous.
+// The httptrace hooks can run on dial goroutines, so the state is locked.
+type sendTrace struct {
+	mu            sync.Mutex
+	connectFailed bool
+	maybeSent     bool
+}
+
+func (t *sendTrace) clientTrace() *httptrace.ClientTrace {
+	markMaybeSent := func() {
+		t.mu.Lock()
+		t.maybeSent = true
+		t.mu.Unlock()
+	}
+	return &httptrace.ClientTrace{
+		ConnectDone: func(_, _ string, err error) {
+			if err == nil {
+				return
+			}
+			t.mu.Lock()
+			t.connectFailed = true
+			t.mu.Unlock()
+		},
+		// A connection (fresh or reused) was handed to the request: from here
+		// on, bytes may have been written.
+		GotConn:              func(httptrace.GotConnInfo) { markMaybeSent() },
+		WroteHeaderField:     func(string, []string) { markMaybeSent() },
+		WroteHeaders:         markMaybeSent,
+		WroteRequest:         func(httptrace.WroteRequestInfo) { markMaybeSent() },
+		GotFirstResponseByte: markMaybeSent,
+	}
+}
+
+func (t *sendTrace) provedUnsent() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.connectFailed && !t.maybeSent
+}
+
 type errorEnvelope struct {
 	Error struct {
 		Type string `json:"type"`
@@ -208,8 +251,15 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	trace := &sendTrace{}
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace.clientTrace()))
 	resp, err := c.http.Do(req)
 	if err != nil {
+		if trace.provedUnsent() {
+			// Every attempt of this call failed to connect and no request
+			// byte was written, so Paddle never saw the request.
+			return &notSentError{err: fmt.Errorf("paddle request %s %s: %w", method, redactPath(path), err)}
+		}
 		// The URL error can name the base URL but never the API key, which
 		// travels only in a header.
 		return fmt.Errorf("paddle request %s %s: %w", method, redactPath(path), err)
