@@ -228,6 +228,22 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	if out, _ := e.exec(sb.GetSandboxId(), "cmd.exe", "/c", `type C:\marker.txt`); out != "state\r\n" {
 		t.Fatalf("read marker %q", out)
 	}
+	// The guest file RPCs, not a shell, write and read the second marker. Its
+	// bytes cover CRLF, NUL, a UTF-8 sequence and every byte value, so a text
+	// translation or truncation in either direction changes the comparison.
+	const rpcMarkerPath = `C:\rpc-marker.bin`
+	rpcMarker := []byte("state\r\nline\n\x00\xc3\xa9\xe2\x82\xac")
+	for i := range 256 {
+		rpcMarker = append(rpcMarker, byte(i))
+	}
+	e.writeFile(sb.GetSandboxId(), rpcMarkerPath, rpcMarker)
+	checkRPCMarker := func(sandboxID, when string) {
+		t.Helper()
+		if got := e.readFile(sandboxID, rpcMarkerPath); !bytes.Equal(got, rpcMarker) {
+			t.Fatalf("%s: file RPC marker is %d bytes %q, want %d bytes %q", when, len(got), got, len(rpcMarker), rpcMarker)
+		}
+	}
+	checkRPCMarker(sb.GetSandboxId(), "after the write")
 	// The guest helper extends C: to the grown disk at start. The poll, each
 	// probe command and the acceptance of an answer share one deadline.
 	pollCtx, cancelPoll := context.WithTimeout(t.Context(), 5*time.Minute)
@@ -260,6 +276,7 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	if out, _ := e.exec(sb.GetSandboxId(), "cmd.exe", "/c", `type C:\marker.txt`); out != "state\r\n" {
 		t.Fatalf("after resume %q", out)
 	}
+	checkRPCMarker(sb.GetSandboxId(), "after resume")
 	snapID, _ := uuidv7.NewString()
 	start = time.Now()
 	snap, err := m.CreateSnapshot(context.Background(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: sb.GetSandboxId()})
@@ -273,6 +290,7 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	if out, _ := e.exec(sb.GetSandboxId(), "cmd.exe", "/c", `type C:\marker.txt`); out != "state\r\n" {
 		t.Fatalf("after snapshot %q", out)
 	}
+	checkRPCMarker(sb.GetSandboxId(), "after snapshot")
 	start = time.Now()
 	cold, err := create(snapID, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
 	if err != nil {
@@ -290,6 +308,7 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	if out, _ := e.exec(cold.GetSandboxId(), "cmd.exe", "/c", `type C:\marker.txt`); out != "state\r\n" {
 		t.Fatalf("sandbox from snapshot %q", out)
 	}
+	checkRPCMarker(cold.GetSandboxId(), "in the sandbox from the snapshot")
 
 	for _, id := range []string{sb.GetSandboxId(), cold.GetSandboxId()} {
 		if en, err := m.Delete(context.Background(), &ownsandv1.DeleteSandboxCommand{SandboxId: id}); err != nil || en.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
