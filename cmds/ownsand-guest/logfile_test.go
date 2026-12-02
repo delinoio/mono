@@ -348,7 +348,7 @@ func TestRunClosesTheLogWhenItReturns(t *testing.T) {
 	var closed int
 	// An invalid clock mode ends run after the logger exists and before the
 	// helper listens.
-	code := run(context.Background(), []string{"--state-dir", t.TempDir(), "--clock", "bogus"},
+	code := run(context.Background(), append([]string{"--state-dir", t.TempDir(), "--clock", "bogus"}, fixtureLogLevelArgs...),
 		func(string) (logOutput, error) {
 			return logOutput{W: io.Discard, Close: func() error { closed++; return nil }}, nil
 		})
