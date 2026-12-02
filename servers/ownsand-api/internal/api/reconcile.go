@@ -391,19 +391,16 @@ func (s *Service) reconcileSnapshotsTx(ctx context.Context, tx pgx.Tx, deviceID,
 		state, export                           int16
 		owned                                   bool
 	}
-	var snaps []snap
-	for rows.Next() {
+	snaps, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (snap, error) {
 		var sn snap
 		var owned *bool
-		if err := rows.Scan(&sn.id, &sn.org, &sn.state, &sn.export, &sn.command, &sn.channel, &sn.exportDevice, &owned); err != nil {
-			rows.Close()
-			return snapshotReconcileResult{}, err
+		if err := row.Scan(&sn.id, &sn.org, &sn.state, &sn.export, &sn.command, &sn.channel, &sn.exportDevice, &owned); err != nil {
+			return snap{}, err
 		}
 		sn.owned = owned != nil && *owned
-		snaps = append(snaps, sn)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+		return sn, nil
+	})
+	if err != nil {
 		return snapshotReconcileResult{}, err
 	}
 	var result snapshotReconcileResult
@@ -483,17 +480,8 @@ func (s *Service) reconcileSnapshotsTx(ctx context.Context, tx pgx.Tx, deviceID,
 	if err != nil {
 		return snapshotReconcileResult{}, err
 	}
-	var copies []string
-	for copyRows.Next() {
-		var id string
-		if err := copyRows.Scan(&id); err != nil {
-			copyRows.Close()
-			return snapshotReconcileResult{}, err
-		}
-		copies = append(copies, id)
-	}
-	copyRows.Close()
-	if err := copyRows.Err(); err != nil {
+	copies, err := pgx.CollectRows(copyRows, pgx.RowTo[string])
+	if err != nil {
 		return snapshotReconcileResult{}, err
 	}
 	for _, id := range copies {
@@ -524,16 +512,7 @@ func unknownSnapshotsTx(ctx context.Context, tx pgx.Tx, entries []*ownsandv1.Sna
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var unknown []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		unknown = append(unknown, id)
-	}
-	return unknown, rows.Err()
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // applySnapshotEntryTx stores the agent's report of a snapshot. It acts only

@@ -104,16 +104,11 @@ func (h APIKeyHandler) ListApiKeys(ctx context.Context, req *connect.Request[own
 	if err != nil {
 		return nil, h.internal(ctx, "list api keys", err)
 	}
-	defer rows.Close()
 	resp := &ownsandv1.ListApiKeysResponse{}
-	for rows.Next() {
-		k, err := scanAPIKey(rows)
-		if err != nil {
-			return nil, h.internal(ctx, "list api keys", err)
-		}
-		resp.ApiKeys = append(resp.ApiKeys, k)
-	}
-	if err := rows.Err(); err != nil {
+	resp.ApiKeys, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (*ownsandv1.ApiKey, error) {
+		return scanAPIKey(row)
+	})
+	if err != nil {
 		return nil, h.internal(ctx, "list api keys", err)
 	}
 	last := ""

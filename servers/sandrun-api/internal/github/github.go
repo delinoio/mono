@@ -269,19 +269,16 @@ func (l *Layer) deactivateTx(ctx context.Context, tx pgx.Tx, inst *Installation,
 		id    string
 		state sandrunv1.RequestState
 	}
-	var reqs []open
-	for rows.Next() {
+	reqs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (open, error) {
 		var o open
 		var state int16
-		if err := rows.Scan(&o.id, &state); err != nil {
-			rows.Close()
-			return nil, err
+		if err := row.Scan(&o.id, &state); err != nil {
+			return open{}, err
 		}
 		o.state = sandrunv1.RequestState(state)
-		reqs = append(reqs, o)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+		return o, nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	for _, o := range reqs {
@@ -331,16 +328,9 @@ func (l *Layer) idleRunners(ctx context.Context, q db.Querier, orgID, pool strin
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []*work.Runner
-	for rows.Next() {
-		r, err := work.ScanRunner(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (*work.Runner, error) {
+		return work.ScanRunner(row)
+	})
 }
 
 // registration is the GitHub runner registration of a runner.

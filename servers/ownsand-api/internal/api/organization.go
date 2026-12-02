@@ -228,17 +228,8 @@ func (s *Service) deleteOrganizationTx(ctx context.Context, tx pgx.Tx, orgID str
 	if err != nil {
 		return nil, err
 	}
-	var devices []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		devices = append(devices, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	devices, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
 		return nil, err
 	}
 	for _, deviceID := range devices {

@@ -139,17 +139,10 @@ func (h *Hub) heldClaims(ctx context.Context, mode heldClaimLookupMode, where st
 	if err != nil {
 		return nil, err
 	}
-	var claims []*Claim
-	for rows.Next() {
-		c, err := scanClaim(rows)
-		if err != nil {
-			rows.Close()
-			return nil, err
-		}
-		claims = append(claims, c)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	claims, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*Claim, error) {
+		return scanClaim(row)
+	})
+	if err != nil {
 		return nil, err
 	}
 	out := make([]heldClaim, 0, len(claims))

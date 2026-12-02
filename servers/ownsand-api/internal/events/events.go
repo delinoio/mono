@@ -10,6 +10,8 @@ package events
 import (
 	"context"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 )
 
@@ -97,16 +99,13 @@ func After(ctx context.Context, q db.Querier, after int64, limit int) ([]Event, 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []Event
-	for rows.Next() {
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Event, error) {
 		var e Event
 		var kind int16
-		if err := rows.Scan(&e.ID, &kind, &e.OrganizationID, &e.DeviceID, &e.SandboxID, &e.APIKeyID, &e.UserID, &e.SnapshotID); err != nil {
-			return nil, err
+		if err := row.Scan(&e.ID, &kind, &e.OrganizationID, &e.DeviceID, &e.SandboxID, &e.APIKeyID, &e.UserID, &e.SnapshotID); err != nil {
+			return Event{}, err
 		}
 		e.Kind = Kind(kind)
-		out = append(out, e)
-	}
-	return out, rows.Err()
+		return e, nil
+	})
 }

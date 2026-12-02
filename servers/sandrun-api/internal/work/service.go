@@ -710,15 +710,14 @@ func (h *Handler) readWatchBatch(ctx context.Context, orgID, membershipID, check
 	if err != nil {
 		return watchBatch{}, err
 	}
-	for rows.Next() {
-		r, err := scanRunner(rows)
+	batch.rows, err = pgx.AppendRows(batch.rows, rows, func(row pgx.CollectableRow) (watchRow, error) {
+		r, err := scanRunner(row)
 		if err != nil {
-			rows.Close()
-			return watchBatch{}, err
+			return watchRow{}, err
 		}
-		batch.rows = append(batch.rows, watchRow{seq: r.ChangeSeq, msg: &sandrunv1.WatchQueueResponse{Event: &sandrunv1.WatchQueueResponse_Runner{Runner: r.Proto()}}})
-	}
-	if err := rows.Err(); err != nil {
+		return watchRow{seq: r.ChangeSeq, msg: &sandrunv1.WatchQueueResponse{Event: &sandrunv1.WatchQueueResponse_Runner{Runner: r.Proto()}}}, nil
+	})
+	if err != nil {
 		return watchBatch{}, err
 	}
 
