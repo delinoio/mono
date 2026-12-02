@@ -5,6 +5,7 @@ package sandrun
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -469,6 +470,100 @@ func TestExecRetryBudgetAtDispatch(t *testing.T) {
 						wireErr.Code() != connect.CodeUnavailable || wireErr.Message() != wireMessage {
 						t.Fatalf("caller = %v, error = %v, want active caller and original Unavailable status", ctx.Err(), se.Err)
 					}
+				}
+			})
+		})
+	}
+}
+
+// TestExecRetryLateAttachStatus covers an attach whose end-of-stream status
+// completes at or after the recovery deadline. The late status must not
+// replace the last timely retryable error. A timely status keeps its
+// existing handling.
+func TestExecRetryLateAttachStatus(t *testing.T) {
+	const (
+		budget      = time.Second
+		execID      = "exec"
+		stdout      = 11
+		stderr      = 3
+		wireMessage = "the first attach was unavailable"
+	)
+	for _, tc := range []struct {
+		name        string
+		code        string
+		late        bool
+		wantCode    connect.Code
+		wantMessage string
+		wantUnknown bool
+	}{
+		{name: "late NotFound", code: "not_found", late: true, wantCode: connect.CodeUnavailable, wantMessage: wireMessage},
+		{name: "late Unavailable", code: "unavailable", late: true, wantCode: connect.CodeUnavailable, wantMessage: wireMessage},
+		{name: "timely NotFound", code: "not_found", wantCode: connect.CodeNotFound, wantMessage: "late status", wantUnknown: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				// The end-of-stream frame carries the status. Its payload read
+				// finishes after the deadline in the late cases, without the
+				// recovery timer canceling the request first.
+				status := []byte(`{"error":{"code":"` + tc.code + `","message":"late status"}}`)
+				prefix := binary.BigEndian.AppendUint32([]byte{2}, uint32(len(status)))
+				body := &countedExecRetryBody{connectTestBody: &connectTestBody{
+					prefix: bytes.NewReader(prefix), payload: bytes.NewReader(status),
+				}}
+				var failedAt time.Time
+				if tc.late {
+					body.beforePayload = func() { time.Sleep(time.Until(failedAt.Add(budget))) }
+				}
+				_, handler := sandrunv1connect.NewDevSessionServiceHandler(&execRetryFixture{
+					step: func(context.Context, int, func(*sandrunv1.DevSessionExecEvent) error) error {
+						return connect.NewError(connect.CodeUnavailable, errors.New(wireMessage))
+					},
+				})
+				requests := 0
+				client, err := New(Options{
+					BaseURL: "http://127.0.0.1:18400",
+					APIKey:  sandruntest.DefaultAPIKey,
+					HTTPClient: &http.Client{Transport: connectTestTransport(func(req *http.Request) (*http.Response, error) {
+						defer req.Body.Close()
+						requests++
+						if requests == 1 {
+							// The fake clock does not advance before the client
+							// starts the recovery window, so this is its start.
+							failedAt = time.Now()
+							recorder := httptest.NewRecorder()
+							handler.ServeHTTP(recorder, req)
+							return recorder.Result(), nil
+						}
+						if requests > 2 {
+							t.Error("unexpected extra attach")
+							return nil, errors.New("unexpected extra attach")
+						}
+						return &http.Response{
+							StatusCode: http.StatusOK,
+							Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+							Body:       body,
+						}, nil
+					})},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				client.timing.retryBudget = budget
+				result, err := client.AttachExec(t.Context(), AttachParams{ExecID: execID, StdoutOffset: stdout, StderrOffset: stderr})
+				if result != nil {
+					t.Fatalf("result = %+v, want nil", result)
+				}
+				var se *ExecStreamError
+				if !errors.As(err, &se) || se.ExecID != execID || se.StdoutOffset != stdout || se.StderrOffset != stderr ||
+					se.Started || se.OutcomeUnknown != tc.wantUnknown {
+					t.Fatalf("error = %#v, want offsets (%d, %d), Started=false and OutcomeUnknown=%t", err, stdout, stderr, tc.wantUnknown)
+				}
+				var wireErr *connect.Error
+				if !errors.As(se.Err, &wireErr) || wireErr.Code() != tc.wantCode || wireErr.Message() != tc.wantMessage {
+					t.Fatalf("cause = %v, want %v %q", se.Err, tc.wantCode, tc.wantMessage)
+				}
+				if requests != 2 {
+					t.Fatalf("RPCs = %d, want 2", requests)
 				}
 			})
 		})
