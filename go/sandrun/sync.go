@@ -373,8 +373,8 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		}
 	}
 
-	// Record overwrites and strict regular-file deletions before apply can
-	// invalidate those entries in the current manifest.
+	// Record overwrites and strict deletions of files and symbolic links
+	// before apply can invalidate those entries in the current manifest.
 	previousCount := len(pending)
 	for _, f := range changed {
 		switch cur.Files[f.rel].Mode {
@@ -384,7 +384,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	}
 	for _, rel := range strictDeletes {
 		switch cur.Files[rel].Mode {
-		case modeFile, modeExecutable:
+		case modeFile, modeExecutable, modeSymlink:
 			pending[rel] = struct{}{}
 		}
 	}
