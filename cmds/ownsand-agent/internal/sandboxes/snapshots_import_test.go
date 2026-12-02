@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -86,5 +88,79 @@ func TestCanceledImportRecordStaysUnpublishedAfterRestart(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(path, "sample")); err != nil || string(data) != "retry" {
 		t.Fatalf("retried snapshot content = %q, %v", data, err)
+	}
+}
+
+// TestImportCanceledDuringRecordPromotionStaysUnpublished covers a context
+// that ends while the record promotion waits (the Windows retry wait): the
+// promotion returns the context error, so the import never becomes READY.
+func TestImportCanceledDuringRecordPromotionStaysUnpublished(t *testing.T) {
+	e := newEnv(t)
+	id, err := uuidv7.NewString()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := e.st.SnapshotDir(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	t.Cleanup(store.SetReplaceFileForTest(func(ctx context.Context, _, _ string) error {
+		cancel()
+		return ctx.Err()
+	}))
+	got, err := e.m.AddImportedSnapshot(ctx, &ownsandv1.SnapshotStateEntry{SnapshotId: id})
+	if got != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("import canceled during promotion = (%v, %v), want (nil, context.Canceled)", got, err)
+	}
+	if e.m.HasSnapshot(id) {
+		t.Fatal("the canceled import has a manager entry")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "record.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the record was promoted: %v", err)
+	}
+	e.restart()
+	if _, _, ok := e.m.SnapshotContent(id); ok {
+		t.Error("restart reloaded the canceled import as ready")
+	}
+}
+
+// TestCaptureCanceledDuringRecordPromotionNeverYieldsReady is the capture
+// counterpart: the cancellation maps to the documented ABORTED error.
+func TestCaptureCanceledDuringRecordPromotionNeverYieldsReady(t *testing.T) {
+	e := newEnv(t)
+	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+	snapID, err := uuidv7.NewString()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := e.st.SnapshotDir(snapID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	restore := store.SetReplaceFileForTest(func(ctx context.Context, _, _ string) error {
+		cancel()
+		return ctx.Err()
+	})
+	entry, err := e.m.CreateSnapshot(ctx, &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: id})
+	restore()
+	var ce *CommandError
+	if entry != nil || !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_ABORTED {
+		t.Fatalf("capture canceled during promotion = (%v, %v), want ABORTED and no entry", entry, err)
+	}
+	if e.m.HasSnapshot(snapID) {
+		t.Fatal("the canceled capture has a manager entry")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "record.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the record was promoted: %v", err)
+	}
+	// Without a promoted record a restart never loads the snapshot as READY;
+	// the import test above covers that path.
+	// A retry on a live context still publishes READY.
+	if entry, err := e.m.CreateSnapshot(context.Background(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: id}); err != nil || entry.GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY {
+		t.Fatalf("retry = (%v, %v), want READY", entry, err)
 	}
 }
