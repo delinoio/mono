@@ -293,6 +293,118 @@ test("a push that rewrote history compares the merge base with the prior commit"
   assert.equal(plan(f.cwd, comparison.base, comparison.head).go, false);
 });
 
+// A bare origin with a clone that lacks the old tip of a rewritten branch.
+function rewrittenPushFixture(t, { keepOldTipInOrigin }) {
+  const origin = mkdtempSync(join(tmpdir(), "ci-comparison-origin-"));
+  const clones = mkdtempSync(join(tmpdir(), "ci-comparison-clone-"));
+  t.after(() => {
+    rmSync(origin, { recursive: true, force: true });
+    rmSync(clones, { recursive: true, force: true });
+  });
+  const run = (cwd, ...args) =>
+    execFileSync("git", args, {
+      cwd,
+      encoding: "utf8",
+      env: isolateGitEnvironment({ ...process.env }),
+    }).trim();
+  run(origin, "init", "--quiet", "--bare", "--initial-branch=main");
+  // Serve unreachable objects by SHA, like a host that retains the old tip.
+  run(origin, "config", "uploadpack.allowAnySHA1InWant", "true");
+  const work = join(clones, "work");
+  run(clones, "clone", "--quiet", origin, "work");
+  for (const [k, v] of [
+    ["user.name", "CI fixture"],
+    ["user.email", "fixture@example.invalid"],
+    ["core.hooksPath", ".no-hooks"],
+  ]) {
+    run(work, "config", k, v);
+  }
+  const commit = (path, content) => {
+    mkdirSync(dirname(join(work, path)), { recursive: true });
+    writeFileSync(join(work, path), content);
+    run(work, "add", ".");
+    run(work, "commit", "--quiet", "-m", `change ${path}`);
+    return run(work, "rev-parse", "HEAD");
+  };
+  const fork = commit("LICENSE", "license\n");
+  const before = commit("cmds/tool/main.go", "package main\n");
+  run(work, "push", "--quiet", "origin", "main");
+  // The runner clone fetches the branch before the rewrite.
+  run(clones, "clone", "--quiet", origin, "runner");
+  const runner = join(clones, "runner");
+  run(runner, "config", "user.name", "CI fixture");
+  run(runner, "config", "user.email", "fixture@example.invalid");
+  // Rewrite origin, then make a new head and drop the old tip locally.
+  run(work, "reset", "--quiet", "--hard", fork);
+  commit("docs/guide.md", "guide\n");
+  run(work, "push", "--quiet", "--force", "origin", "main");
+  run(origin, "reflog", "expire", "--expire=now", "--all");
+  // Without the old tip in origin, the fetch cannot supply it.
+  if (!keepOldTipInOrigin) run(origin, "gc", "--quiet", "--prune=now");
+  run(runner, "fetch", "--quiet", "--prune", "origin");
+  run(runner, "reset", "--quiet", "--hard", "origin/main");
+  run(runner, "reflog", "expire", "--expire=now", "--all");
+  run(runner, "gc", "--quiet", "--prune=now");
+  return { runner, run, fork, before, origin };
+}
+
+test("a rewritten push whose prior tip is fetchable resolves the merge base", (t) => {
+  const f = rewrittenPushFixture(t, { keepOldTipInOrigin: true });
+  assert.throws(() =>
+    f.run(f.runner, "cat-file", "-e", `${f.before}^{commit}`),
+  );
+  const comparison = resolveComparison(
+    { GITHUB_EVENT_NAME: ComparisonEvent.Push, PUSH_BASE: f.before },
+    f.runner,
+  );
+  assert.equal(comparison.base, f.fork);
+  assert.equal(comparison.requestedBase, f.before);
+  assert.equal(comparison.baseSource, BaseSource.MergeBase);
+});
+
+test("a rewritten push whose prior tip is unavailable compares the empty tree", (t) => {
+  const f = rewrittenPushFixture(t, { keepOldTipInOrigin: false });
+  const comparison = resolveComparison(
+    { GITHUB_EVENT_NAME: ComparisonEvent.Push, PUSH_BASE: f.before },
+    f.runner,
+  );
+  assert.equal(f.run(f.runner, "ls-tree", comparison.base), "");
+  assert.equal(comparison.requestedBase, f.before);
+  assert.equal(comparison.baseSource, BaseSource.UnavailablePrior);
+  // Every path of the head counts as changed, so the planner validates all.
+  assert.deepEqual(
+    f
+      .run(f.runner, "diff", "--name-only", comparison.base, comparison.head)
+      .split("\n"),
+    ["LICENSE", "docs/guide.md"],
+  );
+  assert.equal(plan(f.runner, comparison.base, comparison.head).quality, true);
+});
+
+test("a missing prior commit with no origin still falls back for a push", (t) => {
+  const f = rewrittenPushFixture(t, { keepOldTipInOrigin: true });
+  f.run(f.runner, "remote", "remove", "origin");
+  const comparison = resolveComparison(
+    { GITHUB_EVENT_NAME: ComparisonEvent.Push, PUSH_BASE: f.before },
+    f.runner,
+  );
+  assert.equal(comparison.baseSource, BaseSource.UnavailablePrior);
+});
+
+test("a missing base on a manual dispatch keeps failing", (t) => {
+  const f = fixture(t);
+  f.commit("docs/guide.md");
+  assert.throws(() =>
+    resolveComparison(
+      {
+        GITHUB_EVENT_NAME: ComparisonEvent.WorkflowDispatch,
+        MANUAL_BASE: "f".repeat(40),
+      },
+      f.cwd,
+    ),
+  );
+});
+
 test("a push without a prior commit compares a local empty-tree commit", (t) => {
   const f = fixture(t);
   const head = f.commit("cmds/tool/main.go", "package main\n");
@@ -410,8 +522,11 @@ test("a push rejects an invalid or unknown prior commit", (t) => {
       /PUSH_BASE must be a nonzero 40-character commit SHA/u,
     );
   }
-  assert.throws(() =>
-    resolveComparison({ ...env, PUSH_BASE: "a".repeat(40) }, f.cwd),
+  // A well-formed SHA that the checkout lacks and origin cannot supply falls
+  // back to the conservative comparison instead of failing.
+  assert.equal(
+    resolveComparison({ ...env, PUSH_BASE: "a".repeat(40) }, f.cwd).baseSource,
+    BaseSource.UnavailablePrior,
   );
 });
 
