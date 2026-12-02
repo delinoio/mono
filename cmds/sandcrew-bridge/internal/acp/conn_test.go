@@ -891,3 +891,143 @@ func TestConnRejectsEnvelopesMixingMethodAndOutcome(t *testing.T) {
 		handler.checkMalformed(t, mixedDiagnostic)
 	})
 }
+
+// blockingMalformedHandler holds HandleMalformed until release is closed.
+type blockingMalformedHandler struct {
+	recordingHandler
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (h *blockingMalformedHandler) HandleMalformed(err error) {
+	h.recordingHandler.HandleMalformed(err)
+	h.once.Do(func() { close(h.started) })
+	<-h.release
+}
+
+// failSecondWrite accepts the first write and fails the following ones.
+type failSecondWrite struct {
+	mu     sync.Mutex
+	writes int
+}
+
+func (w *failSecondWrite) Write(data []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.writes++
+	if w.writes > 1 {
+		return 0, errors.New("write failed")
+	}
+	return len(data), nil
+}
+
+func TestCallReleasedWhenClosureOverlapsMalformedReplyReport(t *testing.T) {
+	t.Parallel()
+	closures := []struct {
+		name  string
+		close func(t *testing.T, conn *Conn)
+	}{
+		{"Close", func(_ *testing.T, conn *Conn) { conn.Close() }},
+		{"write failure", func(t *testing.T, conn *Conn) {
+			// The connection reports the failed write and closes.
+			if err := conn.Notify(t.Context(), "session/cancel", nil); err == nil {
+				t.Error("Notify() succeeded, want write failure")
+			}
+		}},
+	}
+	for _, tc := range closures {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			reader, agentOut := io.Pipe()
+			defer reader.Close()
+			defer agentOut.Close()
+			handler := &blockingMalformedHandler{started: make(chan struct{}), release: make(chan struct{})}
+			conn := NewConn(reader, &failSecondWrite{}, handler)
+			defer conn.Close()
+
+			returned := make(chan error, 1)
+			go func() { returned <- conn.Call(t.Context(), "session/prompt", nil, nil) }()
+			// The first request has ID 1. Its reply carries both outcomes, so the
+			// reader reports it to the blocked handler after removing the call
+			// from the pending set.
+			waitForPending(t, conn, "1")
+			if _, err := agentOut.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{},"error":{"code":1,"message":"x"}}` + "\n")); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-handler.started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("malformed reply was not reported")
+			}
+			tc.close(t, conn)
+			select {
+			case err := <-returned:
+				if !errors.Is(err, ErrClosed) {
+					t.Fatalf("Call() = %v, want ErrClosed", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("Call still waits for the malformed-reply callback after closure")
+			}
+			close(handler.release)
+			agentOut.Close()
+			select {
+			case <-conn.Drained():
+			case <-time.After(5 * time.Second):
+				t.Fatal("connection did not drain after the callback returned")
+			}
+		})
+	}
+}
+
+// waitForPending waits until the call with id has been registered and sent.
+func waitForPending(t *testing.T, conn *Conn, id string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		conn.mu.Lock()
+		_, ok := conn.pending[id]
+		conn.mu.Unlock()
+		if ok {
+			// The writer goroutine hands the request over before the caller
+			// waits; a short settle keeps the reply behind the request.
+			time.Sleep(20 * time.Millisecond)
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("call did not register")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestCallKeepsMalformedReplyErrorWithoutClosure(t *testing.T) {
+	t.Parallel()
+	reader, agentOut := io.Pipe()
+	defer reader.Close()
+	defer agentOut.Close()
+	handler := &blockingMalformedHandler{started: make(chan struct{}), release: make(chan struct{})}
+	conn := NewConn(reader, io.Discard, handler)
+	defer conn.Close()
+	returned := make(chan error, 1)
+	go func() { returned <- conn.Call(t.Context(), "session/prompt", nil, nil) }()
+	waitForPending(t, conn, "1")
+	if _, err := agentOut.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{},"error":{"code":1,"message":"x"}}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	<-handler.started
+	select {
+	case err := <-returned:
+		t.Fatalf("Call() returned %v before the callback finished", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(handler.release)
+	select {
+	case err := <-returned:
+		if err == nil || !strings.Contains(err.Error(), "both result and error") {
+			t.Fatalf("Call() = %v, want the protocol error", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Call did not return after the callback")
+	}
+}

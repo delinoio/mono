@@ -242,6 +242,18 @@ func (c *Conn) call(ctx context.Context, method string, params any, result any, 
 		return 0, ctx.Err()
 	case resp := <-ch:
 		return resp.sequence, resp.decode(ctx, method, result)
+	case <-c.ctx.Done():
+		// The reader removes the call from the pending set before it reports
+		// a malformed reply, so closeCalls cannot signal ch while the
+		// handler runs. Observe the closure here, and prefer a reply that is
+		// already available.
+		select {
+		case resp := <-ch:
+			return resp.sequence, resp.decode(ctx, method, result)
+		default:
+		}
+		c.forget(id, false)
+		return 0, ErrClosed
 	}
 }
 
