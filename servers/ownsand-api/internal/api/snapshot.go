@@ -32,7 +32,7 @@ const maxSnapshotParts = 10000
 const snapshotColumns = `snapshot_id::text, organization_id::text, source_sandbox_id::text, COALESCE(device_id::text, ''), state, export_state,
 	guest_os, host_os, arch, vcpu_count, memory_mib, disk_gib, network_mode, has_memory_state, size_bytes, COALESCE(macos_hardware_model, ''::bytea),
 	COALESCE(machine_lineage::text, ''), created_by_kind, created_by_id, create_time,
-	COALESCE(export_command_id::text, ''), COALESCE(export_channel_id::text, '')`
+	COALESCE(export_command_id::text, ''), COALESCE(export_channel_id::text, ''), COALESCE(export_device_id::text, '')`
 
 type snapshotRow struct {
 	pb      *ownsandv1.Snapshot
@@ -44,17 +44,32 @@ type snapshotRow struct {
 	// exportChannelID is the ID of the agent channel that received the
 	// command of the latest export attempt.
 	exportChannelID string
+	// exportDeviceID is the device whose agent channel exportChannelID is:
+	// the device that runs the latest export attempt. It differs from the
+	// original device (pb.DeviceId) when the attempt runs on an imported
+	// copy. It is empty for rows that no attempt named an owner device for.
+	exportDeviceID string
+}
+
+// exportOwnerDevice returns the device that owns the latest export attempt.
+// Rows without a stored owner device (migration 0024 leaves the column NULL
+// for them) were exported by the device that held the original.
+func (sn *snapshotRow) exportOwnerDevice() string {
+	if sn.exportDeviceID != "" {
+		return sn.exportDeviceID
+	}
+	return sn.pb.GetDeviceId()
 }
 
 func scanSnapshot(row pgx.Row, extraDest ...any) (*snapshotRow, error) {
 	var sn ownsandv1.Snapshot
 	var state, export, guest, host, arch, network, kind int16
-	var createdBy, lineage, exportCommand, exportChannel string
+	var createdBy, lineage, exportCommand, exportChannel, exportDevice string
 	var created time.Time
 	var res ownsandv1.Resources
 	dest := []any{&sn.SnapshotId, &sn.OrganizationId, &sn.SourceSandboxId, &sn.DeviceId, &state, &export, &guest, &host, &arch,
 		&res.VcpuCount, &res.MemoryMib, &res.DiskGib, &network, &sn.HasMemoryState, &sn.SizeBytes, &sn.MacosHardwareModel, &lineage,
-		&kind, &createdBy, &created, &exportCommand, &exportChannel}
+		&kind, &createdBy, &created, &exportCommand, &exportChannel, &exportDevice}
 	if err := row.Scan(append(dest, extraDest...)...); err != nil {
 		return nil, err
 	}
@@ -70,7 +85,7 @@ func scanSnapshot(row pgx.Row, extraDest ...any) (*snapshotRow, error) {
 	if len(sn.MacosHardwareModel) == 0 {
 		sn.MacosHardwareModel = nil
 	}
-	return &snapshotRow{pb: &sn, lineage: lineage, exportCommandID: exportCommand, exportChannelID: exportChannel}, nil
+	return &snapshotRow{pb: &sn, lineage: lineage, exportCommandID: exportCommand, exportChannelID: exportChannel, exportDeviceID: exportDevice}, nil
 }
 
 func loadSnapshot(ctx context.Context, q db.Querier, orgID, snapshotID string, lock bool) (*snapshotRow, error) {
@@ -651,8 +666,10 @@ func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r 
 		switch r.GetOperation() {
 		case ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_UPLOAD:
 			// The owner is the channel that received the command of the
-			// attempt: a channel that replaced it gets no URL.
-			if sn.pb.GetExportState() != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING || sn.pb.GetDeviceId() != conn.DeviceID ||
+			// attempt: a channel that replaced it gets no URL. The owner
+			// device is the one that runs the attempt, which is not the
+			// original device when an imported copy runs the export.
+			if sn.pb.GetExportState() != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING || sn.exportOwnerDevice() != conn.DeviceID ||
 				sn.exportChannelID != conn.ID {
 				return refuse(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "the snapshot is not being exported by this channel")
 			}
@@ -758,16 +775,15 @@ func (h SnapshotHandler) ListSnapshots(ctx context.Context, req *connect.Request
 	if err != nil {
 		return nil, h.internal(ctx, "list snapshots", err)
 	}
-	defer rows.Close()
 	resp := &ownsandv1.ListSnapshotsResponse{}
-	for rows.Next() {
-		sn, err := scanSnapshot(rows)
+	resp.Snapshots, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (*ownsandv1.Snapshot, error) {
+		sn, err := scanSnapshot(row)
 		if err != nil {
-			return nil, h.internal(ctx, "list snapshots", err)
+			return nil, err
 		}
-		resp.Snapshots = append(resp.Snapshots, sn.pb)
-	}
-	if err := rows.Err(); err != nil {
+		return sn.pb, nil
+	})
+	if err != nil {
 		return nil, h.internal(ctx, "list snapshots", err)
 	}
 	last := ""
@@ -855,8 +871,10 @@ func (h SnapshotHandler) ExportSnapshot(ctx context.Context, req *connect.Reques
 			// channel that is not the owner means the export lost its owner
 			// without the state report of the new channel having failed it
 			// (the channel was replaced while the claim committed): fail the
-			// attempt and start a new one.
-			live := h.Hub.Live(sn.pb.GetDeviceId())
+			// attempt and start a new one. The owner is the device that
+			// runs the attempt, which is an imported copy's device when the
+			// original is gone.
+			live := h.Hub.Live(sn.exportOwnerDevice())
 			if live == nil || live.ID == sn.exportChannelID {
 				return nil
 			}
@@ -868,16 +886,13 @@ func (h SnapshotHandler) ExportSnapshot(ctx context.Context, req *connect.Reques
 		if sn.pb.GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY {
 			return errPrecondition("only a ready snapshot can be exported")
 		}
-		if sn.pb.GetDeviceId() == "" {
-			return errPrecondition("no device holds the snapshot")
+		conn, err = h.pickExportOwner(ctx, tx, sn)
+		if err != nil {
+			return err
 		}
-		conn = h.Hub.Live(sn.pb.GetDeviceId())
-		if conn == nil {
-			return errUnavailable("the snapshot's device has no live agent channel")
-		}
-		sn, err = scanSnapshot(tx.QueryRow(ctx, `UPDATE snapshots SET export_state = $2, export_part_size_bytes = $3, export_command_id = $4, export_channel_id = $5
+		sn, err = scanSnapshot(tx.QueryRow(ctx, `UPDATE snapshots SET export_state = $2, export_part_size_bytes = $3, export_command_id = $4, export_channel_id = $5, export_device_id = $6
 			WHERE snapshot_id = $1 RETURNING `+snapshotColumns,
-			sn.pb.GetSnapshotId(), int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING), h.SnapshotPartSizeBytes, commandID, conn.ID))
+			sn.pb.GetSnapshotId(), int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING), h.SnapshotPartSizeBytes, commandID, conn.ID, conn.DeviceID))
 		claimed = err == nil
 		return err
 	})
@@ -906,6 +921,47 @@ func (h SnapshotHandler) ExportSnapshot(ctx context.Context, req *connect.Reques
 		}
 	}
 	return connect.NewResponse(&ownsandv1.ExportSnapshotResponse{Snapshot: sn.pb}), nil
+}
+
+// pickExportOwner returns the live agent channel that runs a new export
+// attempt of sn, whose row the caller holds with FOR UPDATE. The original
+// device runs it while it has a live channel. Otherwise an imported copy
+// does: the first device (in ID order) that holds a copy row and has a live
+// channel. The original is gone after DeviceService.RemoveDevice detached an
+// exported snapshot, and a retry of a failed verification must not depend on
+// it, because the snapshot stays usable on its copies. A copy row exists
+// only for a device that registered a successful import or reported the
+// snapshot, and the device removal and the state reports delete it, so a
+// copy device is eligible while the row exists and its channel is live. The
+// call locks no device row, which keeps the rule that device locks come
+// before snapshot locks.
+func (h SnapshotHandler) pickExportOwner(ctx context.Context, tx pgx.Tx, sn *snapshotRow) (*hub.Conn, error) {
+	original := sn.pb.GetDeviceId()
+	if original != "" {
+		if conn := h.Hub.Live(original); conn != nil {
+			return conn, nil
+		}
+	}
+	rows, err := tx.Query(ctx, "SELECT device_id::text FROM snapshot_copies WHERE snapshot_id = $1 ORDER BY device_id", sn.pb.GetSnapshotId())
+	if err != nil {
+		return nil, err
+	}
+	copies, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range copies {
+		if id == original {
+			continue
+		}
+		if conn := h.Hub.Live(id); conn != nil {
+			return conn, nil
+		}
+	}
+	if original == "" && len(copies) == 0 {
+		return nil, errPrecondition("no device holds the snapshot")
+	}
+	return nil, errUnavailable("no device that holds the snapshot has a live agent channel")
 }
 
 const templateColumns = `template_id::text, organization_id::text, name, snapshot_id::text, created_by_kind, created_by_id, create_time`
@@ -986,16 +1042,11 @@ func (h SnapshotHandler) ListTemplates(ctx context.Context, req *connect.Request
 	if err != nil {
 		return nil, h.internal(ctx, "list templates", err)
 	}
-	defer rows.Close()
 	resp := &ownsandv1.ListTemplatesResponse{}
-	for rows.Next() {
-		t, err := scanTemplate(rows)
-		if err != nil {
-			return nil, h.internal(ctx, "list templates", err)
-		}
-		resp.Templates = append(resp.Templates, t)
-	}
-	if err := rows.Err(); err != nil {
+	resp.Templates, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (*ownsandv1.Template, error) {
+		return scanTemplate(row)
+	})
+	if err != nil {
 		return nil, h.internal(ctx, "list templates", err)
 	}
 	last := ""

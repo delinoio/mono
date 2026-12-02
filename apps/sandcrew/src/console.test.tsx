@@ -31,6 +31,7 @@ import {
   OrganizationService,
   UpdateOrganizationSettingsResponseSchema,
   type GetOrganizationSettingsResponse,
+  type Organization,
 } from "@delino/sandcrew-protos/v1/organization_pb";
 import {
   GetAgentOptionsResponseSchema,
@@ -48,6 +49,7 @@ import {
 import { create, isMessage } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useLayoutEffect } from "react";
 import { beforeEach, describe, expect, rs, test } from "@rstest/core";
 import {
   act,
@@ -75,6 +77,7 @@ import { TranscriptView } from "./pages/session-chat.tsx";
 import { UserSettingsPage } from "./pages/settings-user.tsx";
 import { RouterProvider } from "./router.tsx";
 import { writeSelectedOrganization } from "./storage.ts";
+import { usePageVisible } from "./streams.ts";
 import { buildTranscript } from "./transcript.ts";
 import { bytesToBase64Url, type PushEnvironment } from "./web-push.ts";
 
@@ -197,6 +200,26 @@ beforeEach(() => {
   window.localStorage.clear();
 });
 
+/** A ListOrganizations response with the given rows and continuation token. */
+function organizationsPage(
+  method: { parent: unknown },
+  organizations: Organization[],
+  nextPageToken: string,
+) {
+  return {
+    method,
+    header: new Headers(),
+    trailer: new Headers(),
+    stream: false,
+    service: method.parent,
+    message: {
+      $typeName: "delino.sandcrew.v1.ListOrganizationsResponse",
+      organizations,
+      nextPageToken,
+    },
+  } as never;
+}
+
 describe("sign-in", () => {
   test("asks a signed-out user to sign in", async () => {
     renderConsole("/", { signedIn: false });
@@ -248,6 +271,64 @@ describe("organization picker", () => {
     expect(
       screen.getByRole("link", { name: "Open the SandRun console" }),
     ).toBeTruthy();
+  });
+
+  test("shows an error instead of a partial list when a continuation token repeats", async () => {
+    const mock = createMockTransport();
+    const acme = create(OrganizationSchema, {
+      organizationId: ACME,
+      name: "Acme Robotics",
+      callerRole: Role.MEMBER,
+    });
+    let reads = 0;
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        if (method.name === "ListOrganizations") {
+          reads++;
+          return organizationsPage(method, [acme], "again");
+        }
+        return mock.unary(method, ...args);
+      },
+    };
+    renderConsole("/", { transport });
+    expect(
+      await screen.findByRole("button", { name: "Try again" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Organizations" })).toBeNull();
+    expect(screen.queryByText("Acme Robotics")).toBeNull();
+    expect(reads).toBe(2);
+  });
+
+  test("completes a list that follows distinct continuation tokens", async () => {
+    const mock = createMockTransport();
+    const rows = ["Alpha", "Beta", "Gamma"].map((name, i) =>
+      create(OrganizationSchema, {
+        organizationId: `0194c000-0000-7000-8000-00000000010${i}`,
+        name,
+        callerRole: Role.MEMBER,
+      }),
+    );
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...rest) {
+        if (method.name === "ListOrganizations") {
+          const input = rest[3] as { pageToken?: string };
+          const index = input.pageToken ? Number(input.pageToken) : 0;
+          return organizationsPage(
+            method,
+            [rows[index]!],
+            index + 1 < rows.length ? String(index + 1) : "",
+          );
+        }
+        return mock.unary(method, ...rest);
+      },
+    };
+    renderConsole("/", { transport });
+    const list = await screen.findByRole("list", { name: "Organizations" });
+    for (const name of ["Alpha", "Beta", "Gamma"]) {
+      expect(within(list).getByText(name)).toBeTruthy();
+    }
   });
 
   test("shows an error with a retry", async () => {
@@ -381,6 +462,36 @@ describe("organization route with a cached membership list", () => {
       await screen.findByRole("navigation", { name: "Organization" }),
     ).toBeTruthy();
     expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions`);
+  });
+
+  test("keeps the route and the selection when the list never completes", async () => {
+    writeSelectedOrganization(MISSING);
+    const { transport, queryClient, reads } = seededCache(
+      async (_read, count) => {
+        const mock = createMockTransport();
+        const response = await mock.unary(
+          OrganizationService.method.listOrganizations,
+          undefined,
+          undefined,
+          undefined,
+          {},
+        );
+        return organizationsPage(
+          OrganizationService.method.listOrganizations,
+          (response.message as { organizations: Organization[] }).organizations,
+          count > 0 ? "again" : "",
+        );
+      },
+    );
+    renderConsole(`/orgs/${MISSING}/sessions`, { transport, queryClient });
+    expect(
+      await screen.findByRole("button", { name: "Try again" }),
+    ).toBeTruthy();
+    await settle(60);
+    expect(reads()).toBe(2);
+    expect(window.location.pathname).toBe(`/orgs/${MISSING}/sessions`);
+    expect(screen.queryByText(lossNotice)).toBeNull();
+    expect(storedText()).toContain(MISSING);
   });
 });
 
@@ -925,7 +1036,7 @@ describe("session list", () => {
                     ownerUserId: MOCK_USER,
                   },
                 },
-              }) as unknown as typeof message;
+              }) as never;
               registered = true;
             }
           })(),
@@ -1663,6 +1774,45 @@ describe("chat view", () => {
     expect(await screen.findByText("The command finished.")).toBeTruthy();
   });
 
+  test("retries a permission answer under the same client message ID", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    let dropReply = true;
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "AnswerPermission" && dropReply) {
+          // The first attempt fails, so its buttons stay for a retry. The
+          // mock covers the dedup of an accepted answer whose reply was lost.
+          dropReply = false;
+          throw new ConnectError("answer reply was lost", Code.Unavailable);
+        }
+        return base.unary(method, ...rest);
+      },
+    });
+    renderConsole(chatPath, { transport });
+    const request = await screen.findByRole("article", {
+      name: "Permission request for go test ./...",
+    });
+    await click(within(request).getByRole("button", { name: "Allow once" }));
+    await waitFor(() =>
+      expect(calls.filter((c) => c.method === "AnswerPermission")).toHaveLength(
+        1,
+      ),
+    );
+    await click(within(request).getByRole("button", { name: "Allow once" }));
+    expect(await screen.findByText("The command finished.")).toBeTruthy();
+
+    const answers = calls
+      .filter((c) => c.method === "AnswerPermission")
+      .map((c) => c.input as { clientMessageId: string; optionId: string });
+    expect(answers).toHaveLength(2);
+    expect(answers[0].clientMessageId).not.toBe("");
+    expect(answers[1]).toMatchObject({
+      clientMessageId: answers[0].clientMessageId,
+      optionId: "allow",
+    });
+  });
+
   test("offers sign-in when a permission answer is unauthenticated", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     const transport: Transport = {
@@ -2065,6 +2215,115 @@ describe("chat view", () => {
     });
     await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  test("clears the session options after an empty transcript update", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const clearGate = holdResponse();
+    const updateGate = holdResponse();
+    const optionsEvent = (sequence: bigint, ids: string[]) =>
+      create(WatchSessionResponseSchema, {
+        event: {
+          case: "transcriptEvent",
+          value: {
+            sequence,
+            event: {
+              case: "configOptions",
+              value: {
+                options: ids.map((id) => ({
+                  configOptionId: id,
+                  name: id,
+                  currentValueId: "high",
+                  values: [
+                    { valueId: "low", name: "Low" },
+                    { valueId: "high", name: "High" },
+                  ],
+                })),
+              },
+            },
+          },
+        },
+      });
+    // The seeded transcript advertises the model option. Drop that event so
+    // that the older session metadata is the only source until the updates.
+    const transport: Transport = {
+      ...base,
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            // The base stream stays open, so race its next message against
+            // the gates that publish the injected updates.
+            const iterator = response.message[Symbol.asyncIterator]();
+            const injected = [
+              { gate: clearGate, event: optionsEvent(100_000n, []) },
+              { gate: updateGate, event: optionsEvent(100_001n, ["effort"]) },
+            ];
+            let next = iterator.next();
+            let published = 0;
+            try {
+              for (;;) {
+                const gated = injected[published];
+                const winner = await Promise.race([
+                  next,
+                  ...(gated ? [gated.gate.promise.then(() => null)] : []),
+                ]);
+                if (winner === null) {
+                  published++;
+                  yield gated!.event as never;
+                  continue;
+                }
+                if (winner.done) return;
+                next = iterator.next();
+                const { event } = winner.value as WatchSessionResponse;
+                if (
+                  event.case === "transcriptEvent" &&
+                  event.value.event?.case === "configOptions"
+                ) {
+                  continue;
+                }
+                yield winner.value;
+              }
+            } finally {
+              await iterator.return?.();
+            }
+          })(),
+        };
+      },
+    };
+    const { transport: recorded, calls } = recording(transport);
+    renderConsole(chatPath, { transport: recorded });
+    await click(await screen.findByRole("button", { name: "Mode and model" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Mode and model",
+    });
+    // Before the first update, the metadata supplies the options.
+    expect(
+      within(dialog).getByRole("combobox", { name: "Model" }),
+    ).toBeTruthy();
+
+    // An empty update is an explicit clear, not a missing update.
+    await act(async () => clearGate.resolve());
+    await waitFor(() =>
+      expect(within(dialog).queryByRole("combobox", { name: "Model" })).toBe(
+        null,
+      ),
+    );
+
+    // A later nonempty update shows its own controls.
+    await act(async () => updateGate.resolve());
+    const effort = await within(dialog).findByRole("combobox", {
+      name: "effort",
+    });
+    expect(within(dialog).queryByRole("combobox", { name: "Model" })).toBe(
+      null,
+    );
+    await choose(effort, "Low");
+    expect(
+      calls.find((c) => c.method === "SetSessionConfigOption")?.input,
+    ).toMatchObject({ configOptionId: "effort", valueId: "low" });
   });
 
   test("offers Resume again after a resume waited too long", async () => {
@@ -3663,5 +3922,72 @@ describe("transcript scrolling", () => {
     } finally {
       Element.prototype.scrollIntoView = original;
     }
+  });
+});
+
+describe("page visibility subscription", () => {
+  let state = "visible";
+  const original = Object.getOwnPropertyDescriptor(document, "visibilityState");
+
+  function setVisibility(next: string) {
+    state = next;
+    document.dispatchEvent(new Event("visibilitychange"));
+  }
+
+  beforeEach(() => {
+    state = "visible";
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => state,
+    });
+    return () => {
+      cleanup();
+      if (original) {
+        Object.defineProperty(document, "visibilityState", original);
+      } else {
+        delete (document as { visibilityState?: string }).visibilityState;
+      }
+    };
+  });
+
+  /** Changes visibility in a layout effect, which runs before subscribing. */
+  function Probe({ during }: { during?: string }) {
+    const visible = usePageVisible();
+    useLayoutEffect(() => {
+      if (during) {
+        setVisibility(during);
+      }
+    }, [during]);
+    return <p data-testid="visible">{String(visible)}</p>;
+  }
+
+  test("settles hidden when the page hides before the subscription", async () => {
+    render(<Probe during="hidden" />);
+    await settle();
+    expect(screen.getByTestId("visible").textContent).toBe("false");
+  });
+
+  test("settles visible when the page shows before the subscription", async () => {
+    state = "hidden";
+    render(<Probe during="visible" />);
+    await settle();
+    expect(screen.getByTestId("visible").textContent).toBe("true");
+  });
+
+  test("follows later changes and unsubscribes on unmount", async () => {
+    const { unmount } = render(<Probe />);
+    expect(screen.getByTestId("visible").textContent).toBe("true");
+    await act(async () => setVisibility("hidden"));
+    expect(screen.getByTestId("visible").textContent).toBe("false");
+    await act(async () => setVisibility("visible"));
+    expect(screen.getByTestId("visible").textContent).toBe("true");
+
+    const removed = rs.spyOn(document, "removeEventListener");
+    unmount();
+    expect(removed).toHaveBeenCalledWith(
+      "visibilitychange",
+      expect.any(Function),
+    );
+    removed.mockRestore();
   });
 });

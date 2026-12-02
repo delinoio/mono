@@ -9,7 +9,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -256,5 +258,145 @@ func TestWindowsBaseImageGenerationCancellationAndSnapshot(t *testing.T) {
 	spec.Resources.MemoryMib = 2048
 	if _, err := r.createVM(ctx, spec, ops); !errors.Is(err, reachedHCS) {
 		t.Fatalf("restore while the base image is locked = %v, want compute system creation", err)
+	}
+}
+
+func TestSyncGuestClock(t *testing.T) {
+	noop := func(context.Context, *vm) {}
+	newVM := func() *vm { return &vm{exited: make(chan struct{})} }
+
+	t.Run("live guest keeps the VM", func(t *testing.T) {
+		if err := syncGuestClock(t.Context(), newVM(), noop); err != nil {
+			t.Fatalf("syncGuestClock = %v, want nil", err)
+		}
+	})
+	t.Run("cancellation during the clock call fails the create", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		err := syncGuestClock(ctx, newVM(), func(context.Context, *vm) { cancel() })
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("syncGuestClock = %v, want context.Canceled", err)
+		}
+	})
+	t.Run("guest exit during the clock call fails the create", func(t *testing.T) {
+		v := newVM()
+		if err := syncGuestClock(t.Context(), v, func(_ context.Context, v *vm) { v.markExited() }); err == nil {
+			t.Fatal("syncGuestClock = nil, want an error after the guest exit")
+		}
+	})
+}
+
+// holdBuildLock simulates an `ownsand-agent image build` whose install is in
+// progress: the build lock stays held, so a probe cannot recover the backup.
+func holdBuildLock(t *testing.T, dir string) (release func()) {
+	t.Helper()
+	build, err := images.TryLock(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	release = func() {
+		once.Do(func() {
+			if err := build.Release(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	t.Cleanup(release)
+	return release
+}
+
+func TestWindowsImageCheckDefersWhileInstallHoldsLocks(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "windows")
+	r := &Runtime{opts: Options{WindowsImage: dir}}
+	// Between the two renames of an install: no canonical directory and the
+	// previous complete image in the backup.
+	writeWindowsGeneration(t, images.OldDir(dir), images.WindowsDisk, "generation-1", 1, 2048)
+	release := holdBuildLock(t, dir)
+
+	got := r.windowsImageCheck(t.Context())
+	if got.state != images.ProbeDeferred || !errors.Is(got.cause, images.ErrLocked) {
+		t.Fatalf("check during the install = %v, %v; want deferred with ErrLocked", got.state, got.cause)
+	}
+	if strings.Contains(got.detail, "not built") {
+		t.Errorf("a deferred check reports the image as missing: %q", got.detail)
+	}
+	release()
+	got = r.windowsImageCheck(t.Context())
+	if got.state != images.ProbePresent || !strings.Contains(got.detail, "generation-1") {
+		t.Fatalf("check after the install = %v, %q; want the restored generation", got.state, got.detail)
+	}
+}
+
+func TestWindowsImageCheckConfirmedFailuresKeepTheirDetail(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, dir string)
+		want  string
+	}{
+		{"missing image", func(*testing.T, string) {}, "is not built"},
+		{"missing disk", func(t *testing.T, dir string) {
+			writeWindowsGeneration(t, dir, images.WindowsDisk, "x", 1, 2048)
+			if err := os.Remove(filepath.Join(dir, images.WindowsDisk)); err != nil {
+				t.Fatal(err)
+			}
+		}, "is not built"},
+		{"invalid metadata", func(t *testing.T, dir string) {
+			writeWindowsGeneration(t, dir, images.WindowsDisk, "x", 1, 2048)
+			if err := os.WriteFile(filepath.Join(dir, images.MetadataFile), []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, "has no valid " + images.MetadataFile},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "windows")
+			tc.setup(t, dir)
+			got := (&Runtime{opts: Options{WindowsImage: dir}}).windowsImageCheck(t.Context())
+			if got.state != images.ProbeAbsent || !strings.Contains(got.detail, tc.want) {
+				t.Errorf("check = %v, %q; want absent with %q", got.state, got.detail, tc.want)
+			}
+		})
+	}
+	got := (&Runtime{}).windowsImageCheck(t.Context())
+	if got.state != images.ProbeAbsent || !strings.Contains(got.detail, "no Windows image directory is configured") {
+		t.Errorf("unconfigured check = %v, %q", got.state, got.detail)
+	}
+}
+
+func TestWindowsImageCheckCancellationNeverReportsMissingImage(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "windows")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	got := (&Runtime{opts: Options{WindowsImage: dir}}).windowsImageCheck(ctx)
+	if got.state != images.ProbeDeferred || !errors.Is(got.cause, context.Canceled) {
+		t.Errorf("canceled check = %v, %v; want deferred with context.Canceled", got.state, got.cause)
+	}
+}
+
+func TestCapabilitiesDefersWindowsImageWithoutDroppingGuestOS(t *testing.T) {
+	stubInventory(t, nil, nil, nil)
+	origElevated := processElevated
+	processElevated = func() bool { return true }
+	t.Cleanup(func() { processElevated = origElevated })
+	dir := filepath.Join(t.TempDir(), "windows")
+	writeWindowsGeneration(t, images.OldDir(dir), images.WindowsDisk, "generation-1", 1, 2048)
+	r := &Runtime{opts: Options{WindowsImage: dir}}
+	release := holdBuildLock(t, dir)
+
+	caps := r.Capabilities(t.Context())
+	if !slices.Contains(caps.GuestOSes, ownsandv1.GuestOs_GUEST_OS_WINDOWS) {
+		t.Errorf("GuestOSes = %v, want Windows", caps.GuestOSes)
+	}
+	if slices.Contains(caps.BaseImages, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS) {
+		t.Errorf("a deferred probe listed BASE_IMAGE_WINDOWS: %v", caps.BaseImages)
+	}
+	if len(caps.Deferred) != 1 || caps.Deferred[0].BaseImage != ownsandv1.BaseImage_BASE_IMAGE_WINDOWS ||
+		caps.Deferred[0].CheckID != checkWindowsImage || !errors.Is(caps.Deferred[0].Cause, images.ErrLocked) {
+		t.Errorf("Deferred = %+v, want the Windows image with the lock cause", caps.Deferred)
+	}
+	release()
+	caps = r.Capabilities(t.Context())
+	if !slices.Contains(caps.BaseImages, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS) || len(caps.Deferred) != 0 {
+		t.Errorf("after the install: BaseImages = %v, Deferred = %+v", caps.BaseImages, caps.Deferred)
 	}
 }

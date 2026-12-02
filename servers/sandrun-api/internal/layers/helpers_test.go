@@ -34,6 +34,18 @@ func newWorld(t *testing.T, opts ...testenv.Option) *world {
 	return w
 }
 
+// newWorldWithLayerOptions is newWorld with explicit layer options; it
+// sets the fake OwnSand as the provider.
+func newWorldWithLayerOptions(t *testing.T, opts layers.Options) *world {
+	t.Helper()
+	fake := ownsandfake.New()
+	opts.OwnSand = fake
+	w := &world{fake: fake, l: &layers.Layers{}}
+	w.env = testenv.New(t, testenv.WithLayerOptions(opts, w.l))
+	w.org = w.env.NewOrg("alice")
+	return w
+}
+
 func ownsandKey(c byte) string { return "osk_" + strings.Repeat(string(c), 43) }
 
 func wantCode(t *testing.T, what string, err error, want connect.Code) {
@@ -120,15 +132,40 @@ type lockWait struct {
 
 func waitForLockWaiter(t *testing.T, env *testenv.Env, wait lockWait) int32 {
 	t.Helper()
+	return waitForLockWaiterOrError(t, env, wait, nil)
+}
+
+// waitForLockWaiterOrError waits for a lock waiter like waitForLockWaiter. A
+// delivery worker sends its error to workerErrs (nil for no workers); the
+// wait then ends at once and reports that error, because a failed delivery
+// never reaches the lock.
+func waitForLockWaiterOrError(t *testing.T, env *testenv.Env, wait lockWait, workerErrs <-chan error) int32 {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), lockWaitTimeout)
 	defer cancel()
 	observer, closeObserver := openLockFixtureConn(t, ctx, env, "observer")
 	defer closeObserver()
-	pid, err := observeLockWaiter(ctx, observer, wait)
-	if err != nil {
-		t.Fatal(err)
+	type observed struct {
+		pid int32
+		err error
 	}
-	return pid
+	found := make(chan observed, 1)
+	go func() {
+		pid, err := observeLockWaiter(ctx, observer, wait)
+		found <- observed{pid: pid, err: err}
+	}()
+	select {
+	case o := <-found:
+		if o.err != nil {
+			t.Fatal(o.err)
+		}
+		return o.pid
+	case err := <-workerErrs:
+		cancel()
+		<-found
+		t.Fatalf("delivery worker failed before the lock wait: %v", err)
+		return 0
+	}
 }
 
 // Fixture sessions leave every application pool connection available to the

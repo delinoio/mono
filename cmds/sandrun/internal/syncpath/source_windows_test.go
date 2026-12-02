@@ -46,3 +46,31 @@ func TestFromWorkDirOtherDrive(t *testing.T) {
 		t.Errorf("FromWorkDir other drive = %q, want %q", got, want)
 	}
 }
+
+// A rooted path without a drive names the root of the working directory's
+// drive, never a location below the working directory.
+func TestFromWorkDirRootedWithoutDrive(t *testing.T) {
+	t.Parallel()
+	workDir := `C:\work`
+	tests := []struct{ name, path, want string }{
+		{"backslash", `\checkout`, `C:\checkout`},
+		{"slash", `/checkout`, `C:\checkout`},
+		{"backslash nested", `\artifacts\sample.txt`, `C:\artifacts\sample.txt`},
+		{"slash nested", `/artifacts/sample.txt`, `C:\artifacts\sample.txt`},
+		{"backslash file", `\out.txt`, `C:\out.txt`},
+		{"slash file", `/out.txt`, `C:\out.txt`},
+		{"plain relative", `checkout`, `C:\work\checkout`},
+		{"fully qualified", `D:\abs\file.txt`, `D:\abs\file.txt`},
+		{"unc", `\\srv\share\out.txt`, `\\srv\share\out.txt`},
+		{"unc slash", `//srv/share/out.txt`, `//srv/share/out.txt`},
+		{"empty", ``, workDir},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := FromWorkDir(workDir, tt.path); got != tt.want {
+				t.Errorf("FromWorkDir(%q, %q) = %q, want %q", workDir, tt.path, got, tt.want)
+			}
+		})
+	}
+}

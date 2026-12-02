@@ -848,6 +848,115 @@ test("root dev keeps discovery for blank and invalid port overrides", async (t) 
 });
 
 test(
+  "root dev prefers the verified recorded listener over an unrelated port 443",
+  { skip: psSkip },
+  async (t) => {
+    const cases = [
+      { name: "matching state on port 80", reuse: true },
+      { name: "stale start time on port 80", start: "stale" },
+      { name: "recorded port 80 does not answer", probe: { 443: "portless" } },
+      { name: "missing state with only port 443", noState: true },
+    ];
+    for (const {
+      name,
+      reuse = false,
+      start: recorded,
+      probe,
+      noState,
+    } of cases) {
+      await t.test(name, (t) => {
+        const repo = versionedProxyFixture(t);
+        if (repo === null) return;
+        const { dir, appDir, siblingDir } = repo;
+        const stateDir = join(dir, ".portless");
+        const linux = process.platform === "linux";
+        const pid = linux ? startLiveProcess(t) : stubProxyPid;
+        const psOptions = recordOutdatedProxy(dir, stateDir, pid);
+        const start = fixtureStartTime(pid);
+        if (!noState) {
+          writeFileSync(join(stateDir, "proxy.port"), "80", { mode: 0o600 });
+          writeFileSync(join(stateDir, "proxy.start"), recorded ?? start, {
+            mode: 0o600,
+          });
+        }
+        const result = run(dir, {
+          script: launcher,
+          probe: probe ?? { 80: "portless", 443: "portless" },
+          psOptions: { ...psOptions, startTime: start },
+        });
+        if (reuse) {
+          assert.equal(result.status, 0, result.stderr);
+          assert.doesNotMatch(result.stderr, /portless_proxy_state_mismatch/);
+          assert.deepEqual(result.calls, [
+            ...stopThenStart(appDir),
+            ...appCalls(appDir, siblingDir, null),
+          ]);
+        } else {
+          assert.equal(result.status, 1, result.stderr);
+          assert.equal(
+            JSON.parse(result.stderr).event,
+            "portless_proxy_state_mismatch",
+          );
+          assert.deepEqual(result.calls, []);
+        }
+      });
+    }
+  },
+);
+
+test(
+  "root dev stops when Ctrl-C interrupts the recorded listener lookup",
+  { skip: psSkip, timeout: 5000 },
+  async (t) => {
+    const { dir } = fixture(t);
+    const stateDir = join(dir, ".portless");
+    const pid = startLiveProcess(t);
+    writeProxyPid(stateDir, pid);
+    writeFileSync(join(stateDir, "proxy.port"), "80", { mode: 0o600 });
+    writeFileSync(join(stateDir, "proxy.start"), fixtureStartTime(pid), {
+      mode: 0o600,
+    });
+    // Deliver Ctrl-C to the group while the recorded port probe runs.
+    writeFileSync(
+      join(dir, "probe.mjs"),
+      fakeProbe.replace(
+        "socket.end = () => queueMicrotask(() => {",
+        'socket.end = () => queueMicrotask(() => {\n    if (options.port === 80) process.kill(0, "SIGINT");',
+      ),
+    );
+    const record = join(dir, "record.jsonl");
+    const { done } = spawnProcessGroup(
+      t,
+      process.execPath,
+      [
+        "--import",
+        pathToFileURL(join(dir, "probe.mjs")).href,
+        join(dir, "scripts", "dev", launcher),
+      ],
+      {
+        cwd: dir,
+        env: {
+          ...process.env,
+          HOME: dir,
+          USERPROFILE: dir,
+          PORTLESS: "1",
+          FAKE_PORTLESS_PROBE: JSON.stringify({
+            80: "portless",
+            443: "portless",
+          }),
+          FAKE_PORTLESS_RECORD: record,
+          FAKE_PORTLESS_STATUS: "0",
+          ...createPsFixture(dir).env,
+        },
+      },
+    );
+    const result = await done;
+    assert.equal(result.status, 130, result.stderr);
+    assert.equal(existsSync(record), false);
+  },
+);
+
+test(
   "root dev skips Portless when terminal Ctrl-C interrupts proxy lookup",
   { skip: psSkip, timeout: 5000 },
   async (t) => {

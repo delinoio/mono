@@ -45,17 +45,22 @@ import (
 //
 // The kernel and the root file system come from
 // cmds/ownsand-agent/images/linux/build-image.sh for amd64.
+// TestHyperVLinuxBaseDiskSizing reads its own base image from
+// OWNSAND_HV_TEST_DISK_SIZING_ROOTFS: a bootable ext4 image of exactly 2 GiB.
+// It skips when that variable is unset, so the lifecycle image alone never
+// runs it.
 // OWNSAND_HV_TEST_OUTBOUND=1 also runs the OUTBOUND network policy checks,
 // which need internet access. OWNSAND_HV_TEST_LAN_ADDR names the host LAN
 // address to probe (default: the first non-loopback IPv4 address).
 // OWNSAND_HV_TEST_STATE_DIR keeps the agent state (VM directories with
 // console.log) in a directory instead of a temporary one.
 const (
-	envKernel   = "OWNSAND_HV_TEST_KERNEL"
-	envRootfs   = "OWNSAND_HV_TEST_ROOTFS"
-	envOutbound = "OWNSAND_HV_TEST_OUTBOUND"
-	envLANAddr  = "OWNSAND_HV_TEST_LAN_ADDR"
-	envStateDir = "OWNSAND_HV_TEST_STATE_DIR"
+	envKernel           = "OWNSAND_HV_TEST_KERNEL"
+	envLifecycleRootfs  = "OWNSAND_HV_TEST_ROOTFS"
+	envDiskSizingRootfs = "OWNSAND_HV_TEST_DISK_SIZING_ROOTFS"
+	envOutbound         = "OWNSAND_HV_TEST_OUTBOUND"
+	envLANAddr          = "OWNSAND_HV_TEST_LAN_ADDR"
+	envStateDir         = "OWNSAND_HV_TEST_STATE_DIR"
 )
 
 const orgID = "0192f4b6-7c3a-7def-8abc-0123456789ab"
@@ -112,13 +117,33 @@ func createCommand(snapshotID string, memMiB, diskGiB int64, network ownsandv1.N
 	return cmd
 }
 
+// exec runs cmd in the guest under the default 60-second bound and fails the
+// test when the guest reports an error.
 func (e *env) exec(sandboxID string, cmd ...string) (string, *ownsandv1.ExecExited) {
+	e.t.Helper()
+	return e.execContext(context.Background(), sandboxID, cmd...)
+}
+
+// execContext is exec bounded by parent as well as by the 60-second default,
+// so a caller that polls under a deadline never runs a command past it.
+func (e *env) execContext(parent context.Context, sandboxID string, cmd ...string) (string, *ownsandv1.ExecExited) {
+	e.t.Helper()
+	out, exited, err := e.tryExec(parent, sandboxID, cmd...)
+	if err != nil {
+		e.t.Fatalf("exec error %v", err)
+	}
+	return out, exited
+}
+
+// tryExec runs cmd in the guest and returns the first guest error frame as an
+// error instead of failing the test, for a caller that retries.
+func (e *env) tryExec(parent context.Context, sandboxID string, cmd ...string) (string, *ownsandv1.ExecExited, error) {
 	e.t.Helper()
 	id, _ := uuidv7.NewString()
 	salt := make([]byte, 32)
 	rand.Read(salt)
 	s := &sink{}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 60*time.Second)
 	defer cancel()
 	e.d.Handle(ctx, ops.Request{Frame: datapath.MustNewFrame(1, sandboxID, &ownsandv1.ExecRequest{
 		OrganizationId: orgID, SandboxId: sandboxID, ExecId: id, Command: cmd, BindingSalt: salt,
@@ -132,10 +157,75 @@ func (e *env) exec(sandboxID string, cmd ...string) (string, *ownsandv1.ExecExit
 			exited = ex
 		}
 		if f.GetError() != nil {
-			e.t.Fatalf("exec error %v", f.GetError())
+			return out.String(), exited, fmt.Errorf("guest error frame: %v", f.GetError())
 		}
 	}
-	return out.String(), exited
+	return out.String(), exited, nil
+}
+
+// writeFile writes data to the absolute guest path through the guest file
+// write RPC (one WriteFile call with the finish message) and fails the test
+// unless the guest reports the exact finished size.
+func (e *env) writeFile(sandboxID, path string, data []byte) {
+	e.t.Helper()
+	id, _ := uuidv7.NewString()
+	salt := make([]byte, 32)
+	rand.Read(salt)
+	s := &sink{}
+	ctx, cancel := context.WithTimeout(e.t.Context(), 60*time.Second)
+	defer cancel()
+	e.d.Handle(ctx, ops.Request{Frame: datapath.MustNewFrame(1, sandboxID, &ownsandv1.WriteFileRequest{
+		OrganizationId: orgID, SandboxId: sandboxID, WriteId: id, Path: path, BindingSalt: salt,
+		Data: data, Finish: &ownsandv1.WriteFileFinish{SizeBytes: int64(len(data))},
+	}), SandboxID: sandboxID}, s)
+	var finished *ownsandv1.WriteFileResponse
+	for _, f := range s.frames {
+		if f.GetError() != nil {
+			e.t.Fatalf("write file error %v", f.GetError())
+		}
+		if r := f.GetFileWriteResult(); r != nil && r.GetFinished() {
+			finished = r
+		}
+	}
+	if finished == nil || finished.GetSizeBytes() != int64(len(data)) {
+		e.t.Fatalf("write file: finished result %v, want %d bytes", finished, len(data))
+	}
+}
+
+// readFile reads the absolute guest path through the guest file read RPC and
+// returns its bytes. It fails the test on a guest error, a missing end
+// message or an end size that differs from the bytes it received.
+func (e *env) readFile(sandboxID, path string) []byte {
+	e.t.Helper()
+	id, _ := uuidv7.NewString()
+	salt := make([]byte, 32)
+	rand.Read(salt)
+	s := &sink{}
+	ctx, cancel := context.WithTimeout(e.t.Context(), 60*time.Second)
+	defer cancel()
+	e.d.Handle(ctx, ops.Request{Frame: datapath.MustNewFrame(1, sandboxID, &ownsandv1.ReadFileRequest{
+		OrganizationId: orgID, SandboxId: sandboxID, ReadId: id, Path: path, BindingSalt: salt,
+	}), SandboxID: sandboxID}, s)
+	var data []byte
+	var end *ownsandv1.FileReadEnd
+	for _, f := range s.frames {
+		if f.GetError() != nil {
+			e.t.Fatalf("read file error %v", f.GetError())
+		}
+		if chunk := f.GetFileReadEvent().GetChunk(); chunk != nil {
+			if chunk.GetOffset() != int64(len(data)) {
+				e.t.Fatalf("read file: chunk at offset %d after %d bytes", chunk.GetOffset(), len(data))
+			}
+			data = append(data, chunk.GetData()...)
+		}
+		if fe := f.GetFileReadEvent().GetEnd(); fe != nil {
+			end = fe
+		}
+	}
+	if end == nil || end.GetSizeBytes() != int64(len(data)) {
+		e.t.Fatalf("read file: end message %v after %d bytes", end, len(data))
+	}
+	return data
 }
 
 func execSucceeded(exited *ownsandv1.ExecExited) bool {
@@ -178,17 +268,17 @@ func logFailedVMConsoles(t *testing.T, vmsDir string) {
 }
 
 func TestHyperVIntegration(t *testing.T) {
-	testHyperVIntegration(t, false)
+	testHyperVIntegration(t, envLifecycleRootfs, false)
 }
 
 func TestHyperVLinuxBaseDiskSizing(t *testing.T) {
-	testHyperVIntegration(t, true)
+	testHyperVIntegration(t, envDiskSizingRootfs, true)
 }
 
-func testHyperVIntegration(t *testing.T, diskSizing bool) {
-	kernel, rootfs := os.Getenv(envKernel), os.Getenv(envRootfs)
+func testHyperVIntegration(t *testing.T, rootfsEnv string, diskSizing bool) {
+	kernel, rootfs := os.Getenv(envKernel), os.Getenv(rootfsEnv)
 	if kernel == "" || rootfs == "" {
-		t.Skipf("set %s and %s and run the test binary elevated to boot real VMs", envKernel, envRootfs)
+		t.Skipf("set %s and %s and run the test binary elevated to boot real VMs", envKernel, rootfsEnv)
 	}
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	if os.Getenv("OWNSAND_TEST_VERBOSE") != "" {
@@ -241,8 +331,8 @@ func testHyperVIntegration(t *testing.T, diskSizing bool) {
 		t.Helper()
 		out, ex := e.exec(sandboxID, "/bin/cat", "/sys/block/sda/size")
 		sectors, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
-		if ex == nil || ex.GetExitCode() != 0 || err != nil || sectors != (2<<30)/512 {
-			t.Fatalf("sandbox %s disk sectors = %q, want %d", sandboxID, out, (2<<30)/512)
+		if !execSucceeded(ex) || err != nil || sectors != (2<<30)/512 {
+			t.Fatalf("sandbox %s disk sectors = %q, terminal event %v, want %d", sandboxID, out, ex, (2<<30)/512)
 		}
 	}
 

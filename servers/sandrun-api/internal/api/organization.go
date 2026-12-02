@@ -233,17 +233,14 @@ func (s *Service) revokeAPIKeysTx(ctx context.Context, tx pgx.Tx, orgID, userID 
 		return nil, err
 	}
 	type revoked struct{ id, user string }
-	var keys []revoked
-	for rows.Next() {
+	keys, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (revoked, error) {
 		var k revoked
-		if err := rows.Scan(&k.id, &k.user); err != nil {
-			rows.Close()
-			return nil, err
+		if err := row.Scan(&k.id, &k.user); err != nil {
+			return revoked{}, err
 		}
-		keys = append(keys, k)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+		return k, nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	ids := make([]string, 0, len(keys))

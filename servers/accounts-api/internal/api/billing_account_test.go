@@ -1220,6 +1220,91 @@ func TestDeleteBillingAccount(t *testing.T) {
 	}
 }
 
+// invitationStage holds the recipient lock of one invitation address, so a
+// valid CreateInvitation takes the billing account lock and then waits for the
+// recipient lock. A later request for the same account waits behind it.
+type invitationStage struct {
+	ctx       context.Context
+	env       *testenv.Env
+	tx        pgx.Tx
+	holderPID int
+	invited   chan error
+}
+
+func stageInvitation(t *testing.T, env *testenv.Env, owner person, accountID, addr string) *invitationStage {
+	t.Helper()
+	rpcCtx, cancel := context.WithTimeout(t.Context(), 3*lockObservationTimeout)
+	t.Cleanup(cancel)
+	// Keep the holder off the application pool so the invitation and the
+	// request behind it can both reach PostgreSQL even when the pool has only
+	// two connections.
+	tx := beginDedicatedHolder(t, env)
+	stage := &invitationStage{ctx: rpcCtx, env: env, tx: tx, invited: make(chan error, 1)}
+	if err := tx.QueryRow(rpcCtx, `SELECT pg_backend_pid()`).Scan(&stage.holderPID); err != nil {
+		t.Fatal(err)
+	}
+	execTx(t, tx, `SELECT pg_advisory_xact_lock(hashtextextended('invitation_rate_email:' || $1::text, 0))`, addr)
+
+	go func() {
+		_, err := owner.Client.CreateInvitation(rpcCtx, connect.NewRequest(&accountsv1.CreateInvitationRequest{
+			BillingAccountId: accountID, Email: addr, Role: roleViewer,
+		}))
+		stage.invited <- err
+	}()
+	// CreateInvitation takes the account row lock before the recipient lock.
+	stage.waitFor(t, "observed CreateInvitation waiting for the recipient lock", `SELECT count(*)
+		FROM pg_stat_activity inviter
+		WHERE inviter.datname = current_database() AND inviter.wait_event = 'advisory'
+		AND $1 = ANY(pg_blocking_pids(inviter.pid))`, stage.invited)
+	return stage
+}
+
+// waitFor observes that done is blocked in the lock wait that query counts.
+func (s *invitationStage) waitFor(t *testing.T, observation, query string, done <-chan error) {
+	t.Helper()
+	err := observeLockWaiters(s.env.DB.Pool, lockObservationTimeout, observation, query, func(waiting int) (bool, error) {
+		select {
+		case err := <-done:
+			return false, fmt.Errorf("RPC returned (%v) before its lock wait was observed", err)
+		default:
+			return waiting == 1, nil
+		}
+	}, s.holderPID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log(observation)
+}
+
+// waitForBlockedBehindInvitation observes that done waits for the account lock
+// that CreateInvitation holds.
+func (s *invitationStage) waitForBlockedBehindInvitation(t *testing.T, observation string, done <-chan error) {
+	t.Helper()
+	s.waitFor(t, observation, `SELECT count(*)
+		FROM pg_stat_activity inviter JOIN pg_stat_activity waiter
+		ON inviter.pid = ANY(pg_blocking_pids(waiter.pid))
+		WHERE inviter.datname = current_database() AND inviter.wait_event = 'advisory'
+		AND $1 = ANY(pg_blocking_pids(inviter.pid)) AND waiter.wait_event_type = 'Lock'`, done)
+}
+
+// release advances the clock, releases the recipient lock and waits for every
+// staged RPC to succeed.
+func (s *invitationStage) release(t *testing.T, others ...<-chan error) {
+	t.Helper()
+	s.env.Clock.Advance(time.Minute)
+	if err := s.tx.Commit(s.ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, done := range append([]<-chan error{s.invited}, others...) {
+		select {
+		case err := <-done:
+			wantCode(t, err, 0)
+		case <-s.ctx.Done():
+			t.Fatalf("RPC did not finish after releasing the recipient lock: %v", s.ctx.Err())
+		}
+	}
+}
+
 func TestDeleteBillingAccountTimestampsAfterInvitation(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -1227,47 +1312,8 @@ func TestDeleteBillingAccountTimestampsAfterInvitation(t *testing.T) {
 	accountID := createAccount(t, owner, "Team").GetBillingAccountId()
 	const addr = "guest@example.com"
 
-	rpcCtx, cancel := context.WithTimeout(t.Context(), 3*lockObservationTimeout)
-	defer cancel()
-	tx, err := env.DB.Pool.Begin(rpcCtx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rollbackLockHolder(t, tx)
-	var holderPID int
-	if err := tx.QueryRow(rpcCtx, `SELECT pg_backend_pid()`).Scan(&holderPID); err != nil {
-		t.Fatal(err)
-	}
-	execTx(t, tx, `SELECT pg_advisory_xact_lock(hashtextextended('invitation_rate_email:' || $1::text, 0))`, addr)
-
-	invited := make(chan error, 1)
-	go func() {
-		_, err := owner.Client.CreateInvitation(rpcCtx, connect.NewRequest(&accountsv1.CreateInvitationRequest{
-			BillingAccountId: accountID, Email: addr, Role: roleViewer,
-		}))
-		invited <- err
-	}()
-	// CreateInvitation takes the account row lock before the recipient lock.
-	waitForRPC := func(observation, query string, done <-chan error) {
-		t.Helper()
-		err := observeLockWaiters(env.DB.Pool, lockObservationTimeout, observation, query, func(waiting int) (bool, error) {
-			select {
-			case err := <-done:
-				return false, fmt.Errorf("RPC returned (%v) before its lock wait was observed", err)
-			default:
-				return waiting == 1, nil
-			}
-		}, holderPID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Log(observation)
-	}
-	waitForRPC("observed CreateInvitation waiting for the recipient lock", `SELECT count(*)
-		FROM pg_stat_activity inviter
-		WHERE inviter.datname = current_database() AND inviter.wait_event = 'advisory'
-		AND $1 = ANY(pg_blocking_pids(inviter.pid))`, invited)
-
+	stage := stageInvitation(t, env, owner, accountID, addr)
+	rpcCtx := stage.ctx
 	deleted := make(chan error, 1)
 	go func() {
 		_, err := owner.Client.DeleteBillingAccount(rpcCtx, connect.NewRequest(&accountsv1.DeleteBillingAccountRequest{
@@ -1275,24 +1321,8 @@ func TestDeleteBillingAccountTimestampsAfterInvitation(t *testing.T) {
 		}))
 		deleted <- err
 	}()
-	waitForRPC("observed DeleteBillingAccount waiting for CreateInvitation", `SELECT count(*)
-		FROM pg_stat_activity inviter JOIN pg_stat_activity deleter
-		ON inviter.pid = ANY(pg_blocking_pids(deleter.pid))
-		WHERE inviter.datname = current_database() AND inviter.wait_event = 'advisory'
-		AND $1 = ANY(pg_blocking_pids(inviter.pid)) AND deleter.wait_event_type = 'Lock'`, deleted)
-
-	env.Clock.Advance(time.Minute)
-	if err := tx.Commit(rpcCtx); err != nil {
-		t.Fatal(err)
-	}
-	for _, done := range []<-chan error{invited, deleted} {
-		select {
-		case err := <-done:
-			wantCode(t, err, 0)
-		case <-rpcCtx.Done():
-			t.Fatalf("RPC did not finish after releasing the recipient lock: %v", rpcCtx.Err())
-		}
-	}
+	stage.waitForBlockedBehindInvitation(t, "observed DeleteBillingAccount waiting for CreateInvitation", deleted)
+	stage.release(t, deleted)
 
 	var createTime, revokeTime, deleteTime, updateTime, auditTime time.Time
 	if err := env.DB.Pool.QueryRow(rpcCtx, `SELECT i.create_time, i.revoke_time, b.delete_time, b.update_time, a.create_time
@@ -1319,6 +1349,117 @@ func TestDeleteBillingAccountTimestampsAfterInvitation(t *testing.T) {
 	if members != 0 {
 		t.Errorf("%d memberships remain after deletion", members)
 	}
+}
+
+// renameAuditTimes returns the stored times of the account's rename audit events.
+func renameAuditTimes(t *testing.T, env *testenv.Env, accountID string) []time.Time {
+	t.Helper()
+	rows, err := env.DB.Pool.Query(ctx(), `SELECT create_time FROM billing_audit_events
+		WHERE billing_account_id = $1 AND kind = $2 ORDER BY create_time`, accountID, string(api.AuditBillingAccountRenamed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	times, err := pgx.CollectRows(rows, pgx.RowTo[time.Time])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return times
+}
+
+func accountUpdateTime(t *testing.T, env *testenv.Env, accountID string) time.Time {
+	t.Helper()
+	var updateTime time.Time
+	if err := env.DB.Pool.QueryRow(ctx(), `SELECT update_time FROM billing_accounts WHERE billing_account_id = $1`,
+		accountID).Scan(&updateTime); err != nil {
+		t.Fatal(err)
+	}
+	return updateTime
+}
+
+func TestUpdateBillingAccountTimestampsAfterInvitation(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	owner := newPerson(env, "owner")
+	accountID := createAccount(t, owner, "Team").GetBillingAccountId()
+	const addr = "guest@example.com"
+
+	stage := stageInvitation(t, env, owner, accountID, addr)
+	rpcCtx := stage.ctx
+	renamed := make(chan error, 1)
+	go func() {
+		_, err := owner.Client.UpdateBillingAccount(rpcCtx, connect.NewRequest(&accountsv1.UpdateBillingAccountRequest{
+			BillingAccountId: accountID, Name: "Renamed",
+		}))
+		renamed <- err
+	}()
+	stage.waitForBlockedBehindInvitation(t, "observed UpdateBillingAccount waiting for CreateInvitation", renamed)
+	stage.release(t, renamed)
+
+	var createTime time.Time
+	if err := env.DB.Pool.QueryRow(rpcCtx, `SELECT create_time FROM billing_account_invitations
+		WHERE billing_account_id = $1 AND email_key = $2`, accountID, addr).Scan(&createTime); err != nil {
+		t.Fatal(err)
+	}
+	auditTimes := renameAuditTimes(t, env, accountID)
+	if len(auditTimes) != 1 {
+		t.Fatalf("%d rename audit events, want 1", len(auditTimes))
+	}
+	updateTime := accountUpdateTime(t, env, accountID)
+	if !auditTimes[0].After(createTime) {
+		t.Errorf("rename audited at %v, want a time after the invitation created at %v", auditTimes[0], createTime)
+	}
+	if !updateTime.Equal(auditTimes[0]) {
+		t.Errorf("account updated at %v, want the rename audit time %v", updateTime, auditTimes[0])
+	}
+	t.Logf("persisted times: invitation created=%s rename audit=%s account updated=%s", createTime, auditTimes[0], updateTime)
+}
+
+func TestUpdateBillingAccountTimestamps(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	f := newFixture(t, env)
+	rename := func(c person, name string) error {
+		_, err := c.Client.UpdateBillingAccount(ctx(), connect.NewRequest(&accountsv1.UpdateBillingAccountRequest{BillingAccountId: f.AccountID, Name: name}))
+		return err
+	}
+	createUpdateTime := accountUpdateTime(t, env, f.AccountID)
+
+	t.Run("uncontended rename uses one time", func(t *testing.T) {
+		env.Clock.Advance(time.Minute)
+		wantCode(t, rename(f.Owner, "Renamed"), 0)
+		times := renameAuditTimes(t, env, f.AccountID)
+		if len(times) != 1 {
+			t.Fatalf("%d rename audit events, want 1", len(times))
+		}
+		updateTime := accountUpdateTime(t, env, f.AccountID)
+		if !updateTime.Equal(times[0]) || !updateTime.After(createUpdateTime) {
+			t.Fatalf("account updated at %v and rename audited at %v, want equal times after %v", updateTime, times[0], createUpdateTime)
+		}
+	})
+
+	renamedUpdateTime := accountUpdateTime(t, env, f.AccountID)
+	t.Run("same name changes nothing", func(t *testing.T) {
+		env.Clock.Advance(time.Minute)
+		wantCode(t, rename(f.Owner, "Renamed"), 0)
+		if n := len(renameAuditTimes(t, env, f.AccountID)); n != 1 {
+			t.Fatalf("%d rename audit events after a same-name request, want 1", n)
+		}
+		if got := accountUpdateTime(t, env, f.AccountID); !got.Equal(renamedUpdateTime) {
+			t.Fatalf("account updated at %v after a same-name request, want %v", got, renamedUpdateTime)
+		}
+	})
+
+	t.Run("denied requests change nothing", func(t *testing.T) {
+		env.Clock.Advance(time.Minute)
+		wantCode(t, rename(f.Viewer, "Denied"), connect.CodePermissionDenied)
+		wantCode(t, rename(f.Outsider, "Denied"), connect.CodeNotFound)
+		if n := len(renameAuditTimes(t, env, f.AccountID)); n != 1 {
+			t.Fatalf("%d rename audit events after denied requests, want 1", n)
+		}
+		if got := accountUpdateTime(t, env, f.AccountID); !got.Equal(renamedUpdateTime) {
+			t.Fatalf("account updated at %v after denied requests, want %v", got, renamedUpdateTime)
+		}
+	})
 }
 
 func TestAuditEvents(t *testing.T) {

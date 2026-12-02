@@ -3,6 +3,7 @@
 package processrt
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"os/exec"
@@ -17,7 +18,7 @@ import (
 
 var errHelperOwnershipUncertain = errors.New("processrt: guest helper PID ownership is uncertain")
 
-func startHelper(cmd *exec.Cmd, logger *slog.Logger) (helperProcess, func(), error) {
+func startHelper(_ context.Context, cmd *exec.Cmd, logger *slog.Logger) (helperProcess, func(), error) {
 	procgroup.Set(cmd)
 	if err := launcher.Start(cmd); err != nil {
 		return helperProcess{}, nil, err

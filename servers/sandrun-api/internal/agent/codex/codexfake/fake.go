@@ -190,9 +190,23 @@ func Event(typ, sessionID string) []byte {
 	return []byte(fmt.Sprintf(`{"id":"evt_x","object":"event","created_at":1750287018,"type":%q,"data":{"id":%q}}`, typ, sessionID))
 }
 
-// Send posts a delivery and returns the HTTP status.
+// Send posts a delivery and returns the HTTP status. It fails the test with
+// the delivery error, so call it only from the test goroutine; a delivery
+// worker uses SendErr and returns the error instead.
 func (s *Sender) Send(t testing.TB, d Delivery) int {
 	t.Helper()
+	status, err := s.SendErr(t.Context(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return status
+}
+
+// SendErr posts a delivery and returns the HTTP status, or the error of a
+// delivery that produced no HTTP status (signing, request or transport
+// failure). It never touches a testing.TB, so a worker goroutine can call it
+// and pass the error to the test goroutine.
+func (s *Sender) SendErr(ctx context.Context, d Delivery) (int, error) {
 	now := time.Now
 	if s.Now != nil {
 		now = s.Now
@@ -206,13 +220,13 @@ func (s *Sender) Send(t testing.TB, d Delivery) int {
 	if sig == "" {
 		key, err := webhook.StandardWebhookKey(s.Secret)
 		if err != nil {
-			t.Fatal(err)
+			return 0, fmt.Errorf("sign delivery %s: %w", d.ID, err)
 		}
 		sig = strings.Join(append(append([]string(nil), d.ExtraSignatures...), "v1,"+codex.Sign(key, d.ID, tsText, d.Body)), " ")
 	}
-	req, err := http.NewRequest(http.MethodPost, s.URL, bytes.NewReader(d.Body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.URL, bytes.NewReader(d.Body))
 	if err != nil {
-		t.Fatal(err)
+		return 0, fmt.Errorf("build delivery %s: %w", d.ID, err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("webhook-id", d.ID)
@@ -224,8 +238,8 @@ func (s *Sender) Send(t testing.TB, d Delivery) int {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		t.Fatal(err)
+		return 0, fmt.Errorf("send delivery %s: %w", d.ID, err)
 	}
 	_ = resp.Body.Close()
-	return resp.StatusCode
+	return resp.StatusCode, nil
 }

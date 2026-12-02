@@ -108,7 +108,9 @@ func Seen(ctx context.Context, q db.Querier, sender Sender, deliveryID string) (
 }
 
 // RetentionJob is the daily job that deletes delivery IDs older than
-// Retention.
+// Retention. The cutoff is Retention elapsed hours before the run time, so a
+// session time zone with a daylight-saving transition in the window does not
+// move it.
 func RetentionJob(d *db.DB) jobs.Job {
-	return jobs.SQLJob(d, "webhook_deliveries", "DELETE FROM webhook_deliveries WHERE receive_time < $1::timestamptz - interval '7 days'")
+	return jobs.SQLJob(d, "webhook_deliveries", "DELETE FROM webhook_deliveries WHERE receive_time < $1::timestamptz - interval '168 hours'")
 }

@@ -291,6 +291,9 @@ func (h *Handler) CreateDevSession(ctx context.Context, req *connect.Request[san
 		if p.Kind != sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION {
 			return api.ErrInvalidf("invalid runner_profile_id: the profile is not a DEV_SESSION profile")
 		}
+		if err := h.e.Profiles().IneligibleError(p); err != nil {
+			return err
+		}
 		var locked int
 		if err := tx.QueryRow(ctx, "SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR UPDATE", c.OrganizationID, c.UserID).Scan(&locked); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -411,19 +414,9 @@ func listRequests(ctx context.Context, q db.Querier, orgID, after, owner, profil
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var reqs []*work.Request
-	for rows.Next() {
-		r, err := work.ScanRequest(rows)
-		if err != nil {
-			return nil, err
-		}
-		reqs = append(reqs, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return reqs, nil
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (*work.Request, error) {
+		return work.ScanRequest(row)
+	})
 }
 
 // errRebound signals that a session acquired a runner after the runner lookup.

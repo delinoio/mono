@@ -119,6 +119,79 @@ func TestSpawnWorkOrderFileFailure(t *testing.T) {
 	}
 }
 
+// SpawnErr returns the sanitized setup error instead of failing the test, so
+// a worker goroutine can hand it to the test goroutine.
+func TestSpawnErrReturnsWorkOrderFileFailure(t *testing.T) {
+	const workOrder = "synthetic-work-order"
+	for _, tc := range []struct {
+		name        string
+		createErr   error
+		writePrefix bool
+		writeErr    error
+		closeErr    error
+		want        string
+	}{
+		{
+			name:      "create error",
+			createErr: &os.PathError{Op: "open", Path: workOrder, Err: syscall.EACCES},
+			want:      "create temporary work-order file: " + syscall.EACCES.Error(),
+		},
+		{
+			name:        "write error after prefix",
+			writePrefix: true,
+			writeErr:    &os.PathError{Op: "write", Path: workOrder, Err: syscall.ENOSPC},
+			want:        "write temporary work-order file: " + syscall.ENOSPC.Error(),
+		},
+		{
+			name:        "short write without error",
+			writePrefix: true,
+			want:        "write temporary work-order file: " + io.ErrShortWrite.Error(),
+		},
+		{
+			name:     "close error after full write",
+			closeErr: &os.PathError{Op: "close", Path: workOrder, Err: syscall.EIO},
+			want:     "close temporary work-order file: " + syscall.EIO.Error(),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file, err := os.CreateTemp(t.TempDir(), "work-order-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = file.Close() })
+			injected := &faultFile{File: file, writePrefix: tc.writePrefix, writeErr: tc.writeErr, closeErr: tc.closeErr}
+			fake := New(t)
+			fake.createWorkOrder = func() (workOrderFile, error) {
+				if tc.createErr != nil {
+					return nil, tc.createErr
+				}
+				return injected, nil
+			}
+			hookCalled := false
+			fake.runHook = func(func(string) string, string, io.Writer) int {
+				hookCalled = true
+				return 0
+			}
+			code, stderr, err := (&Proc{f: fake}).SpawnErr(Spawn{WorkOrder: workOrder})
+			if err == nil || err.Error() != tc.want {
+				t.Errorf("SpawnErr error = %v, want %q", err, tc.want)
+			}
+			if code != 0 || stderr != "" {
+				t.Errorf("SpawnErr result = %d, %q, want no result", code, stderr)
+			}
+			if hookCalled {
+				t.Error("hook ran after fixture setup failed")
+			}
+			if tc.createErr == nil {
+				if injected.closeCalls != 1 {
+					t.Errorf("close calls = %d, want 1", injected.closeCalls)
+				}
+				checkWorkOrderRemoved(t, file.Name())
+			}
+		})
+	}
+}
+
 func TestSpawnRemovesCompleteWorkOrder(t *testing.T) {
 	const workOrder = "synthetic-work-order"
 	fake := New(t)

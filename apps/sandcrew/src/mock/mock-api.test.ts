@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { durationFromMs, timestampFromMs } from "@bufbuild/protobuf/wkt";
-import { Code, createClient } from "@connectrpc/connect";
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import {
+  AgentActivity,
   BridgeErrorKind,
   PermissionOutcome,
   StopReason,
@@ -10,6 +11,7 @@ import {
 import {
   AgentVendor,
   CredentialScope,
+  GuestOs,
   PermissionMode,
   SessionState,
   VendorCredentialKind,
@@ -19,7 +21,7 @@ import { NotificationService } from "@delino/sandcrew-protos/v1/notification_pb"
 import { OrganizationService } from "@delino/sandcrew-protos/v1/organization_pb";
 import { SessionService } from "@delino/sandcrew-protos/v1/session_pb";
 import { expect, rs, test } from "@rstest/core";
-import { createMockTransport, MOCK_IDS } from "./mock-api.ts";
+import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock-api.ts";
 
 test.each([2, 0])(
   "watchSession keeps live updates after caughtUp with %i stored events to replay",
@@ -154,7 +156,7 @@ test("paginates mock organizations, runner profiles, credentials and session sec
     scope: CredentialScope.USER,
     vendor: AgentVendor.OPENAI_CODEX,
     kind: VendorCredentialKind.CODEX_AUTH_JSON,
-    value: new Uint8Array([1]),
+    value: new TextEncoder().encode("{}"),
   });
   await expectSingleRowPages(
     [AgentVendor.CLAUDE_CODE, AgentVendor.OPENAI_CODEX],
@@ -228,6 +230,56 @@ test("defaults to 50 rows and caps mock lists at 200 rows", async () => {
   });
   expect(last.subscriptions.map((row) => row.label)).toEqual(labels.slice(200));
   expect(last.nextPageToken).toBe("");
+});
+
+test("rejects negative page sizes in shared lists and the transcript pager", async () => {
+  const transport = createMockTransport();
+  const notifications = createClient(NotificationService, transport);
+  const sessions = createClient(SessionService, transport);
+  for (const label of ["a", "b"]) {
+    await notifications.registerPushSubscription({
+      endpoint: `https://push.example.com/send/${label}`,
+      label,
+      p256dhKey: "browser-key",
+      authKey: "auth-key",
+    });
+  }
+  const target = {
+    organizationId: MOCK_IDS.acme,
+    sessionId: MOCK_IDS.activeSession,
+  };
+  const { events } = await sessions.listSessionEvents(target);
+  const afterSequence = events.at(-2)!.sequence;
+
+  // A positive offset must not turn a negative size into a continuation.
+  const firstPage = await notifications.listPushSubscriptions({ pageSize: 1 });
+  expect(firstPage.nextPageToken).not.toBe("");
+  await expect(
+    notifications.listPushSubscriptions({
+      pageSize: -1,
+      pageToken: firstPage.nextPageToken,
+    }),
+  ).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+    rawMessage: "page_size is negative",
+  });
+  // One event after the cursor: the empty-page read used to throw a TypeError.
+  await expect(
+    sessions.listSessionEvents({ ...target, afterSequence, pageSize: -1 }),
+  ).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+    rawMessage: "page_size is negative",
+  });
+
+  // Omitted and positive sizes keep their paging.
+  const rest = await notifications.listPushSubscriptions({
+    pageSize: 1,
+    pageToken: firstPage.nextPageToken,
+  });
+  expect(rest.subscriptions).toHaveLength(1);
+  const tail = await sessions.listSessionEvents({ ...target, afterSequence });
+  expect(tail.events).toHaveLength(1);
+  expect(tail.nextSequence).toBe(0n);
 });
 
 test("resolves mock startup options before the first turn", async () => {
@@ -1226,6 +1278,772 @@ test("does not pause a deleted session", async () => {
     await expect(sessions.getSession(target)).rejects.toMatchObject({
       code: Code.NotFound,
     });
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("keeps every accepted message pending while a paused session resumes", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20 }),
+    );
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.pausedSession,
+    };
+    const userTexts = async () =>
+      (await client.listSessionEvents(target)).events.flatMap(({ event }) =>
+        event.case === "userMessageChunk" &&
+        event.value.content?.block.case === "text"
+          ? [event.value.content.block.value]
+          : [],
+      );
+    const seeded = await userTexts();
+
+    const first = await client.sendMessage({
+      ...target,
+      clientMessageId: "first",
+      text: "First prompt",
+    });
+    expect(first.session?.state).toBe(SessionState.RESUMING);
+    // The second send arrives while the resume is still in progress.
+    await rs.advanceTimersByTimeAsync(5);
+    const second = await client.sendMessage({
+      ...target,
+      clientMessageId: "second",
+      text: "Second prompt",
+    });
+    expect(second.session?.state).toBe(SessionState.RESUMING);
+    expect(await userTexts()).toEqual(seeded);
+
+    await rs.advanceTimersByTimeAsync(200);
+    expect(await userTexts()).toEqual([
+      ...seeded,
+      "First prompt",
+      "Second prompt",
+    ]);
+
+    // Replaying either accepted ID appends nothing.
+    expect(
+      await client.sendMessage({
+        ...target,
+        clientMessageId: "first",
+        text: "First prompt",
+      }),
+    ).toEqual(first);
+    expect(
+      await client.sendMessage({
+        ...target,
+        clientMessageId: "second",
+        text: "Second prompt",
+      }),
+    ).toEqual(second);
+    await rs.advanceTimersByTimeAsync(200);
+    expect(await userTexts()).toEqual([
+      ...seeded,
+      "First prompt",
+      "Second prompt",
+    ]);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("applies the first permission answer accepted while the session resumes", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20, pauseSeededPermission: true }),
+    );
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    const { events } = await client.listSessionEvents(target);
+    const pending = events.findLast(
+      ({ event }) => event.case === "permissionRequest",
+    )?.event;
+    if (pending?.case !== "permissionRequest") {
+      throw new Error("Missing pending permission fixture");
+    }
+    const request = {
+      ...target,
+      permissionRequestId: pending.value.permissionRequestId,
+    };
+    const responses = async () =>
+      (await client.listSessionEvents(target)).events.flatMap(({ event }) =>
+        event.case === "permissionResponse" ? [event.value] : [],
+      );
+
+    const answered = (await responses()).length;
+    const first = await client.answerPermission({
+      ...request,
+      clientMessageId: "answer",
+      optionId: "allow",
+    });
+    expect(first.session?.state).toBe(SessionState.RESUMING);
+    // An answer under another ID cannot overtake the first one, whatever its
+    // option, and a retry under the first ID returns the first result.
+    await expect(
+      client.answerPermission({
+        ...request,
+        clientMessageId: "other-choice",
+        optionId: "reject",
+      }),
+    ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+    await expect(
+      client.answerPermission({
+        ...request,
+        clientMessageId: "other-id",
+        optionId: "allow",
+      }),
+    ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+    expect(
+      await client.answerPermission({
+        ...request,
+        clientMessageId: "answer",
+        optionId: "allow",
+      }),
+    ).toEqual(first);
+    expect(await responses()).toHaveLength(answered);
+
+    await rs.advanceTimersByTimeAsync(100);
+    expect((await responses()).slice(answered)).toMatchObject([
+      { outcome: PermissionOutcome.SELECTED, optionId: "allow" },
+    ]);
+    await expect(
+      client.answerPermission({
+        ...request,
+        clientMessageId: "late-choice",
+        optionId: "reject",
+      }),
+    ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("returns the first result when a permission answer is retried after its reply was lost", async () => {
+  rs.useFakeTimers();
+  try {
+    let dropReply = true;
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20 }),
+    );
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    const pending = (await client.listSessionEvents(target)).events.findLast(
+      ({ event }) => event.case === "permissionRequest",
+    )?.event;
+    if (pending?.case !== "permissionRequest") {
+      throw new Error("Missing pending permission fixture");
+    }
+    const request = {
+      ...target,
+      permissionRequestId: pending.value.permissionRequestId,
+      clientMessageId: "answer",
+      optionId: "allow",
+    };
+    const responses = async () =>
+      (await client.listSessionEvents(target)).events.flatMap(({ event }) =>
+        event.case === "permissionResponse" ? [event.value] : [],
+      );
+    const before = (await responses()).length;
+
+    // The first reply is lost after the mock accepted the answer.
+    const answer = async () => {
+      const reply = await client.answerPermission(request);
+      if (dropReply) {
+        dropReply = false;
+        throw new ConnectError("answer response was lost", Code.Unavailable);
+      }
+      return reply;
+    };
+    await expect(answer()).rejects.toMatchObject({ code: Code.Unavailable });
+    const retried = await answer();
+    expect(retried.session).toBeDefined();
+    await rs.advanceTimersByTimeAsync(100);
+    expect((await responses()).slice(before)).toMatchObject([
+      {
+        permissionRequestId: request.permissionRequestId,
+        outcome: PermissionOutcome.SELECTED,
+        optionId: "allow",
+      },
+    ]);
+
+    // The settled request rejects a different choice under a new ID.
+    await expect(
+      client.answerPermission({
+        ...request,
+        clientMessageId: "other-choice",
+        optionId: "reject",
+      }),
+    ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+    // A replay of the accepted ID still returns the first result.
+    expect(await client.answerPermission(request)).toEqual(retried);
+    expect(await responses()).toHaveLength(before + 1);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("applies startup inputs in creation order after the mock hello", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20 }),
+    );
+    const start = {
+      organizationId: MOCK_IDS.acme,
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+    };
+    const startSession = async (firstMessage: string) => {
+      const { session } = await client.createSession({
+        ...start,
+        firstMessage,
+      });
+      if (!session) throw new Error("Expected a created session");
+      return {
+        organizationId: start.organizationId,
+        sessionId: session.sessionId,
+      };
+    };
+    const kinds = async (target: {
+      organizationId: string;
+      sessionId: string;
+    }) =>
+      (await client.listSessionEvents(target)).events.map(({ event }) =>
+        event.case === "userMessageChunk" &&
+        event.value.content?.block.case === "text"
+          ? `user:${event.value.content.block.value}`
+          : event.case === "modeChanged"
+            ? `mode:${PermissionMode[event.value.permissionMode]}`
+            : (event.case ?? ""),
+      );
+
+    const target = await startSession("First prompt");
+    const followUp = await client.sendMessage({
+      ...target,
+      clientMessageId: "follow-up",
+      text: "Follow-up prompt",
+    });
+    expect(followUp.session?.state).toBe(SessionState.QUEUED);
+    const changed = await client.setSessionMode({
+      ...target,
+      clientMessageId: "ask",
+      mode: { case: "permissionMode", value: PermissionMode.ASK },
+    });
+    expect(changed.session?.state).toBe(SessionState.QUEUED);
+
+    // No turn and no mode change before hello.
+    await rs.advanceTimersByTimeAsync(30);
+    expect(await kinds(target)).toEqual([]);
+    expect((await client.getSession(target)).session?.permissionMode).toBe(
+      PermissionMode.AUTO_APPROVE,
+    );
+
+    await rs.advanceTimersByTimeAsync(300);
+    const log = await kinds(target);
+    expect(log.filter((kind) => kind.startsWith("user:"))).toEqual([
+      "user:First prompt",
+      "user:Follow-up prompt",
+    ]);
+    expect(log.indexOf("hello")).toBe(0);
+    // The startup event reports the mode in effect at that time; the queued
+    // change appears afterwards, in creation order.
+    expect(log.filter((kind) => kind.startsWith("mode:"))).toEqual([
+      "mode:AUTO_APPROVE",
+      "mode:ASK",
+    ]);
+    expect(log.indexOf("user:Follow-up prompt")).toBeLessThan(
+      log.indexOf("mode:ASK"),
+    );
+    expect((await client.getSession(target)).session?.permissionMode).toBe(
+      PermissionMode.ASK,
+    );
+
+    // A change accepted before the follow-up governs it.
+    const second = await startSession("First prompt");
+    await client.setSessionMode({
+      ...second,
+      clientMessageId: "ask",
+      mode: { case: "permissionMode", value: PermissionMode.ASK },
+    });
+    await client.sendMessage({
+      ...second,
+      clientMessageId: "permission",
+      text: "Request permission",
+    });
+    await rs.advanceTimersByTimeAsync(300);
+    const secondLog = await kinds(second);
+    expect(secondLog.indexOf("mode:ASK")).toBeLessThan(
+      secondLog.indexOf("user:Request permission"),
+    );
+    expect(secondLog).toContain("permissionRequest");
+    expect(secondLog).not.toContain("permissionResponse");
+    expect((await client.getSession(second)).session?.state).toBe(
+      SessionState.WAITING_FOR_INPUT,
+    );
+
+    // A startup without inputs is unchanged.
+    const control = await startSession("Only prompt");
+    await rs.advanceTimersByTimeAsync(300);
+    expect(
+      (await kinds(control)).filter((kind) => kind.startsWith("user:")),
+    ).toEqual(["user:Only prompt"]);
+    expect((await client.getSession(control)).session?.state).toBe(
+      SessionState.WAITING_FOR_INPUT,
+    );
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("seeded transcripts report the session guest OS in hello", async () => {
+  const client = createClient(SessionService, createMockTransport());
+  const organizationId = MOCK_IDS.acme;
+  const { sessions } = await client.listSessions({
+    organizationId,
+    pageSize: 200,
+  });
+  const reported = new Set<GuestOs>();
+  for (const session of sessions) {
+    // Other users' transcripts are not readable through the mock.
+    if (session.ownerUserId !== MOCK_USER) continue;
+    const { events } = await client.listSessionEvents({
+      organizationId,
+      sessionId: session.sessionId,
+    });
+    for (const { event } of events) {
+      if (event.case !== "hello") continue;
+      expect(event.value.guestOs).toBe(session.guestOs);
+      reported.add(event.value.guestOs);
+    }
+  }
+  expect(reported).toEqual(new Set([GuestOs.LINUX, GuestOs.MACOS]));
+});
+
+test.each([
+  [MOCK_IDS.linuxProfile, GuestOs.LINUX],
+  [MOCK_IDS.macosProfile, GuestOs.MACOS],
+])(
+  "a new session on profile %s reports guest OS %i in hello",
+  async (runnerProfileId, guestOs) => {
+    rs.useFakeTimers();
+    try {
+      const client = createClient(
+        SessionService,
+        createMockTransport({ agentStepMs: 20 }),
+      );
+      const { session } = await client.createSession({
+        organizationId: MOCK_IDS.acme,
+        vendor: AgentVendor.CLAUDE_CODE,
+        runnerProfileId,
+        firstMessage: "Hi",
+      });
+      if (!session) throw new Error("Expected a created session");
+      expect(session.guestOs).toBe(guestOs);
+      await rs.advanceTimersByTimeAsync(300);
+      const { events } = await client.listSessionEvents({
+        organizationId: MOCK_IDS.acme,
+        sessionId: session.sessionId,
+      });
+      const hello = events.find(({ event }) => event.case === "hello")?.event;
+      if (hello?.case !== "hello") throw new Error("Expected a hello event");
+      expect(hello.value.guestOs).toBe(guestOs);
+    } finally {
+      rs.useRealTimers();
+    }
+  },
+);
+
+test("setVendorCredential rejects invalid input and keeps the saved row", async () => {
+  const client = createClient(CredentialService, createMockTransport());
+  const organizationId = MOCK_IDS.acme;
+  const encode = (text: string) => new TextEncoder().encode(text);
+  const savedRows = async () =>
+    (await client.listVendorCredentials({ organizationId })).credentials;
+  const codexRow = async () =>
+    (await savedRows()).find((c) => c.vendor === AgentVendor.OPENAI_CODEX);
+
+  const original = await client.setVendorCredential({
+    organizationId,
+    scope: CredentialScope.USER,
+    vendor: AgentVendor.OPENAI_CODEX,
+    kind: VendorCredentialKind.CODEX_AUTH_JSON,
+    value: encode('{"tokens":{}}'),
+  });
+  const before = await savedRows();
+
+  const oversized = encode(`{"pad":"${"a".repeat(64 * 1024)}"}`);
+  const invalid: [string, VendorCredentialKind, Uint8Array, AgentVendor?][] = [
+    ["array", VendorCredentialKind.CODEX_AUTH_JSON, encode("[]")],
+    ["scalar", VendorCredentialKind.CODEX_AUTH_JSON, encode("42")],
+    ["null", VendorCredentialKind.CODEX_AUTH_JSON, encode("null")],
+    ["not JSON", VendorCredentialKind.CODEX_AUTH_JSON, encode("{nope")],
+    [
+      "invalid UTF-8",
+      VendorCredentialKind.CODEX_AUTH_JSON,
+      new Uint8Array([0x7b, 0xff, 0x7d]),
+    ],
+    ["oversized", VendorCredentialKind.CODEX_AUTH_JSON, oversized],
+    ["mismatched kind", VendorCredentialKind.CLAUDE_OAUTH_TOKEN, encode("x")],
+    ["unspecified kind", VendorCredentialKind.UNSPECIFIED, encode("x")],
+    [
+      "Claude with a Codex kind",
+      VendorCredentialKind.CODEX_AUTH_JSON,
+      encode("{}"),
+      AgentVendor.CLAUDE_CODE,
+    ],
+  ];
+  for (const [, kind, value, vendor] of invalid) {
+    await expect(
+      client.setVendorCredential({
+        organizationId,
+        scope: CredentialScope.USER,
+        vendor: vendor ?? AgentVendor.OPENAI_CODEX,
+        kind,
+        value,
+      }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  }
+  expect(await savedRows()).toEqual(before);
+  expect((await codexRow())?.vendorCredentialId).toBe(
+    original.credential?.vendorCredentialId,
+  );
+
+  const replaced = await client.setVendorCredential({
+    organizationId,
+    scope: CredentialScope.USER,
+    vendor: AgentVendor.OPENAI_CODEX,
+    kind: VendorCredentialKind.CODEX_AUTH_JSON,
+    value: encode('{"tokens":{"refresh":"synthetic"}}'),
+  });
+  expect(replaced.credential?.vendorCredentialId).not.toBe(
+    original.credential?.vendorCredentialId,
+  );
+  expect((await codexRow())?.vendorCredentialId).toBe(
+    replaced.credential?.vendorCredentialId,
+  );
+});
+
+/** Reads the transcript as short labels, so a test can assert event order. */
+async function transcriptKinds(
+  client: ReturnType<typeof createClient<typeof SessionService>>,
+  target: { organizationId: string; sessionId: string },
+  afterSequence?: bigint,
+) {
+  const { events } = await client.listSessionEvents({
+    ...target,
+    afterSequence,
+  });
+  return events.map(({ event }) => {
+    switch (event.case) {
+      case "userMessageChunk":
+      case "agentMessageChunk":
+        return event.value.content?.block.case === "text"
+          ? `${event.case === "userMessageChunk" ? "user" : "agent"}:${event.value.content.block.value}`
+          : event.case;
+      case "sessionState":
+        return `state:${AgentActivity[event.value.state]}`;
+      case "turnEnded":
+        return `ended:${StopReason[event.value.stopReason]}`;
+      default:
+        return event.case ?? "";
+    }
+  });
+}
+
+async function lastSequence(
+  client: ReturnType<typeof createClient<typeof SessionService>>,
+  target: { organizationId: string; sessionId: string },
+) {
+  return (await client.listSessionEvents(target)).events.at(-1)?.sequence;
+}
+
+test("runs two prompts accepted before the first reply in order without an idle between them", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20 }),
+    );
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    const after = await lastSequence(client, target);
+
+    await client.sendMessage({ ...target, clientMessageId: "a", text: "A" });
+    await client.sendMessage({ ...target, clientMessageId: "b", text: "B" });
+    // Prompt B waits: only A is in the transcript while A runs.
+    expect(await transcriptKinds(client, target, after)).toEqual([
+      "user:A",
+      "state:WORKING",
+    ]);
+
+    await rs.advanceTimersByTimeAsync(200);
+    expect(await transcriptKinds(client, target, after)).toEqual([
+      "user:A",
+      "state:WORKING",
+      "agent:I read your message: A",
+      "ended:END_TURN",
+      "user:B",
+      "state:WORKING",
+      "agent:I read your message: B",
+      "ended:END_TURN",
+      "state:IDLE",
+    ]);
+    expect((await client.getSession(target)).session?.state).toBe(
+      SessionState.WAITING_FOR_INPUT,
+    );
+
+    // Replaying an accepted ID adds nothing.
+    await client.sendMessage({ ...target, clientMessageId: "a", text: "A" });
+    await rs.advanceTimersByTimeAsync(200);
+    expect(
+      (await transcriptKinds(client, target, after)).filter(
+        (kind) => kind === "user:A",
+      ),
+    ).toHaveLength(1);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("runs a single prompt as before and reports idle after it", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20 }),
+    );
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    const after = await lastSequence(client, target);
+    await client.sendMessage({ ...target, clientMessageId: "a", text: "A" });
+    await rs.advanceTimersByTimeAsync(200);
+    expect(await transcriptKinds(client, target, after)).toEqual([
+      "user:A",
+      "state:WORKING",
+      "agent:I read your message: A",
+      "ended:END_TURN",
+      "state:IDLE",
+    ]);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("delivers a paused send and a send during the resume once each, in order", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20 }),
+    );
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.pausedSession,
+    };
+    const after = await lastSequence(client, target);
+    const a = await client.sendMessage({
+      ...target,
+      clientMessageId: "a",
+      text: "A",
+    });
+    expect(a.session?.state).toBe(SessionState.RESUMING);
+    await rs.advanceTimersByTimeAsync(5);
+    const b = await client.sendMessage({
+      ...target,
+      clientMessageId: "b",
+      text: "B",
+    });
+    expect(b.session?.state).toBe(SessionState.RESUMING);
+    expect(await transcriptKinds(client, target, after)).toEqual([]);
+
+    await rs.advanceTimersByTimeAsync(300);
+    const log = await transcriptKinds(client, target, after);
+    expect(log).toEqual([
+      "user:A",
+      "state:WORKING",
+      "agent:I read your message: A",
+      "ended:END_TURN",
+      "user:B",
+      "state:WORKING",
+      "agent:I read your message: B",
+      "ended:END_TURN",
+      "state:IDLE",
+    ]);
+
+    // A retry of either accepted ID returns the first snapshot and adds nothing.
+    expect(
+      await client.sendMessage({ ...target, clientMessageId: "a", text: "A" }),
+    ).toEqual(a);
+    expect(
+      await client.sendMessage({ ...target, clientMessageId: "b", text: "B" }),
+    ).toEqual(b);
+    await rs.advanceTimersByTimeAsync(300);
+    expect(await transcriptKinds(client, target, after)).toEqual(log);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("keeps a follow-up sent during startup behind hello and the first turn", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20 }),
+    );
+    const { session } = await client.createSession({
+      organizationId: MOCK_IDS.acme,
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      firstMessage: "First",
+    });
+    if (!session) throw new Error("Expected a created session");
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: session.sessionId,
+    };
+    const followUp = await client.sendMessage({
+      ...target,
+      clientMessageId: "follow-up",
+      text: "Second",
+    });
+    expect(followUp.session?.state).toBe(SessionState.QUEUED);
+
+    await rs.advanceTimersByTimeAsync(500);
+    const log = (await transcriptKinds(client, target)).filter(
+      (kind) =>
+        kind === "hello" ||
+        kind.startsWith("user:") ||
+        kind.startsWith("ended:") ||
+        kind === "state:IDLE",
+    );
+    expect(log).toEqual([
+      "hello",
+      "user:First",
+      "ended:END_TURN",
+      "user:Second",
+      "ended:END_TURN",
+      "state:IDLE",
+    ]);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("starts the next queued prompt when CancelTurn ends the active turn", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20, holdTurns: true }),
+    );
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    const after = await lastSequence(client, target);
+    await client.sendMessage({ ...target, clientMessageId: "a", text: "A" });
+    await client.sendMessage({ ...target, clientMessageId: "b", text: "B" });
+    await rs.advanceTimersByTimeAsync(200);
+    // The held turn A keeps B pending.
+    expect(await transcriptKinds(client, target, after)).toEqual([
+      "user:A",
+      "state:WORKING",
+      "agent:I read your message: A",
+    ]);
+
+    await client.cancelTurn({ ...target, clientMessageId: "stop-a" });
+    expect(await transcriptKinds(client, target, after)).toEqual([
+      "user:A",
+      "state:WORKING",
+      "agent:I read your message: A",
+      "ended:CANCELLED",
+      "user:B",
+      "state:WORKING",
+    ]);
+    expect((await client.getSession(target)).session?.state).toBe(
+      SessionState.RUNNING,
+    );
+
+    await rs.advanceTimersByTimeAsync(200);
+    await client.cancelTurn({ ...target, clientMessageId: "stop-b" });
+    expect((await transcriptKinds(client, target, after)).slice(-3)).toEqual([
+      "agent:I read your message: B",
+      "ended:CANCELLED",
+      "state:IDLE",
+    ]);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("keeps a queued prompt pending while a turn waits for a permission answer", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20 }),
+    );
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    await client.setSessionMode({
+      ...target,
+      clientMessageId: "ask",
+      mode: { case: "permissionMode", value: PermissionMode.ASK },
+    });
+    const after = await lastSequence(client, target);
+    await client.sendMessage({
+      ...target,
+      clientMessageId: "a",
+      text: "Request permission",
+    });
+    await client.sendMessage({ ...target, clientMessageId: "b", text: "B" });
+    await rs.advanceTimersByTimeAsync(300);
+    const waiting = await transcriptKinds(client, target, after);
+    expect(waiting).not.toContain("user:B");
+    expect(waiting.at(-1)).toBe("state:WAITING_FOR_PERMISSION");
+
+    const request = (
+      await client.listSessionEvents({ ...target, afterSequence: after })
+    ).events
+      .map(({ event }) => event)
+      .find((event) => event.case === "permissionRequest");
+    if (request?.case !== "permissionRequest") {
+      throw new Error("Missing permission request");
+    }
+    await client.answerPermission({
+      ...target,
+      permissionRequestId: request.value.permissionRequestId,
+      optionId: "allow",
+    });
+    await rs.advanceTimersByTimeAsync(300);
+    const log = await transcriptKinds(client, target, after);
+    expect(log.indexOf("user:B")).toBeGreaterThan(
+      log.indexOf("ended:END_TURN"),
+    );
+    expect(log.filter((kind) => kind === "user:B")).toHaveLength(1);
+    expect(
+      log.slice(log.indexOf("ended:END_TURN"), log.indexOf("user:B")),
+    ).toEqual(["ended:END_TURN"]);
   } finally {
     rs.useRealTimers();
   }

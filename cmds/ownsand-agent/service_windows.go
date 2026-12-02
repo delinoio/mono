@@ -40,7 +40,8 @@ func runUnmigratedService(ctx context.Context, cfg config.Config, _ *os.File) (i
 	return runAgentWithInstaller(ctx, cfg, unmigratedServiceInstaller{})
 }
 
-// runConfigError ends `run` when its configuration does not parse. Under the
+// runConfigError ends `run` when its configuration or command line does not
+// parse (cfgErr can be a usageError). Under the
 // service control manager the process still connects to the manager and
 // reports the usage exit code as a service-specific error, like every other
 // nonzero exit of run: a service process that exits before it connects is
@@ -50,7 +51,7 @@ func runUnmigratedService(ctx context.Context, cfg config.Config, _ *os.File) (i
 func runConfigError(cfgErr error, explicitStateDir string, stderr io.Writer) int {
 	isService, err := svc.IsWindowsService()
 	if err != nil || !isService {
-		fmt.Fprintln(stderr, "ownsand-agent:", cfgErr)
+		printConfigError(stderr, cfgErr)
 		return exitUsage
 	}
 	return runServiceConfigError(cfgErr, explicitStateDir, svc.Run, writeStartupEvent)
@@ -61,42 +62,58 @@ func runServiceConfigError(cfgErr error, explicitStateDir string, dispatch func(
 	return runUnderServiceManager(config.Config{StateDir: stateDir}, cfgErr, dispatch, reportStartupError, nil)
 }
 
+// configErrorStateDir resolves the directory of the startup diagnostic with
+// the rule of config.FromEnv: a value that is not blank is used as it is,
+// without trimming, so that the diagnostic lands in the directory that a valid
+// configuration would use.
 func configErrorStateDir(explicitStateDir string, lookup config.Lookup) string {
 	if strings.TrimSpace(explicitStateDir) != "" {
 		return explicitStateDir
 	}
-	if v, ok := lookup(config.EnvStateDir); ok {
-		if v = strings.TrimSpace(v); v != "" {
-			return v
-		}
+	if v, ok := lookup(config.EnvStateDir); ok && strings.TrimSpace(v) != "" {
+		return v
 	}
 	return config.DefaultStateDir()
 }
+
+// prepareServiceLog opens the service log in the state directory. Tests
+// replace it to hold or fail the setup; nothing else changes it.
+var prepareServiceLog = setupServiceLog
 
 func runUnderServiceManager(cfg config.Config, cfgErr error, dispatch func(string, svc.Handler) error, reportStartupError func(string) error, runAgent func(context.Context, config.Config, *os.File) (int, bool)) int {
 	// A Windows service has no standard error; the agent writes its JSON
 	// log to agent.log in the state directory. The file is opened with
 	// delete sharing (see openServiceLog) so that a device removal can delete
-	// it while the service runs, and it is closed when the service ends.
-	logFile, logFailure := setupServiceLog(cfg.StateDir)
-	if logFile != nil {
-		prev := os.Stderr
-		os.Stderr = logFile
-		defer func() {
-			os.Stderr = prev
+	// it while the service runs. Preparing the directory and opening the file
+	// can block, for example on a network path, so the setup runs in the run
+	// function: the service control manager is connected first (svc.Run) and
+	// the handler has reported StartPending, and a slow setup does not end in
+	// a start timeout (error 1053). The log stays open until the dispatcher
+	// returns, so that the handler logs the final exit status to it.
+	var logFile *os.File
+	prevStderr := os.Stderr
+	defer func() {
+		// Execute returns after run returns, so run no longer touches these.
+		if logFile != nil {
+			os.Stderr = prevStderr
 			_ = logFile.Close()
-		}()
-	}
+		}
+	}()
 	run := func(ctx context.Context, cfg config.Config) (int, bool) {
+		file, logFailure := prepareServiceLog(cfg.StateDir)
+		if file != nil {
+			logFile = file
+			os.Stderr = file
+		}
 		if logFailure != "" {
 			message := logFailure
 			if cfgErr != nil {
-				message += ". " + config.RedactedError(cfgErr)
+				message += ". " + redactedConfigError(cfgErr)
 			}
 			// Reporting is best effort. SCM still receives the agent's exit status.
 			_ = reportStartupError(message)
 		} else if cfgErr != nil {
-			slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("component", "ownsand-agent").Error("invalid configuration", "error", config.RedactedError(cfgErr))
+			slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("component", "ownsand-agent").Error("invalid configuration", "error", redactedConfigError(cfgErr))
 		}
 		if cfgErr != nil {
 			return exitUsage, false

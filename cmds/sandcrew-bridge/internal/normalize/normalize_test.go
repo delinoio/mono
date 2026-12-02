@@ -29,3 +29,57 @@ func TestCompactReplacesInvalidUTF8(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionUpdatePreservesUnknownVariants(t *testing.T) {
+	t.Parallel()
+	const unknownBlock = `{"type":"x","size":{}}`
+	const unknownContent = `{"type":"y","path":[]}`
+
+	t.Run("unknown message block", func(t *testing.T) {
+		t.Parallel()
+		update, err := SessionUpdate(json.RawMessage(`{"sessionUpdate":"agent_message_chunk","content":` + unknownBlock + `}`))
+		if err != nil {
+			t.Fatalf("SessionUpdate: %v", err)
+		}
+		got := update.Event.GetAgentMessageChunk().GetContent().GetUnsupported()
+		if got != unknownBlock {
+			t.Fatalf("unsupported = %q, want %q", got, unknownBlock)
+		}
+	})
+
+	t.Run("unknown tool content keeps siblings", func(t *testing.T) {
+		t.Parallel()
+		raw := `{"sessionUpdate":"tool_call","toolCallId":"t1","content":[` + unknownContent +
+			`,{"type":"diff","path":"a.go","oldText":"o","newText":"n"},{"type":"terminal","terminalId":"term"}]}`
+		update, err := SessionUpdate(json.RawMessage(raw))
+		if err != nil {
+			t.Fatalf("SessionUpdate: %v", err)
+		}
+		items := update.Event.GetToolCall().GetContent()
+		if len(items) != 3 {
+			t.Fatalf("content items = %d, want 3", len(items))
+		}
+		if got := items[0].GetBlock().GetUnsupported(); got != unknownContent {
+			t.Fatalf("unsupported = %q, want %q", got, unknownContent)
+		}
+		diff := items[1].GetDiff()
+		if diff.GetPath() != "a.go" || diff.GetOldText() != "o" || diff.GetNewText() != "n" {
+			t.Fatalf("diff = %v", diff)
+		}
+		if items[2].GetTerminal().GetTerminalId() != "term" {
+			t.Fatalf("terminal = %v", items[2])
+		}
+	})
+
+	t.Run("malformed known text still errors", func(t *testing.T) {
+		t.Parallel()
+		for _, raw := range []string{
+			`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":5}}`,
+			`{"sessionUpdate":"agent_message_chunk","content":{"type":"text"}}`,
+		} {
+			if _, err := SessionUpdate(json.RawMessage(raw)); err == nil {
+				t.Fatalf("SessionUpdate(%s) succeeded, want error", raw)
+			}
+		}
+	})
+}

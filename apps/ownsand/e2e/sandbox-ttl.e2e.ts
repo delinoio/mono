@@ -12,7 +12,17 @@ const MAX_TTL = "Maximum TTL (hours)";
 
 const testCreateForm = test.extend<{
   creates: () => Promise<{ request: string; sandboxId: string }[]>;
+  attempts: () => Promise<number>;
 }>({
+  attempts: async ({ browser, creates }, use) => {
+    // Depend on creates so the fixture page is open before the first read.
+    void creates;
+    await use(() =>
+      browser.evaluate(() =>
+        Number(sessionStorage.getItem("ownsand-e2e-create-attempts") ?? "0"),
+      ),
+    );
+  },
   creates: async ({ app, browser, screen }, use) => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
@@ -148,7 +158,7 @@ describe("sandbox create TTLs", () => {
     for (const action of ["Enter", "Tab then Create"]) {
       testCreateForm(
         `validates ${ttl.label} of ${ttl.draft} on ${action}`,
-        async ({ browser, screen, creates }) => {
+        async ({ browser, screen, creates, attempts }) => {
           const dialog = screen.getByRole("dialog", "Create a sandbox");
           const field = dialog.getByLabel(ttl.label);
           const submit = async () => {
@@ -166,6 +176,7 @@ describe("sandbox create TTLs", () => {
           await expect(field).toHaveAttribute("aria-invalid", "true");
           await expect(field).toHaveValue(ttl.draft);
           await expect(dialog).toBeVisible();
+          expect(await attempts(), "CreateSandbox attempts").toBe(0);
           expect(await creates()).toEqual([]);
 
           await field.fill(ttl.correction);
@@ -173,6 +184,7 @@ describe("sandbox create TTLs", () => {
           await expect(browser).toHaveURL(/\/sandboxes\/[0-9a-f-]+$/);
           const recorded = await creates();
           expect(recorded).toHaveLength(1);
+          expect(await attempts(), "CreateSandbox attempts").toBe(1);
           const { idleTtl, maxTtl } = fromJsonString(
             CreateSandboxRequestSchema,
             recorded[0]!.request,
@@ -188,7 +200,7 @@ describe("sandbox create TTLs", () => {
 
   testCreateForm(
     "rejects an idle TTL longer than the maximum TTL",
-    async ({ browser, screen, creates }) => {
+    async ({ browser, screen, creates, attempts }) => {
       const dialog = screen.getByRole("dialog", "Create a sandbox");
       const idle = dialog.getByLabel(IDLE_TTL);
       await idle.fill("61");
@@ -201,6 +213,7 @@ describe("sandbox create TTLs", () => {
         ),
       ).toBeVisible();
       await expect(idle).toHaveAttribute("aria-invalid", "true");
+      expect(await attempts(), "CreateSandbox attempts").toBe(0);
       expect(await creates()).toEqual([]);
     },
   );
@@ -210,7 +223,7 @@ describe("sandbox create memory", () => {
   for (const entry of ["typed", "pasted"] as const) {
     testCreateForm(
       `rejects a ${entry} negative memory value without a request`,
-      async ({ app, browser, screen, creates }) => {
+      async ({ app, browser, screen, creates, attempts }) => {
         const dialog = screen.getByRole("dialog", "Create a sandbox");
         const memory = dialog.getByLabel("Memory (MiB)");
         if (entry === "typed") {
@@ -228,6 +241,7 @@ describe("sandbox create memory", () => {
         await expect(memory).toHaveAttribute("aria-invalid", "true");
         await expect(memory).toHaveValue("-300");
         await expect(dialog).toBeVisible();
+        expect(await attempts(), "CreateSandbox attempts").toBe(0);
         expect(await creates()).toEqual([]);
         await app.screenshot(`sandbox-create-${entry}-negative-memory`);
       },
@@ -271,7 +285,7 @@ describe("sandbox create memory", () => {
     ] as const) {
       testCreateForm(
         `rejects memory ${label} on ${action} and creates after correction`,
-        async ({ app, browser, screen, creates }) => {
+        async ({ app, browser, screen, creates, attempts }) => {
           const dialog = screen.getByRole("dialog", "Create a sandbox");
           const memory = dialog.getByLabel("Memory (MiB)");
           const submit = async () => {
@@ -295,6 +309,7 @@ describe("sandbox create memory", () => {
               "Enter a whole number of MiB from 1 to 9007199254740991.",
             ),
           ).toBeVisible();
+          expect(await attempts(), "CreateSandbox attempts").toBe(0);
           expect(await creates()).toEqual([]);
           await app.screenshot(
             `sandbox-create-oversized-memory-${draft.length}`,
@@ -305,6 +320,7 @@ describe("sandbox create memory", () => {
           await expect(browser).toHaveURL(/\/sandboxes\/[0-9a-f-]+$/);
           const recorded = await creates();
           expect(recorded).toHaveLength(1);
+          expect(await attempts(), "CreateSandbox attempts").toBe(1);
           const { resources } = fromJsonString(
             CreateSandboxRequestSchema,
             recorded[0]!.request,
@@ -317,7 +333,7 @@ describe("sandbox create memory", () => {
 
   testCreateForm(
     "steps memory by one or 256 MiB and stays within the bounds",
-    async ({ browser, screen, creates }) => {
+    async ({ browser, screen, creates, attempts }) => {
       const memory = screen
         .getByRole("dialog", "Create a sandbox")
         .getByLabel("Memory (MiB)");
@@ -331,6 +347,7 @@ describe("sandbox create memory", () => {
         await browser.keyboard.press(key);
         await expect(memory).toHaveValue(expected);
       }
+      expect(await attempts(), "CreateSandbox attempts").toBe(0);
       expect(await creates()).toEqual([]);
     },
   );
@@ -343,7 +360,7 @@ describe("sandbox create memory", () => {
   for (const { action, correction, expectedMemory } of cases) {
     testCreateForm(
       `rejects zero memory on ${action} and creates after correction`,
-      async ({ app, browser, screen, creates }) => {
+      async ({ app, browser, screen, creates, attempts }) => {
         const dialog = screen.getByRole("dialog", "Create a sandbox");
         const memory = dialog.getByLabel("Memory (MiB)");
         const submit = async () => {
@@ -362,6 +379,7 @@ describe("sandbox create memory", () => {
         ).toBeVisible();
         await expect(memory).toHaveAttribute("aria-invalid", "true");
         await expect(memory).toHaveValue("0");
+        expect(await attempts(), "CreateSandbox attempts").toBe(0);
         expect(await creates()).toEqual([]);
         await app.screenshot("sandbox-create-zero-memory-error");
 
@@ -370,6 +388,7 @@ describe("sandbox create memory", () => {
         await expect(browser).toHaveURL(/\/sandboxes\/[0-9a-f-]+$/);
         const recorded = await creates();
         expect(recorded).toHaveLength(1);
+        expect(await attempts(), "CreateSandbox attempts").toBe(1);
         const { resources } = fromJsonString(
           CreateSandboxRequestSchema,
           recorded[0]!.request,

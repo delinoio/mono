@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package atomicfile
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+var errFake = errors.New("fake failure")
+
+func dirNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+func readString(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestWriteFileReplacesContentAndLeavesNoTemporaryFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	for _, content := range []string{"a", "b, longer than a"} {
+		if err := WriteFile(path, []byte(content), Options{Perm: 0o640}); err != nil {
+			t.Fatal(err)
+		}
+		if got := readString(t, path); got != content {
+			t.Fatalf("content = %q, want %q", got, content)
+		}
+	}
+	if names := dirNames(t, dir); len(names) != 1 {
+		t.Fatalf("directory entries = %v, want only the destination", names)
+	}
+}
+
+func TestWriteFileRequiresPermission(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := WriteFile(filepath.Join(dir, "x"), []byte("x"), Options{}); err == nil {
+		t.Fatal("WriteFile accepted a zero permission mode")
+	}
+	if names := dirNames(t, dir); len(names) != 0 {
+		t.Fatalf("directory entries = %v, want none", names)
+	}
+}
+
+func TestWriteFileBeforeWriteFailureKeepsOldContent(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var size int64 = -1
+	err := WriteFile(path, []byte("new"), Options{Perm: 0o600, BeforeWrite: func(f *os.File) error {
+		st, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		size = st.Size()
+		return errFake
+	}})
+	if !errors.Is(err, errFake) {
+		t.Fatalf("error = %v, want errFake", err)
+	}
+	if size != 0 {
+		t.Fatalf("BeforeWrite saw a file of size %d, want 0", size)
+	}
+	if got := readString(t, path); got != "old" {
+		t.Fatalf("content = %q, want old", got)
+	}
+	if names := dirNames(t, dir); len(names) != 1 {
+		t.Fatalf("directory entries = %v, want only the destination", names)
+	}
+}
+
+func TestWriteFileSyncsOnlyWhenRequested(t *testing.T) {
+	// Not parallel: it replaces the package-level syncFile seam.
+	orig := syncFile
+	t.Cleanup(func() { syncFile = orig })
+	calls := 0
+	syncFile = func(f *os.File) error { calls++; return f.Sync() }
+	path := filepath.Join(t.TempDir(), "p")
+	for _, tc := range []struct {
+		sync bool
+		want int
+	}{{false, 0}, {true, 1}} {
+		calls = 0
+		if err := WriteFile(path, []byte("x"), Options{Perm: 0o600, Sync: tc.sync}); err != nil {
+			t.Fatal(err)
+		}
+		if calls != tc.want {
+			t.Fatalf("Sync=%v: %d sync calls, want %d", tc.sync, calls, tc.want)
+		}
+	}
+}
+
+func TestWriteFileSyncFailureRemovesTemporaryFile(t *testing.T) {
+	// Not parallel: it replaces the package-level syncFile seam.
+	orig := syncFile
+	t.Cleanup(func() { syncFile = orig })
+	syncFile = func(*os.File) error { return errFake }
+	dir := t.TempDir()
+	if err := WriteFile(filepath.Join(dir, "p"), []byte("x"), Options{Perm: 0o600, Sync: true}); !errors.Is(err, errFake) {
+		t.Fatalf("error = %v, want errFake", err)
+	}
+	if names := dirNames(t, dir); len(names) != 0 {
+		t.Fatalf("directory entries = %v, want none", names)
+	}
+}
+
+func TestWriteFileTempPath(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p")
+	if err := WriteFile(path, []byte("x"), Options{Perm: 0o600, TempPath: path + ".tmp"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readString(t, path); got != "x" {
+		t.Fatalf("content = %q, want x", got)
+	}
+	if names := dirNames(t, dir); len(names) != 1 {
+		t.Fatalf("directory entries = %v, want only the destination", names)
+	}
+
+	other := t.TempDir()
+	for _, tmp := range []string{filepath.Join(other, "p.tmp"), path} {
+		if err := WriteFile(path, []byte("y"), Options{Perm: 0o600, TempPath: tmp}); err == nil {
+			t.Fatalf("TempPath %q was accepted", tmp)
+		}
+	}
+	if names := dirNames(t, other); len(names) != 0 {
+		t.Fatalf("a rejected TempPath created %v", names)
+	}
+	if got := readString(t, path); got != "x" {
+		t.Fatalf("content after rejected TempPath = %q, want x", got)
+	}
+
+	// A failed replace removes the fixed temporary file too.
+	err := WriteFile(path, []byte("z"), Options{Perm: 0o600, TempPath: path + ".tmp", Replace: func(string, string) error { return errFake }})
+	if !errors.Is(err, errFake) {
+		t.Fatalf("error = %v, want errFake", err)
+	}
+	if _, err := os.Stat(path + ".tmp"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("temporary file left behind: %v", err)
+	}
+}
+
+func TestWriteFileReplaceHook(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p")
+	var gotSrc, gotDst, content string
+	err := WriteFile(path, []byte("hook"), Options{Perm: 0o600, Replace: func(src, dst string) error {
+		gotSrc, gotDst = src, dst
+		b, err := os.ReadFile(src)
+		content = string(b)
+		if err != nil {
+			return err
+		}
+		return errFake
+	}})
+	if !errors.Is(err, errFake) {
+		t.Fatalf("error = %v, want errFake", err)
+	}
+	if gotDst != path || filepath.Dir(gotSrc) != dir || gotSrc == path || content != "hook" {
+		t.Fatalf("hook got src=%q dst=%q content=%q", gotSrc, gotDst, content)
+	}
+	if names := dirNames(t, dir); len(names) != 0 {
+		t.Fatalf("directory entries = %v, want none", names)
+	}
+}
+
+func TestReplaceMovesFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	if err := os.WriteFile(src, []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Replace(src, dst, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := readString(t, dst); got != "new" {
+		t.Fatalf("content = %q, want new", got)
+	}
+}
+
+var errTestSharing = errors.New("test sharing violation")
+
+func isTestSharing(err error) bool { return errors.Is(err, errTestSharing) }
+
+func TestReplaceWithRetryRecoversWithLiveContext(t *testing.T) {
+	t.Parallel()
+	attempts := 0
+	rename := func(string, string) error {
+		attempts++
+		if attempts <= 3 {
+			return errTestSharing
+		}
+		return nil
+	}
+	if err := replaceWithRetry(t.Context(), "a", "b", time.Minute, rename, isTestSharing, time.Millisecond); err != nil {
+		t.Fatalf("replace with a live context: %v", err)
+	}
+	if attempts != 4 {
+		t.Fatalf("attempts = %d, want 4", attempts)
+	}
+}
+
+func TestReplaceWithRetryStopsWhenContextEndsDuringWait(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	attempts := 0
+	rename := func(string, string) error {
+		attempts++
+		// The first failure starts a long wait; the cancellation ends it.
+		go cancel()
+		return errTestSharing
+	}
+	start := time.Now()
+	err := replaceWithRetry(ctx, "a", "b", time.Hour, rename, isTestSharing, time.Hour)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("replace error = %v, want context.Canceled", err)
+	}
+	if attempts != 1 {
+		t.Fatalf("attempts = %d, want 1: no rename may follow the cancellation", attempts)
+	}
+	if time.Since(start) > 30*time.Second {
+		t.Fatal("the cancellation did not end the retry wait")
+	}
+}
+
+func TestReplaceContextChecksContextBeforeRename(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	if err := os.WriteFile(src, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := ReplaceContext(ctx, src, dst, time.Second); !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
+	}
+	if _, err := os.Stat(dst); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a canceled replace renamed the file: %v", err)
+	}
+}
+
+func TestReplaceWithRetryReturnsNonTransientAtOnceAndExhaustion(t *testing.T) {
+	t.Parallel()
+	other := errors.New("other")
+	attempts := 0
+	err := replaceWithRetry(t.Context(), "a", "b", time.Hour, func(string, string) error { attempts++; return other }, isTestSharing, time.Millisecond)
+	if !errors.Is(err, other) || attempts != 1 {
+		t.Fatalf("non-transient: err=%v attempts=%d", err, attempts)
+	}
+	attempts = 0
+	start := time.Now()
+	err = replaceWithRetry(t.Context(), "a", "b", 50*time.Millisecond, func(string, string) error { attempts++; return errTestSharing }, isTestSharing, 5*time.Millisecond)
+	if !errors.Is(err, errTestSharing) || attempts < 2 {
+		t.Fatalf("exhausted: err=%v attempts=%d", err, attempts)
+	}
+	if time.Since(start) < 50*time.Millisecond {
+		t.Fatalf("gave up after %v, before the 50ms budget", time.Since(start))
+	}
+}
+
+func TestReplaceWithRetryZeroBudgetIsOneAttempt(t *testing.T) {
+	t.Parallel()
+	attempts := 0
+	err := replaceWithRetry(t.Context(), "a", "b", 0, func(string, string) error { attempts++; return errTestSharing }, isTestSharing, time.Millisecond)
+	if !errors.Is(err, errTestSharing) || attempts != 1 {
+		t.Fatalf("zero budget: err=%v attempts=%d", err, attempts)
+	}
+}

@@ -199,7 +199,7 @@ func (e *Engine) cleanUpRunners(ctx context.Context, orgID string, cause DeleteC
 	if err != nil {
 		return err
 	}
-	client, _, cerr := e.links.ClientForRemoval(ctx, orgID)
+	client, lk, cerr := e.links.ClientForRemoval(ctx, orgID)
 	var errs []error
 	for _, r := range runners {
 		if !match(r) {
@@ -233,7 +233,7 @@ func (e *Engine) cleanUpRunners(ctx context.Context, orgID string, cause DeleteC
 		if id == "" {
 			// The CreateSandbox response may be lost or still in flight.
 			var ok bool
-			if id, ok = e.resolveCreate(ctx, client, r); !ok {
+			if id, ok = e.resolveCreate(ctx, client, lk.CredentialRevision, r); !ok {
 				errs = append(errs, fmt.Errorf("resolve the sandbox creation of runner %s", r.ID))
 				continue
 			}
@@ -242,9 +242,11 @@ func (e *Engine) cleanUpRunners(ctx context.Context, orgID string, cause DeleteC
 			if err := api.CheckTeardown(ctx); err != nil {
 				return err
 			}
-			if err := e.deleteSandboxAttempt(ctx, client, id); err != nil && !rejected(err, connect.CodeNotFound) && !rejected(err, connect.CodeUnauthenticated) {
+			if err := e.deleteSandboxAttempt(ctx, client, id); err != nil && !rejected(err, connect.CodeNotFound) &&
+				(!rejected(err, connect.CodeUnauthenticated) || !e.keyRejectionFinal(ctx, orgID, lk.CredentialRevision)) {
 				// A key that OwnSand rejected on the wire cannot delete the
 				// sandbox; its idle_ttl ends it. An intermediary's HTTP 401
+				// or the rejection of a key that an admin replaced meanwhile
 				// keeps the deletion pending.
 				errs = append(errs, fmt.Errorf("delete sandbox of runner %s: %w", r.ID, err))
 				continue

@@ -5,12 +5,15 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
@@ -140,5 +143,268 @@ func TestOpenServiceLogKeepsArchiveHeldByAnotherHandle(t *testing.T) {
 	}
 	if st, err := os.Stat(path); err != nil || st.Size() != 0 {
 		t.Fatalf("the new active log is not empty: %v, %v", st, err)
+	}
+}
+
+// executeFixture runs Execute with a stand-in for the helper and records
+// the statuses that it reports.
+type executeFixture struct {
+	requests chan svc.ChangeRequest
+	status   chan svc.Status
+	hooks    chan runHooks
+	result   chan executeResult
+}
+
+type executeResult struct {
+	specific bool
+	code     uint32
+}
+
+// startExecute starts Execute with serve as its helper. serve receives the
+// context and the hooks of the helper.
+func startExecute(t *testing.T, serve func(context.Context, runHooks) int) *executeFixture {
+	t.Helper()
+	f := &executeFixture{
+		requests: make(chan svc.ChangeRequest),
+		status:   make(chan svc.Status, 64),
+		hooks:    make(chan runHooks, 1),
+		result:   make(chan executeResult, 1),
+	}
+	h := &serviceHandler{
+		reportStartupError: func(string) error { return nil },
+		serve: func(ctx context.Context, _ []string, _ func(string) (logOutput, error), hooks runHooks) int {
+			f.hooks <- hooks
+			return serve(ctx, hooks)
+		},
+	}
+	go func() {
+		specific, code := h.Execute(nil, f.requests, f.status)
+		f.result <- executeResult{specific, code}
+	}()
+	return f
+}
+
+func (f *executeFixture) next(t *testing.T) svc.Status {
+	t.Helper()
+	select {
+	case s := <-f.status:
+		return s
+	case <-time.After(10 * time.Second):
+		t.Fatal("no status report")
+		return svc.Status{}
+	}
+}
+
+func (f *executeFixture) finish(t *testing.T) executeResult {
+	t.Helper()
+	select {
+	case r := <-f.result:
+		return r
+	case <-time.After(10 * time.Second):
+		t.Fatal("Execute did not return")
+		return executeResult{}
+	}
+}
+
+// noStatus fails when Execute reports a status within d.
+func (f *executeFixture) noStatus(t *testing.T, d time.Duration) {
+	t.Helper()
+	select {
+	case s := <-f.status:
+		t.Fatalf("unexpected status %+v", s)
+	case <-time.After(d):
+	}
+}
+
+func TestServiceHeldStartupDoesNotReportRunning(t *testing.T) {
+	f := startExecute(t, func(ctx context.Context, _ runHooks) int {
+		<-ctx.Done()
+		return 0
+	})
+	pending := f.next(t)
+	if pending.State != svc.StartPending || pending.Accepts != 0 || pending.WaitHint == 0 {
+		t.Fatalf("first status %+v, want StartPending with a wait hint and no accepted controls", pending)
+	}
+	hooks := <-f.hooks
+	// The helper has not signalled readiness: the service stays pending.
+	f.noStatus(t, 300*time.Millisecond)
+	hooks.ready()
+	running := f.next(t)
+	if running.State != svc.Running || running.Accepts != svc.AcceptStop|svc.AcceptShutdown {
+		t.Fatalf("status after readiness %+v, want Running accepting stop and shutdown", running)
+	}
+	// A second signal changes nothing.
+	hooks.ready()
+	f.noStatus(t, 100*time.Millisecond)
+	f.requests <- svc.ChangeRequest{Cmd: svc.Stop}
+	if s := f.next(t); s.State != svc.StopPending {
+		t.Fatalf("status after stop %+v, want StopPending", s)
+	}
+	if r := f.finish(t); r.specific || r.code != 0 {
+		t.Fatalf("Execute = %+v, want a plain exit", r)
+	}
+}
+
+func TestServiceStartupFailureReturnsItsExitCodeWithoutRunning(t *testing.T) {
+	f := startExecute(t, func(context.Context, runHooks) int { return 3 })
+	r := f.finish(t)
+	if !r.specific || r.code != 3 {
+		t.Fatalf("Execute = %+v, want service-specific code 3", r)
+	}
+	close(f.status)
+	for s := range f.status {
+		if s.State == svc.Running {
+			t.Fatalf("a failed startup reported Running: %+v", s)
+		}
+	}
+}
+
+func TestServiceStopDuringStartupEndsTheStartup(t *testing.T) {
+	f := startExecute(t, func(ctx context.Context, _ runHooks) int {
+		<-ctx.Done()
+		return 0
+	})
+	if s := f.next(t); s.State != svc.StartPending {
+		t.Fatalf("first status %+v, want StartPending", s)
+	}
+	f.requests <- svc.ChangeRequest{Cmd: svc.Stop}
+	if s := f.next(t); s.State != svc.StopPending {
+		t.Fatalf("status after stop %+v, want StopPending", s)
+	}
+	if r := f.finish(t); r.specific || r.code != 0 {
+		t.Fatalf("Execute = %+v, want a plain exit", r)
+	}
+}
+
+func TestServiceStopWaitsForTheHelperToReturn(t *testing.T) {
+	released := make(chan struct{})
+	f := startExecute(t, func(ctx context.Context, hooks runHooks) int {
+		hooks.ready()
+		<-ctx.Done()
+		// The disk growth child is reaped after the cancellation.
+		time.Sleep(300 * time.Millisecond)
+		close(released)
+		return 0
+	})
+	f.next(t)
+	if s := f.next(t); s.State != svc.Running {
+		t.Fatalf("status %+v, want Running", s)
+	}
+	f.requests <- svc.ChangeRequest{Cmd: svc.Shutdown}
+	if s := f.next(t); s.State != svc.StopPending {
+		t.Fatalf("status after shutdown %+v, want StopPending", s)
+	}
+	f.finish(t)
+	select {
+	case <-released:
+	default:
+		t.Fatal("Execute returned before the helper returned")
+	}
+}
+
+func TestServiceInterrogateEchoesTheCurrentStatus(t *testing.T) {
+	f := startExecute(t, func(ctx context.Context, _ runHooks) int {
+		<-ctx.Done()
+		return 0
+	})
+	f.next(t)
+	want := svc.Status{State: svc.StartPending, CheckPoint: 7}
+	f.requests <- svc.ChangeRequest{Cmd: svc.Interrogate, CurrentStatus: want}
+	if got := f.next(t); got != want {
+		t.Fatalf("status after interrogate %+v, want %+v", got, want)
+	}
+	f.requests <- svc.ChangeRequest{Cmd: svc.Stop}
+	f.next(t)
+	f.finish(t)
+}
+
+// TestServiceReportsInvalidLogLevelAndKeepsExitCode runs the real startup
+// path with an invalid level from the environment. The service must report
+// one fixed Event Log message, leave guest.log unopened and return code 2
+// even when the Event Log write fails.
+func TestServiceReportsInvalidLogLevelAndKeepsExitCode(t *testing.T) {
+	const sentinel = "sentinel-level"
+	t.Setenv(envLogLevel, sentinel)
+	state := filepath.Join(t.TempDir(), "private-state")
+	var events []string
+	h := &serviceHandler{
+		args: []string{"--state-dir", state},
+		reportStartupError: func(message string) error {
+			events = append(events, message)
+			return errors.New("event log unavailable")
+		},
+	}
+	specific, code := h.Execute(nil, nil, make(chan svc.Status, 2))
+	if !specific || code != 2 || h.code != 2 {
+		t.Fatalf("service-specific = %t, code = %d, process exit = %d; want true, 2, 2", specific, code, h.code)
+	}
+	if len(events) != 1 || events[0] != invalidLogLevelMessage {
+		t.Fatalf("got events %q, want one %q", events, invalidLogLevelMessage)
+	}
+	if strings.Contains(events[0], sentinel) || strings.Contains(events[0], "private-state") {
+		t.Fatalf("event %q leaks a rejected value or path", events[0])
+	}
+	if _, err := os.Stat(state); !os.IsNotExist(err) {
+		t.Fatalf("the state directory was touched: %v", err)
+	}
+}
+
+// TestServiceLogsInvalidClockModeToGuestLog checks the clock error record
+// in the real guest.log and the preserved exit code.
+func TestServiceLogsInvalidClockModeToGuestLog(t *testing.T) {
+	const sentinel = "sentinel-clock"
+	t.Setenv(envClock, sentinel)
+	state := t.TempDir()
+	h := &serviceHandler{
+		args:               []string{"--state-dir", state, "--log-level", "error"},
+		reportStartupError: func(m string) error { t.Errorf("unexpected event: %s", m); return nil },
+	}
+	specific, code := h.Execute(nil, nil, make(chan svc.Status, 2))
+	if !specific || code != 2 {
+		t.Fatalf("service-specific = %t, code = %d; want true, 2", specific, code)
+	}
+	log := readFile(t, filepath.Join(state, logFile))
+	if strings.Count(log, invalidClockMessage) != 1 || strings.Contains(log, sentinel) || strings.Contains(log, state) {
+		t.Fatalf("unexpected guest.log %q", log)
+	}
+}
+
+// TestWindowsVolumeAPIFindsTheSystemVolume runs the real volume enumeration,
+// mount path query and drive type query, without a flush (a flush needs
+// administrator rights). The volume of the system directory is fixed and
+// mounted, so the enumeration reaches it and ends with io.EOF.
+func TestWindowsVolumeAPIFindsTheSystemVolume(t *testing.T) {
+	t.Parallel()
+	systemRoot := strings.ToUpper(os.Getenv("SystemDrive")) + `\`
+	api := windowsVolumeAPI{}
+	e := api.enumerate()
+	defer e.close()
+	found := false
+	for {
+		guidPath, err := e.next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("enumerate: %v", err)
+		}
+		if !strings.HasPrefix(guidPath, `\\?\Volume{`) || !strings.HasSuffix(guidPath, `\`) {
+			t.Fatalf("volume path %q is not a GUID path with a trailing backslash", guidPath)
+		}
+		paths, err := api.mountPaths(guidPath)
+		if err != nil {
+			t.Fatalf("mount paths of %s: %v", guidPath, err)
+		}
+		for _, p := range paths {
+			if strings.EqualFold(p, systemRoot) {
+				found = true
+				if got := api.driveType(p); got != driveTypeFixed {
+					t.Fatalf("drive type of %s = %d, want fixed", p, got)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no volume is mounted at %s", systemRoot)
 	}
 }

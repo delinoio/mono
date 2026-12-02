@@ -2492,3 +2492,20 @@ func TestEveryEventCaseIsKnown(t *testing.T) {
 		t.Fatalf("event cases %v, known %v", schema, known)
 	}
 }
+
+func TestAgentReadyResumeCapabilityRequiresObject(t *testing.T) {
+	t.Parallel()
+	for name, value := range map[string]any{"true": true, "string": "yes", "array": []any{}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			h.agent.resumeCapability = value
+			h.run()
+			h.waitIdle()
+			ready := h.events()[2].GetAgentReady()
+			if ready == nil || ready.GetAgentCapabilities().GetResumeSession() || !ready.GetAgentCapabilities().GetLoadSession() {
+				t.Fatalf("agent_ready = %v, want load_session without resume_session", ready)
+			}
+		})
+	}
+}

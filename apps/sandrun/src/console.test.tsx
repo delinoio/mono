@@ -84,6 +84,7 @@ import {
   type ListRunnerProfilesResponse,
   RunnerProfileService,
   type UpdateRunnerProfileRequest,
+  UpdateRunnerProfileRequestSchema,
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import {
   type ListRequestsRequest,
@@ -4445,6 +4446,84 @@ describe("runner profiles", () => {
     }
   });
 
+  test("refreshes cached Dev Sessions lists of the organization after renaming a profile", async () => {
+    const transport = createMockTransport();
+    const otherTransport = createMockTransport();
+    const organizationId = MOCK_IDS.acme;
+    // An infinite freshness window keeps every revisited list cached unless the
+    // rename invalidates it.
+    const queryClient = renderConsole(`/orgs/${organizationId}/dev-sessions`, {
+      transport,
+      staleTime: Infinity,
+    });
+    const showEnded = () =>
+      screen.getByRole("checkbox", { name: "Show ended dev sessions" });
+    const sessionRow = async (label: string) =>
+      within(await screen.findByRole("row", { name: new RegExp(label) }));
+    // A revisited list renders its cached rows until the refetch settles.
+    const profileCell = (label: string, profile: string) =>
+      waitFor(async () =>
+        expect(
+          (await sessionRow(label)).getByRole("cell", { name: profile }),
+        ).toBeTruthy(),
+      );
+
+    // Load the default list and the list that includes ended sessions.
+    await profileCell("msvc build", "windows-dev");
+    await click(showEnded());
+    await profileCell("compiler check", "windows-dev");
+    await click(showEnded());
+    await profileCell("msvc build", "windows-dev");
+
+    const schema = DevSessionService.method.listDevSessions;
+    const input = { pageSize: PAGE_SIZE, pageToken: "" };
+    const retainedData = {
+      pages: [create(schema.output)],
+      pageParams: [""],
+    };
+    const retainedKeys = [
+      createConnectQueryKey({
+        schema,
+        transport,
+        cardinality: "infinite",
+        input: { ...input, organizationId: MOCK_IDS.northwind },
+      }),
+      createConnectQueryKey({
+        schema,
+        transport: otherTransport,
+        cardinality: "infinite",
+        input: { ...input, organizationId },
+      }),
+    ];
+    for (const key of retainedKeys) queryClient.setQueryData(key, retainedData);
+
+    await click(screen.getByRole("link", { name: "Runner profiles" }));
+    const dialog = await editProfile("windows-dev");
+    await type(
+      within(dialog).getByRole("textbox", { name: "Name" }),
+      "windows-dev-renamed",
+    );
+    // The seeded profile is a legacy Windows profile: the API rejects any save
+    // that keeps the Windows guest, so move it to Linux with a Linux path.
+    await selectProfileOption(dialog, "Guest OS", "Linux");
+    await type(
+      within(dialog).getByRole("textbox", { name: "Workspace path" }),
+      "/work",
+    );
+    await click(within(dialog).getByRole("button", { name: "Save changes" }));
+    await screen.findByText(/^windows-dev-renamed · /);
+
+    for (const key of retainedKeys) {
+      expect(queryClient.getQueryData(key)).toBe(retainedData);
+      expect(queryClient.getQueryState(key)?.isInvalidated).toBe(false);
+    }
+    await click(screen.getByRole("link", { name: "Dev sessions" }));
+    await profileCell("msvc build", "windows-dev-renamed");
+    await click(showEnded());
+    await profileCell("compiler check", "windows-dev-renamed");
+    await profileCell("msvc build", "windows-dev-renamed");
+  });
+
   const missingIntegration =
     "You cannot save this profile because its agent integration is missing.";
 
@@ -4575,7 +4654,8 @@ describe("runner profiles", () => {
     const form = within(dialog);
     const save = form.getByRole("button", { name: "Save changes" });
     await waitFor(() => expect(pageTokens).toEqual(["", "1"]));
-    await selectProfileOption(dialog, "Guest OS", "Windows");
+    // An invalid name is the retained edit that validation rejects later.
+    await type(form.getByRole("textbox", { name: "Name" }), "Claude Renamed");
     expect(save).toHaveProperty("disabled", true);
     await submitProfileForm(dialog);
     expect(updates).toHaveLength(0);
@@ -4596,24 +4676,19 @@ describe("runner profiles", () => {
     await act(async () => continuations.release(continuations.active()[0]!.id));
     await waitFor(() => expect(save).toHaveProperty("disabled", false));
     expect(
-      form.getByRole("combobox", { name: "Guest OS" }).textContent,
-    ).toContain("Windows");
+      (form.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value,
+    ).toBe("Claude Renamed");
     await click(save);
-    expect(
-      form.getByText(
-        "The vendor of this integration does not run on this guest OS.",
-      ),
-    ).toBeTruthy();
+    expect(form.getByText(/^Use 1 to 40 lowercase letters/)).toBeTruthy();
     expect(updates).toHaveLength(0);
 
-    await selectProfileOption(dialog, "Guest OS", "Linux");
     await type(form.getByRole("textbox", { name: "Name" }), "claude-renamed");
     await click(save);
     await screen.findByText("claude-renamed · Agent session · Linux");
     expect(updates).toHaveLength(1);
   });
 
-  test.each(["claude-linux", "linux-build", "windows-dev"])(
+  test.each(["claude-linux", "linux-build"])(
     "saves %s while an unrelated integration page is pending",
     async (name) => {
       const { updates, pageTokens, continuations } =
@@ -4757,7 +4832,7 @@ describe("runner profiles", () => {
           form.getByRole("textbox", { name: "Name" }),
           "codex-verified-check",
         );
-        await selectProfileOption(dialog, "Guest OS", "Windows");
+        await selectProfileOption(dialog, "Guest OS", "macOS");
         await selectProfileOption(dialog, "Workload kind", "Agent session");
         await selectProfileOption(
           dialog,
@@ -4890,16 +4965,6 @@ describe("runner profiles", () => {
       await screen.findByRole("option", { name: "claude-team (Claude Code)" }),
     );
     await click(form.getByRole("combobox", { name: "Guest OS" }));
-    await click(await screen.findByRole("option", { name: "Windows" }));
-    await click(form.getByRole("button", { name: "Create profile" }));
-    expect(
-      await form.findByText(
-        "The vendor of this integration does not run on this guest OS.",
-      ),
-    ).toBeTruthy();
-    expect(createProfile).not.toHaveBeenCalled();
-
-    await click(form.getByRole("combobox", { name: "Guest OS" }));
     await click(await screen.findByRole("option", { name: "Linux" }));
     await click(form.getByRole("button", { name: "Create profile" }));
     expect(
@@ -4922,72 +4987,100 @@ describe("runner profiles", () => {
     ).toHaveProperty("disabled", true);
   }, 20_000);
 
-  test.each(["source", "guest-os"] as const)(
-    "blocks a Windows base image and submits after changing only the %s",
-    async (change) => {
-      const mock = createMockTransport();
-      const created: CreateRunnerProfileRequest[] = [];
-      renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
-        transport: {
-          ...mock,
-          async unary(method, signal, timeout, header, input, context) {
-            const request = create(method.input, input);
-            if (isMessage(request, CreateRunnerProfileRequestSchema)) {
-              created.push(request);
-            }
-            return mock.unary(method, signal, timeout, header, input, context);
-          },
+  test("offers only Linux and macOS and explains why Windows is missing", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`);
+    await click(
+      await screen.findByRole("button", { name: "Create runner profile" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Create a runner profile",
+    });
+    const form = within(dialog);
+    expect(
+      form.getByText(
+        "Windows is not available yet: Windows guests cannot use the outbound networking that SandRun requires.",
+      ),
+    ).toBeTruthy();
+    await click(form.getByRole("combobox", { name: "Guest OS" }));
+    expect(
+      screen
+        .getAllByRole("option", { name: /^(Linux|macOS|Windows)$/ })
+        .map((option) => option.textContent),
+    ).toEqual(["Linux", "macOS"]);
+  });
+
+  test("keeps a legacy Windows profile editable and deletable", async () => {
+    const mock = createMockTransport();
+    const updated: UpdateRunnerProfileRequest[] = [];
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+      transport: {
+        ...mock,
+        async unary(method, signal, timeout, header, input, context) {
+          const request = create(method.input, input);
+          if (isMessage(request, UpdateRunnerProfileRequestSchema)) {
+            updated.push(request);
+          }
+          return mock.unary(method, signal, timeout, header, input, context);
         },
-      });
-      await click(
-        await screen.findByRole("button", { name: "Create runner profile" }),
-      );
-      const dialog = await screen.findByRole("dialog", {
-        name: "Create a runner profile",
-      });
-      const form = within(dialog);
-      const windowsBaseImage =
-        "A Windows guest cannot use a base image. Select a template or choose a Linux or macOS guest.";
-      await type(form.getByRole("textbox", { name: "Name" }), "windows-base");
-      await selectProfileOption(dialog, "Guest OS", "Windows");
-      await click(form.getByRole("button", { name: "Create profile" }));
+      },
+    });
+    const row = (await screen.findByText(/^windows-dev · /)).closest("li")!;
+    expect(
+      within(row).getByText(
+        "Windows runner profiles are not supported yet, so this profile cannot run work. Edit it to use Linux or macOS, or delete it.",
+      ),
+    ).toBeTruthy();
+    await click(within(row).getByRole("button", { name: "Edit" }));
+    const dialog = screen.getByRole("dialog", { name: "Edit windows-dev" });
+    const form = within(dialog);
+    // The dialog does not offer Windows, so the saved guest OS shows no choice.
+    expect(
+      form.getByRole("combobox", { name: "Guest OS" }).textContent,
+    ).toContain("Select a guest OS");
 
-      expect(await form.findByText(windowsBaseImage)).toBeTruthy();
-      // The error belongs to the Source field, not to the Guest OS field.
-      expect(
-        form
-          .getByRole("combobox", { name: "Source" })
-          .closest(".dui-text-field")?.textContent,
-      ).toContain(windowsBaseImage);
-      expect(created).toHaveLength(0);
+    await click(form.getByRole("button", { name: "Save changes" }));
+    expect(
+      form.getByText(
+        "Windows runner profiles are not supported yet. Select Linux or macOS.",
+      ),
+    ).toBeTruthy();
+    expect(updated).toHaveLength(0);
 
-      if (change === "source") {
-        await selectProfileOption(dialog, "Source", "OwnSand template");
-        expect(form.queryByText(windowsBaseImage)).toBeNull();
-        await type(
-          form.getByRole("textbox", { name: "Template ID" }),
-          "0193a000-0000-7000-8000-0000000000ca",
-        );
-      } else {
-        await selectProfileOption(dialog, "Guest OS", "macOS");
-        expect(form.queryByText(windowsBaseImage)).toBeNull();
-      }
-      await click(form.getByRole("button", { name: "Create profile" }));
-      await waitFor(() => expect(created).toHaveLength(1));
-      expect(created[0]?.profile?.guestOs).toBe(
-        change === "source" ? GuestOs.WINDOWS : GuestOs.MACOS,
-      );
-      expect(created[0]?.profile?.source).toEqual(
-        change === "source"
-          ? {
-              case: "ownsandTemplateId",
-              value: "0193a000-0000-7000-8000-0000000000ca",
-            }
-          : { case: "baseImage", value: GuestOs.MACOS },
-      );
-    },
-    20_000,
-  );
+    await selectProfileOption(dialog, "Guest OS", "macOS");
+    await type(form.getByRole("textbox", { name: "Workspace path" }), "/work");
+    await click(form.getByRole("button", { name: "Save changes" }));
+    await screen.findByText(/^windows-dev · Dev session · macOS/);
+    expect(updated).toHaveLength(1);
+    expect(updated[0]?.profile?.guestOs).toBe(GuestOs.MACOS);
+    expect(updated[0]?.updateMask?.paths).toContain("guest_os");
+
+    const repaired = (await screen.findByText(/^windows-dev · /)).closest(
+      "li",
+    )!;
+    await click(within(repaired).getByRole("button", { name: "Delete" }));
+    await click(
+      within(
+        screen.getByRole("alertdialog", { name: "Delete windows-dev?" }),
+      ).getByRole("button", { name: "Delete profile" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText(/^windows-dev · /)).toBeNull(),
+    );
+  });
+
+  test("deletes a legacy Windows profile without editing it", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`);
+    const row = (await screen.findByText(/^windows-dev · /)).closest("li")!;
+    await click(within(row).getByRole("button", { name: "Delete" }));
+    await click(
+      within(
+        screen.getByRole("alertdialog", { name: "Delete windows-dev?" }),
+      ).getByRole("button", { name: "Delete profile" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText(/^windows-dev · /)).toBeNull(),
+    );
+  });
 
   test.each(["create", "edit"] as const)(
     "keeps the %s dialog open without sending a request for invalid resources",
@@ -5220,6 +5313,58 @@ describe("runner profiles", () => {
     expect(row.textContent).toContain("queue wait at most 300 ms");
   });
 
+  test("formats profile resource counts with the selected language", async () => {
+    const mock = createMockTransport();
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        const response = await mock.unary(method, ...args);
+        if (
+          method.name === RunnerProfileService.method.listRunnerProfiles.name
+        ) {
+          const message = response.message as ListRunnerProfilesResponse;
+          message.profiles = message.profiles.map((profile) =>
+            profile.runnerProfileId === MOCK_IDS.linuxProfile
+              ? {
+                  ...profile,
+                  warmCount: 1234,
+                  resources: {
+                    ...profile.resources!,
+                    vcpuCount: 1024,
+                    // Beyond Number.MAX_SAFE_INTEGER (9007199254740991).
+                    memoryMib: 9007199254740993n,
+                    diskGib: 4096n,
+                  },
+                }
+              : profile,
+          );
+        }
+        return response;
+      },
+    };
+    // loadInitialLanguage sets the document language. Later tests that type
+    // decimal values into number inputs expect the default one.
+    const documentLang = document.documentElement.lang;
+    const initial = await loadInitialLanguage(["de-DE"]);
+    try {
+      renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+        transport,
+        i18n: { initial, onState: () => {} },
+      });
+
+      const row = (
+        await screen.findByText("linux-build · GitHub-Job · Linux")
+      ).closest("li")!;
+      const summary = row.querySelector(".muted")!.textContent!;
+      expect(summary).toContain("1.024 vCPU");
+      expect(summary).toContain("9.007.199.254.740.993 MiB");
+      expect(summary).toContain("4.096 GiB");
+      expect(summary).toContain("1.234 vorgewärmt");
+    } finally {
+      document.documentElement.lang = documentLang;
+    }
+  });
+
   test("aborts a held runner profile continuation and restarts from the first page on refresh", async () => {
     const { transport, state } = completeListFixture(createMockTransport());
     const client = renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
@@ -5377,11 +5522,11 @@ describe("runner profiles", () => {
           await screen.findByRole("button", { name: "Create runner profile" }),
         );
       } else {
-        const row = (await screen.findByText(/^windows-dev ·/)).closest("li")!;
+        const row = (await screen.findByText(/^linux-build ·/)).closest("li")!;
         await click(within(row).getByRole("button", { name: "Edit" }));
       }
       const dialog = await screen.findByRole("dialog", {
-        name: creating ? "Create a runner profile" : "Edit windows-dev",
+        name: creating ? "Create a runner profile" : "Edit linux-build",
       });
       const form = within(dialog);
       if (creating) {
@@ -5389,8 +5534,8 @@ describe("runner profiles", () => {
           form.getByRole("textbox", { name: "Name" }),
           "template-check",
         );
-        await selectProfileOption(dialog, "Source", "OwnSand template");
       }
+      await selectProfileOption(dialog, "Source", "OwnSand template");
       const template = form.getByRole("textbox", { name: "Template ID" });
       const submit = form.getByRole("button", {
         name: creating ? "Create profile" : "Save changes",
@@ -5410,8 +5555,7 @@ describe("runner profiles", () => {
         expect(saves).toHaveLength(0);
       }
 
-      // The saved template of the edited profile is ...c9, so use a different
-      // ID; the request carries the canonical lowercase form.
+      // The request carries the canonical lowercase form.
       const valid = "0193A000-0000-7000-8000-0000000000CA";
       await type(template, ` ${valid} `);
       await click(submit);
@@ -5543,7 +5687,7 @@ describe("runner profiles", () => {
 
     const label = await screen.findByLabelText("runs-on label of linux-build");
     const row = within(label.closest("li")!);
-    expect(row.getByText(/2 vCPU · 4096 MiB · 32 GiB/)).toBeTruthy();
+    expect(row.getByText(/2 vCPU · 4,096 MiB · 32 GiB/)).toBeTruthy();
     await click(row.getByRole("button", { name: "Edit" }));
     const dialog = await screen.findByRole("dialog", {
       name: "Edit linux-build",
@@ -5733,7 +5877,7 @@ describe("runner profiles", () => {
   });
 
   test.each(["entered", "legacy"] as const)(
-    "replaces a %s reserved Windows workspace path in one edit",
+    "replaces a %s reserved Windows workspace path while moving the profile off Windows",
     async (origin) => {
       const invalid = "C:\\work\\nUl.tar.gz";
       const mock = createMockTransport({
@@ -5780,16 +5924,25 @@ describe("runner profiles", () => {
       expect(screen.getByRole("dialog")).toBe(dialog);
       expect(updates).toHaveLength(0);
 
-      const valid = "C:\\work\\console.txt";
-      await type(path, valid);
+      // The saved guest is Windows, which the API rejects, so the edit also
+      // moves the profile to a supported guest with a path of that guest.
+      expect(
+        form.getByText(
+          "Windows runner profiles are not supported yet. Select Linux or macOS.",
+        ),
+      ).toBeTruthy();
+      await selectProfileOption(dialog, "Guest OS", "macOS");
+      await type(path, "/work");
       await click(save);
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       expect(updates).toHaveLength(1);
       expect(updates[0]).toMatchObject({
         ...target,
-        profile: { workspacePath: valid },
-        updateMask: { paths: ["workspace_path"] },
+        profile: { guestOs: GuestOs.MACOS, workspacePath: "/work" },
       });
+      expect(updates[0]?.updateMask?.paths).toEqual(
+        expect.arrayContaining(["guest_os", "workspace_path"]),
+      );
     },
   );
 });
@@ -7000,6 +7153,68 @@ describe("work", () => {
       name: "Requests",
     });
     expect(requestIds(updatedTable)).toEqual([...active, MOCK_IDS.endedJob]);
+  });
+
+  test("reflects the selected state in Show ended requests", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/requests`);
+    await screen.findByRole("table", { name: "Requests" });
+    const showEnded = () =>
+      screen.getByRole<HTMLInputElement>("checkbox", {
+        name: "Show ended requests",
+      });
+    const requestIds = async () =>
+      within(await screen.findByRole("table", { name: "Requests" }))
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => row.querySelector("code")?.title);
+    const chooseState = async (name: string) => {
+      await click(screen.getByRole("combobox", { name: "State" }));
+      await click(await screen.findByRole("option", { name }));
+    };
+    const expectHistory = (checked: boolean, disabled: boolean) =>
+      waitFor(() => {
+        expect(showEnded().getAttribute("aria-checked")).toBe(String(checked));
+        expect(
+          showEnded().disabled || showEnded().ariaDisabled === "true",
+        ).toBe(disabled);
+      });
+
+    expect(showEnded().getAttribute("aria-checked")).toBe("false");
+
+    // An ended state is checked and disabled; All states restores the
+    // unchecked preference.
+    await chooseState("Ended");
+    await expectHistory(true, true);
+    await waitFor(async () =>
+      expect(await requestIds()).toEqual([MOCK_IDS.endedJob]),
+    );
+    await chooseState("All states");
+    await expectHistory(false, false);
+    await waitFor(async () =>
+      expect(await requestIds()).not.toContain(MOCK_IDS.endedJob),
+    );
+
+    // An active state is unchecked and disabled; All states restores the
+    // checked preference.
+    await click(showEnded());
+    await expectHistory(true, false);
+    await chooseState("Running");
+    await expectHistory(false, true);
+    await waitFor(async () =>
+      expect(await requestIds()).toEqual([MOCK_IDS.runningJob]),
+    );
+    await chooseState("All states");
+    await expectHistory(true, false);
+    await waitFor(async () =>
+      expect(await requestIds()).toEqual(
+        expect.arrayContaining([MOCK_IDS.runningJob, MOCK_IDS.endedJob]),
+      ),
+    );
+
+    // A terminal state without rows still shows the checked, disabled box.
+    await chooseState("Failed");
+    await expectHistory(true, true);
+    expect(await screen.findByText("No requests match")).toBeTruthy();
   });
 
   test("pages active requests before ended requests in descending end time", async () => {
@@ -9126,6 +9341,36 @@ describe("failed query refreshes", () => {
     await click(screen.getByRole("button", { name: "Try again" }));
     expect(fixture.pageTokens).toEqual(["", "50", ""]);
     expect(await screen.findByText(seededKey)).toBeTruthy();
+  });
+
+  test("restarts the audit list from the first page after an invalid page token", async () => {
+    const mock = createMockTransport();
+    const { events } = await createClient(AuditService, mock).listAuditEvents({
+      organizationId: MOCK_IDS.acme,
+    });
+    const nextPage = events.at(-1)!.auditEventId;
+    const fixture = queryFixture("ListAuditEvents", nextPage, mock);
+    renderConsole(`/orgs/${MOCK_IDS.acme}/audit`, fixture);
+    const table = await screen.findByRole("table", { name: "Audit events" });
+
+    fixture.fail(
+      new ConnectError("invalid page token", Code.InvalidArgument),
+      true,
+    );
+    await click(screen.getByRole("button", { name: "Show more" }));
+
+    await screen.findByRole("button", { name: "Start over" });
+    // The same token can never succeed, so no plain retry is offered.
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.getByRole("table", { name: "Audit events" })).toBe(table);
+
+    fixture.fail(undefined);
+    await click(screen.getByRole("button", { name: "Start over" }));
+
+    expect(fixture.pageTokens).toEqual(["", nextPage, ""]);
+    expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
+    await click(await screen.findByRole("button", { name: "Show more" }));
+    expect(fixture.pageTokens).toEqual(["", nextPage, "", nextPage]);
   });
 });
 

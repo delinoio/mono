@@ -95,7 +95,7 @@
   "billingAccounts.empty.title": "請求先アカウントはまだありません",
   "billingAccounts.empty.description": "Delino のサービス料金を支払うには、請求先アカウントを作成するか、請求先アカウントのオーナーからの招待を承諾してください。",
   "createAccount.title": "請求先アカウントを作成",
-  "createAccount.description": "作成すると、あなたがオーナーになります。利用するには、月額10ドルのサブスクリプションを開始してください。",
+  "createAccount.description": "作成すると、あなたがオーナーになります。利用するには、月額{price}のサブスクリプションを開始してください。",
   "createAccount.submit": "作成",
   "createAccount.name": "名前",
   "createAccount.namePlaceholder": "例：Acme Robotics",

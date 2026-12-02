@@ -165,6 +165,41 @@ describe("createPaddleCheckout", () => {
     ]);
   });
 
+  test("reads the locale function when the SDK opens the overlay", async () => {
+    const checkout = newCheckout();
+    let language = "en";
+    const opening = checkout.open(
+      "txn_1",
+      () => {},
+      undefined,
+      () => language,
+    );
+    const script = await insertedScript(0);
+    // The user switches the language while Paddle.js still loads.
+    language = "ko";
+    installPaddleGlobal();
+    script.dispatchEvent(new Event("load"));
+    await opening;
+    expect(paddle.opened).toEqual([
+      { transactionId: "txn_1", settings: { locale: "ko" } },
+    ]);
+  });
+
+  test("omits the locale when the locale function returns undefined", async () => {
+    const checkout = newCheckout();
+    const opening = checkout.open(
+      "txn_1",
+      () => {},
+      undefined,
+      () => undefined,
+    );
+    const script = await insertedScript(0);
+    installPaddleGlobal();
+    script.dispatchEvent(new Event("load"));
+    await opening;
+    expect(paddle.opened).toEqual([{ transactionId: "txn_1" }]);
+  });
+
   test("fails and retries the load when the script defines no Paddle global", async () => {
     const checkout = newCheckout();
     for (const previous of [0, 1]) {

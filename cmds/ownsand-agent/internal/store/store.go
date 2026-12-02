@@ -32,7 +32,9 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/delinoio/mono/internal/atomicfile"
 	"github.com/delinoio/mono/internal/fsutil"
 )
 
@@ -42,6 +44,12 @@ import (
 // read-only directory inside the tree no longer fails it. Production code
 // never assigns it.
 var removeAll = fsutil.RemoveAll
+
+// replaceSnapshotFile promotes a staged snapshot record. It is a variable only
+// so that tests can inject a rename failure through SetReplaceFileForTest.
+var replaceSnapshotFile = func(ctx context.Context, oldPath, newPath string) error {
+	return atomicfile.ReplaceContext(ctx, oldPath, newPath, replaceRetryTimeout)
+}
 
 // removeFile deletes one file for the Store. It is a seam so that a test can
 // inject a removal failure for an abandoned transfer archive.
@@ -152,35 +160,19 @@ func (s *Store) Path(elem ...string) string {
 	return filepath.Join(append([]string{s.dir}, elem...)...)
 }
 
+// replaceRetryTimeout bounds the Windows rename retry of an atomic write and of
+// PublishSnapshot while another program holds the destination open.
+const replaceRetryTimeout = time.Second
+
 // WriteFileAtomic replaces path with data: it writes a temporary file in the
 // same directory, syncs it and renames it into place. On Windows the rename
-// retries for a short time while a reader holds the destination open.
+// retries for up to one second while a reader holds the destination open.
 func WriteFileAtomic(path string, data []byte, perm fs.FileMode) error {
-	return writeFileAtomic(path, data, perm, replaceFile)
-}
-
-func writeFileAtomic(path string, data []byte, perm fs.FileMode, replace func(string, string) error) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(perm); err != nil && !errors.Is(err, errors.ErrUnsupported) {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return replace(tmp.Name(), path)
+	return atomicfile.WriteFile(path, data, atomicfile.Options{
+		Perm:                perm,
+		Sync:                true,
+		ReplaceRetryTimeout: replaceRetryTimeout,
+	})
 }
 
 func (s *Store) writeJSON(path string, v any) error {
@@ -494,12 +486,14 @@ func (s *Store) writeSnapshotRecord(id, name string, v any) error {
 
 // PublishSnapshot installs the staged snapshot record under the loader's name.
 // The caller serializes publication with the decision to discard the snapshot.
-func (s *Store) PublishSnapshot(id string) error {
+// A context that ends before the record is promoted, including during the
+// Windows retry wait, returns the context error and leaves the record staged.
+func (s *Store) PublishSnapshot(ctx context.Context, id string) error {
 	dir, err := s.SnapshotDir(id)
 	if err != nil {
 		return err
 	}
-	return replaceFile(filepath.Join(dir, stagedSnapshot), filepath.Join(dir, snapshotRecord))
+	return replaceSnapshotFile(ctx, filepath.Join(dir, stagedSnapshot), filepath.Join(dir, snapshotRecord))
 }
 
 // DeleteSnapshot deletes a snapshot with its content.
@@ -512,7 +506,7 @@ func (s *Store) DeleteSnapshot(id string) error {
 }
 
 // transferArchivePattern matches the temporary archives that snapxfer creates
-// in snapshots/ with os.CreateTemp: ".export-<id>-<digits>.tar" and
+// in snapshots/ with CreateTemp: ".export-<id>-<digits>.tar" and
 // ".import-<id>-<digits>.tar". Keep it in step with the prefixes in snapxfer.
 var transferArchivePattern = regexp.MustCompile(`^\.(export|import)-.+-[0-9]+\.tar$`)
 

@@ -602,6 +602,9 @@ export function createMockTransport(): Transport {
   const sandboxListDeviceCalls = `${sandboxListHoldKey}-devices`;
   let heldSandboxList = false;
   const creates: { request: string; sandboxId: string }[] = [];
+  // Counts every dispatched CreateSandbox call, including ones the mock
+  // rejects, so tests can prove that client validation sent no request.
+  let createAttempts = 0;
   const snapshotCollision =
     sessionStorage.getItem(SNAPSHOT_COLLISION_FIXTURE) === "true";
   // Seed enough rows to split the selected list across two pages.
@@ -1435,6 +1438,11 @@ export function createMockTransport(): Transport {
         );
       }
       if (createResponse !== null && method.name === "CreateSandbox") {
+        createAttempts += 1;
+        sessionStorage.setItem(
+          "ownsand-e2e-create-attempts",
+          String(createAttempts),
+        );
         const response = await base.unary(
           method,
           signal,
@@ -1459,9 +1467,14 @@ export function createMockTransport(): Transport {
         sessionStorage.setItem("ownsand-e2e-creates", JSON.stringify(creates));
         if (
           (createResponse === "lost" && creates.length === 1) ||
-          (createResponse === "lost-twice" && creates.length <= 2)
+          (createResponse === "lost-twice" && creates.length <= 2) ||
+          (createResponse === "lost-unauthenticated" && creates.length === 1)
         ) {
           throw new ConnectError("Response lost", Code.Unavailable);
+        }
+        if (createResponse === "lost-unauthenticated" && creates.length === 2) {
+          // The session ended before the replay.
+          throw new ConnectError("Session expired", Code.Unauthenticated);
         }
         if (creates.length > 1 || createResponse === "valid") return response;
         if (createResponse === "held" || createResponse === "held-valid") {

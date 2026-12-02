@@ -29,6 +29,12 @@ export function usd(whole: bigint): bigint {
   return whole * MICROS_PER_USD;
 }
 
+/**
+ * The monthly subscription price in micro-USD when the server does not send
+ * one. The overview tab and the create-account dialog both show it.
+ */
+export const DEFAULT_SUBSCRIPTION_PRICE_USD_MICROS = usd(10n);
+
 /** Why a typed amount was rejected. */
 export enum AmountError {
   Empty = "empty",

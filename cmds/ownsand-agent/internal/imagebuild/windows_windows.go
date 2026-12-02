@@ -15,6 +15,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestsync"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime/hcsrt"
@@ -36,7 +37,8 @@ const (
 	provisionTimeout    = 5 * time.Minute
 )
 
-// provisionCommands run through the guest helper once setup finished.
+// provisionCommands run through the guest helper once it answers. The setup
+// files are not among them: cleanupSetupFiles confirms their removal.
 // Sandboxes have no network, so Windows Update only wastes the guest's
 // CPU; a sandbox must not sleep or hibernate while it runs.
 var provisionCommands = [][]string{
@@ -44,9 +46,6 @@ var provisionCommands = [][]string{
 	{`C:\Windows\System32\powercfg.exe`, "/hibernate", "off"},
 	{`C:\Windows\System32\powercfg.exe`, "/change", "standby-timeout-ac", "0"},
 	{`C:\Windows\System32\powercfg.exe`, "/change", "monitor-timeout-ac", "0"},
-	// SetupComplete.cmd deleted the answer file; this repeats it in case
-	// Setup kept a copy.
-	{`C:\Windows\System32\cmd.exe`, "/c", `del /f /q C:\Windows\Panther\unattend.xml C:\Windows\Panther\Unattend\unattend.xml 2>nul & exit /b 0`},
 }
 
 // shutdownCommand shuts the guest down at once; the build then waits for
@@ -62,8 +61,8 @@ func windowsBuilder() (imageBuilder, error) { return buildWindows, nil }
 // selected image of the ISO to a new VHDX offline (no Windows Setup boot
 // from the ISO, which waits for a key press on Hyper-V UEFI), adds the
 // boot files, the answer file and the guest helper, boots the disk once
-// until setup finished and the guest helper answers, provisions and shuts
-// the guest down, and installs the image directory.
+// until setup finished and the guest helper answers, provisions, confirms the
+// removal of the setup files and shuts the guest down, and installs the image directory.
 func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 	logger := opts.Logger.With("guest_os", ownsandv1.GuestOs_GUEST_OS_WINDOWS.String())
 	start := time.Now()
@@ -161,8 +160,7 @@ func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 	if err != nil {
 		return fmt.Errorf("imagebuild: generate the Windows build VM ID: %w", err)
 	}
-	logger.Info("booting the image once; Windows Setup finishes the specialize and OOBE passes")
-	vm, err := hcsrt.StartBuildVM(hcsrt.BuildVMOptions{ID: "ownsand-image-build-windows-" + id, Disk: disk, Dir: build, VCPUs: cpus, MemoryMiB: memory, Logger: logger})
+	vm, err := startFirstBootVM(ctx, logger, hcsrt.BuildVMOptions{ID: "ownsand-image-build-windows-" + id, Disk: disk, Dir: build, VCPUs: cpus, MemoryMiB: memory, Logger: logger}, hcsrt.StartBuildVM)
 	if err != nil {
 		return err
 	}
@@ -178,6 +176,15 @@ func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 		if err := runGuest(ctx, vm, c); err != nil {
 			return err
 		}
+	}
+	// The helper answers before SetupComplete.cmd ends. Confirm that the setup
+	// script and both answer files are gone before the shutdown; an
+	// unconfirmed cleanup stops the build before it writes metadata.
+	runInGuest := func(ctx context.Context, command []string) (int64, error) {
+		return runGuestCode(ctx, vm, command)
+	}
+	if err := cleanupSetupFiles(ctx, logger, runInGuest, windowsSetupCleanupTargets, provisionTimeout, setupCleanupPoll); err != nil {
+		return err
 	}
 	logger.Info("shutting the guest down")
 	code, execErr := runGuestCode(ctx, vm, shutdownCommand)
@@ -216,6 +223,23 @@ func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 		"apply_ms", applied.Sub(start).Milliseconds(), "first_boot_ms", ready.Sub(applied).Milliseconds(),
 		"total_ms", time.Since(start).Milliseconds())
 	return nil
+}
+
+// buildVMStarter creates and starts the first-boot VM: hcsrt.StartBuildVM in
+// production and a fake in tests, which cannot create a Hyper-V compute system.
+type buildVMStarter func(hcsrt.BuildVMOptions) (*hcsrt.BuildVM, error)
+
+// startFirstBootVM boots the applied image once. It returns the build
+// context's error before it calls start: a canceled build must not create a
+// host VM that the caller then has to tear down. Once start has begun, the
+// caller's deferred Close releases the VM.
+func startFirstBootVM(ctx context.Context, logger *slog.Logger, opts hcsrt.BuildVMOptions, start buildVMStarter) (*hcsrt.BuildVM, error) {
+	if err := ctx.Err(); err != nil {
+		logger.Info("the build was canceled; skipping the first boot", "error", err)
+		return nil, err
+	}
+	logger.Info("booting the image once; Windows Setup finishes the specialize and OOBE passes")
+	return start(opts)
 }
 
 // applyImage attaches the new disk, partitions it, applies the image,
@@ -413,12 +437,37 @@ func runGuest(ctx context.Context, vm *hcsrt.BuildVM, command []string) error {
 	return nil
 }
 
+// errProvisionTimer is the cause of the per-command timer of runGuestCode.
+// It tells the command's own expiry apart from an earlier build deadline.
+var errProvisionTimer = errors.New("guest command timer expired")
+
+// guestRunner runs one command in the guest; guestsync.Run in production and
+// a fake in tests.
+type guestRunner func(ctx context.Context, sandboxID string, dial guestclient.Dialer, command []string) (int64, error)
+
 func runGuestCode(ctx context.Context, vm *hcsrt.BuildVM, command []string) (int64, error) {
-	ctx, cancel := context.WithTimeout(ctx, provisionTimeout)
+	return runGuestCodeWith(ctx, guestsync.Run, vm.Dial, command)
+}
+
+// runGuestCodeWith bounds one guest command by provisionTimeout. A deadline
+// error keeps its chain (errors.Is(err, context.DeadlineExceeded) holds) and
+// gains a diagnostic that names the timer that expired.
+func runGuestCodeWith(ctx context.Context, run guestRunner, dial guestclient.Dialer, command []string) (int64, error) {
+	child, cancel := context.WithTimeoutCause(ctx, provisionTimeout, errProvisionTimer)
 	defer cancel()
-	code, err := guestsync.Run(ctx, buildGuestFrameID, vm.Dial, command)
-	if err != nil && errors.Is(err, context.DeadlineExceeded) {
-		return 0, fmt.Errorf("no result within %v", provisionTimeout)
+	code, err := run(child, buildGuestFrameID, dial, command)
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		return code, err
 	}
-	return code, err
+	var dialErr *guestclient.DialError
+	switch {
+	case errors.As(err, &dialErr):
+		// The dial has its own limit; its diagnostic already says so.
+		return 0, err
+	case errors.Is(context.Cause(child), errProvisionTimer):
+		return 0, fmt.Errorf("no result within %v: %w", provisionTimeout, err)
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return 0, fmt.Errorf("build deadline expired while waiting for the guest result: %w", err)
+	}
+	return 0, err
 }

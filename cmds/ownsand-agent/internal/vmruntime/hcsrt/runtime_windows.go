@@ -26,6 +26,7 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/netpolicy"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/netstack"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmacl"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -65,6 +66,9 @@ type Runtime struct {
 	// dialConsole replaces the dial of the COM1 pipe in tests, so they need no
 	// Hyper-V VM. It is nil in production, which dials the named pipe.
 	dialConsole consoleDialer
+	// flushGuestFn replaces flushGuest in tests, so they need no guest. It is
+	// nil in production.
+	flushGuestFn func(ctx context.Context, v *vm) error
 }
 
 var _ vmruntime.Runtime = (*Runtime)(nil)
@@ -107,13 +111,17 @@ func hyperVCheck(isElevated func() bool) (bool, string) {
 	return true, fmt.Sprintf("the Host Compute Service is reachable (%d compute systems of %s)", len(systems), Owner)
 }
 
+// processElevated reports whether the agent process is elevated. Tests replace
+// it so Capabilities runs without an Administrator token.
+var processElevated = windows.GetCurrentProcessToken().IsElevated
+
 // Capabilities runs the hypervisor checks.
-func (r *Runtime) Capabilities(context.Context) vmruntime.Capabilities {
+func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 	var caps vmruntime.Capabilities
 	check := func(id string, passed bool, detail string) {
 		caps.Checks = append(caps.Checks, &ownsandv1.HypervisorCheck{CheckId: id, Passed: passed, Detail: detail})
 	}
-	hv, detail := hyperVCheck(windows.GetCurrentProcessToken().IsElevated)
+	hv, detail := hyperVCheck(processElevated)
 	check(checkHyperV, hv, detail)
 	image := fileExists(r.opts.Kernel) && fileExists(r.opts.Rootfs)
 	if image {
@@ -121,8 +129,9 @@ func (r *Runtime) Capabilities(context.Context) vmruntime.Capabilities {
 	} else {
 		check(checkImage, false, "kernel or root file system is missing")
 	}
-	winImage, winDetail := r.windowsImageCheck()
-	check(checkWindowsImage, winImage, winDetail)
+	win := r.windowsImageCheck(ctx)
+	winImage := win.state == images.ProbePresent
+	check(checkWindowsImage, winImage, win.detail)
 	check(checkNetwork, true, "OUTBOUND Linux sandboxes use the agent's userspace network stack through a Hyper-V socket tunnel; Windows sandboxes run with network mode NONE only")
 	if hv {
 		caps.GuestOSes = []ownsandv1.GuestOs{ownsandv1.GuestOs_GUEST_OS_LINUX, ownsandv1.GuestOs_GUEST_OS_WINDOWS}
@@ -131,6 +140,12 @@ func (r *Runtime) Capabilities(context.Context) vmruntime.Capabilities {
 		}
 		if winImage {
 			caps.BaseImages = append(caps.BaseImages, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS)
+		}
+		if win.state == images.ProbeDeferred {
+			// Not a missing image: the caller keeps its last sample.
+			caps.Deferred = append(caps.Deferred, vmruntime.DeferredBaseImage{
+				BaseImage: ownsandv1.BaseImage_BASE_IMAGE_WINDOWS, CheckID: checkWindowsImage, Cause: win.cause,
+			})
 		}
 	}
 	return caps
@@ -235,11 +250,14 @@ func copyFileWithProgress(ctx context.Context, src, dst string, progress func(*i
 		return err
 	}
 	_ = os.Remove(dst)
-	s, err := windows.UTF16PtrFromString(src)
+	// CopyFileExW calls made directly do not get the extended-length paths
+	// that os uses, so a long state path needs the prefix without Win32
+	// long-path opt-in. Errors still name the original src.
+	s, err := windows.UTF16PtrFromString(store.Win32StatePath(src))
 	if err != nil {
 		return err
 	}
-	d, err := windows.UTF16PtrFromString(dst)
+	d, err := windows.UTF16PtrFromString(store.Win32StatePath(dst))
 	if err != nil {
 		return err
 	}
@@ -474,7 +492,10 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 	if windowsGuest {
 		// The guest has no time synchronization with the host and its RTC
 		// need not hold UTC, so the clock is set at every boot.
-		r.setGuestClock(ctx, v)
+		if err := syncGuestClock(ctx, v, r.setGuestClock); err != nil {
+			cleanup()
+			return nil, err
+		}
 	}
 	if spec.NetworkMode == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
 		if err := r.attachNetwork(ctx, v); err != nil {
@@ -678,7 +699,15 @@ func (v *vm) system() (*system, error) {
 // Pause flushes the guest page cache and then stops the vCPUs and keeps the
 // memory. The flush makes a later disk copy of the paused VM hold every
 // write completed before the pause.
+//
+// Pause starts no native call once ctx has ended: the check runs before the
+// flush and again after it, because the flush can return late (or fail) when
+// the command was canceled while it ran. A flush failure with a live ctx only
+// logs, so the pause still happens.
 func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	v, err := r.lookup(m.SandboxID())
 	if err != nil {
 		return err
@@ -687,8 +716,15 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	if err != nil {
 		return err
 	}
-	if err := r.flushGuest(ctx, v); err != nil {
+	flush := r.flushGuest
+	if r.flushGuestFn != nil {
+		flush = r.flushGuestFn
+	}
+	if err := flush(ctx, v); err != nil {
 		r.logger.Warn("guest sync before pause failed", "sandbox_id", v.id, "error", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if err := sys.pause(); err != nil {
 		return err
@@ -700,8 +736,11 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	return nil
 }
 
-// Resume continues the vCPUs.
-func (r *Runtime) Resume(_ context.Context, m vmruntime.VM) error {
+// Resume continues the vCPUs. It starts no native call once ctx has ended.
+func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	v, err := r.lookup(m.SandboxID())
 	if err != nil {
 		return err
@@ -737,10 +776,34 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (vmr
 	// A paused VM was flushed by its Pause; Pause flushes a running one. A
 	// failed resume after a completed capture fails the snapshot, so no READY
 	// record is saved for a VM that stays paused.
-	return vmruntime.SnapshotWithPause(r.logger, v.id, wasPaused,
+	info, err := vmruntime.SnapshotWithPause(r.logger, v.id, wasPaused,
 		func() error { return r.Pause(ctx, m) },
 		func() error { return r.Resume(context.Background(), m) },
 		func() (vmruntime.SnapshotInfo, error) { return r.captureDisk(ctx, v, dir) })
+	// The helper reports PAUSED for any failed resume. A VM whose exit is
+	// already confirmed is not paused, and the manager must not record it as
+	// paused: the exit watcher finalizes the sandbox with its real end reason.
+	if err != nil && info.SourceState == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED && v.exitConfirmed() {
+		r.logger.Info("snapshot source exited during the snapshot; not reporting it as paused", "sandbox_id", v.id)
+		info.SourceState = ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED
+	}
+	return info, err
+}
+
+// exitConfirmed reports without blocking whether the exit of the compute
+// system is confirmed. It checks the native exit signal of the system as well
+// as the VM's own exit channel, because the runtime watcher forwards the
+// native signal to the channel asynchronously.
+func (v *vm) exitConfirmed() bool {
+	select {
+	case <-v.exited:
+		return true
+	default:
+	}
+	v.mu.Lock()
+	sys := v.sys
+	v.mu.Unlock()
+	return sys != nil && sys.exitConfirmed()
 }
 
 // captureDisk copies the disk of the paused VM v into dir. The copy ends

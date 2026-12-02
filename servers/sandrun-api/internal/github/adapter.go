@@ -40,6 +40,7 @@ type Adapter struct {
 var (
 	_ work.Adapter             = (*Adapter)(nil)
 	_ work.RegistrationRemover = (*Adapter)(nil)
+	_ work.DispatchChecker     = (*Adapter)(nil)
 	_ work.WarmPooler          = (*Adapter)(nil)
 	_ work.WarmReclaimer       = (*Adapter)(nil)
 	_ work.RequestDecorator    = (*Adapter)(nil)
@@ -445,6 +446,14 @@ func (a *Adapter) RemoveRegistration(ctx context.Context, r *work.Runner) error 
 	return err
 }
 
+// CheckDispatch holds queued requests back while the GitHub App is not
+// configured: Prepare and Start fail without the App, so a runner created
+// for a request would only fail and be replaced on every pass. The
+// requests stay queued and still end at their maximum queue wait.
+func (a *Adapter) CheckDispatch(_ context.Context, _ *work.Request) (bool, error) {
+	return a.l.Configured(), nil
+}
+
 // WarmPools returns the ACTIVE installations of the organization, the
 // runner pools of the warm runners of its GITHUB_JOB profiles.
 func (a *Adapter) WarmPools(ctx context.Context, orgID string) ([]string, error) {
@@ -456,16 +465,34 @@ func (a *Adapter) WarmPools(ctx context.Context, orgID string) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (string, error) {
 		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
+		if err := row.Scan(&id); err != nil {
+			return "", err
 		}
-		out = append(out, strconv.FormatInt(id, 10))
+		return strconv.FormatInt(id, 10), nil
+	})
+}
+
+// LockWarmPool share-locks the ACTIVE installation of a pool in the warm
+// reservation transaction. Unlink and suspension lock the row exclusively
+// and retire the idle runners in their own transaction, so a reservation
+// that this lock admits commits before that clean-up and is retired by it.
+// The lock follows the order of a workflow_job delivery: organization, then
+// installation, then profile.
+func (a *Adapter) LockWarmPool(ctx context.Context, tx pgx.Tx, orgID, pool string) (bool, error) {
+	id, err := strconv.ParseInt(pool, 10, 64)
+	if err != nil {
+		return false, nil
 	}
-	return out, rows.Err()
+	var locked int64
+	err = tx.QueryRow(ctx, `SELECT github_installation_id FROM github_installations
+		WHERE organization_id = $1 AND github_installation_id = $2 AND state = $3 FOR SHARE`,
+		orgID, id, int16(sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_ACTIVE)).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // ReclaimWarm deletes a warm runner of a pool for the capacity of a request

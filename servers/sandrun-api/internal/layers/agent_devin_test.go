@@ -1188,6 +1188,81 @@ func TestDevinWatchReconnect(t *testing.T) {
 	}
 }
 
+// TestDevinWatchRotationBoundsHeldAdmission holds the claim call of a pending
+// event until the scheduled rotation deadline. The next list must start at the
+// deadline instead of waiting for the admission, and the interrupted admission
+// must be recovered from its stored marker exactly once.
+func TestDevinWatchRotationBoundsHeldAdmission(t *testing.T) {
+	t.Parallel()
+	const (
+		refresh = 1500 * time.Millisecond
+		slack   = 1 * time.Second
+	)
+	fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+	lists := make(chan time.Time, 32)
+	watches := make(chan time.Time, 32)
+	heldClaims := make(chan struct{}, 32)
+	released := make(chan struct{})
+	var hold atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query()
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/opbeta/outposts/devins" && query.Get("phase") == "pending":
+			lists <- time.Now()
+		case r.Method == http.MethodGet && r.URL.Path == "/opbeta/outposts/devins" && query.Get("watch") == "true":
+			watches <- time.Now()
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/claim") && hold.CompareAndSwap(true, false):
+			// Hold the admission until the rotation cancels the handler's context.
+			heldClaims <- struct{}{}
+			select {
+			case <-r.Context().Done():
+			case <-released:
+			}
+			return
+		}
+		fake.Server.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	timing := fastAgentTiming()
+	opts := layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: server.URL, WatchRefreshInterval: refresh}}
+	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake, opts)
+	w.full()
+	receiveDevinWatchObservation(t, lists, "initial list")
+	opened := receiveDevinWatchObservation(t, watches, "first watch")
+	eventually(t, "healthy stream", func() bool { return fake.Streams() == 1 })
+
+	heldAt := time.Now()
+	hold.Store(true)
+	t.Cleanup(func() {
+		select {
+		case <-released:
+		default:
+			close(released)
+		}
+	})
+	fake.AddSession("ses-held", false)
+	fake.Announce("ses-held")
+	receiveDevinWatchObservation(t, heldClaims, "held claim call")
+	rotated := receiveDevinWatchObservation(t, lists, "relist at rotation")
+	close(released)
+	if elapsed := rotated.Sub(opened); elapsed < refresh-100*time.Millisecond || elapsed > refresh+slack {
+		t.Fatalf("relist %s after the watch opened, want about %s", elapsed, refresh)
+	}
+	t.Logf("relist %s after the watch opened, %s after the held event", rotated.Sub(opened), rotated.Sub(heldAt))
+	w.requestBySource(t, "ses-held")
+	if claims := fake.Claims("ses-held"); claims != 1 {
+		t.Fatalf("ses-held has %d claims, want one", claims)
+	}
+	w.env.Stop()
+	rows, err := w.env.DB.Pool.Query(t.Context(), "SELECT source_key FROM requests WHERE organization_id = $1 ORDER BY source_key", w.org.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := pgx.CollectRows(rows, pgx.RowTo[string]); err != nil || !slices.Equal(got, []string{"ses-held"}) {
+		t.Fatalf("persisted request keys = %q, want one ses-held, error %v", got, err)
+	}
+}
+
 type devinReconnectRoundTrip func(*http.Request) (*http.Response, error)
 
 func (rt devinReconnectRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) {

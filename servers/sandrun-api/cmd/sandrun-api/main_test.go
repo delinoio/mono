@@ -135,6 +135,52 @@ func TestCanceledStartup(t *testing.T) {
 	}
 }
 
+// TestCanceledStartupReportsMetricsBindFailure checks that a metrics bind
+// failure is returned, not swallowed, when startup is canceled by the same
+// event, and that neither the public listener nor the workers are left running.
+func TestCanceledStartupReportsMetricsBindFailure(t *testing.T) {
+	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
+	t.Setenv("OTEL_SERVICE_NAME", "")
+
+	tel, err := telemetry.New(t.Context(), telemetry.Options{
+		ServiceName: "sandrun-api",
+		Stdout:      io.Discard,
+		LookupEnv:   func(string) (string, bool) { return "", false },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tel.Shutdown(context.Background())
+
+	errBind := errors.New("metrics bind failed")
+	cfg := config.Config{Addr: "127.0.0.1:0", MetricsAddr: "127.0.0.1:0", SecretKeys: &secrets.Keyring{}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var listeners []*startupListener
+	listen := func(_, _ string) (net.Listener, error) {
+		if len(listeners) == 1 {
+			cancel()
+			return nil, errBind
+		}
+		listener := bindStartupListener(t)
+		listeners = append(listeners, listener)
+		return listener, nil
+	}
+	var workerCalls atomic.Int32
+	err = startAndServe(ctx, func() {}, cfg, tel, http.NotFoundHandler(),
+		listen, func(context.Context) { workerCalls.Add(1) })
+	if !errors.Is(err, errBind) {
+		t.Errorf("startAndServe error = %v, want %v", err, errBind)
+	}
+	if calls := workerCalls.Load(); calls != 0 {
+		t.Errorf("lease worker calls = %d, want 0", calls)
+	}
+	if len(listeners) != 1 {
+		t.Fatalf("listener binds = %d, want 1", len(listeners))
+	}
+	listeners[0].checkClosedWithoutServing(t)
+}
+
 // TestServeH2CAndShutdown checks that the server speaks HTTP/2 without TLS
 // (prior knowledge), which gRPC clients of the server streams need behind Caddy, and
 // that a cancelled context drains it.

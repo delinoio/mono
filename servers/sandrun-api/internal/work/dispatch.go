@@ -78,6 +78,11 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 	if err := e.expire(ctx, orgID); err != nil {
 		return err
 	}
+	// End the work of profiles that no longer pass the rules before any
+	// OwnSand call, even while the link cannot dispatch.
+	if err := e.failIneligible(ctx, orgID); err != nil {
+		return err
+	}
 	lk, ok, err := e.links.Get(ctx, e.svc.DB.Pool, orgID)
 	if err != nil || !ok || !lk.Dispatchable() {
 		return err
@@ -167,7 +172,7 @@ requests:
 			return err
 		}
 		a := e.adapters[p.Kind]
-		if a == nil || p.WarmCount == 0 {
+		if a == nil || p.WarmCount == 0 || !e.profiles.Eligible(p) {
 			continue
 		}
 		if !a.BindsAtDispatch() {
@@ -190,6 +195,70 @@ requests:
 			if res != createOK && res != createStoreFailed {
 				break
 			}
+		}
+	}
+	return nil
+}
+
+// failIneligible ends the QUEUED requests of the saved profiles that fail
+// the current rules (see profile.Rules.WindowsGuests) with a failure and a
+// warning that names the profile, so no request waits for a runner that
+// can never start and the dispatcher sends no OwnSand create for it. Each
+// profile is checked again under its lock, so an administrator who just
+// repaired the profile keeps its requests.
+func (e *Engine) failIneligible(ctx context.Context, orgID string) error {
+	unsupported := e.profiles.Rules().UnsupportedGuestOSes()
+	if len(unsupported) == 0 {
+		return nil
+	}
+	guests := make([]int16, len(unsupported))
+	for i, g := range unsupported {
+		guests[i] = int16(g)
+	}
+	rows, err := e.queryWorkIDs(ctx, `SELECT DISTINCT q.runner_profile_id::text FROM requests q
+		JOIN runner_profiles p ON p.runner_profile_id = q.runner_profile_id
+		WHERE q.organization_id = $1 AND q.state = $2 AND p.guest_os = ANY($3)`, orgID, int16(reqQueued), guests)
+	if err != nil {
+		return err
+	}
+	profileIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, profileID := range profileIDs {
+		var ended []*Request
+		var name string
+		err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
+			ended = nil
+			if err := api.LockOrganizationShare(ctx, tx, orgID); err != nil {
+				return err
+			}
+			if err := profile.LockShare(ctx, tx, orgID, profileID); err != nil {
+				if isCode(err, connect.CodeNotFound) {
+					return nil
+				}
+				return err
+			}
+			p, err := e.profiles.Get(ctx, tx, orgID, profileID)
+			if err != nil {
+				return err
+			}
+			if e.profiles.Eligible(p) {
+				return nil
+			}
+			name = p.Name
+			ended, err = e.endQueuedTx(ctx, tx, orgID, profileID, RequestEnd{State: reqFailed, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_START_FAILED})
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		for _, r := range ended {
+			e.svc.Logger.WarnContext(ctx, "dispatch_profile_guest_os_unsupported",
+				slog.String("organization_id", orgID), slog.String("runner_profile_id", profileID), slog.String("profile_name", name),
+				slog.String("request_id", r.ID), slog.String("guest_os", sandrunv1.GuestOs_GUEST_OS_WINDOWS.String()),
+				slog.String("detail", "the profile's guest OS is not supported, so the request ended without an OwnSand create"))
+			e.releaseClaim(ctx, r)
 		}
 	}
 	return nil
@@ -310,16 +379,9 @@ func (e *Engine) queueFrom(ctx context.Context, q rowQuerier, orgID string) ([]*
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []*Request
-	for rows.Next() {
-		r, err := scanRequest(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (*Request, error) {
+		return scanRequest(row)
+	})
 }
 
 func (e *Engine) openRunners(ctx context.Context, orgID string) ([]*Runner, error) {
@@ -332,16 +394,9 @@ func (e *Engine) openRunnersFrom(ctx context.Context, q rowQuerier, orgID string
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []*Runner
-	for rows.Next() {
-		r, err := scanRunner(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (*Runner, error) {
+		return scanRunner(row)
+	})
 }
 
 // uncovered returns the queued requests that no runner covers, in queue
@@ -574,6 +629,11 @@ func (e *Engine) templateAllowsCreate(ctx context.Context, client ownsandclient.
 // credential revision of client. req is nil for a warm runner. pool is the
 // runner pool of a kind without BindsAtDispatch.
 func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, p *profile.Profile, req *Request, pool, linkRevision string, templates map[string]templateCheck) createResult {
+	// No OwnSand call for a profile that fails the rules: requests end in
+	// failIneligible, and a warm runner is never created for it.
+	if !e.profiles.Eligible(p) {
+		return createSkipped
+	}
 	allowed, stalled := e.templateAllowsCreate(ctx, client, p, templates)
 	if stalled {
 		return createStalled
@@ -631,6 +691,17 @@ func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, 
 			return errLinkChanged
 		}
 		if req == nil {
+			// Recheck the pool under a lock: WarmPools ran before this
+			// transaction, so the pool may have ended since then.
+			if locker, ok := a.(WarmPoolLocker); ok && pool != "" {
+				active, err := locker.LockWarmPool(ctx, tx, p.OrganizationID, pool)
+				if err != nil {
+					return err
+				}
+				if !active {
+					return errSkip
+				}
+			}
 			if err := e.allowWarmCreate(ctx, tx, r); err != nil {
 				return err
 			}

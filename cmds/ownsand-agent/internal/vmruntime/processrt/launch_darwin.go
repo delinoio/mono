@@ -23,12 +23,6 @@ const (
 	replyFD       = 4
 )
 
-type supervisorReply struct {
-	PID   int
-	Errno syscall.Errno
-	Error string
-}
-
 // The process runtime also runs inside Go test binaries. Dispatch the
 // re-exec here so that both those binaries and ownsand-agent use the same
 // supervisor.
@@ -56,7 +50,7 @@ func init() {
 	os.Exit(0)
 }
 
-func startHelper(cmd *exec.Cmd, _ *slog.Logger) (helperProcess, func(), error) {
+func startHelper(ctx context.Context, cmd *exec.Cmd, _ *slog.Logger) (helperProcess, func(), error) {
 	self, err := os.Executable()
 	if err != nil {
 		return helperProcess{}, nil, err
@@ -96,8 +90,25 @@ func startHelper(cmd *exec.Cmd, _ *slog.Logger) (helperProcess, func(), error) {
 	}
 
 	decoder := json.NewDecoder(replyRead)
-	var ready supervisorReply
-	if err := decoder.Decode(&ready); err != nil {
+	ready, err := awaitSupervisorReply(ctx, supervisorStartTimeout, func() (supervisorReply, error) {
+		var reply supervisorReply
+		err := decoder.Decode(&reply)
+		return reply, err
+	})
+	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+			// The supervisor may never reply. Return now and let a goroutine
+			// own its cleanup: EOF on the control pipe makes a live
+			// supervisor kill the helper, and SIGKILL covers a stuck one.
+			// wait closes replyRead, which also ends the blocked decode.
+			exited := make(chan struct{})
+			go func() {
+				wait()
+				close(exited)
+			}()
+			go reapUnresponsiveSupervisor(func() { controlWrite.Close() }, func() { _ = supervisor.Process.Kill() }, exited, helperStopTimeout)
+			return helperProcess{}, nil, err
+		}
 		controlWrite.Close()
 		wait()
 		return helperProcess{}, nil, fmt.Errorf("read guest supervisor startup: %w", err)

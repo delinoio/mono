@@ -1315,6 +1315,13 @@ func TestExecRequestPath(t *testing.T) {
 		t.Run("request PATHEXT order", func(t *testing.T) {
 			run(t, tool, map[string]string{pathKey: requestDir, "PathExt": ".COM;.EXE"}, comTool)
 		})
+		t.Run("request PATHEXT only", func(t *testing.T) {
+			// Neither request PATH nor PATH alias is set, so the inherited
+			// process PATH must be searched with the request PATHEXT.
+			inheritedCom := install(inheritedDir, tool+".com")
+			run(t, tool, map[string]string{"PathExt": ".COM;.EXE"}, inheritedCom)
+			run(t, tool, map[string]string{"PathExt": ".EXE;.COM"}, inheritedTool)
+		})
 		t.Run("request PATHEXT aliases", func(t *testing.T) {
 			const wantPathExt = ".COM;.EXE"
 			_, childPathExt := run(t, tool, map[string]string{

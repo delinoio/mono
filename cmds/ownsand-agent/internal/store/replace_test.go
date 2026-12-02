@@ -3,6 +3,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -34,5 +35,34 @@ func TestWriteFileAtomicReplacesContent(t *testing.T) {
 	}
 	if len(entries) != 1 {
 		t.Fatalf("temporary files left behind: %v", entries)
+	}
+}
+
+func TestPublishSnapshotCanceledContextKeepsRecordStaged(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "0190a000-0000-7000-8000-000000000001"
+	if err := s.StageSnapshot(id, map[string]string{"k": "v"}); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := s.SnapshotDir(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := s.PublishSnapshot(ctx, id); !errors.Is(err, context.Canceled) {
+		t.Fatalf("publish on a canceled context = %v, want context.Canceled", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, snapshotRecord)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the canceled publish promoted the record: %v", err)
+	}
+	if err := s.PublishSnapshot(t.Context(), id); err != nil {
+		t.Fatalf("publish on a live context: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, snapshotRecord)); err != nil {
+		t.Fatalf("the record is not promoted: %v", err)
 	}
 }

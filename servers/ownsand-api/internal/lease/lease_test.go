@@ -950,6 +950,64 @@ func TestLeaseReleaseAfterUncertainAcquisition(t *testing.T) {
 	}
 }
 
+// TestLeaseReleaseWaitsForInFlightAcquisition checks that a drain that races
+// an acquisition still settling in the database (the client returned an
+// ambiguous result, the transaction is uncommitted) waits for it and deletes
+// the row it commits, so the replacement does not wait for the TTL.
+func TestLeaseReleaseWaitsForInFlightAcquisition(t *testing.T) {
+	database := dbtest.New(t)
+	clock := newTestClock()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	a := &Lease{DB: database, InstanceID: "a", DeadlineNow: clock.Now, Logger: logger}
+	b := &Lease{DB: database, InstanceID: "b", DeadlineNow: clock.Now, Logger: logger}
+
+	// The acquisition transaction of a: it holds the ordering lock and has
+	// inserted the row, but has not committed.
+	ctx := context.Background()
+	tx, err := database.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	committed := false
+	t.Cleanup(func() {
+		if !committed {
+			_ = tx.Rollback(ctx)
+		}
+	})
+	if err := lockLeaseName(ctx, tx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "INSERT INTO instance_leases (lease_name, holder, expire_time) VALUES ($1, $2, now() + make_interval(secs => $3))",
+		Name, a.InstanceID, TTL.Seconds()); err != nil {
+		t.Fatal(err)
+	}
+
+	released := make(chan struct{})
+	go func() { defer close(released); a.Release() }()
+	select {
+	case <-released:
+		t.Fatal("the release finished before the in-flight acquisition settled")
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	committed = true
+	select {
+	case <-released:
+	case <-time.After(releaseTimeout):
+		t.Fatal("the release did not finish after the acquisition committed")
+	}
+	var rows int
+	if err := database.Pool.QueryRow(ctx, "SELECT count(*) FROM instance_leases WHERE lease_name = $1 AND holder = $2", Name, a.InstanceID).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("rows left for the stopped holder = %d (error: %v)", rows, err)
+	}
+	if held, err := b.TryAcquire(ctx); err != nil || !held {
+		t.Fatalf("the other instance could not take the released lease: %v %v", held, err)
+	}
+}
+
 // TestLeaseReleaseKeepsOtherHolderRow checks that a drain of an instance that
 // does not own the lease leaves the row of the current holder.
 func TestLeaseReleaseKeepsOtherHolderRow(t *testing.T) {

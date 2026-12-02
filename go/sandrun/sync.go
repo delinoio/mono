@@ -84,7 +84,8 @@ type SyncResult struct {
 //     empty manifest.
 //  3. New and changed files and selected pending updates are uploaded.
 //     Manifest paths no longer listed are deleted. Guest files that are
-//     not in the manifest stay.
+//     not in the manifest stay, except regular files that an unsuccessful
+//     earlier sync created and that still match the content it uploaded.
 //     With an older manifest that lacks UTF-8 validation, sync leaves an
 //     absent path with U+FFFD on the guest and drops its entry with a warning.
 //  4. A changed file above 100 MiB or changed files above 2 GiB in total
@@ -102,8 +103,10 @@ type SyncResult struct {
 //     Sync checks the manifest and reads the pending update list under the lock.
 //  7. The changed files go in one tar archive next to the workspace, which
 //     the guest tar extracts into the workspace. Before apply, sync records
-//     overwrites and strict regular-file deletions in the pending list.
-//     After confirming the new manifest, sync removes the list, archive and lock.
+//     overwrites and strict regular-file deletions in the pending list and
+//     the content digests of the new regular files in the created-file
+//     record. After confirming the new manifest, sync removes the list, the
+//     record, the archive and the lock.
 //
 // The deleted files are removed before the archive is extracted, so that a
 // path can change between a file and a directory; the directories that
@@ -232,7 +235,10 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		force = "1"
 	}
 	windows := osys == sandrunv1.GuestOs_GUEST_OS_WINDOWS
-	cleanupEnv := map[string]string{guestEnvLock: lock, guestEnvPendingUpdates: "", guestEnvAliasReplace: ""}
+	cleanupEnv := map[string]string{
+		guestEnvLock: lock, guestEnvPendingUpdates: "", guestEnvAliasReplace: "",
+		guestEnvCreatedRecord: "", guestEnvInspectList: "", guestEnvInspectResult: "",
+	}
 	lr, err := c.runGuest(ctx, s, opLock, map[string]string{
 		guestEnvLock: lock, guestEnvForce: force, guestEnvWorkspace: s.GetWorkspacePath(),
 	})
@@ -279,9 +285,28 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 			return nil, err
 		}
 	}
+	syncID, err := uuidv7.NewString()
+	if err != nil {
+		return nil, err
+	}
+	// Recorded files that an earlier failed sync created outside the manifest
+	// are reconciled under the lock, before the empty-plan return.
+	storedCreated, err := c.readCreatedRecord(ctx, s, metadataLimit)
+	if err != nil {
+		return nil, err
+	}
+	created, err := c.reconcileCreated(ctx, s, syncID, local, cur, pending, plan, storedCreated, workspaceMissing, cleanupEnv, metadataLimit)
+	if err != nil {
+		return nil, err
+	}
+	plan.recovered = created.recovered
 	if plan.empty() && !workspaceMissing && len(pending) == 0 {
 		cleanupOnError = false
 		res := plan.res
+		if len(storedCreated) > 0 {
+			// Nothing remains that the record could reconcile.
+			cleanupEnv[guestEnvCreatedRecord] = guestSibling(s, createdFilesSuffix)
+		}
 		if r, err := c.cleanupSync(ctx, s, cleanupEnv); err != nil || r.exitCode != 0 {
 			res.Warnings = append(res.Warnings, "the guest could not release the sync lock; the next sync may need force")
 		}
@@ -294,10 +319,6 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	removals := plan.removals()
 
 	// Step 7: archive, deletions, manifest and clean-up.
-	syncID, err := uuidv7.NewString()
-	if err != nil {
-		return nil, err
-	}
 	applyEnv := map[string]string{
 		guestEnvWorkspace: s.GetWorkspacePath(), guestEnvStaleManifest: "",
 		guestEnvArchive: "", guestEnvDeletes: "", guestEnvReplaceFiles: "", guestEnvAliasReplace: "",
@@ -400,6 +421,18 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 			return nil, err
 		}
 	}
+	// Record the regular files that apply can create outside the manifest, and
+	// keep the evidence of earlier failed syncs, before apply changes the guest.
+	if err := c.journalCreated(ctx, s, syncID, created, workspaceMissing, cleanupEnv, metadataLimit); err != nil {
+		return nil, err
+	}
+	writtenCreated := false
+	if created.record.extends(storedCreated) {
+		if err := c.writeCreatedRecord(ctx, s, created.record, metadataLimit); err != nil {
+			return nil, err
+		}
+		writtenCreated = true
+	}
 
 	report(TransferProgress{Phase: TransferApplying, BytesDone: res.BytesSent, BytesTotal: res.BytesSent})
 	var failedLinks map[string]bool
@@ -447,22 +480,32 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		return nil, err
 	}
 	res.Uploaded = len(changed) - len(failedLinks)
-	res.Deleted = len(deleted)
+	res.Deleted = len(deleted) + len(plan.recovered)
 	for _, rel := range plan.ambiguousDeletes {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("%q: skipped deletion because an older SDK may have replaced invalid UTF-8 bytes when it recorded this path", rel))
 	}
 	cleanupOnError = false
 
-	// Only confirmed manifest publication allows cleanup of pending updates.
+	// Only confirmed manifest publication allows cleanup of pending updates
+	// and of the created-file record.
 	if len(pending) > 0 {
 		cleanupEnv[guestEnvPendingUpdates] = guestSibling(s, pendingUpdatesSuffix)
+	}
+	recordCleanup := len(storedCreated) > 0 || writtenCreated
+	if recordCleanup {
+		cleanupEnv[guestEnvCreatedRecord] = guestSibling(s, createdFilesSuffix)
 	}
 	cr, err := c.cleanupSync(ctx, s, cleanupEnv)
 	if err != nil || (cr.exitCode != 0 && cr.exitCode != exitPendingCleanupFailed) {
 		res.Warnings = append(res.Warnings, "the guest could not remove the sync archive or release the sync lock; the next sync may need force")
 	}
-	if len(pending) > 0 && (err != nil || cr.exitCode&exitPendingCleanupFailed != 0) {
-		res.Warnings = append(res.Warnings, "the guest could not remove the pending sync updates; the next sync may upload those files again")
+	if cleanupFailed := err != nil || cr.exitCode&exitPendingCleanupFailed != 0; cleanupFailed {
+		if len(pending) > 0 {
+			res.Warnings = append(res.Warnings, "the guest could not remove the pending sync updates; the next sync may upload those files again")
+		}
+		if recordCleanup {
+			res.Warnings = append(res.Warnings, "the guest could not remove the sync created-file record; the next sync reconciles it again")
+		}
 	}
 	report(TransferProgress{Phase: TransferDone, BytesDone: res.BytesSent, BytesTotal: res.BytesSent})
 	return res, nil
@@ -612,23 +655,28 @@ type syncPlan struct {
 	// manifest. A failed sync created them in the guest, for example the
 	// children of a directory that replaced a file. The guest removes them
 	// like deleted files, but they do not count as deleted manifest entries.
-	stale            []string
+	stale []string
+	// recovered lists regular files that an earlier failed sync created
+	// outside the manifest, that the local tree no longer selects and that the
+	// guest still holds with the recorded content. The guest removes them like
+	// deleted files, and they count as deleted files.
+	recovered        []string
 	ambiguousDeletes []string
 	changedTotal     int64
 }
 
 func (p *syncPlan) hasFileChanges() bool {
-	return len(p.changed) > 0 || len(p.deleted) > 0 || len(p.stale) > 0
+	return len(p.changed) > 0 || len(p.deleted) > 0 || len(p.stale) > 0 || len(p.recovered) > 0
 }
 
 // removals returns the sorted paths that the guest removes before it
-// extracts the changed files: the deleted manifest entries and the stale
-// pending paths.
+// extracts the changed files: the deleted manifest entries, the stale
+// pending paths and the recovered files.
 func (p *syncPlan) removals() []string {
-	if len(p.stale) == 0 {
+	if len(p.stale) == 0 && len(p.recovered) == 0 {
 		return p.deleted
 	}
-	out := slices.Concat(p.deleted, p.stale)
+	out := slices.Concat(p.deleted, p.stale, p.recovered)
 	sort.Strings(out)
 	return out
 }

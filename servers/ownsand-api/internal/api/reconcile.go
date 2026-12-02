@@ -371,38 +371,57 @@ func (s *Service) reconcileSnapshotsTx(ctx context.Context, tx pgx.Tx, deviceID,
 		// A removed device never gets a copy row.
 		readyIDs = nil
 	}
+	// The third alternative selects an export that runs on this device
+	// although another device (or none) holds the original: the retry of an
+	// export on an imported copy.
 	rows, err := tx.Query(ctx, `SELECT snapshot_id::text, organization_id::text, state, export_state,
-			COALESCE(export_command_id::text, ''), COALESCE(export_channel_id::text, ''), device_id = $1 FROM snapshots
+			COALESCE(export_command_id::text, ''), COALESCE(export_channel_id::text, ''), COALESCE(export_device_id::text, ''), device_id = $1 FROM snapshots
 		WHERE device_id = $1 OR (snapshot_id = ANY($2::uuid[]) AND organization_id = $3 AND state = $4 AND export_state = $5
 			AND host_os = $6 AND arch = $7)
+			OR (export_device_id = $1 AND export_state = $8)
 		ORDER BY snapshot_id FOR UPDATE`,
 		deviceID, readyIDs, devOrg, int16(ownsandv1.SnapshotState_SNAPSHOT_STATE_READY),
-		int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED), devHost, devArch)
+		int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED), devHost, devArch,
+		int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING))
 	if err != nil {
 		return snapshotReconcileResult{}, err
 	}
 	type snap struct {
-		id, org, command, channel string
-		state, export             int16
-		owned                     bool
+		id, org, command, channel, exportDevice string
+		state, export                           int16
+		owned                                   bool
 	}
-	var snaps []snap
-	for rows.Next() {
+	snaps, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (snap, error) {
 		var sn snap
 		var owned *bool
-		if err := rows.Scan(&sn.id, &sn.org, &sn.state, &sn.export, &sn.command, &sn.channel, &owned); err != nil {
-			rows.Close()
-			return snapshotReconcileResult{}, err
+		if err := row.Scan(&sn.id, &sn.org, &sn.state, &sn.export, &sn.command, &sn.channel, &sn.exportDevice, &owned); err != nil {
+			return snap{}, err
 		}
 		sn.owned = owned != nil && *owned
-		snaps = append(snaps, sn)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+		return sn, nil
+	})
+	if err != nil {
 		return snapshotReconcileResult{}, err
 	}
 	var result snapshotReconcileResult
 	for _, sn := range snaps {
+		if !sn.owned && ownsandv1.SnapshotExportState(sn.export) == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING {
+			// The export of a snapshot that another device (or none) holds
+			// as the original runs on this device, which holds an imported
+			// copy. Only the third alternative of the query selects such a
+			// row, and the owner channel rule of the original applies: a
+			// report on another channel means that the export lost its
+			// owner. The copy rows of this device are recovered below for
+			// EXPORTED snapshots only, so the row needs nothing more.
+			if sn.channel != channelID {
+				failure, err := s.failExportTx(ctx, tx, sn.org, sn.id, sn.command, "owner_channel_replaced")
+				if err != nil {
+					return snapshotReconcileResult{}, err
+				}
+				result.exportFailures = append(result.exportFailures, *failure)
+			}
+			continue
+		}
 		if !sn.owned {
 			// A candidate for copy recovery: another device holds the original
 			// copy or none does.
@@ -420,7 +439,10 @@ func (s *Service) reconcileSnapshotsTx(ctx context.Context, tx pgx.Tx, deviceID,
 					return snapshotReconcileResult{}, err
 				}
 			}
-			if ownsandv1.SnapshotExportState(sn.export) == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING && sn.channel != channelID {
+			// An export that runs on another device's copy is not this
+			// channel's to judge.
+			if ownsandv1.SnapshotExportState(sn.export) == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING && sn.channel != channelID &&
+				(sn.exportDevice == "" || sn.exportDevice == deviceID) {
 				failure, err := s.failExportTx(ctx, tx, sn.org, sn.id, sn.command, "owner_channel_replaced")
 				if err != nil {
 					return snapshotReconcileResult{}, err
@@ -458,17 +480,8 @@ func (s *Service) reconcileSnapshotsTx(ctx context.Context, tx pgx.Tx, deviceID,
 	if err != nil {
 		return snapshotReconcileResult{}, err
 	}
-	var copies []string
-	for copyRows.Next() {
-		var id string
-		if err := copyRows.Scan(&id); err != nil {
-			copyRows.Close()
-			return snapshotReconcileResult{}, err
-		}
-		copies = append(copies, id)
-	}
-	copyRows.Close()
-	if err := copyRows.Err(); err != nil {
+	copies, err := pgx.CollectRows(copyRows, pgx.RowTo[string])
+	if err != nil {
 		return snapshotReconcileResult{}, err
 	}
 	for _, id := range copies {
@@ -499,16 +512,7 @@ func unknownSnapshotsTx(ctx context.Context, tx pgx.Tx, entries []*ownsandv1.Sna
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var unknown []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		unknown = append(unknown, id)
-	}
-	return unknown, rows.Err()
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // applySnapshotEntryTx stores the agent's report of a snapshot. It acts only

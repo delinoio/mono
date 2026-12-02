@@ -52,8 +52,14 @@ const (
 	guestEnvPrunes         = "SANDRUN_SYNC_PRUNE_LIST"
 	guestEnvAliasPrunes    = "SANDRUN_SYNC_PRUNE_ALIAS_LIST"
 	guestEnvLinks          = "SANDRUN_SYNC_LINK_LIST"
-	guestEnvPath           = "SANDRUN_DOWNLOAD_PATH"
-	guestEnvDLArchive      = "SANDRUN_DOWNLOAD_ARCHIVE"
+	// The inspect command takes the workspace in its own variable so that only
+	// the apply command carries guestEnvWorkspace.
+	guestEnvInspectWorkspace = "SANDRUN_SYNC_INSPECT_WORKSPACE"
+	guestEnvInspectList      = "SANDRUN_SYNC_INSPECT_LIST"
+	guestEnvInspectResult    = "SANDRUN_SYNC_INSPECT_RESULT"
+	guestEnvCreatedRecord    = "SANDRUN_SYNC_CREATED_RECORD"
+	guestEnvPath             = "SANDRUN_DOWNLOAD_PATH"
+	guestEnvDLArchive        = "SANDRUN_DOWNLOAD_ARCHIVE"
 )
 
 // exitLocked is the exit code of the lock command when the lock exists.
@@ -63,7 +69,8 @@ const exitLocked = 75
 const exitWorkspaceMissing = 76
 
 // exitPendingCleanupFailed is the sync cleanup exit status bit for a
-// failure to remove the pending update list. Bit 1 covers other cleanup.
+// failure to remove the pending update list or the created-file record.
+// Bit 1 covers other cleanup.
 const exitPendingCleanupFailed = 2
 
 // exitNotFound is the exit code of the download probe for a missing path.
@@ -121,11 +128,51 @@ if [ -n "$SANDRUN_SYNC_ARCHIVE" ]; then
     *) tar -x -m -o -f "$SANDRUN_SYNC_ARCHIVE" ;;
   esac
 fi`,
+	// The inspect command reports one line per list entry, in list order. Each
+	// entry is a mode character (h: hash a regular file, e: check existence)
+	// followed by a workspace-relative path. The line is "absent" when the path
+	// does not exist, "file" or "file <sha256>" for a regular file, "unverified"
+	// when the hash cannot be computed, and "other" for a symbolic link, a
+	// directory, any other entry, or a path below a symbolic link.
+	opInspect: `set -e
+cd "$SANDRUN_SYNC_INSPECT_WORKSPACE"
+: > "$SANDRUN_SYNC_INSPECT_RESULT"
+xargs -0 sh -c '
+  sha() {
+    if command -v sha256sum >/dev/null 2>&1; then h=$(sha256sum < "$1") || return 1
+    elif command -v shasum >/dev/null 2>&1; then h=$(shasum -a 256 < "$1") || return 1
+    else return 1
+    fi
+    printf "%s" "${h%% *}"
+  }
+  for t do
+    mode=${t%"${t#?}"}
+    p=${t#?}
+    state=
+    d=$p
+    while :; do
+      case $d in
+        */*) d=${d%/*}; if [ -L "$d" ]; then state=other; break; fi ;;
+        *) break ;;
+      esac
+    done
+    if [ -z "$state" ]; then
+      if [ -L "$p" ]; then state=other
+      elif [ ! -e "$p" ]; then state=absent
+      elif [ ! -f "$p" ]; then state=other
+      elif [ "$mode" = h ]; then
+        if h=$(sha "$p"); then state="file $h"; else state=unverified; fi
+      else state=file
+      fi
+    fi
+    printf "%s\n" "$state" >> "$SANDRUN_SYNC_INSPECT_RESULT"
+  done' sandrun < "$SANDRUN_SYNC_INSPECT_LIST"`,
 	opCleanup: `status=0
-for f in "$SANDRUN_SYNC_ARCHIVE" "$SANDRUN_SYNC_DELETE_LIST" "$SANDRUN_SYNC_REPLACE_FILE_LIST" "$SANDRUN_SYNC_REPLACE_ALIAS_LIST" "$SANDRUN_SYNC_PRUNE_LIST" "$SANDRUN_SYNC_PRUNE_ALIAS_LIST"; do
+for f in "$SANDRUN_SYNC_ARCHIVE" "$SANDRUN_SYNC_DELETE_LIST" "$SANDRUN_SYNC_REPLACE_FILE_LIST" "$SANDRUN_SYNC_REPLACE_ALIAS_LIST" "$SANDRUN_SYNC_PRUNE_LIST" "$SANDRUN_SYNC_PRUNE_ALIAS_LIST" "$SANDRUN_SYNC_INSPECT_LIST" "$SANDRUN_SYNC_INSPECT_RESULT"; do
   if [ -n "$f" ]; then rm -f "$f" || status=1; fi
 done
 if [ -n "$SANDRUN_SYNC_PENDING_UPDATES" ]; then rm -f "$SANDRUN_SYNC_PENDING_UPDATES" || status=$((status | 2)); fi
+if [ -n "$SANDRUN_SYNC_CREATED_RECORD" ]; then rm -f "$SANDRUN_SYNC_CREATED_RECORD" || status=$((status | 2)); fi
 if [ -n "$SANDRUN_SYNC_LOCK" ]; then rm -rf "$SANDRUN_SYNC_LOCK" || status=$((status | 1)); fi
 exit "$status"`,
 	opProbe: `p="$SANDRUN_DOWNLOAD_PATH"
@@ -292,6 +339,35 @@ if ($env:SANDRUN_SYNC_ARCHIVE) {
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 if ($env:SANDRUN_SYNC_LINK_LIST) {
+  # New-Item -ItemType SymbolicLink needs a fully qualified target in Windows
+  # PowerShell 5.1 and rejects a relative or dangling one. Call
+  # CreateSymbolicLinkW directly so the target stays verbatim, relative to the
+  # link's parent directory. Remove this when the guest minimum is PowerShell 7.
+  Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+
+public static class SandRunSymbolicLink {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    private static extern bool CreateSymbolicLinkW(string link, string target, uint flags);
+
+    public static void Create(string link, string target) {
+        const uint directory = 0x1, allowUnprivilegedCreate = 0x2;
+        string resolved = Path.IsPathRooted(target) ? target : Path.Combine(Path.GetDirectoryName(link), target);
+        uint flags = Directory.Exists(resolved) ? directory : 0;
+        // Developer mode lets an unelevated process create links; hosts that
+        // predate the flag reject it as an invalid parameter.
+        if (CreateSymbolicLinkW(link, target, flags | allowUnprivilegedCreate)) return;
+        int error = Marshal.GetLastWin32Error();
+        const int invalidParameter = 87;
+        if (error == invalidParameter && CreateSymbolicLinkW(link, target, flags)) return;
+        throw new Win32Exception(error == invalidParameter ? Marshal.GetLastWin32Error() : error);
+    }
+}
+'@
   foreach ($line in [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_LINK_LIST, [System.Text.Encoding]::UTF8)) {
     if ($line -eq '') { continue }
     $parts = $line.Split([char]9, 2)
@@ -299,7 +375,7 @@ if ($env:SANDRUN_SYNC_LINK_LIST) {
     try {
       [System.IO.Directory]::CreateDirectory((Split-Path -Parent $t)) | Out-Null
       if (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Force }
-      New-Item -ItemType SymbolicLink -Path $t -Value $parts[1] | Out-Null
+      [SandRunSymbolicLink]::Create($t, $parts[1])
     } catch {
       # Write UTF-8 bytes without a BOM to the raw stdout stream. Console.Out
       # encodes with the console code page, which turns non-ASCII paths into
@@ -312,9 +388,53 @@ if ($env:SANDRUN_SYNC_LINK_LIST) {
   }
 }
 exit 0`,
+	// The inspect command follows the contract of the POSIX command. Its list
+	// has one mode character and path per line, with backslash separators.
+	opInspect: `$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$ws = $env:SANDRUN_SYNC_INSPECT_WORKSPACE
+$reparse = [System.IO.FileAttributes]::ReparsePoint
+$directory = [System.IO.FileAttributes]::Directory
+$lines = New-Object System.Collections.Generic.List[string]
+foreach ($t in [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_INSPECT_LIST, [System.Text.Encoding]::UTF8)) {
+  if ($t -eq '') { continue }
+  $mode = $t.Substring(0, 1)
+  $p = $t.Substring(1)
+  $state = ''
+  $parts = $p.Split([char]92)
+  $cur = $ws
+  for ($i = 0; $i -lt $parts.Length - 1; $i++) {
+    $cur = Join-Path $cur $parts[$i]
+    $item = Get-Item -LiteralPath $cur -Force -ErrorAction SilentlyContinue
+    if ($null -eq $item) { $state = 'absent'; break }
+    if (($item.Attributes -band $reparse) -or -not ($item.Attributes -band $directory)) { $state = 'other'; break }
+  }
+  if ($state -eq '') {
+    $full = Join-Path $ws $p
+    $item = Get-Item -LiteralPath $full -Force -ErrorAction SilentlyContinue
+    if ($null -eq $item) {
+      $state = 'absent'
+    } elseif (($item.Attributes -band $reparse) -or ($item.Attributes -band $directory)) {
+      $state = 'other'
+    } elseif ($mode -eq 'h') {
+      try {
+        $state = 'file ' + (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLowerInvariant()
+      } catch {
+        $state = 'unverified'
+      }
+    } else {
+      $state = 'file'
+    }
+  }
+  $lines.Add($state)
+}
+$text = ''
+if ($lines.Count -gt 0) { $text = ($lines -join [string][char]10) + [char]10 }
+[System.IO.File]::WriteAllText($env:SANDRUN_SYNC_INSPECT_RESULT, $text, (New-Object System.Text.UTF8Encoding($false)))
+exit 0`,
 	opCleanup: `$ProgressPreference = 'SilentlyContinue'
 $status = 0
-foreach ($f in @($env:SANDRUN_SYNC_ARCHIVE, $env:SANDRUN_SYNC_DELETE_LIST, $env:SANDRUN_SYNC_REPLACE_FILE_LIST, $env:SANDRUN_SYNC_REPLACE_ALIAS_LIST, $env:SANDRUN_SYNC_PRUNE_LIST, $env:SANDRUN_SYNC_PRUNE_ALIAS_LIST, $env:SANDRUN_SYNC_LINK_LIST)) {
+foreach ($f in @($env:SANDRUN_SYNC_ARCHIVE, $env:SANDRUN_SYNC_DELETE_LIST, $env:SANDRUN_SYNC_REPLACE_FILE_LIST, $env:SANDRUN_SYNC_REPLACE_ALIAS_LIST, $env:SANDRUN_SYNC_PRUNE_LIST, $env:SANDRUN_SYNC_PRUNE_ALIAS_LIST, $env:SANDRUN_SYNC_LINK_LIST, $env:SANDRUN_SYNC_INSPECT_LIST, $env:SANDRUN_SYNC_INSPECT_RESULT)) {
   try {
     if ($f -and (Test-Path -LiteralPath $f -ErrorAction Stop)) {
       Remove-Item -LiteralPath $f -Force -ErrorAction Stop
@@ -324,13 +444,15 @@ foreach ($f in @($env:SANDRUN_SYNC_ARCHIVE, $env:SANDRUN_SYNC_DELETE_LIST, $env:
     Write-Error -ErrorRecord $_ -ErrorAction Continue
   }
 }
-try {
-  if ($env:SANDRUN_SYNC_PENDING_UPDATES) {
-    [System.IO.File]::Delete($env:SANDRUN_SYNC_PENDING_UPDATES)
+foreach ($f in @($env:SANDRUN_SYNC_PENDING_UPDATES, $env:SANDRUN_SYNC_CREATED_RECORD)) {
+  try {
+    if ($f) {
+      [System.IO.File]::Delete($f)
+    }
+  } catch {
+    $status = $status -bor 2
+    Write-Error -ErrorRecord $_ -ErrorAction Continue
   }
-} catch {
-  $status = $status -bor 2
-  Write-Error -ErrorRecord $_ -ErrorAction Continue
 }
 $l = $env:SANDRUN_SYNC_LOCK
 try {
@@ -376,6 +498,7 @@ const (
 	opCleanup
 	opProbe
 	opRemoveArchive
+	opInspect
 )
 
 func (op guestOp) String() string {
@@ -390,6 +513,8 @@ func (op guestOp) String() string {
 		return "probe"
 	case opRemoveArchive:
 		return "remove-archive"
+	case opInspect:
+		return "inspect"
 	}
 	return fmt.Sprintf("guestOp(%d)", int(op))
 }
@@ -426,8 +551,8 @@ type guestResult struct {
 	stdout []byte
 	// stderr holds up to the last guestOutputLimit bytes.
 	stderr []byte
-	// stderrDropped is true when the exec delivered more than guestOutputLimit
-	// bytes of stderr, so stderr starts after the first delivered byte.
+	// stderrDropped is true when the capture limit discarded stderr bytes
+	// that contain non-whitespace (diagnostic) text.
 	stderrDropped bool
 	// linkFailures lists the paths of all linkFailedPrefix lines of
 	// stdout, also those after the captured start of stdout.
@@ -441,16 +566,34 @@ type guestResult struct {
 // limit and the maximum line length for the link failure scan.
 const guestOutputLimit = 64 << 10
 
-// appendGuestStderr keeps the latest guestOutputLimit bytes in stream order.
-func appendGuestStderr(tail, chunk []byte) []byte {
+// guestStderrCapture keeps the latest guestOutputLimit bytes of stderr in
+// stream order and records whether it discarded diagnostic text.
+type guestStderrCapture struct {
+	tail []byte
+	// discardedText is true when a discarded byte range contained
+	// non-whitespace text. Whitespace-only discards do not set it.
+	discardedText bool
+}
+
+func (c *guestStderrCapture) append(chunk []byte) {
 	if len(chunk) >= guestOutputLimit {
-		return append(tail[:0], chunk[len(chunk)-guestOutputLimit:]...)
+		c.noteDiscard(c.tail)
+		c.noteDiscard(chunk[:len(chunk)-guestOutputLimit])
+		c.tail = append(c.tail[:0], chunk[len(chunk)-guestOutputLimit:]...)
+		return
 	}
-	if overflow := len(tail) + len(chunk) - guestOutputLimit; overflow > 0 {
-		copy(tail, tail[overflow:])
-		tail = tail[:len(tail)-overflow]
+	if overflow := len(c.tail) + len(chunk) - guestOutputLimit; overflow > 0 {
+		c.noteDiscard(c.tail[:overflow])
+		copy(c.tail, c.tail[overflow:])
+		c.tail = c.tail[:len(c.tail)-overflow]
 	}
-	return append(tail, chunk...)
+	c.tail = append(c.tail, chunk...)
+}
+
+func (c *guestStderrCapture) noteDiscard(dropped []byte) {
+	if !c.discardedText && len(bytes.TrimSpace(dropped)) > 0 {
+		c.discardedText = true
+	}
 }
 
 // linkFailureScan finds the linkFailedPrefix lines in a stdout stream
@@ -521,8 +664,7 @@ func (c *Client) runGuest(ctx context.Context, s *sandrunv1.DevSession, op guest
 		env["COPYFILE_DISABLE"] = "1"
 	}
 	var out bytes.Buffer
-	var stderr []byte
-	var stderrTotal int
+	var stderr guestStderrCapture
 	var scan linkFailureScan
 	res, err := c.Exec(ctx, ExecParams{
 		OrganizationID:   s.GetOrganizationId(),
@@ -538,8 +680,7 @@ func (c *Client) runGuest(ctx context.Context, s *sandrunv1.DevSession, op guest
 				}
 				scan.write(ev.Data)
 			case ExecEventStderr:
-				stderr = appendGuestStderr(stderr, ev.Data)
-				stderrTotal += len(ev.Data)
+				stderr.append(ev.Data)
 			}
 			return nil
 		},
@@ -564,8 +705,8 @@ func (c *Client) runGuest(ctx context.Context, s *sandrunv1.DevSession, op guest
 	return &guestResult{
 		exitCode:      *res.ExitCode,
 		stdout:        out.Bytes(),
-		stderr:        stderr,
-		stderrDropped: stderrTotal > guestOutputLimit,
+		stderr:        stderr.tail,
+		stderrDropped: stderr.discardedText,
 		linkFailures:  scan.paths,
 		outputLost:    scan.lost || res.Incomplete,
 	}, nil

@@ -177,6 +177,10 @@ function OwnerChat({ session }: { session: Session }) {
     if (res.session) transcriptState.updateSession(res.session);
   };
   const answer = useMutation(SessionService.method.answerPermission);
+  // The retry identity of the answers that no reply confirmed yet, keyed by
+  // request and option. A retry of the same choice reuses the ID, so the
+  // server returns the first result; another choice starts a new answer.
+  const unconfirmedAnswers = useRef(new Map<string, string>());
   const resume = useMutation(SessionService.method.resumeSession);
   const remove = useMutation(SessionService.method.deleteSession, {
     onSuccess: () => invalidateServices(queryClient, SessionService),
@@ -242,15 +246,23 @@ function OwnerChat({ session }: { session: Session }) {
         answer={
           ended
             ? undefined
-            : (permissionRequestId, optionId) =>
-                runDirectAction(() =>
-                  answer.mutateAsync({
+            : (permissionRequestId, optionId) => {
+                const key = JSON.stringify([permissionRequestId, optionId]);
+                const clientMessageId =
+                  unconfirmedAnswers.current.get(key) ?? uuidV7();
+                unconfirmedAnswers.current.set(key, clientMessageId);
+                return runDirectAction(async () => {
+                  const reply = await answer.mutateAsync({
                     organizationId,
                     sessionId,
                     permissionRequestId,
                     optionId,
-                  }),
-                )
+                    clientMessageId,
+                  });
+                  unconfirmedAnswers.current.delete(key);
+                  return reply;
+                });
+              }
         }
       />
       {ended ? (
@@ -704,10 +716,11 @@ function SessionOptionsDialog({
       : (session.agent?.availableModes ?? []);
   const currentModeId =
     transcript.currentModeId || session.agent?.currentModeId || NO_VALUE;
-  const configOptions =
-    transcript.configOptions.length > 0
-      ? transcript.configOptions
-      : (session.agent?.configOptions ?? []);
+  // An empty list from a transcript update is an explicit clear; the
+  // metadata supplies options only before the first update.
+  const configOptions = transcript.configOptionsSeen
+    ? transcript.configOptions
+    : (session.agent?.configOptions ?? []);
   const permissionMode = transcript.permissionMode ?? session.permissionMode;
   const paused =
     session.state === SessionState.PAUSED ||

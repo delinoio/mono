@@ -418,7 +418,7 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 	cmd.Env = append(os.Environ(), "HOME="+root)
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
-	helper, wait, err := startHelper(cmd, r.logger.With("sandbox_id", v.id))
+	helper, wait, err := startHelper(ctx, cmd, r.logger.With("sandbox_id", v.id))
 	if err != nil {
 		return nil, errors.Join(
 			fmt.Errorf("processrt: start guest helper: %w", err),

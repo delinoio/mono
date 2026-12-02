@@ -13,8 +13,7 @@ import {
   NOT_CONFIGURED,
   useAuth,
 } from "./auth.tsx";
-import { LanguageSelect } from "./components/language-select.tsx";
-import { OrgShell, TopBar } from "./components/shell.tsx";
+import { OrgShell, SignedOutTopBar, TopBar } from "./components/shell.tsx";
 import { PageHeader, SignInAction } from "./components/ui.tsx";
 import { AuthMode, type ConsoleConfig } from "./config.ts";
 import { useI18n } from "./i18n.ts";
@@ -185,9 +184,7 @@ function SignIn({ configured }: { configured: boolean }) {
   const { t } = useI18n();
   return (
     <>
-      <header className="topbar topbar-signed-out">
-        <LanguageSelect />
-      </header>
+      <SignedOutTopBar />
       <main className="sign-in">
         <h1>SandCrew</h1>
         <p className="muted">{t("auth.intro")}</p>

@@ -246,7 +246,7 @@
   "sandboxes.source.template": "템플릿: {name}",
   "sandboxes.source.snapshot": "스냅샷 {id} · {time}",
   "sandboxes.createDialog.title": "샌드박스 만들기",
-  "sandboxes.createDialog.description": "소스, 리소스, 시간 제한을 선택하세요. 기본 TTL은 없습니다.",
+  "sandboxes.createDialog.description": "소스, 리소스, 시간 제한을 선택하세요. 유휴 TTL과 최대 TTL은 각각 60분과 24시간으로 미리 입력되어 있으며 필요에 따라 변경할 수 있습니다.",
   "sandboxes.createDialog.retry": "원래 요청 다시 시도",
   "sandboxes.createDialog.loadingSources": "소스 불러오는 중",
   "sandboxes.createDialog.source": "소스",

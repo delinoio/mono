@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 )
@@ -120,5 +121,62 @@ func assertPayloadBytes(t *testing.T, path string, want []byte) {
 	t.Helper()
 	if got, err := os.ReadFile(path); err != nil || string(got) != string(want) {
 		t.Fatalf("read %s = %q, %v, want %q", path, got, err, want)
+	}
+}
+
+func TestPrunePrunesAbandonedStagingFiles(t *testing.T) {
+	payloads := Payloads{Dir: t.TempDir(), Write: store.WriteFileAtomic}
+	if err := payloads.Initialize([]byte("prior executable")); err != nil {
+		t.Fatal(err)
+	}
+	selected, err := payloads.Recover()
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := selected.Digest
+	stale := []string{
+		".payload-" + digest + ".exe.tmp-123456",
+		".run-" + digest + ".exe.tmp-7",
+		".run-" + digest + ".exe.new.tmp-4294967295",
+	}
+	active := ".run-" + digest + ".exe.new.tmp-42"
+	unrelated := []string{
+		"notes.txt",
+		".run-" + digest + ".exe.tmp-",
+		".run-" + digest + ".exe.tmp-12x",
+		".run-short.exe.tmp-1",
+		".other-" + digest + ".exe.tmp-1",
+		".payload-" + digest + ".exe.old.tmp-1",
+	}
+	old := time.Now().Add(-time.Hour)
+	for _, name := range append(append([]string{active}, stale...), unrelated...) {
+		path := filepath.Join(payloads.Dir, name)
+		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if name != active {
+			if err := os.Chtimes(path, old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	if err := payloads.Prune(selected); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range stale {
+		if _, err := os.Stat(filepath.Join(payloads.Dir, name)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: stat returned %v, want removal", name, err)
+		}
+	}
+	kept := append([]string{active, payloadSelection, filepath.Base(payloads.retained(digest)), filepath.Base(payloads.working(digest))}, unrelated...)
+	for _, name := range kept {
+		if _, err := os.Stat(filepath.Join(payloads.Dir, name)); err != nil {
+			t.Errorf("%s: %v, want it kept", name, err)
+		}
+	}
+	// The launcher still recovers after the interrupted writes.
+	if _, err := payloads.Recover(); err != nil {
+		t.Fatal(err)
 	}
 }

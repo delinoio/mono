@@ -361,17 +361,10 @@ func (s *Statuses) Advance(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		var due []Status
-		for rows.Next() {
-			st, err := scanStatus(rows)
-			if err != nil {
-				rows.Close()
-				return err
-			}
-			due = append(due, st)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
+		due, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Status, error) {
+			return scanStatus(row)
+		})
+		if err != nil {
 			return err
 		}
 		for _, st := range due {
@@ -594,17 +587,8 @@ func (s *Statuses) RetryPendingUnlinks(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var orgs []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		orgs = append(orgs, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	orgs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
 		return err
 	}
 	for _, orgID := range orgs {

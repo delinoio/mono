@@ -49,6 +49,10 @@ func run(args []string, stdout, stderr io.Writer) bridge.ExitCode {
 	}
 	switch args[0] {
 	case "version":
+		if len(args) != 1 {
+			fmt.Fprint(stderr, usage)
+			return bridge.ExitUsage
+		}
 		fmt.Fprintf(stdout, "sandcrew-bridge %s (protocol %d.%d)\n", version.String(), bridge.ProtocolMajor, bridge.ProtocolMinor)
 		return bridge.ExitAgentExited
 	case "run":
@@ -95,6 +99,13 @@ func run(args []string, stdout, stderr io.Writer) bridge.ExitCode {
 		logger.Error("unsupported release target", "goos", runtime.GOOS, "goarch", runtime.GOARCH)
 	}
 
+	// A closed stdout or stderr reader must not kill the bridge: Go raises
+	// SIGPIPE, which ends the process, when a write to fd 1 or 2 hits a closed
+	// pipe. Ignoring it turns those writes into EPIPE errors that the stdout
+	// event writer and the log sinks already tolerate, so bridge.log and
+	// events.jsonl stay active until an explicit shutdown. syscall.SIGPIPE
+	// exists on Windows too, where the call has no effect.
+	signal.Ignore(syscall.SIGPIPE)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	code := bridge.Run(ctx, bridge.Config{

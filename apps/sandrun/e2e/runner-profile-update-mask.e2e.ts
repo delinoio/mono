@@ -39,14 +39,16 @@ describe("mock runner profile update masks", () => {
     await expect(browser.locator("#validation")).toHaveText(
       JSON.stringify({
         seededLegacyPath: "C:\\work\\nul.txt",
+        seededGuestOs: GuestOs.WINDOWS,
+        keptWindows: Code.InvalidArgument,
         relativePath: Code.InvalidArgument,
         unknownPriority: Code.InvalidArgument,
         mismatchedSource: Code.InvalidArgument,
         profileUnchanged: true,
         auditUnchanged: true,
         saved: {
-          workspacePath: "C:\\projects",
-          guestOs: GuestOs.WINDOWS,
+          workspacePath: "/projects",
+          guestOs: GuestOs.LINUX,
           priority: Priority.LOW,
           source: {
             case: "ownsandTemplateId",
@@ -121,13 +123,31 @@ describe("runner profile source edits", () => {
         scenario.edit === "pad" ||
         scenario.edit === "upper" ||
         scenario.edit === "replace";
-      const name = startsWithTemplate ? "windows-dev" : "linux-build";
-      await screen
-        .getByRole("listitem")
-        .filter({ hasText: name + " ·" })
-        .getByRole("button", "Edit")
-        .tap();
-      const dialog = screen.getByRole("dialog", "Edit " + name);
+      const name = "linux-build";
+      const openEditor = async () => {
+        await screen
+          .getByRole("listitem")
+          .filter({ hasText: name + " ·" })
+          .getByRole("button", "Edit")
+          .tap();
+        return screen.getByRole("dialog", "Edit " + name);
+      };
+      if (startsWithTemplate) {
+        // Seeded Windows profiles are the only template profiles, and the API
+        // rejects them. Save a template source on a supported profile first.
+        const setup = await openEditor();
+        await setup.getByRole("combobox", "Source").tap();
+        await screen.getByRole("option", template, { exact: true }).tap();
+        await setup.getByLabel("Template ID").tap();
+        await browser.keyboard.type(savedTemplateId);
+        await setup.getByRole("button", "Save changes").tap();
+        await expect(setup).toBeHidden();
+        await browser.evaluate(() => {
+          window.sandrunProfileUpdates?.splice(0);
+          return null;
+        });
+      }
+      const dialog = await openEditor();
       const source = dialog.getByRole("combobox", "Source");
 
       if (scenario.edit === "guest-os") {
@@ -172,7 +192,7 @@ describe("runner profile source edits", () => {
     });
   }
 
-  test("blocks a Windows base image until a supported source is selected", async ({
+  test("offers only Linux and macOS and explains the missing Windows guest", async ({
     app,
     browser,
     screen,
@@ -191,33 +211,77 @@ describe("runner profile source edits", () => {
       .tap();
     const dialog = screen.getByRole("dialog", "Edit linux-build");
 
+    await expect(
+      dialog.getByText(
+        "Windows is not available yet: Windows guests cannot use the outbound networking that SandRun requires.",
+      ),
+    ).toBeVisible();
     await dialog.getByRole("combobox", "Guest OS").tap();
-    await screen.getByRole("option", "Windows", { exact: true }).tap();
+    await expect(
+      screen.getByRole("option", "Linux", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      screen.getByRole("option", "macOS", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      screen.getByRole("option", "Windows", { exact: true }),
+    ).toBeHidden();
+    await app.screenshot("profile-guest-os-choices");
+  });
+
+  test("keeps a legacy Windows profile visible until it moves to a supported guest", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await browser.evaluate(() => {
+      sessionStorage.setItem("sandrun.profile-update", "enabled");
+      return null;
+    });
+    await app.open(`/orgs/${MOCK_IDS.acme}/profiles`);
+    const row = screen
+      .getByRole("listitem")
+      .filter({ hasText: "windows-dev ·" });
+    await expect(
+      row.getByText(
+        "Windows runner profiles are not supported yet, so this profile cannot run work. Edit it to use Linux or macOS, or delete it.",
+      ),
+    ).toBeVisible();
+    await app.screenshot("profile-legacy-windows-notice");
+    await row.getByRole("button", "Edit").tap();
+    const dialog = screen.getByRole("dialog", "Edit windows-dev");
+
     await dialog.getByRole("button", "Save changes").tap();
     await expect(
       dialog.getByText(
-        "A Windows guest cannot use a base image. Select a template or choose a Linux or macOS guest.",
+        "Windows runner profiles are not supported yet. Select Linux or macOS.",
       ),
     ).toBeVisible();
-    await app.screenshot("profile-source-windows-base-image");
+    await app.screenshot("profile-legacy-windows-blocked");
     expect(
       await browser.evaluate(() => window.sandrunProfileUpdates ?? null),
     ).toEqual([]);
 
-    // Selecting a template clears the error and saves the Windows guest OS.
-    await dialog.getByRole("combobox", "Source").tap();
-    await screen.getByRole("option", template, { exact: true }).tap();
-    await dialog.getByLabel("Template ID").tap();
-    await browser.keyboard.type(newTemplateId);
+    await dialog.getByRole("combobox", "Guest OS").tap();
+    await screen.getByRole("option", "macOS", { exact: true }).tap();
+    await dialog.getByLabel("Workspace path").tap();
+    await browser.keyboard.press("ControlOrMeta+A");
+    await browser.keyboard.type("/work");
     await dialog.getByRole("button", "Save changes").tap();
     await expect(dialog).toBeHidden();
-    expect(
-      await browser.evaluate(() => window.sandrunProfileUpdates ?? null),
-    ).toEqual([
-      {
-        paths: ["guest_os", "source"],
-        source: { case: "ownsandTemplateId", value: newTemplateId },
-      },
-    ]);
+    await expect(
+      screen
+        .getByRole("listitem")
+        .filter({ hasText: "windows-dev · Dev session · macOS" }),
+    ).toBeVisible();
+    const updates = await browser.evaluate(
+      () => window.sandrunProfileUpdates ?? null,
+    );
+    expect(updates).toHaveLength(1);
+    expect(updates?.[0]?.paths).toEqual(
+      expect.arrayContaining(["guest_os", "workspace_path"]),
+    );
   });
 });

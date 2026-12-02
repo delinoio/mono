@@ -156,7 +156,7 @@ func TestJobLifecycle(t *testing.T) {
 
 func TestJITRegistrationSkipsStartWhenWindowsACLPreparationFails(t *testing.T) {
 	t.Parallel()
-	w := newGHWorld(t, worldOpts{})
+	w := newGHWorld(t, worldOpts{windowsGuests: true})
 	guest := sandrunv1.GuestOs_GUEST_OS_WINDOWS
 	w.os.SetExec(func(ctx context.Context, sandboxID string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
 		if !strings.Contains(strings.Join(p.Command, " "), "runner directory ACL verification failed after repair") {
@@ -166,9 +166,10 @@ func TestJITRegistrationSkipsStartWhenWindowsACLPreparationFails(t *testing.T) {
 		return &ownsand.ExecResult{ExecID: p.ExecID, Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
 	}, w.progs.attach)
 	w.link(t, 501, "acme")
-	// Profile validation rejects a Windows template (OwnSand needs NONE networking
+	// Profile validation rejects a WINDOWS guest (OwnSand needs NONE networking
 	// for Windows guests, SandRun needs OUTBOUND). Save a Linux profile and rewrite
-	// its row, like a profile saved before the rejection existed.
+	// its row, like a profile saved before the rejection existed. The world lets
+	// WINDOWS profiles route work, because this test covers Windows preparation.
 	templateID := api.NewID()
 	w.os.SetTemplate(w.osOrg, templateID, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
 	profileID := w.createProfile(t, ghProfile("windows", 0))
@@ -190,6 +191,35 @@ func TestJITRegistrationSkipsStartWhenWindowsACLPreparationFails(t *testing.T) {
 		t.Fatalf("JIT configurations = %d, file writes = %d, execs = %d; want no JIT request, file write, or exec other than Windows preparation", jit, writes, execs)
 	}
 	t.Log("SandRun reported a prep failure through the runner RPC after the Windows preparation exec, with no JIT request, file write, or start exec")
+}
+
+// A saved WINDOWS profile cannot route work: its job is ignored, no request is
+// stored, and OwnSand gets no create call, with or without a warm count.
+func TestLegacyWindowsProfileIgnoresJobs(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{})
+	w.link(t, 501, "acme")
+	templateID := api.NewID()
+	w.os.SetTemplate(w.osOrg, templateID, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
+	profileID := w.createProfile(t, ghProfile("windows", 0))
+	// Rewrite the row like a profile saved before WINDOWS was rejected.
+	if _, err := w.env.DB.Pool.Exec(t.Context(), "UPDATE runner_profiles SET guest_os = $2, base_image = NULL, ownsand_template_id = $3, warm_count = 1 WHERE runner_profile_id = $1",
+		profileID, int16(sandrunv1.GuestOs_GUEST_OS_WINDOWS), templateID); err != nil {
+		t.Fatal(err)
+	}
+	w.send(t, "workflow_job", job("queued", 501, 9001, []string{"self-hosted", "sandrun-windows"}, ""))
+	if req := w.requestOfJob(t, 9001); req != nil {
+		t.Fatalf("a job of a WINDOWS profile created a request: %v", req)
+	}
+	if got := w.webhookCounts(t)[string(webhook.ResultIgnored)]; got != 1 {
+		t.Fatalf("ignored deliveries = %d, want 1", got)
+	}
+	if !strings.Contains(w.env.Logs.String(), "github_job_profile_guest_os_unsupported") || !strings.Contains(w.env.Logs.String(), "runner profile guest OS is not supported") {
+		t.Fatal("the delivery log lacks the diagnostic")
+	}
+	stays(t, "no OwnSand create for the WINDOWS profile", func() bool {
+		return w.os.Calls("CreateSandbox") == 0 && len(w.runners(t)) == 0
+	})
 }
 
 func TestJITRegistrationSkipsStartWhenPreparationTimesOutWithZeroExit(t *testing.T) {
@@ -1759,6 +1789,43 @@ func TestNotConfigured(t *testing.T) {
 	}
 	if w.webhookCounts(t)[string(webhook.ResultNotConfigured)] != 1 {
 		t.Fatal("metric")
+	}
+}
+
+// TestDisabledAppSkipsQueuedProvisioning: a replica without the GitHub App
+// neither reserves a runner nor creates a sandbox for a queued request, and
+// the request still expires at its maximum queue wait.
+func TestDisabledAppSkipsQueuedProvisioning(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	w.link(t, 501, "acme")
+	w.createProfile(t, ghProfile("linux", 0))
+	const jobID = 9101
+	w.send(t, "workflow_job", job("queued", 501, jobID, sandRunLinux, ""))
+	if req := w.requestOfJob(t, jobID); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+		t.Fatalf("job before dispatch: %v", req)
+	}
+	var disabled layers.Layers
+	replica := w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{OwnSand: w.os}, &disabled))
+	if disabled.GitHub.Configured() {
+		t.Fatal("the replica has the GitHub App")
+	}
+	disabled.Engine.Pass(t.Context(), w.org.ID)
+	if calls, rows := w.os.Calls("CreateSandbox"), len(w.runners(t)); calls != 0 || rows != 0 {
+		t.Fatalf("got %d CreateSandbox calls and %d runner rows with the App disabled", calls, rows)
+	}
+	if req := w.requestOfJob(t, jobID); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+		t.Fatalf("job after dispatch: %v", req)
+	}
+	// Expiry is not held back: advance past the profile's one-hour wait.
+	replica.Clock.Advance(time.Hour + time.Minute)
+	disabled.Engine.Pass(t.Context(), w.org.ID)
+	if req := w.requestOfJob(t, jobID); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_EXPIRED ||
+		req.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT {
+		t.Fatalf("job after the queue wait: %v", req)
+	}
+	if calls := w.os.Calls("CreateSandbox"); calls != 0 {
+		t.Fatalf("got %d CreateSandbox calls after expiry", calls)
 	}
 }
 

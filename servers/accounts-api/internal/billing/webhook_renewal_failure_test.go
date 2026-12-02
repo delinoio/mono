@@ -112,6 +112,65 @@ func TestWebhookFailedRenewalRequiresCurrentSubscription(t *testing.T) {
 	}
 }
 
+// TestWebhookIgnoresFailedSubscriptionUpdate checks that only a renewal sends
+// the failed-renewal email. A failed immediate subscription change
+// (subscription_update) of the current subscription is ignored.
+func TestWebhookIgnoresFailedSubscriptionUpdate(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	accountID := f.account()
+	subID := f.activate(accountID)
+	failed := func(txnID, origin string) map[string]any {
+		return paddletest.Transaction(paddletest.TransactionData{
+			ID: txnID, SubscriptionID: subID, Origin: origin,
+			PriceID: priceID, SubtotalCents: 1000, Status: "past_due",
+		})
+	}
+	noticeCount := func(txnID string) int {
+		t.Helper()
+		var count int
+		if err := f.db.Pool.QueryRow(ctx(), `SELECT count(*) FROM billing_notifications WHERE dedup_key = $1`,
+			"payment_failed/subscription/"+txnID).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+
+	for range 2 {
+		if got := f.webhookResult(paddle.EventTransactionPaymentFailed, failed("txn_plan_change", paddle.OriginSubscriptionUpdate)); got != webhookIgnored {
+			t.Fatalf("subscription update failure result = %q, want %q", got, webhookIgnored)
+		}
+	}
+	if n := noticeCount("txn_plan_change"); n != 0 {
+		t.Fatalf("subscription update failure queued %d notices, want 0", n)
+	}
+	for range 2 {
+		if err := f.s.DeliverNotifications(ctx()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if messages := f.email.Messages(); len(messages) != 0 {
+		t.Fatalf("subscription update failure sent %+v, want no email", messages)
+	}
+
+	// The renewal control still queues one notice and deduplicates.
+	for range 2 {
+		if got := f.webhookResult(paddle.EventTransactionPaymentFailed, failed("txn_renewal", paddle.OriginSubscriptionRecurring)); got != webhookApplied {
+			t.Fatalf("renewal failure result = %q, want %q", got, webhookApplied)
+		}
+	}
+	if n := noticeCount("txn_renewal"); n != 1 {
+		t.Fatalf("renewal failure queued %d notices, want 1", n)
+	}
+	// A failed checkout transaction stays on its existing path.
+	if got := f.webhookResult(paddle.EventTransactionPaymentFailed, failed("txn_checkout", paddle.OriginWeb)); got != webhookIgnored {
+		t.Fatalf("checkout failure result = %q, want %q", got, webhookIgnored)
+	}
+	if n := noticeCount("txn_checkout"); n != 0 {
+		t.Fatalf("checkout failure queued %d notices, want 0", n)
+	}
+}
+
 func TestFailedRenewalDeliveryRechecksSubscription(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"before attempt", "during lookup", "between attempts", "legacy"} {

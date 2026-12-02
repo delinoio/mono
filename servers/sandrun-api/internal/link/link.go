@@ -219,6 +219,22 @@ func (l *Links) client(ctx context.Context, orgID string, any bool) (ownsandclie
 	return c, lk, nil
 }
 
+// CredentialSuperseded reports whether the link of an organization now holds
+// another credential revision than revision, which a client from Client or
+// ClientForRemoval carried: an admin replaced the key, or removed the link and
+// linked again. A missing link is not superseded; it has no key to use.
+func (l *Links) CredentialSuperseded(ctx context.Context, orgID, revision string) (bool, error) {
+	var current string
+	err := l.svc.DB.Pool.QueryRow(ctx, "SELECT credential_revision::text FROM ownsand_links WHERE organization_id = $1", orgID).Scan(&current)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return current != revision, nil
+}
+
 func (l *Links) beginLookup(orgID string) *clientLookups {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -288,17 +304,14 @@ func (l *Links) Reencrypt(ctx context.Context, ring *secrets.Keyring) (int64, er
 		org    string
 		sealed secrets.Sealed
 	}
-	var todo []row
-	for rows.Next() {
+	todo, err := pgx.CollectRows(rows, func(rr pgx.CollectableRow) (row, error) {
 		var r row
-		if err := rows.Scan(&r.org, &r.sealed.KeyID, &r.sealed.Ciphertext); err != nil {
-			rows.Close()
-			return 0, err
+		if err := rr.Scan(&r.org, &r.sealed.KeyID, &r.sealed.Ciphertext); err != nil {
+			return row{}, err
 		}
-		todo = append(todo, r)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+		return r, nil
+	})
+	if err != nil {
 		return 0, err
 	}
 	var n int64

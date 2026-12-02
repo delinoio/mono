@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -41,33 +42,51 @@ func readWindowsImage(dir string) (images.Metadata, error) {
 	return m, nil
 }
 
-// recoverWindowsImage restores the previous Windows base image when an
-// `ownsand-agent image build` ended between the two renames of its install
-// (see images.Recover). It does nothing while a build holds the image lock.
-// A failure is logged; the callers then see the image as it is.
-func (r *Runtime) recoverWindowsImage() {
-	if r.opts.WindowsImage == "" {
-		return
-	}
-	if _, err := images.Recover(r.opts.WindowsImage, ownsandv1.GuestOs_GUEST_OS_WINDOWS); err != nil {
-		slog.Warn("recover the Windows base image failed", "image_dir", r.opts.WindowsImage, "error", err)
-	}
+// windowsImageState is the result of one probe of the Windows base image.
+type windowsImageState struct {
+	state images.ProbeState
+	// detail is the text of the hypervisor check.
+	detail string
+	// cause is the lock, recovery or cancellation error of a deferred probe.
+	cause error
 }
 
-// windowsImageCheck reports whether the Windows base image is present.
-func (r *Runtime) windowsImageCheck() (bool, string) {
+// windowsImageCheck samples the Windows base image without waiting. It checks
+// the disk and reads the metadata under one shared publication access and
+// restores the previous image when an `ownsand-agent image build` ended
+// between the two renames of its install (see images.ProbeBaseImage). While
+// an install or recovery holds an image lock, or when ctx ends, the state is
+// ProbeDeferred: the image is unsampled, not missing, so the caller must not
+// report it as absent.
+func (r *Runtime) windowsImageCheck(ctx context.Context) windowsImageState {
 	if r.opts.WindowsImage == "" {
-		return false, "no Windows image directory is configured"
+		return windowsImageState{state: images.ProbeAbsent, detail: "no Windows image directory is configured"}
 	}
-	r.recoverWindowsImage()
-	if !fileExists(filepath.Join(r.opts.WindowsImage, images.WindowsDisk)) {
-		return false, "the Windows base image is not built; run `ownsand-agent image build --iso <Windows ISO>`"
+	res := images.ProbeBaseImage(ctx, r.opts.WindowsImage, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
+	switch res.State {
+	case images.ProbePresent:
+		return windowsImageState{state: images.ProbePresent, detail: fmt.Sprintf("the Windows base image (%s) is present", res.Metadata.Source)}
+	case images.ProbeDeferred:
+		slog.Debug("Windows base image probe deferred", "image_dir", r.opts.WindowsImage, "error", res.Err)
+		return windowsImageState{state: images.ProbeDeferred, cause: res.Err,
+			detail: fmt.Sprintf("the Windows base image was not sampled because an image build or recovery is in progress or the probe was canceled; the previous result stays until the next probe: %v", res.Err)}
 	}
-	m, err := readWindowsImage(r.opts.WindowsImage)
-	if err != nil {
-		return false, fmt.Sprintf("the Windows base image has no valid %s: %v", images.MetadataFile, err)
+	return windowsImageState{state: images.ProbeAbsent, detail: windowsImageAbsentDetail(r.opts.WindowsImage, res.Err)}
+}
+
+// windowsImageAbsentDetail describes a confirmed failure of the Windows base
+// image probe.
+func windowsImageAbsentDetail(dir string, err error) string {
+	if !errors.Is(err, images.ErrIncompleteBaseImage) {
+		// A failed lock open or recovery, not a missing image: keep the cause.
+		slog.Warn("check the Windows base image failed", "image_dir", dir, "error", err)
+		return fmt.Sprintf("checking or recovering the Windows base image failed: %v", err)
 	}
-	return true, fmt.Sprintf("the Windows base image (%s) is present", m.Source)
+	var pathErr *fs.PathError
+	if (errors.As(err, &pathErr) && filepath.Base(pathErr.Path) == images.WindowsDisk) || !fileExists(filepath.Join(dir, images.WindowsDisk)) {
+		return "the Windows base image is not built; run `ownsand-agent image build --iso <Windows ISO>`"
+	}
+	return fmt.Sprintf("the Windows base image has no valid %s: %v", images.MetadataFile, err)
 }
 
 // checkWindowsResources rejects resources below the minimums of the image.
@@ -183,6 +202,24 @@ func (r *Runtime) flushGuest(ctx context.Context, v *vm) error {
 		return fmt.Errorf("flush-volumes exited with %d", code)
 	}
 	return nil
+}
+
+// syncGuestClock runs setClock and then rechecks the VM. The clock call takes
+// up to clockTimeout after the guest is ready, so the create context may end
+// or the guest may exit meanwhile; either is a create failure and must not be
+// published as a started VM. A clock-only failure is not: setClock only logs
+// it.
+func syncGuestClock(ctx context.Context, v *vm, setClock func(context.Context, *vm)) error {
+	setClock(ctx, v)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case <-v.exited:
+		return errors.New("hcsrt: the VM stopped while the guest clock was set")
+	default:
+		return nil
+	}
 }
 
 // setGuestClock sets the guest clock from the host clock; a failure only

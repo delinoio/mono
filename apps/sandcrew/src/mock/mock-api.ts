@@ -76,7 +76,7 @@ import {
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { uuidV7 } from "../api.ts";
 import { MOCK_USER_ID } from "../auth.tsx";
-import { compareTimestamps } from "../format.ts";
+import { compareTimestamps, VENDOR_CREDENTIAL_KINDS } from "../format.ts";
 import { secretNameError } from "../session-secret.ts";
 
 /**
@@ -88,6 +88,9 @@ import { secretNameError } from "../session-secret.ts";
  */
 
 export const MOCK_USER = MOCK_USER_ID;
+
+/** The size limit of a `CODEX_AUTH_JSON` credential value (64 KiB). */
+const CODEX_AUTH_JSON_MAX_BYTES = 64 * 1024;
 
 /**
  * Session secret limits of the control plane contract
@@ -183,6 +186,11 @@ export interface MockTransportOptions {
   failFirstSessionList?: boolean;
   /** Fails ListOrganizations when the fixture supplies an error code. */
   failOrganizations?: () => Code | undefined;
+  /**
+   * Makes ListOrganizations return its first row with the same nonempty
+   * continuation token on every page, so that the list never completes.
+   */
+  repeatOrganizationsToken?: () => boolean;
   /** Fails WatchSessions when the fixture supplies an error code. */
   failWatchSessions?: () => Code | undefined;
   /** Fails GetAgentOptions while the browser test holds the failure. */
@@ -229,6 +237,35 @@ interface OrgState {
 interface MockTurn {
   ended?: true;
   permission?: PermissionRequest;
+  /**
+   * The option of the first accepted answer to `permission`. An answer under
+   * another client message ID fails as if the request were no longer
+   * pending, even while the first answer still waits in the input queue. A
+   * replay of the accepted ID returns the first result instead.
+   */
+  answeredOptionId?: string;
+  /**
+   * Workaround for the seeded active session: its pending permission request
+   * has no running agent work behind it, and existing browser fixtures send a
+   * prompt to it directly. A prompt replaces this turn instead of queueing
+   * behind it, and the request stays answerable. Scope: the seeded turn only.
+   * Remove once those fixtures answer the seeded request before they send.
+   */
+  replaceableByPrompt?: true;
+}
+
+/** Why the bridge cannot take accepted inputs yet. */
+enum InputHold {
+  /** The guest has not sent hello, or the first prompt has not started. */
+  STARTUP = "startup",
+  /** The session is resuming from a pause. */
+  RESUME = "resume",
+}
+
+interface PendingInput {
+  run: () => void | Promise<void>;
+  /** The input is a prompt, which starts a turn when it is delivered. */
+  startsTurn: boolean;
 }
 
 interface SessionRecord {
@@ -238,6 +275,15 @@ interface SessionRecord {
   activeTurn?: MockTurn;
   // Pending requests stay answerable when the user sends another message.
   permissionTurns: Map<string, MockTurn>;
+  /** While set, accepted inputs wait in `pendingInputs`. */
+  inputHold?: InputHold;
+  /** Accepted inputs in acceptance order, each delivered once the hold ends. */
+  pendingInputs: PendingInput[];
+  /**
+   * Prompts delivered while a turn is active, in acceptance order. The bridge
+   * runs one turn at a time, so each starts when the turn before it ends.
+   */
+  pendingPrompts: string[];
 }
 
 type Listener<T> = (value: T) => void;
@@ -333,10 +379,10 @@ export function createMockTransport(
       signal.addEventListener("abort", done, { once: true });
       void pending.then(done);
     });
-  const waitForSnapshotRelease = () =>
-    waitForBrowserEvent("sandcrew:release-session-snapshot");
-  const waitForActionRelease = () =>
-    waitForBrowserEvent("sandcrew:release-chat-action");
+  const waitForSnapshotRelease = (signal?: AbortSignal) =>
+    waitForBrowserEvent("sandcrew:release-session-snapshot", signal);
+  const waitForActionRelease = (signal?: AbortSignal) =>
+    waitForBrowserEvent("sandcrew:release-chat-action", signal);
   let markPausedSessionWatched = () => {};
   const pausedSessionWatched = new Promise<void>((resolve) => {
     markPausedSessionWatched = resolve;
@@ -667,13 +713,15 @@ export function createMockTransport(
       events: [],
       acceptedInputs: new Map(),
       permissionTurns: new Map(),
+      pendingInputs: [],
+      pendingPrompts: [],
     };
     sessions.set(record.session.sessionId, record);
     for (const event of events) append(record, event);
     return record;
   };
 
-  const hello = (vendor: AgentVendor): EventInit => ({
+  const hello = (vendor: AgentVendor, guestOs: GuestOs): EventInit => ({
     case: "hello",
     value: {
       bridgeVersion: "1.0.0",
@@ -681,7 +729,7 @@ export function createMockTransport(
       vendor,
       agentVersion: "2.1.0",
       adapterVersion: "0.9.0",
-      guestOs: GuestOs.LINUX,
+      guestOs,
     },
   });
 
@@ -726,7 +774,7 @@ export function createMockTransport(
       }),
     },
     [
-      hello(AgentVendor.CLAUDE_CODE),
+      hello(AgentVendor.CLAUDE_CODE, GuestOs.LINUX),
       {
         case: "modeChanged",
         value: {
@@ -996,7 +1044,10 @@ export function createMockTransport(
     ],
   );
 
-  const seededTurn = { permission: seededPermission };
+  const seededTurn: MockTurn = {
+    permission: seededPermission,
+    replaceableByPrompt: true,
+  };
   activeSession.activeTurn = seededTurn;
   activeSession.permissionTurns.set(
     seededPermission.permissionRequestId,
@@ -1017,7 +1068,7 @@ export function createMockTransport(
       resumeWaitExpired: true,
     },
     [
-      hello(AgentVendor.CLAUDE_CODE),
+      hello(AgentVendor.CLAUDE_CODE, GuestOs.LINUX),
       { case: "userMessageChunk", value: text("Upgrade the build tools.") },
       { case: "agentMessageChunk", value: text("Done. Anything else?") },
       { case: "turnEnded", value: { stopReason: StopReason.END_TURN } },
@@ -1038,7 +1089,7 @@ export function createMockTransport(
       endedAt: timestampFromMs(now() - DAY_MS),
     },
     [
-      hello(AgentVendor.CLAUDE_CODE),
+      hello(AgentVendor.CLAUDE_CODE, GuestOs.LINUX),
       { case: "userMessageChunk", value: text("Write the release notes.") },
       { case: "agentMessageChunk", value: text("The notes are in NOTES.md.") },
       { case: "turnEnded", value: { stopReason: StopReason.END_TURN } },
@@ -1063,7 +1114,7 @@ export function createMockTransport(
       endedAt: timestampFromMs(now() - 2 * DAY_MS),
     },
     [
-      hello(AgentVendor.OPENAI_CODEX),
+      hello(AgentVendor.OPENAI_CODEX, GuestOs.MACOS),
       {
         case: "bridgeError",
         value: {
@@ -1105,7 +1156,7 @@ export function createMockTransport(
       guestOs: GuestOs.MACOS,
       state: SessionState.DISCONNECTED,
     },
-    [hello(AgentVendor.CLAUDE_CODE)],
+    [hello(AgentVendor.CLAUDE_CODE, GuestOs.MACOS)],
   );
 
   // ---- Helpers ------------------------------------------------------------
@@ -1184,6 +1235,46 @@ export function createMockTransport(
           org.settings.allowedRunnerProfileIds.includes(p.runnerProfileId),
       }),
     );
+  };
+  const validateVendorCredential = (
+    vendor: AgentVendor,
+    kind: VendorCredentialKind,
+    value: Uint8Array,
+  ) => {
+    if (!VENDOR_CREDENTIAL_KINDS[vendor].includes(kind)) {
+      throw new ConnectError(
+        "credential kind is not accepted for the vendor",
+        Code.InvalidArgument,
+      );
+    }
+    if (kind !== VendorCredentialKind.CODEX_AUTH_JSON) return;
+    if (value.byteLength > CODEX_AUTH_JSON_MAX_BYTES) {
+      throw new ConnectError(
+        "CODEX_AUTH_JSON exceeds 64 KiB",
+        Code.InvalidArgument,
+      );
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(value),
+      );
+    } catch {
+      throw new ConnectError(
+        "CODEX_AUTH_JSON is not valid UTF-8 JSON",
+        Code.InvalidArgument,
+      );
+    }
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      throw new ConnectError(
+        "CODEX_AUTH_JSON must be a JSON object",
+        Code.InvalidArgument,
+      );
+    }
   };
   const requireText = (value: string, field: string) => {
     if (value.trim() === "") {
@@ -1292,11 +1383,42 @@ export function createMockTransport(
     }
     append(record, { case: "turnEnded", value: { stopReason } });
     if (!isCurrent) return;
+    // A queued prompt starts at once, so the session never reports idle
+    // between the two turns.
+    if (startNextPrompt(record) || record.pendingInputs[0]?.startsTurn) return;
     append(record, {
       case: "sessionState",
       value: { state: AgentActivity.IDLE },
     });
     setState(record, SessionState.WAITING_FOR_INPUT);
+  };
+
+  /** Starts the oldest queued prompt. Returns false when none can start. */
+  const startNextPrompt = (record: SessionRecord): boolean => {
+    if (
+      record.pendingPrompts.length === 0 ||
+      (record.activeTurn !== undefined &&
+        !record.activeTurn.replaceableByPrompt)
+    ) {
+      return false;
+    }
+    if (!isLiveSession(record) || record.session.state === SessionState.ENDED) {
+      record.pendingPrompts.length = 0;
+      return false;
+    }
+    const prompt = record.pendingPrompts.shift()!;
+    void runTurn(record, startTurn(record), prompt);
+    return true;
+  };
+
+  /**
+   * Delivers a prompt. While a turn is active the prompt waits for the end of
+   * that turn, which includes a turn that waits for a permission answer or
+   * for CancelTurn.
+   */
+  const deliverPrompt = (record: SessionRecord, prompt: string) => {
+    record.pendingPrompts.push(prompt);
+    startNextPrompt(record);
   };
 
   const finishTurn = async (record: SessionRecord, turn: MockTurn) => {
@@ -1355,8 +1477,33 @@ export function createMockTransport(
     await finishUnlessHeld(record, turn);
   };
 
-  /** Resumes a paused session in steps, then runs `then`. */
+  /** Ends the input hold and drops inputs that can no longer be delivered. */
+  const releaseInputs = (record: SessionRecord) => {
+    record.pendingInputs.length = 0;
+    record.inputHold = undefined;
+  };
+
+  /**
+   * Delivers the pending inputs one at a time in acceptance order. The hold
+   * stays set until the queue is empty, so an input accepted meanwhile cannot
+   * overtake a pending one.
+   */
+  const drainInputs = async (record: SessionRecord) => {
+    while (record.pendingInputs.length > 0) {
+      if (
+        !isLiveSession(record) ||
+        record.session.state === SessionState.ENDED
+      ) {
+        break;
+      }
+      await record.pendingInputs.shift()!.run();
+    }
+    releaseInputs(record);
+  };
+
+  /** Resumes a paused session in steps, then runs `then` and pending inputs. */
   const resume = async (record: SessionRecord, then?: () => Promise<void>) => {
+    record.inputHold = InputHold.RESUME;
     setState(record, SessionState.RESUMING, {
       resumeWaitExpired: false,
       scheduledDeletionTime: undefined,
@@ -1365,15 +1512,38 @@ export function createMockTransport(
     if (
       !isLiveSession(record) ||
       record.session.state !== SessionState.RESUMING
-    )
+    ) {
+      releaseInputs(record);
       return;
+    }
     setState(record, SessionState.WAITING_FOR_INPUT, { pausedAt: undefined });
     if (then) await then();
+    await drainInputs(record);
   };
 
   const isPaused = (record: SessionRecord) =>
     record.session.state === SessionState.PAUSED ||
     record.session.state === SessionState.PAUSING;
+
+  /**
+   * Delivers an accepted input. While the session starts or resumes, the
+   * input stays pending and runs after the bridge is ready, behind the inputs
+   * accepted before it. An input to a paused session also starts the resume.
+   */
+  const submitInput = (
+    record: SessionRecord,
+    run: () => void | Promise<void>,
+    startsTurn = false,
+  ) => {
+    if (record.inputHold !== undefined) {
+      record.pendingInputs.push({ run, startsTurn });
+    } else if (isPaused(record)) {
+      record.pendingInputs.push({ run, startsTurn });
+      void resume(record);
+    } else {
+      void run();
+    }
+  };
 
   const requireNotEnded = (record: SessionRecord) => {
     if (record.session.state === SessionState.ENDED) {
@@ -1439,6 +1609,7 @@ export function createMockTransport(
       startedAt: undefined,
       previousSessionId: init.previousSessionId ?? "",
     });
+    record.inputHold = InputHold.STARTUP;
     publishSession(record);
     void (async () => {
       await delay(stepMs);
@@ -1448,7 +1619,7 @@ export function createMockTransport(
       });
       await delay(stepMs);
       if (!isLiveSession(record)) return;
-      append(record, hello(init.vendor));
+      append(record, hello(init.vendor, profile.guestOs));
       const { availableModes, configOptions } = mockAgentOptions(init.vendor);
       const rejectOption = (message: string) => {
         append(record, {
@@ -1481,7 +1652,7 @@ export function createMockTransport(
         value: {
           currentModeId,
           availableModes,
-          permissionMode: PermissionMode.AUTO_APPROVE,
+          permissionMode: record.session.permissionMode,
         },
       });
       if (configOptions.length > 0) {
@@ -1499,7 +1670,12 @@ export function createMockTransport(
           configOptions,
         }),
       };
+      // Inputs accepted before hello run after the first prompt. Without
+      // any, a message sent during the first turn runs at once.
+      const queued = record.pendingInputs.length > 0;
+      if (!queued) record.inputHold = undefined;
       await runTurn(record, startTurn(record), init.firstMessage);
+      if (queued) await drainInputs(record);
     })();
     return record;
   };
@@ -1578,10 +1754,21 @@ export function createMockTransport(
     };
   }
 
+  /**
+   * Rejects a negative `page_size` before any slicing, as the production API
+   * does. Zero keeps its "use the default" meaning.
+   */
+  function requirePageSize(pageSize: number) {
+    if (pageSize < 0) {
+      throw new ConnectError("page_size is negative", Code.InvalidArgument);
+    }
+  }
+
   function listPage<T>(
     rows: readonly T[],
     req: { pageSize: number; pageToken: string },
   ) {
+    requirePageSize(req.pageSize);
     const pageSize = Math.min(
       req.pageSize || 50,
       options.singleRowListPages ? 1 : 200,
@@ -1604,10 +1791,11 @@ export function createMockTransport(
         if (errorCode !== undefined) {
           throw new ConnectError("organizations failed", errorCode);
         }
-        const { rows: organizations, nextPageToken } = listPage(
-          [...orgs.values()].map((o) => o.organization),
-          req,
-        );
+        const all = [...orgs.values()].map((o) => o.organization);
+        if (options.repeatOrganizationsToken?.()) {
+          return { organizations: all.slice(0, 1), nextPageToken: "repeat" };
+        }
+        const { rows: organizations, nextPageToken } = listPage(all, req);
         return { organizations, nextPageToken };
       },
       async getOrganizationSettings(req) {
@@ -1754,6 +1942,9 @@ export function createMockTransport(
         if (req.value.byteLength === 0) {
           throw new ConnectError("value is empty", Code.InvalidArgument);
         }
+        // Validate before the replace below so a rejected request keeps the
+        // saved row (`servers-sandcrew-api-foundation.md#credentials-and-secrets`).
+        validateVendorCredential(req.vendor, req.kind, req.value);
         const ownerUserId = req.scope === CredentialScope.USER ? MOCK_USER : "";
         const index = credentials.findIndex(
           (c) =>
@@ -1949,7 +2140,7 @@ export function createMockTransport(
         });
         return { session: record.session };
       },
-      async getSession(req) {
+      async getSession(req, { signal }) {
         await respond();
         orgFor(req.organizationId);
         const record = sessions.get(req.sessionId);
@@ -1967,7 +2158,7 @@ export function createMockTransport(
           transcriptListeners.has(req.sessionId)
         ) {
           usedSessionRefreshFixture = true;
-          const release = waitForSnapshotRelease();
+          const release = waitForSnapshotRelease(signal);
           setState(record, SessionState.ENDED, {
             endReason: SessionEndReason.AGENT_EXITED,
             endedAt: timestampFromMs(now()),
@@ -2059,7 +2250,7 @@ export function createMockTransport(
         ) {
           const release =
             fixture === SessionRefreshFixture.WatchFirst
-              ? waitForSnapshotRelease()
+              ? waitForSnapshotRelease(signal)
               : deletedBeforeRegistration;
           captureListSnapshot();
           await release;
@@ -2073,7 +2264,7 @@ export function createMockTransport(
         ) {
           usedSessionRefreshFixture = true;
           if (fixture === SessionRefreshFixture.List) {
-            const release = waitForSnapshotRelease();
+            const release = waitForSnapshotRelease(signal);
             removeSession(
               ownSession(req.organizationId, MOCK_IDS.activeSession),
             );
@@ -2103,20 +2294,16 @@ export function createMockTransport(
         const response = acceptInput(req, (record) => {
           requireText(req.text, "text");
           requireNotEnded(record);
-          const turn = startTurn(record);
-          const run = () => runTurn(record, turn, req.text);
-          if (isPaused(record)) {
-            void resume(record, run);
-          } else {
-            void run();
-          }
+          // The turn starts at delivery, so a turn that runs later does not
+          // replace the active turn of one that is still waiting.
+          submitInput(record, () => deliverPrompt(record, req.text), true);
         });
         if (options.dropSendMessageResponse?.()) {
           throw new ConnectError("send response was lost", Code.Unavailable);
         }
         return response;
       },
-      async resumeSession(req) {
+      async resumeSession(req, { signal }) {
         await respond();
         const record = ownSession(req.organizationId, req.sessionId);
         if (record.session.state !== SessionState.PAUSED) {
@@ -2130,7 +2317,7 @@ export function createMockTransport(
           req.sessionId === MOCK_IDS.pausedSession
         ) {
           await pausedSessionWatched;
-          const release = waitForActionRelease();
+          const release = waitForActionRelease(signal);
           void resume(record, async () => {
             startTurn(record);
             append(record, {
@@ -2146,45 +2333,51 @@ export function createMockTransport(
         void resume(record);
         return { session: record.session };
       },
-      async answerPermission(req) {
+      async answerPermission(req, { signal }) {
         await respond();
-        const record = ownSession(req.organizationId, req.sessionId);
+        ownSession(req.organizationId, req.sessionId);
         const fixture = options.chatActionFixture?.();
         if (fixture === ChatActionFixture.HoldPermissionDenied) {
-          await waitForActionRelease();
+          await waitForActionRelease(signal);
           throw new ConnectError("permission denied", Code.PermissionDenied);
         }
         if (fixture === ChatActionFixture.PermissionExpired) {
           throw new ConnectError("expired", Code.Unauthenticated);
         }
-        requireNotEnded(record);
-        const turn = record.permissionTurns.get(req.permissionRequestId);
-        if (turn?.permission === undefined) {
-          throw new ConnectError(
-            "the permission request is not pending",
-            Code.FailedPrecondition,
+        const response = acceptInput(req, (accepting) => {
+          requireNotEnded(accepting);
+          const turn = accepting.permissionTurns.get(req.permissionRequestId);
+          // A request that is settled or already holds an accepted answer
+          // under another client message ID is not pending. A replay of the
+          // accepted ID never reaches this check: acceptInput returns the
+          // first result.
+          if (
+            turn?.permission === undefined ||
+            turn.answeredOptionId !== undefined
+          ) {
+            throw new ConnectError(
+              "the permission request is not pending",
+              Code.FailedPrecondition,
+            );
+          }
+          if (
+            !turn.permission.options.some(
+              ({ optionId }) => optionId === req.optionId,
+            )
+          ) {
+            throw new ConnectError(
+              "the option was not offered for this permission request",
+              Code.InvalidArgument,
+            );
+          }
+          turn.answeredOptionId = req.optionId;
+          submitInput(accepting, () =>
+            finishPermission(accepting, turn, req.optionId, false),
           );
-        }
-        if (
-          !turn.permission.options.some(
-            ({ optionId }) => optionId === req.optionId,
-          )
-        ) {
-          throw new ConnectError(
-            "the option was not offered for this permission request",
-            Code.InvalidArgument,
-          );
-        }
-        const answer = () =>
-          finishPermission(record, turn, req.optionId, false);
-        if (isPaused(record)) {
-          void resume(record, answer);
-        } else {
-          void answer();
-        }
+        });
         return fixture === ChatActionFixture.PermissionWithoutSession
           ? {}
-          : { session: record.session };
+          : response;
       },
       async cancelTurn(req) {
         await respond();
@@ -2222,37 +2415,49 @@ export function createMockTransport(
               Code.FailedPrecondition,
             );
           }
-          const agent = record.session.agent;
-          const modes = agent?.availableModes ?? [];
-          let modeId = agent?.currentModeId ?? "";
-          let permissionMode = record.session.permissionMode;
-          if (req.mode.case === "modeId") {
-            if (!modes.some((m) => m.modeId === req.mode.value)) {
-              throw new ConnectError("unknown mode", Code.InvalidArgument);
-            }
-            modeId = req.mode.value;
-          } else if (req.mode.case === "permissionMode") {
-            if (req.mode.value === PermissionMode.UNSPECIFIED) {
-              throw new ConnectError(
-                "permission_mode is unspecified",
-                Code.InvalidArgument,
-              );
-            }
-            permissionMode = req.mode.value;
+          if (
+            req.mode.case === "modeId" &&
+            !(record.session.agent?.availableModes ?? []).some(
+              (m) => m.modeId === req.mode.value,
+            )
+          ) {
+            throw new ConnectError("unknown mode", Code.InvalidArgument);
           }
-          append(record, {
-            case: "modeChanged",
-            value: {
-              currentModeId: modeId,
-              availableModes: modes,
+          if (
+            req.mode.case === "permissionMode" &&
+            req.mode.value === PermissionMode.UNSPECIFIED
+          ) {
+            throw new ConnectError(
+              "permission_mode is unspecified",
+              Code.InvalidArgument,
+            );
+          }
+          // Apply against the state at delivery time: a change accepted
+          // during startup or resume runs after the inputs before it.
+          submitInput(record, () => {
+            const agent = record.session.agent;
+            const modes = agent?.availableModes ?? [];
+            let modeId = agent?.currentModeId ?? "";
+            let permissionMode = record.session.permissionMode;
+            if (req.mode.case === "modeId") {
+              modeId = req.mode.value;
+            } else if (req.mode.case === "permissionMode") {
+              permissionMode = req.mode.value;
+            }
+            append(record, {
+              case: "modeChanged",
+              value: {
+                currentModeId: modeId,
+                availableModes: modes,
+                permissionMode,
+              },
+            });
+            setState(record, record.session.state, {
               permissionMode,
-            },
-          });
-          setState(record, record.session.state, {
-            permissionMode,
-            agent: withAgent(agent, (a) => {
-              a.currentModeId = modeId;
-            }),
+              agent: withAgent(agent, (a) => {
+                a.currentModeId = modeId;
+              }),
+            });
           });
         });
       },
@@ -2279,19 +2484,22 @@ export function createMockTransport(
               Code.InvalidArgument,
             );
           }
-          const options = current.map((o) =>
-            o.configOptionId === req.configOptionId
-              ? create(ConfigOptionSchema, {
-                  ...o,
-                  currentValueId: req.valueId,
-                })
-              : o,
-          );
-          append(record, { case: "configOptions", value: { options } });
-          setState(record, record.session.state, {
-            agent: withAgent(record.session.agent, (a) => {
-              a.configOptions = options;
-            }),
+          submitInput(record, () => {
+            const options = (record.session.agent?.configOptions ?? []).map(
+              (o) =>
+                o.configOptionId === req.configOptionId
+                  ? create(ConfigOptionSchema, {
+                      ...o,
+                      currentValueId: req.valueId,
+                    })
+                  : o,
+            );
+            append(record, { case: "configOptions", value: { options } });
+            setState(record, record.session.state, {
+              agent: withAgent(record.session.agent, (a) => {
+                a.configOptions = options;
+              }),
+            });
           });
         });
       },
@@ -2313,6 +2521,7 @@ export function createMockTransport(
       async listSessionEvents(req) {
         await respond();
         const record = ownSession(req.organizationId, req.sessionId);
+        requirePageSize(req.pageSize);
         const pageSize = Math.min(req.pageSize || 200, 500);
         const after = record.events.filter(
           (e) => e.sequence > req.afterSequence,

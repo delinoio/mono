@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -40,6 +41,9 @@ func TestOpenInvalidDatabaseURL(t *testing.T) {
 }
 
 func TestOpenDatabaseURLSessionAffinity(t *testing.T) {
+	// Unrelated PostgreSQL service settings must not change the URL checks.
+	t.Setenv("PGSERVICE", "")
+	t.Setenv("PGSERVICEFILE", filepath.Join(t.TempDir(), "absent-pg-service.conf"))
 	const prefix = "postgres://sandrun:fixture-password@"
 	const suffix = "/sandrun?sslmode=disable"
 	const pooledError = "DATABASE_URL requires a session-preserving PostgreSQL endpoint unless DIRECT_DATABASE_URL is set (use the PlanetScale direct primary endpoint on port 5432)"

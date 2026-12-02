@@ -318,7 +318,7 @@ func TestRunnerProfileRejectsWindowsBaseImage(t *testing.T) {
 	}
 	assertRejected := func(err error) {
 		t.Helper()
-		const message = "invalid source.base_image: OwnSand Windows base images require NONE networking. SandRun requires OUTBOUND. Select a Linux or macOS guest and a matching source."
+		const message = "invalid guest_os: WINDOWS runner profiles are not supported yet: OwnSand Windows guests require NONE networking, but SandRun requires OUTBOUND. Select LINUX or MACOS and a matching source."
 		var got *connect.Error
 		if !errors.As(err, &got) || got.Code() != connect.CodeInvalidArgument || got.Message() != message {
 			t.Fatalf("got %v, want invalid_argument: %s", err, message)
@@ -384,7 +384,7 @@ func TestRunnerProfileRejectsWindowsTemplate(t *testing.T) {
 	assertRejected := func(err error) {
 		t.Helper()
 		wantTemplateError(t, err, connect.CodeInvalidArgument,
-			"invalid source.ownsand_template_id: OwnSand Windows guests require NONE networking. SandRun requires OUTBOUND. Select a Linux or macOS template and a matching guest_os.")
+			"invalid guest_os: WINDOWS runner profiles are not supported yet: OwnSand Windows guests require NONE networking, but SandRun requires OUTBOUND. Select LINUX or MACOS and a matching source.")
 	}
 	_, err := admin.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: orgID, Profile: windows}))
 	assertRejected(err)
@@ -411,7 +411,9 @@ func TestRunnerProfileRejectsWindowsTemplate(t *testing.T) {
 
 func TestRunnerProfileWindowsWorkspacePath(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t)
+	// The test covers the workspace path rules of a WINDOWS profile, which
+	// the production rules reject.
+	w := newWorldWithLayerOptions(t, layers.Options{WindowsGuests: true})
 	ctx := t.Context()
 	admin := w.env.User(w.org.Admin).Profile
 	profile := linuxDevProfile()

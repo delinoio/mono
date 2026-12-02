@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -69,9 +70,9 @@ func TestCreateInvitationUsesTimeAfterRateLimitLocks(t *testing.T) {
 						if scenario.rollover {
 							env.Clock.Advance(2 * time.Minute)
 						}
-					}, func() error {
+					}, func(rpcCtx context.Context) error {
 						var err error
-						created, err = createInvitation(owner, accountID, addr)
+						created, err = createInvitationWithContext(rpcCtx, owner, accountID, addr)
 						return err
 					})
 					assertInvitationCreationAuditCount(t, env, seedAccountID, limit.count)
@@ -125,9 +126,9 @@ func TestCreateInvitationReplacesInvitationThatExpiredWhileWaitingForRecipientLo
 		execTx(t, tx, `SELECT pg_advisory_xact_lock(hashtextextended('invitation_rate_email:' || $1::text, 0))`, addr)
 	}, func(pgx.Tx) {
 		env.Clock.Advance(time.Minute)
-	}, func() error {
+	}, func(rpcCtx context.Context) error {
 		var err error
-		created, err = createInvitation(owner, accountID, addr)
+		created, err = createInvitationWithContext(rpcCtx, owner, accountID, addr)
 		return err
 	})
 	wantCode(t, err, 0)

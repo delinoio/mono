@@ -4,9 +4,13 @@ package imagebuild
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
+	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,8 +18,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 	"unicode"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime/hcsrt"
 )
 
@@ -396,4 +403,131 @@ func TestDiskpartScript(t *testing.T) {
 	if got := strings.Split(diskpartScript(3, "S", "W"), "\r\n"); !slices.Equal(got, want) {
 		t.Fatalf("diskpartScript commands:\ngot  %q\nwant %q", got, want)
 	}
+}
+
+// waitForChild is a guest runner that blocks until its context ends and
+// returns an RPC-style error that wraps the context error.
+func waitForChild(ctx context.Context, _ string, _ guestclient.Dialer, _ []string) (int64, error) {
+	<-ctx.Done()
+	return 0, fmt.Errorf("receive: %w", ctx.Err())
+}
+
+func TestRunGuestCodeDeadlines(t *testing.T) {
+	t.Parallel()
+	command := []string{`C:\Windows\System32\reg.exe`}
+	t.Run("parent deadline", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			_, err := runGuestCodeWith(ctx, waitForChild, nil, command)
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("error %v lost context.DeadlineExceeded", err)
+			}
+			if !strings.Contains(err.Error(), "build deadline expired while waiting for the guest result") || strings.Contains(err.Error(), "no result within") {
+				t.Errorf("error %q has the wrong diagnostic", err)
+			}
+			if !strings.Contains(err.Error(), "receive:") {
+				t.Errorf("error %q lost the RPC error", err)
+			}
+		})
+	})
+	t.Run("command timer", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			_, err := runGuestCodeWith(context.Background(), waitForChild, nil, command)
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("error %v lost context.DeadlineExceeded", err)
+			}
+			if !strings.HasPrefix(err.Error(), "no result within 5m0s") || !strings.Contains(err.Error(), "receive:") {
+				t.Errorf("error %q has the wrong diagnostic", err)
+			}
+		})
+	})
+	t.Run("dial deadline", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			run := func(context.Context, string, guestclient.Dialer, []string) (int64, error) {
+				return 0, &guestclient.DialError{Err: context.DeadlineExceeded}
+			}
+			_, err := runGuestCodeWith(context.Background(), run, nil, command)
+			var dialErr *guestclient.DialError
+			if !errors.As(err, &dialErr) || !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("error %v lost the dial error or sentinel", err)
+			}
+			if !strings.Contains(err.Error(), "dial guest helper") || strings.Contains(err.Error(), "no result within") {
+				t.Errorf("error %q has the wrong diagnostic", err)
+			}
+		})
+	})
+	t.Run("parent cancel", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			_, err := runGuestCodeWith(ctx, waitForChild, nil, command)
+			if !errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("error %v changed the cancel handling", err)
+			}
+		})
+	})
+	t.Run("other results", func(t *testing.T) {
+		rpcErr := errors.New("stream reset")
+		for _, tc := range []struct {
+			name string
+			code int64
+			err  error
+		}{{"exit code", 7, nil}, {"rpc error", 0, rpcErr}, {"success", 0, nil}} {
+			run := func(context.Context, string, guestclient.Dialer, []string) (int64, error) { return tc.code, tc.err }
+			code, err := runGuestCodeWith(context.Background(), run, func(context.Context) (net.Conn, error) { return nil, nil }, command)
+			if code != tc.code || err != tc.err {
+				t.Errorf("%s: got %d, %v", tc.name, code, err)
+			}
+		}
+	})
+}
+
+// A build canceled after the image was applied and the ISO released must
+// return before it creates the first-boot VM; a live build starts it.
+func TestStartFirstBootVM(t *testing.T) {
+	t.Parallel()
+	opts := hcsrt.BuildVMOptions{ID: "ownsand-image-build-windows-test", VCPUs: 2, MemoryMiB: 4096}
+	logger := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	t.Run("canceled context skips the start", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		started := 0
+		vm, err := startFirstBootVM(ctx, logger, opts, func(hcsrt.BuildVMOptions) (*hcsrt.BuildVM, error) {
+			started++
+			return &hcsrt.BuildVM{}, nil
+		})
+		if !errors.Is(err, context.Canceled) || vm != nil {
+			t.Fatalf("startFirstBootVM = %v, %v; want nil and context.Canceled", vm, err)
+		}
+		if started != 0 {
+			t.Errorf("the first-boot VM started %d times after cancellation", started)
+		}
+	})
+	t.Run("live context starts the VM", func(t *testing.T) {
+		t.Parallel()
+		want := &hcsrt.BuildVM{}
+		var got hcsrt.BuildVMOptions
+		vm, err := startFirstBootVM(context.Background(), logger, opts, func(o hcsrt.BuildVMOptions) (*hcsrt.BuildVM, error) {
+			got = o
+			return want, nil
+		})
+		if err != nil || vm != want {
+			t.Fatalf("startFirstBootVM = %p, %v; want the started VM", vm, err)
+		}
+		if got.ID != opts.ID || got.VCPUs != opts.VCPUs || got.MemoryMiB != opts.MemoryMiB {
+			t.Errorf("start options = %+v, want %+v", got, opts)
+		}
+	})
+	t.Run("start failure is returned", func(t *testing.T) {
+		t.Parallel()
+		startErr := errors.New("create the compute system")
+		vm, err := startFirstBootVM(context.Background(), logger, opts, func(hcsrt.BuildVMOptions) (*hcsrt.BuildVM, error) {
+			return nil, startErr
+		})
+		if !errors.Is(err, startErr) || vm != nil {
+			t.Fatalf("startFirstBootVM = %v, %v; want nil and the start error", vm, err)
+		}
+	})
 }

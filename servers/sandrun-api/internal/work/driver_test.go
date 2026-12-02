@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -24,13 +25,27 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/secrets"
 )
 
-func TestSaveStartResultCancelsRetry(t *testing.T) {
-	// A closed pool fails the write without connecting to PostgreSQL.
-	pool, err := pgxpool.New(t.Context(), "postgres://postgres@127.0.0.1/postgres?sslmode=disable")
+// newClosedPool returns a closed pool that never connects to PostgreSQL. It
+// isolates the pool from the PostgreSQL service settings of the environment: a
+// PGSERVICE name or service file could make the parse fail, and a pool_min_conns
+// setting would start background connections. Because it calls t.Setenv, a test
+// that uses it must not run in parallel.
+func newClosedPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	t.Setenv("PGSERVICE", "")
+	t.Setenv("PGSERVICEFILE", filepath.Join(t.TempDir(), "absent-pg-service.conf"))
+	pool, err := pgxpool.New(t.Context(),
+		"postgres://postgres@127.0.0.1/postgres?sslmode=disable&pool_min_conns=0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	pool.Close()
+	return pool
+}
+
+func TestSaveStartResultCancelsRetry(t *testing.T) {
+	// A closed pool fails the write without connecting to PostgreSQL.
+	pool := newClosedPool(t)
 
 	synctest.Test(t, func(t *testing.T) {
 		var logs bytes.Buffer
@@ -65,14 +80,10 @@ func TestSaveStartResultCancelsRetry(t *testing.T) {
 
 func TestProgramFollowerCancelsLinkRetry(t *testing.T) {
 	// A closed pool fails the active-link lookup without connecting to PostgreSQL.
-	pool, err := pgxpool.New(t.Context(), "postgres://postgres@127.0.0.1/postgres?sslmode=disable")
-	if err != nil {
-		t.Fatal(err)
-	}
-	pool.Close()
+	pool := newClosedPool(t)
 
 	var e *Engine
-	_, err = app.New(app.Options{
+	_, err := app.New(app.Options{
 		DB: &db.DB{Pool: pool}, Logger: slog.New(slog.DiscardHandler), Secrets: &secrets.Keyring{},
 		Extensions: []app.Extension{func(r *app.Registry) error {
 			links := link.Register(r, nil, nil, link.RemovalOptions{})
@@ -122,11 +133,7 @@ func TestCheckSandboxBoundsStatusRead(t *testing.T) {
 	// A closed pool makes the transaction of sandboxEnded fail without
 	// PostgreSQL, so runner_sandbox_end_failed shows that the driver tried
 	// to end the runner.
-	pool, err := pgxpool.New(t.Context(), "postgres://postgres@127.0.0.1/postgres?sslmode=disable")
-	if err != nil {
-		t.Fatal(err)
-	}
-	pool.Close()
+	pool := newClosedPool(t)
 
 	const timeout = 7 * time.Second
 	running := &ownsandv1.Sandbox{SandboxId: "sandbox", State: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING}
@@ -202,30 +209,23 @@ func (c deleteSandboxClient) DeleteSandbox(ctx context.Context, _ string) (*owns
 	return c.del(ctx)
 }
 
-// TestRemoveSandboxUnauthenticatedProvenance verifies that only a wire
-// unauthenticated error ends the cleanup through the sandbox's idle_ttl. The
-// Connect client also reports an intermediary's plain HTTP 401 as
-// unauthenticated; that answer says nothing about the OwnSand key, so the
-// deletion stays pending for a retry.
-func TestRemoveSandboxUnauthenticatedProvenance(t *testing.T) {
-	t.Parallel()
+// TestRemoveSandboxUnauthenticatedProvenance verifies that the Connect
+// client's report of an intermediary's plain HTTP 401 as unauthenticated says
+// nothing about the OwnSand key: the deletion stays pending for a retry and
+// the idle_ttl fallback does not run. The wire unauthenticated control needs
+// the link table and runs in the layers tests.
+func TestRemoveSandboxUnauthenticatedProvenance(t *testing.T) { //nolint:paralleltest // Not parallel: newClosedPool sets process environment variables with t.Setenv.
 	// New needs a pool; removeSandbox with a stored sandbox ID never uses it.
-	pool, err := pgxpool.New(t.Context(), "postgres://postgres@127.0.0.1/postgres?sslmode=disable")
-	if err != nil {
-		t.Fatal(err)
-	}
-	pool.Close()
+	pool := newClosedPool(t)
 	deleted := &ownsandv1.Sandbox{SandboxId: "sandbox", State: ownsandv1.SandboxState_SANDBOX_STATE_DELETED}
 	for _, tc := range []struct {
-		name        string
-		err         error
-		wantDone    bool
-		wantSkipLog bool
+		name     string
+		err      error
+		wantDone bool
 	}{
 		{name: "success", wantDone: true},
 		{name: "wire not found", err: connect.NewWireError(connect.CodeNotFound, errors.New("sandbox not found")), wantDone: true},
 		{name: "intermediary not found", err: connect.NewError(connect.CodeNotFound, errors.New("404 from a gateway"))},
-		{name: "wire unauthenticated", err: connect.NewWireError(connect.CodeUnauthenticated, errors.New("invalid API key")), wantDone: true, wantSkipLog: true},
 		{name: "intermediary unauthenticated", err: connect.NewError(connect.CodeUnauthenticated, errors.New("proxy authentication required"))},
 		{name: "wire unavailable", err: connect.NewWireError(connect.CodeUnavailable, errors.New("device busy"))},
 	} {
@@ -239,12 +239,12 @@ func TestRemoveSandboxUnauthenticatedProvenance(t *testing.T) {
 				}
 				return deleted, nil
 			}}
-			done := e.removeSandbox(t.Context(), client, &Runner{ID: "runner", SandboxID: "sandbox"})
+			done := e.removeSandbox(t.Context(), client, "1", &Runner{ID: "runner", SandboxID: "sandbox"})
 			if done != tc.wantDone {
 				t.Fatalf("removeSandbox = %t, want %t\n%s", done, tc.wantDone, logs.String())
 			}
-			if got := strings.Contains(logs.String(), "runner_sandbox_delete_skipped"); got != tc.wantSkipLog {
-				t.Fatalf("idle_ttl fallback logged = %t, want %t\n%s", got, tc.wantSkipLog, logs.String())
+			if strings.Contains(logs.String(), "runner_sandbox_delete_skipped") {
+				t.Fatalf("idle_ttl fallback logged\n%s", logs.String())
 			}
 		})
 	}

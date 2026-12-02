@@ -7,7 +7,7 @@ import {
   AuditTargetKind,
   ListAuditEventsResponseSchema,
 } from "@delino/sandrun-protos/v1/audit_pb";
-import { Priority } from "@delino/sandrun-protos/v1/common_pb";
+import { GuestOs, Priority } from "@delino/sandrun-protos/v1/common_pb";
 import {
   GetRunnerProfileResponseSchema,
   RunnerProfileSchema,
@@ -82,7 +82,7 @@ async function checkRunnerProfileUpdateMasks() {
 
 async function checkRunnerProfileValidation() {
   const legacyPath = "C:\\work\\nul.txt";
-  const validPath = "C:\\projects";
+  const validPath = "/projects";
   const transport = createMockTransport({ acmeDevWorkspacePath: legacyPath });
   const profiles = createClient(RunnerProfileService, transport);
   const audit = createClient(AuditService, transport);
@@ -97,6 +97,10 @@ async function checkRunnerProfileValidation() {
     value: "0193a000-0000-7000-8000-0000000000ca",
   } as const;
   const workspacePath = { workspacePath: validPath };
+  // The seeded profile is a legacy Windows profile. The API rejects every save
+  // that keeps the Windows guest, so each update moves it to Linux and the
+  // checks below reach their own validation rules.
+  const supportedGuest = { guestOs: GuestOs.LINUX };
 
   async function tryUpdate(
     profile: MessageInitShape<typeof RunnerProfileSchema>,
@@ -110,16 +114,18 @@ async function checkRunnerProfileValidation() {
       );
   }
 
-  const relativePath = await tryUpdate({ workspacePath: "work" }, [
-    "workspace_path",
-  ]);
+  const keptWindows = await tryUpdate({ warmCount: 1 }, ["warm_count"]);
+  const relativePath = await tryUpdate(
+    { ...supportedGuest, workspacePath: "work" },
+    ["workspace_path", "guest_os"],
+  );
   const unknownPriority = await tryUpdate(
-    { ...workspacePath, priority: 99 as Priority },
-    ["workspace_path", "priority"],
+    { ...supportedGuest, ...workspacePath, priority: 99 as Priority },
+    ["workspace_path", "guest_os", "priority"],
   );
   const mismatchedSource = await tryUpdate(
-    { ...workspacePath, source: template },
-    ["workspace_path", "source", "base_image"],
+    { ...supportedGuest, ...workspacePath, source: template },
+    ["workspace_path", "guest_os", "source", "base_image"],
   );
   const profileUnchanged = equals(
     GetRunnerProfileResponseSchema,
@@ -134,9 +140,20 @@ async function checkRunnerProfileValidation() {
 
   const { profile } = await profiles.updateRunnerProfile({
     ...id,
-    profile: { ...workspacePath, priority: Priority.LOW, source: template },
+    profile: {
+      ...supportedGuest,
+      ...workspacePath,
+      priority: Priority.LOW,
+      source: template,
+    },
     updateMask: {
-      paths: ["workspace_path", "priority", "ownsand_template_id", "source"],
+      paths: [
+        "workspace_path",
+        "guest_os",
+        "priority",
+        "ownsand_template_id",
+        "source",
+      ],
     },
   });
   const saved = await read();
@@ -145,6 +162,8 @@ async function checkRunnerProfileValidation() {
 
   return {
     seededLegacyPath: before.profile?.workspacePath,
+    seededGuestOs: before.profile?.guestOs,
+    keptWindows,
     relativePath,
     unknownPriority,
     mismatchedSource,

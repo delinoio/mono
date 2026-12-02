@@ -104,6 +104,24 @@ type Capabilities struct {
 	MacOSGuestsSupported bool
 	MacOSHardwareModels  [][]byte
 	Checks               []*ownsandv1.HypervisorCheck
+	// Deferred lists the base images that the runtime could not sample in
+	// this probe, because an image install or recovery held the image lock.
+	// BaseImages omits a deferred image and Checks holds a placeholder for
+	// it, but neither says anything about whether the image exists. A caller
+	// that has an earlier sample keeps that sample's answer for the image and
+	// probes again later; a caller without one waits for a later probe
+	// instead of reporting the image as missing.
+	Deferred []DeferredBaseImage
+}
+
+// DeferredBaseImage is a base image whose probe the runtime deferred.
+type DeferredBaseImage struct {
+	BaseImage ownsandv1.BaseImage
+	// CheckID is the ID of the hypervisor check that holds the placeholder
+	// for the image in Capabilities.Checks.
+	CheckID string
+	// Cause is the reason for the deferral, for diagnostics.
+	Cause error
 }
 
 // VM is one running or paused sandbox VM.

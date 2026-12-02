@@ -2313,6 +2313,64 @@ describe("setup after a GitHub scan fails to refresh", () => {
   }
 });
 
+describe("requests", () => {
+  test("reflects explicit states in Show ended requests", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${ACME}/requests`);
+
+    const state = screen.getByRole("combobox", "State");
+    const showEnded = screen.getByRole("checkbox", "Show ended requests");
+    const requests = screen.getByRole("table", "Requests");
+    const running = requests.getByRole("cell", "Running", { exact: true });
+    const ended = requests.getByRole("cell", "Ended", { exact: true });
+
+    await expect(showEnded).toBeEnabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "false");
+    await expect(running).toBeVisible();
+    await expect(ended).toBeHidden();
+
+    await state.tap();
+    await screen.getByRole("option", "Ended", { exact: true }).tap();
+    await expect(showEnded).toBeDisabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "true");
+    await expect(ended).toBeVisible();
+    await expect(running).toBeHidden();
+    await app.screenshot("requests-filter-ended");
+
+    await state.tap();
+    await screen.getByRole("option", "Running", { exact: true }).tap();
+    await expect(showEnded).toBeDisabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "false");
+    await expect(running).toBeVisible();
+    await expect(ended).toBeHidden();
+    await app.screenshot("requests-filter-running");
+
+    await state.tap();
+    await screen.getByRole("option", "All states", { exact: true }).tap();
+    await expect(showEnded).toBeEnabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "false");
+    await showEnded.tap();
+    await expect(ended).toBeVisible();
+
+    await state.tap();
+    await screen.getByRole("option", "Running", { exact: true }).tap();
+    await expect(showEnded).toHaveAttribute("aria-checked", "false");
+    await expect(ended).toBeHidden();
+
+    await state.tap();
+    await screen.getByRole("option", "All states", { exact: true }).tap();
+    await expect(showEnded).toBeEnabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "true");
+    await expect(running).toBeVisible();
+    await expect(ended).toBeVisible();
+    await app.screenshot("requests-filter-all-states");
+  });
+});
+
 describe("runners", () => {
   test("reflects explicit states in Show ended runners", async ({
     app,
@@ -2775,6 +2833,13 @@ describe("Dev Sessions after profile rename", () => {
     await edit.getByLabel("Name").tap();
     await browser.keyboard.press("ControlOrMeta+A");
     await browser.keyboard.type("windows-dev-renamed");
+    // The seeded profile is a legacy Windows profile, which the API rejects
+    // unless the save also moves it to a supported guest OS.
+    await edit.getByRole("combobox", "Guest OS").tap();
+    await screen.getByRole("option", "Linux", { exact: true }).tap();
+    await edit.getByLabel("Workspace path").tap();
+    await browser.keyboard.press("ControlOrMeta+A");
+    await browser.keyboard.type("/work");
     await edit.getByRole("button", "Save changes").tap();
     await waitForDialogExit(browser);
     await expect(
@@ -5680,7 +5745,7 @@ describe("runner profiles", () => {
     });
   });
 
-  test("validates template IDs and saves a corrected Windows profile", async ({
+  test("validates template IDs and saves a corrected template profile", async ({
     app,
     screen,
     browser,
@@ -5708,12 +5773,16 @@ describe("runner profiles", () => {
       screen.getByText("template-id-check · GitHub job · Linux"),
     ).toBeHidden();
 
-    const windows = screen
+    // Saved Windows profiles are rejected by the API, so use a supported
+    // profile and switch its source to a template.
+    const profile = screen
       .getByRole("listitem")
-      .filter({ hasText: "windows-dev ·" });
-    const openEdit = windows.getByRole("button", "Edit");
+      .filter({ hasText: "linux-build ·" });
+    const openEdit = profile.getByRole("button", "Edit");
     await openEdit.tap();
-    const edit = screen.getByRole("dialog", "Edit windows-dev");
+    const edit = screen.getByRole("dialog", "Edit linux-build");
+    await edit.getByRole("combobox", "Source").tap();
+    await screen.getByRole("option", "OwnSand template", { exact: true }).tap();
     const editTemplate = edit.getByLabel("Template ID");
     const save = edit.getByRole("button", "Save changes");
     await editTemplate.tap();
@@ -6061,7 +6130,7 @@ describe("runner profiles", () => {
     ).toHaveText("sandrun-linux-build-retry");
     await expect(
       screen.getByRole("listitem").filter({ hasText: "linux-build-retry ·" }),
-    ).toContainText("4 vCPU · 12288 MiB · 64 GiB");
+    ).toContainText("4 vCPU · 12,288 MiB · 64 GiB");
   });
 
   test("validates whole milliseconds on click and Enter", async ({
@@ -6326,7 +6395,7 @@ describe("runner profiles", () => {
       await expect(dialog).toBeHidden();
       await expect(row).toContainText(
         creating
-          ? "1024 vCPU · 16777216 MiB · 1048576 GiB"
+          ? "1,024 vCPU · 16,777,216 MiB · 1,048,576 GiB"
           : "1 vCPU · 1 MiB · 1 GiB",
       );
       await expect(await profileSaveAttempts(browser)).toEqual(
@@ -6375,15 +6444,6 @@ describe("runner profiles", () => {
     await screen.getByRole("option", "Agent session").tap();
     await screen.getByRole("combobox", "Agent integration").tap();
     await screen.getByRole("option", "claude-team (Claude Code)").tap();
-
-    await screen.getByRole("combobox", "Guest OS").tap();
-    await screen.getByRole("option", "Windows").tap();
-    await screen.getByRole("button", "Create profile").tap();
-    await expect(
-      screen.getByText(
-        "The vendor of this integration does not run on this guest OS.",
-      ),
-    ).toBeVisible();
 
     await screen.getByRole("combobox", "Guest OS").tap();
     await screen.getByRole("option", "Linux").tap();

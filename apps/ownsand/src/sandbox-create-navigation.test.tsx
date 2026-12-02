@@ -211,6 +211,53 @@ describe("create sandbox navigation", () => {
     });
   }
 
+  test("offers sign-in and no retry when the replay is unauthenticated", async () => {
+    const start = Date.now();
+    const now = rs.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      const { transport, requests } = loseCreateReplies(Code.Unauthenticated);
+      const dialog = await openForm(transport);
+      const labels = dialog.getByLabelText<HTMLTextAreaElement>("Labels");
+      await act(async () => {
+        fireEvent.input(labels, { target: { value: "team=expired-session" } });
+      });
+      await submit(dialog, "Create");
+      expect(
+        await dialog.findByText(/The sandbox may have been created/),
+      ).toBeTruthy();
+
+      now.mockReturnValue(start + RESERVATION_MS - 1);
+      await submit(dialog, "Retry original request");
+      expect(requests).toEqual([requests[0], requests[0]]);
+      expect(requests[0]?.labels).toEqual({ team: "expired-session" });
+      expect(labels.disabled).toBe(true);
+      expect(dialog.getByLabelText<HTMLInputElement>("vCPUs").disabled).toBe(
+        true,
+      );
+      // The outcome of the first request stays uncertain.
+      expect(
+        dialog.getByText(/The sandbox may have been created/),
+      ).toBeTruthy();
+      expect(
+        dialog.getByRole("button", { name: "Sign in with Delino" }),
+      ).toBeTruthy();
+      expect(
+        dialog.getByRole<HTMLButtonElement>("button", {
+          name: "Retry original request",
+        }).disabled,
+      ).toBe(true);
+
+      // A submit that bypasses the disabled button sends nothing.
+      await act(async () => {
+        fireEvent.submit(labels.closest("form")!);
+      });
+      expect(requests).toHaveLength(2);
+      expect(window.location.pathname).toBe(SANDBOXES);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   test("keeps the first monotonic deadline after an ambiguous replay", async () => {
     let releaseFirstReply: () => void = () => {};
     const firstReply = new Promise<void>((resolve) => {

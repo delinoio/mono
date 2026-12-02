@@ -270,6 +270,43 @@ describe("organization picker", () => {
     ).toContainText(/Northwind Labs.*Last used/);
   });
 
+  test("keeps the route and the last-used organization when a continuation token repeats", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, "/");
+    await browser.evaluate((organizationId) => {
+      window.localStorage.setItem(
+        "sandcrew.selected-organization",
+        organizationId,
+      );
+      window.sessionStorage.setItem(
+        "sandcrew.mock-repeat-organizations-token",
+        "true",
+      );
+      return null;
+    }, ACME);
+
+    await app.open(`/orgs/${ACME}/sessions`);
+
+    await expect(
+      screen.getByRole("button", "Try again", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      screen.getByText(
+        "You no longer have access to that organization. Select another one.",
+      ),
+    ).toHaveCount(0);
+    await expect(browser).toHaveURL(new RegExp(`/orgs/${ACME}/sessions$`));
+    await expect(
+      await browser.evaluate(() =>
+        window.localStorage.getItem("sandcrew.selected-organization"),
+      ),
+    ).toEqual(ACME);
+    await app.screenshot("organizations-repeated-continuation-token");
+  });
+
   test("clears the last-used organization when it is unavailable", async ({
     app,
     browser,
@@ -1872,6 +1909,36 @@ describe("chat view", () => {
     await expect(failure).toHaveCount(0);
     await expect(transcript.getByText(prompt, { exact: true })).toHaveCount(1);
     await app.screenshot("paused-send-after-retry");
+  });
+
+  test("delivers two messages sent while a paused session resumes", async ({
+    app,
+    screen,
+  }) => {
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${PAUSED_SESSION}`,
+    );
+
+    const first = "First prompt during resume";
+    const second = "Second prompt during resume";
+    const composer = screen.getByRole("textbox", "Message");
+    const transcript = screen.getByRole("region", "Transcript");
+    await composer.fill(first);
+    await screen.getByRole("button", "Send and resume").tap();
+    // The composer stays available while the session resumes.
+    await composer.fill(second);
+    await screen.getByRole("button", "Send", { exact: true }).tap();
+
+    await expect(
+      transcript.getByText(`I read your message: ${second}`, { exact: true }),
+    ).toBeVisible();
+    await expect(transcript.getByText(first, { exact: true })).toHaveCount(1);
+    await expect(transcript.getByText(second, { exact: true })).toHaveCount(1);
+    const text = (await transcript.textContent()) ?? "";
+    expect(text.indexOf(first)).toBeGreaterThan(-1);
+    expect(text.indexOf(first)).toBeLessThan(text.indexOf(second));
+    await app.screenshot("paused-two-sends-after-resume");
   });
 
   test("keeps the ended chat when an older running snapshot arrives", async ({

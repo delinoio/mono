@@ -1196,6 +1196,69 @@ test("offline check preserves the sequence of Markdown heading levels", async (t
   }
 });
 
+test("empty frontmatter ends at its first delimiter", () => {
+  for (const eol of ["\n", "\r\n"]) {
+    const doc = (heading, prose) =>
+      ["---", "---", `${heading} Title`, "", prose, "", "---", "", "Rule"]
+        .join(eol)
+        .concat(eol);
+    const source = doc("#", "Text");
+    validateTranslation(source, doc("#", "Translated"), true);
+    assert.throws(
+      () => validateTranslation(source, doc("##", "Text"), true),
+      /protected heading structure/u,
+    );
+  }
+  // Controls: nonempty frontmatter and no frontmatter behave as before.
+  const filled = "---\ntitle: Hi\n---\n# Title\n\n---\n\nText\n";
+  validateTranslation(filled, filled.replace("Text", "Translated"), true);
+  assert.throws(
+    () =>
+      validateTranslation(filled, filled.replace("# Title", "## Title"), true),
+    /protected heading structure/u,
+  );
+  const plain = "# Title\n\n---\n\nText\n";
+  assert.throws(
+    () =>
+      validateTranslation(plain, plain.replace("# Title", "## Title"), true),
+    /protected heading structure/u,
+  );
+});
+
+test("offline check rejects a changed heading level after empty frontmatter", async (t) => {
+  const { root } = await project(t);
+  const sourcePath = join(root, "docs/en/index.md");
+  const targetPath = join(root, "docs/ko/index.md");
+  await mkdir(join(root, "docs/en"), { recursive: true });
+  await mkdir(join(root, "docs/ko"), { recursive: true });
+  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+  const check = () =>
+    spawnSync(process.execPath, [cli, "check"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+  const source = "---\n---\n# Title\n\nText\n\n---\n\nRule\n";
+  await writeFile(sourcePath, source);
+  await writeJson(join(root, "i18n/state.json"), {
+    ko: {
+      "messages/greeting": fingerprint("Hello {name}"),
+      "docs/index.md": fingerprint(source),
+    },
+  });
+
+  await writeFile(targetPath, source.replace("Text", "텍스트"));
+  const valid = check();
+  assert.equal(valid.status, 0, valid.stderr);
+
+  await writeFile(targetPath, source.replace("# Title", "## Title"));
+  const invalid = check();
+  assert.equal(invalid.status, 1, invalid.stdout);
+  assert.match(
+    invalid.stderr,
+    /Translation changed protected heading structure/u,
+  );
+});
+
 test("Markdown counts empty ATX headings and multiline Setext headings", () => {
   const source = "##\r\n\r\nFirst line\r\nSecond line\r\n  -\r\n";
   validateTranslation(source, "  ## 제목\n\n두 줄\n제목\n  ---\n", true);

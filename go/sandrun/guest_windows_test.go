@@ -293,6 +293,52 @@ func TestWindowsGuestApplyLinkListPaths(t *testing.T) {
 	}
 }
 
+// TestWindowsGuestApplyKeepsRelativeLinkTargets checks that apply creates a
+// link whose target is relative to the link's parent directory and keeps that
+// target as written. Windows PowerShell 5.1 rejects a relative target in
+// New-Item -ItemType SymbolicLink. The test skips when the host denies symbolic
+// link creation, because apply reports that case as a link failure.
+func TestWindowsGuestApplyKeepsRelativeLinkTargets(t *testing.T) {
+	ws := t.TempDir()
+	writeWindowsFixtureFile(t, filepath.Join(ws, "target.txt"))
+	if err := os.MkdirAll(filepath.Join(ws, "dir", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeWindowsFixtureFile(t, filepath.Join(ws, "dir", "inner.txt"))
+	for _, tc := range []struct {
+		link, target string
+		isDir        bool
+	}{
+		{"sibling-link", "target.txt", false},
+		{"dir/sub/up-link", "../../target.txt", false},
+		{"dir-link", "dir", true},
+		{"dir/sub/dir-up-link", "..", true},
+		{"nested/new/link", "../../target.txt", false},
+	} {
+		out := applyWindowsSyncLists(t, ws, map[string][]byte{
+			guestEnvLinks: windowsLinkList([]localFile{localSymlink(tc.link, tc.target)}),
+		})
+		if bytes.Contains(out, []byte("SANDRUN-LINK-FAILED ")) {
+			t.Skipf("PowerShell cannot create a symbolic link on this host: %s", out)
+		}
+		path := filepath.Join(ws, filepath.FromSlash(tc.link))
+		wantTarget := filepath.FromSlash(tc.target)
+		if got, err := os.Readlink(path); err != nil || got != wantTarget {
+			t.Errorf("link %q target = %q, %v, want the relative target %q", tc.link, got, err, wantTarget)
+		}
+		info, err := os.Stat(path)
+		if err != nil || info.IsDir() != tc.isDir {
+			t.Errorf("link %q resolves to %v, %v, want directory = %t", tc.link, info, err, tc.isDir)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(ws, "dir", "sub", "up-link")); err != nil || string(got) != "fixture" {
+		t.Errorf("read through the relative link = %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(ws, "dir-link", "inner.txt")); err != nil || string(got) != "fixture" {
+		t.Errorf("read through the directory link = %q, %v", got, err)
+	}
+}
+
 // TestWindowsGuestApplyReportsNonASCIILinkFailure checks that the failure
 // record carries the path as UTF-8 bytes without a BOM, whatever code page the
 // console uses. A file in place of the parent directory makes the link fail
@@ -389,7 +435,7 @@ func TestWindowsGuestAliasPruneIdentity(t *testing.T) {
 }
 
 func TestWindowsGuestCleanup(t *testing.T) {
-	for _, name := range []string{guestEnvArchive, guestEnvDeletes, guestEnvReplaceFiles, guestEnvAliasReplace, guestEnvPrunes, guestEnvAliasPrunes, guestEnvLinks, guestEnvLock, guestEnvPendingUpdates, guestEnvDLArchive} {
+	for _, name := range []string{guestEnvArchive, guestEnvDeletes, guestEnvReplaceFiles, guestEnvAliasReplace, guestEnvPrunes, guestEnvAliasPrunes, guestEnvLinks, guestEnvLock, guestEnvPendingUpdates, guestEnvDLArchive, guestEnvCreatedRecord, guestEnvInspectList, guestEnvInspectResult} {
 		t.Setenv(name, "")
 		if err := os.Unsetenv(name); err != nil {
 			t.Fatal(err)
@@ -412,7 +458,7 @@ func TestWindowsGuestCleanup(t *testing.T) {
 		}
 	}
 
-	for _, blocked := range []string{guestEnvArchive, guestEnvAliasReplace, guestEnvAliasPrunes, guestEnvLock, guestEnvPendingUpdates, guestEnvDLArchive} {
+	for _, blocked := range []string{guestEnvArchive, guestEnvAliasReplace, guestEnvAliasPrunes, guestEnvLock, guestEnvPendingUpdates, guestEnvCreatedRecord, guestEnvInspectList, guestEnvDLArchive} {
 		t.Run(blocked, func(t *testing.T) {
 			root := t.TempDir()
 			op := opCleanup
@@ -421,7 +467,7 @@ func TestWindowsGuestCleanup(t *testing.T) {
 				op = opRemoveArchive
 				env[guestEnvDLArchive] = filepath.Join(root, "download [archive].tar")
 			} else {
-				for _, key := range []string{guestEnvArchive, guestEnvDeletes, guestEnvReplaceFiles, guestEnvAliasReplace, guestEnvPrunes, guestEnvAliasPrunes, guestEnvLinks, guestEnvPendingUpdates} {
+				for _, key := range []string{guestEnvArchive, guestEnvDeletes, guestEnvReplaceFiles, guestEnvAliasReplace, guestEnvPrunes, guestEnvAliasPrunes, guestEnvLinks, guestEnvPendingUpdates, guestEnvCreatedRecord, guestEnvInspectList, guestEnvInspectResult} {
 					env[key] = filepath.Join(root, key)
 				}
 				env[guestEnvLock] = filepath.Join(root, "lock")
@@ -445,7 +491,7 @@ func TestWindowsGuestCleanup(t *testing.T) {
 			}
 			held := holdWithoutDeleteSharing(t, heldPath)
 			wantCode := 1
-			if blocked == guestEnvPendingUpdates {
+			if blocked == guestEnvPendingUpdates || blocked == guestEnvCreatedRecord {
 				wantCode = exitPendingCleanupFailed
 			}
 			run(t, op, env, wantCode)
@@ -568,5 +614,56 @@ func TestWindowsGuestCleanupDownloadResult(t *testing.T) {
 	}
 	if _, err := os.Stat(archive); err != nil {
 		t.Errorf("held archive should remain: %v", err)
+	}
+}
+
+// TestWindowsGuestInspect runs the inspect command in a temporary workspace
+// and checks each state it reports, including the paths below a junction.
+func TestWindowsGuestInspect(t *testing.T) {
+	ws := t.TempDir()
+	write := func(rel, contents string) {
+		t.Helper()
+		path := filepath.Join(ws, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("plain.txt", "plain")
+	write("dir/nested [x].txt", "nested")
+	write("real/inside.txt", "inside")
+	createWindowsJunction(t, filepath.Join(ws, "linked"), filepath.Join(ws, "real"))
+
+	entries := []string{
+		"hplain.txt", "eplain.txt", "hdir/nested [x].txt", "hdir", "emissing.txt", "hmissing/child.txt",
+		"hlinked/inside.txt", "elinked/inside.txt", "hlinked",
+	}
+	want := []string{
+		"file " + digestOf("plain"), "file", "file " + digestOf("nested"), "other", "absent", "absent",
+		"other", "other", "other",
+	}
+	scratch := t.TempDir()
+	list, result := filepath.Join(scratch, "list"), filepath.Join(scratch, "result")
+	if err := os.WriteFile(list, pathList(entries, true), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	args, err := guestCommand(sandrunv1.GuestOs_GUEST_OS_WINDOWS, opInspect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Env = append(os.Environ(),
+		guestEnvInspectWorkspace+"="+ws, guestEnvInspectList+"="+list, guestEnvInspectResult+"="+result)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("inspect command: %v: %s", err, out)
+	}
+	body, err := os.ReadFile(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Split(strings.TrimSuffix(string(body), "\n"), "\n"); !slices.Equal(got, want) {
+		t.Fatalf("inspect results:\n got %q\nwant %q", got, want)
 	}
 }

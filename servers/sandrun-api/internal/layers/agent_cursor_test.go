@@ -78,6 +78,9 @@ func startCursorWorldWithOptions(t *testing.T, guest sandrunv1.GuestOs, layerOpt
 	if layerOpts.Cursor.BaseURL == "" {
 		layerOpts.Cursor.BaseURL = fake.Server.URL
 	}
+	// A Windows guest needs the rules that accept WINDOWS profiles (the
+	// production rules reject them until OwnSand supports Windows OUTBOUND).
+	layerOpts.WindowsGuests = layerOpts.WindowsGuests || guest == sandrunv1.GuestOs_GUEST_OS_WINDOWS
 	w := newAgentWorld(t, layerOpts, opts...)
 	cw := &cursorWorld{agentWorld: w, cursor: fake}
 	cw.integrationID = w.createIntegration(t, &sandrunv1.CreateAgentIntegrationRequest{

@@ -4,10 +4,13 @@
 
 package main
 
-import "log/slog"
+import (
+	"context"
+	"log/slog"
+)
 
 // growSystemDisk: Linux guests grow their root file system in the init
 // process (see setup_linux.go), so the flag changes nothing here.
-func growSystemDisk(logger *slog.Logger) {
+func growSystemDisk(_ context.Context, logger *slog.Logger) {
 	logger.Debug("--grow-disk has no effect on this guest OS; the init process grows the root file system")
 }

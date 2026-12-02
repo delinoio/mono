@@ -211,6 +211,26 @@ export function resetOrganizationInfiniteList(
   });
 }
 
+/**
+ * Marks every cached Dev Sessions list of an organization stale, keeping its
+ * filters. Dev session rows carry the runner profile name that the control
+ * plane resolved when it built the row, so a profile rename must refetch them.
+ */
+export function invalidateOrganizationDevSessions(
+  queryClient: QueryClient,
+  organizationId: string,
+  transport: Transport,
+): Promise<void> {
+  return queryClient.invalidateQueries({
+    queryKey: createConnectQueryKey({
+      schema: DevSessionService.method.listDevSessions,
+      input: { organizationId },
+      transport,
+      cardinality: "infinite",
+    }),
+  });
+}
+
 /** Clears every filter and loaded page of an organization's work lists. */
 export async function resetOrganizationWorkLists(
   queryClient: QueryClient,

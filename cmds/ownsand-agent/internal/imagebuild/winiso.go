@@ -149,6 +149,13 @@ func mountISOWith(ctx context.Context, path string, run isoRunner, lock isoLocke
 		return nil, fmt.Errorf("imagebuild: read the attach state of the ISO: %w", err)
 	}
 	if !attached {
+		// A build canceled during the attach-state query must not start the
+		// mount: the mount command runs detached from cancellation, so it
+		// would attach an ISO for a build that no longer exists.
+		if err := ctx.Err(); err != nil {
+			m.releaseLock()
+			return nil, err
+		}
 		// Mark the attachment as ours before the command can attach it.
 		m.ours = true
 		mountCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), isoMountTimeout)
@@ -252,5 +259,5 @@ func checkWindowsISOFile(path string) error {
 // path uses the staging directory build, because the build clears staging
 // before it reads either input. iso is the absolute ISO path.
 func protectWindowsStagingInputs(build, iso, guestBinary string) error {
-	return protectStagingInputs(build, stagingInput{"--iso", iso}, stagingInput{"--guest-binary", guestBinary})
+	return protectStagingInputs(build, stagingInput{flag: "--iso", path: iso}, stagingInput{flag: "--guest-binary", path: guestBinary})
 }

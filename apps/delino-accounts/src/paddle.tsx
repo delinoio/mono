@@ -21,13 +21,15 @@ export interface Checkout {
    *
    * `locale` is the selected app language. Paddle accepts every registered
    * language tag of the app as its checkout `locale`; without it, Paddle uses
-   * the browser language.
+   * the browser language. A function is called right before the SDK opens the
+   * overlay, after Paddle.js has loaded and any queued launch has settled, so
+   * a language switch during those waits still reaches the overlay.
    */
   open(
     transactionId: string,
     onClosed: () => void,
     signal?: AbortSignal,
-    locale?: string,
+    locale?: string | (() => string | undefined),
   ): Promise<void>;
 }
 
@@ -142,10 +144,11 @@ export function createPaddleCheckout(settings: PaddleSettings): Checkout {
             }
           };
           try {
+            const openLocale = typeof locale === "function" ? locale() : locale;
             paddle.Checkout.open(
-              locale === undefined
+              openLocale === undefined
                 ? { transactionId }
-                : { transactionId, settings: { locale } },
+                : { transactionId, settings: { locale: openLocale } },
             );
           } catch (error) {
             onEvent = undefined;

@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -14,9 +15,9 @@ import (
 	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
 )
 
-func unlinkAsync(env *testenv.Env, org string) func() error {
-	return func() error {
-		_, err := env.Service().UnlinkOrganization(ctx(), connect.NewRequest(&accountsv1.UnlinkOrganizationRequest{
+func unlinkAsync(env *testenv.Env, org string) func(ctx context.Context) error {
+	return func(ctx context.Context) error {
+		_, err := env.Service().UnlinkOrganization(ctx, connect.NewRequest(&accountsv1.UnlinkOrganizationRequest{
 			Service: ownsand, OrganizationId: org,
 		}))
 		return err

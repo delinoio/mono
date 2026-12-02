@@ -54,7 +54,6 @@ func (h *CreditHandler) change(ctx context.Context, op, rawID string, fn func(tx
 	if err != nil {
 		return err
 	}
-	now := h.timestamp()
 	audit := &auditLog{}
 	err = h.billing.InObservedTx(ctx, func(tx pgx.Tx, observations *billing.TxObservations) error {
 		account, err := loadAccess(ctx, tx, accountID, userID, lockAccount)
@@ -64,7 +63,10 @@ func (h *CreditHandler) change(ctx context.Context, op, rawID string, fn func(tx
 		if err := require(account, PermissionManage); err != nil {
 			return err
 		}
-		return fn(tx, observations, audit, accountID, userID, now)
+		// Sample the clock only now that the account row lock is held, so a
+		// mutation that waited behind an earlier holder is never stamped
+		// before that holder's own timestamp.
+		return fn(tx, observations, audit, accountID, userID, h.timestamp())
 	})
 	if err != nil {
 		return h.internal(ctx, op, err)

@@ -147,12 +147,9 @@ func (b *BuildVM) WaitReady(ctx context.Context, timeout, progress time.Duration
 	for {
 		select {
 		case r := <-done:
-			if r.err != nil {
-				return "", fmt.Errorf("hcsrt: the guest helper did not answer within %v: %w", timeout, r.err)
-			}
-			return r.version, nil
+			return buildReadyResult(r.version, r.err, b.sys.exited, timeout)
 		case <-b.sys.exited:
-			return "", errors.New("hcsrt: the build VM stopped before its guest helper answered")
+			return "", errBuildVMStoppedBeforeReady
 		case <-b.stop:
 			return "", errSystemHandleClosed
 		case <-tick.C:

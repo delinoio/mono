@@ -107,7 +107,7 @@ func (h *Hub) CreateDirectTx(ctx context.Context, tx pgx.Tx, v Vendor, in integr
 	if c != nil && (!d.Repeat || !work.RequestTerminal(req.State)) {
 		return req, false, nil
 	}
-	profileID, err := demandProfileID(ctx, tx, in)
+	profileID, err := demandProfileID(ctx, tx, in, h.engine.Profiles().Rules())
 	if err != nil {
 		return nil, false, err
 	}

@@ -33,32 +33,18 @@ func (r *Runtime) MacOSHardwareModelSupported(model []byte) bool {
 
 var _ vmruntime.MacOSHardwareModelChecker = (*Runtime)(nil)
 
-// macOSImage returns the hardware model of the built macOS base image, or
-// nil and the reason why there is no usable image.
-func (r *Runtime) macOSImage() ([]byte, string) {
+// macOSImage samples the built macOS base image without waiting (see
+// probeMacOSImage). A host that cannot run macOS guests or has no image
+// directory has a confirmed unavailable image.
+func (r *Runtime) macOSImage(ctx context.Context) macOSImageState {
 	if !macOSGuestsSupported {
-		return nil, "macOS guests need an Apple silicon Mac"
+		return macOSImageState{state: images.ProbeAbsent, detail: "macOS guests need an Apple silicon Mac"}
 	}
 	dir := r.opts.MacOSImage
 	if dir == "" {
-		return nil, "no macOS image directory is configured"
+		return macOSImageState{state: images.ProbeAbsent, detail: "no macOS image directory is configured"}
 	}
-	// Resolve first restores the previous image when an image build ended
-	// between the two renames of its install.
-	if _, err := images.Resolve(dir, ownsandv1.GuestOs_GUEST_OS_MACOS); err != nil {
-		return nil, "the macOS base image is not built; run `ownsand-agent image build`"
-	}
-	if _, err := images.MacOSStorage(dir); err != nil {
-		return nil, "the macOS base image is incomplete; build it again"
-	}
-	model, err := os.ReadFile(filepath.Join(dir, images.MacOSHardwareModel))
-	if err != nil {
-		return nil, "the macOS base image has no hardware model; build it again"
-	}
-	if !macOSHardwareModelSupported(model) {
-		return nil, "this Mac does not support the hardware model of the macOS base image"
-	}
-	return model, "the macOS base image is present"
+	return probeMacOSImage(ctx, dir, macOSHardwareModelSupported)
 }
 
 // reserveMachineID records id as the machine identifier of v unless another

@@ -161,10 +161,46 @@ func TestAgentGuestOSes(t *testing.T) {
 	} {
 		p := agentProfile(tc.guest)
 		p.BaseImage, p.TemplateID = 0, "01900000-0000-7000-8000-000000000002"
-		err := Validate(p, tc.vendor)
+		// The vendor table lists the guest OSes of the adapters. The
+		// production rules also reject WINDOWS (see TestWindowsGuestRejected).
+		err := Rules{WindowsGuests: true}.Validate(p, tc.vendor)
 		if (err == nil) != tc.ok {
 			t.Errorf("%v on %v: %v", tc.vendor, tc.guest, err)
 		}
+	}
+}
+
+func TestWindowsGuestRejected(t *testing.T) {
+	const want = "WINDOWS runner profiles are not supported yet"
+	for name, mutate := range map[string]func(*Profile){
+		"base image": func(p *Profile) { p.GuestOS, p.BaseImage, p.WorkspacePath = windows, windows, `C:\work` },
+		"template": func(p *Profile) {
+			p.GuestOS, p.BaseImage, p.TemplateID, p.WorkspacePath = windows, 0, "01900000-0000-7000-8000-000000000002", `C:\work`
+		},
+		"github job": func(p *Profile) {
+			p.Kind, p.GuestOS, p.BaseImage, p.WorkspacePath = sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, windows, windows, ""
+		},
+	} {
+		p := devProfile()
+		mutate(p)
+		err := Validate(p, 0)
+		if connect.CodeOf(err) != connect.CodeInvalidArgument || err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "OUTBOUND") {
+			t.Errorf("%s: %v", name, err)
+		}
+		if err := (Rules{WindowsGuests: true}).Validate(p, 0); err != nil {
+			t.Errorf("%s with Windows guests enabled: %v", name, err)
+		}
+	}
+	for _, g := range []sandrunv1.GuestOs{linux, macos} {
+		if !DefaultRules().GuestOSSupported(g) {
+			t.Errorf("%v must stay supported", g)
+		}
+	}
+	if got := DefaultRules().UnsupportedGuestOSes(); len(got) != 1 || got[0] != windows {
+		t.Errorf("unsupported guest OSes = %v", got)
+	}
+	if got := (Rules{WindowsGuests: true}).UnsupportedGuestOSes(); len(got) != 0 {
+		t.Errorf("unsupported with Windows guests = %v", got)
 	}
 }
 

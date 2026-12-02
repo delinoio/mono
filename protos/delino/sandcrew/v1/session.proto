@@ -216,6 +216,8 @@ message AnswerPermissionRequest {
   string session_id = 2;
   string permission_request_id = 3;
   string option_id = 4;
+  // UUID v7, for idempotency.
+  string client_message_id = 5;
 }
 
 message AnswerPermissionResponse {

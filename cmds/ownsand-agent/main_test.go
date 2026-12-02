@@ -61,6 +61,65 @@ func TestRunConfigErrorUsesRunStateDirFlagGrammar(t *testing.T) {
 	}
 }
 
+// TestRunUsageErrorUsesConfigErrorHandler checks that an invalid `run` command
+// line with a valid environment goes through the handler, with a diagnostic
+// that holds no argument value, and that other commands and the interactive
+// output do not change.
+func TestRunUsageErrorUsesConfigErrorHandler(t *testing.T) {
+	clearAgentEnv(t)
+	t.Setenv(config.EnvStateDir, "Fallback State")
+	for _, tc := range []struct {
+		name       string
+		args       []string
+		wantDir    string
+		wantDiag   string
+		wantOutput string
+	}{
+		{"missing value", []string{"run", "--state-dir"}, "", "invalid run arguments: flag needs an argument: -state-dir", "flag needs an argument: -state-dir"},
+		{"unknown flag", []string{"run", "--secret-token-value"}, "", "invalid run arguments: unknown flag", "flag provided but not defined: -secret-token-value"},
+		{"invalid flag value", []string{"run", "--disk-gib=secret"}, "", "invalid run arguments: invalid flag value", "invalid value"},
+		{"launcher", []string{"service", "launch", "run", "--state-dir=Agent State", "--unknown"}, "", "invalid run arguments: unknown flag", "flag provided but not defined: -unknown"},
+		{"service manager", []string{"run", "--state-dir=Agent State", "--service-manager=secret-manager"}, "Agent State", "invalid run arguments: unknown service manager", `unknown service manager "secret-manager"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stderr bytes.Buffer
+			var reported error
+			var reportedDir string
+			report := func(err error, dir string, w io.Writer) int {
+				reported, reportedDir = err, dir
+				printConfigError(w, err)
+				return exitUsage
+			}
+			code := runWithConfigErrorHandler(tc.args, nil, io.Discard, &stderr, report)
+			if code != exitUsage || reported == nil || reportedDir != tc.wantDir {
+				t.Fatalf("run = %d, reported %v in %q, want %d in %q", code, reported, reportedDir, exitUsage, tc.wantDir)
+			}
+			if got := redactedConfigError(reported); got != tc.wantDiag {
+				t.Errorf("diagnostic = %q, want %q", got, tc.wantDiag)
+			}
+			// The interactive output is the text that the flag package prints, once.
+			if strings.Count(stderr.String(), tc.wantOutput) != 1 {
+				t.Errorf("stderr = %q, want %q once", stderr.String(), tc.wantOutput)
+			}
+		})
+	}
+	t.Run("invalid environment wins", func(t *testing.T) {
+		t.Setenv(config.EnvLogLevel, "fixture-invalid-level")
+		var reported error
+		report := func(err error, _ string, _ io.Writer) int { reported = err; return exitUsage }
+		if code := runWithConfigErrorHandler([]string{"run", "--unknown"}, nil, io.Discard, io.Discard, report); code != exitUsage || !strings.Contains(redactedConfigError(reported), config.EnvLogLevel) {
+			t.Fatalf("run = %d, reported %v", code, reported)
+		}
+	})
+	t.Run("other commands", func(t *testing.T) {
+		var stderr bytes.Buffer
+		report := func(error, string, io.Writer) int { t.Error("handler called"); return exitUsage }
+		if code := runWithConfigErrorHandler([]string{"status", "--unknown"}, nil, io.Discard, &stderr, report); code != exitUsage || strings.Count(stderr.String(), "flag provided but not defined: -unknown") != 1 {
+			t.Fatalf("status = %d, stderr = %q", code, stderr.String())
+		}
+	})
+}
+
 func TestCLIEnrollStatusReset(t *testing.T) {
 	// Inherited OWNSAND_AGENT_* variables of the caller must not reach run.
 	clearAgentEnv(t)
@@ -600,18 +659,7 @@ func TestCLIEnrollRejectsNullIdentity(t *testing.T) {
 
 // A valid identity is enrolled: status reports it and exits 0.
 func TestStatusWithValidIdentity(t *testing.T) {
-	// Inherited OWNSAND_AGENT_* variables of the caller must not reach run.
-	clearAgentEnv(t)
-	dir := t.TempDir()
-	t.Setenv("OWNSAND_AGENT_STATE_DIR", dir)
-	t.Setenv("OWNSAND_AGENT_RUNTIME", "process")
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SaveIdentity(&store.Identity{DeviceID: "dev-1", OrganizationID: "org-1", PrivateKeySeed: make([]byte, 32)}); err != nil {
-		t.Fatal(err)
-	}
+	statusFixture(t)
 	var out, errb bytes.Buffer
 	if code := run([]string{"status", "--no-color"}, nil, &out, &errb); code != exitOK || !strings.Contains(out.String(), "Enrollment: enrolled (device dev-1, organization org-1)") {
 		t.Fatalf("status: %d %q / %q", code, out.String(), errb.String())
@@ -622,6 +670,8 @@ func TestStatusWithValidIdentity(t *testing.T) {
 // store, so a test can place a status.json of its choice.
 func statusFixture(t *testing.T) *store.Store {
 	t.Helper()
+	// On Windows, skip before a store opens when the process cannot own it.
+	requireTrustedStatusFixture(t)
 	// Inherited OWNSAND_AGENT_* variables of the caller must not reach run.
 	clearAgentEnv(t)
 	dir := t.TempDir()
@@ -1242,5 +1292,79 @@ func TestValidateImageResources(t *testing.T) {
 				t.Fatalf("cpus %d: %v", cpus, err)
 			}
 		}
+	}
+}
+
+// An absent agent.json is not an error, but an agent.json that cannot be read
+// or decoded is: status still prints every readable section and exits with 1.
+func TestStatusAgentStateFile(t *testing.T) {
+	tests := []struct {
+		name      string
+		place     func(t *testing.T, path string)
+		wantErr   bool
+		wantStder string
+	}{
+		{name: "absent", place: func(*testing.T, string) {}},
+		{
+			name: "malformed JSON",
+			place: func(t *testing.T, path string) {
+				if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantErr:   true,
+			wantStder: "ownsand-agent: read agent.json: ",
+		},
+		{
+			name: "directory",
+			place: func(t *testing.T, path string) {
+				if err := os.Mkdir(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantErr:   true,
+			wantStder: "ownsand-agent: read agent.json: ",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			st := statusFixture(t)
+			if err := st.SaveStatus(&agent.Status{
+				APIURL: "https://effective.example.test", Connected: true,
+				AgentVersion: "1.2.3", Runtime: "process", UpdatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			path := st.Path(store.AgentFile)
+			tt.place(t, path)
+			before, beforeErr := os.Lstat(path)
+
+			var out, errb bytes.Buffer
+			code := run([]string{"status", "--no-color"}, nil, &out, &errb)
+			stdout := out.String()
+			for _, want := range []string{
+				"Enrollment: enrolled (device dev-1, organization org-1)",
+				"Control plane: https://effective.example.test",
+				"Connection: connected",
+				"Sandboxes: 0 records",
+				"Snapshots: 0",
+			} {
+				if !strings.Contains(stdout, want) {
+					t.Fatalf("stdout = %q; want it to contain %q", stdout, want)
+				}
+			}
+			if tt.wantErr {
+				if code != exitError || !strings.HasPrefix(errb.String(), tt.wantStder) || strings.Count(errb.String(), "\n") != 1 {
+					t.Fatalf("status: %d / stderr %q; want exit %d and one %q line", code, errb.String(), exitError, tt.wantStder)
+				}
+			} else if code != exitOK || errb.Len() != 0 {
+				t.Fatalf("status: %d / stderr %q; want exit 0 and no diagnostic", code, errb.String())
+			}
+			// status never repairs, creates or re-permissions the file.
+			after, afterErr := os.Lstat(path)
+			if (beforeErr == nil) != (afterErr == nil) || (beforeErr == nil && (before.Mode() != after.Mode() || before.Size() != after.Size())) {
+				t.Fatalf("agent.json changed: %v %v -> %v %v", before, beforeErr, after, afterErr)
+			}
+		})
 	}
 }

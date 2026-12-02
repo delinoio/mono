@@ -172,18 +172,16 @@ func (s *Service) placementDevices(ctx context.Context, tx pgx.Tx, orgID string,
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []scheduler.Device
-	for rows.Next() {
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (scheduler.Device, error) {
 		var d scheduler.Device
 		var state, host, arch, update int16
 		var caps []byte
 		limits := &ownsandv1.DeviceLimits{}
 		alloc := &ownsandv1.DeviceAllocation{}
 		var vcpuTotal int64
-		if err := rows.Scan(&d.ID, &state, &host, &arch, &caps, &limits.VcpuCount, &limits.MemoryMib, &limits.DiskGib, &limits.VcpuOvercommitPercent,
+		if err := row.Scan(&d.ID, &state, &host, &arch, &caps, &limits.VcpuCount, &limits.MemoryMib, &limits.DiskGib, &limits.VcpuOvercommitPercent,
 			&update, &d.PendingIdleSince, &d.VersionRevoked, &vcpuTotal, &alloc.MemoryMib, &alloc.DiskGib, &alloc.MacosGuestCount, &d.UnreportedCreatingDiskGiB); err != nil {
-			return nil, err
+			return scheduler.Device{}, err
 		}
 		d.Online = ownsandv1.DeviceState(state) == ownsandv1.DeviceState_DEVICE_STATE_ONLINE
 		d.LiveChannel = s.Hub != nil && s.Hub.Live(d.ID) != nil
@@ -191,16 +189,15 @@ func (s *Service) placementDevices(ctx context.Context, tx pgx.Tx, orgID string,
 		if len(caps) > 0 {
 			d.Capabilities = &ownsandv1.DeviceCapabilities{}
 			if err := proto.Unmarshal(caps, d.Capabilities); err != nil {
-				return nil, err
+				return scheduler.Device{}, err
 			}
 		}
 		setAllocationVCPU(alloc, vcpuTotal)
 		d.Limits, d.Allocation = limits, alloc
 		d.UpdateState = ownsandv1.AgentUpdateState(update)
 		d.MachineIdentifierReserved = reserved
-		out = append(out, d)
-	}
-	return out, rows.Err()
+		return d, nil
+	})
 }
 
 // resolvedSource is the snapshot behind a snapshot or template source.
@@ -849,16 +846,15 @@ func (h SandboxHandler) ListSandboxes(ctx context.Context, req *connect.Request[
 	if err != nil {
 		return nil, h.internal(ctx, "list sandboxes", err)
 	}
-	defer rows.Close()
 	resp := &ownsandv1.ListSandboxesResponse{}
-	for rows.Next() {
-		sb, err := scanSandbox(rows)
+	resp.Sandboxes, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (*ownsandv1.Sandbox, error) {
+		sb, err := scanSandbox(row)
 		if err != nil {
-			return nil, h.internal(ctx, "list sandboxes", err)
+			return nil, err
 		}
-		resp.Sandboxes = append(resp.Sandboxes, sb.proto())
-	}
-	if err := rows.Err(); err != nil {
+		return sb.proto(), nil
+	})
+	if err != nil {
 		return nil, h.internal(ctx, "list sandboxes", err)
 	}
 	last := ""

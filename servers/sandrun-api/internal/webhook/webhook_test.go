@@ -6,11 +6,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/webhook"
 )
@@ -62,5 +65,65 @@ func TestRecordAndRetention(t *testing.T) {
 	}
 	if webhook.SenderGitHub.Label() != "github" || webhook.SenderOpenAI.Label() != "openai" {
 		t.Fatal("labels")
+	}
+}
+
+// TestRetentionUsesElapsedHoursInSessionTimeZone runs the job on a session in
+// America/New_York at the two daylight-saving transitions inside the
+// retention window. The cutoff must be Retention elapsed hours before the run
+// time, not seven calendar days in the session time zone.
+func TestRetentionUsesElapsedHoursInSessionTimeZone(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		now  time.Time
+	}{
+		{"spring forward", time.Date(2026, 3, 10, 16, 0, 0, 0, time.UTC)},
+		{"fall back", time.Date(2026, 11, 3, 17, 0, 0, 0, time.UTC)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			url := dbtest.NewURL(t)
+			sep := "?"
+			if strings.Contains(url, "?") {
+				sep = "&"
+			}
+			ctx := context.Background()
+			d, err := db.Open(ctx, url+sep+"timezone=America/New_York")
+			if err != nil {
+				t.Fatalf("open test database: %v", err)
+			}
+			t.Cleanup(d.Close)
+			var zone string
+			if err := d.Pool.QueryRow(ctx, "SHOW TIME ZONE").Scan(&zone); err != nil || zone != "America/New_York" {
+				t.Fatalf("session time zone = %q, %v", zone, err)
+			}
+
+			cutoff := tc.now.Add(-webhook.Retention)
+			rows := []struct {
+				id   string
+				at   time.Time
+				kept bool
+			}{
+				{"before", cutoff.Add(-time.Second), false},
+				{"equal", cutoff, true},
+				{"after", cutoff.Add(time.Second), true},
+				{"old", tc.now.Add(-8 * 24 * time.Hour), false},
+				{"fresh", tc.now, true},
+			}
+			for _, r := range rows {
+				if _, err := webhook.Record(ctx, d.Pool, webhook.SenderGitHub, r.id, r.at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			n, err := webhook.RetentionJob(d).Run(ctx, tc.now)
+			if err != nil || n != 2 {
+				t.Fatalf("retention deleted %d, %v", n, err)
+			}
+			for _, r := range rows {
+				seen, err := webhook.Seen(ctx, d.Pool, webhook.SenderGitHub, r.id)
+				if err != nil || seen != r.kept {
+					t.Errorf("%s: %s", r.id, fmt.Sprintf("seen = %v, want %v, err %v", seen, r.kept, err))
+				}
+			}
+		})
 	}
 }
