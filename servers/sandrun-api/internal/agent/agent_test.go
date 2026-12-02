@@ -295,6 +295,10 @@ func TestStartScriptWindows(t *testing.T) {
 			t.Fatalf("script lacks %q:\n%s", want, s)
 		}
 	}
+	setLocation := "try { Set-Location -LiteralPath $env:USERPROFILE -ErrorAction Stop } catch { exit 21 }\n"
+	if i, j := strings.Index(s, setLocation), strings.Index(s, "& 'agent'"); i < 0 || j < 0 || i > j {
+		t.Fatalf("guarded Set-Location must precede the runner invocation (%d, %d):\n%s", i, j, s)
+	}
 }
 
 func TestProgramExited(t *testing.T) {

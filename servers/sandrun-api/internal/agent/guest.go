@@ -242,7 +242,9 @@ func StartScript(guest sandrunv1.GuestOs, p Program) string {
 		for _, kv := range p.Env {
 			fmt.Fprintf(&b, "$env:%s = %s\n", kv[0], Quote(guest, kv[1]))
 		}
-		b.WriteString("Set-Location -LiteralPath $env:USERPROFILE\n")
+		// A missing or inaccessible profile directory must stop the launch
+		// instead of running the runner in the wrong working directory.
+		b.WriteString("try { Set-Location -LiteralPath $env:USERPROFILE -ErrorAction Stop } catch { exit 21 }\n")
 		// Native stderr must not stop the script; it goes to the log.
 		b.WriteString("$ErrorActionPreference = 'Continue'\n")
 		// PowerShell 5.1 can leave LASTEXITCODE unchanged if the program
