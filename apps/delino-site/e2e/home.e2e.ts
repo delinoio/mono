@@ -494,6 +494,45 @@ describe("small navigation screen", () => {
   });
 });
 
+// Returns the alpha channel of a computed CSS color. Browsers serialize computed
+// colors as `rgb(r, g, b)`, `rgba(r, g, b, a)`, or the modern space-separated
+// forms such as `rgb(r g b / a)` and `color(srgb r g b / a)`. A color without
+// an alpha component is fully opaque; an unparseable color throws so the test
+// cannot pass on a format it does not understand.
+function computedColorAlpha(color: string): number {
+  const normalized = color.trim().toLowerCase();
+  if (normalized === "transparent") {
+    return 0;
+  }
+  const match = /^(?:rgba?|color)\((.*)\)$/.exec(normalized);
+  if (!match) {
+    throw new Error(`Unrecognized computed color: ${color}`);
+  }
+  const body = match[1];
+  const slash = body.indexOf("/");
+  let alphaText: string | undefined;
+  if (slash >= 0) {
+    alphaText = body.slice(slash + 1).trim();
+  } else if (body.includes(",")) {
+    const parts = body.split(",").map((part) => part.trim());
+    alphaText = parts.length === 4 ? parts[3] : undefined;
+  }
+  if (alphaText === undefined) {
+    return 1;
+  }
+  const alpha = alphaText.endsWith("%")
+    ? parseFloat(alphaText) / 100
+    : parseFloat(alphaText);
+  if (Number.isNaN(alpha)) {
+    throw new Error(`Unrecognized computed color alpha: ${color}`);
+  }
+  return alpha;
+}
+
+function expectVisibleOutlineColor(color: string) {
+  expect(computedColorAlpha(color)).toBeGreaterThan(0);
+}
+
 describe("compact navigation focus", () => {
   function readTriggerOutline(selector: string) {
     const trigger = document.querySelector<HTMLButtonElement>(selector);
@@ -513,6 +552,7 @@ describe("compact navigation focus", () => {
       style: style.outlineStyle,
       width: parseFloat(style.outlineWidth),
       offset: parseFloat(style.outlineOffset),
+      color: style.outlineColor,
     };
   }
 
@@ -547,6 +587,7 @@ describe("compact navigation focus", () => {
         expect(focused.style).toBe("solid");
         expect(focused.width).toBeGreaterThanOrEqual(2);
         expect(focused.offset).toBeGreaterThan(0);
+        expectVisibleOutlineColor(focused.color);
 
         await browser.keyboard.press("Tab");
         await expect(screen.getByRole("link", "Read the docs")).toBeFocused();
@@ -555,6 +596,47 @@ describe("compact navigation focus", () => {
       });
     }
   }
+
+  // Negative control: the color assertion must reject a transparent outline
+  // that still reports a solid style and a nonzero width.
+  test("rejects a transparent keyboard focus outline", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 768, height: 800 });
+    await app.open("/");
+    await browser.mouse.move(10, 200);
+    await browser.evaluate(() => {
+      const style = document.createElement("style");
+      style.textContent =
+        ".rp-nav-hamburger__sm:focus-visible { outline-color: transparent !important; }";
+      document.head.append(style);
+      return true;
+    });
+
+    const trigger = screen.getByRole("button", /^Navigation menu$/);
+    await expect(trigger).toBeVisible();
+    for (let step = 0; step < 2; step++) {
+      await browser.keyboard.press("Tab");
+    }
+    await expect(trigger).toBeFocused();
+
+    const focused = await browser.evaluate(
+      readTriggerOutline,
+      ".rp-nav-hamburger__sm",
+    );
+    expect(focused.style).toBe("solid");
+    expect(focused.width).toBeGreaterThanOrEqual(2);
+    expect(computedColorAlpha(focused.color)).toBe(0);
+    let rejected = false;
+    try {
+      expectVisibleOutlineColor(focused.color);
+    } catch {
+      rejected = true;
+    }
+    expect(rejected).toBe(true);
+  });
 
   for (const width of [768, 769]) {
     test(`reaches the appearance and language controls at ${width}px`, async ({
@@ -696,12 +778,14 @@ describe("appearance switch", () => {
           ),
           outlineStyle: style.outlineStyle,
           outlineWidth: parseFloat(style.outlineWidth),
+          outlineColor: style.outlineColor,
         };
       });
       expect(focus.nativeButton).toBe(true);
       expect(focus.hasInteractiveAncestor).toBe(false);
       expect(focus.outlineStyle).toBe("solid");
       expect(focus.outlineWidth).toBeGreaterThanOrEqual(2);
+      expectVisibleOutlineColor(focus.outlineColor);
 
       await browser.keyboard.press("Enter");
       await expectDarkMode(true);
