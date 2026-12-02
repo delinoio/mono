@@ -4,17 +4,16 @@ import {
   existsSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { constants, tmpdir } from "node:os";
 import { extname, join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { run } from "@tauri-apps/cli";
-import { linuxCefCli } from "./tauri-debian-cli.mjs";
+import { stopProcessGroup } from "./process-group.mjs";
+import { CliBuildCancelled, linuxCefCli } from "./tauri-debian-cli.mjs";
 
 const args = process.argv.slice(2);
 const commandIndex = args.findIndex((arg) => !arg.startsWith("-"));
@@ -277,51 +276,6 @@ function preserveClears(base, override, additions) {
   return patch;
 }
 
-function signalProcessGroup(group, signal) {
-  try {
-    process.kill(-group, signal);
-    return true;
-  } catch (error) {
-    if (error.code !== "ESRCH") throw error;
-    return false;
-  }
-}
-
-function hasLiveProcessGroupMembers(group) {
-  // kill(-group, 0) also sees zombies. The wrapper cannot reap orphaned
-  // grandchildren, and zombies can no longer use the staging files.
-  for (const pid of readdirSync("/proc")) {
-    if (!/^\d+$/.test(pid)) continue;
-    let stat;
-    try {
-      stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-    } catch (error) {
-      // A process may exit during the scan, or hidepid may hide other users.
-      if (!["ENOENT", "ESRCH", "EACCES"].includes(error.code)) throw error;
-      continue;
-    }
-    const [state, , processGroup] = stat
-      .slice(stat.lastIndexOf(")") + 2)
-      .split(" ", 4);
-    if (Number(processGroup) === group && state !== "Z" && state !== "X") {
-      return true;
-    }
-  }
-  return false;
-}
-
-async function stopProcessGroup(group, signal) {
-  if (!signalProcessGroup(group, signal)) return;
-  const forceAt = performance.now() + 1000;
-  while (hasLiveProcessGroupMembers(group)) {
-    if (performance.now() >= forceAt && signal !== "SIGKILL") {
-      signal = "SIGKILL";
-      signalProcessGroup(group, signal);
-    }
-    await delay(25);
-  }
-}
-
 async function runPatchedCli(cli, args, options) {
   // The Linux CLI runs hooks in child shells. Own their process group so
   // terminal Ctrl-C and wrapper-only SIGTERM both reach the entire group.
@@ -465,6 +419,12 @@ try {
     await run(args, "pnpm tauri");
   }
 } catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
+  if (error instanceof CliBuildCancelled) {
+    // The CLI preparation already stopped its subprocesses and removed its
+    // staging directory. Report the conventional signal exit status.
+    process.exitCode = 128 + constants.signals[error.signal];
+  } else {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
 }
