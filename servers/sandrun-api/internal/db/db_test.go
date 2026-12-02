@@ -113,13 +113,16 @@ func withApplicationName(databaseURL, name string) string {
 
 func TestOpenWithDirectUsesDirectURLForSessionsAndMigrations(t *testing.T) {
 	// Version 9 needs a quiesced upgrade from an older schema, so start after it.
-	url := dbtest.NewURLAtVersion(t, 9)
+	const startVersion = 9
+	directURL := dbtest.NewURLAtVersion(t, startVersion)
+	// The pool gets its own disposable database at the same version, so a
+	// Migrate that is routed to the pool changes only a database this test
+	// owns and the history assertion below fails.
+	poolURL := dbtest.NewURLAtVersion(t, startVersion)
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 
-	// The pool connects to the admin database, so the migrations reach the
-	// test database only through the direct URL.
-	d, err := db.OpenWithDirect(ctx, withApplicationName(dbtest.URL(t), "sandrun_pool"), withApplicationName(url, "sandrun_direct"))
+	d, err := db.OpenWithDirect(ctx, withApplicationName(poolURL, "sandrun_pool"), withApplicationName(directURL, "sandrun_direct"))
 	if err != nil {
 		t.Fatalf("OpenWithDirect() error = %v", err)
 	}
@@ -148,12 +151,19 @@ func TestOpenWithDirectUsesDirectURLForSessionsAndMigrations(t *testing.T) {
 	if err := d.Migrate(ctx, slog.New(slog.NewJSONHandler(io.Discard, nil))); err != nil {
 		t.Fatalf("Migrate() error = %v", err)
 	}
-	var version int64
-	if err := conn.QueryRow(ctx, "SELECT max(version_id) FROM goose_db_version WHERE is_applied").Scan(&version); err != nil {
-		t.Fatalf("read migration version: %v", err)
+	const versionQuery = "SELECT max(version_id) FROM goose_db_version WHERE is_applied"
+	var directVersion, poolVersion int64
+	if err := conn.QueryRow(ctx, versionQuery).Scan(&directVersion); err != nil {
+		t.Fatalf("read direct migration version: %v", err)
 	}
-	if version <= 9 {
-		t.Errorf("migration version = %d, want the latest migration", version)
+	if directVersion <= startVersion {
+		t.Errorf("direct migration version = %d, want the latest migration", directVersion)
+	}
+	if err := d.Pool.QueryRow(ctx, versionQuery).Scan(&poolVersion); err != nil {
+		t.Fatalf("read pool migration version: %v", err)
+	}
+	if poolVersion != startVersion {
+		t.Errorf("pool migration version = %d, want it unchanged at %d", poolVersion, startVersion)
 	}
 }
 
