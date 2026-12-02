@@ -92,11 +92,19 @@ func (i ExecutableInstaller) Install(artifactPath string) error {
 		return err
 	}
 	if goos != "windows" {
-		return rename(next, i.Path)
+		if err := rename(next, i.Path); err != nil {
+			// Path still holds the previous executable, so the staged copy is
+			// only a leftover.
+			removeStaging(next)
+			return err
+		}
+		return nil
 	}
 	old := i.Path + ".old"
 	os.Remove(old)
 	if err := rename(i.Path, old); err != nil {
+		// Path was not moved and still holds the previous executable.
+		removeStaging(next)
 		return err
 	}
 	if err := rename(next, i.Path); err != nil {
@@ -109,9 +117,21 @@ func (i ExecutableInstaller) Install(artifactPath string) error {
 		}
 		slog.Warn("agent update install failed and the previous executable was restored",
 			"path", i.Path, "previous_path", old, "install_error", err)
+		removeStaging(next)
 		return err
 	}
 	return nil
+}
+
+// removeStaging deletes the staged executable after a failed install whose
+// Path holds a working executable again. It keeps the staged copy when the
+// restore failed, because that copy is then a recovery file. A removal error is
+// logged and never replaces the install error.
+func removeStaging(next string) {
+	if err := os.Remove(next); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		slog.Warn("agent update install could not remove the staged executable",
+			"staged_path", next, "error", err)
+	}
 }
 
 // Options configure an Updater.

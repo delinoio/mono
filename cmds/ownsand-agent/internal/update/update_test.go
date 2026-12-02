@@ -456,10 +456,19 @@ func TestExecutableInstallerWindowsRenames(t *testing.T) {
 				if got := readString(t, old); got != "old" {
 					t.Fatalf("previous executable %q", got)
 				}
+				// The staged executable is a recovery file and stays.
+				if got := readString(t, next); got != "new" {
+					t.Fatalf("staged executable %q, want it kept", got)
+				}
 				return
 			}
 			if got := readString(t, exe); got != tc.wantExe {
 				t.Fatalf("executable %q, want %q", got, tc.wantExe)
+			}
+			// A successful install renames the staged file away, and a handled
+			// failure removes it.
+			if _, statErr := os.Stat(next); !os.IsNotExist(statErr) {
+				t.Fatalf("staged executable still exists: %v", statErr)
 			}
 		})
 	}
@@ -489,6 +498,27 @@ func TestExecutableInstallerNonWindowsSingleRename(t *testing.T) {
 	}
 	if _, err := os.Stat(exe + ".old"); !os.IsNotExist(err) {
 		t.Fatalf("unexpected .old file: %v", err)
+	}
+}
+
+// TestExecutableInstallerNonWindowsRenameFailureRemovesStaging checks that a
+// failed rename leaves the previous executable and no Path.new file.
+func TestExecutableInstallerNonWindowsRenameFailureRemovesStaging(t *testing.T) {
+	exe, art := installFixture(t)
+	errRename := errors.New("rename denied")
+	installer := ExecutableInstaller{
+		Path:   exe,
+		goos:   "linux",
+		rename: func(string, string) error { return errRename },
+	}
+	if err := installer.Install(art); !errors.Is(err, errRename) {
+		t.Fatalf("error %v, want %v", err, errRename)
+	}
+	if got := readString(t, exe); got != "old" {
+		t.Fatalf("executable %q", got)
+	}
+	if _, err := os.Stat(exe + ".new"); !os.IsNotExist(err) {
+		t.Fatalf("staged executable still exists: %v", err)
 	}
 }
 
