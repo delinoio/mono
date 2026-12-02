@@ -231,6 +231,56 @@ test("defaults to 50 rows and caps mock lists at 200 rows", async () => {
   expect(last.nextPageToken).toBe("");
 });
 
+test("rejects negative page sizes in shared lists and the transcript pager", async () => {
+  const transport = createMockTransport();
+  const notifications = createClient(NotificationService, transport);
+  const sessions = createClient(SessionService, transport);
+  for (const label of ["a", "b"]) {
+    await notifications.registerPushSubscription({
+      endpoint: `https://push.example.com/send/${label}`,
+      label,
+      p256dhKey: "browser-key",
+      authKey: "auth-key",
+    });
+  }
+  const target = {
+    organizationId: MOCK_IDS.acme,
+    sessionId: MOCK_IDS.activeSession,
+  };
+  const { events } = await sessions.listSessionEvents(target);
+  const afterSequence = events.at(-2)!.sequence;
+
+  // A positive offset must not turn a negative size into a continuation.
+  const firstPage = await notifications.listPushSubscriptions({ pageSize: 1 });
+  expect(firstPage.nextPageToken).not.toBe("");
+  await expect(
+    notifications.listPushSubscriptions({
+      pageSize: -1,
+      pageToken: firstPage.nextPageToken,
+    }),
+  ).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+    rawMessage: "page_size is negative",
+  });
+  // One event after the cursor: the empty-page read used to throw a TypeError.
+  await expect(
+    sessions.listSessionEvents({ ...target, afterSequence, pageSize: -1 }),
+  ).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+    rawMessage: "page_size is negative",
+  });
+
+  // Omitted and positive sizes keep their paging.
+  const rest = await notifications.listPushSubscriptions({
+    pageSize: 1,
+    pageToken: firstPage.nextPageToken,
+  });
+  expect(rest.subscriptions).toHaveLength(1);
+  const tail = await sessions.listSessionEvents({ ...target, afterSequence });
+  expect(tail.events).toHaveLength(1);
+  expect(tail.nextSequence).toBe(0n);
+});
+
 test("resolves mock startup options before the first turn", async () => {
   rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {

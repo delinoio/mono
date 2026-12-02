@@ -1698,10 +1698,21 @@ export function createMockTransport(
     };
   }
 
+  /**
+   * Rejects a negative `page_size` before any slicing, as the production API
+   * does. Zero keeps its "use the default" meaning.
+   */
+  function requirePageSize(pageSize: number) {
+    if (pageSize < 0) {
+      throw new ConnectError("page_size is negative", Code.InvalidArgument);
+    }
+  }
+
   function listPage<T>(
     rows: readonly T[],
     req: { pageSize: number; pageToken: string },
   ) {
+    requirePageSize(req.pageSize);
     const pageSize = Math.min(
       req.pageSize || 50,
       options.singleRowListPages ? 1 : 200,
@@ -2458,6 +2469,7 @@ export function createMockTransport(
       async listSessionEvents(req) {
         await respond();
         const record = ownSession(req.organizationId, req.sessionId);
+        requirePageSize(req.pageSize);
         const pageSize = Math.min(req.pageSize || 200, 500);
         const after = record.events.filter(
           (e) => e.sequence > req.afterSequence,
