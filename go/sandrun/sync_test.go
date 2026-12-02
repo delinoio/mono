@@ -1745,20 +1745,31 @@ func TestSyncRetriesDeletionAfterManifestWriteFailure(t *testing.T) {
 		name    string
 		mode    fs.FileMode
 		restore bool
+		link    bool
 	}{
 		{name: "restore regular file", mode: 0o644, restore: true},
 		{name: "restore executable file", mode: 0o755, restore: true},
 		{name: "file still absent", mode: 0o644},
+		{name: "restore symbolic link", restore: true, link: true},
+		{name: "symbolic link still absent", link: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, srv, org := newTestClient(t, "")
 			ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
 			ws := ds.GetWorkspacePath()
 			const tracked = "tracked.txt"
-			dir := newRepo(t, map[string]string{tracked: "alpha"}, nil, "")
+			const target = "target.txt"
+			dir := newRepo(t, map[string]string{tracked: "alpha", target: "link target"}, nil, "")
 			localPath := filepath.Join(dir, tracked)
 			guestPath := filepath.Join(ws, tracked)
-			if err := os.Chmod(localPath, tc.mode); err != nil {
+			if tc.link {
+				if err := os.Remove(localPath); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, localPath); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Chmod(localPath, tc.mode); err != nil {
 				t.Fatal(err)
 			}
 			params := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
@@ -1797,7 +1808,11 @@ func TestSyncRetriesDeletionAfterManifestWriteFailure(t *testing.T) {
 			}
 			checkPendingUpdates(t, ws, tracked)
 
-			if tc.restore {
+			if tc.restore && tc.link {
+				if err := os.Symlink(target, localPath); err != nil {
+					t.Fatal(err)
+				}
+			} else if tc.restore {
 				if err := os.WriteFile(localPath, []byte("alpha"), tc.mode); err != nil {
 					t.Fatal(err)
 				}
@@ -1814,7 +1829,14 @@ func TestSyncRetriesDeletionAfterManifestWriteFailure(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc.restore {
+			if tc.restore && tc.link {
+				if got, err := os.Readlink(guestPath); err != nil || got != target || res.Uploaded != 1 || res.Deleted != 0 {
+					t.Fatalf("sync after restoring local link = %+v, guest link %q, %v, want %q", res, got, err, target)
+				}
+				if got := readGuest(t, ds, tracked); got != "link target" {
+					t.Fatalf("guest link target contents = %q", got)
+				}
+			} else if tc.restore {
 				if res.Uploaded != 1 || res.Deleted != 0 || readGuest(t, ds, tracked) != "alpha" {
 					t.Fatalf("sync after restoring local file = %+v", res)
 				}
@@ -1827,6 +1849,11 @@ func TestSyncRetriesDeletionAfterManifestWriteFailure(t *testing.T) {
 				}
 				if _, err := os.Lstat(guestPath); !errors.Is(err, fs.ErrNotExist) {
 					t.Fatalf("guest file after confirming deletion: %v", err)
+				}
+			}
+			if tc.link {
+				if got := readGuest(t, ds, target); got != "link target" {
+					t.Fatalf("guest link target after retry = %q", got)
 				}
 			}
 			if _, present := guestManifest(t, ds).Files[tracked]; present != tc.restore {
@@ -2271,6 +2298,7 @@ func testSyncRetryFileToDirectory(t *testing.T, guestOS sandrunv1.GuestOs, forme
 			}
 
 			var guestOnly, linkTarget string
+			var journaled []string
 			strictFailure := scenario == "ordinary deletion failure"
 			switch scenario {
 			case "manifest write failure":
@@ -2290,7 +2318,9 @@ func testSyncRetryFileToDirectory(t *testing.T, guestOS sandrunv1.GuestOs, forme
 				if m := guestManifest(t, ds); m.Version != old.Version || !maps.Equal(m.Files, old.Files) {
 					t.Fatalf("manifest after failed write = %+v, want %+v", m, old)
 				}
-				checkCleanup()
+				// The failed sync journals the replaced file and its new child.
+				journaled = slices.Sorted(slices.Values([]string{former, child}))
+				checkCleanup(journaled...)
 				guestOnly = incoming + "/guest.txt"
 				if err := os.WriteFile(filepath.Join(ws, child), []byte("guest edit"), 0o644); err != nil {
 					t.Fatal(err)
@@ -2327,9 +2357,13 @@ func testSyncRetryFileToDirectory(t *testing.T, guestOS sandrunv1.GuestOs, forme
 			}
 
 			res, err := sync()
-			if scenario == "ordinary deletion failure" {
+			switch {
+			case scenario == "ordinary deletion failure":
 				checkCleanup(former)
-			} else {
+			case strictFailure:
+				// A failed apply keeps the pending list of the earlier failed sync.
+				checkCleanup(journaled...)
+			default:
 				checkCleanup()
 			}
 			if guestOnly != "" && readGuest(t, ds, guestOnly) != "keep" {

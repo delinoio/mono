@@ -289,6 +289,9 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		return res, nil
 	}
 	res, changed, deleted := plan.res, plan.changed, plan.deleted
+	// Stale pending paths are not in the manifest, so they do not count as
+	// deleted files, but the guest removes them like deleted files.
+	removals := plan.removals()
 
 	// Step 7: archive, deletions, manifest and clean-up.
 	syncID, err := uuidv7.NewString()
@@ -337,8 +340,8 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 			return nil, err
 		}
 	}
-	strictDeletes, replacedFiles, aliasReplacements := splitSyncDeletions(deleted, changed, osys)
-	prunes, aliasPrunes := pruneDirs(deleted, changed, osys)
+	strictDeletes, replacedFiles, aliasReplacements := splitSyncDeletions(removals, changed, osys)
+	prunes, aliasPrunes := pruneDirs(removals, changed, osys)
 	for _, list := range []struct {
 		suffix string
 		env    string
@@ -373,8 +376,9 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		}
 	}
 
-	// Record overwrites and strict regular-file deletions before apply can
-	// invalidate those entries in the current manifest.
+	// Record overwrites, strict deletions of files and symbolic links, and
+	// file-to-directory replacements before apply can invalidate those
+	// entries in the current manifest.
 	previousCount := len(pending)
 	for _, f := range changed {
 		switch cur.Files[f.rel].Mode {
@@ -384,9 +388,12 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	}
 	for _, rel := range strictDeletes {
 		switch cur.Files[rel].Mode {
-		case modeFile, modeExecutable:
+		case modeFile, modeExecutable, modeSymlink:
 			pending[rel] = struct{}{}
 		}
+	}
+	for _, rel := range replacementPaths(replacedFiles, aliasReplacements, changed, osys) {
+		pending[rel] = struct{}{}
 	}
 	if len(pending) > previousCount {
 		if err := c.writePendingUpdates(ctx, s, pending, metadataLimit); err != nil {
@@ -406,6 +413,16 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 			return nil, err
 		}
 		if ar.exitCode != 0 {
+			if len(plan.stale) > 0 && len(prunes)+len(aliasPrunes) > 0 {
+				// The guest removes the paths that an earlier failed sync
+				// created and then removes their directories. Data that
+				// the sync did not create keeps a directory from being
+				// removed, so the original file cannot be restored. The
+				// wrapped guest error names the directory that stayed.
+				return nil, localError(connect.CodeFailedPrecondition, fmt.Errorf(
+					"sandrun: the sync cannot restore a file that an earlier failed sync replaced with a directory, because the guest may hold data that the sync did not create under the directories (%s); remove that data in the guest or keep the directory locally: %w",
+					strings.Join(pruneTargets(prunes, aliasPrunes), ", "), ar.failure(opApply)))
+			}
 			return nil, ar.failure(opApply)
 		}
 		var warnings []string
@@ -588,14 +605,33 @@ func linkOutcome(links []localFile, r *guestResult) (map[string]bool, []string) 
 // syncPlan is what a sync changes in the guest for one manifest.
 type syncPlan struct {
 	// res holds the skipped counts and the submodules.
-	res              *SyncResult
-	changed          []localFile
-	deleted          []string
+	res     *SyncResult
+	changed []localFile
+	deleted []string
+	// stale lists pending paths that are absent locally and from the
+	// manifest. A failed sync created them in the guest, for example the
+	// children of a directory that replaced a file. The guest removes them
+	// like deleted files, but they do not count as deleted manifest entries.
+	stale            []string
 	ambiguousDeletes []string
 	changedTotal     int64
 }
 
-func (p *syncPlan) hasFileChanges() bool { return len(p.changed) > 0 || len(p.deleted) > 0 }
+func (p *syncPlan) hasFileChanges() bool {
+	return len(p.changed) > 0 || len(p.deleted) > 0 || len(p.stale) > 0
+}
+
+// removals returns the sorted paths that the guest removes before it
+// extracts the changed files: the deleted manifest entries and the stale
+// pending paths.
+func (p *syncPlan) removals() []string {
+	if len(p.stale) == 0 {
+		return p.deleted
+	}
+	out := slices.Concat(p.deleted, p.stale)
+	sort.Strings(out)
+	return out
+}
 
 func (p *syncPlan) empty() bool { return !p.hasFileChanges() && len(p.ambiguousDeletes) == 0 }
 
@@ -641,6 +677,7 @@ func planSync(local *localList, old manifest, pending map[string]struct{}) (*syn
 	}
 	sort.Strings(plan.deleted)
 	sort.Strings(plan.ambiguousDeletes)
+	plan.stale = stalePending(local, old, pending)
 
 	var big []PathSize
 	for _, f := range plan.changed {
@@ -659,6 +696,87 @@ func planSync(local *localList, old manifest, pending map[string]struct{}) (*syn
 		return nil, localError(connect.CodeFailedPrecondition, le)
 	}
 	return plan, nil
+}
+
+// stalePending returns the sorted pending paths that the retry removes from
+// the guest because neither the local tree nor the manifest has them. An
+// earlier sync that failed before it published its manifest left these paths
+// in the guest. A path that is a local directory, or lies in a skipped
+// directory, is not stale.
+func stalePending(local *localList, old manifest, pending map[string]struct{}) []string {
+	if len(pending) == 0 {
+		return nil
+	}
+	occupied := map[string]bool{}
+	for _, f := range local.files {
+		occupied[f.rel] = true
+		for dir := path.Dir(f.rel); dir != "."; dir = path.Dir(dir) {
+			occupied[dir] = true
+		}
+	}
+	for _, d := range local.skipped {
+		occupied[d] = true
+	}
+	var stale []string
+	for rel := range pending {
+		if _, tracked := old.Files[rel]; tracked || occupied[rel] || underSkipped(local.skipped, rel) {
+			continue
+		}
+		stale = append(stale, rel)
+	}
+	sort.Strings(stale)
+	return stale
+}
+
+func underSkipped(skipped []string, rel string) bool {
+	for _, d := range skipped {
+		if strings.HasPrefix(rel, d+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// replacementPaths returns the paths that a sync journals in the pending
+// update list when it replaces former files with directories: each replaced
+// file or symbolic link, and each changed path below it. The guest holds the
+// new directory and its children until the manifest is published, so a retry
+// that finds the file again in the local tree needs these paths to remove the
+// children and restore the file. aliases lists pairs of the old path and the
+// incoming spelling, as splitSyncDeletions returns them.
+func replacementPaths(replacedFiles, aliases []string, changed []localFile, osys sandrunv1.GuestOs) []string {
+	if len(replacedFiles) == 0 && len(aliases) == 0 {
+		return nil
+	}
+	key := syncPathKey(osys)
+	replaced := map[string]bool{}
+	out := slices.Clone(replacedFiles)
+	for _, rel := range replacedFiles {
+		replaced[key(rel)] = true
+	}
+	for i := 0; i+1 < len(aliases); i += 2 {
+		out = append(out, aliases[i])
+		replaced[key(aliases[i])] = true
+	}
+	for _, f := range changed {
+		for dir := path.Dir(f.rel); dir != "."; dir = path.Dir(dir) {
+			if replaced[key(dir)] {
+				out = append(out, f.rel)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// pruneTargets returns the directories that a prune list and an alias prune
+// list ask the guest to remove.
+func pruneTargets(exact, aliases []string) []string {
+	out := slices.Clone(exact)
+	for i := 2; i < len(aliases); i += 3 {
+		out = append(out, aliases[i])
+	}
+	return out
 }
 
 // PowerShell's ReadAllLines consumes one UTF-8 BOM. Write it explicitly
