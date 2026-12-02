@@ -40,6 +40,28 @@ export async function optionalJson(path, fallback = {}) {
     throw error;
   }
 }
+
+// Reads an optional JSON file that must hold a plain object; absent files yield {}.
+async function optionalMapping(path) {
+  const value = await optionalJson(path);
+  if (containerKind(value) !== "mapping")
+    throw new Error(`${path}: expected a JSON object.`);
+  return value;
+}
+async function optionalState(path) {
+  const state = await optionalMapping(path);
+  for (const [lang, entries] of Object.entries(state)) {
+    if (containerKind(entries) !== "mapping")
+      throw new Error(`${path}: state for ${lang} must be a JSON object.`);
+    for (const [id, fingerprint] of Object.entries(entries)) {
+      if (typeof fingerprint !== "string")
+        throw new Error(
+          `${path}: fingerprint for ${lang}/${id} must be a string.`,
+        );
+    }
+  }
+  return state;
+}
 export async function writeJson(path, data) {
   await mkdir(dirname(path), { recursive: true });
   const contents = `${JSON.stringify(data, null, 2)}\n`;
@@ -797,7 +819,7 @@ export async function loadProject(root) {
     for (const unit of units.filter((unit) => unit.markdown))
       validateDocumentLinks(unit.originalText, routes, unit.path);
   }
-  const state = await optionalJson(join(root, "i18n/state.json"));
+  const state = await optionalState(join(root, "i18n/state.json"));
   return {
     root,
     sourceLang,
@@ -812,7 +834,7 @@ export async function loadProject(root) {
 }
 
 async function output(project, locale) {
-  const messages = await optionalJson(
+  const messages = await optionalMapping(
     join(project.root, `i18n/messages/${locale.lang}.json`),
   );
   const values = {};

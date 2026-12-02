@@ -380,6 +380,39 @@ test("missing, invalid and obsolete translations fail offline validation", async
   );
 });
 
+test("non-object target catalogs and translation state fail before inference", async (t) => {
+  const data = await project(t);
+  const state = join(data.root, "i18n/state.json");
+  const catalog = join(data.root, "i18n/messages/ko.json");
+  const fingerprints = { "messages/greeting": fingerprint("Hello {name}") };
+  const cases = [
+    [catalog, [], /ko\.json: expected a JSON object/u],
+    [catalog, null, /ko\.json: expected a JSON object/u],
+    [state, [], /state\.json: expected a JSON object/u],
+    [state, { ko: [] }, /state for ko must be a JSON object/u],
+    [state, { ko: { "messages/greeting": 1 } }, /must be a string/u],
+  ];
+  for (const [path, value, message] of cases) {
+    const original = await readFile(path, "utf8");
+    await writeJson(path, value);
+    await assert.rejects(
+      async () =>
+        generate(await loadProject(data.root), () =>
+          assert.fail("must not call inference"),
+        ),
+      message,
+    );
+    await writeFile(path, original);
+  }
+  // Empty objects and absent files remain valid.
+  await writeJson(state, { ko: {} });
+  assert.equal((await inspect(await loadProject(data.root))).pending.length, 1);
+  await rm(state);
+  await writeJson(catalog, fingerprints);
+  await rm(catalog);
+  assert.equal((await inspect(await loadProject(data.root))).pending.length, 1);
+});
+
 test("registries require English before reading the source catalog", async (t) => {
   const { root } = await project(t);
   const path = join(root, "i18n/locales.json");
