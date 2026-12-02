@@ -657,6 +657,6 @@ func (a *app) sessionDownload(ctx context.Context, name string, args []string) e
 	for _, w := range res.Warnings {
 		a.warnf("%s", w)
 	}
-	_, err = fmt.Fprintf(a.env.Stdout, "Downloaded %d files (%d bytes) to %s.\n", res.Files, res.Bytes, res.LocalPath)
+	_, err = fmt.Fprintf(a.env.Stdout, "Downloaded %d files (%d bytes) to %s.\n", res.Files, res.Bytes, safeText(res.LocalPath))
 	return err
 }
