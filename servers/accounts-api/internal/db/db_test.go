@@ -800,3 +800,51 @@ func TestInvoiceMigrationKeepsExistingGrant(t *testing.T) {
 		t.Fatalf("migrated invoice = %s, %s, %d at %v", id, kind, amount, date)
 	}
 }
+
+// TestCloseDoesNotWaitForStalledPreconnect uses a TCP server that accepts
+// connections and never replies. A positive pool_min_conns starts background
+// connection attempts, and Close must cut them instead of waiting for
+// connect_timeout.
+func TestCloseDoesNotWaitForStalledPreconnect(t *testing.T) {
+	t.Setenv("PGSERVICE", "")
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	accepted := make(chan struct{}, 8)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			accepted <- struct{}{}
+		}
+	}()
+
+	url := "postgres://user@" + listener.Addr().String() +
+		"/none?sslmode=disable&connect_timeout=20&pool_min_conns=1&pool_max_conns=2"
+	d, err := db.Open(context.Background(), url)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	select {
+	case <-accepted:
+	case <-time.After(10 * time.Second):
+		d.Close()
+		t.Fatal("pool did not start a preconnect")
+	}
+	start := time.Now()
+	closed := make(chan struct{})
+	go func() {
+		d.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("Close still blocked %v after it started, want it to cut the stalled handshake", time.Since(start))
+	}
+}
