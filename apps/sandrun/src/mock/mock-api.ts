@@ -896,6 +896,43 @@ function page<T>(
   return { items: slice, nextPageToken: next };
 }
 
+const MEMBERSHIP_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * Serves one roster page. The page token is the membership ID of the last
+ * returned member, as in the production API, so removing a member that the
+ * client already saw (including the cursor row) cannot skip a surviving one.
+ * Membership IDs are UUID v7 values from a monotonic generator, so ascending
+ * ID order equals insertion order. A full page is always followed by a
+ * continuation, which can end in an empty terminal page.
+ */
+function membershipPage(
+  memberships: readonly MockMembership[],
+  req: PageRequest,
+): { items: MockMembership[]; nextPageToken: string } {
+  const size = listPageSize(req.pageSize);
+  if (req.pageToken !== "" && !MEMBERSHIP_ID_PATTERN.test(req.pageToken))
+    throw invalidPageToken();
+  const ordered = [...memberships].sort((a, b) =>
+    a.membershipId < b.membershipId
+      ? -1
+      : a.membershipId > b.membershipId
+        ? 1
+        : 0,
+  );
+  const unseen =
+    req.pageToken === ""
+      ? ordered
+      : ordered.filter(({ membershipId }) => membershipId > req.pageToken);
+  const items = unseen.slice(0, size);
+  return {
+    items,
+    nextPageToken:
+      items.length === size ? items[items.length - 1].membershipId : "",
+  };
+}
+
 function cursorPage<T>(
   items: readonly T[],
   size: number,
@@ -1539,7 +1576,7 @@ export function createMockTransport(
       listMembers(req) {
         const { org } = membership(req.organizationId);
         // A full page can be followed by an empty terminal page.
-        const { items, nextPageToken } = page(org.members, req, true);
+        const { items, nextPageToken } = membershipPage(org.members, req);
         if (
           req.organizationId === MOCK_IDS.acme &&
           req.pageToken !== "" &&
