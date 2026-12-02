@@ -34,6 +34,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/releasekeys"
@@ -147,6 +148,65 @@ func runKeygen(args []string, stdout io.Writer, logger *slog.Logger) error {
 	logger.Info("release key pair generated", "private_key_file", args[0])
 	_, err = fmt.Fprintln(stdout, releasekeys.Encode(pub))
 	return err
+}
+
+// tempFile is the part of *os.File that writeFileAtomic uses.
+type tempFile interface {
+	Write([]byte) (int, error)
+	Sync() error
+	Close() error
+	Name() string
+}
+
+// fileOps are the file system calls of writeFileAtomic. Tests replace them to
+// inject a failure.
+type fileOps struct {
+	createTemp func(dir, pattern string) (tempFile, error)
+	chmod      func(name string, mode os.FileMode) error
+	rename     func(oldpath, newpath string) error
+	remove     func(name string) error
+}
+
+var osFileOps = fileOps{
+	createTemp: func(dir, pattern string) (tempFile, error) { return os.CreateTemp(dir, pattern) },
+	chmod:      os.Chmod,
+	rename:     os.Rename,
+	remove:     os.Remove,
+}
+
+// writeFileAtomic replaces path with data. It writes a temporary file in the
+// same directory and renames it over path, so a failed write leaves the
+// previous file (a manifest or a signature of an earlier run) with its old
+// bytes. os.Rename replaces an existing file on Windows too.
+func writeFileAtomic(path string, data []byte, perm os.FileMode, ops fileOps) (err error) {
+	f, err := ops.createTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	closed := false
+	defer func() {
+		if err != nil {
+			if !closed {
+				f.Close()
+			}
+			ops.remove(name)
+		}
+	}()
+	if _, err = f.Write(data); err != nil {
+		return err
+	}
+	if err = f.Sync(); err != nil {
+		return err
+	}
+	closed = true
+	if err = f.Close(); err != nil {
+		return err
+	}
+	if err = ops.chmod(name, perm); err != nil {
+		return err
+	}
+	return ops.rename(name, path)
 }
 
 func parsePrivateKey(pemBytes []byte) (ed25519.PrivateKey, error) {
@@ -266,7 +326,7 @@ func runAddRelease(args []string, logger *slog.Logger) error {
 			return err
 		}
 	}
-	if err := os.WriteFile(*out, b, 0o644); err != nil {
+	if err := writeFileAtomic(*out, b, 0o644, osFileOps); err != nil {
 		return err
 	}
 	logger.Info("release added to the manifest", "version", r.Version, "platforms", len(r.Artifacts), "releases", len(m.Releases), "revoked_versions", len(m.RevokedVersions))
@@ -310,7 +370,7 @@ func runSign(args []string, getenv func(string) string, logger *slog.Logger) err
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(*out, sigText, 0o644); err != nil {
+	if err := writeFileAtomic(*out, sigText, 0o644, osFileOps); err != nil {
 		return err
 	}
 	logger.Info("release manifest signed", "manifest", *manifestPath, "signature", *out)
