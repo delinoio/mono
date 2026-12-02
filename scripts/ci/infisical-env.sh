@@ -128,7 +128,10 @@ if ! status="$(request "$scratch/login.conf" "$scratch/login.json")" || [[ "$sta
   # Service error responses can include credentials from the request.
   fail "Infisical rejected the OIDC login of identity $identity_id (HTTP status ${status:-none})."
 fi
-access_token="$(jq -r '.accessToken | strings' "$scratch/login.json" 2>/dev/null || true)"
+# The login response must be exactly one JSON object with a string accessToken.
+# A truncated or multi-document body makes jq fail, so no partial token is used.
+access_token="$(jq -r -e -s 'select(length == 1) | .[0] | objects | .accessToken | strings' \
+  "$scratch/login.json" 2>/dev/null)" || access_token=""
 if [[ -z "$access_token" || "$access_token" =~ $unsafe ]]; then
   fail "Infisical returned no access token."
 fi
