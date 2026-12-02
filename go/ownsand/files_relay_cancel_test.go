@@ -172,3 +172,120 @@ func (b *relayReadCancelBody) Close() error {
 	b.closed = true
 	return nil
 }
+
+// relayWriteCancelBody serves a relay write acknowledgement and, when cancel
+// is set, cancels the caller's context as it returns the last byte, so the
+// acknowledgement is complete when the caller's context ends.
+type relayWriteCancelBody struct {
+	io.Reader
+	cancel context.CancelFunc
+}
+
+func (b *relayWriteCancelBody) Read(p []byte) (int, error) {
+	n, err := b.Reader.Read(p)
+	if b.cancel != nil && (err == io.EOF || n == len(p)) {
+		b.cancel()
+		b.cancel = nil
+	}
+	return n, err
+}
+
+func (b *relayWriteCancelBody) Close() error { return nil }
+
+func TestWriteChunkRelayLateAckAfterCancel(t *testing.T) {
+	t.Parallel()
+	const writeID = "0192f4b6-7c3a-7def-8abc-0123456789ad"
+	for _, tc := range []struct {
+		name         string
+		cancelOnCall int // 1-based relay write call whose acknowledgement arrives after cancellation; 0 for none
+		wantAcked    int
+		wantErr      error
+	}{
+		{name: "cancel_first_chunk", cancelOnCall: 1, wantAcked: 0, wantErr: context.Canceled},
+		{name: "cancel_after_acknowledged_chunk", cancelOnCall: 2, wantAcked: 1, wantErr: context.Canceled},
+		{name: "live", wantAcked: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			grant, err := proto.Marshal(&ownsandv1.AuthorizeRelayResponse{
+				GrantId:   "test-grant",
+				ExpiresIn: durationpb.New(15 * time.Minute),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var writes int
+			transport := relayReadRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if err := req.Body.Close(); err != nil {
+					return nil, err
+				}
+				resp := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header)}
+				resp.Header.Set("Content-Type", "application/proto")
+				switch req.URL.Path {
+				case ownsandv1connect.DataPathServiceAuthorizeRelayProcedure:
+					resp.Body = io.NopCloser(bytes.NewReader(grant))
+				case ownsandv1connect.RelayServiceWriteFileProcedure:
+					writes++
+					if writes > 2 {
+						return nil, fmt.Errorf("unexpected relay write retry")
+					}
+					ack, err := proto.Marshal(&ownsandv1.WriteFileResponse{
+						WriteId: writeID,
+						Offset:  int64(writes-1) * 2,
+						Length:  2,
+					})
+					if err != nil {
+						return nil, err
+					}
+					body := &relayWriteCancelBody{Reader: bytes.NewReader(ack)}
+					if writes == tc.cancelOnCall {
+						body.cancel = cancel
+					}
+					resp.Body = body
+				default:
+					return nil, fmt.Errorf("unexpected request path: %s", req.URL.Path)
+				}
+				return resp, nil
+			})
+			client, err := New(Options{
+				BaseURL:        "http://ownsand.test",
+				APIKey:         "test-key",
+				OrganizationID: "0192f4b6-7c3a-7def-8abc-0123456789ab",
+				HTTPClient:     &http.Client{Transport: transport},
+				Transport:      TransportRelay,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sandbox, err := client.Sandbox("", "0192f4b6-7c3a-7def-8abc-0123456789ac")
+			if err != nil {
+				t.Fatal(err)
+			}
+			fw, err := sandbox.OpenFileWrite(FileWriteParams{WriteID: writeID, Path: "/file"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			acked := 0
+			var lastErr error
+			for i := range 2 {
+				res, err := fw.WriteChunk(ctx, int64(i)*2, []byte("ab"))
+				if err != nil {
+					lastErr = err
+					break
+				}
+				if res.GetOffset() != int64(i)*2 {
+					t.Fatalf("chunk %d acknowledged offset %d", i, res.GetOffset())
+				}
+				acked++
+			}
+			if acked != tc.wantAcked || lastErr != tc.wantErr {
+				t.Errorf("acknowledged %d chunks, error %v; want %d, %v", acked, lastErr, tc.wantAcked, tc.wantErr)
+			}
+			if tc.cancelOnCall != 0 && writes != tc.cancelOnCall {
+				t.Errorf("got %d relay writes, want %d (no retry after cancellation)", writes, tc.cancelOnCall)
+			}
+		})
+	}
+}

@@ -730,6 +730,14 @@ func (op *writeOp) send(ctx context.Context, req *ownsandv1.WriteFileRequest) (*
 			res, authErr, err = op.relayAttempt(ctx, req, rec)
 		}
 		if err == nil {
+			// The caller's context stays authoritative: an acknowledgement that
+			// arrives after the caller canceled or timed out is not accepted,
+			// so no progress or offset advances for it. The guest may already
+			// have applied the chunk; a later call with the same write ID
+			// replays it, which keeps the remote effect idempotent.
+			if cerr := ctx.Err(); cerr != nil {
+				return nil, cerr
+			}
 			if res.GetWriteId() != req.GetWriteId() {
 				return nil, op.dpErr(errors.New("ownsand: write result ID does not match the request write ID"))
 			}
