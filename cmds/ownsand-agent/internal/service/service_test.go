@@ -458,6 +458,57 @@ func TestWindowsEnvironmentCommandErrorsWithoutAFreeSeparator(t *testing.T) {
 	}
 }
 
+func TestWindowsDefinitionRejectsPercentSigns(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  []string
+		want []string
+	}{
+		{"delimited variable", []string{`OWNSAND_AGENT_STATE_DIR=D:\%TEMP%\state`}, []string{"OWNSAND_AGENT_STATE_DIR"}},
+		{"percent signs across entries", []string{"A=x%", "B=ok", "C=%y"}, []string{"A", "C"}},
+		{"substring form", []string{`A=%PATH:a=b%`}, []string{"A"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := WindowsDefinition(`C:\a.exe`, `C:\launcher.exe`, tc.env)
+			if err == nil {
+				t.Fatalf("WindowsDefinition() = %q, want an error", out)
+			}
+			if out != "" {
+				t.Fatalf("definition must be empty on error, got %q", out)
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, "service install") || !strings.Contains(msg, "percent") {
+				t.Fatalf("error = %q, want a percent sign error that names service install", msg)
+			}
+			for _, name := range tc.want {
+				if !strings.Contains(msg, name) {
+					t.Errorf("error = %q, want it to name %s", msg, name)
+				}
+			}
+			for _, entry := range tc.env {
+				_, value, _ := strings.Cut(entry, "=")
+				if strings.Contains(msg, value) {
+					t.Errorf("error = %q must not contain the value %q", msg, value)
+				}
+			}
+			if _, err := WindowsEnvironmentCommand(tc.env); err == nil {
+				t.Error("WindowsEnvironmentCommand() must reject the same environment")
+			}
+		})
+	}
+}
+
+func TestWindowsDefinitionKeepsASinglePercentSign(t *testing.T) {
+	// One percent sign cannot delimit a variable name, so the shell keeps it.
+	def, err := WindowsDefinition(`C:\a.exe`, `C:\launcher.exe`, []string{`A=D:\100% done`, "B=plain"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(def, `/d "A=D:\100% done#B=plain"`) {
+		t.Fatalf("definition = %q", def)
+	}
+}
+
 func TestInstallWindowsRecovery(t *testing.T) {
 	boom := errors.New("boom")
 	ok := func() error { return nil }

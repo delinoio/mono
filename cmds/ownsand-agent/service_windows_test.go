@@ -44,6 +44,36 @@ func checkServiceEnvironment(definition, name, want string) error {
 	return errors.New("missing service registry environment command")
 }
 
+// `service print` must fail before it prints any command when the state
+// directory holds a percent-delimited literal that Command Prompt expands, and
+// it must keep printing the commands for an ordinary path with spaces.
+func TestServicePrintRejectsPercentStateDirectory(t *testing.T) {
+	clearAgentEnv(t)
+	root := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"service", "print", "--state-dir", filepath.Join(root, "%TEMP%", "state")}, nil, &stdout, &stderr)
+	if code != exitError {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitError, stderr.String())
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("stdout = %q, want no partial command sequence", stdout.String())
+	}
+	msg := stderr.String()
+	if !strings.Contains(msg, config.EnvStateDir) || !strings.Contains(msg, "service install") || strings.Contains(msg, "%TEMP%") {
+		t.Fatalf("stderr = %q, want the variable name and service install but not the value", msg)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	plain := filepath.Join(root, "nested dir", "state dir")
+	if code := run([]string{"service", "print", "--state-dir", plain}, nil, &stdout, &stderr); code != exitOK {
+		t.Fatalf("plain path: exit code = %d, stderr %q", code, stderr.String())
+	}
+	if err := checkServiceEnvironment(stdout.String(), config.EnvStateDir, plain); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestServiceMigrationPreservesRunArguments(t *testing.T) {
 	launcher := `C:\Program Files\OwnSand Agent\ownsand-service.exe`
 	old := `"D:\Agent Files\ownsand-agent.exe" run --state-dir "D:\Agent State" --no-color`
