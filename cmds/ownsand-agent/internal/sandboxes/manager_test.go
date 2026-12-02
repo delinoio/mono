@@ -680,6 +680,11 @@ func TestDeleteRetriesTerminalRecordSaveAfterRuntimeStops(t *testing.T) {
 		if got := e.out.lastEntry(id); e.out.count() != n+1 || !proto.Equal(got, want) {
 			t.Fatalf("resend after delete %d = %v, want one resend of %v", seq, got, want)
 		}
+		// The stopped runtime makes Tick retry the failing save; wait for it.
+		e.m.bg.Wait()
+		if got := e.out.lastEntry(id); e.out.count() != n+1 || !proto.Equal(got, want) {
+			t.Fatalf("failed save retry after delete %d published %v, want only %v", seq, got, want)
+		}
 	}
 	checkFailedDelete(1, entry, deleteErr)
 	// Once the runtime stopped, even a delete with a different reason must
@@ -692,9 +697,14 @@ func TestDeleteRetriesTerminalRecordSaveAfterRuntimeStops(t *testing.T) {
 		t.Fatalf("record after failed saves = %+v, want %+v", stored, deleting)
 	}
 
-	entry, err := e.m.Delete(ctx, cmd)
-	if err != nil || entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED || entry.GetEndReason() != deleting.EndReason {
-		t.Fatalf("delete after recovery = %v, %v, want DELETED with %v", entry, err, deleting.EndReason)
+	// Both TTLs are far away, so only the stopped runtime makes Tick retry the
+	// terminal record save without another Delete.
+	e.m.Tick(ctx, false)
+	e.m.bg.Wait()
+	entry = e.out.lastEntry(id)
+	if entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED || entry.GetEndReason() != deleting.EndReason ||
+		entry.GetRevision().GetCounter() <= deleting.Revision {
+		t.Fatalf("tick after recovery = %v, want a newer DELETED entry with %v", entry, deleting.EndReason)
 	}
 	if stored := persistedRecord(t, e.st, id); !proto.Equal(stored.Entry(e.m.Epoch()), entry) {
 		t.Fatalf("persisted record = %+v, want entry %v", stored, entry)

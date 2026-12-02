@@ -1543,6 +1543,11 @@ func (sb *sandbox) retryReasonBeforeDeadline() ownsandv1.SandboxEndReason {
 	case ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE:
 		return sb.rec.EndReason
 	case ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER:
+		if sb.stopped {
+			// The runtime already removed the VM and only the terminal
+			// record save failed, so Tick can commit it without a TTL.
+			return sb.rec.EndReason
+		}
 		if sb.vm != nil {
 			// The watcher may have seen the VM exit while Delete still owned the end.
 			select {
@@ -1618,6 +1623,11 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 			if reason := sb.retryReasonBeforeDeadline(); reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED {
 				sb.ending = true
 				expired = append(expired, expiry{sb: sb, reason: reason, retry: true})
+				if resend && !sb.rec.Acked {
+					// The retry may fail to save, so keep the last saved
+					// record visible to the control plane meanwhile.
+					unacked = append(unacked, sb.rec.Entry(m.epoch))
+				}
 				continue
 			}
 		}
