@@ -608,14 +608,23 @@ func canonicalRelayOrigin(api *url.URL, v string) (string, bool) {
 }
 
 // canonicalOrigin returns scheme://host[:port] of u with a lowercase host
-// and without the default port of the scheme.
+// and without the default port of the scheme. The zone of a scoped IPv6
+// host keeps its original spelling, because interface names are case
+// sensitive, and is escaped as "%25" so that the result parses as a URL.
 func canonicalOrigin(u *url.URL) (string, bool) {
-	host := strings.ToLower(u.Hostname())
+	host := u.Hostname()
 	if host == "" {
 		return "", false
 	}
 	if strings.Contains(host, ":") {
+		addr, zone, scoped := strings.Cut(host, "%")
+		host = strings.ToLower(addr)
+		if scoped {
+			host += "%25" + url.PathEscape(zone)
+		}
 		host = "[" + host + "]"
+	} else {
+		host = strings.ToLower(host)
 	}
 	switch port := u.Port(); {
 	case port != "":

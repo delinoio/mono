@@ -193,6 +193,11 @@ func TestCanonicalRelayOrigin(t *testing.T) {
 		{"https://ownsand-relay.api.delino.io:443", "https://ownsand-relay.api.delino.io", true},
 		{"https://ownsand-relay.api.delino.io:8443", "https://ownsand-relay.api.delino.io:8443", true},
 		{"https://[::1]:8443", "https://[::1]:8443", true},
+		{"https://[FE80::1]:8443", "https://[fe80::1]:8443", true},
+		// A zone keeps its spelling and is escaped as "%25".
+		{"https://[FE80::1%25Eth0]", "https://[fe80::1%25Eth0]", true},
+		{"https://[fe80::1%25Eth0]:8443", "https://[fe80::1%25Eth0]:8443", true},
+		{"https://[fe80::1%25Eth0]:443", "https://[fe80::1%25Eth0]", true},
 		// The API origin itself keeps the API client.
 		{"https://ownsand.api.delino.io/", "", true},
 		{"http://ownsand-relay.api.delino.io", "", false},
@@ -205,5 +210,36 @@ func TestCanonicalRelayOrigin(t *testing.T) {
 		if got != tc.want || ok != tc.ok {
 			t.Errorf("canonicalRelayOrigin(%q) = %q, %v; want %q, %v", tc.in, got, ok, tc.want, tc.ok)
 		}
+	}
+}
+
+func TestCanonicalRelayOriginScopedIPv6RoundTrip(t *testing.T) {
+	t.Parallel()
+	api, err := url.Parse("https://[fe80::1%25Eth0]:8443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := url.Parse("https://[FE80::1%25Eth0]:8443/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := canonicalRelayOrigin(api, in.String())
+	// The same scoped host as the API origin keeps the API client.
+	if got != "" || !ok {
+		t.Errorf("API-origin equality: got %q, %v; want \"\", true", got, ok)
+	}
+	got, ok = canonicalRelayOrigin(api, "https://[FE80::2%25Eth0]:8443")
+	if !ok {
+		t.Fatalf("canonicalRelayOrigin rejected a scoped origin")
+	}
+	parsed, err := url.Parse(got)
+	if err != nil {
+		t.Fatalf("url.Parse(%q): %v", got, err)
+	}
+	if h := parsed.Hostname(); h != "fe80::2%Eth0" {
+		t.Errorf("Hostname() = %q; want %q", h, "fe80::2%Eth0")
+	}
+	if again, _ := canonicalOrigin(parsed); again != got {
+		t.Errorf("canonicalOrigin is not idempotent: %q then %q", got, again)
 	}
 }
