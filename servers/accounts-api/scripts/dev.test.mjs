@@ -165,6 +165,11 @@ function startLauncher(t, { port = 0, env = {}, pathPrefix } = {}) {
   childEnv.METRICS_ADDR = "";
   delete childEnv.CORS_ORIGINS;
   delete childEnv.WEB_ORIGIN;
+  // The optional Logto Management resource and usage client allow list are
+  // validated at startup too, so an invalid inherited value would stop the
+  // default fixture. Tests that need either set it through `env`.
+  delete childEnv.LOGTO_MANAGEMENT_RESOURCE;
+  delete childEnv.USAGE_SERVICE_CLIENTS;
   // Keep the fixture independent of the host's telemetry configuration.
   for (const name of Object.keys(childEnv)) {
     if (name.startsWith("OTEL_")) delete childEnv[name];
@@ -453,6 +458,78 @@ console.log(JSON.stringify({ present, metricsDisabled: process.env.METRICS_ADDR 
     for (const [name, value] of Object.entries(inherited)) {
       assert.ok(process.env[name] === value, `parent ${name} changed`);
     }
+  },
+);
+
+// A fake `go` whose "build" writes a program that prints whether the optional
+// startup settings reached it, and their values.
+function fakeGoBuildingOptionalSettingsPrinter(t) {
+  const program = `
+const read = (name) => (Object.hasOwn(process.env, name) ? process.env[name] : null);
+console.log(JSON.stringify({
+  event: "env",
+  resource: read("LOGTO_MANAGEMENT_RESOURCE"),
+  clients: read("USAGE_SERVICE_CLIENTS"),
+}));
+`;
+  return fakeGo(
+    t,
+    [
+      'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
+      buildNodeFixture(program),
+    ].join("\n"),
+  );
+}
+
+test(
+  "invalid inherited optional startup settings do not reach the server",
+  { skip, timeout: Timeout * 2 },
+  async (t) => {
+    const inherited = {
+      LOGTO_MANAGEMENT_RESOURCE: "not-a-url",
+      USAGE_SERVICE_CLIENTS: "garbage",
+    };
+    for (const [name, value] of Object.entries(inherited)) {
+      const previous = process.env[name];
+      t.after(() => {
+        if (previous === undefined) delete process.env[name];
+        else process.env[name] = previous;
+      });
+      process.env[name] = value;
+    }
+
+    const pathPrefix = fakeGoBuildingOptionalSettingsPrinter(t);
+    const absent = startLauncher(t, { pathPrefix });
+    assert.equal((await absent.exited).code, 0, absent.stderr);
+    assert.deepEqual(envRecord(absent.stdout), {
+      event: "env",
+      resource: null,
+      clients: null,
+    });
+
+    // The real server must start although the parent holds invalid values.
+    const run = startLauncher(t);
+    await waitReady(run);
+  },
+);
+
+test(
+  "explicit optional startup settings reach the server",
+  { skip, timeout: Timeout },
+  async (t) => {
+    const run = startLauncher(t, {
+      env: {
+        LOGTO_MANAGEMENT_RESOURCE: "https://management.example/api",
+        USAGE_SERVICE_CLIENTS: "client-a",
+      },
+      pathPrefix: fakeGoBuildingOptionalSettingsPrinter(t),
+    });
+    assert.equal((await run.exited).code, 0, run.stderr);
+    assert.deepEqual(envRecord(run.stdout), {
+      event: "env",
+      resource: "https://management.example/api",
+      clients: "client-a",
+    });
   },
 );
 
