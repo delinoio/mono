@@ -326,6 +326,8 @@ func TestEncodeFailureChangesNoState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Windows cannot delete the TempDir while the log file is open.
+	defer log.Close()
 	if err := log.Append(accepted("a")); err != nil {
 		t.Fatal(err)
 	}
