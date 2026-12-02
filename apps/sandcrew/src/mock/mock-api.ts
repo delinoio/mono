@@ -351,10 +351,10 @@ export function createMockTransport(
       signal.addEventListener("abort", done, { once: true });
       void pending.then(done);
     });
-  const waitForSnapshotRelease = () =>
-    waitForBrowserEvent("sandcrew:release-session-snapshot");
-  const waitForActionRelease = () =>
-    waitForBrowserEvent("sandcrew:release-chat-action");
+  const waitForSnapshotRelease = (signal?: AbortSignal) =>
+    waitForBrowserEvent("sandcrew:release-session-snapshot", signal);
+  const waitForActionRelease = (signal?: AbortSignal) =>
+    waitForBrowserEvent("sandcrew:release-chat-action", signal);
   let markPausedSessionWatched = () => {};
   const pausedSessionWatched = new Promise<void>((resolve) => {
     markPausedSessionWatched = resolve;
@@ -2021,7 +2021,7 @@ export function createMockTransport(
         });
         return { session: record.session };
       },
-      async getSession(req) {
+      async getSession(req, { signal }) {
         await respond();
         orgFor(req.organizationId);
         const record = sessions.get(req.sessionId);
@@ -2039,7 +2039,7 @@ export function createMockTransport(
           transcriptListeners.has(req.sessionId)
         ) {
           usedSessionRefreshFixture = true;
-          const release = waitForSnapshotRelease();
+          const release = waitForSnapshotRelease(signal);
           setState(record, SessionState.ENDED, {
             endReason: SessionEndReason.AGENT_EXITED,
             endedAt: timestampFromMs(now()),
@@ -2131,7 +2131,7 @@ export function createMockTransport(
         ) {
           const release =
             fixture === SessionRefreshFixture.WatchFirst
-              ? waitForSnapshotRelease()
+              ? waitForSnapshotRelease(signal)
               : deletedBeforeRegistration;
           captureListSnapshot();
           await release;
@@ -2145,7 +2145,7 @@ export function createMockTransport(
         ) {
           usedSessionRefreshFixture = true;
           if (fixture === SessionRefreshFixture.List) {
-            const release = waitForSnapshotRelease();
+            const release = waitForSnapshotRelease(signal);
             removeSession(
               ownSession(req.organizationId, MOCK_IDS.activeSession),
             );
@@ -2186,7 +2186,7 @@ export function createMockTransport(
         }
         return response;
       },
-      async resumeSession(req) {
+      async resumeSession(req, { signal }) {
         await respond();
         const record = ownSession(req.organizationId, req.sessionId);
         if (record.session.state !== SessionState.PAUSED) {
@@ -2200,7 +2200,7 @@ export function createMockTransport(
           req.sessionId === MOCK_IDS.pausedSession
         ) {
           await pausedSessionWatched;
-          const release = waitForActionRelease();
+          const release = waitForActionRelease(signal);
           void resume(record, async () => {
             startTurn(record);
             append(record, {
@@ -2216,12 +2216,12 @@ export function createMockTransport(
         void resume(record);
         return { session: record.session };
       },
-      async answerPermission(req) {
+      async answerPermission(req, { signal }) {
         await respond();
         const record = ownSession(req.organizationId, req.sessionId);
         const fixture = options.chatActionFixture?.();
         if (fixture === ChatActionFixture.HoldPermissionDenied) {
-          await waitForActionRelease();
+          await waitForActionRelease(signal);
           throw new ConnectError("permission denied", Code.PermissionDenied);
         }
         if (fixture === ChatActionFixture.PermissionExpired) {
