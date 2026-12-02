@@ -29,6 +29,8 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/lock"
+
+	"github.com/delinoio/mono/servers/internal/migratelock"
 )
 
 //go:embed migrations/*.sql
@@ -230,6 +232,8 @@ func (d *DB) MigrateUpTo(ctx context.Context, logger *slog.Logger, maxVersion in
 	if err != nil {
 		return fmt.Errorf("migration lock: %w", err)
 	}
+	// Bound the unlock so a stalled connection cannot block startup shutdown.
+	locker = migratelock.Wrap(locker)
 	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, Migrations(),
 		goose.WithSessionLocker(locker),
 		goose.WithDisableGlobalRegistry(true),

@@ -283,6 +283,39 @@ func TestMigrateRefusesBeforeAnyUpgradeDDL(t *testing.T) {
 	assertWatchTransactionMigrationPending(t, d, 7)
 }
 
+// TestMigrateHistoryCheckRefusalReleasesMigrationLock verifies that the
+// cleanup after a refused history check frees the session advisory lock, so
+// another migrator can take it right away.
+func TestMigrateHistoryCheckRefusalReleasesMigrationLock(t *testing.T) {
+	ctx := t.Context()
+	url := dbtest.NewURLAtVersion(t, 7)
+	d, err := db.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	if err := d.Migrate(ctx, logger); !errors.Is(err, db.ErrQuiescedV9UpgradeRequired) {
+		t.Fatalf("normal migration error = %v, want maintenance refusal", err)
+	}
+
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	// Same key as migrationLockID ("sandrun-api" in the db package).
+	const migrationLockID int64 = 0x746964652d617069
+	var acquired bool
+	if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", migrationLockID).Scan(&acquired); err != nil {
+		t.Fatal(err)
+	}
+	if !acquired {
+		t.Fatal("migration advisory lock is still held after the history check refusal")
+	}
+}
+
 // TestWatchQueueTransactionMigration runs the production migration over rows
 // created with the old trigger and then writes through the old SQL shape.
 func TestWatchQueueTransactionMigration(t *testing.T) {
