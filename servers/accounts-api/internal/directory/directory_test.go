@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -639,5 +640,66 @@ func TestLogtoCanceledWaiterDoesNotAffectSharedFailure(t *testing.T) {
 	}
 	if got := tokens.Load(); got != 1 {
 		t.Fatalf("token requests = %d, want 1", got)
+	}
+}
+
+func TestLogtoRejectsInvalidTokenLifetime(t *testing.T) {
+	maxLifetime := int64(math.MaxInt64 / int64(time.Second))
+	cases := []struct {
+		name      string
+		expiresIn int64
+		wantOK    bool
+	}{
+		{"ordinary", 3600, true},
+		{"max representable", maxLifetime, true},
+		{"max plus one", maxLifetime + 1, false},
+		{"max int64", math.MaxInt64, false},
+		{"zero", 0, false},
+		{"negative", -1, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var tokens atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/oidc/token":
+					tokens.Add(1)
+					_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "secret-token", "expires_in": tc.expiresIn})
+				case "/api/users/u1":
+					_ = json.NewEncoder(w).Encode(map[string]any{"id": "u1", "primaryEmail": "a@example.com", "name": "Ann"})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+			now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			l := directory.NewLogto(directory.LogtoConfig{
+				Endpoint: srv.URL, ClientID: "m2m", ClientSecret: "s3cret",
+				Now:    func() time.Time { return now },
+				Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+			})
+			for i := 1; i <= 2; i++ {
+				_, err := l.User(context.Background(), "u1")
+				if tc.wantOK {
+					if err != nil {
+						t.Fatalf("User() error = %v", err)
+					}
+					continue
+				}
+				if err == nil || err.Error() != "logto token response is not valid" {
+					t.Fatalf("User() error = %v, want the fixed token response error", err)
+				}
+				// Nothing was cached: each call refreshes again.
+				if got := tokens.Load(); got != int32(i) {
+					t.Fatalf("token requests = %d, want %d", got, i)
+				}
+			}
+			if tc.wantOK {
+				if got := tokens.Load(); got != 1 {
+					t.Fatalf("token requests = %d, want 1 (cached token reused)", got)
+				}
+			}
+		})
 	}
 }

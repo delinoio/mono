@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -118,6 +119,10 @@ func NewLogto(cfg LogtoConfig) *Logto {
 	return &Logto{cfg: cfg}
 }
 
+// maxTokenLifetimeSeconds is the largest expires_in value whose conversion to
+// a time.Duration does not overflow.
+const maxTokenLifetimeSeconds = int64(math.MaxInt64 / int64(time.Second))
+
 type tokenResponse struct {
 	AccessToken string `json:"access_token"`
 	ExpiresIn   int64  `json:"expires_in"`
@@ -206,6 +211,11 @@ func (l *Logto) fetchToken(ctx context.Context) (tokenResponse, error) {
 	}
 	var body tokenResponse
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(&body); err != nil || body.AccessToken == "" {
+		return tokenResponse{}, errors.New("logto token response is not valid")
+	}
+	// A lifetime that is not positive, or whose time.Duration overflows, would
+	// cache a token with a wrong expiry. Reject it before anything is cached.
+	if body.ExpiresIn <= 0 || body.ExpiresIn > maxTokenLifetimeSeconds {
 		return tokenResponse{}, errors.New("logto token response is not valid")
 	}
 	return body, nil
