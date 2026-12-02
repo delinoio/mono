@@ -76,7 +76,7 @@ import {
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { uuidV7 } from "../api.ts";
 import { MOCK_USER_ID } from "../auth.tsx";
-import { compareTimestamps } from "../format.ts";
+import { compareTimestamps, VENDOR_CREDENTIAL_KINDS } from "../format.ts";
 import { secretNameError } from "../session-secret.ts";
 
 /**
@@ -88,6 +88,9 @@ import { secretNameError } from "../session-secret.ts";
  */
 
 export const MOCK_USER = MOCK_USER_ID;
+
+/** The size limit of a `CODEX_AUTH_JSON` credential value (64 KiB). */
+const CODEX_AUTH_JSON_MAX_BYTES = 64 * 1024;
 
 /**
  * Session secret limits of the control plane contract
@@ -1204,6 +1207,46 @@ export function createMockTransport(
       }),
     );
   };
+  const validateVendorCredential = (
+    vendor: AgentVendor,
+    kind: VendorCredentialKind,
+    value: Uint8Array,
+  ) => {
+    if (!VENDOR_CREDENTIAL_KINDS[vendor].includes(kind)) {
+      throw new ConnectError(
+        "credential kind is not accepted for the vendor",
+        Code.InvalidArgument,
+      );
+    }
+    if (kind !== VendorCredentialKind.CODEX_AUTH_JSON) return;
+    if (value.byteLength > CODEX_AUTH_JSON_MAX_BYTES) {
+      throw new ConnectError(
+        "CODEX_AUTH_JSON exceeds 64 KiB",
+        Code.InvalidArgument,
+      );
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(value),
+      );
+    } catch {
+      throw new ConnectError(
+        "CODEX_AUTH_JSON is not valid UTF-8 JSON",
+        Code.InvalidArgument,
+      );
+    }
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      throw new ConnectError(
+        "CODEX_AUTH_JSON must be a JSON object",
+        Code.InvalidArgument,
+      );
+    }
+  };
   const requireText = (value: string, field: string) => {
     if (value.trim() === "") {
       throw new ConnectError(`${field} is empty`, Code.InvalidArgument);
@@ -1826,6 +1869,9 @@ export function createMockTransport(
         if (req.value.byteLength === 0) {
           throw new ConnectError("value is empty", Code.InvalidArgument);
         }
+        // Validate before the replace below so a rejected request keeps the
+        // saved row (`servers-sandcrew-api-foundation.md#credentials-and-secrets`).
+        validateVendorCredential(req.vendor, req.kind, req.value);
         const ownerUserId = req.scope === CredentialScope.USER ? MOCK_USER : "";
         const index = credentials.findIndex(
           (c) =>
