@@ -1036,7 +1036,7 @@ describe("session list", () => {
                     ownerUserId: MOCK_USER,
                   },
                 },
-              }) as unknown as typeof message;
+              }) as never;
               registered = true;
             }
           })(),
@@ -2176,6 +2176,115 @@ describe("chat view", () => {
     });
     await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  test("clears the session options after an empty transcript update", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const clearGate = holdResponse();
+    const updateGate = holdResponse();
+    const optionsEvent = (sequence: bigint, ids: string[]) =>
+      create(WatchSessionResponseSchema, {
+        event: {
+          case: "transcriptEvent",
+          value: {
+            sequence,
+            event: {
+              case: "configOptions",
+              value: {
+                options: ids.map((id) => ({
+                  configOptionId: id,
+                  name: id,
+                  currentValueId: "high",
+                  values: [
+                    { valueId: "low", name: "Low" },
+                    { valueId: "high", name: "High" },
+                  ],
+                })),
+              },
+            },
+          },
+        },
+      });
+    // The seeded transcript advertises the model option. Drop that event so
+    // that the older session metadata is the only source until the updates.
+    const transport: Transport = {
+      ...base,
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            // The base stream stays open, so race its next message against
+            // the gates that publish the injected updates.
+            const iterator = response.message[Symbol.asyncIterator]();
+            const injected = [
+              { gate: clearGate, event: optionsEvent(100_000n, []) },
+              { gate: updateGate, event: optionsEvent(100_001n, ["effort"]) },
+            ];
+            let next = iterator.next();
+            let published = 0;
+            try {
+              for (;;) {
+                const gated = injected[published];
+                const winner = await Promise.race([
+                  next,
+                  ...(gated ? [gated.gate.promise.then(() => null)] : []),
+                ]);
+                if (winner === null) {
+                  published++;
+                  yield gated!.event as never;
+                  continue;
+                }
+                if (winner.done) return;
+                next = iterator.next();
+                const { event } = winner.value as WatchSessionResponse;
+                if (
+                  event.case === "transcriptEvent" &&
+                  event.value.event?.case === "configOptions"
+                ) {
+                  continue;
+                }
+                yield winner.value;
+              }
+            } finally {
+              await iterator.return?.();
+            }
+          })(),
+        };
+      },
+    };
+    const { transport: recorded, calls } = recording(transport);
+    renderConsole(chatPath, { transport: recorded });
+    await click(await screen.findByRole("button", { name: "Mode and model" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Mode and model",
+    });
+    // Before the first update, the metadata supplies the options.
+    expect(
+      within(dialog).getByRole("combobox", { name: "Model" }),
+    ).toBeTruthy();
+
+    // An empty update is an explicit clear, not a missing update.
+    await act(async () => clearGate.resolve());
+    await waitFor(() =>
+      expect(within(dialog).queryByRole("combobox", { name: "Model" })).toBe(
+        null,
+      ),
+    );
+
+    // A later nonempty update shows its own controls.
+    await act(async () => updateGate.resolve());
+    const effort = await within(dialog).findByRole("combobox", {
+      name: "effort",
+    });
+    expect(within(dialog).queryByRole("combobox", { name: "Model" })).toBe(
+      null,
+    );
+    await choose(effort, "Low");
+    expect(
+      calls.find((c) => c.method === "SetSessionConfigOption")?.input,
+    ).toMatchObject({ configOptionId: "effort", valueId: "low" });
   });
 
   test("offers Resume again after a resume waited too long", async () => {

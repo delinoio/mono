@@ -514,6 +514,36 @@ describe("transcript", () => {
     expect(t.lastSequence).toBe(10n);
   });
 
+  test("keeps an explicit empty config options update apart from no update", () => {
+    const none = buildTranscript(events({ case: "hello", value: {} }));
+    expect(none.configOptionsSeen).toBe(false);
+    expect(none.configOptions).toEqual([]);
+    const cleared = buildTranscript(
+      events(
+        {
+          case: "configOptions",
+          value: { options: [{ configOptionId: "model", name: "Model" }] },
+        },
+        { case: "configOptions", value: { options: [] } },
+      ),
+    );
+    expect(cleared.configOptionsSeen).toBe(true);
+    expect(cleared.configOptions).toEqual([]);
+    const replaced = buildTranscript(
+      events(
+        { case: "configOptions", value: { options: [] } },
+        {
+          case: "configOptions",
+          value: { options: [{ configOptionId: "effort", name: "Effort" }] },
+        },
+      ),
+    );
+    expect(replaced.configOptionsSeen).toBe(true);
+    expect(replaced.configOptions.map((o) => o.configOptionId)).toEqual([
+      "effort",
+    ]);
+  });
+
   test("merges events once, in sequence order", () => {
     const [a, b, c] = events(
       { case: "agentMessageChunk", value: text("a") },

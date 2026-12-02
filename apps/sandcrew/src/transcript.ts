@@ -139,6 +139,12 @@ export interface Transcript {
   currentModeId: string;
   availableModes: SessionMode[];
   configOptions: ConfigOption[];
+  /**
+   * True once a config options event arrived. An empty `configOptions` list
+   * after that event is an explicit clear, not a missing update, so the
+   * session metadata must not supply options again.
+   */
+  configOptionsSeen: boolean;
   /** Unset until the bridge reports a permission mode. */
   permissionMode: PermissionMode | undefined;
   /** IDs of permission requests without a response. */
@@ -192,6 +198,7 @@ export function buildTranscript(
     currentModeId: "",
     availableModes: [],
     configOptions: [],
+    configOptionsSeen: false,
     permissionMode: undefined,
     pendingPermissionIds: [],
     agentInstallFailed: false,
@@ -376,6 +383,7 @@ export function buildTranscript(
       }
       case "configOptions":
         result.configOptions = e.value.options;
+        result.configOptionsSeen = true;
         break;
       case "sessionState":
         result.activity = e.value.state;
