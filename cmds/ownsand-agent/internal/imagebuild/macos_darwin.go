@@ -265,19 +265,23 @@ func firstBootMacOS(ctx context.Context, m vzrt.MacOSMachine, logger *slog.Logge
 		return "", fmt.Errorf("imagebuild: create the first-boot VM: %w", err)
 	}
 	exit := vzrt.WatchVMExit(machine.StateChangedNotify())
-	// Release the watcher on every return path. A failed Start can send no
-	// terminal state, and the cleanup below can confirm the stop by polling.
-	// This defer runs after the cleanup defer.
-	defer exit.Release()
+	// Register the cleanup before Start: a failed Start can leave a VM that
+	// the framework did not report as stopped, and it can send no terminal
+	// state to the watcher. A failure confirms the terminal state through the
+	// bounded stop path, which also covers a VM that is already stopped, and
+	// releases the watcher after it confirms. An unconfirmed stop keeps the
+	// watcher and returns an error that wraps vzrt.ErrVMMayRun.
+	defer func() {
+		if err != nil {
+			err = exit.StopForCleanup(err, machine)
+			return
+		}
+		exit.Release()
+	}()
 	start := time.Now()
 	if err := machine.Start(); err != nil {
 		return "", fmt.Errorf("imagebuild: start the first boot: %w", err)
 	}
-	defer func() {
-		if err != nil {
-			err = vzrt.StopVMForCleanup(err, machine, exit.Done())
-		}
-	}()
 	dial := func(ctx context.Context) (net.Conn, error) {
 		return vzrt.DialGuest(ctx, machine, vzrt.GuestPort, exit.Done())
 	}
