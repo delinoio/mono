@@ -2011,6 +2011,9 @@ interface LayoutMetrics {
   clientWidth: number;
   navListPresent: boolean;
   navListLinkCount: number;
+  // Section links that the user can see: rendered with a non-empty box, and
+  // neither `visibility: hidden` nor fully transparent.
+  navListVisibleLinkCount: number;
   navListScrollWidth: number;
   navListClientWidth: number;
   navListLinksReachable: boolean;
@@ -2045,12 +2048,23 @@ async function measureLayout(browser: LayoutBrowser): Promise<LayoutMetrics> {
     // Every section link must be reachable: either inside the viewport or
     // inside the scrollable list, so scrolling the list to its end shows it.
     let reachable = true;
+    let visibleLinkCount = 0;
     let linksInSeparateRows = links.length >= 2;
     let previousLinkBottom = -Infinity;
     if (list) {
       const listBox = list.getBoundingClientRect();
       for (const a of links) {
         const box = a.getBoundingClientRect();
+        if (
+          box.width > 0 &&
+          box.height > 0 &&
+          a.checkVisibility({
+            opacityProperty: true,
+            visibilityProperty: true,
+          })
+        ) {
+          visibleLinkCount += 1;
+        }
         const start = box.left - listBox.left + list.scrollLeft;
         if (start < -0.5 || start + box.width > list.scrollWidth + 0.5) {
           reachable = false;
@@ -2074,6 +2088,7 @@ async function measureLayout(browser: LayoutBrowser): Promise<LayoutMetrics> {
       clientWidth: doc.clientWidth,
       navListPresent: list !== null,
       navListLinkCount: links.length,
+      navListVisibleLinkCount: visibleLinkCount,
       navListScrollWidth: list ? list.scrollWidth : 0,
       navListClientWidth: list ? list.clientWidth : 0,
       navListLinksReachable: reachable,
@@ -2181,11 +2196,16 @@ async function expectLoaded(
   }
 }
 
+// The section links that the role of `pages` sees: one per section page.
+const sectionCount = (pages: PageUnderTest[]): number =>
+  pages.filter((page) => page.heading !== undefined).length;
+
 async function expectNarrowLayout(
   browser: LayoutBrowser,
   screen: Screen,
   page: PageUnderTest,
   width: number,
+  expectedLinkCount?: number,
 ): Promise<void> {
   await expectLoaded(screen, page);
   const m = await measureLayout(browser);
@@ -2197,6 +2217,14 @@ async function expectNarrowLayout(
   expect(m.offscreen, `${where}: controls outside the viewport`).toEqual([]);
   expect(m.navListPresent, `${where}: section list exists`).toBe(true);
   expect(m.navListLinkCount, `${where}: section link count`).toBeGreaterThan(0);
+  if (expectedLinkCount !== undefined) {
+    expect(m.navListLinkCount, `${where}: section link count`).toBe(
+      expectedLinkCount,
+    );
+  }
+  expect(m.navListVisibleLinkCount, `${where}: visible section links`).toBe(
+    m.navListLinkCount,
+  );
   expect(m.navListLinksReachable, `${where}: section links`).toBe(true);
 }
 
@@ -2213,7 +2241,13 @@ describe("narrow screens", () => {
       await browser.setViewport({ width, height: 844 });
       for (const page of OWNER_PAGES) {
         await app.open(`/orgs/${ACME}/${page.path}`);
-        await expectNarrowLayout(browser, screen, page, width);
+        await expectNarrowLayout(
+          browser,
+          screen,
+          page,
+          width,
+          sectionCount(OWNER_PAGES),
+        );
       }
     }
   });
@@ -2243,8 +2277,48 @@ describe("narrow screens", () => {
           await expect(updateMode).toBeVisible();
           await expect(updateMode).toBeDisabled();
         }
-        await expectNarrowLayout(browser, screen, page, width);
+        await expectNarrowLayout(
+          browser,
+          screen,
+          page,
+          width,
+          sectionCount(MEMBER_PAGES),
+        );
       }
+    }
+  });
+
+  test("counts a hidden section link as not visible at 320 px", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await browser.setViewport({ width: 320, height: 844 });
+    await app.open(`/orgs/${ACME}/sandboxes`);
+    await expectLoaded(screen, OWNER_PAGES[0]);
+    const before = await measureLayout(browser);
+    expect(before.navListVisibleLinkCount).toBe(before.navListLinkCount);
+
+    for (const style of ["visibility: hidden", "opacity: 0", "display: none"]) {
+      // Hide a link other than the last (Settings) one, so a check of only
+      // the end of the list would not notice it.
+      await browser.evaluate((style) => {
+        const link = document.querySelector(".sidenav ul li:nth-child(2) a");
+        if (link instanceof HTMLElement) link.style.cssText = style;
+        return link !== null;
+      }, style);
+      const hidden = await measureLayout(browser);
+      expect(hidden.navListLinkCount, style).toBe(before.navListLinkCount);
+      expect(hidden.navListVisibleLinkCount, style).toBe(
+        before.navListLinkCount - 1,
+      );
+      await browser.evaluate(() => {
+        const link = document.querySelector(".sidenav ul li:nth-child(2) a");
+        if (link instanceof HTMLElement) link.removeAttribute("style");
+        return link !== null;
+      });
     }
   });
 
