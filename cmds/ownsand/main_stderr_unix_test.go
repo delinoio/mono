@@ -93,7 +93,7 @@ func TestCLISecretWithStderrPipe(t *testing.T) {
 			server.Start()
 			defer server.Close()
 
-			cmd.Args = append(cmd.Args, "--api-url", server.URL, "--org", orgID, "--no-color", "--format", tc.format, "api-key", "create", "--name", name)
+			cmd.Args = append(cmd.Args, "--api-url", server.URL, "--org", orgID, "--transport", "auto", "--no-color", "--format", tc.format, "api-key", "create", "--name", name)
 			cmd.Env = append(cmd.Environ(), "OWNSAND_API_KEY="+token, "OWNSAND_CONFIG_DIR="+t.TempDir())
 			stdout, err := cmd.Output()
 			if tc.brokenStderr {
