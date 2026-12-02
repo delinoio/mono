@@ -15,7 +15,10 @@ import (
 // withMacOSBuildDir owns the staging directory through publication and cleanup.
 func withMacOSBuildDir(ctx context.Context, dir string, opts Options, logger *slog.Logger, run hostRunner, mountPoints func() ([]string, error), buildImage func(build string) error) error {
 	build := images.BuildDir(dir)
-	if err := protectStagingInputs(build, stagingInput{"--ipsw", opts.IPSW}, stagingInput{"--guest-binary", opts.GuestBinary}); err != nil {
+	// Publication removes the installed image and its backup, so an explicit
+	// restore image inside either would be deleted by a successful build.
+	replaced := []string{dir, images.OldDir(dir)}
+	if err := protectStagingInputs(build, stagingInput{flag: "--ipsw", path: opts.IPSW, replaced: replaced}, stagingInput{flag: "--guest-binary", path: opts.GuestBinary}); err != nil {
 		return err
 	}
 	if err := removeMacOSBuild(ctx, run, mountPoints, build, logger); err != nil {
