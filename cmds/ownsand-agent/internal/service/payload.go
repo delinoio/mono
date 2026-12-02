@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"time"
 )
 
 // Payloads holds the Windows service's retained executables and the working
@@ -118,6 +119,8 @@ func (p Payloads) Recover() (Payload, error) {
 
 // Prune keeps the selected executable and its predecessor. Both are kept
 // even when startup fails. Files outside the launcher's versioned names stay.
+// It also removes temporary files that an interrupted atomic write left next
+// to the executables, once they are older than stagingFileMinAge.
 func (p Payloads) Prune(selected Payload) error {
 	entries, err := os.ReadDir(p.Dir)
 	if err != nil {
@@ -125,8 +128,15 @@ func (p Payloads) Prune(selected Payload) error {
 	}
 	var result error
 	for _, entry := range entries {
+		if !entry.Type().IsRegular() {
+			continue
+		}
+		if stagingPayloadName.MatchString(entry.Name()) {
+			result = errors.Join(result, p.removeAbandonedStaging(entry))
+			continue
+		}
 		match := oldPayloadName.FindStringSubmatch(entry.Name())
-		if !entry.Type().IsRegular() || match == nil || match[1] == selected.Digest || match[1] == selected.previous {
+		if match == nil || match[1] == selected.Digest || match[1] == selected.previous {
 			continue
 		}
 		result = errors.Join(result, os.Remove(filepath.Join(p.Dir, entry.Name())))
@@ -134,7 +144,37 @@ func (p Payloads) Prune(selected Payload) error {
 	return result
 }
 
+// removeAbandonedStaging removes a staging file unless it is recent. The
+// launcher prunes before it starts the payload, so no updater of this launch
+// writes yet. The age guard still protects a staging file that another process
+// writes during the scan.
+func (p Payloads) removeAbandonedStaging(entry fs.DirEntry) error {
+	info, err := entry.Info()
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if time.Since(info.ModTime()) < stagingFileMinAge {
+		return nil
+	}
+	if err := os.Remove(filepath.Join(p.Dir, entry.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// stagingFileMinAge is how long a temporary file must stay unmodified before
+// Prune treats it as abandoned.
+const stagingFileMinAge = 10 * time.Minute
+
 var oldPayloadName = regexp.MustCompile(`^(?:payload|run)-([a-f0-9]{64})\.exe(?:\.(?:old|new))?$`)
+
+// stagingPayloadName matches the temporary files that store.WriteFileAtomic
+// creates for the payload writers: payload-<digest>.exe, run-<digest>.exe and
+// the updater's run-<digest>.exe.new. The suffix is a decimal number.
+var stagingPayloadName = regexp.MustCompile(`^\.(?:payload|run)-[a-f0-9]{64}\.exe(?:\.new)?\.tmp-[0-9]+$`)
 
 func validPayloadDigest(digest string) bool {
 	decoded, err := hex.DecodeString(digest)
