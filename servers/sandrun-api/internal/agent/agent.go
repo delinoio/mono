@@ -67,12 +67,14 @@ type Vendor interface {
 	// Watch watches one integration until ctx ends. It uses w.Run to
 	// reconnect and waits for any work it started before returning.
 	Watch(ctx context.Context, w *Watch)
-	// CheckStarted returns the request IDs of claims whose runner program
-	// took its session, among claims of one integration whose request is
-	// STARTING with a runner that waits for work. When the vendor cannot
-	// answer for some claims, it returns the request IDs that it confirmed
-	// together with an error; the Hub applies the confirmed ones.
-	CheckStarted(ctx context.Context, in integration.Integration, claims []*Claim) ([]string, error)
+	// CheckStarted finds the claims whose runner program took its session,
+	// among claims of one integration whose request is STARTING with a runner
+	// that waits for work. It calls onStarted with the request ID of each claim
+	// as soon as the vendor confirms it, before it looks up the next claim, so
+	// the Hub persists a confirmation without waiting for later lookups (which
+	// may stall or fail). When the vendor cannot answer for some claims, it
+	// still confirms the others and returns an error for the rest.
+	CheckStarted(ctx context.Context, in integration.Integration, claims []*Claim, onStarted func(requestID string)) error
 	// Release gives up a held claim of a request that ended, or that the
 	// Hub gives up (organization deletion). done=false keeps the claim
 	// held, and the poller calls Release again later.

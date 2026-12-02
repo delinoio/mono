@@ -425,7 +425,8 @@ func TestCodexSessionLifecycle(t *testing.T) {
 			if requestState != sandrunv1.RequestState_REQUEST_STATE_STARTING || runnerState != sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK {
 				t.Fatalf("request %s, runner %s, want STARTING and WAITING_FOR_WORK", requestState, runnerState)
 			}
-			confirmed, err := w.l.Codex.CheckStarted(t.Context(), in, claims)
+			var confirmed []string
+			err := w.l.Codex.CheckStarted(t.Context(), in, claims, func(id string) { confirmed = append(confirmed, id) })
 			if len(confirmed) != 1 || confirmed[0] != "connected_request" {
 				t.Fatalf("confirmed %v, want only connected_request", confirmed)
 			}

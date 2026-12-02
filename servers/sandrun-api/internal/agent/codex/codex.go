@@ -173,8 +173,7 @@ func (v *Vendor) session(ctx context.Context, in integration.Integration, id str
 // CheckStarted reads the sessions of STARTING requests. The API clears the
 // environment_connection action when the executor connects. Confirmation
 // requires a matching session with a non-failed status and no such action.
-func (v *Vendor) CheckStarted(ctx context.Context, in integration.Integration, claims []*agent.Claim) ([]string, error) {
-	var out []string
+func (v *Vendor) CheckStarted(ctx context.Context, in integration.Integration, claims []*agent.Claim, onStarted func(string)) error {
 	var errs []error
 	for _, c := range claims {
 		s, err := v.session(ctx, in, c.VendorRequestID)
@@ -192,10 +191,10 @@ func (v *Vendor) CheckStarted(ctx context.Context, in integration.Integration, c
 		case status == "":
 			errs = append(errs, fmt.Errorf("check Codex startup for request %s: session response has no status", c.RequestID))
 		case status != "failed" && !s.hasConnectionAction():
-			out = append(out, c.RequestID)
+			onStarted(c.RequestID)
 		}
 	}
-	return out, errors.Join(errs...)
+	return errors.Join(errs...)
 }
 
 // Release: OpenAI has no claim to give back. A session that SandRun does not
