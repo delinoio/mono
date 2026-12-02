@@ -13,6 +13,12 @@ export interface Clock {
   wallNow(): number;
 }
 
+/**
+ * Largest delay that `setTimeout` accepts. Node and browsers store the delay
+ * as a signed 32-bit integer; a larger value fires after about 1 ms instead.
+ */
+export const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
 /** The real clock: `performance.now()` and `setTimeout`. */
 export const systemClock: Clock = {
   now: () => performance.now(),
@@ -23,18 +29,28 @@ export const systemClock: Clock = {
         reject(signal.reason);
         return;
       }
-      const timer = setTimeout(
-        () => {
+      // Wait in chunks of at most MAX_TIMER_DELAY_MS so a longer delay is kept
+      // and never wraps to the minimum timer delay.
+      let remaining = Math.max(0, ms);
+      let timer: ReturnType<typeof setTimeout>;
+      const arm = () => {
+        const chunk = Math.min(remaining, MAX_TIMER_DELAY_MS);
+        remaining -= chunk;
+        timer = setTimeout(() => {
+          if (remaining > 0) {
+            arm();
+            return;
+          }
           signal?.removeEventListener("abort", onAbort);
           resolve();
-        },
-        Math.max(0, ms),
-      );
+        }, chunk);
+      };
       const onAbort = () => {
         clearTimeout(timer);
         reject(signal?.reason);
       };
       signal?.addEventListener("abort", onAbort, { once: true });
+      arm();
     });
   },
 };
