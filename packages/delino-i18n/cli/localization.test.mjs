@@ -604,6 +604,64 @@ test("Markdown protects full inline destinations, definitions and autolinks", ()
   }
 });
 
+function assertLinksProtected(source, target, changed) {
+  validateTranslation(source, target, true);
+  assert.throws(
+    () => validateTranslation(source, changed, true),
+    /Translation changed protected links\./u,
+    changed,
+  );
+}
+
+test("Markdown protects reference definitions indented by up to three spaces", () => {
+  for (const indent of ["", " ", "  ", "   "]) {
+    assertLinksProtected(
+      `[Guide][ref]\n\n${indent}[ref]: /guide/original.md\n`,
+      `[Translated][ref]\n\n${indent}[ref]: /guide/original.md\n`,
+      `[Guide][ref]\n\n${indent}[ref]: /guide/changed.md\n`,
+    );
+  }
+  // Four spaces start an indented code block, which has its own protection.
+  const code = "[Guide][ref]\n\n    [ref]: /guide/original.md\n";
+  assert.throws(
+    () => validateTranslation(code, code.replace("original", "changed"), true),
+    /Translation changed protected code blocks\./u,
+  );
+  const fenced = "```md\n[ref]: /guide/original.md\n```\n";
+  assert.throws(
+    () =>
+      validateTranslation(fenced, fenced.replace("original", "changed"), true),
+    /Translation changed protected code blocks\./u,
+  );
+});
+
+test("Markdown protects the whole angle-bracket reference destination", () => {
+  const source = '[Guide][ref]\n\n[ref]: </guide/name one> "Guide title"\n';
+  validateTranslation(
+    source,
+    source.replace("[Guide]", "[Translated]").replace("Guide title", "Titre"),
+    true,
+  );
+  for (const [from, to] of [
+    ["name one", "name two"],
+    ["/guide/", "/other/"],
+    ["one>", "one two>"],
+    ["name", "different"],
+  ]) {
+    assert.throws(
+      () => validateTranslation(source, source.replace(from, to), true),
+      /Translation changed protected links\./u,
+      to,
+    );
+  }
+  const inline = "[Guide](</guide/name one>)";
+  assertLinksProtected(
+    inline,
+    "[Translated](</guide/name one>)",
+    inline.replace("one", "two"),
+  );
+});
+
 test("generation and offline check preserve bare URLs in messages, Markdown and frontmatter", async (t) => {
   const { root } = await project(t);
   const url = "https://example.test/guide?q=1#start";

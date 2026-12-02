@@ -92,19 +92,22 @@ function frontmatter(text) {
   };
 }
 
+const LINK_WHITESPACE = /^[ \t]*(?:\r?\n[ \t]*)?/u;
+const ANGLE_DESTINATION = /^<(?:\\[\\<>]|\\(?![\\<>])|[^\\<>\r\n])*>/u;
+const LINK_TITLE =
+  /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))/u;
+
 // The offset follows `](`. The destination span excludes angle delimiters
 // and the title. The closing index points to the final parenthesis.
 export function scanInlineLinkDestination(text, offset) {
-  const whitespace = /^[ \t]*(?:\r?\n[ \t]*)?/u;
+  const whitespace = LINK_WHITESPACE;
   const start = offset + text.slice(offset).match(whitespace)[0].length;
   let end = start;
   let destinationStart = start;
   let destinationEnd;
 
   if (text[start] === "<") {
-    const enclosed = text
-      .slice(start)
-      .match(/^<(?:\\[\\<>]|\\(?![\\<>])|[^\\<>\r\n])*>/u);
+    const enclosed = text.slice(start).match(ANGLE_DESTINATION);
     if (!enclosed) return null;
     end += enclosed[0].length;
     destinationStart++;
@@ -131,9 +134,7 @@ export function scanInlineLinkDestination(text, offset) {
   const separator = text.slice(end).match(whitespace)[0];
   let close = end + separator.length;
   if (separator && text[close] !== ")") {
-    const title = text
-      .slice(close)
-      .match(/^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))/u);
+    const title = text.slice(close).match(LINK_TITLE);
     if (!title) return null;
     close += title[0].length;
     close += text.slice(close).match(whitespace)[0].length;
@@ -143,12 +144,53 @@ export function scanInlineLinkDestination(text, offset) {
     : null;
 }
 
-function markdownLinkRanges(text) {
-  const links = [];
-  let end = 0;
+// Reads the destination of a link reference definition. The label starts at
+// column 0 to 3. An angle-enclosed destination ends at its closing `>` and may
+// contain spaces; an unterminated one falls back to the first word. The
+// optional title stays outside the destination span.
+function scanReferenceDefinitions(text) {
+  const definitions = [];
+  let covered = 0;
   for (const match of text.matchAll(
-    /\]\(|^\[[^\]\n]+\]:\s*\S+|<https?:\/\/[^>]+>/gmu,
+    /^ {0,3}\[((?:\\[\s\S]|[^\[\]\\\r\n])+)\]:[ \t]*(?:\r?\n[ \t]*)?/gmu,
   )) {
+    if (match.index < covered || !match[1].trim()) continue;
+    const rest = text.slice(match.index + match[0].length);
+    const enclosed = rest.match(ANGLE_DESTINATION);
+    const bare = enclosed ?? rest.match(/^\S+/u);
+    if (!bare) continue;
+    const destinationStart = match.index + match[0].length + (enclosed ? 1 : 0);
+    const destinationEnd =
+      match.index + match[0].length + bare[0].length - (enclosed ? 1 : 0);
+    let end = destinationEnd + (enclosed ? 1 : 0);
+    const gap = text.slice(end).match(LINK_WHITESPACE)[0];
+    const title = gap && text.slice(end + gap.length).match(LINK_TITLE);
+    if (title) {
+      const titleEnd = end + gap.length + title[0].length;
+      const trailing = text.slice(titleEnd).match(/^[ \t]*(?=\r?\n|$)/u);
+      if (trailing) end = titleEnd + trailing[0].length;
+    }
+    covered = end;
+    definitions.push({
+      start: match.index,
+      end,
+      destinationStart,
+      destinationEnd,
+      angle: Boolean(enclosed),
+    });
+  }
+  return definitions;
+}
+
+function markdownLinkRanges(text) {
+  const links = scanReferenceDefinitions(text).map(
+    ({ start, destinationEnd, angle }) => ({
+      start,
+      end: destinationEnd + (angle ? 1 : 0),
+    }),
+  );
+  let end = 0;
+  for (const match of text.matchAll(/\]\(|<https?:\/\/[^>]+>/gu)) {
     if (match.index < end) continue;
     end = match.index + match[0].length;
     if (match[0] === "](") {
@@ -158,7 +200,7 @@ function markdownLinkRanges(text) {
     }
     links.push({ start: match.index, end });
   }
-  return links;
+  return links.sort((left, right) => left.start - right.start);
 }
 
 function* inlineDocumentLinks(text) {
