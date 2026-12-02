@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 
+	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/delinoio/mono/go/ownsand/datapath"
@@ -745,7 +746,7 @@ func (op *writeOp) send(ctx context.Context, req *ownsandv1.WriteFileRequest) (*
 				return nil, cerr
 			}
 			if res.GetWriteId() != req.GetWriteId() {
-				return nil, op.dpErr(errors.New("ownsand: write result ID does not match the request write ID"))
+				return nil, op.dpErr(connect.NewError(connect.CodeInternal, errors.New("ownsand: write result ID does not match the request write ID")))
 			}
 			return res, nil
 		}

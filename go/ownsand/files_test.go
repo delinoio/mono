@@ -787,6 +787,9 @@ func checkWriteAckError(t *testing.T, err error, writeID string) {
 	if !errors.As(err, &dp) || dp.Operation != "write-file" || dp.OperationID != writeID {
 		t.Fatalf("error = %v, want a write data path error for %s", err, writeID)
 	}
+	if code := connect.CodeOf(err); code != connect.CodeInternal {
+		t.Fatalf("error code = %v, want %v", code, connect.CodeInternal)
+	}
 }
 
 func checkWriteAttempts(t *testing.T, cp *fakeCP, tr Transport, want int) []*ownsandv1.WriteFileRequest {
