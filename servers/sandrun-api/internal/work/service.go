@@ -491,6 +491,14 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 	defer cancel()
 	c, err := s.Authorize(ctx, s.DB.Pool, req.Msg.GetOrganizationId(), authz.ActionRead)
 	if err != nil {
+		// A slow membership lookup can outlast the watch's own rotation
+		// deadline. End that stream with OK, as a rotation after the snapshot
+		// does, so the client reconnects. A caller deadline or cancellation
+		// leaves the cause unset and keeps its status.
+		if errors.Is(context.Cause(ctx), errWatchQueueRotation) &&
+			(isCode(err, connect.CodeDeadlineExceeded) || isCode(err, connect.CodeCanceled)) {
+			return nil
+		}
 		return err
 	}
 	admitted, rejected := h.watchSlots.acquire(c.UserID, h.watch.StreamsPerUser, s.Now)
