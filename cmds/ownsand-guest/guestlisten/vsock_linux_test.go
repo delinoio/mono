@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -122,18 +121,17 @@ func TestVsockLoopback(t *testing.T) {
 		{name: "single write", chunks: []string{"hello"}},
 		{name: "split writes", chunks: []string{"hel", "lo"}},
 	}
-	basePort := 40000 + uint32(os.Getpid()%10000)
-	for i, tc := range cases {
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			want := strings.Join(tc.chunks, "")
-			l, err := listenVsock(basePort + uint32(i))
+			l, err := listenVsock(vsockPortAny)
 			if err != nil {
 				t.Fatalf("listenVsock: %v", err)
 			}
 			defer l.Close()
 			address := l.Addr()
 			addr, ok := address.(*VsockAddr)
-			if !ok || addr == nil {
+			if !ok || addr == nil || addr.Port == 0 || addr.Port == vsockPortAny {
 				t.Fatalf("listenVsock returned an unexpected address: %v", address)
 			}
 			fd, err := unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)

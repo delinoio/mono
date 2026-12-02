@@ -68,6 +68,9 @@ func createCloexec(create func() (int, error), mark func(int) error) (int, error
 	return fd, nil
 }
 
+// listenVsock listens on port. Port vsockPortAny asks the kernel to choose a
+// free port; the listener's Addr then reports the chosen port. Parse never
+// produces vsockPortAny, so only tests reach that path.
 func listenVsock(port uint32) (net.Listener, error) {
 	fd, err := socketCloexec()
 	if err != nil {
@@ -88,6 +91,19 @@ func listenVsock(port uint32) (net.Listener, error) {
 	if err := unix.Listen(fd, 128); err != nil {
 		unix.Close(fd)
 		return nil, fmt.Errorf("guestlisten: vsock listen: %w", err)
+	}
+	if port == vsockPortAny {
+		bound, err := unix.Getsockname(fd)
+		if err != nil {
+			unix.Close(fd)
+			return nil, fmt.Errorf("guestlisten: vsock getsockname: %w", err)
+		}
+		vm, ok := bound.(*unix.SockaddrVM)
+		if !ok {
+			unix.Close(fd)
+			return nil, fmt.Errorf("guestlisten: vsock getsockname returned %T", bound)
+		}
+		port = vm.Port
 	}
 	f := os.NewFile(uintptr(fd), "vsock-listener")
 	raw, err := f.SyscallConn()
