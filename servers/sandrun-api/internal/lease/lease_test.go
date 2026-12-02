@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -72,6 +73,30 @@ func eventually(t *testing.T, what string, cond func() bool) {
 	}
 }
 
+// lossBlockedOnOwnershipLock reports whether a goroutine is blocked on a mutex
+// inside the loss transition (Lease.lose), which is where the transition waits
+// for the ownership lock that a running WhileHeld callback holds. It reads the
+// goroutine dump instead of sleeping, so a test can tell "the transition
+// reached the lock and waits" from "the transition has not started yet".
+func lossBlockedOnOwnershipLock() bool {
+	buf := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			buf = buf[:n]
+			break
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+	for _, g := range strings.Split(string(buf), "\n\n") {
+		header, _, _ := strings.Cut(g, "\n")
+		if strings.Contains(header, "sync.Mutex.Lock") && strings.Contains(g, "(*Lease).lose(") {
+			return true
+		}
+	}
+	return false
+}
+
 // TestWhileHeldRunsOnlyWhileHeld checks that fn is not run without the lease.
 func TestWhileHeldRunsOnlyWhileHeld(t *testing.T) {
 	l, _ := newTestLease()
@@ -97,6 +122,17 @@ func TestWhileHeldSerializesWithLoss(t *testing.T) {
 	const waitTimeout = 5 * time.Second
 
 	l, lost := newTestLease()
+	// published is set by the WhileHeld callback as its last effect. OnLose
+	// records whether it saw that effect, so a loss transition that runs
+	// before the callback returns fails the test even if it is not noticed
+	// through timing.
+	var published, lostBeforePublish atomic.Bool
+	l.OnLose = func() {
+		if !published.Load() {
+			lostBeforePublish.Store(true)
+		}
+		lost.Add(1)
+	}
 	acquireFor(t, l, time.Now().Add(time.Hour))
 
 	inFn := make(chan struct{})
@@ -128,6 +164,7 @@ func TestWhileHeldSerializesWithLoss(t *testing.T) {
 		whileHeldRan = l.WhileHeld(func() {
 			close(inFn)
 			<-releaseFn
+			published.Store(true)
 		})
 	}()
 	select {
@@ -143,11 +180,21 @@ func TestWhileHeldSerializesWithLoss(t *testing.T) {
 		defer close(lossDone)
 		l.lose(reasonReleased)
 	}()
-	// The loss transition is blocked on the ownership lock held by fn.
+	// Wait until the loss transition has reached the ownership lock held by
+	// fn, or has completed, which is the failure. Neither case depends on a
+	// fixed delay.
+	eventually(t, "the loss transition to reach the ownership lock", func() bool {
+		select {
+		case <-lossDone:
+			return true
+		default:
+			return lossBlockedOnOwnershipLock()
+		}
+	})
 	select {
 	case <-lossDone:
 		t.Fatal("the loss transition did not wait for the running fn")
-	case <-time.After(100 * time.Millisecond):
+	default:
 	}
 	if got := lost.Load(); got != 0 {
 		t.Fatalf("OnLose ran %d times before fn returned", got)
@@ -165,6 +212,9 @@ func TestWhileHeldSerializesWithLoss(t *testing.T) {
 	}
 	if got := lost.Load(); got != 1 {
 		t.Fatalf("OnLose ran %d times, want 1", got)
+	}
+	if lostBeforePublish.Load() {
+		t.Fatal("OnLose ran before fn published its effect")
 	}
 	if l.WhileHeld(func() { t.Error("fn ran after the loss transition") }) {
 		t.Fatal("WhileHeld ran fn after the loss transition")
