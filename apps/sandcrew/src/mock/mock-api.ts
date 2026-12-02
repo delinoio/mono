@@ -17,6 +17,7 @@ import {
   AgentActivity,
   BridgeErrorKind,
   ConfigOptionCategory,
+  InputRejectionReason,
   PermissionOptionKind,
   PermissionOutcome,
   type PermissionRequest,
@@ -2170,7 +2171,19 @@ export function createMockTransport(
             );
           }
           const turn = record.activeTurn;
-          if (turn !== undefined) endTurn(record, turn, StopReason.CANCELLED);
+          if (turn !== undefined) {
+            endTurn(record, turn, StopReason.CANCELLED);
+            return;
+          }
+          // acceptInput short-circuits a replayed clientMessageId, so this
+          // runs once per fresh idle cancel request.
+          append(record, {
+            case: "inputRejected",
+            value: {
+              inputId: req.clientMessageId,
+              reason: InputRejectionReason.NO_ACTIVE_TURN,
+            },
+          });
         });
       },
       async setSessionMode(req) {
