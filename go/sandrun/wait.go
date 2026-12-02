@@ -34,7 +34,8 @@ type WaitDevSessionParams struct {
 // WaitDevSession calls GetDevSession repeatedly until the dev session is
 // RUNNING or terminal, and returns it. If a successful reply omits the dev
 // session, the wait keeps polling and retains the last accepted session.
-// If ctx ends before the wait accepts a poll result, it returns the last
+// If ctx ends, or a poll result arrives at or after the ctx deadline, before
+// the wait accepts that result, it returns the last
 // accepted dev session (or nil) and ctx.Err(). The wait logs transient failures
 // at debug level and retries them at the next poll. Other errors end the wait.
 func (c *Client) WaitDevSession(ctx context.Context, p WaitDevSessionParams) (*sandrunv1.DevSession, error) {
@@ -50,6 +51,12 @@ func (c *Client) WaitDevSession(ctx context.Context, p WaitDevSessionParams) (*s
 		}))
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return last, ctxErr
+		}
+		// The context's timer can fire after a reply that completed at or past
+		// the absolute deadline, so ctx.Err() is still nil here. Treat such a
+		// late reply as expired so it cannot replace the last on-time state.
+		if dl, ok := ctx.Deadline(); ok && !time.Now().Before(dl) {
+			return last, context.DeadlineExceeded
 		}
 		switch {
 		case err == nil:

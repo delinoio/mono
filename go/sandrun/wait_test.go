@@ -165,3 +165,66 @@ func TestWaitDevSessionPollResult(t *testing.T) {
 		})
 	}
 }
+
+// lateDeadlineContext reports an absolute deadline but, like a context whose
+// timer has not fired yet, keeps Err nil until its parent ends.
+type lateDeadlineContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c lateDeadlineContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
+// TestWaitDevSessionIgnoresReplyAtDeadline checks that a reply completing at
+// the context's absolute deadline, before the context timer is observed, does
+// not replace the last on-time state or end the wait with success.
+func TestWaitDevSessionIgnoresReplyAtDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			interval = time.Millisecond
+			deadline = 1500 * time.Microsecond
+		)
+		polls := 0
+		start := time.Now()
+		ctx := lateDeadlineContext{Context: t.Context(), deadline: start.Add(deadline)}
+		transport := waitTransport(func(req *http.Request) (*http.Response, error) {
+			defer req.Body.Close()
+			polls++
+			state := sandrunv1.RequestState_REQUEST_STATE_QUEUED
+			if polls == 2 {
+				// Answer at the deadline while ctx.Err() is still nil.
+				time.Sleep(time.Until(start.Add(deadline)))
+				state = sandrunv1.RequestState_REQUEST_STATE_RUNNING
+			}
+			payload, err := proto.Marshal(&sandrunv1.GetDevSessionResponse{
+				DevSession: &sandrunv1.DevSession{DevSessionId: "session", State: state},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"application/proto"}},
+				Body:       io.NopCloser(bytes.NewReader(payload)),
+			}, nil
+		})
+		client, err := sandrun.New(sandrun.Options{
+			BaseURL:    "https://example.test",
+			APIKey:     "test-key",
+			HTTPClient: &http.Client{Transport: transport},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		session, err := client.WaitDevSession(ctx, sandrun.WaitDevSessionParams{
+			OrganizationID: "org",
+			DevSessionID:   "session",
+			Interval:       interval,
+		})
+		want := &sandrunv1.DevSession{DevSessionId: "session", State: sandrunv1.RequestState_REQUEST_STATE_QUEUED}
+		if !proto.Equal(session, want) || err != context.DeadlineExceeded || polls != 2 {
+			t.Errorf("wait = (%v, %v) after %d polls, want (%v, %v) after 2 polls",
+				session, err, polls, want, context.DeadlineExceeded)
+		}
+	})
+}
