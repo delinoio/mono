@@ -3,6 +3,7 @@
 package credstore
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -113,5 +114,28 @@ func TestLockRetryDeadline(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// TestLockCallerDeadlineEqualToRetryDeadline covers a caller deadline that is
+// also the retry deadline. The wait can end at that instant before the
+// context timer marks the context done, and the caller still has to get its
+// own deadline error and not ErrLockTimeout.
+func TestLockCallerDeadlineEqualToRetryDeadline(t *testing.T) {
+	dir := t.TempDir()
+	held := func(*os.File) (bool, error) { return false, nil }
+	for i := range 500 {
+		// lockFileUntil closes the handle on timeout, so open one per attempt.
+		f, err := openLockFile(filepath.Join(dir, LockFileName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+		deadline, _ := ctx.Deadline()
+		_, err = lockFileUntil(ctx, f, deadline, held)
+		cancel()
+		if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrLockTimeout) {
+			t.Fatalf("attempt %d: got %v, want the caller deadline", i, err)
+		}
 	}
 }
