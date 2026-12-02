@@ -27,6 +27,11 @@ describe("Dev Sessions after a runner profile rename", () => {
       .tap();
     const dialog = screen.getByRole("dialog", "Edit windows-dev");
     await dialog.getByLabel("Name").fill("windows-dev-renamed");
+    // The seeded profile is a legacy Windows profile, which the API rejects
+    // unless the save also moves it to a supported guest OS.
+    await dialog.getByRole("combobox", "Guest OS").tap();
+    await screen.getByRole("option", "Linux", { exact: true }).tap();
+    await dialog.getByLabel("Workspace path").fill("/work");
     await dialog.getByRole("button", "Save changes").tap();
     await expect(dialog).toBeHidden();
 

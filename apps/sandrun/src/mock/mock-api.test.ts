@@ -56,6 +56,7 @@ import { expect, rs, test } from "@rstest/core";
 import {
   createMockTransport,
   MOCK_IDS,
+  WINDOWS_PROFILE_MESSAGE,
   MOCK_INVITATION_SECRET,
   MOCK_USER,
 } from "./mock-api.ts";
@@ -1438,11 +1439,20 @@ test("dev sessions use the current name of their runner profile", async () => {
   const profiles = createClient(RunnerProfileService, transport);
   const sessions = createClient(DevSessionService, transport);
 
+  // The seeded profile is a legacy Windows profile, which the API accepts
+  // only when the update also moves it to a supported guest OS.
   await profiles.updateRunnerProfile({
     organizationId,
     runnerProfileId: MOCK_IDS.devProfile,
-    profile: { name: "windows-dev-renamed" },
-    updateMask: { paths: ["name"] },
+    profile: {
+      name: "windows-dev-renamed",
+      guestOs: GuestOs.LINUX,
+      workspacePath: "/work",
+      source: { case: "baseImage", value: GuestOs.LINUX },
+    },
+    updateMask: {
+      paths: ["name", "guest_os", "workspace_path", "base_image"],
+    },
   });
 
   const { devSessions } = await sessions.listDevSessions({
@@ -1859,18 +1869,6 @@ const templateSource = {
 test.each([
   { guestOs: GuestOs.LINUX, valid: "/work", next: "/next", invalid: "work" },
   { guestOs: GuestOs.MACOS, valid: "/work", next: "/next", invalid: "work" },
-  {
-    guestOs: GuestOs.WINDOWS,
-    valid: "C:\\work",
-    next: "D:\\next",
-    invalid: "C:work",
-  },
-  {
-    guestOs: GuestOs.WINDOWS,
-    valid: "C:\\work",
-    next: "D:\\next",
-    invalid: "C:\\work\\nUl.tar.gz",
-  },
   // The final segment leaves no room for the sync file names.
   {
     guestOs: GuestOs.LINUX,
@@ -1888,10 +1886,7 @@ test.each([
       ...validProfileInput,
       workloadKind: WorkloadKind.DEV_SESSION,
       guestOs,
-      source:
-        guestOs === GuestOs.WINDOWS
-          ? templateSource
-          : ({ case: "baseImage", value: guestOs } as const),
+      source: { case: "baseImage", value: guestOs } as const,
     };
     const before = structuredClone(
       await profiles.listRunnerProfiles(profileOrganization),
@@ -1950,65 +1945,87 @@ test.each([
   },
 );
 
-const windowsBaseImageMessage =
-  "invalid source.base_image: OwnSand Windows base images require NONE networking. SandRun requires OUTBOUND. Select a Linux or macOS guest and a matching source.";
+const windowsSources = [
+  ["base image", { case: "baseImage", value: GuestOs.WINDOWS }],
+  ["template", templateSource],
+] as const;
 
-test("rejects a Windows base image on create and keeps the supported sources", async () => {
-  const transport = createMockTransport();
-  const profiles = createClient(RunnerProfileService, transport);
-  const audit = createClient(AuditService, transport);
-  const before = structuredClone(
-    await profiles.listRunnerProfiles(profileOrganization),
-  );
-  const auditBefore = structuredClone(
-    await audit.listAuditEvents(profileOrganization),
-  );
+test.each(windowsSources)(
+  "rejects a Windows %s on create and keeps the supported sources",
+  async (_, windowsSource) => {
+    const transport = createMockTransport();
+    const profiles = createClient(RunnerProfileService, transport);
+    const audit = createClient(AuditService, transport);
+    const before = structuredClone(
+      await profiles.listRunnerProfiles(profileOrganization),
+    );
+    const auditBefore = structuredClone(
+      await audit.listAuditEvents(profileOrganization),
+    );
 
-  await expect(
-    profiles.createRunnerProfile({
-      ...profileOrganization,
-      profile: {
-        ...validProfileInput,
-        workloadKind: WorkloadKind.GITHUB_JOB,
-        name: "windows-base",
-        guestOs: GuestOs.WINDOWS,
-        source: { case: "baseImage", value: GuestOs.WINDOWS },
-      },
-    }),
-  ).rejects.toMatchObject({
-    code: Code.InvalidArgument,
-    rawMessage: windowsBaseImageMessage,
-  });
-  expect(await profiles.listRunnerProfiles(profileOrganization)).toEqual(
-    before,
-  );
-  expect(await audit.listAuditEvents(profileOrganization)).toEqual(auditBefore);
+    for (const workloadKind of [
+      WorkloadKind.GITHUB_JOB,
+      WorkloadKind.DEV_SESSION,
+    ]) {
+      await expect(
+        profiles.createRunnerProfile({
+          ...profileOrganization,
+          profile: {
+            ...validProfileInput,
+            workloadKind,
+            workspacePath:
+              workloadKind === WorkloadKind.DEV_SESSION ? "C:\\work" : "",
+            name: "windows-new",
+            guestOs: GuestOs.WINDOWS,
+            source: windowsSource,
+          },
+        }),
+      ).rejects.toMatchObject({
+        code: Code.InvalidArgument,
+        rawMessage: WINDOWS_PROFILE_MESSAGE,
+      });
+    }
+    expect(await profiles.listRunnerProfiles(profileOrganization)).toEqual(
+      before,
+    );
+    expect(await audit.listAuditEvents(profileOrganization)).toEqual(
+      auditBefore,
+    );
 
-  for (const [name, guestOs, source] of [
-    ["windows-template", GuestOs.WINDOWS, templateSource],
-    ["linux-base", GuestOs.LINUX, { case: "baseImage", value: GuestOs.LINUX }],
-    ["macos-base", GuestOs.MACOS, { case: "baseImage", value: GuestOs.MACOS }],
-  ] as const) {
-    const { profile } = await profiles.createRunnerProfile({
-      ...profileOrganization,
-      profile: {
-        ...validProfileInput,
-        workloadKind: WorkloadKind.GITHUB_JOB,
-        name,
-        guestOs,
-        source,
-      },
-    });
-    expect(profile?.guestOs).toBe(guestOs);
-  }
-});
+    for (const [name, guestOs, source] of [
+      [
+        "linux-base",
+        GuestOs.LINUX,
+        { case: "baseImage", value: GuestOs.LINUX },
+      ],
+      [
+        "macos-base",
+        GuestOs.MACOS,
+        { case: "baseImage", value: GuestOs.MACOS },
+      ],
+    ] as const) {
+      const { profile } = await profiles.createRunnerProfile({
+        ...profileOrganization,
+        profile: {
+          ...validProfileInput,
+          workloadKind: WorkloadKind.GITHUB_JOB,
+          name,
+          guestOs,
+          source,
+        },
+      });
+      expect(profile?.guestOs).toBe(guestOs);
+    }
+  },
+);
 
 test.each([
-  { paths: ["guest_os", "source"] },
-  { paths: ["guest_os", "base_image"] },
+  { paths: ["guest_os", "source"], source: windowsSources[0][1] },
+  { paths: ["guest_os", "base_image"], source: windowsSources[0][1] },
+  { paths: ["guest_os", "source"], source: windowsSources[1][1] },
 ])(
-  "rejects updating a profile into a Windows base image with mask $paths",
-  async ({ paths }) => {
+  "rejects updating a profile into Windows with mask $paths and source $source.case",
+  async ({ paths, source }) => {
     const transport = createMockTransport();
     const profiles = createClient(RunnerProfileService, transport);
     const audit = createClient(AuditService, transport);
@@ -2023,30 +2040,62 @@ test.each([
     await expect(
       profiles.updateRunnerProfile({
         ...linuxProfile,
-        profile: {
-          guestOs: GuestOs.WINDOWS,
-          source: { case: "baseImage", value: GuestOs.WINDOWS },
-        },
+        profile: { guestOs: GuestOs.WINDOWS, source },
         updateMask: { paths },
       }),
     ).rejects.toMatchObject({
       code: Code.InvalidArgument,
-      rawMessage: windowsBaseImageMessage,
+      rawMessage: WINDOWS_PROFILE_MESSAGE,
     });
 
     expect(await profiles.getRunnerProfile(linuxProfile)).toEqual(before);
     expect(await audit.listAuditEvents(auditRequest)).toEqual(auditsBefore);
-
-    // A Windows template is the supported control for the same guest OS change.
-    const { profile } = await profiles.updateRunnerProfile({
-      ...linuxProfile,
-      profile: { guestOs: GuestOs.WINDOWS, source: templateSource },
-      updateMask: { paths: ["guest_os", "source"] },
-    });
-    expect(profile?.guestOs).toBe(GuestOs.WINDOWS);
-    expect(profile?.source).toEqual(templateSource);
   },
 );
+
+test("keeps a legacy Windows profile visible, repairable and deletable", async () => {
+  const transport = createMockTransport();
+  const profiles = createClient(RunnerProfileService, transport);
+  const legacy = {
+    organizationId: MOCK_IDS.acme,
+    runnerProfileId: MOCK_IDS.devProfile,
+  };
+
+  const { profile } = await profiles.getRunnerProfile(legacy);
+  expect(profile?.guestOs).toBe(GuestOs.WINDOWS);
+  const { profiles: listed } = await profiles.listRunnerProfiles({
+    organizationId: MOCK_IDS.acme,
+  });
+  expect(listed.map((p) => p.runnerProfileId)).toContain(MOCK_IDS.devProfile);
+
+  // An edit that keeps the Windows guest is rejected like a create.
+  await expect(
+    profiles.updateRunnerProfile({
+      ...legacy,
+      profile: { warmCount: 1 },
+      updateMask: { paths: ["warm_count"] },
+    }),
+  ).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+    rawMessage: WINDOWS_PROFILE_MESSAGE,
+  });
+
+  const repaired = await profiles.updateRunnerProfile({
+    ...legacy,
+    profile: {
+      guestOs: GuestOs.MACOS,
+      workspacePath: "/work",
+      source: { case: "baseImage", value: GuestOs.MACOS },
+    },
+    updateMask: { paths: ["guest_os", "workspace_path", "base_image"] },
+  });
+  expect(repaired.profile?.guestOs).toBe(GuestOs.MACOS);
+
+  await profiles.deleteRunnerProfile(legacy);
+  await expect(profiles.getRunnerProfile(legacy)).rejects.toMatchObject({
+    code: Code.NotFound,
+  });
+});
 
 test.each([
   { workloadKind: WorkloadKind.GITHUB_JOB, expected: Priority.HIGH },

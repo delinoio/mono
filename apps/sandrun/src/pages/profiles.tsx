@@ -63,7 +63,11 @@ const KINDS = [
   WorkloadKind.AGENT_SESSION,
   WorkloadKind.DEV_SESSION,
 ];
-const GUEST_OSES = [GuestOs.LINUX, GuestOs.MACOS, GuestOs.WINDOWS];
+// Windows stays out of the choices: OwnSand Windows guests need NONE
+// networking and SandRun requires OUTBOUND, so the API rejects Windows
+// profiles. A saved Windows profile still opens in the dialog and must move
+// to one of these guests before it can be saved.
+const GUEST_OSES = [GuestOs.LINUX, GuestOs.MACOS];
 const PRIORITIES = [Priority.HIGH, Priority.NORMAL, Priority.LOW];
 const RESOURCE_FIELDS = [
   ["vcpuCount", "profiles.dialog.vcpus"],
@@ -239,6 +243,11 @@ export function ProfilesPage() {
                         }),
                       ].join(" · ")}
                     </span>
+                    {p.guestOs === GuestOs.WINDOWS ? (
+                      <span className="muted" role="note">
+                        {t("profiles.item.windowsUnsupported")}
+                      </span>
+                    ) : null}
                     {p.workloadKind === WorkloadKind.GITHUB_JOB &&
                     p.githubLabel !== "" ? (
                       <span>
@@ -386,10 +395,6 @@ function ProfileDialog({
     setErrors((e) => ({
       ...e,
       [key]: undefined,
-      // The Windows base image error depends on both fields.
-      ...(key === "guestOs" || key === "sourceKind"
-        ? { sourceKind: undefined }
-        : {}),
     }));
   };
   const integrationsUnavailable = hasTokenCycle || showsFullError(query);
@@ -534,7 +539,9 @@ function ProfileDialog({
           onValueChange={(v) => v && set("guestOs", Number(v) as GuestOs)}
           disabled={guestOsUnavailable}
           description={
-            guestOsUnavailable ? t(CODEX_GUEST_OS_UNAVAILABLE) : undefined
+            guestOsUnavailable
+              ? t(CODEX_GUEST_OS_UNAVAILABLE)
+              : t("profiles.dialog.guestOsWindowsNotice")
           }
           error={errorText.guestOs}
         >

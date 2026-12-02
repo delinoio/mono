@@ -84,6 +84,7 @@ import {
   type ListRunnerProfilesResponse,
   RunnerProfileService,
   type UpdateRunnerProfileRequest,
+  UpdateRunnerProfileRequestSchema,
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import {
   type ListRequestsRequest,
@@ -4502,6 +4503,13 @@ describe("runner profiles", () => {
       within(dialog).getByRole("textbox", { name: "Name" }),
       "windows-dev-renamed",
     );
+    // The seeded profile is a legacy Windows profile: the API rejects any save
+    // that keeps the Windows guest, so move it to Linux with a Linux path.
+    await selectProfileOption(dialog, "Guest OS", "Linux");
+    await type(
+      within(dialog).getByRole("textbox", { name: "Workspace path" }),
+      "/work",
+    );
     await click(within(dialog).getByRole("button", { name: "Save changes" }));
     await screen.findByText(/^windows-dev-renamed · /);
 
@@ -4646,7 +4654,8 @@ describe("runner profiles", () => {
     const form = within(dialog);
     const save = form.getByRole("button", { name: "Save changes" });
     await waitFor(() => expect(pageTokens).toEqual(["", "1"]));
-    await selectProfileOption(dialog, "Guest OS", "Windows");
+    // An invalid name is the retained edit that validation rejects later.
+    await type(form.getByRole("textbox", { name: "Name" }), "Claude Renamed");
     expect(save).toHaveProperty("disabled", true);
     await submitProfileForm(dialog);
     expect(updates).toHaveLength(0);
@@ -4667,24 +4676,19 @@ describe("runner profiles", () => {
     await act(async () => continuations.release(continuations.active()[0]!.id));
     await waitFor(() => expect(save).toHaveProperty("disabled", false));
     expect(
-      form.getByRole("combobox", { name: "Guest OS" }).textContent,
-    ).toContain("Windows");
+      (form.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value,
+    ).toBe("Claude Renamed");
     await click(save);
-    expect(
-      form.getByText(
-        "The vendor of this integration does not run on this guest OS.",
-      ),
-    ).toBeTruthy();
+    expect(form.getByText(/^Use 1 to 40 lowercase letters/)).toBeTruthy();
     expect(updates).toHaveLength(0);
 
-    await selectProfileOption(dialog, "Guest OS", "Linux");
     await type(form.getByRole("textbox", { name: "Name" }), "claude-renamed");
     await click(save);
     await screen.findByText("claude-renamed · Agent session · Linux");
     expect(updates).toHaveLength(1);
   });
 
-  test.each(["claude-linux", "linux-build", "windows-dev"])(
+  test.each(["claude-linux", "linux-build"])(
     "saves %s while an unrelated integration page is pending",
     async (name) => {
       const { updates, pageTokens, continuations } =
@@ -4828,7 +4832,7 @@ describe("runner profiles", () => {
           form.getByRole("textbox", { name: "Name" }),
           "codex-verified-check",
         );
-        await selectProfileOption(dialog, "Guest OS", "Windows");
+        await selectProfileOption(dialog, "Guest OS", "macOS");
         await selectProfileOption(dialog, "Workload kind", "Agent session");
         await selectProfileOption(
           dialog,
@@ -4961,16 +4965,6 @@ describe("runner profiles", () => {
       await screen.findByRole("option", { name: "claude-team (Claude Code)" }),
     );
     await click(form.getByRole("combobox", { name: "Guest OS" }));
-    await click(await screen.findByRole("option", { name: "Windows" }));
-    await click(form.getByRole("button", { name: "Create profile" }));
-    expect(
-      await form.findByText(
-        "The vendor of this integration does not run on this guest OS.",
-      ),
-    ).toBeTruthy();
-    expect(createProfile).not.toHaveBeenCalled();
-
-    await click(form.getByRole("combobox", { name: "Guest OS" }));
     await click(await screen.findByRole("option", { name: "Linux" }));
     await click(form.getByRole("button", { name: "Create profile" }));
     expect(
@@ -4993,72 +4987,100 @@ describe("runner profiles", () => {
     ).toHaveProperty("disabled", true);
   }, 20_000);
 
-  test.each(["source", "guest-os"] as const)(
-    "blocks a Windows base image and submits after changing only the %s",
-    async (change) => {
-      const mock = createMockTransport();
-      const created: CreateRunnerProfileRequest[] = [];
-      renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
-        transport: {
-          ...mock,
-          async unary(method, signal, timeout, header, input, context) {
-            const request = create(method.input, input);
-            if (isMessage(request, CreateRunnerProfileRequestSchema)) {
-              created.push(request);
-            }
-            return mock.unary(method, signal, timeout, header, input, context);
-          },
+  test("offers only Linux and macOS and explains why Windows is missing", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`);
+    await click(
+      await screen.findByRole("button", { name: "Create runner profile" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Create a runner profile",
+    });
+    const form = within(dialog);
+    expect(
+      form.getByText(
+        "Windows is not available yet: Windows guests cannot use the outbound networking that SandRun requires.",
+      ),
+    ).toBeTruthy();
+    await click(form.getByRole("combobox", { name: "Guest OS" }));
+    expect(
+      screen
+        .getAllByRole("option", { name: /^(Linux|macOS|Windows)$/ })
+        .map((option) => option.textContent),
+    ).toEqual(["Linux", "macOS"]);
+  });
+
+  test("keeps a legacy Windows profile editable and deletable", async () => {
+    const mock = createMockTransport();
+    const updated: UpdateRunnerProfileRequest[] = [];
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+      transport: {
+        ...mock,
+        async unary(method, signal, timeout, header, input, context) {
+          const request = create(method.input, input);
+          if (isMessage(request, UpdateRunnerProfileRequestSchema)) {
+            updated.push(request);
+          }
+          return mock.unary(method, signal, timeout, header, input, context);
         },
-      });
-      await click(
-        await screen.findByRole("button", { name: "Create runner profile" }),
-      );
-      const dialog = await screen.findByRole("dialog", {
-        name: "Create a runner profile",
-      });
-      const form = within(dialog);
-      const windowsBaseImage =
-        "A Windows guest cannot use a base image. Select a template or choose a Linux or macOS guest.";
-      await type(form.getByRole("textbox", { name: "Name" }), "windows-base");
-      await selectProfileOption(dialog, "Guest OS", "Windows");
-      await click(form.getByRole("button", { name: "Create profile" }));
+      },
+    });
+    const row = (await screen.findByText(/^windows-dev · /)).closest("li")!;
+    expect(
+      within(row).getByText(
+        "Windows runner profiles are not supported yet, so this profile cannot run work. Edit it to use Linux or macOS, or delete it.",
+      ),
+    ).toBeTruthy();
+    await click(within(row).getByRole("button", { name: "Edit" }));
+    const dialog = screen.getByRole("dialog", { name: "Edit windows-dev" });
+    const form = within(dialog);
+    // The dialog does not offer Windows, so the saved guest OS shows no choice.
+    expect(
+      form.getByRole("combobox", { name: "Guest OS" }).textContent,
+    ).toContain("Select a guest OS");
 
-      expect(await form.findByText(windowsBaseImage)).toBeTruthy();
-      // The error belongs to the Source field, not to the Guest OS field.
-      expect(
-        form
-          .getByRole("combobox", { name: "Source" })
-          .closest(".dui-text-field")?.textContent,
-      ).toContain(windowsBaseImage);
-      expect(created).toHaveLength(0);
+    await click(form.getByRole("button", { name: "Save changes" }));
+    expect(
+      form.getByText(
+        "Windows runner profiles are not supported yet. Select Linux or macOS.",
+      ),
+    ).toBeTruthy();
+    expect(updated).toHaveLength(0);
 
-      if (change === "source") {
-        await selectProfileOption(dialog, "Source", "OwnSand template");
-        expect(form.queryByText(windowsBaseImage)).toBeNull();
-        await type(
-          form.getByRole("textbox", { name: "Template ID" }),
-          "0193a000-0000-7000-8000-0000000000ca",
-        );
-      } else {
-        await selectProfileOption(dialog, "Guest OS", "macOS");
-        expect(form.queryByText(windowsBaseImage)).toBeNull();
-      }
-      await click(form.getByRole("button", { name: "Create profile" }));
-      await waitFor(() => expect(created).toHaveLength(1));
-      expect(created[0]?.profile?.guestOs).toBe(
-        change === "source" ? GuestOs.WINDOWS : GuestOs.MACOS,
-      );
-      expect(created[0]?.profile?.source).toEqual(
-        change === "source"
-          ? {
-              case: "ownsandTemplateId",
-              value: "0193a000-0000-7000-8000-0000000000ca",
-            }
-          : { case: "baseImage", value: GuestOs.MACOS },
-      );
-    },
-    20_000,
-  );
+    await selectProfileOption(dialog, "Guest OS", "macOS");
+    await type(form.getByRole("textbox", { name: "Workspace path" }), "/work");
+    await click(form.getByRole("button", { name: "Save changes" }));
+    await screen.findByText(/^windows-dev · Dev session · macOS/);
+    expect(updated).toHaveLength(1);
+    expect(updated[0]?.profile?.guestOs).toBe(GuestOs.MACOS);
+    expect(updated[0]?.updateMask?.paths).toContain("guest_os");
+
+    const repaired = (await screen.findByText(/^windows-dev · /)).closest(
+      "li",
+    )!;
+    await click(within(repaired).getByRole("button", { name: "Delete" }));
+    await click(
+      within(
+        screen.getByRole("alertdialog", { name: "Delete windows-dev?" }),
+      ).getByRole("button", { name: "Delete profile" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText(/^windows-dev · /)).toBeNull(),
+    );
+  });
+
+  test("deletes a legacy Windows profile without editing it", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`);
+    const row = (await screen.findByText(/^windows-dev · /)).closest("li")!;
+    await click(within(row).getByRole("button", { name: "Delete" }));
+    await click(
+      within(
+        screen.getByRole("alertdialog", { name: "Delete windows-dev?" }),
+      ).getByRole("button", { name: "Delete profile" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText(/^windows-dev · /)).toBeNull(),
+    );
+  });
 
   test.each(["create", "edit"] as const)(
     "keeps the %s dialog open without sending a request for invalid resources",
@@ -5500,11 +5522,11 @@ describe("runner profiles", () => {
           await screen.findByRole("button", { name: "Create runner profile" }),
         );
       } else {
-        const row = (await screen.findByText(/^windows-dev ·/)).closest("li")!;
+        const row = (await screen.findByText(/^linux-build ·/)).closest("li")!;
         await click(within(row).getByRole("button", { name: "Edit" }));
       }
       const dialog = await screen.findByRole("dialog", {
-        name: creating ? "Create a runner profile" : "Edit windows-dev",
+        name: creating ? "Create a runner profile" : "Edit linux-build",
       });
       const form = within(dialog);
       if (creating) {
@@ -5512,8 +5534,8 @@ describe("runner profiles", () => {
           form.getByRole("textbox", { name: "Name" }),
           "template-check",
         );
-        await selectProfileOption(dialog, "Source", "OwnSand template");
       }
+      await selectProfileOption(dialog, "Source", "OwnSand template");
       const template = form.getByRole("textbox", { name: "Template ID" });
       const submit = form.getByRole("button", {
         name: creating ? "Create profile" : "Save changes",
@@ -5533,8 +5555,7 @@ describe("runner profiles", () => {
         expect(saves).toHaveLength(0);
       }
 
-      // The saved template of the edited profile is ...c9, so use a different
-      // ID; the request carries the canonical lowercase form.
+      // The request carries the canonical lowercase form.
       const valid = "0193A000-0000-7000-8000-0000000000CA";
       await type(template, ` ${valid} `);
       await click(submit);
@@ -5856,7 +5877,7 @@ describe("runner profiles", () => {
   });
 
   test.each(["entered", "legacy"] as const)(
-    "replaces a %s reserved Windows workspace path in one edit",
+    "replaces a %s reserved Windows workspace path while moving the profile off Windows",
     async (origin) => {
       const invalid = "C:\\work\\nUl.tar.gz";
       const mock = createMockTransport({
@@ -5903,16 +5924,25 @@ describe("runner profiles", () => {
       expect(screen.getByRole("dialog")).toBe(dialog);
       expect(updates).toHaveLength(0);
 
-      const valid = "C:\\work\\console.txt";
-      await type(path, valid);
+      // The saved guest is Windows, which the API rejects, so the edit also
+      // moves the profile to a supported guest with a path of that guest.
+      expect(
+        form.getByText(
+          "Windows runner profiles are not supported yet. Select Linux or macOS.",
+        ),
+      ).toBeTruthy();
+      await selectProfileOption(dialog, "Guest OS", "macOS");
+      await type(path, "/work");
       await click(save);
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       expect(updates).toHaveLength(1);
       expect(updates[0]).toMatchObject({
         ...target,
-        profile: { workspacePath: valid },
-        updateMask: { paths: ["workspace_path"] },
+        profile: { guestOs: GuestOs.MACOS, workspacePath: "/work" },
       });
+      expect(updates[0]?.updateMask?.paths).toEqual(
+        expect.arrayContaining(["guest_os", "workspace_path"]),
+      );
     },
   );
 });
