@@ -511,12 +511,14 @@ func (e *archiveNameCollision) Error() string {
 // entryName returns the local form of a tar entry name. ok is false for the
 // root entry. An absolute name or one that leaves the root is an error.
 func entryName(n string) (string, bool, error) {
+	// Reject absolute names first: normalization turns "/" into the empty
+	// name, which would otherwise be accepted as the root entry.
+	if strings.HasPrefix(n, "/") || strings.HasPrefix(n, `\`) || (len(n) >= 2 && n[1] == ':') {
+		return "", false, fmt.Errorf("sandrun: the archive entry %q has an absolute path", n)
+	}
 	clean := normalizedArchiveName(n)
 	if clean == "" || clean == "." {
 		return "", false, nil
-	}
-	if strings.HasPrefix(n, "/") || strings.HasPrefix(n, `\`) || (len(n) >= 2 && n[1] == ':') {
-		return "", false, fmt.Errorf("sandrun: the archive entry %q has an absolute path", n)
 	}
 	local := filepath.FromSlash(clean)
 	if !filepath.IsLocal(local) {

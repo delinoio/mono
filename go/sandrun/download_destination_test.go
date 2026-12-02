@@ -3,8 +3,11 @@
 package sandrun
 
 import (
+	"archive/tar"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -67,6 +70,40 @@ func TestDownloadResolvesLocalDestination(t *testing.T) {
 			read(t, tc.want, "downloaded")
 			read(t, "out.txt", "lexical sentinel")
 			read(t, "old.txt", "symlink target sentinel")
+		})
+	}
+}
+
+func TestDownloadArchiveRootEntry(t *testing.T) {
+	for _, existing := range []bool{false, true} {
+		t.Run(map[bool]string{false: "absent", true: "existing"}[existing], func(t *testing.T) {
+			file := &tar.Header{Name: "./file.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: 1}
+			for _, root := range []string{"/", `\`, "C:/"} {
+				t.Run("absolute "+root, func(t *testing.T) {
+					parent := t.TempDir()
+					dest, result, err := downloadCaseArchive(t, parent, existing,
+						&tar.Header{Name: root, Typeflag: tar.TypeDir, Mode: 0o755}, file)
+					if result != nil || err == nil || !strings.Contains(err.Error(), "has an absolute path") {
+						t.Fatalf("download = %+v, %v, want an absolute path error", result, err)
+					}
+					if existing {
+						checkDownloadedFiles(t, dest, []string{"keep.txt"}, []string{"old"})
+					} else if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("failed download changed absent destination: %v", err)
+					}
+				})
+			}
+			for _, root := range []string{"./", "."} {
+				t.Run("root "+root, func(t *testing.T) {
+					parent := t.TempDir()
+					dest, result, err := downloadCaseArchive(t, parent, existing,
+						&tar.Header{Name: root, Typeflag: tar.TypeDir, Mode: 0o755}, file)
+					if err != nil || result == nil || !result.Directory || result.Files != 1 {
+						t.Fatalf("download = %+v, %v", result, err)
+					}
+					checkDownloadedFiles(t, dest, []string{"file.txt"}, []string{"x"})
+				})
+			}
 		})
 	}
 }
