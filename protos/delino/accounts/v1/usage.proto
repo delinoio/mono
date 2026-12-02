@@ -19,16 +19,23 @@ option go_package = "github.com/delinoio/mono/protos/delino/accounts/v1;accounts
 // organization, meter and 5-minute window, and enforces the billing status
 // that accounts-api computes for each linked organization:
 //
-// - ALLOWED: the subscription of the billing account is ACTIVE and its
-//   balance is greater than zero.
-// - BLOCKED: otherwise (non-payment). blocked_since is the start of the
+// - ALLOWED: the subscription of the billing account is effectively active
+//   and its balance is greater than zero. The subscription is effectively
+//   active when its stored status is ACTIVE and no confirmed cancellation at
+//   the end of the paid period has reached current_period_end. After that
+//   time the subscription no longer counts as active, even while the stored
+//   status is still ACTIVE because the provider event that updates it has
+//   yet to arrive.
+// - BLOCKED: otherwise (non-payment). This includes an effective cancellation
+//   that has arrived while the stored subscription status is ACTIVE and the
+//   balance is positive; the reason is then NO_ACTIVE_SUBSCRIPTION. blocked_since is the start of the
 //   uninterrupted non-payment of the billing account, or the link time when
 //   that is later. suspend_time is blocked_since plus 3 days.
 // - SUSPENDED: the non-payment continued until suspend_time. accounts-api
 //   records this change when suspend_time passes, without a usage report.
 //
-// When the balance becomes greater than zero and the subscription is ACTIVE
-// again, the status returns to ALLOWED.
+// When the balance becomes greater than zero and the subscription is
+// effectively active again, the status returns to ALLOWED.
 
 // Billing status of a linked organization.
 enum BillingStatus {
@@ -43,10 +50,14 @@ enum BillingStatusReason {
   BILLING_STATUS_REASON_UNSPECIFIED = 0;
   // The status is ALLOWED.
   BILLING_STATUS_REASON_NONE = 1;
-  // The subscription of the billing account is not ACTIVE. When the balance
-  // is also not greater than zero, this reason wins.
+  // The subscription of the billing account is not effectively active: its
+  // stored status is not ACTIVE, or a confirmed cancellation at the end of
+  // the paid period has reached current_period_end while the stored status is
+  // still ACTIVE. When the balance is also not greater than zero, this reason
+  // wins.
   BILLING_STATUS_REASON_NO_ACTIVE_SUBSCRIPTION = 2;
-  // The subscription is ACTIVE, and the balance is zero or negative.
+  // The subscription is effectively active, and the balance is zero or
+  // negative.
   BILLING_STATUS_REASON_NON_POSITIVE_BALANCE = 3;
 }
 
