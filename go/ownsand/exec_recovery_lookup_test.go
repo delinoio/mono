@@ -190,20 +190,18 @@ func TestExecRecoveryLookupTimelyPause(t *testing.T) {
 		}
 		return nil
 	}
-	requests := make(chan *ownsandv1.ExecRequest, 4)
-	cp.onExecRequest = func(req *ownsandv1.ExecRequest) {
-		requests <- proto.CloneOf(req)
-	}
 	s := cp.handle(t, c)
 	result, output := runExec(t, s)
 	checkLines(t, result, output, 1)
-	if n := len(requests); n != 3 {
-		t.Fatalf("Exec calls = %d, want 3", n)
+	// Read the recorded history after the run so extra requests surface in the
+	// count assertion instead of blocking a fake handler.
+	requests := cp.execRequests()
+	if len(requests) != 3 {
+		t.Fatalf("Exec calls = %d, want 3", len(requests))
 	}
-	first := <-requests
-	for range 2 {
-		if got := <-requests; !proto.Equal(got, first) {
-			t.Fatalf("resend = %v, want identical request %v", got, first)
+	for _, got := range requests[1:] {
+		if !proto.Equal(got, requests[0]) {
+			t.Fatalf("resend = %v, want identical request %v", got, requests[0])
 		}
 	}
 }

@@ -195,7 +195,6 @@ type fakeCP struct {
 	relayHosts []string
 
 	beforeGetSandbox func(context.Context) error
-	onExecRequest    func(*ownsandv1.ExecRequest)
 	// onGetSandbox observes the sandbox snapshot with cp.mu held.
 	onGetSandbox func(*ownsandv1.Sandbox)
 
@@ -408,6 +407,12 @@ func (cp *fakeCP) authRequests() []*ownsandv1.AuthorizeRelayRequest {
 	cp.mu.Lock()
 	defer cp.mu.Unlock()
 	return append([]*ownsandv1.AuthorizeRelayRequest(nil), cp.authReqs...)
+}
+
+func (cp *fakeCP) execRequests() []*ownsandv1.ExecRequest {
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	return append([]*ownsandv1.ExecRequest(nil), cp.relayExecs...)
 }
 
 func (cp *fakeCP) iceCallCount() int {
@@ -1069,9 +1074,6 @@ func (f *fakeRelay) Exec(ctx context.Context, req *connect.Request[ownsandv1.Exe
 	cp.relayExecs = append(cp.relayExecs, proto.Clone(req.Msg).(*ownsandv1.ExecRequest))
 	cp.mu.Unlock()
 	req.Msg.SandboxId = canonicalFakeID(req.Msg.GetSandboxId())
-	if f.cp.onExecRequest != nil {
-		f.cp.onExecRequest(req.Msg)
-	}
 	return f.execLike(ctx, "Exec", req.Header(), nil, req.Msg, func(ev *ownsandv1.ExecEvent) error {
 		return stream.Send(&ownsandv1.ExecResponse{Event: ev})
 	})
