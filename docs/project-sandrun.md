@@ -13,7 +13,7 @@ SandRun is a separate service on top of OwnSand. OwnSand stays a general sandbox
 Success criterion: a SandRun organization is linked to an OwnSand organization that has one Linux device, one macOS device and one Windows device. On this device pool:
 
 - GitHub Actions jobs with Linux, macOS and Windows guests run in SandRun runners.
-- Sessions of Claude Code, Cursor, OpenAI Codex and Devin run in SandRun runners on guest OSes that each vendor supports.
+- Sessions of Claude Code, Cursor, OpenAI Codex and Devin run in SandRun runners on guest OSes that each vendor supports. For OpenAI Codex, SandRun accepts a guest OS for a runner profile only after an acceptance run verifies it; see the Runner programs decision.
 - When the free capacity is not sufficient, requests wait in the SandRun queue and start in priority order when capacity becomes free.
 
 ## Project ID
@@ -138,7 +138,7 @@ The project has one hosted server deployable (the control plane on the shared VP
 The owning domain contracts hold the details:
 
 - Metrics: the default retention of the Grafana Cloud plan, one SandRun dashboard committed as Grafana dashboard JSON, and Grafana Cloud alerts to the operators' contact point ([control plane contract](servers-sandrun-api-foundation.md#metrics)).
-- Runner programs: SandRun installs them on the guest OSes that each workload kind and vendor allows (Linux, macOS and Windows; Claude Code and OpenAI Codex on Linux and macOS only). It pins the GitHub Actions runner, `codex` and Node.js, and Renovate updates the pins. It installs `claude`, Cursor `agent` and `devin` at the version of the official installer, with a minimum version only for `claude` ([control plane contract](servers-sandrun-api-foundation.md#runner-installation)).
+- Runner programs: SandRun installs them on the guest OSes that each workload kind and vendor allows (Linux, macOS and Windows; Claude Code and OpenAI Codex on Linux and macOS only). For OpenAI Codex, Linux and macOS are only the candidate guest OSes that the install and start scripts target. The list of verified guest OSes that a runner profile can use is empty at this revision, so SandRun rejects every `AGENT_SESSION` profile of an `OPENAI_CODEX` integration until an acceptance run on a real device adds a verified guest OS ([guest OS acceptance rule](servers-sandrun-api-foundation.md#agent-integrations)). It pins the GitHub Actions runner, `codex` and Node.js, and Renovate updates the pins. It installs `claude`, Cursor `agent` and `devin` at the version of the official installer, with a minimum version only for `claude` ([control plane contract](servers-sandrun-api-foundation.md#runner-installation)).
 - Storage: ended requests and runners are kept for at least 30 days. SandRun keeps an ended request longer if its vendor claim is still held, and runner retention waits for pending sandbox cleanup to clear. Audit events are kept for 90 days. SandRun uses goose for migrations and the PlanetScale Postgres defaults for backups ([control plane contract](servers-sandrun-api-foundation.md#storage)).
 - Rate limits: the same values as OwnSand ([control plane contract](servers-sandrun-api-foundation.md#security)).
 - TypeScript SDK package: the workspace package `sandrun-sdk` is private and unpublished, like `ownsand-sdk` ([SDK contract](packages-sandrun-sdk-foundation.md#dependencies-and-integrations)).
