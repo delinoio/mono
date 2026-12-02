@@ -845,6 +845,59 @@ describe("pending subscription polling", () => {
     expect(api.calls).toEqual([]);
   });
 
+  test("a first balance read from before the confirmation cannot satisfy the refresh", async () => {
+    const api = createFakeApi();
+    api.userId = OWNER;
+    api.accounts.get(ACCOUNT_ID)!.subscription = {
+      status: SubscriptionStatus.PENDING,
+      cancelAtPeriodEnd: false,
+    };
+    // Hold the first GetBalance of the page: its response is computed before
+    // the payment, and no balance is cached while it is held.
+    const unary = api.transport.unary.bind(api.transport);
+    let releaseFirst!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let held = false;
+    api.transport.unary = async (method, ...args) => {
+      const response = await unary(method, ...args);
+      if (method.name === "GetBalance" && !held) {
+        held = true;
+        await gate;
+      }
+      return response;
+    };
+    rs.useFakeTimers({
+      toFake: [
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval",
+        "Date",
+      ],
+    });
+    renderApp(ACCOUNT_PATH, { api });
+    await advance(SETTLE_MS);
+    await advance(SETTLE_MS);
+    expect(calls(api, "GetBalance")).toHaveLength(1);
+    expect(balanceNow()).toBeUndefined();
+
+    confirm(api);
+    api.calls.length = 0;
+    await advance(POLL_MS);
+    await advance(SETTLE_MS);
+    // The transition started a new read instead of reusing the held one.
+    expect(calls(api, "GetBalance").length).toBeGreaterThan(0);
+    expect(balanceNow()).toBe("$22.35");
+
+    // The old response arrives late and does not replace the fresh balance.
+    releaseFirst();
+    await advance(SETTLE_MS);
+    await advance(SETTLE_MS);
+    expect(balanceNow()).toBe("$22.35");
+  });
+
   test("an admin can top up after the confirmation", async () => {
     const api = await renderPending(SubscriptionStatus.PENDING, {
       userId: ADMIN,
