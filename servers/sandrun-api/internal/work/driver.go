@@ -556,11 +556,24 @@ func (e *Engine) applyStartResult(ctx context.Context, tx pgx.Tx, r *Runner, res
 }
 
 // checkSandbox returns a live sandbox or ends the runner when OwnSand ended it.
+// One status read ends after createTimeout, so an unresponsive OwnSand cannot
+// hold the driver and block its next reload or deletion kick while the lease
+// is active. A read that fails or times out ends nothing: only a not_found
+// answer or a terminal state does.
 func (e *Engine) checkSandbox(ctx context.Context, client ownsandclient.Client, r *Runner) *ownsandv1.Sandbox {
-	sb, err := client.GetSandbox(ctx, r.SandboxID)
+	readCtx, cancel := context.WithTimeout(ctx, e.timing.createTimeout())
+	sb, err := client.GetSandbox(readCtx, r.SandboxID)
+	cancel()
 	if err != nil {
-		if isCode(err, connect.CodeNotFound) {
+		switch {
+		case ctx.Err() != nil:
+			// The lease ended or the driver stopped; the next lease holder checks again.
+		case isCode(err, connect.CodeNotFound):
 			e.sandboxEnded(ctx, r.ID, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED)
+		default:
+			// A timeout is a transient failure, not proof that the sandbox is gone.
+			e.svc.Logger.WarnContext(ctx, "runner_sandbox_status_failed", slog.String("runner_id", r.ID),
+				slog.String("sandbox_id", r.SandboxID), slog.Any("error", err))
 		}
 		return nil
 	}
