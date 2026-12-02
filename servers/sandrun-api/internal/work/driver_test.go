@@ -5,18 +5,22 @@ package work
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/link"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/secrets"
 )
 
@@ -102,4 +106,85 @@ func TestProgramFollowerCancelsLinkRetry(t *testing.T) {
 			t.Fatalf("cancellation took %v, want immediate exit", spent)
 		}
 	})
+}
+
+// getSandboxClient answers GetSandbox with get and fails every other call.
+type getSandboxClient struct {
+	ownsandclient.Client
+	get func(ctx context.Context) (*ownsandv1.Sandbox, error)
+}
+
+func (c getSandboxClient) GetSandbox(ctx context.Context, _ string) (*ownsandv1.Sandbox, error) {
+	return c.get(ctx)
+}
+
+func TestCheckSandboxBoundsStatusRead(t *testing.T) {
+	// A closed pool makes the transaction of sandboxEnded fail without
+	// PostgreSQL, so runner_sandbox_end_failed shows that the driver tried
+	// to end the runner.
+	pool, err := pgxpool.New(t.Context(), "postgres://postgres@127.0.0.1/postgres?sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.Close()
+
+	const timeout = 7 * time.Second
+	running := &ownsandv1.Sandbox{SandboxId: "sandbox", State: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING}
+	blockUntilDone := func(ctx context.Context) (*ownsandv1.Sandbox, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	for _, tc := range []struct {
+		name string
+		get  func(ctx context.Context) (*ownsandv1.Sandbox, error)
+		// cancelParent cancels the driver context before the read.
+		cancelParent  bool
+		wantSandbox   bool
+		wantElapsed   time.Duration
+		wantTransient bool
+		wantEnded     bool
+	}{
+		{name: "prompt success", get: func(context.Context) (*ownsandv1.Sandbox, error) { return running, nil }, wantSandbox: true},
+		{name: "stalled read", get: blockUntilDone, wantElapsed: timeout, wantTransient: true},
+		{name: "deadline error", get: func(context.Context) (*ownsandv1.Sandbox, error) {
+			return nil, connect.NewError(connect.CodeDeadlineExceeded, errors.New("deadline"))
+		}, wantTransient: true},
+		{name: "unavailable", get: func(context.Context) (*ownsandv1.Sandbox, error) {
+			return nil, connect.NewError(connect.CodeUnavailable, errors.New("unavailable"))
+		}, wantTransient: true},
+		{name: "not found", get: func(context.Context) (*ownsandv1.Sandbox, error) {
+			return nil, connect.NewWireError(connect.CodeNotFound, errors.New("sandbox not found"))
+		}, wantEnded: true},
+		{name: "terminal state", get: func(context.Context) (*ownsandv1.Sandbox, error) {
+			return &ownsandv1.Sandbox{SandboxId: "sandbox", State: ownsandv1.SandboxState_SANDBOX_STATE_FAILED}, nil
+		}, wantEnded: true},
+		{name: "driver stopped", get: blockUntilDone, cancelParent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var logs bytes.Buffer
+				e := New(&api.Service{DB: &db.DB{Pool: pool}, Logger: slog.New(slog.NewTextHandler(&logs, nil))},
+					nil, nil, nil, Timing{CreateTimeout: timeout, SandboxPoll: time.Hour})
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if tc.cancelParent {
+					cancel()
+				}
+				start := time.Now()
+				sb := e.checkSandbox(ctx, getSandboxClient{get: tc.get}, &Runner{ID: "runner", SandboxID: "sandbox"})
+				if elapsed := time.Since(start); elapsed != tc.wantElapsed {
+					t.Fatalf("status read took %v, want %v", elapsed, tc.wantElapsed)
+				}
+				if (sb != nil) != tc.wantSandbox {
+					t.Fatalf("sandbox = %v, want present: %t", sb, tc.wantSandbox)
+				}
+				if got := strings.Contains(logs.String(), "runner_sandbox_status_failed"); got != tc.wantTransient {
+					t.Fatalf("transient failure logged = %t, want %t\n%s", got, tc.wantTransient, logs.String())
+				}
+				if got := strings.Contains(logs.String(), "runner_sandbox_end_failed"); got != tc.wantEnded {
+					t.Fatalf("sandbox end attempted = %t, want %t\n%s", got, tc.wantEnded, logs.String())
+				}
+			})
+		})
+	}
 }
