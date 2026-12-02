@@ -293,6 +293,22 @@ func TestWindowsGuestApplyLinkListPaths(t *testing.T) {
 	}
 }
 
+// TestWindowsGuestApplyReportsNonASCIILinkFailure checks that the failure
+// record carries the path as UTF-8 bytes without a BOM, whatever code page the
+// console uses. A file in place of the parent directory makes the link fail
+// without depending on symbolic link privilege.
+func TestWindowsGuestApplyReportsNonASCIILinkFailure(t *testing.T) {
+	ws := t.TempDir()
+	writeWindowsFixtureFile(t, filepath.Join(ws, "ファイル"))
+	out := applyWindowsSyncLists(t, ws, map[string][]byte{
+		guestEnvLinks: windowsLinkList([]localFile{localSymlink("ファイル/リンク", "target")}),
+	})
+	want := []byte("SANDRUN-LINK-FAILED ファイル\\リンク\n")
+	if !bytes.Contains(bytes.ReplaceAll(out, []byte("\r\n"), []byte("\n")), want) || bytes.HasPrefix(out, []byte("\xef\xbb\xbf")) {
+		t.Fatalf("link failure output = % x, want UTF-8 %q without a BOM", out, want)
+	}
+}
+
 func writeWindowsFixtureFile(t *testing.T, path string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte("fixture"), 0o644); err != nil {

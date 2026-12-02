@@ -301,7 +301,13 @@ if ($env:SANDRUN_SYNC_LINK_LIST) {
       if (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Force }
       New-Item -ItemType SymbolicLink -Path $t -Value $parts[1] | Out-Null
     } catch {
-      [Console]::Out.WriteLine('SANDRUN-LINK-FAILED ' + $parts[0])
+      # Write UTF-8 bytes without a BOM to the raw stdout stream. Console.Out
+      # encodes with the console code page, which turns non-ASCII paths into
+      # replacement characters that the host cannot match to a link.
+      $b = (New-Object System.Text.UTF8Encoding($false)).GetBytes('SANDRUN-LINK-FAILED ' + $parts[0] + [char]10)
+      $o = [Console]::OpenStandardOutput()
+      $o.Write($b, 0, $b.Length)
+      $o.Flush()
     }
   }
 }
