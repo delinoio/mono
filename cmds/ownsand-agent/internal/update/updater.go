@@ -101,11 +101,28 @@ func (i ExecutableInstaller) Install(artifactPath string) error {
 		return nil
 	}
 	old := i.Path + ".old"
-	os.Remove(old)
-	if err := rename(i.Path, old); err != nil {
-		// Path was not moved and still holds the previous executable.
-		removeStaging(next)
-		return err
+	// A failed install whose restore also failed leaves Path missing and the
+	// previous bytes at old. A later install must keep old, because it is the
+	// only copy of the previous executable, and it has no executable to move.
+	// It publishes the staged executable straight to Path.
+	retainedOld := false
+	if _, err := os.Lstat(i.Path); err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			// Nothing was moved, so old and Path stay as they were.
+			removeStaging(next)
+			return err
+		}
+		if _, oldErr := os.Lstat(old); oldErr == nil {
+			retainedOld = true
+		}
+	}
+	if !retainedOld {
+		os.Remove(old)
+		if err := rename(i.Path, old); err != nil {
+			// Path was not moved and still holds the previous executable.
+			removeStaging(next)
+			return err
+		}
 	}
 	if err := rename(next, i.Path); err != nil {
 		// Path is missing now and the previous bytes are at old. Put them back.
