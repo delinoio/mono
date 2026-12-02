@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/Microsoft/go-winio/vhd"
@@ -30,7 +31,14 @@ const (
 
 	driveLetterMutexName   = `Global\Delino.OwnSand.ImageBuild.DriveLetters`
 	driveLetterMutexWaitMS = 50
+
+	// defaultDiskpartShutdownInterval is how long the drive-letter mutex stays
+	// held after the DiskPart process returns.
+	defaultDiskpartShutdownInterval = 15 * time.Second
 )
+
+// diskpartShutdownInterval is a variable only so tests can shorten it.
+var diskpartShutdownInterval = defaultDiskpartShutdownInterval
 
 // attachedDisk is the new image VHDX attached to the host with two drive
 // letters: System (the EFI system partition) and Windows.
@@ -195,7 +203,13 @@ func (d *attachedDisk) partitionWith(ctx context.Context, scratch, mutexName str
 			return err
 		}
 		defer os.Remove(script)
-		if out, err := run(ctx, "diskpart.exe", "/s", script); err != nil {
+		out, err := run(ctx, "diskpart.exe", "/s", script)
+		// DiskPart's virtual disk service can keep running after the process
+		// returns, so the next build must not start DiskPart or read the mask
+		// until it has shut down. The wait ignores ctx on purpose: it keeps the
+		// mutex held for the full interval, also after an error or cancellation.
+		time.Sleep(diskpartShutdownInterval)
+		if err != nil {
 			return fmt.Errorf("imagebuild: partition the image disk: %w: %s", err, out)
 		}
 		return nil
