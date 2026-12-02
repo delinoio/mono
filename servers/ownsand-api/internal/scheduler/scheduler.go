@@ -135,6 +135,10 @@ func Evaluate(req Request, d Device, now time.Time) (Outcome, string) {
 	if req.GuestOS == ownsandv1.GuestOs_GUEST_OS_WINDOWS && req.NetworkMode == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
 		return Permanent, "Windows guests require NONE networking"
 	}
+	// Hyper-V prepares a Linux guest disk as a fixed VHD, which is limited.
+	if d.HostOS == ownsandv1.HostOs_HOST_OS_WINDOWS && req.GuestOS == ownsandv1.GuestOs_GUEST_OS_LINUX && req.DiskGiB > validate.MaxHyperVLinuxDiskGiB {
+		return Permanent, "the request needs more disk than a Hyper-V Linux guest supports"
+	}
 	if req.HostOS != ownsandv1.HostOs_HOST_OS_UNSPECIFIED && d.HostOS != req.HostOS {
 		return Permanent, "host OS does not match"
 	}

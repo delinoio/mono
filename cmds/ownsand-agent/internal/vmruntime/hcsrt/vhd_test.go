@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/delinoio/mono/go/ownsand/validate"
 )
 
 func TestVHDGeometry(t *testing.T) {
@@ -168,5 +170,18 @@ func TestMakeFixedVHDLinuxBaseCapacity(t *testing.T) {
 		if got, err := parseVHDFooter(footer[:]); err != nil || got != want {
 			t.Fatalf("footer size = %d, %v, want %d bytes", got, err, want)
 		}
+	}
+}
+
+func TestCheckFixedVHDDiskGiB(t *testing.T) {
+	t.Parallel()
+	if vhdMaxSize>>30 != validate.MaxHyperVLinuxDiskGiB {
+		t.Fatalf("vhdMaxSize is %d GiB, scheduler limit is %d GiB", vhdMaxSize>>30, validate.MaxHyperVLinuxDiskGiB)
+	}
+	if err := checkFixedVHDDiskGiB(2040); err != nil {
+		t.Fatalf("2040 GiB rejected: %v", err)
+	}
+	if err := checkFixedVHDDiskGiB(2041); err == nil {
+		t.Fatal("2041 GiB accepted")
 	}
 }

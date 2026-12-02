@@ -24,6 +24,17 @@ const vhdFooterSize = 512
 // vhdMaxSize is the largest fixed VHD that Hyper-V attaches (2040 GiB).
 const vhdMaxSize = 2040 << 30
 
+// checkFixedVHDDiskGiB rejects a Linux disk size that the fixed VHD cannot
+// hold. It runs before any disk is copied or grown, so that a rejected spec
+// allocates nothing. The scheduler skips Windows hosts above the same limit
+// (validate.MaxHyperVLinuxDiskGiB, pinned to vhdMaxSize by a test).
+func checkFixedVHDDiskGiB(diskGiB int64) error {
+	if diskGiB > vhdMaxSize>>30 {
+		return fmt.Errorf("hcsrt: disk size %d GiB exceeds the fixed VHD limit of %d GiB", diskGiB, int64(vhdMaxSize>>30))
+	}
+	return nil
+}
+
 // vhdAlign is the alignment of the disk size; Hyper-V needs a multiple of
 // the 512-byte sector, and 1 MiB keeps the guest partitioning tools happy.
 const vhdAlign = 1 << 20
