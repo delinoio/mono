@@ -359,6 +359,56 @@ func TestRunnerProfileRejectsWindowsBaseImage(t *testing.T) {
 	}
 }
 
+func TestRunnerProfileRejectsWindowsTemplate(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	ctx := t.Context()
+	admin := w.env.User(w.org.Admin).Profile
+	orgID := w.org.ID
+	ownsandOrg, windowsTemplateID, linuxTemplateID := api.NewID(), api.NewID(), api.NewID()
+	key := ownsandKey('a')
+	w.fake.AddOrg(ownsandOrg, key)
+	w.fake.SetTemplate(ownsandOrg, windowsTemplateID, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
+	w.fake.SetTemplate(ownsandOrg, linuxTemplateID, ownsandv1.GuestOs_GUEST_OS_LINUX)
+	if _, err := w.setLink(w.org.Admin, ownsandOrg, key); err != nil {
+		t.Fatal(err)
+	}
+
+	linux := linuxDevProfile()
+	linux.Source = &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: linuxTemplateID}
+	windows := proto.CloneOf(linux)
+	windows.GuestOs = sandrunv1.GuestOs_GUEST_OS_WINDOWS
+	windows.Source = &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: windowsTemplateID}
+	windows.WorkspacePath = `C:\work`
+
+	assertRejected := func(err error) {
+		t.Helper()
+		wantTemplateError(t, err, connect.CodeInvalidArgument,
+			"invalid source.ownsand_template_id: OwnSand Windows guests require NONE networking. SandRun requires OUTBOUND. Select a Linux or macOS template and a matching guest_os.")
+	}
+	_, err := admin.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: orgID, Profile: windows}))
+	assertRejected(err)
+	created, err := admin.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: orgID, Profile: linux}))
+	if err != nil {
+		t.Fatalf("create Linux template profile with the same name: %v", err)
+	}
+	before := created.Msg.GetProfile()
+	id := before.GetRunnerProfileId()
+	_, err = admin.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
+		OrganizationId: orgID, RunnerProfileId: id, Profile: windows,
+		UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"guest_os", "ownsand_template_id", "workspace_path"}},
+	}))
+	assertRejected(err)
+	stored, err := admin.GetRunnerProfile(ctx, connect.NewRequest(&sandrunv1.GetRunnerProfileRequest{OrganizationId: orgID, RunnerProfileId: id}))
+	if err != nil || !proto.Equal(stored.Msg.GetProfile(), before) {
+		t.Fatalf("profile after rejected update: %v (%v), want %v", stored, err, before)
+	}
+	if countAudit(t, w.env, orgID, sandrunv1.AuditAction_AUDIT_ACTION_RUNNER_PROFILE_CREATED) != 1 ||
+		countAudit(t, w.env, orgID, sandrunv1.AuditAction_AUDIT_ACTION_RUNNER_PROFILE_UPDATED) != 0 {
+		t.Fatal("rejected saves must not record audit events")
+	}
+}
+
 func TestRunnerProfileWindowsWorkspacePath(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
