@@ -177,8 +177,14 @@ func (b *BuildVM) Close() { b.closeOnce.Do(b.close) }
 
 func (b *BuildVM) close() {
 	close(b.stop)
-	b.stopWatch()
-	<-b.watchDone
+	// StartBuildVM always sets the watcher; test fixtures may build a BuildVM
+	// without one.
+	if b.stopWatch != nil {
+		b.stopWatch()
+	}
+	if b.watchDone != nil {
+		<-b.watchDone
+	}
 	if !b.sys.exitConfirmed() {
 		_ = b.sys.terminate()
 		ctx, cancel := context.WithTimeout(context.Background(), stopSystemTimeout)
