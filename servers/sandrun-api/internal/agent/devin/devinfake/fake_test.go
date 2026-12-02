@@ -148,7 +148,7 @@ func checkQueuePage(t *testing.T, fake *Fake, cursor, wantID, wantCursor string,
 func TestCloseRejectsLateWatch(t *testing.T) {
 	t.Parallel()
 
-	fake := &Fake{Token: "token", streams: make(map[int]chan string)}
+	fake := &Fake{Token: "token", streams: make(map[int]*stream)}
 	accepted := make(chan struct{})
 	proceed := make(chan struct{})
 	release := sync.OnceFunc(func() { close(proceed) })
@@ -273,4 +273,72 @@ func (l *closeSignalListener) Close() error {
 	err := l.Listener.Close()
 	l.signal()
 	return err
+}
+
+func TestEndStreamsUnblocksGatedWatch(t *testing.T) {
+	t.Parallel()
+
+	fake := New(t, "token", "outpost")
+	ready := make(chan struct{}) // Never released: only EndStreams may unblock the handler.
+	fake.GateNextWatch(ready)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, fake.Server.URL+"/opbeta/outposts/devins?watch=true", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer token")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if fake.Streams() != 1 {
+		t.Fatalf("Streams() = %d, want 1", fake.Streams())
+	}
+
+	fake.EndStreams()
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := io.ReadAll(resp.Body)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("read watch body: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("gated watch stayed open after EndStreams")
+	}
+}
+
+func TestGatedWatchReleaseStillStreamsFirstEvent(t *testing.T) {
+	t.Parallel()
+
+	fake := New(t, "token", "outpost")
+	ready := make(chan struct{})
+	fake.GateNextWatch(ready)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, fake.Server.URL+"/opbeta/outposts/devins?watch=true", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer token")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	fake.AddSession("ses-1", true)
+	close(ready)
+
+	buf := make([]byte, 5)
+	if _, err := io.ReadFull(resp.Body, buf); err != nil {
+		t.Fatalf("read first event: %v", err)
+	}
+	if string(buf) != "data:" {
+		t.Fatalf("first bytes = %q, want data event", buf)
+	}
 }

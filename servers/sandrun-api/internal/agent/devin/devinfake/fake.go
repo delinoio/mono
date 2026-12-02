@@ -33,7 +33,7 @@ type Fake struct {
 	closing         bool
 	entries         map[string]*entry
 	order           []string
-	streams         map[int]chan string
+	streams         map[int]*stream
 	nextWatchReady  <-chan struct{}
 	nextID          int
 	listTimes       []time.Time
@@ -48,6 +48,13 @@ type Fake struct {
 	releaseAttempts map[string]int
 	releases        map[string]int
 	messages        map[string][]string
+}
+
+// stream is one open watch: ch carries its events, and stop is closed when
+// the fake ends the watch, so a handler that waits at a gate can return.
+type stream struct {
+	ch   chan string
+	stop chan struct{}
 }
 
 type entry struct {
@@ -71,7 +78,7 @@ func (e *entry) object(outpost string) map[string]any {
 
 // New starts a fake with one outpost and one API token.
 func New(t testing.TB, token, outpostName string) *Fake {
-	f := &Fake{Token: token, OutpostID: "outpost_env-0001", OutpostName: outpostName, entries: map[string]*entry{}, streams: map[int]chan string{},
+	f := &Fake{Token: token, OutpostID: "outpost_env-0001", OutpostName: outpostName, entries: map[string]*entry{}, streams: map[int]*stream{},
 		claims: map[string]int{}, releaseAttempts: map[string]int{}, releases: map[string]int{}, messages: map[string][]string{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.close)
@@ -251,11 +258,12 @@ func (f *Fake) watch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
 		return
 	}
-	ch := make(chan string, 64)
+	st := &stream{ch: make(chan string, 64), stop: make(chan struct{})}
+	ch := st.ch
 	f.watchCursors = append(f.watchCursors, r.URL.Query().Get("cursor"))
 	id := f.nextID
 	f.nextID++
-	f.streams[id] = ch
+	f.streams[id] = st
 	ready := f.nextWatchReady
 	f.nextWatchReady = nil
 	f.mu.Unlock()
@@ -273,6 +281,8 @@ func (f *Fake) watch(w http.ResponseWriter, r *http.Request) {
 	if ready != nil {
 		select {
 		case <-ready:
+		case <-st.stop:
+			return
 		case <-r.Context().Done():
 			return
 		}
@@ -304,9 +314,9 @@ func (f *Fake) broadcastLocked(typ string, e *entry) {
 	f.nextID++
 	b, _ := json.Marshal(map[string]any{"type": typ, "object": e.object(f.OutpostID), "cursor": fmt.Sprintf("ev-%d", f.nextID)})
 	msg := fmt.Sprintf("data: %s\n\n", b)
-	for _, ch := range f.streams {
+	for _, st := range f.streams {
 		select {
-		case ch <- msg:
+		case st.ch <- msg:
 		default:
 		}
 	}
@@ -411,8 +421,9 @@ func (f *Fake) EndStreams() {
 }
 
 func (f *Fake) endStreamsLocked() {
-	for id, ch := range f.streams {
-		close(ch)
+	for id, st := range f.streams {
+		close(st.ch)
+		close(st.stop)
 		delete(f.streams, id)
 	}
 }
