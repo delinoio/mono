@@ -417,3 +417,100 @@ func TestRemoveFileOtherErrorReturnsImmediately(t *testing.T) {
 		t.Fatal("the error must be neither transient nor not-exist")
 	}
 }
+
+// transientAfter returns an op that fails with a transient error and records
+// the elapsed fake time of each call.
+func transientAfter(start time.Time, calls *[]time.Duration, succeedOn int) func() error {
+	return func() error {
+		*calls = append(*calls, time.Since(start))
+		if succeedOn > 0 && len(*calls) >= succeedOn {
+			return nil
+		}
+		return windows.ERROR_SHARING_VIOLATION
+	}
+}
+
+func TestRetryTransientStopsAtDeadline(t *testing.T) {
+	tests := []struct {
+		name      string
+		firstCall time.Duration // elapsed time when the first attempt fails
+		wantCalls int
+	}{
+		{"error 5ms before deadline retries no further", replaceRetryTimeout - 5*time.Millisecond, 1},
+		{"error 10ms before deadline starts no call at deadline", replaceRetryTimeout - replaceRetryInterval, 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				calls := 0
+				err := retryTransient(replaceRetryTimeout, time.Sleep, func() error {
+					calls++
+					if calls == 1 {
+						time.Sleep(tc.firstCall)
+					}
+					return windows.ERROR_SHARING_VIOLATION
+				})
+				if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+					t.Fatalf("want the last transient error, got %v", err)
+				}
+				if calls != tc.wantCalls {
+					t.Fatalf("want %d calls, got %d", tc.wantCalls, calls)
+				}
+				if got := time.Since(start); got > replaceRetryTimeout {
+					t.Fatalf("returned after the deadline: %v", got)
+				}
+			})
+		})
+	}
+}
+
+func TestRetryTransientCapsWaitAtRemainingBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var pauses []time.Duration
+		sleep := func(d time.Duration) {
+			pauses = append(pauses, d)
+			time.Sleep(d)
+		}
+		err := retryTransient(25*time.Millisecond, sleep, func() error {
+			return windows.ERROR_ACCESS_DENIED
+		})
+		if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			t.Fatalf("want access denied, got %v", err)
+		}
+		want := []time.Duration{10 * time.Millisecond, 10 * time.Millisecond, 5 * time.Millisecond}
+		if len(pauses) != len(want) {
+			t.Fatalf("pauses %v, want %v", pauses, want)
+		}
+		for i := range want {
+			if pauses[i] != want[i] {
+				t.Fatalf("pauses %v, want %v", pauses, want)
+			}
+		}
+	})
+}
+
+func TestRetryTransientRetriesWithTimeLeft(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls []time.Duration
+		err := retryTransient(replaceRetryTimeout, time.Sleep, transientAfter(time.Now(), &calls, 3))
+		if err != nil {
+			t.Fatalf("want success, got %v", err)
+		}
+		if len(calls) != 3 {
+			t.Fatalf("want 3 calls, got %v", calls)
+		}
+	})
+}
+
+func TestRetryTransientNonTransientErrorReturnsAtOnce(t *testing.T) {
+	want := errors.New("other")
+	calls := 0
+	err := retryTransient(time.Hour, func(time.Duration) { t.Error("must not pause") }, func() error {
+		calls++
+		return want
+	})
+	if err != want || calls != 1 {
+		t.Fatalf("got %v after %d calls", err, calls)
+	}
+}
