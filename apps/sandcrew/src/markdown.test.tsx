@@ -1,7 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, describe, expect, test } from "@rstest/core";
 import { cleanup, render } from "@testing-library/react";
+import { I18nProvider } from "./i18n.ts";
 import { Markdown } from "./markdown.tsx";
+
+// A non-English test catalog, so the test does not depend on generated
+// translations.
+const koreanCatalog = {
+  "chat.footnotes.label": "각주 목록",
+  "chat.footnotes.backToReference": "참조 {reference}(으)로 돌아가기",
+  "chat.footnotes.backToRepeatReference":
+    "참조 {reference}, {occurrence}번째 위치로 돌아가기",
+};
+const FOOTNOTE_TEXT =
+  "First[^note] again[^note] other[^two].\n\n[^note]: First note.\n[^two]: Second note.";
 
 afterEach(() => {
   cleanup();
@@ -100,5 +112,44 @@ describe("Markdown", () => {
     expect(links[1]?.hasAttribute("href")).toBe(false);
     expect(links[2]?.hasAttribute("href")).toBe(false);
     expect(container.querySelector("img")?.hasAttribute("src")).toBe(false);
+  });
+
+  test("localizes footnote labels in the selected language", () => {
+    const { container } = render(
+      <I18nProvider initial={{ lang: "ko", messages: koreanCatalog }}>
+        <Markdown text={FOOTNOTE_TEXT} />
+      </I18nProvider>,
+    );
+    expect(container.querySelector(".footnotes h3")?.textContent).toBe(
+      "각주 목록",
+    );
+    const returns = [...container.querySelectorAll("a[data-footnote-backref]")];
+    expect(returns.map((link) => link.getAttribute("aria-label"))).toEqual([
+      "참조 1(으)로 돌아가기",
+      "참조 1, 2번째 위치로 돌아가기",
+      "참조 2(으)로 돌아가기",
+    ]);
+    // Authored Markdown and same-message anchors stay intact.
+    const reference = container.querySelector("a[data-footnote-ref]");
+    expect(reference?.getAttribute("href")).toBe(
+      `#${container.querySelector(".footnotes li")?.id}`,
+    );
+    expect(returns[0]?.getAttribute("href")).toBe(`#${reference?.id}`);
+  });
+
+  test("keeps English footnote labels without a selected language", () => {
+    const { container } = render(<Markdown text={FOOTNOTE_TEXT} />);
+    expect(container.querySelector(".footnotes h3")?.textContent).toBe(
+      "Footnotes",
+    );
+    expect(
+      [...container.querySelectorAll("a[data-footnote-backref]")].map((link) =>
+        link.getAttribute("aria-label"),
+      ),
+    ).toEqual([
+      "Back to reference 1",
+      "Back to reference 1, occurrence 2",
+      "Back to reference 2",
+    ]);
   });
 });
