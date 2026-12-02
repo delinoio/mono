@@ -626,6 +626,7 @@ test(
       debConfig({ files: { [platformFile]: "platform.txt" } }),
     );
     const clear = debConfig({ files: null });
+    const bundleClear = JSON.stringify({ bundle: null });
     const custom = debConfig({
       files: {
         [customFile]: "custom.txt",
@@ -634,9 +635,12 @@ test(
     });
 
     for (const command of ["build", "bundle"]) {
-      for (const [callerPatches, deletedFiles] of [
+      for (const [callerPatches, deletedFiles, clearsDepends] of [
         [[clear], { [baseFile]: null, [platformFile]: null }],
         [[clear, custom], {}],
+        // A top-level bundle reset also clears the base Debian dependencies.
+        [[bundleClear], { [baseFile]: null, [platformFile]: null }, true],
+        [[bundleClear, custom], {}],
       ]) {
         const args = [
           ...debianArgs(command),
@@ -651,6 +655,7 @@ test(
         assert.match(files[licenseFile], /delidev-cef-.*\/LICENSE\.txt$/);
         assert.match(files[creditsFile], /delidev-cef-.*\/CREDITS\.html$/);
         assert.deepEqual(patch.bundle.linux.deb, {
+          ...(clearsDepends ? { depends: null } : {}),
           files: {
             ...deletedFiles,
             [licenseFile]: files[licenseFile],
@@ -710,11 +715,12 @@ test(
     const platformConfig = mergeFixtureConfig(base, platform, true);
 
     for (const command of ["build", "bundle"]) {
-      for (const [linuxPatch, expectedRpm] of [
-        [{ deb: null }, rpm],
-        [null, undefined],
+      for (const [topPatch, expectedRpm] of [
+        [{ bundle: { linux: { deb: null } } }, rpm],
+        [{ bundle: { linux: null } }, undefined],
+        [{ bundle: null }, undefined],
       ]) {
-        const clear = JSON.stringify({ bundle: { linux: linuxPatch } });
+        const clear = JSON.stringify(topPatch);
         const result = run(...debianArgs(command), "--config", clear);
         assert.equal(result.cli, "patched");
         const overrides = result.args.reduce(
