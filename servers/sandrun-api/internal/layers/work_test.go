@@ -1692,6 +1692,87 @@ func TestDeleteSandboxNow(t *testing.T) {
 	}
 }
 
+// TestDeleteSandboxKeepsCleanupAfterIntermediaryUnauthenticated verifies that
+// a plain HTTP 401 from an intermediary, which the Connect client reports as
+// unauthenticated, keeps the sandbox deletion pending and keeps the link
+// ACTIVE, while an OwnSand wire rejection ends the cleanup through idle_ttl.
+func TestDeleteSandboxKeepsCleanupAfterIntermediaryUnauthenticated(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		deleteError  error
+		wantPending  bool
+		wantActive   int
+		wantLinkInfo sandrunv1.OwnSandLinkState
+	}{
+		{
+			name:         "intermediary unauthenticated",
+			deleteError:  connect.NewError(connect.CodeUnauthenticated, errors.New("proxy authentication required")),
+			wantPending:  true,
+			wantLinkInfo: sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE,
+		},
+		{
+			name:         "wire unauthenticated",
+			deleteError:  connect.NewWireError(connect.CodeUnauthenticated, errors.New("OwnSand key revoked")),
+			wantActive:   1, // The sandbox ends when its idle TTL expires.
+			wantLinkInfo: sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_INVALID,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorkWorld(t, devsession.Timing{})
+			ctx := t.Context()
+			member := w.env.User(w.org.Member)
+			profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
+			session := w.createSession(t, member, profileID)
+			session = w.waitState(t, session.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+			runnerID := session.GetRunnerId()
+			linkState := func() sandrunv1.OwnSandLinkState {
+				got, err := member.OwnSandLink.GetOwnSandLink(ctx, connect.NewRequest(&sandrunv1.GetOwnSandLinkRequest{OrganizationId: w.org.ID}))
+				if err != nil || got.Msg.GetLink() == nil {
+					t.Fatalf("read the link: %v %v", got, err)
+				}
+				return got.Msg.GetLink().GetState()
+			}
+
+			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.DeleteError = tc.deleteError })
+			if _, err := member.DevSession.DeleteDevSession(ctx, connect.NewRequest(&sandrunv1.DeleteDevSessionRequest{
+				OrganizationId: w.org.ID, DevSessionId: session.GetDevSessionId(),
+			})); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.wantPending {
+				eventually(t, "the runner ends after the wire rejection", func() bool {
+					return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+				})
+				if got := w.fake.Active(w.osOrg); got != tc.wantActive {
+					t.Fatalf("active sandboxes = %d, want %d", got, tc.wantActive)
+				}
+				if got := linkState(); got != tc.wantLinkInfo {
+					t.Fatalf("link state = %s, want %s", got, tc.wantLinkInfo)
+				}
+				return
+			}
+
+			// The driver keeps retrying while the intermediary answers 401.
+			eventually(t, "repeated DeleteSandbox attempts", func() bool { return w.fake.Calls("DeleteSandbox") >= 3 })
+			stays(t, "the runner stays DELETING with its sandbox and key", func() bool {
+				return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETING &&
+					w.fake.Active(w.osOrg) == 1 && linkState() == tc.wantLinkInfo
+			})
+			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.DeleteError = nil })
+			eventually(t, "the retry deletes the sandbox", func() bool {
+				return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+			})
+			if got := w.fake.Active(w.osOrg); got != 0 {
+				t.Fatalf("active sandboxes after the retry = %d, want 0", got)
+			}
+			if got := linkState(); got != tc.wantLinkInfo {
+				t.Fatalf("link state after the retry = %s, want %s", got, tc.wantLinkInfo)
+			}
+		})
+	}
+}
+
 func TestDeleteSandboxAttemptTimeout(t *testing.T) {
 	t.Parallel()
 	timing := testenv.FastWorkTiming()
@@ -2297,7 +2378,7 @@ func TestTerminalSandboxCleanupBeforeTeardown(t *testing.T) {
 		{name: "unlink"},
 		{name: "delete organization", delete: true},
 	} {
-		for _, scenario := range []string{"retry", "already removed", "key rejected", "failed mark update"} {
+		for _, scenario := range []string{"retry", "already removed", "key rejected", "intermediary rejected", "failed mark update"} {
 			t.Run(teardown.name+"/"+scenario, func(t *testing.T) {
 				w := newWorkWorld(t, devsession.Timing{})
 				ctx := context.Background()
@@ -2377,6 +2458,18 @@ func TestTerminalSandboxCleanupBeforeTeardown(t *testing.T) {
 				case "key rejected":
 					setDeleteError(connect.NewWireError(connect.CodeUnauthenticated, errors.New("OwnSand key revoked")))
 					wantActive = 1 // The sandbox ends when its idle TTL expires.
+				case "intermediary rejected":
+					// A plain HTTP 401 is not an OwnSand answer: teardown fails,
+					// keeps the cleanup mark and the key, and a retry deletes.
+					setDeleteError(connect.NewError(connect.CodeUnauthenticated, errors.New("proxy authentication required")))
+					if err := remove(); err == nil {
+						t.Fatal("teardown succeeded although an intermediary rejected the sandbox deletion")
+					}
+					assertRetained()
+					if got := w.fake.Active(w.osOrg); got != 1 {
+						t.Fatalf("active sandboxes after the intermediary 401 = %d, want 1", got)
+					}
+					setDeleteError(nil)
 				case "failed mark update":
 					if _, err := pool.Exec(ctx, `CREATE FUNCTION refuse_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$
 						BEGIN RAISE EXCEPTION 'cannot clear cleanup mark'; END; $$;

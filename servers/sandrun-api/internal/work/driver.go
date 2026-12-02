@@ -803,13 +803,16 @@ func (e *Engine) removeSandbox(ctx context.Context, client ownsandclient.Client,
 		}
 	}
 	if err := e.deleteSandboxAttempt(ctx, client, id); err != nil {
-		switch code := connect.CodeOf(err); code {
-		case connect.CodeNotFound:
+		switch {
+		case isCode(err, connect.CodeNotFound):
 			return true
-		case connect.CodeUnauthenticated:
+		case rejected(err, connect.CodeUnauthenticated):
+			// Only a wire error proves that OwnSand rejected the key. An
+			// intermediary's HTTP 401 reads as the same code, so it takes
+			// the retry branch below and keeps the deletion pending.
 			e.svc.Logger.WarnContext(ctx, "runner_sandbox_delete_skipped", slog.String("runner_id", r.ID),
 				slog.String("organization_id", r.OrganizationID), slog.String("sandbox_id", id),
-				slog.String("code", code.String()), slog.String("cleanup", "idle_ttl"))
+				slog.String("code", connect.CodeUnauthenticated.String()), slog.String("cleanup", "idle_ttl"))
 		default:
 			e.svc.Logger.WarnContext(ctx, "runner_sandbox_delete_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
 			return false
@@ -896,9 +899,9 @@ func (e *Engine) resolveCreate(ctx context.Context, client ownsandclient.Client,
 		rejected(err, connect.CodeNotFound), rejected(err, connect.CodePermissionDenied):
 		// OwnSand answered: the key created nothing.
 		return "", true
-	case isCode(err, connect.CodeUnauthenticated):
+	case rejected(err, connect.CodeUnauthenticated):
 		// A key that OwnSand no longer accepts cannot reach the sandbox; its
-		// idle_ttl ends it.
+		// idle_ttl ends it. An intermediary's HTTP 401 is not that answer.
 		return "", true
 	}
 	return "", false
@@ -1116,7 +1119,7 @@ func (e *Engine) cleanUpEnded(ctx context.Context, runnerID, orgID string) error
 		if err := api.CheckTeardown(ctx); err != nil {
 			return err
 		}
-		if err := confirmSandboxDelete(ctx, client, r.SandboxID); err != nil && !isCode(err, connect.CodeNotFound) && !isCode(err, connect.CodeUnauthenticated) {
+		if err := confirmSandboxDelete(ctx, client, r.SandboxID); err != nil && !isCode(err, connect.CodeNotFound) && !rejected(err, connect.CodeUnauthenticated) {
 			return fmt.Errorf("delete sandbox: %w", err)
 		}
 	}

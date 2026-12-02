@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -500,4 +501,49 @@ func newDeleteSandboxFixture(t *testing.T, handler http.Handler) ownsandclient.C
 		t.Fatal(err)
 	}
 	return client
+}
+
+// listDevicesErrorClient fails ListDevices with err and every other call too.
+type listDevicesErrorClient struct {
+	ownsandclient.Client
+	err error
+}
+
+func (c listDevicesErrorClient) ListDevices(context.Context) ([]*ownsandv1.Device, error) {
+	return nil, c.err
+}
+
+// TestInstrumentedInvalidatesOnlyOnWireUnauthenticated verifies that an
+// intermediary's plain HTTP 401, which the Connect client reports as
+// unauthenticated, does not mark a valid key INVALID.
+func TestInstrumentedInvalidatesOnlyOnWireUnauthenticated(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name             string
+		err              error
+		wantInvalidation int
+	}{
+		{name: "wire unauthenticated", err: connect.NewWireError(connect.CodeUnauthenticated, errors.New("invalid API key")), wantInvalidation: 1},
+		{name: "intermediary unauthenticated", err: connect.NewError(connect.CodeUnauthenticated, errors.New("proxy authentication required"))},
+		{name: "wire unavailable", err: connect.NewWireError(connect.CodeUnavailable, errors.New("device busy"))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, err := metrics.New(sdkmetric.NewMeterProvider(sdkmetric.WithReader(sdkmetric.NewManualReader())))
+			if err != nil {
+				t.Fatal(err)
+			}
+			invalidations := 0
+			c := &ownsandclient.Instrumented{
+				Inner: listDevicesErrorClient{err: tc.err}, Metrics: m, Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+				OrganizationID: "sandrun-org", OnUnauthenticated: func() { invalidations++ },
+			}
+			if _, err := c.ListDevices(t.Context()); connect.CodeOf(err) != connect.CodeOf(tc.err) {
+				t.Fatalf("ListDevices error = %v, want code %s", err, connect.CodeOf(tc.err))
+			}
+			if invalidations != tc.wantInvalidation {
+				t.Fatalf("invalidations = %d, want %d", invalidations, tc.wantInvalidation)
+			}
+		})
+	}
 }
