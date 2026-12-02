@@ -136,26 +136,38 @@ func ContentBlock(raw json.RawMessage) (*sandcrewv1.ContentBlock, error) {
 	if !present(raw) {
 		return nil, errors.New("content block missing")
 	}
-	var block struct {
-		Type        string  `json:"type"`
-		Text        *string `json:"text"`
-		URI         string  `json:"uri"`
-		Name        string  `json:"name"`
-		Title       string  `json:"title"`
-		Description string  `json:"description"`
-		MimeType    string  `json:"mimeType"`
-		Size        *int64  `json:"size"`
+	// Decode only the discriminator first: a block type of a later ACP
+	// version may reuse a known field name with a different JSON type.
+	var head struct {
+		Type string `json:"type"`
 	}
-	if err := json.Unmarshal(raw, &block); err != nil {
+	if err := json.Unmarshal(raw, &head); err != nil {
 		return nil, fmt.Errorf("content block: %w", err)
 	}
-	switch block.Type {
+	switch head.Type {
 	case "text":
+		var block struct {
+			Text *string `json:"text"`
+		}
+		if err := json.Unmarshal(raw, &block); err != nil {
+			return nil, fmt.Errorf("content block: %w", err)
+		}
 		if block.Text == nil {
 			return nil, errors.New("text content block without text")
 		}
 		return &sandcrewv1.ContentBlock{Block: &sandcrewv1.ContentBlock_Text{Text: *block.Text}}, nil
 	case "resource_link":
+		var block struct {
+			URI         string `json:"uri"`
+			Name        string `json:"name"`
+			Title       string `json:"title"`
+			Description string `json:"description"`
+			MimeType    string `json:"mimeType"`
+			Size        *int64 `json:"size"`
+		}
+		if err := json.Unmarshal(raw, &block); err != nil {
+			return nil, fmt.Errorf("content block: %w", err)
+		}
 		return &sandcrewv1.ContentBlock{Block: &sandcrewv1.ContentBlock_ResourceLink{ResourceLink: &sandcrewv1.ResourceLink{
 			Uri:         block.URI,
 			Name:        block.Name,
@@ -295,31 +307,48 @@ func toolCallContents(raw json.RawMessage) ([]*sandcrewv1.ToolCallContent, error
 	}
 	out := make([]*sandcrewv1.ToolCallContent, 0, len(items))
 	for _, item := range items {
-		var content struct {
-			Type       string          `json:"type"`
-			Content    json.RawMessage `json:"content"`
-			Path       string          `json:"path"`
-			OldText    *string         `json:"oldText"`
-			NewText    string          `json:"newText"`
-			TerminalID string          `json:"terminalId"`
+		// Decode only the discriminator first so an unknown type that
+		// reuses a known field name with another JSON type stays intact.
+		var head struct {
+			Type string `json:"type"`
 		}
-		if err := json.Unmarshal(item, &content); err != nil {
+		if err := json.Unmarshal(item, &head); err != nil {
 			return nil, fmt.Errorf("normalize: tool call content: %w", err)
 		}
-		switch content.Type {
+		switch head.Type {
 		case "content":
+			var content struct {
+				Content json.RawMessage `json:"content"`
+			}
+			if err := json.Unmarshal(item, &content); err != nil {
+				return nil, fmt.Errorf("normalize: tool call content: %w", err)
+			}
 			block, err := ContentBlock(content.Content)
 			if err != nil {
 				return nil, fmt.Errorf("normalize: tool call content: %w", err)
 			}
 			out = append(out, &sandcrewv1.ToolCallContent{Content: &sandcrewv1.ToolCallContent_Block{Block: block}})
 		case "diff":
+			var content struct {
+				Path    string  `json:"path"`
+				OldText *string `json:"oldText"`
+				NewText string  `json:"newText"`
+			}
+			if err := json.Unmarshal(item, &content); err != nil {
+				return nil, fmt.Errorf("normalize: tool call content: %w", err)
+			}
 			out = append(out, &sandcrewv1.ToolCallContent{Content: &sandcrewv1.ToolCallContent_Diff{Diff: &sandcrewv1.Diff{
 				Path:    content.Path,
 				OldText: content.OldText,
 				NewText: content.NewText,
 			}}})
 		case "terminal":
+			var content struct {
+				TerminalID string `json:"terminalId"`
+			}
+			if err := json.Unmarshal(item, &content); err != nil {
+				return nil, fmt.Errorf("normalize: tool call content: %w", err)
+			}
 			out = append(out, &sandcrewv1.ToolCallContent{Content: &sandcrewv1.ToolCallContent_Terminal{Terminal: &sandcrewv1.Terminal{TerminalId: content.TerminalID}}})
 		default:
 			// A content type of a later ACP version keeps its JSON as an
