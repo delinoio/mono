@@ -240,3 +240,90 @@ func requireStateLockMode(t *testing.T, path string, want os.FileMode) os.FileIn
 	}
 	return info
 }
+
+// TestPrivateStateDirsUnderRestrictiveUmask starts the helper under umask 0200
+// with a missing state root and with an existing private root, and checks the
+// modes of everything the helper creates. The subprocess isolates the
+// process-wide umask from the other tests.
+func TestPrivateStateDirsUnderRestrictiveUmask(t *testing.T) {
+	t.Parallel()
+	const childEnv = "OWNSAND_PRIVATE_DIRS_UMASK_TEST_DIR"
+	root := os.Getenv(childEnv)
+	if root == "" {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestPrivateStateDirsUnderRestrictiveUmask$", "-test.v")
+		cmd.Env = append(os.Environ(), childEnv+"="+t.TempDir())
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("restrictive umask subprocess: %v\n%s", err, output)
+		}
+		t.Logf("%s", output)
+		return
+	}
+
+	defer unix.Umask(unix.Umask(0o200))
+	requireDirMode := func(t *testing.T, path string, want os.FileMode) {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Fatalf("%s mode = %04o, want %04o", filepath.Base(path), got, want)
+		}
+	}
+	check := func(t *testing.T, state string) {
+		t.Helper()
+		srv, err := New(Config{StateDir: state})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer srv.Close()
+		requireDirMode(t, state, 0o700)
+		requireDirMode(t, filepath.Join(state, "reads"), 0o700)
+		requireStateLockMode(t, filepath.Join(state, stateLockName), 0o600)
+		// A second helper on the same directory is still refused.
+		requireStateDirBusy(t, state)
+	}
+
+	t.Run("fresh root", func(t *testing.T) {
+		check(t, filepath.Join(root, "missing", "state"))
+		requireDirMode(t, filepath.Join(root, "missing"), 0o700)
+	})
+	t.Run("existing private root", func(t *testing.T) {
+		state := filepath.Join(root, "existing")
+		if err := os.Mkdir(state, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		// Mkdir applied the umask, so make the pre-existing root private and writable.
+		if err := os.Chmod(state, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		check(t, state)
+	})
+	t.Run("existing directory mode is unchanged", func(t *testing.T) {
+		dir := filepath.Join(root, "loose")
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := mkdirPrivateAll(filepath.Join(dir, "child")); err != nil {
+			t.Fatal(err)
+		}
+		requireDirMode(t, dir, 0o755)
+		requireDirMode(t, filepath.Join(dir, "child"), 0o700)
+	})
+	t.Run("file in the way", func(t *testing.T) {
+		file := filepath.Join(root, "file")
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := mkdirPrivateAll(filepath.Join(file, "child")); err == nil {
+			t.Fatal("mkdirPrivateAll under a regular file succeeded")
+		}
+		if err := mkdirPrivateAll(file); err == nil {
+			t.Fatal("mkdirPrivateAll on a regular file succeeded")
+		}
+	})
+}

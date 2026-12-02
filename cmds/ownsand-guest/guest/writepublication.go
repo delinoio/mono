@@ -52,7 +52,7 @@ func (m *writeManager) loadPublications() error {
 		return nil
 	}
 	dir := m.publicationDir
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := mkdirPrivateAll(dir); err != nil {
 		return fmt.Errorf("guest: create write publication directory: %w", pathFree(err))
 	}
 	items, err := os.ReadDir(dir)
