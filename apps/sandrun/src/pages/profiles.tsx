@@ -352,7 +352,14 @@ function ProfileDialog({
     value: ProfileFormValues[K],
   ) => {
     setValues((v) => ({ ...v, [key]: value }));
-    setErrors((e) => ({ ...e, [key]: undefined }));
+    setErrors((e) => ({
+      ...e,
+      [key]: undefined,
+      // The Windows base image error depends on both fields.
+      ...(key === "guestOs" || key === "sourceKind"
+        ? { sourceKind: undefined }
+        : {}),
+    }));
   };
   const integrationsUnavailable = hasTokenCycle || showsFullError(query);
   const integrationVendor = (id: string) =>
@@ -387,6 +394,7 @@ function ProfileDialog({
       workloadKind: undefined,
       agentIntegrationId: undefined,
       guestOs: undefined,
+      sourceKind: undefined,
       maxQueueWaitMinutes: undefined,
     }));
   };
@@ -572,6 +580,7 @@ function ProfileDialog({
           label={t("profiles.dialog.source")}
           value={values.sourceKind}
           onValueChange={(v) => v && set("sourceKind", v as SourceKind)}
+          error={errors.sourceKind}
         >
           <SelectOption value={SourceKind.BaseImage}>
             {t("profiles.dialog.sourceBaseImage")}

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -25,6 +26,14 @@ type updateRecorder struct {
 	mu      sync.Mutex
 	gets    int
 	updates []*sandrunv1.UpdateRunnerProfileRequest
+	creates []*sandrunv1.CreateRunnerProfileRequest
+}
+
+func (u *updateRecorder) CreateRunnerProfile(_ context.Context, req *connect.Request[sandrunv1.CreateRunnerProfileRequest]) (*connect.Response[sandrunv1.CreateRunnerProfileResponse], error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.creates = append(u.creates, proto.CloneOf(req.Msg))
+	return connect.NewResponse(&sandrunv1.CreateRunnerProfileResponse{Profile: proto.CloneOf(req.Msg.GetProfile())}), nil
 }
 
 func (u *updateRecorder) GetRunnerProfile(context.Context, *connect.Request[sandrunv1.GetRunnerProfileRequest]) (*connect.Response[sandrunv1.GetRunnerProfileResponse], error) {
@@ -119,5 +128,89 @@ func TestProfileUpdateMask(t *testing.T) {
 	}
 	if r := f.run("", "--org", f.org, "profile", "update", "p1"); r.code != ExitUsage {
 		t.Fatalf("update without flags = %d", r.code)
+	}
+}
+
+// TestProfileWindowsBaseImage checks that Windows base images are rejected
+// before any write RPC, that the help lists only supported base images and
+// that a supported base image still reaches the service.
+func TestProfileWindowsBaseImage(t *testing.T) {
+	f := newFixture(t)
+	rec := &updateRecorder{current: &sandrunv1.RunnerProfile{RunnerProfileId: "p1"}}
+	path, h := sandrunv1connect.NewRunnerProfileServiceHandler(rec)
+	mux := http.NewServeMux()
+	mux.Handle(path, h)
+	srv := httptest.NewUnstartedServer(mux)
+	srv.Config.Protocols = new(http.Protocols)
+	srv.Config.Protocols.SetHTTP1(true)
+	srv.Config.Protocols.SetUnencryptedHTTP2(true)
+	srv.Start()
+	t.Cleanup(srv.Close)
+	f.env[EnvAPIURL] = srv.URL
+
+	base := []string{"--org", f.org, "profile"}
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"create default from windows guest", []string{"create", "--name", "win", "--kind", "github-job", "--os", "windows"}},
+		{"create explicit windows image", []string{"create", "--name", "win", "--kind", "github-job", "--os", "windows", "--image", "windows"}},
+		{"update explicit windows image", []string{"update", "p1", "--image", "windows"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := f.run("", append(append([]string{}, base...), tc.args...)...)
+			if r.code != ExitUsage || !strings.Contains(r.stderr, "--template") {
+				t.Fatalf("exit = %d, stderr = %q, want %d naming --template", r.code, r.stderr, ExitUsage)
+			}
+			rec.mu.Lock()
+			defer rec.mu.Unlock()
+			if len(rec.creates) != 0 || len(rec.updates) != 0 {
+				t.Fatalf("creates = %d, updates = %d, want no write RPC", len(rec.creates), len(rec.updates))
+			}
+		})
+	}
+
+	t.Run("windows guest with template", func(t *testing.T) {
+		r := f.run("", append(append([]string{}, base...), "create", "--name", "win", "--kind", "github-job", "--os", "windows", "--template", "tpl")...)
+		if r.code != 0 {
+			t.Fatalf("SandRun exited %d: %s%s", r.code, r.stdout, r.stderr)
+		}
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		if len(rec.creates) != 1 || rec.creates[0].GetProfile().GetOwnsandTemplateId() != "tpl" {
+			t.Fatalf("creates = %v, want one create with template tpl", rec.creates)
+		}
+		rec.creates = nil
+	})
+
+	t.Run("linux control", func(t *testing.T) {
+		r := f.run("", append(append([]string{}, base...), "create", "--name", "lin", "--kind", "github-job", "--os", "linux")...)
+		if r.code != 0 {
+			t.Fatalf("SandRun exited %d: %s%s", r.code, r.stdout, r.stderr)
+		}
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		if len(rec.creates) != 1 || rec.creates[0].GetProfile().GetBaseImage() != sandrunv1.GuestOs_GUEST_OS_LINUX {
+			t.Fatalf("creates = %v, want one create with the linux base image", rec.creates)
+		}
+	})
+
+	for _, tc := range []struct {
+		sub  string
+		want string
+	}{
+		{"create", "a windows guest requires --template"},
+		{"update", "keep the current source"},
+	} {
+		t.Run(tc.sub+" help", func(t *testing.T) {
+			r := f.run("", append(append([]string{}, base...), tc.sub, "--help")...)
+			out := r.stdout + r.stderr
+			if r.code != 0 || !strings.Contains(out, tc.want) {
+				t.Fatalf("exit = %d, help = %q, want %q", r.code, out, tc.want)
+			}
+			if strings.Contains(out, "base image: linux, macos or windows") {
+				t.Errorf("help advertises a Windows base image: %q", out)
+			}
+		})
 	}
 }

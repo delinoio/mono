@@ -62,6 +62,12 @@ func TestDatabaseStartupCanceled(t *testing.T) {
 }
 
 func TestCanceledStartup(t *testing.T) {
+	// The SDK reads resource settings from the process environment, so clear
+	// them to keep inherited telemetry settings from failing telemetry.New
+	// before the intended cancellation stage runs.
+	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
+	t.Setenv("OTEL_SERVICE_NAME", "")
+
 	for _, tc := range []struct {
 		name          string
 		enableMetrics bool

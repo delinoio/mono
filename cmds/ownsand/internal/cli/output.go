@@ -246,21 +246,95 @@ func ts(t *timestamppb.Timestamp) string {
 	return t.AsTime().UTC().Format(time.RFC3339)
 }
 
-// displayWidth counts terminal cells in escaped text.
+// displayWidth counts terminal cells in escaped text. It follows the
+// two-cell emoji model that current terminals use, without a grapheme library:
+// a base character with an emoji presentation selector (U+FE0F) or an emoji
+// modifier (U+1F3FB..U+1F3FF) is one two-cell cluster, characters that a zero
+// width joiner (U+200D) joins to an emoji extend that cluster at no cost, and
+// two regional indicators form one two-cell flag.
 func displayWidth(s string) int {
 	cells := 0
+	// clusterWidth is the width of the emoji cluster that the previous runes
+	// formed. It is zero when the previous rune is not an emoji base.
+	clusterWidth := 0
+	joined := false   // the previous rune was a ZWJ that followed an emoji
+	openFlag := false // the previous rune was an unpaired regional indicator
 	for _, r := range s {
+		wasJoined, wasOpenFlag := joined, openFlag
+		joined, openFlag = false, false
+		switch {
+		case r == zeroWidthJoiner:
+			joined = clusterWidth > 0
+			continue
+		case r == emojiPresentationSelector || isEmojiModifier(r):
+			if clusterWidth > 0 {
+				// The selector or modifier turns a narrow base into a
+				// two-cell emoji and adds nothing to a wide one.
+				if clusterWidth < 2 {
+					cells += 2 - clusterWidth
+					clusterWidth = 2
+				}
+				continue
+			}
+		case isRegionalIndicator(r):
+			if wasOpenFlag {
+				clusterWidth = 0
+				continue
+			}
+			openFlag = true
+			clusterWidth = 2
+			cells += 2
+			continue
+		case wasJoined && isEmojiBase(r):
+			// A joined emoji extends the current cluster.
+			clusterWidth = 2
+			continue
+		}
 		if unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r) {
 			continue
 		}
+		w := 1
 		switch width.LookupRune(r).Kind() {
 		case width.EastAsianWide, width.EastAsianFullwidth:
-			cells += 2
-		default:
-			cells++
+			w = 2
+		}
+		cells += w
+		if isEmojiBase(r) {
+			clusterWidth = w
+		} else {
+			clusterWidth = 0
 		}
 	}
 	return cells
+}
+
+const (
+	zeroWidthJoiner           = '\u200d'
+	emojiPresentationSelector = '\ufe0f'
+)
+
+func isEmojiModifier(r rune) bool { return r >= 0x1f3fb && r <= 0x1f3ff }
+
+func isRegionalIndicator(r rune) bool { return r >= 0x1f1e6 && r <= 0x1f1ff }
+
+// isEmojiBase reports whether r can start an emoji sequence. The ranges cover
+// the pictographic blocks and the few isolated emoji code points; they do not
+// need to be exhaustive because a sequence needs a joiner, a selector or a
+// modifier to change the width.
+func isEmojiBase(r rune) bool {
+	switch {
+	case r >= 0x1f300 && r <= 0x1faff, // pictographs, emoticons, transport, supplemental symbols
+		r >= 0x2600 && r <= 0x27bf, // miscellaneous symbols and dingbats
+		r >= 0x2300 && r <= 0x23ff, // miscellaneous technical
+		r >= 0x2190 && r <= 0x21ff, // arrows
+		r >= 0x2b00 && r <= 0x2bff: // miscellaneous symbols and arrows
+		return true
+	}
+	switch r {
+	case 0xa9, 0xae, 0x203c, 0x2049, 0x2122, 0x2139, 0x3030, 0x303d, 0x3297, 0x3299:
+		return true
+	}
+	return false
 }
 
 // printTable aligns escaped cells in text mode and returns the first write error.

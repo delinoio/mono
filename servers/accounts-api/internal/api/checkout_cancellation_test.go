@@ -158,11 +158,7 @@ func overlapCheckoutWebhooks(t *testing.T, env *testenv.Env, first, second []byt
 	if err != nil {
 		t.Fatal(err)
 	}
-	holder, err := env.DB.Pool.Begin(ctx())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rollbackLockHolder(t, holder)
+	holder := beginDedicatedHolder(t, env)
 	if _, err := holder.Exec(ctx(), `SELECT pg_advisory_xact_lock(32411)`); err != nil {
 		t.Fatal(err)
 	}

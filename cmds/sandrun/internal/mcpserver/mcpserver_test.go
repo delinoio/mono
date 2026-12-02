@@ -815,7 +815,7 @@ func TestWaitSessionDiscardsLookupFinishedAfterContextEnds(t *testing.T) {
 						case tc.cancel:
 							cancel()
 						case tc.code != 0:
-							time.Sleep(toolCap)
+							time.Sleep(toolCap + time.Second)
 						}
 					}}
 					return res, nil

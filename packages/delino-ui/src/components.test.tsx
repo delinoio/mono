@@ -1753,6 +1753,198 @@ describe("Select", () => {
     ).toBe("unknown");
   });
 
+  describe("trigger label sources", () => {
+    test("uses the custom comparator to match the trigger label and the list option", async () => {
+      const caseInsensitive = (itemValue: string, value: string) =>
+        itemValue.toLowerCase() === value.toLowerCase();
+      render(
+        <>
+          <Select
+            label="Custom"
+            value="PILOT"
+            isItemEqualToValue={caseInsensitive}
+          >
+            <SelectOption value="pilot">Pilot version</SelectOption>
+          </Select>
+          <Select
+            label="Unmatched custom"
+            value="OTHER"
+            isItemEqualToValue={caseInsensitive}
+          >
+            <SelectOption value="pilot">Pilot version</SelectOption>
+          </Select>
+          <Select label="Default" value="PILOT">
+            <SelectOption value="pilot">Pilot version</SelectOption>
+          </Select>
+        </>,
+      );
+
+      const trigger = screen.getByRole("combobox", { name: "Custom" });
+      expect(trigger.textContent).toBe("Pilot version");
+      expect(
+        screen.getByRole("combobox", { name: "Unmatched custom" }).textContent,
+      ).toBe("OTHER");
+      expect(
+        screen.getByRole("combobox", { name: "Default" }).textContent,
+      ).toBe("PILOT");
+
+      await act(async () => {
+        fireEvent.click(trigger);
+      });
+      expect(
+        screen
+          .getByRole("option", { name: "Pilot version" })
+          .getAttribute("aria-selected"),
+      ).toBe("true");
+    });
+
+    test("drops the remembered label when the declared option disappears", () => {
+      function picker(options: React.ReactNode) {
+        return (
+          <Select label="Version" value="pilot">
+            {options}
+          </Select>
+        );
+      }
+      const stable = <SelectOption value="stable">Stable</SelectOption>;
+      const { rerender } = render(
+        picker([
+          stable,
+          <SelectOption key="pilot" value="pilot">
+            Pilot version
+          </SelectOption>,
+        ]),
+      );
+      const trigger = screen.getByRole("combobox", { name: "Version" });
+      expect(trigger.textContent).toBe("Pilot version");
+
+      rerender(picker([stable]));
+      expect(trigger.textContent).toBe("pilot");
+
+      rerender(
+        picker([
+          stable,
+          <SelectOption key="pilot" value="pilot">
+            Renamed pilot
+          </SelectOption>,
+        ]),
+      );
+      expect(trigger.textContent).toBe("Renamed pilot");
+    });
+
+    test("keeps the remembered label for an uncontrolled selection whose option remains", () => {
+      render(
+        <Select label="Version" defaultValue="stable">
+          <SelectOption value="stable">Stable</SelectOption>
+          <SelectOption value="pilot">Pilot version</SelectOption>
+        </Select>,
+      );
+      expect(
+        screen.getByRole("combobox", { name: "Version" }).textContent,
+      ).toBe("Stable");
+    });
+
+    test("omits hidden and aria-hidden option content from the trigger", () => {
+      render(
+        <>
+          <Select label="Hidden" defaultValue="a">
+            <SelectOption value="a">
+              Plan <span hidden>secret subtitle</span>
+            </SelectOption>
+          </Select>
+          <Select label="Decorative" defaultValue="a">
+            <SelectOption value="a">
+              Plan <span aria-hidden="true">decoration</span>
+              <span aria-hidden>boolean decoration</span>
+            </SelectOption>
+          </Select>
+          <Select label="Visible" defaultValue="a">
+            <SelectOption value="a">
+              Plan <span>visible subtitle</span>
+              <span aria-hidden="false"> shown</span>
+            </SelectOption>
+          </Select>
+          <Select label="Explicit" defaultValue="a">
+            <SelectOption value="a" label="Explicit label">
+              Plan <span hidden>secret subtitle</span>
+            </SelectOption>
+          </Select>
+        </>,
+      );
+
+      expect(screen.getByRole("combobox", { name: "Hidden" }).textContent).toBe(
+        "Plan ",
+      );
+      expect(
+        screen.getByRole("combobox", { name: "Decorative" }).textContent,
+      ).toBe("Plan ");
+      expect(
+        screen.getByRole("combobox", { name: "Visible" }).textContent,
+      ).toBe("Plan visible subtitle shown");
+      expect(
+        screen.getByRole("combobox", { name: "Explicit" }).textContent,
+      ).toBe("Explicit label");
+    });
+
+    test("reads the selected option from iterable children like an array", async () => {
+      const first = (
+        <SelectOption key="org-1" value="org-1">
+          Organization one
+        </SelectOption>
+      );
+      const second = (
+        <SelectOption key="org-2" value="org-2">
+          Organization two
+        </SelectOption>
+      );
+      render(
+        <>
+          <Select label="Set" value="org-2">
+            {new Set([first, second])}
+          </Select>
+          <Select label="Array" value="org-2">
+            {[first, second]}
+          </Select>
+          <Select label="Missing" value="org-9">
+            {new Set([first, second])}
+          </Select>
+          <Select label="Nested" value="org-2">
+            <>{new Set([first, <div key="g">{new Set([second])}</div>])}</>
+          </Select>
+        </>,
+      );
+
+      const setTrigger = screen.getByRole("combobox", { name: "Set" });
+      expect(setTrigger.textContent).toBe("Organization two");
+      expect(setTrigger.textContent).toBe(
+        screen.getByRole("combobox", { name: "Array" }).textContent,
+      );
+      expect(
+        screen.getByRole("combobox", { name: "Missing" }).textContent,
+      ).toBe("org-9");
+      expect(screen.getByRole("combobox", { name: "Nested" }).textContent).toBe(
+        "Organization two",
+      );
+    });
+
+    test("derives bigint text for options that sit inside an iterable", () => {
+      render(
+        <Select label="Big" value="big">
+          {
+            new Set([
+              <SelectOption key="big" value="big">
+                {12345678901234567890n}
+              </SelectOption>,
+            ])
+          }
+        </Select>,
+      );
+      expect(screen.getByRole("combobox", { name: "Big" }).textContent).toBe(
+        "12345678901234567890",
+      );
+    });
+  });
+
   describe("option text", () => {
     function renderInterpolated() {
       const os = "Linux";

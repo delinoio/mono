@@ -233,6 +233,18 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 	for {
 		if err := fs.Parse(args); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
+				// The explicit help and version commands take no operands
+				// and validate their options, so a trailing help flag must
+				// not hide an invalid output format or an extra operand
+				// that was already consumed.
+				if fs.Name() == helpFlagSetName || fs.Name() == versionFlagSetName {
+					if err := a.applyGlobals(); err != nil {
+						return nil, false, err
+					}
+					if len(positional) > 0 {
+						return nil, false, usageErr("usage: sandrun %s [flags]", fs.Name())
+					}
+				}
 				if err := a.printFlags(fs); err != nil {
 					return nil, false, err
 				}
@@ -295,8 +307,9 @@ func endedWithTerminator(fs *flag.FlagSet, consumed []string) bool {
 }
 
 const (
-	rootFlagSetName = "sandrun"
-	helpFlagSetName = "help"
+	rootFlagSetName    = "sandrun"
+	helpFlagSetName    = "help"
+	versionFlagSetName = "version"
 )
 
 func (a *app) printFlags(fs *flag.FlagSet) error {

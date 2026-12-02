@@ -1245,16 +1245,51 @@ func serveObservedWith(t *testing.T, handler http.HandlerFunc, configure func(*h
 // read of the connection returns. A nil wrap serves the plain listener.
 func serveObservedOn(t *testing.T, handler http.HandlerFunc, configure func(*http.Server), wrap func(net.Listener) net.Listener) (string, *lockedBuffer) {
 	t.Helper()
+	addr, logs, _ := serveObservedClosing(t, handler, configure, wrap, nil)
+	return addr, logs
+}
+
+// closeCheckpoint reports connections whose real ConnState(StateClosed) hook
+// has returned. net/http closes the socket before it runs that hook, so a client
+// that sees EOF cannot yet rely on what the hook logs.
+type closeCheckpoint struct {
+	closed chan net.Conn
+}
+
+// wait blocks until the close hook of one more connection has returned.
+func (c *closeCheckpoint) wait(t *testing.T) {
+	t.Helper()
+	select {
+	case <-c.closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the ConnState(StateClosed) hook did not return in time")
+	}
+}
+
+// serveObservedClosing is serveObservedOn that also returns a checkpoint for the
+// completed close hook. A non-nil holdClose delays the real hook of a closing
+// connection until it is closed, to prove that an assertion waits for the hook.
+func serveObservedClosing(t *testing.T, handler http.HandlerFunc, configure func(*http.Server), wrap func(net.Listener) net.Listener, holdClose <-chan struct{}) (string, *lockedBuffer, *closeCheckpoint) {
+	t.Helper()
 	logs := &lockedBuffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, nil))
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
+	checkpoint := &closeCheckpoint{closed: make(chan net.Conn, 16)}
 	srv := &http.Server{
-		Handler:        logRequests(logger, handler),
-		ConnContext:    ConnContext,
-		ConnState:      ConnState,
+		Handler:     logRequests(logger, handler),
+		ConnContext: ConnContext,
+		ConnState: func(c net.Conn, state http.ConnState) {
+			if state == http.StateClosed && holdClose != nil {
+				<-holdClose
+			}
+			ConnState(c, state)
+			if state == http.StateClosed {
+				checkpoint.closed <- c
+			}
+		},
 		MaxHeaderBytes: MaxHeaderBytes,
 		// Mirrors newServer: without it net/http answers "OPTIONS *" itself,
 		// which the observer cannot pair with a handler call.
@@ -1276,7 +1311,7 @@ func serveObservedOn(t *testing.T, handler http.HandlerFunc, configure func(*htt
 		_ = srv.Close()
 		<-done
 	})
-	return listener.Addr().String(), logs
+	return listener.Addr().String(), logs, checkpoint
 }
 
 // readBoundary selects how the next keep-alive read of a connection is cut.
@@ -1917,12 +1952,12 @@ func TestLeadingCRLFAfterAPostThenStallIsAHeaderReadTimeout(t *testing.T) {
 		{"POST, stall", 3 * headerTimeout, []string{post}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			addr, logs := serveObservedWith(t, func(w http.ResponseWriter, r *http.Request) {
+			addr, logs, closed := serveObservedClosing(t, func(w http.ResponseWriter, r *http.Request) {
 				_, _ = io.WriteString(w, "ok")
 			}, func(srv *http.Server) {
 				srv.ReadHeaderTimeout = headerTimeout
 				srv.IdleTimeout = tc.idleTimeout
-			})
+			}, nil, nil)
 			conn, err := net.Dial("tcp", addr)
 			if err != nil {
 				t.Fatalf("dial: %v", err)
@@ -1944,11 +1979,8 @@ func TestLeadingCRLFAfterAPostThenStallIsAHeaderReadTimeout(t *testing.T) {
 			if got := strings.Count(string(response), "HTTP/1.1 "); got != 1 {
 				t.Fatalf("responses = %d, want only the one to the POST: %q", got, response)
 			}
-			// The close hook can log after the client sees EOF.
-			deadline := time.Now().Add(2 * time.Second)
-			for countRecords(logs, "http_request_rejected") == 0 && time.Now().Before(deadline) && tc.wantLogged {
-				time.Sleep(10 * time.Millisecond)
-			}
+			// The close hook runs after the client sees EOF; count only once it returned.
+			closed.wait(t)
 			got := countRecords(logs, "http_request_rejected")
 			if tc.wantLogged {
 				if got != 1 || !strings.Contains(logs.String(), `"reason":"header_read_timeout"`) {
@@ -1958,6 +1990,49 @@ func TestLeadingCRLFAfterAPostThenStallIsAHeaderReadTimeout(t *testing.T) {
 				t.Errorf("http_request_rejected records = %d, want none for the keep-alive wait: %s", got, logs.String())
 			}
 		})
+	}
+}
+
+// TestCloseCheckpointWaitsForADelayedCloseHook holds the real close hook after
+// the client saw EOF. The record is not logged until the hook runs, and the
+// checkpoint reports the connection only after the hook returned, so an
+// assertion that waits on it sees the exact count.
+func TestCloseCheckpointWaitsForADelayedCloseHook(t *testing.T) {
+	const post = "POST /post HTTP/1.1\r\nHost: t\r\nContent-Length: 0\r\n\r\n"
+	hold := make(chan struct{})
+	addr, logs, closed := serveObservedClosing(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "ok")
+	}, func(srv *http.Server) {
+		srv.ReadHeaderTimeout = 200 * time.Millisecond
+		srv.IdleTimeout = time.Hour
+	}, nil, hold)
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	for _, w := range []string{post, "\r\n\r\n"} {
+		if _, err := io.WriteString(conn, w); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	readUntilServerClose(t, conn)
+	// The client saw EOF but the real hook is held, so nothing is logged and the
+	// checkpoint has not fired.
+	select {
+	case <-closed.closed:
+		t.Fatal("the checkpoint fired before the close hook returned")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if got := countRecords(logs, "http_request_rejected"); got != 0 {
+		t.Fatalf("records before the close hook ran = %d, want 0: %s", got, logs.String())
+	}
+	close(hold)
+	closed.wait(t)
+	if got := countRecords(logs, "http_request_rejected"); got != 1 {
+		t.Fatalf("records after the close hook returned = %d, want 1: %s", got, logs.String())
 	}
 }
 
@@ -2004,12 +2079,12 @@ func TestStallWithFewerThanFourHeadBytesIsNotAHeaderReadTimeout(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			addr, logs := serveObservedWith(t, func(w http.ResponseWriter, r *http.Request) {
+			addr, logs, closed := serveObservedClosing(t, func(w http.ResponseWriter, r *http.Request) {
 				_, _ = io.WriteString(w, "ok")
 			}, func(srv *http.Server) {
 				srv.ReadHeaderTimeout = headerTimeout
 				srv.IdleTimeout = idleTimeout
-			})
+			}, nil, nil)
 			conn, err := net.Dial("tcp", addr)
 			if err != nil {
 				t.Fatalf("dial: %v", err)
@@ -2042,8 +2117,8 @@ func TestStallWithFewerThanFourHeadBytesIsNotAHeaderReadTimeout(t *testing.T) {
 				t.Fatalf("response after the stall = %q, want a %d", rest, tc.wantStatus)
 			}
 			elapsed := time.Since(stalled)
-			// The close hook can log after the client sees EOF.
-			time.Sleep(50 * time.Millisecond)
+			// The close hook runs after the client sees EOF; count only once it returned.
+			closed.wait(t)
 			got := countRecords(logs, "http_request_rejected")
 			if tc.wantReason != "" {
 				if elapsed < headerTimeout-200*time.Millisecond {

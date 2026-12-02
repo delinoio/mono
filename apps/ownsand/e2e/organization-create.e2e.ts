@@ -2,6 +2,7 @@
 import { Code } from "@connectrpc/connect";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
+import { waitForDialogExit } from "./dialog-exit.ts";
 
 const incompleteReply = /The organization may have been created/;
 
@@ -48,6 +49,7 @@ describe("incomplete organization creation replies", () => {
         await app.screenshot(`organization-create-${reply}`);
 
         await dialog.getByRole("button", "Cancel").tap();
+        await waitForDialogExit(browser);
         await expect(screen.getByRole("link", "Fabrikam Owner")).toBeVisible();
         expect(
           await browser.evaluate(() =>
@@ -75,6 +77,7 @@ describe("incomplete organization creation replies", () => {
       ).toBe("1");
       await browser.keyboard.press("Escape");
       await expect(dialog).toBeHidden();
+      await waitForDialogExit(browser);
 
       await screen.getByRole("button", "Create organization").tap();
       await browser.keyboard.type("New draft");

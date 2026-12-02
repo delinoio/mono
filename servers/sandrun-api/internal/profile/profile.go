@@ -389,6 +389,11 @@ func (ps *Profiles) checkTemplate(ctx context.Context, p *Profile) error {
 	if guest != OwnSandGuestOS(p.GuestOS) {
 		return api.ErrInvalidf("invalid source.ownsand_template_id: the template's guest OS is not guest_os")
 	}
+	// OwnSand creates Windows guests only with NONE networking, but SandRun
+	// requires OUTBOUND, so a runner could never be provisioned from this template.
+	if guest == ownsandv1.GuestOs_GUEST_OS_WINDOWS {
+		return api.ErrInvalidf("invalid source.ownsand_template_id: OwnSand Windows guests require NONE networking. SandRun requires OUTBOUND. Select a Linux or macOS template and a matching guest_os.")
+	}
 	return nil
 }
 

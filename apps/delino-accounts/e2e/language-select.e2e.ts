@@ -1,10 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
-import { test } from "@e2e-dev/web";
+import { type Browser, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
 // Rsbuild serves target catalogs as separate async chunks in development.
 const koreanCatalog = "**/i18n_messages_ko_json.js";
 const japaneseCatalog = "**/i18n_messages_ja_json.js";
+
+// The app has no observable settle signal for a superseded load. Wait until
+// the chunk loader removes the Korean script, then flush two frames so the
+// load continuation (and any state it would wrongly apply) has run.
+async function waitForKoreanCatalogToSettle(browser: Browser) {
+  await expect(
+    browser.locator('script[src$="/i18n_messages_ko_json.js"]'),
+  ).toHaveCount(0);
+  await browser.evaluate(async () => {
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    return null;
+  });
+}
 
 test("keeps the latest language choice during a catalog load", async ({
   app,
@@ -41,6 +55,7 @@ test("keeps the latest language choice during a catalog load", async ({
     const response = browser.waitForResponse(koreanCatalog);
     releaseKorean();
     await (await response).body();
+    await waitForKoreanCatalogToSettle(browser);
     await expect(menu).toHaveText("English");
     await expect(html).toHaveAttribute("lang", "en");
     expect(await storedLanguage()).toBe("en");

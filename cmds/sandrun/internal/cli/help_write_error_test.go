@@ -142,6 +142,12 @@ func TestHelpAndVersionOutput(t *testing.T) {
 		{name: "version extra operand", args: []string{"version", "extra"}, message: operandError},
 		{name: "version unknown flag", args: []string{"version", "--unknown"}, message: "version: flag provided but not defined: -unknown"},
 		{name: "version missing flag value", args: []string{"version", "--output"}, message: "version: flag needs an argument: -output"},
+		{name: "help invalid format before help flag", args: []string{"help", "--output=yaml", "-h"}, message: formatError},
+		{name: "help invalid format before long help flag", args: []string{"help", "--output", "yaml", "--help"}, message: formatError},
+		{name: "help extra operand before help flag", args: []string{"help", "extra", "-h"}, message: "usage: sandrun help [flags]"},
+		{name: "version invalid format before help flag", args: []string{"version", "--output=yaml", "--help"}, message: formatError},
+		{name: "version invalid format before short help flag", args: []string{"version", "--output", "yaml", "-h"}, message: formatError},
+		{name: "version extra operand before help flag", args: []string{"version", "extra", "--help"}, message: operandError},
 		{name: "version help after terminator", args: []string{"version", "--", "--help"}, message: operandError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

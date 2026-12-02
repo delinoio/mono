@@ -166,12 +166,16 @@ func TestJITRegistrationSkipsStartWhenWindowsACLPreparationFails(t *testing.T) {
 		return &ownsand.ExecResult{ExecID: p.ExecID, Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
 	}, w.progs.attach)
 	w.link(t, 501, "acme")
-	profile := ghProfile("windows", 0)
-	profile.GuestOs = guest
+	// Profile validation rejects a Windows template (OwnSand needs NONE networking
+	// for Windows guests, SandRun needs OUTBOUND). Save a Linux profile and rewrite
+	// its row, like a profile saved before the rejection existed.
 	templateID := api.NewID()
 	w.os.SetTemplate(w.osOrg, templateID, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
-	profile.Source = &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: templateID}
-	profileID := w.createProfile(t, profile)
+	profileID := w.createProfile(t, ghProfile("windows", 0))
+	if _, err := w.env.DB.Pool.Exec(t.Context(), "UPDATE runner_profiles SET guest_os = $2, base_image = NULL, ownsand_template_id = $3 WHERE runner_profile_id = $1",
+		profileID, int16(guest), templateID); err != nil {
+		t.Fatal(err)
+	}
 	w.send(t, "workflow_job", job("queued", 501, 9001, []string{"self-hosted", "sandrun-windows"}, ""))
 	if req := w.requestOfJob(t, 9001); req.GetRunnerProfileId() != profileID {
 		t.Fatalf("queued request did not match the Windows profile: %v", req)

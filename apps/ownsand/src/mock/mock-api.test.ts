@@ -21,6 +21,7 @@ import {
   ErrorDetailSchema,
   GuestOs,
   HostOs,
+  NetworkMode,
   Role,
   SandboxEndReason,
   SandboxState,
@@ -124,6 +125,64 @@ describe("mock read UUID case variants", () => {
         sandboxId: upperSandboxId,
       }),
     ).rejects.toMatchObject(missingOrganization);
+  });
+});
+
+describe("mock device UUID case variants", () => {
+  const organizationId = MOCK_IDS.acme;
+  const deviceId = MOCK_IDS.buildBox;
+  const upperDeviceId = deviceId.toUpperCase();
+  const missingId = "0193A000-0000-7000-8000-0000000000FF";
+
+  test("getDevice returns the same device for both spellings", async () => {
+    const client = createClient(DeviceService, createMockTransport());
+    const lower = await client.getDevice({ organizationId, deviceId });
+    expect(lower.device).toMatchObject({ deviceId });
+    await expect(
+      client.getDevice({ organizationId, deviceId: upperDeviceId }),
+    ).resolves.toEqual(lower);
+  });
+
+  test("replaceDeviceLimits and removeDevice accept an uppercase device ID", async () => {
+    const client = createClient(
+      DeviceService,
+      createMockTransport({ userId: "user-admin-jun" }),
+    );
+    const { device } = await client.replaceDeviceLimits({
+      organizationId,
+      deviceId: upperDeviceId,
+      limits: {
+        vcpuCount: 2,
+        memoryMib: 1024n,
+        diskGib: 10n,
+        vcpuOvercommitPercent: 100,
+      },
+    });
+    expect(device).toMatchObject({ deviceId });
+    const removed = await client.removeDevice({
+      organizationId,
+      deviceId: upperDeviceId,
+    });
+    expect(removed.device).toMatchObject({
+      deviceId,
+      state: DeviceState.REMOVED,
+    });
+  });
+
+  test("keeps not found for an absent device and a wrong organization", async () => {
+    const client = createClient(DeviceService, createMockTransport());
+    await expect(
+      client.getDevice({ organizationId, deviceId: missingId }),
+    ).rejects.toMatchObject({
+      code: Code.NotFound,
+      rawMessage: "device not found",
+    });
+    await expect(
+      client.getDevice({ organizationId: missingId, deviceId: upperDeviceId }),
+    ).rejects.toMatchObject({
+      code: Code.NotFound,
+      rawMessage: "organization not found",
+    });
   });
 });
 
@@ -1255,6 +1314,9 @@ describe("mock createSandbox base image placement", () => {
     idleTtl: { seconds: 600n },
     maxTtl: { seconds: 3600n },
     placement: deviceId === undefined ? undefined : { deviceId },
+    // A Windows guest supports no outbound networking, so a create that is
+    // meant to be valid must choose another mode.
+    network: { mode: NetworkMode.NONE },
   });
   // The offline device can advertise every guest for placement tests.
   const allGuests = {
@@ -1306,6 +1368,79 @@ describe("mock createSandbox base image placement", () => {
       expect(sandbox?.deviceId).toBe(MOCK_IDS.buildBox);
     },
   );
+
+  describe("Windows guest networking", () => {
+    const windowsCaps = {
+      guestOses: [GuestOs.LINUX, GuestOs.WINDOWS],
+      builtBaseImages: [BaseImage.LINUX, BaseImage.WINDOWS],
+    };
+    const transport = () =>
+      createMockTransport({
+        deviceCapabilities: { [MOCK_IDS.buildBox]: windowsCaps },
+      });
+    const outbound = { mode: NetworkMode.OUTBOUND };
+
+    test.each([
+      ["explicit outbound", outbound],
+      ["omitted network", undefined],
+    ])(
+      "%s is rejected for automatic and known-device placement without side effects",
+      async (_name, network) => {
+        const tr = transport();
+        const client = createClient(SandboxService, tr);
+        const devices = createClient(DeviceService, tr);
+        const listRequest = { organizationId, includeEnded: true };
+
+        for (const deviceId of [undefined, MOCK_IDS.buildBox]) {
+          const before = await client.listSandboxes(listRequest);
+          const devicesBefore = await devices.listDevices({ organizationId });
+          const windows = { ...request(BaseImage.WINDOWS, deviceId), network };
+          await expect(client.createSandbox(windows)).rejects.toMatchObject({
+            code: Code.FailedPrecondition,
+          });
+          expect(await client.listSandboxes(listRequest)).toEqual(before);
+          expect(await devices.listDevices({ organizationId })).toEqual(
+            devicesBefore,
+          );
+
+          // The key is not bound, so a corrected request can reuse it.
+          const { sandbox } = await client.createSandbox({
+            ...windows,
+            network: { mode: NetworkMode.NONE },
+          });
+          expect(sandbox?.guestOs).toBe(GuestOs.WINDOWS);
+          expect(sandbox?.network?.mode).toBe(NetworkMode.NONE);
+          expect(sandbox?.deviceId).toBe(MOCK_IDS.buildBox);
+          const replay = await client.createSandbox({
+            ...windows,
+            network: { mode: NetworkMode.NONE },
+          });
+          expect(replay.sandbox?.sandboxId).toBe(sandbox?.sandboxId);
+        }
+      },
+    );
+
+    test("an unknown explicit device stays not found for outbound", async () => {
+      const client = createClient(SandboxService, transport());
+      await expect(
+        client.createSandbox({
+          ...request(BaseImage.WINDOWS, uuidV7()),
+          network: outbound,
+        }),
+      ).rejects.toMatchObject({ code: Code.NotFound });
+    });
+
+    test("Linux outbound and omitted network stay available", async () => {
+      const client = createClient(SandboxService, transport());
+      for (const network of [outbound, undefined]) {
+        const { sandbox } = await client.createSandbox({
+          ...request(BaseImage.LINUX),
+          network,
+        });
+        expect(sandbox?.network?.mode).toBe(NetworkMode.OUTBOUND);
+      }
+    });
+  });
 
   test("a Linux create is unchanged", async () => {
     const client = createClient(SandboxService, createMockTransport());
@@ -1427,6 +1562,8 @@ describe("mock sandbox guest OS", () => {
     resources: { vcpuCount: 1, memoryMib: 1024n, diskGib },
     idleTtl: { seconds: 600n },
     maxTtl: { seconds: 3600n },
+    // A Windows guest supports no outbound networking.
+    network: { mode: NetworkMode.NONE },
   });
   function sourceOf(
     s:

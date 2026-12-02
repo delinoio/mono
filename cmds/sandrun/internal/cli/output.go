@@ -237,19 +237,83 @@ func ts(t *timestamppb.Timestamp) string {
 	return t.AsTime().UTC().Format(time.RFC3339)
 }
 
+const (
+	zeroWidthJoiner        = '\u200d'
+	variationSelectorText  = '\ufe0e'
+	variationSelectorEmoji = '\ufe0f'
+	// emojiBaseMin is the first code point of the symbol blocks whose narrow
+	// characters (for example U+2708) become wide with U+FE0F. It keeps ASCII
+	// and Latin letters from widening.
+	emojiBaseMin = 0x203c
+)
+
+func isEmojiModifier(r rune) bool { return r >= 0x1f3fb && r <= 0x1f3ff }
+
+func isHangulLeading(r rune) bool {
+	return (r >= 0x1100 && r <= 0x115f) || (r >= 0xa960 && r <= 0xa97c)
+}
+
+// isHangulContinuation reports vowel and trailing jamo, which continue a syllable.
+func isHangulContinuation(r rune) bool {
+	return (r >= 0x1160 && r <= 0x11ff) || (r >= 0xd7b0 && r <= 0xd7ff)
+}
+
+func isHangulSyllable(r rune) bool { return r >= 0xac00 && r <= 0xd7a3 }
+
 // displayWidth counts terminal cells in text that has already been escaped.
+// It measures clusters without a segmentation library: combining marks, emoji
+// modifiers, zero-width joiners and the element joined by one add no cells,
+// U+FE0F widens a narrow emoji base to two cells, and vowel or trailing jamo
+// that continue a Hangul syllable add no cells (a lone one takes one cell).
 func displayWidth(text string) int {
 	cells := 0
+	var (
+		hasBase     bool // a base character is open for continuation
+		widenable   bool // the open base is narrow and U+FE0F widens it
+		afterJoiner bool // the next element joins the open base
+		inHangul    bool // the open base is a Hangul leading jamo or syllable
+	)
 	for _, r := range text {
-		if unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r) {
+		switch {
+		case r == zeroWidthJoiner:
+			afterJoiner = hasBase
+			continue
+		case r == variationSelectorText:
+			continue
+		case r == variationSelectorEmoji:
+			if hasBase && widenable {
+				cells++
+				widenable = false
+			}
+			continue
+		case unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r):
+			continue
+		case isEmojiModifier(r) && hasBase:
+			widenable = false
+			continue
+		case afterJoiner:
+			afterJoiner = false
+			widenable = false
+			continue
+		case isHangulContinuation(r) && inHangul:
 			continue
 		}
-		switch width.LookupRune(r).Kind() {
-		case width.EastAsianWide, width.EastAsianFullwidth:
-			cells += 2
+		w := 1
+		switch {
+		case isHangulLeading(r):
+			w = 2
+		case isHangulContinuation(r):
+			// A lone vowel or trailing jamo keeps one cell.
 		default:
-			cells++
+			switch width.LookupRune(r).Kind() {
+			case width.EastAsianWide, width.EastAsianFullwidth:
+				w = 2
+			}
 		}
+		cells += w
+		hasBase, afterJoiner = true, false
+		widenable = w == 1 && r >= emojiBaseMin && !isHangulContinuation(r)
+		inHangul = isHangulLeading(r) || isHangulSyllable(r) || isHangulContinuation(r)
 	}
 	return cells
 }

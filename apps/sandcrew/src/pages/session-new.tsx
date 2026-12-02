@@ -25,6 +25,7 @@ import {
   Loading,
   PageHeader,
   QueryBoundary,
+  useLeaveOnOrganizationLoss,
 } from "../components/ui.tsx";
 import { profileSummary, VENDORS, vendorName } from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
@@ -64,6 +65,7 @@ export function SessionNewPage() {
     organizationId,
     vendor,
   });
+  useLeaveOnOrganizationLoss(options.error);
   const create = useMutation(SessionService.method.createSession, {
     onSuccess: () => invalidateServices(queryClient, SessionService),
   });
@@ -166,7 +168,11 @@ export function SessionNewPage() {
         title={t("nav.newSession")}
         description={t("newSession.description")}
       />
-      <QueryBoundary query={profiles} loading={t("profiles.loading")}>
+      <QueryBoundary
+        query={profiles}
+        loading={t("profiles.loading")}
+        organizationScoped
+      >
         {() =>
           selectable.length === 0 ? (
             <NoProfileNotice
@@ -211,6 +217,7 @@ export function SessionNewPage() {
               <QueryBoundary
                 query={credentials}
                 loading={t("credentials.loading")}
+                organizationScoped
               >
                 {() =>
                   hasCredential ? null : (
@@ -334,7 +341,11 @@ export function SessionNewPage() {
               <fieldset className="fieldset">
                 <legend>{t("secrets.title")}</legend>
                 <p className="muted">{t("newSession.secretsHelp")}</p>
-                <QueryBoundary query={secrets} loading={t("secrets.loading")}>
+                <QueryBoundary
+                  query={secrets}
+                  loading={t("secrets.loading")}
+                  organizationScoped
+                >
                   {(list) =>
                     list.length === 0 ? (
                       <p className="muted">

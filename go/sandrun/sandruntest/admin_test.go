@@ -152,6 +152,76 @@ func TestDeleteOrganizationRemovesAgentIntegrations(t *testing.T) {
 	}
 }
 
+func TestDeleteOrganizationRemovesSeededWork(t *testing.T) {
+	t.Parallel()
+
+	s := New()
+	t.Cleanup(s.Close)
+	ctx := t.Context()
+	orgs := sandrunv1connect.NewOrganizationServiceClient(http.DefaultClient, s.URL)
+	work := sandrunv1connect.NewWorkServiceClient(http.DefaultClient, s.URL)
+	dev := sandrunv1connect.NewDevSessionServiceClient(http.DefaultClient, s.URL)
+	target := s.AddOrganization("target").GetOrganizationId()
+	control := s.AddOrganization("control").GetOrganizationId()
+	queued := sandrunv1.RequestState_REQUEST_STATE_QUEUED
+	seed := func(orgID string) (requestID, runnerID string) {
+		requestID, runnerID = s.newID(), s.newID()
+		s.AddRequest(&sandrunv1.Request{OrganizationId: orgID, RequestId: requestID, State: queued})
+		s.AddRunner(&sandrunv1.Runner{
+			OrganizationId: orgID, RunnerId: runnerID, State: sandrunv1.RunnerState_RUNNER_STATE_WARM,
+		})
+		return requestID, runnerID
+	}
+	targetRequest, targetRunner := seed(target)
+	controlRequest, controlRunner := seed(control)
+
+	// A dev session that shares the seeded request's ID shadows the seed until it is deleted.
+	profile := s.AddDevSessionProfile(target, "dev", sandrunv1.GuestOs_GUEST_OS_LINUX, t.TempDir())
+	created, err := dev.CreateDevSession(ctx, listTestRequest(&sandrunv1.CreateDevSessionRequest{
+		OrganizationId: target, RunnerProfileId: profile.GetRunnerProfileId(),
+	}))
+	if err != nil {
+		t.Fatalf("create dev session: %v", err)
+	}
+	shadowID := created.Msg.GetDevSession().GetDevSessionId()
+	s.AddRequest(&sandrunv1.Request{OrganizationId: target, RequestId: shadowID, State: queued})
+
+	if _, err := orgs.DeleteOrganization(ctx, listTestRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: target})); err != nil {
+		t.Fatalf("delete organization: %v", err)
+	}
+
+	for _, id := range []string{targetRequest, shadowID} {
+		if _, err := work.GetRequest(ctx, listTestRequest(&sandrunv1.GetRequestRequest{OrganizationId: target, RequestId: id})); connect.CodeOf(err) != connect.CodeNotFound {
+			t.Errorf("get deleted request %s: got %v, want not_found", id, err)
+		}
+		if _, err := work.CancelRequest(ctx, listTestRequest(&sandrunv1.CancelRequestRequest{OrganizationId: target, RequestId: id})); connect.CodeOf(err) != connect.CodeNotFound {
+			t.Errorf("cancel deleted request %s: got %v, want not_found", id, err)
+		}
+	}
+	if _, err := work.GetRunner(ctx, listTestRequest(&sandrunv1.GetRunnerRequest{OrganizationId: target, RunnerId: targetRunner})); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("get deleted runner: got %v, want not_found", err)
+	}
+	if _, err := work.ListRequests(ctx, listTestRequest(&sandrunv1.ListRequestsRequest{OrganizationId: target})); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("list deleted organization requests: got %v, want not_found", err)
+	}
+	if _, err := work.ListRunners(ctx, listTestRequest(&sandrunv1.ListRunnersRequest{OrganizationId: target})); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("list deleted organization runners: got %v, want not_found", err)
+	}
+
+	got, err := work.GetRequest(ctx, listTestRequest(&sandrunv1.GetRequestRequest{OrganizationId: control, RequestId: controlRequest}))
+	if err != nil || got.Msg.GetRequest().GetRequestId() != controlRequest {
+		t.Errorf("get control request: got %v, %v, want the seeded request", got, err)
+	}
+	runner, err := work.GetRunner(ctx, listTestRequest(&sandrunv1.GetRunnerRequest{OrganizationId: control, RunnerId: controlRunner}))
+	if err != nil || runner.Msg.GetRunner().GetRunnerId() != controlRunner {
+		t.Errorf("get control runner: got %v, %v, want the seeded runner", runner, err)
+	}
+	canceled, err := work.CancelRequest(ctx, listTestRequest(&sandrunv1.CancelRequestRequest{OrganizationId: control, RequestId: controlRequest}))
+	if err != nil || canceled.Msg.GetRequest().GetState() != sandrunv1.RequestState_REQUEST_STATE_CANCELED {
+		t.Errorf("cancel control request: got %v, %v, want canceled", canceled, err)
+	}
+}
+
 func TestListRunnerProfilesFilters(t *testing.T) {
 	s := New()
 	t.Cleanup(s.Close)
