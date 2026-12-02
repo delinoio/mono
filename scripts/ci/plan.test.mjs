@@ -1441,6 +1441,28 @@ test("the actionlint config selects fixtures and workflow lint", async (t) => {
   }
 });
 
+test("the workflow contract selects fixtures but not the workflow lint", async (t) => {
+  for (const [path, selected] of [
+    ["docs/repository-workflow-contract.md", true],
+    ["docs/Guide.md", false],
+  ]) {
+    await t.test(path, (t) => {
+      const f = fixture(t);
+      f.write(path);
+      assert.deepEqual(plan(f.cwd, f.base, f.commit()), {
+        quality: true,
+        format: true,
+        fixtures: selected,
+        go: false,
+        rust: false,
+        e2e: false,
+        workspace: false,
+        workflows: false,
+      });
+    });
+  }
+});
+
 test("deleted workflows still select the workflow lint", (t) => {
   const f = fixture(t);
   f.write(".github/workflows/old.yml");
