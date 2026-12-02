@@ -16,6 +16,10 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import de from "../i18n/messages/de.json";
+import en from "../i18n/messages/en.json";
+import ja from "../i18n/messages/ja.json";
+import ko from "../i18n/messages/ko.json";
 import { shortIdText } from "./components/ui.tsx";
 import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
 import { holdingTransport, renderConsole, settle } from "./test-support.tsx";
@@ -236,4 +240,43 @@ describe("enrollment token, API key and member rows", () => {
     // The visible text of every row button is unchanged.
     expect(within(invitations).getByRole("button").textContent).toBe("Revoke");
   });
+});
+
+describe("localized row action names", () => {
+  // Each accessible name is the visible action text first, then the row it
+  // acts on. Both the ordinary and the duplicate-name (ID) variants apply.
+  const namedKeys = [
+    ["members.remove", ["members.removeNamed"]],
+    [
+      "invitations.revoke",
+      ["invitations.revokeNamed", "invitations.revokeNamedWithId"],
+    ],
+    ["apiKeys.revoke", ["apiKeys.revokeNamed", "apiKeys.revokeNamedWithId"]],
+    [
+      "enrollmentTokens.revoke",
+      ["enrollmentTokens.revokeNamed", "enrollmentTokens.revokeNamedWithId"],
+    ],
+  ] as const;
+  const placeholders = (text: string) =>
+    (text.match(/\{[a-zA-Z]+\}/g) ?? []).sort();
+
+  for (const [language, catalog] of [
+    ["de", de],
+    ["ja", ja],
+    ["ko", ko],
+  ] as const) {
+    test(`${language} accessible names start with the visible action text and keep their identifiers`, () => {
+      const messages: Record<string, string> = catalog;
+      const source: Record<string, string> = en;
+      for (const [visibleKey, namedList] of namedKeys) {
+        const visible = messages[visibleKey]!;
+        for (const key of namedList) {
+          const name = messages[key]!;
+          expect(name.startsWith(visible)).toBe(true);
+          expect(name.length).toBeGreaterThan(visible.length);
+          expect(placeholders(name)).toEqual(placeholders(source[key]!));
+        }
+      }
+    });
+  }
 });
