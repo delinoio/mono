@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useState } from "react";
-import { type AppInfo, loadAppInfo, WebviewRuntime } from "./app-info.ts";
+import {
+  type AppInfo,
+  loadAppInfo,
+  PlatformFamily,
+  WebviewRuntime,
+} from "./app-info.ts";
 import { useI18n } from "./i18n.ts";
 
 enum LoadState {
@@ -15,6 +20,11 @@ type State =
   | { kind: LoadState.Ready; info: AppInfo }
   | { kind: LoadState.Browser }
   | { kind: LoadState.Failed; message: string };
+
+const platformLabels = {
+  [PlatformFamily.Desktop]: "platform.desktop",
+  [PlatformFamily.Mobile]: "platform.mobile",
+} as const satisfies Record<PlatformFamily, string>;
 
 const runtimeLabels = {
   [WebviewRuntime.Cef]: "runtime.cef",
@@ -99,7 +109,7 @@ function AppInfoPanel({ state }: { state: State }) {
           <dt>{t("appInfo.platform")}</dt>
           <dd>
             {t("appInfo.platformValue", {
-              platform: state.info.platform,
+              platform: t(platformLabels[state.info.platform]),
               os: state.info.os,
             })}
           </dd>

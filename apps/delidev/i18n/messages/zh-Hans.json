@@ -7,6 +7,8 @@
   "appInfo.runtime": "WebView 运行时",
   "appInfo.platform": "平台",
   "appInfo.platformValue": "{platform} ({os})",
+  "platform.desktop": "桌面",
+  "platform.mobile": "移动",
   "runtime.cef": "Chromium 嵌入式框架",
   "runtime.wry": "系统 WebView"
 }

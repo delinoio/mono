@@ -7,6 +7,8 @@
   "appInfo.runtime": "WebView-Laufzeitumgebung",
   "appInfo.platform": "Plattform",
   "appInfo.platformValue": "{platform} ({os})",
+  "platform.desktop": "Desktop",
+  "platform.mobile": "Mobil",
   "runtime.cef": "Chromium Embedded Framework",
   "runtime.wry": "System-WebView"
 }

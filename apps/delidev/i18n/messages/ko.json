@@ -7,6 +7,8 @@
   "appInfo.runtime": "웹뷰 런타임",
   "appInfo.platform": "플랫폼",
   "appInfo.platformValue": "{platform} ({os})",
+  "platform.desktop": "데스크톱",
+  "platform.mobile": "모바일",
   "runtime.cef": "Chromium Embedded Framework",
   "runtime.wry": "시스템 웹뷰"
 }
