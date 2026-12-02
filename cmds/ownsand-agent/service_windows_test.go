@@ -179,7 +179,10 @@ func TestStartupDiagnosticForInvalidConfiguration(t *testing.T) {
 			root := t.TempDir()
 			explicit := filepath.Join(root, rawPath)
 			fallback := filepath.Join(root, fallbackPath)
-			t.Setenv(config.EnvStateDir, " "+fallback+" ")
+			// The diagnostic uses the environment value as it is, so the fixture
+			// holds no padding: a leading space before a drive letter is not a
+			// valid Windows path (the padding case is in TestConfigErrorStateDir).
+			t.Setenv(config.EnvStateDir, fallback)
 			dir := explicit
 			otherDir := fallback
 			if tc.fallback {
