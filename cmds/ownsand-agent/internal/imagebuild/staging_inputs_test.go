@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -139,4 +140,72 @@ func stageTestLink(t *testing.T, target, link string) string {
 		t.Fatal(err)
 	}
 	return link
+}
+
+// The Windows build clears staging before it reads the ISO, so a --iso path
+// that uses staging must stop the build with the ISO, links and targets intact.
+func TestWindowsStagingProtectsISO(t *testing.T) {
+	const contents = "windows iso"
+	const stale = "stale staging marker"
+	for _, tc := range []struct {
+		name string
+		// path returns the --iso path from the staging directory, a file in
+		// staging, and a file in the sibling windows.build-backup directory.
+		path func(t *testing.T, staging, inside, backup string) string
+		// rejected is false for a path that must stay usable.
+		rejected bool
+	}{
+		{"ISO inside staging", func(_ *testing.T, _, inside, _ string) string { return inside }, true},
+		{"link inside staging to a sibling directory file", func(t *testing.T, staging, _, backup string) string {
+			return stageTestLink(t, backup, filepath.Join(staging, "iso-link"))
+		}, true},
+		{"link outside staging to a staging file", func(t *testing.T, staging, inside, _ string) string {
+			return stageTestLink(t, inside, filepath.Join(filepath.Dir(staging), "iso-link"))
+		}, true},
+		{"link chain through staging to a sibling directory file", func(t *testing.T, staging, _, backup string) string {
+			hop := stageTestLink(t, backup, filepath.Join(staging, "hop"))
+			return stageTestLink(t, hop, filepath.Join(filepath.Dir(staging), "iso-link"))
+		}, true},
+		{"ISO in a sibling directory", func(_ *testing.T, _, _, backup string) string { return backup }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			staging := filepath.Join(dir, "windows.build")
+			inside := filepath.Join(staging, "windows.iso")
+			backup := filepath.Join(dir, "windows.build-backup", "windows.iso")
+			marker := filepath.Join(staging, "marker")
+			for file, data := range map[string]string{inside: contents, backup: contents, marker: stale} {
+				if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(file, []byte(data), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			iso := tc.path(t, staging, inside, backup)
+			err := protectWindowsStagingInputs(staging, iso, "")
+			if !tc.rejected {
+				if err != nil {
+					t.Fatalf("protectWindowsStagingInputs(%q) = %v, want nil", iso, err)
+				}
+				// The build clears staging next: only the old staging contents go.
+				if err := os.RemoveAll(staging); err != nil {
+					t.Fatal(err)
+				}
+				if got, err := os.ReadFile(iso); err != nil || string(got) != contents {
+					t.Errorf("ISO after cleanup = %q, %v", got, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "--iso path") || !strings.Contains(err.Error(), "uses staging") ||
+				!strings.Contains(err.Error(), strconv.Quote(iso)) {
+				t.Fatalf("protectWindowsStagingInputs(%q) = %v, want the --iso uses-staging error", iso, err)
+			}
+			for file, expected := range map[string]string{inside: contents, backup: contents, iso: contents, marker: stale} {
+				if got, err := os.ReadFile(file); err != nil || string(got) != expected {
+					t.Errorf("read %q = %q, %v", file, got, err)
+				}
+			}
+		})
+	}
 }

@@ -6,7 +6,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -554,4 +558,44 @@ func TestMountedISOFinalFailedDismountReleasesTheLock(t *testing.T) {
 		t.Fatalf("the final detach attempt kept the lock: %v", err)
 	}
 	replacement.finish(slog.New(slog.NewTextHandler(&log, nil)))
+}
+
+// A directory or another nonregular --iso path and an unreadable path produce
+// different messages, and the check runs without any mount.
+func TestCheckWindowsISOFile(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "windows.iso")
+	if err := os.WriteFile(file, []byte("iso"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(dir, "missing.iso")
+	for _, tc := range []struct {
+		name   string
+		path   string
+		want   string
+		wantIs error
+	}{
+		{"regular file", file, "", nil},
+		{"directory", dir, "--iso " + strconv.Quote(dir) + " must be a regular file", nil},
+		{"missing file", missing, "cannot read the --iso file " + strconv.Quote(missing), fs.ErrNotExist},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkWindowsISOFile(tc.path)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("checkWindowsISOFile(%q) = %v, want nil", tc.path, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("checkWindowsISOFile(%q) = %v, want %q", tc.path, err, tc.want)
+			}
+			if tc.wantIs != nil && !errors.Is(err, tc.wantIs) {
+				t.Errorf("error %v does not wrap %v", err, tc.wantIs)
+			}
+			if tc.wantIs == nil && strings.Contains(err.Error(), "cannot read") {
+				t.Errorf("a directory reports a read failure: %v", err)
+			}
+		})
+	}
 }

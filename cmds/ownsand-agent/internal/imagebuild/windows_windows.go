@@ -74,8 +74,8 @@ func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 	if err != nil {
 		return err
 	}
-	if st, err := os.Stat(iso); err != nil || !st.Mode().IsRegular() {
-		return fmt.Errorf("imagebuild: the ISO file is not readable: %v", err)
+	if err := checkWindowsISOFile(iso); err != nil {
+		return err
 	}
 	diskGiB := opts.DiskGiB
 	if diskGiB == 0 {
@@ -85,7 +85,7 @@ func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 		return fmt.Errorf("imagebuild: --disk-gib must be at least %d for a Windows image", minimumWindowsDiskGiB)
 	}
 	build := images.BuildDir(dir)
-	if err := protectStagingInputs(build, stagingInput{"--guest-binary", opts.GuestBinary}); err != nil {
+	if err := protectWindowsStagingInputs(build, iso, opts.GuestBinary); err != nil {
 		return err
 	}
 	if err := os.RemoveAll(build); err != nil {
