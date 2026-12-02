@@ -288,7 +288,7 @@
   "devSessions.column.session": "Sesión de desarrollo",
   "devSessions.column.owner": "Propietario",
   "devSessions.deleteDialog.title": "¿Eliminar esta sesión de desarrollo?",
-  "devSessions.deleteDialog.description": "Si la sesión está en cola, se cancela. Si se está iniciando o está en ejecución, finaliza cuando SandRun elimina su entorno aislado. Los comandos en ejecución y los archivos de ese entorno se pierden. Esta acción no se puede deshacer.",
+  "devSessions.deleteDialog.description": "Si la sesión está en cola, se cancela. Si se está iniciando o está en ejecución, finaliza de inmediato y SandRun elimina después su entorno aislado, y esa eliminación puede seguir en curso. Los comandos en ejecución y los archivos de ese entorno se pierden. Esta acción no se puede deshacer.",
   "devSessions.deleteDialog.confirm": "Eliminar sesión de desarrollo",
   "runners.title": "Ejecutores",
   "runners.description": "Cada ejecutor es un entorno aislado de OwnSand que atiende como máximo una solicitud. SandRun lo elimina cuando termina el trabajo.",

@@ -288,7 +288,7 @@
   "devSessions.column.session": "Sessão de desenvolvimento",
   "devSessions.column.owner": "Proprietário",
   "devSessions.deleteDialog.title": "Excluir esta sessão de desenvolvimento?",
-  "devSessions.deleteDialog.description": "Se estiver na fila, a sessão será cancelada. Se estiver iniciando ou em execução, ela será encerrada depois que o SandRun excluir seu sandbox. Os comandos em execução e os arquivos no sandbox serão perdidos. Essa ação não pode ser desfeita.",
+  "devSessions.deleteDialog.description": "Se estiver na fila, a sessão será cancelada. Se estiver iniciando ou em execução, ela será encerrada imediatamente e o SandRun excluirá o sandbox em seguida, e essa exclusão ainda pode estar em andamento. Os comandos em execução e os arquivos no sandbox serão perdidos. Essa ação não pode ser desfeita.",
   "devSessions.deleteDialog.confirm": "Excluir sessão de desenvolvimento",
   "runners.title": "Executores",
   "runners.description": "Cada executor é um sandbox do OwnSand que atende a no máximo uma solicitação. O SandRun o exclui quando o trabalho termina.",

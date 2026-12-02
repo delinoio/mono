@@ -288,7 +288,7 @@
   "devSessions.column.session": "Dev-Sitzung",
   "devSessions.column.owner": "Besitzer",
   "devSessions.deleteDialog.title": "Diese Dev-Sitzung löschen?",
-  "devSessions.deleteDialog.description": "Eine Dev-Sitzung in der Warteschlange wird abgebrochen. Eine Dev-Sitzung, die gerade startet oder bereits läuft, endet, sobald SandRun ihre Sandbox gelöscht hat. Laufende Befehle und Dateien in der Sandbox gehen verloren. Dies kann nicht rückgängig gemacht werden.",
+  "devSessions.deleteDialog.description": "Eine Dev-Sitzung in der Warteschlange wird abgebrochen. Eine Dev-Sitzung, die gerade startet oder bereits läuft, endet sofort, und SandRun löscht danach ihre Sandbox; dieses Löschen kann noch andauern. Laufende Befehle und Dateien in der Sandbox gehen verloren. Dies kann nicht rückgängig gemacht werden.",
   "devSessions.deleteDialog.confirm": "Dev-Sitzung löschen",
   "runners.title": "Runner",
   "runners.description": "Jeder Runner ist eine OwnSand-Sandbox und bearbeitet höchstens eine Anfrage. SandRun löscht die Sandbox, sobald die Arbeit beendet ist.",
