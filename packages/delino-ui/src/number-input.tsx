@@ -108,12 +108,21 @@ function draftLocale(input: HTMLInputElement, locale: string | undefined) {
   return locale ?? pageLocale(input) ?? "en-US";
 }
 
-function hasFraction(text: string, value: number | null, locale: string) {
+function hasFraction(
+  text: string,
+  value: number | null,
+  locale: string,
+  format?: Intl.NumberFormatOptions,
+) {
   if (value !== null && !Number.isInteger(value)) return true;
 
   // Parsing can round a fractional draft to an integer. Check the typed
   // digits after the decimal separator before allowing that integer through.
-  const formatter = numberFormatter(locale);
+  // Only the numbering system decides the digits and separators typed here.
+  // Style options such as percent drop the decimal part from the sample.
+  const formatter = numberFormatter(locale, {
+    numberingSystem: format?.numberingSystem,
+  });
   const parts = formatter.formatToParts(12345.6);
   const decimal = parts.find((part) => part.type === "decimal")?.value;
   if (!decimal) return false;
@@ -125,9 +134,16 @@ function hasFraction(text: string, value: number | null, locale: string) {
     value !== null && group !== "." && !text.includes(decimal) ? "." : decimal;
   const [, fraction] = text.split(separator);
   if (!fraction) return false;
-  return Boolean(
-    parseNumber(fraction.replaceAll(formatter.format(0), ""), locale),
+
+  // Check for any nonzero digit in the fraction instead of parsing it. Parsing
+  // a fraction with more digits than a double holds returns null or rounds
+  // to zero and hides a real fractional draft.
+  const nonzeroDigits = new Set(
+    "123456789"
+      .split("")
+      .flatMap((digit) => [digit, formatter.format(Number(digit))]),
   );
+  return [...fraction].some((char) => nonzeroDigits.has(char));
 }
 
 function isOutsideBounds(
@@ -143,13 +159,14 @@ function outOfRangeInteger(
   locale: string | undefined,
   min: number | undefined,
   max: number | undefined,
+  format: Intl.NumberFormatOptions | undefined,
 ) {
   const inputLocale = draftLocale(input, locale);
-  const value = parseNumber(input.value, inputLocale);
+  const value = parseNumber(input.value, inputLocale, format);
   return value !== null &&
     Number.isInteger(value) &&
     isOutsideBounds(value, min, max) &&
-    !hasFraction(input.value, value, inputLocale)
+    !hasFraction(input.value, value, inputLocale, format)
     ? value
     : null;
 }
@@ -220,14 +237,18 @@ export function NumberInput({
   const valueBelowMin = useCallback(
     (input: HTMLInputElement) => {
       if (draftMin === undefined) return null;
-      const value = parseNumber(input.value, draftLocale(input, locale));
+      const value = parseNumber(
+        input.value,
+        draftLocale(input, locale),
+        format,
+      );
       return value !== null &&
         value < draftMin &&
         (preserveBelowMin !== "zero" || value === 0)
         ? value
         : null;
     },
-    [draftMin, locale, preserveBelowMin],
+    [draftMin, locale, format, preserveBelowMin],
   );
   useEffect(() => {
     const input = inputRef.current;
@@ -266,7 +287,7 @@ export function NumberInput({
     (input: HTMLInputElement, checkBounds = validateDraftBounds) => {
       const inputLocale = draftLocale(input, locale);
       const text = input.value;
-      const value = parseNumber(text, inputLocale);
+      const value = parseNumber(text, inputLocale, format);
       return (
         (checkBounds &&
           text.trim() !== "" &&
@@ -276,10 +297,10 @@ export function NumberInput({
               checkBounds === "max" ? undefined : min,
               max,
             ))) ||
-        hasFraction(text, value, inputLocale)
+        hasFraction(text, value, inputLocale, format)
       );
     },
-    [locale, min, max, validateDraftBounds],
+    [locale, format, min, max, validateDraftBounds],
   );
   useImperativeHandle(
     draftRef,
@@ -300,10 +321,12 @@ export function NumberInput({
     () => ({
       valueOutsideBounds: () => {
         const input = inputRef.current;
-        return input ? outOfRangeInteger(input, locale, min, max) : null;
+        return input
+          ? outOfRangeInteger(input, locale, min, max, format)
+          : null;
       },
     }),
-    [locale, min, max],
+    [locale, min, max, format],
   );
   const reconcileDraft = useCallback(() => {
     const input = inputRef.current;
@@ -320,7 +343,7 @@ export function NumberInput({
   const validateDraft = draftRef || onDraftChange || validateDraftBounds;
   const keepDraft = (input: HTMLInputElement) =>
     (integerBoundsDraftRef &&
-      outOfRangeInteger(input, locale, min, max) !== null) ||
+      outOfRangeInteger(input, locale, min, max, format) !== null) ||
     (validateDraft && (valueBelowMin(input) !== null || checkDraft(input)));
   const hasError =
     error !== undefined && error !== null && error !== false && error !== "";

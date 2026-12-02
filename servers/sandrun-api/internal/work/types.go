@@ -81,6 +81,12 @@ type Runner struct {
 	// The revisions are set only for runners created by warm fill.
 	warmProfileRevision string
 	warmLinkRevision    string
+	// A CreateSandbox call ended without an answer that proves its key
+	// created nothing. Typed billing rejections record a retry time; the
+	// driver sends no CreateSandbox before it.
+	createUncertain         bool
+	createBillingFailures   int16
+	createBillingRetryAfter *time.Time
 }
 
 // Request states.
@@ -159,14 +165,16 @@ const runnerColumns = `runner_id::text, organization_id::text, runner_profile_id
 	COALESCE(program_exec_id::text, ''), COALESCE(pending_program_exec_id::text, ''), legacy_cursor_start,
 	create_time, ready_time, end_time, update_time, change_seq,
 	COALESCE(warm_profile_revision::text, ''), COALESCE(warm_link_revision::text, ''), COALESCE(sponsor_request_id::text, ''),
-	EXISTS (SELECT FROM github_surplus_checks WHERE claimed_runner_id = runners.runner_id)`
+	EXISTS (SELECT FROM github_surplus_checks WHERE claimed_runner_id = runners.runner_id),
+	create_uncertain, create_billing_failures, create_billing_retry_after`
 
 func scanRunner(row scanner) (*Runner, error) {
 	var r Runner
 	var kind, guest, state, reason int16
 	if err := row.Scan(&r.ID, &r.OrganizationID, &r.ProfileID, &kind, &guest, &state, &reason, &r.RequestID, &r.PoolKey, &r.IdempotencyKey,
 		&r.SandboxID, &r.DeviceID, &r.OwnSandEndReason, &r.WorkspacePath, &r.ProgramExecID, &r.pendingProgramExecID, &r.legacyCursorStart,
-		&r.CreateTime, &r.ReadyTime, &r.EndTime, &r.UpdateTime, &r.ChangeSeq, &r.warmProfileRevision, &r.warmLinkRevision, &r.sponsorRequestID, &r.surplusRemovalPending); err != nil {
+		&r.CreateTime, &r.ReadyTime, &r.EndTime, &r.UpdateTime, &r.ChangeSeq, &r.warmProfileRevision, &r.warmLinkRevision, &r.sponsorRequestID, &r.surplusRemovalPending,
+		&r.createUncertain, &r.createBillingFailures, &r.createBillingRetryAfter); err != nil {
 		return nil, err
 	}
 	r.Kind, r.GuestOS, r.State, r.EndReason = sandrunv1.WorkloadKind(kind), sandrunv1.GuestOs(guest), sandrunv1.RunnerState(state), sandrunv1.RunnerEndReason(reason)

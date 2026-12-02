@@ -27,6 +27,7 @@ import {
   namedWorkspaceAlias,
   readWorkspacePackages,
   relativePath,
+  taskPackageDirs,
 } from "./workspace-packages.mjs";
 import { isWorkspaceCli } from "./workspace-node.mjs";
 
@@ -677,6 +678,26 @@ function isChangesetFile(file) {
   );
 }
 
+// A pending changeset must be a regular file: Changesets follows a symlink and
+// reads its target, which can lie outside `.changeset/`, and a directory named
+// `x.md` makes the reader fail. A missing file is accepted here, because the
+// status of a base revision can name a changeset that is already consumed.
+function checkChangesetFile(repoRoot, id) {
+  const file = join(repoRoot, ".changeset", `${id}.md`);
+  let stat;
+  try {
+    stat = lstatSync(file);
+  } catch (error) {
+    if (error?.code === "ENOENT") return;
+    throw error;
+  }
+  if (!stat.isFile() || stat.isSymbolicLink()) {
+    throw new DeployPlanError(
+      `changeset ${id}: .changeset/${id}.md is not a regular file`,
+    );
+  }
+}
+
 // Applies the plan rules that do not depend on a release to the repository:
 // every pending changeset file name and every deployable manifest. CI runs
 // this, so a change that would stop every deployment fails in its own pull
@@ -694,7 +715,10 @@ export function check(repoRoot) {
     ...list(changesetDir, ""),
     ...list(join(changesetDir, "pre"), "pre/"),
   ];
-  for (const id of ids) checkChangesetId(id);
+  for (const id of ids) {
+    checkChangesetId(id);
+    checkChangesetFile(repoRoot, id);
+  }
   const packages = readWorkspacePackages(repoRoot);
   plan({ changesets: [], releases: [] }, packages);
   // The release workflow ships these files, so a missing one would fail a
@@ -832,6 +856,14 @@ export function plan(status, packages) {
     if (!packagesByName.has(name)) {
       throw new DeployPlanError(`release ${name} is not a workspace package`);
     }
+    // A task package is private, has no release or deployment, and its
+    // binaries are embedded by another component, so a release for it would
+    // only bump a version nothing publishes.
+    if (taskPackageDirs.includes(packagesByName.get(name).dir)) {
+      throw new DeployPlanError(
+        `release ${name} is a task package, which is not released standalone; remove it from the changeset`,
+      );
+    }
     return { name, type, version: newVersion };
   });
   // A `none` release keeps its current version, whose tag may already exist.
@@ -922,6 +954,8 @@ export function main({
   }
   const status = JSON.parse(readFileSync(statusPath, "utf8"));
   const result = plan(status, readWorkspacePackages(repoRoot));
+  // Before any plan artifact is written.
+  for (const id of result.changesets) checkChangesetFile(repoRoot, id);
   if (changesetIdsPath) {
     writeFileSync(
       changesetIdsPath,

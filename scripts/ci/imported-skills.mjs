@@ -192,36 +192,43 @@ export function buildManifest(root) {
   if (!isPlainObject(lock) || !isPlainObject(lock.skills)) {
     throw new Error(`${LockFile} has no skills object`);
   }
-  const skills = {};
-  for (const name of Object.keys(lock.skills).sort()) {
-    const entry = lock.skills[name];
-    const problem = lockEntryProblem(entry);
-    if (problem !== undefined) {
-      throw new Error(`${LockFile} entry ${name} is invalid: ${problem}`);
-    }
-    const directory = join(root, SkillsDirectory, name);
-    const directoryPath = `${SkillsDirectory}/${name}`;
-    const stats = entryStats(directory);
-    if (stats?.isSymbolicLink()) {
-      throw new Error(symlinkMessage(directoryPath, "directory"));
-    }
-    if (!stats?.isDirectory()) {
-      throw new Error(`${directoryPath} does not exist`);
-    }
-    const entries = listEntries(directory);
-    if (entries.symlinks.length > 0) {
-      throw new Error(
-        entries.symlinks
-          .map((file) => symlinkMessage(`${directoryPath}/${file}`))
-          .join("; "),
-      );
-    }
-    const files = Object.fromEntries(
-      entries.files.map((file) => [file, hashFile(join(directory, file))]),
-    );
-    skills[name] = { lock: snapshotOf(entry), files };
-  }
+  // `Object.fromEntries` defines own properties, so a skill named `__proto__`
+  // is kept; assigning `skills[name]` would change the prototype instead.
+  const skills = Object.fromEntries(
+    Object.keys(lock.skills)
+      .sort()
+      .map((name) => [name, buildSkillEntry(root, lock, name)]),
+  );
   return { version: 1, skills };
+}
+
+function buildSkillEntry(root, lock, name) {
+  const entry = lock.skills[name];
+  const problem = lockEntryProblem(entry);
+  if (problem !== undefined) {
+    throw new Error(`${LockFile} entry ${name} is invalid: ${problem}`);
+  }
+  const directory = join(root, SkillsDirectory, name);
+  const directoryPath = `${SkillsDirectory}/${name}`;
+  const stats = entryStats(directory);
+  if (stats?.isSymbolicLink()) {
+    throw new Error(symlinkMessage(directoryPath, "directory"));
+  }
+  if (!stats?.isDirectory()) {
+    throw new Error(`${directoryPath} does not exist`);
+  }
+  const entries = listEntries(directory);
+  if (entries.symlinks.length > 0) {
+    throw new Error(
+      entries.symlinks
+        .map((file) => symlinkMessage(`${directoryPath}/${file}`))
+        .join("; "),
+    );
+  }
+  const files = Object.fromEntries(
+    entries.files.map((file) => [file, hashFile(join(directory, file))]),
+  );
+  return { lock: snapshotOf(entry), files };
 }
 
 // Returns the list of `{ kind, skill?, path?, message }` problems.

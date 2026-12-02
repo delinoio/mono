@@ -5,6 +5,7 @@ import de from "../i18n/messages/de.json";
 import es from "../i18n/messages/es.json";
 import fr from "../i18n/messages/fr.json";
 import ptBR from "../i18n/messages/pt-BR.json";
+import { waitForDialogExit } from "./dialog-exit.ts";
 
 const catalogs = { de, es, fr, "pt-BR": ptBR };
 
@@ -55,6 +56,7 @@ describe("localized billing amount examples", () => {
       await manualAmount.fill(example);
       await topUp.click();
       await expect(dialog).toBeHidden();
+      await waitForDialogExit(browser);
       await expect(manualError).toBeHidden();
 
       await screen

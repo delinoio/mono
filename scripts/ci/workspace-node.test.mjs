@@ -118,3 +118,38 @@ test("importing the workspace CLIs does not start their commands", () => {
   assert.equal(result.stdout, "");
   assert.equal(result.stderr, "");
 });
+
+test("old runtimes without node:buffer isUtf8 still print the diagnostic", () => {
+  // Simulate Node.js 18.13 and 19.3, which lack the `isUtf8` export. The hook
+  // replaces node:buffer with a module that omits it, so a static named import
+  // of `isUtf8` fails at link time before the version guard can run.
+  const hooks = `export async function load(url, context, next) {
+  if (url === "node:buffer") {
+    return {
+      format: "module",
+      shortCircuit: true,
+      source:
+        "import { createRequire } from 'node:module';" +
+        "const { Buffer } = createRequire(process.cwd() + '/')('buffer');" +
+        "export { Buffer };",
+    };
+  }
+  return next(url, context);
+}`;
+  const hooksUrl = `data:text/javascript,${encodeURIComponent(hooks)}`;
+  const preload = `import { register } from "node:module";
+register(${JSON.stringify(hooksUrl)});
+Object.defineProperty(process.versions, "node", { value: "18.13.0" });`;
+  const preloadUrl = `data:text/javascript,${encodeURIComponent(preload)}`;
+  for (const entry of [
+    "scripts/ci/comparison.mjs",
+    "scripts/ci/format-changed.mjs",
+    "scripts/ci/plan.mjs",
+  ]) {
+    const result = runCli(["--import", preloadUrl, entry]);
+    assert.equal(result.status, 1, entry);
+    assert.equal(result.stdout, "", entry);
+    assert.match(result.stderr, /^Node\.js 18\.13\.0 is unsupported\./, entry);
+    assert.match(result.stderr, /requires Node\.js 24\.8\.0 or newer/, entry);
+  }
+});

@@ -41,6 +41,10 @@ type Watcher struct {
 	debounce time.Duration
 	last     state
 	revision uint64
+	// started is a test hook. It is called once, after the first check
+	// finished and the notification watch is registered (or unavailable).
+	// Production code leaves it nil.
+	started func()
 }
 
 // New returns a watcher of path and records its current state, so only
@@ -189,6 +193,9 @@ func (w *Watcher) run(ctx context.Context, handlers Handlers, ticks <-chan time.
 		}
 	}
 	check(false)
+	if w.started != nil {
+		w.started()
+	}
 	for {
 		select {
 		case <-ctx.Done():

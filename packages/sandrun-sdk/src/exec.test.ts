@@ -1855,4 +1855,60 @@ describe("exec helper", () => {
       expect(await next).toEqual({ done: true, value: undefined });
     },
   );
+
+  test("settles an aborted collect while a custom fetch holds the response headers", async () => {
+    const held = Promise.withResolvers<Response>();
+    let requests = 0;
+    const abort = new AbortController();
+    const reason = new Error("caller canceled the exec");
+    const sandrun = client((async () => {
+      requests++;
+      return held.promise;
+    }) as typeof globalThis.fetch);
+    const result = sandrun.runDevSessionExec({
+      ...execInput,
+      signal: abort.signal,
+    });
+    const settled = result.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    abort.abort(reason);
+    expect(await settled).toBe(reason);
+    let canceled = false;
+    held.resolve(
+      new Response(
+        new ReadableStream({
+          cancel() {
+            canceled = true;
+          },
+        }),
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(canceled).toBe(true);
+    expect(requests).toBe(1);
+  });
+
+  test("ends an aborted exec stream while a custom fetch holds the response headers", async () => {
+    const held = Promise.withResolvers<Response>();
+    let requests = 0;
+    const abort = new AbortController();
+    const sandrun = client((async () => {
+      requests++;
+      return held.promise;
+    }) as typeof globalThis.fetch);
+    const events = sandrun.execDevSession({
+      ...execInput,
+      signal: abort.signal,
+    });
+    const next = events.next();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    abort.abort();
+    expect(await next).toEqual({ done: true, value: undefined });
+    held.reject(new TypeError("late network failure"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(requests).toBe(1);
+  });
 });

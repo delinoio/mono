@@ -266,14 +266,21 @@ func (e *Engine) stepCreating(ctx context.Context, client ownsandclient.Client, 
 				if e.startFailed(ctx, r, createSandboxAbsent) == nil {
 					return 0
 				}
-			case e.applyCreate(ctx, r, sb, nil) == createOK:
+			case e.applyCreate(ctx, client, r, sb, nil, false) == createOK:
 				return 0
 			}
 			return e.timing.SandboxPoll
 		}
+		if wait := e.createBillingWait(r); wait > 0 {
+			// Billing rejected the last call: wait for the backoff.
+			return wait
+		}
 		sb, err := e.createSandbox(ctx, client, req)
-		if e.applyCreate(ctx, r, sb, err) == createOK {
+		if e.applyCreate(ctx, client, r, sb, err, false) == createOK {
 			return 0
+		}
+		if wait := e.createBillingWait(r); wait > 0 {
+			return wait
 		}
 		return e.timing.SandboxPoll
 	}
@@ -845,19 +852,25 @@ func (e *Engine) resolveCreate(ctx context.Context, client ownsandclient.Client,
 	}
 	var sb *ownsandv1.Sandbox
 	if e.canReplayCreate(r) {
-		sb, err = e.createSandbox(ctx, client, req)
-		if ownsand.IsBillingError(err) {
-			attempt, cancel := context.WithTimeout(ctx, e.timing.createTimeout())
-			sb, err = client.GetSandboxByCreateRequest(attempt, req)
-			cancel()
-			if err != nil {
-				e.logCreateLookupError(ctx, r, err)
+		// A runner that billing rejected recently sends no further
+		// CreateSandbox before its backoff ends. It reads the key instead.
+		blocked := e.createBillingWait(r) > 0
+		if !blocked {
+			sb, err = e.createSandbox(ctx, client, req)
+			if ownsand.IsBillingError(err) {
+				blocked = true
+				if rerr := e.recordCreateBilling(ctx, r); rerr != nil {
+					e.svc.Logger.WarnContext(ctx, "runner_create_billing_store_failed", slog.String("runner_id", r.ID), slog.Any("error", rerr))
+				}
+			}
+		}
+		if blocked {
+			// The lookup is read-only. An empty result does not prove that an
+			// earlier create failed.
+			if sb = e.lookupCreatedSandbox(ctx, client, r, req); sb == nil {
 				return "", false
 			}
-			// An empty lookup does not prove that an earlier create failed.
-			if sb.GetSandboxId() == "" {
-				return "", false
-			}
+			err = nil
 		}
 	} else {
 		sb, err = e.findCreatedSandbox(ctx, client, r, req)

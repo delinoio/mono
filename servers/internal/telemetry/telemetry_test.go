@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -491,19 +492,134 @@ func assertOTLPCollectorLogs(t *testing.T, collector *otlpServer, paths []string
 	}
 }
 
+// otlpEnvPrefix is the common prefix of every OTLP exporter environment
+// variable that the SDK reads.
+const otlpEnvPrefix = "OTEL_EXPORTER_OTLP_"
+
+// isOTLPEnvName reports whether the environment variable name is an OTLP
+// exporter setting. Windows environment names are case-insensitive, so a
+// parent process can legitimately export "otel_exporter_otlp_metrics_endpoint"
+// and the SDK still resolves it; every other OS matches case-sensitively.
+func isOTLPEnvName(goos, name string) bool {
+	if goos == "windows" {
+		return len(name) >= len(otlpEnvPrefix) && strings.EqualFold(name[:len(otlpEnvPrefix)], otlpEnvPrefix)
+	}
+	return strings.HasPrefix(name, otlpEnvPrefix)
+}
+
 // clearOTLPEnv removes every OTEL_EXPORTER_OTLP_* variable of the parent
 // process for the duration of the test, so that inherited signal-specific
 // endpoints, headers, compression and certificates cannot redirect or alter
-// the export to the fixture collector. t.Setenv records the original value and
-// restores it when the test ends.
+// the export to the fixture collector. On Windows the match ignores case.
+// t.Setenv records the original value and restores it, under the original
+// spelling taken from os.Environ, when the test ends.
 func clearOTLPEnv(t *testing.T) {
 	t.Helper()
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(name, "OTEL_EXPORTER_OTLP_") {
+		if isOTLPEnvName(runtime.GOOS, name) {
 			t.Setenv(name, "")
 			os.Unsetenv(name)
 		}
+	}
+}
+
+func TestIsOTLPEnvName(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		goos, name string
+		want       bool
+	}{
+		{"linux", "OTEL_EXPORTER_OTLP_ENDPOINT", true},
+		{"linux", "otel_exporter_otlp_endpoint", false},
+		{"darwin", "Otel_Exporter_Otlp_Metrics_Endpoint", false},
+		{"windows", "OTEL_EXPORTER_OTLP_ENDPOINT", true},
+		{"windows", "otel_exporter_otlp_metrics_endpoint", true},
+		{"windows", "Otel_Exporter_Otlp_Headers", true},
+		{"windows", "OTEL_EXPORTER_OTL", false},
+		{"windows", "OTEL_SERVICE_NAME", false},
+		{"windows", "", false},
+	}
+	for _, tt := range tests {
+		if got := isOTLPEnvName(tt.goos, tt.name); got != tt.want {
+			t.Errorf("isOTLPEnvName(%q, %q) = %v, want %v", tt.goos, tt.name, got, tt.want)
+		}
+	}
+}
+
+// TestClearOTLPEnvCaseVariantWindows checks on Windows that a case-variant
+// signal-specific endpoint inherited from the parent cannot redirect the
+// export away from the fixture collector.
+func TestClearOTLPEnvCaseVariantWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("case-insensitive environment names are Windows-specific")
+	}
+	const variant = "otel_exporter_otlp_metrics_endpoint"
+	decoy := &otlpServer{}
+	decoySrv := httptest.NewServer(decoy)
+	defer decoySrv.Close()
+	decoyURL := decoySrv.URL + "/v1/metrics"
+
+	t.Run("export", func(t *testing.T) {
+		clearResourceEnv(t)
+		t.Setenv(variant, decoyURL)
+		clearOTLPEnv(t)
+		if v, ok := os.LookupEnv(variant); ok {
+			t.Fatalf("case-variant %s survived clearOTLPEnv with value %q", variant, v)
+		}
+		collector := &otlpServer{}
+		srv := httptest.NewServer(collector)
+		defer srv.Close()
+		t.Setenv(EnvOTLPMetricsEndpoint, srv.URL+"/v1/metrics")
+		tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo})
+		if err != nil {
+			t.Fatal(err)
+		}
+		counter, _ := tel.MeterProvider.Meter("test").Int64Counter("test_events")
+		counter.Add(t.Context(), 1)
+		if err := tel.Shutdown(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		collector.mu.Lock()
+		defer collector.mu.Unlock()
+		if !slices.Contains(collector.paths, "/v1/metrics") {
+			t.Errorf("intended collector paths = %v, want /v1/metrics", collector.paths)
+		}
+	})
+
+	decoy.mu.Lock()
+	defer decoy.mu.Unlock()
+	if len(decoy.paths) != 0 {
+		t.Errorf("decoy collector received requests %v, want none", decoy.paths)
+	}
+}
+
+// TestClearOTLPEnvRestoresOriginalSpellingWindows checks on Windows that
+// cleanup puts back the variable under its original spelling and value.
+func TestClearOTLPEnvRestoresOriginalSpellingWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("case-insensitive environment names are Windows-specific")
+	}
+	const variant = "Otel_Exporter_Otlp_Headers"
+	const value = "x-test=1"
+	t.Setenv(variant, value)
+	t.Run("clear", func(t *testing.T) {
+		clearOTLPEnv(t)
+		if _, ok := os.LookupEnv(variant); ok {
+			t.Fatalf("%s survived clearOTLPEnv", variant)
+		}
+	})
+	if got := os.Getenv(variant); got != value {
+		t.Errorf("%s = %q after cleanup, want %q", variant, got, value)
+	}
+	found := false
+	for _, kv := range os.Environ() {
+		if kv == variant+"="+value {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("os.Environ lacks %s=%s after cleanup", variant, value)
 	}
 }
 

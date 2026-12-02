@@ -6,6 +6,7 @@ import {
   BaseImage,
   DeviceState,
   type HostOs,
+  NetworkMode,
 } from "@delino/ownsand-protos/v1/common_pb";
 import { GuestOs } from "@delino/ownsand-protos/v1/common_pb";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
@@ -294,6 +295,8 @@ function sandboxPlacementFixture(windows?: "offline" | "both") {
           idleTtl: { seconds: 600n },
           maxTtl: { seconds: 3600n },
           placement: deviceId === undefined ? undefined : { deviceId },
+          // A Windows guest rejects outbound networking, so choose none.
+          network: { mode: NetworkMode.NONE },
         });
         if (!sandbox) throw new Error("CreateSandbox returned no sandbox");
         return { deviceId: sandbox.deviceId };
