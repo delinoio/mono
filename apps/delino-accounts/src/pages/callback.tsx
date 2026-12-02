@@ -65,10 +65,15 @@ function SignInRecovery() {
 }
 
 function CompleteSignIn({ pending }: { pending: boolean }) {
-  const { navigate } = useRouter();
+  const { navigate, beginVisit } = useRouter();
   const { t } = useI18n();
+  // The callback visit that started the exchange. A finished exchange leaves
+  // the route only while this visit is still the current one.
+  const [isCurrentVisit] = useState(beginVisit);
   const { isLoading, error } = useHandleSignInCallback(() => {
-    navigate(afterSignInPath(), { replace: true });
+    if (isCurrentVisit()) {
+      navigate(afterSignInPath(), { replace: true });
+    }
   });
   // StrictMode runs effects twice and keeps refs between the runs.
   const left = useRef(false);
@@ -77,8 +82,10 @@ function CompleteSignIn({ pending }: { pending: boolean }) {
       return;
     }
     left.current = true;
-    navigate(afterSignInPath(), { replace: true });
-  }, [pending, navigate]);
+    if (isCurrentVisit()) {
+      navigate(afterSignInPath(), { replace: true });
+    }
+  }, [pending, navigate, isCurrentVisit]);
   // A failed return ends the redirect, so the pending invitation token has no
   // reason to stay. A successful return keeps it until the callback navigates.
   useEffect(() => {
