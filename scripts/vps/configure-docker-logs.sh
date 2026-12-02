@@ -28,6 +28,10 @@
 # The new content goes to a temporary file in the same directory, which
 # replaces the configuration with one rename, so a failed write leaves the
 # original file intact. An existing file keeps its permission bits and owner.
+# With `max-file` 1 and no `compress` option, the script also writes
+# `"compress": "false"`, because the local driver rejects a single compressed
+# file. An explicit true `compress` with `max-file` 1 makes it exit before
+# writing or restarting.
 # After a successful write, restart Docker and verify its active log driver.
 # For an unchanged file, check the active driver first. Restart if the check
 # fails or reports another driver, for example after an interrupted run.
@@ -169,6 +173,37 @@ if options is not None:
                 f"Docker Engine 29.5.0 or newer ({reason}). "
                 "Review log-opts before rerunning provisioning."
             )
+
+    # The local driver rejects compression of a single log file: Docker
+    # Engine refuses to start a container with `max-file` 1 and `compress`
+    # enabled, and `compress` defaults to enabled for `local`. The json-file
+    # driver accepts `max-file` 1 without `compress`, so a migrated
+    # configuration must turn compression off explicitly.
+    max_file = options.get("max-file")
+    if max_file is not None and not isinstance(max_file, bool):
+        try:
+            single_file = int(str(max_file).strip()) == 1
+        except ValueError:
+            single_file = False
+        if single_file:
+            compress = options.get("compress")
+            if compress is None:
+                options["compress"] = "false"
+            else:
+                # Docker parses the value with Go's strconv.ParseBool.
+                if isinstance(compress, bool):
+                    enabled = compress
+                else:
+                    enabled = str(compress).strip() in {
+                        "1", "t", "T", "TRUE", "true", "True",
+                    }
+                if enabled:
+                    fail(
+                        f"{path} sets log-opts 'max-file' to 1 and 'compress' "
+                        "to a true value, which the local log driver rejects. "
+                        "Set 'compress' to \"false\" or raise 'max-file', "
+                        "then run again."
+                    )
 
 # Guard before publishing the change so a later daemon start cannot pick up
 # a configuration written by a provisioning run that rejected the routes.
