@@ -469,3 +469,38 @@ func TestRunnerCreateBillingMigration(t *testing.T) {
 		}
 	}
 }
+
+// TestMigrationRecordsUTCForAnyTimeZoneOptionCasing checks that goose records
+// migration times in UTC although the database URL asks for another time zone
+// under a differently cased option name.
+func TestMigrationRecordsUTCForAnyTimeZoneOptionCasing(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"timezone", "TimeZone", "TIMEZONE"} {
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+			defer cancel()
+			// Version 9 needs a quiesced upgrade from an older schema, so start after it.
+			url := dbtest.NewURLAtVersion(t, 9) + "&" + key + "=Pacific/Kiritimati"
+			d, err := db.Open(ctx, url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			if err := d.Migrate(ctx, slog.New(slog.NewJSONHandler(io.Discard, nil))); err != nil {
+				t.Fatal(err)
+			}
+			// goose stores tstamp without a time zone, from now() in the migration
+			// session. Pacific/Kiritimati is UTC+14, so a non-UTC session shows as
+			// a gap of about 14 hours.
+			var gapSeconds float64
+			if err := d.Pool.QueryRow(ctx, `SELECT abs(extract(epoch FROM (now() AT TIME ZONE 'UTC') - max(tstamp)))
+				FROM goose_db_version WHERE version_id > 9 AND is_applied`).Scan(&gapSeconds); err != nil {
+				t.Fatal(err)
+			}
+			if gapSeconds > 600 {
+				t.Errorf("latest migration time differs from UTC now by %.0f s, want under 600 s", gapSeconds)
+			}
+		})
+	}
+}

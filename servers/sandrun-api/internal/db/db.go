@@ -232,12 +232,26 @@ func (d *DB) MigrateUpTo(ctx context.Context, logger *slog.Logger, maxVersion in
 	return d.migrate(ctx, logger, maxVersion, false)
 }
 
+// migrationConnConfig returns a copy of config for the migration connections
+// whose startup parameters hold exactly one time zone entry, set to UTC.
+func migrationConnConfig(config *pgx.ConnConfig) *pgx.ConnConfig {
+	config = config.Copy()
+	// pgx preserves startup parameter names. PostgreSQL treats their case
+	// variants as the same setting, so remove every variant before setting UTC.
+	for name := range config.RuntimeParams {
+		if strings.EqualFold(name, "timezone") {
+			delete(config.RuntimeParams, name)
+		}
+	}
+	config.RuntimeParams["timezone"] = migrationTimeZone
+	return config
+}
+
 func (d *DB) migrate(ctx context.Context, logger *slog.Logger, maxVersion int64, quiesced bool) error {
 	// The migration connections are separate from the pool, so the session
 	// time zone does not change the sessions that serve requests. They use
 	// the session endpoint, because goose holds a session advisory lock.
-	connConfig := d.sessionConfig().Copy()
-	connConfig.RuntimeParams["timezone"] = migrationTimeZone
+	connConfig := migrationConnConfig(d.sessionConfig())
 	sqlDB := stdlib.OpenDB(*connConfig)
 	defer func() { _ = sqlDB.Close() }()
 
