@@ -435,7 +435,7 @@ func TestWindowsGuestAliasPruneIdentity(t *testing.T) {
 }
 
 func TestWindowsGuestCleanup(t *testing.T) {
-	for _, name := range []string{guestEnvArchive, guestEnvDeletes, guestEnvReplaceFiles, guestEnvAliasReplace, guestEnvPrunes, guestEnvAliasPrunes, guestEnvLinks, guestEnvLock, guestEnvPendingUpdates, guestEnvDLArchive} {
+	for _, name := range []string{guestEnvArchive, guestEnvDeletes, guestEnvReplaceFiles, guestEnvAliasReplace, guestEnvPrunes, guestEnvAliasPrunes, guestEnvLinks, guestEnvLock, guestEnvPendingUpdates, guestEnvDLArchive, guestEnvCreatedRecord, guestEnvInspectList, guestEnvInspectResult} {
 		t.Setenv(name, "")
 		if err := os.Unsetenv(name); err != nil {
 			t.Fatal(err)
@@ -458,7 +458,7 @@ func TestWindowsGuestCleanup(t *testing.T) {
 		}
 	}
 
-	for _, blocked := range []string{guestEnvArchive, guestEnvAliasReplace, guestEnvAliasPrunes, guestEnvLock, guestEnvPendingUpdates, guestEnvDLArchive} {
+	for _, blocked := range []string{guestEnvArchive, guestEnvAliasReplace, guestEnvAliasPrunes, guestEnvLock, guestEnvPendingUpdates, guestEnvCreatedRecord, guestEnvInspectList, guestEnvDLArchive} {
 		t.Run(blocked, func(t *testing.T) {
 			root := t.TempDir()
 			op := opCleanup
@@ -467,7 +467,7 @@ func TestWindowsGuestCleanup(t *testing.T) {
 				op = opRemoveArchive
 				env[guestEnvDLArchive] = filepath.Join(root, "download [archive].tar")
 			} else {
-				for _, key := range []string{guestEnvArchive, guestEnvDeletes, guestEnvReplaceFiles, guestEnvAliasReplace, guestEnvPrunes, guestEnvAliasPrunes, guestEnvLinks, guestEnvPendingUpdates} {
+				for _, key := range []string{guestEnvArchive, guestEnvDeletes, guestEnvReplaceFiles, guestEnvAliasReplace, guestEnvPrunes, guestEnvAliasPrunes, guestEnvLinks, guestEnvPendingUpdates, guestEnvCreatedRecord, guestEnvInspectList, guestEnvInspectResult} {
 					env[key] = filepath.Join(root, key)
 				}
 				env[guestEnvLock] = filepath.Join(root, "lock")
@@ -491,7 +491,7 @@ func TestWindowsGuestCleanup(t *testing.T) {
 			}
 			held := holdWithoutDeleteSharing(t, heldPath)
 			wantCode := 1
-			if blocked == guestEnvPendingUpdates {
+			if blocked == guestEnvPendingUpdates || blocked == guestEnvCreatedRecord {
 				wantCode = exitPendingCleanupFailed
 			}
 			run(t, op, env, wantCode)
@@ -614,5 +614,56 @@ func TestWindowsGuestCleanupDownloadResult(t *testing.T) {
 	}
 	if _, err := os.Stat(archive); err != nil {
 		t.Errorf("held archive should remain: %v", err)
+	}
+}
+
+// TestWindowsGuestInspect runs the inspect command in a temporary workspace
+// and checks each state it reports, including the paths below a junction.
+func TestWindowsGuestInspect(t *testing.T) {
+	ws := t.TempDir()
+	write := func(rel, contents string) {
+		t.Helper()
+		path := filepath.Join(ws, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("plain.txt", "plain")
+	write("dir/nested [x].txt", "nested")
+	write("real/inside.txt", "inside")
+	createWindowsJunction(t, filepath.Join(ws, "linked"), filepath.Join(ws, "real"))
+
+	entries := []string{
+		"hplain.txt", "eplain.txt", "hdir/nested [x].txt", "hdir", "emissing.txt", "hmissing/child.txt",
+		"hlinked/inside.txt", "elinked/inside.txt", "hlinked",
+	}
+	want := []string{
+		"file " + digestOf("plain"), "file", "file " + digestOf("nested"), "other", "absent", "absent",
+		"other", "other", "other",
+	}
+	scratch := t.TempDir()
+	list, result := filepath.Join(scratch, "list"), filepath.Join(scratch, "result")
+	if err := os.WriteFile(list, pathList(entries, true), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	args, err := guestCommand(sandrunv1.GuestOs_GUEST_OS_WINDOWS, opInspect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Env = append(os.Environ(),
+		guestEnvInspectWorkspace+"="+ws, guestEnvInspectList+"="+list, guestEnvInspectResult+"="+result)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("inspect command: %v: %s", err, out)
+	}
+	body, err := os.ReadFile(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Split(strings.TrimSuffix(string(body), "\n"), "\n"); !slices.Equal(got, want) {
+		t.Fatalf("inspect results:\n got %q\nwant %q", got, want)
 	}
 }

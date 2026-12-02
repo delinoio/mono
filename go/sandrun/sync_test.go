@@ -2261,7 +2261,11 @@ func testSyncRetryFileToDirectory(t *testing.T, guestOS sandrunv1.GuestOs, forme
 				}
 				checkPendingUpdates(t, ws, wantPending...)
 				matches, err := filepath.Glob(ws + ".sandrun-sync-*")
-				matches = slices.DeleteFunc(matches, func(name string) bool { return name == ws+pendingUpdatesSuffix })
+				// A failed apply keeps the created-file record of the new files
+				// next to the pending list. Scenarios check it where they expect it.
+				matches = slices.DeleteFunc(matches, func(name string) bool {
+					return name == ws+pendingUpdatesSuffix || name == ws+createdFilesSuffix
+				})
 				if err != nil || len(matches) != 0 {
 					t.Fatalf("temporary files left: %v, glob error: %v", matches, err)
 				}
@@ -2849,8 +2853,8 @@ func TestSyncUnchangedTakesLock(t *testing.T) {
 						srv.Fail(execProc, connect.NewError(connect.CodePermissionDenied, errors.New("cleanup denied")))
 					}
 				case env[guestEnvLock] == lock && env[guestEnvWorkspace] == "":
-					if reads := srv.ReadRequests()[readsBefore:]; len(reads) != 3 || reads[1].GetPath() != ws+manifestSuffix || reads[2].GetPath() != ws+pendingUpdatesSuffix {
-						t.Errorf("expected a second manifest read and a pending update read before cleanup, got %v", reads)
+					if reads := srv.ReadRequests()[readsBefore:]; len(reads) != 4 || reads[1].GetPath() != ws+manifestSuffix || reads[2].GetPath() != ws+pendingUpdatesSuffix || reads[3].GetPath() != ws+createdFilesSuffix {
+						t.Errorf("expected a second manifest read, a pending update read and a created-file record read before cleanup, got %v", reads)
 					}
 					if _, err := os.Stat(lock); err != nil {
 						t.Errorf("lock before cleanup: %v", err)
@@ -3036,6 +3040,7 @@ type syncCleanupCancellation struct {
 	caller       *cancelAfterTransferCheck
 	changed      bool
 	manifestPath string
+	notFound     atomic.Int32
 	onCleanup    func(context.Context, *sandrunv1.ExecDevSessionRequest)
 }
 
@@ -3079,8 +3084,11 @@ func (c *syncCleanupCancellationConn) Send(msg any) error {
 func (c *syncCleanupCancellationConn) Receive(msg any) error {
 	err := c.StreamingClientConn.Receive(msg)
 	if _, ok := msg.(*sandrunv1.ReadDevSessionFileResponse); ok && !c.fault.changed && connect.CodeOf(err) == connect.CodeNotFound {
-		// The unchanged sync's last read finds no pending updates.
-		c.fault.caller.armed.Store(true)
+		// The unchanged sync's last read finds no created-file record. The
+		// read before it finds no pending updates.
+		if c.fault.notFound.Add(1) == 2 {
+			c.fault.caller.armed.Store(true)
+		}
 	}
 	return err
 }
@@ -3374,7 +3382,10 @@ func TestSyncLockAcquisitionStreamLoss(t *testing.T) {
 			if len(requests) != wantCommands || requests[0].GetExecId() != streamErr.ExecID {
 				t.Fatalf("sync issued %d commands, want %d starting with the original lock exec", len(requests), wantCommands)
 			}
-			if acquired && !maps.Equal(requests[1].GetEnv(), map[string]string{guestEnvLock: lock, guestEnvAliasReplace: "", guestEnvPendingUpdates: ""}) {
+			if acquired && !maps.Equal(requests[1].GetEnv(), map[string]string{
+				guestEnvLock: lock, guestEnvAliasReplace: "", guestEnvPendingUpdates: "",
+				guestEnvCreatedRecord: "", guestEnvInspectList: "", guestEnvInspectResult: "",
+			}) {
 				t.Fatal("recovery cleanup must target only the lock and ignore inherited lists")
 			}
 			if got, err := os.ReadFile(unrelated); err != nil || string(got) != "keep" {
