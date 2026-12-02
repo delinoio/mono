@@ -4,8 +4,10 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -13,7 +15,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { isolateGitEnvironment, parseGitVersion } from "./git-fixture-env.mjs";
+import {
+  isolateGitEnvironment,
+  parseGitVersion,
+  sanitizedGitEnvironment,
+} from "./git-fixture-env.mjs";
 
 const nullDevice = process.platform === "win32" ? "NUL" : "/dev/null";
 
@@ -248,4 +254,50 @@ test("isolation ignores a hostile global gitconfig under HOME", (t) => {
     "x",
   );
   assert.equal(git("rev-list", "--count", "HEAD"), "1");
+});
+
+test(
+  "version probe runs without ambient GIT_* and LEFTHOOK* variables",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "git-fixture-env-probe-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const trace = join(dir, "trace.log");
+    const seen = join(dir, "seen.txt");
+    writeFileSync(
+      join(dir, "git"),
+      `#!/bin/sh\nenv | grep -E '^(GIT_|LEFTHOOK)' > '${seen}'\necho 'git version 2.43.0'\n`,
+    );
+    chmodSync(join(dir, "git"), 0o755);
+    const helper = new URL("./git-fixture-env.mjs", import.meta.url).href;
+    const script = `import(${JSON.stringify(helper)}).then((m) => { m.isolateGitEnvironment({}); m.isolateGitEnvironment({}); });`;
+    const result = spawnSync(process.execPath, ["-e", script], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${dir}:${process.env.PATH}`,
+        GIT_TRACE: trace,
+        GIT_TRACE_SETUP: trace,
+        LEFTHOOK: "0",
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    // The fake Git saw no GIT_* or LEFTHOOK* variable and PATH still resolved it.
+    assert.equal(readFileSync(seen, "utf8"), "");
+    assert.equal(existsSync(trace), false);
+  },
+);
+
+test("sanitizedGitEnvironment copies without GIT_* and LEFTHOOK* and leaves the input intact", () => {
+  const input = { PATH: "/bin", GIT_TRACE: "/x", Lefthook: "0", KEEP: "1" };
+  assert.deepEqual(sanitizedGitEnvironment(input), {
+    PATH: "/bin",
+    Lefthook: "0",
+    KEEP: "1",
+  });
+  assert.deepEqual(sanitizedGitEnvironment(input, "win32"), {
+    PATH: "/bin",
+    KEEP: "1",
+  });
+  assert.equal(input.GIT_TRACE, "/x");
 });
