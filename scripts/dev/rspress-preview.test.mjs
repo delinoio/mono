@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   FailureReason,
@@ -76,6 +76,10 @@ function run({ root, record }, args = [], env = {}, script = launcher) {
       ...process.env,
       PORT: undefined,
       HOST: undefined,
+      // Node.js reads NODE_PATH at startup and adds it to every package lookup,
+      // so a parent value could resolve an ambient @rspress/core for a fixture
+      // that must not find one. A caller can still pass NODE_PATH in `env`.
+      NODE_PATH: undefined,
       FAKE_RSPRESS_RECORD: record,
       ...env,
     },
@@ -87,6 +91,60 @@ function run({ root, record }, args = [], env = {}, script = launcher) {
     // The fake CLI did not run.
   }
   return { ...result, recorded };
+}
+
+// Runs `fn` while the test process itself has NODE_PATH set to the
+// `node_modules` directory of an ambient fixture that holds a recording fake
+// `@rspress/core`. Returns the ambient fixture. Test files run their tests one
+// at a time, so the temporary change to process.env does not leak into
+// another test.
+function withParentNodePath(t, fn) {
+  const ambient = fixture(t);
+  const previous = process.env.NODE_PATH;
+  process.env.NODE_PATH = join(ambient.root, "node_modules");
+  try {
+    fn(ambient);
+  } finally {
+    if (previous === undefined) {
+      delete process.env.NODE_PATH;
+    } else {
+      process.env.NODE_PATH = previous;
+    }
+  }
+  return ambient;
+}
+
+// Creates a package directory without any Rspress package.
+function emptyFixture(t, prefix) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, "package.json"), "{}");
+  return { root, record: join(root, "record.json") };
+}
+
+// Runs resolveRspressBin for `root` in a child process and returns the failure
+// reason, or null when it resolves. The in-process call cannot be isolated:
+// NODE_PATH is read when Node.js starts, so the child gets the parent
+// environment without it.
+function resolveInChild(root) {
+  const source = `
+    const { resolveRspressBin } = await import(process.argv[1]);
+    try {
+      console.log(JSON.stringify({ reason: null, bin: resolveRspressBin(process.argv[2]) }));
+    } catch (error) {
+      console.log(JSON.stringify({ reason: error.reason ?? null, bin: null }));
+    }
+  `;
+  const result = spawnSync(
+    process.execPath,
+    ["--input-type=module", "-e", source, pathToFileURL(launcher).href, root],
+    {
+      encoding: "utf8",
+      env: { ...process.env, NODE_PATH: undefined },
+    },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
 }
 
 test("previewEnvironment removes PORT and HOST only", () => {
@@ -171,13 +229,20 @@ test(
 );
 
 test("resolveRspressBin fails when the package is not installed", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "rspress-preview-empty-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  writeFileSync(join(root, "package.json"), "{}");
-  assert.throws(
-    () => resolveRspressBin(root),
-    (error) => error.reason === FailureReason.CliNotFound,
-  );
+  const { root } = emptyFixture(t, "rspress-preview-empty-");
+  assert.deepEqual(resolveInChild(root), {
+    reason: FailureReason.CliNotFound,
+    bin: null,
+  });
+});
+
+test("resolveRspressBin ignores an ambient package from the parent NODE_PATH", (t) => {
+  const { root } = emptyFixture(t, "rspress-preview-empty-");
+  let result;
+  withParentNodePath(t, () => {
+    result = resolveInChild(root);
+  });
+  assert.deepEqual(result, { reason: FailureReason.CliNotFound, bin: null });
 });
 
 test("the launcher starts `rspress preview` without PORT and HOST", (t) => {
@@ -275,16 +340,27 @@ test("the launcher reports the missing CLI file declared by Rspress", (t) => {
   assert.ok(record.error.includes(binPath), record.error);
 });
 
-test("the launcher fails with a structured record when Rspress is not installed", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "rspress-preview-missing-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  writeFileSync(join(root, "package.json"), "{}");
-  const result = run({ root, record: join(root, "record.json") });
+function assertNotInstalled(result) {
   assert.equal(result.status, 1);
   assert.equal(result.recorded, null);
   const record = JSON.parse(result.stderr.trim().split("\n").at(-1));
   assert.equal(record.event, "rspress_preview_failed");
   assert.equal(record.reason, FailureReason.CliNotFound);
+}
+
+test("the launcher fails with a structured record when Rspress is not installed", (t) => {
+  assertNotInstalled(run(emptyFixture(t, "rspress-preview-missing-")));
+});
+
+test("the launcher never starts an ambient Rspress from the parent NODE_PATH", (t) => {
+  const f = emptyFixture(t, "rspress-preview-missing-");
+  let result;
+  withParentNodePath(t, () => {
+    result = run(f);
+  });
+  // The ambient fake CLI records to f.record when it starts; recorded === null
+  // proves that the launcher did not start it.
+  assertNotInstalled(result);
 });
 
 test("the preview scripts of both Rspress apps run the launcher", () => {
