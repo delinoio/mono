@@ -457,6 +457,15 @@ func ReadTarContext(ctx context.Context, r io.Reader, dir string) error {
 			if !confinedLinkTarget(name, hdr.Linkname) {
 				return fmt.Errorf("fsutil: tar symbolic link leaves the target directory")
 			}
+			// Create missing parent directories like the regular-file branch,
+			// so a link may come before its directory header.
+			parent := "."
+			if sep := strings.LastIndexByte(name, filepath.Separator); sep >= 0 {
+				parent = name[:sep]
+			}
+			if err := mkdirTarDirs(root, parent, 0); err != nil {
+				return err
+			}
 			// Workaround: on Windows, os.Root.Symlink in Go 1.26 writes the
 			// target unchanged, and Windows does not resolve `/` in link
 			// contents, so a tar target such as `../real/f` does not resolve.

@@ -470,3 +470,53 @@ func TestCopyTreeContextCanceledLeavesPartialCopyRemovable(t *testing.T) {
 		})
 	}
 }
+
+func TestReadTarCreatesImplicitParentsForSymlinks(t *testing.T) {
+	requireSymlinks(t)
+	dst := t.TempDir()
+	t.Cleanup(func() { makeDirsWritable(dst) })
+	archive := buildTar(t, []tarEntry{
+		{hdr: tar.Header{Name: "dir/link", Typeflag: tar.TypeSymlink, Linkname: "target"}},
+		{hdr: tar.Header{Name: "other/sub/link", Typeflag: tar.TypeSymlink, Linkname: "../target"}},
+		{hdr: tar.Header{Name: "dir/", Typeflag: tar.TypeDir, Mode: 0o755}},
+	})
+	if err := ReadTar(archive, dst); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.Readlink(filepath.Join(dst, "dir", "link")); err != nil || got != "target" {
+		t.Fatalf("Readlink = %q, %v", got, err)
+	}
+	if got, err := os.Readlink(filepath.Join(dst, "other", "sub", "link")); err != nil || got != "../target" {
+		t.Fatalf("nested Readlink = %q, %v", got, err)
+	}
+	requireMode(t, filepath.Join(dst, "dir"), 0o755)
+	requireMode(t, filepath.Join(dst, "other"), 0o700)
+}
+
+func TestReadTarSymlinkImplicitParentMode(t *testing.T) {
+	requireSymlinks(t)
+	dst := t.TempDir()
+	archive := buildTar(t, []tarEntry{
+		{hdr: tar.Header{Name: "dir/link", Typeflag: tar.TypeSymlink, Linkname: "target"}},
+	})
+	if err := ReadTar(archive, dst); err != nil {
+		t.Fatal(err)
+	}
+	requireMode(t, filepath.Join(dst, "dir"), 0o700)
+}
+
+func TestReadTarSymlinkWithExplicitParentControl(t *testing.T) {
+	requireSymlinks(t)
+	dst := t.TempDir()
+	archive := buildTar(t, []tarEntry{
+		{hdr: tar.Header{Name: "dir/", Typeflag: tar.TypeDir, Mode: 0o750}},
+		{hdr: tar.Header{Name: "dir/link", Typeflag: tar.TypeSymlink, Linkname: "target"}},
+	})
+	if err := ReadTar(archive, dst); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.Readlink(filepath.Join(dst, "dir", "link")); err != nil || got != "target" {
+		t.Fatalf("Readlink = %q, %v", got, err)
+	}
+	requireMode(t, filepath.Join(dst, "dir"), 0o750)
+}
