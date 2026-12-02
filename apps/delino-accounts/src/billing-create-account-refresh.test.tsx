@@ -12,7 +12,11 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
 import { createQueryClient } from "./api.ts";
-import { createFakeApi, type FakeApi } from "./testing/fake-api.ts";
+import {
+  CreateResponseFault,
+  createFakeApi,
+  type FakeApi,
+} from "./testing/fake-api.ts";
 import { holdFirstBillingAccountRead } from "./testing/first-billing-account-read.ts";
 import { deferNextCall } from "./testing/form-submit-deferral.ts";
 import { renderApp, settle } from "./testing/render.tsx";
@@ -247,5 +251,69 @@ describe("billing account creation", () => {
       await screen.findByRole("heading", { name: "Northwind", level: 1 }),
     ).toBeTruthy();
     expect(calls(api, "CreateBillingAccount")).toHaveLength(2);
+  });
+
+  test.each([
+    CreateResponseFault.NoAccount,
+    CreateResponseFault.EmptyAccountId,
+  ])(
+    "refreshes the list and shows a notice when the create response has no usable account (%s)",
+    async (fault) => {
+      const api = createFakeApi();
+      renderApp("/billing", { api });
+      await screen.findByRole("link", { name: /Acme Robotics/ });
+      const input = await openDialog();
+      api.nextCreateResponseFault = fault;
+      await type(input, "Northwind");
+      await click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "Create",
+        }),
+      );
+      await settle(60);
+
+      // The dialog stays open with the notice; nothing navigates.
+      const dialog = screen.getByRole("dialog");
+      expect(within(dialog).getByText(/could not confirm/)).toBeTruthy();
+      expect(window.location.pathname).toBe("/billing");
+      // The list refresh ran in the background and no second create was sent.
+      expect(calls(api, "ListBillingAccounts")).toHaveLength(2);
+      expect(calls(api, "CreateBillingAccount")).toHaveLength(1);
+      await click(within(dialog).getByRole("button", { name: "Cancel" }));
+      expect(
+        await screen.findByRole("link", { name: /Northwind/ }),
+      ).toBeTruthy();
+    },
+  );
+
+  test("shows no notice and does not navigate when an unusable response arrives for a departed opening", async () => {
+    const api = createFakeApi();
+    renderApp("/billing", { api });
+    await screen.findByRole("link", { name: /Acme Robotics/ });
+    const input = await openDialog();
+    const held = deferNextCall(api, "CreateBillingAccount");
+    api.nextCreateResponseFault = CreateResponseFault.NoAccount;
+    try {
+      await type(input, "Northwind");
+      await click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "Create",
+        }),
+      );
+      await act(async () => {
+        fireEvent.keyDown(input, { key: "Escape" });
+      });
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      held.release();
+      await settle(60);
+      expect(window.location.pathname).toBe("/billing");
+      const reopened = await openDialog();
+      expect(reopened.value).toBe("");
+      expect(
+        within(screen.getByRole("dialog")).queryByText(/could not confirm/),
+      ).toBeNull();
+    } finally {
+      held.release();
+    }
   });
 });

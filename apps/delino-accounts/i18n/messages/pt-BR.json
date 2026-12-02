@@ -99,6 +99,7 @@
   "createAccount.submit": "Criar",
   "createAccount.name": "Nome",
   "createAccount.namePlaceholder": "Por exemplo, Acme Robotics",
+  "createAccount.unconfirmed": "Não foi possível confirmar que a conta de faturamento foi criada. A lista de contas de faturamento está sendo atualizada. Confira-a antes de tentar novamente.",
   "billingAccount.loading": "Carregando a conta de faturamento",
   "billingAccount.yourRole": "Sua função: {role}",
   "billingAccount.sections": "Seções da conta de faturamento",

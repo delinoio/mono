@@ -98,7 +98,20 @@ export interface Call {
   request: Record<string, unknown>;
 }
 
+/** A malformed but successful `CreateBillingAccount` response. */
+export enum CreateResponseFault {
+  /** The response carries no account. */
+  NoAccount = "no-account",
+  /** The response carries an account whose ID is empty. */
+  EmptyAccountId = "empty-account-id",
+}
+
 export interface FakeApi {
+  /**
+   * Makes the next `CreateBillingAccount` call create the account but answer
+   * with a malformed response, once.
+   */
+  nextCreateResponseFault?: CreateResponseFault;
   /** The signed-in user; change it to switch roles. */
   userId: string;
   accounts: Map<string, FakeAccount>;
@@ -450,6 +463,12 @@ export function createFakeApi({
           invoices: [],
         });
         api.accounts.set(id, account);
+        const fault = api.nextCreateResponseFault;
+        api.nextCreateResponseFault = undefined;
+        if (fault === CreateResponseFault.NoAccount) return {};
+        if (fault === CreateResponseFault.EmptyAccountId) {
+          return { billingAccount: { ...view(account), billingAccountId: "" } };
+        }
         return { billingAccount: view(account) };
       },
       async getBillingAccount(req) {

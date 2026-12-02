@@ -99,6 +99,7 @@
   "createAccount.submit": "Créer",
   "createAccount.name": "Nom",
   "createAccount.namePlaceholder": "Par exemple, Acme Robotics",
+  "createAccount.unconfirmed": "Nous n'avons pas pu confirmer la création du compte de facturation. La liste des comptes de facturation est en cours d'actualisation. Vérifiez-la avant de réessayer.",
   "billingAccount.loading": "Chargement du compte de facturation",
   "billingAccount.yourRole": "Votre rôle : {role}",
   "billingAccount.sections": "Sections du compte de facturation",

@@ -101,6 +101,7 @@
   "createAccount.submit": "Create",
   "createAccount.name": "Name",
   "createAccount.namePlaceholder": "For example, Acme Robotics",
+  "createAccount.unconfirmed": "We could not confirm that the billing account was created. The list of billing accounts is refreshing. Check it before you try again.",
   "billingAccount.loading": "Loading the billing account",
   "billingAccount.yourRole": "Your role: {role}",
   "billingAccount.sections": "Billing account sections",

@@ -99,6 +99,7 @@
   "createAccount.submit": "Erstellen",
   "createAccount.name": "Name",
   "createAccount.namePlaceholder": "Zum Beispiel Acme Robotics",
+  "createAccount.unconfirmed": "Wir konnten nicht bestätigen, dass das Abrechnungskonto erstellt wurde. Die Liste der Abrechnungskonten wird aktualisiert. Prüfen Sie sie, bevor Sie es erneut versuchen.",
   "billingAccount.loading": "Abrechnungskonto wird geladen",
   "billingAccount.yourRole": "Ihre Rolle: {role}",
   "billingAccount.sections": "Bereiche des Abrechnungskontos",

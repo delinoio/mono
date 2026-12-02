@@ -128,6 +128,13 @@ function CreateBillingAccountDialog({
         void refreshBillingAccounts(queryClient, BillingAccountService).catch(
           () => undefined,
         );
+        // A success response without a usable account ID cannot be opened.
+        // Keep the dialog, point the user to the refreshed list and send no
+        // second create request automatically.
+        const createdId = res.billingAccount?.billingAccountId.trim();
+        if (!createdId) {
+          return formSubmitted(() => setError(t("createAccount.unconfirmed")));
+        }
         // Close and navigate only when this opening is still current.
         return formSubmitted(() => {
           reset(false);

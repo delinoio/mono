@@ -99,6 +99,7 @@
   "createAccount.submit": "만들기",
   "createAccount.name": "이름",
   "createAccount.namePlaceholder": "예: Acme Robotics",
+  "createAccount.unconfirmed": "결제 계정이 생성되었는지 확인하지 못했습니다. 결제 계정 목록을 새로 고치는 중입니다. 다시 시도하기 전에 목록을 확인해 주세요.",
   "billingAccount.loading": "결제 계정을 불러오는 중",
   "billingAccount.yourRole": "내 역할: {role}",
   "billingAccount.sections": "결제 계정 메뉴",
