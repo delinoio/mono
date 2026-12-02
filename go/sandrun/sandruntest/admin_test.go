@@ -773,8 +773,8 @@ func TestListRunnersFilters(t *testing.T) {
 	}{
 		{"default open states", &sandrunv1.ListRunnersRequest{}, []string{"first-busy", "second-deleting"}},
 		{"profile", &sandrunv1.ListRunnersRequest{RunnerProfileId: strings.ToUpper(firstListProfile), IncludeEnded: true}, []string{"first-busy", "first-failed"}},
-		{"failed", &sandrunv1.ListRunnersRequest{States: []sandrunv1.RunnerState{failed}}, []string{"second-failed", "first-failed"}},
-		{"failed with include_ended", &sandrunv1.ListRunnersRequest{States: []sandrunv1.RunnerState{failed}, IncludeEnded: true}, []string{"second-failed", "first-failed"}},
+		{"failed", &sandrunv1.ListRunnersRequest{States: []sandrunv1.RunnerState{failed}}, []string{"first-failed", "second-failed"}},
+		{"failed with include_ended", &sandrunv1.ListRunnersRequest{States: []sandrunv1.RunnerState{failed}, IncludeEnded: true}, []string{"first-failed", "second-failed"}},
 		{"defined zero state", &sandrunv1.ListRunnersRequest{States: []sandrunv1.RunnerState{sandrunv1.RunnerState_RUNNER_STATE_UNSPECIFIED}}, []string{"unspecified"}},
 		{"intersection before pagination", &sandrunv1.ListRunnersRequest{RunnerProfileId: firstListProfile, States: []sandrunv1.RunnerState{failed}, PageSize: 1}, []string{"first-failed"}},
 	} {
@@ -802,6 +802,33 @@ func TestListRunnersFilters(t *testing.T) {
 			_, err := client.ListRunners(t.Context(), listTestRequest(&sandrunv1.ListRunnersRequest{OrganizationId: org, States: states, IncludeEnded: includeEnded}))
 			assertInvalidListFilter(t, err, "invalid states: must be a defined RunnerState value")
 		}
+	}
+}
+
+func TestListRunnersRunnerIDOrderAcrossPages(t *testing.T) {
+	t.Parallel()
+	s := New()
+	t.Cleanup(s.Close)
+	org := s.AddOrganization("first").GetOrganizationId()
+	for _, id := range []string{"runner-c", "runner-a", "runner-b"} {
+		s.AddRunner(&sandrunv1.Runner{RunnerId: id, OrganizationId: org, State: sandrunv1.RunnerState_RUNNER_STATE_BUSY})
+	}
+	client := sandrunv1connect.NewWorkServiceClient(http.DefaultClient, s.URL)
+	var ids []string
+	token := ""
+	for range 3 {
+		res, err := client.ListRunners(t.Context(), listTestRequest(&sandrunv1.ListRunnersRequest{OrganizationId: org, PageSize: 1, PageToken: token}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Msg.GetRunners()) != 1 {
+			t.Fatalf("got %d runners on a page, want 1", len(res.Msg.GetRunners()))
+		}
+		ids = append(ids, res.Msg.GetRunners()[0].GetRunnerId())
+		token = res.Msg.GetNextPageToken()
+	}
+	if want := []string{"runner-a", "runner-b", "runner-c"}; !slices.Equal(ids, want) || token != "" {
+		t.Errorf("got IDs %v and next token %q, want IDs %v and no next token", ids, token, want)
 	}
 }
 
