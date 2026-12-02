@@ -420,6 +420,9 @@ type guestResult struct {
 	stdout []byte
 	// stderr holds up to the last guestOutputLimit bytes.
 	stderr []byte
+	// stderrDropped is true when the exec delivered more than guestOutputLimit
+	// bytes of stderr, so stderr starts after the first delivered byte.
+	stderrDropped bool
 	// linkFailures lists the paths of all linkFailedPrefix lines of
 	// stdout, also those after the captured start of stdout.
 	linkFailures []string
@@ -513,6 +516,7 @@ func (c *Client) runGuest(ctx context.Context, s *sandrunv1.DevSession, op guest
 	}
 	var out bytes.Buffer
 	var stderr []byte
+	var stderrTotal int
 	var scan linkFailureScan
 	res, err := c.Exec(ctx, ExecParams{
 		OrganizationID:   s.GetOrganizationId(),
@@ -529,6 +533,7 @@ func (c *Client) runGuest(ctx context.Context, s *sandrunv1.DevSession, op guest
 				scan.write(ev.Data)
 			case ExecEventStderr:
 				stderr = appendGuestStderr(stderr, ev.Data)
+				stderrTotal += len(ev.Data)
 			}
 			return nil
 		},
@@ -551,11 +556,12 @@ func (c *Client) runGuest(ctx context.Context, s *sandrunv1.DevSession, op guest
 	}
 	scan.end()
 	return &guestResult{
-		exitCode:     *res.ExitCode,
-		stdout:       out.Bytes(),
-		stderr:       stderr,
-		linkFailures: scan.paths,
-		outputLost:   scan.lost || res.Incomplete,
+		exitCode:      *res.ExitCode,
+		stdout:        out.Bytes(),
+		stderr:        stderr,
+		stderrDropped: stderrTotal > guestOutputLimit,
+		linkFailures:  scan.paths,
+		outputLost:    scan.lost || res.Incomplete,
 	}, nil
 }
 
@@ -583,7 +589,7 @@ func (r *guestResult) failure(op guestOp) error {
 			stderr = stderr[1:]
 		}
 	}
-	truncated := len(stderr) < len(r.stderr)
+	truncated := r.stderrDropped || len(stderr) < len(r.stderr)
 	msg := strings.TrimSpace(string(stderr))
 	if len(msg) > excerptLimit {
 		msg = msg[len(msg)-excerptLimit:]

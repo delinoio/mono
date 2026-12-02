@@ -91,6 +91,21 @@ func TestRunGuestStderr(t *testing.T) {
 			chunks: []string{"x" + exactLimit},
 			want:   message + ": ..." + exactLimit,
 		},
+		{
+			name:   "dropped prefix with short padded diagnostic",
+			chunks: []string{strings.Repeat("A", 70_000), strings.Repeat(" ", 70_000) + " \t short diagnostic \n"},
+			want:   message + ": ...short diagnostic",
+		},
+		{
+			name:   "dropped prefix with short UTF-8 diagnostic",
+			chunks: []string{strings.Repeat("A", 1_000), strings.Repeat(" ", 66_000) + "\u3000café\n"},
+			want:   message + ": ...café",
+		},
+		{
+			name:   "complete capture at the raw limit",
+			chunks: []string{"short diagnostic" + strings.Repeat(" ", 65_536-len("short diagnostic"))},
+			want:   message + ": short diagnostic",
+		},
 		{name: "empty", want: message},
 		{name: "whitespace only", chunks: []string{" \t\u3000\n"}, want: message},
 		{
