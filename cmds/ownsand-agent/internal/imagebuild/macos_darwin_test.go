@@ -441,3 +441,47 @@ func TestBuildAndInstallMacOSPropagatesOrdinaryRestoreImageLoadError(t *testing.
 		t.Fatalf("err = %v; want the load error", err)
 	}
 }
+
+type startSpy struct {
+	calls int
+	err   error
+}
+
+func (s *startSpy) Start(...vz.VirtualMachineStartOption) error {
+	s.calls++
+	return s.err
+}
+
+func TestStartFirstBootVM(t *testing.T) {
+	t.Parallel()
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, cancelExpired := context.WithDeadline(t.Context(), time.Unix(0, 0))
+	t.Cleanup(cancelExpired)
+	startErr := errors.New("native start failed")
+	tests := []struct {
+		name      string
+		ctx       context.Context
+		spyErr    error
+		wantCalls int
+		wantErr   error
+	}{
+		{name: "live context starts", ctx: t.Context(), wantCalls: 1},
+		{name: "canceled context skips start", ctx: canceled, wantErr: context.Canceled},
+		{name: "expired context skips start", ctx: expired, wantErr: context.DeadlineExceeded},
+		{name: "start failure is wrapped", ctx: t.Context(), spyErr: startErr, wantCalls: 1, wantErr: startErr},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			spy := &startSpy{err: tt.spyErr}
+			err := startFirstBootVM(tt.ctx, spy)
+			if !errors.Is(err, tt.wantErr) || (tt.wantErr == nil && err != nil) {
+				t.Fatalf("startFirstBootVM error = %v, want %v", err, tt.wantErr)
+			}
+			if spy.calls != tt.wantCalls {
+				t.Errorf("Start calls = %d, want %d", spy.calls, tt.wantCalls)
+			}
+		})
+	}
+}

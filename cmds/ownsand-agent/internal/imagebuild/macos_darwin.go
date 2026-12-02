@@ -264,6 +264,11 @@ func firstBootMacOS(ctx context.Context, m vzrt.MacOSMachine, logger *slog.Logge
 	if err != nil {
 		return "", fmt.Errorf("imagebuild: create the first-boot VM: %w", err)
 	}
+	// Nothing runs yet, so a build that ended during the VM setup returns
+	// before it arms the exit watcher.
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	exit := vzrt.WatchVMExit(machine.StateChangedNotify())
 	// Register the cleanup before Start: a failed Start can leave a VM that
 	// the framework did not report as stopped, and it can send no terminal
@@ -279,13 +284,31 @@ func firstBootMacOS(ctx context.Context, m vzrt.MacOSMachine, logger *slog.Logge
 		exit.Release()
 	}()
 	start := time.Now()
-	if err := machine.Start(); err != nil {
-		return "", fmt.Errorf("imagebuild: start the first boot: %w", err)
+	if err := startFirstBootVM(ctx, machine); err != nil {
+		return "", err
 	}
 	dial := func(ctx context.Context) (net.Conn, error) {
 		return vzrt.DialGuest(ctx, machine, vzrt.GuestPort, exit.Done())
 	}
 	return provisionAndShutdownMacOS(ctx, dial, exit, logger, start, macOSShutdownTimeout)
+}
+
+// firstBootVM is the native start call of the first-boot VM. Tests use a spy.
+type firstBootVM interface {
+	Start(opts ...vz.VirtualMachineStartOption) error
+}
+
+// startFirstBootVM starts the first-boot VM unless the build already ended.
+// The native Start call takes no context and cannot be interrupted, so the
+// build context is the last check before the VM exists as running work.
+func startFirstBootVM(ctx context.Context, vm firstBootVM) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := vm.Start(); err != nil {
+		return fmt.Errorf("imagebuild: start the first boot: %w", err)
+	}
+	return nil
 }
 
 func provisionAndShutdownMacOS(ctx context.Context, dial guestclient.Dialer, exit *vzrt.VMExit, logger *slog.Logger, start time.Time, shutdownTimeout time.Duration) (string, error) {
