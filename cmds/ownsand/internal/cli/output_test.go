@@ -528,6 +528,12 @@ func TestPrintTableAlignment(t *testing.T) {
 			want:    "NAME  ROLE\nabcd  owner\n漢字  owner\na\u0301bcd  owner\nＡＢ  owner\n",
 		},
 		{
+			name:    "emoji sequences",
+			headers: []string{"NAME", "ROLE"},
+			rows:    [][]string{{"👍🏽", "owner"}, {"漢字", "owner"}, {"✈️", "owner"}, {"abcd", "owner"}},
+			want:    "NAME  ROLE\n👍🏽    owner\n漢字  owner\n✈️    owner\nabcd  owner\n",
+		},
+		{
 			name:    "ragged ASCII rows",
 			headers: []string{"ID", "NAME", "ROLE"},
 			rows:    [][]string{{"1", "one", "owner"}, {"22", "two"}, {"333", "three", "admin"}, {"solo"}, {"4444", "four", ""}},
@@ -548,6 +554,38 @@ func TestPrintTableAlignment(t *testing.T) {
 			}
 			if got := out.String(); got != tc.want {
 				t.Errorf("table = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestDisplayWidth checks the two-cell emoji model of displayWidth.
+func TestDisplayWidth(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   string
+		want int
+	}{
+		{"ASCII", "abcd", 4},
+		{"CJK", "漢字", 4},
+		{"fullwidth", "ＡＢ", 4},
+		{"combining mark", "a\u0301bcd", 4},
+		{"emoji with skin tone modifier", "👍🏽", 2},
+		{"narrow emoji with modifier", "☝🏽", 2},
+		{"emoji with presentation selector", "✈️", 2},
+		{"narrow symbol without selector", "✈", 1},
+		{"ASCII with selector stays narrow", "a\ufe0f", 1},
+		{"ZWJ family", "👨\u200d👩\u200d👧", 2},
+		{"ZWJ with narrow joined symbol", "🏳️\u200d🌈", 2},
+		{"flag", "🇰🇷", 2},
+		{"two flags", "🇰🇷🇯🇵", 4},
+		{"lone regional indicator", "🇰", 2},
+		{"lone ZWJ", "a\u200db", 2},
+		{"emoji then text", "👍🏽ab", 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := displayWidth(tc.in); got != tc.want {
+				t.Errorf("displayWidth(%q) = %d, want %d", tc.in, got, tc.want)
 			}
 		})
 	}
