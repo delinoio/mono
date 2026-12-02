@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { durationFromMs, timestampFromMs } from "@bufbuild/protobuf/wkt";
-import { Code, createClient } from "@connectrpc/connect";
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import {
   AgentActivity,
   BridgeErrorKind,
@@ -1382,15 +1382,33 @@ test("applies the first permission answer accepted while the session resumes", a
     const answered = (await responses()).length;
     const first = await client.answerPermission({
       ...request,
+      clientMessageId: "answer",
       optionId: "allow",
     });
     expect(first.session?.state).toBe(SessionState.RESUMING);
-    // A different answer cannot overtake the first one, and a retry of the
-    // first option is not an error.
+    // An answer under another ID cannot overtake the first one, whatever its
+    // option, and a retry under the first ID returns the first result.
     await expect(
-      client.answerPermission({ ...request, optionId: "reject" }),
+      client.answerPermission({
+        ...request,
+        clientMessageId: "other-choice",
+        optionId: "reject",
+      }),
     ).rejects.toMatchObject({ code: Code.FailedPrecondition });
-    await client.answerPermission({ ...request, optionId: "allow" });
+    await expect(
+      client.answerPermission({
+        ...request,
+        clientMessageId: "other-id",
+        optionId: "allow",
+      }),
+    ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+    expect(
+      await client.answerPermission({
+        ...request,
+        clientMessageId: "answer",
+        optionId: "allow",
+      }),
+    ).toEqual(first);
     expect(await responses()).toHaveLength(answered);
 
     await rs.advanceTimersByTimeAsync(100);
@@ -1398,8 +1416,79 @@ test("applies the first permission answer accepted while the session resumes", a
       { outcome: PermissionOutcome.SELECTED, optionId: "allow" },
     ]);
     await expect(
-      client.answerPermission({ ...request, optionId: "reject" }),
+      client.answerPermission({
+        ...request,
+        clientMessageId: "late-choice",
+        optionId: "reject",
+      }),
     ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("returns the first result when a permission answer is retried after its reply was lost", async () => {
+  rs.useFakeTimers();
+  try {
+    let dropReply = true;
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20 }),
+    );
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    const pending = (await client.listSessionEvents(target)).events.findLast(
+      ({ event }) => event.case === "permissionRequest",
+    )?.event;
+    if (pending?.case !== "permissionRequest") {
+      throw new Error("Missing pending permission fixture");
+    }
+    const request = {
+      ...target,
+      permissionRequestId: pending.value.permissionRequestId,
+      clientMessageId: "answer",
+      optionId: "allow",
+    };
+    const responses = async () =>
+      (await client.listSessionEvents(target)).events.flatMap(({ event }) =>
+        event.case === "permissionResponse" ? [event.value] : [],
+      );
+    const before = (await responses()).length;
+
+    // The first reply is lost after the mock accepted the answer.
+    const answer = async () => {
+      const reply = await client.answerPermission(request);
+      if (dropReply) {
+        dropReply = false;
+        throw new ConnectError("answer response was lost", Code.Unavailable);
+      }
+      return reply;
+    };
+    await expect(answer()).rejects.toMatchObject({ code: Code.Unavailable });
+    const retried = await answer();
+    expect(retried.session).toBeDefined();
+    await rs.advanceTimersByTimeAsync(100);
+    expect((await responses()).slice(before)).toMatchObject([
+      {
+        permissionRequestId: request.permissionRequestId,
+        outcome: PermissionOutcome.SELECTED,
+        optionId: "allow",
+      },
+    ]);
+
+    // The settled request rejects a different choice under a new ID.
+    await expect(
+      client.answerPermission({
+        ...request,
+        clientMessageId: "other-choice",
+        optionId: "reject",
+      }),
+    ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+    // A replay of the accepted ID still returns the first result.
+    expect(await client.answerPermission(request)).toEqual(retried);
+    expect(await responses()).toHaveLength(before + 1);
   } finally {
     rs.useRealTimers();
   }

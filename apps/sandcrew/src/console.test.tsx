@@ -1774,6 +1774,45 @@ describe("chat view", () => {
     expect(await screen.findByText("The command finished.")).toBeTruthy();
   });
 
+  test("retries a permission answer under the same client message ID", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    let dropReply = true;
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "AnswerPermission" && dropReply) {
+          // The first attempt fails, so its buttons stay for a retry. The
+          // mock covers the dedup of an accepted answer whose reply was lost.
+          dropReply = false;
+          throw new ConnectError("answer reply was lost", Code.Unavailable);
+        }
+        return base.unary(method, ...rest);
+      },
+    });
+    renderConsole(chatPath, { transport });
+    const request = await screen.findByRole("article", {
+      name: "Permission request for go test ./...",
+    });
+    await click(within(request).getByRole("button", { name: "Allow once" }));
+    await waitFor(() =>
+      expect(calls.filter((c) => c.method === "AnswerPermission")).toHaveLength(
+        1,
+      ),
+    );
+    await click(within(request).getByRole("button", { name: "Allow once" }));
+    expect(await screen.findByText("The command finished.")).toBeTruthy();
+
+    const answers = calls
+      .filter((c) => c.method === "AnswerPermission")
+      .map((c) => c.input as { clientMessageId: string; optionId: string });
+    expect(answers).toHaveLength(2);
+    expect(answers[0].clientMessageId).not.toBe("");
+    expect(answers[1]).toMatchObject({
+      clientMessageId: answers[0].clientMessageId,
+      optionId: "allow",
+    });
+  });
+
   test("offers sign-in when a permission answer is unauthenticated", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     const transport: Transport = {

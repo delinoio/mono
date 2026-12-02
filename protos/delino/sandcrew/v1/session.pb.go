@@ -1485,8 +1485,10 @@ type AnswerPermissionRequest struct {
 	SessionId           string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	PermissionRequestId string                 `protobuf:"bytes,3,opt,name=permission_request_id,json=permissionRequestId,proto3" json:"permission_request_id,omitempty"`
 	OptionId            string                 `protobuf:"bytes,4,opt,name=option_id,json=optionId,proto3" json:"option_id,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// UUID v7, for idempotency.
+	ClientMessageId string `protobuf:"bytes,5,opt,name=client_message_id,json=clientMessageId,proto3" json:"client_message_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *AnswerPermissionRequest) Reset() {
@@ -1543,6 +1545,13 @@ func (x *AnswerPermissionRequest) GetPermissionRequestId() string {
 func (x *AnswerPermissionRequest) GetOptionId() string {
 	if x != nil {
 		return x.OptionId
+	}
+	return ""
+}
+
+func (x *AnswerPermissionRequest) GetClientMessageId() string {
+	if x != nil {
+		return x.ClientMessageId
 	}
 	return ""
 }
@@ -2752,13 +2761,14 @@ const file_delino_sandcrew_v1_session_proto_rawDesc = "" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\"N\n" +
 	"\x15ResumeSessionResponse\x125\n" +
-	"\asession\x18\x01 \x01(\v2\x1b.delino.sandcrew.v1.SessionR\asession\"\xb2\x01\n" +
+	"\asession\x18\x01 \x01(\v2\x1b.delino.sandcrew.v1.SessionR\asession\"\xde\x01\n" +
 	"\x17AnswerPermissionRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x122\n" +
 	"\x15permission_request_id\x18\x03 \x01(\tR\x13permissionRequestId\x12\x1b\n" +
-	"\toption_id\x18\x04 \x01(\tR\boptionId\"Q\n" +
+	"\toption_id\x18\x04 \x01(\tR\boptionId\x12*\n" +
+	"\x11client_message_id\x18\x05 \x01(\tR\x0fclientMessageId\"Q\n" +
 	"\x18AnswerPermissionResponse\x125\n" +
 	"\asession\x18\x01 \x01(\v2\x1b.delino.sandcrew.v1.SessionR\asession\"\x87\x01\n" +
 	"\x11CancelTurnRequest\x12'\n" +
