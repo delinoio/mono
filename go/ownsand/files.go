@@ -849,5 +849,13 @@ func (op *writeOp) relayAttempt(ctx context.Context, req *ownsandv1.WriteFileReq
 		}
 		return nil, false, err
 	}
+	// A transport can finish the call after the attempt deadline passed (the
+	// response was already in flight when the deadline fired). Such a late
+	// acknowledgement must not confirm the chunk: report the attempt
+	// deadline so send retries the identical request, which the agent
+	// answers from its recorded write.
+	if errors.Is(context.Cause(actx), errAttemptDeadline) && ctx.Err() == nil {
+		return nil, false, errAttemptDeadline
+	}
 	return res.Msg, false, nil
 }
