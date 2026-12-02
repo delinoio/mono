@@ -56,7 +56,7 @@ The site follows the Rspress rules of the [localization contract](repository-loc
 
 - The desktop navbar and both compact menus provide a native toggle button with the localized name “Dark mode” and a visible keyboard focus outline. The pressed state follows Rspress's active theme. Enter, Space and pointer activation use the same theme setter. The Rspress storage key and its system preference behavior apply to all three controls.
 - The full menu screen applies at widths up to 768 CSS pixels. The compact popup applies at widths above 768 and up to 1280 CSS pixels.
-- Compact navigation places each menu after its trigger in keyboard order. The medium popup is a sibling of its trigger. Hover and trigger activation open it. It stays open while focus is inside, and Escape closes it and returns focus to the trigger. The small menu uses Rspress's screen and scroll lock.
+- Compact navigation places each menu after its trigger in keyboard order. The medium popup is a sibling of its trigger. Hover and trigger activation open it. It stays open while focus is inside, and Escape closes it and returns focus to the trigger. The medium popup is at most as tall as the viewport under the sticky header and scrolls inside, so every language choice stays reachable in short viewports. The small menu uses Rspress's screen and scroll lock.
 - The site keeps its `nav.darkMode` label in the app catalog. The Rspress theme override uses classes and components from the pinned version. Remove it when the default theme provides a named toggle button with visible focus and puts the medium popup after its trigger.
 
 ### Brand colors

@@ -983,6 +983,128 @@ describe("mobile search", () => {
   }
 });
 
+describe("medium popup in short viewports", () => {
+  const popup = ".docs-nav-popover .rp-hover-group";
+  const languages = ".docs-nav-popover button.rp-nav-screen-langs";
+  const choices = ".docs-nav-popover .rp-nav-screen-langs-group a[hreflang]";
+
+  // Open the medium popup and its language disclosure from the keyboard.
+  async function openLanguages(
+    browser: WebFixtures["browser"],
+    height: number,
+  ) {
+    await browser.setViewport({ width: 800, height });
+    await browser.mouse.move(10, 200);
+    for (const selector of [".rp-nav-hamburger__md", languages]) {
+      for (let step = 0; step < 10; step++) {
+        await browser.keyboard.press("Tab");
+        if (
+          await browser.evaluate(
+            (target) => document.activeElement?.matches(target) ?? false,
+            selector,
+          )
+        )
+          break;
+      }
+      await expect(browser.locator(selector)).toBeFocused();
+      await browser.keyboard.press("Enter");
+    }
+    await expect(browser.locator(languages)).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    // Measure after the disclosure animation has finished.
+    await browser.evaluate(async () => {
+      const panel = document.querySelector(
+        ".rp-nav-screen-langs-group:not([inert])",
+      );
+      await Promise.all(
+        panel?.getAnimations().map((animation) => animation.finished) ?? [],
+      );
+      return null;
+    });
+  }
+
+  // Measure the popup and the last locale choice in CSS pixels.
+  const measure = (selectors: { popup: string; choices: string }) => {
+    const box = document.querySelector(selectors.popup) as HTMLElement;
+    const links = document.querySelectorAll(selectors.choices);
+    const last = links[links.length - 1] as HTMLElement;
+    const popupRect = box.getBoundingClientRect();
+    const lastRect = last.getBoundingClientRect();
+    return {
+      count: links.length,
+      lastLang: last.getAttribute("hreflang"),
+      scrollable: box.scrollHeight > box.clientHeight,
+      popupBottom: popupRect.bottom,
+      viewportHeight: window.innerHeight,
+      lastVisible:
+        lastRect.top >= popupRect.top &&
+        lastRect.bottom <= popupRect.bottom + 0.5 &&
+        lastRect.bottom <= window.innerHeight,
+    };
+  };
+
+  test("keeps every language choice reachable at 800x300", async ({
+    app,
+    browser,
+  }) => {
+    await app.open("/");
+    await openLanguages(browser, 300);
+
+    const before = await browser.evaluate(measure, { popup, choices });
+    // Eight locales: the current one is not a link.
+    expect(before.count).toBe(7);
+    expect(before.scrollable).toBe(true);
+    expect(before.popupBottom).toBeLessThanOrEqual(before.viewportHeight);
+
+    await browser.evaluate((selector) => {
+      const box = document.querySelector(selector) as HTMLElement;
+      box.scrollTop = box.scrollHeight;
+      return null;
+    }, popup);
+    const after = await browser.evaluate(measure, { popup, choices });
+    expect(after.lastLang).toBe("pt-BR");
+    expect(after.lastVisible).toBe(true);
+    await app.screenshot("medium-popup-short-viewport-last-locale");
+
+    await browser.locator(`${choices}[hreflang="pt-BR"]`).click();
+    await expect(browser.locator("html")).toHaveAttribute("lang", "pt-BR");
+  });
+
+  test("keeps focus and Escape working in a short medium popup", async ({
+    app,
+    browser,
+  }) => {
+    await app.open("/");
+    await openLanguages(browser, 300);
+    const trigger = browser.locator(".rp-nav-hamburger__md");
+
+    await browser.keyboard.press("Escape");
+    await expect(browser.locator(languages)).toBeFocused();
+    await expect(browser.locator(languages)).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    await browser.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("keeps a tall medium popup unscrolled at 800x800", async ({
+    app,
+    browser,
+  }) => {
+    await app.open("/");
+    await openLanguages(browser, 800);
+
+    const metrics = await browser.evaluate(measure, { popup, choices });
+    expect(metrics.count).toBe(7);
+    expect(metrics.scrollable).toBe(false);
+    expect(metrics.lastVisible).toBe(true);
+  });
+});
+
 describe("brand colors", () => {
   // An undefined custom property would make the probe inherit the body color.
   // Fail before resolving the probe so that inherited color cannot pass a check.
