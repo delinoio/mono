@@ -220,7 +220,7 @@ Status: planned. The current implementation keeps the pause, scheduler and TTL r
 
 ### Relay
 
-The relay is the fallback of the data path. The control plane forwards `DataFrame` messages between the caller's `RelayService` RPC and the agent's `RelayAgentService` connection in process memory. Relay data never passes through the agent channel. The relay origin is the control plane origin `https://ownsand.api.delino.io`; there is no separate relay origin.
+The relay is the fallback of the data path. The control plane forwards `DataFrame` messages between the caller's `RelayService` RPC and the agent's `RelayAgentService` connection in process memory. Relay data never passes through the agent channel. Callers send the `RelayService` RPCs to the validated `relay_origin` of the grant ([SDK contract](packages-ownsand-sdk-foundation.md#security)): the relay origin has the same scheme as the API origin and no user information, query or fragment. When `relay_origin` is empty, callers use the configured API origin, which is the control plane origin `https://ownsand.api.delino.io` by default. In production, the relay host is the separate host `https://ownsand-relay.api.delino.io` ([Runtime and language](#runtime-and-language)). An allowlist of the API origin alone does not permit relay RPCs when the grant names another relay origin.
 
 #### Agent relay connections
 
