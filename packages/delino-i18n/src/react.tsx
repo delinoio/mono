@@ -188,6 +188,10 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
     const [current, setCurrent] = useState(initial);
     const [pendingLanguage, setPendingLanguage] = useState<string | null>(null);
     const latest = useRef(0);
+    // Persistence writes run one at a time in selection order, so a slow
+    // earlier write cannot finish after a later one and leave the worker
+    // with an outdated language.
+    const persistQueue = useRef<Promise<void>>(Promise.resolve());
 
     const setLanguage = useCallback(async (lang: string) => {
       if (!isRegistered(registry, lang))
@@ -201,7 +205,16 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
         storeLanguage(storageKey, lang);
         applyDocumentLanguage(lang);
         setCurrent({ lang, messages });
-        if (persistEffectiveLanguage) await persistEffectiveLanguage(lang);
+        if (persistEffectiveLanguage) {
+          const persist = persistEffectiveLanguage;
+          // An earlier failure belongs to its own caller and does not block
+          // this write.
+          const write = persistQueue.current
+            .catch(() => {})
+            .then(() => persist(lang));
+          persistQueue.current = write;
+          await write;
+        }
       } finally {
         if (request === latest.current) setPendingLanguage(null);
       }
