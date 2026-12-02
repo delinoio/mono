@@ -302,6 +302,26 @@ func TestOpenLogFileStartsTheFirstRecordOnItsOwnLine(t *testing.T) {
 	}
 }
 
+// TestOpenLogFileLeavesTheFileUnchangedUntilTheFirstWrite keeps the size of
+// a log that a failed rotation leaves, so that a later rotation archives the
+// old bytes only.
+func TestOpenLogFileLeavesTheFileUnchangedUntilTheFirstWrite(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, logFile)
+	const seeded = `{"level":"INFO","msg":"cut o`
+	writeFile(t, path, seeded)
+	out := openLogForTest(t, dir, logRotateBytes)
+	if got := readFile(t, path); got != seeded {
+		t.Fatalf("the open changed the log: %q", got)
+	}
+	if err := out.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, path); got != seeded {
+		t.Fatalf("the close changed the log: %q", got)
+	}
+}
+
 func TestOpenLogFileKeepsTheFailedRotationWarningOnItsOwnLine(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, logFile)

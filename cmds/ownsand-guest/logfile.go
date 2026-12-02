@@ -53,28 +53,48 @@ func rotateLog(path string, limit int64) error {
 	return os.Rename(path, path+".1")
 }
 
-// terminateLogTail ends an unfinished last record of f with a newline, so
-// that the first record that the helper appends starts on its own line. An
-// earlier run can leave a record without its newline when it stops in the
-// middle of a write. An empty file and a file that ends with a newline stay
-// unchanged, and the old bytes are never altered.
-func terminateLogTail(f *os.File) error {
+// hasUnterminatedTail reports whether f is nonempty and its last byte is not
+// a newline: an earlier run stopped in the middle of a record.
+func hasUnterminatedTail(f *os.File) (bool, error) {
 	st, err := f.Stat()
 	if err != nil {
-		return err
+		return false, err
 	}
 	if st.Size() == 0 {
-		return nil
+		return false, nil
 	}
 	var last [1]byte
 	if _, err := f.ReadAt(last[:], st.Size()-1); err != nil {
-		return err
+		return false, err
 	}
-	if last[0] == '\n' {
-		return nil
+	return last[0] != '\n', nil
+}
+
+// tailTerminatingWriter ends an unfinished last record with a newline in the
+// same write as the first record that it appends, so that the record starts
+// on its own line. The open itself leaves the file unchanged: a start that
+// writes nothing keeps the file byte for byte, and a rotation of that file
+// later archives the old bytes only. An empty file and a file that ends with
+// a newline get no separator.
+type tailTerminatingWriter struct {
+	w       io.Writer
+	pending bool
+}
+
+func (t *tailTerminatingWriter) Write(p []byte) (int, error) {
+	if !t.pending || len(p) == 0 {
+		return t.w.Write(p)
 	}
-	_, err = f.Write([]byte{'\n'})
-	return err
+	buf := make([]byte, 0, len(p)+1)
+	buf = append(append(buf, '\n'), p...)
+	n, err := t.w.Write(buf)
+	if n > 0 {
+		t.pending = false
+	}
+	if n == 0 {
+		return 0, err
+	}
+	return max(n-1, 0), err
 }
 
 type logSetupOperation string
@@ -115,11 +135,12 @@ func openLogFile(stateDir string, limit int64) (logOutput, error) {
 	if err != nil {
 		return logOutput{}, &logSetupError{operation: openGuestLog, cause: err}
 	}
-	if err := terminateLogTail(f); err != nil {
+	unterminated, err := hasUnterminatedTail(f)
+	if err != nil {
 		_ = f.Close()
 		return logOutput{}, &logSetupError{operation: openGuestLog, cause: err}
 	}
-	out.W = f
+	out.W = &tailTerminatingWriter{w: f, pending: unterminated}
 	out.Close = f.Close
 	return out, nil
 }
