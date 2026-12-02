@@ -756,6 +756,10 @@ func (s *stack) startAPI(env []string) {
 			// An empty relay origin makes SDK clients use this fixture's
 			// API endpoint. A fixture can override it in env.
 			"RELAY_ORIGIN=",
+			// An empty direct database URL makes session work use the
+			// fixture DATABASE_URL. An inherited value would open another
+			// database for startup migrations and session-level operations.
+			"DIRECT_DATABASE_URL=",
 			// Disable inherited snapshot storage. Export fixtures supply
 			// their fake store settings in env.
 			"R2_ENDPOINT=",
