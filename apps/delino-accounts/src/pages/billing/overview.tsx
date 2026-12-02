@@ -239,12 +239,13 @@ function SubscriptionCard() {
       // delay the overlay. A failed read only leaves stale data.
       void refresh().catch(() => undefined);
       if (signal.aborted) return;
-      // Read the stored subscription status again when checkout closes.
+      // Read the stored subscription status again when checkout closes. The
+      // language is read when the SDK opens the overlay, after the awaits.
       await checkout.open(
         res.paddleTransactionId,
         () => void refresh(),
         signal,
-        lang,
+        () => currentI18n.current.lang,
       );
     } catch (error) {
       if (!signal.aborted) setStartError(error);

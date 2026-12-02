@@ -22,7 +22,12 @@ import {
 } from "./testing/fake-api.ts";
 import type { Checkout } from "./paddle.tsx";
 import { deferNextCall } from "./testing/form-submit-deferral.ts";
-import { fakeCheckout, renderApp, settle } from "./testing/render.tsx";
+import {
+  fakeCheckout,
+  renderApp,
+  renderAppWithI18n,
+  settle,
+} from "./testing/render.tsx";
 
 function startableApi() {
   const api = createFakeApi();
@@ -253,6 +258,35 @@ describe("subscription checkout", () => {
       );
     });
   }
+
+  test("opens the checkout in the language selected while the request is pending", async () => {
+    const { api } = startableApi();
+    const held = deferNextCall(api, "StartSubscription");
+    const checkout = fakeCheckout();
+    await renderAppWithI18n(`/billing/${ACCOUNT_ID}`, { api, checkout });
+    await startSubscription();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
+    });
+    await act(async () => {
+      fireEvent.click(await screen.findByRole("option", { name: "한국어" }));
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "언어" })).toBeTruthy(),
+    );
+    held.release();
+    await waitFor(() => expect(checkout.opened).toEqual(["txn_checkout1"]));
+    expect(checkout.locales).toEqual(["ko"]);
+  });
+
+  test("keeps the usual language when no language switch happens", async () => {
+    const { api } = startableApi();
+    const checkout = fakeCheckout();
+    await renderAppWithI18n(`/billing/${ACCOUNT_ID}`, { api, checkout });
+    await startSubscription();
+    await waitFor(() => expect(checkout.opened).toEqual(["txn_checkout1"]));
+    expect(checkout.locales).toEqual(["en"]);
+  });
 
   test("does not open a checkout when the response arrives after the user left the account", async () => {
     const { api, secondId } = startableApi();

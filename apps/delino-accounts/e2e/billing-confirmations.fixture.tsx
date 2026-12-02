@@ -123,6 +123,7 @@ const checkout =
         environment: PaddleEnvironment.Sandbox,
       });
 const openedTransactions: string[] = [];
+const openedLocales: (string | null)[] = [];
 // Holds every GetBalance read that starts after `holdBalanceReads()`, so a
 // test can observe checkout opening while a post-start credit read is pending.
 let balanceHold: ReturnType<typeof deferred<void>> | undefined;
@@ -235,8 +236,15 @@ function installPaddle(
         paddleEvent = options.eventCallback;
       },
       Checkout: {
-        open({ transactionId }: { transactionId: string }) {
+        open({
+          transactionId,
+          settings,
+        }: {
+          transactionId: string;
+          settings?: { locale?: string };
+        }) {
           openedTransactions.push(transactionId);
+          openedLocales.push(settings?.locale ?? null);
           const outcome =
             openedTransactions.length === 1 ? firstLaunch : "loaded";
           if (outcome === "error") failCheckout();
@@ -302,6 +310,7 @@ const fixture = {
   checkoutState() {
     return {
       openedTransactions,
+      openedLocales,
       paddleInitializations,
       balanceReads: api.calls.filter(({ method }) => method === "GetBalance")
         .length,

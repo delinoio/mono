@@ -807,6 +807,50 @@ describe("subscription checkout launch", () => {
     });
   });
 
+  for (const [locale, language, delay] of [
+    ["ko", "한국어", "the start request"],
+    ["en", "English", "none"],
+  ] as const) {
+    test(`opens the checkout in ${language} after a language choice (${delay})`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open(`${FIXTURE}?checkout=response`);
+      await browser.evaluate(() => {
+        [...document.querySelectorAll("button")]
+          .find(
+            (button) => button.textContent?.trim() === "Start subscription",
+          )!
+          .click();
+        return null;
+      });
+      await browser.evaluate(async () => {
+        await window.billingConfirmations.waitForStartResponse();
+        return null;
+      });
+      if (locale === "ko") {
+        await screen.getByRole("combobox", "Language").click();
+        await screen.getByRole("option", language).click();
+      }
+      await browser.evaluate(async () => {
+        window.billingConfirmations.releaseStartResponse();
+        await window.billingConfirmations.loadPaddle();
+        return null;
+      });
+      await expect
+        .poll(
+          async () =>
+            (
+              await browser.evaluate(() =>
+                window.billingConfirmations.checkoutState(),
+              )
+            ).openedLocales,
+        )
+        .toEqual([locale]);
+    });
+  }
+
   for (const [label, query] of [
     ["Start subscription", ""],
     ["Continue checkout", "&pending"],
