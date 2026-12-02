@@ -508,7 +508,9 @@ func (v *Vendor) Release(ctx context.Context, in integration.Integration, cl *ag
 	switch {
 	case err == nil:
 		return true, nil
-	case st == http.StatusTooManyRequests || st >= 500 || st == 0:
+	case st == http.StatusTooManyRequests || st >= 500 || st == 0 || (st >= 300 && st < 400):
+		// An unresolved redirect (3xx) does not show that Devin released the
+		// session, so the claim stays held and a later poll retries.
 		return false, err
 	}
 	return true, nil
