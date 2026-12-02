@@ -48,6 +48,9 @@ type BuildVM struct {
 	logger    *slog.Logger
 	stop      chan struct{}
 	console   chan struct{}
+	// stopWatch ends the exit watcher; watchDone closes when it has returned.
+	stopWatch context.CancelFunc
+	watchDone <-chan struct{}
 	closeOnce sync.Once
 }
 
@@ -93,6 +96,11 @@ func StartBuildVM(opts BuildVMOptions) (*BuildVM, error) {
 		sys.close()
 		return nil, err
 	}
+	// Observe the VM exit during setup: without a waiter, a disconnected
+	// handle would never confirm the exit and WaitReady would run to its deadline.
+	watchCtx, stopWatch := context.WithCancel(context.Background())
+	b.stopWatch = stopWatch
+	b.watchDone = sys.watchExit(watchCtx)
 	go b.copyConsole(pipe, filepath.Join(opts.Dir, consoleFile))
 	opts.Logger.Info("started the Windows image build VM", "hcs_id", opts.ID, "com1_pipe", pipe)
 	return b, nil
@@ -169,6 +177,8 @@ func (b *BuildVM) Close() { b.closeOnce.Do(b.close) }
 
 func (b *BuildVM) close() {
 	close(b.stop)
+	b.stopWatch()
+	<-b.watchDone
 	if !b.sys.exitConfirmed() {
 		_ = b.sys.terminate()
 		ctx, cancel := context.WithTimeout(context.Background(), stopSystemTimeout)

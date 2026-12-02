@@ -44,6 +44,18 @@ func (s *systemExit) exitConfirmed() bool {
 	}
 }
 
+// watchExit runs waitExit in the background until ctx ends, so a disconnect
+// during setup is confirmed against HCS even when no caller waits for the exit.
+// The returned channel closes when the watcher has returned.
+func (s *systemExit) watchExit(ctx context.Context) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = s.waitExit(ctx)
+	}()
+	return done
+}
+
 // waitExit waits for a confirmed exit. After a disconnect, it queries by ID
 // until HCS confirms exit, the handle closes, or the caller stops waiting.
 func (s *systemExit) waitExit(ctx context.Context) error {
