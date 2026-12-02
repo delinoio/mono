@@ -8,6 +8,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -23,6 +24,29 @@ func stagingCreateMode(destination os.FileInfo) os.FileMode {
 		return 0o666
 	}
 	return 0o666 & destination.Mode().Perm()
+}
+
+// preserveDownloadGroup gives the staging file f the numeric group ID of the
+// destination that the download replaces. The rename publishes the staging
+// file's metadata, and the filesystem gives a new file the group of the
+// process or of the parent directory, not the group of the replaced file, so
+// without this call a successful download can take away the access of the
+// original group. The call does nothing when the groups already match. A
+// failure, such as EPERM for a group that the user is not a member of, is
+// returned, so that the download fails and keeps the original file.
+func preserveDownloadGroup(f *os.File, destination os.FileInfo) error {
+	dst, ok := destination.Sys().(*syscall.Stat_t)
+	if !ok {
+		return nil
+	}
+	stage, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if src, ok := stage.Sys().(*syscall.Stat_t); ok && src.Gid == dst.Gid {
+		return nil
+	}
+	return f.Chown(-1, int(dst.Gid))
 }
 
 func downloadFileWriter(ctx context.Context, f *os.File) (io.Writer, error) {

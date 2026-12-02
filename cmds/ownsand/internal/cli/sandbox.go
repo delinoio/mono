@@ -754,9 +754,14 @@ func openDownloadTargetWith(ctx context.Context, to string, openStaging openStag
 			return nil, err
 		}
 		if info != nil {
-			// Keep the exact permissions of the file that the download
-			// replaces. The creation mode is only an upper bound, because
-			// the umask can mask more bits.
+			// Keep the group and the exact permissions of the file that the
+			// download replaces. The creation mode is only an upper bound,
+			// because the umask can mask more bits.
+			if err := preserveDownloadGroup(f, info); err != nil {
+				_ = f.Close()
+				_ = os.Remove(tmp)
+				return nil, err
+			}
 			if err := f.Chmod(info.Mode().Perm()); err != nil {
 				_ = f.Close()
 				_ = os.Remove(tmp)

@@ -17,6 +17,12 @@ func stagingCreateMode(os.FileInfo) os.FileMode {
 	return 0o666
 }
 
+// preserveDownloadGroup does nothing here: the platform has no numeric group
+// ID to preserve.
+func preserveDownloadGroup(*os.File, os.FileInfo) error {
+	return nil
+}
+
 func downloadFileWriter(_ context.Context, f *os.File) (io.Writer, error) {
 	return f, nil
 }
