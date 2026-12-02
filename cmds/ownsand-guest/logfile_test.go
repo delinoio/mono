@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -64,21 +65,66 @@ func openLogForTest(t *testing.T, dir string, limit int64) logOutput {
 	return out
 }
 
-// logRecords parses the JSON log lines in data.
-func logRecords(t *testing.T, data string) []map[string]any {
-	t.Helper()
+// parseLogRecords parses data as JSON log lines. It returns an error for a
+// nonempty line that is not a JSON object, so that stray plain-text output
+// fails the caller instead of being skipped.
+func parseLogRecords(data string) ([]map[string]any, error) {
 	var records []map[string]any
 	for _, line := range strings.Split(data, "\n") {
-		if !strings.HasPrefix(line, "{") {
+		if line == "" {
 			continue
 		}
 		var record map[string]any
 		if err := json.Unmarshal([]byte(line), &record); err != nil {
-			t.Fatalf("log line %q is not JSON: %v", line, err)
+			return nil, fmt.Errorf("log line %q is not a JSON object: %w", line, err)
 		}
 		records = append(records, record)
 	}
+	return records, nil
+}
+
+// appendedLogRecords checks that the log data starts with the seeded old
+// bytes, which the helper must keep unchanged and which need not be JSON,
+// and parses the rest, the output that the helper appended. Every nonempty
+// appended line must be a JSON record.
+func appendedLogRecords(t *testing.T, data, seeded string) []map[string]any {
+	t.Helper()
+	appended, kept := strings.CutPrefix(data, seeded)
+	if !kept {
+		t.Fatalf("the active log lost its content: %q", data)
+	}
+	records, err := parseLogRecords(appended)
+	if err != nil {
+		t.Fatalf("unexpected output appended to the active log: %v", err)
+	}
 	return records
+}
+
+func TestParseLogRecordsRejectsPlainText(t *testing.T) {
+	const record = `{"level":"WARN","msg":"log rotation failed"}`
+	got, err := parseLogRecords(record + "\n\n" + record + "\n")
+	if err != nil || len(got) != 2 {
+		t.Fatalf("JSON lines: got %d records, error %v; want 2 records", len(got), err)
+	}
+	for name, data := range map[string]string{
+		"plain text before a record": "diagnostic: rotation failed\n" + record + "\n",
+		"plain text after a record":  record + "\nsomething went wrong\n",
+		"non-object JSON":            record + "\n[1]\n",
+		"truncated record":           record + "\n{\"level\":\n",
+	} {
+		if _, err := parseLogRecords(data); err == nil {
+			t.Errorf("%s: parseLogRecords accepted %q", name, data)
+		}
+	}
+}
+
+func TestAppendedLogRecordsKeepsTheSeededPrefixSeparate(t *testing.T) {
+	const seeded = "old log line\n" // Plain text that the helper must keep.
+	const record = `{"level":"WARN","msg":"log rotation failed"}`
+	got := appendedLogRecords(t, seeded+record+"\n", seeded)
+	if len(got) != 1 || got[0]["level"] != "WARN" {
+		t.Fatalf("appendedLogRecords = %v, want the one appended record", got)
+	}
 }
 
 func TestRotateLogThreshold(t *testing.T) {
@@ -168,10 +214,7 @@ func TestOpenLogFileWarnsOnceWhenRotationFails(t *testing.T) {
 		t.Fatalf("archive content %q after the failed rotation", got)
 	}
 	data := readFile(t, path)
-	if !strings.HasPrefix(data, "old log line\n") {
-		t.Fatalf("the active log lost its content: %q", data)
-	}
-	records := logRecords(t, data)
+	records := appendedLogRecords(t, data, "old log line\n")
 	if len(records) != 2 {
 		t.Fatalf("got %d records, want the warning and the later record: %q", len(records), data)
 	}
@@ -296,23 +339,19 @@ func TestRunReportsFailedLogRotationInTheActiveLog(t *testing.T) {
 			}
 
 			data := readFile(t, path)
-			appended, kept := strings.CutPrefix(data, oldLog)
-			if !kept {
-				t.Fatalf("the active log lost its content: %q", data)
-			}
 			if got := readFile(t, inner); got != "archive content" {
 				t.Fatalf("archive content %q after the failed rotation", got)
 			}
 
 			const rotationMessage = "log rotation failed; appending to the active log"
 			const servingMessage = "guest helper serving"
-			records := logRecords(t, appended)
+			records := appendedLogRecords(t, data, oldLog)
 			wantCount := 1
 			if tc.wantServing {
 				wantCount++
 			}
 			if len(records) != wantCount {
-				t.Fatalf("got %d records, want %d: %q", len(records), wantCount, appended)
+				t.Fatalf("got %d records, want %d: %q", len(records), wantCount, data)
 			}
 			warning := records[0]
 			errorText, _ := warning["error"].(string)
