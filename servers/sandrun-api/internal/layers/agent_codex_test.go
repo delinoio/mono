@@ -160,7 +160,7 @@ func TestCodexAdmissionDuringOwnSandUnlink(t *testing.T) {
 				}
 			}
 			holder.commit()
-			w.assertDelivery(t, deliveryID, directAdmissionResult(t, done, "paused Codex delivery"), http.StatusOK, webhook.ResultIgnored)
+			w.assertDelivery(t, deliveryID, directAdmissionResult(t, done, "paused Codex delivery", nil), http.StatusOK, webhook.ResultIgnored)
 			w.assertNoRequestsOrClaims(t)
 
 			if change == "replaced" {
@@ -209,8 +209,8 @@ func TestOwnSandUnlinkWaitsForCodexAdmission(t *testing.T) {
 	waitForLockWaiter(t, w.env, lockWait{blockerPID: admissionPID, query: "FROM ownsand_links WHERE organization_id = $1 FOR UPDATE"})
 	barrier.commit()
 
-	w.assertDelivery(t, "wh_before_unlink", directAdmissionResult(t, delivery, "Codex admission"), http.StatusOK, webhook.ResultProcessed)
-	if err := directAdmissionResult(t, unlink, "OwnSand unlink"); err != nil {
+	w.assertDelivery(t, "wh_before_unlink", directAdmissionResult(t, delivery, "Codex admission", nil), http.StatusOK, webhook.ResultProcessed)
+	if err := directAdmissionResult(t, unlink, "OwnSand unlink", nil); err != nil {
 		t.Fatal(err)
 	}
 	req := w.requestBySource(t, concurrentDemandID+":"+environmentID)

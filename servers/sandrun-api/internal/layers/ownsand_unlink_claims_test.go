@@ -181,7 +181,7 @@ func TestOwnSandUnlinkDuringClaudeAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	holder.commit()
-	if got := directAdmissionResult(t, done, "the hook from the removed link"); got.code != 1 || !strings.Contains(got.message, "OwnSand link") {
+	if got := directAdmissionResult(t, done, "the hook from the removed link", nil); got.code != 1 || !strings.Contains(got.message, "OwnSand link") {
 		t.Fatalf("stale Claude hook = %+v, want retry due to the missing link", got)
 	}
 	w.assertNoRequestsOrClaims(t)
