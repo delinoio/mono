@@ -31,7 +31,15 @@ func (r *recorder) Export(_ context.Context, records []sdklog.Record) error {
 func (*recorder) Shutdown(context.Context) error   { return nil }
 func (*recorder) ForceFlush(context.Context) error { return nil }
 
+// Not parallel: t.Setenv changes the process environment.
 func TestRecordsReachTheLocalJSONAndTheSDK(t *testing.T) {
+	// The SDK reads these limits from the ambient environment when it builds a
+	// logger provider. Pin them so the assertions below do not depend on a
+	// developer or CI environment that configures tighter limits. Production
+	// code is unchanged and still honors whatever limits are configured.
+	t.Setenv("OTEL_LOGRECORD_ATTRIBUTE_COUNT_LIMIT", "128")
+	t.Setenv("OTEL_LOGRECORD_ATTRIBUTE_VALUE_LENGTH_LIMIT", "-1")
+
 	var local bytes.Buffer
 	exporter := &recorder{}
 	logger, shutdown := New(&local, slog.LevelInfo, sdklog.NewSimpleProcessor(exporter))
