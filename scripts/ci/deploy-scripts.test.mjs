@@ -154,7 +154,7 @@ function guardFixture(
   const dir = scratch(t);
   const bin = stubGh(dir, {
     [mainBranch]: [mainBranchResponse()],
-    [comparePath(sha)]: [{ body: { status: "ahead" } }],
+    [comparePath(sha)]: [{ body: { status: "ahead", files: [] } }],
     ...responses,
   });
   const env = {
@@ -315,7 +315,7 @@ test(
           { body: { jobs: [] }, stderr },
         ],
         [mainBranch]: [{ ...mainBranchResponse(), stderr }],
-        [comparePath()]: [{ body: { status: "ahead" }, stderr }],
+        [comparePath()]: [{ body: { status: "ahead", files: [] }, stderr }],
         [rootTree]: [{ ...mainTreeResponse(), stderr }],
         [changesetTree]: [
           { ...treeResponse(treeSha, [treeEntry("a.md", blobA)]), stderr },
@@ -730,7 +730,9 @@ test("guard resolves main again on the next check", { skip }, (t) => {
         mainBranchResponse(),
         mainBranchResponse(nextSha, nextRootSha),
       ],
-      [comparePath(plannedSha, nextSha)]: [{ body: { status: "ahead" } }],
+      [comparePath(plannedSha, nextSha)]: [
+        { body: { status: "ahead", files: [] } },
+      ],
       [nextRootTree]: [mainTreeResponse(blobNew, nextRootSha)],
       [otherTree]: [treeResponse(blobNew, [treeEntry("a.md", blobNew)])],
     },
@@ -937,6 +939,63 @@ test(
       );
       assert.equal(result.status, 1, result.stdout + result.stderr);
       assert.match(result.stdout, message);
+    }
+  },
+);
+
+test(
+  "guard stops an upload when an ahead comparison lists no files",
+  { skip },
+  (t) => {
+    // An omitted, null or non-array `files` would look like zero changed
+    // files and could not prove that no manifest changed.
+    for (const body of [
+      { status: "ahead" },
+      { status: "ahead", files: null },
+      { status: "ahead", files: {} },
+      { status: "ahead", files: "package.json" },
+      { status: "ahead", files: 0 },
+    ]) {
+      const result = runGuard(
+        t,
+        {
+          [comparePath()]: [{ body }],
+          ...runs([7, "in_progress"]),
+          ...changeset("a", blobA),
+        },
+        { a: blobA },
+      );
+      assert.equal(result.status, 1, JSON.stringify(body));
+      assert.match(
+        result.stdout,
+        /plan is stale: the comparison of main with the planned revision .* lists no changed files/,
+      );
+      assert.equal(result.calls[rootTree], undefined, JSON.stringify(body));
+      assert.equal(result.calls[changesetTree], undefined);
+    }
+  },
+);
+
+test(
+  "guard accepts an empty or omitted file list when allowed",
+  { skip },
+  (t) => {
+    for (const body of [
+      { status: "ahead", files: [] },
+      { status: "identical" },
+      { status: "identical", files: [] },
+    ]) {
+      const result = runGuard(
+        t,
+        {
+          [comparePath()]: [{ body }],
+          ...runs([7, "in_progress"]),
+          ...changeset("a", blobA),
+        },
+        { a: blobA },
+      );
+      assert.equal(result.status, 0, JSON.stringify(body) + result.stdout);
+      assert.equal(result.calls[changesetTree], 1);
     }
   },
 );

@@ -192,9 +192,13 @@ IFS=$'\t' read -r main_sha main_tree_sha <<< "$main_output"
 # with both paths of a rename (a manifest renamed away also counts).
 # A changed package manifest, lockfile, workspace file or Changesets config
 # makes the release job refuse to version and tag, so stop before uploading.
+# An `ahead` comparison must carry its `files` array: a response that omits
+# it (or has `null` or a non-array) would look like zero changed files and
+# could not prove that no manifest changed. `identical` lists no file, so a
+# missing list is accepted for it.
 status=0
 api "repos/$REPOSITORY/compare/$SHA...$main_sha?per_page=100" \
-  --jq '{status, total: ((.files // []) | length), manifests: [(.files // [])[] | .filename, (.previous_filename // empty) | select(test("(^|/)package\\.json$") or . == "pnpm-lock.yaml" or . == "pnpm-workspace.yaml" or . == ".changeset/config.json")]}' \
+  --jq '(if (.files | type) == "array" then .files else [] end) as $files | {status, files_listed: ((.files | type) == "array"), total: ($files | length), manifests: [$files[] | .filename, (.previous_filename // empty) | select(test("(^|/)package\\.json$") or . == "pnpm-lock.yaml" or . == "pnpm-workspace.yaml" or . == ".changeset/config.json")]}' \
   || status=$?
 case "$status" in
   0) ;;
@@ -210,6 +214,9 @@ case "$compare_status" in
   identical | ahead) ;;
   *) stale "main no longer contains the planned revision $SHA (compare status: $compare_status)." ;;
 esac
+if [[ "$compare_status" == ahead && "$(jq -r '.files_listed' <<< "$compare")" != true ]]; then
+  stale "the comparison of main with the planned revision $SHA lists no changed files, so the guard cannot check the package manifests."
+fi
 manifests="$(jq -r '.manifests | join(", ")' <<< "$compare")"
 if [[ -n "$manifests" ]]; then
   stale "main changed package manifests since the plan ($manifests); the release would not version or tag this deployment."
