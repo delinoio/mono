@@ -574,6 +574,10 @@ func (op *execOp) relayAttempt(ctx context.Context) attempt {
 	}
 	defer stream.Close()
 	for stream.Receive() {
+		if err := lateStallErr(ctx, actx); err != nil {
+			at.err = err
+			return at
+		}
 		event := next()
 		if err := op.rec.checkStreamFrame(ctx, event.GetAccepted() != nil); err != nil {
 			at.err = err

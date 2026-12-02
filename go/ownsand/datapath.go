@@ -729,6 +729,19 @@ func (c *Client) stallContext(ctx context.Context, rec *recovery, budget time.Du
 	}
 }
 
+// lateStallErr reports errStall for a frame that Receive returned after the
+// idle timer cancelled the attempt context actx. A response body read that
+// was already in progress can still succeed after that cancellation, and the
+// SDK must not accept its frame: the attempt counts as a stalled stream, so
+// recovery resumes from the last frame the caller accepted. A canceled
+// caller context takes precedence and is left to checkStreamFrame.
+func lateStallErr(ctx, actx context.Context) error {
+	if ctx.Err() == nil && errors.Is(context.Cause(actx), errStall) {
+		return errStall
+	}
+	return nil
+}
+
 // streamErr turns the error of a stream that the SDK cancelled into the
 // cause: errStall for a stalled stream, and for a continuation that passed
 // its recovery budget before acceptance the deadline error of rec.
