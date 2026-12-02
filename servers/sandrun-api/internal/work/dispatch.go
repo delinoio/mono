@@ -171,7 +171,7 @@ requests:
 			continue
 		}
 		if !a.BindsAtDispatch() {
-			if e.fillPoolWarm(ctx, client, a, p, activeLink.CredentialRevision, queued, runners, templates) == createStalled {
+			if res := e.fillPoolWarm(ctx, client, a, p, activeLink.CredentialRevision, queued, runners, templates); res == createStalled || res == createWarmDemand {
 				return nil
 			}
 			continue
@@ -184,7 +184,7 @@ requests:
 		}
 		for ; idle < int(p.WarmCount); idle++ {
 			res := e.createRunner(ctx, client, p, nil, "", activeLink.CredentialRevision, templates)
-			if res == createStalled {
+			if res == createStalled || res == createWarmDemand {
 				return nil
 			}
 			if res != createOK && res != createStoreFailed {
@@ -296,7 +296,16 @@ func (e *Engine) expireQueuedTx(ctx context.Context, tx pgx.Tx, req *Request) (b
 // queue returns the QUEUED requests in queue order: priority (HIGH first),
 // queue time (oldest first), request ID.
 func (e *Engine) queue(ctx context.Context, orgID string) ([]*Request, error) {
-	rows, err := e.svc.DB.Pool.Query(ctx, "SELECT "+requestColumns+` FROM requests WHERE organization_id = $1 AND state = $2
+	return e.queueFrom(ctx, e.svc.DB.Pool, orgID)
+}
+
+// rowQuerier is the query surface that a pool and a transaction share.
+type rowQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func (e *Engine) queueFrom(ctx context.Context, q rowQuerier, orgID string) ([]*Request, error) {
+	rows, err := q.Query(ctx, "SELECT "+requestColumns+` FROM requests WHERE organization_id = $1 AND state = $2
 		ORDER BY priority, queue_time, request_id`, orgID, int16(reqQueued))
 	if err != nil {
 		return nil, err
@@ -314,7 +323,11 @@ func (e *Engine) queue(ctx context.Context, orgID string) ([]*Request, error) {
 }
 
 func (e *Engine) openRunners(ctx context.Context, orgID string) ([]*Runner, error) {
-	rows, err := e.svc.DB.Pool.Query(ctx, "SELECT "+runnerColumns+" FROM runners WHERE organization_id = $1 AND state = ANY($2) ORDER BY create_time, runner_id",
+	return e.openRunnersFrom(ctx, e.svc.DB.Pool, orgID)
+}
+
+func (e *Engine) openRunnersFrom(ctx context.Context, q rowQuerier, orgID string) ([]*Runner, error) {
+	rows, err := q.Query(ctx, "SELECT "+runnerColumns+" FROM runners WHERE organization_id = $1 AND state = ANY($2) ORDER BY create_time, runner_id",
 		orgID, openRunnerStates)
 	if err != nil {
 		return nil, err
@@ -476,6 +489,9 @@ const (
 	createFailed
 	createSkipped
 	createWarmDeferred
+	// createWarmDemand: a QUEUED request became uncovered after the pass read
+	// the queue. The pass ends so the next pass dispatches it first.
+	createWarmDemand
 	createLinkChanged
 	createProfileChanged
 	// createStalled: the call reached CreateTimeout (an uncertain result).
@@ -660,6 +676,9 @@ func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, 
 	}
 	if errors.Is(err, errDispatchProfileChanged) {
 		return createProfileChanged
+	}
+	if errors.Is(err, errWarmDemand) {
+		return createWarmDemand
 	}
 	if errors.Is(err, errWarmDeferred) {
 		return createWarmDeferred
