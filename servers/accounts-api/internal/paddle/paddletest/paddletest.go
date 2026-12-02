@@ -96,7 +96,7 @@ func (s *Server) NewID(prefix string) string {
 func (s *Server) SetSubscription(sub paddle.Subscription) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	copied := sub
+	copied := cloneSubscription(sub)
 	s.subscriptions[sub.ID] = &copied
 }
 
@@ -108,7 +108,31 @@ func (s *Server) Subscription(id string) (paddle.Subscription, bool) {
 	if !ok {
 		return paddle.Subscription{}, false
 	}
-	return *sub, true
+	return cloneSubscription(*sub), true
+}
+
+// cloneSubscription returns a copy of sub that shares no pointer or map with
+// it, so that a caller cannot change the stored state through a snapshot and
+// the fake cannot change a snapshot that a caller holds.
+func cloneSubscription(sub paddle.Subscription) paddle.Subscription {
+	sub.CustomData = cloneJSONObject(sub.CustomData)
+	if sub.CurrentBillingPeriod != nil {
+		period := *sub.CurrentBillingPeriod
+		sub.CurrentBillingPeriod = &period
+	}
+	if sub.NextBilledAt != nil {
+		next := *sub.NextBilledAt
+		sub.NextBilledAt = &next
+	}
+	if sub.ScheduledChange != nil {
+		change := *sub.ScheduledChange
+		sub.ScheduledChange = &change
+	}
+	if sub.CanceledAt != nil {
+		canceled := *sub.CanceledAt
+		sub.CanceledAt = &canceled
+	}
+	return sub
 }
 
 // SetTransactionStatus changes the status of a transaction that the fake

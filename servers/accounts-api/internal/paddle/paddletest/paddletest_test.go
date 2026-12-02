@@ -406,3 +406,83 @@ func transactionResponse(t *testing.T, fake *Server, method, path, requestBody s
 	}
 	return envelope.Data
 }
+
+func TestSubscriptionSnapshotIsolation(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	newSeed := func() paddle.Subscription {
+		next := start.AddDate(0, 1, 0)
+		canceled := start.AddDate(0, 0, 3)
+		return paddle.Subscription{
+			ID:                   "sub_test",
+			Status:               paddle.SubscriptionStatusActive,
+			CustomData:           map[string]any{"items": []any{map[string]any{"marker": "original"}}, "plan": "pro"},
+			CurrentBillingPeriod: &paddle.Period{StartsAt: start, EndsAt: next},
+			NextBilledAt:         &next,
+			ScheduledChange:      &paddle.ScheduledChange{Action: "cancel", EffectiveAt: next},
+			CanceledAt:           &canceled,
+		}
+	}
+	want := newSeed()
+
+	mutate := func(sub *paddle.Subscription) {
+		sub.CustomData["plan"] = "edited"
+		sub.CustomData["items"].([]any)[0].(map[string]any)["marker"] = "edited"
+		sub.CurrentBillingPeriod.EndsAt = start
+		*sub.NextBilledAt = start
+		sub.ScheduledChange.Action = "edited"
+		*sub.CanceledAt = start
+	}
+
+	t.Run("seed", func(t *testing.T) {
+		fake := New(t)
+		seed := newSeed()
+		fake.SetSubscription(seed)
+		mutate(&seed)
+		if got, ok := fake.Subscription("sub_test"); !ok || !reflect.DeepEqual(got, want) {
+			t.Errorf("stored subscription = %#v, found = %t, want %#v", got, ok, want)
+		}
+	})
+
+	t.Run("returned snapshot", func(t *testing.T) {
+		fake := New(t)
+		fake.SetSubscription(newSeed())
+		first, ok := fake.Subscription("sub_test")
+		if !ok {
+			t.Fatal("subscription not found")
+		}
+		mutate(&first)
+		second, ok := fake.Subscription("sub_test")
+		if !ok || !reflect.DeepEqual(second, want) {
+			t.Errorf("stored subscription = %#v, found = %t, want %#v", second, ok, want)
+		}
+		if reflect.DeepEqual(first, second) {
+			t.Error("mutated snapshot still equals the stored subscription")
+		}
+		request := transactionRequest(http.MethodGet, "/subscriptions/sub_test", "")
+		recorder := httptest.NewRecorder()
+		fake.serve(recorder, request)
+		var response struct {
+			Data paddle.Subscription `json:"data"`
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+			t.Fatalf("decode response %q: %v", recorder.Body.String(), err)
+		}
+		if !reflect.DeepEqual(response.Data, want) {
+			t.Errorf("GET subscription = %#v, want %#v", response.Data, want)
+		}
+	})
+
+	t.Run("operations still update state", func(t *testing.T) {
+		fake := New(t)
+		fake.SetSubscription(newSeed())
+		request := transactionRequest(http.MethodPatch, "/subscriptions/sub_test", `{"scheduled_change":null}`)
+		fake.serve(httptest.NewRecorder(), request)
+		got, ok := fake.Subscription("sub_test")
+		if !ok || got.ScheduledChange != nil {
+			t.Errorf("scheduled change after PATCH = %#v, found = %t, want nil", got.ScheduledChange, ok)
+		}
+		if got.CurrentBillingPeriod == nil || !got.CurrentBillingPeriod.EndsAt.Equal(want.CurrentBillingPeriod.EndsAt) {
+			t.Errorf("billing period = %#v, want unchanged", got.CurrentBillingPeriod)
+		}
+	})
+}
