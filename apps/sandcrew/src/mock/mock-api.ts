@@ -1782,6 +1782,20 @@ export function createMockTransport(
           failSessionList = false;
           throw new ConnectError("sessions are unavailable", Code.Unavailable);
         }
+        // Generated enums are numeric, so an undefined number is a wire value
+        // this API version does not know and must not silently match nothing.
+        if (req.vendors.some((v) => AgentVendor[v] === undefined)) {
+          throw new ConnectError(
+            "vendors contains an unknown value",
+            Code.InvalidArgument,
+          );
+        }
+        if (req.states.some((v) => SessionState[v] === undefined)) {
+          throw new ConnectError(
+            "states contains an unknown value",
+            Code.InvalidArgument,
+          );
+        }
         const list = [...sessions.values()]
           .map((r) => r.session)
           .filter((s) => s.organizationId === req.organizationId)
