@@ -2493,6 +2493,28 @@ describe("sandbox create form resources", () => {
     expect(created[0]?.memoryMib).toBe(1000n);
   });
 
+  test.each(["-300", "-1", "0"])(
+    "keeps the memory draft %s for validation and sends no request",
+    async (draft) => {
+      const { transport, created } = recordingTransport();
+      const dialog = await openForm(transport);
+      const memory = within(dialog).getByLabelText(
+        "Memory (MiB)",
+      ) as HTMLInputElement;
+      await commit(memory, draft);
+      expect(memory.value).toBe(draft);
+      await create(dialog);
+      expect(created).toHaveLength(0);
+      expect(memory.getAttribute("aria-invalid")).toBe("true");
+      expect(dialog.textContent).toContain("Enter the memory in MiB.");
+      await commit(memory, "100");
+      expect(memory.value).toBe("256");
+      await create(dialog);
+      expect(created).toHaveLength(1);
+      expect(created[0]?.memoryMib).toBe(256n);
+    },
+  );
+
   test("rejects a vCPU count above the int32 range without a request", async () => {
     const { transport, created } = recordingTransport();
     const dialog = await openForm(transport);

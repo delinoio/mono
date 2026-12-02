@@ -74,7 +74,8 @@ export type NumberInputProps = Omit<
   integerBoundsDraftRef?: React.Ref<NumberInputIntegerBoundsDraft>;
   /**
    * With `draftRef`, keeps typed values below `min` for form validation.
-   * Set to "zero" to keep only zero below the minimum.
+   * Set to "zero" to keep only zero and negative values below the minimum,
+   * so values from 1 to `min` - 1 still normalize to `min`.
    */
   preserveBelowMin?: boolean | "zero";
   /**
@@ -231,7 +232,7 @@ export function NumberInput({
     draftRef && (preserveBelowMin || validateDraftMin) ? min : undefined;
   const negativeDraftMin =
     integerBoundsDraftRef ||
-    (draftRef && (preserveBelowMin === true || validateDraftMin))
+    (draftRef && (preserveBelowMin || validateDraftMin))
       ? min
       : undefined;
   const valueBelowMin = useCallback(
@@ -244,7 +245,7 @@ export function NumberInput({
       );
       return value !== null &&
         value < draftMin &&
-        (preserveBelowMin !== "zero" || value === 0)
+        (preserveBelowMin !== "zero" || value <= 0)
         ? value
         : null;
     },

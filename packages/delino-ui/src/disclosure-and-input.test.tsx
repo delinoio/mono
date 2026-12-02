@@ -1932,6 +1932,77 @@ describe("NumberInput", () => {
     ]);
   });
 
+  test("keeps zero and negative drafts below the minimum in zero mode", async () => {
+    const draftRef = createRef<NumberInputDraft>();
+    render(
+      <NumberInput
+        label="Memory"
+        defaultValue={512}
+        min={256}
+        draftRef={draftRef}
+        preserveBelowMin="zero"
+      />,
+    );
+    const input = screen.getByRole<HTMLInputElement>("textbox", {
+      name: "Memory",
+    });
+    for (const [draft, kept] of [
+      ["0", 0],
+      ["-300", -300],
+      ["-1", -1],
+      ["100", null],
+      ["300", null],
+    ] as const) {
+      await act(async () =>
+        fireEvent.input(input, { target: { value: draft } }),
+      );
+      expect(draftRef.current?.valueBelowMin(), draft).toBe(kept);
+      await act(async () => fireEvent.blur(input));
+      expect(input.value, draft).toBe(
+        kept === null ? (draft === "100" ? "256" : "300") : draft,
+      );
+    }
+  });
+
+  test("lets a typed minus sign reach a zero-mode field with a nonnegative minimum", async () => {
+    const draftRef = createRef<NumberInputDraft>();
+    render(
+      <NumberInput
+        label="Memory"
+        defaultValue={512}
+        min={256}
+        draftRef={draftRef}
+        preserveBelowMin="zero"
+      />,
+    );
+    const input = screen.getByRole<HTMLInputElement>("textbox", {
+      name: "Memory",
+    });
+    await act(async () => {
+      input.focus();
+      input.setSelectionRange(0, input.value.length);
+    });
+    for (const char of ["-", "3", "0", "0"]) {
+      const event = new InputEvent("beforeinput", {
+        data: char,
+        inputType: "insertText",
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(async () => {
+        input.dispatchEvent(event);
+        const start = input.selectionStart ?? input.value.length;
+        const end = input.selectionEnd ?? start;
+        const next =
+          input.value.slice(0, start) + char + input.value.slice(end);
+        fireEvent.input(input, { target: { value: next } });
+        input.setSelectionRange(next.length, next.length);
+      });
+    }
+    expect(input.value).toBe("-300");
+    expect(draftRef.current?.valueBelowMin()).toBe(-300);
+  });
+
   test("preserves drafts outside the bounds only when bounds validation is enabled", async () => {
     const draftRef = createRef<NumberInputDraft>();
     const { rerender } = render(
