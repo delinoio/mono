@@ -5,6 +5,10 @@ package agent
 import (
 	"context"
 	"errors"
+	"os/exec"
+	"os/user"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -104,5 +108,58 @@ func TestRunStep(t *testing.T) {
 				t.Fatalf("RunStep error = %#v, want %#v", err, tt.want)
 			}
 		})
+	}
+}
+
+// runPosixPrelude runs the POSIX script prelude under /bin/sh with a clean
+// environment (plus env) and returns the HOME and PATH that it exports.
+func runPosixPrelude(t *testing.T, env ...string) (home, path string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX prelude needs /bin/sh")
+	}
+	script := ScriptPrelude(sandrunv1.GuestOs_GUEST_OS_LINUX, ".extra/bin") + "printf '%s\\n%s\\n' \"$HOME\" \"$PATH\"\n"
+	cmd := exec.Command("/bin/sh", "-c", script)
+	cmd.Env = append([]string{"PATH=/usr/bin:/bin"}, env...)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("run prelude: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("unexpected prelude output %q", out)
+	}
+	return lines[0], lines[1]
+}
+
+func TestPosixPreludeResolvesAccountHomeWithoutHome(t *testing.T) {
+	t.Parallel()
+	account, err := user.Current()
+	if err != nil || !strings.HasPrefix(account.HomeDir, "/") {
+		t.Skip("current account has no absolute home directory")
+	}
+	for name, env := range map[string][]string{"unset": nil, "empty": {"HOME="}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			home, path := runPosixPrelude(t, env...)
+			if home != account.HomeDir {
+				t.Fatalf("HOME = %q, want account home %q", home, account.HomeDir)
+			}
+			wantPrefix := account.HomeDir + "/.local/bin:" + account.HomeDir + "/.extra/bin:"
+			if !strings.HasPrefix(path, wantPrefix) {
+				t.Fatalf("PATH = %q, want prefix %q", path, wantPrefix)
+			}
+		})
+	}
+}
+
+func TestPosixPreludeKeepsExplicitHome(t *testing.T) {
+	t.Parallel()
+	home, path := runPosixPrelude(t, "HOME=/custom/home")
+	if home != "/custom/home" {
+		t.Fatalf("HOME = %q, want /custom/home", home)
+	}
+	if !strings.HasPrefix(path, "/custom/home/.local/bin:/custom/home/.extra/bin:") {
+		t.Fatalf("PATH = %q", path)
 	}
 }
