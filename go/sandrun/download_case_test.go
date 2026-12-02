@@ -264,6 +264,47 @@ func TestDownloadArchiveSeparatorCollision(t *testing.T) {
 	}
 }
 
+// TestDownloadArchiveMixedSeparatorCollision covers a regular file and a
+// symbolic link whose archive names differ only in separator spelling. They map
+// to one local path only on a host that converts a backslash to a separator.
+func TestDownloadArchiveMixedSeparatorCollision(t *testing.T) {
+	const slashName, backslashName, target = "dir/entry", `dir\entry`, "anchor.txt"
+	aliases := filepath.FromSlash(slashName) == filepath.FromSlash(backslashName)
+	probe := t.TempDir()
+	linkErr := os.Symlink("probe", filepath.Join(probe, "link"))
+	t.Logf("the host maps %q and %q to the same path: %t. The process can create a symlink: %t", slashName, backslashName, aliases, linkErr == nil)
+	if !aliases {
+		t.Skip("this host keeps a backslash in an entry name")
+	}
+	if linkErr != nil {
+		t.Skipf("a staged symlink is required: %v", linkErr)
+	}
+
+	anchor := &tar.Header{Name: target, Typeflag: tar.TypeReg, Size: 1, Mode: 0o644}
+	file := &tar.Header{Name: backslashName, Typeflag: tar.TypeReg, Size: 2, Mode: 0o644}
+	symlink := &tar.Header{Name: slashName, Typeflag: tar.TypeSymlink, Linkname: target}
+	for _, order := range [][2]*tar.Header{{file, symlink}, {symlink, file}} {
+		for _, existing := range []bool{false, true} {
+			t.Run(fmt.Sprintf("first=%s/existing=%t", order[0].Name, existing), func(t *testing.T) {
+				dest, result, err := downloadCaseArchive(t, t.TempDir(), existing, anchor, order[0], order[1])
+				checkArchiveCollision(t, dest, result, err, existing, order[0].Name, order[1].Name)
+			})
+		}
+	}
+
+	t.Run("repeated-name", func(t *testing.T) {
+		replacement := &tar.Header{Name: "./" + slashName, Typeflag: tar.TypeSymlink, Linkname: target}
+		first := &tar.Header{Name: slashName, Typeflag: tar.TypeReg, Size: 2, Mode: 0o644}
+		dest, result, err := downloadCaseArchive(t, t.TempDir(), true, anchor, first, replacement)
+		if err != nil || result == nil || len(result.Warnings) != 0 {
+			t.Fatalf("repeated name download = %+v, %v", result, err)
+		}
+		if got, err := os.Readlink(filepath.Join(dest, filepath.FromSlash(slashName))); err != nil || got != target {
+			t.Fatalf("symbolic link = %q, %v, want %q", got, err, target)
+		}
+	})
+}
+
 func TestDownloadArchiveCollisionBelowAliasedDirectory(t *testing.T) {
 	const first, second = "./Reports/output.txt", "./reports/output.txt"
 	const firstDir, secondDir = "Reports", "reports"
