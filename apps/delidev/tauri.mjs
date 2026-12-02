@@ -188,7 +188,10 @@ function resolveConfig(platformName) {
     let debFilesCleared = false;
     for (let index = 0; index < tauriOptions.length; index++) {
       const option = tauriOptions[index];
-      const config = /^(?:--config(?:=(.*))?|-[dv]*c(?:=?(.*))?)$/.exec(option);
+      // The `s` flag lets an attached JSON value span lines, like the CLI.
+      const config = /^(?:--config(?:=(.*))?|-[dv]*c(?:=?(.*))?)$/s.exec(
+        option,
+      );
       if (!config) continue;
 
       const value = (config[1] ?? config[2]) || tauriOptions[++index];
