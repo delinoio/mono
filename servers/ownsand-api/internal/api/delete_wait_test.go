@@ -4,6 +4,7 @@ package api_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -156,23 +157,21 @@ func TestDeleteSandboxWaitDeadline(t *testing.T) {
 
 			var lock pgx.Tx
 			if scenario.blockRead != 0 {
-				lock, err = env.DB.Pool.Begin(ctx)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer lock.Rollback(context.Background())
-				if _, err := lock.Exec(ctx, "LOCK TABLE sandboxes IN ACCESS EXCLUSIVE MODE"); err != nil {
-					t.Fatal(err)
-				}
+				// Hold the lock and observe it on dedicated connections: the
+				// blocked delete read occupies a pooled connection, so a pooled
+				// observer cannot run with pool_max_conns=2.
+				lock = holdFixtureLock(t, env.DB.Pool, "LOCK TABLE sandboxes IN ACCESS EXCLUSIVE MODE")
 				close(trace.unblock)
-				testenv.Eventually(t, "delete state read blocked on a PostgreSQL lock", func() bool {
+				observeCtx, cancelObserve := context.WithTimeout(ctx, fixtureLockTimeout)
+				defer cancelObserve()
+				expected := fmt.Sprintf("delete state read on PID %d to wait for a PostgreSQL lock", blocked.pid)
+				if err := pollFixtureLockWait(observeCtx, t, env.DB.Pool, expected, func(ctx context.Context, conn *pgx.Conn) (bool, error) {
 					var waiting bool
-					err := env.DB.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock')", blocked.pid).Scan(&waiting)
-					if err != nil {
-						t.Fatal(err)
-					}
-					return waiting
-				})
+					err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock')", int32(blocked.pid)).Scan(&waiting)
+					return waiting, err
+				}); err != nil {
+					t.Fatal(err)
+				}
 			}
 
 			select {
@@ -188,9 +187,7 @@ func TestDeleteSandboxWaitDeadline(t *testing.T) {
 				t.Fatal("delete did not return within the command wait while the SQL lock was held")
 			}
 			if lock != nil {
-				if err := lock.Rollback(ctx); err != nil {
-					t.Fatal(err)
-				}
+				finishFixtureLock(t, "roll back", lock.Rollback)
 			}
 			if first.deadline.IsZero() || time.Until(first.deadline) > 0 || !blocked.deadline.Equal(first.deadline) {
 				t.Fatalf("state read deadlines differ from the expired first-read deadline: first %v, last %v", first.deadline, blocked.deadline)
