@@ -925,6 +925,11 @@ func TestPlanUpdatesRejectMalformedEntries(t *testing.T) {
 	h.agent.update(map[string]any{"sessionUpdate": "plan"})
 	h.agent.update(map[string]any{"sessionUpdate": "plan", "entries": nil})
 	h.agent.update(map[string]any{"sessionUpdate": "plan", "entries": map[string]any{}})
+	h.agent.update(map[string]any{"sessionUpdate": "plan", "entries": []any{nil}})
+	h.agent.update(map[string]any{
+		"sessionUpdate": "plan",
+		"entries":       []any{map[string]any{"content": "Mixed step", "priority": "low", "status": "pending"}, nil},
+	})
 	h.agent.update(map[string]any{"sessionUpdate": "plan", "entries": []any{}})
 	h.agent.update(map[string]any{
 		"sessionUpdate": "plan",
@@ -936,19 +941,19 @@ func TestPlanUpdatesRejectMalformedEntries(t *testing.T) {
 	})
 
 	events := h.events()[initial : last+1]
-	wantKinds := []string{"plan", "bridge_error", "bridge_error", "bridge_error", "plan", "plan"}
+	wantKinds := []string{"plan", "bridge_error", "bridge_error", "bridge_error", "bridge_error", "bridge_error", "plan", "plan"}
 	if got := kinds(events); !slices.Equal(got, wantKinds) {
 		t.Fatalf("plan update events %v, want %v", got, wantKinds)
 	}
 	if entries := events[0].GetPlan().GetEntries(); len(entries) != 1 || entries[0].GetContent() != "First step" {
 		t.Fatalf("initial plan entries %v, want First step", entries)
 	}
-	for _, event := range events[1:4] {
+	for _, event := range events[1:6] {
 		if got := event.GetBridgeError().GetKind(); got != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR {
 			t.Fatalf("bridge error kind %s, want ACP_PROTOCOL_ERROR", got)
 		}
 	}
-	if entries := events[4].GetPlan().GetEntries(); len(entries) != 0 {
+	if entries := events[6].GetPlan().GetEntries(); len(entries) != 0 {
 		t.Fatalf("plan entries after empty update %v, want none", entries)
 	}
 	h.checkLog()

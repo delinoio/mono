@@ -353,7 +353,8 @@ func toolCallLocations(raw json.RawMessage) ([]*sandcrewv1.ToolCallLocation, err
 // Plan maps an ACP `plan` update.
 func Plan(raw json.RawMessage) (*sandcrewv1.Plan, error) {
 	var plan struct {
-		Entries []struct {
+		// Pointers let a JSON null entry decode to nil so it can be rejected.
+		Entries []*struct {
 			Content  string `json:"content"`
 			Priority string `json:"priority"`
 			Status   string `json:"status"`
@@ -364,6 +365,11 @@ func Plan(raw json.RawMessage) (*sandcrewv1.Plan, error) {
 	}
 	if plan.Entries == nil {
 		return nil, errors.New("normalize: plan requires an entries array")
+	}
+	for i, entry := range plan.Entries {
+		if entry == nil {
+			return nil, fmt.Errorf("normalize: plan entry %d must be an object", i)
+		}
 	}
 	out := &sandcrewv1.Plan{}
 	for _, entry := range plan.Entries {
