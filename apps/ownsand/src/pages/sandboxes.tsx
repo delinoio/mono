@@ -93,6 +93,13 @@ interface CreateAttempt {
   readonly wallDeadline: number;
   readonly monotonicDeadline: number;
   status: "pending" | "unconfirmed" | "expired";
+  /**
+   * The Unauthenticated rejection of the latest replay. While it is set, the
+   * session is gone: the dialog offers sign-in and no retry, and the outcome
+   * of the first request stays uncertain. The next outcome of any other kind
+   * clears it.
+   */
+  replayAuthError?: ConnectError;
   sourceLabel: string;
   deviceLabel: string | undefined;
 }
@@ -553,6 +560,7 @@ function CreateSandboxDialog({
   const retryAttempt = attempt?.status === "unconfirmed" ? attempt : undefined;
   const expired = attempt?.status === "expired";
   const recovering = retryAttempt !== undefined || expired;
+  const replayAuthError = retryAttempt?.replayAuthError;
   const fieldsLocked = attempt !== undefined;
 
   useEffect(() => {
@@ -591,6 +599,7 @@ function CreateSandboxDialog({
       submitDisabled={
         attempt?.status === "pending" ||
         expired ||
+        replayAuthError !== undefined ||
         (!fieldsLocked && (!selectedSource || deviceUnavailable))
       }
       onOpenChange={(next) => {
@@ -602,6 +611,8 @@ function CreateSandboxDialog({
         let submission = attempt;
         if (submission) {
           if (submission.status !== "unconfirmed") return;
+          // The session is gone: only sign-in can continue this attempt.
+          if (submission.replayAuthError) return;
           if (createReplayRemainingMs(submission) <= 0) {
             setAttempt({ ...submission, status: "expired" });
             return;
@@ -678,6 +689,7 @@ function CreateSandboxDialog({
         }
         sending.current = true;
         let res;
+        let authError: ConnectError | undefined;
         try {
           res = await create.mutateAsync(submission.request);
         } catch (error) {
@@ -689,6 +701,12 @@ function CreateSandboxDialog({
           // An error on a replay cannot rule out a reservation from the
           // first request. Unavailable is also ambiguous on the first
           // request, even when the cached device state is offline.
+          authError =
+            submission.status === "unconfirmed" &&
+            error instanceof ConnectError &&
+            error.code === Code.Unauthenticated
+              ? error
+              : undefined;
         } finally {
           if (opening.isCurrent()) sending.current = false;
         }
@@ -713,6 +731,7 @@ function CreateSandboxDialog({
           const deadlineReached = createReplayRemainingMs(submission) <= 0;
           setAttempt((current) => ({
             ...submission,
+            replayAuthError: authError,
             status:
               deadlineReached || current?.status === "expired"
                 ? "expired"
@@ -900,7 +919,11 @@ function CreateSandboxDialog({
         rows={3}
         error={errors.labels}
       />
-      {recovering ? (
+      {replayAuthError ? (
+        <ErrorNotice error={replayAuthError}>
+          <p>{t("sandboxes.createDialog.unconfirmedRetry")}</p>
+        </ErrorNotice>
+      ) : recovering ? (
         <div className="notice notice-error" role="alert">
           <p>
             {expired
