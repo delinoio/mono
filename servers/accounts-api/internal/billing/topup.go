@@ -296,6 +296,20 @@ func outcomeLabel(o paddle.Outcome) string {
 	}
 }
 
+// classifyCharge returns the outcome of a one-time charge call. Only a 404
+// that carries the Paddle code not_found confirms that the subscription does
+// not exist. A 404 without that code (an undecodable body, a gateway or
+// proxy answer, another route error) does not come from the subscription
+// lookup, so the result of the charge stays unknown and the top-up waits for
+// the webhook or the timeout instead of failing as no_subscription.
+func classifyCharge(err error) paddle.Outcome {
+	outcome := paddle.Classify(err)
+	if outcome == paddle.OutcomeNotFound && paddle.ErrorCode(err) != paddle.CodeNotFound {
+		return paddle.OutcomeUnknown
+	}
+	return outcome
+}
+
 // charge calls Paddle for a top-up in status charging and attempts to record
 // the outcome: accepted (charged; the credit follows with the webhook),
 // rejected (failed), not applied (a manual top-up is removed so the key can
@@ -321,7 +335,7 @@ func (s *Service) charge(ctx context.Context, t topUp) (paddle.Outcome, error) {
 			paddle.CustomDataBillingAccountID: t.BillingAccountID,
 		},
 	})
-	outcome := paddle.Classify(callErr)
+	outcome := classifyCharge(callErr)
 	code := paddle.ErrorCode(callErr)
 	s.metrics.TopUpAttempt(string(t.Kind), outcomeLabel(outcome))
 	attrs := []slog.Attr{
