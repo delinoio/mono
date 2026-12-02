@@ -56,12 +56,21 @@ import {
 export function App({
   config,
   mockTransport,
+  mockQueryClient,
 }: {
   config: ConsoleConfig;
   /** The mock API transport; only a mock build passes it. */
   mockTransport?: Transport;
+  /** The mock build's query client; only a mock build passes it. */
+  mockQueryClient?: QueryClient;
 }) {
-  const body = <Console config={config} transport={mockTransport} />;
+  const body = (
+    <Console
+      config={config}
+      transport={mockTransport}
+      queryClient={mockQueryClient}
+    />
+  );
   if (config.authMode === AuthMode.Mock) {
     return <MockAuthProvider>{body}</MockAuthProvider>;
   }

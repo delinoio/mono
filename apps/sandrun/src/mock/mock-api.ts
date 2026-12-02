@@ -107,7 +107,9 @@ import {
   type WatchQueueResponseSchema,
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
+import type { QueryClient } from "@tanstack/react-query";
 import { isUuidV7 } from "sandrun-sdk";
+import { createQueryClient } from "../api.ts";
 import {
   compareTimestamps,
   TERMINAL_REQUEST_STATES,
@@ -1045,6 +1047,14 @@ export interface MockTransportOptions {
 type Watcher = (
   event: MessageInitShape<typeof WatchQueueResponseSchema>,
 ) => void;
+
+/**
+ * The query client of a mock build. It keeps the console's default cache
+ * freshness; an e2e build replaces this module to control cache age.
+ */
+export function createMockQueryClient(): QueryClient {
+  return createQueryClient();
+}
 
 export function createMockTransport(
   options: MockTransportOptions = {},
