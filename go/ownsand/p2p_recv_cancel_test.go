@@ -505,7 +505,12 @@ func TestPeerExecCloseWithQueuedOutputAndExit(t *testing.T) {
 					case <-time.After(10 * time.Second):
 						t.Fatal("first stdout did not reach the callback")
 					}
+					// Auto may fall back to the relay; then there is no peer session
+					// and the queued-output setup below cannot hold.
 					sess := s.installedSession()
+					if sess == nil || s.Transport() != p2pTransport || len(cp.authRequests()) != 0 {
+						t.Fatalf("fixture: peer session installed = %t, transport = %v, AuthorizeRelay calls = %d; want stdout over a peer session", sess != nil, s.Transport(), len(cp.authRequests()))
+					}
 					close(queue)
 					waitFor(t, "queued stdout and exit", func() bool {
 						sess.mu.Lock()
