@@ -129,6 +129,7 @@ func (p *programs) all() [][]string {
 
 type ghWorld struct {
 	labelClaimTimeout time.Duration
+	surplusAckTimeout time.Duration
 	env               *testenv.Env
 	os                *ownsandfake.Fake
 	gh                *githubfake.Fake
@@ -146,12 +147,14 @@ type worldOpts struct {
 	warm           int32
 	// labelClaimTimeout overrides the label claim cleanup budget when set.
 	labelClaimTimeout time.Duration
+	// surplusAckTimeout overrides the surplus acknowledgment budget when set.
+	surplusAckTimeout time.Duration
 }
 
 func newGHWorld(t *testing.T, o worldOpts, extra ...testenv.Option) *ghWorld {
 	t.Helper()
 	w := &ghWorld{os: ownsandfake.New(), l: &layers.Layers{}, progs: &programs{running: map[string]*runningProgram{}}, reader: sdkmetric.NewManualReader(),
-		ghLogs: &testenv.SafeBuffer{}, labelClaimTimeout: o.labelClaimTimeout}
+		ghLogs: &testenv.SafeBuffer{}, labelClaimTimeout: o.labelClaimTimeout, surplusAckTimeout: o.surplusAckTimeout}
 	// The fake GitHub and the client use the clock of the control plane,
 	// which exists only after testenv.New.
 	var clock atomic.Pointer[testenv.Clock]
@@ -207,7 +210,7 @@ func (w *ghWorld) githubOptions(now func() time.Time) github.Options {
 	return github.Options{
 		Client:        githubapi.New(w.gh.Config(), nil, slog.New(slog.NewJSONHandler(w.ghLogs, nil)), now),
 		WebhookSecret: w.gh.WebhookSecret,
-		Timing:        github.Timing{SurplusInterval: 50 * time.Millisecond, RedeliveryInterval: time.Hour, RedeliveryWindow: 24 * time.Hour, PrepareTimeout: time.Minute, RegistrationGiveUp: time.Minute, LabelClaimTimeout: w.labelClaimTimeout},
+		Timing:        github.Timing{SurplusInterval: 50 * time.Millisecond, RedeliveryInterval: time.Hour, RedeliveryWindow: 24 * time.Hour, PrepareTimeout: time.Minute, RegistrationGiveUp: time.Minute, LabelClaimTimeout: w.labelClaimTimeout, SurplusAckTimeout: w.surplusAckTimeout},
 	}
 }
 

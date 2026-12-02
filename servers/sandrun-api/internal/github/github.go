@@ -58,11 +58,15 @@ type Timing struct {
 	// LabelClaimTimeout bounds the removal of old registrations before a
 	// profile claims a GitHub label (30 seconds; zero selects the default).
 	LabelClaimTimeout time.Duration
+	// SurplusAckTimeout bounds the SQL that acknowledges or delays one
+	// surplus check, so a row locked by another session cannot stall the
+	// pass (5 seconds; zero selects the default).
+	SurplusAckTimeout time.Duration
 }
 
 // DefaultTiming returns the production intervals.
 func DefaultTiming() Timing {
-	return Timing{SurplusInterval: 5 * time.Second, RedeliveryInterval: 5 * time.Minute, RedeliveryWindow: 24 * time.Hour, PrepareTimeout: 15 * time.Minute, RegistrationGiveUp: 10 * time.Minute, LabelClaimTimeout: 30 * time.Second}
+	return Timing{SurplusInterval: 5 * time.Second, RedeliveryInterval: 5 * time.Minute, RedeliveryWindow: 24 * time.Hour, PrepareTimeout: 15 * time.Minute, RegistrationGiveUp: 10 * time.Minute, LabelClaimTimeout: 30 * time.Second, SurplusAckTimeout: 5 * time.Second}
 }
 
 // Options configures the layer.
@@ -100,6 +104,9 @@ func Register(r *app.Registry, engine *work.Engine, m *metrics.Metrics, opts Opt
 	}
 	if opts.Timing.SurplusInterval == 0 {
 		opts.Timing.SurplusInterval = DefaultTiming().SurplusInterval
+	}
+	if opts.Timing.SurplusAckTimeout == 0 {
+		opts.Timing.SurplusAckTimeout = DefaultTiming().SurplusAckTimeout
 	}
 	l := &Layer{svc: r.Service, engine: engine, profiles: engine.Profiles(), m: m, gh: opts.Client, secret: []byte(opts.WebhookSecret), timing: opts.Timing}
 	if l.gh == nil {

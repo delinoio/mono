@@ -136,7 +136,13 @@ func (l *Layer) processSurplusCheck(ctx context.Context, check surplusCheck) {
 		query = "UPDATE github_surplus_checks SET check_after = now() + $4::bigint * interval '1 microsecond'" + key
 		args = append(args, l.timing.SurplusInterval.Microseconds())
 	}
-	if _, err := conn.Exec(ctx, query, args...); err != nil {
+	// Bound the statement by a child of the lease context, not checkCtx, so it
+	// still runs after the check used its whole budget. A row locked by
+	// another session then leaves the generation queued for a later pass
+	// instead of stalling every pool behind this one.
+	ackCtx, ackCancel := context.WithTimeout(ctx, l.timing.SurplusAckTimeout)
+	defer ackCancel()
+	if _, err := conn.Exec(ackCtx, query, args...); err != nil {
 		l.logSurplusError(ctx, check, "github_surplus_update_failed", "", err)
 	}
 }

@@ -485,6 +485,64 @@ func TestSurplusAcknowledgmentPreservesNewerGeneration(t *testing.T) {
 	}
 }
 
+func TestSurplusAcknowledgmentBoundsLockedRow(t *testing.T) {
+	t.Parallel()
+	const ackTimeout = 300 * time.Millisecond
+	w := newGHWorld(t, worldOpts{manualDispatch: true, surplusAckTimeout: ackTimeout})
+	w.link(t, 501, "acme")
+	lockedProfile := w.createProfile(t, ghProfile("linux", 0))
+	other := ghProfile("other", 0)
+	w.createProfile(t, other)
+	w.send(t, "workflow_job", job("completed", 501, 1, sandRunLinux, ""))
+	w.send(t, "workflow_job", job("completed", 501, 2, []string{"self-hosted", "sandrun-other"}, ""))
+	pending := func() int {
+		var n int
+		if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM github_surplus_checks WHERE organization_id = $1", w.org.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if got := pending(); got != 2 {
+		t.Fatalf("scheduled surplus checks = %d, want 2", got)
+	}
+
+	// Another session holds the row of one pool, so its acknowledgment blocks.
+	holder, err := w.env.DB.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			_ = holder.Rollback(context.Background())
+		}
+	}
+	t.Cleanup(release)
+	var held string
+	if err := holder.QueryRow(t.Context(), "SELECT generation::text FROM github_surplus_checks WHERE runner_profile_id = $1 FOR UPDATE", lockedProfile).Scan(&held); err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	w.l.GitHub.CheckSurplusOnce(t.Context())
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("pass took %v with a locked row, want about the %v acknowledgment budget", elapsed, ackTimeout)
+	}
+	if got := pending(); got != 1 {
+		t.Fatalf("pending checks after the locked pass = %d, want only the locked pool", got)
+	}
+	if pendingSurplusGeneration(t, w) != held || !strings.Contains(w.env.Logs.String(), "github_surplus_update_failed") {
+		t.Fatal("timed-out acknowledgment did not leave the locked generation queued and logged")
+	}
+
+	release()
+	w.l.GitHub.CheckSurplusOnce(t.Context())
+	if got := pending(); got != 0 {
+		t.Fatalf("pending checks after the lock was released = %d, want 0", got)
+	}
+}
+
 func TestSurplusLocksOrganizationBeforeInstallation(t *testing.T) {
 	t.Parallel()
 	sessions := &surplusSessionRecorder{pid: make(chan uint32, 1)}
