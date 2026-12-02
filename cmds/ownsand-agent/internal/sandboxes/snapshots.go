@@ -174,6 +174,9 @@ func (m *Manager) loadSnapshots(removeIncomplete func(path string) error) error 
 			// The next startup retries cleanup if the directory remains.
 			m.logger.Warn("remove unpublished snapshot failed", "snapshot_id", filepath.Base(path), "error", err)
 		}
+	}, func(path string, err error) {
+		// The next startup retries cleanup if the archive remains.
+		m.logger.Warn("remove abandoned snapshot transfer archive failed", "archive", filepath.Base(path), "error", err)
 	})
 }
 

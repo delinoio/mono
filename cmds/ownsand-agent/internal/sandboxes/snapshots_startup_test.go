@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -122,5 +123,58 @@ func TestStartupFailsOnPublishedSnapshotRecordErrors(t *testing.T) {
 				t.Fatalf("published record after failed startup: %v", err)
 			}
 		})
+	}
+}
+
+// A transfer archive that startup cannot remove is logged and does not stop
+// startup, and the readable published snapshot still loads.
+func TestStartupContinuesWhenTransferArchiveCleanupFails(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs POSIX directory permissions that the user cannot bypass")
+	}
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const readyID = "ready"
+	ready := SnapshotRecord{SnapshotID: readyID, State: ownsandv1.SnapshotState_SNAPSHOT_STATE_READY}
+	if err := st.SaveSnapshot(readyID, ready); err != nil {
+		t.Fatal(err)
+	}
+	snapshotsDir := st.Path(store.SnapshotsDir)
+	archive := filepath.Join(snapshotsDir, ".export-"+readyID+"-1.tar")
+	if err := os.WriteFile(archive, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A directory without write permission makes the unlink fail, while the
+	// directory stays readable.
+	if err := os.Chmod(snapshotsDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(snapshotsDir, 0o700) })
+
+	var logs bytes.Buffer
+	m, err := New(t.Context(), Options{
+		Store:   st,
+		Runtime: newFakeRuntime(t),
+		Logger:  slog.New(slog.NewTextHandler(&logs, nil)),
+	})
+	if err != nil {
+		t.Fatalf("startup with an undeletable transfer archive: %v", err)
+	}
+	defer m.Close()
+	entries := m.StateReport(1, nil).GetSnapshots()
+	if len(entries) != 1 || entries[0].GetSnapshotId() != readyID {
+		t.Fatalf("state report snapshots = %v, want only %s", entries, readyID)
+	}
+	for _, want := range []string{"remove abandoned snapshot transfer archive failed", filepath.Base(archive)} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("startup log lacks %q: %s", want, logs.String())
+		}
+	}
+	if _, err := os.Stat(archive); err != nil {
+		t.Fatalf("archive after failed cleanup: %v", err)
 	}
 }
