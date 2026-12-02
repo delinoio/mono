@@ -247,7 +247,7 @@
   "sandboxes.source.template": "Template: {name}",
   "sandboxes.source.snapshot": "Snapshot {id} · {time}",
   "sandboxes.createDialog.title": "Create a sandbox",
-  "sandboxes.createDialog.description": "Choose the source, resources and time limits. There is no default TTL.",
+  "sandboxes.createDialog.description": "Choose the source, resources and time limits. The idle and maximum TTL start at 60 minutes and 24 hours; change them as needed.",
   "sandboxes.createDialog.retry": "Retry original request",
   "sandboxes.createDialog.loadingSources": "Loading sources",
   "sandboxes.createDialog.source": "Source",

@@ -246,7 +246,7 @@
   "sandboxes.source.template": "模板：{name}",
   "sandboxes.source.snapshot": "快照 {id} · {time}",
   "sandboxes.createDialog.title": "创建沙盒",
-  "sandboxes.createDialog.description": "选择来源、资源和时限。未设置默认 TTL。",
+  "sandboxes.createDialog.description": "选择来源、资源和时限。空闲 TTL 和最大 TTL 的初始值分别为 60 分钟和 24 小时，可按需修改。",
   "sandboxes.createDialog.retry": "重试原始请求",
   "sandboxes.createDialog.loadingSources": "正在加载来源",
   "sandboxes.createDialog.source": "来源",
