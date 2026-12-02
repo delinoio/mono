@@ -6804,7 +6804,9 @@ describe("invitations", () => {
     await expect(screen.getByLabel("Invitation link or secret")).toBeFocused();
     await expect(join).toBeEnabled();
     await join.tap();
-    await expect(screen.getByText(invalidInvitationNotice)).toBeVisible();
+    await expect(
+      screen.getByRole("alert").getByText(invalidInvitationNotice),
+    ).toBeVisible();
   });
 
   test("keeps a reopened invitation pending until its original request settles", async ({
@@ -6836,14 +6838,18 @@ describe("invitations", () => {
     }, followUpSecret);
     await expect(join).toBeEnabled();
     await join.tap();
-    await expect(screen.getByText(invalidInvitationNotice)).toBeVisible();
+    await expect(
+      screen.getByRole("alert").getByText(invalidInvitationNotice),
+    ).toBeVisible();
     await browser.evaluate((secret) => {
       window.location.hash = `secret=${secret}`;
       return null;
     }, INVITATION_SECRET);
     await expect(browser).toHaveURL(invitationPath);
     await expect(join).toBeDisabled();
-    await expect(screen.getByText(invalidInvitationNotice)).toHaveCount(0);
+    await expect(
+      screen.getByRole("alert").getByText(invalidInvitationNotice),
+    ).toHaveCount(0);
     await app.screenshot("reopened-invitation-pending");
     await browser.evaluate(async () => {
       window.dispatchEvent(new Event("sandrun-e2e-release-invitation"));
@@ -6855,7 +6861,9 @@ describe("invitations", () => {
     await expect(browser).toHaveURL(invitationPath);
     await expect(screen.getByText(recoveryNotice)).toHaveCount(0);
     await expect(join).toBeEnabled();
-    await expect(screen.getByText(invalidInvitationNotice)).toHaveCount(0);
+    await expect(
+      screen.getByRole("alert").getByText(invalidInvitationNotice),
+    ).toHaveCount(0);
     await screen.getByRole("link", "SandRun", { exact: true }).tap();
     await expect(screen.getByRole("link", "Contoso Member")).toBeVisible();
   });
@@ -6964,12 +6972,16 @@ describe("invitations", () => {
     await screen.getByRole("button", "Continue").tap();
     const join = screen.getByRole("button", "Join organization");
     await join.tap();
-    await expect(screen.getByText(invalidInvitationNotice)).toBeVisible();
+    await expect(
+      screen.getByRole("alert").getByText(invalidInvitationNotice),
+    ).toBeVisible();
     await browser.evaluate((secret) => {
       window.location.hash = `secret=${secret}`;
       return null;
     }, MEMBERSHIP_INVITATION_SECRET);
-    await expect(screen.getByText(invalidInvitationNotice)).toBeHidden();
+    await expect(
+      screen.getByRole("alert").getByText(invalidInvitationNotice),
+    ).toBeHidden();
     await join.tap();
     await expect(browser).toHaveURL(`/orgs/${ACME}`);
     await expect(queue).toContainText("GitHub job");

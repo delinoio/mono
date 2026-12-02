@@ -2767,7 +2767,9 @@ describe("settings", () => {
     await screen.getByRole("option", "Unlimited").tap();
     await screen.getByRole("button", "Save settings").tap();
 
-    await expect(screen.getByText("Settings saved")).toBeVisible();
+    await expect(
+      screen.getByRole("region", "Notifications").getByText("Settings saved"),
+    ).toBeVisible();
     const save = screen.getByRole("button", "Save settings");
     await expect(save).toBeDisabled();
     const delay = screen.getByLabel("Pause delay in minutes");
@@ -2788,7 +2790,9 @@ describe("settings", () => {
     await screen.getByLabel("Retention in days").fill("1");
     await screen.getByRole("button", "Save settings").tap();
 
-    await expect(screen.getByText("Settings saved")).toBeVisible();
+    await expect(
+      screen.getByRole("region", "Notifications").getByText("Settings saved"),
+    ).toBeVisible();
     await expect(screen.getByLabel("Retention in days")).toHaveValue("1");
   });
 
@@ -2817,12 +2821,16 @@ describe("settings", () => {
     await browser.keyboard.press("Enter");
     await expect(days).toHaveValue("366");
     await expect(retentionError).toBeVisible();
-    await expect(screen.getByText("Settings saved")).toHaveCount(0);
+    await expect(
+      screen.getByRole("region", "Notifications").getByText("Settings saved"),
+    ).toHaveCount(0);
 
     await delay.fill("7");
     await days.fill("17");
     await save.tap();
-    await expect(screen.getByText("Settings saved")).toBeVisible();
+    await expect(
+      screen.getByRole("region", "Notifications").getByText("Settings saved"),
+    ).toBeVisible();
     await expect(delay).toHaveValue("7");
     await expect(days).toHaveValue("17");
     await expect(save).toBeDisabled();
