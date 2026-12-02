@@ -1394,8 +1394,11 @@ function createMockTransportFor(
   };
   const withRole = (org: Organization, role: Role) =>
     create(OrganizationSchema, { ...org, callerRole: role });
+  // Sandbox IDs are stored in canonical lowercase; like the server, match a
+  // caller's spelling case-insensitively.
   const findSandbox = (org: OrgState, id: string) => {
-    const s = org.sandboxes.find((x) => x.sandboxId === id);
+    const lowered = id.toLowerCase();
+    const s = org.sandboxes.find((x) => x.sandboxId === lowered);
     if (s === undefined)
       throw new ConnectError("sandbox not found", Code.NotFound);
     return s;
@@ -1507,7 +1510,7 @@ function createMockTransportFor(
         return { organization: withRole(org.organization, Role.OWNER) };
       },
       getOrganization(req) {
-        const { org, role } = membership(req.organizationId.toLowerCase());
+        const { org, role } = membership(req.organizationId);
         return { organization: withRole(org.organization, role) };
       },
       listOrganizations(req) {
@@ -2127,8 +2130,8 @@ function createMockTransportFor(
         return { sandbox };
       },
       getSandbox(req) {
-        const { org } = membership(req.organizationId.toLowerCase());
-        const s = findSandbox(org, req.sandboxId.toLowerCase());
+        const { org } = membership(req.organizationId);
+        const s = findSandbox(org, req.sandboxId);
         return { sandbox: s };
       },
       listSandboxes(req) {
@@ -2150,7 +2153,9 @@ function createMockTransportFor(
           .filter((s) => req.includeEnded || state !== undefined || !ended(s))
           .filter((s) => state === undefined || s.state === state)
           .filter(
-            (s) => req.deviceId === undefined || s.deviceId === req.deviceId,
+            (s) =>
+              req.deviceId === undefined ||
+              s.deviceId === req.deviceId.toLowerCase(),
           );
         const { page, nextPageToken } = pageOf(
           filtered,

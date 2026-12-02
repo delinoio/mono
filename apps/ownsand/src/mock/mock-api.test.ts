@@ -86,6 +86,42 @@ describe("mock read UUID case variants", () => {
     }
   });
 
+  test("pauses, resumes and deletes a sandbox addressed with uppercase IDs", async () => {
+    const client = createClient(SandboxService, createMockTransport());
+    const request = {
+      organizationId: upperOrganizationId,
+      sandboxId: upperSandboxId,
+    };
+
+    const paused = await client.pauseSandbox(request);
+    expect(paused.sandbox).toMatchObject({
+      sandboxId,
+      state: SandboxState.PAUSED,
+    });
+    expect((await client.resumeSandbox(request)).sandbox?.state).toBe(
+      SandboxState.RUNNING,
+    );
+    expect((await client.deleteSandbox(request)).sandbox).toMatchObject({
+      sandboxId,
+      state: SandboxState.DELETED,
+    });
+  });
+
+  test("lists sandboxes for an uppercase organization and device ID", async () => {
+    const client = createClient(SandboxService, createMockTransport());
+    const lower = await client.listSandboxes({
+      organizationId,
+      deviceId: MOCK_IDS.buildBox,
+    });
+    expect(lower.sandboxes.length).toBeGreaterThan(0);
+    await expect(
+      client.listSandboxes({
+        organizationId: upperOrganizationId,
+        deviceId: MOCK_IDS.buildBox.toUpperCase(),
+      }),
+    ).resolves.toEqual(lower);
+  });
+
   test("returns identical members and pagination data for both spellings", async () => {
     const client = createClient(MemberService, createMockTransport());
     const lower = await client.listMembers({ organizationId });

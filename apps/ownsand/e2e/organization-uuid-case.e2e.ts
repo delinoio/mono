@@ -48,4 +48,19 @@ describe("organization switcher UUID case", () => {
     await expect(browser).toHaveURL(`/orgs/${MOCK_IDS.northwind}/sandboxes`);
     await expect(switcher).toHaveText("Northwind Labs");
   });
+
+  test("pauses a sandbox opened through an uppercase UUID link", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(
+      `/orgs/${MOCK_IDS.acme.toUpperCase()}/sandboxes/${MOCK_IDS.runningSandbox.toUpperCase()}`,
+    );
+
+    await screen.getByRole("button", "Pause").tap();
+    await expect(screen.getByRole("button", "Resume")).toBeVisible();
+    await app.screenshot("uppercase-sandbox-link-paused");
+  });
 });
