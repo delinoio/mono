@@ -565,6 +565,200 @@ func TestFailedWindowsRenameRestoresExecutableAndSkipsRestart(t *testing.T) {
 	}
 }
 
+// failedRollbackState runs an install whose rename seam fails the publication and the
+// restore on the first install, so Path is missing and Path.old holds the
+// previous bytes afterwards.
+func failedRollbackState(t *testing.T, exe, art string) {
+	t.Helper()
+	errPublish := errors.New("publish denied")
+	errRestore := errors.New("restore denied")
+	n := 0
+	installer := ExecutableInstaller{
+		Path: exe,
+		goos: "windows",
+		rename: func(from, to string) error {
+			n++
+			switch n {
+			case 2:
+				return errPublish
+			case 3:
+				return errRestore
+			}
+			return os.Rename(from, to)
+		},
+	}
+	if err := installer.Install(art); !errors.Is(err, errPublish) {
+		t.Fatalf("setup install error %v", err)
+	}
+	if _, err := os.Stat(exe); !os.IsNotExist(err) {
+		t.Fatalf("setup left the executable in place: %v", err)
+	}
+	if got := readString(t, exe+".old"); got != "old" {
+		t.Fatalf("setup previous executable %q", got)
+	}
+}
+
+// TestExecutableInstallerWindowsRetryAfterFailedRollback checks that an install
+// from the missing-Path state with a retained Path.old publishes Path.new
+// directly and never moves Path or removes Path.old first.
+func TestExecutableInstallerWindowsRetryAfterFailedRollback(t *testing.T) {
+	errPublish := errors.New("retry publish denied")
+	errRestore := errors.New("retry restore denied")
+	cases := []struct {
+		name      string
+		failAt    map[int]error
+		wantErr   []error
+		wantExe   string // empty when Path stays missing
+		wantCalls []func(exe string) renameCall
+	}{
+		{
+			name:    "success",
+			wantExe: "retry",
+			wantCalls: []func(string) renameCall{
+				func(exe string) renameCall { return renameCall{exe + ".new", exe} },
+			},
+		},
+		{
+			name:    "publication fails and the restore succeeds",
+			failAt:  map[int]error{0: errPublish},
+			wantErr: []error{errPublish},
+			wantExe: "old",
+			wantCalls: []func(string) renameCall{
+				func(exe string) renameCall { return renameCall{exe + ".new", exe} },
+				func(exe string) renameCall { return renameCall{exe + ".old", exe} },
+			},
+		},
+		{
+			name:    "publication and the restore fail",
+			failAt:  map[int]error{0: errPublish, 1: errRestore},
+			wantErr: []error{errPublish},
+			wantCalls: []func(string) renameCall{
+				func(exe string) renameCall { return renameCall{exe + ".new", exe} },
+				func(exe string) renameCall { return renameCall{exe + ".old", exe} },
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			exe, art := installFixture(t)
+			failedRollbackState(t, exe, art)
+			if err := os.WriteFile(art, []byte("retry"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var calls []renameCall
+			installer := ExecutableInstaller{
+				Path: exe,
+				goos: "windows",
+				rename: func(from, to string) error {
+					n := len(calls)
+					calls = append(calls, renameCall{from, to})
+					if err := tc.failAt[n]; err != nil {
+						return err
+					}
+					return os.Rename(from, to)
+				},
+			}
+			err := installer.Install(art)
+			if len(tc.wantErr) == 0 {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err == nil {
+					t.Fatal("Install returned nil")
+				}
+				for _, want := range tc.wantErr {
+					if !errors.Is(err, want) {
+						t.Fatalf("error %v does not wrap %v", err, want)
+					}
+				}
+				if tc.failAt[1] != nil && !strings.Contains(err.Error(), errRestore.Error()) {
+					t.Fatalf("error %q does not include the restore failure", err)
+				}
+			}
+			if len(calls) != len(tc.wantCalls) {
+				t.Fatalf("rename calls %v, want %d", calls, len(tc.wantCalls))
+			}
+			for k, want := range tc.wantCalls {
+				if calls[k] != want(exe) {
+					t.Fatalf("rename call %d is %v, want %v", k, calls[k], want(exe))
+				}
+			}
+			if tc.wantExe != "" {
+				if got := readString(t, exe); got != tc.wantExe {
+					t.Fatalf("executable %q, want %q", got, tc.wantExe)
+				}
+			} else {
+				if _, statErr := os.Stat(exe); !os.IsNotExist(statErr) {
+					t.Fatalf("executable stat error %v, want not exist", statErr)
+				}
+				if got := readString(t, exe+".old"); got != "old" {
+					t.Fatalf("retained previous executable %q", got)
+				}
+			}
+		})
+	}
+}
+
+// TestFailedWindowsRollbackRetryPublishesAndRestarts runs TryInstall twice with
+// the real ExecutableInstaller: the first install fails to publish and to
+// restore, and the retry from the missing-Path state succeeds.
+func TestFailedWindowsRollbackRetryPublishesAndRestarts(t *testing.T) {
+	r := newRelease(t, nil)
+	busy := &atomic.Bool{}
+	u, _, restarts := newUpdater(t, r, "1.0.0", busy)
+	exe, _ := installFixture(t)
+	failing := true
+	var calls []renameCall
+	u.opts.Installer = ExecutableInstaller{
+		Path: exe,
+		goos: "windows",
+		rename: func(from, to string) error {
+			calls = append(calls, renameCall{from, to})
+			if failing && to == exe {
+				return errors.New("rename denied")
+			}
+			return os.Rename(from, to)
+		},
+	}
+	if err := update(u, "1.1.0", false); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := u.TryInstall(); ok || err == nil {
+		t.Fatalf("first install should fail: %v %v", ok, err)
+	}
+	if restarts.Load() != 0 {
+		t.Fatal("restarted after a failed install")
+	}
+	if _, err := os.Stat(exe); !os.IsNotExist(err) {
+		t.Fatalf("executable stat error %v, want not exist", err)
+	}
+	if got := readString(t, exe+".old"); got != "old" {
+		t.Fatalf("previous executable %q", got)
+	}
+
+	failing = false
+	calls = nil
+	if err := update(u, "1.1.0", false); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := u.TryInstall(); !ok || err != nil {
+		t.Fatalf("retry install: %v %v", ok, err)
+	}
+	if len(calls) != 1 || calls[0] != (renameCall{exe + ".new", exe}) {
+		t.Fatalf("retry rename calls %v", calls)
+	}
+	if restarts.Load() != 1 {
+		t.Fatalf("restarts %d, want 1", restarts.Load())
+	}
+	if got := readString(t, exe); got == "old" || got == "" {
+		t.Fatalf("executable %q, want the verified artifact bytes", got)
+	}
+	if got := readString(t, exe+".old"); got != "old" {
+		t.Fatalf("retained previous executable %q", got)
+	}
+}
+
 func TestSupersedingCommandClearsQueuedArtifact(t *testing.T) {
 	cases := []struct {
 		name      string
