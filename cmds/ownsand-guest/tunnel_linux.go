@@ -124,8 +124,9 @@ func startTunnel(logger *slog.Logger) (<-chan error, error) {
 
 // startTunnelWith sets the tunnel of spec up with the given operations. Every
 // setup failure closes the TAP device and returns an error that names the
-// failed step; the listener opens only after the interface and the resolver
-// configuration are in place.
+// failed step. The listener opens before the resolver configuration is written,
+// so that a listener failure leaves the previous resolver configuration
+// untouched; the resolver write is the last step that can fail.
 func startTunnelWith(spec tunnelSpec, deps tunnelDeps, logger *slog.Logger) (<-chan error, error) {
 	tapFile, err := deps.openTap(tunnelInterface)
 	if err != nil {
@@ -135,14 +136,15 @@ func startTunnelWith(spec tunnelSpec, deps tunnelDeps, logger *slog.Logger) (<-c
 		tapFile.Close()
 		return nil, fmt.Errorf("tunnel: configure %s: %w", tunnelInterface, err)
 	}
-	if err := deps.writeResolver(resolverPath, []byte("nameserver "+spec.gateway.String()+"\n")); err != nil {
-		tapFile.Close()
-		return nil, fmt.Errorf("tunnel: write resolver %s: %w", resolverPath, err)
-	}
 	l, err := deps.listen(fmt.Sprintf("vsock://:%d", spec.port))
 	if err != nil {
 		tapFile.Close()
 		return nil, fmt.Errorf("tunnel: listen: %w", err)
+	}
+	if err := deps.writeResolver(resolverPath, []byte("nameserver "+spec.gateway.String()+"\n")); err != nil {
+		l.Close()
+		tapFile.Close()
+		return nil, fmt.Errorf("tunnel: write resolver %s: %w", resolverPath, err)
 	}
 	t := newTunnel(tapFile, l, logger)
 	t.start()
