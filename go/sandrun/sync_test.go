@@ -4706,21 +4706,28 @@ func TestLinkOutcomeInSyncManifest(t *testing.T) {
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_WINDOWS)
 	ws := ds.GetWorkspacePath()
 	dir := newRepo(t, nil, nil, "")
-	if err := os.Symlink("target", filepath.Join(dir, "link")); err != nil {
-		t.Fatal(err)
+	for name, target := range map[string]string{"link": "target", "リンク": "other"} {
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	// Start with a pending link that matches the last published manifest.
+	// Start with pending links that match the last published manifest. The
+	// non-ASCII link fails; its report carries UTF-8 bytes as the Windows
+	// guest script writes them, whatever code page the guest console uses.
 	body, err := json.Marshal(manifest{
 		Version: manifestVersion, PathsValidated: true,
-		Files: map[string]manifestEntry{"link": localSymlink("link", "target").entry},
+		Files: map[string]manifestEntry{
+			"link": localSymlink("link", "target").entry,
+			"リンク":  localSymlink("リンク", "other").entry,
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for path, data := range map[string][]byte{
 		ws + manifestSuffix:            body,
-		ws + pendingUpdatesSuffix:      pathList([]string{"link"}, false),
+		ws + pendingUpdatesSuffix:      pathList([]string{"link", "リンク"}, false),
 		filepath.Join(ws, "fail-link"): nil,
 	} {
 		if err := os.WriteFile(path, data, 0o644); err != nil {
@@ -4736,11 +4743,12 @@ if [ -n "${SANDRUN_SYNC_FORCE-}" ]; then
     mkdir "$SANDRUN_SYNC_LOCK"
 elif [ -n "${SANDRUN_SYNC_WORKSPACE-}" ]; then
     test -s "$SANDRUN_SYNC_LINK_LIST"
+    ln -s target "$SANDRUN_SYNC_WORKSPACE/link"
     if [ -f "$SANDRUN_SYNC_WORKSPACE/fail-link" ]; then
         rm "$SANDRUN_SYNC_WORKSPACE/fail-link"
-        echo 'SANDRUN-LINK-FAILED link'
+        printf 'SANDRUN-LINK-FAILED \343\203\252\343\203\263\343\202\257\n'
     else
-        ln -s target "$SANDRUN_SYNC_WORKSPACE/link"
+        ln -s other "$SANDRUN_SYNC_WORKSPACE/リンク"
     fi
 else
     rm -f "$SANDRUN_SYNC_LINK_LIST" "$SANDRUN_SYNC_PENDING_UPDATES"
@@ -4753,18 +4761,21 @@ fi
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	params := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
 	res, err := c.Sync(context.Background(), params)
-	if err != nil || res.Uploaded != 0 || !slices.Equal(res.Warnings, []string{"link: the guest could not create the symbolic link"}) {
+	if err != nil || res.Uploaded != 1 || !slices.Equal(res.Warnings, []string{"リンク: the guest could not create the symbolic link"}) {
 		t.Fatalf("sync with a failed Windows link = %+v, %v", res, err)
 	}
-	if m := guestManifest(t, ds); len(m.Files) != 0 {
-		t.Fatalf("manifest contains the failed link: %+v", m)
+	if m := guestManifest(t, ds); len(m.Files) != 1 || m.Files["link"] != localSymlink("link", "target").entry {
+		t.Fatalf("manifest after a failed non-ASCII link: %+v", m)
 	}
 	checkPendingUpdates(t, ws)
+	if err := os.Remove(filepath.Join(ws, "link")); err != nil {
+		t.Fatal(err)
+	}
 	res, err = c.Sync(t.Context(), params)
 	if err != nil || res == nil || res.Uploaded != 1 || len(res.Warnings) != 0 {
 		t.Fatalf("sync after a failed Windows link = %+v, %v", res, err)
 	}
-	if got := guestManifest(t, ds).Files["link"]; got != localSymlink("link", "target").entry {
+	if got := guestManifest(t, ds).Files["リンク"]; got != localSymlink("リンク", "other").entry {
 		t.Fatalf("manifest entry after retry = %+v", got)
 	}
 }
