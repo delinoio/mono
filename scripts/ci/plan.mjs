@@ -51,6 +51,10 @@ const fixtureInputs = new Set([
   // `scripts/ci/imported-skills.test.mjs` checks the imported skill copies
   // against this lock file and `scripts/ci/imported-skills.manifest.json`.
   "skills-lock.json",
+  // `scripts/ci/deploy-signing-budget.test.mjs` compares the documented
+  // `sign-macos-binaries` limit in this contract with the deploy workflow, so
+  // a contract-only change must run the tooling fixtures.
+  "docs/repository-workflow-contract.md",
 ]);
 
 // Shared runtime and workspace inputs that change every app e2e suite.
