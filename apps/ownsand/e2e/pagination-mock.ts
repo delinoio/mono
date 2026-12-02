@@ -602,6 +602,9 @@ export function createMockTransport(): Transport {
   const sandboxListDeviceCalls = `${sandboxListHoldKey}-devices`;
   let heldSandboxList = false;
   const creates: { request: string; sandboxId: string }[] = [];
+  // Counts every dispatched CreateSandbox call, including ones the mock
+  // rejects, so tests can prove that client validation sent no request.
+  let createAttempts = 0;
   const snapshotCollision =
     sessionStorage.getItem(SNAPSHOT_COLLISION_FIXTURE) === "true";
   // Seed enough rows to split the selected list across two pages.
@@ -1435,6 +1438,11 @@ export function createMockTransport(): Transport {
         );
       }
       if (createResponse !== null && method.name === "CreateSandbox") {
+        createAttempts += 1;
+        sessionStorage.setItem(
+          "ownsand-e2e-create-attempts",
+          String(createAttempts),
+        );
         const response = await base.unary(
           method,
           signal,
