@@ -189,6 +189,39 @@ func TestReadBindingSalt(t *testing.T) {
 	}
 }
 
+func TestReadFileRejectsNegativeOffset(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const org, key, path = "org", "key", "/work/fixture.txt"
+	fake := ownsandfake.New()
+	fake.AddOrg(org, key)
+	client, err := fake.New(org, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb, err := client.CreateSandbox(ctx, &ownsandv1.CreateSandboxRequest{IdempotencyKey: "sandbox"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sandboxID := sb.GetSandboxId()
+	fake.SetFile(org, sandboxID, path, []byte("abc"))
+	p := ownsand.FileReadParams{ReadID: api.NewID(), Path: path, BindingSalt: []byte("salt"), Offset: -1}
+	var buf bytes.Buffer
+	_, err = client.ReadFile(ctx, sandboxID, p, &buf)
+	var wireErr *connect.Error
+	if !errors.As(err, &wireErr) || !connect.IsWireError(wireErr) || wireErr.Code() != connect.CodeInvalidArgument || buf.Len() != 0 {
+		t.Fatalf("read at a negative offset returned %q, %v", buf.String(), err)
+	}
+	// The rejected read must leave no snapshot: even a changed file and salt bind afresh.
+	fake.SetFile(org, sandboxID, path, []byte("newer"))
+	p.Offset = 0
+	p.BindingSalt = []byte("other")
+	size, err := client.ReadFile(ctx, sandboxID, p, &buf)
+	if err != nil || size != 5 || buf.String() != "newer" {
+		t.Fatalf("retry returned %d, %q, %v", size, buf.String(), err)
+	}
+}
+
 func TestActiveWriteBinding(t *testing.T) {
 	t.Parallel()
 
