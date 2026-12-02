@@ -39,6 +39,7 @@ import {
   INVITATION_TOKEN,
   numbered,
   OUTSIDER,
+  OUTSIDER_EMAIL,
   OWNER,
   VIEWER,
 } from "./testing/fake-api.ts";
@@ -1820,7 +1821,11 @@ describe("invitation acceptance", () => {
 
   test("a failure shows the error and still deletes the stored token", async () => {
     pendingInvitation.save(INVITATION_TOKEN);
-    renderApp("/billing/invitations/accept");
+    // The owner is a member already; give them the invited address so that the
+    // recipient check passes and the membership check fails.
+    const api = createFakeApi();
+    api.userEmails.set(OWNER, OUTSIDER_EMAIL);
+    renderApp("/billing/invitations/accept", { api });
     await click(
       await screen.findByRole("button", { name: "Accept invitation" }),
     );
@@ -1924,6 +1929,7 @@ describe("invitation acceptance", () => {
       EARLIER_INVITATION_TOKEN,
       ACCOUNT_ID,
       BillingAccountRole.ADMIN,
+      OUTSIDER_EMAIL,
     );
     pendingInvitation.save(EARLIER_INVITATION_TOKEN);
     renderApp(`/billing/invitations/accept#token=${INVITATION_TOKEN}`, { api });
@@ -1961,6 +1967,7 @@ describe("invitation acceptance", () => {
       EARLIER_INVITATION_TOKEN,
       ACCOUNT_ID,
       BillingAccountRole.ADMIN,
+      OUTSIDER_EMAIL,
     );
     // Hold the request of the earlier link so that it stays pending.
     let release!: () => void;
@@ -2018,6 +2025,7 @@ describe("invitation acceptance", () => {
       EARLIER_INVITATION_TOKEN,
       earlierAccountId,
       BillingAccountRole.ADMIN,
+      OUTSIDER_EMAIL,
     );
     const held = holdAcceptance();
     api.gates.set(`AcceptInvitation:${EARLIER_INVITATION_TOKEN}`, held.promise);
@@ -2216,6 +2224,7 @@ describe("invitation acceptance", () => {
             EARLIER_INVITATION_TOKEN,
             earlierAccountId,
             BillingAccountRole.ADMIN,
+            OUTSIDER_EMAIL,
           )
         : undefined;
       api.userId = OUTSIDER;

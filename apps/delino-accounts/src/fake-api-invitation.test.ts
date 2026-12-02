@@ -12,7 +12,10 @@ import {
   addInvitations,
   createFakeApi,
   INVITATION_TOKEN,
+  OTHER_OUTSIDER,
+  OTHER_OUTSIDER_EMAIL,
   OUTSIDER,
+  OUTSIDER_EMAIL,
   OWNER,
 } from "./testing/fake-api.ts";
 
@@ -25,7 +28,6 @@ const rejection = async (promise: Promise<unknown>) => {
   throw new Error("the call did not fail");
 };
 
-const OTHER_OUTSIDER = "user-other-outsider";
 const OTHER_TOKEN = "bai_other-token";
 const accountRequest = { billingAccountId: ACCOUNT_ID };
 
@@ -177,6 +179,7 @@ describe("fake invitation expiry", () => {
       OTHER_TOKEN,
       ACCOUNT_ID,
       BillingAccountRole.ADMIN,
+      OUTSIDER_EMAIL,
     );
 
     nowMs = expiresAt - 1;
@@ -229,6 +232,7 @@ describe("fake AcceptInvitation", () => {
       OTHER_TOKEN,
       ACCOUNT_ID,
       BillingAccountRole.ADMIN,
+      OUTSIDER_EMAIL,
     );
     api.userId = OUTSIDER;
 
@@ -295,6 +299,7 @@ describe("fake AcceptInvitation", () => {
       OTHER_TOKEN,
       ACCOUNT_ID,
       BillingAccountRole.ADMIN,
+      OUTSIDER_EMAIL,
     );
 
     const revoked = await client.revokeInvitation(request);
@@ -322,6 +327,50 @@ describe("fake AcceptInvitation", () => {
     });
     expect(accepted.member?.userId).toBe(OUTSIDER);
     expect(accepted.member?.role).toBe(BillingAccountRole.ADMIN);
+  });
+
+  test("rejects a signed-in user whose address differs and keeps all state", async () => {
+    const api = createFakeApi();
+    const client = createClient(BillingAccountService, api.transport);
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    const invitation = account.invitations[0];
+    const membersBefore = account.members.map((member) => ({ ...member }));
+
+    for (const userId of [OTHER_OUTSIDER, "user-without-an-address"]) {
+      api.userId = userId;
+      const error = await rejection(
+        client.acceptInvitation({ invitationToken: INVITATION_TOKEN }),
+      );
+      expect(error.code).toBe(Code.PermissionDenied);
+      expect(invitation.state).toBe(InvitationState.PENDING);
+      expect(account.members).toEqual(membersBefore);
+    }
+
+    api.userId = OUTSIDER;
+    const accepted = await client.acceptInvitation({
+      invitationToken: INVITATION_TOKEN,
+    });
+    expect(accepted.member?.userId).toBe(OUTSIDER);
+    expect(invitation.state).toBe(InvitationState.ACCEPTED);
+  });
+
+  test("matches the invitation address without regard to ASCII case", async () => {
+    const api = createFakeApi();
+    const client = createClient(BillingAccountService, api.transport);
+    api.userEmails.set(OTHER_OUTSIDER, OTHER_OUTSIDER_EMAIL.toUpperCase());
+    api.addInvitationToken(
+      OTHER_TOKEN,
+      ACCOUNT_ID,
+      BillingAccountRole.VIEWER,
+      "Other-Outsider@Example.com",
+    );
+    api.userId = OTHER_OUTSIDER;
+
+    const accepted = await client.acceptInvitation({
+      invitationToken: OTHER_TOKEN,
+    });
+
+    expect(accepted.member?.userId).toBe(OTHER_OUTSIDER);
   });
 
   test("still returns NotFound for an unknown token", async () => {
