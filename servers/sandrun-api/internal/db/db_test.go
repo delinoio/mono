@@ -412,3 +412,50 @@ func TestOrganizationDeletionIntentMigration(t *testing.T) {
 	}
 	t.Log("Forward migration preserved the existing standalone link removal claim and left both attempt IDs unset.")
 }
+
+// TestRunnerCreateBillingMigration upgrades a database at version 22. A
+// runner that exists before the upgrade may have an earlier create that
+// committed, so it is uncertain; a runner stored afterwards is not.
+func TestRunnerCreateBillingMigration(t *testing.T) {
+	ctx := t.Context()
+	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, 22))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.Pool.Exec(ctx, `
+		INSERT INTO organizations (organization_id, name, create_time)
+		VALUES ('00000000-0000-0000-0000-000000000001', 'legacy', now());
+		INSERT INTO runners (runner_id, organization_id, runner_profile_id, kind, guest_os, state,
+			idempotency_key, create_request, ownsand_sandbox_id, create_time, update_time)
+		VALUES ('00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', gen_random_uuid(),
+			3, 1, 1, gen_random_uuid(), ''::bytea, NULL, now(), now()),
+			('00000000-0000-0000-0000-0000000000a2', '00000000-0000-0000-0000-000000000001', gen_random_uuid(),
+			3, 1, 1, gen_random_uuid(), ''::bytea, gen_random_uuid(), now(), now());`); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Migrate(ctx, slog.New(slog.NewJSONHandler(io.Discard, nil))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Pool.Exec(ctx, `
+		INSERT INTO runners (runner_id, organization_id, runner_profile_id, kind, guest_os, state,
+			idempotency_key, create_request, create_time, update_time)
+		VALUES ('00000000-0000-0000-0000-0000000000a3', '00000000-0000-0000-0000-000000000001', gen_random_uuid(),
+			3, 1, 1, gen_random_uuid(), ''::bytea, now(), now())`); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{
+		"00000000-0000-0000-0000-0000000000a1": true, "00000000-0000-0000-0000-0000000000a2": true, "00000000-0000-0000-0000-0000000000a3": false,
+	} {
+		var uncertain bool
+		var failures int16
+		var retryAfter *time.Time
+		if err := d.Pool.QueryRow(ctx, "SELECT create_uncertain, create_billing_failures, create_billing_retry_after FROM runners WHERE runner_id = $1", id).
+			Scan(&uncertain, &failures, &retryAfter); err != nil {
+			t.Fatal(err)
+		}
+		if uncertain != want || failures != 0 || retryAfter != nil {
+			t.Errorf("runner %s: uncertain = %t, failures = %d, retry after = %v, want uncertain = %t and no billing rejection", id, uncertain, failures, retryAfter, want)
+		}
+	}
+}
