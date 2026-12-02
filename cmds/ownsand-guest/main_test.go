@@ -265,24 +265,54 @@ func waitExit(t *testing.T, h *helperProcess) int {
 	}
 }
 
+// maxSocketPath is the longest socket path the tests bind. The unix socket
+// address of Windows holds 108 bytes including the terminating NUL, and macOS
+// holds 104, so this leaves room for the longest platform limit.
+const maxSocketPath = 100
+
+// socketFileNameBudget is the room shortSocketDir keeps for the separator and
+// the longest socket file name that the fixtures create ("a.sock", "g.sock").
+const socketFileNameBudget = len(`\`) + len("g.sock")
+
 // shortSocketDir returns a new directory whose path leaves room for a socket
-// file name within the unix socket path limit (104 bytes on macOS). The
-// directory of t.TempDir contains the test name and sits under the long
-// TMPDIR of macOS, so a socket path built on it exceeds the limit and the bind
-// fails. Windows has a longer limit and no /tmp, so it keeps the default
-// temporary directory.
+// file name within the unix socket path limit (104 bytes on macOS, 108 on
+// Windows). The directory of t.TempDir contains the test name and sits under
+// the long TMPDIR of macOS, so a socket path built on it exceeds the limit and
+// the bind fails. Windows has no /tmp, and its temporary directory
+// (%TEMP%) can be long too, so it tries %TEMP% first and then shorter roots
+// until the full socket path fits.
 func shortSocketDir(t *testing.T) string {
 	t.Helper()
-	base := os.TempDir()
-	if runtime.GOOS != "windows" {
-		base = "/tmp"
+	var bases []string
+	if runtime.GOOS == "windows" {
+		bases = []string{os.TempDir()}
+		if root := os.Getenv("SystemRoot"); root != "" {
+			bases = append(bases, filepath.Join(root, "Temp"))
+		}
+		if drive := os.Getenv("SystemDrive"); drive != "" {
+			bases = append(bases, drive+`\`)
+		}
+	} else {
+		bases = []string{"/tmp"}
 	}
-	dir, err := os.MkdirTemp(base, "ogs")
-	if err != nil {
-		t.Fatal(err)
+	for _, base := range bases {
+		// Reject a base whose directory cannot fit before creating it. MkdirTemp
+		// adds a separator and "ogs" plus a random number (up to 10 digits).
+		if len(base)+len("ogs")+10+1+socketFileNameBudget > maxSocketPath {
+			continue
+		}
+		dir, err := os.MkdirTemp(base, "ogs")
+		if err != nil {
+			continue
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		if len(dir)+socketFileNameBudget > maxSocketPath {
+			t.Fatalf("socket directory %q leaves no room for a socket file name", dir)
+		}
+		return dir
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return dir
+	t.Fatalf("no temporary directory short enough for a unix socket path in %v", bases)
+	return ""
 }
 
 func TestSecondHelperDoesNotTouchStateOfRunningHelper(t *testing.T) {
