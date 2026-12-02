@@ -1181,9 +1181,22 @@ func TestLeaseReleaseBoundsRenewalInFlight(t *testing.T) {
 	eventually(t, "the renewal in flight", func() bool { return calls.Load() >= 2 })
 	start := time.Now()
 	cancel()
-	<-done
-	if elapsed := time.Since(start); elapsed < 100*time.Millisecond {
+	// The drain must end near the 100 ms grace. The bound is far above the
+	// grace to tolerate a slow scheduler and below RenewalDrainGrace, so a
+	// drain that ignores the configured grace (default grace, no grace, or a
+	// wait for the renewal to end on its own) fails here and does not hang.
+	const drainUpperBound = time.Second
+	select {
+	case <-done:
+	case <-time.After(drainUpperBound):
+		t.Fatalf("the drain did not finish within %v of the shutdown, the drain grace is 100ms", drainUpperBound)
+	}
+	elapsed := time.Since(start)
+	if elapsed < 100*time.Millisecond {
 		t.Fatalf("the drain abandoned the renewal after %v, before the drain grace", elapsed)
+	}
+	if elapsed >= drainUpperBound {
+		t.Fatalf("the drain took %v, want less than %v", elapsed, drainUpperBound)
 	}
 	if a.Held() || lost.Load() != 1 || calls.Load() != 2 {
 		t.Fatalf("held %v, OnLose ran %d times and %d renewal calls after the drain", a.Held(), lost.Load(), calls.Load())
