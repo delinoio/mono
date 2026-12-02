@@ -197,6 +197,9 @@ function markdownLinkRanges(text) {
       const link = scanInlineLinkDestination(text, end);
       if (!link) continue;
       end = link.close + 1;
+      // The title is prose that a translation can change.
+      links.push({ start: link.start, end: link.end });
+      continue;
     }
     links.push({ start: match.index, end });
   }

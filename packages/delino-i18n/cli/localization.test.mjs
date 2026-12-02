@@ -662,6 +662,49 @@ test("Markdown protects the whole angle-bracket reference destination", () => {
   );
 });
 
+test("Markdown accepts translated inline link titles and protects the destination", () => {
+  for (const destination of [
+    "/guide",
+    "</guide/name one>",
+    "https://example.test/guide",
+  ]) {
+    const source = `[Guide](${destination} "Read the guide")`;
+    validateTranslation(
+      source,
+      `[Guide](${destination} "Lire le guide")`,
+      true,
+    );
+    validateTranslation(source, `[Guide](${destination})`, true);
+    validateTranslation(
+      source,
+      `[Guide](${destination} 'Lire (le) guide')`,
+      true,
+    );
+    const changed = destination.replace("guide", "other");
+    for (const target of [
+      `[Guide](${changed} "Read the guide")`,
+      `[Guide](${changed} "Lire le guide")`,
+      `[Guide](${changed})`,
+    ]) {
+      assert.throws(
+        () => validateTranslation(source, target, true),
+        /Translation changed protected links\./u,
+        target,
+      );
+    }
+  }
+  // A title without a destination change is prose, so bare URLs in it stay checked.
+  assert.throws(
+    () =>
+      validateTranslation(
+        '[Guide](/guide "See https://example.test/a")',
+        '[Guide](/guide "Voir https://example.test/b")',
+        true,
+      ),
+    /Translation changed protected bare URLs\./u,
+  );
+});
+
 test("generation and offline check preserve bare URLs in messages, Markdown and frontmatter", async (t) => {
   const { root } = await project(t);
   const url = "https://example.test/guide?q=1#start";
