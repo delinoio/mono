@@ -75,21 +75,35 @@ func configErrorStateDir(explicitStateDir string, lookup config.Lookup) string {
 	return config.DefaultStateDir()
 }
 
+// prepareServiceLog opens the service log in the state directory. Tests
+// replace it to hold or fail the setup; nothing else changes it.
+var prepareServiceLog = setupServiceLog
+
 func runUnderServiceManager(cfg config.Config, cfgErr error, dispatch func(string, svc.Handler) error, reportStartupError func(string) error, runAgent func(context.Context, config.Config, *os.File) (int, bool)) int {
 	// A Windows service has no standard error; the agent writes its JSON
 	// log to agent.log in the state directory. The file is opened with
 	// delete sharing (see openServiceLog) so that a device removal can delete
-	// it while the service runs, and it is closed when the service ends.
-	logFile, logFailure := setupServiceLog(cfg.StateDir)
-	if logFile != nil {
-		prev := os.Stderr
-		os.Stderr = logFile
-		defer func() {
-			os.Stderr = prev
+	// it while the service runs. Preparing the directory and opening the file
+	// can block, for example on a network path, so the setup runs in the run
+	// function: the service control manager is connected first (svc.Run) and
+	// the handler has reported StartPending, and a slow setup does not end in
+	// a start timeout (error 1053). The log stays open until the dispatcher
+	// returns, so that the handler logs the final exit status to it.
+	var logFile *os.File
+	prevStderr := os.Stderr
+	defer func() {
+		// Execute returns after run returns, so run no longer touches these.
+		if logFile != nil {
+			os.Stderr = prevStderr
 			_ = logFile.Close()
-		}()
-	}
+		}
+	}()
 	run := func(ctx context.Context, cfg config.Config) (int, bool) {
+		file, logFailure := prepareServiceLog(cfg.StateDir)
+		if file != nil {
+			logFile = file
+			os.Stderr = file
+		}
 		if logFailure != "" {
 			message := logFailure
 			if cfgErr != nil {

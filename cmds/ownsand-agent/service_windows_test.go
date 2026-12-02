@@ -200,17 +200,15 @@ func TestStartupDiagnosticForInvalidConfiguration(t *testing.T) {
 				if name != service.Name {
 					t.Fatalf("dispatched service %q, want %q", name, service.Name)
 				}
-				if tc.wantEvent == "" {
-					assertServiceStateACL(t, dir, true)
-					assertServiceStateACL(t, path, false)
-					if before, err := os.ReadFile(path); err != nil || len(before) != 0 {
-						t.Fatalf("log before the configuration error = %q, %v", before, err)
-					}
-				}
+				// The log setup runs inside Execute, after the dispatcher started.
 				status := make(chan svc.Status, 8)
 				specific, exit := h.Execute(nil, make(chan svc.ChangeRequest), status)
 				if !specific || exit != exitUsage {
 					t.Fatalf("Execute = (%v, %d), want (true, %d)", specific, exit, exitUsage)
+				}
+				if tc.wantEvent == "" {
+					assertServiceStateACL(t, dir, true)
+					assertServiceStateACL(t, path, false)
 				}
 				return nil
 			}
@@ -271,5 +269,114 @@ func TestConfigErrorStateDir(t *testing.T) {
 		if got := configErrorStateDir(tc.explicit, lookup); got != tc.want {
 			t.Errorf("%s: configErrorStateDir = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+// TestServiceLogSetupRunsAfterDispatch holds the log setup and checks that the
+// handler reached the service control manager and reported Running first: a
+// blocking state directory must not end in a start timeout.
+func TestServiceLogSetupRunsAfterDispatch(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		cfgErr     error
+		failure    string
+		wantCode   int
+		wantEvents []string
+	}{
+		{name: "valid configuration", wantCode: exitOK},
+		{name: "invalid configuration", cfgErr: errors.New("invalid"), wantCode: exitUsage},
+		{name: "setup failure", failure: "could not open agent.log", wantCode: exitOK, wantEvents: []string{"could not open agent.log"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logPath := filepath.Join(t.TempDir(), "agent.log")
+			setupStarted := make(chan struct{})
+			releaseSetup := make(chan struct{})
+			prev := prepareServiceLog
+			t.Cleanup(func() { prepareServiceLog = prev })
+			var opened *os.File
+			prepareServiceLog = func(string) (*os.File, string) {
+				close(setupStarted)
+				<-releaseSetup
+				if tc.failure != "" {
+					return nil, tc.failure
+				}
+				f, err := os.Create(logPath)
+				if err != nil {
+					t.Error(err)
+					return nil, "create failed"
+				}
+				opened = f
+				return f, ""
+			}
+			dispatched := make(chan struct{})
+			dispatch := func(name string, h svc.Handler) error {
+				close(dispatched)
+				status := make(chan svc.Status, 8)
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					h.Execute(nil, make(chan svc.ChangeRequest), status)
+				}()
+				// StartPending and Running are reported while the setup is held.
+				for _, want := range []svc.State{svc.StartPending, svc.Running} {
+					select {
+					case s := <-status:
+						if s.State != want {
+							t.Errorf("reported state %v, want %v", s.State, want)
+						}
+					case <-time.After(10 * time.Second):
+						t.Errorf("state %v not reported while the log setup is held", want)
+					}
+				}
+				select {
+				case <-setupStarted:
+				case <-time.After(10 * time.Second):
+					t.Error("log setup did not start after dispatch")
+				}
+				close(releaseSetup)
+				select {
+				case <-done:
+				case <-time.After(10 * time.Second):
+					t.Error("Execute did not return")
+				}
+				return nil
+			}
+			var events []string
+			prevStderr := os.Stderr
+			var stderrDuringRun *os.File
+			code := runUnderServiceManager(config.Config{StateDir: "ignored"}, tc.cfgErr, dispatch, func(message string) error {
+				events = append(events, message)
+				return nil
+			}, func(context.Context, config.Config, *os.File) (int, bool) {
+				stderrDuringRun = os.Stderr
+				return exitOK, false
+			})
+			select {
+			case <-dispatched:
+			default:
+				t.Fatal("the service was never dispatched")
+			}
+			if code != tc.wantCode {
+				t.Errorf("exit code = %d, want %d", code, tc.wantCode)
+			}
+			if !reflect.DeepEqual(events, tc.wantEvents) {
+				t.Errorf("startup events = %q, want %q", events, tc.wantEvents)
+			}
+			if os.Stderr != prevStderr {
+				t.Error("standard error was not restored")
+			}
+			if tc.failure == "" && tc.cfgErr == nil && stderrDuringRun != opened {
+				t.Error("the agent did not run with the service log as standard error")
+			}
+			if opened != nil {
+				if _, err := opened.Write([]byte("x")); err == nil {
+					t.Error("the service log is still open")
+				}
+				// The handler logs its exit status to the log, so it is not empty.
+				if data, err := os.ReadFile(logPath); err != nil || !strings.Contains(string(data), "agent exits under the Windows service") {
+					t.Errorf("log = %q, %v, want the exit status line", data, err)
+				}
+			}
+		})
 	}
 }
