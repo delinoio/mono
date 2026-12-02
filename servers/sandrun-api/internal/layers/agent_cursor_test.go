@@ -885,7 +885,8 @@ func TestCursorRetiresUnrecoverableStartBeforeRetry(t *testing.T) {
 					DROP FUNCTION clear_github_jit_reservation();
 					ALTER TABLE github_runners DROP COLUMN jit_not_attempted;
 					ALTER TABLE runners DROP COLUMN create_uncertain, DROP COLUMN create_billing_failures, DROP COLUMN create_billing_retry_after;
-					DELETE FROM goose_db_version WHERE version_id IN (17, 18, 19, 20, 21, 22, 23);`); err != nil {
+					ALTER TABLE agent_claims DROP COLUMN operator_message_time;
+					DELETE FROM goose_db_version WHERE version_id IN (17, 18, 19, 20, 21, 22, 23, 24);`); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := w.env.DB.Pool.Exec(t.Context(), `
