@@ -11,7 +11,12 @@ import {
 import type * as React from "react";
 import { ButtonSize, ButtonVariant } from "./button.tsx";
 import { mergeClassName } from "./class-name.ts";
-import { PanelAutoFocus, PanelAutoFocusContext } from "./panel-autofocus.ts";
+import {
+  alertDialogCloseAttribute,
+  PanelAutoFocus,
+  PanelAutoFocusContext,
+  usePanelInitialFocus,
+} from "./panel-autofocus.ts";
 
 export {
   createAlertDialogController,
@@ -77,8 +82,11 @@ export type AlertDialogContentProps = React.ComponentProps<
 /** The dialog panel, centered over a dimmed page. */
 export function AlertDialogContent({
   className,
+  initialFocus,
+  ref,
   ...props
 }: AlertDialogContentProps) {
+  const focus = usePanelInitialFocus(initialFocus, ref, { alert: true });
   return (
     <>
       <AlertDialogBackdrop className="dui-dialog-backdrop" />
@@ -86,6 +94,8 @@ export function AlertDialogContent({
         <AlertDialogContentPart
           className={mergeClassName("dui-dialog-content", className)}
           {...props}
+          ref={focus.ref}
+          initialFocus={focus.initialFocus}
         />
       </PanelAutoFocusContext>
     </>
@@ -161,6 +171,7 @@ export function AlertDialogClose({
 }: AlertDialogCloseProps) {
   return (
     <AlertDialogClosePart
+      {...{ [alertDialogCloseAttribute]: "" }}
       data-variant={variant}
       data-size={size}
       className={mergeClassName("dui-button", className)}

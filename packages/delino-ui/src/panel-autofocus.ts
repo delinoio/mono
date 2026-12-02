@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { mergeProps } from "@ui-sdk/react/primitive";
 import * as React from "react";
 
 export enum PanelAutoFocus {
@@ -102,6 +103,15 @@ function isTabbable(element: Element): element is HTMLElement {
   );
 }
 
+const markerSelector = "[autofocus], [data-autofocus]";
+
+/**
+ * The attribute `AlertDialogClose` sets so the automatic focus fallback can
+ * find the answer buttons. The SDK picks the first tabbable one itself when no
+ * marked field is eligible, but a callback result replaces that fallback.
+ */
+export const alertDialogCloseAttribute = "data-alert-dialog-close";
+
 /**
  * The SDK checks only the first marker. Resolve automatic focus until the SDK
  * checks all markers itself. Returning no target from an initialFocus callback
@@ -113,10 +123,58 @@ export function getDialogAutoFocusTarget(content: HTMLElement | null) {
   }
 
   return (
-    Array.from(content.querySelectorAll("[autofocus], [data-autofocus]")).find(
-      isTabbable,
-    ) ??
+    Array.from(content.querySelectorAll(markerSelector)).find(isTabbable) ??
     Array.from(content.querySelectorAll(tabbableSelector)).find(isTabbable) ??
     content
   );
+}
+
+/**
+ * Resolve automatic opening focus for `AlertDialogContent`, `DrawerContent`
+ * and `PopoverContent` with the order the SDK uses for `"auto"`: the first
+ * tabbable marked field, the first tabbable `AlertDialogClose` (alert
+ * dialogs only), the first tabbable descendant, then the panel itself. The
+ * SDK stops at an ineligible first marker, so a later eligible marker would
+ * lose to a close button that comes first. Remove this workaround when the SDK
+ * checks every marker for these panels.
+ */
+export function getPanelAutoFocusTarget(
+  content: HTMLElement | null,
+  { alert = false }: { alert?: boolean } = {},
+) {
+  if (!content) {
+    return;
+  }
+
+  return (
+    Array.from(content.querySelectorAll(markerSelector)).find(isTabbable) ??
+    (alert
+      ? Array.from(
+          content.querySelectorAll(`[${alertDialogCloseAttribute}]`),
+        ).find(isTabbable)
+      : undefined) ??
+    Array.from(content.querySelectorAll(tabbableSelector)).find(isTabbable) ??
+    content
+  );
+}
+
+/**
+ * Give a panel content part a ref and an `initialFocus` that selects the
+ * first eligible marked field. An explicit `initialFocus` other than `"auto"`
+ * and the caller `ref` are kept as they are.
+ */
+export function usePanelInitialFocus<Setting>(
+  initialFocus: Setting | "auto" | undefined,
+  ref: React.Ref<HTMLDivElement> | undefined,
+  options?: { alert?: boolean },
+) {
+  const contentRef = React.useRef<HTMLDivElement>(null);
+  const alert = options?.alert;
+  return {
+    ref: mergeProps({ ref }, { ref: contentRef }).ref,
+    initialFocus:
+      initialFocus === undefined || initialFocus === "auto"
+        ? () => getPanelAutoFocusTarget(contentRef.current, { alert })
+        : (initialFocus as Exclude<Setting, "auto">),
+  };
 }

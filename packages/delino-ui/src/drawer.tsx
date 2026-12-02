@@ -11,7 +11,11 @@ import {
 import * as React from "react";
 import { ButtonSize, ButtonVariant } from "./button.tsx";
 import { mergeClassName } from "./class-name.ts";
-import { PanelAutoFocus, PanelAutoFocusContext } from "./panel-autofocus.ts";
+import {
+  PanelAutoFocus,
+  PanelAutoFocusContext,
+  usePanelInitialFocus,
+} from "./panel-autofocus.ts";
 
 export { createDrawerController } from "@ui-sdk/react/drawer";
 export type { DrawerController, DrawerSide } from "@ui-sdk/react/drawer";
@@ -86,8 +90,14 @@ export type DrawerContentProps = React.ComponentProps<typeof DrawerContentPart>;
  * fades the backdrop itself, so do not style their `translate` or
  * `opacity`.
  */
-export function DrawerContent({ className, ...props }: DrawerContentProps) {
+export function DrawerContent({
+  className,
+  initialFocus,
+  ref,
+  ...props
+}: DrawerContentProps) {
   const modal = React.useContext(DrawerModalContext);
+  const focus = usePanelInitialFocus(initialFocus, ref);
   return (
     <>
       {modal === undefined || modal === true ? (
@@ -97,6 +107,8 @@ export function DrawerContent({ className, ...props }: DrawerContentProps) {
         <DrawerContentPart
           className={mergeClassName("dui-drawer-content", className)}
           {...props}
+          ref={focus.ref}
+          initialFocus={focus.initialFocus}
         />
       </PanelAutoFocusContext>
     </>
