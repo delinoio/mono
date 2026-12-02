@@ -225,6 +225,17 @@ func TestWorkspacePaths(t *testing.T) {
 		{linux, "/a/./b", false},
 		{linux, "/" + strings.Repeat("a", 1024), false},
 		{0, "/a", false},
+		// The final segment leaves room for the longest sibling name.
+		{linux, "/" + strings.Repeat("a", MaxWorkspaceFinalSegment), true},
+		{linux, "/" + strings.Repeat("a", MaxWorkspaceFinalSegment+1), false},
+		{linux, "/" + strings.Repeat("a", 250), false},
+		{linux, "/" + strings.Repeat("a", 300) + "/work", true},
+		{macos, "/" + strings.Repeat("a", MaxWorkspaceFinalSegment+1), false},
+		{windows, `C:\` + strings.Repeat("a", MaxWorkspaceFinalSegment), true},
+		{windows, `C:\` + strings.Repeat("a", MaxWorkspaceFinalSegment+1), false},
+		// The limit counts UTF-8 bytes, not characters.
+		{linux, "/" + strings.Repeat("é", MaxWorkspaceFinalSegment/2), true},
+		{linux, "/" + strings.Repeat("é", MaxWorkspaceFinalSegment/2+1), false},
 	} {
 		if got := ValidWorkspacePath(tc.guest, tc.path); got != tc.ok {
 			t.Errorf("%v %q = %v", tc.guest, tc.path, got)
