@@ -176,7 +176,7 @@ write_notices() (
     # Keep the module directory out of the find patterns so its name is literal.
     if ! (
       [[ -n "$module_dir" ]] && cd -- "$module_dir" &&
-        find . -maxdepth 2 -type f \( -ipath './licen[cs]e*' -o -ipath './copying*' -o -ipath './notice*' -o -ipath './patents*' -o -ipath './licenses/*' \) -print0
+        find . -maxdepth 2 -type f \( \( ! -path './*/*' \( -iname 'licen[cs]e*' -o -iname 'copying*' -o -iname 'notice*' -o -iname 'patents*' \) \) -o -ipath './licenses/*' \) -print0
     ) |
       sort -z > "$work/license-paths"; then
       echo "::error::Could not enumerate license files for module $module $version that $name links." >&2
