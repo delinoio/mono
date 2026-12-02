@@ -1520,6 +1520,47 @@ func (m *Manager) undoRuntimeMove(sb *sandbox, id string, from ownsandv1.Sandbox
 	return updateErr
 }
 
+// recoverRuntimeState moves the VM of a sandbox with an uncertain runtime
+// state toward the state in its record, without a new revision: a failed pause
+// or resume whose record write and inverse move both failed leaves the VM in
+// the opposite state. The caller holds sb.cmdMu, so the recovery cannot overlap
+// a command. The sandbox, its VM and its teardown status are rechecked under
+// m.mu before the native call and after it, so a delete, TTL expiry or VM exit
+// that took ownership meanwhile never gets a stale move. Only a successful
+// move clears the uncertainty; a failure leaves it for the next tick.
+// Like undoRuntimeMove, it uses a fresh bounded context.
+func (m *Manager) recoverRuntimeState(ctx context.Context, sb *sandbox) {
+	m.mu.Lock()
+	if !sb.runtimeStateUncertain || sb.vm == nil || sb.snapshotPausedVM != nil || !m.canPublishPauseResumeLocked(sb, m.now()) {
+		m.mu.Unlock()
+		return
+	}
+	id, vm, state := sb.rec.SandboxID, sb.vm, sb.rec.State
+	m.mu.Unlock()
+	var move func(context.Context, vmruntime.VM) error
+	switch state {
+	case ownsandv1.SandboxState_SANDBOX_STATE_RUNNING:
+		move = m.rt.Resume
+	case ownsandv1.SandboxState_SANDBOX_STATE_PAUSED:
+		move = m.rt.Pause
+	default:
+		return
+	}
+	moveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := move(moveCtx, vm); err != nil {
+		m.logger.Warn("restore of the recorded sandbox state failed; retrying on a later tick", "sandbox_id", id, "state", state.String(), "error", err)
+		return
+	}
+	m.mu.Lock()
+	// The record and the VM must still be the ones that the move targeted.
+	if sb.vm == vm && sb.rec.State == state && m.sandboxes[id] == sb && !sb.ending {
+		sb.runtimeStateUncertain = false
+	}
+	m.mu.Unlock()
+	m.logger.Info("restored the recorded sandbox state", "sandbox_id", id, "state", state.String())
+}
+
 // endReasonAt applies paused TTL rules even while the confirmed pause waits
 // for storage. The caller holds m.mu.
 func (sb *sandbox) endReasonAt(now time.Time) ownsandv1.SandboxEndReason {
@@ -1582,7 +1623,7 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 	}
 	var expired []expiry
 	var reports []idleReport
-	var snapshotPauses []*sandbox
+	var snapshotPauses, stateRecoveries []*sandbox
 	var failedCreates, unacked []*ownsandv1.SandboxStateEntry
 	m.mu.Lock()
 	if m.closed {
@@ -1642,6 +1683,9 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 		if sb.snapshotPausedVM != nil {
 			snapshotPauses = append(snapshotPauses, sb)
 			continue
+		}
+		if sb.runtimeStateUncertain && sb.vm != nil && m.canPublishPauseResumeLocked(sb, now) {
+			stateRecoveries = append(stateRecoveries, sb)
 		}
 		if sb.pauseResumeSavePending && m.canPublishPauseResumeLocked(sb, now) {
 			if err := m.saveCurrentRecordLocked(sb); err != nil {
@@ -1706,6 +1750,15 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 		if err := m.reconcileSnapshotPause(sb); err != nil && !errors.Is(err, errSandboxGone) {
 			m.logger.Warn("retry paused snapshot source record failed", "sandbox_id", sb.rec.SandboxID, "error", err)
 		}
+		sb.cmdMu.Unlock()
+	}
+	for _, sb := range stateRecoveries {
+		// Leave busy sandboxes for a later tick. A command in flight owns
+		// the runtime state and reconciles it itself.
+		if !sb.cmdMu.TryLock() {
+			continue
+		}
+		m.recoverRuntimeState(ctx, sb)
 		sb.cmdMu.Unlock()
 	}
 	if m.beforeIdleReports != nil {

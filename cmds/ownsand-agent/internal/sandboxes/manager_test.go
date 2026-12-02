@@ -5663,3 +5663,105 @@ func TestPauseResumeEndedContextSkipsRuntime(t *testing.T) {
 		}
 	}
 }
+
+// TestTickRestoresTheRecordedStateAfterAFailedRollback checks that a manager
+// tick moves the VM back to the recorded state once the runtime can, without a
+// public request or a new revision, and then makes no further runtime move.
+func TestTickRestoresTheRecordedStateAfterAFailedRollback(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"pause_rollback", "resume_rollback"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			ctx := t.Context()
+			id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+			original, undoFault, wantPaused := e.m.Pause, &e.rt.resumeErr, false
+			if name == "resume_rollback" {
+				if _, err := e.m.Pause(ctx, &ownsandv1.PauseSandboxCommand{SandboxId: id}); err != nil {
+					t.Fatal(err)
+				}
+				wantPaused, undoFault = true, &e.rt.pauseErr
+			}
+			run := func() error {
+				if wantPaused {
+					_, err := e.m.Resume(ctx, &ownsandv1.ResumeSandboxCommand{SandboxId: id})
+					return err
+				}
+				_, err := original(ctx, &ownsandv1.PauseSandboxCommand{SandboxId: id})
+				return err
+			}
+			before := e.m.StateEntry(id)
+			restore := breakFile(t, filepath.Join(e.st.Dir(), store.AgentFile))
+			undoErr := errors.New("injected undo failure")
+			*undoFault = undoErr
+			err := run()
+			restore()
+			if err == nil || !errors.Is(err, undoErr) || !strings.Contains(err.Error(), "sandboxes: persist revision:") {
+				t.Fatalf("failed command error = %v; want both errors", err)
+			}
+			// The runtime still fails: the tick keeps the uncertainty.
+			e.m.Tick(ctx, false)
+			if paused, _, _ := e.rt.vmState(id); paused == wantPaused {
+				t.Fatalf("VM matches the record while the runtime fails: paused=%v", paused)
+			}
+			if entry, _ := e.m.PauseResumeFenceEntry(id); entry != nil {
+				t.Fatalf("fence = %v; want no state while the runtime is uncertain", entry)
+			}
+			*undoFault = nil
+			e.m.Tick(ctx, false)
+			paused, pauseCalls, resumeCalls := e.rt.vmState(id)
+			if paused != wantPaused {
+				t.Fatalf("VM paused=%v after the recovery tick; want %v", paused, wantPaused)
+			}
+			if after := e.m.StateEntry(id); !proto.Equal(after, before) {
+				t.Fatalf("record after recovery = %v; want unchanged %v", after, before)
+			}
+			if entry, known := e.m.PauseResumeFenceEntry(id); !known || !proto.Equal(entry, before) {
+				t.Fatalf("fence after recovery = %v, known=%v; want %v", entry, known, before)
+			}
+			e.m.Tick(ctx, false)
+			if _, p, r := e.rt.vmState(id); p != pauseCalls || r != resumeCalls {
+				t.Fatalf("calls after a settled tick = %d/%d; want %d/%d", p, r, pauseCalls, resumeCalls)
+			}
+			// A repeated command for the recorded state makes no extra move.
+			settled := func() error {
+				if wantPaused {
+					_, err := e.m.Pause(ctx, &ownsandv1.PauseSandboxCommand{SandboxId: id})
+					return err
+				}
+				_, err := e.m.Resume(ctx, &ownsandv1.ResumeSandboxCommand{SandboxId: id})
+				return err
+			}
+			if err := settled(); err != nil {
+				t.Fatal(err)
+			}
+			if _, p, r := e.rt.vmState(id); p != pauseCalls || r != resumeCalls {
+				t.Fatalf("calls after a settled command = %d/%d; want %d/%d", p, r, pauseCalls, resumeCalls)
+			}
+		})
+	}
+}
+
+// TestTickDoesNotRestoreAfterDelete checks that a delete that takes ownership
+// of the sandbox prevents a later stale restore.
+func TestTickDoesNotRestoreAfterDelete(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+	restore := breakFile(t, filepath.Join(e.st.Dir(), store.AgentFile))
+	e.rt.resumeErr = errors.New("injected undo failure")
+	if _, err := e.m.Pause(ctx, &ownsandv1.PauseSandboxCommand{SandboxId: id}); err == nil {
+		t.Fatal("pause unexpectedly succeeded")
+	}
+	restore()
+	e.rt.resumeErr = nil
+	if _, err := e.m.Delete(ctx, &ownsandv1.DeleteSandboxCommand{SandboxId: id}); err != nil {
+		t.Fatal(err)
+	}
+	_, p0, r0 := e.rt.vmState(id)
+	e.m.Tick(ctx, false)
+	if _, p, r := e.rt.vmState(id); p != p0 || r != r0 {
+		t.Fatalf("tick moved the runtime after delete: %d/%d, want %d/%d", p, r, p0, r0)
+	}
+}
