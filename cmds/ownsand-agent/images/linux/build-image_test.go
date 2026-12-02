@@ -46,11 +46,21 @@ printf '%s\n' "$@" >"$STUB_LOG_DIR/docker.args"
 stage=""
 out=""
 arch=""
+mount_source() {
+  local v="${1#type=bind,}"
+  v="${v%,readonly}"
+  v="${v%,target=*}"
+  case "$v" in
+    \"*) v="${v#\"source=}"; v="${v%\"}"; v="${v//\"\"/\"}" ;;
+    *) v="${v#source=}" ;;
+  esac
+  printf '%s' "$v"
+}
 for arg in "$@"; do
   case "$arg" in
     OUT_NAME=*) exec "$STUB_LOG_DIR/kernel-docker" "$@" ;;
-    *:/stage:ro) stage="${arg%:/stage:ro}" ;;
-    *:/out) out="${arg%:/out}" ;;
+    *,target=/stage,readonly) stage="$(mount_source "$arg")" ;;
+    *,target=/out) out="$(mount_source "$arg")" ;;
     linux/*) arch="${arg#linux/}" ;;
   esac
 done
@@ -88,6 +98,15 @@ type imageBuild struct {
 
 func newImageBuild(t *testing.T) *imageBuild {
 	t.Helper()
+	return newImageBuildIn(t, "")
+}
+
+// newImageBuildIn prepares the fake repository, stubs and output directory
+// with the repository and output directory in a directory of the given name
+// below the test's temporary directory; an empty name uses the temporary
+// directory itself.
+func newImageBuildIn(t *testing.T, name string) *imageBuild {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the image build runs on Linux and macOS hosts")
 	}
@@ -105,7 +124,15 @@ func newImageBuild(t *testing.T) *imageBuild {
 		t.Fatal(err)
 	}
 	dir := realPath(t, t.TempDir())
-	scripts := filepath.Join(dir, "repo", "cmds", "ownsand-agent", "images", "linux")
+	// The stub directory stays outside root because a colon would split PATH.
+	root := dir
+	if name != "" {
+		root = filepath.Join(dir, name)
+		if err := os.Mkdir(root, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scripts := filepath.Join(root, "repo", "cmds", "ownsand-agent", "images", "linux")
 	if err := os.MkdirAll(scripts, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +178,7 @@ func newImageBuild(t *testing.T) *imageBuild {
 		t:      t,
 		script: script,
 		dir:    dir,
-		out:    filepath.Join(dir, "out"),
+		out:    filepath.Join(root, "out"),
 		logs:   logs,
 		tmp:    tmp,
 		env: []string{
@@ -428,20 +455,18 @@ func TestRootfsContainerReadsTheGuestFromAReadOnlyStage(t *testing.T) {
 	if !slices.Contains(args, "GOARCH=arm64") {
 		t.Fatalf("docker run did not receive the guest architecture:\n%s", strings.Join(args, "\n"))
 	}
-	var stage, outMount, guestEnv bool
-	for i, arg := range args {
-		switch {
-		case arg == "-v" && i+1 < len(args) && strings.HasSuffix(args[i+1], ":/stage:ro"):
-			stage = true
-		case arg == "-v" && i+1 < len(args) && strings.HasSuffix(args[i+1], ":/out"):
-			outMount = true
-		case strings.Contains(arg, "GUEST_BINARY=/stage/ownsand-guest"):
+	var guestEnv bool
+	for _, arg := range args {
+		if strings.Contains(arg, "GUEST_BINARY=/stage/ownsand-guest") {
 			guestEnv = true
 		}
 	}
-	if !stage || !outMount || !guestEnv {
-		t.Fatalf("docker run arguments: read-only stage mount %t, output mount %t, guest from /stage %t\n%s",
-			stage, outMount, guestEnv, strings.Join(args, "\n"))
+	stage := mountAt(t, args, "/stage")
+	outMount := mountAt(t, args, "/out")
+	scripts := mountAt(t, args, "/scripts")
+	if !stage.readOnly || outMount.readOnly || !scripts.readOnly || !guestEnv {
+		t.Fatalf("docker run arguments: stage %+v, output %+v, scripts %+v, guest from /stage %t\n%s",
+			stage, outMount, scripts, guestEnv, strings.Join(args, "\n"))
 	}
 	if got := b.readLog("staged.bin"); got != "built" {
 		t.Fatalf("the container saw the guest helper %q, want the freshly built one", got)
@@ -1108,5 +1133,38 @@ func TestPublicationRejectsSymbolicLinkAtLockPath(t *testing.T) {
 	b.requireNoStage()
 	if target, err := os.Readlink(b.lockPath()); err != nil || target != "vmlinux" {
 		t.Fatalf("lock path changed: target %q (read error: %v)", target, err)
+	}
+}
+
+// Docker must receive literal host paths: a colon would split a -v value, and
+// a comma or double quote would split a --mount value unless it is quoted.
+func TestRootfsContainerMountsHostPathsWithSpecialCharacters(t *testing.T) {
+	for _, tc := range []struct{ name, dir string }{
+		{"plain", "plain"},
+		{"colon", "with:colon"},
+		{"comma and quote", `a:b,c"d`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			b := newImageBuildIn(t, tc.dir)
+			if out, err := b.run("amd64"); err != nil {
+				t.Fatalf("build failed: %v\n%s", err, out)
+			}
+			args := strings.Split(strings.TrimSpace(b.readLog("docker.args")), "\n")
+			scripts := mountAt(t, args, "/scripts")
+			if want := filepath.Join(filepath.Dir(b.out), "repo", "cmds", "ownsand-agent", "images", "linux"); scripts.source != want || !scripts.readOnly {
+				t.Fatalf("scripts mount = %+v, want read-only %q", scripts, want)
+			}
+			stage := mountAt(t, args, "/stage")
+			out := mountAt(t, args, "/out")
+			if !stage.readOnly || out.readOnly {
+				t.Fatalf("stage mount %+v and output mount %+v have the wrong read-only flags", stage, out)
+			}
+			if filepath.Base(stage.source) != "guest" || filepath.Base(out.source) != "out" ||
+				filepath.Dir(stage.source) != filepath.Dir(out.source) || filepath.Dir(filepath.Dir(out.source)) != b.out {
+				t.Fatalf("stage mount %q and output mount %q should be the guest and out directories of one stage in %q",
+					stage.source, out.source, b.out)
+			}
+		})
 	}
 }
