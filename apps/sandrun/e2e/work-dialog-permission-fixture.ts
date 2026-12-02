@@ -177,20 +177,35 @@ export function workDialogPermissionFixture(base: Transport) {
   });
   let role = Role.ADMIN;
   const organizationReads: Role[] = [];
-  const mutations: { method: string; input: unknown }[] = [];
+  // `result` is set when the mutation resolves and `error` when it rejects, so
+  // tests can assert the outcome next to the recorded input.
+  const mutations: {
+    method: string;
+    input: unknown;
+    result?: unknown;
+    error?: unknown;
+  }[] = [];
   const transport: Transport = {
     ...base,
     async unary(method, ...args) {
-      if (mutationMethods.has(method.name)) {
-        mutations.push({ method: method.name, input: args[3] });
-      }
+      const mutation = mutationMethods.has(method.name)
+        ? { method: method.name, input: args[3] }
+        : undefined;
+      if (mutation) mutations.push(mutation);
       if (
         method.name === DevSessionService.method.listDevSessions.name ||
         method.name === WorkService.method.listRunners.name
       ) {
         return listFixture.unary(method, ...args);
       }
-      const result = await base.unary(method, ...args);
+      let result;
+      try {
+        result = await base.unary(method, ...args);
+      } catch (error) {
+        if (mutation) Object.assign(mutation, { error });
+        throw error;
+      }
+      if (mutation) Object.assign(mutation, { result: result.message });
       if (
         isMessage(result.message, GetOrganizationResponseSchema) &&
         result.message.organization?.organizationId === MOCK_IDS.acme
