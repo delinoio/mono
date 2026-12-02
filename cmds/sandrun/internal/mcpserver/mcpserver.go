@@ -449,6 +449,10 @@ func (s *Server) waitSession(ctx context.Context, _ *mcp.CallToolRequest, in wai
 	}
 	if singleLookup {
 		res, err := c.DevSessions().GetDevSession(wctx, connect.NewRequest(&sandrunv1.GetDevSessionRequest{OrganizationId: s.cfg.OrganizationID, DevSessionId: in.SessionID}))
+		// A lookup that finishes after the tool deadline or caller cancellation is stale: report the context error.
+		if ctxErr := wctx.Err(); ctxErr != nil {
+			return nil, sessionResult{}, toolError(ctxErr)
+		}
 		if err != nil {
 			return nil, sessionResult{}, toolError(err)
 		}

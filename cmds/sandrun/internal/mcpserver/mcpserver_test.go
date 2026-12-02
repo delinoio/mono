@@ -784,6 +784,72 @@ func TestWaitSessionSharesSetupAndLookupDeadline(t *testing.T) {
 	}
 }
 
+func TestWaitSessionDiscardsLookupFinishedAfterContextEnds(t *testing.T) {
+	t.Parallel()
+	const toolCap = 5 * time.Second
+	for _, tc := range []struct {
+		name        string
+		waitSeconds *int
+		cancel      bool
+		code        connect.Code // zero value means success is expected
+	}{
+		{name: "zero wait success after deadline", waitSeconds: new(0), code: connect.CodeDeadlineExceeded},
+		{name: "zero wait success after cancellation", waitSeconds: new(0), cancel: true, code: connect.CodeCanceled},
+		{name: "zero wait on-time success", waitSeconds: new(0)},
+		{name: "positive wait on-time success", waitSeconds: new(1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				// The context ends while the decoded response body closes, after the HTTP and
+				// Connect layers have run their own context checks, so only waitSession can
+				// discard the late success.
+				c := waitSessionTestClient(t, func(*http.Request) (*http.Response, error) {
+					res, err := waitSessionResponse("late", sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+					if err != nil {
+						return nil, err
+					}
+					res.Body = closeHookBody{ReadCloser: res.Body, onClose: func() {
+						switch {
+						case tc.cancel:
+							cancel()
+						case tc.code != 0:
+							time.Sleep(toolCap)
+						}
+					}}
+					return res, nil
+				})
+				s := New(Config{maxWait: toolCap, Client: func(context.Context) (*sandrun.Client, error) { return c, nil }})
+				defer s.Close()
+
+				_, got, err := s.waitSession(ctx, nil, waitSessionArgs{SessionID: "late", WaitSeconds: tc.waitSeconds})
+				if tc.code == 0 {
+					if err != nil || got.Session.SessionID != "late" {
+						t.Errorf("wait_session = %+v, %v, want the live session", got, err)
+					}
+					return
+				}
+				if err == nil || !strings.HasPrefix(err.Error(), tc.code.String()+":") || got.Session.SessionID != "" {
+					t.Errorf("wait_session = %+v, %v, want a %s error and no session", got, err, tc.code)
+				}
+			})
+		})
+	}
+}
+
+// closeHookBody runs onClose when the response body closes.
+type closeHookBody struct {
+	io.ReadCloser
+	onClose func()
+}
+
+func (b closeHookBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.onClose()
+	return err
+}
+
 func waitSessionTestClient(t *testing.T, transport toolDeadlineTransport) *sandrun.Client {
 	t.Helper()
 	c, err := sandrun.New(sandrun.Options{BaseURL: "http://sandrun.test", APIKey: "test-key", HTTPClient: &http.Client{Transport: transport}})
