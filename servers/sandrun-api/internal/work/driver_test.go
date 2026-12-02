@@ -202,11 +202,11 @@ func (c deleteSandboxClient) DeleteSandbox(ctx context.Context, _ string) (*owns
 	return c.del(ctx)
 }
 
-// TestRemoveSandboxUnauthenticatedProvenance verifies that only a wire
-// unauthenticated error ends the cleanup through the sandbox's idle_ttl. The
-// Connect client also reports an intermediary's plain HTTP 401 as
-// unauthenticated; that answer says nothing about the OwnSand key, so the
-// deletion stays pending for a retry.
+// TestRemoveSandboxUnauthenticatedProvenance verifies that the Connect
+// client's report of an intermediary's plain HTTP 401 as unauthenticated says
+// nothing about the OwnSand key: the deletion stays pending for a retry and
+// the idle_ttl fallback does not run. The wire unauthenticated control needs
+// the link table and runs in the layers tests.
 func TestRemoveSandboxUnauthenticatedProvenance(t *testing.T) {
 	t.Parallel()
 	// New needs a pool; removeSandbox with a stored sandbox ID never uses it.
@@ -217,15 +217,13 @@ func TestRemoveSandboxUnauthenticatedProvenance(t *testing.T) {
 	pool.Close()
 	deleted := &ownsandv1.Sandbox{SandboxId: "sandbox", State: ownsandv1.SandboxState_SANDBOX_STATE_DELETED}
 	for _, tc := range []struct {
-		name        string
-		err         error
-		wantDone    bool
-		wantSkipLog bool
+		name     string
+		err      error
+		wantDone bool
 	}{
 		{name: "success", wantDone: true},
 		{name: "wire not found", err: connect.NewWireError(connect.CodeNotFound, errors.New("sandbox not found")), wantDone: true},
 		{name: "intermediary not found", err: connect.NewError(connect.CodeNotFound, errors.New("404 from a gateway"))},
-		{name: "wire unauthenticated", err: connect.NewWireError(connect.CodeUnauthenticated, errors.New("invalid API key")), wantDone: true, wantSkipLog: true},
 		{name: "intermediary unauthenticated", err: connect.NewError(connect.CodeUnauthenticated, errors.New("proxy authentication required"))},
 		{name: "wire unavailable", err: connect.NewWireError(connect.CodeUnavailable, errors.New("device busy"))},
 	} {
@@ -239,12 +237,12 @@ func TestRemoveSandboxUnauthenticatedProvenance(t *testing.T) {
 				}
 				return deleted, nil
 			}}
-			done := e.removeSandbox(t.Context(), client, &Runner{ID: "runner", SandboxID: "sandbox"})
+			done := e.removeSandbox(t.Context(), client, "1", &Runner{ID: "runner", SandboxID: "sandbox"})
 			if done != tc.wantDone {
 				t.Fatalf("removeSandbox = %t, want %t\n%s", done, tc.wantDone, logs.String())
 			}
-			if got := strings.Contains(logs.String(), "runner_sandbox_delete_skipped"); got != tc.wantSkipLog {
-				t.Fatalf("idle_ttl fallback logged = %t, want %t\n%s", got, tc.wantSkipLog, logs.String())
+			if strings.Contains(logs.String(), "runner_sandbox_delete_skipped") {
+				t.Fatalf("idle_ttl fallback logged\n%s", logs.String())
 			}
 		})
 	}
