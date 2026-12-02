@@ -566,7 +566,21 @@ func (b *Bridge) stopAndWait() bool {
 // emit appends event to the log and stdout. It returns false and stops the
 // bridge when the log failed.
 func (b *Bridge) emit(event *sandcrewv1.BridgeEvent) bool {
-	if err := b.log.Append(event); err != nil {
+	err := b.log.Append(event)
+	if errors.Is(err, eventlog.ErrEncode) {
+		// Only this event is lost; the log is intact. Record one protocol
+		// error with a fixed message (the event content is agent data and is
+		// never logged) and keep the session alive.
+		b.logger.Warn("event could not be encoded; dropping it", "event_kind", eventKind(event))
+		err = b.log.Append(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_BridgeError{BridgeError: &sandcrewv1.BridgeError{
+			Kind:    sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR,
+			Message: "agent event could not be encoded",
+		}}})
+		if err == nil {
+			return true
+		}
+	}
+	if err != nil {
 		b.failOnce.Do(func() {
 			b.logger.Error("event log failed; stopping", "error", err)
 			close(b.fatal)

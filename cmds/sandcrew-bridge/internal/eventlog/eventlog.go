@@ -29,6 +29,10 @@ import (
 // failed. The log accepts no further events.
 var ErrWriteFailed = errors.New("eventlog: event log write failed")
 
+// ErrEncode is returned when an event cannot be encoded, for example because
+// a string field holds invalid UTF-8. The log is unchanged and stays usable.
+var ErrEncode = errors.New("eventlog: event could not be encoded")
+
 // appendRetries is the number of retries of a failed append.
 const appendRetries = 3
 
@@ -183,6 +187,8 @@ func (l *Log) LastSequence() uint64 {
 // appends it to the log and writes it to stdout. A turn_ended event is
 // synced to disk. After a failed append and its retries, Append writes a
 // bridge_error EVENT_LOG_WRITE_FAILED to stdout and returns ErrWriteFailed.
+// An event that cannot be encoded returns ErrEncode and changes no state of
+// the log.
 // After agent_exited or Close, Append discards later events.
 func (l *Log) Append(event *sandcrewv1.BridgeEvent) error {
 	l.mu.Lock()
@@ -204,7 +210,7 @@ func (l *Log) Append(event *sandcrewv1.BridgeEvent) error {
 		event.LogEndOffset = offset
 		var err error
 		if line, err = encode(event); err != nil {
-			return fmt.Errorf("eventlog: encode: %w", err)
+			return fmt.Errorf("%w: %w", ErrEncode, err)
 		}
 		next := l.offset + uint64(len(line))
 		if next == offset {
@@ -250,7 +256,7 @@ func (l *Log) WriteStdoutOnly(event *sandcrewv1.BridgeEvent) error {
 	event.Time = timestamppb.New(l.opts.Now())
 	line, err := encode(event)
 	if err != nil {
-		return fmt.Errorf("eventlog: encode: %w", err)
+		return fmt.Errorf("%w: %w", ErrEncode, err)
 	}
 	l.writeStdout(line)
 	return nil

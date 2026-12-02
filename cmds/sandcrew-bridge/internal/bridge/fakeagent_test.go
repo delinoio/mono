@@ -401,6 +401,19 @@ func (f *fakeAgent) prompt(id json.RawMessage, text string) {
 		f.update(map[string]any{"sessionUpdate": "tool_call", "title": "no id"})
 		f.sendRaw("this is not JSON")
 		f.reply(id, map[string]any{"stopReason": "end_turn"})
+	case "bad-utf8":
+		// Each update carries a raw 0xff byte inside a JSON string, which
+		// encoding/json accepts but the event log encoder rejects.
+		for _, update := range []string{
+			"{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"c1\",\"title\":\"t\",\"rawOutput\":{\"out\":\"a\xffb\"}}",
+			"{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"c1\",\"rawInput\":\"x\xffy\"}",
+			"{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"image\",\"data\":\"a\xffb\"}}",
+			"{\"sessionUpdate\":\"brand_new\",\"detail\":\"a\xffb\"}",
+		} {
+			f.sendRaw(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake-session","update":` + update + `}}`)
+		}
+		f.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "after"}})
+		f.reply(id, map[string]any{"stopReason": "end_turn"})
 	case "permission", "close stdin":
 		if text == "close stdin" {
 			select {

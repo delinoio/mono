@@ -318,3 +318,41 @@ func TestAgentExitedSealsBothOutputsUntilReopen(t *testing.T) {
 		t.Fatal("reopen did not resume publication from the terminal event")
 	}
 }
+
+func TestEncodeFailureChangesNoState(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	var stdout bytes.Buffer
+	log, err := Open(path, Options{Stdout: &stdout})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Windows cannot delete the TempDir while the log file is open.
+	defer log.Close()
+	if err := log.Append(accepted("a")); err != nil {
+		t.Fatal(err)
+	}
+	stdoutBefore := stdout.String()
+	size := int64(len(stdoutBefore))
+	bad := accepted("bad\xff")
+	err = log.Append(bad)
+	if !errors.Is(err, ErrEncode) || errors.Is(err, ErrWriteFailed) {
+		t.Fatalf("error %v, want ErrEncode only", err)
+	}
+	if err := log.WriteStdoutOnly(accepted("bad\xff")); !errors.Is(err, ErrEncode) {
+		t.Fatalf("stdout-only error %v, want ErrEncode", err)
+	}
+	if log.LastSequence() != 1 || stdout.String() != stdoutBefore {
+		t.Fatalf("sequence %d, stdout %q", log.LastSequence(), stdout.String())
+	}
+	if info, err := os.Stat(path); err != nil || info.Size() != size {
+		t.Fatalf("log size %v, want %d (%v)", info, size, err)
+	}
+	// The log stays usable and continues without a gap or a wrong offset.
+	next := accepted("b")
+	if err := log.Append(next); err != nil {
+		t.Fatalf("append after an encode failure: %v", err)
+	}
+	if next.GetSequence() != 2 || next.GetLogEndOffset() != uint64(stdout.Len()) {
+		t.Fatalf("sequence %d, offset %d, want 2 and %d", next.GetSequence(), next.GetLogEndOffset(), stdout.Len())
+	}
+}
