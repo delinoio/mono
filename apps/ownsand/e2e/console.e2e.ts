@@ -2143,10 +2143,48 @@ const OWNER_PAGES: PageUnderTest[] = [
         .getByRole("link", "build-box-1", { exact: true }),
     ],
   },
-  { path: "members", heading: "Members" },
-  { path: "enrollment-tokens", heading: "Enrollment tokens" },
-  { path: "api-keys", heading: "API keys" },
-  { path: "settings", heading: "Settings" },
+  {
+    path: "members",
+    heading: "Members",
+    listContent: (screen) => [
+      screen
+        .getByRole("list", "Members", { exact: true })
+        .getByText("Mina Kim (you)"),
+      screen.getByRole("button", "Invite someone"),
+    ],
+  },
+  {
+    path: "enrollment-tokens",
+    heading: "Enrollment tokens",
+    listContent: (screen) => [
+      screen
+        .getByRole("list", "Enrollment tokens", { exact: true })
+        .getByText("ose_91c2…", { exact: true }),
+      screen.getByRole("button", "Create token"),
+    ],
+  },
+  {
+    path: "api-keys",
+    heading: "API keys",
+    listContent: (screen) => [
+      screen
+        .getByRole("list", "API keys", { exact: true })
+        .getByText("ci-runner · Active", { exact: true }),
+      screen.getByRole("button", "Create API key"),
+    ],
+  },
+  {
+    path: "settings",
+    heading: "Settings",
+    listContent: (screen) => [
+      screen
+        .getByRole("region", "Agent version policy")
+        .getByRole("radiogroup", "Update mode"),
+      screen
+        .getByRole("region", "Billing")
+        .getByText("Acme Robotics billing", { exact: true }),
+    ],
+  },
   { path: "sandboxes/0193a000-0000-7000-8000-0000000000a1", button: "Pause" },
   { path: "sandboxes/0193a000-0000-7000-8000-0000000000a2", button: "Resume" },
   { path: `devices/${BUILD_BOX}`, button: "Remove device" },
