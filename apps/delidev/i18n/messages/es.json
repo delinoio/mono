@@ -7,6 +7,8 @@
   "appInfo.runtime": "Entorno de ejecución de la vista web",
   "appInfo.platform": "Plataforma",
   "appInfo.platformValue": "{platform} ({os})",
+  "platform.desktop": "Escritorio",
+  "platform.mobile": "Móvil",
   "runtime.cef": "Chromium Embedded Framework",
   "runtime.wry": "Vista web del sistema"
 }

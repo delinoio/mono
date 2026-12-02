@@ -8,6 +8,8 @@
     "messages/appInfo.runtime": "a79e309da69fd9121f512d6f0e7d74d02797c25d8676622861b29d0e022c512a",
     "messages/appInfo.platform": "c78ffe19571018fbc93a78873969046fe1a80c3d21e5d20fbb2ca17c7c53a144",
     "messages/appInfo.platformValue": "28b29dcf36da68c2ddbf4611a5aef942c15f52da18d2949b4326b4219f9440d3",
+    "messages/platform.desktop": "9bd88f2485acbb9426ad3dd9e06842ede8c7516d0ba8559298675f09419681fa",
+    "messages/platform.mobile": "cbaad3cf4a6507e5d6f98157fa255ca964588c8c30ecf198fb9c98ed97413f59",
     "messages/runtime.cef": "3f7a8b2b75f09e43ec1b17b43a92e8f964522c7933208e529856608bd1685bba",
     "messages/runtime.wry": "8ee84265c57971709ead3fe9ba3969dc44795a0c0d63bd577d75db56bc15d5a2"
   },
@@ -20,6 +22,8 @@
     "messages/appInfo.runtime": "a79e309da69fd9121f512d6f0e7d74d02797c25d8676622861b29d0e022c512a",
     "messages/appInfo.platform": "c78ffe19571018fbc93a78873969046fe1a80c3d21e5d20fbb2ca17c7c53a144",
     "messages/appInfo.platformValue": "28b29dcf36da68c2ddbf4611a5aef942c15f52da18d2949b4326b4219f9440d3",
+    "messages/platform.desktop": "9bd88f2485acbb9426ad3dd9e06842ede8c7516d0ba8559298675f09419681fa",
+    "messages/platform.mobile": "cbaad3cf4a6507e5d6f98157fa255ca964588c8c30ecf198fb9c98ed97413f59",
     "messages/runtime.cef": "3f7a8b2b75f09e43ec1b17b43a92e8f964522c7933208e529856608bd1685bba",
     "messages/runtime.wry": "8ee84265c57971709ead3fe9ba3969dc44795a0c0d63bd577d75db56bc15d5a2"
   },
@@ -32,6 +36,8 @@
     "messages/appInfo.runtime": "a79e309da69fd9121f512d6f0e7d74d02797c25d8676622861b29d0e022c512a",
     "messages/appInfo.platform": "c78ffe19571018fbc93a78873969046fe1a80c3d21e5d20fbb2ca17c7c53a144",
     "messages/appInfo.platformValue": "28b29dcf36da68c2ddbf4611a5aef942c15f52da18d2949b4326b4219f9440d3",
+    "messages/platform.desktop": "9bd88f2485acbb9426ad3dd9e06842ede8c7516d0ba8559298675f09419681fa",
+    "messages/platform.mobile": "cbaad3cf4a6507e5d6f98157fa255ca964588c8c30ecf198fb9c98ed97413f59",
     "messages/runtime.cef": "3f7a8b2b75f09e43ec1b17b43a92e8f964522c7933208e529856608bd1685bba",
     "messages/runtime.wry": "8ee84265c57971709ead3fe9ba3969dc44795a0c0d63bd577d75db56bc15d5a2"
   },
@@ -44,6 +50,8 @@
     "messages/appInfo.runtime": "a79e309da69fd9121f512d6f0e7d74d02797c25d8676622861b29d0e022c512a",
     "messages/appInfo.platform": "c78ffe19571018fbc93a78873969046fe1a80c3d21e5d20fbb2ca17c7c53a144",
     "messages/appInfo.platformValue": "28b29dcf36da68c2ddbf4611a5aef942c15f52da18d2949b4326b4219f9440d3",
+    "messages/platform.desktop": "9bd88f2485acbb9426ad3dd9e06842ede8c7516d0ba8559298675f09419681fa",
+    "messages/platform.mobile": "cbaad3cf4a6507e5d6f98157fa255ca964588c8c30ecf198fb9c98ed97413f59",
     "messages/runtime.cef": "3f7a8b2b75f09e43ec1b17b43a92e8f964522c7933208e529856608bd1685bba",
     "messages/runtime.wry": "8ee84265c57971709ead3fe9ba3969dc44795a0c0d63bd577d75db56bc15d5a2"
   },
@@ -56,6 +64,8 @@
     "messages/appInfo.runtime": "a79e309da69fd9121f512d6f0e7d74d02797c25d8676622861b29d0e022c512a",
     "messages/appInfo.platform": "c78ffe19571018fbc93a78873969046fe1a80c3d21e5d20fbb2ca17c7c53a144",
     "messages/appInfo.platformValue": "28b29dcf36da68c2ddbf4611a5aef942c15f52da18d2949b4326b4219f9440d3",
+    "messages/platform.desktop": "9bd88f2485acbb9426ad3dd9e06842ede8c7516d0ba8559298675f09419681fa",
+    "messages/platform.mobile": "cbaad3cf4a6507e5d6f98157fa255ca964588c8c30ecf198fb9c98ed97413f59",
     "messages/runtime.cef": "3f7a8b2b75f09e43ec1b17b43a92e8f964522c7933208e529856608bd1685bba",
     "messages/runtime.wry": "8ee84265c57971709ead3fe9ba3969dc44795a0c0d63bd577d75db56bc15d5a2"
   },
@@ -68,6 +78,8 @@
     "messages/appInfo.runtime": "a79e309da69fd9121f512d6f0e7d74d02797c25d8676622861b29d0e022c512a",
     "messages/appInfo.platform": "c78ffe19571018fbc93a78873969046fe1a80c3d21e5d20fbb2ca17c7c53a144",
     "messages/appInfo.platformValue": "28b29dcf36da68c2ddbf4611a5aef942c15f52da18d2949b4326b4219f9440d3",
+    "messages/platform.desktop": "9bd88f2485acbb9426ad3dd9e06842ede8c7516d0ba8559298675f09419681fa",
+    "messages/platform.mobile": "cbaad3cf4a6507e5d6f98157fa255ca964588c8c30ecf198fb9c98ed97413f59",
     "messages/runtime.cef": "3f7a8b2b75f09e43ec1b17b43a92e8f964522c7933208e529856608bd1685bba",
     "messages/runtime.wry": "8ee84265c57971709ead3fe9ba3969dc44795a0c0d63bd577d75db56bc15d5a2"
   },
@@ -80,6 +92,8 @@
     "messages/appInfo.runtime": "a79e309da69fd9121f512d6f0e7d74d02797c25d8676622861b29d0e022c512a",
     "messages/appInfo.platform": "c78ffe19571018fbc93a78873969046fe1a80c3d21e5d20fbb2ca17c7c53a144",
     "messages/appInfo.platformValue": "28b29dcf36da68c2ddbf4611a5aef942c15f52da18d2949b4326b4219f9440d3",
+    "messages/platform.desktop": "9bd88f2485acbb9426ad3dd9e06842ede8c7516d0ba8559298675f09419681fa",
+    "messages/platform.mobile": "cbaad3cf4a6507e5d6f98157fa255ca964588c8c30ecf198fb9c98ed97413f59",
     "messages/runtime.cef": "3f7a8b2b75f09e43ec1b17b43a92e8f964522c7933208e529856608bd1685bba",
     "messages/runtime.wry": "8ee84265c57971709ead3fe9ba3969dc44795a0c0d63bd577d75db56bc15d5a2"
   }
