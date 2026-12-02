@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -90,7 +91,7 @@ func testMacOSImagePublication(t *testing.T, previous, cancelAfterBoot bool, wan
 		mountPoints := func() ([]string, error) { return nil, nil }
 		err := withMacOSBuildDir(gated, dir, Options{IPSW: ipsw}, slog.Default(), run, mountPoints, func(build string) error {
 			writeMacOSFixture(t, build, "staged")
-			err := finishMacOSImage(gated, dir, images.Metadata{GuestOS: guestOS}, "", func() (string, error) {
+			err := finishMacOSImage(gated, dir, images.Metadata{GuestOS: guestOS}, "", os.Remove, func() (string, error) {
 				if cancelAfterBoot {
 					cancel()
 				}
@@ -184,7 +185,7 @@ func TestFinishMacOSImageSkipsFirstBootWhenCanceled(t *testing.T) {
 			ctx, want := tt.make(t)
 			dir := filepath.Join(t.TempDir(), images.MacOSDir)
 			bootCalls := 0
-			err := finishMacOSImage(ctx, dir, images.Metadata{GuestOS: ownsandv1.GuestOs_GUEST_OS_MACOS}, "", func() (string, error) {
+			err := finishMacOSImage(ctx, dir, images.Metadata{GuestOS: ownsandv1.GuestOs_GUEST_OS_MACOS}, "", os.Remove, func() (string, error) {
 				bootCalls++
 				return "helper", nil
 			})
@@ -196,6 +197,107 @@ func TestFinishMacOSImageSkipsFirstBootWhenCanceled(t *testing.T) {
 			}
 			if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("installed image after canceled build = %v, want os.ErrNotExist", err)
+			}
+		})
+	}
+}
+
+func TestMacOSRestoreDownloadCleanup(t *testing.T) {
+	t.Parallel()
+	errUnlink := errors.New("injected unlink failure")
+	for _, tt := range []struct {
+		name string
+		// download is true when the build downloaded the restore image into staging.
+		download bool
+		// remove replaces os.Remove; nil keeps os.Remove.
+		remove  func(string) error
+		wantErr error
+		// wantRemoveCalls is the number of removal attempts.
+		wantRemoveCalls int
+	}{
+		{name: "cleanup failure stops publication", download: true, remove: func(string) error { return errUnlink }, wantErr: errUnlink, wantRemoveCalls: 1},
+		{name: "cleanup removes the download", download: true, wantRemoveCalls: 1},
+		{name: "already removed download is ignored", download: true, remove: func(string) error { return os.ErrNotExist }, wantRemoveCalls: 1},
+		{name: "explicit restore image needs no cleanup", download: false, remove: func(string) error { return errUnlink }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			const guestOS = ownsandv1.GuestOs_GUEST_OS_MACOS
+			root := t.TempDir()
+			dir := filepath.Join(root, images.MacOSDir)
+			writeMacOSFixture(t, dir, "previous")
+			if err := images.WriteMetadata(dir, images.Metadata{GuestOS: guestOS, GuestVersion: "previous"}); err != nil {
+				t.Fatal(err)
+			}
+			previousMetadata, err := os.ReadFile(filepath.Join(dir, images.MetadataFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			operatorIPSW := filepath.Join(root, "operator.ipsw")
+			if err := os.WriteFile(operatorIPSW, []byte("operator restore image"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			opts := Options{}
+			if !tt.download {
+				opts.IPSW = operatorIPSW
+			}
+			run := func(context.Context, string, ...string) ([]byte, error) {
+				return []byte(emptyDiskInventory), nil
+			}
+			mountPoints := func() ([]string, error) { return nil, nil }
+			removeCalls := 0
+			var downloaded string
+			err = withMacOSBuildDir(t.Context(), dir, opts, slog.Default(), run, mountPoints, func(build string) error {
+				writeMacOSFixture(t, build, "staged")
+				if tt.download {
+					downloaded = filepath.Join(build, "restore.ipsw")
+					if err := os.WriteFile(downloaded, []byte("downloaded restore image"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				remove := func(path string) error {
+					removeCalls++
+					if tt.remove == nil {
+						return os.Remove(path)
+					}
+					err := tt.remove(path)
+					if err == nil || errors.Is(err, os.ErrNotExist) {
+						// The stand-in reports the download as gone, so make it so.
+						if rerr := os.Remove(path); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+							t.Fatal(rerr)
+						}
+					}
+					return err
+				}
+				return finishMacOSImage(t.Context(), dir, images.Metadata{GuestOS: guestOS}, downloaded, remove, func() (string, error) {
+					return "staged-helper", nil
+				})
+			})
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("build error = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr != nil && !strings.Contains(err.Error(), "restore.ipsw") {
+				t.Errorf("build error %q does not name the downloaded restore image", err)
+			}
+			if removeCalls != tt.wantRemoveCalls {
+				t.Errorf("removal attempts = %d, want %d", removeCalls, tt.wantRemoveCalls)
+			}
+			if _, err := os.Stat(images.BuildDir(dir)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("staging after build = %v, want os.ErrNotExist", err)
+			}
+			if got, err := os.ReadFile(operatorIPSW); err != nil || string(got) != "operator restore image" {
+				t.Errorf("operator IPSW = %q, %v", got, err)
+			}
+			if tt.wantErr != nil {
+				assertMacOSFixture(t, dir, "previous", "previous")
+				if got, err := os.ReadFile(filepath.Join(dir, images.MetadataFile)); err != nil || !bytes.Equal(got, previousMetadata) {
+					t.Errorf("installed metadata changed: got %q, %v", got, err)
+				}
+				return
+			}
+			assertMacOSFixture(t, dir, "staged-helper", "staged")
+			if _, err := os.Stat(filepath.Join(dir, "restore.ipsw")); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("downloaded restore image in the installed image = %v, want os.ErrNotExist", err)
 			}
 		})
 	}

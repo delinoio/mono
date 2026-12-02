@@ -4,6 +4,8 @@ package imagebuild
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"time"
@@ -30,7 +32,10 @@ func withMacOSBuildDir(ctx context.Context, dir string, opts Options, logger *sl
 	return cleanupFailedMacOSBuild(run, mountPoints, build, logger, buildImage(build))
 }
 
-func finishMacOSImage(ctx context.Context, dir string, metadata images.Metadata, downloadedIPSW string, firstBoot func() (string, error)) error {
+// finishMacOSImage publishes the staged image. remove deletes the downloaded
+// restore image (os.Remove outside tests); an empty downloadedIPSW means that
+// the operator supplied the restore image, which stays untouched.
+func finishMacOSImage(ctx context.Context, dir string, metadata images.Metadata, downloadedIPSW string, remove func(string) error, firstBoot func() (string, error)) error {
 	// Skip the expensive first-boot VM when the build was already canceled.
 	if err := ctx.Err(); err != nil {
 		return err
@@ -48,7 +53,11 @@ func finishMacOSImage(ctx context.Context, dir string, metadata images.Metadata,
 		return err
 	}
 	if downloadedIPSW != "" {
-		os.Remove(downloadedIPSW)
+		// Publishing the stage with the download inside would leave a large
+		// temporary file in the installed image, so stop before the exchange.
+		if err := remove(downloadedIPSW); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("imagebuild: remove the downloaded restore image %q before publication: %w", downloadedIPSW, err)
+		}
 	}
 	return images.Install(ctx, dir, ownsandv1.GuestOs_GUEST_OS_MACOS)
 }

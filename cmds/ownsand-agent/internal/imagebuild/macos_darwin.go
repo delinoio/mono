@@ -151,7 +151,7 @@ func buildAndInstallMacOS(ctx context.Context, dir, build string, opts Options, 
 		MinimumCPUCount:  minCPUs,
 		MinimumMemoryMiB: minMemMiB,
 	}
-	if err := finishMacOSImage(ctx, dir, metadata, downloadedIPSW, func() (string, error) {
+	if err := finishMacOSImage(ctx, dir, metadata, downloadedIPSW, os.Remove, func() (string, error) {
 		return firstBootMacOS(ctx, machine, logger)
 	}); err != nil {
 		return err

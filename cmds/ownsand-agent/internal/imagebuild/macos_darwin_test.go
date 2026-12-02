@@ -136,7 +136,7 @@ func TestMacOSImageFirstBootShutdown(t *testing.T) {
 				return d.DialContext(ctx, "tcp", srv.Listener.Addr().String())
 			}
 			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-			err := finishMacOSImage(ctx, dir, images.Metadata{GuestOS: guestOS}, "", func() (string, error) {
+			err := finishMacOSImage(ctx, dir, images.Metadata{GuestOS: guestOS}, "", os.Remove, func() (string, error) {
 				return provisionAndShutdownMacOS(ctx, dial, exit, logger, time.Now(), 100*time.Millisecond)
 			})
 			guest.mu.Lock()
