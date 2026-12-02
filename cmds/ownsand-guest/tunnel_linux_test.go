@@ -525,7 +525,7 @@ func testTunnelSpec() tunnelSpec {
 	return tunnelSpec{port: 1025, guest: netip.MustParsePrefix("172.30.0.6/30"), gateway: netip.MustParseAddr("172.30.0.5")}
 }
 
-func TestTunnelSetupResolverWriteFailureClosesTapAndSkipsListener(t *testing.T) {
+func TestTunnelSetupResolverWriteFailureClosesTapAndListener(t *testing.T) {
 	rec := newSetupRecorder()
 	deps := rec.deps()
 	writeErr := errors.New("read-only file system")
@@ -547,8 +547,34 @@ func TestTunnelSetupResolverWriteFailureClosesTapAndSkipsListener(t *testing.T) 
 	if !rec.tap.isClosed() {
 		t.Error("the TAP device stayed open")
 	}
-	if rec.listenCalls != 0 {
+	if rec.listenCalls != 1 {
 		t.Errorf("the listener opened %d times", rec.listenCalls)
+	}
+	if !rec.listener.isClosed() {
+		t.Error("the listener stayed open")
+	}
+}
+
+func TestTunnelSetupListenFailureClosesTapAndKeepsResolver(t *testing.T) {
+	rec := newSetupRecorder()
+	deps := rec.deps()
+	listenErr := errors.New("vsock unavailable")
+	deps.listen = func(string) (net.Listener, error) { return nil, listenErr }
+	resolverWrites := 0
+	deps.writeResolver = func(string, []byte) error { resolverWrites++; return nil }
+
+	fatal, err := startTunnelWith(testTunnelSpec(), deps, testLogger())
+	if err == nil || fatal != nil {
+		t.Fatalf("fatal %v, err %v", fatal, err)
+	}
+	if !errors.Is(err, listenErr) {
+		t.Errorf("error %q does not wrap the listen error", err)
+	}
+	if resolverWrites != 0 {
+		t.Errorf("the resolver was written %d times before the listener failed", resolverWrites)
+	}
+	if !rec.tap.isClosed() {
+		t.Error("the TAP device stayed open")
 	}
 }
 
