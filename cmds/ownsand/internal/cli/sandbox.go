@@ -694,6 +694,15 @@ type downloadTarget struct {
 }
 
 func openDownloadTarget(ctx context.Context, to string) (*downloadTarget, error) {
+	return openDownloadTargetWith(ctx, to, os.OpenFile)
+}
+
+// openStagingFunc creates the staging file. It has the signature of
+// os.OpenFile, so that a test can record the mode that the exclusive create
+// requests, which no later stat can show.
+type openStagingFunc func(name string, flag int, perm os.FileMode) (*os.File, error)
+
+func openDownloadTargetWith(ctx context.Context, to string, openStaging openStagingFunc) (*downloadTarget, error) {
 	path := to
 	info, err := os.Stat(to)
 	switch {
@@ -733,9 +742,11 @@ func openDownloadTarget(ctx context.Context, to string) (*downloadTarget, error)
 		// Keep the directory prefix from Split so the OS checks each path
 		// component, including a missing directory before "..".
 		tmp := dir + ".ownsand-" + hex.EncodeToString(b[:]) + ".tmp"
-		// 0666 before the umask gives a new destination the mode that
-		// os.Create would give it.
-		f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+		// A new destination gets 0666 before the umask, the mode that
+		// os.Create would give it. A staging file for an existing file
+		// requests no bit that the file lacks, so that no reader can open
+		// the staging file with more access than the destination grants.
+		f, err := openStaging(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, stagingCreateMode(info))
 		if errors.Is(err, os.ErrExist) {
 			continue
 		}
@@ -743,7 +754,14 @@ func openDownloadTarget(ctx context.Context, to string) (*downloadTarget, error)
 			return nil, err
 		}
 		if info != nil {
-			// Keep the permissions of the file that the download replaces.
+			// Keep the group and the exact permissions of the file that the
+			// download replaces. The creation mode is only an upper bound,
+			// because the umask can mask more bits.
+			if err := preserveDownloadGroup(f, info); err != nil {
+				_ = f.Close()
+				_ = os.Remove(tmp)
+				return nil, err
+			}
 			if err := f.Chmod(info.Mode().Perm()); err != nil {
 				_ = f.Close()
 				_ = os.Remove(tmp)
