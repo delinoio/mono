@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -667,11 +668,20 @@ func TestConcurrentStatusReadsDoNotLoseWrites(t *testing.T) {
 	if err := s.SaveStatus(report{Seq: 0, Padding: padding}); err != nil {
 		t.Fatal(err)
 	}
+	// The reader signals firstRead after its first successful read, and the
+	// writer waits for that signal before it publishes the remaining reports.
+	// Without it, a starved reader could return only the last report and the
+	// test would pass without a read that overlaps the writes. The reader
+	// records whether it saw a report between the first and the last one.
+	const firstReadWait = time.Minute
 	stop := make(chan struct{})
+	firstRead := make(chan struct{})
 	readerErr := make(chan error, 1)
+	var intermediate atomic.Bool
 	go func() {
 		defer close(readerErr)
 		last := 0
+		signaled := false
 		for {
 			select {
 			case <-stop:
@@ -686,17 +696,53 @@ func TestConcurrentStatusReadsDoNotLoseWrites(t *testing.T) {
 				return
 			}
 			last = r.Seq
+			if r.Seq > 0 && r.Seq < 300 {
+				intermediate.Store(true)
+			}
+			if !signaled {
+				signaled = true
+				close(firstRead)
+			}
 		}
 	}()
+	// stopReader ends the reader and returns its error, if any.
+	stopReader := func() error {
+		close(stop)
+		return <-readerErr
+	}
+	deadline := time.NewTimer(firstReadWait)
+	defer deadline.Stop()
+	select {
+	case <-firstRead:
+	case err := <-readerErr:
+		if err == nil {
+			err = errors.New("the reader stopped before its first read")
+		}
+		t.Fatalf("reader failed before its first read: %v", err)
+	case <-deadline.C:
+		// Do not wait for the reader: it may still be inside its long read.
+		close(stop)
+		t.Fatalf("the reader made no successful read within %s", firstReadWait)
+	}
 	for i := 1; i <= 300; i++ {
 		if err := s.SaveStatus(report{Seq: i, Padding: padding}); err != nil {
-			close(stop)
+			stopReader()
 			t.Fatalf("write %d failed: %v", i, err)
 		}
+		select {
+		case err := <-readerErr:
+			if err == nil {
+				err = errors.New("the reader stopped during the writes")
+			}
+			t.Fatalf("reader failed after write %d: %v", i, err)
+		default:
+		}
 	}
-	close(stop)
-	if err := <-readerErr; err != nil {
+	if err := stopReader(); err != nil {
 		t.Fatal(err)
+	}
+	if !intermediate.Load() {
+		t.Fatal("the reader never observed a report between the first and the last one, so no read overlapped the writes")
 	}
 	var last report
 	if err := reader.LoadStatus(&last); err != nil || last.Seq != 300 || last.Padding != padding {
