@@ -56,7 +56,9 @@ func TestBinaryVirtualizationEntitlement(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			env := append(withoutAgentEnv(os.Environ()),
+			// This test boots no guest, but it keeps the same inherited-setting
+			// isolation as the other process fixtures.
+			env := append(withKnownGuestLogLevel(withoutAgentEnv(os.Environ())),
 				"OWNSAND_AGENT_STATE_DIR="+t.TempDir(),
 				"OWNSAND_AGENT_RUNTIME=virtualization",
 				"OWNSAND_AGENT_RELEASE_MANIFEST_URL="+cp.URL+"/manifest.json",

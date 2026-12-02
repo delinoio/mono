@@ -114,7 +114,9 @@ func buildProcessRuntimeBinaries(t *testing.T) string {
 func processRuntimeEnv(stateDir, guestBinary string) []string {
 	// Inherited OWNSAND_AGENT_* variables could fail configuration
 	// validation or replace the enrolled control plane URL.
-	return append(withoutAgentEnv(os.Environ()),
+	// An inherited OWNSAND_GUEST_LOG_LEVEL reaches the guest helper that the
+	// agent starts and can stop it before it listens.
+	return append(withKnownGuestLogLevel(withoutAgentEnv(os.Environ())),
 		"OWNSAND_AGENT_STATE_DIR="+stateDir,
 		"OWNSAND_AGENT_RUNTIME=process",
 		"OWNSAND_AGENT_GUEST_BINARY="+guestBinary,
