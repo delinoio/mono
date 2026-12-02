@@ -670,3 +670,102 @@ describe("transport failures keep their classification through the client redact
     },
   );
 });
+
+describe("a Connect error whose optional cause cannot be read", () => {
+  /** A Connect error whose `cause` accessor throws, like a hostile adapter. */
+  function unreadableCause(code: Code, message: string) {
+    const error = new ConnectError(message, code, { "x-trace": "adapter" });
+    Object.defineProperty(error, "cause", {
+      get() {
+        throw new Error(`cause accessor failed ${KEY}`);
+      },
+    });
+    return error;
+  }
+  const transportOf = (fetch: typeof globalThis.fetch) =>
+    createApiTransport({
+      origin: setup().api.origin,
+      credential: { apiKey: KEY },
+      organizationId: ORG,
+      fetch,
+      logger: undefined,
+      activity: new ActivityRegistry(),
+      now: () => 0,
+    });
+  const getSandbox = (fetch: typeof globalThis.fetch) =>
+    transportOf(fetch)
+      .unary(
+        SandboxService.method.getSandbox,
+        undefined,
+        undefined,
+        undefined,
+        { sandboxId: SANDBOX },
+      )
+      .catch((e: unknown) => e);
+
+  test("keeps the code, the redacted message and the metadata, and drops the cause", async () => {
+    const original = unreadableCause(
+      Code.PermissionDenied,
+      `denied for ${KEY}`,
+    );
+    const error = (await getSandbox(async () => {
+      throw original;
+    })) as ConnectError;
+    expect(error).toBeInstanceOf(ConnectError);
+    // Compared as booleans: the matcher would read the hostile accessor.
+    expect(error === original).toBe(false);
+    expect(error.code).toBe(Code.PermissionDenied);
+    expect(error.rawMessage).toBe("denied for [redacted]");
+    expect(error.metadata.get("x-trace")).toBe("adapter");
+    expect(error.details).toEqual([]);
+    expect(error.cause).toBeUndefined();
+    expect(classifyFailure(error)).toBe(FailureClass.Terminal);
+  });
+
+  test("rebuilds the error even when the message needs no redaction", () => {
+    const original = unreadableCause(Code.PermissionDenied, "denied");
+    const redacted = redactError(original, [KEY]) as ConnectError;
+    expect(redacted === original).toBe(false);
+    expect(redacted.code).toBe(Code.PermissionDenied);
+    expect(redacted.rawMessage).toBe("denied");
+    expect(redacted.cause).toBeUndefined();
+  });
+
+  test("rebuilds a plain error with an unreadable cause as an OwnSandError", () => {
+    const original = new Error("plain failure");
+    Object.defineProperty(original, "cause", {
+      get() {
+        throw new Error("nope");
+      },
+    });
+    const redacted = redactError(original, [KEY]);
+    expect(redacted === original).toBe(false);
+    expect(redacted).toBeInstanceOf(OwnSandError);
+    expect((redacted as Error).message).toBe("plain failure");
+  });
+
+  test("a readable cause still keeps its transport classification", async () => {
+    const original = new ConnectError(
+      `transport ${KEY}`,
+      Code.Unknown,
+      undefined,
+      undefined,
+      new Error(`adapter ${KEY}`),
+    );
+    const error = (await getSandbox(async () => {
+      throw original;
+    })) as ConnectError;
+    expect(error.rawMessage).toBe("transport [redacted]");
+    expect((error.cause as Error).message).toBe("transport failure");
+    expect(classifyFailure(error)).toBe(FailureClass.Interruption);
+  });
+
+  test("a non-Connect failure is still wrapped as a redacted interruption", async () => {
+    const error = (await getSandbox(async () => {
+      throw new Error(`plain ${KEY}`);
+    })) as ConnectError;
+    expect(error).toBeInstanceOf(ConnectError);
+    expect(error.message).toContain("[redacted]");
+    expect(classifyFailure(error)).toBe(FailureClass.Interruption);
+  });
+});

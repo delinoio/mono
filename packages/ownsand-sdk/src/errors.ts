@@ -292,6 +292,19 @@ function replacementCause(
 }
 
 /**
+ * Reads the optional `cause` of an error. An adapter can define `cause` as an
+ * accessor that throws; that read must not replace the original failure, so a
+ * throw marks the cause as unreadable instead of propagating.
+ */
+function readCause(error: Error): { cause: unknown; readable: boolean } {
+  try {
+    return { cause: error.cause, readable: true };
+  } catch {
+    return { cause: undefined, readable: false };
+  }
+}
+
+/**
  * With a redaction secret, replaces every occurrence in the error message
  * and discards the original cause even if the message is clean. A rebuilt
  * Connect error keeps its code, metadata, details and failure classification
@@ -316,10 +329,13 @@ export function redactError(
     }
     return out;
   };
-  const cause = error.cause;
+  const { cause, readable } = readCause(error);
   if (error instanceof ConnectError) {
     const raw = redact(error.rawMessage);
-    if (!changed && cause === undefined) {
+    // An unreadable cause is deliberately dropped (the rebuilt error carries
+    // no accessor), so classification stays code-based. The original error is
+    // returned only when its cause was readable and absent.
+    if (!changed && readable && cause === undefined) {
       return error;
     }
     const copy = new ConnectError(
@@ -333,7 +349,7 @@ export function redactError(
     return copy;
   }
   const message = redact(error.message);
-  if (!changed && cause === undefined) {
+  if (!changed && readable && cause === undefined) {
     return error;
   }
   // A credential error stays a credential error, so that redaction never
