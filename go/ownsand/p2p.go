@@ -29,6 +29,19 @@ type p2pConfig struct {
 	// setupDone lets tests close the handle or end the caller context after
 	// a session setup ends and before the handle can install the session.
 	setupDone func()
+	// now replaces time.Now for the setup deadline check. Tests advance it
+	// past the setup window to model a timer callback that has not run yet.
+	now func() time.Time
+}
+
+// clock returns the current time, using the test override when set. The
+// default time.Now carries a monotonic reading, so the elapsed time is immune
+// to wall clock changes.
+func (p *p2pConfig) clock() time.Time {
+	if p.now != nil {
+		return p.now()
+	}
+	return time.Now()
 }
 
 // errSessionEnded reports a session end frame: the agent ended the session
@@ -150,6 +163,7 @@ var errSetupTimeout = errors.New("peer-to-peer session setup did not finish with
 // local credential failure keeps its cause. When ctx ends first, the router
 // returns ctx.Err() without recovery.
 func openP2PSession(ctx context.Context, c *Client, org, sandboxID string) (*p2pSession, error) {
+	start := c.p2p.clock()
 	sctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	timer := time.AfterFunc(c.timing.p2pOpenTimeout, func() { cancel(errSetupTimeout) })
@@ -275,6 +289,13 @@ func openP2PSession(ctx context.Context, c *Client, org, sandboxID string) (*p2p
 	case <-openSignal:
 		// The open signal and setup cancellation can both be ready.
 		if sctx.Err() == nil {
+			// The timer callback can run late. A channel that opened after
+			// the setup window is a setup timeout even when the callback has
+			// not canceled sctx yet. A caller cancellation is checked first.
+			if ctx.Err() == nil && c.p2p.clock().Sub(start) >= c.timing.p2pOpenTimeout {
+				closePC()
+				return nil, &errP2POpen{cause: errSetupTimeout}
+			}
 			return s, nil
 		}
 	case <-s.done:
