@@ -99,6 +99,7 @@
   "createAccount.submit": "作成",
   "createAccount.name": "名前",
   "createAccount.namePlaceholder": "例：Acme Robotics",
+  "createAccount.unconfirmed": "請求アカウントが作成されたことを確認できませんでした。請求アカウントの一覧を更新しています。再試行する前に一覧をご確認ください。",
   "billingAccount.loading": "請求先アカウントを読み込み中",
   "billingAccount.yourRole": "あなたのロール：{role}",
   "billingAccount.sections": "請求先アカウントのセクション",

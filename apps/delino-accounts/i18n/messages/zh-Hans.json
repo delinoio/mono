@@ -99,6 +99,7 @@
   "createAccount.submit": "创建",
   "createAccount.name": "名称",
   "createAccount.namePlaceholder": "例如：Acme Robotics",
+  "createAccount.unconfirmed": "无法确认账单账户是否已创建。账单账户列表正在刷新。重试之前，请先查看列表。",
   "billingAccount.loading": "正在加载账单账户",
   "billingAccount.yourRole": "你的角色：{role}",
   "billingAccount.sections": "账单账户栏目",
