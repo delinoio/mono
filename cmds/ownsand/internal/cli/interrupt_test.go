@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -475,5 +477,160 @@ func TestCtxReaderDoesNotWriteToTheCallerBufferAfterCancellation(t *testing.T) {
 	}
 	if string(buf) != sentinel {
 		t.Fatalf("the caller buffer contains %q after cancellation, want %q", buf, sentinel)
+	}
+}
+
+// execSignalWriter closes signal when it receives the first write that
+// contains marker, so a test interrupts an exec only after the CLI has
+// written the output that the fixture sent. It fails every write after the
+// first marker write when failAfter is set.
+type execSignalWriter struct {
+	marker    string
+	failAfter error
+	signal    chan struct{}
+
+	mu     sync.Mutex
+	once   sync.Once
+	marked bool
+	buf    bytes.Buffer
+}
+
+func newExecSignalWriter(marker string, failAfter error) *execSignalWriter {
+	return &execSignalWriter{marker: marker, failAfter: failAfter, signal: make(chan struct{})}
+}
+
+func (w *execSignalWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.marked && w.failAfter != nil {
+		return 0, w.failAfter
+	}
+	n, err := w.buf.Write(p)
+	if strings.Contains(string(p), w.marker) {
+		w.marked = true
+		w.once.Do(func() { close(w.signal) })
+	}
+	return n, err
+}
+
+func (w *execSignalWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
+}
+
+// runExecInterrupted runs a stalling exec, cancels the context once the CLI
+// wrote the marker to standard output and returns the result.
+func runExecInterrupted(t *testing.T, r *runner, stdout *execSignalWriter, args ...string) result {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	var errb bytes.Buffer
+	done := make(chan int, 1)
+	go func() {
+		done <- Run(ctx, Env{
+			Args:   args,
+			Stdin:  strings.NewReader(""),
+			Stdout: stdout,
+			Stderr: &errb,
+			LookupEnv: func(k string) (string, bool) {
+				v, ok := r.env[k]
+				return v, ok
+			},
+		})
+	}()
+	select {
+	case <-stdout.signal:
+	case code := <-done:
+		t.Fatalf("the command ended with %d before it wrote the output: stdout %q, stderr %q", code, stdout.String(), errb.String())
+	case <-time.After(20 * time.Second):
+		t.Fatal("the command did not write the output")
+	}
+	cancel()
+	select {
+	case code := <-done:
+		return result{code: code, stdout: stdout.String(), stderr: errb.String()}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the command did not end after the cancellation")
+	}
+	return result{}
+}
+
+const execInterruptDiagnostic = "error: interrupted; the command keeps running in the sandbox\n"
+
+// TestExecJSONInterruptFlushesHeldBackBytes checks that an interrupt writes
+// the held-back bytes of an incomplete character in JSON mode and leaves the
+// output unchanged when nothing is held back, with --binary and in text mode.
+func TestExecJSONInterruptFlushesHeldBackBytes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		command   string
+		json      bool
+		execFlags []string
+		marker    string
+	}{
+		{name: "held back bytes", command: "stall-partial", json: true, marker: `"data":"a"`},
+		{name: "no held back bytes", command: "stall-complete", json: true, marker: `"data":"ab"`},
+		{name: "binary", command: "stall-partial", json: true, execFlags: []string{"--binary"}, marker: `"data_base64"`},
+		{name: "text", command: "stall-partial", marker: "a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRunner(t)
+			stdout := newExecSignalWriter(tc.marker, nil)
+			args := []string{"--no-color"}
+			if tc.json {
+				args = append(args, "--format", "json")
+			}
+			args = append(args, "sandbox", "exec")
+			args = append(args, tc.execFlags...)
+			args = append(args, r.f.sb, "--", tc.command)
+			res := runExecInterrupted(t, r, stdout, args...)
+			if res.code != ExitInterrupted || res.stderr != execInterruptDiagnostic {
+				t.Fatalf("exit %d, stderr %q; want exit %d, stderr %q", res.code, res.stderr, ExitInterrupted, execInterruptDiagnostic)
+			}
+			var got []string
+			if tc.json {
+				for _, event := range decodeExecJSONEvents(t, res.stdout) {
+					if k, _ := event["event"].(string); k == "stdout" {
+						got = append(got, fmt.Sprintf("%v:%v:%v", event["offset"], event["data"], event["data_base64"]))
+					}
+				}
+			}
+			switch tc.name {
+			case "held back bytes":
+				if want := []string{"0:a:<nil>", "1:�:<nil>"}; !slices.Equal(got, want) {
+					t.Fatalf("stdout events %q, want %q (stdout %q)", got, want, res.stdout)
+				}
+			case "no held back bytes":
+				if want := []string{"0:ab:<nil>"}; !slices.Equal(got, want) {
+					t.Fatalf("stdout events %q, want %q (stdout %q)", got, want, res.stdout)
+				}
+			case "binary":
+				if want := []string{"0:<nil>:YeKC"}; !slices.Equal(got, want) {
+					t.Fatalf("stdout events %q, want %q (stdout %q)", got, want, res.stdout)
+				}
+			case "text":
+				if res.stdout != "a\xe2\x82" {
+					t.Fatalf("stdout %q, want the raw bytes", res.stdout)
+				}
+			}
+		})
+	}
+}
+
+// TestExecJSONInterruptFlushWriteErrorExitsWithError checks that a failed
+// write of the held-back bytes follows the ordinary output error handling.
+func TestExecJSONInterruptFlushWriteErrorExitsWithError(t *testing.T) {
+	t.Parallel()
+	r := newRunner(t)
+	stdout := newExecSignalWriter(`"data":"a"`, errDiskFull)
+	res := runExecInterrupted(t, r, stdout, "--no-color", "--format", "json", "sandbox", "exec", r.f.sb, "--", "stall-partial")
+	if want := "error: " + errDiskFull.Error() + "\n"; res.code != ExitError || res.stderr != want {
+		t.Fatalf("exit %d, stderr %q; want exit %d, stderr %q", res.code, res.stderr, ExitError, want)
+	}
+	if strings.Contains(res.stdout, "�") {
+		t.Fatalf("stdout %q contains the replacement text that the writer rejected", res.stdout)
 	}
 }

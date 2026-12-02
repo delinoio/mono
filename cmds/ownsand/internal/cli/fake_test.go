@@ -297,7 +297,7 @@ const (
 )
 
 // Exec runs scripted commands: command[0] selects the result.
-func (h *fakeRelay) Exec(_ context.Context, r *connect.Request[ownsandv1.ExecRequest], s *connect.ServerStream[ownsandv1.ExecResponse]) error {
+func (h *fakeRelay) Exec(ctx context.Context, r *connect.Request[ownsandv1.ExecRequest], s *connect.ServerStream[ownsandv1.ExecResponse]) error {
 	if r.Header().Get("Ownsand-Relay-Grant-Id") == "" {
 		return connect.NewError(connect.CodeUnavailable, errors.New("no grant"))
 	}
@@ -358,6 +358,11 @@ func (h *fakeRelay) Exec(_ context.Context, r *connect.Request[ownsandv1.ExecReq
 		events = append(events, stdout(0, "\xff"), stderr(0, "\xff"), stdout(1, "\xfez"), stderr(1, "\xfe"),
 			stdout(3, "\xff"), stdout(4, "\xc3"), stdout(8, "\xff"), stderr(2, "\xfds\xc3"),
 			stderr(5, "\xa9"), stdout(9, "\xc3"), stderr(6, "\xc3"), exited(0, false))
+	case "stall-partial":
+		// Stdout ends in the middle of a character and the exec then stalls.
+		events = append(events, stdout(0, "a\xe2\x82"))
+	case "stall-complete":
+		events = append(events, stdout(0, "ab"))
 	case "trunc":
 		events = append(events, stdout(0, "ab"),
 			&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_OutputTruncated{OutputTruncated: &ownsandv1.ExecOutputTruncated{StdoutOffset: 5}}},
@@ -374,6 +379,11 @@ func (h *fakeRelay) Exec(_ context.Context, r *connect.Request[ownsandv1.ExecReq
 		if err := s.Send(ev(e)); err != nil {
 			return err
 		}
+	}
+	if strings.HasPrefix(cmd[0], "stall-") {
+		// Keep the exec running until the client ends the stream.
+		<-ctx.Done()
+		return ctx.Err()
 	}
 	return nil
 }
