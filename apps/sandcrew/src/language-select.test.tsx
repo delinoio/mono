@@ -70,6 +70,50 @@ afterEach(() => {
   localStorage.clear();
 });
 
+describe("push language persistence", () => {
+  test("keeps a newer selection of another tab while a catalog loads", async () => {
+    const persisted: string[] = [];
+    let release: (() => void) | undefined;
+    const { loadInitialLanguage } = createI18n({
+      registry,
+      source,
+      storageKey: STORAGE_KEY,
+      persistEffectiveLanguage: async (lang) => {
+        persisted.push(lang);
+      },
+      load: async () => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return korean;
+      },
+    });
+    // This tab starts with Korean and a slow catalog.
+    localStorage.setItem(STORAGE_KEY, "ko");
+    const starting = loadInitialLanguage(["en-US"]);
+    // Another tab then selects French and stores it.
+    localStorage.setItem(STORAGE_KEY, "fr");
+    release?.();
+    expect((await starting).lang).toBe("ko");
+    expect(persisted).toEqual(["fr"]);
+  });
+
+  test("persists the effective language of a first load", async () => {
+    const persisted: string[] = [];
+    const { loadInitialLanguage } = createI18n({
+      registry,
+      source,
+      storageKey: STORAGE_KEY,
+      persistEffectiveLanguage: async (lang) => {
+        persisted.push(lang);
+      },
+      load: async () => korean,
+    });
+    expect((await loadInitialLanguage(["ko"])).lang).toBe("ko");
+    expect(persisted).toEqual(["ko"]);
+  });
+});
+
 describe("language menu", () => {
   test("lists every registered language by its native label", async () => {
     const { I18nProvider, Page, loadInitialLanguage } = setup();
