@@ -26,6 +26,7 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/netpolicy"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/netstack"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmacl"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -249,11 +250,14 @@ func copyFileWithProgress(ctx context.Context, src, dst string, progress func(*i
 		return err
 	}
 	_ = os.Remove(dst)
-	s, err := windows.UTF16PtrFromString(src)
+	// CopyFileExW calls made directly do not get the extended-length paths
+	// that os uses, so a long state path needs the prefix without Win32
+	// long-path opt-in. Errors still name the original src.
+	s, err := windows.UTF16PtrFromString(store.Win32StatePath(src))
 	if err != nil {
 		return err
 	}
-	d, err := windows.UTF16PtrFromString(dst)
+	d, err := windows.UTF16PtrFromString(store.Win32StatePath(dst))
 	if err != nil {
 		return err
 	}
