@@ -9,6 +9,7 @@
   "common.copyValue": "Copy {label}",
   "common.tryAgain": "Try again",
   "common.showMore": "Show more",
+  "common.startOver": "Start over",
   "common.loading": "Loading",
   "common.nameControlCharacter": "Remove control characters from the name.",
   "errors.generic": "Something went wrong. Try again.",
