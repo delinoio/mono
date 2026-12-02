@@ -157,7 +157,10 @@ function resolveConfig(platformName) {
       const patch = readConfig(value, getProbeDir);
       const linux = patch?.bundle?.linux;
       debFilesCleared ||=
-        linux === null || linux?.deb === null || linux?.deb?.files === null;
+        patch?.bundle === null ||
+        linux === null ||
+        linux?.deb === null ||
+        linux?.deb?.files === null;
       overrides = mergeConfig(overrides, patch, false);
       configIndex = index + 1;
     }
