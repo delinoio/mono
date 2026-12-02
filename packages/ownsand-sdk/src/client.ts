@@ -316,13 +316,11 @@ export class OwnSandClient {
       let result: { response: CreateSandboxResponse } | { error: unknown };
       try {
         const pending = this.sandboxes.createSandbox(request, { signal });
-        // Bound the whole retry, including response decoding, even if a
-        // custom fetch ignores cancellation.
+        // Bound the whole attempt, including response decoding, by the caller
+        // abort and, in a retry, the window, even if a custom fetch ignores
+        // cancellation.
         result = {
-          response: await abortable(
-            pending,
-            budget === undefined ? undefined : signal,
-          ),
+          response: await abortable(pending, signal),
         };
       } catch (error) {
         result = { error };
