@@ -45,6 +45,13 @@ const (
 
 func macOSBuilder() (imageBuilder, error) { return buildMacOS, nil }
 
+// Seams for the two native calls that cannot be interrupted, so tests can
+// hold them. Production code always uses the Virtualization.framework calls.
+var (
+	lookupLatestRestoreImageURL = vz.GetLatestSupportedMacOSRestoreImageURL
+	loadRestoreImageFromPath    = vz.LoadMacOSRestoreImageFromPath
+)
+
 // buildMacOS installs macOS from an Apple restore image into a new disk,
 // installs the guest helper as a launchd daemon, boots the guest once until
 // the helper answers and installs the image.
@@ -71,8 +78,15 @@ func buildAndInstallMacOS(ctx context.Context, dir, build string, opts Options, 
 			return err
 		}
 	}
-	restore, err := vz.LoadMacOSRestoreImageFromPath(ipsw)
+	// Loading a restore image can take a long time and cannot be
+	// interrupted; stop waiting for it when the build ends.
+	restore, err := awaitNativeCall(ctx, func() (*vz.MacOSRestoreImage, error) {
+		return loadRestoreImageFromPath(ipsw)
+	})
 	if err != nil {
+		if ctx.Err() != nil {
+			return err // the build context cause; do not wrap it as a load failure
+		}
 		return fmt.Errorf("imagebuild: load the restore image: %w", err)
 	}
 	req := restore.MostFeaturefulSupportedConfiguration()
@@ -163,8 +177,13 @@ func buildAndInstallMacOS(ctx context.Context, dir, build string, opts Options, 
 // downloadRestoreImage downloads the latest restore image that this Mac
 // supports from Apple.
 func downloadRestoreImage(ctx context.Context, path string, logger *slog.Logger) error {
-	url, err := vz.GetLatestSupportedMacOSRestoreImageURL()
+	// The lookup asks Apple over the network and cannot be interrupted; stop
+	// waiting for it when the build ends.
+	url, err := awaitNativeCall(ctx, lookupLatestRestoreImageURL)
 	if err != nil {
+		if ctx.Err() != nil {
+			return err // the build context cause
+		}
 		return fmt.Errorf("imagebuild: look up the latest restore image: %w", err)
 	}
 	logger.Info("downloading the macOS restore image from Apple")

@@ -170,3 +170,85 @@ func TestMacOSImageFirstBootShutdown(t *testing.T) {
 		})
 	}
 }
+
+// holdRestoreImageSeams replaces the native restore image calls with fixtures
+// that block until release is closed, and restores them after the test.
+func holdRestoreImageSeams(t *testing.T) (started <-chan struct{}, release chan struct{}) {
+	t.Helper()
+	startedCh := make(chan struct{}, 2)
+	release = make(chan struct{})
+	origLookup, origLoad := lookupLatestRestoreImageURL, loadRestoreImageFromPath
+	t.Cleanup(func() {
+		close(release)
+		lookupLatestRestoreImageURL, loadRestoreImageFromPath = origLookup, origLoad
+	})
+	lookupLatestRestoreImageURL = func() (string, error) {
+		startedCh <- struct{}{}
+		<-release
+		return "", errors.New("native lookup failed after release")
+	}
+	loadRestoreImageFromPath = func(string) (*vz.MacOSRestoreImage, error) {
+		startedCh <- struct{}{}
+		<-release
+		return nil, errors.New("native load failed after release")
+	}
+	return startedCh, release
+}
+
+func TestDownloadRestoreImageHonorsCancelDuringLookup(t *testing.T) {
+	//nolint:paralleltest // Not parallel: the test replaces package-level native call seams.
+	started, _ := holdRestoreImageSeams(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	errc := make(chan error, 1)
+	go func() {
+		errc <- downloadRestoreImage(ctx, filepath.Join(t.TempDir(), "restore.ipsw"), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}()
+	<-started
+	cancel()
+	select {
+	case err := <-errc:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v; want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("downloadRestoreImage did not return after cancel during the lookup")
+	}
+}
+
+func TestBuildAndInstallMacOSHonorsCancelDuringRestoreImageLoad(t *testing.T) {
+	//nolint:paralleltest // Not parallel: the test replaces package-level native call seams.
+	started, _ := holdRestoreImageSeams(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	build := t.TempDir()
+	errc := make(chan error, 1)
+	go func() {
+		errc <- buildAndInstallMacOS(ctx, t.TempDir(), build, Options{IPSW: filepath.Join(build, "restore.ipsw")}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}()
+	<-started
+	cancel()
+	select {
+	case err := <-errc:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v; want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("buildAndInstallMacOS did not return after cancel during the restore image load")
+	}
+	// The installer never started, so it created no disk files.
+	if _, err := os.Stat(filepath.Join(build, images.MacOSDisk)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the macOS disk exists after cancel: %v", err)
+	}
+}
+
+func TestBuildAndInstallMacOSPropagatesOrdinaryRestoreImageLoadError(t *testing.T) {
+	//nolint:paralleltest // Not parallel: the test replaces package-level native call seams.
+	orig := loadRestoreImageFromPath
+	t.Cleanup(func() { loadRestoreImageFromPath = orig })
+	want := errors.New("bad restore image")
+	loadRestoreImageFromPath = func(string) (*vz.MacOSRestoreImage, error) { return nil, want }
+	build := t.TempDir()
+	err := buildAndInstallMacOS(t.Context(), t.TempDir(), build, Options{IPSW: filepath.Join(build, "restore.ipsw")}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if !errors.Is(err, want) || errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v; want the load error", err)
+	}
+}
