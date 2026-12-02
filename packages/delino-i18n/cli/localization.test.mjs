@@ -705,6 +705,84 @@ test("Markdown accepts translated inline link titles and protects the destinatio
   );
 });
 
+test("Markdown keeps inline links and images as the same kind of node", () => {
+  const link = "Read [the guide](https://example.test/guide).";
+  validateTranslation(
+    link,
+    "Lire [le guide](https://example.test/guide).",
+    true,
+  );
+  validateTranslation(
+    link,
+    "[Lire le guide](https://example.test/guide).",
+    true,
+  );
+  for (const target of [
+    "Lire le guide](https://example.test/guide).",
+    "Lire ![le guide](https://example.test/guide).",
+    "Lire [le guide(https://example.test/guide).",
+    "Lire le guide.",
+  ]) {
+    assert.throws(
+      () => validateTranslation(link, target, true),
+      /Translation changed protected links\./u,
+      target,
+    );
+  }
+  const image = "See ![the chart](/chart.png).";
+  validateTranslation(image, "Voir ![le graphique](/chart.png).", true);
+  for (const target of [
+    "Voir [le graphique](/chart.png).",
+    "Voir le graphique](/chart.png).",
+  ]) {
+    assert.throws(
+      () => validateTranslation(image, target, true),
+      /Translation changed protected links\./u,
+      target,
+    );
+  }
+  // An image nested in a link label keeps both nodes.
+  const nested = "[![Logo](</logo.png>)](/guide)";
+  validateTranslation(nested, "[![Logotype](</logo.png>)](/guide)", true);
+  for (const target of [
+    "[![Logo](</logo.png>)](/other)",
+    "[![Logo](</other.png>)](/guide)",
+    "![![Logo](</logo.png>)](/guide)",
+    "![Logo](</logo.png>)](/guide)",
+  ]) {
+    assert.throws(
+      () => validateTranslation(nested, target, true),
+      /Translation changed protected links\./u,
+      target,
+    );
+  }
+});
+
+test("Markdown treats an escaped closing bracket before a parenthesis as prose", () => {
+  validateTranslation(
+    "A literal bracket \\](notes) is here.",
+    "Crochet littéral \\](remarques).",
+    true,
+  );
+  validateTranslation(
+    "An escaped \\[ and [the guide](/guide) with a literal \\](x).",
+    "Un \\[ échappé et [le guide](/guide) avec \\](y).",
+    true,
+  );
+  // A bracket in a code span cannot open a link.
+  validateTranslation("`[` and ](/a) text", "`[` et ](/b) texte", true);
+  // An opener-less `](...)` in the target does not match a source link.
+  assert.throws(
+    () =>
+      validateTranslation(
+        "Read [the guide](/guide).",
+        "Lire \\[le guide](/guide).",
+        true,
+      ),
+    /Translation changed protected links\./u,
+  );
+});
+
 test("generation and offline check preserve bare URLs in messages, Markdown and frontmatter", async (t) => {
   const { root } = await project(t);
   const url = "https://example.test/guide?q=1#start";

@@ -182,54 +182,76 @@ function scanReferenceDefinitions(text) {
   return definitions;
 }
 
-function markdownLinkRanges(text) {
-  const links = scanReferenceDefinitions(text).map(
-    ({ start, destinationEnd, angle }) => ({
-      start,
-      end: destinationEnd + (angle ? 1 : 0),
-    }),
-  );
-  let end = 0;
-  for (const match of text.matchAll(/\]\(|<https?:\/\/[^>]+>/gu)) {
-    if (match.index < end) continue;
-    end = match.index + match[0].length;
-    if (match[0] === "](") {
-      const link = scanInlineLinkDestination(text, end);
-      if (!link) continue;
-      end = link.close + 1;
-      // The title is prose that a translation can change.
-      links.push({ start: link.start, end: link.end });
+// Walks the inline syntax once and returns every link node in document order.
+// Both the protected-link comparison and the route localizer use it, so they
+// agree on which brackets form a link. A `]` pairs with the nearest unclosed
+// `[` or `![` opener; an escaped bracket or a `]` without an opener is prose.
+function markdownLinkNodes(text) {
+  const definitions = scanReferenceDefinitions(text);
+  const nodes = definitions.map(({ destinationStart, destinationEnd }) => ({
+    type: "definition",
+    start: destinationStart,
+    end: destinationEnd,
+    destination: text.slice(destinationStart, destinationEnd),
+  }));
+  const tokens = /\\[!-\/:-@[-`{-~]|<https?:\/\/[^>]+>|!?\[|\]/gu;
+  const openers = [];
+  let next = 0;
+  for (let match; (match = tokens.exec(text));) {
+    while (next < definitions.length && definitions[next].end <= match.index)
+      next++;
+    if (definitions[next]?.start <= match.index) {
+      // Definition labels, destinations and titles are not inline syntax.
+      tokens.lastIndex = definitions[next].end;
       continue;
     }
-    links.push({ start: match.index, end });
-  }
-  return links.sort((left, right) => left.start - right.start);
-}
-
-function* inlineDocumentLinks(text) {
-  const tokens = /\\[!\\[\]]|!?\[|\]/gu;
-  const labels = [];
-  for (let match; (match = tokens.exec(text));) {
     const [token] = match;
     if (token === "[" || token === "![") {
-      labels.push(token);
-    } else if (token === "]" && labels.length) {
-      const label = labels.pop();
+      openers.push(token);
+    } else if (token.startsWith("<")) {
+      nodes.push({
+        type: "autolink",
+        start: match.index,
+        end: tokens.lastIndex,
+        destination: token,
+      });
+    } else if (token === "]" && openers.length) {
+      const kind = openers.pop() === "[" ? "link" : "image";
       if (text[tokens.lastIndex] !== "(") continue;
       const link = scanInlineLinkDestination(text, tokens.lastIndex + 1);
       if (!link) continue;
       tokens.lastIndex = link.close + 1;
-      const destination = text.slice(link.start, link.end);
-      if (label === "[" && /^\/(?!\/)/u.test(destination)) {
-        yield { start: link.start, end: link.end, destination };
-      }
+      nodes.push({
+        type: "inline",
+        kind,
+        start: link.start,
+        end: link.end,
+        destination: text.slice(link.start, link.end),
+      });
     }
+  }
+  return nodes.sort((left, right) => left.start - right.start);
+}
+
+// Spans of link destinations and autolinks. Titles and labels stay prose.
+function markdownLinkRanges(text) {
+  return markdownLinkNodes(text).map(({ start, end }) => ({ start, end }));
+}
+
+function* inlineDocumentLinks(text) {
+  for (const { type, kind, start, end, destination } of markdownLinkNodes(
+    text,
+  )) {
+    if (type === "inline" && kind === "link" && /^\/(?!\/)/u.test(destination))
+      yield { start, end, destination };
   }
 }
 
+// The kind keeps a link from turning into an image, and the opener check
+// keeps a translation from dropping the opening bracket of a link.
 function protectedMarkdownLinks(text) {
-  return markdownLinkRanges(text)
-    .map(({ start, end }) => text.slice(start, end))
+  return markdownLinkNodes(text)
+    .map(({ type, kind, destination }) => `${kind ?? type}:${destination}`)
     .sort();
 }
 
@@ -350,17 +372,13 @@ export function validateTranslation(source, target, markdown = false) {
     codeValues(translated.body, targetCode, false),
     "code spans",
   );
-  const withoutCodeBlocks = (text, ranges) =>
-    replaceRanges(
-      text,
-      ranges.filter(({ block }) => block),
-      () => "\u0000",
-    );
-  const sourceProse = withoutCodeBlocks(original.body, sourceCode);
-  const targetProse = withoutCodeBlocks(translated.body, targetCode);
+  // Code spans are masked as well, so a literal bracket inside one cannot
+  // pair with a bracket outside it.
+  const withoutCode = (text, ranges) =>
+    replaceRanges(text, ranges, () => "\u0000");
   same(
-    protectedMarkdownLinks(sourceProse),
-    protectedMarkdownLinks(targetProse),
+    protectedMarkdownLinks(withoutCode(original.body, sourceCode)),
+    protectedMarkdownLinks(withoutCode(translated.body, targetCode)),
     "links",
   );
   const bareProse = (text, code) => {
