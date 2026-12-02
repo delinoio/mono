@@ -35,6 +35,7 @@ import {
   readConsoleConfig,
   REQUIRED_API_SCOPE,
 } from "./config.ts";
+import { errorCodeLabel, errorMessageWithCode } from "./format.ts";
 import { diffLines, DiffLineKind, MAX_DIFF_CELLS } from "./diff.ts";
 import { safeHref } from "./markdown.tsx";
 import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
@@ -1150,7 +1151,54 @@ describe("web push", () => {
       userAgent:
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0",
     },
+    {
+      label: "Chrome on iOS",
+      userAgent:
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/120.0.6099.119 Mobile/15E148 Safari/604.1",
+    },
+    {
+      label: "Firefox on iOS",
+      userAgent:
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/120.0 Mobile/15E148 Safari/605.1.15",
+    },
+    {
+      label: "Edge on iOS",
+      userAgent:
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) EdgiOS/120.0.2210.150 Version/17.0 Mobile/15E148 Safari/604.1",
+    },
+    {
+      label: "Safari on iOS",
+      userAgent:
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+    },
   ])("labels the subscription $label", ({ label, userAgent }) => {
     expect(browserLabel(userAgent)).toBe(label);
+  });
+});
+
+describe("error codes", () => {
+  const t = ((key: string) => `<${key}>`) as never;
+
+  test("names the stable Connect code of a ConnectError", () => {
+    expect(errorCodeLabel(new ConnectError("x", Code.Unavailable))).toBe(
+      "unavailable",
+    );
+    expect(errorCodeLabel(new ConnectError("x", Code.PermissionDenied))).toBe(
+      "permission_denied",
+    );
+  });
+
+  test("shows no code for an error that is not a ConnectError", () => {
+    expect(errorCodeLabel(new Error("x"))).toBeUndefined();
+    expect(errorMessageWithCode(new Error("x"), t)).toBe("<errors.generic>");
+  });
+
+  test("appends the code to the message, or stands alone without one", () => {
+    expect(
+      errorMessageWithCode(new ConnectError("x", Code.Unavailable), t),
+    ).toBe("<errors.unavailable> (unavailable)");
+    expect(
+      errorMessageWithCode(new ConnectError("x", Code.Internal), t, ""),
+    ).toBe("(internal)");
   });
 });

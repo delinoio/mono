@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -32,7 +33,9 @@ func devProfileProto(name string, warm int32, priority sandrunv1.Priority) *sand
 }
 
 // useFakeWindowsTemplate allows tests to exercise Windows guest behavior
-// against the fake OwnSand backend.
+// against the fake OwnSand backend. Profile validation rejects a Windows
+// template, so createProfile stores such a profile as a Linux profile and then
+// rewrites the row, like a profile saved before the rejection existed.
 func (w *workWorld) useFakeWindowsTemplate(p *sandrunv1.RunnerProfile) {
 	id := api.NewID()
 	w.fake.SetTemplate(w.osOrg, id, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
@@ -41,11 +44,28 @@ func (w *workWorld) useFakeWindowsTemplate(p *sandrunv1.RunnerProfile) {
 
 func (w *workWorld) createProfile(t *testing.T, p *sandrunv1.RunnerProfile) string {
 	t.Helper()
+	windowsTemplate, windowsPath := "", p.GetWorkspacePath()
+	if p.GetGuestOs() == sandrunv1.GuestOs_GUEST_OS_WINDOWS && p.GetOwnsandTemplateId() != "" {
+		windowsTemplate = p.GetOwnsandTemplateId()
+		p = proto.CloneOf(p)
+		p.GuestOs = sandrunv1.GuestOs_GUEST_OS_LINUX
+		p.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: sandrunv1.GuestOs_GUEST_OS_LINUX}
+		if windowsPath != "" {
+			p.WorkspacePath = "/work"
+		}
+	}
 	resp, err := w.env.User(w.org.Admin).Profile.CreateRunnerProfile(context.Background(), connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: w.org.ID, Profile: p}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return resp.Msg.GetProfile().GetRunnerProfileId()
+	id := resp.Msg.GetProfile().GetRunnerProfileId()
+	if windowsTemplate != "" {
+		if _, err := w.env.DB.Pool.Exec(context.Background(), "UPDATE runner_profiles SET guest_os = $2, base_image = NULL, ownsand_template_id = $3, workspace_path = $4 WHERE runner_profile_id = $1",
+			id, int16(sandrunv1.GuestOs_GUEST_OS_WINDOWS), windowsTemplate, windowsPath); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return id
 }
 
 func (w *workWorld) runner(t *testing.T, id string) *sandrunv1.Runner {

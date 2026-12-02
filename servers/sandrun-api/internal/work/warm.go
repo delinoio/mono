@@ -18,6 +18,11 @@ const (
 
 var errWarmDeferred = errors.New("warm runner creation deferred")
 
+// errWarmDemand reports that a QUEUED request became uncovered after the
+// dispatcher pass read the queue. Warm slots are organization capacity, so
+// the request goes first.
+var errWarmDemand = errors.New("warm runner creation yields to queued demand")
+
 type warmRetry struct {
 	failures   int16
 	rejections int16
@@ -50,7 +55,24 @@ func lockWarmOutcomeProfile(ctx context.Context, tx pgx.Tx, r *Runner) error {
 	return err
 }
 
+// allowWarmCreate runs after LockOrganizationShare. The pass read its queue
+// before that lock, so a request queued or released since then must be
+// dispatched first: re-read the queue and the open runners in this
+// transaction and yield to any uncovered request of any profile.
 func (e *Engine) allowWarmCreate(ctx context.Context, tx pgx.Tx, r *Runner) error {
+	queued, err := e.queueFrom(ctx, tx, r.OrganizationID)
+	if err != nil {
+		return err
+	}
+	if len(queued) > 0 {
+		runners, err := e.openRunnersFrom(ctx, tx, r.OrganizationID)
+		if err != nil {
+			return err
+		}
+		if len(e.uncovered(queued, runners)) > 0 {
+			return errWarmDemand
+		}
+	}
 	retry, err := lockWarmRetry(ctx, tx, r)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errWarmDeferred

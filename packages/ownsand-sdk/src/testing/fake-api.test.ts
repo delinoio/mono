@@ -612,6 +612,39 @@ describe("FakeApi stream scripts", () => {
     expect(cleanups).toBe(1);
   });
 
+  test("aborts the handler's CallContext.signal when only the reader cancels", async () => {
+    const h = setup();
+    let entered = false;
+    let observed: AbortSignal | undefined;
+    let cleanups = 0;
+    h.api.stream(RelayService, "Exec", async function* (_request, call) {
+      observed = call.signal;
+      try {
+        entered = true;
+        await new Promise<void>((resolve) => {
+          call.signal.addEventListener("abort", () => resolve(), {
+            once: true,
+          });
+        });
+        yield execMsg(ev.accepted());
+      } finally {
+        cleanups++;
+      }
+    });
+    const { controller, reader } = await open(h);
+    const pending = reader.read();
+    await h.clock.settle();
+    expect(entered).toBe(true);
+    expect(observed?.aborted).toBe(false);
+
+    await reader.cancel();
+
+    await expect(pending).resolves.toEqual({ done: true, value: undefined });
+    expect(observed?.aborted).toBe(true);
+    expect(controller.signal.aborted).toBe(false);
+    expect(cleanups).toBe(1);
+  });
+
   test("removes a Trickle delay when only the reader cancels", async () => {
     const h = setup();
     let advancedScript = false;

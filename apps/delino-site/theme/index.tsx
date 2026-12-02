@@ -4,8 +4,14 @@
 import "./index.css";
 import "./nav-focus.css";
 import { forwardRef, type ComponentProps } from "react";
-import { useLang, usePage } from "@rspress/core/runtime";
 import {
+  useFrontmatter,
+  useI18n,
+  useLang,
+  usePage,
+} from "@rspress/core/runtime";
+import {
+  HomeLayout as BaseHomeLayout,
   Link as BaseLink,
   LlmsHint as BaseLlmsHint,
 } from "@rspress/core/theme-original";
@@ -21,6 +27,65 @@ export { SwitchAppearance } from "./switch-appearance";
 export function LlmsHint() {
   const { page } = usePage();
   return page?.pageType === "404" ? null : <BaseLlmsHint />;
+}
+
+// Workaround: the Rspress 2.1.3 default `HomeLayout` renders the Markdown of a
+// home page (`index.md` and its entry in `llms-full.txt`) with the fixed
+// English heading `## Features` above the feature cards and reads no theme
+// text. This override renders the same Markdown with the translated
+// `featuresHeading` theme text; `rspress.config.ts` fills it from the
+// `home.featuresHeading` catalog entry of the page language. The HTML layout
+// stays the default one and shows no such heading.
+// Scope: delino-site only. Keep the line structure of the default renderer.
+// Remove when the pinned `@rspress/core` localizes this heading.
+function HomeLayoutMarkdown() {
+  const { frontmatter } = useFrontmatter();
+  const t = useI18n<{ featuresHeading: string }>();
+  const hero = frontmatter?.hero;
+  const features = frontmatter?.features;
+  const lines: string[] = [];
+  if (hero) {
+    if (hero.name) {
+      lines.push(`# ${hero.name}`, "");
+    }
+    if (hero.text) {
+      lines.push(hero.text, "");
+    }
+    if (hero.tagline) {
+      lines.push(`> ${hero.tagline}`, "");
+    }
+    if (hero.actions && hero.actions.length > 0) {
+      lines.push(
+        hero.actions
+          .map(
+            (action: { text: string; link: string }) =>
+              `[${action.text}](${action.link})`,
+          )
+          .join(" | "),
+        "",
+      );
+    }
+  }
+  if (features && features.length > 0) {
+    lines.push(`## ${t("featuresHeading")}`, "");
+    for (const feature of features) {
+      const icon = feature.icon ? `${feature.icon} ` : "";
+      const title = feature.link
+        ? `[${icon}**${feature.title}**](${feature.link})`
+        : `${icon}**${feature.title}**`;
+      lines.push(`- ${title}: ${feature.details}`);
+    }
+    lines.push("");
+  }
+  return <>{lines.join("\n")}</>;
+}
+
+export function HomeLayout(props: ComponentProps<typeof BaseHomeLayout>) {
+  return import.meta.env.SSG_MD ? (
+    <HomeLayoutMarkdown />
+  ) : (
+    <BaseHomeLayout {...props} />
+  );
 }
 
 // Workaround: the marketing site has no documentation search (docs.delino.io

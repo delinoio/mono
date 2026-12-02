@@ -78,12 +78,7 @@ func holdKey(t *testing.T, env *testenv.Env, key int) (release func()) {
 	t.Helper()
 	lockCtx, cancel := context.WithTimeout(t.Context(), usageFixtureTimeout)
 	defer cancel()
-	tx, err := env.DB.Pool.Begin(lockCtx)
-	if err != nil {
-		t.Fatalf("begin advisory lock holder: %v", err)
-	}
-	// Cleanup has its own deadline and runs before the test server closes.
-	t.Cleanup(func() { rollbackLockHolder(t, tx) })
+	tx := beginDedicatedHolder(t, env)
 	if _, err := tx.Exec(lockCtx, `SELECT pg_advisory_xact_lock($1)`, key); err != nil {
 		t.Fatalf("take advisory lock %d: %v", key, err)
 	}
@@ -201,8 +196,9 @@ func TestReportUsageWaitsForConcurrentFirstLink(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
 	useRepeatableReadDefault(t, env)
-	// The holder, the paused link, and the waiting report each need a pooled connection.
-	const requiredMaxConns = 3
+	// The holder uses its own connection, so only the paused link and the
+	// waiting report need pooled connections.
+	const requiredMaxConns = 2
 	if maxConns := env.DB.Pool.Config().MaxConns; maxConns < requiredMaxConns {
 		t.Fatalf("fixture pool_max_conns=%d, need at least %d pooled connections", maxConns, requiredMaxConns)
 	}

@@ -333,6 +333,13 @@ describe("roles", () => {
 });
 
 describe("runner profile form", () => {
+  const windowsTemplateId = "0193a000-0000-7000-8000-0000000000ca";
+  /** The API rejects a Windows base image, so a Windows form needs a template. */
+  const sourceOf = (guestOs: GuestOs) =>
+    guestOs === GuestOs.WINDOWS
+      ? { sourceKind: SourceKind.Template, templateId: windowsTemplateId }
+      : {};
+
   test.each([
     ["", null],
     ["0.000", 0],
@@ -574,6 +581,7 @@ describe("runner profile form", () => {
       name: "win-dev",
       workloadKind: WorkloadKind.DEV_SESSION,
       guestOs: GuestOs.WINDOWS,
+      ...sourceOf(GuestOs.WINDOWS),
     };
     expect(profileErrors(values, undefined).workspacePath).toContain(
       "workspace path",
@@ -620,6 +628,7 @@ describe("runner profile form", () => {
         name: "dev-session",
         workloadKind: WorkloadKind.DEV_SESSION,
         guestOs,
+        ...sourceOf(guestOs),
       };
       for (const workspacePath of paths) {
         expect(profileErrors({ ...form, workspacePath }, undefined)).toEqual({
@@ -668,6 +677,7 @@ describe("runner profile form", () => {
         name: "dev-session",
         workloadKind: WorkloadKind.DEV_SESSION,
         guestOs,
+        ...sourceOf(guestOs),
         workspacePath,
       };
       expect(profileErrors(form, undefined)).toEqual({});
@@ -726,6 +736,7 @@ describe("runner profile form", () => {
         name: "dev-session",
         workloadKind: WorkloadKind.DEV_SESSION,
         guestOs,
+        ...sourceOf(guestOs),
         workspacePath,
       };
       expect(profileErrors(form, undefined)).toEqual({});
@@ -767,6 +778,44 @@ describe("runner profile form", () => {
     },
   );
 
+  test("rejects a Windows base image and keeps the supported sources", () => {
+    const form = { ...emptyProfileForm(), name: "windows-build" };
+    const windowsBase = { ...form, guestOs: GuestOs.WINDOWS };
+    expect(profileErrors(windowsBase, undefined)).toEqual({
+      sourceKind: expect.stringContaining(
+        "Windows guest cannot use a base image",
+      ),
+    });
+    for (const guestOs of [GuestOs.LINUX, GuestOs.MACOS]) {
+      expect(profileErrors({ ...form, guestOs }, undefined)).toEqual({});
+    }
+    // Change only the source or only the guest OS to a supported combination.
+    expect(
+      profileErrors(
+        {
+          ...windowsBase,
+          sourceKind: SourceKind.Template,
+          templateId: windowsTemplateId,
+        },
+        undefined,
+      ),
+    ).toEqual({});
+    expect(
+      profileErrors({ ...windowsBase, guestOs: GuestOs.LINUX }, undefined),
+    ).toEqual({});
+    // A template still needs a valid UUID v7.
+    expect(
+      profileErrors(
+        {
+          ...windowsBase,
+          sourceKind: SourceKind.Template,
+          templateId: "not-a-uuid",
+        },
+        undefined,
+      ),
+    ).toEqual({ templateId: expect.any(String) });
+  });
+
   test("checks the name and the agent integration", () => {
     const base = { ...emptyProfileForm(), name: "Bad Name" };
     expect(profileErrors(base, undefined).name).toBeDefined();
@@ -788,6 +837,7 @@ describe("runner profile form", () => {
         agentIntegrationId: "i1",
         maxQueueWaitMinutes: 5,
         guestOs,
+        ...sourceOf(guestOs),
       };
       expect(profileErrors(codex, AgentVendor.OPENAI_CODEX)).toEqual({
         guestOs: expect.stringContaining("has not verified a guest OS"),

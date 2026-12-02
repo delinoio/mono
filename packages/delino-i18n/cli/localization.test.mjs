@@ -604,6 +604,256 @@ test("Markdown protects full inline destinations, definitions and autolinks", ()
   }
 });
 
+function assertLinksProtected(source, target, changed) {
+  validateTranslation(source, target, true);
+  assert.throws(
+    () => validateTranslation(source, changed, true),
+    /Translation changed protected links\./u,
+    changed,
+  );
+}
+
+test("Markdown protects reference definitions indented by up to three spaces", () => {
+  for (const indent of ["", " ", "  ", "   "]) {
+    assertLinksProtected(
+      `[Guide][ref]\n\n${indent}[ref]: /guide/original.md\n`,
+      `[Translated][ref]\n\n${indent}[ref]: /guide/original.md\n`,
+      `[Guide][ref]\n\n${indent}[ref]: /guide/changed.md\n`,
+    );
+  }
+  // Four spaces start an indented code block, which has its own protection.
+  const code = "[Guide][ref]\n\n    [ref]: /guide/original.md\n";
+  assert.throws(
+    () => validateTranslation(code, code.replace("original", "changed"), true),
+    /Translation changed protected code blocks\./u,
+  );
+  const fenced = "```md\n[ref]: /guide/original.md\n```\n";
+  assert.throws(
+    () =>
+      validateTranslation(fenced, fenced.replace("original", "changed"), true),
+    /Translation changed protected code blocks\./u,
+  );
+});
+
+test("Markdown protects the whole angle-bracket reference destination", () => {
+  const source = '[Guide][ref]\n\n[ref]: </guide/name one> "Guide title"\n';
+  validateTranslation(
+    source,
+    source.replace("[Guide]", "[Translated]").replace("Guide title", "Titre"),
+    true,
+  );
+  for (const [from, to] of [
+    ["name one", "name two"],
+    ["/guide/", "/other/"],
+    ["one>", "one two>"],
+    ["name", "different"],
+  ]) {
+    assert.throws(
+      () => validateTranslation(source, source.replace(from, to), true),
+      /Translation changed protected links\./u,
+      to,
+    );
+  }
+  const inline = "[Guide](</guide/name one>)";
+  assertLinksProtected(
+    inline,
+    "[Translated](</guide/name one>)",
+    inline.replace("one", "two"),
+  );
+});
+
+test("Markdown accepts translated inline link titles and protects the destination", () => {
+  for (const destination of [
+    "/guide",
+    "</guide/name one>",
+    "https://example.test/guide",
+  ]) {
+    const source = `[Guide](${destination} "Read the guide")`;
+    validateTranslation(
+      source,
+      `[Guide](${destination} "Lire le guide")`,
+      true,
+    );
+    validateTranslation(source, `[Guide](${destination})`, true);
+    validateTranslation(
+      source,
+      `[Guide](${destination} 'Lire (le) guide')`,
+      true,
+    );
+    const changed = destination.replace("guide", "other");
+    for (const target of [
+      `[Guide](${changed} "Read the guide")`,
+      `[Guide](${changed} "Lire le guide")`,
+      `[Guide](${changed})`,
+    ]) {
+      assert.throws(
+        () => validateTranslation(source, target, true),
+        /Translation changed protected links\./u,
+        target,
+      );
+    }
+  }
+  // A title without a destination change is prose, so bare URLs in it stay checked.
+  assert.throws(
+    () =>
+      validateTranslation(
+        '[Guide](/guide "See https://example.test/a")',
+        '[Guide](/guide "Voir https://example.test/b")',
+        true,
+      ),
+    /Translation changed protected bare URLs\./u,
+  );
+});
+
+test("Markdown keeps inline links and images as the same kind of node", () => {
+  const link = "Read [the guide](https://example.test/guide).";
+  validateTranslation(
+    link,
+    "Lire [le guide](https://example.test/guide).",
+    true,
+  );
+  validateTranslation(
+    link,
+    "[Lire le guide](https://example.test/guide).",
+    true,
+  );
+  for (const target of [
+    "Lire le guide](https://example.test/guide).",
+    "Lire ![le guide](https://example.test/guide).",
+    "Lire [le guide(https://example.test/guide).",
+    "Lire le guide.",
+  ]) {
+    assert.throws(
+      () => validateTranslation(link, target, true),
+      /Translation changed protected links\./u,
+      target,
+    );
+  }
+  const image = "See ![the chart](/chart.png).";
+  validateTranslation(image, "Voir ![le graphique](/chart.png).", true);
+  for (const target of [
+    "Voir [le graphique](/chart.png).",
+    "Voir le graphique](/chart.png).",
+  ]) {
+    assert.throws(
+      () => validateTranslation(image, target, true),
+      /Translation changed protected links\./u,
+      target,
+    );
+  }
+  // An image nested in a link label keeps both nodes.
+  const nested = "[![Logo](</logo.png>)](/guide)";
+  validateTranslation(nested, "[![Logotype](</logo.png>)](/guide)", true);
+  for (const target of [
+    "[![Logo](</logo.png>)](/other)",
+    "[![Logo](</other.png>)](/guide)",
+    "![![Logo](</logo.png>)](/guide)",
+    "![Logo](</logo.png>)](/guide)",
+  ]) {
+    assert.throws(
+      () => validateTranslation(nested, target, true),
+      /Translation changed protected links\./u,
+      target,
+    );
+  }
+});
+
+test("Markdown treats an escaped closing bracket before a parenthesis as prose", () => {
+  validateTranslation(
+    "A literal bracket \\](notes) is here.",
+    "Crochet littéral \\](remarques).",
+    true,
+  );
+  validateTranslation(
+    "An escaped \\[ and [the guide](/guide) with a literal \\](x).",
+    "Un \\[ échappé et [le guide](/guide) avec \\](y).",
+    true,
+  );
+  // A bracket in a code span cannot open a link.
+  validateTranslation("`[` and ](/a) text", "`[` et ](/b) texte", true);
+  // An opener-less `](...)` in the target does not match a source link.
+  assert.throws(
+    () =>
+      validateTranslation(
+        "Read [the guide](/guide).",
+        "Lire \\[le guide](/guide).",
+        true,
+      ),
+    /Translation changed protected links\./u,
+  );
+});
+
+test("Markdown validates the destination that each reference link resolves to", () => {
+  const definitions = "\n\n[guide]: /guide\n[other]: /other\n";
+  const rejected = (source, target) =>
+    assert.throws(
+      () => validateTranslation(source, target, true),
+      /Translation changed protected links\./u,
+      target,
+    );
+  // A display label can change in every reference form.
+  for (const [source, target] of [
+    ["[guide][guide]", "[manuel][guide]"],
+    ["[guide][Guide]", "[manuel][  GUIDE ]"],
+    ["[guide][]", "[guide][]"],
+    ["[guide][guide]", "[guide]"],
+    ["[guide]", "[guide]"],
+    ["![guide][guide]", "![manuel][guide]"],
+    ["[Read the guide][guide] then [other]", "[Lire][guide] puis [other]"],
+  ])
+    validateTranslation(source + definitions, target + definitions, true);
+  // A reference that stops resolving or resolves elsewhere is rejected.
+  for (const [source, target] of [
+    ["[guide][guide]", "[guide][manuel]"],
+    ["[guide][guide]", "[guide][other]"],
+    ["[guide][guide]", "guide"],
+    ["[guide][guide]", "![guide][guide]"],
+    ["[guide][guide]", "[guide](/other)"],
+    ["[guide]", "[manuel]"],
+    ["[guide][]", "[manuel][]"],
+    ["[a][guide] [b][other]", "[a][other] [b][guide]"],
+  ])
+    rejected(source + definitions, target + definitions);
+  // Renaming a label in the definition and in each use keeps the target.
+  validateTranslation(
+    "[guide][guide]\n\n[guide]: /guide\n",
+    "[manuel][manuel]\n\n[manuel]: /guide\n",
+    true,
+  );
+  rejected(
+    "[guide][guide]\n\n[guide]: /guide\n",
+    "[guide][guide]\n\n[manuel]: /guide\n",
+  );
+  rejected(
+    "[guide][guide]\n\n[guide]: /guide\n",
+    "[guide][guide]\n\n[guide]: /other\n",
+  );
+  // Brackets without a definition are plain text on both sides.
+  validateTranslation(
+    "Use [x] or [a][b] and [c][].\n",
+    "Utiliser [y] ou [d][e] et [f][].\n",
+    true,
+  );
+  validateTranslation(
+    "- [ ] todo\n- [x] done\n",
+    "- [ ] à faire\n- [x] fait\n",
+    true,
+  );
+  // Definitions in code are not definitions.
+  validateTranslation(
+    "[guide]\n\n```md\n[guide]: /guide\n```\n",
+    "[manuel]\n\n```md\n[guide]: /guide\n```\n",
+    true,
+  );
+  // A first label that does not resolve leaves a later reference intact.
+  validateTranslation(
+    "[a][b][guide]" + definitions,
+    "[c][d][guide]" + definitions,
+    true,
+  );
+  rejected("[a][b][guide]" + definitions, "[c][d][other]" + definitions);
+});
+
 test("generation and offline check preserve bare URLs in messages, Markdown and frontmatter", async (t) => {
   const { root } = await project(t);
   const url = "https://example.test/guide?q=1#start";
@@ -689,6 +939,66 @@ test("generation and offline check preserve bare URLs in messages, Markdown and 
       assert.equal(failed.status, 1, failed.stdout);
       assert.match(failed.stderr, /Translation changed protected bare URLs/u);
     }
+  }
+});
+
+test("generation and offline check apply the same protected link rules", async (t) => {
+  const { root } = await project(t);
+  const sourcePage = join(root, "docs/en/guide.md");
+  const targetPage = join(root, "docs/ko/guide.md");
+  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+  const check = () =>
+    spawnSync(process.execPath, [cli, "check"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+  const page = (inline, reference, definition) =>
+    ["# Guide", "", inline, "", reference, "", definition, ""].join("\n");
+  const source = page(
+    '[Guide](/guide/ "Read the guide")',
+    "[Docs][docs]",
+    "   [docs]: <https://example.test/docs page> 'Docs'",
+  );
+  const translated = page(
+    '[안내](/guide/ "안내 읽기")',
+    "[문서][docs]",
+    "   [docs]: <https://example.test/docs page> '문서'",
+  );
+  const invalid = [
+    translated.replace("[안내]", "안내"),
+    translated.replace("[안내]", "![안내]"),
+    translated.replace("[문서][docs]", "[문서][missing]"),
+    translated.replace("[문서][docs]", "[문서]"),
+    translated.replace("docs page", "docs other"),
+    translated.replace("/guide/", "/other/"),
+  ];
+  await mkdir(join(root, "docs/en"), { recursive: true });
+  await writeFile(sourcePage, source);
+  const translate = (output) => async (_locale, input) =>
+    "docs/guide.md" in input || !("messages/greeting" in input)
+      ? { "docs/guide.md": output }
+      : { "messages/greeting": "Translated {name}" };
+  for (const output of invalid) {
+    await assert.rejects(
+      generate(await loadProject(root), translate(output)),
+      /Translation changed protected links\./u,
+      output,
+    );
+    await assert.rejects(stat(targetPage), { code: "ENOENT" });
+  }
+  assert.equal(
+    await generate(await loadProject(root), translate(translated)),
+    1,
+  );
+  const expected = translated.replace("](/guide/", "](/ko/guide/");
+  assert.equal(await readFile(targetPage, "utf8"), expected);
+  const current = check();
+  assert.equal(current.status, 0, current.stderr);
+  for (const output of invalid) {
+    await writeFile(targetPage, output.replace("](/guide/", "](/ko/guide/"));
+    const failed = check();
+    assert.equal(failed.status, 1, output);
+    assert.match(failed.stderr, /Translation changed protected links/u, output);
   }
 });
 

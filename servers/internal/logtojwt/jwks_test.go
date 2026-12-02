@@ -299,31 +299,62 @@ func TestRefreshIntervalStartsAtLoadCompletion(t *testing.T) {
 
 func TestHungEndpointBlocksOnlyUncachedKeys(t *testing.T) {
 	t.Parallel()
-	key := newEdKey(t, "key")
-	other := newEdKey(t, "other")
-	f := newCacheFixture(t, key.Public())
-	v := NewValidator(f.config)
-	v.fetchTimeout = 300 * time.Millisecond
-	cached := signToken(t, jose.EdDSA, key, "at+jwt", testClaims(f.now))
-	uncached := signToken(t, jose.EdDSA, other, "at+jwt", testClaims(f.now))
-	validateOK(t, v, t.Context(), cached)
+	// Both cases hold the refresh for an uncached key. The independence case
+	// uses the production fetch timeout so the deadline cannot fire while it
+	// asserts that cached validation still completes; the deadline case uses a
+	// short timeout and asserts only the timeout outcome.
+	t.Run("cached validation completes while the refresh is held", func(t *testing.T) {
+		t.Parallel()
+		key := newEdKey(t, "key")
+		other := newEdKey(t, "other")
+		f := newCacheFixture(t, key.Public())
+		v := NewValidator(f.config)
+		cached := signToken(t, jose.EdDSA, key, "at+jwt", testClaims(f.now))
+		uncached := signToken(t, jose.EdDSA, other, "at+jwt", testClaims(f.now))
+		validateOK(t, v, t.Context(), cached)
 
-	f.advance(minRefresh)
-	gate := f.park(t, other.Public())
-	result := validateAsync(v, t.Context(), uncached)
-	if err := waitForJWKSStart(gate.started, result, jwksStartTimeout); err != nil {
-		t.Fatal(err)
-	}
-	// The request is still blocked when the cached validation completes.
-	validateOK(t, v, t.Context(), cached)
-	select {
-	case err := <-result:
-		t.Fatalf("uncached validation finished before the timeout: %v", err)
-	default:
-	}
-	assertReason(t, waitFor(t, result), RejectUnknownKey, context.DeadlineExceeded)
-	assertReason(t, waitFor(t, validateAsync(v, t.Context(), uncached)), RejectUnknownKey, errUnknownKeyID)
-	assertRequests(t, f, 2)
+		f.advance(minRefresh)
+		gate := f.park(t, other.Public())
+		result := validateAsync(v, t.Context(), uncached)
+		if err := waitForJWKSStart(gate.started, result, jwksStartTimeout); err != nil {
+			t.Fatal(err)
+		}
+		// The request stays blocked until released, so the uncached result
+		// cannot be pending only because a short deadline has not yet expired.
+		validateOK(t, v, t.Context(), cached)
+		select {
+		case err := <-result:
+			t.Fatalf("uncached validation finished while the refresh was held: %v", err)
+		default:
+		}
+		gate.release()
+		if err := waitFor(t, result); err != nil {
+			t.Fatal(err)
+		}
+		assertRequests(t, f, 2)
+	})
+
+	t.Run("held refresh times out", func(t *testing.T) {
+		t.Parallel()
+		key := newEdKey(t, "key")
+		other := newEdKey(t, "other")
+		f := newCacheFixture(t, key.Public())
+		v := NewValidator(f.config)
+		v.fetchTimeout = 300 * time.Millisecond
+		cached := signToken(t, jose.EdDSA, key, "at+jwt", testClaims(f.now))
+		uncached := signToken(t, jose.EdDSA, other, "at+jwt", testClaims(f.now))
+		validateOK(t, v, t.Context(), cached)
+
+		f.advance(minRefresh)
+		gate := f.park(t, other.Public())
+		result := validateAsync(v, t.Context(), uncached)
+		if err := waitForJWKSStart(gate.started, result, jwksStartTimeout); err != nil {
+			t.Fatal(err)
+		}
+		assertReason(t, waitFor(t, result), RejectUnknownKey, context.DeadlineExceeded)
+		assertReason(t, waitFor(t, validateAsync(v, t.Context(), uncached)), RejectUnknownKey, errUnknownKeyID)
+		assertRequests(t, f, 2)
+	})
 }
 
 func TestRefreshRechecksCooldown(t *testing.T) {

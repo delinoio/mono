@@ -393,6 +393,39 @@ test("a skill that the manifest lacks, and one that the lock lacks, are reported
   assert.ok(found.includes(ProblemKind.ManifestMissingSkill));
 });
 
+test("a skill named __proto__ keeps its own manifest entry", (t) => {
+  const f = fixture(t);
+  const lock = JSON.parse(f.read(LockFile));
+  // Assigning `__proto__` changes the prototype; serialize an own key instead.
+  const lockText = JSON.stringify({
+    ...lock,
+    skills: Object.fromEntries([
+      ...Object.entries(lock.skills),
+      ["__proto__", lockEntry({ skillPath: "skills/licensed/SKILL.md" })],
+    ]),
+  });
+  f.write(LockFile, lockText);
+  f.write(`${SkillsDirectory}/__proto__/SKILL.md`, "# Proto\n");
+  f.write(`${SkillsDirectory}/__proto__/LICENSE`, "MIT License\n");
+
+  const manifest = buildManifest(f.root);
+  assert.deepEqual(Object.keys(manifest.skills), [
+    "__proto__",
+    "demo",
+    "licensed",
+  ]);
+  f.write(ManifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
+  const { skills } = JSON.parse(f.read(ManifestFile));
+  assert.ok(Object.hasOwn(skills, "__proto__"));
+  assert.deepEqual(
+    skills.__proto__.lock,
+    lockEntry({ skillPath: "skills/licensed/SKILL.md" }),
+  );
+  assert.equal(skills.__proto__.files["SKILL.md"], hash("sha256", "# Proto\n"));
+  assert.equal(skills.__proto__.files.LICENSE, hash("sha256", "MIT License\n"));
+  assert.deepEqual(verifyImportedSkills(f.root), []);
+});
+
 test("a skill named like an inherited property needs an explicit lock entry", (t) => {
   const f = fixture(t);
   const manifest = JSON.parse(f.read(ManifestFile));

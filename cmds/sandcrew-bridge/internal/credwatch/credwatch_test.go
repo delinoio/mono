@@ -147,8 +147,9 @@ func TestRunChecksAfterNotifications(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.debounce = 10 * time.Millisecond
+	ready := make(chan struct{})
+	w.started = func() { close(ready) }
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	changes := make(chan uint64, 4)
 	done := make(chan struct{})
 	go func() {
@@ -159,19 +160,29 @@ func TestRunChecksAfterNotifications(t *testing.T) {
 			PollingOnly: func(err error) { t.Errorf("no file system notifications: %v", err) },
 		})
 	}()
-	// Notifications start in Run; a write before that is not reported, so
-	// write until the first change arrives.
+	// Join the watcher goroutine on every exit path, including t.Fatal.
+	defer func() {
+		cancel()
+		<-done
+	}()
 	deadline := time.After(5 * time.Second)
-	for revision := uint64(0); revision == 0; {
-		if err := os.WriteFile(path, []byte("two"), 0o600); err != nil {
-			t.Fatal(err)
+	// Wait until Run registered the watch and finished its first check, so
+	// the write below can only be found through a notification.
+	select {
+	case <-ready:
+	case <-deadline:
+		t.Fatal("watcher did not finish starting")
+	}
+	if err := os.WriteFile(path, []byte("two"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case revision := <-changes:
+		if revision != 1 {
+			t.Fatalf("revision %d, want 1", revision)
 		}
-		select {
-		case revision = <-changes:
-		case <-time.After(100 * time.Millisecond):
-		case <-deadline:
-			t.Fatal("no change reported after a notification")
-		}
+	case <-deadline:
+		t.Fatal("no change reported after an in-place write")
 	}
 	// A rename over the file is a change too.
 	tmp := filepath.Join(filepath.Dir(path), "auth.json.tmp")
@@ -189,8 +200,6 @@ func TestRunChecksAfterNotifications(t *testing.T) {
 	case <-deadline:
 		t.Fatal("no change reported after a rename")
 	}
-	cancel()
-	<-done
 }
 
 func TestRunSkipsPollsAndDiscardsReadsDuringSettling(t *testing.T) {

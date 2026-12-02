@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { stopProcessGroup } from "./process-group.mjs";
 
 const cli = {
   name: "tauri-cli",
@@ -58,10 +59,47 @@ export function patchCefLinuxDependencies(source) {
   return source.replace(before, after);
 }
 
-async function unpackCrate(workDir, { name, version, sha256 }) {
+// Thrown when SIGINT or SIGTERM stops the Linux CLI preparation. The caller
+// exits with the conventional signal status instead of starting Tauri.
+export class CliBuildCancelled extends Error {
+  constructor(signal) {
+    super(`Tauri CLI preparation canceled by ${signal}`);
+    this.name = "CliBuildCancelled";
+    this.signal = signal;
+  }
+}
+
+// Run a subprocess in its own process group so a wrapper signal reaches Cargo,
+// rustc and their descendants. Terminal Ctrl-C does not reach a detached group.
+function runInGroup(build, command, args) {
+  return new Promise((resolve, reject) => {
+    if (build.signal.aborted) {
+      reject(new CliBuildCancelled("SIGTERM"));
+      return;
+    }
+    const child = spawn(command, args, { stdio: "inherit", detached: true });
+    if (child.pid !== undefined) build.groups.add(child.pid);
+    child.once("error", (error) => {
+      build.groups.delete(child.pid);
+      reject(error);
+    });
+    child.once("close", (code, signal) => {
+      build.groups.delete(child.pid);
+      if (code === 0) resolve();
+      else {
+        reject(
+          new Error(`${command} exited with ${signal ?? `status ${code}`}`),
+        );
+      }
+    });
+  });
+}
+
+async function unpackCrate(build, { name, version, sha256 }) {
+  const { workDir } = build;
   const packageName = `${name}-${version}`;
   const url = `https://static.crates.io/crates/${name}/${packageName}.crate`;
-  const response = await fetch(url);
+  const response = await fetch(url, { signal: build.signal });
   if (!response.ok) {
     throw new Error(
       `Could not download ${packageName}: HTTP ${response.status}`,
@@ -74,7 +112,7 @@ async function unpackCrate(workDir, { name, version, sha256 }) {
 
   const archive = join(workDir, `${packageName}.crate`);
   writeFileSync(archive, bytes);
-  execFileSync("tar", ["-xzf", archive, "-C", workDir], { stdio: "inherit" });
+  await runInGroup(build, "tar", ["-xzf", archive, "-C", workDir]);
   return join(workDir, packageName);
 }
 
@@ -111,61 +149,87 @@ export async function linuxCefCli() {
   const executable = join(cacheDir, "cargo-tauri");
   if (existsSync(executable)) return executable;
 
+  // Own the signals for the whole preparation. The wrapper must stop Cargo and
+  // remove the build directory before it exits, and it must not publish a
+  // partial executable.
+  const abort = new AbortController();
+  const { promise: cancellation, resolve: onSignal } = Promise.withResolvers();
+  const cancel = (signal) => {
+    abort.abort();
+    onSignal({ signal });
+  };
+  process.on("SIGINT", cancel);
+  process.on("SIGTERM", cancel);
   mkdirSync(cacheDir, { recursive: true });
   const workDir = mkdtempSync(join(cacheDir, "build-"));
+  const build = { workDir, signal: abort.signal, groups: new Set() };
+  const building = buildCli(build, host, executable);
+  // The cancellation path awaits the build; avoid an unhandled rejection
+  // while it is still being stopped.
+  building.catch(() => {});
   try {
-    console.error(
-      `Building Tauri CLI ${cli.version} with the Linux CEF backport`,
+    const result = await Promise.race([building, cancellation]);
+    if (typeof result === "string") return result;
+    const { signal } = result;
+    await Promise.all(
+      [...build.groups].map((group) => stopProcessGroup(group, signal)),
     );
-    const cliDir = await unpackCrate(workDir, cli);
-    const bundlerDir = await unpackCrate(workDir, bundler);
-    const runtimePath = join(cliDir, cefDependencyPatch.path);
-    writeFileSync(
-      runtimePath,
-      patchCefLinuxDependencies(readFileSync(runtimePath, "utf8")),
-    );
-    for (const copyList of angleCopyLists) {
-      const sourcePath = join(bundlerDir, copyList);
-      const source = readFileSync(sourcePath, "utf8");
-      if (!source.includes(angleFiles)) {
-        throw new Error(
-          `Could not locate the pinned ANGLE copy list in ${copyList}`,
-        );
-      }
-      writeFileSync(sourcePath, source.replace(angleFiles, ""));
-    }
-
-    // Keep the published lockfile and dependency graph. An empty workspace
-    // isolates the extracted CLI when the cache is inside a Cargo workspace.
-    const cliManifest = join(cliDir, "Cargo.toml");
-    const originalManifest = readFileSync(cliManifest, "utf8");
-    writeFileSync(cliManifest, `${originalManifest}\n[workspace]\n`);
-    const targetDir = join(workDir, "target");
-    execFileSync(
-      "cargo",
-      [
-        "build",
-        "--locked",
-        "--release",
-        "--bin",
-        "cargo-tauri",
-        "--manifest-path",
-        cliManifest,
-        "--target",
-        host,
-        "--target-dir",
-        targetDir,
-        "--config",
-        `paths = [${JSON.stringify(bundlerDir)}]`,
-      ],
-      { stdio: "inherit" },
-    );
-
-    const stagedCli = join(workDir, "cargo-tauri");
-    copyFileSync(join(targetDir, host, "release", "cargo-tauri"), stagedCli);
-    renameSync(stagedCli, executable);
-    return executable;
+    await building.catch(() => {});
+    throw new CliBuildCancelled(signal);
   } finally {
+    process.off("SIGINT", cancel);
+    process.off("SIGTERM", cancel);
     rmSync(workDir, { recursive: true, force: true });
   }
+}
+
+async function buildCli(build, host, executable) {
+  const { workDir } = build;
+  console.error(
+    `Building Tauri CLI ${cli.version} with the Linux CEF backport`,
+  );
+  const cliDir = await unpackCrate(build, cli);
+  const bundlerDir = await unpackCrate(build, bundler);
+  const runtimePath = join(cliDir, cefDependencyPatch.path);
+  writeFileSync(
+    runtimePath,
+    patchCefLinuxDependencies(readFileSync(runtimePath, "utf8")),
+  );
+  for (const copyList of angleCopyLists) {
+    const sourcePath = join(bundlerDir, copyList);
+    const source = readFileSync(sourcePath, "utf8");
+    if (!source.includes(angleFiles)) {
+      throw new Error(
+        `Could not locate the pinned ANGLE copy list in ${copyList}`,
+      );
+    }
+    writeFileSync(sourcePath, source.replace(angleFiles, ""));
+  }
+
+  // Keep the published lockfile and dependency graph. An empty workspace
+  // isolates the extracted CLI when the cache is inside a Cargo workspace.
+  const cliManifest = join(cliDir, "Cargo.toml");
+  const originalManifest = readFileSync(cliManifest, "utf8");
+  writeFileSync(cliManifest, `${originalManifest}\n[workspace]\n`);
+  const targetDir = join(workDir, "target");
+  await runInGroup(build, "cargo", [
+    "build",
+    "--locked",
+    "--release",
+    "--bin",
+    "cargo-tauri",
+    "--manifest-path",
+    cliManifest,
+    "--target",
+    host,
+    "--target-dir",
+    targetDir,
+    "--config",
+    `paths = [${JSON.stringify(bundlerDir)}]`,
+  ]);
+
+  const stagedCli = join(workDir, "cargo-tauri");
+  copyFileSync(join(targetDir, host, "release", "cargo-tauri"), stagedCli);
+  renameSync(stagedCli, executable);
+  return executable;
 }

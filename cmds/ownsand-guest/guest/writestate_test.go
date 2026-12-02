@@ -688,18 +688,17 @@ func TestWriteRecoveryCanonicalRecordWinsOverTempRecord(t *testing.T) {
 	target, req := startPartialWrite(t, h)
 	tmp := tempPath(target, req.GetWriteId())
 	canonical, temp := demoteRecordToTemp(t, h, req)
-	// The canonical record is the newer one; the temporary file is stale and
-	// names another staging path that must stay untouched.
-	other := filepath.Join(t.TempDir(), "unrelated")
-	if err := os.WriteFile(other, []byte("keep"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	// Both records are valid for the same write. The canonical record is the
+	// newer one; the temporary record is stale and carries an earlier timestamp.
+	// Only the timestamp tells them apart, so a recovery that prefers the
+	// temporary record expires the staging file earlier.
 	rec, err := readWriteRecord(temp)
 	if err != nil {
 		t.Fatal(err)
 	}
 	stale := rec
-	stale.TmpPath = other
+	staleSeconds := *rec.LastSeconds - int64(time.Hour/time.Second)
+	stale.LastSeconds = &staleSeconds
 	data, err := json.Marshal(stale)
 	if err != nil {
 		t.Fatal(err)
@@ -707,28 +706,43 @@ func TestWriteRecoveryCanonicalRecordWinsOverTempRecord(t *testing.T) {
 	if err := os.WriteFile(temp, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	data, err = json.Marshal(rec)
+	canonicalData, err := json.Marshal(rec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(canonical, data, 0o600); err != nil {
+	if err := os.WriteFile(canonical, canonicalData, 0o600); err != nil {
 		t.Fatal(err)
+	}
+	// Both inputs pass record validation before recovery.
+	gotStale, err := readWriteRecord(temp)
+	if err != nil {
+		t.Fatalf("stale temporary record is invalid: %v", err)
+	}
+	gotCanonical, err := readWriteRecord(canonical)
+	if err != nil {
+		t.Fatalf("canonical record is invalid: %v", err)
+	}
+	if !gotStale.lastChunk.Before(gotCanonical.lastChunk) {
+		t.Fatalf("timestamps are not distinguishable: stale %v, canonical %v", gotStale.lastChunk, gotCanonical.lastChunk)
 	}
 
 	h2 := restart(t, h, nil)
 	if exists(temp) {
 		t.Fatal("stale temporary record kept next to the canonical record")
 	}
-	if got, err := readWriteRecord(canonical); err != nil || got.TmpPath != tmp {
-		t.Fatalf("canonical record replaced: %+v %v", got, err)
+	if got, err := os.ReadFile(canonical); err != nil || !bytes.Equal(got, canonicalData) {
+		t.Fatalf("canonical record replaced: %q %v", got, err)
+	}
+	// The stale timestamp is more than 15 minutes old: it would already have
+	// expired the staging file at the first sweep.
+	h2.srv.Sweep()
+	if !exists(tmp) {
+		t.Fatal("staging file expired by the stale temporary record")
 	}
 	h2.clock.Advance(16 * time.Minute)
 	h2.srv.Sweep()
 	if exists(tmp) {
 		t.Fatal("staging file of the canonical record kept")
-	}
-	if got, err := os.ReadFile(other); err != nil || string(got) != "keep" {
-		t.Fatalf("unrelated file %q %v", got, err)
 	}
 }
 
@@ -797,19 +811,16 @@ func TestWriteRecoveryRemovesInvalidTempRecords(t *testing.T) {
 	if err := os.Remove(temp); err != nil {
 		t.Fatal(err)
 	}
-	// The write record that names an unrelated file: a temporary record that
-	// is valid in itself but under the name of another write must never lead
-	// to the removal of that file.
-	other := filepath.Join(t.TempDir(), "unrelated")
-	if err := os.WriteFile(other, []byte("keep"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	// Records that are valid in themselves (version, timestamp, staging path,
+	// identity and reservation) but sit under the wrong name or have no ID.
+	// The write ID is the only field that differs from the valid record, so the
+	// name check is the first failing condition. Such a record must never lead
+	// to the removal of its staging file.
 	var rec writeRecord
 	if err := json.Unmarshal(valid, &rec); err != nil {
 		t.Fatal(err)
 	}
 	rec.WriteID = "someone-else"
-	rec.TmpPath = other
 	wrongName, err := json.Marshal(rec)
 	if err != nil {
 		t.Fatal(err)
@@ -818,6 +829,15 @@ func TestWriteRecoveryRemovesInvalidTempRecords(t *testing.T) {
 	emptyID, err := json.Marshal(rec)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{"wrong name": wrongName, "empty ID": emptyID} {
+		decoded, err := decodeWriteRecord(data)
+		if err != nil {
+			t.Fatalf("%s record is invalid before the name check: %v", name, err)
+		}
+		if !h.srv.writes.validWriteWorkspace(decoded) {
+			t.Fatalf("%s record fails workspace validation before the name check", name)
+		}
 	}
 	rec.WriteID = "future"
 	rec.Version = 99
@@ -862,9 +882,6 @@ func TestWriteRecoveryRemovesInvalidTempRecords(t *testing.T) {
 	}
 	h2.clock.Advance(time.Hour)
 	h2.srv.Sweep()
-	if got, err := os.ReadFile(other); err != nil || string(got) != "keep" {
-		t.Fatalf("unrelated file %q %v", got, err)
-	}
 	// The staging file of the discarded valid record is not tracked and stays.
 	if !exists(tmp) {
 		t.Fatal("staging file removed without a record")
@@ -982,11 +999,32 @@ func TestWriteRecoveryDropsRecordsWithoutStagingFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(h.srv.cfg.StateDir, "writes")
+	// A legacy record that is valid in itself (it has a staging path, an
+	// identity and a timestamp) but sits under the name of another write.
+	legacyStage := tempPath(filepath.Join(t.TempDir(), "legacy"), "unrelated")
+	if err := os.WriteFile(legacyStage, []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacyIdentity, err := identityOfPath(legacyStage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyNano := h.clock.Now().UnixNano()
+	legacy, err := json.Marshal(writeRecord{
+		Version: writeRecordVersionUnixNano, WriteID: "unrelated", TmpPath: legacyStage,
+		Identity: &legacyIdentity, LastNano: &legacyNano,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodeWriteRecord(legacy); err != nil {
+		t.Fatalf("legacy record is invalid before the name check: %v", err)
+	}
 	// An unreadable record, a record under the wrong name and the temporary
 	// file of an interrupted save.
 	for name, content := range map[string]string{
 		"broken.json":             "{not json",
-		writeRecordName("other"):  `{"version":1,"write_id":"unrelated","tmp_path":"/nonexistent","last_chunk_unix_nano":1}`,
+		writeRecordName("other"):  string(legacy),
 		"interrupted.json.tmp":    "{",
 		"keep-unknown-file.txt":   "x",
 		writeRecordName("future"): `{"version":99,"write_id":"future"}`,

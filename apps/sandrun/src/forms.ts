@@ -267,6 +267,14 @@ export function profileErrors(
       ? t("profiles.form.guestOsNotVerified")
       : t("profiles.form.guestOsUnsupported");
   }
+  if (
+    values.guestOs === GuestOs.WINDOWS &&
+    values.sourceKind === SourceKind.BaseImage
+  ) {
+    // The API rejects a Windows base image: OwnSand Windows base images need
+    // NONE networking and SandRun requires OUTBOUND.
+    errors.sourceKind = t("profiles.form.windowsBaseImage");
+  }
   if (values.sourceKind === SourceKind.Template) {
     const templateId = values.templateId.trim();
     if (templateId === "") {

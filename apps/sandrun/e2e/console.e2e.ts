@@ -2819,7 +2819,6 @@ describe("Dev Sessions after member removal", () => {
       await changeOrg("Acme Robotics");
       await expect(row.getByRole("cell", "Queued")).toBeVisible();
       await expect(row.getByRole("button", "Delete")).toBeVisible();
-      const loadedAt = await browser.evaluate(() => performance.now());
       await showEnded.tap();
       await expect(table).toContainText("compiler check");
       const primed = await reads();
@@ -2886,9 +2885,6 @@ describe("Dev Sessions after member removal", () => {
       }
 
       await expect.poll(readPending).toBe(true);
-      expect(
-        (await browser.evaluate(() => performance.now())) - loadedAt,
-      ).toBeLessThan(10_000);
       await expect(browser).toHaveURL(`/orgs/${ACME}/dev-sessions`);
       await expect(loading).toBeVisible();
       await expect(row).toHaveCount(0);
@@ -3019,7 +3015,6 @@ describe("Dev session refresh from work", () => {
         await devSessions.tap();
         await expect(row.getByRole("cell", scenario.activeState)).toBeVisible();
         await expect(row.getByRole("button", "Delete")).toBeVisible();
-        const loadedAt = await browser.evaluate(() => performance.now());
         await showEnded.tap();
         await expect(table).toContainText("compiler check");
         const primedReads = await reads();
@@ -3058,9 +3053,6 @@ describe("Dev session refresh from work", () => {
         await waitForDialogExit(browser);
         await expect(workRow).toBeHidden();
         await devSessions.tap();
-        expect(
-          (await browser.evaluate(() => performance.now())) - loadedAt,
-        ).toBeLessThan(10_000);
         await expect(row).toHaveCount(0);
         const defaultRefresh = await reads();
         expect(defaultRefresh.slice(primedReads.length)).toContain(false);

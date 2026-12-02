@@ -270,9 +270,37 @@ export function createMockTransport(
   const stepMs = options.agentStepMs ?? 400;
   let failSessionList = options.failFirstSessionList ?? false;
   let usedSessionRefreshFixture = false;
-  const waitForBrowserEvent = (event: string) =>
+  // Resolve when the browser event fires or the optional signal aborts. An
+  // abort removes the window listener so a cancelled handler leaves nothing
+  // registered behind.
+  const waitForBrowserEvent = (event: string, signal?: AbortSignal) =>
     new Promise<void>((resolve) => {
-      window.addEventListener(event, () => resolve(), { once: true });
+      if (signal?.aborted) {
+        resolve();
+        return;
+      }
+      const done = () => {
+        window.removeEventListener(event, done);
+        signal?.removeEventListener("abort", done);
+        resolve();
+      };
+      window.addEventListener(event, done, { once: true });
+      signal?.addEventListener("abort", done, { once: true });
+    });
+  // Wait for a fixture promise, but stop waiting as soon as the signal aborts
+  // and drop the abort listener once the promise settles.
+  const waitUnlessAborted = (pending: Promise<void>, signal: AbortSignal) =>
+    new Promise<void>((resolve) => {
+      if (signal.aborted) {
+        resolve();
+        return;
+      }
+      const done = () => {
+        signal.removeEventListener("abort", done);
+        resolve();
+      };
+      signal.addEventListener("abort", done, { once: true });
+      void pending.then(done);
     });
   const waitForSnapshotRelease = () =>
     waitForBrowserEvent("sandcrew:release-session-snapshot");
@@ -1754,6 +1782,20 @@ export function createMockTransport(
           failSessionList = false;
           throw new ConnectError("sessions are unavailable", Code.Unavailable);
         }
+        // Generated enums are numeric, so an undefined number is a wire value
+        // this API version does not know and must not silently match nothing.
+        if (req.vendors.some((v) => AgentVendor[v] === undefined)) {
+          throw new ConnectError(
+            "vendors contains an unknown value",
+            Code.InvalidArgument,
+          );
+        }
+        if (req.states.some((v) => SessionState[v] === undefined)) {
+          throw new ConnectError(
+            "states contains an unknown value",
+            Code.InvalidArgument,
+          );
+        }
         const list = [...sessions.values()]
           .map((r) => r.session)
           .filter((s) => s.organizationId === req.organizationId)
@@ -2123,7 +2165,7 @@ export function createMockTransport(
           fixture === SessionRefreshFixture.CreationDuringFirstList &&
           req.organizationId === MOCK_IDS.acme
         ) {
-          await listSnapshotCaptured;
+          await waitUnlessAborted(listSnapshotCaptured, ctx.signal);
           if (ctx.signal.aborted) return;
         }
         if (
@@ -2135,10 +2177,13 @@ export function createMockTransport(
         ) {
           const release =
             fixture === SessionRefreshFixture.SnapshotFirst
-              ? waitForBrowserEvent("sandcrew:release-session-watch")
+              ? waitForBrowserEvent(
+                  "sandcrew:release-session-watch",
+                  ctx.signal,
+                )
               : undefined;
           if (fixture !== SessionRefreshFixture.CachedList) {
-            await listSnapshotCaptured;
+            await waitUnlessAborted(listSnapshotCaptured, ctx.signal);
           }
           if (ctx.signal.aborted) return;
           usedSessionRefreshFixture = true;

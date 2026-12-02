@@ -7,6 +7,7 @@ import es from "../i18n/messages/es.json";
 import fr from "../i18n/messages/fr.json";
 import ko from "../i18n/messages/ko.json";
 import ptBR from "../i18n/messages/pt-BR.json";
+import { waitForDialogExit } from "./dialog-exit.ts";
 
 // The suite runs the development server with PUBLIC_SANDCREW_MOCK_API=true
 // (see e2e.config.ts): an in-browser fake control plane and a fake signed-in
@@ -364,7 +365,9 @@ describe("organization list recovery", () => {
     await app.open(`/orgs/${ACME}/sessions`);
 
     await expect(
-      screen.getByText("Your session ended. Sign in again.", { exact: true }),
+      screen.getByText("Your session ended. Sign in again. (unauthenticated)", {
+        exact: true,
+      }),
     ).toHaveCount(1);
     await expect(screen.getByRole("main").getByRole("alert")).toBeVisible();
     await expect(screen.getByRole("button", "Sign in with Delino")).toHaveCount(
@@ -892,8 +895,7 @@ describe("new-session form", () => {
     await app.screenshot("chat-starting-options");
     await browser.keyboard.press("Escape");
 
-    // The backdrop intercepts clicks until the dialog's exit transition ends.
-    await expect(browser.locator(".dui-dialog-backdrop")).toHaveCount(0);
+    await waitForDialogExit(browser);
     const sessionPath = await browser.evaluate(() => window.location.pathname);
     await screen.getByRole("link", "Sessions").tap();
     const list = screen.getByRole("list", "Sessions");
@@ -994,6 +996,7 @@ describe("new-session form", () => {
     await expect(
       screen.getByRole("dialog", "Add a session secret"),
     ).toBeHidden();
+    await waitForDialogExit(browser);
     await screen.getByRole("link", "New session").tap();
     await expect(screen.getByLabel("First message")).toBeFocused();
     await browser.keyboard.type("Build");
@@ -1180,7 +1183,7 @@ describe("new-session form", () => {
 
     await expect(
       screen.getByText(
-        "You have reached the session limit of this organization. Delete a session or ask an administrator.",
+        "You have reached the session limit of this organization. Delete a session or ask an administrator. (resource_exhausted)",
       ),
     ).toBeVisible();
   });
@@ -1590,7 +1593,9 @@ describe("chat view", () => {
     const allow = transcript
       .getByRole("article", "Permission request for go test ./...")
       .getByRole("button", "Allow once");
-    const notice = screen.getByText("Your session ended. Sign in again.");
+    const notice = screen.getByText(
+      "Your session ended. Sign in again. (unauthenticated)",
+    );
     const signIn = screen.getByRole("button", "Sign in with Delino");
 
     await setChatActionFixture(browser, "permission-expired");
@@ -1620,7 +1625,9 @@ describe("chat view", () => {
     const allow = screen
       .getByRole("article", "Permission request for go test ./...")
       .getByRole("button", "Allow once");
-    const denied = screen.getByText("You do not have permission to do this.");
+    const denied = screen.getByText(
+      "You do not have permission to do this. (permission_denied)",
+    );
     await setChatActionFixture(browser, "hold-permission-denied");
     await allow.tap();
     await expect(allow).toHaveAttribute("aria-busy", "true");
@@ -1850,7 +1857,7 @@ describe("chat view", () => {
     await composer.fill(prompt);
     await screen.getByRole("button", "Send and resume").tap();
     const failure = screen.getByText(
-      "SandCrew is not available right now. Try again in a moment.",
+      "SandCrew is not available right now. Try again in a moment. (unavailable)",
     );
     await expect(failure).toBeVisible();
     await expect(
@@ -2046,7 +2053,9 @@ describe("chat view", () => {
     );
 
     await expect(
-      screen.getByText("It was not found, or you no longer have access to it."),
+      screen.getByText(
+        "It was not found, or you no longer have access to it. (not_found)",
+      ),
     ).toBeVisible();
   });
 
@@ -2465,6 +2474,7 @@ describe("settings", () => {
     await list.getByRole("button", `Replace the value of ${name}`).tap();
     await expect(screen.getByRole("dialog", `Replace ${name}`)).toBeVisible();
     await browser.keyboard.press("Escape");
+    await waitForDialogExit(browser);
     await list.getByRole("button", `Delete ${name}`).tap();
     await expect(
       screen.getByRole("alertdialog", `Delete ${name}?`),
@@ -2683,6 +2693,7 @@ describe("settings", () => {
     await subscriptions.getByRole("button").first().tap();
     await confirmation.getByRole("button", "Turn off").tap();
     await expect(confirmation).toBeHidden();
+    await waitForDialogExit(browser);
     await expect(subscriptions.getByRole("listitem")).toHaveCount(1);
     await expect(subscriptions).toContainText(
       "https://rotated.push.example.com",
@@ -2692,6 +2703,7 @@ describe("settings", () => {
     await subscriptions.getByRole("button").first().tap();
     await confirmation.getByRole("button", "Turn off").tap();
     await expect(confirmation).toBeHidden();
+    await waitForDialogExit(browser);
     await expect(subscriptions.getByRole("listitem")).toHaveCount(0);
     await expect(
       screen.getByText("No browser gets notifications"),

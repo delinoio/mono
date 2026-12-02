@@ -21,14 +21,17 @@ import {
 import { Skeleton } from "delino-ui/skeleton";
 import { toast } from "delino-ui/toast";
 import {
+  createContext,
   type FormEvent,
   type ReactNode,
+  useContext,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { useAuth } from "../auth.tsx";
-import { errorMessage } from "../format.ts";
+import { errorMessageWithCode } from "../format.ts";
 import { type Translate, useI18n } from "../i18n.ts";
 import { useRouter } from "../router.tsx";
 
@@ -54,7 +57,7 @@ export function PageHeader({
 
 /** Shows a failed action in a toast. */
 export function toastError(error: unknown, t: Translate): void {
-  toast.error(errorMessage(error, t));
+  toast.error(errorMessageWithCode(error, t));
 }
 
 /** Shows direct action feedback for the visit that started the action. */
@@ -152,7 +155,7 @@ export function ErrorNotice({
   if (error instanceof ConnectError && error.code === Code.Unauthenticated) {
     return (
       <div className="notice notice-error">
-        <p role="alert">{errorMessage(error, t)}</p>
+        <p role="alert">{errorMessageWithCode(error, t)}</p>
         <SignInAction variant={ButtonVariant.Secondary} />
       </div>
     );
@@ -161,7 +164,7 @@ export function ErrorNotice({
     <div className="notice notice-error" role="alert">
       <p>
         {title ? `${title} ` : null}
-        {errorMessage(error, t, title === undefined ? undefined : "")}
+        {errorMessageWithCode(error, t, title === undefined ? undefined : "")}
       </p>
       {onRetry ? (
         <Button
@@ -213,7 +216,7 @@ export function RefreshFailedNotice({
     <div className="notice notice-error" role="alert">
       <p>
         {t("errors.refreshFailed", {
-          message: errorMessage(query.error, t),
+          message: errorMessageWithCode(query.error, t),
         })}
       </p>
       <Button
@@ -228,18 +231,57 @@ export function RefreshFailedNotice({
   );
 }
 
+/**
+ * Returns to the organization picker when an error says the caller lost the
+ * organization. OrgShell and OrgContextProvider provide it; defined here
+ * because shell.tsx imports this module.
+ */
+export const OrganizationLossContext = createContext<
+  ((error: unknown) => boolean) | undefined
+>(undefined);
+
+/**
+ * Leaves the organization when an organization-scoped read fails with
+ * NotFound. Child-specific reads (a deleted session) and user-scoped reads
+ * must not use it: their NotFound does not mean the membership is gone.
+ */
+export function useLeaveOnOrganizationLoss(error: unknown) {
+  const leaveOnNotFound = useContext(OrganizationLossContext);
+  useEffect(() => {
+    if (error != null) leaveOnNotFound?.(error);
+  }, [error, leaveOnNotFound]);
+}
+
+function OrganizationLossWatcher({ error }: { error: unknown }) {
+  useLeaveOnOrganizationLoss(error);
+  return null;
+}
+
 /** Keeps loaded content mounted during a transient refresh failure. */
 export function QueryBoundary<T>({
   query,
   loading,
   errorTitle,
+  organizationScoped = false,
   children,
 }: {
   query: BoundaryQuery<T>;
   loading: string;
   errorTitle?: string;
+  /** Set for organization-scoped reads: NotFound then leaves the organization. */
+  organizationScoped?: boolean;
   children: (data: T) => ReactNode;
 }) {
+  if (organizationScoped) {
+    return (
+      <>
+        <OrganizationLossWatcher error={query.error} />
+        <QueryBoundary query={query} loading={loading} errorTitle={errorTitle}>
+          {children}
+        </QueryBoundary>
+      </>
+    );
+  }
   if (showsFullError(query)) {
     return (
       <ErrorNotice

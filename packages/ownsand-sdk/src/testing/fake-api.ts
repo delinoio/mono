@@ -218,7 +218,16 @@ export class FakeApi {
     if (signal.aborted) throw signal.reason;
     const index = this.#counts.get(path) ?? 0;
     this.#counts.set(path, index + 1);
-    const call: CallContext = { headers, signal, index };
+    // A streaming handler also observes reader cancellation through
+    // CallContext.signal, like a server noticing a closed response. Unary
+    // handlers keep the request signal.
+    const readerCancellation = new AbortController();
+    const bodySignal = AbortSignal.any([signal, readerCancellation.signal]);
+    const call: CallContext = {
+      headers,
+      signal: method.methodKind === "unary" ? signal : bodySignal,
+      index,
+    };
     if (method.methodKind === "unary") {
       const request = fromBinary(method.input, body);
       this.calls.push({
@@ -289,8 +298,6 @@ export class FakeApi {
       : (async function* (): AsyncGenerator<StreamStep> {
           throw new ConnectError(`no fake for ${path}`, Code.Unimplemented);
         })();
-    const readerCancellation = new AbortController();
-    const bodySignal = AbortSignal.any([signal, readerCancellation.signal]);
     const stream = new ReadableStream<Uint8Array>({
       async pull(controller) {
         try {
