@@ -17,7 +17,11 @@ import {
   RunnerProfileService,
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { useMemo, useRef, useState } from "react";
-import { resetWorkLists, useAgentIntegrations } from "../api.ts";
+import {
+  invalidateOrganizationDevSessions,
+  resetWorkLists,
+  useAgentIntegrations,
+} from "../api.ts";
 import { SetupEmpty, SetupStep } from "../components/setup.tsx";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -89,7 +93,13 @@ const PRIORITY_SUMMARY = {
 /** Route `profiles`: runner profiles; create, change and delete for `admin`. */
 export function ProfilesPage() {
   const i18n = useI18n();
-  const { t, rich } = i18n;
+  const { lang, t, rich } = i18n;
+  // The catalog interpolation does not format numbers, so pass strings that
+  // follow the selected language. Intl.NumberFormat formats bigint exactly.
+  const formatNumber = useMemo(
+    () => new Intl.NumberFormat(lang).format,
+    [lang],
+  );
   const { organizationId, role } = useOrg();
   const queryClient = useQueryClient();
   const admin = can(role, Permission.ManageRunnerProfiles);
@@ -212,16 +222,18 @@ export function ProfilesPage() {
                           ? t("profiles.item.template", { id: p.source.value })
                           : t("profiles.item.baseImage"),
                         t("profiles.item.vcpus", {
-                          count: p.resources?.vcpuCount ?? 0,
+                          count: formatNumber(p.resources?.vcpuCount ?? 0),
                         }),
                         t("profiles.item.memory", {
-                          mib: String(p.resources?.memoryMib ?? 0n),
+                          mib: formatNumber(p.resources?.memoryMib ?? 0n),
                         }),
                         t("profiles.item.disk", {
-                          gib: String(p.resources?.diskGib ?? 0n),
+                          gib: formatNumber(p.resources?.diskGib ?? 0n),
                         }),
                         t(PRIORITY_SUMMARY[p.priority]),
-                        t("profiles.item.warm", { count: p.warmCount }),
+                        t("profiles.item.warm", {
+                          count: formatNumber(p.warmCount),
+                        }),
                         t("profiles.item.maxQueueWait", {
                           duration: formatDuration(p.maxQueueWait, i18n),
                         }),
@@ -344,9 +356,27 @@ function ProfileDialog({
     RunnerProfileService.method.createRunnerProfile,
     { onSuccess: refresh },
   );
+  const transport = useTransport();
   const updateProfile = useMutation(
     RunnerProfileService.method.updateRunnerProfile,
-    { onSuccess: refresh },
+    {
+      transport,
+      // Keep the issuing transport so a late response invalidates its own cache.
+      onMutate: () => transport,
+      onSuccess: async (_, { organizationId }, issuingTransport) => {
+        await Promise.all([
+          refresh(),
+          // A rename changes the profile name that Dev Sessions rows show.
+          organizationId === undefined
+            ? undefined
+            : invalidateOrganizationDevSessions(
+                queryClient,
+                organizationId,
+                issuingTransport,
+              ),
+        ]);
+      },
+    },
   );
   const set = <K extends keyof ProfileFormValues>(
     key: K,

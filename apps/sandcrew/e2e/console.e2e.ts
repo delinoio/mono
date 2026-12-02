@@ -270,6 +270,43 @@ describe("organization picker", () => {
     ).toContainText(/Northwind Labs.*Last used/);
   });
 
+  test("keeps the route and the last-used organization when a continuation token repeats", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, "/");
+    await browser.evaluate((organizationId) => {
+      window.localStorage.setItem(
+        "sandcrew.selected-organization",
+        organizationId,
+      );
+      window.sessionStorage.setItem(
+        "sandcrew.mock-repeat-organizations-token",
+        "true",
+      );
+      return null;
+    }, ACME);
+
+    await app.open(`/orgs/${ACME}/sessions`);
+
+    await expect(
+      screen.getByRole("button", "Try again", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      screen.getByText(
+        "You no longer have access to that organization. Select another one.",
+      ),
+    ).toHaveCount(0);
+    await expect(browser).toHaveURL(new RegExp(`/orgs/${ACME}/sessions$`));
+    await expect(
+      await browser.evaluate(() =>
+        window.localStorage.getItem("sandcrew.selected-organization"),
+      ),
+    ).toEqual(ACME);
+    await app.screenshot("organizations-repeated-continuation-token");
+  });
+
   test("clears the last-used organization when it is unavailable", async ({
     app,
     browser,

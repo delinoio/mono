@@ -29,6 +29,9 @@ import { uuidV7 } from "../../uuid.ts";
 
 // The server's 24-hour window starts when it records the top-up. Start the
 // client window earlier, at the first submission, and never extend it on retry.
+// The window ends at the earlier of two limits: 24 hours on the wall clock and
+// 24 hours on the monotonic clock. The monotonic limit keeps a backward wall
+// clock adjustment from extending the window.
 const REPLAY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 enum AttemptStatus {
@@ -44,8 +47,19 @@ interface TopUpAttempt {
     idempotencyKey: string;
     amountUsdMicros: bigint;
   };
+  /** Wall-clock submission time. Used for display and the UUID v7 timestamp. */
   submittedAt: number;
+  /** `performance.now()` at the first submission. Immune to wall-clock changes. */
+  monotonicStart: number;
   status: AttemptStatus;
+}
+
+/** Milliseconds until the retry window ends; zero or less once it has ended. */
+function replayTimeRemaining(attempt: TopUpAttempt): number {
+  return Math.min(
+    attempt.submittedAt + REPLAY_WINDOW_MS - Date.now(),
+    attempt.monotonicStart + REPLAY_WINDOW_MS - performance.now(),
+  );
 }
 
 function unresolved(attempt: TopUpAttempt): boolean {
@@ -191,23 +205,28 @@ function TopUpForm({
   const attempt = attempts.find(
     (item) => item.request.idempotencyKey === attemptKey,
   );
-  const deadline =
-    attempt === undefined ? undefined : attempt.submittedAt + REPLAY_WINDOW_MS;
   const [expired, setExpired] = useState(
-    () => deadline !== undefined && Date.now() >= deadline,
+    () => attempt !== undefined && replayTimeRemaining(attempt) <= 0,
   );
   const waitingForOutcome = attempt !== undefined && unresolved(attempt);
+  // The effect reads the attempt through a ref so that a status change does
+  // not restart the timer; only a different attempt does.
+  const timedAttempt = useRef(attempt);
+  timedAttempt.current = attempt;
+  const attemptKeyInUse = attempt?.request.idempotencyKey;
   useEffect(() => {
-    if (deadline === undefined || expired || !waitingForOutcome) return;
+    if (attemptKeyInUse === undefined || expired || !waitingForOutcome) return;
     const expire = () => {
-      const remaining = deadline - Date.now();
+      const current = timedAttempt.current;
+      if (current === undefined) return;
+      const remaining = replayTimeRemaining(current);
       if (remaining <= 0) setExpired(true);
       else timer = window.setTimeout(expire, remaining);
     };
     let timer: number | undefined;
     expire();
     return () => window.clearTimeout(timer);
-  }, [deadline, expired, waitingForOutcome]);
+  }, [attemptKeyInUse, expired, waitingForOutcome]);
 
   const replay = attempt !== undefined;
   const canSubmit =
@@ -238,7 +257,7 @@ function TopUpForm({
   const onSubmit = () => {
     if (pending || !canSubmit) return;
     if (attempt !== undefined) {
-      if (deadline === undefined || Date.now() >= deadline) {
+      if (replayTimeRemaining(attempt) <= 0) {
         setExpired(true);
         return;
       }
@@ -251,6 +270,7 @@ function TopUpForm({
     }
     setAmountError(undefined);
     const submittedAt = Date.now();
+    const monotonicStart = performance.now();
     const idempotencyKey = uuidV7(submittedAt);
     return send({
       request: {
@@ -259,6 +279,7 @@ function TopUpForm({
         amountUsdMicros: checked.value,
       },
       submittedAt,
+      monotonicStart,
       status: AttemptStatus.Pending,
     });
   };

@@ -553,6 +553,50 @@ func TestCopyFileEndsWithItsContext(t *testing.T) {
 			t.Fatalf("destination = %q, %v, want %q", got, err, want)
 		}
 	})
+	t.Run("long_paths", func(t *testing.T) {
+		// Without Win32 long-path opt-in, CopyFileExW rejects paths of
+		// MAX_PATH or more unless they carry the extended-length prefix.
+		longDir := func(t *testing.T) string {
+			t.Helper()
+			dir := t.TempDir()
+			for len(dir) < windows.MAX_PATH+40 {
+				dir = filepath.Join(dir, strings.Repeat("d", 50))
+			}
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		}
+		for _, tc := range []struct {
+			name             string
+			longSrc, longDst bool
+		}{
+			{"source", true, false},
+			{"destination", false, true},
+			{"both", true, true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				srcDir, dstDir := t.TempDir(), t.TempDir()
+				if tc.longSrc {
+					srcDir = longDir(t)
+				}
+				if tc.longDst {
+					dstDir = longDir(t)
+				}
+				src, dst := filepath.Join(srcDir, "src"), filepath.Join(dstDir, "dst")
+				want := []byte("long path contents")
+				if err := os.WriteFile(src, want, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := copyFile(t.Context(), src, dst); err != nil {
+					t.Fatalf("copy = %v", err)
+				}
+				if got, err := os.ReadFile(dst); err != nil || !bytes.Equal(got, want) {
+					t.Fatalf("destination = %q, %v, want %q", got, err, want)
+				}
+			})
+		}
+	})
 	t.Run("already_canceled", func(t *testing.T) {
 		dir := t.TempDir()
 		src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")

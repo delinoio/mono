@@ -191,17 +191,14 @@ func (s *Service) claimExportVerifyJobs(ctx context.Context, period *lease.Perio
 		if err != nil {
 			return err
 		}
-		var due []row
-		for rows.Next() {
-			var r row
-			if err := rows.Scan(&r.snapshotID, &r.orgID, &r.commandID, &r.after); err != nil {
-				rows.Close()
-				return err
+		due, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
+			var d row
+			if err := r.Scan(&d.snapshotID, &d.orgID, &d.commandID, &d.after); err != nil {
+				return row{}, err
 			}
-			due = append(due, r)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil || len(due) == 0 {
+			return d, nil
+		})
+		if err != nil || len(due) == 0 {
 			return err
 		}
 		// Lock snapshots first so a wait on them cannot stall takeover.

@@ -248,7 +248,6 @@ func (h *BillingAccountHandler) UpdateBillingAccount(ctx context.Context, req *c
 	if err != nil {
 		return nil, err
 	}
-	now := h.timestamp()
 	var account billingAccount
 	audit := &auditLog{}
 	err = h.db.InTx(ctx, func(tx pgx.Tx) error {
@@ -262,6 +261,10 @@ func (h *BillingAccountHandler) UpdateBillingAccount(ctx context.Context, req *c
 		if account.Name == name {
 			return nil
 		}
+		// Read the clock after the account lock, so a rename that waited for an
+		// earlier change is not stamped before it. The account update and the
+		// audit event share this time.
+		now := h.timestamp()
 		if _, err := tx.Exec(ctx, `UPDATE billing_accounts SET name = $2, update_time = $3 WHERE billing_account_id = $1`,
 			accountID, name, now); err != nil {
 			return err

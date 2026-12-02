@@ -28,12 +28,40 @@ func FromWorkDir(workDir, path string) string {
 	return workDir + "/" + path
 }
 
+// isWindowsSeparator reports whether c separates Windows path elements. Windows
+// accepts both spellings, so the check must not depend on the host platform.
+func isWindowsSeparator(c byte) bool {
+	return c == '\\' || c == '/'
+}
+
+// windowsRootedOnVolume resolves a path that has a root but no volume, such as
+// "\checkout" or "/checkout", against the volume of the working directory. On
+// Windows such a path is not absolute because it names no drive; it means the
+// root of the current drive, so joining it below the working directory would
+// resolve it in the wrong place. It reports false when the path is not of that
+// form: a path that starts with two separators is the UNC form (or ambiguous),
+// and a path without a leading separator is relative. The helper uses no
+// path/filepath behavior, so tests can run it on every platform; the caller
+// cleans the result with the host's separator rules.
+func windowsRootedOnVolume(workDirVolume, path string) (string, bool) {
+	if path == "" || !isWindowsSeparator(path[0]) {
+		return "", false
+	}
+	if len(path) > 1 && isWindowsSeparator(path[1]) {
+		return "", false
+	}
+	return workDirVolume + path, true
+}
+
 // fromWorkDirWindows anchors a path that is not absolute. A drive-relative path
 // such as "C:checkout" has a volume name but no root, so joining it unchanged
 // would embed the drive letter in the middle of the result.
 func fromWorkDirWindows(workDir, path string) string {
 	vol := filepath.VolumeName(path)
 	if vol == "" {
+		if rooted, ok := windowsRootedOnVolume(filepath.VolumeName(workDir), path); ok {
+			return filepath.Clean(rooted)
+		}
 		return filepath.Join(workDir, path)
 	}
 	if strings.EqualFold(vol, filepath.VolumeName(workDir)) {

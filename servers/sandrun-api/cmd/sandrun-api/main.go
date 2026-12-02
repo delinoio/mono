@@ -225,17 +225,17 @@ func startAndServe(ctx context.Context, stop func(), cfg config.Config, tel *tel
 	var metricsListener net.Listener
 	if cfg.MetricsAddr != "" {
 		metricsListener, err = listen("tcp", cfg.MetricsAddr)
-		if ctx.Err() != nil {
-			if metricsListener != nil {
-				_ = metricsListener.Close()
-			}
-			_ = listener.Close()
-			stop()
-			return nil
-		}
+		// A bind failure is reported even when startup is canceling at the same
+		// time; only a successful bind falls through to the cancellation path.
 		if err != nil {
 			_ = listener.Close()
 			return err
+		}
+		if ctx.Err() != nil {
+			_ = metricsListener.Close()
+			_ = listener.Close()
+			stop()
+			return nil
 		}
 	}
 	srv := newServer(handler, logger)

@@ -127,6 +127,14 @@ function requireDisplayName(value: string): string {
       Code.InvalidArgument,
     );
   }
+  // Matches the control characters the server rejects (Go unicode.IsControl):
+  // U+0000 to U+001F, U+007F and U+0080 to U+009F.
+  if (/\p{Cc}/u.test(name)) {
+    throw new ConnectError(
+      "invalid name: must not contain control characters",
+      Code.InvalidArgument,
+    );
+  }
   return name;
 }
 

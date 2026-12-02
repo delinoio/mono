@@ -167,6 +167,8 @@ type fakeRunner struct {
 	versionRuns int
 	// skipEntry makes a successful npm run leave no adapter entry script.
 	skipEntry bool
+	// requireFile, when set, must exist as a file before an npm run starts.
+	requireFile string
 }
 
 func (r *fakeRunner) Run(_ context.Context, dir string, env []string, name string, args ...string) ([]byte, error) {
@@ -178,6 +180,11 @@ func (r *fakeRunner) Run(_ context.Context, dir string, env []string, name strin
 			return nil, errors.New("not found")
 		}
 		return []byte(r.version + "\n"), nil
+	}
+	if r.requireFile != "" {
+		if _, err := os.Stat(r.requireFile); err != nil {
+			return []byte("npm script missing"), err
+		}
 	}
 	r.npmRuns = append(r.npmRuns, append([]string{name}, args...))
 	r.npmEnv = append(r.npmEnv, env)
@@ -372,6 +379,85 @@ func TestRepairsRuntimeCacheWhenNodeIsMissing(t *testing.T) {
 	}
 	if data, err := os.ReadFile(recovered.RuntimePath); err != nil || string(data) != "#!/bin/sh\n" {
 		t.Fatalf("restored node %q: %v", data, err)
+	}
+}
+
+func TestRepairsRuntimeCacheWhenNpmIsMissing(t *testing.T) {
+	t.Parallel()
+
+	archive := nodeTarGz(t, "node-linux")
+	srv := newServer(t, archive, 0)
+	runner := &fakeRunner{}
+	installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetLinuxAMD64, runner)
+
+	initial, err := installer.Install(context.Background(), claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	npmCli := filepath.Join(filepath.Dir(filepath.Dir(initial.RuntimePath)), "lib", "node_modules", "npm", "bin", "npm-cli.js")
+	if err := os.Remove(npmCli); err != nil {
+		t.Fatal(err)
+	}
+	// Force a second npm run so the restored npm script is exercised.
+	if err := os.Remove(initial.AdapterEntry); err != nil {
+		t.Fatal(err)
+	}
+	runner.requireFile = npmCli
+	recovered, err := installer.Install(context.Background(), claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered != initial || srv.requests.Load() != 2 || len(runner.npmRuns) != 2 {
+		t.Fatalf("recovered install %+v, %d downloads, %d npm runs", recovered, srv.requests.Load(), len(runner.npmRuns))
+	}
+	if _, err := os.Stat(npmCli); err != nil {
+		t.Fatalf("npm script not restored: %v", err)
+	}
+}
+
+func TestCompleteRuntimeCacheAvoidsDownload(t *testing.T) {
+	t.Parallel()
+
+	archive := nodeTarGz(t, "node-linux")
+	srv := newServer(t, archive, 0)
+	installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetLinuxAMD64, &fakeRunner{})
+	for range 2 {
+		if _, err := installer.Install(context.Background(), claude); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if srv.requests.Load() != 1 {
+		t.Fatalf("%d downloads, want 1", srv.requests.Load())
+	}
+}
+
+func TestMissingNpmWithFailingDownloadDoesNotRunNpm(t *testing.T) {
+	t.Parallel()
+
+	archive := nodeTarGz(t, "node-linux")
+	srv := newServer(t, archive, 0)
+	runner := &fakeRunner{}
+	installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetLinuxAMD64, runner)
+	initial, err := installer.Install(context.Background(), claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	npmCli := filepath.Join(filepath.Dir(filepath.Dir(initial.RuntimePath)), "lib", "node_modules", "npm", "bin", "npm-cli.js")
+	if err := os.Remove(npmCli); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(initial.AdapterEntry); err != nil {
+		t.Fatal(err)
+	}
+	bad := newServer(t, archive, 100)
+	installer.Pins = testPins(t, bad.URL+"/node", digest(archive))
+	runs := len(runner.npmRuns)
+	_, err = installer.Install(context.Background(), claude)
+	if kind := installKind(t, err); kind != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_INSTALL_FAILED {
+		t.Fatalf("kind %s, error %v", kind, err)
+	}
+	if len(runner.npmRuns) != runs {
+		t.Fatalf("npm ran after failed download: %v", runner.npmRuns)
 	}
 }
 

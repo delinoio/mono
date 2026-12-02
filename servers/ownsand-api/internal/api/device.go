@@ -141,16 +141,11 @@ func (h DeviceHandler) ListEnrollmentTokens(ctx context.Context, req *connect.Re
 	if err != nil {
 		return nil, h.internal(ctx, "list enrollment tokens", err)
 	}
-	defer rows.Close()
 	resp := &ownsandv1.ListEnrollmentTokensResponse{}
-	for rows.Next() {
-		t, err := h.scanEnrollmentToken(rows)
-		if err != nil {
-			return nil, h.internal(ctx, "list enrollment tokens", err)
-		}
-		resp.Tokens = append(resp.Tokens, t)
-	}
-	if err := rows.Err(); err != nil {
+	resp.Tokens, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (*ownsandv1.EnrollmentToken, error) {
+		return h.scanEnrollmentToken(row)
+	})
+	if err != nil {
 		return nil, h.internal(ctx, "list enrollment tokens", err)
 	}
 	last := ""
@@ -320,16 +315,11 @@ func (h DeviceHandler) ListDevices(ctx context.Context, req *connect.Request[own
 	if err != nil {
 		return nil, h.internal(ctx, "list devices", err)
 	}
-	defer rows.Close()
 	resp := &ownsandv1.ListDevicesResponse{}
-	for rows.Next() {
-		d, err := scanDevice(rows)
-		if err != nil {
-			return nil, h.internal(ctx, "list devices", err)
-		}
-		resp.Devices = append(resp.Devices, d)
-	}
-	if err := rows.Err(); err != nil {
+	resp.Devices, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (*ownsandv1.Device, error) {
+		return scanDevice(row)
+	})
+	if err != nil {
 		return nil, h.internal(ctx, "list devices", err)
 	}
 	last := ""
@@ -597,17 +587,8 @@ func (s *Service) removeDeviceTx(ctx context.Context, tx pgx.Tx, orgID, deviceID
 	if err != nil {
 		return err
 	}
-	var snaps []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		snaps = append(snaps, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	snaps, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
 		return err
 	}
 	for _, id := range snaps {
@@ -661,17 +642,8 @@ func (s *Service) deleteSnapshotRecordTx(ctx context.Context, tx pgx.Tx, orgID, 
 	if err != nil {
 		return err
 	}
-	var devices []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		devices = append(devices, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	devices, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
 		return err
 	}
 	var export int16
@@ -715,17 +687,14 @@ func (s *Service) endSandboxesTx(ctx context.Context, tx pgx.Tx, where string, a
 		return err
 	}
 	type ended struct{ id, org string }
-	var all []ended
-	for rows.Next() {
+	all, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (ended, error) {
 		var e ended
-		if err := rows.Scan(&e.id, &e.org); err != nil {
-			rows.Close()
-			return err
+		if err := row.Scan(&e.id, &e.org); err != nil {
+			return ended{}, err
 		}
-		all = append(all, e)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+		return e, nil
+	})
+	if err != nil {
 		return err
 	}
 	for _, e := range all {

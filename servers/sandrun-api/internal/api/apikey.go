@@ -137,16 +137,11 @@ func (h APIKeyHandler) ListApiKeys(ctx context.Context, req *connect.Request[san
 	if err != nil {
 		return nil, h.Internal(ctx, "list api keys", err)
 	}
-	defer rows.Close()
 	resp := &sandrunv1.ListApiKeysResponse{}
-	for rows.Next() {
-		k, err := h.scanAPIKey(rows)
-		if err != nil {
-			return nil, h.Internal(ctx, "list api keys", err)
-		}
-		resp.ApiKeys = append(resp.ApiKeys, k)
-	}
-	if err := rows.Err(); err != nil {
+	resp.ApiKeys, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (*sandrunv1.ApiKey, error) {
+		return h.scanAPIKey(row)
+	})
+	if err != nil {
 		return nil, h.Internal(ctx, "list api keys", err)
 	}
 	last := ""

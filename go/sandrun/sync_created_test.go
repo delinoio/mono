@@ -1,0 +1,585 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package sandrun
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"connectrpc.com/connect"
+
+	"github.com/delinoio/mono/go/sandrun/sandruntest"
+	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+)
+
+const (
+	createdTracked = "tracked.txt"
+	createdNew     = "new.txt"
+	createdLog     = "build.log"
+)
+
+// createdFixture is a synced Linux workspace with a baseline file and a
+// guest-only file, plus a local file that a failed sync can create.
+type createdFixture struct {
+	c      *Client
+	srv    *sandruntest.Server
+	ds     *sandrunv1.DevSession
+	ws     string
+	dir    string
+	params SyncParams
+	before manifest
+}
+
+func newCreatedFixture(t *testing.T) *createdFixture {
+	t.Helper()
+	needPOSIX(t)
+	c, srv, org := newTestClient(t, "")
+	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	f := &createdFixture{c: c, srv: srv, ds: ds, ws: ds.GetWorkspacePath()}
+	f.dir = newRepo(t, map[string]string{createdTracked: "alpha"}, nil, "")
+	f.params = SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: f.dir}
+	if _, err := c.Sync(t.Context(), f.params); err != nil {
+		t.Fatal(err)
+	}
+	f.before = guestManifest(t, ds)
+	if err := os.WriteFile(filepath.Join(f.ws, createdLog), []byte("guest output"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func (f *createdFixture) setLocal(t *testing.T, rel, contents string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(f.dir, rel), []byte(contents), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *createdFixture) removeLocal(t *testing.T, rel string) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(f.dir, rel)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// failManifestWrite makes the write that follows the next apply command fail.
+// The inspect command carries no guestEnvWorkspace, so it never arms the fault.
+func (f *createdFixture) failManifestWrite() {
+	f.srv.BeforeExec = func(req *sandrunv1.ExecDevSessionRequest) {
+		env := req.GetEnv()
+		if env[guestEnvWorkspace] == f.ws && env[guestEnvLock] == "" {
+			f.srv.Fail(writeProc, connect.NewError(connect.CodePermissionDenied, errors.New("manifest write denied")))
+		}
+	}
+}
+
+// failApply replaces the apply command with one that fails before it changes
+// the workspace. The returned function restores the command; the test cleanup
+// calls it too.
+func failApply(t *testing.T) (restore func()) {
+	t.Helper()
+	saved := posixScripts[opApply]
+	posixScripts[opApply] = "exit 1"
+	restore = func() { posixScripts[opApply] = saved }
+	t.Cleanup(restore)
+	return restore
+}
+
+// freshClient returns a client without state from earlier syncs.
+func (f *createdFixture) freshClient(t *testing.T) *Client {
+	t.Helper()
+	c, err := New(Options{BaseURL: f.srv.URL, APIKey: f.srv.AccessToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func (f *createdFixture) requireFailedSync(t *testing.T, c *Client, code connect.Code) {
+	t.Helper()
+	res, err := c.Sync(t.Context(), f.params)
+	if res != nil || connect.CodeOf(err) != code {
+		t.Fatalf("failed sync = %+v, %v, want code %v", res, err, code)
+	}
+	f.srv.BeforeExec = nil
+	if got := guestManifest(t, f.ds); !maps.Equal(got.Files, f.before.Files) {
+		t.Fatalf("manifest after failed sync = %+v, want %+v", got.Files, f.before.Files)
+	}
+}
+
+func (f *createdFixture) record(t *testing.T) createdRecord {
+	t.Helper()
+	body, err := os.ReadFile(f.ws + createdFilesSuffix)
+	if errors.Is(err, os.ErrNotExist) {
+		return createdRecord{}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := parseCreatedRecord(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return record
+}
+
+func (f *createdFixture) requireGuestFile(t *testing.T, rel, want string) {
+	t.Helper()
+	if got := readGuest(t, f.ds, rel); got != want {
+		t.Fatalf("guest %s = %q, want %q", rel, got, want)
+	}
+}
+
+func (f *createdFixture) requireGuestAbsent(t *testing.T, rel string) {
+	t.Helper()
+	if _, err := os.Lstat(filepath.Join(f.ws, rel)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("guest %s: stat error = %v, want not exist", rel, err)
+	}
+}
+
+// requireNoRecoveryData checks that publication and cleanup removed the lock,
+// the pending list, the created-file record and every temporary input.
+func (f *createdFixture) requireNoRecoveryData(t *testing.T) {
+	t.Helper()
+	if matches, err := filepath.Glob(f.ws + ".sandrun-sync-*"); err != nil || len(matches) != 0 {
+		t.Fatalf("recovery data left: %v, glob error: %v", matches, err)
+	}
+	if _, err := os.Lstat(f.ws + lockSuffix); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("lock stat error = %v, want not exist", err)
+	}
+}
+
+// requireNoWork checks that an unchanged sync uploads and deletes nothing and
+// writes nothing to the guest.
+func (f *createdFixture) requireNoWork(t *testing.T, c *Client) {
+	t.Helper()
+	writes, execs := f.srv.Calls(writeProc), f.srv.Calls(execProc)
+	res, err := c.Sync(t.Context(), f.params)
+	if err != nil || res.Uploaded != 0 || res.Deleted != 0 || res.BytesSent != 0 || len(res.Warnings) != 0 {
+		t.Fatalf("unchanged sync = %+v, %v", res, err)
+	}
+	if got := f.srv.Calls(writeProc) - writes; got != 0 {
+		t.Fatalf("unchanged sync made %d writes", got)
+	}
+	if got := f.srv.Calls(execProc) - execs; got != 2 {
+		t.Fatalf("unchanged sync ran %d guest commands, want lock and cleanup", got)
+	}
+}
+
+func digestOf(contents string) string {
+	sum := sha256.Sum256([]byte(contents))
+	return hex.EncodeToString(sum[:])
+}
+
+func TestSyncRemovesFileCreatedBeforeFailedManifestWrite(t *testing.T) {
+	f := newCreatedFixture(t)
+	f.setLocal(t, createdNew, "created by the failed sync")
+	f.failManifestWrite()
+	f.requireFailedSync(t, f.c, connect.CodePermissionDenied)
+	f.requireGuestFile(t, createdNew, "created by the failed sync")
+	if got := f.record(t); !got.owns(createdNew, digestOf("created by the failed sync")) || len(got) != 1 {
+		t.Fatalf("record after failed sync = %v", got)
+	}
+
+	f.removeLocal(t, createdNew)
+	retry := f.freshClient(t)
+	res, err := retry.Sync(t.Context(), f.params)
+	if err != nil || res.Deleted != 1 || res.Uploaded != 0 || len(res.Warnings) != 0 {
+		t.Fatalf("retry = %+v, %v, want one deletion", res, err)
+	}
+	f.requireGuestAbsent(t, createdNew)
+	f.requireGuestFile(t, createdLog, "guest output")
+	f.requireGuestFile(t, createdTracked, "alpha")
+	if got := guestManifest(t, f.ds); !maps.Equal(got.Files, f.before.Files) {
+		t.Fatalf("manifest after retry = %+v, want %+v", got.Files, f.before.Files)
+	}
+	f.requireNoRecoveryData(t)
+	f.requireNoWork(t, retry)
+}
+
+func TestSyncKeepsGuestFilesWithoutSyncOwnership(t *testing.T) {
+	t.Run("failed apply created nothing", func(t *testing.T) {
+		f := newCreatedFixture(t)
+		f.setLocal(t, createdNew, "from the failed sync")
+		restore := failApply(t)
+		f.requireFailedSync(t, f.c, connect.CodeInternal)
+		f.requireGuestAbsent(t, createdNew)
+		if got := f.record(t); !got.owns(createdNew, digestOf("from the failed sync")) {
+			t.Fatalf("record after failed apply = %v", got)
+		}
+		if err := os.WriteFile(filepath.Join(f.ws, createdNew), []byte("guest-only data"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		f.removeLocal(t, createdNew)
+		restore()
+		res, err := f.freshClient(t).Sync(t.Context(), f.params)
+		if err != nil || res.Deleted != 0 || res.Uploaded != 0 {
+			t.Fatalf("retry = %+v, %v", res, err)
+		}
+		f.requireGuestFile(t, createdNew, "guest-only data")
+		f.requireGuestFile(t, createdLog, "guest output")
+		f.requireNoRecoveryData(t)
+	})
+
+	t.Run("guest replaced the created file", func(t *testing.T) {
+		f := newCreatedFixture(t)
+		f.setLocal(t, createdNew, "created by the failed sync")
+		f.failManifestWrite()
+		f.requireFailedSync(t, f.c, connect.CodePermissionDenied)
+		f.requireGuestFile(t, createdNew, "created by the failed sync")
+		if err := os.WriteFile(filepath.Join(f.ws, createdNew), []byte("guest replacement"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		f.removeLocal(t, createdNew)
+		res, err := f.freshClient(t).Sync(t.Context(), f.params)
+		if err != nil || res.Deleted != 0 || res.Uploaded != 0 {
+			t.Fatalf("retry = %+v, %v", res, err)
+		}
+		f.requireGuestFile(t, createdNew, "guest replacement")
+		f.requireNoRecoveryData(t)
+	})
+
+	t.Run("guest replaced the created file with a link", func(t *testing.T) {
+		f := newCreatedFixture(t)
+		f.setLocal(t, createdNew, "created by the failed sync")
+		f.failManifestWrite()
+		f.requireFailedSync(t, f.c, connect.CodePermissionDenied)
+		if err := os.Remove(filepath.Join(f.ws, createdNew)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(createdLog, filepath.Join(f.ws, createdNew)); err != nil {
+			t.Fatal(err)
+		}
+		f.removeLocal(t, createdNew)
+		res, err := f.freshClient(t).Sync(t.Context(), f.params)
+		if err != nil || res.Deleted != 0 {
+			t.Fatalf("retry = %+v, %v", res, err)
+		}
+		if target, err := os.Readlink(filepath.Join(f.ws, createdNew)); err != nil || target != createdLog {
+			t.Fatalf("guest link = %q, %v", target, err)
+		}
+		f.requireGuestFile(t, createdLog, "guest output")
+	})
+
+	t.Run("path existed before the sync", func(t *testing.T) {
+		f := newCreatedFixture(t)
+		if err := os.WriteFile(filepath.Join(f.ws, createdNew), []byte("guest-only data"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		f.setLocal(t, createdNew, "overwrites the guest file")
+		f.failManifestWrite()
+		f.requireFailedSync(t, f.c, connect.CodePermissionDenied)
+		f.requireGuestFile(t, createdNew, "overwrites the guest file")
+		if got := f.record(t); len(got) != 0 {
+			t.Fatalf("record for a path the guest already held = %v", got)
+		}
+		f.removeLocal(t, createdNew)
+		res, err := f.freshClient(t).Sync(t.Context(), f.params)
+		if err != nil || res.Deleted != 0 {
+			t.Fatalf("retry = %+v, %v", res, err)
+		}
+		f.requireGuestFile(t, createdNew, "overwrites the guest file")
+	})
+}
+
+func TestSyncKeepsSelectedFileCreatedBeforeFailedManifestWrite(t *testing.T) {
+	f := newCreatedFixture(t)
+	f.setLocal(t, createdNew, "first")
+	f.failManifestWrite()
+	f.requireFailedSync(t, f.c, connect.CodePermissionDenied)
+
+	// The local file changes and stays selected, so the retry uploads it again.
+	f.setLocal(t, createdNew, "second")
+	retry := f.freshClient(t)
+	res, err := retry.Sync(t.Context(), f.params)
+	if err != nil || res.Uploaded != 1 || res.Deleted != 0 {
+		t.Fatalf("retry = %+v, %v", res, err)
+	}
+	f.requireGuestFile(t, createdNew, "second")
+	if got := guestManifest(t, f.ds).Files[createdNew]; got.SHA256 != digestOf("second") {
+		t.Fatalf("manifest entry = %+v", got)
+	}
+	f.requireNoRecoveryData(t)
+	f.requireNoWork(t, retry)
+
+	// After publication the manifest owns the path, so deletion is ordinary.
+	f.removeLocal(t, createdNew)
+	res, err = retry.Sync(t.Context(), f.params)
+	if err != nil || res.Deleted != 1 || res.Uploaded != 0 {
+		t.Fatalf("deletion sync = %+v, %v", res, err)
+	}
+	f.requireGuestAbsent(t, createdNew)
+	f.requireGuestFile(t, createdLog, "guest output")
+	f.requireNoRecoveryData(t)
+}
+
+func TestSyncTracksChangedContentOfFileCreatedBeforeFailedManifestWrite(t *testing.T) {
+	f := newCreatedFixture(t)
+	f.setLocal(t, createdNew, "first")
+	f.failManifestWrite()
+	f.requireFailedSync(t, f.c, connect.CodePermissionDenied)
+
+	// The retry overwrites the created file with new content and fails again.
+	f.setLocal(t, createdNew, "second")
+	f.failManifestWrite()
+	f.requireFailedSync(t, f.freshClient(t), connect.CodePermissionDenied)
+	f.requireGuestFile(t, createdNew, "second")
+	if got := f.record(t); !got.owns(createdNew, digestOf("first")) || !got.owns(createdNew, digestOf("second")) {
+		t.Fatalf("record after second failure = %v", got)
+	}
+
+	f.removeLocal(t, createdNew)
+	res, err := f.freshClient(t).Sync(t.Context(), f.params)
+	if err != nil || res.Deleted != 1 {
+		t.Fatalf("retry = %+v, %v", res, err)
+	}
+	f.requireGuestAbsent(t, createdNew)
+	f.requireNoRecoveryData(t)
+}
+
+func TestSyncCreatedRecordSurvivesSecondPublicationFailure(t *testing.T) {
+	f := newCreatedFixture(t)
+	f.setLocal(t, createdNew, "created by the failed sync")
+	f.failManifestWrite()
+	f.requireFailedSync(t, f.c, connect.CodePermissionDenied)
+
+	f.removeLocal(t, createdNew)
+	f.failManifestWrite()
+	f.requireFailedSync(t, f.freshClient(t), connect.CodePermissionDenied)
+	f.requireGuestAbsent(t, createdNew)
+	if got := f.record(t); !got.owns(createdNew, digestOf("created by the failed sync")) {
+		t.Fatalf("record after second failure = %v", got)
+	}
+
+	// The file is gone, so the last retry has nothing left to delete.
+	retry := f.freshClient(t)
+	res, err := retry.Sync(t.Context(), f.params)
+	if err != nil || res.Deleted != 0 || res.Uploaded != 0 {
+		t.Fatalf("last retry = %+v, %v", res, err)
+	}
+	f.requireGuestFile(t, createdLog, "guest output")
+	f.requireNoRecoveryData(t)
+	f.requireNoWork(t, retry)
+}
+
+func TestSyncRepeatsRecoveryAfterSecondPublicationFailure(t *testing.T) {
+	f := newCreatedFixture(t)
+	f.setLocal(t, createdNew, "created by the failed sync")
+	f.failManifestWrite()
+	f.requireFailedSync(t, f.c, connect.CodePermissionDenied)
+
+	// The guest file is back before the last retry, as after a guest restore
+	// of the same content; the record still proves the content.
+	f.removeLocal(t, createdNew)
+	f.failManifestWrite()
+	f.requireFailedSync(t, f.freshClient(t), connect.CodePermissionDenied)
+	f.requireGuestAbsent(t, createdNew)
+	if err := os.WriteFile(filepath.Join(f.ws, createdNew), []byte("created by the failed sync"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := f.freshClient(t).Sync(t.Context(), f.params)
+	if err != nil || res.Deleted != 1 {
+		t.Fatalf("last retry = %+v, %v", res, err)
+	}
+	f.requireGuestAbsent(t, createdNew)
+	f.requireNoRecoveryData(t)
+}
+
+func TestSyncStopsBeforeApplyWhenCreatedRecordCannotBeWritten(t *testing.T) {
+	f := newCreatedFixture(t)
+	f.setLocal(t, createdNew, "must not reach the guest")
+	f.srv.BeforeExec = func(req *sandrunv1.ExecDevSessionRequest) {
+		// The inspect command runs before the SDK saves the record.
+		if req.GetEnv()[guestEnvInspectWorkspace] == f.ws {
+			f.srv.Fail(writeProc, connect.NewError(connect.CodePermissionDenied, errors.New("record write denied")))
+		}
+	}
+	f.requireFailedSync(t, f.c, connect.CodePermissionDenied)
+	f.requireGuestAbsent(t, createdNew)
+	f.requireGuestFile(t, createdLog, "guest output")
+	f.requireNoRecoveryData(t)
+
+	// Without the fault, the same sync publishes the file.
+	res, err := f.c.Sync(t.Context(), f.params)
+	if err != nil || res.Uploaded != 1 {
+		t.Fatalf("sync after the fault = %+v, %v", res, err)
+	}
+	f.requireGuestFile(t, createdNew, "must not reach the guest")
+}
+
+func TestSyncCreatedRecordAfterWorkspaceRecovery(t *testing.T) {
+	f := newCreatedFixture(t)
+	if err := os.RemoveAll(f.ws); err != nil {
+		t.Fatal(err)
+	}
+	f.setLocal(t, createdNew, "created in a recreated workspace")
+	f.failManifestWrite()
+	res, err := f.c.Sync(t.Context(), f.params)
+	f.srv.BeforeExec = nil
+	if res != nil || connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("failed sync = %+v, %v", res, err)
+	}
+	record := f.record(t)
+	for _, rel := range []string{createdTracked, createdNew} {
+		if len(record[rel]) != 1 {
+			t.Fatalf("record omits %s after workspace recovery: %v", rel, record)
+		}
+	}
+
+	f.removeLocal(t, createdNew)
+	retry := f.freshClient(t)
+	res, err = retry.Sync(t.Context(), f.params)
+	if err != nil || res.Deleted != 1 {
+		t.Fatalf("retry = %+v, %v", res, err)
+	}
+	f.requireGuestAbsent(t, createdNew)
+	f.requireGuestFile(t, createdTracked, "alpha")
+	f.requireNoRecoveryData(t)
+}
+
+func TestSyncRejectsInvalidCreatedRecord(t *testing.T) {
+	f := newCreatedFixture(t)
+	if err := os.WriteFile(f.ws+createdFilesSuffix, []byte("new.txt\x00not-a-digest\x00"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.setLocal(t, createdNew, "must not reach the guest")
+	res, err := f.c.Sync(t.Context(), f.params)
+	if res != nil || connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("sync = %+v, %v", res, err)
+	}
+	f.requireGuestAbsent(t, createdNew)
+	if _, err := os.Lstat(f.ws + lockSuffix); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("lock stat error = %v, want not exist", err)
+	}
+}
+
+func TestSyncWithoutCreatedRecordKeepsLegacyBehavior(t *testing.T) {
+	f := newCreatedFixture(t)
+	// A workspace from an earlier SDK has a manifest and no record.
+	f.requireNoRecoveryData(t)
+	f.setLocal(t, createdNew, "added")
+	res, err := f.c.Sync(t.Context(), f.params)
+	if err != nil || res.Uploaded != 1 || res.Deleted != 0 {
+		t.Fatalf("sync = %+v, %v", res, err)
+	}
+	f.removeLocal(t, createdNew)
+	res, err = f.c.Sync(t.Context(), f.params)
+	if err != nil || res.Deleted != 1 {
+		t.Fatalf("deletion = %+v, %v", res, err)
+	}
+	f.requireGuestFile(t, createdLog, "guest output")
+	f.requireNoRecoveryData(t)
+}
+
+func TestCreatedRecordEncoding(t *testing.T) {
+	a, b := digestOf("a"), digestOf("b")
+	record := createdRecord{}
+	record.add("dir/new.txt", b)
+	record.add("dir/new.txt", a)
+	record.add("another", a)
+	got, err := parseCreatedRecord(record.encode())
+	if err != nil || !maps.EqualFunc(record, got, func(x, y map[string]struct{}) bool { return maps.Equal(x, y) }) {
+		t.Fatalf("round trip = %v, %v", got, err)
+	}
+	if got, err := parseCreatedRecord(nil); err != nil || len(got) != 0 {
+		t.Fatalf("empty record = %v, %v", got, err)
+	}
+	for name, body := range map[string]string{
+		"missing terminator": "a\x00" + a,
+		"odd fields":         "a\x00" + a + "\x00b\x00",
+		"bad digest":         "a\x00" + "ABC" + "\x00",
+		"upper case digest":  "a\x00" + string([]byte{'A'}) + a[1:] + "\x00",
+		"absolute path":      "/a\x00" + a + "\x00",
+		"parent path":        "../a\x00" + a + "\x00",
+		"empty path":         "\x00" + a + "\x00",
+	} {
+		if _, err := parseCreatedRecord([]byte(body)); !errors.Is(err, errInvalidCreatedRecord) {
+			t.Errorf("%s: error = %v", name, err)
+		}
+	}
+	if !record.extends(createdRecord{}) || record.extends(record.clone()) {
+		t.Error("extends must report only entries that the other record lacks")
+	}
+	if got := record.size(); got != int64(len(record.encode())) {
+		t.Errorf("size = %d, encoded %d", got, len(record.encode()))
+	}
+}
+
+// TestInspectScriptStates runs the POSIX inspect command in a temporary
+// workspace and checks each state it reports.
+func TestInspectScriptStates(t *testing.T) {
+	needPOSIX(t)
+	ws := t.TempDir()
+	write := func(rel, contents string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(ws, rel)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(ws, rel), []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("plain.txt", "plain")
+	write("dir/nested.txt", "nested")
+	write("odd name -n\n.txt", "odd")
+	write("real/inside.txt", "inside")
+	if err := os.Symlink("real", filepath.Join(ws, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("plain.txt", filepath.Join(ws, "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing", filepath.Join(ws, "dangling")); err != nil {
+		t.Fatal(err)
+	}
+	entries := []string{
+		"hplain.txt", "eplain.txt", "hdir/nested.txt", "hdir", "emissing.txt", "hmissing/child.txt",
+		"hlink.txt", "hdangling", "hlinked/inside.txt", "elinked/inside.txt", "hodd name -n\n.txt", "hplain.txt/child",
+	}
+	want := []string{
+		"file " + digestOf("plain"), "file", "file " + digestOf("nested"), "other", "absent", "absent",
+		"other", "other", "other", "other", "file " + digestOf("odd"), "absent",
+	}
+	got := runInspectScript(t, ws, entries)
+	if !slices.Equal(got, want) {
+		t.Fatalf("inspect results:\n got %q\nwant %q", got, want)
+	}
+	if got := runInspectScript(t, ws, nil); len(got) != 0 {
+		t.Fatalf("empty list reported %q", got)
+	}
+}
+
+func runInspectScript(t *testing.T, ws string, entries []string) []string {
+	t.Helper()
+	scratch := t.TempDir()
+	list, result := filepath.Join(scratch, "list"), filepath.Join(scratch, "result")
+	if err := os.WriteFile(list, pathList(entries, false), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	args, err := guestCommand(sandrunv1.GuestOs_GUEST_OS_LINUX, opInspect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
+	cmd.Env = append(os.Environ(),
+		guestEnvInspectWorkspace+"="+ws, guestEnvInspectList+"="+list, guestEnvInspectResult+"="+result)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("inspect command: %v\n%s", err, out)
+	}
+	body, err := os.ReadFile(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(body) == 0 {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(string(body), "\n"), "\n")
+}

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
 import { SubscriptionStatus } from "@delino/accounts-protos/v1/credit_pb";
-import { describe, test } from "@e2e-dev/web";
-import { expect } from "e2e";
+import { describe, test, type WebFixtures } from "@e2e-dev/web";
+import { expect, type TestFixtures } from "e2e";
 import { ACCOUNT_ID, ADMIN, OWNER } from "../src/testing/fake-api.ts";
 import type {} from "./billing-confirmations.fixture.tsx";
 
@@ -455,6 +455,170 @@ describe("manual top-up recovery", () => {
   });
 });
 
+describe("top-up retry window on the monotonic clock", () => {
+  const HOUR = 60 * 60 * 1000;
+  const MINUTE = 60 * 1000;
+  const EXPIRED = "The safe retry period has ended.";
+
+  // Submits $30.00, makes the first request end with an ambiguous error and
+  // leaves the dialog open on the Retry action.
+  async function submitAmbiguousTopUp({
+    app,
+    browser,
+    screen,
+  }: Pick<TestFixtures & WebFixtures, "app" | "browser" | "screen">) {
+    await app.open(FIXTURE);
+    await screen.getByRole("button", "Top up", { exact: true }).click();
+    const dialog = screen.getByRole("dialog", "Top up credit");
+    await dialog.getByRole("textbox", "Amount (USD)").fill("30.00");
+    await browser.evaluate(() => {
+      window.billingConfirmations.failNextTopUp();
+      return null;
+    });
+    await dialog.getByRole("button", "Top up", { exact: true }).click();
+    const retry = dialog.getByRole("button", "Retry top-up");
+    await expect(retry).toBeEnabled();
+    return {
+      dialog,
+      retry,
+      requests: () =>
+        browser.evaluate(() => window.billingConfirmations.topUpRequests()),
+      moveClocks: (wall: number, monotonic: number) =>
+        browser.evaluate(
+          (clocks: { wall: number; monotonic: number }) =>
+            window.billingConfirmations.moveClocks(clocks),
+          { wall, monotonic },
+        ),
+    };
+  }
+
+  test("blocks a delayed-timer retry after the monotonic cutoff despite a wall-clock rollback", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const { dialog, retry, requests, moveClocks } = await submitAmbiguousTopUp({
+      app,
+      browser,
+      screen,
+    });
+    // Monotonic time passes 24 hours and one minute while the wall clock reads
+    // only 23 hours and one minute. The expiry callback never runs.
+    await moveClocks(23 * HOUR + MINUTE, 24 * HOUR + MINUTE);
+    await retry.click();
+    await expect(dialog.getByText(EXPIRED, { exact: false })).toBeVisible();
+    await expect(retry).toBeHidden();
+    expect(await requests()).toHaveLength(1);
+    await app.screenshot("top-up-expired-after-clock-rollback");
+    await expect(screen.getByRole("dialog", "Top up credit")).toBeVisible();
+  });
+
+  test("expires at exactly 24 monotonic hours and stays expired after a reopen", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const { dialog, retry, requests, moveClocks } = await submitAmbiguousTopUp({
+      app,
+      browser,
+      screen,
+    });
+    expect(
+      await browser.evaluate(() =>
+        window.billingConfirmations.expiryTimerCount(),
+      ),
+    ).toBe(1);
+    await moveClocks(23 * HOUR, 24 * HOUR);
+    await browser.evaluate(() => window.billingConfirmations.runExpiryTimers());
+    await expect(dialog.getByText(EXPIRED, { exact: false })).toBeVisible();
+    await expect(retry).toBeHidden();
+
+    await browser.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await screen.getByRole("button", "Top up", { exact: true }).click();
+    await expect(dialog.getByText(EXPIRED, { exact: false })).toBeVisible();
+    await expect(retry).toBeHidden();
+    expect(await requests()).toHaveLength(1);
+  });
+
+  test("reschedules a timer that fires before the monotonic cutoff", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const { dialog, retry, moveClocks } = await submitAmbiguousTopUp({
+      app,
+      browser,
+      screen,
+    });
+    await moveClocks(HOUR, 20 * HOUR);
+    await browser.evaluate(() => window.billingConfirmations.runExpiryTimers());
+    await expect(dialog.getByText(EXPIRED, { exact: false })).toBeHidden();
+    await expect(retry).toBeEnabled();
+    expect(
+      await browser.evaluate(() =>
+        window.billingConfirmations.expiryTimerCount(),
+      ),
+    ).toBe(1);
+    await moveClocks(0, 4 * HOUR);
+    await browser.evaluate(() => window.billingConfirmations.runExpiryTimers());
+    await expect(dialog.getByText(EXPIRED, { exact: false })).toBeVisible();
+  });
+
+  test("still applies the wall-clock cutoff when it comes first", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const { dialog, retry, requests, moveClocks } = await submitAmbiguousTopUp({
+      app,
+      browser,
+      screen,
+    });
+    await moveClocks(24 * HOUR + MINUTE, HOUR);
+    await retry.click();
+    await expect(dialog.getByText(EXPIRED, { exact: false })).toBeVisible();
+    await expect(retry).toBeHidden();
+    expect(await requests()).toHaveLength(1);
+  });
+
+  test("reuses the account, amount and key for an eligible retry and uses a fresh key for another top-up", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const { dialog, retry, requests, moveClocks } = await submitAmbiguousTopUp({
+      app,
+      browser,
+      screen,
+    });
+    await moveClocks(23 * HOUR, 23 * HOUR);
+    await retry.click();
+    await expect(dialog).toBeHidden();
+    const [first, second] = await requests();
+    expect(second).toEqual(first);
+    expect(first!.billingAccountId).toBe(ACCOUNT_ID);
+    expect(first!.amount).toBe("30000000");
+
+    await browser.evaluate(() => {
+      window.billingConfirmations.failNextTopUp();
+      return null;
+    });
+    const launch = screen.getByRole("button", "Top up", { exact: true });
+    await launch.click();
+    await dialog.getByRole("textbox", "Amount (USD)").fill("30.00");
+    await dialog.getByRole("button", "Top up", { exact: true }).click();
+    await expect(retry).toBeEnabled();
+    await dialog.getByRole("button", "Make another top-up").click();
+    await dialog.getByRole("textbox", "Amount (USD)").fill("30.00");
+    await dialog.getByRole("button", "Top up", { exact: true }).click();
+    await expect.poll(async () => (await requests()).length).toBe(4);
+    const [, , third, fourth] = await requests();
+    expect(fourth!.amount).toBe(third!.amount);
+    expect(fourth!.key).not.toBe(third!.key);
+  });
+});
+
 describe("cancellation confirmation after a subscription refresh", () => {
   for (const scenario of [
     {
@@ -603,6 +767,90 @@ describe("subscription Resume pending announcement", () => {
 });
 
 describe("subscription checkout launch", () => {
+  test("opens the checkout while a post-start credit read is pending", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open(`${FIXTURE}?checkout=response`);
+    const action = screen.getByRole("button", "Start subscription");
+    await expect(action).toBeEnabled();
+    await browser.evaluate(() => {
+      window.billingConfirmations.holdBalanceReads();
+      [...document.querySelectorAll("button")]
+        .find((button) => button.textContent?.trim() === "Start subscription")!
+        .click();
+      return null;
+    });
+    await browser.evaluate(async () => {
+      await window.billingConfirmations.waitForStartResponse();
+      window.billingConfirmations.releaseStartResponse();
+      await window.billingConfirmations.waitForHeldBalanceRead();
+      await window.billingConfirmations.loadPaddle();
+      return null;
+    });
+    // The credit read is still held, yet Paddle opened the transaction.
+    await expect
+      .poll(
+        async () =>
+          (
+            await browser.evaluate(() =>
+              window.billingConfirmations.checkoutState(),
+            )
+          ).openedTransactions,
+      )
+      .toEqual(["txn_checkout1"]);
+    await app.screenshot("checkout-opened-while-credit-read-pending");
+    await browser.evaluate(() => {
+      window.billingConfirmations.releaseBalanceReads();
+      return null;
+    });
+  });
+
+  for (const [locale, language, delay] of [
+    ["ko", "한국어", "the start request"],
+    ["en", "English", "none"],
+  ] as const) {
+    test(`opens the checkout in ${language} after a language choice (${delay})`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open(`${FIXTURE}?checkout=response`);
+      await browser.evaluate(() => {
+        [...document.querySelectorAll("button")]
+          .find(
+            (button) => button.textContent?.trim() === "Start subscription",
+          )!
+          .click();
+        return null;
+      });
+      await browser.evaluate(async () => {
+        await window.billingConfirmations.waitForStartResponse();
+        return null;
+      });
+      if (locale === "ko") {
+        await screen.getByRole("combobox", "Language").click();
+        await screen.getByRole("option", language).click();
+      }
+      await browser.evaluate(async () => {
+        window.billingConfirmations.releaseStartResponse();
+        await window.billingConfirmations.loadPaddle();
+        return null;
+      });
+      await expect
+        .poll(
+          async () =>
+            (
+              await browser.evaluate(() =>
+                window.billingConfirmations.checkoutState(),
+              )
+            ).openedLocales,
+        )
+        .toEqual([locale]);
+    });
+  }
+
   for (const [label, query] of [
     ["Start subscription", ""],
     ["Continue checkout", "&pending"],

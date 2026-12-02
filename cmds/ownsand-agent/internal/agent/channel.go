@@ -103,6 +103,19 @@ func (a *Agent) runChannel(ctx context.Context) (uptime time.Duration, err error
 	}
 	a.logger.Info("authenticated", "device_id", a.DeviceID(), "credential_expires_in_s", int64(res.Session.ExpiresIn.Seconds()))
 
+	// One sample is the authoritative result of both initial reports. A
+	// runtime that defers a probe (an image install holds its lock) has no
+	// answer yet, and reporting that image as missing would make the
+	// scheduler reject pinned creates on this device. Retry through the
+	// reconnect back-off instead of opening a channel.
+	initialCapabilities, deferred := a.sampleCapabilities(ctx)
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if len(deferred) > 0 {
+		return 0, deferredProbeError(deferred)
+	}
+
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stream := a.cp.Agent.Channel(cctx)
@@ -131,10 +144,6 @@ func (a *Agent) runChannel(ctx context.Context) (uptime time.Duration, err error
 		a.logger.Info("agent channel disconnected", "generation", c.gen)
 	}()
 
-	initialCapabilities := a.sampleCapabilities(cctx)
-	if cctx.Err() != nil {
-		return 0, cctx.Err()
-	}
 	a.setCapabilities(cctx, c, initialCapabilities.GetCapabilities())
 	initialReportAt := time.Now()
 	a.mu.Lock()
@@ -269,9 +278,15 @@ func (a *Agent) refreshCapabilities(ctx context.Context, c *conn, probe <-chan s
 		if ctx.Err() != nil {
 			return
 		}
-		report := a.sampleCapabilities(ctx)
+		report, deferred := a.sampleCapabilities(ctx)
 		if ctx.Err() != nil {
 			return
+		}
+		if len(deferred) > 0 {
+			// The probe could not sample the image; keep what the last
+			// report said and probe again on the next heartbeat.
+			a.logger.Debug("capability probe deferred; keeping the last reported result", "generation", c.gen, "deferred", deferredBaseImages(deferred))
+			retainDeferred(report.GetCapabilities(), lastReport.GetCapabilities(), deferred)
 		}
 		current, last := report.GetCapabilities(), lastReport.GetCapabilities()
 		if time.Since(lastCap) < CapabilityInterval &&
@@ -329,7 +344,77 @@ func abs(v int64) int64 {
 	return v
 }
 
-func (a *Agent) sampleCapabilities(ctx context.Context) *ownsandv1.CapabilityReport {
+// errCapabilityProbeDeferred reports that a runtime deferred a probe of the
+// initial capability sample.
+var errCapabilityProbeDeferred = errors.New("agent: a capability probe was deferred")
+
+func deferredProbeError(deferred []vmruntime.DeferredBaseImage) error {
+	errs := []error{errCapabilityProbeDeferred}
+	for _, d := range deferred {
+		if d.Cause != nil {
+			errs = append(errs, d.Cause)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func deferredBaseImages(deferred []vmruntime.DeferredBaseImage) []string {
+	names := make([]string, 0, len(deferred))
+	for _, d := range deferred {
+		names = append(names, d.BaseImage.String())
+	}
+	return names
+}
+
+// retainDeferred replaces the answer of every deferred base image in current
+// with the answer of last: the image and its hypervisor check stay as the last
+// report said. A deferred probe knows nothing about the image, so the
+// placeholder of the runtime must not replace a real sample.
+func retainDeferred(current, last *ownsandv1.DeviceCapabilities, deferred []vmruntime.DeferredBaseImage) {
+	for _, d := range deferred {
+		current.BuiltBaseImages = slices.DeleteFunc(current.BuiltBaseImages, func(b ownsandv1.BaseImage) bool { return b == d.BaseImage })
+		if slices.Contains(last.GetBuiltBaseImages(), d.BaseImage) {
+			current.BuiltBaseImages = append(current.BuiltBaseImages, d.BaseImage)
+			if d.BaseImage == ownsandv1.BaseImage_BASE_IMAGE_MACOS {
+				retainMacOSHardwareModels(current, last)
+			}
+		}
+		var previous *ownsandv1.HypervisorCheck
+		for _, c := range last.GetHypervisorChecks() {
+			if c.GetCheckId() == d.CheckID {
+				previous = c
+			}
+		}
+		if previous == nil {
+			continue
+		}
+		for i, c := range current.GetHypervisorChecks() {
+			if c.GetCheckId() == d.CheckID {
+				current.HypervisorChecks[i] = proto.Clone(previous).(*ownsandv1.HypervisorCheck)
+			}
+		}
+	}
+}
+
+// retainMacOSHardwareModels adds the hardware models of last that current does
+// not list. The macOS base image supplies a hardware model that the scheduler
+// matches against macOS snapshots, so a deferred probe of the image must not
+// drop it while it keeps BASE_IMAGE_MACOS. The report lists the model of the
+// image together with the models of local snapshots and does not tell them
+// apart, so the model of a snapshot that was deleted since the last report can
+// stay until the next probe is not deferred.
+func retainMacOSHardwareModels(current, last *ownsandv1.DeviceCapabilities) {
+	for _, model := range last.GetMacosHardwareModels() {
+		if !slices.ContainsFunc(current.GetMacosHardwareModels(), func(m []byte) bool { return bytes.Equal(m, model) }) {
+			current.MacosHardwareModels = append(current.MacosHardwareModels, slices.Clone(model))
+		}
+	}
+}
+
+// sampleCapabilities probes the runtime. The second result lists the base
+// images that the runtime could not sample; the report holds no answer for
+// them.
+func (a *Agent) sampleCapabilities(ctx context.Context) (*ownsandv1.CapabilityReport, []vmruntime.DeferredBaseImage) {
 	caps := a.rt.Capabilities(ctx)
 	caps.MacOSHardwareModels = a.macOSHardwareModels(caps.MacOSHardwareModels)
 	free, _ := a.opts.FreeDisk()
@@ -349,7 +434,7 @@ func (a *Agent) sampleCapabilities(ctx context.Context) *ownsandv1.CapabilityRep
 			MacosHardwareModels:  caps.MacOSHardwareModels,
 			HypervisorChecks:     caps.Checks,
 		},
-	}
+	}, caps.Deferred
 }
 
 // macOSHardwareModels adds the hardware models of the local macOS

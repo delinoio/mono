@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useMutation, useQuery } from "@connectrpc/connect-query";
+import {
+  createConnectQueryKey,
+  useMutation,
+  useQuery,
+  useTransport,
+} from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { toast } from "delino-ui/toast";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { invalidateServices } from "../../api.ts";
+import { cancelPendingFirstRead, invalidateServices } from "../../api.ts";
 import { useActionFailure } from "../../components/action-failure.tsx";
 import { useBillingAccount } from "../../components/shell.tsx";
 import {
@@ -134,6 +139,7 @@ function SubscriptionBadge({ subscription }: { subscription: Subscription }) {
 function SubscriptionCard() {
   const { billingAccountId, role } = useBillingAccount();
   const queryClient = useQueryClient();
+  const transport = useTransport();
   const checkout = useCheckout();
   const actionFailure = useActionFailure();
   const i18n = useI18n();
@@ -163,9 +169,25 @@ function SubscriptionCard() {
       polledStatus !== undefined &&
       polledStatus !== SubscriptionStatus.PENDING
     ) {
-      void invalidateServices(queryClient, CreditService);
+      // Invalidation reuses an in-flight first balance read, and its response
+      // can predate the payment. Cancel that read for this account first so
+      // the invalidation starts a new request.
+      const cancellation = cancelPendingFirstRead(queryClient, {
+        queryKey: createConnectQueryKey({
+          schema: CreditService.method.getBalance,
+          transport,
+          input: { billingAccountId },
+          cardinality: "finite",
+        }),
+        exact: true,
+      });
+      void (cancellation
+        ? cancellation.then(() =>
+            invalidateServices(queryClient, CreditService),
+          )
+        : invalidateServices(queryClient, CreditService));
     }
-  }, [billingAccountId, polledStatus, queryClient]);
+  }, [billingAccountId, polledStatus, queryClient, transport]);
   const start = useMutation(CreditService.method.startSubscription);
   const cancel = useMutation(CreditService.method.cancelSubscription, {
     onSuccess: refresh,
@@ -212,15 +234,18 @@ function SubscriptionCard() {
     setStartError(undefined);
     try {
       const res = await start.mutateAsync({ billingAccountId });
-      // A stale request still refreshes the reads of its own account.
-      await refresh();
+      // A stale request still refreshes the reads of its own account. The
+      // checkout needs nothing from these reads, so a slow read must not
+      // delay the overlay. A failed read only leaves stale data.
+      void refresh().catch(() => undefined);
       if (signal.aborted) return;
-      // Read the stored subscription status again when checkout closes.
+      // Read the stored subscription status again when checkout closes. The
+      // language is read when the SDK opens the overlay, after the awaits.
       await checkout.open(
         res.paddleTransactionId,
         () => void refresh(),
         signal,
-        lang,
+        () => currentI18n.current.lang,
       );
     } catch (error) {
       if (!signal.aborted) setStartError(error);

@@ -704,10 +704,11 @@ function SessionOptionsDialog({
       : (session.agent?.availableModes ?? []);
   const currentModeId =
     transcript.currentModeId || session.agent?.currentModeId || NO_VALUE;
-  const configOptions =
-    transcript.configOptions.length > 0
-      ? transcript.configOptions
-      : (session.agent?.configOptions ?? []);
+  // An empty list from a transcript update is an explicit clear; the
+  // metadata supplies options only before the first update.
+  const configOptions = transcript.configOptionsSeen
+    ? transcript.configOptions
+    : (session.agent?.configOptions ?? []);
   const permissionMode = transcript.permissionMode ?? session.permissionMode;
   const paused =
     session.state === SessionState.PAUSED ||

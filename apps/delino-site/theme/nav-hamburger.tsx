@@ -113,8 +113,21 @@ function MediumNav({ label }: { label: string }) {
       }
     }
 
+    // Hover can open the popup while focus stays on a page link outside the
+    // disclosure, where the React onKeyDown below never sees Escape. Skip
+    // events that handler already consumed.
+    function dismissWithEscape(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        setOpen(false);
+      }
+    }
+
     document.addEventListener("pointerdown", dismissOutside);
-    return () => document.removeEventListener("pointerdown", dismissOutside);
+    document.addEventListener("keydown", dismissWithEscape);
+    return () => {
+      document.removeEventListener("pointerdown", dismissOutside);
+      document.removeEventListener("keydown", dismissWithEscape);
+    };
   }, [open]);
 
   return (
