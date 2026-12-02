@@ -117,6 +117,13 @@ export interface FakeApi {
    */
   failContinuation: Map<string, ConnectError>;
   /**
+   * Replaces the `next_page_token` of a `ListBillingAccounts` response, so
+   * that a test can serve a chain whose tokens repeat. It receives the token
+   * of the request and the token that the fake would return.
+   */
+  billingAccountsNextToken:
+    ((requestToken: string, token: string) => string) | undefined;
+  /**
    * Holds every call of a method until the promise settles, so that a test
    * can observe what the page does while a request is still in flight. Only
    * `GetBillingAccount`, `GetInvoiceUrl`, `ListBillingAccounts`,
@@ -304,6 +311,7 @@ export function createFakeApi({
     calls: [] as Call[],
     failNext: new Map<string, ConnectError>(),
     failContinuation: new Map<string, ConnectError>(),
+    billingAccountsNextToken: undefined,
     gates: new Map<string, Promise<unknown>>(),
   } as FakeApi;
   let nextId = 100;
@@ -467,7 +475,12 @@ export function createFakeApi({
             .map(view),
           req,
         );
-        return { billingAccounts: page, nextPageToken };
+        return {
+          billingAccounts: page,
+          nextPageToken:
+            api.billingAccountsNextToken?.(req.pageToken, nextPageToken) ??
+            nextPageToken,
+        };
       },
       async updateBillingAccount(req) {
         record("UpdateBillingAccount", req);

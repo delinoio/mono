@@ -25,10 +25,17 @@ async function serveBillingPages(
     failPage,
     firstPageSize = 1,
     retryResponses = [],
+    nextTokens,
   }: {
     failPage?: number;
     firstPageSize?: number;
     retryResponses?: Promise<"fail" | "succeed">[];
+    /**
+     * Replaces the continuation token of a page, by page index, while the
+     * object holds an entry for it. A test deletes the entries to serve a
+     * valid chain.
+     */
+    nextTokens?: Record<number, string>;
   } = {},
 ) {
   await seedFixtureSession(browser, appOrigin);
@@ -107,7 +114,8 @@ async function serveBillingPages(
           };
         },
       ),
-      nextPageToken: page + 1 < pageCount ? tokens[page + 1] : "",
+      nextPageToken:
+        nextTokens?.[page] ?? (page + 1 < pageCount ? tokens[page + 1] : ""),
     });
     await route.fulfill({
       contentType: "application/proto",
@@ -321,6 +329,58 @@ describe("billing account pagination", () => {
     expect(requestedTokens).toEqual(["", "p1", "p2", "p2", "p3"]);
     await app.screenshot("billing-continuation-recovered");
   });
+
+  const cycles: {
+    name: string;
+    next: Record<number, string>;
+    pages: number;
+  }[] = [
+    { name: "the same token twice", next: { 0: "p1", 1: "p1" }, pages: 2 },
+    {
+      name: "a cycle of tokens",
+      next: { 0: "p1", 1: "p2", 2: "p1" },
+      pages: 3,
+    },
+  ];
+  for (const cycle of cycles) {
+    test(`stops at a repeated token (${cycle.name}) and retries from page one`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const nextTokens: Record<number, string> = { ...cycle.next };
+      const requestedTokens = await serveBillingPages(
+        browser,
+        app.baseUrl,
+        cycle.pages,
+        { nextTokens },
+      );
+      await app.open("/billing");
+
+      const rows = screen
+        .getByRole("list", "Billing accounts")
+        .getByRole("listitem");
+      const errorMessage = screen.getByText(/Some items did not load/);
+      const loading = screen.getByText("Loading more");
+      await expect(errorMessage).toBeVisible();
+      await expect(rows).toHaveCount(cycle.pages);
+      await expect(loading).toBeHidden();
+      expect(requestedTokens).toEqual(tokens.slice(0, cycle.pages));
+      await app.screenshot("billing-repeated-token-paused");
+
+      // The API returns a valid chain from now on.
+      for (const page of Object.keys(nextTokens)) delete nextTokens[+page];
+      await screen.getByRole("button", "Try again").click();
+      await expect(errorMessage).toBeHidden();
+      await expect(rows).toHaveCount(cycle.pages);
+      await expect(loading).toBeHidden();
+      expect(requestedTokens).toEqual([
+        ...tokens.slice(0, cycle.pages),
+        ...tokens.slice(0, cycle.pages),
+      ]);
+      await app.screenshot("billing-repeated-token-recovered");
+    });
+  }
 
   test("keeps a continuation retry pending and recovers after it fails", async ({
     app,
