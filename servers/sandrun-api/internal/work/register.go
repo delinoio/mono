@@ -242,7 +242,7 @@ func (e *Engine) cleanUpRunners(ctx context.Context, orgID string, cause DeleteC
 			if err := api.CheckTeardown(ctx); err != nil {
 				return err
 			}
-			if err := e.deleteSandboxAttempt(ctx, client, id); err != nil && !isCode(err, connect.CodeNotFound) && !rejected(err, connect.CodeUnauthenticated) {
+			if err := e.deleteSandboxAttempt(ctx, client, id); err != nil && !rejected(err, connect.CodeNotFound) && !rejected(err, connect.CodeUnauthenticated) {
 				// A key that OwnSand rejected on the wire cannot delete the
 				// sandbox; its idle_ttl ends it. An intermediary's HTTP 401
 				// keeps the deletion pending.

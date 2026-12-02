@@ -336,7 +336,9 @@ func (e *Engine) startupSandbox(ctx context.Context, client ownsandclient.Client
 	case creating && remaining <= 0:
 		// The lease is still active. Use it to record the failure and clean up.
 		return nil, e.startTimedOut(ctx, r)
-	case isCode(err, connect.CodeNotFound):
+	case rejected(err, connect.CodeNotFound):
+		// Only OwnSand's own wire not_found proves the sandbox is gone. An
+		// intermediary's HTTP 404 falls through to the retry path.
 		e.startFailed(ctx, r, "sandbox_not_found")
 		return nil, e.timing.SandboxPoll
 	case err == nil && ownsand.IsTerminal(sb.GetState()):
@@ -583,7 +585,9 @@ func (e *Engine) checkSandbox(ctx context.Context, client ownsandclient.Client, 
 		switch {
 		case ctx.Err() != nil:
 			// The lease ended or the driver stopped; the next lease holder checks again.
-		case isCode(err, connect.CodeNotFound):
+		case rejected(err, connect.CodeNotFound):
+			// An intermediary's HTTP 404 is not an OwnSand answer; it takes
+			// the transient-failure branch below.
 			e.sandboxEnded(ctx, r.ID, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED)
 		default:
 			// A timeout is a transient failure, not proof that the sandbox is gone.
@@ -812,7 +816,8 @@ func (e *Engine) removeSandbox(ctx context.Context, client ownsandclient.Client,
 	}
 	if err := e.deleteSandboxAttempt(ctx, client, id); err != nil {
 		switch {
-		case isCode(err, connect.CodeNotFound):
+		case rejected(err, connect.CodeNotFound):
+			// An intermediary's HTTP 404 keeps the deletion pending.
 			return true
 		case rejected(err, connect.CodeUnauthenticated):
 			// Only a wire error proves that OwnSand rejected the key. An
@@ -1127,7 +1132,7 @@ func (e *Engine) cleanUpEnded(ctx context.Context, runnerID, orgID string) error
 		if err := api.CheckTeardown(ctx); err != nil {
 			return err
 		}
-		if err := confirmSandboxDelete(ctx, client, r.SandboxID); err != nil && !isCode(err, connect.CodeNotFound) && !rejected(err, connect.CodeUnauthenticated) {
+		if err := confirmSandboxDelete(ctx, client, r.SandboxID); err != nil && !rejected(err, connect.CodeNotFound) && !rejected(err, connect.CodeUnauthenticated) {
 			return fmt.Errorf("delete sandbox: %w", err)
 		}
 	}
