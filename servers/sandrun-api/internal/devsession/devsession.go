@@ -621,7 +621,11 @@ func resolvePath(guest sandrunv1.GuestOs, workspace, path string) (string, error
 	if guest == sandrunv1.GuestOs_GUEST_OS_WINDOWS {
 		driveRooted := len(path) >= 3 && isLetter(path[0]) && path[1] == ':' && isWindowsPathSeparator(path[2])
 		unc := len(path) >= 2 && isWindowsPathSeparator(path[0]) && isWindowsPathSeparator(path[1])
-		if driveRooted || unc {
+		// A root local device path (`\??\C:\...`) is fully qualified and
+		// has to reach OwnSand unchanged; the case-sensitive prefix mirrors
+		// the OwnSand path validation.
+		rootLocalDevice := strings.HasPrefix(path, `\??\`)
+		if driveRooted || unc || rootLocalDevice {
 			return path, nil
 		}
 		return strings.TrimRight(workspace, `\`) + `\` + strings.ReplaceAll(path, "/", `\`), nil
