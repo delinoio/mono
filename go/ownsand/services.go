@@ -188,9 +188,19 @@ func (s *DeviceService) Get(ctx context.Context, req *ownsandv1.GetDeviceRequest
 	return unary(ctx, s.c, s.c.devices.GetDevice, req)
 }
 
-// ReplaceLimits replaces all four device limits. Every value must be present;
-// the server rejects a missing value with invalid_argument, and an explicit
-// zero is stored. New code uses this method.
+// ReplaceLimits replaces the device limits. The request has two modes, and
+// the server rejects a request that does not match its mode with
+// invalid_argument. New code uses this method.
+//
+// Explicit replacement (PreserveVcpuOvercommit false): all four values are
+// present, including vcpu_overcommit_percent. An explicit zero capacity is
+// stored, and the percentage must be 100 to 400 in steps of 25.
+//
+// Preservation (PreserveVcpuOvercommit true): the three capacity values
+// (vcpu_count, memory_mib and disk_gib) are present and
+// vcpu_overcommit_percent is absent. The server keeps the percentage that is
+// in effect. A request that sets PreserveVcpuOvercommit and also supplies a
+// percentage is rejected with invalid_argument.
 func (s *DeviceService) ReplaceLimits(ctx context.Context, req *ownsandv1.ReplaceDeviceLimitsRequest) (*ownsandv1.ReplaceDeviceLimitsResponse, error) {
 	return unary(ctx, s.c, s.c.devices.ReplaceDeviceLimits, req)
 }
