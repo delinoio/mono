@@ -129,6 +129,32 @@ func TestPrintTableAlignsDisplayCells(t *testing.T) {
 				"5   B       admin\n" +
 				"6   cafe\u0301    member\n",
 		},
+		{
+			name: "emoji sequences",
+			rows: [][]string{
+				{"1", "AAAAAA", "owner"},
+				{"2", "👍🏽", "member"},
+				{"3", "漢字", "admin"},
+				{"4", "✈️", "member"},
+			},
+			want: "ID  NAME    ROLE\n" +
+				"1   AAAAAA  owner\n" +
+				"2   👍🏽      member\n" +
+				"3   漢字    admin\n" +
+				"4   ✈️      member\n",
+		},
+		{
+			name: "decomposed Hangul",
+			rows: [][]string{
+				{"1", "한국어", "owner"},
+				{"2", "\u1112\u1161\u11ab\u1100\u116e\u11a8\u110b\u1165", "member"},
+				{"3", "\u1112\u1161", "admin"},
+			},
+			want: "ID  NAME    ROLE\n" +
+				"1   한국어  owner\n" +
+				"2   \u1112\u1161\u11ab\u1100\u116e\u11a8\u110b\u1165  member\n" +
+				"3   \u1112\u1161      admin\n",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var buf bytes.Buffer
@@ -229,5 +255,40 @@ func TestPrintSecretPreservesRawStdout(t *testing.T) {
 	}
 	if got := stderr.String(); !strings.HasPrefix(got, "name: sample\\nname\n") {
 		t.Fatalf("secret metadata stderr = %q", got)
+	}
+}
+
+func TestDisplayWidth(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		text string
+		want int
+	}{
+		{"ASCII", "abc", 3},
+		{"Han", "漢字", 4},
+		{"fullwidth Latin", "ＡＢ", 4},
+		{"combining mark", "cafe\u0301", 4},
+		{"emoji with skin tone", "👍🏽", 2},
+		{"emoji ZWJ family", "👨\u200d👩\u200d👧", 2},
+		{"narrow emoji with presentation selector", "✈\ufe0f", 2},
+		{"narrow emoji without selector", "✈", 1},
+		{"ASCII with presentation selector", "1\ufe0f", 1},
+		{"text presentation selector", "✈\ufe0e", 1},
+		{"lone presentation selector", "\ufe0f", 0},
+		{"precomposed Hangul", "한", 2},
+		{"two-jamo syllable", "\u1112\u1161", 2},
+		{"three-jamo syllable", "\u1112\u1161\u11ab", 2},
+		{"syllable with trailing jamo", "한\u11a8", 2},
+		{"lone vowel jamo", "\u1161", 1},
+		{"lone trailing jamo", "\u11ab", 1},
+		{"extended leading jamo", "\ua960\u1161", 2},
+		{"extended vowel jamo", "\u1100\ud7b0", 2},
+		{"empty", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := displayWidth(tc.text); got != tc.want {
+				t.Fatalf("displayWidth(%q) = %d, want %d", tc.text, got, tc.want)
+			}
+		})
 	}
 }
