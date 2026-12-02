@@ -48,6 +48,7 @@ import {
 import { create, isMessage } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useLayoutEffect } from "react";
 import { beforeEach, describe, expect, rs, test } from "@rstest/core";
 import {
   act,
@@ -75,6 +76,7 @@ import { TranscriptView } from "./pages/session-chat.tsx";
 import { UserSettingsPage } from "./pages/settings-user.tsx";
 import { RouterProvider } from "./router.tsx";
 import { writeSelectedOrganization } from "./storage.ts";
+import { usePageVisible } from "./streams.ts";
 import { buildTranscript } from "./transcript.ts";
 import { bytesToBase64Url, type PushEnvironment } from "./web-push.ts";
 
@@ -3663,5 +3665,72 @@ describe("transcript scrolling", () => {
     } finally {
       Element.prototype.scrollIntoView = original;
     }
+  });
+});
+
+describe("page visibility subscription", () => {
+  let state = "visible";
+  const original = Object.getOwnPropertyDescriptor(document, "visibilityState");
+
+  function setVisibility(next: string) {
+    state = next;
+    document.dispatchEvent(new Event("visibilitychange"));
+  }
+
+  beforeEach(() => {
+    state = "visible";
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => state,
+    });
+    return () => {
+      cleanup();
+      if (original) {
+        Object.defineProperty(document, "visibilityState", original);
+      } else {
+        delete (document as { visibilityState?: string }).visibilityState;
+      }
+    };
+  });
+
+  /** Changes visibility in a layout effect, which runs before subscribing. */
+  function Probe({ during }: { during?: string }) {
+    const visible = usePageVisible();
+    useLayoutEffect(() => {
+      if (during) {
+        setVisibility(during);
+      }
+    }, [during]);
+    return <p data-testid="visible">{String(visible)}</p>;
+  }
+
+  test("settles hidden when the page hides before the subscription", async () => {
+    render(<Probe during="hidden" />);
+    await settle();
+    expect(screen.getByTestId("visible").textContent).toBe("false");
+  });
+
+  test("settles visible when the page shows before the subscription", async () => {
+    state = "hidden";
+    render(<Probe during="visible" />);
+    await settle();
+    expect(screen.getByTestId("visible").textContent).toBe("true");
+  });
+
+  test("follows later changes and unsubscribes on unmount", async () => {
+    const { unmount } = render(<Probe />);
+    expect(screen.getByTestId("visible").textContent).toBe("true");
+    await act(async () => setVisibility("hidden"));
+    expect(screen.getByTestId("visible").textContent).toBe("false");
+    await act(async () => setVisibility("visible"));
+    expect(screen.getByTestId("visible").textContent).toBe("true");
+
+    const removed = rs.spyOn(document, "removeEventListener");
+    unmount();
+    expect(removed).toHaveBeenCalledWith(
+      "visibilitychange",
+      expect.any(Function),
+    );
+    removed.mockRestore();
   });
 });
