@@ -50,8 +50,11 @@ type Options struct {
 	// BaseURL is the API origin, for example https://sandrun.api.delino.io or
 	// http://127.0.0.1:18400 for a local control plane. The origin must
 	// have a hostname. A nonempty port must be between 0 and 65535.
-	// An http:// origin uses HTTP/2 without TLS (h2c with prior knowledge)
-	// or HTTP/1.1. It must not have a path, query, fragment or user info.
+	// The default client uses HTTP/2 without TLS (h2c with prior knowledge)
+	// for an http:// origin and does not fall back to HTTP/1.1, so an
+	// HTTP/1.1-only cleartext server fails. To reach one, set HTTPClient with
+	// a Transport that speaks HTTP/1.1. The origin must not have a path,
+	// query, fragment or user info.
 	// Empty means DefaultBaseURL.
 	BaseURL string
 	// APIKey is a personal API key (sandrun_...). Set exactly one of APIKey and
@@ -59,7 +62,8 @@ type Options struct {
 	APIKey string
 	// TokenSource returns a Logto access token (or a personal API key).
 	TokenSource TokenSource
-	// HTTPClient overrides the HTTP client. The SDK keeps its transport and
+	// HTTPClient overrides the HTTP client. The SDK uses its Transport when
+	// set (otherwise the default h2c transport for http:// origins), keeps its
 	// timeout, never follows redirects and uses no cookie jar.
 	HTTPClient *http.Client
 	// Logger receives debug records about RPC failures, retries and
