@@ -60,6 +60,9 @@ type Options struct {
 	// in-process tests and an acceptance run set it; see the OpenAI Codex
 	// section of the contract.
 	CodexGuestOSes []sandrunv1.GuestOs
+	// WindowsGuests sets profile.Rules.WindowsGuests. Only the in-process
+	// tests that exercise Windows guests against a fake OwnSand set it.
+	WindowsGuests bool
 }
 
 // Layers holds the shared parts of the wired layers, for tests.
@@ -95,6 +98,7 @@ func Extensions(opts Options, out *Layers) []app.Extension {
 			if opts.CodexGuestOSes != nil {
 				rules.CodexGuestOSes = opts.CodexGuestOSes
 			}
+			rules.WindowsGuests = opts.WindowsGuests
 			out.Profiles = profile.Register(r, out.Links, out.Integrations, rules)
 			timing := work.DefaultTiming()
 			if opts.WorkTiming != nil {

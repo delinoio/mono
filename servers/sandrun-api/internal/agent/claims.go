@@ -235,11 +235,17 @@ func (h *Hub) nextSourceKey(ctx context.Context, q db.Querier, orgID string, sou
 }
 
 // demandProfileID selects the oldest AGENT_SESSION runner profile of the
-// integration. The other profiles can still keep warm runners.
-func demandProfileID(ctx context.Context, q db.Querier, in integration.Integration) (string, error) {
+// integration whose guest OS the rules support (a saved profile that fails
+// the rules, such as a WINDOWS one, never routes work). The other profiles
+// can still keep warm runners.
+func demandProfileID(ctx context.Context, q db.Querier, in integration.Integration, rules profile.Rules) (string, error) {
+	unsupported := make([]int16, 0, 1)
+	for _, g := range rules.UnsupportedGuestOSes() {
+		unsupported = append(unsupported, int16(g))
+	}
 	var id string
 	err := q.QueryRow(ctx, `SELECT runner_profile_id::text FROM runner_profiles WHERE organization_id = $1 AND agent_integration_id = $2 AND workload_kind = $3
-		ORDER BY create_time, runner_profile_id LIMIT 1`, in.OrganizationID, in.ID, int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION)).Scan(&id)
+		AND NOT (guest_os = ANY($4)) ORDER BY create_time, runner_profile_id LIMIT 1`, in.OrganizationID, in.ID, int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION), unsupported).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
@@ -275,7 +281,7 @@ func (h *Hub) lockDemandProfile(ctx context.Context, tx pgx.Tx, in integration.I
 	if err != nil {
 		return nil, err
 	}
-	if p.Kind != sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION || p.AgentIntegrationID != in.ID {
+	if p.Kind != sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION || p.AgentIntegrationID != in.ID || !h.engine.Profiles().Eligible(p) {
 		return nil, ErrNoProfile
 	}
 	return p, nil
@@ -352,7 +358,7 @@ func (h *Hub) admit(ctx, leaseContext context.Context, v Vendor, in integration.
 	if c != nil && canceledBeforeStart(req) && c.DemandMarker == d.Marker {
 		return nil
 	}
-	profileID, err := demandProfileID(ctx, h.svc.DB.Pool, in)
+	profileID, err := demandProfileID(ctx, h.svc.DB.Pool, in, h.engine.Profiles().Rules())
 	if err != nil {
 		return err
 	}

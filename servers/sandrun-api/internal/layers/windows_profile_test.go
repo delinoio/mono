@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package layers_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
+
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/cursor/cursorfake"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/devsession"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
+)
+
+const windowsUnsupportedMessage = "WINDOWS runner profiles are not supported yet"
+
+// A WINDOWS profile is rejected on create without an OwnSand link, for both
+// source types, so the check does not depend on a template lookup.
+func TestRunnerProfileRejectsWindowsWithoutLink(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	admin := w.env.User(w.org.Admin).Profile
+	for name, source := range map[string]*sandrunv1.RunnerProfile{
+		"base image": {Source: &sandrunv1.RunnerProfile_BaseImage{BaseImage: sandrunv1.GuestOs_GUEST_OS_WINDOWS}},
+		"template":   {Source: &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: api.NewID()}},
+	} {
+		p := linuxDevProfile()
+		p.GuestOs, p.Source, p.WorkspacePath = sandrunv1.GuestOs_GUEST_OS_WINDOWS, source.Source, `C:\work`
+		_, err := admin.CreateRunnerProfile(context.Background(), connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: w.org.ID, Profile: p}))
+		wantCode(t, name, err, connect.CodeInvalidArgument)
+		if !strings.Contains(err.Error(), windowsUnsupportedMessage) || !strings.Contains(err.Error(), "OUTBOUND") {
+			t.Errorf("%s: error does not name the Windows outbound requirement: %v", name, err)
+		}
+	}
+	list, err := admin.ListRunnerProfiles(context.Background(), connect.NewRequest(&sandrunv1.ListRunnerProfilesRequest{OrganizationId: w.org.ID}))
+	if err != nil || len(list.Msg.GetProfiles()) != 0 {
+		t.Fatalf("rejected creates saved profiles: %v (%v)", list, err)
+	}
+}
+
+// A WINDOWS profile that an earlier release saved stays visible and can be
+// repaired or deleted, but it cannot route work, keep warm runners, or be
+// chosen for a dev session, and its queued work ends without an OwnSand
+// create.
+func TestLegacyWindowsProfileCannotRouteWork(t *testing.T) {
+	t.Parallel()
+	w := newWorkWorld(t, devsession.Timing{})
+	ctx := context.Background()
+	admin := w.env.User(w.org.Admin).Profile
+	member := w.env.User(w.org.Member)
+	var mu sync.Mutex
+	var modes []ownsandv1.NetworkMode
+	w.fake.SetCreateRequestHook(func(_ context.Context, req *ownsandv1.CreateSandboxRequest) error {
+		mu.Lock()
+		defer mu.Unlock()
+		modes = append(modes, req.GetNetwork().GetMode())
+		return nil
+	})
+
+	// Queue a session while OwnSand reports no free capacity, so the request
+	// stays QUEUED on a profile that a later step rewrites to WINDOWS.
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("no free capacity"))
+	})
+	profileID := w.createProfile(t, devProfileProto("legacy-windows", 0, 0))
+	queued := w.createSession(t, member, profileID)
+	eventually(t, "the dispatcher tries the Linux profile", func() bool { return w.fake.Calls("CreateSandbox") > 0 })
+	if got := w.session(t, queued.GetDevSessionId()); got.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+		t.Fatalf("session before the rewrite: %v", got)
+	}
+
+	// Rewrite the profile like one saved before WINDOWS was rejected.
+	makeLegacyWindows := func(id string, warm int32) {
+		t.Helper()
+		if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE runner_profiles SET guest_os = $2, base_image = $2, workspace_path = $3, warm_count = $4 WHERE runner_profile_id = $1",
+			id, int16(sandrunv1.GuestOs_GUEST_OS_WINDOWS), `C:\work`, warm); err != nil {
+			t.Fatal(err)
+		}
+	}
+	makeLegacyWindows(profileID, 0)
+
+	// The queued request ends with a failure and OwnSand gets no more create calls.
+	failed := w.waitState(t, queued.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_FAILED)
+	if failed.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_START_FAILED {
+		t.Fatalf("queued Windows session ended with %v", failed.GetEndReason())
+	}
+	if !strings.Contains(w.env.Logs.String(), "dispatch_profile_guest_os_unsupported") || !strings.Contains(w.env.Logs.String(), `"request_id":"`+queued.GetDevSessionId()+`"`) {
+		t.Fatal("the dispatcher logged no diagnostic for the ended request")
+	}
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateError = nil })
+	creates := w.fake.Calls("CreateSandbox")
+	stays(t, "no OwnSand create for the legacy Windows profile", func() bool { return w.fake.Calls("CreateSandbox") == creates })
+
+	// A dev session cannot choose it.
+	_, err := member.DevSession.CreateDevSession(ctx, connect.NewRequest(&sandrunv1.CreateDevSessionRequest{OrganizationId: w.org.ID, RunnerProfileId: profileID}))
+	wantCode(t, "dev session on a legacy Windows profile", err, connect.CodeFailedPrecondition)
+	if !strings.Contains(err.Error(), windowsUnsupportedMessage) || !strings.Contains(err.Error(), "legacy-windows") || !strings.Contains(err.Error(), "LINUX or MACOS") {
+		t.Fatalf("dev session error is not actionable: %v", err)
+	}
+	var requests int
+	if err := w.env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM requests WHERE organization_id = $1", w.org.ID).Scan(&requests); err != nil || requests != 1 {
+		t.Fatalf("the rejected dev session created a request: %d (%v)", requests, err)
+	}
+
+	// The profile stays visible, and a warm count creates no warm runner.
+	got, err := admin.GetRunnerProfile(ctx, connect.NewRequest(&sandrunv1.GetRunnerProfileRequest{OrganizationId: w.org.ID, RunnerProfileId: profileID}))
+	if err != nil || got.Msg.GetProfile().GetGuestOs() != sandrunv1.GuestOs_GUEST_OS_WINDOWS {
+		t.Fatalf("legacy profile is not visible: %v (%v)", got, err)
+	}
+	warmID := w.createProfile(t, devProfileProto("legacy-warm", 0, 0))
+	makeLegacyWindows(warmID, 1)
+	stays(t, "no warm runner for the legacy Windows profile", func() bool { return w.fake.Calls("CreateSandbox") == creates })
+
+	// Changing only another field keeps the rejection, because the saved
+	// profile would still be WINDOWS.
+	_, err = admin.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
+		OrganizationId: w.org.ID, RunnerProfileId: warmID, Profile: &sandrunv1.RunnerProfile{WarmCount: 2},
+		UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"warm_count"}},
+	}))
+	wantCode(t, "update that keeps WINDOWS", err, connect.CodeInvalidArgument)
+
+	// An administrator can repair one profile and delete the other.
+	repaired, err := admin.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
+		OrganizationId: w.org.ID, RunnerProfileId: warmID,
+		Profile: &sandrunv1.RunnerProfile{GuestOs: sandrunv1.GuestOs_GUEST_OS_LINUX, WorkspacePath: "/work",
+			Source: &sandrunv1.RunnerProfile_BaseImage{BaseImage: sandrunv1.GuestOs_GUEST_OS_LINUX}},
+		UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"guest_os", "base_image", "workspace_path"}},
+	}))
+	if err != nil || repaired.Msg.GetProfile().GetGuestOs() != sandrunv1.GuestOs_GUEST_OS_LINUX {
+		t.Fatalf("repair legacy Windows profile: %v (%v)", repaired, err)
+	}
+	eventually(t, "the repaired profile keeps a warm runner", func() bool { return w.fake.Calls("CreateSandbox") == creates+1 })
+	if _, err := admin.DeleteRunnerProfile(ctx, connect.NewRequest(&sandrunv1.DeleteRunnerProfileRequest{OrganizationId: w.org.ID, RunnerProfileId: profileID})); err != nil {
+		t.Fatalf("delete legacy Windows profile: %v", err)
+	}
+	// Linux profiles keep sending OUTBOUND sandbox requests.
+	mu.Lock()
+	defer mu.Unlock()
+	for _, mode := range modes {
+		if mode != ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
+			t.Fatalf("create network modes = %v, want only OUTBOUND", modes)
+		}
+	}
+}
+
+// Agent admission skips a saved WINDOWS profile: with no other profile the
+// vendor demand is not admitted, and with another profile the demand goes to
+// that profile even though the WINDOWS profile is older.
+func TestLegacyWindowsProfileSkippedByAgentAdmission(t *testing.T) {
+	t.Parallel()
+	fake := cursorfake.New(t, cursorKey, "sandrun-pool")
+	w := startCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, agent.Timing{}, fake)
+	eventually(t, "the Cursor stream", func() bool { return fake.Streams() == 1 })
+	if _, err := w.env.DB.Pool.Exec(t.Context(), "UPDATE runner_profiles SET guest_os = $2, base_image = $2 WHERE runner_profile_id = $1",
+		w.profileID, int16(sandrunv1.GuestOs_GUEST_OS_WINDOWS)); err != nil {
+		t.Fatal(err)
+	}
+
+	const unadmitted = "cursor-windows-only"
+	fake.AddRequest(unadmitted, true)
+	stays(t, "no request for the WINDOWS profile", func() bool {
+		var requests, claims int
+		if err := w.env.DB.Pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM requests WHERE organization_id = $1),
+			(SELECT count(*) FROM agent_claims WHERE organization_id = $1)`, w.org.ID).Scan(&requests, &claims); err != nil {
+			t.Fatal(err)
+		}
+		_, held := fake.Claim(unadmitted)
+		return requests == 0 && claims == 0 && !held
+	})
+
+	linuxID := w.createProfile(t, agentProfileProto("cursor-linux", w.integrationID, sandrunv1.GuestOs_GUEST_OS_LINUX, time.Hour))
+	const admitted = "cursor-with-linux"
+	fake.AddRequest(admitted, true)
+	req := w.requestBySource(t, admitted)
+	if req.GetRunnerProfileId() != linuxID {
+		t.Fatalf("demand went to profile %s, want the Linux profile %s", req.GetRunnerProfileId(), linuxID)
+	}
+}

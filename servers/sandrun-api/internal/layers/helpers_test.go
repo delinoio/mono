@@ -34,6 +34,18 @@ func newWorld(t *testing.T, opts ...testenv.Option) *world {
 	return w
 }
 
+// newWorldWithLayerOptions is newWorld with explicit layer options; it
+// sets the fake OwnSand as the provider.
+func newWorldWithLayerOptions(t *testing.T, opts layers.Options) *world {
+	t.Helper()
+	fake := ownsandfake.New()
+	opts.OwnSand = fake
+	w := &world{fake: fake, l: &layers.Layers{}}
+	w.env = testenv.New(t, testenv.WithLayerOptions(opts, w.l))
+	w.org = w.env.NewOrg("alice")
+	return w
+}
+
 func ownsandKey(c byte) string { return "osk_" + strings.Repeat(string(c), 43) }
 
 func wantCode(t *testing.T, what string, err error, want connect.Code) {
