@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package api_test
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+
+	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
+	"github.com/delinoio/mono/servers/accounts-api/internal/api"
+	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
+)
+
+// A confirmed delivery failure triggers a compensating revocation that waits
+// for the billing account lock. The provider fixture holds that lock while it
+// rejects the send, then moves the clock and releases the lock once the
+// revocation waits. An invitation that expired during the wait stays expired
+// without a revoke time or audit event; a still pending one is revoked.
+func TestInvitationDeliveryFailureCompensationAfterLockWait(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		advance     time.Duration
+		wantRevoked bool
+	}{
+		{name: "expired while waiting for the lock", advance: api.InvitationLifetime + time.Second},
+		{name: "pending after the wait", advance: time.Hour, wantRevoked: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var env *testenv.Env
+			var accountID string
+			holderErr := make(chan error, 2)
+			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				holdAccountLockThenAdvance(env, accountID, tc.advance, holderErr)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = w.Write([]byte(`{"name":"validation_error","message":"rejected"}`))
+			}))
+			t.Cleanup(provider.Close)
+			env = testenv.NewWithResend(t, provider.URL)
+			owner := newPerson(env, "owner")
+			accountID = createAccount(t, owner, "Team").GetBillingAccountId()
+
+			_, err := owner.Client.CreateInvitation(ctx(), connect.NewRequest(&accountsv1.CreateInvitationRequest{
+				BillingAccountId: accountID, Email: "rejected@example.com", Role: roleViewer,
+			}))
+			if err == nil {
+				t.Fatal("CreateInvitation succeeded after a confirmed delivery failure")
+			}
+			select {
+			case err := <-holderErr:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("the lock holder did not finish")
+			}
+
+			var revoked *time.Time
+			if err := env.DB.Pool.QueryRow(ctx(), `SELECT revoke_time FROM billing_account_invitations
+				WHERE billing_account_id = $1`, accountID).Scan(&revoked); err != nil {
+				t.Fatal(err)
+			}
+			wantAudits := 0
+			if tc.wantRevoked {
+				wantAudits = 1
+			}
+			if (revoked != nil) != tc.wantRevoked {
+				t.Fatalf("revoke_time = %v, want set: %v", revoked, tc.wantRevoked)
+			}
+			if n := auditRowCount(t, env, accountID, api.AuditInvitationRevoked); n != wantAudits {
+				t.Fatalf("%d invitation_revoked audit rows, want %d", n, wantAudits)
+			}
+		})
+	}
+}
+
+// holdAccountLockThenAdvance locks the billing account and returns. In the
+// background it waits until another session blocks on the lock, advances the
+// clock and commits, then sends the outcome to result.
+func holdAccountLockThenAdvance(env *testenv.Env, accountID string, advance time.Duration, result chan<- error) {
+	tx, err := env.DB.Pool.Begin(context.Background())
+	if err != nil {
+		result <- err
+		return
+	}
+	var holderPID, locked int
+	if err := tx.QueryRow(context.Background(), `SELECT pg_backend_pid(), 1 FROM billing_accounts
+		WHERE billing_account_id = $1 FOR UPDATE`, accountID).Scan(&holderPID, &locked); err != nil {
+		_ = tx.Rollback(context.Background())
+		result <- err
+		return
+	}
+	go func() {
+		err := observeLockWaiters(env.DB.Pool, lockObservationTimeout, "observe the compensation waiting for the account lock",
+			`SELECT count(*) FROM pg_stat_activity
+				WHERE datname = current_database() AND wait_event_type = 'Lock'
+				AND $1 = ANY(pg_blocking_pids(pid))`,
+			func(waiting int) (bool, error) { return waiting > 0, nil }, holderPID)
+		if err != nil {
+			_ = tx.Rollback(context.Background())
+			result <- err
+			return
+		}
+		env.Clock.Advance(advance)
+		result <- tx.Commit(context.Background())
+	}()
+}
