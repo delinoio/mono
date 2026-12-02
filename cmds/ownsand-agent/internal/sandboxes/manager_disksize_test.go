@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package sandboxes
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+)
+
+// TestCreateReportsRequestedAndMinimumDiskSize checks that a runtime rejection
+// for an undersized disk reaches the command result as a failed precondition
+// that names both sizes and nothing else, and that the usual failed-create
+// handling still runs.
+func TestCreateReportsRequestedAndMinimumDiskSize(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []vmruntime.DiskSizeKind{vmruntime.DiskSizeWindows, vmruntime.DiskSizeLinuxBase} {
+		t.Run(fmt.Sprint(kind), func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			cmd := e.createCmd(1, time.Hour, time.Hour)
+			id := cmd.GetSandboxId()
+			// The wrapping carries a host path that must not reach the result.
+			e.rt.createErr = fmt.Errorf(`copy "C:\secret\disk.vhdx": %w`,
+				&vmruntime.DiskSizeError{Kind: kind, RequestedGiB: 8, RequiredGiB: 32})
+			e.rt.retainFailedCreate(id)
+
+			entry, err := e.m.Create(context.Background(), cmd)
+			var commandErr *CommandError
+			if !errors.As(err, &commandErr) || commandErr.Code != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION {
+				t.Fatalf("create error = %v, want FAILED_PRECONDITION", err)
+			}
+			const want = "the sandbox disk needs at least 32 GiB, not the requested 8 GiB"
+			if commandErr.Message != want {
+				t.Fatalf("message = %q, want %q", commandErr.Message, want)
+			}
+			if entry.GetEndReason() != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED {
+				t.Fatalf("end reason = %v, want CREATE_FAILED", entry.GetEndReason())
+			}
+			if got := e.pendingCleanups(); got != 1 {
+				t.Fatalf("pending clean-ups = %d, want 1", got)
+			}
+		})
+	}
+}
