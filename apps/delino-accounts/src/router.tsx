@@ -7,6 +7,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -93,6 +94,12 @@ export function routePath(route: Route): string {
 interface RouterValue {
   route: Route;
   navigate: (path: string, options?: { replace?: boolean }) => void;
+  /**
+   * Returns a function that tells whether no navigation (in-app or a history
+   * traversal) has happened since this call. A delayed result, such as a
+   * finished sign-in exchange, uses it to leave the selected route alone.
+   */
+  beginVisit: () => () => boolean;
 }
 
 const RouterContext = createContext<RouterValue | undefined>(undefined);
@@ -112,8 +119,12 @@ export function RouterProvider({
   onNavigate?: NavigationListener;
 }) {
   const [pathname, setPathname] = useState(() => window.location.pathname);
+  // Counts every navigation, including history traversals, so a delayed
+  // result can tell that the user already moved on.
+  const visits = useRef(0);
   useEffect(() => {
     const onPop = () => {
+      visits.current += 1;
       const to = window.location.pathname;
       onNavigate?.(parseRoute(pathname), parseRoute(to));
       setPathname(to);
@@ -123,6 +134,7 @@ export function RouterProvider({
   }, [onNavigate, pathname]);
   const navigate = useCallback(
     (path: string, options: { replace?: boolean } = {}) => {
+      visits.current += 1;
       const from = parseRoute(window.location.pathname);
       const url = new URL(path, window.location.origin);
       onNavigate?.(from, parseRoute(url.pathname));
@@ -137,9 +149,13 @@ export function RouterProvider({
     },
     [onNavigate],
   );
+  const beginVisit = useCallback(() => {
+    const started = visits.current;
+    return () => visits.current === started;
+  }, []);
   const value = useMemo(
-    () => ({ route: parseRoute(pathname), navigate }),
-    [pathname, navigate],
+    () => ({ route: parseRoute(pathname), navigate, beginVisit }),
+    [pathname, navigate, beginVisit],
   );
   return (
     <RouterContext.Provider value={value}>{children}</RouterContext.Provider>

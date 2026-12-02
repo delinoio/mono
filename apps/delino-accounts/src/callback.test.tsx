@@ -196,6 +196,31 @@ describe("sign-in callback with a redirect in progress", () => {
     expect(completions).toBe(1);
   });
 
+  test("keeps the selected route when the user goes Back before the callback resolves", async () => {
+    storeSignInSession();
+    window.history.replaceState(null, "", "/");
+    let release: () => void = () => {};
+    handleSignInCallback = () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    renderCallback({ url: "/callback?code=abc&state=xyz" });
+    await settle();
+    expect(completions).toBe(1);
+    // A same-document Back to the entry before the callback.
+    await act(async () => {
+      window.history.replaceState(null, "", "/");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    const entries = window.history.length;
+    await act(async () => {
+      release();
+    });
+    await settle();
+    expect(window.location.pathname).toBe("/");
+    expect(window.history.length).toBe(entries);
+  });
+
   test("completes a redirect once under StrictMode and keeps the token", async () => {
     storeSignInSession();
     pendingInvitation.save(TOKEN);

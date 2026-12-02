@@ -356,6 +356,54 @@ describe("billing invitation sign-in", () => {
     });
   }
 
+  test("keeps the route selected with Back while the sign-in exchange is held", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const logto = await stubLogto(browser);
+    await browser.addInitScript(
+      ({ appOrigin, key }) => {
+        if (location.origin !== appOrigin || location.pathname !== "/callback")
+          return;
+        if (!new URLSearchParams(location.search).has("code")) return;
+        sessionStorage.setItem(
+          key,
+          JSON.stringify({
+            redirectUri: `${appOrigin}/callback`,
+            codeVerifier: "fixture-verifier",
+            state: "fixture-state",
+          }),
+        );
+      },
+      {
+        appOrigin: app.baseUrl,
+        key: `logto:${LOGTO_APP_ID}:signInSession`,
+      },
+    );
+    await app.open("/callback?code=fixture-code&state=fixture-state");
+    await logto.started;
+    // Put the home entry before the callback entry, then go Back to it in the
+    // same document while the exchange waits.
+    await browser.evaluate(() => {
+      history.replaceState(null, "", "/");
+      history.pushState(null, "", "/callback?code=fixture-code");
+      history.back();
+      return null;
+    });
+    await expect
+      .poll(() => browser.evaluate(() => location.pathname))
+      .toBe("/");
+    const entries = await browser.evaluate(() => history.length);
+    logto.release(200);
+    await expect
+      .poll(() => browser.evaluate(() => localStorage.length))
+      .toBeGreaterThan(0);
+    expect(await browser.evaluate(() => location.pathname)).toBe("/");
+    expect(await browser.evaluate(() => history.length)).toBe(entries);
+    await expect(screen.getByRole("button", "Accept invitation")).toBeHidden();
+  });
+
   for (const replacement of [
     "during sign-in",
     "same token during sign-in",
