@@ -63,6 +63,7 @@ import { isWorkspaceCli } from "../ci/workspace-node.mjs";
 const PortlessSkipValues = Object.freeze(new Set(["0", "false", "skip"]));
 const DefaultProxyAddress = "127.0.0.1";
 const DefaultProxyPort = 443;
+const DefaultHttpProxyPort = 80;
 const ProbeTimeoutMs = 1000;
 const execFileAsync = promisify(execFile);
 
@@ -175,9 +176,27 @@ function portlessVersionOf(path) {
   }
 }
 
+const ListenerKind = Object.freeze({
+  Portless: "portless",
+  // Another program answered the probe as an HTTP server, or broke it.
+  Unrelated: "unrelated",
+  Free: "free",
+});
+
+// Errors that show a bound socket whose owner is not a Portless proxy. A
+// refused connection or a timeout shows no listener.
+function isForeignListenerError(error) {
+  const code = error?.code;
+  return (
+    code === "ECONNRESET" ||
+    code === "EPIPE" ||
+    (typeof code === "string" && code.startsWith("HPE_"))
+  );
+}
+
 // Portless accepts HTTP HEAD on its HTTPS listener and marks the response.
 // End the probe at the first response headers or at a fixed deadline.
-function probePortless(port, signal, ca) {
+function probeListener(port, signal, ca) {
   return new Promise((resolve) => {
     const request = ca ? httpsRequest : httpRequest;
     const req = request(
@@ -189,17 +208,32 @@ function probePortless(port, signal, ca) {
         agent: false,
         ...(ca && { ca, servername: "localhost", rejectUnauthorized: true }),
       },
-      (res) => finish(res.headers["x-portless"] === "1"),
+      (res) =>
+        finish(
+          res.headers["x-portless"] === "1"
+            ? ListenerKind.Portless
+            : ListenerKind.Unrelated,
+        ),
     );
-    const timer = setTimeout(() => finish(false), ProbeTimeoutMs);
-    function finish(isPortless) {
+    const timer = setTimeout(() => finish(ListenerKind.Free), ProbeTimeoutMs);
+    function finish(kind) {
       clearTimeout(timer);
-      resolve(isPortless);
+      resolve(kind);
       req.destroy();
     }
-    req.on("error", () => finish(false));
+    req.on("error", (error) =>
+      finish(
+        isForeignListenerError(error)
+          ? ListenerKind.Unrelated
+          : ListenerKind.Free,
+      ),
+    );
     req.end();
   });
+}
+
+async function probePortless(port, signal, ca) {
+  return (await probeListener(port, signal, ca)) === ListenerKind.Portless;
 }
 
 // Match the pinned CLI's parsing of port overrides.
@@ -540,6 +574,34 @@ export async function startPortlessProxy({ signal } = {}) {
     (!stateOverride && process.platform !== "win32" && defaultHttpsMode()
       ? DefaultProxyPort
       : null);
+  // With a custom state directory or a requested port, Portless 0.18.1 treats
+  // any listening socket on the effective port as an existing proxy, so Turbo
+  // would start behind an unrelated server. Reject a listener that does not
+  // answer as Portless before the start. Without either override, the pinned
+  // start path and the default HTTPS guard below keep their behavior.
+  // Remove this probe once the pinned CLI verifies listener ownership.
+  const effectivePort =
+    requestedPort ??
+    (stateOverride
+      ? defaultHttpsMode()
+        ? DefaultProxyPort
+        : DefaultHttpProxyPort
+      : null);
+  if (effectivePort !== null) {
+    const listener = await probeListener(effectivePort, signal);
+    if (signal?.aborted) return 1;
+    if (listener === ListenerKind.Unrelated) {
+      log({
+        event: PreflightEvent.StateMismatch,
+        address: DefaultProxyAddress,
+        port: effectivePort,
+        expectedStateDir: stateDir,
+        reason: "the listener does not answer as Portless",
+        hint: "Stop the program that listens on this port, set PORTLESS_PORT to a free port, or set PORTLESS=0 to run the apps on their fixed ports, then rerun `pnpm dev`.",
+      });
+      return 1;
+    }
+  }
   const state = await checkProxyState(
     stateDir,
     guardPort,

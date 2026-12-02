@@ -653,6 +653,63 @@ test("root dev keeps the pinned startup path for unrelated listeners and overrid
   }
 });
 
+test("root dev rejects an unrelated listener on the effective port", async (t) => {
+  for (const [name, config, port] of [
+    ["state override, default HTTPS port", { stateDir: "override" }, 443],
+    [
+      "state override, HTTP port",
+      { stateDir: "override", mode: { PORTLESS_HTTPS: "0" } },
+      80,
+    ],
+    [
+      "state override, requested port",
+      { stateDir: "override", mode: { PORTLESS_PORT: "15443" } },
+      15443,
+    ],
+    [
+      "requested port, default state",
+      { mode: { PORTLESS_PORT: "15443" } },
+      15443,
+    ],
+  ]) {
+    await t.test(name, (t) => {
+      const { dir, appDir } = fixture(t);
+      const result = run(dir, {
+        script: launcher,
+        ...config,
+        probe: { [port]: "unrelated" },
+      });
+      assert.equal(result.status, 1, result.stderr);
+      // No proxy command and no Turbo task run behind the unrelated listener.
+      assert.deepEqual(result.calls, []);
+      const error = JSON.parse(result.stderr);
+      assert.equal(error.event, "portless_proxy_state_mismatch");
+      assert.equal(error.port, port);
+      assert.equal(
+        error.expectedStateDir,
+        config.stateDir
+          ? join(appDir, config.stateDir)
+          : join(dir, ".portless"),
+      );
+    });
+  }
+});
+
+test("root dev starts when the custom-state effective port is free", (t) => {
+  const { dir, appDir, siblingDir } = fixture(t);
+  const stateDir = join(appDir, "override");
+  const result = run(dir, {
+    script: launcher,
+    stateDir: "override",
+    probe: "refused",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.calls, [
+    ...startOnly(appDir, stateDir),
+    ...appCalls(appDir, siblingDir, stateDir),
+  ]);
+});
+
 test("root dev checks the requested port instead of discovering port 443", (t) => {
   const { dir, appDir, siblingDir } = fixture(t);
   const result = run(dir, {
