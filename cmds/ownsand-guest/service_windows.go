@@ -4,9 +4,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -25,8 +26,9 @@ const serviceStopTimeout = 20 * time.Second
 // Subcommands of the guest helper on Windows guests. The device agent runs
 // them through the guest helper's own exec.
 const (
-	// subcommandFlushVolumes flushes the file system caches of every fixed
-	// volume to the disk (the Windows counterpart of `sync`).
+	// subcommandFlushVolumes flushes the file system caches of every mounted
+	// fixed volume, mounted at a drive letter or a folder, to the disk (the
+	// Windows counterpart of `sync`).
 	subcommandFlushVolumes = "flush-volumes"
 )
 
@@ -134,39 +136,45 @@ func (h *serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, 
 	}
 }
 
-// runFlushVolumes flushes every fixed volume with FlushFileBuffers on the
-// volume handle, which writes the cached data of all open files of the
-// volume. It needs administrator rights; the guest helper service runs as
-// LocalSystem, and so do its execs.
+// runFlushVolumes flushes every mounted fixed volume with FlushFileBuffers on
+// the volume handle, which writes the cached data of all open files of the
+// volume. It enumerates volumes by GUID, so a volume that has only a folder
+// mount path (no drive letter) is flushed too, and a volume with several
+// mount paths is flushed once. It needs administrator rights; the guest
+// helper service runs as LocalSystem, and so do its execs.
 func runFlushVolumes() int {
-	mask, err := windows.GetLogicalDrives()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "ownsand-guest: list volumes:", err)
-		return 1
-	}
-	failed := 0
-	for i := range 26 {
-		if mask&(1<<i) == 0 {
-			continue
-		}
-		root := string(rune('A'+i)) + `:\`
-		rootp, err := windows.UTF16PtrFromString(root)
-		if err != nil || windows.GetDriveType(rootp) != windows.DRIVE_FIXED {
-			continue
-		}
-		if err := flushVolume(strings.TrimSuffix(root, `\`)); err != nil {
-			fmt.Fprintf(os.Stderr, "ownsand-guest: flush %s: %v\n", root, err)
-			failed++
-		}
-	}
-	if failed > 0 {
-		return 1
-	}
-	return 0
+	return flushVolumes(windowsVolumeAPI{}, os.Stderr)
 }
 
-func flushVolume(drive string) error {
-	p, err := windows.UTF16PtrFromString(`\\.\` + drive)
+// windowsVolumeAPI is the volumeAPI of the Windows volume functions.
+type windowsVolumeAPI struct{}
+
+func (windowsVolumeAPI) enumerate() volumeEnumerator { return &windowsVolumeEnumerator{} }
+
+func (windowsVolumeAPI) mountPaths(volumeGUIDPath string) ([]string, error) {
+	name, err := windows.UTF16PtrFromString(volumeGUIDPath)
+	if err != nil {
+		return nil, err
+	}
+	return queryMountPaths(func(buf []uint16, n *uint32) error {
+		err := windows.GetVolumePathNamesForVolumeName(name, &buf[0], uint32(len(buf)), n)
+		if errors.Is(err, windows.ERROR_MORE_DATA) {
+			return fmt.Errorf("%w: %w", errMoreData, err)
+		}
+		return err
+	})
+}
+
+func (windowsVolumeAPI) driveType(root string) uint32 {
+	p, err := windows.UTF16PtrFromString(root)
+	if err != nil {
+		return windows.DRIVE_UNKNOWN
+	}
+	return windows.GetDriveType(p)
+}
+
+func (windowsVolumeAPI) flush(volumeDevicePath string) error {
+	p, err := windows.UTF16PtrFromString(volumeDevicePath)
 	if err != nil {
 		return err
 	}
@@ -177,4 +185,39 @@ func flushVolume(drive string) error {
 	}
 	defer windows.CloseHandle(h)
 	return windows.FlushFileBuffers(h)
+}
+
+// windowsVolumeEnumerator is the FindFirstVolume and FindNextVolume
+// enumeration. It starts at the first next call.
+type windowsVolumeEnumerator struct {
+	handle  windows.Handle
+	started bool
+	buf     [windowsMaxPath + 1]uint16
+}
+
+func (e *windowsVolumeEnumerator) next() (string, error) {
+	var err error
+	if !e.started {
+		e.started = true
+		e.handle, err = windows.FindFirstVolume(&e.buf[0], uint32(len(e.buf)))
+		if err != nil {
+			e.handle = 0
+		}
+	} else {
+		err = windows.FindNextVolume(e.handle, &e.buf[0], uint32(len(e.buf)))
+	}
+	if errors.Is(err, windows.ERROR_NO_MORE_FILES) {
+		return "", io.EOF
+	}
+	if err != nil {
+		return "", err
+	}
+	return windows.UTF16ToString(e.buf[:]), nil
+}
+
+func (e *windowsVolumeEnumerator) close() {
+	if e.handle != 0 {
+		windows.FindVolumeClose(e.handle)
+		e.handle = 0
+	}
 }
