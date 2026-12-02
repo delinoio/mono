@@ -15,27 +15,49 @@ import (
 type stagingInput struct {
 	flag string
 	path string
+	// replaced lists directories that publication removes after it installs
+	// the staged image, such as the installed image and its backup. An input
+	// inside one of them would not survive a successful build.
+	replaced []string
 }
 
 // The caller holds the build lock until it finishes using the staging directory.
 func protectStagingInputs(build string, inputs ...stagingInput) error {
 	staging, err := os.Lstat(build)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
+		staging = nil
+	} else if err != nil {
 		return fmt.Errorf("imagebuild: inspect the staging path %q: %w", build, err)
 	}
 	for _, input := range inputs {
 		if input.path == "" {
 			continue
 		}
-		usesStaging, err := pathUsesStaging(input.path, staging)
-		if err != nil {
-			return fmt.Errorf("imagebuild: check if %s path %q uses staging %q: %w", input.flag, input.path, build, err)
+		if staging != nil {
+			usesStaging, err := pathUsesStaging(input.path, staging)
+			if err != nil {
+				return fmt.Errorf("imagebuild: check if %s path %q uses staging %q: %w", input.flag, input.path, build, err)
+			}
+			if usesStaging {
+				return fmt.Errorf("imagebuild: %s path %q uses staging %q; move the input outside staging, update the path, and retry", input.flag, input.path, build)
+			}
 		}
-		if usesStaging {
-			return fmt.Errorf("imagebuild: %s path %q uses staging %q; move the input outside staging, update the path, and retry", input.flag, input.path, build)
+		for _, replaced := range input.replaced {
+			info, err := os.Lstat(replaced)
+			if errors.Is(err, fs.ErrNotExist) {
+				// A first install has no image to replace.
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("imagebuild: inspect the replaced path %q: %w", replaced, err)
+			}
+			usesReplaced, err := pathUsesStaging(input.path, info)
+			if err != nil {
+				return fmt.Errorf("imagebuild: check if %s path %q uses %q: %w", input.flag, input.path, replaced, err)
+			}
+			if usesReplaced {
+				return fmt.Errorf("imagebuild: %s path %q uses %q, which publication removes; move the input outside it, update the path, and retry", input.flag, input.path, replaced)
+			}
 		}
 	}
 	return nil
