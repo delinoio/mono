@@ -26,11 +26,12 @@ import (
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 )
 
-// AddOrganization adds an organization whose owner is the server's user.
+// AddOrganization adds an organization whose owner is the server's user and
+// returns a copy of it. Changing the copy does not change the server's state.
 func (s *Server) AddOrganization(name string) *sandrunv1.Organization {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.addOrgLocked(name)
+	return proto.CloneOf(s.addOrgLocked(name))
 }
 
 func (s *Server) addOrgLocked(name string) *sandrunv1.Organization {

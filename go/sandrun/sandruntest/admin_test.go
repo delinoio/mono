@@ -37,6 +37,46 @@ func assertInvalidListFilter(t *testing.T, err error, message string) {
 	}
 }
 
+func TestAddOrganizationReturnsCopy(t *testing.T) {
+	t.Parallel()
+
+	s := New()
+	t.Cleanup(s.Close)
+	ctx := t.Context()
+	orgs := sandrunv1connect.NewOrganizationServiceClient(http.DefaultClient, s.URL)
+	members := sandrunv1connect.NewMemberServiceClient(http.DefaultClient, s.URL)
+
+	seeded := s.AddOrganization("seeded")
+	orgID := seeded.GetOrganizationId()
+	seeded.OrganizationId = "mutated-id"
+	seeded.Name = "mutated"
+	seeded.Settings.MaxDevSessionsPerUser = proto.Int32(7)
+	seeded.CallerRole = sandrunv1.Role_ROLE_UNSPECIFIED
+
+	got, err := orgs.GetOrganization(ctx, listTestRequest(&sandrunv1.GetOrganizationRequest{OrganizationId: orgID}))
+	if err != nil {
+		t.Fatalf("get organization under its original ID: %v", err)
+	}
+	org := got.Msg.GetOrganization()
+	if org.GetOrganizationId() != orgID || org.GetName() != "seeded" ||
+		org.GetCallerRole() != sandrunv1.Role_ROLE_OWNER || org.GetSettings().MaxDevSessionsPerUser != nil {
+		t.Errorf("organization changed through the returned copy: %v", org)
+	}
+	if stored := s.Organizations(); len(stored) != 1 || stored[0].GetOrganizationId() != orgID {
+		t.Errorf("organizations = %v, want only the seeded organization", stored)
+	}
+	if _, err := orgs.GetOrganization(ctx, listTestRequest(&sandrunv1.GetOrganizationRequest{OrganizationId: "mutated-id"})); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("get organization under the mutated ID: got %v, want not_found", err)
+	}
+	list, err := members.ListMembers(ctx, listTestRequest(&sandrunv1.ListMembersRequest{OrganizationId: orgID}))
+	if err != nil {
+		t.Fatalf("list members under the original ID: %v", err)
+	}
+	if ms := list.Msg.GetMembers(); len(ms) != 1 || ms[0].GetUserId() != s.UserID || ms[0].GetRole() != sandrunv1.Role_ROLE_OWNER {
+		t.Errorf("members = %v, want the server's user as owner", ms)
+	}
+}
+
 func TestDeleteOrganizationRemovesProfilesAndOwnSandLink(t *testing.T) {
 	t.Parallel()
 
