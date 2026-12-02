@@ -655,6 +655,19 @@ func (s *Service) cancelSubscriptionNow(ctx context.Context, tx pgx.Tx, observat
 	case paddle.OutcomeOK:
 		return s.confirmSubscriptionCanceled(ctx, tx, acct, sub, entity, now, "cancel_subscription_immediately")
 	case paddle.OutcomeNotFound:
+		// Only a 404 that carries Paddle's not_found error code confirms that
+		// Paddle no longer knows the subscription. An empty, plain-text,
+		// unreadable or differently coded 404 can come from a proxy or a wrong
+		// route, so it is inconclusive: the deletion fails with unavailable and
+		// the owner can retry.
+		if code := paddle.ErrorCode(err); code != paddle.CodeNotFound {
+			s.logger.WarnContext(ctx, "billing_paddle_call_failed",
+				slog.String("operation", "cancel_subscription_immediately"),
+				slog.String("billing_account_id", acct.ID),
+				slog.String("paddle_subscription_id", sub.PaddleSubscriptionID),
+				slog.String("paddle_error_code", code))
+			return unavailable("the payment provider is unavailable; try again later")
+		}
 		s.logger.WarnContext(ctx, "billing_subscription_missing_at_paddle",
 			slog.String("billing_account_id", acct.ID),
 			slog.String("paddle_subscription_id", sub.PaddleSubscriptionID))
