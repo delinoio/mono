@@ -113,15 +113,43 @@ require_staged_bindings() {
   fi
 }
 
+# Copy every existing binding of the target $1 into the backup tree $2. It
+# runs for all targets before the first deletion, so a failure here leaves the
+# committed bindings untouched.
+backup_bindings() {
+  local out="$1" backup="$2" file
+  while IFS= read -r file; do
+    mkdir -p "$backup/$(dirname "$file")" || return 1
+    cp -p "$protos_dir/$file" "$backup/$file" || return 1
+  done < "$out.existing"
+}
+
+# Replace the existing bindings of the target $1 with its staged bindings.
+# Return nonzero on the first failed write so the caller can roll back.
 replace_bindings() {
   local out="$1" file
   while IFS= read -r file; do
-    rm -f -- "$protos_dir/$file"
+    rm -f -- "$protos_dir/$file" || return 1
   done < "$out.existing"
   while IFS= read -r file; do
-    mkdir -p "$protos_dir/$(dirname "$file")"
-    cp "$out/$file" "$protos_dir/$file"
+    mkdir -p "$protos_dir/$(dirname "$file")" || return 1
+    cp "$out/$file" "$protos_dir/$file" || return 1
   done < "$out.staged"
+}
+
+# Undo replace_bindings for the target $1: remove every staged file, including
+# a partially written one, and put each backed-up binding back. It keeps going
+# after an error so that it restores as many files as possible.
+restore_bindings() {
+  local out="$1" backup="$2" file status=0
+  while IFS= read -r file; do
+    rm -f -- "$protos_dir/$file" || status=1
+  done < "$out.staged"
+  while IFS= read -r file; do
+    mkdir -p "$protos_dir/$(dirname "$file")" || status=1
+    cp -p "$backup/$file" "$protos_dir/$file" || status=1
+  done < "$out.existing"
+  return "$status"
 }
 
 generate() {
@@ -139,9 +167,30 @@ generate() {
     require_staged_bindings "$tmp/$schemas" "$target"
   done
 
-  replace_bindings "$tmp/go"
-  for schemas in "${ts_targets[@]}"; do
-    replace_bindings "$tmp/$schemas"
+  # Publish transactionally: keep a copy of every existing binding, and when
+  # any write fails, restore all targets (including the ones already replaced)
+  # so that the committed bindings and local edits survive. The failed command
+  # has already reported the original write error on stderr.
+  local backup="$tmp/backup" targets=("go") published=()
+  targets+=("${ts_targets[@]}")
+  mkdir -p "$backup"
+  for schemas in "${targets[@]}"; do
+    if ! backup_bindings "$tmp/$schemas" "$backup"; then
+      echo "protos: cannot back up the existing bindings; the committed bindings are unchanged" >&2
+      exit 1
+    fi
+  done
+  for schemas in "${targets[@]}"; do
+    published+=("$schemas")
+    if ! replace_bindings "$tmp/$schemas"; then
+      echo "protos: cannot write the generated bindings; restoring the committed bindings" >&2
+      for schemas in "${published[@]}"; do
+        if ! restore_bindings "$tmp/$schemas" "$backup"; then
+          echo "protos: cannot restore every committed binding of $schemas; run git status in protos/" >&2
+        fi
+      done
+      exit 1
+    fi
   done
   echo "protos: regenerated Go and TypeScript bindings with buf ${BUF_VERSION}"
 }

@@ -118,6 +118,22 @@ fi
 exec find "$@"
 `;
 
+// Fake `cp` that fails once with an out-of-space error when the destination
+// ends with $FAKE_CP_FAIL and lies under protos/. The marker file makes the
+// failure one-shot so the rollback copies can succeed. Other copies run the
+// real cp.
+const fakeCp = `#!/usr/bin/env bash
+set -euo pipefail
+dest="\${@: -1}"
+if [[ -n "\${FAKE_CP_FAIL:-}" && "$dest" == "$FAKE_PROTOS_DIR"/*"$FAKE_CP_FAIL" && ! -e "$FAKE_CP_MARKER" ]]; then
+  : > "$FAKE_CP_MARKER"
+  echo "cp: error writing '$dest': No space left on device" >&2
+  exit 1
+fi
+export PATH="$FAKE_FIND_PATH"
+exec cp "$@"
+`;
+
 function write(file, content) {
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, content);
@@ -155,11 +171,13 @@ function fixture(t, { parent = tmpdir(), plugin = true } = {}) {
   const env = isolateGitEnvironment({ ...process.env });
   env.FAKE_FIND_PATH = env.PATH;
   env.FAKE_PROTOS_DIR = join(repo, "protos");
+  env.FAKE_CP_MARKER = join(dir, "cp-failed");
   env.PATH = `${bin}${delimiter}${env.PATH}`;
   env.TMPDIR = scratch;
   delete env.FAKE_GO_FAIL;
   delete env.FAKE_FIND_FAIL;
   delete env.FAKE_GO_EMPTY_TARGET;
+  delete env.FAKE_CP_FAIL;
 
   mkdirSync(repo);
   execFileSync("git", ["init", "--quiet", repo], { env });
@@ -205,6 +223,8 @@ function fixture(t, { parent = tmpdir(), plugin = true } = {}) {
   }
   write(join(bin, "go"), fakeGo);
   chmodSync(join(bin, "go"), 0o755);
+  write(join(bin, "cp"), fakeCp);
+  chmodSync(join(bin, "cp"), 0o755);
   write(join(bin, "find"), fakeFind);
   chmodSync(join(bin, "find"), 0o755);
   // This inherited plugin must lose to each package-local plugin.
@@ -289,6 +309,53 @@ test(
     assert.equal(snapshot.has(dependency), false);
     assert.equal(snapshot.get(notes), "keep these notes\n");
   },
+);
+
+// Runs generate with a one-shot write failure at a destination ending in
+// `failAt`, checks that every binding (and a local edit) is intact, then
+// reruns without the failure and checks the complete staged set.
+function assertWriteFailureRollsBack(t, failAt) {
+  const f = fixture(t);
+  const edited = join(f.repo, "protos", "delino", "sandcrew", "v1", "a_pb.ts");
+  write(edited, "local edit\n");
+  assertPreserved(
+    f,
+    () => run(f, "generate", { FAKE_CP_FAIL: failAt }),
+    /No space left on device/,
+  );
+  assert.equal(readFileSync(edited, "utf8"), "local edit\n");
+  assert.equal(run(f, "generate").status, 0);
+  const after = bindings(f.repo);
+  assert.equal(
+    after.get(
+      relative(
+        f.repo,
+        join(f.repo, "protos", "delino", "ownsand", "v1", "new.pb.go"),
+      ),
+    ),
+    "new go\n",
+  );
+  for (const pkg of tsPackages) {
+    const dir = join("protos", "delino", pkg, "v1");
+    assert.equal(after.get(join(dir, "new_pb.ts")), `new ts delino/${pkg}\n`);
+    assert.equal(after.has(join(dir, "stale_pb.ts")), false);
+  }
+  assert.equal(
+    after.has(join("protos", "delino", "ownsand", "v1", "stale.pb.go")),
+    false,
+  );
+}
+
+test(
+  "a failed first write restores every binding and a rerun publishes them",
+  { skip },
+  (t) => assertWriteFailureRollsBack(t, "new.pb.go"),
+);
+
+test(
+  "a failed later TypeScript write restores every binding and a rerun publishes them",
+  { skip },
+  (t) => assertWriteFailureRollsBack(t, "delino/accounts/v1/new_pb.ts"),
 );
 
 test(
