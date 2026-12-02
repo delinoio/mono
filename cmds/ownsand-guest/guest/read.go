@@ -152,7 +152,7 @@ func newReadManager(root string, now func() time.Time, logger *slog.Logger) (*re
 	if err := clearReadRoot(root, logger); err != nil {
 		return nil, fmt.Errorf("guest: clear read snapshots: %w", pathFree(err))
 	}
-	if err := os.MkdirAll(root, 0o700); err != nil {
+	if err := mkdirPrivateAll(root); err != nil {
 		return nil, fmt.Errorf("guest: create read snapshot directory: %w", pathFree(err))
 	}
 	dir, err := os.MkdirTemp(root, snapshotDirPrefix)

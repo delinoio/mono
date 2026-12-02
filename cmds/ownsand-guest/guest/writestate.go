@@ -194,7 +194,7 @@ func (m *writeManager) loadRecords() error {
 	if m.dir == "" {
 		return nil
 	}
-	if err := os.MkdirAll(m.dir, 0o700); err != nil {
+	if err := mkdirPrivateAll(m.dir); err != nil {
 		return fmt.Errorf("guest: create write record directory: %w", pathFree(err))
 	}
 	// Settle the temporary records first: ReadDir sorts "<hash>.json" before

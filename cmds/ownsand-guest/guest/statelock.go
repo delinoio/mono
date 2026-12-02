@@ -33,7 +33,7 @@ type stateLock struct {
 // the same process. The returned errors omit the path, because the caller
 // logs them.
 func lockStateDir(dir string) (*stateLock, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := mkdirPrivateAll(dir); err != nil {
 		return nil, fmt.Errorf("guest: create state directory: %w", pathFree(err))
 	}
 	f, err := openStateLockFile(dir)
