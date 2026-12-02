@@ -451,18 +451,20 @@ take() {
 assemble() {
   local artifacts="$1" assets="$2"
   require_binaries
-  local name version dir binary platform asset file entry output
-  local -a executables licenses notices=(GO-LICENSE THIRD-PARTY-LICENSES.txt)
+  local name version dir binary platform asset file entry output inventory status
+  local -a executables licenses inventory_dirs notices=(GO-LICENSE THIRD-PARTY-LICENSES.txt)
   local -A expected_artifacts expected_output
   while IFS=$'\t' read -r -u 3 name version dir binary; do
     output="$assets/$name"
     executables=()
     expected_artifacts=()
     expected_output=([SHA256SUMS]=1)
+    inventory_dirs=("release/$name")
     while IFS= read -r -u 4 platform; do
       asset="$(asset_name "$binary" "$platform")"
       if [[ "$platform" == darwin-* ]]; then
         file="signed/$name/$asset"
+        inventory_dirs+=("signed/$name")
       else
         file="release/$name/$asset"
       fi
@@ -495,6 +497,41 @@ assemble() {
         done
     fi
 
+    # Every planned artifact directory and its parent must be a real,
+    # readable directory: a symlink or an unreadable directory would hide or
+    # redirect the files that become release assets. Check and inventory the
+    # artifacts before the output receives any file.
+    local -A seen_dirs=()
+    for file in "${inventory_dirs[@]}"; do
+      [[ -n "${seen_dirs[$file]:-}" ]] && continue
+      seen_dirs["$file"]=1
+      for entry in "${file%%/*}" "$file"; do
+        if [[ ! -d "$artifacts/$entry" || -L "$artifacts/$entry" || ! -r "$artifacts/$entry" || ! -x "$artifacts/$entry" ]]; then
+          echo "::error::The artifact directory for $name is not a real, readable directory: $artifacts/$entry" >&2
+          exit 1
+        fi
+      done
+    done
+    # The build artifacts must hold exactly the planned files: no symlink,
+    # special file, directory or extra file may become a release asset. A
+    # failing `find` fails the assembly instead of passing as an empty list.
+    inventory="$(mktemp)"
+    status=0
+    (cd -- "$artifacts" && find "${!seen_dirs[@]}" -mindepth 1 -print0) > "$inventory" || status=$?
+    if (( status != 0 )); then
+      rm -f -- "$inventory"
+      echo "::error::Cannot list the artifacts of $name (find exited with $status)." >&2
+      exit 1
+    fi
+    while IFS= read -r -d '' entry; do
+      if [[ -z "${expected_artifacts[$entry]:-}" ]]; then
+        rm -f -- "$inventory"
+        echo "::error::The artifacts of $name contain an unexpected entry: $entry" >&2
+        exit 1
+      fi
+    done < "$inventory"
+    rm -f -- "$inventory"
+
     mkdir -p -- "$output"
     for file in "${executables[@]}"; do
       asset="${file##*/}"
@@ -504,14 +541,6 @@ assemble() {
     for file in "${notices[@]}"; do
       take "$artifacts/release/$name/$file" "$output/$file"
     done
-    # The build artifacts must hold exactly the planned files: no symlink,
-    # special file, directory or extra file may become a release asset.
-    while IFS= read -r -d '' entry; do
-      if [[ -z "${expected_artifacts[$entry]:-}" ]]; then
-        echo "::error::The artifacts of $name contain an unexpected entry: $entry" >&2
-        exit 1
-      fi
-    done < <(cd "$artifacts" && find "release/$name" "signed/$name" -mindepth 1 -print0 2> /dev/null)
     for file in "${licenses[@]}"; do
       take "$repo_root/$file" "$output/${file##*/}"
     done

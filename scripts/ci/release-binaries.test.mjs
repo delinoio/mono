@@ -15,6 +15,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -1407,6 +1408,63 @@ test(
         const result = f.run(["assemble", dir, join(f.dir, "assets")]);
         assert.notEqual(result.status, 0);
         assert.match(result.stderr, message);
+      });
+    }
+  },
+);
+
+test(
+  "assemble rejects linked and unreadable artifact directories before copying",
+  { skip },
+  async (t) => {
+    const privileged = process.platform === "win32" || process.getuid?.() === 0;
+    for (const [label, change, message, skipCase] of [
+      [
+        "symlinked release directory",
+        (dir) => {
+          renameSync(join(dir, "release/ownsand-cli"), join(dir, "elsewhere"));
+          symlinkSync(join(dir, "elsewhere"), join(dir, "release/ownsand-cli"));
+        },
+        /not a real, readable directory: .*release\/ownsand-cli/,
+        false,
+      ],
+      [
+        "symlinked signed directory",
+        (dir) => {
+          renameSync(join(dir, "signed/ownsand-cli"), join(dir, "elsewhere"));
+          symlinkSync(join(dir, "elsewhere"), join(dir, "signed/ownsand-cli"));
+        },
+        /not a real, readable directory: .*signed\/ownsand-cli/,
+        false,
+      ],
+      [
+        "unreadable release directory",
+        (dir) => chmodSync(join(dir, "release/ownsand-cli"), 0o000),
+        /not a real, readable directory: .*release\/ownsand-cli/,
+        privileged,
+      ],
+      [
+        "unreadable signed directory",
+        (dir) => chmodSync(join(dir, "signed/ownsand-cli"), 0o000),
+        /not a real, readable directory: .*signed\/ownsand-cli/,
+        privileged,
+      ],
+    ]) {
+      await t.test(label, { skip: skipCase }, (t) => {
+        const f = fixture(t);
+        const dir = artifacts(f);
+        change(dir);
+        const assets = join(f.dir, "assets");
+        try {
+          const result = f.run(["assemble", dir, assets]);
+          assert.notEqual(result.status, 0);
+          assert.match(result.stderr, message);
+          assert.equal(existsSync(join(assets, "ownsand-cli")), false);
+        } finally {
+          for (const sub of ["release", "signed"]) {
+            chmodSync(join(dir, sub, "ownsand-cli"), 0o755);
+          }
+        }
       });
     }
   },
