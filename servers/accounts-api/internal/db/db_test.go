@@ -12,6 +12,8 @@ import (
 	"io/fs"
 	"log/slog"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -65,36 +67,88 @@ func TestOpenWithDirectRejectsMalformedDirectURLWithoutEchoingIt(t *testing.T) {
 }
 
 func TestMigrateUsesDirectURL(t *testing.T) {
-	direct := dbtest.NewEmptyURL(t)
-	// Skip pgx service lookup so the fixture does not require a local service file.
-	t.Setenv("PGSERVICE", "")
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
-	defer cancel()
+	// Not parallel: the service-backed case sets PGSERVICEFILE, which
+	// t.Setenv forbids in a parallel test.
+	tests := []struct {
+		name    string
+		service bool
+	}{
+		{name: "explicit URL"},
+		{name: "service-backed URL", service: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			explicit := dbtest.NewEmptyURL(t)
+			direct := explicit
+			if tc.service {
+				// The service file holds the whole fixture connection and the
+				// direct URL names only the service, so the migrations reach the
+				// fixture database only if the service settings are preserved.
+				direct = writeFixtureService(t, explicit)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+			defer cancel()
 
-	// The pool URL refuses connections, so the migrations can only succeed
-	// through the direct URL.
-	d, err := db.OpenWithDirect(ctx, "postgres://user@127.0.0.1:1/none?connect_timeout=1", direct)
-	if err != nil {
-		t.Fatalf("OpenWithDirect() error = %v", err)
-	}
-	defer d.Close()
-	if err := d.Migrate(ctx, discard()); err != nil {
-		t.Fatalf("Migrate() error = %v", err)
-	}
+			// The pool URL has an explicit unreachable host and port, so the
+			// migrations can only succeed through the direct URL.
+			d, err := db.OpenWithDirect(ctx, "postgres://user@127.0.0.1:1/none?connect_timeout=1", direct)
+			if err != nil {
+				t.Fatalf("OpenWithDirect() error = %v", err)
+			}
+			defer d.Close()
+			if err := d.Migrate(ctx, discard()); err != nil {
+				t.Fatalf("Migrate() error = %v", err)
+			}
 
-	check, err := db.Open(ctx, direct)
+			// Verify through the explicit URL of the same database.
+			check, err := db.Open(ctx, explicit)
+			if err != nil {
+				t.Fatalf("open direct database: %v", err)
+			}
+			defer check.Close()
+			want := embeddedMigrationVersions(t)
+			var applied int
+			if err := check.Pool.QueryRow(ctx, "SELECT count(DISTINCT version_id) FROM goose_db_version WHERE version_id > 0 AND is_applied").Scan(&applied); err != nil {
+				t.Fatalf("read applied migrations: %v", err)
+			}
+			if applied != len(want) {
+				t.Fatalf("applied migrations = %d, want %d", applied, len(want))
+			}
+		})
+	}
+}
+
+// sslMode reports the TLS mode of a parsed fixture connection.
+func sslMode(cfg *pgconn.Config) string {
+	if cfg.TLSConfig == nil {
+		return "disable"
+	}
+	return "require"
+}
+
+// writeFixtureService writes a temporary pg_service.conf that describes the
+// fixture database, selects it with PGSERVICEFILE for the test, and returns a
+// URL that carries only the service name.
+func writeFixtureService(t *testing.T, fixtureURL string) string {
+	t.Helper()
+	cfg, err := pgconn.ParseConfig(fixtureURL)
 	if err != nil {
-		t.Fatalf("open direct database: %v", err)
+		t.Fatal("parse fixture URL: invalid database configuration")
 	}
-	defer check.Close()
-	want := embeddedMigrationVersions(t)
-	var applied int
-	if err := check.Pool.QueryRow(ctx, "SELECT count(DISTINCT version_id) FROM goose_db_version WHERE version_id > 0 AND is_applied").Scan(&applied); err != nil {
-		t.Fatalf("read applied migrations: %v", err)
+	file := filepath.Join(t.TempDir(), "pg_service.conf")
+	settings := fmt.Sprintf("host=%s\nport=%d\ndbname=%s\nuser=%s\npassword=%s\nsslmode=%s\n",
+		cfg.Host, cfg.Port, cfg.Database, cfg.User, cfg.Password, sslMode(cfg))
+	content := "[accounts_direct]\n" + settings
+	// An externally selected PGSERVICE also applies to the unreachable pool
+	// URL. Redefine it here because PGSERVICEFILE now points at this file.
+	if env := os.Getenv("PGSERVICE"); env != "" && env != "accounts_direct" {
+		content += "[" + env + "]\n" + settings
 	}
-	if applied != len(want) {
-		t.Fatalf("applied migrations = %d, want %d", applied, len(want))
+	if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+		t.Fatalf("write service file: %v", err)
 	}
+	t.Setenv("PGSERVICEFILE", file)
+	return "postgres:///?service=accounts_direct"
 }
 
 // The accounts-api storage contract specifies this advisory lock key.
