@@ -326,8 +326,8 @@ func testHyperVIntegration(t *testing.T, diskSizing bool) {
 		t.Helper()
 		out, ex := e.exec(sandboxID, "/bin/cat", "/sys/block/sda/size")
 		sectors, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
-		if ex == nil || ex.GetExitCode() != 0 || err != nil || sectors != (2<<30)/512 {
-			t.Fatalf("sandbox %s disk sectors = %q, want %d", sandboxID, out, (2<<30)/512)
+		if !execSucceeded(ex) || err != nil || sectors != (2<<30)/512 {
+			t.Fatalf("sandbox %s disk sectors = %q, terminal event %v, want %d", sandboxID, out, ex, (2<<30)/512)
 		}
 	}
 
