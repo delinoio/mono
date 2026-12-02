@@ -156,7 +156,13 @@ func TestAttributedReportFollowsLinkThatCommitsWhileItWaitsForAccountLock(t *tes
 
 	reported := reportAsync(env, report(org, meterEgress, start, 1000, usd))
 	waitRowLockWaiters(t, env, 1) // the report read the first link and waits for its billing account lock
-	link(t, env, other, org, f.Owner.ID, "Org")
+	// The holder uses its own connection, so the waiting report and this link
+	// need two pooled connections, the documented minimum. Bound the link so
+	// that a pool without a free connection fails this test in seconds instead
+	// of waiting for the package-wide timeout while the lock stays held.
+	linkCtx, cancelLink := context.WithTimeout(t.Context(), usageFixtureTimeout)
+	defer cancelLink()
+	waitLink(t, linkAsyncWithContext(linkCtx, env, other, org, f.Owner.ID), false)
 	release()
 
 	res := waitUsage(t, reported).GetResults()[0]
