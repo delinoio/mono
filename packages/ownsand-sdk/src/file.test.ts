@@ -1466,16 +1466,22 @@ describe("file write", () => {
     test("an abort during a pending stream read rejects with the reason, releases the lock and sends no final chunk", async () => {
       const h = setup();
       let cancelled: unknown;
-      const stream = new ReadableStream<Uint8Array>({
-        pull() {
-          return new Promise(() => {});
+      const pullEntered = Promise.withResolvers<void>();
+      const stream = new ReadableStream<Uint8Array>(
+        {
+          pull() {
+            pullEntered.resolve();
+            return new Promise(() => {});
+          },
+          cancel(reason) {
+            cancelled = reason;
+            // A source whose cancel never returns must not delay the abort.
+            return new Promise(() => {});
+          },
         },
-        cancel(reason) {
-          cancelled = reason;
-          // A source whose cancel never returns must not delay the abort.
-          return new Promise(() => {});
-        },
-      });
+        // Disable prefetch: pull() runs only while a consumer read is pending.
+        { highWaterMark: 0 },
+      );
       const controller = new AbortController();
       const write = h.client
         .sandbox(SANDBOX)
@@ -1484,7 +1490,7 @@ describe("file write", () => {
         () => "resolved",
         (error) => error,
       );
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await pullEntered.promise;
       expect(stream.locked).toBe(true);
       controller.abort(REASON);
       expect(await outcome).toBe(REASON);
@@ -1496,10 +1502,14 @@ describe("file write", () => {
     test("an abort during a pending iterator next() rejects with the reason and requests return() without waiting for it", async () => {
       const h = setup();
       let returned = 0;
+      const nextEntered = Promise.withResolvers<void>();
       const iterable: AsyncIterable<Uint8Array> = {
         [Symbol.asyncIterator]() {
           return {
-            next: () => new Promise(() => {}),
+            next: () => {
+              nextEntered.resolve();
+              return new Promise(() => {});
+            },
             return: () => {
               returned++;
               return new Promise(() => {});
@@ -1515,7 +1525,7 @@ describe("file write", () => {
           () => "resolved",
           (error) => error,
         );
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await nextEntered.promise;
       controller.abort(REASON);
       expect(await outcome).toBe(REASON);
       expect(returned).toBe(1);
