@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+//go:build linux || darwin
+
+package agent
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/testcp"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+)
+
+const windowsImageCheckID = "windows-base-image"
+
+// windowsCapabilities builds a runtime sample like the Hyper-V runtime does:
+// a present image lists BASE_IMAGE_WINDOWS and a passing check, an absent one
+// neither, and a deferred one only a placeholder check and the Deferred entry.
+func windowsCapabilities(state string, detail string) vmruntime.Capabilities {
+	caps := vmruntime.Capabilities{
+		GuestOSes: []ownsandv1.GuestOs{ownsandv1.GuestOs_GUEST_OS_LINUX, ownsandv1.GuestOs_GUEST_OS_WINDOWS},
+		Checks:    []*ownsandv1.HypervisorCheck{{CheckId: "hyper-v", Passed: true}},
+	}
+	caps.BaseImages = []ownsandv1.BaseImage{ownsandv1.BaseImage_BASE_IMAGE_LINUX}
+	switch state {
+	case "present":
+		caps.BaseImages = append(caps.BaseImages, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS)
+		caps.Checks = append(caps.Checks, &ownsandv1.HypervisorCheck{CheckId: windowsImageCheckID, Passed: true, Detail: detail})
+	case "absent":
+		caps.Checks = append(caps.Checks, &ownsandv1.HypervisorCheck{CheckId: windowsImageCheckID, Passed: false, Detail: detail})
+	case "deferred":
+		caps.Checks = append(caps.Checks, &ownsandv1.HypervisorCheck{CheckId: windowsImageCheckID, Passed: false, Detail: detail})
+		caps.Deferred = []vmruntime.DeferredBaseImage{{
+			BaseImage: ownsandv1.BaseImage_BASE_IMAGE_WINDOWS, CheckID: windowsImageCheckID, Cause: errors.New("locked"),
+		}}
+	}
+	return caps
+}
+
+func TestRetainDeferredKeepsLastWindowsAnswer(t *testing.T) {
+	t.Parallel()
+	last := &ownsandv1.DeviceCapabilities{
+		BuiltBaseImages: []ownsandv1.BaseImage{ownsandv1.BaseImage_BASE_IMAGE_LINUX, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS},
+		HypervisorChecks: []*ownsandv1.HypervisorCheck{
+			{CheckId: "hyper-v", Passed: true},
+			{CheckId: windowsImageCheckID, Passed: true, Detail: "generation-1"},
+		},
+	}
+	sample := windowsCapabilities("deferred", "placeholder")
+	current := &ownsandv1.DeviceCapabilities{BuiltBaseImages: sample.BaseImages, HypervisorChecks: sample.Checks}
+	retainDeferred(current, last, sample.Deferred)
+	if !slices.Contains(current.GetBuiltBaseImages(), ownsandv1.BaseImage_BASE_IMAGE_WINDOWS) {
+		t.Errorf("deferred probe dropped BASE_IMAGE_WINDOWS: %v", current.GetBuiltBaseImages())
+	}
+	if got := current.GetHypervisorChecks()[1]; got.GetDetail() != "generation-1" || !got.GetPassed() {
+		t.Errorf("deferred probe replaced the last Windows check: %v", got)
+	}
+
+	// A last report without the image stays without it: deferral never adds
+	// an image.
+	lastWithout := &ownsandv1.DeviceCapabilities{HypervisorChecks: []*ownsandv1.HypervisorCheck{{CheckId: windowsImageCheckID, Detail: "not built"}}}
+	current = &ownsandv1.DeviceCapabilities{BuiltBaseImages: []ownsandv1.BaseImage{ownsandv1.BaseImage_BASE_IMAGE_LINUX}, HypervisorChecks: sample.Checks}
+	retainDeferred(current, lastWithout, sample.Deferred)
+	if slices.Contains(current.GetBuiltBaseImages(), ownsandv1.BaseImage_BASE_IMAGE_WINDOWS) {
+		t.Errorf("deferred probe added BASE_IMAGE_WINDOWS: %v", current.GetBuiltBaseImages())
+	}
+}
+
+// TestHeartbeatRetainsWindowsImageWhileProbeDefers checks that a probe that an
+// install defers sends no report that omits BASE_IMAGE_WINDOWS, heartbeats
+// continue, and the first successful probe reports the replacement generation.
+func TestHeartbeatRetainsWindowsImageWhileProbeDefers(t *testing.T) {
+	t.Parallel()
+	const free = 10 << 30
+	var published atomic.Pointer[vmruntime.Capabilities]
+	present := windowsCapabilities("present", "generation-1")
+	published.Store(&present)
+	cp := testcp.New(t)
+	st, id := enrollDevice(t, cp)
+	a := newAgent(t, cp, st, id, func(opts *Options) {
+		opts.FreeDisk = func() (int64, error) { return free, nil }
+		opts.Runtime = capabilityRuntime{Runtime: opts.Runtime, probe: func(context.Context) vmruntime.Capabilities {
+			return *published.Load()
+		}}
+	})
+	t.Cleanup(a.shutdown)
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		c := &conn{queue: make(chan *ownsandv1.AgentEnvelope, sendQueue), done: make(chan struct{}), acked: time.Now()}
+		a.conn = c
+		initial, deferred := a.sampleCapabilities(ctx)
+		if len(deferred) != 0 || !slices.Contains(initial.GetCapabilities().GetBuiltBaseImages(), ownsandv1.BaseImage_BASE_IMAGE_WINDOWS) {
+			t.Fatalf("initial sample = %v, deferred %v", initial, deferred)
+		}
+		a.setCapabilities(ctx, c, initial.GetCapabilities())
+		go a.heartbeats(ctx, c, cancel, time.Now(), initial)
+
+		publish := func(caps vmruntime.Capabilities) { published.Store(&caps) }
+		tick := func(seq uint64) *ownsandv1.CapabilityReport {
+			t.Helper()
+			time.Sleep(a.opts.HeartbeatInterval)
+			synctest.Wait()
+			select {
+			case e := <-c.queue:
+				if e.GetHeartbeat().GetSequence() != seq {
+					t.Fatalf("heartbeat sequence = %d, want %d", e.GetHeartbeat().GetSequence(), seq)
+				}
+			default:
+				t.Fatalf("missing heartbeat %d", seq)
+			}
+			select {
+			case e := <-c.queue:
+				return e.GetCapabilityReport()
+			default:
+				return nil
+			}
+		}
+
+		// The install holds exclusive access between its renames for three
+		// heartbeats; no report may omit the image and every heartbeat is sent.
+		publish(windowsCapabilities("deferred", "deferred placeholder"))
+		for seq := uint64(1); seq <= 3; seq++ {
+			if report := tick(seq); report != nil {
+				t.Fatalf("heartbeat %d: a deferred probe sent a capability report: %v", seq, report)
+			}
+		}
+		if !slices.Contains(a.status.BaseImages, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS.String()) {
+			t.Errorf("local status lost BASE_IMAGE_WINDOWS during deferral: %v", a.status.BaseImages)
+		}
+
+		// The install finished: the next probe sees the replacement.
+		publish(windowsCapabilities("present", "generation-2"))
+		report := tick(4)
+		if report == nil {
+			t.Fatal("the replacement generation was not reported")
+		}
+		caps := report.GetCapabilities()
+		if !slices.Contains(caps.GetBuiltBaseImages(), ownsandv1.BaseImage_BASE_IMAGE_WINDOWS) {
+			t.Errorf("replacement report omits BASE_IMAGE_WINDOWS: %v", caps.GetBuiltBaseImages())
+		}
+		var detail string
+		for _, check := range caps.GetHypervisorChecks() {
+			if check.GetCheckId() == windowsImageCheckID {
+				detail = check.GetDetail()
+			}
+		}
+		if detail != "generation-2" {
+			t.Errorf("replacement report Windows check detail = %q, want generation-2", detail)
+		}
+
+		// A confirmed missing image still omits the capability.
+		publish(windowsCapabilities("absent", "not built"))
+		report = tick(5)
+		if report == nil || slices.Contains(report.GetCapabilities().GetBuiltBaseImages(), ownsandv1.BaseImage_BASE_IMAGE_WINDOWS) {
+			t.Errorf("a confirmed missing image was not reported as missing: %v", report)
+		}
+	})
+}
+
+// TestInitialReportsWaitForAuthoritativeWindowsResult checks that a probe that
+// defers during channel setup opens no channel and that both initial reports
+// use the one result of the later successful probe.
+func TestInitialReportsWaitForAuthoritativeWindowsResult(t *testing.T) {
+	t.Parallel()
+	var probes atomic.Int32
+	cp := testcp.New(t)
+	st, id := enrollDevice(t, cp)
+	h := startWith(t, cp, st, id, func(opts *Options) {
+		opts.Runtime = capabilityRuntime{Runtime: opts.Runtime, probe: func(context.Context) vmruntime.Capabilities {
+			if probes.Add(1) <= 2 {
+				return windowsCapabilities("deferred", "deferred placeholder")
+			}
+			return windowsCapabilities("present", "generation-2")
+		}}
+	})
+
+	capability, i := h.wait(0, "capability report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetCapabilityReport() != nil })
+	state, _ := h.wait(i+1, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+	if n := probes.Load(); n < 3 {
+		t.Errorf("probed %d times, want at least two deferred probes and one result", n)
+	}
+	want := []ownsandv1.BaseImage{ownsandv1.BaseImage_BASE_IMAGE_LINUX, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS}
+	if got := capability.GetCapabilityReport().GetCapabilities().GetBuiltBaseImages(); !slices.Equal(got, want) {
+		t.Errorf("initial capability report images = %v, want %v", got, want)
+	}
+	if got := state.GetStateReport().GetBuiltBaseImages(); !slices.Equal(got, want) {
+		t.Errorf("initial state report images = %v, want the same %v", got, want)
+	}
+	if n := cp.Channels(); n != 1 {
+		t.Errorf("control plane saw %d channels, want only the one after the deferred probes", n)
+	}
+	placeholder := func(e *ownsandv1.AgentEnvelope) bool {
+		for _, check := range e.GetCapabilityReport().GetCapabilities().GetHypervisorChecks() {
+			if check.GetDetail() == "deferred placeholder" {
+				return true
+			}
+		}
+		return false
+	}
+	if e, _ := cp.WaitFor(100*time.Millisecond, 0, placeholder); e != nil {
+		t.Errorf("a deferred placeholder reached the control plane: %v", e)
+	}
+}
+
+// TestInitialDeferredProbeStopsOnCancellationWithoutReport checks that
+// canceling the agent while the probe defers publishes nothing and ends the
+// retry.
+func TestInitialDeferredProbeStopsOnCancellationWithoutReport(t *testing.T) {
+	t.Parallel()
+	cp := testcp.New(t)
+	st, id := enrollDevice(t, cp)
+	var probes atomic.Int32
+	h := startWith(t, cp, st, id, func(opts *Options) {
+		opts.Runtime = capabilityRuntime{Runtime: opts.Runtime, probe: func(context.Context) vmruntime.Capabilities {
+			probes.Add(1)
+			return windowsCapabilities("deferred", "deferred placeholder")
+		}}
+	})
+	deadline := time.Now().Add(10 * time.Second)
+	for probes.Load() < 3 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if probes.Load() < 3 {
+		t.Fatalf("the agent did not retry the deferred probe: %d probes", probes.Load())
+	}
+	h.stop()
+	select {
+	case <-h.errc:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the agent did not stop while the probe was deferred")
+	}
+	if n := cp.Channels(); n != 0 {
+		t.Errorf("control plane saw %d channels, want none while the probe stayed deferred", n)
+	}
+	if n := cp.Received(); n != 0 {
+		t.Errorf("the agent published %d envelopes while the probe stayed deferred", n)
+	}
+}
