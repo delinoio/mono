@@ -12,7 +12,20 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// isolatePGServiceEnv hides the ambient PostgreSQL service profile from pgx.
+// pgx reads PGSERVICE and PGSERVICEFILE while it parses any URL, so a profile
+// that is missing or broken in the caller's environment would fail these
+// synthetic fixtures. t.Setenv restores both variables when the test ends.
+// Not parallel: t.Setenv forbids t.Parallel, and this package is outside the
+// paralleltest list in .golangci.yml.
+func isolatePGServiceEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("PGSERVICE", "")
+	t.Setenv("PGSERVICEFILE", "")
+}
+
 func TestChild(t *testing.T) {
+	isolatePGServiceEnv(t)
 	const name = "fixture_test_0011223344556677"
 	cases := []struct {
 		label     string
@@ -44,6 +57,25 @@ func TestChild(t *testing.T) {
 			label: "socket in authority", authority: "postgresql://fixture@%2Fvar%2Frun%2Fpostgresql",
 			path: "/postgres", query: "database=other&dbname=shadow&application_name=socket%20fixture&sslmode=disable",
 			wantHost: "/var/run/postgresql", wantApp: "socket fixture",
+		},
+		{
+			label: "escaped ASCII TCP host", authority: "postgresql://fixture@%6Cocalhost",
+			path: "/postgres", wantHost: "localhost",
+		},
+		{
+			label: "raw hash in a query value", authority: "postgresql://fixture@127.0.0.1:5432",
+			path: "/postgres", query: "application_name=fixture#test", wantHost: "127.0.0.1", wantPort: 5432,
+			wantApp: "fixture#test",
+		},
+		{
+			label: "escaped hash in a query value", authority: "postgresql://fixture@127.0.0.1:5432",
+			path: "/postgres", query: "application_name=fixture%23test", wantHost: "127.0.0.1", wantPort: 5432,
+			wantApp: "fixture#test",
+		},
+		{
+			label: "raw hash with an encoded socket", authority: "postgresql://fixture@%2Fvar%2Frun%2Fpostgresql",
+			path: "/postgres", query: "application_name=fixture#test", wantHost: "/var/run/postgresql",
+			wantApp: "fixture#test",
 		},
 		{
 			label: "socket with credentials and port", authority: "postgres://fixture:secret%2Fvalue@%2frun%2fpostgresql:5433",
@@ -86,6 +118,7 @@ func TestChild(t *testing.T) {
 }
 
 func TestChildQuerySeparators(t *testing.T) {
+	isolatePGServiceEnv(t)
 	const name = "fixture_test_0011223344556677"
 	for _, transport := range []struct {
 		label     string
@@ -147,6 +180,7 @@ func TestChildQuerySeparators(t *testing.T) {
 }
 
 func TestChildHostList(t *testing.T) {
+	isolatePGServiceEnv(t)
 	const name = "fixture_test_0011223344556677"
 	const settings = "sslmode=require&target_session_attrs=read-write&connect_timeout=5&pool_max_conns=4&application_name=fixture%20test"
 	for _, tc := range []struct {
@@ -196,8 +230,11 @@ func TestChildHostList(t *testing.T) {
 }
 
 func TestChildErrorOmitsCredentials(t *testing.T) {
+	isolatePGServiceEnv(t)
 	for _, admin := range []string{
 		"postgresql://fixture:secret-pw@[::1",
+		"postgresql://fixture:secret-pw@%6Cocal%ZZhost/postgres",
+		"mysql://fixture:secret-pw@localhost/postgres",
 		"postgresql://fixture:secret-pw@primary.invalid:bad,standby.invalid/postgres",
 		"postgresql://fixture:secret-pw@primary.invalid:5440,standby.invalid/%ZZ",
 		"postgresql://fixture:secret-pw@local host:5432/%zz",
