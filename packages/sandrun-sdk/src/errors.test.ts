@@ -190,3 +190,28 @@ test("keeps readable entries when one aggregate slot throws", () => {
 
   expect(redact(aggregate).errors).toEqual(["readable: [redacted]"]);
 });
+
+test("keeps the aggregate and readable siblings when one entry cannot be inspected", () => {
+  const unreadable = new Error("unreadable");
+  Object.defineProperty(unreadable, "cause", {
+    get() {
+      throw new Error(`getter failure: ${token}`);
+    },
+  });
+  const sibling = new Error(`sibling: ${token}`);
+  const outer = new ConnectError(`outer: ${token}`, Code.Unavailable);
+  const aggregate = new AggregateError([unreadable, sibling], "failed", {
+    cause: outer,
+  });
+
+  const copy = redact(aggregate);
+
+  expect(copy).toBeInstanceOf(AggregateError);
+  expect(copy.errors).toHaveLength(1);
+  expect((copy.errors[0] as Error).message).toBe("sibling: [redacted]");
+  expect(copy.cause).toBeInstanceOf(ConnectError);
+  expect(connectCodeOf(copy.cause)).toBe(Code.Unavailable);
+  expect(JSON.stringify([copy.message, copy.errors.map(String)])).not.toContain(
+    token,
+  );
+});

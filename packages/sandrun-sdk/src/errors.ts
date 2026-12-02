@@ -172,20 +172,28 @@ function redactChain(
     return DROPPED;
   }
   traversal.ancestors.add(value);
-  const originalCause: unknown = value.cause;
-  const checkedCause =
-    originalCause === undefined
-      ? undefined
-      : redactChain(originalCause, secrets, depth + 1, traversal);
-  // Standard foreign aggregates have the Error tag and an own,
-  // non-enumerable errors property.
-  const aggregate =
-    value instanceof AggregateError ||
-    (!localError &&
-      Object.getOwnPropertyDescriptor(value, "errors")?.enumerable === false)
-      ? redactAggregateEntries(value, secrets, depth + 1, traversal)
-      : undefined;
-  traversal.ancestors.delete(value);
+  let originalCause: unknown;
+  let checkedCause: unknown;
+  let aggregate: { entries: unknown[]; changed: boolean } | undefined;
+  try {
+    originalCause = value.cause;
+    checkedCause =
+      originalCause === undefined
+        ? undefined
+        : redactChain(originalCause, secrets, depth + 1, traversal);
+    // Standard foreign aggregates have the Error tag and an own,
+    // non-enumerable errors property.
+    aggregate =
+      value instanceof AggregateError ||
+      (!localError &&
+        Object.getOwnPropertyDescriptor(value, "errors")?.enumerable === false)
+        ? redactAggregateEntries(value, secrets, depth + 1, traversal)
+        : undefined;
+  } finally {
+    // Remove the ancestor even when a property read throws so an aggregate
+    // can keep inspecting its other entries.
+    traversal.ancestors.delete(value);
+  }
 
   const cause = checkedCause === DROPPED ? undefined : checkedCause;
   const causeChanged = !Object.is(checkedCause, originalCause);
@@ -297,7 +305,16 @@ function redactAggregateEntries(
         changed = true;
         continue;
       }
-      const checked = redactChain(entry, secrets, depth, traversal);
+      let checked: unknown;
+      try {
+        checked = redactChain(entry, secrets, depth, traversal);
+      } catch {
+        // An entry whose properties cannot be read is omitted rather than
+        // returned unchecked, so it neither leaks text nor replaces the
+        // aggregate.
+        changed = true;
+        continue;
+      }
       changed ||= !Object.is(checked, entry);
       if (checked !== DROPPED) {
         entries.push(checked);
