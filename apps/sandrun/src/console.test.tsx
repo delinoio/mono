@@ -9127,6 +9127,36 @@ describe("failed query refreshes", () => {
     expect(fixture.pageTokens).toEqual(["", "50", ""]);
     expect(await screen.findByText(seededKey)).toBeTruthy();
   });
+
+  test("restarts the audit list from the first page after an invalid page token", async () => {
+    const mock = createMockTransport();
+    const { events } = await createClient(AuditService, mock).listAuditEvents({
+      organizationId: MOCK_IDS.acme,
+    });
+    const nextPage = events.at(-1)!.auditEventId;
+    const fixture = queryFixture("ListAuditEvents", nextPage, mock);
+    renderConsole(`/orgs/${MOCK_IDS.acme}/audit`, fixture);
+    const table = await screen.findByRole("table", { name: "Audit events" });
+
+    fixture.fail(
+      new ConnectError("invalid page token", Code.InvalidArgument),
+      true,
+    );
+    await click(screen.getByRole("button", { name: "Show more" }));
+
+    await screen.findByRole("button", { name: "Start over" });
+    // The same token can never succeed, so no plain retry is offered.
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.getByRole("table", { name: "Audit events" })).toBe(table);
+
+    fixture.fail(undefined);
+    await click(screen.getByRole("button", { name: "Start over" }));
+
+    expect(fixture.pageTokens).toEqual(["", nextPage, ""]);
+    expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
+    await click(await screen.findByRole("button", { name: "Show more" }));
+    expect(fixture.pageTokens).toEqual(["", nextPage, "", nextPage]);
+  });
 });
 
 describe("confirmation dialog requests", () => {
