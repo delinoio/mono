@@ -65,6 +65,9 @@ type Runtime struct {
 	// dialConsole replaces the dial of the COM1 pipe in tests, so they need no
 	// Hyper-V VM. It is nil in production, which dials the named pipe.
 	dialConsole consoleDialer
+	// flushGuestFn replaces flushGuest in tests, so they need no guest. It is
+	// nil in production.
+	flushGuestFn func(ctx context.Context, v *vm) error
 }
 
 var _ vmruntime.Runtime = (*Runtime)(nil)
@@ -474,7 +477,10 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 	if windowsGuest {
 		// The guest has no time synchronization with the host and its RTC
 		// need not hold UTC, so the clock is set at every boot.
-		r.setGuestClock(ctx, v)
+		if err := syncGuestClock(ctx, v, r.setGuestClock); err != nil {
+			cleanup()
+			return nil, err
+		}
 	}
 	if spec.NetworkMode == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
 		if err := r.attachNetwork(ctx, v); err != nil {
@@ -678,7 +684,15 @@ func (v *vm) system() (*system, error) {
 // Pause flushes the guest page cache and then stops the vCPUs and keeps the
 // memory. The flush makes a later disk copy of the paused VM hold every
 // write completed before the pause.
+//
+// Pause starts no native call once ctx has ended: the check runs before the
+// flush and again after it, because the flush can return late (or fail) when
+// the command was canceled while it ran. A flush failure with a live ctx only
+// logs, so the pause still happens.
 func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	v, err := r.lookup(m.SandboxID())
 	if err != nil {
 		return err
@@ -687,8 +701,15 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	if err != nil {
 		return err
 	}
-	if err := r.flushGuest(ctx, v); err != nil {
+	flush := r.flushGuest
+	if r.flushGuestFn != nil {
+		flush = r.flushGuestFn
+	}
+	if err := flush(ctx, v); err != nil {
 		r.logger.Warn("guest sync before pause failed", "sandbox_id", v.id, "error", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if err := sys.pause(); err != nil {
 		return err
@@ -700,8 +721,11 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	return nil
 }
 
-// Resume continues the vCPUs.
-func (r *Runtime) Resume(_ context.Context, m vmruntime.VM) error {
+// Resume continues the vCPUs. It starts no native call once ctx has ended.
+func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	v, err := r.lookup(m.SandboxID())
 	if err != nil {
 		return err

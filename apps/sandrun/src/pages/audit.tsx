@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useInfiniteQuery } from "@connectrpc/connect-query";
+import {
+  createConnectQueryKey,
+  useInfiniteQuery,
+} from "@connectrpc/connect-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
 import { useMemo } from "react";
 import { PAGE_SIZE } from "../api.ts";
@@ -24,14 +28,23 @@ export function AuditPage() {
     () => new Map(members.map((member) => [member.userId, member.displayName])),
     [members],
   );
-  const list = useInfiniteQuery(
-    AuditService.method.listAuditEvents,
-    { organizationId, pageSize: PAGE_SIZE, pageToken: "" },
-    {
-      pageParamKey: "pageToken",
-      getNextPageParam: (last) => last.nextPageToken || undefined,
-    },
-  );
+  const queryClient = useQueryClient();
+  const input = { organizationId, pageSize: PAGE_SIZE, pageToken: "" };
+  const list = useInfiniteQuery(AuditService.method.listAuditEvents, input, {
+    pageParamKey: "pageToken",
+    getNextPageParam: (last) => last.nextPageToken || undefined,
+  });
+
+  // An expired page token cannot succeed on retry, so drop the loaded pages
+  // and fetch the first page again with a fresh empty token.
+  const restart = () =>
+    void queryClient.resetQueries({
+      queryKey: createConnectQueryKey({
+        schema: AuditService.method.listAuditEvents,
+        input,
+        cardinality: "infinite",
+      }),
+    });
 
   return (
     <>
@@ -94,7 +107,7 @@ export function AuditPage() {
           );
         }}
       </QueryBoundary>
-      <ListPagination query={list} />
+      <ListPagination query={list} onRestart={restart} />
     </>
   );
 }

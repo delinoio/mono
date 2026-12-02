@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -44,9 +45,9 @@ func TestCreateInvitationReplacesInvitationThatExpiredWhileWaitingForAccountLock
 	var resp *connect.Response[accountsv1.CreateInvitationResponse]
 	err := raceMembershipChange(t, env, accountID, func(pgx.Tx) {
 		env.Clock.Advance(api.InvitationLifetime + time.Second)
-	}, func() error {
+	}, func(ctx context.Context) error {
 		var err error
-		resp, err = owner.Client.CreateInvitation(ctx(), connect.NewRequest(&accountsv1.CreateInvitationRequest{
+		resp, err = owner.Client.CreateInvitation(ctx, connect.NewRequest(&accountsv1.CreateInvitationRequest{
 			BillingAccountId: accountID, Email: addr, Role: roleViewer,
 		}))
 		return err
@@ -118,8 +119,8 @@ func TestCreateInvitationStillConflictsWhenInvitationPendingAfterAccountLockWait
 
 	err := raceMembershipChange(t, env, accountID, func(pgx.Tx) {
 		env.Clock.Advance(api.InvitationLifetime - time.Hour)
-	}, func() error {
-		_, err := owner.Client.CreateInvitation(ctx(), connect.NewRequest(&accountsv1.CreateInvitationRequest{
+	}, func(ctx context.Context) error {
+		_, err := owner.Client.CreateInvitation(ctx, connect.NewRequest(&accountsv1.CreateInvitationRequest{
 			BillingAccountId: accountID, Email: addr, Role: roleViewer,
 		}))
 		return err

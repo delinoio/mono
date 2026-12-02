@@ -85,6 +85,14 @@ export function MembersPage() {
     onSuccess: refresh,
   });
   const removeMember = useMutation(MemberService.method.removeMember);
+  // Role changes in flight, keyed by organization and member. The ref rejects
+  // a repeated selection that arrives before React re-renders the disabled
+  // select; the state disables the row's select until the change settles and
+  // the roster refetch that its success handler awaits finishes.
+  const pendingRoleChanges = useRef(new Set<string>());
+  const [pendingRoleKeys, setPendingRoleKeys] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
   const [removingUserId, setRemovingUserId] = useState<string>();
   const [leaving, setLeaving] = useState(false);
   const canLeave = !!userId && can(role, Permission.LeaveOrganization);
@@ -133,6 +141,7 @@ export function MembersPage() {
             const identityId = `${rosterLabelId}-member-${index}`;
             const removeLabelId = `${identityId}-remove`;
             const manageable = canManageMember(role, userId, m);
+            const roleChangeKey = `${organizationId}:${m.userId}`;
             return (
               <li key={m.userId} className="list-row member-row">
                 <div className="list-main">
@@ -153,8 +162,14 @@ export function MembersPage() {
                     <Select
                       label={t("members.roleOf", { name: identity })}
                       value={String(m.role)}
+                      disabled={pendingRoleKeys.has(roleChangeKey)}
                       onValueChange={async (v) => {
                         if (v === null || Number(v) === m.role) return;
+                        if (pendingRoleChanges.current.has(roleChangeKey)) {
+                          return;
+                        }
+                        pendingRoleChanges.current.add(roleChangeKey);
+                        setPendingRoleKeys(new Set(pendingRoleChanges.current));
                         const action = startAction();
                         try {
                           await updateRole.mutateAsync({
@@ -166,6 +181,11 @@ export function MembersPage() {
                           showSuccessToast("members.roleChanged");
                         } catch (error) {
                           action.reportError(error);
+                        } finally {
+                          pendingRoleChanges.current.delete(roleChangeKey);
+                          setPendingRoleKeys(
+                            new Set(pendingRoleChanges.current),
+                          );
                         }
                       }}
                     >

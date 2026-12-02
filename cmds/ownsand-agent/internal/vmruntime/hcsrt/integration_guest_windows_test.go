@@ -5,6 +5,7 @@ package hcsrt_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -150,19 +151,34 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	}
 	// A disk request below the virtual size of the image fails as a failed
 	// precondition before any VM starts, and its VM directory is removed.
-	vmDirsBefore, _ := os.ReadDir(vmsDir)
+	// Only the typed FAILED_PRECONDITION error and the CREATE_FAILED record
+	// count: another create failure must not pass for the rejection.
+	vmDirsBefore, err := os.ReadDir(vmsDir)
+	if err != nil {
+		t.Fatalf("list VM directories before the undersized create: %v", err)
+	}
 	id, _ = uuidv7.NewString()
 	small := windowsCommand(id, "", vcpus, mem, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
 	small.Resources.DiskGib = 1
-	if sb, _ := m.Create(context.Background(), small); sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_FAILED {
-		t.Fatalf("a create below the image disk size: %v", sb)
+	sb, err := m.Create(context.Background(), small)
+	if err := checkUndersizedDiskRejection(sb, err); err != nil {
+		t.Fatalf("a create below the image disk size: entry %v: %v", sb, err)
 	}
-	if vmDirsAfter, _ := os.ReadDir(vmsDir); len(vmDirsAfter) != len(vmDirsBefore) {
+	// The directory of the failed sandbox itself must be gone; a count alone
+	// could hide a leftover that another entry offsets.
+	if err := checkVMDirAbsent(vmsDir, id); err != nil {
+		t.Fatalf("the failed create left a VM directory: %v", err)
+	}
+	vmDirsAfter, err := os.ReadDir(vmsDir)
+	if err != nil {
+		t.Fatalf("list VM directories after the undersized create: %v", err)
+	}
+	if len(vmDirsAfter) != len(vmDirsBefore) {
 		t.Fatalf("the failed create left a VM directory: %d entries before, %d after", len(vmDirsBefore), len(vmDirsAfter))
 	}
 
 	start := time.Now()
-	sb, err := create("", ownsandv1.NetworkMode_NETWORK_MODE_NONE)
+	sb, err = create("", ownsandv1.NetworkMode_NETWORK_MODE_NONE)
 	if err != nil || sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
 		t.Fatalf("create %v %v", sb, err)
 	}
@@ -174,8 +190,8 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 		t.Helper()
 		out, ex := e.exec(sandboxID, "powershell.exe", "-NoProfile", "-Command", "(Get-Disk -Number (Get-Partition -DriveLetter C).DiskNumber).Size")
 		size, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
-		if ex == nil || ex.GetExitCode() != 0 || err != nil || size != windowsDiskGiB<<30 {
-			t.Fatalf("sandbox %s disk bytes = %q, want %d", sandboxID, out, windowsDiskGiB<<30)
+		if !execSucceeded(ex) || err != nil || size != windowsDiskGiB<<30 {
+			t.Fatalf("sandbox %s disk bytes = %q, terminal event %v, want %d", sandboxID, out, ex, windowsDiskGiB<<30)
 		}
 	}
 	checkDiskSize(sb.GetSandboxId())
@@ -212,20 +228,37 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	if out, _ := e.exec(sb.GetSandboxId(), "cmd.exe", "/c", `type C:\marker.txt`); out != "state\r\n" {
 		t.Fatalf("read marker %q", out)
 	}
-	// The guest helper extends C: to the grown disk at start.
-	var size int64
-	deadline := time.Now().Add(5 * time.Minute)
-	for {
-		out, _ := e.exec(sb.GetSandboxId(), "powershell.exe", "-NoProfile", "-Command", "(Get-Partition -DriveLetter C).Size")
-		size, _ = strconv.ParseInt(strings.TrimSpace(out), 10, 64)
-		if size > (windowsDiskGiB-2)<<30 || time.Now().After(deadline) {
-			break
+	// The guest file RPCs, not a shell, write and read the second marker. Its
+	// bytes cover CRLF, NUL, a UTF-8 sequence and every byte value, so a text
+	// translation or truncation in either direction changes the comparison.
+	const rpcMarkerPath = `C:\rpc-marker.bin`
+	rpcMarker := []byte("state\r\nline\n\x00\xc3\xa9\xe2\x82\xac")
+	for i := range 256 {
+		rpcMarker = append(rpcMarker, byte(i))
+	}
+	e.writeFile(sb.GetSandboxId(), rpcMarkerPath, rpcMarker)
+	checkRPCMarker := func(sandboxID, when string) {
+		t.Helper()
+		if got := e.readFile(sandboxID, rpcMarkerPath); !bytes.Equal(got, rpcMarker) {
+			t.Fatalf("%s: file RPC marker is %d bytes %q, want %d bytes %q", when, len(got), got, len(rpcMarker), rpcMarker)
 		}
-		time.Sleep(5 * time.Second)
 	}
-	if size <= (windowsDiskGiB-2)<<30 {
-		t.Fatalf("C: did not grow to the %d GiB disk: %d bytes", windowsDiskGiB, size)
+	checkRPCMarker(sb.GetSandboxId(), "after the write")
+	// The guest helper extends C: to the grown disk at start. The poll, each
+	// probe command and the acceptance of an answer share one deadline.
+	pollCtx, cancelPoll := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancelPoll()
+	poll, err := waitForPartitionSize(pollCtx, (windowsDiskGiB-2)<<30, 5*time.Second, func(ctx context.Context) (string, error) {
+		out, ex, err := e.tryExec(ctx, sb.GetSandboxId(), "powershell.exe", "-NoProfile", "-Command", "(Get-Partition -DriveLetter C).Size")
+		if err == nil && !execSucceeded(ex) {
+			err = fmt.Errorf("probe exited %v", ex)
+		}
+		return out, err
+	})
+	if err != nil {
+		t.Fatalf("C: did not grow to the %d GiB disk: %v", windowsDiskGiB, err)
 	}
+	size := poll.Size
 	t.Logf("C: is %d bytes after %v", size, time.Since(start))
 	// No network adapter in a NONE sandbox.
 	if out, _ := e.exec(sb.GetSandboxId(), "powershell.exe", "-NoProfile", "-Command", "@(Get-NetAdapter).Count"); strings.TrimSpace(out) != "0" {
@@ -243,6 +276,7 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	if out, _ := e.exec(sb.GetSandboxId(), "cmd.exe", "/c", `type C:\marker.txt`); out != "state\r\n" {
 		t.Fatalf("after resume %q", out)
 	}
+	checkRPCMarker(sb.GetSandboxId(), "after resume")
 	snapID, _ := uuidv7.NewString()
 	start = time.Now()
 	snap, err := m.CreateSnapshot(context.Background(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: sb.GetSandboxId()})
@@ -256,6 +290,7 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	if out, _ := e.exec(sb.GetSandboxId(), "cmd.exe", "/c", `type C:\marker.txt`); out != "state\r\n" {
 		t.Fatalf("after snapshot %q", out)
 	}
+	checkRPCMarker(sb.GetSandboxId(), "after snapshot")
 	start = time.Now()
 	cold, err := create(snapID, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
 	if err != nil {
@@ -273,6 +308,7 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	if out, _ := e.exec(cold.GetSandboxId(), "cmd.exe", "/c", `type C:\marker.txt`); out != "state\r\n" {
 		t.Fatalf("sandbox from snapshot %q", out)
 	}
+	checkRPCMarker(cold.GetSandboxId(), "in the sandbox from the snapshot")
 
 	for _, id := range []string{sb.GetSandboxId(), cold.GetSandboxId()} {
 		if en, err := m.Delete(context.Background(), &ownsandv1.DeleteSandboxCommand{SandboxId: id}); err != nil || en.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {

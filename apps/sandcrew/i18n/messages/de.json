@@ -307,7 +307,7 @@
   "secrets.error.valueTooLarge": "Der Wert ist größer als 32 KiB.",
   "notifications.unsupported": "Dieser Browser unterstützt keine Benachrichtigungen.",
   "notifications.notGranted": "Benachrichtigungen sind für diese Website nicht erlaubt. Erlauben Sie sie in den Browsereinstellungen und versuchen Sie es erneut.",
-  "userSettings.description": "Ihre Anbieter-Zugangsdaten, Sitzungsgeheimnisse und Benachrichtigungen in dieser Organisation. SandCrew zeigt gespeicherte Werte nicht erneut an.",
+  "userSettings.description": "Ihre Anbieter-Zugangsdaten und Sitzungsgeheimnisse in dieser Organisation sowie Ihre Benachrichtigungen. Zugangsdaten und Geheimnisse gehören zu dieser Organisation. Benachrichtigungen gehören zu Ihnen und gelten für diesen Browser in allen Organisationen. SandCrew zeigt gespeicherte Werte nicht erneut an.",
   "userSettings.credentialsHelp": "Für Ihre Sitzungen ersetzen Ihre Zugangsdaten die Zugangsdaten der Organisation für denselben Anbieter. Code in einer Sitzungs-Sandbox kann die Zugangsdaten der jeweiligen Sitzung lesen.",
   "secrets.description": "Umgebungsvariablen, die Sie Ihren Sitzungen bereitstellen können, etwa ein GitHub-Token. Die Auswahl erfolgt im Formular für neue Sitzungen.",
   "secrets.add": "Geheimnis hinzufügen",

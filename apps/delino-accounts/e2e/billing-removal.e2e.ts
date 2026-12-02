@@ -28,6 +28,10 @@ const ACCOUNT_B = {
 };
 const PATH_A = `/billing/${ACCOUNT_A.billingAccountId}`;
 const PATH_B = `/billing/${ACCOUNT_B.billingAccountId}`;
+// UUIDs are case-insensitive, so a user can reach an account through a URL
+// whose spelling differs from the lowercase ID that the API returns.
+const UPPERCASE_PATH_A = `/billing/${ACCOUNT_A.billingAccountId.toUpperCase()}`;
+const UPPERCASE_PATH_A_QUERY = "?from=upper#detail";
 const FAILURE_MESSAGE = "This billing account cannot be removed.";
 
 const actions = [
@@ -72,7 +76,7 @@ function validateRemovalTarget(
     });
   }
 
-  if (target.billingAccountId !== ACCOUNT_A.billingAccountId) {
+  if (target.billingAccountId.toLowerCase() !== ACCOUNT_A.billingAccountId) {
     throw new Error(
       `${method} expected billingAccountId ${ACCOUNT_A.billingAccountId}, received ${JSON.stringify(target.billingAccountId)}`,
     );
@@ -265,6 +269,85 @@ describe("billing account removal navigation", () => {
         }
       });
     }
+
+    test(`${action.label} returns to the billing list from an uppercase account URL`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const removal = await delayRemoval(browser, app.baseUrl, action);
+      const accountALink = screen.getByRole("link", new RegExp(ACCOUNT_A.name));
+      const accountBLink = screen.getByRole("link", new RegExp(ACCOUNT_B.name));
+      try {
+        await app.open(UPPERCASE_PATH_A);
+        await screen.getByRole("tab", action.tab).click();
+        await screen.getByRole("button", action.label).click();
+        const dialog = screen.getByRole("alertdialog", action.title);
+        await dialog.getByRole("button", action.label).click();
+        await removal.waitForStart();
+
+        removal.finish("success");
+
+        // The redirect must win over the detail refresh, which now answers
+        // not found for the removed account.
+        await expect(browser).toHaveURL(app.baseUrl + "/billing");
+        await expect(accountBLink).toBeVisible();
+        await expect(accountALink).toBeHidden();
+        await expect(
+          screen.getByText(
+            "It was not found, or you no longer have access to it.",
+          ),
+        ).toBeHidden();
+        await app.screenshot(`${action.method}-uppercase-url-returns-to-list`);
+      } finally {
+        removal.finish("success");
+      }
+    });
+
+    test(`${action.label} keeps another account opened from an uppercase account URL`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const removal = await delayRemoval(browser, app.baseUrl, action);
+      try {
+        await app.open(UPPERCASE_PATH_A);
+        await screen.getByRole("tab", action.tab).click();
+        await screen.getByRole("button", action.label).click();
+        const dialog = screen.getByRole("alertdialog", action.title);
+        await dialog.getByRole("button", action.label).click();
+        await removal.waitForStart();
+        await browser.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+
+        // Open account B with a query and a fragment through a history
+        // traversal while the removal is still pending.
+        await browser.evaluate(
+          ({ path, suffix }) => {
+            history.pushState(null, "", path + suffix);
+            window.dispatchEvent(new PopStateEvent("popstate"));
+            return null;
+          },
+          { path: PATH_B, suffix: UPPERCASE_PATH_A_QUERY },
+        );
+        await expect(screen.getByRole("heading", ACCOUNT_B.name)).toBeVisible();
+        const historyLength = await browser.evaluate(() => history.length);
+        const refresh = browser.waitForResponse(/\/GetBillingAccount$/);
+        removal.finish("success");
+        await (await refresh).body();
+
+        await expect(browser).toHaveURL(
+          app.baseUrl + PATH_B + UPPERCASE_PATH_A_QUERY,
+        );
+        await expect(screen.getByRole("heading", ACCOUNT_B.name)).toBeVisible();
+        expect(await browser.evaluate(() => history.length)).toBe(
+          historyLength,
+        );
+        await app.screenshot(`${action.method}-uppercase-url-keeps-account-b`);
+      } finally {
+        removal.finish("success");
+      }
+    });
 
     test(`${action.label} replaces a pending first list read`, async ({
       app,

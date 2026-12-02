@@ -246,7 +246,7 @@
   "sandboxes.source.template": "Modèle : {name}",
   "sandboxes.source.snapshot": "Snapshot {id} · {time}",
   "sandboxes.createDialog.title": "Créer un sandbox",
-  "sandboxes.createDialog.description": "Choisissez la source, les ressources et les limites de durée. Aucune durée de vie (TTL) n’est définie par défaut.",
+  "sandboxes.createDialog.description": "Choisissez la source, les ressources et les limites de durée. Les durées de vie (TTL) d’inactivité et maximale sont préremplies à 60 minutes et 24 heures ; modifiez-les si nécessaire.",
   "sandboxes.createDialog.retry": "Réessayer la requête initiale",
   "sandboxes.createDialog.loadingSources": "Chargement des sources",
   "sandboxes.createDialog.source": "Source",

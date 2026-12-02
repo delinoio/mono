@@ -1669,6 +1669,123 @@ describe("direct action failures", () => {
   });
 }, 20_000);
 
+describe("overlapping role changes", () => {
+  const membersPath = `/orgs/${MOCK_IDS.acme}/members`;
+  const adaRole = { name: "Role of Ada Park" };
+
+  // Real toasts outlive a test and would appear in later tests.
+  let success: ReturnType<typeof rs.spyOn>;
+  let failure: ReturnType<typeof rs.spyOn>;
+  beforeEach(() => {
+    success = rs.spyOn(toast, "success").mockReturnValue("fixture-toast");
+    failure = rs.spyOn(toast, "error").mockReturnValue("fixture-toast");
+  });
+  afterEach(() => {
+    success.mockRestore();
+    failure.mockRestore();
+  });
+
+  function gatedMock() {
+    return gatedTransport(
+      "UpdateMemberRole",
+      createMockTransport({ failFirstAcmeMemberContinuation: false }),
+    );
+  }
+
+  async function chooseRole(name: string, option: string) {
+    await click(await screen.findByRole("combobox", { name }));
+    await click(await screen.findByRole("option", { name: option }));
+  }
+
+  test("sends one request while a role change is unsettled and keeps other rows usable", async () => {
+    const { transport, calls } = gatedMock();
+    renderConsole(membersPath, { transport });
+    await chooseRole("Role of Ada Park", "Member");
+    expect(calls).toHaveLength(1);
+
+    const ada = screen.getByRole<HTMLButtonElement>("combobox", adaRole);
+    expect(ada.disabled).toBe(true);
+    await click(ada);
+    expect(screen.queryByRole("option", { name: "Admin" })).toBeNull();
+    expect(calls).toHaveLength(1);
+
+    const others = screen
+      .getAllByRole<HTMLButtonElement>("combobox", { name: /^Role of / })
+      .filter((select) => select !== ada);
+    expect(others.length).toBeGreaterThan(0);
+    expect(others.every((select) => !select.disabled)).toBe(true);
+
+    await act(async () => {
+      calls[0].settle();
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByRole<HTMLButtonElement>("combobox", adaRole).disabled,
+      ).toBe(false);
+    });
+    expect(calls).toHaveLength(1);
+  });
+
+  test("persists a later change after settlement and shows the notice", async () => {
+    const { transport, calls } = gatedMock();
+    renderConsole(membersPath, { transport });
+    await chooseRole("Role of Ada Park", "Member");
+    await act(async () => {
+      calls[0].settle();
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("combobox", adaRole).textContent).toContain(
+        "Member",
+      );
+    });
+    expect(
+      screen.getByRole<HTMLButtonElement>("combobox", adaRole).disabled,
+    ).toBe(false);
+    expect(success).toHaveBeenCalledTimes(1);
+
+    await chooseRole("Role of Ada Park", "Admin");
+    expect(calls).toHaveLength(2);
+    expect(calls[1].input).toEqual(
+      expect.objectContaining({ role: Role.ADMIN }),
+    );
+    await act(async () => {
+      calls[1].settle();
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("combobox", adaRole).textContent).toContain(
+        "Admin",
+      );
+    });
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(2));
+    expect(success).toHaveBeenLastCalledWith("The role is changed.");
+  });
+
+  test("re-enables the row after a failed change", async () => {
+    const { transport, calls } = gatedMock();
+    renderConsole(membersPath, { transport });
+    await chooseRole("Role of Ada Park", "Member");
+    expect(
+      screen.getByRole<HTMLButtonElement>("combobox", adaRole).disabled,
+    ).toBe(true);
+    await act(async () => {
+      calls[0].settle(new ConnectError("Request failed", Code.Internal));
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByRole<HTMLButtonElement>("combobox", adaRole).disabled,
+      ).toBe(false);
+    });
+    expect(failure).toHaveBeenCalledTimes(1);
+    expect(success).not.toHaveBeenCalled();
+    expect(screen.getByRole("combobox", adaRole).textContent).toContain(
+      "Admin",
+    );
+
+    await chooseRole("Role of Ada Park", "Member");
+    expect(calls).toHaveLength(2);
+  });
+}, 20_000);
+
 describe("failed requests", () => {
   test("recovers from missing organizations on load and refresh", async () => {
     let shouldOmit = true;
@@ -9009,6 +9126,36 @@ describe("failed query refreshes", () => {
     await click(screen.getByRole("button", { name: "Try again" }));
     expect(fixture.pageTokens).toEqual(["", "50", ""]);
     expect(await screen.findByText(seededKey)).toBeTruthy();
+  });
+
+  test("restarts the audit list from the first page after an invalid page token", async () => {
+    const mock = createMockTransport();
+    const { events } = await createClient(AuditService, mock).listAuditEvents({
+      organizationId: MOCK_IDS.acme,
+    });
+    const nextPage = events.at(-1)!.auditEventId;
+    const fixture = queryFixture("ListAuditEvents", nextPage, mock);
+    renderConsole(`/orgs/${MOCK_IDS.acme}/audit`, fixture);
+    const table = await screen.findByRole("table", { name: "Audit events" });
+
+    fixture.fail(
+      new ConnectError("invalid page token", Code.InvalidArgument),
+      true,
+    );
+    await click(screen.getByRole("button", { name: "Show more" }));
+
+    await screen.findByRole("button", { name: "Start over" });
+    // The same token can never succeed, so no plain retry is offered.
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.getByRole("table", { name: "Audit events" })).toBe(table);
+
+    fixture.fail(undefined);
+    await click(screen.getByRole("button", { name: "Start over" }));
+
+    expect(fixture.pageTokens).toEqual(["", nextPage, ""]);
+    expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
+    await click(await screen.findByRole("button", { name: "Show more" }));
+    expect(fixture.pageTokens).toEqual(["", nextPage, "", nextPage]);
   });
 });
 

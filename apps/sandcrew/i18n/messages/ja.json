@@ -307,7 +307,7 @@
   "secrets.error.valueTooLarge": "値が 32 KiB を超えています。",
   "notifications.unsupported": "このブラウザーは通知に対応していません。",
   "notifications.notGranted": "このサイトの通知は許可されていません。ブラウザーの設定で許可してから、もう一度お試しください。",
-  "userSettings.description": "この組織でのあなたのベンダー認証情報、セッションシークレット、通知の設定です。SandCrew は保存した値を再表示しません。",
+  "userSettings.description": "この組織でのあなたのベンダー認証情報とセッションシークレット、および通知の設定です。認証情報とシークレットはこの組織に属します。通知はあなた自身に属し、すべての組織でこのブラウザーに適用されます。SandCrew は保存した値を再表示しません。",
   "userSettings.credentialsHelp": "自分のセッションでは、同じベンダーの組織の認証情報の代わりに、自分の認証情報が使われます。セッションのサンドボックス内のコードは、そのセッションの認証情報を読み取れます。",
   "secrets.description": "GitHub トークンなど、セッションに渡せる環境変数です。新規セッションの作成フォームで選択します。",
   "secrets.add": "シークレットを追加",

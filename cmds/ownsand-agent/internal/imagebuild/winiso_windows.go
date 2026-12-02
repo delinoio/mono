@@ -195,8 +195,15 @@ func selectEdition(list []wimImage, edition string) (wimImage, error) {
 			found = append(found, im)
 		}
 	}
-	if len(found) == 1 {
+	switch {
+	case len(found) == 1:
 		return found[0], nil
+	case len(found) > 1:
+		parts := make([]string, len(found))
+		for i, im := range found {
+			parts[i] = fmt.Sprintf("%d: %s", im.Index, im.Name)
+		}
+		return wimImage{}, fmt.Errorf("imagebuild: multiple images in the ISO match the name %q ignoring case (%s); pass --edition with an index or an exact name", edition, strings.Join(parts, ", "))
 	}
 	return wimImage{}, fmt.Errorf("imagebuild: the ISO has no image named %q; %s", edition, describeImages(list))
 }

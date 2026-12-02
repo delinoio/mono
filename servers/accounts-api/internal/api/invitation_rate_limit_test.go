@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,7 +29,13 @@ const (
 const rateMessage = "too many invitations; try again later"
 
 func createInvitation(p person, accountID, addr string) (*accountsv1.BillingAccountInvitation, error) {
-	resp, err := p.Client.CreateInvitation(ctx(), connect.NewRequest(&accountsv1.CreateInvitationRequest{
+	return createInvitationWithContext(ctx(), p, accountID, addr)
+}
+
+// createInvitationWithContext is createInvitation for a caller that owns the
+// request context, such as a lock-wait fixture that cancels a stalled RPC.
+func createInvitationWithContext(rpcCtx context.Context, p person, accountID, addr string) (*accountsv1.BillingAccountInvitation, error) {
+	resp, err := p.Client.CreateInvitation(rpcCtx, connect.NewRequest(&accountsv1.CreateInvitationRequest{
 		BillingAccountId: accountID, Email: addr, Role: roleViewer,
 	}))
 	if err != nil {

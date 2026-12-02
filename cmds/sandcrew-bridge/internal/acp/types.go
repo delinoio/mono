@@ -2,7 +2,10 @@
 
 package acp
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+)
 
 // ProtocolVersion is the ACP major version that the bridge speaks.
 const ProtocolVersion = 1
@@ -68,7 +71,11 @@ type SessionCapabilities struct {
 
 // SupportsResume reports whether the agent advertises `session/resume`.
 func (c SessionCapabilities) SupportsResume() bool {
-	return len(c.Resume) > 0 && string(c.Resume) != "null"
+	// Only an object marks a supported method; null, booleans, strings,
+	// numbers and arrays are malformed advertisements. A raw message is
+	// valid JSON here, so the first non-space byte identifies its kind.
+	trimmed := bytes.TrimSpace(c.Resume)
+	return len(trimmed) > 0 && trimmed[0] == '{'
 }
 
 // AuthMethod is an authentication method of the agent.

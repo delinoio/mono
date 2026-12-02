@@ -211,11 +211,17 @@ export function browserLabel(userAgent: string): string {
     ? "Edge"
     : /Firefox\/|FxiOS\//.test(userAgent)
       ? "Firefox"
-      : /Chrome\/|CriOS\//.test(userAgent)
-        ? "Chrome"
-        : /Safari\//.test(userAgent)
-          ? "Safari"
-          : "Browser";
+      : // Opera and Samsung Internet are Chromium forks whose user agents also
+        // contain "Chrome/", so they must be matched before the Chrome branch.
+        /OPR\//.test(userAgent)
+        ? "Opera"
+        : /SamsungBrowser\//.test(userAgent)
+          ? "Samsung Internet"
+          : /Chrome\/|CriOS\//.test(userAgent)
+            ? "Chrome"
+            : /Safari\//.test(userAgent)
+              ? "Safari"
+              : "Browser";
   const os = /Windows/.test(userAgent)
     ? "Windows"
     : /Android/.test(userAgent)

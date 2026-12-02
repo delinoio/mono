@@ -30,6 +30,26 @@ func TestVersion(t *testing.T) {
 	if code := run([]string{"version"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "protocol 1.0") {
 		t.Fatalf("version: %d %q", code, stdout.String())
 	}
+	if stderr.Len() != 0 {
+		t.Fatalf("version wrote stderr: %q", stderr.String())
+	}
+}
+
+// version takes no arguments: an unknown option or an operand is a usage
+// error that prints usage on stderr and nothing on stdout.
+func TestVersionRejectsExtraArguments(t *testing.T) {
+	for _, args := range [][]string{{"version", "--x"}, {"version", "extra"}} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != bridge.ExitUsage {
+			t.Fatalf("run(%q) = %d, want %d", args, code, bridge.ExitUsage)
+		}
+		if stdout.Len() != 0 {
+			t.Fatalf("run(%q) wrote stdout: %q", args, stdout.String())
+		}
+		if stderr.String() != usage {
+			t.Fatalf("run(%q) stderr = %q, want usage", args, stderr.String())
+		}
+	}
 }
 
 // A state directory without start.json fails the start with exit code 2,

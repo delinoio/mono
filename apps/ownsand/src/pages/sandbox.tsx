@@ -98,10 +98,14 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
       return s !== undefined && sandboxSettling(s) ? POLL_INTERVAL_MS : false;
     },
   });
-  const devices = useQuery(DeviceService.method.listDevices, {
-    organizationId,
-    pageSize: 200,
-  });
+  // Resolve the device by id so its position in the paged device list is
+  // irrelevant. A failed read keeps the device id as the link label.
+  const deviceId = query.data?.sandbox?.deviceId;
+  const device = useQuery(
+    DeviceService.method.getDevice,
+    { organizationId, deviceId: deviceId ?? "" },
+    { enabled: deviceId !== undefined && deviceId !== "" },
+  );
   // Only a template source needs a name; the other sources send no request.
   const templates = useQuery(
     SnapshotService.method.listTemplates,
@@ -153,7 +157,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
       <ErrorNotice error={query.error} onRetry={() => void query.refetch()} />
     );
   const s = query.data.sandbox!;
-  const device = devices.data?.devices.find((d) => d.deviceId === s.deviceId);
+  const deviceName = device.data?.device?.name;
   const ended = sandboxEnded(s);
   const act = async <T,>(
     run: () => Promise<T>,
@@ -297,7 +301,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
               deviceId: s.deviceId,
             })}
           >
-            {device?.name ?? s.deviceId}
+            {deviceName ?? s.deviceId}
           </Link>
         </Detail>
         <Detail term={t("sandbox.details.source")}>

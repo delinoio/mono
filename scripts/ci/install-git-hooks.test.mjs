@@ -444,6 +444,28 @@ test("refuses to overwrite an existing backup of a custom hook in the shared hoo
   assert.deepEqual(snapshot(backup), before.backup);
 });
 
+test("refuses a custom hook that only mentions LEFTHOOK when a backup exists", (t) => {
+  const { linked, sharedHooks, install, writeHook, snapshot } =
+    sharedHooksFixture(t);
+  const hook = join(sharedHooks, "pre-commit");
+  const backup = join(sharedHooks, "pre-commit.old");
+  writeHook(
+    hook,
+    "#!/bin/sh\n# LEFTHOOK is mentioned here but not generated\n",
+  );
+  writeHook(backup, "#!/bin/sh\n# ORIGINAL backup\n");
+  const before = { hook: snapshot(hook), backup: snapshot(backup) };
+
+  const result = install(linked);
+
+  assert.equal(result.status, 1, result.stdout);
+  assert.ok(result.stderr.includes(hook), result.stderr);
+  assert.ok(result.stderr.includes(backup), result.stderr);
+  assert.equal(result.stdout, "");
+  assert.deepEqual(snapshot(hook), before.hook);
+  assert.deepEqual(snapshot(backup), before.backup);
+});
+
 test("refuses the backup conflict when core.hooksPath is a relative path to the shared directory", (t) => {
   const {
     base,

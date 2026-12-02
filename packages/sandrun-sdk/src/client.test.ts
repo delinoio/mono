@@ -229,6 +229,32 @@ describe("credentials", () => {
       expect(unhandled).toEqual([]);
     }
 
+    test("keeps the Connect code of a transport error whose cause cannot be read", async () => {
+      const failure = new ConnectError("denied", Code.PermissionDenied);
+      Object.defineProperty(failure, "cause", {
+        get() {
+          throw new Error("cause getter failure");
+        },
+      });
+      const client = new SandRunClient({
+        origin: FAKE_ORIGIN,
+        fetch: async () => {
+          throw failure;
+        },
+        token: "unreadable-cause-token",
+      });
+
+      const error = await client.organizations
+        .getOrganization({ organizationId: ORG })
+        .then(
+          () => undefined,
+          (e: unknown) => e,
+        );
+
+      expect(error).toBeInstanceOf(ConnectError);
+      expect((error as ConnectError).code).toBe(Code.PermissionDenied);
+    });
+
     function startCall(
       controller: AbortController,
       token: () => string | Promise<string>,

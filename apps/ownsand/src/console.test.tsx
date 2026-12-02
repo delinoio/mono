@@ -1703,7 +1703,7 @@ describe("cached lists after a mutation that changes another service", () => {
     });
     const dialog = await screen.findByRole("alertdialog");
     await settle(60);
-    const before = calls.ListDevices ?? 0;
+    const before = calls.GetDevice ?? 0;
     await act(async () => {
       fireEvent.click(
         within(dialog).getByRole("button", { name: "Delete sandbox" }),
@@ -1711,7 +1711,7 @@ describe("cached lists after a mutation that changes another service", () => {
     });
     await settle(100);
     expect(calls.DeleteSandbox).toBe(1);
-    expect(calls.ListDevices).toBeGreaterThan(before);
+    expect(calls.GetDevice).toBeGreaterThan(before);
   });
 
   test("a sandbox that is still deleting invalidates the device queries once its state settles", async () => {
@@ -1749,10 +1749,10 @@ describe("cached lists after a mutation that changes another service", () => {
       );
     });
     await settle(100);
-    const afterDelete = calls.ListDevices ?? 0;
+    const afterDelete = calls.GetDevice ?? 0;
     // The page polls every 3 s while the sandbox is DELETING.
     await settle(3_500);
-    expect(calls.ListDevices).toBeGreaterThan(afterDelete);
+    expect(calls.GetDevice).toBeGreaterThan(afterDelete);
   }, 15_000);
 
   test("pause, resume and snapshot do not refetch the device queries", async () => {
@@ -1767,14 +1767,14 @@ describe("cached lists after a mutation that changes another service", () => {
     };
     await screen.findByRole("button", { name: "Pause" });
     await settle(60);
-    const before = calls.ListDevices;
+    const before = calls.GetDevice;
     await press("Pause");
     await press("Resume");
     await press("Take snapshot");
     expect(calls.PauseSandbox).toBe(1);
     expect(calls.ResumeSandbox).toBe(1);
     expect(calls.CreateSnapshot).toBe(1);
-    expect(calls.ListDevices).toBe(before);
+    expect(calls.GetDevice).toBe(before);
   });
 
   describe("Take snapshot while a request is pending", () => {

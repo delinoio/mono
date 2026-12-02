@@ -485,6 +485,96 @@ func TestSurplusAcknowledgmentPreservesNewerGeneration(t *testing.T) {
 	}
 }
 
+// surplusClosedClaim stalls a removal at the provider call, terminates the
+// claim session so the dedicated connection closes, and lets the removal go on.
+// It optionally replaces the generation while the removal waits. It returns the
+// check_after and generation of the pending check before and after the pass.
+func surplusClosedClaim(t *testing.T, replaceGeneration bool) (beforeAfter, afterAfter time.Time, before, after string) {
+	t.Helper()
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	w.link(t, 501, "acme")
+	w.createProfile(t, ghProfile("linux", 0))
+	runSurplusTestDrivers(t, w)
+	for _, id := range []int64{1, 2} {
+		w.send(t, "workflow_job", job("queued", 501, id, sandRunLinux, ""))
+	}
+	w.l.Engine.Pass(t.Context(), w.org.ID)
+	eventually(t, "two idle runners", func() bool {
+		return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == 2
+	})
+	w.send(t, "workflow_job", job("completed", 501, 1, sandRunLinux, ""))
+	read := func() (when time.Time, generation string) {
+		err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT check_after, generation::text FROM github_surplus_checks WHERE organization_id = $1", w.org.ID).Scan(&when, &generation)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatal(err)
+		}
+		return when, generation
+	}
+	beforeAfter, before = read()
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	w.gh.Update(func() {
+		w.gh.DeleteGate = func(int64) {
+			close(entered)
+			<-release
+		}
+	})
+	t.Cleanup(unblock)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.l.GitHub.CheckSurplusOnce(t.Context())
+	}()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("pass did not attempt registration removal")
+	}
+	// Only the claim session of this test's database holds a session advisory
+	// lock at this point; other parallel tests use other databases.
+	var terminated int
+	if err := w.env.DB.Pool.QueryRow(t.Context(), `SELECT count(*) FROM (SELECT pg_terminate_backend(pid) FROM pg_locks
+		WHERE locktype = 'advisory' AND granted AND pid <> pg_backend_pid()
+		AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) GROUP BY pid) s`).Scan(&terminated); err != nil {
+		t.Fatal(err)
+	}
+	if terminated != 1 {
+		t.Fatalf("terminated %d claim sessions, want 1", terminated)
+	}
+	if replaceGeneration {
+		w.send(t, "workflow_job", job("completed", 501, 2, sandRunLinux, ""))
+	}
+	w.gh.Update(func() { w.gh.DeleteGate = nil })
+	unblock()
+	<-done
+	afterAfter, after = read()
+	return beforeAfter, afterAfter, before, after
+}
+
+func TestSurplusDelaysCheckWhenClaimSessionCloses(t *testing.T) {
+	t.Parallel()
+	beforeAfter, afterAfter, before, after := surplusClosedClaim(t, false)
+	if before == "" || after != before {
+		t.Fatalf("generation before and after the pass: %q, %q; want the same pending check", before, after)
+	}
+	if !afterAfter.After(beforeAfter) {
+		t.Fatalf("check_after = %v, want later than %v after the claim session closed", afterAfter, beforeAfter)
+	}
+}
+
+func TestSurplusClosedClaimSessionLeavesNewerGeneration(t *testing.T) {
+	t.Parallel()
+	beforeAfter, afterAfter, before, after := surplusClosedClaim(t, true)
+	if before == "" || after == "" || after == before {
+		t.Fatalf("generations before and after the replacement: %q, %q", before, after)
+	}
+	// The replacement made the check due at once; the old acknowledgment must
+	// neither delete it nor push it back.
+	if afterAfter.After(time.Now().Add(-time.Millisecond)) && afterAfter.After(beforeAfter.Add(time.Second)) {
+		t.Fatalf("check_after of the newer generation = %v, want it not delayed", afterAfter)
+	}
+}
+
 func TestSurplusAcknowledgmentBoundsLockedRow(t *testing.T) {
 	t.Parallel()
 	const ackTimeout = 300 * time.Millisecond

@@ -17,6 +17,7 @@ import (
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/devsession"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
@@ -145,6 +146,12 @@ func TestNoDeviceRejectionForQueuedDemand(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorkWorld(t, devsession.Timing{})
+			if tc.kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB {
+				// The GitHub adapter holds requests back without the App
+				// (CheckDispatch), so the sponsor request needs a configured one.
+				fake := ownsandfake.New()
+				w = newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: fake, GitHub: githubAppOptions(t)})
+			}
 			spec := devProfileProto("demand", 0, 0)
 			spec.WorkloadKind = tc.kind
 			if tc.pool != "" {

@@ -4,6 +4,8 @@ package billing
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -81,29 +83,49 @@ func (f *fixture) claimAfterMonthRollover(acct, lockQuery string) {
 	}
 }
 
+// waitForClaimLock waits until the claim blocks on the row lock that
+// holderPID holds. It fails the test if the claim finishes first or ctx ends.
 func waitForClaimLock(t *testing.T, ctx context.Context, f *fixture, holderPID int, done <-chan error) {
 	t.Helper()
-	poll := time.NewTicker(10 * time.Millisecond)
-	defer poll.Stop()
-	for {
-		var waiting bool
-		if err := f.db.Pool.QueryRow(ctx, `SELECT EXISTS (
-			SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
-				AND $1 = ANY(pg_blocking_pids(pid)))`, holderPID).Scan(&waiting); err != nil {
-			t.Fatalf("observe the claim lock wait: %v", err)
-		}
-		if waiting {
-			break
-		}
-		select {
-		case err := <-done:
-			t.Fatalf("claim finished before waiting on the row lock: %v", err)
-		case <-ctx.Done():
-			t.Fatal("claim did not wait on the row lock")
-		case <-poll.C:
-		}
+	if err := observeClaimLock(ctx, f, holderPID, done); err != nil {
+		t.Fatal(err)
 	}
+}
 
+// observeClaimLock observes the blocked claim through a direct connection, so
+// the lock holder and the claim can occupy every pooled connection.
+func observeClaimLock(ctx context.Context, f *fixture, holderPID int, done <-chan error) error {
+	obsCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	observed := make(chan error, 1)
+	go func() { observed <- f.observeAccountLockWait(obsCtx, int32(holderPID)) }()
+	select {
+	case err := <-observed:
+		if err != nil {
+			if ctx.Err() != nil {
+				return fmt.Errorf("claim did not wait on the row lock: %w", err)
+			}
+			return fmt.Errorf("observe the claim lock wait: %w", err)
+		}
+		return nil
+	case err := <-done:
+		cancel()
+		<-observed
+		return fmt.Errorf("claim finished before waiting on the row lock: %v", err)
+	}
+}
+
+func TestObserveClaimLockFailsWhenContextExpires(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	holderPID, _ := f.holdAccountLock(f.account())
+	waitCtx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	// No claim is blocked on the holder, so the observation must time out.
+	err := observeClaimLock(waitCtx, f, int(holderPID), make(chan error))
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("observe without a blocked claim: %v, want deadline exceeded", err)
+	}
 }
 
 func TestAutoTopUpClaimUsesMonthAfterLocks(t *testing.T) {

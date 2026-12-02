@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"context"
 	"maps"
 	"testing"
 	"time"
@@ -18,15 +19,15 @@ import (
 func TestMembershipAuditTimestampsAfterLockWait(t *testing.T) {
 	t.Parallel()
 
-	updateRole := func(owner person, accountID, targetID string, role accountsv1.BillingAccountRole) error {
-		_, err := owner.Client.UpdateMemberRole(ctx(), connect.NewRequest(&accountsv1.UpdateMemberRoleRequest{
+	updateRole := func(ctx context.Context, owner person, accountID, targetID string, role accountsv1.BillingAccountRole) error {
+		_, err := owner.Client.UpdateMemberRole(ctx, connect.NewRequest(&accountsv1.UpdateMemberRoleRequest{
 			BillingAccountId: accountID, UserId: targetID, Role: role,
 		}))
 		return err
 	}
 	cases := []struct {
 		name       string
-		mutate     func(owner person, accountID, targetID string) error
+		mutate     func(ctx context.Context, owner person, accountID, targetID string) error
 		kind       api.AuditKind
 		details    map[string]string
 		ownerRole  api.Role
@@ -34,8 +35,8 @@ func TestMembershipAuditTimestampsAfterLockWait(t *testing.T) {
 	}{
 		{
 			name: "role change",
-			mutate: func(owner person, accountID, targetID string) error {
-				return updateRole(owner, accountID, targetID, roleAdmin)
+			mutate: func(ctx context.Context, owner person, accountID, targetID string) error {
+				return updateRole(ctx, owner, accountID, targetID, roleAdmin)
 			},
 			kind:       api.AuditMemberRoleChanged,
 			details:    map[string]string{"old_role": string(api.RoleViewer), "new_role": string(api.RoleAdmin)},
@@ -44,8 +45,8 @@ func TestMembershipAuditTimestampsAfterLockWait(t *testing.T) {
 		},
 		{
 			name: "removal",
-			mutate: func(owner person, accountID, targetID string) error {
-				_, err := owner.Client.RemoveMember(ctx(), connect.NewRequest(&accountsv1.RemoveMemberRequest{
+			mutate: func(ctx context.Context, owner person, accountID, targetID string) error {
+				_, err := owner.Client.RemoveMember(ctx, connect.NewRequest(&accountsv1.RemoveMemberRequest{
 					BillingAccountId: accountID, UserId: targetID,
 				}))
 				return err
@@ -56,8 +57,8 @@ func TestMembershipAuditTimestampsAfterLockWait(t *testing.T) {
 		},
 		{
 			name: "ownership transfer",
-			mutate: func(owner person, accountID, targetID string) error {
-				_, err := owner.Client.TransferOwnership(ctx(), connect.NewRequest(&accountsv1.TransferOwnershipRequest{
+			mutate: func(ctx context.Context, owner person, accountID, targetID string) error {
+				_, err := owner.Client.TransferOwnership(ctx, connect.NewRequest(&accountsv1.TransferOwnershipRequest{
 					BillingAccountId: accountID, UserId: targetID,
 				}))
 				return err
@@ -69,8 +70,8 @@ func TestMembershipAuditTimestampsAfterLockWait(t *testing.T) {
 		},
 		{
 			name: "same role",
-			mutate: func(owner person, accountID, targetID string) error {
-				return updateRole(owner, accountID, targetID, roleViewer)
+			mutate: func(ctx context.Context, owner person, accountID, targetID string) error {
+				return updateRole(ctx, owner, accountID, targetID, roleViewer)
 			},
 			ownerRole:  api.RoleOwner,
 			targetRole: api.RoleViewer,
@@ -98,8 +99,8 @@ func TestMembershipAuditTimestampsAfterLockWait(t *testing.T) {
 					(audit_event_id, billing_account_id, kind, actor_user_id, target_user_id, invitation_id, details, create_time)
 					VALUES (gen_random_uuid(), $1, $2, $3, $3, $4, $5, $6)`,
 					accountID, api.AuditInvitationAccepted, target.ID, invID, map[string]string{"role": string(api.RoleViewer)}, acceptedAt)
-			}, func() error {
-				return tc.mutate(owner, accountID, target.ID)
+			}, func(ctx context.Context) error {
+				return tc.mutate(ctx, owner, accountID, target.ID)
 			})
 			wantCode(t, err, 0)
 

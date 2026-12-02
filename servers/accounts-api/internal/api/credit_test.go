@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -1188,8 +1189,8 @@ func TestManualTopUpReplayWindowAcrossAccountLockWaits(t *testing.T) {
 	subscribe(t, env, f)
 	admin := env.Credit(f.Admin.ID)
 	key := newKey(t)
-	topUp := func() error {
-		_, err := admin.CreateTopUp(ctx(), connect.NewRequest(&accountsv1.CreateTopUpRequest{
+	topUp := func(ctx context.Context) error {
+		_, err := admin.CreateTopUp(ctx, connect.NewRequest(&accountsv1.CreateTopUpRequest{
 			BillingAccountId: f.AccountID, IdempotencyKey: key, AmountUsdMicros: 25 * usd,
 		}))
 		return err
@@ -1241,7 +1242,7 @@ func TestManualTopUpReplayWindowAcrossAccountLockWaits(t *testing.T) {
 	deadline := windowStart.Add(24 * time.Hour)
 	now := env.Clock.Now() // This read advances the clock one tick.
 	env.Clock.Advance(deadline.Add(-5*time.Second).Sub(now) - time.Millisecond)
-	if err := topUp(); err != nil {
+	if err := topUp(ctx()); err != nil {
 		t.Fatal(err)
 	}
 	wantOneCharge()
@@ -1256,7 +1257,7 @@ func TestManualTopUpReplayWindowAcrossAccountLockWaits(t *testing.T) {
 	t.Log("retry that waited past the deadline kept the original top-up and one Paddle call")
 
 	// A request that starts after the deadline creates and charges a new top-up.
-	if err := topUp(); err != nil {
+	if err := topUp(ctx()); err != nil {
 		t.Fatal(err)
 	}
 	charges = env.Paddle.Charges()

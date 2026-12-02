@@ -246,7 +246,7 @@
   "sandboxes.source.template": "テンプレート: {name}",
   "sandboxes.source.snapshot": "スナップショット {id} · {time}",
   "sandboxes.createDialog.title": "サンドボックスを作成",
-  "sandboxes.createDialog.description": "ソース、リソース、時間制限を指定します。デフォルトの TTL はありません。",
+  "sandboxes.createDialog.description": "ソース、リソース、時間制限を指定します。アイドル TTL と最大 TTL の初期値は 60 分と 24 時間です。必要に応じて変更してください。",
   "sandboxes.createDialog.retry": "元のリクエストを再試行",
   "sandboxes.createDialog.loadingSources": "ソースを読み込み中",
   "sandboxes.createDialog.source": "ソース",

@@ -2,7 +2,10 @@
 
 package sysinfo
 
-import "math"
+import (
+	"math"
+	"strings"
+)
 
 // availBytes converts the statfs available block count of an unprivileged
 // user into bytes.
@@ -31,4 +34,28 @@ func clampFreeBytes(count uint64, unit int64) int64 {
 		return math.MaxInt64
 	}
 	return int64(count) * unit
+}
+
+// withUNCTrailingSeparator returns dir with a trailing backslash when dir is a
+// Windows UNC path (`\\server\share` or `\\server\share\dir`) that lacks one.
+//
+// GetDiskFreeSpaceEx accepts a UNC directory only with a trailing backslash
+// and fails for the same path without it. Local paths, including drive-letter
+// and extended-length (`\\?\` and `\\.\`) forms, and paths that already end
+// in a separator are returned unchanged. The function is pure so tests run on
+// every platform; only the Windows probe calls it.
+func withUNCTrailingSeparator(dir string) string {
+	if !strings.HasPrefix(dir, `\\`) || strings.HasPrefix(dir, `\\?\`) || strings.HasPrefix(dir, `\\.\`) {
+		return dir
+	}
+	// A UNC path needs a server and a share: `\\server\share`.
+	rest := dir[2:]
+	server, share, ok := strings.Cut(rest, `\`)
+	if !ok || server == "" || share == "" {
+		return dir
+	}
+	if strings.HasSuffix(dir, `\`) || strings.HasSuffix(dir, "/") {
+		return dir
+	}
+	return dir + `\`
 }

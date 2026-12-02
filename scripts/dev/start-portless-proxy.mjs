@@ -485,6 +485,28 @@ async function checkProxyState(stateDir, guardPort, requestedPort, signal) {
   const recordedPort = parsePort(readState("proxy.port"));
   const pid = recordedProxyPid(stateDir, readState);
   if (
+    requestedPort === null &&
+    recordedPort !== null &&
+    recordedPort !== guardPort
+  ) {
+    // The pinned Portless discovers its proxy from the user's state first.
+    // Reuse a verified live listener at the recorded port even when an
+    // unrelated Portless answers on the default port. Without that proof,
+    // fall through to the fail-closed default-port guard below.
+    const recordedAnswering = await probePortless(recordedPort, signal);
+    if (signal?.aborted) return null;
+    if (recordedAnswering) {
+      const recordedMatches = await matchesRecordedProxy(
+        readState,
+        recordedPort,
+        pid,
+        signal,
+      );
+      if (signal?.aborted) return null;
+      if (recordedMatches) return { pid };
+    }
+  }
+  if (
     requestedPort !== null &&
     recordedPort !== null &&
     recordedPort !== requestedPort

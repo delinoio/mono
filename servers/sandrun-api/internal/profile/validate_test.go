@@ -175,7 +175,11 @@ func TestCodexQueueWait(t *testing.T) {
 	if err := rules.Validate(p, sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX); err != nil {
 		t.Fatal(err)
 	}
-	if err := rules.Validate(agentProfile(macos), sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX); connect.CodeOf(err) != connect.CodeInvalidArgument {
+	// Use a valid 5-minute wait so only the guest OS can cause the rejection.
+	unverified := agentProfile(macos)
+	unverified.MaxQueueWait = 5 * time.Minute
+	err := rules.Validate(unverified, sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX)
+	if connect.CodeOf(err) != connect.CodeInvalidArgument || err == nil || !strings.Contains(err.Error(), "is not verified for OPENAI_CODEX") {
 		t.Fatalf("a guest OS outside the rules: %v", err)
 	}
 	p.MaxQueueWait = 5*time.Minute + time.Second

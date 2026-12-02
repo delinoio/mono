@@ -40,6 +40,7 @@ type Adapter struct {
 var (
 	_ work.Adapter             = (*Adapter)(nil)
 	_ work.RegistrationRemover = (*Adapter)(nil)
+	_ work.DispatchChecker     = (*Adapter)(nil)
 	_ work.WarmPooler          = (*Adapter)(nil)
 	_ work.WarmReclaimer       = (*Adapter)(nil)
 	_ work.RequestDecorator    = (*Adapter)(nil)
@@ -443,6 +444,14 @@ func (a *Adapter) RemoveRegistration(ctx context.Context, r *work.Runner) error 
 		return nil
 	}
 	return err
+}
+
+// CheckDispatch holds queued requests back while the GitHub App is not
+// configured: Prepare and Start fail without the App, so a runner created
+// for a request would only fail and be replaced on every pass. The
+// requests stay queued and still end at their maximum queue wait.
+func (a *Adapter) CheckDispatch(_ context.Context, _ *work.Request) (bool, error) {
+	return a.l.Configured(), nil
 }
 
 // WarmPools returns the ACTIVE installations of the organization, the

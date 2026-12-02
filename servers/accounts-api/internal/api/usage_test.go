@@ -910,9 +910,9 @@ func TestBillingStatusPollRechecksSuspensionAfterLockWait(t *testing.T) {
 			var first *connect.Response[accountsv1.ListBillingStatusChangesResponse]
 			err := raceMembershipChange(t, env, accountA, func(pgx.Tx) {
 				env.Clock.Advance(tc.advance)
-			}, func() error {
+			}, func(ctx context.Context) error {
 				var err error
-				first, err = client.ListBillingStatusChanges(ctx(), connect.NewRequest(&accountsv1.ListBillingStatusChangesRequest{
+				first, err = client.ListBillingStatusChanges(ctx, connect.NewRequest(&accountsv1.ListBillingStatusChangesRequest{
 					Service: ownsand, PageSize: tc.pageSize,
 				}))
 				return err
@@ -1022,9 +1022,9 @@ func TestListLinkedOrganizationsRechecksSuspensionAfterLockWait(t *testing.T) {
 				if tc.crossesDeadline {
 					env.Clock.Advance(deadline.Sub(env.Clock.Now()))
 				}
-			}, func() error {
+			}, func(ctx context.Context) error {
 				var err error
-				page, err = client.ListLinkedOrganizations(ctx(), connect.NewRequest(request))
+				page, err = client.ListLinkedOrganizations(ctx, connect.NewRequest(request))
 				return err
 			})
 			if err != nil {

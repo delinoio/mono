@@ -310,7 +310,7 @@
   "secrets.error.valueTooLarge": "The value is larger than 32 KiB.",
   "notifications.unsupported": "This browser does not support notifications.",
   "notifications.notGranted": "Notifications are not allowed for this site. Allow them in the browser settings and try again.",
-  "userSettings.description": "Your vendor credentials, session secrets and notifications in this organization. SandCrew never shows a saved value again.",
+  "userSettings.description": "Your vendor credentials and session secrets in this organization, and your notifications. Credentials and secrets belong to this organization. Notifications belong to you and apply to this browser in every organization. SandCrew never shows a saved value again.",
   "userSettings.credentialsHelp": "Your credential replaces the organization credential of the same vendor for your sessions. Code in a session sandbox can read the credential of its session.",
   "secrets.description": "Environment variables that you can give to your sessions, for example a GitHub token. The new-session form selects them.",
   "secrets.add": "Add secret",

@@ -9,6 +9,7 @@
   "common.copyValue": "{label} 복사",
   "common.tryAgain": "다시 시도",
   "common.showMore": "더 보기",
+  "common.startOver": "처음부터 다시 시작",
   "common.loading": "불러오는 중",
   "common.nameControlCharacter": "이름에서 제어 문자를 제거하세요.",
   "errors.generic": "문제가 발생했습니다. 다시 시도하세요.",

@@ -562,6 +562,33 @@ func (s *Service) removeDeviceTx(ctx context.Context, tx pgx.Tx, orgID, deviceID
 	if err := lockRows.Err(); err != nil {
 		return err
 	}
+	// An export that runs on an imported copy of this device cannot finish:
+	// its channel ends with the device. The snapshot stays on its other
+	// holders, so the attempt fails (with a clean-up job for its prefix) and
+	// an explicit retry picks another holder. The original's exports are not
+	// listed here: their rows were locked above and are deleted below. The
+	// rows are locked in ID order like the ones above.
+	exportRows, err := tx.Query(ctx, `SELECT snapshot_id::text, COALESCE(export_command_id::text, '') FROM snapshots
+		WHERE export_device_id = $1 AND export_state = $2 AND device_id IS DISTINCT FROM $1 ORDER BY snapshot_id FOR UPDATE`,
+		deviceID, int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING))
+	if err != nil {
+		return err
+	}
+	type copyExport struct{ snapshotID, commandID string }
+	copyExports, err := pgx.CollectRows(exportRows, func(row pgx.CollectableRow) (copyExport, error) {
+		var e copyExport
+		return e, row.Scan(&e.snapshotID, &e.commandID)
+	})
+	if err != nil {
+		return err
+	}
+	for _, e := range copyExports {
+		failure, err := s.failExportTx(ctx, tx, orgID, e.snapshotID, e.commandID, "owner_device_removed")
+		if err != nil {
+			return err
+		}
+		failure.log(ctx, s.Logger)
+	}
 	exported := int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED)
 	if _, err := tx.Exec(ctx, "UPDATE snapshots SET device_id = NULL WHERE device_id = $1 AND export_state = $2", deviceID, exported); err != nil {
 		return err

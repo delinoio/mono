@@ -252,5 +252,5 @@ func checkWindowsISOFile(path string) error {
 // path uses the staging directory build, because the build clears staging
 // before it reads either input. iso is the absolute ISO path.
 func protectWindowsStagingInputs(build, iso, guestBinary string) error {
-	return protectStagingInputs(build, stagingInput{"--iso", iso}, stagingInput{"--guest-binary", guestBinary})
+	return protectStagingInputs(build, stagingInput{flag: "--iso", path: iso}, stagingInput{flag: "--guest-binary", path: guestBinary})
 }

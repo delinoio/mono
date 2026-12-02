@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"context"
 	"net/http"
 	"testing"
 	"time"
@@ -387,9 +388,9 @@ func TestGetOrganizationBillingRechecksLinkAfterLockWait(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-			}, func() error {
+			}, func(ctx context.Context) error {
 				var err error
-				response, err = env.Service().GetOrganizationBilling(ctx(), connect.NewRequest(&accountsv1.GetOrganizationBillingRequest{
+				response, err = env.Service().GetOrganizationBilling(ctx, connect.NewRequest(&accountsv1.GetOrganizationBillingRequest{
 					Service: ownsand, OrganizationId: org,
 				}))
 				return err

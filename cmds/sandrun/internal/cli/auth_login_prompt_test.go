@@ -199,6 +199,66 @@ func TestLoginPromptWrite(t *testing.T) {
 	}
 }
 
+func TestLoginPromptEscapesProviderFields(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		complete string
+		color    bool
+		want     string
+	}{
+		{
+			name: "complete URL, no color", complete: `"https://login.example/v\u001b[2Jerify?code=AB\nCD"`,
+			want: `Open https://login.example/v\x1b[2Jerify?code=AB\nCD in a browser and enter the code AB\x07CD to sign in.` + "\n",
+		},
+		{
+			name: "complete URL, color", complete: `"https://login.example/v\u001b[2Jerify?code=AB\nCD"`, color: true,
+			want: "Open \x1b[1mhttps://login.example/v\\x1b[2Jerify?code=AB\\nCD\x1b[0m in a browser and enter the code \x1b[1mAB\\x07CD\x1b[0m to sign in.\n",
+		},
+		{
+			name: "fallback URL, no color", complete: `""`,
+			want: `Open https://login.example/ver\x0bify in a browser and enter the code AB\x07CD to sign in.` + "\n",
+		},
+		{
+			name: "fallback URL, color", complete: `""`, color: true,
+			want: "Open \x1b[1mhttps://login.example/ver\\x0bify\x1b[0m in a browser and enter the code \x1b[1mAB\\x07CD\x1b[0m to sign in.\n",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/oidc/device/auth" {
+					io.WriteString(w, `{"device_code":"secret-device-code","user_code":"AB\u0007CD","verification_uri":"https://login.example/ver\u000bify","verification_uri_complete":`+tt.complete+`,"expires_in":60}`)
+					return
+				}
+				http.Error(w, `{"error":"access_denied"}`, http.StatusBadRequest)
+			}))
+			t.Cleanup(server.Close)
+			vars := map[string]string{
+				EnvConfigDir: t.TempDir(), EnvLogtoEndpoint: server.URL, EnvLogtoAppID: "app",
+			}
+			if !tt.color {
+				vars[EnvNoColor] = "1"
+			}
+			var stdout, stderr bytes.Buffer
+			Run(t.Context(), Env{
+				Args: []string{"login"}, Stdout: &stdout, Stderr: &stderr,
+				LookupEnv: func(key string) (string, bool) {
+					value, ok := vars[key]
+					return value, ok
+				},
+				HTTPClient: server.Client(), LoginPollInterval: time.Millisecond,
+			})
+			prompt, _, _ := strings.Cut(stderr.String(), "\n")
+			if got := prompt + "\n"; got != tt.want {
+				t.Errorf("sign-in prompt = %q, want %q", got, tt.want)
+			}
+			if strings.Contains(stderr.String(), "secret-device-code") {
+				t.Error("login printed the device code")
+			}
+		})
+	}
+}
+
 type loginPromptStderr struct {
 	io.Writer
 	err     error
