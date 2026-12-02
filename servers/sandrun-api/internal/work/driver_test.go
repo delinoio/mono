@@ -155,6 +155,9 @@ func TestCheckSandboxBoundsStatusRead(t *testing.T) {
 		{name: "not found", get: func(context.Context) (*ownsandv1.Sandbox, error) {
 			return nil, connect.NewWireError(connect.CodeNotFound, errors.New("sandbox not found"))
 		}, wantEnded: true},
+		{name: "intermediary not found", get: func(context.Context) (*ownsandv1.Sandbox, error) {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("404 from a gateway"))
+		}, wantTransient: true},
 		{name: "terminal state", get: func(context.Context) (*ownsandv1.Sandbox, error) {
 			return &ownsandv1.Sandbox{SandboxId: "sandbox", State: ownsandv1.SandboxState_SANDBOX_STATE_FAILED}, nil
 		}, wantEnded: true},
@@ -221,6 +224,7 @@ func TestRemoveSandboxUnauthenticatedProvenance(t *testing.T) {
 	}{
 		{name: "success", wantDone: true},
 		{name: "wire not found", err: connect.NewWireError(connect.CodeNotFound, errors.New("sandbox not found")), wantDone: true},
+		{name: "intermediary not found", err: connect.NewError(connect.CodeNotFound, errors.New("404 from a gateway"))},
 		{name: "wire unauthenticated", err: connect.NewWireError(connect.CodeUnauthenticated, errors.New("invalid API key")), wantDone: true, wantSkipLog: true},
 		{name: "intermediary unauthenticated", err: connect.NewError(connect.CodeUnauthenticated, errors.New("proxy authentication required"))},
 		{name: "wire unavailable", err: connect.NewWireError(connect.CodeUnavailable, errors.New("device busy"))},
