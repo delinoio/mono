@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -12,7 +13,30 @@ function signalProcessGroup(group, signal) {
   }
 }
 
+function hasLiveProcessGroupMembersFromPs(group) {
+  // macOS has no /proc. "ps -A -o pgid=,stat=" is portable across procps and
+  // BSD ps, so select the group here instead of relying on a ps group filter.
+  let table;
+  try {
+    table = execFileSync("ps", ["-A", "-o", "pgid=,stat="], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    // Without ps, wait for the group to disappear. Zombies that nobody reaps
+    // can delay cleanup until the one-second SIGKILL, but never skip it.
+    return signalProcessGroup(group, 0);
+  }
+  for (const line of table.split("\n")) {
+    const [processGroup, state = ""] = line.trim().split(/\s+/);
+    if (Number(processGroup) === group && !/^[ZX]/.test(state)) return true;
+  }
+  return false;
+}
+
 function hasLiveProcessGroupMembers(group) {
+  if (process.platform !== "linux")
+    return hasLiveProcessGroupMembersFromPs(group);
   // kill(-group, 0) also sees zombies. The wrapper cannot reap orphaned
   // grandchildren, and zombies can no longer use the staging files.
   for (const pid of readdirSync("/proc")) {

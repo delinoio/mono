@@ -277,7 +277,7 @@ function preserveClears(base, override, additions) {
 }
 
 async function runPatchedCli(cli, args, options) {
-  // The Linux CLI runs hooks in child shells. Own their process group so
+  // The CLI runs hooks in child shells. Own their process group so
   // terminal Ctrl-C and wrapper-only SIGTERM both reach the entire group.
   const child = spawn(cli, args, { ...options, detached: true });
   const { promise: cancellation, resolve: onSignal } = Promise.withResolvers();
@@ -399,9 +399,13 @@ async function runNoticeBuild(
       process.exitCode = await runPatchedCli(cli, args, options);
     } else {
       const cliArgs = [require.resolve("@tauri-apps/cli/tauri.js"), ...args];
-      const { error, status } = spawnSync(process.execPath, cliArgs, options);
-      if (error) throw error;
-      process.exitCode = status ?? 1;
+      // The stock CLI also runs hooks in child shells, so it needs the same
+      // process-group ownership and signal handling as the patched CLI.
+      process.exitCode = await runPatchedCli(
+        process.execPath,
+        cliArgs,
+        options,
+      );
     }
   } finally {
     rmSync(noticeDir, { recursive: true, force: true });
