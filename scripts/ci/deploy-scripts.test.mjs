@@ -1806,6 +1806,117 @@ test("release stops when main keeps moving", { skip }, (t) => {
   assert.equal(remoteGit(remote, "tag"), "");
 });
 
+// Runs the release with a `git` stub that moves `main` on the remote before
+// each atomic push, so that every push is rejected and the retry limit decides
+// when the release stops. Returns the result and the number of push attempts.
+function runReleaseWithMovingMain(t, extraEnv) {
+  const { dir, remote, work } = releaseFixture(t);
+  const sha = addChangeset(work, "one", { a: "patch" });
+  const other = moveMain(dir, remote, "moved-0.txt", "moved\n");
+  const bin = join(dir, "bin");
+  const pushLog = join(dir, "atomic-pushes");
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "git"),
+    `#!/usr/bin/env bash
+set -euo pipefail
+export PATH="$RELEASE_TEST_PATH"
+if [[ "\${1:-}" == push && "\${2:-}" == --atomic ]]; then
+  printf '%s\\n' "$3" >> "$RELEASE_TEST_PUSH_LOG"
+  count="$(wc -l < "$RELEASE_TEST_PUSH_LOG")"
+  git -C "$RELEASE_TEST_OTHER" fetch --quiet origin main
+  git -C "$RELEASE_TEST_OTHER" reset --quiet --hard origin/main
+  printf 'moved\\n' > "$RELEASE_TEST_OTHER/moved-$count.txt"
+  git -C "$RELEASE_TEST_OTHER" add -A
+  git -C "$RELEASE_TEST_OTHER" -c user.name=t -c user.email=t@example.invalid commit --quiet --message "move main $count"
+  git -C "$RELEASE_TEST_OTHER" push --quiet origin HEAD:refs/heads/main
+fi
+exec git "$@"
+`,
+    { mode: 0o755 },
+  );
+  const result = runRelease(work, sha, [{ name: "a", version: "0.0.1" }], {
+    PATH: `${bin}${delimiter}${baseEnv.PATH}`,
+    RELEASE_TEST_PATH: baseEnv.PATH,
+    RELEASE_TEST_PUSH_LOG: pushLog,
+    RELEASE_TEST_OTHER: other,
+    ...extraEnv,
+  });
+  const pushes = existsSync(pushLog)
+    ? readFileSync(pushLog, "utf8").trimEnd().split("\n").length
+    : 0;
+  return { result, pushes, remote };
+}
+
+for (const [limit, attempts] of [
+  [undefined, 3],
+  ["7", 7],
+  ["010", 10],
+  ["08", 8],
+  ["09", 9],
+]) {
+  test(
+    `release stops after ${attempts} push attempts for limit ${limit ?? "<unset>"}`,
+    { skip },
+    (t) => {
+      const { result, pushes, remote } = runReleaseWithMovingMain(
+        t,
+        limit === undefined ? {} : { DEPLOY_RELEASE_MAX_ATTEMPTS: limit },
+      );
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.equal(pushes, attempts);
+      assert.ok(
+        result.stdout.includes(
+          `the version commit and tags were not pushed after ${attempts} attempts.`,
+        ),
+        result.stdout + result.stderr,
+      );
+      assert.ok(
+        result.stdout.includes(`(attempt ${attempts - 1} of ${attempts}).`),
+        result.stdout + result.stderr,
+      );
+      assert.equal(remoteGit(remote, "tag"), "");
+    },
+  );
+}
+
+for (const limit of [
+  "",
+  "abc",
+  "0",
+  "000",
+  "-1",
+  "+1",
+  "1.5",
+  "0x10",
+  " 3",
+  "3 ",
+  "99999999999999999999",
+]) {
+  test(
+    `release rejects the attempt limit ${JSON.stringify(limit)} before any release step`,
+    { skip },
+    (t) => {
+      const { remote, work } = releaseFixture(t);
+      const sha = addChangeset(work, "one", { a: "patch" });
+      const result = runRelease(work, sha, [{ name: "a", version: "0.0.1" }], {
+        DEPLOY_RELEASE_MAX_ATTEMPTS: limit,
+      });
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.ok(
+        result.stdout.includes(
+          "::error::DEPLOY_RELEASE_MAX_ATTEMPTS must be a positive decimal integer in range.",
+        ),
+        result.stdout + result.stderr,
+      );
+      // No version commit, tag or push happened.
+      assert.equal(git(work, "rev-parse", "HEAD"), sha);
+      assert.equal(git(work, "tag"), "");
+      assert.equal(remoteGit(remote, "tag"), "");
+    },
+  );
+}
+
 // --- release-recovery.sh ---------------------------------------------------
 
 const recoveryRunId = "555";
