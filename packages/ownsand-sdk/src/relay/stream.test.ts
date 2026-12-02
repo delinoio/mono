@@ -355,3 +355,59 @@ describe("watchedRelayStream caller abort while an event is held", () => {
     expect(count(caller.signal)).toBe(0);
   });
 });
+
+describe("watchedRelayStream caller cancellation before a delivered frame", () => {
+  test.each([
+    { name: "a normal relay stream", bound: false },
+    { name: "a stream awaiting acceptance", bound: true },
+    { name: "an accepted continuation", bound: true, accepted: true },
+  ])("discards a late frame on $name", async ({ bound, accepted }) => {
+    const { clock, ctx } = setup();
+    const window = new RecoveryWindow(clock);
+    if (bound) window.fail();
+    const caller = new AbortController();
+    const reason = new Error("caller stop");
+    const gate = Promise.withResolvers<string>();
+    let callSignal: AbortSignal | undefined;
+    const stream = watchedRelayStream(
+      ctx,
+      "g",
+      caller.signal,
+      async function* ({ signal }) {
+        callSignal = signal;
+        if (accepted) yield "accepted";
+        yield await gate.promise;
+      },
+      bound ? { window, isAccepted: (v) => v === "accepted" } : undefined,
+    );
+    if (accepted) {
+      await expect(stream.next()).resolves.toMatchObject({ value: "accepted" });
+    }
+    const pending = stream.next();
+    await clock.advance(0);
+    caller.abort(reason);
+    gate.resolve("late");
+    await expect(pending).rejects.toBe(reason);
+    expect(callSignal?.reason).toBe(reason);
+    expect(count(caller.signal)).toBe(0);
+    await expect(stream.next()).resolves.toMatchObject({ done: true });
+  });
+
+  test("a live caller still receives data and terminal frames", async () => {
+    const { ctx } = setup();
+    const caller = new AbortController();
+    const seen: string[] = [];
+    for await (const v of watchedRelayStream(
+      ctx,
+      "g",
+      caller.signal,
+      async function* () {
+        yield "data";
+        yield "terminal";
+      },
+    )) {
+      seen.push(v);
+    }
+    expect(seen).toEqual(["data", "terminal"]);
+  });
+});
