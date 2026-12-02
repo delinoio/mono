@@ -363,9 +363,9 @@ func TestStateReportCopyRecoveryCommitOrder(t *testing.T) {
 		}
 		return env, org, agent2, snapID, tx, before
 	}
-	deleteSnapshot := func(t *testing.T, org *testenv.Org, snapID string) <-chan error {
+	deleteSnapshot := func(t *testing.T, org *testenv.Org, snapID string) (<-chan error, context.CancelFunc) {
 		t.Helper()
-		return startFixtureLockWorker(t, "DeleteSnapshot", func(ctx context.Context) error {
+		return startCancelableFixtureLockWorker(t, "DeleteSnapshot", func(ctx context.Context) error {
 			_, err := org.OwnerClient.Snapshot.DeleteSnapshot(ctx, connect.NewRequest(&ownsandv1.DeleteSnapshotRequest{OrganizationId: org.ID, SnapshotId: snapID}))
 			return err
 		})
@@ -376,10 +376,10 @@ func TestStateReportCopyRecoveryCommitOrder(t *testing.T) {
 		holderPID := tx.Conn().PgConn().PID()
 		agent2.SendStateReport()
 		reportPID := waitForBlockedFixtureQuery(t, env, reportSnapshotLock, holderPID)
-		done := deleteSnapshot(t, org, snapID)
+		done, cancelDelete := deleteSnapshot(t, org, snapID)
 		waitForBlockedFixtureQuery(t, env, snapshotDeletionLock, reportPID)
 		finishFixtureLock(t, "commit", tx.Commit)
-		if err := <-done; err != nil {
+		if err := awaitFixtureLockWorker(t, done, cancelDelete, "the snapshot deletion after the lock was released"); err != nil {
 			t.Fatalf("delete snapshot: %v", err)
 		}
 		testenv.Eventually(t, "state report applied", func() bool { return len(stateReportLogs(t, env, agent2.Device.ID)) > before })
@@ -399,12 +399,12 @@ func TestStateReportCopyRecoveryCommitOrder(t *testing.T) {
 	t.Run("deletion commits first", func(t *testing.T) {
 		env, org, agent2, snapID, tx, before := setup(t)
 		holderPID := tx.Conn().PgConn().PID()
-		done := deleteSnapshot(t, org, snapID)
+		done, cancelDelete := deleteSnapshot(t, org, snapID)
 		deletionPID := waitForBlockedFixtureQuery(t, env, snapshotDeletionLock, holderPID)
 		agent2.SendStateReport()
 		waitForBlockedFixtureQuery(t, env, reportSnapshotLock, deletionPID)
 		finishFixtureLock(t, "commit", tx.Commit)
-		if err := <-done; err != nil {
+		if err := awaitFixtureLockWorker(t, done, cancelDelete, "the snapshot deletion after the lock was released"); err != nil {
 			t.Fatalf("delete snapshot: %v", err)
 		}
 		testenv.Eventually(t, "state report applied", func() bool { return len(stateReportLogs(t, env, agent2.Device.ID)) > before })
