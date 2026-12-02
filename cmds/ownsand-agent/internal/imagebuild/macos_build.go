@@ -28,6 +28,10 @@ func withMacOSBuildDir(ctx context.Context, dir string, opts Options, logger *sl
 }
 
 func finishMacOSImage(ctx context.Context, dir string, metadata images.Metadata, downloadedIPSW string, firstBoot func() (string, error)) error {
+	// Skip the expensive first-boot VM when the build was already canceled.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	helper, err := firstBoot()
 	if err != nil {
 		return err

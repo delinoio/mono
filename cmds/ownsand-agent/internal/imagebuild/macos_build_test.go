@@ -161,3 +161,42 @@ func assertMacOSFixture(t *testing.T, dir, helperVersion, diskContents string) {
 		t.Fatalf("installed disk = %q, %v, want %q", disk, err, diskContents)
 	}
 }
+
+func TestFinishMacOSImageSkipsFirstBootWhenCanceled(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		make func(t *testing.T) (context.Context, error)
+	}{
+		{name: "canceled", make: func(t *testing.T) (context.Context, error) {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			return ctx, context.Canceled
+		}},
+		{name: "deadline exceeded", make: func(t *testing.T) (context.Context, error) {
+			ctx, cancel := context.WithDeadline(t.Context(), time.Unix(0, 0))
+			t.Cleanup(cancel)
+			return ctx, context.DeadlineExceeded
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, want := tt.make(t)
+			dir := filepath.Join(t.TempDir(), images.MacOSDir)
+			bootCalls := 0
+			err := finishMacOSImage(ctx, dir, images.Metadata{GuestOS: ownsandv1.GuestOs_GUEST_OS_MACOS}, "", func() (string, error) {
+				bootCalls++
+				return "helper", nil
+			})
+			if !errors.Is(err, want) {
+				t.Fatalf("finishMacOSImage error = %v, want %v", err, want)
+			}
+			if bootCalls != 0 {
+				t.Errorf("first boot calls = %d, want 0", bootCalls)
+			}
+			if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("installed image after canceled build = %v, want os.ErrNotExist", err)
+			}
+		})
+	}
+}
