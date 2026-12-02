@@ -4012,3 +4012,48 @@ test("a partial credential replacement preserves omitted credential metadata", a
     clock.mockRestore();
   }
 });
+
+test("invitation expiry is exactly seven days after its creation time", async () => {
+  const createdAt = Date.UTC(2026, 0, 1);
+  const sevenDaysMs = 7 * 86_400_000;
+  // The clock advances 1 ms on every read, so any second read inside
+  // createInvitation would skew expireTime relative to createTime.
+  let tick = 0;
+  const clock = rs
+    .spyOn(Date, "now")
+    .mockImplementation(() => createdAt + tick++);
+  try {
+    const transport = createMockTransport();
+    const members = createClient(MemberService, transport);
+    const { organizationId } = { organizationId: MOCK_IDS.acme };
+    const { invitation, invitationSecret } = await members.createInvitation({
+      organizationId,
+      role: Role.MEMBER,
+    });
+    if (!invitation?.createTime || !invitation.expireTime)
+      throw new Error("Expected invitation timestamps");
+    const expireMs = timestampMs(invitation.expireTime);
+    expect(expireMs - timestampMs(invitation.createTime)).toBe(sevenDaysMs);
+
+    // One ms before expiry: eligible for listing.
+    clock.mockImplementation(() => expireMs - 1);
+    const listed = await members.listInvitations({ organizationId });
+    expect(listed.invitations.map((i) => i.invitationId)).toContain(
+      invitation.invitationId,
+    );
+
+    // Exactly at expiry: ineligible for listing and acceptance.
+    clock.mockImplementation(() => expireMs);
+    const expired = await members.listInvitations({ organizationId });
+    expect(expired.invitations.map((i) => i.invitationId)).not.toContain(
+      invitation.invitationId,
+    );
+    await expect(
+      members.acceptInvitation({ invitationSecret }),
+    ).rejects.toMatchObject({
+      code: Code.NotFound,
+    });
+  } finally {
+    clock.mockRestore();
+  }
+});

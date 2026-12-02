@@ -1426,6 +1426,8 @@ export function createMockTransport(
           );
         const value =
           options.createCredentialSecret?.("invitation") ?? secret("sri");
+        // Read the clock once so createTime and expireTime come from one instant.
+        const createdAtMs = now();
         const invitation = Object.assign(
           create(InvitationSchema, {
             invitationId: uuidV7(),
@@ -1433,8 +1435,8 @@ export function createMockTransport(
             role: req.role,
             state: InvitationState.PENDING,
             createdByUserId: userId,
-            createTime: ts(),
-            expireTime: ts(7 * 86400),
+            createTime: timestampFromMs(createdAtMs),
+            expireTime: timestampFromMs(createdAtMs + 7 * 86400 * 1000),
             secretPrefix: value.slice(0, 8),
           }),
           { secret: value },
