@@ -10698,6 +10698,46 @@ test("start-caddy rejects a bad readiness setting", { skip }, (t) => {
   }
 });
 
+test(
+  "start-caddy rejects a readiness timeout that overflows",
+  { skip },
+  (t) => {
+    for (const timeout of [
+      "18446744073709551616",
+      "90000000000000001",
+      "000090000000000000001",
+      "999999999999999999999999",
+    ]) {
+      const result = runCaddy(t, {
+        inspect: `${caddyImage} false`,
+        env: { START_CADDY_READY_TIMEOUT: timeout },
+      });
+      assert.equal(result.status, 2, timeout);
+      assert.match(result.stderr, /START_CADDY_READY_TIMEOUT/, timeout);
+      assert.deepEqual(result.calls, [], timeout);
+    }
+  },
+);
+
+test(
+  "start-caddy keeps the maximum and leading-zero readiness timeouts",
+  { skip },
+  (t) => {
+    for (const timeout of ["90000000000000000", "0090000000000000000", "007"]) {
+      const result = runCaddy(t, {
+        inspect: `${caddyImage} false`,
+        env: { START_CADDY_READY_TIMEOUT: timeout },
+      });
+      assert.equal(result.status, 0, `${timeout}: ${result.stderr}`);
+      assert.deepEqual(result.calls.slice(0, 3), [
+        caddyList,
+        caddyInspect,
+        caddyStart,
+      ]);
+    }
+  },
+);
+
 // The proxy lock `state/.proxy.lock` serializes the route change and the
 // proxy reload of every service on the VPS. The tests below pause the
 // first deployment inside the admin POST (STUB_BLOCK_ON, released by the
