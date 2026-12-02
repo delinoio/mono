@@ -110,13 +110,17 @@ func hyperVCheck(isElevated func() bool) (bool, string) {
 	return true, fmt.Sprintf("the Host Compute Service is reachable (%d compute systems of %s)", len(systems), Owner)
 }
 
+// processElevated reports whether the agent process is elevated. Tests replace
+// it so Capabilities runs without an Administrator token.
+var processElevated = windows.GetCurrentProcessToken().IsElevated
+
 // Capabilities runs the hypervisor checks.
-func (r *Runtime) Capabilities(context.Context) vmruntime.Capabilities {
+func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 	var caps vmruntime.Capabilities
 	check := func(id string, passed bool, detail string) {
 		caps.Checks = append(caps.Checks, &ownsandv1.HypervisorCheck{CheckId: id, Passed: passed, Detail: detail})
 	}
-	hv, detail := hyperVCheck(windows.GetCurrentProcessToken().IsElevated)
+	hv, detail := hyperVCheck(processElevated)
 	check(checkHyperV, hv, detail)
 	image := fileExists(r.opts.Kernel) && fileExists(r.opts.Rootfs)
 	if image {
@@ -124,8 +128,9 @@ func (r *Runtime) Capabilities(context.Context) vmruntime.Capabilities {
 	} else {
 		check(checkImage, false, "kernel or root file system is missing")
 	}
-	winImage, winDetail := r.windowsImageCheck()
-	check(checkWindowsImage, winImage, winDetail)
+	win := r.windowsImageCheck(ctx)
+	winImage := win.state == images.ProbePresent
+	check(checkWindowsImage, winImage, win.detail)
 	check(checkNetwork, true, "OUTBOUND Linux sandboxes use the agent's userspace network stack through a Hyper-V socket tunnel; Windows sandboxes run with network mode NONE only")
 	if hv {
 		caps.GuestOSes = []ownsandv1.GuestOs{ownsandv1.GuestOs_GUEST_OS_LINUX, ownsandv1.GuestOs_GUEST_OS_WINDOWS}
@@ -134,6 +139,12 @@ func (r *Runtime) Capabilities(context.Context) vmruntime.Capabilities {
 		}
 		if winImage {
 			caps.BaseImages = append(caps.BaseImages, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS)
+		}
+		if win.state == images.ProbeDeferred {
+			// Not a missing image: the caller keeps its last sample.
+			caps.Deferred = append(caps.Deferred, vmruntime.DeferredBaseImage{
+				BaseImage: ownsandv1.BaseImage_BASE_IMAGE_WINDOWS, CheckID: checkWindowsImage, Cause: win.cause,
+			})
 		}
 	}
 	return caps
