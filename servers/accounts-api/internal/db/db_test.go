@@ -12,12 +12,14 @@ import (
 	"io/fs"
 	"log/slog"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -309,6 +311,101 @@ func TestMigrateLogsCommittedVersionsOnPartialFailure(t *testing.T) {
 				t.Fatalf("rerun migrations: %v", err)
 			}
 			assertMigrationVersions(t, "subsequent run logs", nil, loggedMigrationVersions(t, &logs))
+		})
+	}
+}
+
+// finalReadFailureConn drops the connection when goose sends the final
+// max(version_id) readback while armed. The migrations before that query have
+// already committed, so it models a readback failure after a committed run.
+type finalReadFailureConn struct {
+	net.Conn
+	armed *atomic.Bool
+}
+
+func (c *finalReadFailureConn) Write(b []byte) (int, error) {
+	if bytes.Contains(b, []byte("max(version_id)")) && c.armed.CompareAndSwap(true, false) {
+		_ = c.Conn.Close()
+		return 0, errors.New("injected final version read failure")
+	}
+	return c.Conn.Write(b)
+}
+
+func TestMigrateLogsCommittedVersionsWhenFinalVersionReadFails(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		targetVersion int64
+	}{
+		{name: "all pending migrations", targetVersion: 0},
+		{name: "up to version 4", targetVersion: 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			cfg, err := pgxpool.ParseConfig(dbtest.NewURLAtVersion(t, 2))
+			if err != nil {
+				t.Fatal("parse fixture URL: invalid database configuration")
+			}
+			var armed atomic.Bool
+			cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+				conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+				if err != nil {
+					return nil, err
+				}
+				return &finalReadFailureConn{Conn: conn, armed: &armed}, nil
+			}
+			pool, err := pgxpool.NewWithConfig(ctx, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := &db.DB{Pool: pool}
+			t.Cleanup(d.Close)
+
+			armed.Store(true)
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&logs, nil))
+			if tc.targetVersion == 0 {
+				err = d.Migrate(ctx, logger)
+			} else {
+				err = d.MigrateTo(ctx, logger, tc.targetVersion)
+			}
+			if err == nil || !strings.HasPrefix(err.Error(), "apply migrations: ") {
+				t.Fatalf("migration error = %v, want wrapped apply migrations error", err)
+			}
+			if armed.Load() {
+				t.Fatal("the final version read never ran, so the failure was not injected")
+			}
+
+			want := embeddedMigrationVersions(t)
+			maps.DeleteFunc(want, func(version int64, _ bool) bool {
+				return version <= 2 || (tc.targetVersion != 0 && version > tc.targetVersion)
+			})
+			var applied []int64
+			rows, err := d.Pool.Query(ctx, "SELECT version_id FROM goose_db_version WHERE is_applied AND version_id > 2")
+			if err != nil {
+				t.Fatalf("read applied migrations: %v", err)
+			}
+			for rows.Next() {
+				var version int64
+				if err := rows.Scan(&version); err != nil {
+					t.Fatal(err)
+				}
+				applied = append(applied, version)
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+			if len(applied) != len(want) {
+				t.Fatalf("committed migrations = %v, want versions %v", applied, slices.Sorted(maps.Keys(want)))
+			}
+			assertMigrationVersions(t, "failed readback logs", want, loggedMigrationVersions(t, &logs))
+
+			logs.Reset()
+			if err := d.Migrate(ctx, logger); err != nil {
+				t.Fatalf("retry migration: %v", err)
+			}
+			retry := embeddedMigrationVersions(t)
+			maps.DeleteFunc(retry, func(version int64, _ bool) bool { return version <= 2 || want[version] })
+			assertMigrationVersions(t, "retry logs", retry, loggedMigrationVersions(t, &logs))
 		})
 	}
 }
