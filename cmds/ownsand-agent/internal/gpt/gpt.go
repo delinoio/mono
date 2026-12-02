@@ -408,7 +408,11 @@ func Fit(path string) error {
 		return err
 	}
 	if t.hdr.LastUsableLBA == t.sectors-1-t.entrySectors()-1 {
-		return nil
+		// The disk already has the requested size, so nothing is written.
+		// Read checked only the primary table; verify (read-only) checks
+		// that the backup header and entry array are intact too, so a
+		// damaged backup table fails here and not later in the guest.
+		return t.verify(f)
 	}
 	oldBackup := t.hdr.BackupLBA
 	if err := t.Write(f); err != nil {

@@ -234,6 +234,57 @@ func TestFitKeepsBothEntryArrays(t *testing.T) {
 	}
 }
 
+// TestFitVerifiesBackupAtCurrentSize checks that Fit on a disk that already
+// has the requested size leaves an intact disk byte-identical and rejects a
+// disk whose backup header or backup entry array is damaged.
+func TestFitVerifiesBackupAtCurrentSize(t *testing.T) {
+	const sectors = 1 << 14
+	damage := []struct {
+		name string
+		lba  uint64
+	}{
+		{"backup header", sectors - 1},
+		{"backup entries", sectors - 1 - 32},
+	}
+	t.Run("intact", func(t *testing.T) {
+		path := newDisk(t, sectors)
+		before, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := Fit(path); err != nil {
+			t.Fatalf("Fit of an intact disk of the current size: %v", err)
+		}
+		after, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(before, after) {
+			t.Fatal("Fit changed an intact disk of the current size")
+		}
+	})
+	for _, c := range damage {
+		t.Run(c.name, func(t *testing.T) {
+			path := newDisk(t, sectors)
+			f, err := os.OpenFile(path, os.O_RDWR, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			if _, err := f.WriteAt(make([]byte, SectorSize), int64(c.lba)*SectorSize); err != nil {
+				t.Fatal(err)
+			}
+			before := diskDigest(t, f)
+			if err := Fit(path); err == nil || !strings.HasPrefix(err.Error(), "gpt:") || !strings.Contains(err.Error(), "backup") {
+				t.Fatalf("Fit with a damaged %s = %v, want a gpt error about the backup", c.name, err)
+			}
+			if diskDigest(t, f) != before {
+				t.Fatal("Fit changed a damaged disk of the current size")
+			}
+		})
+	}
+}
+
 func TestVerifyDetectsDamagedEntryArrays(t *testing.T) {
 	const sectors = 1 << 14
 	for _, c := range []struct {
