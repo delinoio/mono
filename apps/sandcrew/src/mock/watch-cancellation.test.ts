@@ -439,7 +439,9 @@ test("completes mock startup and both resume paths for retained sessions", async
     if (!created) throw new Error("Expected a created session");
     const started = { ...organization, sessionId: created.sessionId };
     await client.resumeSession(paused);
-    await rs.runAllTimersAsync();
+    // Advance only past the agent steps; running every timer would also fire
+    // the idle pause timer.
+    await rs.advanceTimersByTimeAsync(agentStepMs * 10);
 
     for (const target of [paused, started]) {
       expect((await client.getSession(target)).session?.state).toBe(
@@ -462,7 +464,9 @@ test("completes mock startup and both resume paths for retained sessions", async
       text: "Check resume",
     });
     expect(resuming?.state).toBe(SessionState.RESUMING);
-    await rs.runAllTimersAsync();
+    // Advance only past the agent steps; running every timer would also fire
+    // the idle pause timer.
+    await rs.advanceTimersByTimeAsync(agentStepMs * 10);
     expect((await promptClient.getSession(paused)).session?.state).toBe(
       SessionState.WAITING_FOR_INPUT,
     );
