@@ -112,27 +112,64 @@ func TestListenUnixRemovesStaleSocket(t *testing.T) {
 }
 
 func TestListenUnixKeepsNonSocketEntries(t *testing.T) {
+	checkListenUnixKeepsNonSocketEntries(t, os.Symlink, nil)
+}
+
+// TestListenUnixKeepsNonSocketEntriesWithoutSymlinks forces the symlink
+// fixture setup to fail, as on Windows hosts without symlink privileges, and
+// verifies that the file and directory checks still run while only the link
+// check is skipped.
+func TestListenUnixKeepsNonSocketEntriesWithoutSymlinks(t *testing.T) {
+	failSymlink := func(string, string) error { return errors.New("symlink unsupported") }
+	var ran []string
+	checkListenUnixKeepsNonSocketEntries(t, failSymlink, &ran)
+	if got, want := strings.Join(ran, ","), "keep,dir"; got != want {
+		t.Fatalf("subtests that ran = %q, want %q", got, want)
+	}
+}
+
+// checkListenUnixKeepsNonSocketEntries verifies that Listen refuses to remove
+// a regular file, a directory and a symlink. Each entry runs in its own
+// subtest with its own fixture, so an unsupported symlink skips only the link
+// subtest. When ran is non-nil, it receives the names of the subtests that
+// completed their fixture setup.
+func checkListenUnixKeepsNonSocketEntries(t *testing.T, symlink func(oldname, newname string) error, ran *[]string) {
+	t.Helper()
 	t.Chdir(t.TempDir())
 	if err := os.WriteFile("keep", []byte("data"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir("dir", 0o700); err != nil {
-		t.Fatal(err)
+	setups := []struct {
+		name  string
+		setup func() error
+	}{
+		{"keep", func() error { return nil }},
+		{"dir", func() error { return os.Mkdir("dir", 0o700) }},
+		{"link", func() error { return symlink("keep", "link") }},
 	}
-	if err := os.Symlink("keep", "link"); err != nil {
-		t.Skipf("symlink unsupported: %v", err)
-	}
-	for _, name := range []string{"keep", "dir", "link"} {
-		_, err := Listen("unix://" + name)
-		if !errors.Is(err, ErrAddressOccupied) {
-			t.Fatalf("%s: err = %v", name, err)
-		}
-		if strings.Contains(err.Error(), name) {
-			t.Fatalf("%s: error contains the path: %v", name, err)
-		}
-		if _, statErr := os.Lstat(name); statErr != nil {
-			t.Fatalf("%s was removed: %v", name, statErr)
-		}
+	for _, tc := range setups {
+		name := tc.name
+		t.Run(name, func(t *testing.T) {
+			if err := tc.setup(); err != nil {
+				if name == "link" {
+					t.Skipf("symlink unsupported: %v", err)
+				}
+				t.Fatal(err)
+			}
+			if ran != nil {
+				*ran = append(*ran, name)
+			}
+			_, err := Listen("unix://" + name)
+			if !errors.Is(err, ErrAddressOccupied) {
+				t.Fatalf("%s: err = %v", name, err)
+			}
+			if strings.Contains(err.Error(), name) {
+				t.Fatalf("%s: error contains the path: %v", name, err)
+			}
+			if _, statErr := os.Lstat(name); statErr != nil {
+				t.Fatalf("%s was removed: %v", name, statErr)
+			}
+		})
 	}
 	if got, err := os.ReadFile("keep"); err != nil || string(got) != "data" {
 		t.Fatalf("keep content %q %v", got, err)
