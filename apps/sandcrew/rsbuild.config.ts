@@ -1,33 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { readFileSync } from "node:fs";
 import { defineConfig } from "@rsbuild/core";
 import { pluginReact } from "@rsbuild/plugin-react";
 import registry from "./i18n/locales.json";
 import { pluginConsoleConfig } from "./src/config-plugin.ts";
-import { type PushCatalog, pushKeys } from "./src/push-copy.ts";
+import { pushCatalogsDefine } from "./src/push-catalogs.ts";
 
-function pushCatalogs(): Record<string, PushCatalog> {
-  return Object.fromEntries(
-    registry.locales.map(({ lang }) => {
-      const file = new URL(`./i18n/messages/${lang}.json`, import.meta.url);
-      const messages = JSON.parse(readFileSync(file, "utf8"));
-      const selected = Object.fromEntries(
-        pushKeys.map((key) => {
-          const text = messages[key];
-          if (typeof text !== "string") {
-            throw new Error(
-              `Missing push notification message ${lang}: ${key}`,
-            );
-          }
-          return [key, text];
-        }),
-      ) as PushCatalog;
-      return [lang, selected];
-    }),
-  );
-}
-
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   plugins: [
     // Rsbuild adds Fast Refresh only in development mode with HMR. Remove
     // this override when the Rspack plugin also honors that resolved mode
@@ -40,7 +18,11 @@ export default defineConfig({
     push: {
       source: {
         entry: { sw: "./src/push-worker.ts" },
-        define: { PUSH_CATALOGS: JSON.stringify(pushCatalogs()) },
+        define: pushCatalogsDefine(
+          command,
+          registry.locales,
+          new URL("./i18n/messages/", import.meta.url),
+        ),
       },
       output: {
         target: "web-worker",
@@ -71,4 +53,4 @@ export default defineConfig({
     // Single-page application: every route serves index.html.
     historyApiFallback: true,
   },
-});
+}));
