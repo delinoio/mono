@@ -554,7 +554,10 @@ func (s *Service) claimAutoTopUp(ctx context.Context) (claimed *topUp, err error
 	if err != nil {
 		return nil, err
 	}
-	tx, err := s.db.Pool.Begin(ctx)
+	// Use READ COMMITTED explicitly. A lock wait must not leave the claim on
+	// a snapshot from before the wait, because a database default of
+	// REPEATABLE READ would hide settings that the lock holder committed.
+	tx, err := s.db.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return nil, err
 	}
