@@ -100,7 +100,7 @@ describe("runner profile source edits", () => {
       title: "changes the guest OS of a base image",
       edit: "guest-os",
       paths: ["guest_os", "source"],
-      source: { case: "baseImage", value: GuestOs.WINDOWS },
+      source: { case: "baseImage", value: GuestOs.MACOS },
     },
   ] as const) {
     test(scenario.title, async ({ app, browser, screen }) => {
@@ -125,7 +125,7 @@ describe("runner profile source edits", () => {
 
       if (scenario.edit === "guest-os") {
         await dialog.getByRole("combobox", "Guest OS").tap();
-        await screen.getByRole("option", "Windows", { exact: true }).tap();
+        await screen.getByRole("option", "macOS", { exact: true }).tap();
       } else {
         if (!startsWithTemplate) {
           await source.tap();
@@ -160,4 +160,53 @@ describe("runner profile source edits", () => {
       await app.screenshot("profile-source-" + scenario.edit);
     });
   }
+
+  test("blocks a Windows base image until a supported source is selected", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await browser.evaluate(() => {
+      sessionStorage.setItem("sandrun.profile-update", "enabled");
+      return null;
+    });
+    await app.open(`/orgs/${MOCK_IDS.acme}/profiles`);
+    await screen
+      .getByRole("listitem")
+      .filter({ hasText: "linux-build ·" })
+      .getByRole("button", "Edit")
+      .tap();
+    const dialog = screen.getByRole("dialog", "Edit linux-build");
+
+    await dialog.getByRole("combobox", "Guest OS").tap();
+    await screen.getByRole("option", "Windows", { exact: true }).tap();
+    await dialog.getByRole("button", "Save changes").tap();
+    await expect(
+      dialog.getByText(
+        "A Windows guest cannot use a base image. Select a template or choose a Linux or macOS guest.",
+      ),
+    ).toBeVisible();
+    await app.screenshot("profile-source-windows-base-image");
+    expect(
+      await browser.evaluate(() => window.sandrunProfileUpdates ?? null),
+    ).toEqual([]);
+
+    // Selecting a template clears the error and saves the Windows guest OS.
+    await dialog.getByRole("combobox", "Source").tap();
+    await screen.getByRole("option", template, { exact: true }).tap();
+    await dialog.getByLabel("Template ID").tap();
+    await browser.keyboard.type(newTemplateId);
+    await dialog.getByRole("button", "Save changes").tap();
+    await expect(dialog).toBeHidden();
+    expect(
+      await browser.evaluate(() => window.sandrunProfileUpdates ?? null),
+    ).toEqual([
+      {
+        paths: ["guest_os", "source"],
+        source: { case: "ownsandTemplateId", value: newTemplateId },
+      },
+    ]);
+  });
 });

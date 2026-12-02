@@ -865,3 +865,29 @@ test("registers each mock push endpoint once and deletes it by ID", async () => 
     registeredAgain,
   ]);
 });
+
+test("listSessions rejects undefined vendor and state enum values", async () => {
+  const client = createClient(SessionService, createMockTransport());
+  const organizationId = MOCK_IDS.acme;
+  const cases = [
+    { field: "vendors", filter: { vendors: [999] } },
+    { field: "vendors", filter: { vendors: [AgentVendor.CLAUDE_CODE, 999] } },
+    { field: "states", filter: { states: [999] } },
+    { field: "states", filter: { states: [SessionState.QUEUED, 999] } },
+  ];
+  for (const { field, filter } of cases) {
+    await expect(
+      client.listSessions({ organizationId, ...filter }),
+    ).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: `${field} contains an unknown value`,
+    });
+  }
+  await expect(
+    client.listSessions({
+      organizationId,
+      vendors: [AgentVendor.CLAUDE_CODE],
+      states: [SessionState.QUEUED],
+    }),
+  ).resolves.toMatchObject({ nextPageToken: "" });
+});

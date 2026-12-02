@@ -423,6 +423,7 @@
   "profiles.form.guestOsUnsupported": "O fornecedor desta integração não oferece suporte a este sistema operacional convidado.",
   "profiles.form.templateRequired": "Insira o ID de um modelo do OwnSand para este sistema operacional convidado.",
   "profiles.form.templateInvalid": "Insira um UUID v7 válido para o ID do modelo.",
+  "profiles.form.windowsBaseImage": "Um convidado Windows não pode usar uma imagem base. Selecione um modelo ou escolha um convidado Linux ou macOS.",
   "profiles.form.vcpuRequired": "Insira pelo menos 1 vCPU.",
   "profiles.form.vcpuRange": "Insira um número inteiro de vCPUs entre 1 e {max}.",
   "profiles.form.memoryRequired": "Insira a quantidade de memória em MiB.",

@@ -194,38 +194,31 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
   const [userId, setUserId] = useState<string | undefined>();
   const [initialized, setInitialized] = useState(false);
   const [signInFailed, setSignInFailed] = useState(false);
-  const [settledSignIn, setSettledSignIn] = useState<{
-    previousError: Error | undefined;
-  }>();
   const signingIn = useRef(false);
   const {
     isAuthenticated,
     isLoading: sdkLoading,
     getIdTokenClaims,
     getAccessToken,
-    error: sdkError,
-    signIn,
+    signInOrThrow,
     signOut,
   } = logto;
-  // The SDK records a sign-in failure in its provider before resolving the
-  // promise. Compare the error after React applies the provider update. Use
-  // the promise directly once the SDK reports the failure through it.
-  useEffect(() => {
-    if (settledSignIn === undefined) return;
-    setSignInFailed(
-      sdkError !== undefined && sdkError !== settledSignIn.previousError,
-    );
-    setSettledSignIn(undefined);
-    signingIn.current = false;
-  }, [sdkError, settledSignIn]);
   const startSignIn = useCallback(async () => {
-    // The SDK shares one error field. Keep attempts from overlapping.
+    // Keep sign-in attempts from overlapping.
     if (signingIn.current) return;
     signingIn.current = true;
     setSignInFailed(false);
-    await signIn(window.location.origin + CALLBACK_PATH);
-    setSettledSignIn({ previousError: sdkError });
-  }, [sdkError, signIn]);
+    try {
+      // The pinned SDK patch gives sign-in its own rejection, so another
+      // Logto request cannot set this failure. Remove the patch use when the
+      // SDK exposes an operation-specific sign-in result.
+      await signInOrThrow(window.location.origin + CALLBACK_PATH);
+    } catch {
+      setSignInFailed(true);
+    } finally {
+      signingIn.current = false;
+    }
+  }, [signInOrThrow]);
   // The SDK sets `isLoading` for every token request, not only while it
   // restores the session. The console unmounts its pages while `isLoading`
   // is true, so each page that requested a token unmounted itself, mounted

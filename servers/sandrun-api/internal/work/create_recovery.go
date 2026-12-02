@@ -91,3 +91,113 @@ func (e *Engine) findCreatedSandbox(ctx context.Context, client ownsandclient.Cl
 func (e *Engine) logCreateLookupError(ctx context.Context, r *Runner, err error) {
 	e.svc.Logger.WarnContext(ctx, "runner_create_reconciliation_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
 }
+
+// maxCreateBillingBackoff caps the wait between two CreateSandbox calls of a
+// runner while OwnSand rejects them for billing.
+const maxCreateBillingBackoff = 5 * time.Minute
+
+// createBillingBackoff is the wait after the given number of consecutive
+// typed billing rejections: PassInterval, doubled for each further rejection
+// up to maxCreateBillingBackoff. Only a change of the organization's billing
+// can lift the rejection, so a replay on every poll is wasted.
+func (e *Engine) createBillingBackoff(failures int16) time.Duration {
+	d := e.timing.PassInterval
+	if d <= 0 {
+		d = time.Second
+	}
+	for i := int16(1); i < failures && d < maxCreateBillingBackoff; i++ {
+		d *= 2
+	}
+	return min(d, maxCreateBillingBackoff)
+}
+
+// createBillingWait is the time left before a runner may send CreateSandbox
+// again after a typed billing rejection.
+func (e *Engine) createBillingWait(r *Runner) time.Duration {
+	if r.createBillingRetryAfter == nil {
+		return 0
+	}
+	return max(0, r.createBillingRetryAfter.Sub(e.svc.NowUTC()))
+}
+
+// recordCreateBilling stores a typed billing rejection and the time of the
+// next CreateSandbox call. It updates r too.
+func (e *Engine) recordCreateBilling(ctx context.Context, r *Runner) error {
+	failures := min(r.createBillingFailures+1, 63)
+	retryAfter := e.svc.NowUTC().Add(e.createBillingBackoff(failures))
+	if _, err := e.svc.DB.Pool.Exec(ctx, `UPDATE runners SET create_billing_failures = $2, create_billing_retry_after = $3
+		WHERE runner_id = $1 AND ownsand_sandbox_id IS NULL`, r.ID, failures, retryAfter); err != nil {
+		return err
+	}
+	r.createBillingFailures, r.createBillingRetryAfter = failures, &retryAfter
+	e.svc.Logger.WarnContext(ctx, "runner_create_billing_blocked", slog.String("runner_id", r.ID),
+		slog.Int("failures", int(failures)), slog.Time("retry_after", retryAfter), slog.Bool("uncertain", r.createUncertain))
+	return nil
+}
+
+// markCreateUncertain records that a CreateSandbox call of the runner ended
+// without an answer that proves its key created nothing. A later billing
+// rejection, which OwnSand sends before it looks up the key, then cannot
+// stand for the absence of a sandbox.
+func (e *Engine) markCreateUncertain(ctx context.Context, r *Runner) {
+	if r.createUncertain {
+		return
+	}
+	if _, err := e.svc.DB.Pool.Exec(ctx, "UPDATE runners SET create_uncertain = true WHERE runner_id = $1 AND ownsand_sandbox_id IS NULL", r.ID); err != nil {
+		e.svc.Logger.WarnContext(ctx, "runner_create_uncertain_store_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
+		return
+	}
+	r.createUncertain = true
+}
+
+// lookupCreatedSandbox reads the sandbox that the stored create request of r
+// committed. It returns nil when the lookup failed or found no sandbox. An
+// empty result does not prove that an earlier create failed: a create that
+// is still in flight can commit later.
+func (e *Engine) lookupCreatedSandbox(ctx context.Context, client ownsandclient.Client, r *Runner, req *ownsandv1.CreateSandboxRequest) *ownsandv1.Sandbox {
+	attempt, cancel := context.WithTimeout(ctx, e.timing.createTimeout())
+	defer cancel()
+	sb, err := client.GetSandboxByCreateRequest(attempt, req)
+	if err != nil {
+		e.logCreateLookupError(ctx, r, err)
+		return nil
+	}
+	if sb.GetSandboxId() == "" {
+		return nil
+	}
+	return sb
+}
+
+// holdBlockedCreate handles a typed billing rejection of CreateSandbox. The
+// runner stays CREATING and sends no further CreateSandbox until its backoff
+// ends, so billing that stays blocked costs no replay per poll.
+//
+// OwnSand rejects a blocked organization before it looks up the key, so the
+// rejection says nothing about an earlier call. The first call of a runner
+// has no earlier call: the key created nothing, and the next call is safe.
+// After any call that ended without an answer, the sandbox may exist: the
+// read-only lookup recovers it, and without a match the runner waits.
+func (e *Engine) holdBlockedCreate(ctx context.Context, client ownsandclient.Client, r *Runner, firstCall bool) createResult {
+	earlierCallUnknown := r.createUncertain || (!firstCall && r.createBillingFailures == 0)
+	if earlierCallUnknown && !r.createUncertain {
+		// Keep the state across a restart even without a recorded rejection.
+		e.markCreateUncertain(ctx, r)
+	}
+	if err := e.recordCreateBilling(ctx, r); err != nil {
+		e.svc.Logger.WarnContext(ctx, "runner_create_billing_store_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
+		return createFailed
+	}
+	e.ensureDriver(r.ID)
+	if !earlierCallUnknown {
+		return createFailed
+	}
+	req, err := e.storedCreateRequest(ctx, r.ID)
+	if err != nil {
+		e.svc.Logger.WarnContext(ctx, "runner_create_request_load_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
+		return createFailed
+	}
+	if sb := e.lookupCreatedSandbox(ctx, client, r, req); sb != nil {
+		return e.applyCreate(ctx, client, r, sb, nil, false)
+	}
+	return createFailed
+}

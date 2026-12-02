@@ -831,4 +831,42 @@ describe("watchQueue", () => {
       expect(sleep).not.toHaveBeenCalled();
     },
   );
+
+  test("ends an aborted watch while a custom fetch holds the response headers", async () => {
+    const held = Promise.withResolvers<Response>();
+    let requests = 0;
+    const abort = new AbortController();
+    const clock = new RecordingClock();
+    const sandrun = new SandRunClient({
+      origin: FAKE_ORIGIN,
+      token: "sandrun_personal_key",
+      clock,
+      fetch: async () => {
+        requests++;
+        return held.promise;
+      },
+    });
+    const events = sandrun.watchQueue({
+      organizationId: ORG,
+      signal: abort.signal,
+    });
+    const next = events.next();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    abort.abort();
+    expect(await next).toEqual({ done: true, value: undefined });
+    let canceled = false;
+    held.resolve(
+      new Response(
+        new ReadableStream({
+          cancel() {
+            canceled = true;
+          },
+        }),
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(canceled).toBe(true);
+    expect(requests).toBe(1);
+    expect(clock.sleeps).toEqual([]);
+  });
 });

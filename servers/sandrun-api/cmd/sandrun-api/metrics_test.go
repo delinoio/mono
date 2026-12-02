@@ -53,6 +53,19 @@ func TestMetricsServer(t *testing.T) {
 	if err := checkMetricsSample(resp.Body, "sandrun_test_gauge 3"); err != nil {
 		t.Fatal(err)
 	}
+	// Only GET is routed; any other method on /metrics is a 405 that
+	// advertises GET (and HEAD, which the Go mux adds for GET patterns).
+	postResp, err := http.Post(srv.URL+"/metrics", "text/plain", strings.NewReader(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = postResp.Body.Close()
+	if postResp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /metrics status = %d, want %d", postResp.StatusCode, http.StatusMethodNotAllowed)
+	}
+	if allow := postResp.Header.Get("Allow"); !strings.Contains(allow, http.MethodGet) {
+		t.Fatalf("POST /metrics Allow = %q, want it to list %s", allow, http.MethodGet)
+	}
 	for _, path := range []string{"/", "/healthz", "/delino.sandrun.v1.OrganizationService/ListOrganizations"} {
 		resp, err := http.Get(srv.URL + path)
 		if err != nil {

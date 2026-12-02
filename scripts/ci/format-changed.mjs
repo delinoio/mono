@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import { isUtf8 } from "node:buffer";
+// Workaround: import the namespace instead of `isUtf8`. Node.js before 18.14
+// and 19.4 lacks that export, and a missing named export fails at link time,
+// before workspace-node.mjs can print the unsupported-runtime diagnostic. Keep
+// this import shape for every Node.js API newer than the oldest runtime that
+// can reach the guard; replace it only if the guard moves ahead of all imports.
+import * as nodeBuffer from "node:buffer";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -100,12 +105,12 @@ const hasInvalidBytes = (name) => /[\udc80-\udcff]/u.test(name);
 // Decodes a raw path name. Valid UTF-8 decodes as text (Buffer decoding, unlike
 // TextDecoder, keeps a leading U+FEFF) and every other byte is escaped.
 function decodePath(raw) {
-  if (isUtf8(raw)) return raw.toString("utf8");
+  if (nodeBuffer.isUtf8(raw)) return raw.toString("utf8");
   let text = "";
   for (let index = 0; index < raw.length;) {
     const length = Math.min(utf8SequenceLength(raw[index]), raw.length - index);
     const chunk = raw.subarray(index, index + length);
-    if (isUtf8(chunk)) {
+    if (nodeBuffer.isUtf8(chunk)) {
       text += chunk.toString("utf8");
       index += length;
     } else {

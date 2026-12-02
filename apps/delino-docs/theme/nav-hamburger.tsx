@@ -83,6 +83,9 @@ export function NavHamburger(props: ComponentProps<typeof BaseNavHamburger>) {
   );
 }
 
+// Must match the `.docs-nav-popover` media query in compact-nav.css.
+const MEDIUM_NAV_QUERY = "(768px < width <= 1280px)";
+
 function MediumNav({ label }: { label: string }) {
   const popupId = useId();
   const disclosure = useRef<HTMLDivElement>(null);
@@ -101,9 +104,35 @@ function MediumNav({ label }: { label: string }) {
       }
     }
 
+    // Hover can open the popup while focus stays on a page link outside the
+    // disclosure, where the React onKeyDown below never sees Escape. Skip
+    // events that handler already consumed.
+    function dismissWithEscape(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        setOpen(false);
+      }
+    }
+
     document.addEventListener("pointerdown", dismissOutside);
-    return () => document.removeEventListener("pointerdown", dismissOutside);
+    document.addEventListener("keydown", dismissWithEscape);
+    return () => {
+      document.removeEventListener("pointerdown", dismissOutside);
+      document.removeEventListener("keydown", dismissWithEscape);
+    };
   }, [open]);
+
+  // Leaving the medium range hides the popover without unmounting it, so reset
+  // the open state; otherwise returning to the range shows a stale open menu.
+  useEffect(() => {
+    const query = window.matchMedia(MEDIUM_NAV_QUERY);
+    function resetOutsideRange(event: MediaQueryListEvent) {
+      if (!event.matches) {
+        setOpen(false);
+      }
+    }
+    query.addEventListener("change", resetOutsideRange);
+    return () => query.removeEventListener("change", resetOutsideRange);
+  }, []);
 
   return (
     <div

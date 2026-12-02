@@ -879,6 +879,26 @@ function canonicalizeCreateSandbox(
 }
 
 /**
+ * A Windows guest has no outbound networking, so the request must choose
+ * another network mode. The check runs after the device is known, so an
+ * unknown explicit device stays not found, and before any state is saved.
+ */
+function assertGuestNetwork(
+  source: ResolvedSandboxSource,
+  networkMode: NetworkMode,
+): void {
+  if (
+    source.guestOs === GuestOs.WINDOWS &&
+    networkMode === NetworkMode.OUTBOUND
+  ) {
+    throw new ConnectError(
+      "a Windows guest does not support outbound networking",
+      Code.FailedPrecondition,
+    );
+  }
+}
+
+/**
  * An explicit device is exclusive and its permanent rules precede availability.
  * Automatic placement uses the first compatible online device in fixture order.
  * A compatible offline device makes a failed automatic placement retryable.
@@ -887,6 +907,7 @@ function placeSandbox(
   devices: Device[],
   placement: Placement | undefined,
   source: ResolvedSandboxSource,
+  networkMode: NetworkMode,
 ): Device {
   const deviceId = placement?.deviceId;
   if (deviceId === undefined || deviceId === "") {
@@ -895,7 +916,10 @@ function placeSandbox(
         d.state === DeviceState.ONLINE &&
         placementMismatch(d, placement, source) === undefined,
     );
-    if (online !== undefined) return online;
+    if (online !== undefined) {
+      assertGuestNetwork(source, networkMode);
+      return online;
+    }
     if (
       devices.some(
         (d) =>
@@ -923,6 +947,7 @@ function placeSandbox(
   if (mismatch !== undefined) {
     throw new ConnectError(mismatch, Code.FailedPrecondition);
   }
+  assertGuestNetwork(source, networkMode);
   if (device.state !== DeviceState.ONLINE) {
     throw new ConnectError("the device is offline", Code.Unavailable);
   }
@@ -1333,8 +1358,11 @@ function createMockTransportFor(
       throw new ConnectError("sandbox not found", Code.NotFound);
     return s;
   };
+  // Device IDs are stored in canonical lowercase; like the server, match a
+  // caller's spelling case-insensitively.
   const findDevice = (org: OrgState, id: string) => {
-    const d = org.devices.find((x) => x.deviceId === id);
+    const lowered = id.toLowerCase();
+    const d = org.devices.find((x) => x.deviceId === lowered);
     if (d === undefined)
       throw new ConnectError("device not found", Code.NotFound);
     return d;
@@ -2018,7 +2046,12 @@ function createMockTransportFor(
             Code.InvalidArgument,
           );
         }
-        const device = placeSandbox(org.devices, req.placement, source);
+        const device = placeSandbox(
+          org.devices,
+          req.placement,
+          source,
+          req.network?.mode ?? NetworkMode.OUTBOUND,
+        );
         const createTime = timestampFromMs(nowMs);
         const sandbox = create(SandboxSchema, {
           sandboxId: newMockId(),

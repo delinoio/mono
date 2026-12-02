@@ -860,6 +860,10 @@ type profileFlags struct {
 	warm                                                    int32Flag
 }
 
+// errWindowsBaseImage is returned when a profile would use a Windows base
+// image, which OwnSand does not provide. Windows profiles use a template.
+var errWindowsBaseImage = usageErr("no Windows base image is available; pass --template with an OwnSand template ID for a Windows profile")
+
 func addProfileFlags(fs *flag.FlagSet, create bool) *profileFlags {
 	f := &profileFlags{}
 	fs.Var(&f.name, "name", "profile name (lowercase kebab-case)")
@@ -869,8 +873,13 @@ func addProfileFlags(fs *flag.FlagSet, create bool) *profileFlags {
 		fs.Var(&f.os, "os", "guest OS: linux, macos or windows")
 	}
 	fs.Var(&f.workspace, "workspace-path", "absolute guest workspace path (dev-session)")
-	fs.Var(&f.image, "image", "OwnSand base image: linux, macos or windows (default: the guest OS)")
-	fs.Var(&f.template, "template", "OwnSand template ID instead of a base image")
+	if create {
+		fs.Var(&f.image, "image", "OwnSand base image: linux or macos (default: the guest OS for linux and macos; a windows guest requires --template)")
+		fs.Var(&f.template, "template", "OwnSand template ID instead of a base image (required for --os windows)")
+	} else {
+		fs.Var(&f.image, "image", "OwnSand base image: linux or macos (omit --image and --template to keep the current source)")
+		fs.Var(&f.template, "template", "OwnSand template ID instead of a base image (omit --image and --template to keep the current source)")
+	}
 	fs.Var(&f.vcpu, "vcpu", "vCPU count")
 	fs.Var(&f.memory, "memory-mib", "memory in MiB")
 	fs.Var(&f.disk, "disk-gib", "disk in GiB")
@@ -904,6 +913,9 @@ func (f *profileFlags) apply(p *sandrunv1.RunnerProfile) ([]string, error) {
 		os, err := parseEnum("image", f.image.v, osValues)
 		if err != nil {
 			return nil, err
+		}
+		if os == sandrunv1.GuestOs_GUEST_OS_WINDOWS {
+			return nil, errWindowsBaseImage
 		}
 		p.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: os}
 		paths = append(paths, "source")
@@ -986,6 +998,9 @@ func (a *app) profileCreate(ctx context.Context, name string, args []string) err
 	p := &sandrunv1.RunnerProfile{WorkloadKind: kind, GuestOs: osys, AgentIntegrationId: f.integration.v, NetworkMode: sandrunv1.NetworkMode_NETWORK_MODE_OUTBOUND, Source: &sandrunv1.RunnerProfile_BaseImage{BaseImage: osys}}
 	if _, err := f.apply(p); err != nil {
 		return err
+	}
+	if p.GetBaseImage() == sandrunv1.GuestOs_GUEST_OS_WINDOWS {
+		return errWindowsBaseImage
 	}
 	if p.GetName() == "" {
 		return usageErr("--name is required")

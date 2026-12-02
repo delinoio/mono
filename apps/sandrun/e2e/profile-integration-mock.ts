@@ -18,7 +18,7 @@ import {
   type UpdateRunnerProfileRequest,
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
-import { PAGE_SIZE } from "../src/api.ts";
+import { createQueryClient, PAGE_SIZE } from "../src/api.ts";
 import { MOCK_IDS, type MockTransportOptions } from "../src/mock/mock-api.ts";
 import {
   API_KEY_REVOKE_FIXTURE,
@@ -172,6 +172,22 @@ declare global {
       "transport"
     >;
   }
+}
+
+/**
+ * Replaces the mock build's query client. The fixtures below assert exact read
+ * counts across mutations, so cached reads must stay fresh for as long as a
+ * slow browser takes; only an invalidation may make them stale. The console
+ * default stale time still applies to every other e2e case. Remove this
+ * override once those assertions no longer depend on cache age.
+ */
+export function createMockQueryClient() {
+  const controlsFreshness = [
+    MEMBER_REMOVAL_FIXTURE,
+    DEV_SESSION_REFRESH_FIXTURE,
+    PROFILE_DELETION_FIXTURE,
+  ].some((key) => sessionStorage.getItem(key) !== null);
+  return controlsFreshness ? createQueryClient(Infinity) : createQueryClient();
 }
 
 export function createMockTransport(options?: MockTransportOptions): Transport {

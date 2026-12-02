@@ -374,7 +374,9 @@ describe("member role submissions", () => {
       await app.open("/member-row-identity.html?owner&hold-role-updates");
       const ada = screen.getByRole("combobox", `Role of ${ADA}`);
       const jun = screen.getByRole("combobox", "Role of Jun Park");
-      const success = screen.getByText("The role is changed.", { exact: true });
+      const success = screen
+        .getByRole("region", "Notifications")
+        .getByText("The role is changed.", { exact: true });
       await expect(ada).toHaveText("Member");
       await expect(jun).toHaveText("Admin");
 
@@ -431,7 +433,9 @@ describe("member role submissions", () => {
       await app.open("/member-row-identity.html?owner&hold-role-updates");
       const ada = screen.getByRole("combobox", `Role of ${ADA}`);
       const admin = screen.getByRole("option", "Admin");
-      const success = screen.getByText("The role is changed.", { exact: true });
+      const success = screen
+        .getByRole("region", "Notifications")
+        .getByText("The role is changed.", { exact: true });
 
       await ada.tap();
       await admin.tap();

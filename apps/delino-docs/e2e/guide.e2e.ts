@@ -756,6 +756,80 @@ describe("compact navigation focus", () => {
     });
   }
 
+  test("closes the medium navigation when the viewport leaves its range", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 900, height: 800 });
+    await app.open("/");
+    await browser.mouse.move(10, 200);
+
+    const trigger = browser.locator(mediumTrigger);
+    for (let step = 0; step < 8; step++) {
+      await browser.keyboard.press("Tab");
+      if (
+        await browser.evaluate(
+          (selector) => document.activeElement?.matches(selector) ?? false,
+          mediumTrigger,
+        )
+      ) {
+        break;
+      }
+    }
+    await expect(trigger).toBeFocused();
+    await browser.keyboard.press("Enter");
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+    // Staying inside the range keeps the navigation open.
+    await browser.setViewport({ width: 1000, height: 800 });
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+    for (const outside of [1300, 700]) {
+      await browser.setViewport({ width: outside, height: 800 });
+      // Wait for the layout to leave the range so the media query reports it.
+      await expect(trigger).not.toBeVisible();
+      await browser.setViewport({ width: 900, height: 800 });
+      await expect(trigger).toBeVisible();
+      await expect(trigger).toHaveAttribute("aria-expanded", "false");
+      await expect(
+        browser.locator(".docs-nav-popover button.rp-nav-screen-langs"),
+      ).not.toBeVisible();
+
+      await trigger.focus();
+      await browser.keyboard.press("Enter");
+      await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    }
+  });
+
+  test("closes the hover-opened medium navigation with Escape", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 900, height: 800 });
+    await app.open("/");
+
+    const trigger = browser.locator(mediumTrigger);
+    const link = browser.locator(".rp-home-hero__action").first();
+    await expect(link).toBeVisible();
+    await link.focus();
+    await trigger.hover();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await expect(link).toBeFocused();
+
+    await browser.keyboard.press("Escape");
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(link).toBeFocused();
+
+    // Escape from inside the disclosure still returns focus to the button.
+    await trigger.focus();
+    await browser.keyboard.press("Enter");
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await browser.keyboard.press("Tab");
+    await browser.keyboard.press("Escape");
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(trigger).toBeFocused();
+  });
+
   test("skips the compact navigation buttons at 1281px", async ({
     app,
     browser,

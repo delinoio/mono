@@ -10171,6 +10171,53 @@ test(
 );
 
 test(
+  "configure-docker-logs keeps a single log file valid for the local driver",
+  { skip },
+  (t) => {
+    const migrated = logsFixture(t, {
+      content: JSON.stringify({
+        "log-driver": "json-file",
+        "log-opts": { "max-file": "1", "max-size": "10m" },
+      }),
+      driver: "json-file",
+    }).run();
+    assert.equal(migrated.status, 0, migrated.stderr);
+    assert.deepEqual(JSON.parse(migrated.read()), {
+      "log-driver": "local",
+      "log-opts": { "max-file": "1", "max-size": "10m", compress: "false" },
+    });
+    assert.deepEqual(migrated.calls, [restartDocker, queryLogDriver]);
+
+    const compatible = {
+      "log-driver": "json-file",
+      "log-opts": { "max-file": "3", compress: "true" },
+    };
+    const control = logsFixture(t, {
+      content: JSON.stringify(compatible),
+      driver: "json-file",
+    }).run();
+    assert.equal(control.status, 0, control.stderr);
+    assert.deepEqual(JSON.parse(control.read()), {
+      ...compatible,
+      "log-driver": "local",
+    });
+
+    for (const compress of ["true", "True", "1", "t", true]) {
+      const content = `${JSON.stringify({
+        "log-driver": "json-file",
+        "log-opts": { "max-file": "1", compress },
+      })}\n`;
+      const result = logsFixture(t, { content, driver: "json-file" }).run();
+      assert.notEqual(result.status, 0, String(compress));
+      assert.match(result.stderr, /'max-file'.*1.*'compress'/);
+      assert.equal(result.read(), content);
+      assert.deepEqual(result.calls, []);
+      assert.deepEqual(result.leftovers(), []);
+    }
+  },
+);
+
+test(
   "configure-docker-logs refuses unsupported logging options before switching",
   { skip },
   (t) => {

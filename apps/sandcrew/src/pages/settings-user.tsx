@@ -122,7 +122,11 @@ function SessionSecretsSection() {
           {t("secrets.add")}
         </Button>
       </div>
-      <QueryBoundary query={secrets} loading={t("secrets.loading")}>
+      <QueryBoundary
+        query={secrets}
+        loading={t("secrets.loading")}
+        organizationScoped
+      >
         {(list) =>
           list.length === 0 ? (
             <Empty title={t("secrets.empty")} />

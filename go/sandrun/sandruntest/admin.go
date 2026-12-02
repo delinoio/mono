@@ -287,6 +287,14 @@ func (o *orgService) DeleteOrganization(_ context.Context, req *connect.Request[
 	s.profiles = slices.DeleteFunc(s.profiles, func(profile *sandrunv1.RunnerProfile) bool {
 		return profile.GetOrganizationId() == orgID
 	})
+	// Seeded work belongs to the organization, so it goes with it. A seed that a
+	// dev session of the same ID shadowed must not reappear after the session is deleted.
+	s.requests = slices.DeleteFunc(s.requests, func(r *sandrunv1.Request) bool {
+		return r.GetOrganizationId() == orgID
+	})
+	s.runners = slices.DeleteFunc(s.runners, func(r *sandrunv1.Runner) bool {
+		return r.GetOrganizationId() == orgID
+	})
 	// integrationReqs stays: it is the request history, not per-organization state.
 	s.integration = slices.DeleteFunc(s.integration, func(it *sandrunv1.AgentIntegration) bool {
 		return it.GetOrganizationId() == orgID

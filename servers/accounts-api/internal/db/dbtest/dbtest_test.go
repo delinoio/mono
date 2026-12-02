@@ -9,15 +9,48 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/delinoio/mono/servers/internal/dbtesturl"
 )
+
+func TestPoolOptionQuerySeparators(t *testing.T) {
+	t.Parallel()
+	const options = "pool_max_conns=4&application_name=accounts-dbtest"
+	for _, tc := range []struct {
+		name string
+		base string
+	}{
+		{"no query", "postgres://u:p@localhost:5432/db"},
+		{"empty query", "postgres://u:p@localhost:5432/db?"},
+		{"populated query", "postgres://u:p@localhost:5432/db?sslmode=disable"},
+		{"trailing ampersand", "postgres://u:p@localhost:5432/db?sslmode=disable&"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := dbtesturl.AppendParams(tc.base, options)
+			if !strings.HasPrefix(got, tc.base) {
+				t.Errorf("AppendParams changed the existing bytes: %q", got)
+			}
+			if strings.Contains(got, "&&") || strings.Contains(got, "?&") {
+				t.Errorf("AppendParams produced an empty query pair: %q", got)
+			}
+			config, err := pgxpool.ParseConfig(got)
+			if err != nil {
+				t.Fatalf("parse the URL failed: %v", err)
+			}
+			if config.MaxConns != 4 {
+				t.Errorf("MaxConns = %d, want 4", config.MaxConns)
+			}
+			if got := config.ConnConfig.RuntimeParams["application_name"]; got != "accounts-dbtest" {
+				t.Errorf("application_name = %q, want accounts-dbtest", got)
+			}
+		})
+	}
+}
 
 func TestCleanupDropsGeneratedDatabase(t *testing.T) {
 	admin := URL(t)
 	const applicationName = "accounts-dbtest"
-	separator := "?"
-	if strings.Contains(admin, "?") {
-		separator = "&"
-	}
 	for _, tc := range []struct {
 		name            string
 		admin           string
@@ -26,7 +59,7 @@ func TestCleanupDropsGeneratedDatabase(t *testing.T) {
 		{name: "configured URL", admin: admin},
 		{
 			name:            "with pool and session options",
-			admin:           admin + separator + "pool_max_conns=4&application_name=" + applicationName,
+			admin:           dbtesturl.AppendParams(admin, "pool_max_conns=4&application_name="+applicationName),
 			wantPoolOptions: true,
 		},
 	} {

@@ -92,19 +92,22 @@ function frontmatter(text) {
   };
 }
 
+const LINK_WHITESPACE = /^[ \t]*(?:\r?\n[ \t]*)?/u;
+const ANGLE_DESTINATION = /^<(?:\\[\\<>]|\\(?![\\<>])|[^\\<>\r\n])*>/u;
+const LINK_TITLE =
+  /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))/u;
+
 // The offset follows `](`. The destination span excludes angle delimiters
 // and the title. The closing index points to the final parenthesis.
 export function scanInlineLinkDestination(text, offset) {
-  const whitespace = /^[ \t]*(?:\r?\n[ \t]*)?/u;
+  const whitespace = LINK_WHITESPACE;
   const start = offset + text.slice(offset).match(whitespace)[0].length;
   let end = start;
   let destinationStart = start;
   let destinationEnd;
 
   if (text[start] === "<") {
-    const enclosed = text
-      .slice(start)
-      .match(/^<(?:\\[\\<>]|\\(?![\\<>])|[^\\<>\r\n])*>/u);
+    const enclosed = text.slice(start).match(ANGLE_DESTINATION);
     if (!enclosed) return null;
     end += enclosed[0].length;
     destinationStart++;
@@ -131,9 +134,7 @@ export function scanInlineLinkDestination(text, offset) {
   const separator = text.slice(end).match(whitespace)[0];
   let close = end + separator.length;
   if (separator && text[close] !== ")") {
-    const title = text
-      .slice(close)
-      .match(/^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))/u);
+    const title = text.slice(close).match(LINK_TITLE);
     if (!title) return null;
     close += title[0].length;
     close += text.slice(close).match(whitespace)[0].length;
@@ -143,49 +144,162 @@ export function scanInlineLinkDestination(text, offset) {
     : null;
 }
 
-function markdownLinkRanges(text) {
-  const links = [];
-  let end = 0;
+// Reads the destination of a link reference definition. The label starts at
+// column 0 to 3. An angle-enclosed destination ends at its closing `>` and may
+// contain spaces; an unterminated one falls back to the first word. The
+// optional title stays outside the destination span.
+function referenceLabel(label) {
+  return label.trim().replace(/\s+/gu, " ").toLowerCase();
+}
+
+function scanReferenceDefinitions(text) {
+  const definitions = [];
+  let covered = 0;
   for (const match of text.matchAll(
-    /\]\(|^\[[^\]\n]+\]:\s*\S+|<https?:\/\/[^>]+>/gmu,
+    /^ {0,3}\[((?:\\[\s\S]|[^\[\]\\\r\n])+)\]:[ \t]*(?:\r?\n[ \t]*)?/gmu,
   )) {
-    if (match.index < end) continue;
-    end = match.index + match[0].length;
-    if (match[0] === "](") {
-      const link = scanInlineLinkDestination(text, end);
-      if (!link) continue;
-      end = link.close + 1;
+    if (match.index < covered || !match[1].trim()) continue;
+    const rest = text.slice(match.index + match[0].length);
+    const enclosed = rest.match(ANGLE_DESTINATION);
+    const bare = enclosed ?? rest.match(/^\S+/u);
+    if (!bare) continue;
+    const destinationStart = match.index + match[0].length + (enclosed ? 1 : 0);
+    const destinationEnd =
+      match.index + match[0].length + bare[0].length - (enclosed ? 1 : 0);
+    let end = destinationEnd + (enclosed ? 1 : 0);
+    const gap = text.slice(end).match(LINK_WHITESPACE)[0];
+    const title = gap && text.slice(end + gap.length).match(LINK_TITLE);
+    if (title) {
+      const titleEnd = end + gap.length + title[0].length;
+      const trailing = text.slice(titleEnd).match(/^[ \t]*(?=\r?\n|$)/u);
+      if (trailing) end = titleEnd + trailing[0].length;
     }
-    links.push({ start: match.index, end });
+    covered = end;
+    definitions.push({
+      label: referenceLabel(match[1]),
+      start: match.index,
+      end,
+      destinationStart,
+      destinationEnd,
+      angle: Boolean(enclosed),
+    });
   }
-  return links;
+  return definitions;
+}
+
+// Walks the inline syntax once and returns every link node in document order.
+// Both the protected-link comparison and the route localizer use it, so they
+// agree on which brackets form a link. A `]` pairs with the nearest unclosed
+// `[` or `![` opener; an escaped bracket or a `]` without an opener is prose.
+function markdownLinkNodes(text) {
+  const definitions = scanReferenceDefinitions(text);
+  const nodes = definitions.map(({ destinationStart, destinationEnd }) => ({
+    type: "definition",
+    start: destinationStart,
+    end: destinationEnd,
+    destination: text.slice(destinationStart, destinationEnd),
+  }));
+  // The first definition of a label wins, as in CommonMark.
+  const labels = new Map();
+  for (const { label, destinationStart, destinationEnd } of definitions)
+    if (!labels.has(label))
+      labels.set(label, text.slice(destinationStart, destinationEnd));
+  const tokens = /\\[!-\/:-@[-`{-~]|<https?:\/\/[^>]+>|!?\[|\]/gu;
+  const openers = [];
+  let next = 0;
+  for (let match; (match = tokens.exec(text));) {
+    while (next < definitions.length && definitions[next].end <= match.index)
+      next++;
+    if (definitions[next]?.start <= match.index) {
+      // Definition labels, destinations and titles are not inline syntax.
+      tokens.lastIndex = definitions[next].end;
+      continue;
+    }
+    const [token] = match;
+    if (token === "[" || token === "![") {
+      openers.push({ token, start: match.index, end: tokens.lastIndex });
+    } else if (token.startsWith("<")) {
+      nodes.push({
+        type: "autolink",
+        start: match.index,
+        end: tokens.lastIndex,
+        destination: token,
+      });
+    } else if (token === "]" && openers.length) {
+      const opener = openers.pop();
+      const kind = opener.token === "[" ? "link" : "image";
+      const link =
+        text[tokens.lastIndex] === "(" &&
+        scanInlineLinkDestination(text, tokens.lastIndex + 1);
+      if (link) {
+        tokens.lastIndex = link.close + 1;
+        nodes.push({
+          type: "inline",
+          kind,
+          start: link.start,
+          end: link.end,
+          destination: text.slice(link.start, link.end),
+        });
+        continue;
+      }
+      // Full, collapsed and shortcut references resolve through a definition.
+      const own = referenceLabel(text.slice(opener.end, match.index));
+      const written = /\[((?:\\[\s\S]|[^\[\]\\])*)\]/uy;
+      written.lastIndex = tokens.lastIndex;
+      const named = written.exec(text);
+      let identifier = own;
+      if (named) {
+        // A second label that names no definition is plain text, and the
+        // first label is then not a shortcut reference either.
+        identifier = referenceLabel(named[1]) || own;
+        if (!labels.has(identifier)) continue;
+        tokens.lastIndex = written.lastIndex;
+      }
+      if (!labels.has(identifier)) continue;
+      nodes.push({
+        type: "reference",
+        kind,
+        start: opener.start,
+        end: opener.start,
+        destination: labels.get(identifier),
+      });
+    }
+  }
+  return nodes.sort((left, right) => left.start - right.start);
+}
+
+// Spans of link destinations and autolinks. Titles and labels stay prose.
+function markdownLinkRanges(text) {
+  return markdownLinkNodes(text)
+    .filter(({ type }) => type !== "reference")
+    .map(({ start, end }) => ({ start, end }));
 }
 
 function* inlineDocumentLinks(text) {
-  const tokens = /\\[!\\[\]]|!?\[|\]/gu;
-  const labels = [];
-  for (let match; (match = tokens.exec(text));) {
-    const [token] = match;
-    if (token === "[" || token === "![") {
-      labels.push(token);
-    } else if (token === "]" && labels.length) {
-      const label = labels.pop();
-      if (text[tokens.lastIndex] !== "(") continue;
-      const link = scanInlineLinkDestination(text, tokens.lastIndex + 1);
-      if (!link) continue;
-      tokens.lastIndex = link.close + 1;
-      const destination = text.slice(link.start, link.end);
-      if (label === "[" && /^\/(?!\/)/u.test(destination)) {
-        yield { start: link.start, end: link.end, destination };
-      }
-    }
+  for (const { type, kind, start, end, destination } of markdownLinkNodes(
+    text,
+  )) {
+    if (type === "inline" && kind === "link" && /^\/(?!\/)/u.test(destination))
+      yield { start, end, destination };
   }
 }
 
+// The kind keeps a link from turning into an image, and the opener check
+// keeps a translation from dropping the opening bracket of a link. Inline
+// links, definitions and autolinks compare as a set, so a translation can
+// reorder them. A reference use compares in document order and by the
+// destination that its label resolves to; the label text itself can change.
 function protectedMarkdownLinks(text) {
-  return markdownLinkRanges(text)
-    .map(({ start, end }) => text.slice(start, end))
-    .sort();
+  const nodes = markdownLinkNodes(text);
+  const entry = ({ type, kind, destination }) =>
+    `${kind ?? type}:${destination}`;
+  return {
+    links: nodes
+      .filter(({ type }) => type !== "reference")
+      .map(entry)
+      .sort(),
+    references: nodes.filter(({ type }) => type === "reference").map(entry),
+  };
 }
 
 function bareUrls(text) {
@@ -305,17 +419,13 @@ export function validateTranslation(source, target, markdown = false) {
     codeValues(translated.body, targetCode, false),
     "code spans",
   );
-  const withoutCodeBlocks = (text, ranges) =>
-    replaceRanges(
-      text,
-      ranges.filter(({ block }) => block),
-      () => "\u0000",
-    );
-  const sourceProse = withoutCodeBlocks(original.body, sourceCode);
-  const targetProse = withoutCodeBlocks(translated.body, targetCode);
+  // Code spans are masked as well, so a literal bracket inside one cannot
+  // pair with a bracket outside it.
+  const withoutCode = (text, ranges) =>
+    replaceRanges(text, ranges, () => "\u0000");
   same(
-    protectedMarkdownLinks(sourceProse),
-    protectedMarkdownLinks(targetProse),
+    protectedMarkdownLinks(withoutCode(original.body, sourceCode)),
+    protectedMarkdownLinks(withoutCode(translated.body, targetCode)),
     "links",
   );
   const bareProse = (text, code) => {
@@ -422,7 +532,7 @@ export function localizeLinks(
       localizeDestination(links[index].destination),
     )
       .replace(/(^\s*(?:-\s*)?link:\s*["']?)(\/(?!\/)[^\s"']*)/gmu, localize)
-      .replace(/(^\[[^\]\n]+\]:\s*)(\/(?!\/)[^\s]*)/gmu, localize);
+      .replace(/(^\[[^\]\n]+\]:\s*<?)(\/(?!\/)[^\s>]*)/gmu, localize);
   });
 }
 
@@ -432,7 +542,7 @@ function validateDocumentLinks(text, routes, path) {
       ...[...inlineDocumentLinks(masked)].map(({ destination }) => destination),
       ...[
         ...masked.matchAll(/^\s*(?:-\s*)?link:\s*["']?(\/(?!\/)[^\s"']*)/gmu),
-        ...masked.matchAll(/^\[[^\]\n]+\]:\s*(\/(?!\/)[^\s]*)/gmu),
+        ...masked.matchAll(/^\[[^\]\n]+\]:\s*<?(\/(?!\/)[^\s>]*)/gmu),
       ].map(([, destination]) => destination),
     ];
     for (const link of links) {

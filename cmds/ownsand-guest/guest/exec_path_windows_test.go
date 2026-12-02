@@ -27,6 +27,18 @@ func touch(t *testing.T, dir string, names ...string) {
 	}
 }
 
+// unsetenv removes name from the process environment for the rest of the
+// test. t.Setenv records the previous state and restores it at cleanup; the
+// Unsetenv that follows leaves the variable undefined, which differs from an
+// empty value for NoDefaultCurrentDirectoryInExePath.
+func unsetenv(t *testing.T, name string) {
+	t.Helper()
+	t.Setenv(name, "")
+	if err := os.Unsetenv(name); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLookPathInWindows(t *testing.T) {
 	dir := t.TempDir()
 	touch(t, dir, "mytool.cmd", "mytool.exe", "plain.txt", "dotted.name.exe")
@@ -230,6 +242,9 @@ func TestExecBareNameUsesRequestPathExtWindows(t *testing.T) { //nolint:parallel
 	t.Run("relative match cannot start", func(t *testing.T) {
 		t.Chdir(dir)
 		t.Setenv("PATH", t.TempDir())
+		// The caller may define the setting, which would hide the relative
+		// match that this case needs.
+		unsetenv(t, "NoDefaultCurrentDirectoryInExePath")
 		req := helperExecReq(t, "executable-name", "", 30*time.Second)
 		req.Command = []string{prog, "-test.run=^TestWindowsExecutableName$"}
 		req.Env["pAtHeXt"] = ".COM"
@@ -241,7 +256,7 @@ func TestExecBareNameUsesRequestPathExtWindows(t *testing.T) { //nolint:parallel
 }
 
 // TestExecBareNameUsesRequestPathWindows copies the test binary to
-// mytool.exe in a directory that the helper PATH does not hold and runs it
+// a unique program name in a directory that the helper PATH does not hold and runs it
 // by its bare name with a request "Path" (a spelling that differs from the
 // "Path" or "PATH" of the helper environment).
 func TestExecBareNameUsesRequestPathWindows(t *testing.T) {
@@ -251,7 +266,10 @@ func TestExecBareNameUsesRequestPathWindows(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer self.Close()
-	out, err := os.OpenFile(filepath.Join(dir, "mytool.exe"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o700)
+	// A generated name cannot match a program that the caller PATH or the
+	// current directory already holds.
+	prog := "ownsand-lookup-" + strings.ToLower(newID(t))
+	out, err := os.OpenFile(filepath.Join(dir, prog+".exe"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o700)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,10 +280,13 @@ func TestExecBareNameUsesRequestPathWindows(t *testing.T) {
 		t.Fatal(err)
 	}
 	helperPath := os.Getenv("PATH")
+	// The caller may define the setting; the negative control below needs
+	// the default current-directory lookup to stay predictable.
+	unsetenv(t, "NoDefaultCurrentDirectoryInExePath")
 	h := newHarness(t, nil)
 
 	req := helperExecReq(t, "exit", "", 30*time.Second)
-	req.Command = []string{"mytool", "-test.run=^TestHelperProcess$"}
+	req.Command = []string{prog, "-test.run=^TestHelperProcess$"}
 	// The system directories stay in the request PATH so that the copy
 	// finds its libraries as the original does.
 	req.Env["pAtH"] = dir + string(os.PathListSeparator) + helperPath
@@ -278,8 +299,10 @@ func TestExecBareNameUsesRequestPathWindows(t *testing.T) {
 	}
 
 	// Without a PATH in the request the helper PATH decides.
+	// Run from an empty directory so that no current-directory match exists.
+	t.Chdir(t.TempDir())
 	req = helperExecReq(t, "exit", "", 30*time.Second)
-	req.Command = []string{"mytool", "-test.run=^TestHelperProcess$"}
+	req.Command = []string{prog, "-test.run=^TestHelperProcess$"}
 	evs = h.runExec(req)
 	if got := evs[len(evs)-1].GetFailed().GetReason(); got != ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_PROGRAM_NOT_FOUND {
 		t.Fatalf("events %v", evs)
@@ -288,7 +311,7 @@ func TestExecBareNameUsesRequestPathWindows(t *testing.T) {
 	t.Run("absolute request PATH names the helper current directory", func(t *testing.T) {
 		t.Chdir(dir)
 		req := helperExecReq(t, "exit", "", 30*time.Second)
-		req.Command = []string{"mytool", "-test.run=^TestHelperProcess$"}
+		req.Command = []string{prog, "-test.run=^TestHelperProcess$"}
 		req.Env["Path"] = ";" + dir + ";" + helperPath
 		evs := h.runExec(req)
 		if err := requireExplicitSuccess(evs[len(evs)-1]); err != nil {

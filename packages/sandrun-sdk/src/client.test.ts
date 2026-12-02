@@ -440,6 +440,69 @@ describe("credentials", () => {
     await fetch(`${FAKE_ORIGIN}/x`);
     expect(seen).toEqual([`${FAKE_ORIGIN}/x`]);
   });
+
+  test("the guarded fetch settles on abort while the custom fetch holds the headers", async () => {
+    const held = Promise.withResolvers<Response>();
+    let requests = 0;
+    const fetch = guardedFetch(FAKE_ORIGIN, () => {
+      requests++;
+      return held.promise;
+    });
+    const abort = new AbortController();
+    const reason = new Error("caller canceled");
+    const pending = fetch(`${FAKE_ORIGIN}/x`, { signal: abort.signal });
+    await nextMacrotask();
+    abort.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+    // The late response is cleaned up: its body is canceled.
+    let canceled = false;
+    held.resolve(
+      new Response(
+        new ReadableStream({
+          cancel() {
+            canceled = true;
+          },
+        }),
+      ),
+    );
+    await nextMacrotask();
+    expect(canceled).toBe(true);
+    expect(requests).toBe(1);
+  });
+
+  test("the guarded fetch observes a late rejection after an abort", async () => {
+    const held = Promise.withResolvers<Response>();
+    const unhandled: unknown[] = [];
+    const record = (error: unknown) => unhandled.push(error);
+    process.on("unhandledRejection", record);
+    try {
+      const fetch = guardedFetch(FAKE_ORIGIN, () => held.promise);
+      const abort = new AbortController();
+      const pending = fetch(`${FAKE_ORIGIN}/x`, { signal: abort.signal });
+      await nextMacrotask();
+      abort.abort();
+      await expect(pending).rejects.toBeInstanceOf(DOMException);
+      held.reject(new TypeError("late network failure"));
+      await nextMacrotask();
+      await nextMacrotask();
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", record);
+    }
+  });
+
+  test("the guarded fetch rejects at once with the reason of an aborted signal", async () => {
+    let requests = 0;
+    const fetch = guardedFetch(FAKE_ORIGIN, async () => {
+      requests++;
+      return new Response(null);
+    });
+    const reason = new Error("already aborted");
+    await expect(
+      fetch(`${FAKE_ORIGIN}/x`, { signal: AbortSignal.abort(reason) }),
+    ).rejects.toBe(reason);
+    expect(requests).toBe(0);
+  });
 });
 
 describe("error mapping", () => {

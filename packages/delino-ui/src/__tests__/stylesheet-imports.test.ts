@@ -13,6 +13,8 @@ test("reports each UI SDK stylesheet import with its package-relative path", () 
     "src/nested/component.tsx": 'import "@ui-sdk/core/web.css";',
     "src/nested/deeper/re-export.ts":
       "export { default as sheet }\nfrom '@ui-sdk/core/web.css';",
+    "src/module.mts": 'import "@ui-sdk/core/web.css";',
+    "src/nested/commonjs.cts": "export * from '@ui-sdk/core/web.css';",
     "src/nested/style.css": '@import "@ui-sdk/core/web.css";',
     "src/nested/deeper/quoted.css":
       '@layer ui-sdk;\n@import /* theme */\nURL(\n"@ui-sdk/core/web.css"\n) layer(ui-sdk);',
@@ -22,6 +24,11 @@ test("reports each UI SDK stylesheet import with its package-relative path", () 
     "src/escaped-unquoted-url.css": String.raw`@import url(\@ui-sdk/core/web\00002e css);`,
     "src/escaped-unquoted-crlf.css":
       "@import url(@ui-sdk/core/web\\2E\r\ncss);",
+    "src/escaped-keyword-hex.css": String.raw`@\69mport "@ui-sdk/core/web.css";`,
+    "src/escaped-keyword-terminator.css": String.raw`@impo\72 t "@ui-sdk/core/web.css";`,
+    "src/escaped-keyword-simple.css": String.raw`@impo\rt "@ui-sdk/core/web.css";`,
+    "src/uppercase-keyword.css": '@IMPORT "@ui-sdk/core/web.css";',
+    "src/escaped-url-name.css": String.raw`@import u\72l("@ui-sdk/core/web.css");`,
     "src/escaped-string-continuation.css":
       '@import "@ui-\\\nsdk/core/web.css";',
   };
@@ -41,6 +48,10 @@ test("reports each UI SDK stylesheet import with its package-relative path", () 
       '@import "./other.css" layer(ui-sdk);',
     ].join("\n"),
     "src/escaped-controls.css": [
+      String.raw`@\69mportx "@ui-sdk/core/web.css";`,
+      String.raw`@\69mport "@other-sdk/core/web.css";`,
+      String.raw`@media screen { @\69mport "@ui-sdk/core/web.css"; }`,
+      String.raw`@import u\72lx("@ui-sdk/core/web.css");`,
       String.raw`/* @import "\40 ui-sdk/core/web\2e css"; */`,
       String.raw`"@import url(\40 ui-sdk/core/web\2e css);";`,
       String.raw`@media screen { @import url(\40 ui-sdk/core/web\2e css); }`,
@@ -50,6 +61,9 @@ test("reports each UI SDK stylesheet import with its package-relative path", () 
     ].join("\n"),
     "src/nested/guard.test.ts": violations["src/import.tsx"],
     "src/nested/guard.test.tsx": violations["src/import.tsx"],
+    "src/nested/guard.test.mts": violations["src/import.tsx"],
+    "src/nested/guard.spec.cts": violations["src/import.tsx"],
+    "src/nested/unrelated.mts": 'import "@ui-sdk/react/toast";',
     "src/nested/guard.spec.ts": violations["src/import.tsx"],
     "src/nested/style.fixture.css": violations["src/nested/style.css"],
     "src/nested/__tests__/helper.ts": violations["src/import.tsx"],
