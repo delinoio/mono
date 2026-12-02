@@ -164,6 +164,10 @@ type system struct {
 	closeOnce      sync.Once
 	cbKey          uintptr
 	terminateFn    func() error
+	// pauseFn and resumeFn replace the HCS pause and resume calls in tests,
+	// so they need no Hyper-V VM. They are nil in production.
+	pauseFn  func() error
+	resumeFn func() error
 }
 
 // Exit callbacks. windows.NewCallback never releases a callback, so one
@@ -296,11 +300,17 @@ func (s *system) start() error {
 }
 
 func (s *system) pause() error {
+	if s.pauseFn != nil {
+		return s.pauseFn()
+	}
 	_, err := s.call("HcsPauseComputeSystem", procHcsPauseComputeSystem, "")
 	return err
 }
 
 func (s *system) resume() error {
+	if s.resumeFn != nil {
+		return s.resumeFn()
+	}
 	_, err := s.call("HcsResumeComputeSystem", procHcsResumeComputeSystem, "")
 	return err
 }

@@ -5573,3 +5573,93 @@ func TestBusyUntilRestartCleanupConfirmsStop(t *testing.T) {
 		t.Fatal("busy after the restart cleanup confirmed the stop")
 	}
 }
+
+// TestPauseResumeEndedContextSkipsRuntime checks that a pause or resume whose
+// context ends while it waits for the sandbox command lock fails before the
+// runtime call and leaves the state and revision as they were.
+func TestPauseResumeEndedContextSkipsRuntime(t *testing.T) {
+	t.Parallel()
+	endings := []struct {
+		name string
+		end  func(t *testing.T) (context.Context, func())
+	}{
+		{"canceled", func(t *testing.T) (context.Context, func()) {
+			ctx, cancel := context.WithCancel(t.Context())
+			return ctx, cancel
+		}},
+		{"expired deadline", func(t *testing.T) (context.Context, func()) {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+			return ctx, func() { <-ctx.Done(); cancel() }
+		}},
+	}
+	for _, pause := range []bool{true, false} {
+		name := "resume"
+		if pause {
+			name = "pause"
+		}
+		for _, ending := range endings {
+			t.Run(name+"/"+ending.name, func(t *testing.T) {
+				t.Parallel()
+				e := newEnv(t)
+				id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+				run := func(ctx context.Context) (*ownsandv1.SandboxStateEntry, error) {
+					if pause {
+						return e.m.Pause(ctx, &ownsandv1.PauseSandboxCommand{SandboxId: id})
+					}
+					return e.m.Resume(ctx, &ownsandv1.ResumeSandboxCommand{SandboxId: id})
+				}
+				if !pause {
+					if _, err := e.m.Pause(t.Context(), &ownsandv1.PauseSandboxCommand{SandboxId: id}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				runtimeCalls := func() int {
+					e.rt.mu.Lock()
+					defer e.rt.mu.Unlock()
+					return e.rt.pauseCalls + e.rt.resumeCalls
+				}
+				before, callsBefore, updates := e.m.StateEntry(id), runtimeCalls(), e.out.count()
+
+				sb, ok := e.m.get(id)
+				if !ok {
+					t.Fatal("sandbox is unknown")
+				}
+				ctx, end := ending.end(t)
+				sb.cmdMu.Lock()
+				type result struct {
+					entry *ownsandv1.SandboxStateEntry
+					err   error
+				}
+				done := make(chan result, 1)
+				go func() {
+					entry, err := run(ctx)
+					done <- result{entry, err}
+				}()
+				end()
+				sb.cmdMu.Unlock()
+				got := <-done
+
+				var ce *CommandError
+				if got.entry != nil || !errors.As(got.err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_ABORTED {
+					t.Fatalf("command = %v, %v, want no entry and ABORTED", got.entry, got.err)
+				}
+				if n := runtimeCalls(); n != callsBefore {
+					t.Errorf("runtime calls = %d, want %d", n, callsBefore)
+				}
+				if after := e.m.StateEntry(id); !proto.Equal(after, before) || e.out.count() != updates {
+					t.Errorf("record = %v, want %v with no update", after, before)
+				}
+
+				// Control: the same command with an active context goes through.
+				entry, err := run(t.Context())
+				want := ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
+				if pause {
+					want = ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
+				}
+				if err != nil || entry.GetState() != want || runtimeCalls() != callsBefore+1 {
+					t.Fatalf("control = %v, %v after %d runtime calls, want state %v and one call", entry, err, runtimeCalls()-callsBefore, want)
+				}
+			})
+		}
+	}
+}

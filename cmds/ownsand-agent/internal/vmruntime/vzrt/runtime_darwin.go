@@ -66,6 +66,9 @@ type Runtime struct {
 	done   chan struct{}
 	mu     sync.Mutex
 	vms    map[string]*vm
+	// flushGuestFn replaces the guest sync before a pause in tests, so they
+	// need no guest. It is nil in production.
+	flushGuestFn func(ctx context.Context, v *vm) error
 }
 
 var _ vmruntime.Runtime = (*Runtime)(nil)
@@ -206,6 +209,24 @@ type vm struct {
 	// stopMu serializes cleanup with installation of the machine, its watcher,
 	// and the console pipes. It also protects consoleIn and consoleOut.
 	stopMu sync.Mutex
+	// ops replaces the Virtualization.framework pause, resume and state calls
+	// in tests, so they need no native VM. It is nil in production.
+	ops *machineOps
+}
+
+// machineOps are the native calls that move a VM between running and paused.
+type machineOps struct {
+	pause  func() error
+	resume func() error
+	state  func() vz.VirtualMachineState
+}
+
+// nativeOps returns the native calls for machine.
+func (v *vm) nativeOps(machine *vz.VirtualMachine) machineOps {
+	if v.ops != nil {
+		return *v.ops
+	}
+	return machineOps{pause: machine.Pause, resume: machine.Resume, state: machine.State}
 }
 
 func (v *vm) SandboxID() string                         { return v.id }
@@ -800,17 +821,32 @@ func waitState(ctx context.Context, state func() vz.VirtualMachineState, want vz
 // Pause flushes the guest page cache and then stops the vCPUs and keeps the
 // memory. The flush makes a later disk copy of the paused VM hold every
 // write completed before the pause.
+//
+// Pause starts no native call once ctx has ended: the check runs before the
+// flush and again after it, because the flush can return late (or fail) when
+// the command was canceled while it ran. A flush failure with a live ctx only
+// logs, so the pause still happens.
 func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	v, err := r.lookup(m.SandboxID())
 	if err != nil {
 		return err
 	}
 	r.flushForPause(ctx, v)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return r.pauseVM(ctx, v)
 }
 
 func (r *Runtime) flushForPause(ctx context.Context, v *vm) {
-	if err := guestsync.Sync(ctx, v.id, v.Dial); err != nil {
+	flush := func(ctx context.Context, v *vm) error { return guestsync.Sync(ctx, v.id, v.Dial) }
+	if r.flushGuestFn != nil {
+		flush = r.flushGuestFn
+	}
+	if err := flush(ctx, v); err != nil {
 		r.logger.Warn("guest sync before pause failed", "sandbox_id", v.id, "error", err)
 	}
 }
@@ -820,10 +856,11 @@ func (r *Runtime) pauseVM(ctx context.Context, v *vm) error {
 	if err != nil {
 		return err
 	}
-	if err := machine.Pause(); err != nil {
+	ops := v.nativeOps(machine)
+	if err := ops.pause(); err != nil {
 		return fmt.Errorf("vzrt: pause: %w", err)
 	}
-	if err := waitState(ctx, machine.State, vz.VirtualMachineStatePaused); err != nil {
+	if err := waitState(ctx, ops.state, vz.VirtualMachineStatePaused); err != nil {
 		return err
 	}
 	v.mu.Lock()
@@ -832,8 +869,11 @@ func (r *Runtime) pauseVM(ctx context.Context, v *vm) error {
 	return nil
 }
 
-// Resume continues the vCPUs.
+// Resume continues the vCPUs. It starts no native call once ctx has ended.
 func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	v, err := r.lookup(m.SandboxID())
 	if err != nil {
 		return err
@@ -842,10 +882,11 @@ func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 	if err != nil {
 		return err
 	}
-	if err := machine.Resume(); err != nil {
+	ops := v.nativeOps(machine)
+	if err := ops.resume(); err != nil {
 		return fmt.Errorf("vzrt: resume: %w", err)
 	}
-	if err := waitState(ctx, machine.State, vz.VirtualMachineStateRunning); err != nil {
+	if err := waitState(ctx, ops.state, vz.VirtualMachineStateRunning); err != nil {
 		return err
 	}
 	v.mu.Lock()
