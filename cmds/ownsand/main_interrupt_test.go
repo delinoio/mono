@@ -42,6 +42,17 @@ func TestMain(m *testing.M) {
 }
 
 func TestSecondInterruptEndsACommandThatIgnoresTheFirst(t *testing.T) {
+	runSecondInterruptTest(t, false)
+}
+
+// TestSecondInterruptAfterInheritedIgnore starts the fixture with SIGINT
+// ignored, as `nohup` or a shell trap does. The second interrupt must still end
+// the command, with exit status 130 because no default action applies.
+func TestSecondInterruptAfterInheritedIgnore(t *testing.T) {
+	runSecondInterruptTest(t, true)
+}
+
+func runSecondInterruptTest(t *testing.T, inheritedIgnore bool) {
 	const phaseTimeout = 30 * time.Second
 	const observationInterval = 200 * time.Millisecond
 
@@ -53,6 +64,10 @@ func TestSecondInterruptEndsACommandThatIgnoresTheFirst(t *testing.T) {
 	defer statusWriter.Close()
 
 	cmd := exec.Command(os.Args[0])
+	if inheritedIgnore {
+		// The shell ignores SIGINT and then execs the fixture, which inherits it.
+		cmd = exec.Command("sh", "-c", `trap "" INT; exec "$0"`, os.Args[0])
+	}
 	cmd.ExtraFiles = []*os.File{statusWriter}
 	cmd.Env = append(os.Environ(), envRunInterruptFixture+"=1")
 	stdin, err := cmd.StdinPipe()
@@ -112,6 +127,12 @@ func TestSecondInterruptEndsACommandThatIgnoresTheFirst(t *testing.T) {
 		var exitErr *exec.ExitError
 		if !errors.As(waitErr, &exitErr) {
 			t.Fatalf("the command ended without a signal: %v", waitErr)
+		}
+		if inheritedIgnore {
+			if code := exitErr.ExitCode(); code != exitInterrupted {
+				t.Fatalf("the command exited with %d, want %d", code, exitInterrupted)
+			}
+			return
 		}
 		status, ok := exitErr.Sys().(syscall.WaitStatus)
 		if !ok || !status.Signaled() || status.Signal() != syscall.SIGINT {
