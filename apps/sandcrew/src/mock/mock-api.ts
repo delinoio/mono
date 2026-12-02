@@ -139,6 +139,11 @@ export const MOCK_IDS = {
 export const MOCK_VAPID_PUBLIC_KEY =
   "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U";
 
+// A 120-character ASCII filename without a break opportunity, used to check
+// that tool diff captions wrap inside the card at narrow viewports.
+const LONG_DIFF_FILE_NAME = `${"a".repeat(116)}.txt`;
+const LONG_DIFF_LINE = `${"x".repeat(160)}`;
+
 const LONG_UPLOAD_TEST_PATH =
   "uploader/internal/integration/storage/retry/scenarios/concurrentmultipartuploadretrytiming_test.go";
 
@@ -879,6 +884,27 @@ export function createMockTransport(
             { path: "blank.txt", oldText: "hello\n", newText: "hello\n\n" },
             { path: "new.txt", newText: "hello\n" },
           ].map((value) => ({ content: { case: "diff", value } })),
+        },
+      },
+      {
+        case: "toolCall",
+        value: {
+          toolCallId: "tool-edit-long-diff-path",
+          title: "Edit long diff path",
+          kind: ToolKind.EDIT,
+          status: ToolCallStatus.COMPLETED,
+          content: [
+            {
+              content: {
+                case: "diff",
+                value: {
+                  path: LONG_DIFF_FILE_NAME,
+                  oldText: `${LONG_DIFF_LINE}\n`,
+                  newText: `${LONG_DIFF_LINE}y\n`,
+                },
+              },
+            },
+          ],
         },
       },
       {
