@@ -100,6 +100,80 @@ func assertOnlyTrusted(t *testing.T, path string, aces []aceInfo) {
 	}
 }
 
+// fullControlMask is the access mask of full control on a file or directory
+// (STANDARD_RIGHTS_REQUIRED | SYNCHRONIZE | 0x1FF). It is a literal on
+// purpose: the tests must not take the expectation from the production
+// constant that they verify.
+const fullControlMask windows.ACCESS_MASK = 0x001F01FF
+
+// fullControlMaskError returns an error that names the path, the principal
+// and both masks when an allow entry for SYSTEM or Administrators in aces
+// grants a mask other than want, or when either principal has no such entry.
+// Entries of other principals are not checked: they have no blanket mask
+// requirement, because an explicit entry that Open preserves may differ.
+func fullControlMaskError(path string, aces []aceInfo, system, admins *windows.SID, want windows.ACCESS_MASK) error {
+	var errs []error
+	for _, principal := range []struct {
+		name string
+		sid  *windows.SID
+	}{{"SYSTEM", system}, {"Administrators", admins}} {
+		count := 0
+		for _, a := range aces {
+			if a.aceType != windows.ACCESS_ALLOWED_ACE_TYPE || a.sid == nil || !a.sid.Equals(principal.sid) {
+				continue
+			}
+			count++
+			if a.mask != want {
+				errs = append(errs, fmt.Errorf("%s: %s has access mask %#x, want %#x", path, principal.name, uint32(a.mask), uint32(want)))
+			}
+		}
+		if count != 1 {
+			errs = append(errs, fmt.Errorf("%s: %d allow entries for %s, want 1", path, count, principal.name))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// assertFullControlMasks fails unless aces holds exactly one allow entry
+// each for SYSTEM and Administrators and both grant full control.
+func assertFullControlMasks(t *testing.T, path string, aces []aceInfo) {
+	t.Helper()
+	system := wellKnown(t, windows.WinLocalSystemSid)
+	admins := wellKnown(t, windows.WinBuiltinAdministratorsSid)
+	if err := fullControlMaskError(path, aces, system, admins, fullControlMask); err != nil {
+		t.Error(err)
+	}
+}
+
+// The mask assertion accepts a correct pair and rejects a wrong mask, a
+// missing principal and a duplicate entry, naming the path, the principal
+// and both masks.
+func TestFullControlMaskError(t *testing.T) {
+	system := wellKnown(t, windows.WinLocalSystemSid)
+	admins := wellKnown(t, windows.WinBuiltinAdministratorsSid)
+	allow := func(sid *windows.SID, mask windows.ACCESS_MASK) aceInfo {
+		return aceInfo{aceType: windows.ACCESS_ALLOWED_ACE_TYPE, sid: sid, mask: mask}
+	}
+	if err := fullControlMaskError(`C:\state`, []aceInfo{allow(system, 0x001F01FF), allow(admins, 0x001F01FF)}, system, admins, 0x001F01FF); err != nil {
+		t.Errorf("correct pair rejected: %v", err)
+	}
+	err := fullControlMaskError(`C:\state`, []aceInfo{allow(system, 0x001F01FF), allow(admins, 0x001200A9)}, system, admins, 0x001F01FF)
+	if err == nil {
+		t.Fatal("mismatched pair accepted")
+	}
+	for _, want := range []string{`C:\state`, "Administrators", "0x1200a9", "0x1f01ff"} {
+		if !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(want)) {
+			t.Errorf("error %q does not mention %q", err, want)
+		}
+	}
+	if fullControlMaskError(`C:\state`, []aceInfo{allow(system, 0x001F01FF)}, system, admins, 0x001F01FF) == nil {
+		t.Error("a missing Administrators entry was accepted")
+	}
+	if fullControlMaskError(`C:\state`, []aceInfo{allow(system, 0x001F01FF), allow(system, 0x001F01FF), allow(admins, 0x001F01FF)}, system, admins, 0x001F01FF) == nil {
+		t.Error("a duplicate SYSTEM entry was accepted")
+	}
+}
+
 // addExplicitACE adds an explicit allowed entry for sid to the DACL of path.
 func addExplicitACE(t *testing.T, path string, sid *windows.SID, mask windows.ACCESS_MASK, inherit uint32) {
 	t.Helper()
@@ -155,6 +229,7 @@ func TestOpenRestrictsStateDirACL(t *testing.T) {
 		t.Error("the DACL of the state directory inherits from its parent")
 	}
 	assertOnlyTrusted(t, dir, aces)
+	assertFullControlMasks(t, dir, aces)
 	if len(aces) != 2 {
 		t.Errorf("state directory has %d ACEs, want 2", len(aces))
 	}
