@@ -61,14 +61,16 @@ func runServiceConfigError(cfgErr error, explicitStateDir string, dispatch func(
 	return runUnderServiceManager(config.Config{StateDir: stateDir}, cfgErr, dispatch, reportStartupError, nil)
 }
 
+// configErrorStateDir resolves the directory of the startup diagnostic with
+// the rule of config.FromEnv: a value that is not blank is used as it is,
+// without trimming, so that the diagnostic lands in the directory that a valid
+// configuration would use.
 func configErrorStateDir(explicitStateDir string, lookup config.Lookup) string {
 	if strings.TrimSpace(explicitStateDir) != "" {
 		return explicitStateDir
 	}
-	if v, ok := lookup(config.EnvStateDir); ok {
-		if v = strings.TrimSpace(v); v != "" {
-			return v
-		}
+	if v, ok := lookup(config.EnvStateDir); ok && strings.TrimSpace(v) != "" {
+		return v
 	}
 	return config.DefaultStateDir()
 }

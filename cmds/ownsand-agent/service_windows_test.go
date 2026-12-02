@@ -262,7 +262,8 @@ func TestConfigErrorStateDir(t *testing.T) {
 		want     string
 	}{
 		{"explicit", `C:\Agent State`, map[string]string{config.EnvStateDir: `C:\Fallback State`}, `C:\Agent State`},
-		{"set", "", map[string]string{config.EnvStateDir: ` C:\agent-state `}, `C:\agent-state`},
+		{"set", "", map[string]string{config.EnvStateDir: ` C:\agent-state `}, ` C:\agent-state `},
+		{"relative with a leading space", "", map[string]string{config.EnvStateDir: ` rel\dir`}, ` rel\dir`},
 		{"blank", "", map[string]string{config.EnvStateDir: "  "}, config.DefaultStateDir()},
 		{"unset", "", nil, config.DefaultStateDir()},
 	} {
