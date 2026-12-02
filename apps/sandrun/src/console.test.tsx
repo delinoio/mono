@@ -5291,6 +5291,58 @@ describe("runner profiles", () => {
     expect(row.textContent).toContain("queue wait at most 300 ms");
   });
 
+  test("formats profile resource counts with the selected language", async () => {
+    const mock = createMockTransport();
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        const response = await mock.unary(method, ...args);
+        if (
+          method.name === RunnerProfileService.method.listRunnerProfiles.name
+        ) {
+          const message = response.message as ListRunnerProfilesResponse;
+          message.profiles = message.profiles.map((profile) =>
+            profile.runnerProfileId === MOCK_IDS.linuxProfile
+              ? {
+                  ...profile,
+                  warmCount: 1234,
+                  resources: {
+                    ...profile.resources!,
+                    vcpuCount: 1024,
+                    // Beyond Number.MAX_SAFE_INTEGER (9007199254740991).
+                    memoryMib: 9007199254740993n,
+                    diskGib: 4096n,
+                  },
+                }
+              : profile,
+          );
+        }
+        return response;
+      },
+    };
+    // loadInitialLanguage sets the document language. Later tests that type
+    // decimal values into number inputs expect the default one.
+    const documentLang = document.documentElement.lang;
+    const initial = await loadInitialLanguage(["de-DE"]);
+    try {
+      renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+        transport,
+        i18n: { initial, onState: () => {} },
+      });
+
+      const row = (
+        await screen.findByText("linux-build · GitHub-Job · Linux")
+      ).closest("li")!;
+      const summary = row.querySelector(".muted")!.textContent!;
+      expect(summary).toContain("1.024 vCPU");
+      expect(summary).toContain("9.007.199.254.740.993 MiB");
+      expect(summary).toContain("4.096 GiB");
+      expect(summary).toContain("1.234 vorgewärmt");
+    } finally {
+      document.documentElement.lang = documentLang;
+    }
+  });
+
   test("aborts a held runner profile continuation and restarts from the first page on refresh", async () => {
     const { transport, state } = completeListFixture(createMockTransport());
     const client = renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
@@ -5614,7 +5666,7 @@ describe("runner profiles", () => {
 
     const label = await screen.findByLabelText("runs-on label of linux-build");
     const row = within(label.closest("li")!);
-    expect(row.getByText(/2 vCPU · 4096 MiB · 32 GiB/)).toBeTruthy();
+    expect(row.getByText(/2 vCPU · 4,096 MiB · 32 GiB/)).toBeTruthy();
     await click(row.getByRole("button", { name: "Edit" }));
     const dialog = await screen.findByRole("dialog", {
       name: "Edit linux-build",

@@ -93,7 +93,13 @@ const PRIORITY_SUMMARY = {
 /** Route `profiles`: runner profiles; create, change and delete for `admin`. */
 export function ProfilesPage() {
   const i18n = useI18n();
-  const { t, rich } = i18n;
+  const { lang, t, rich } = i18n;
+  // The catalog interpolation does not format numbers, so pass strings that
+  // follow the selected language. Intl.NumberFormat formats bigint exactly.
+  const formatNumber = useMemo(
+    () => new Intl.NumberFormat(lang).format,
+    [lang],
+  );
   const { organizationId, role } = useOrg();
   const queryClient = useQueryClient();
   const admin = can(role, Permission.ManageRunnerProfiles);
@@ -216,16 +222,18 @@ export function ProfilesPage() {
                           ? t("profiles.item.template", { id: p.source.value })
                           : t("profiles.item.baseImage"),
                         t("profiles.item.vcpus", {
-                          count: p.resources?.vcpuCount ?? 0,
+                          count: formatNumber(p.resources?.vcpuCount ?? 0),
                         }),
                         t("profiles.item.memory", {
-                          mib: String(p.resources?.memoryMib ?? 0n),
+                          mib: formatNumber(p.resources?.memoryMib ?? 0n),
                         }),
                         t("profiles.item.disk", {
-                          gib: String(p.resources?.diskGib ?? 0n),
+                          gib: formatNumber(p.resources?.diskGib ?? 0n),
                         }),
                         t(PRIORITY_SUMMARY[p.priority]),
-                        t("profiles.item.warm", { count: p.warmCount }),
+                        t("profiles.item.warm", {
+                          count: formatNumber(p.warmCount),
+                        }),
                         t("profiles.item.maxQueueWait", {
                           duration: formatDuration(p.maxQueueWait, i18n),
                         }),
