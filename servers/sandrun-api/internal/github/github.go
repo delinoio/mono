@@ -55,11 +55,14 @@ type Timing struct {
 	// RegistrationGiveUp is how long cleanup retries GitHub registration
 	// removal for a DELETING or DELETED runner.
 	RegistrationGiveUp time.Duration
+	// LabelClaimTimeout bounds the removal of old registrations before a
+	// profile claims a GitHub label (30 seconds; zero selects the default).
+	LabelClaimTimeout time.Duration
 }
 
 // DefaultTiming returns the production intervals.
 func DefaultTiming() Timing {
-	return Timing{SurplusInterval: 5 * time.Second, RedeliveryInterval: 5 * time.Minute, RedeliveryWindow: 24 * time.Hour, PrepareTimeout: 15 * time.Minute, RegistrationGiveUp: 10 * time.Minute}
+	return Timing{SurplusInterval: 5 * time.Second, RedeliveryInterval: 5 * time.Minute, RedeliveryWindow: 24 * time.Hour, PrepareTimeout: 15 * time.Minute, RegistrationGiveUp: 10 * time.Minute, LabelClaimTimeout: 30 * time.Second}
 }
 
 // Options configures the layer.
