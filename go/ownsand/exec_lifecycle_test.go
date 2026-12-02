@@ -340,7 +340,7 @@ func TestSandboxPollReplyAdmission(t *testing.T) {
 			case got := <-done:
 				switch {
 				case tc.wantErr != nil:
-					if got.err != tc.wantErr || got.exec != nil || got.sandbox != nil || s.Info() != prior {
+					if got.err != tc.wantErr || got.exec != nil || got.sandbox != nil || !proto.Equal(s.Info(), prior) {
 						t.Fatalf("outcome = %+v, state = %v, want %v and original cache", got, s.Info().GetState(), tc.wantErr)
 					}
 				case tc.attach:

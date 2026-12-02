@@ -264,7 +264,7 @@ func TestExecRecoveryLookupIgnoresLateState(t *testing.T) {
 			if result != nil || !errors.Is(err, errRecoveryDeadline) || lookup.calls != 1 || cp.relayCount("Exec") != 2 {
 				t.Fatalf("Exec = (%+v, %v), GetSandbox calls = %d, Exec calls = %d", result, err, lookup.calls, cp.relayCount("Exec"))
 			}
-			if s.Info() != initialInfo {
+			if !proto.Equal(s.Info(), initialInfo) {
 				t.Fatalf("late reply updated sandbox info to %v", s.Info())
 			}
 		})

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/delinoio/mono/go/ownsand/validate"
@@ -197,7 +198,7 @@ func (s *Sandbox) accept(rpc string, sb *ownsandv1.Sandbox) (*ownsandv1.Sandbox,
 }
 
 func (c *Client) handle(org string, sb *ownsandv1.Sandbox) *Sandbox {
-	s := &Sandbox{c: c, org: org, id: sb.GetSandboxId(), info: sb}
+	s := &Sandbox{c: c, org: org, id: sb.GetSandboxId(), info: cloneSandbox(sb)}
 	s.dp = newDataPath(s)
 	return s
 }
@@ -221,19 +222,31 @@ func (s *Sandbox) ID() string { return s.id }
 // OrganizationID returns the organization of the sandbox.
 func (s *Sandbox) OrganizationID() string { return s.org }
 
-// Info returns the last sandbox record that the handle received.
+// Info returns a copy of the last sandbox record that the handle received.
+// The caller may change the copy; the handle's record stays as it was.
 func (s *Sandbox) Info() *ownsandv1.Sandbox {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.info
+	return cloneSandbox(s.info)
+}
+
+// cloneSandbox returns a deep copy of sb, or nil when sb is nil.
+func cloneSandbox(sb *ownsandv1.Sandbox) *ownsandv1.Sandbox {
+	if sb == nil {
+		return nil
+	}
+	return proto.Clone(sb).(*ownsandv1.Sandbox)
 }
 
 func (s *Sandbox) setInfo(sb *ownsandv1.Sandbox) *ownsandv1.Sandbox {
 	if sb == nil {
 		return nil
 	}
+	// The handle keeps its own copy, so the caller can change the returned
+	// record without changing what Info reports.
+	cached := cloneSandbox(sb)
 	s.mu.Lock()
-	s.info = sb
+	s.info = cached
 	s.mu.Unlock()
 	return sb
 }
