@@ -200,8 +200,20 @@ func (i *Installer) Install(ctx context.Context, vendor sandcrewv1.AgentVendor) 
 	if err != nil {
 		return Result{}, err
 	}
-	result.AdapterEntry = filepath.Join(pkgRoot, "node_modules", filepath.FromSlash(spec.Adapter.Name), filepath.FromSlash(spec.Adapter.Entry))
+	result.AdapterEntry = adapterEntryPath(pkgRoot, spec)
 	return result, nil
+}
+
+// adapterEntryPath returns the adapter entry script inside the local
+// installation directory pkgRoot.
+func adapterEntryPath(pkgRoot string, spec pins.Vendor) string {
+	return filepath.Join(pkgRoot, "node_modules", filepath.FromSlash(spec.Adapter.Name), filepath.FromSlash(spec.Adapter.Entry))
+}
+
+// isRegularFile reports whether path is a regular file, following symlinks.
+func isRegularFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // resolvedVersion returns the version of the package name that Node.js
@@ -355,8 +367,16 @@ func (i *Installer) installAdapter(ctx context.Context, spec pins.Vendor, nodePa
 	lockSum := sha256.Sum256(packageLock)
 	lockDigest := hex.EncodeToString(lockSum[:])
 	final := filepath.Join(i.AgentsDir, spec.PackageDir, spec.Adapter.Version)
+	entry := adapterEntryPath(final, spec)
 	if marker(final) == lockDigest {
-		return final, nil
+		// The marker alone does not prove that the installation is intact:
+		// the entry script can be deleted or replaced after npm ci. Reuse the
+		// cache only when the entry is still a regular file, so node never
+		// starts on a missing script.
+		if isRegularFile(entry) {
+			return final, nil
+		}
+		i.Logger.Info("cached adapter entry missing or invalid", "adapter", spec.Adapter.Name, "version", spec.Adapter.Version, "path", entry)
 	}
 	if err := fsutil.RemoveAll(final); err != nil {
 		return "", installFailed("remove stale %s: %w", final, err)
@@ -387,6 +407,11 @@ func (i *Installer) installAdapter(ctx context.Context, spec pins.Vendor, nodePa
 		}
 		out, err := i.Runner.Run(ctx, final, env, nodePath, npmCli, "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error")
 		if err == nil {
+			// A successful npm ci that leaves no entry script is a broken
+			// installation; do not mark it complete.
+			if !isRegularFile(entry) {
+				return "", installFailed("npm ci of %s %s left no regular adapter entry at %s", spec.Adapter.Name, spec.Adapter.Version, entry)
+			}
 			if err := writeMarker(final, lockDigest); err != nil {
 				return "", installFailed("mark %s: %w", final, err)
 			}

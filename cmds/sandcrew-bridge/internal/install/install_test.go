@@ -165,6 +165,8 @@ type fakeRunner struct {
 	npmRuns     [][]string
 	npmEnv      [][]string
 	versionRuns int
+	// skipEntry makes a successful npm run leave no adapter entry script.
+	skipEntry bool
 }
 
 func (r *fakeRunner) Run(_ context.Context, dir string, env []string, name string, args ...string) ([]byte, error) {
@@ -185,6 +187,9 @@ func (r *fakeRunner) Run(_ context.Context, dir string, env []string, name strin
 	}
 	if output != "" {
 		return []byte(output), errors.New("exit status 1")
+	}
+	if r.skipEntry {
+		return nil, nil
 	}
 	entry := filepath.Join(dir, "node_modules", filepath.FromSlash(adapterName), "dist", "index.js")
 	if err := os.MkdirAll(filepath.Dir(entry), 0o700); err != nil {
@@ -253,6 +258,93 @@ func TestInstallsRuntimeAndAdapter(t *testing.T) {
 	}
 	if leftovers, _ := filepath.Glob(filepath.Join(installer.AgentsDir, "node", ".*")); len(leftovers) != 0 {
 		t.Fatalf("temporary files remain: %v", leftovers)
+	}
+}
+
+func TestRepairsAdapterCacheWhenEntryIsInvalid(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name       string
+		prepare    func(t *testing.T, entry string)
+		npmOutputs []string
+		skipEntry  bool
+		wantRuns   int
+		wantErr    bool
+	}{
+		{name: "intact cache is reused", prepare: func(*testing.T, string) {}, wantRuns: 0},
+		{name: "missing entry is reinstalled", prepare: func(t *testing.T, entry string) {
+			if err := os.Remove(entry); err != nil {
+				t.Fatal(err)
+			}
+		}, wantRuns: 1},
+		{name: "entry directory is reinstalled", prepare: func(t *testing.T, entry string) {
+			if err := os.Remove(entry); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(entry, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, wantRuns: 1},
+		{name: "failing repair fails the install", prepare: func(t *testing.T, entry string) {
+			if err := os.Remove(entry); err != nil {
+				t.Fatal(err)
+			}
+		}, npmOutputs: []string{"offline fixture failure", "offline fixture failure", "offline fixture failure"}, wantRuns: Attempts, wantErr: true},
+		{name: "repair without an entry fails the install", prepare: func(t *testing.T, entry string) {
+			if err := os.Remove(entry); err != nil {
+				t.Fatal(err)
+			}
+		}, skipEntry: true, wantRuns: 1, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			archive := nodeTarGz(t, "node-linux")
+			srv := newServer(t, archive, 0)
+			runner := &fakeRunner{}
+			installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetLinuxAMD64, runner)
+			first, err := installer.Install(context.Background(), claude)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(runner.npmRuns) != 1 {
+				t.Fatalf("npm runs %d, want 1", len(runner.npmRuns))
+			}
+			tc.prepare(t, first.AdapterEntry)
+			runner.npmRuns = nil
+			runner.npmOutputs = tc.npmOutputs
+			runner.skipEntry = tc.skipEntry
+
+			result, err := installer.Install(context.Background(), claude)
+			if len(runner.npmRuns) != tc.wantRuns {
+				t.Fatalf("npm runs %d, want %d", len(runner.npmRuns), tc.wantRuns)
+			}
+			if tc.wantErr {
+				if kind := installKind(t, err); kind != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_INSTALL_FAILED {
+					t.Fatalf("install error kind = %s, want AGENT_INSTALL_FAILED", kind)
+				}
+				// A failed repair writes no marker, so the next start repairs again.
+				if got := marker(filepath.Join(installer.AgentsDir, "claude-code", "0.113.0")); got != "" {
+					t.Fatalf("marker %q after a failed repair", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.AdapterEntry != first.AdapterEntry || !isRegularFile(result.AdapterEntry) {
+				t.Fatalf("adapter entry %s is not a regular file", result.AdapterEntry)
+			}
+			if tc.wantRuns > 0 {
+				if run := runner.npmRuns[0]; run[2] != "ci" || !slices.Contains(run, "--ignore-scripts") {
+					t.Fatalf("npm command %v", run)
+				}
+			}
+			if srv.requests.Load() != 1 {
+				t.Fatalf("runtime downloads %d, want 1", srv.requests.Load())
+			}
+		})
 	}
 }
 

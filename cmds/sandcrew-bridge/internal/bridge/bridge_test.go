@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -384,12 +385,19 @@ func TestDefaultInstallerFiltersSubprocessEnvironment(t *testing.T) { //nolint:p
 	}
 	probe := filepath.Join(runtimeDir, "probe")
 	install := filepath.Join(runtimeDir, "install")
+	// A successful `npm ci` must leave the pinned adapter entry script; the
+	// installer rejects an installation without it. The fake runs in the
+	// installation directory with only the
+	// runtime directory on PATH, so the script uses an absolute mkdir.
+	pinnedVendor, _ := h.cfg.Pins.Vendor(sandcrewv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE)
+	adapterEntry := filepath.ToSlash(filepath.Join("node_modules", filepath.FromSlash(pinnedVendor.Adapter.Name), filepath.FromSlash(pinnedVendor.Adapter.Entry)))
 	script := `#!/bin/sh
 if [ "$1" = --version ]; then
   printf '%s\n' '` + h.cfg.Pins.Runtimes[pins.RuntimeNode].ReportedVersion + `'
   report=$FIXTURE_DIR/probe
 elif [ "$2" = ci ]; then
   report=$FIXTURE_DIR/install
+  /bin/mkdir -p '` + path.Dir(adapterEntry) + `' && : > '` + adapterEntry + `'
 else
   exit 1
 fi
