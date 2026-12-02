@@ -622,7 +622,6 @@ func (fw *FileWrite) send(ctx context.Context, offset int64, data []byte, finish
 	if err != nil {
 		return nil, err
 	}
-	fw.first = false
 	if res.GetOffset() != offset || res.GetLength() != int64(len(data)) {
 		return nil, fw.op.dpErr(fmt.Errorf("ownsand: write result for offset %d length %d, sent offset %d length %d", res.GetOffset(), res.GetLength(), offset, len(data)))
 	}
@@ -631,6 +630,9 @@ func (fw *FileWrite) send(ctx context.Context, offset int64, data []byte, finish
 			return nil, err
 		}
 	}
+	// Only a validated acknowledgement proves the guest has the path and the
+	// salt; a rejected first reply keeps them for an explicit retry.
+	fw.first = false
 	return res, nil
 }
 

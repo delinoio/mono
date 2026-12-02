@@ -2656,3 +2656,50 @@ func TestFileWriteQueuedCalls(t *testing.T) {
 		})
 	}
 }
+
+func TestFileWriteKeepsFirstFieldsAfterRejectedAck(t *testing.T) {
+	t.Parallel()
+	for _, tr := range []Transport{TransportPeerToPeer, TransportRelay} {
+		t.Run(tr.String(), func(t *testing.T) {
+			cp := newFakeCP(t)
+			// Only the first acknowledgement carries a wrong range.
+			cp.agent.mutateWriteReply = func(attempt int, res *ownsandv1.WriteFileResponse) {
+				if attempt == 1 {
+					res.Length++
+				}
+			}
+			s := cp.handle(t, cp.client(t, tr))
+			fw, err := s.OpenFileWrite(FileWriteParams{WriteID: mustID(t), Path: "/retry"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			if _, err := fw.WriteChunk(ctx, 0, []byte("ab")); err == nil || !strings.Contains(err.Error(), "write result for offset") {
+				t.Fatalf("first WriteChunk error = %v, want a range error", err)
+			}
+			if _, err := fw.WriteChunk(ctx, 0, []byte("ab")); err != nil {
+				t.Fatalf("retried WriteChunk: %v", err)
+			}
+			if _, err := fw.Finish(ctx, 2, []byte("cd"), 4, 0); err != nil {
+				t.Fatalf("Finish: %v", err)
+			}
+			reqs := cp.agent.writeRequests()
+			if len(reqs) != 3 {
+				t.Fatalf("got %d write requests, want 3", len(reqs))
+			}
+			for i, r := range reqs {
+				hasFields := r.GetPath() != "" && len(r.GetBindingSalt()) > 0
+				onlyAbsent := r.GetPath() == "" && len(r.GetBindingSalt()) == 0
+				if i < 2 && (!hasFields || r.GetPath() != "/retry") {
+					t.Fatalf("request %d lacks the path and the salt", i)
+				}
+				if i == 2 && !onlyAbsent {
+					t.Fatalf("request %d after a valid acknowledgement carries the first-write fields", i)
+				}
+			}
+			if !bytes.Equal(reqs[0].GetBindingSalt(), reqs[1].GetBindingSalt()) {
+				t.Fatal("the retry changed the binding salt")
+			}
+		})
+	}
+}
