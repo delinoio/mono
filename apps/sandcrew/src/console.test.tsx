@@ -31,6 +31,7 @@ import {
   OrganizationService,
   UpdateOrganizationSettingsResponseSchema,
   type GetOrganizationSettingsResponse,
+  type Organization,
 } from "@delino/sandcrew-protos/v1/organization_pb";
 import {
   GetAgentOptionsResponseSchema,
@@ -199,6 +200,26 @@ beforeEach(() => {
   window.localStorage.clear();
 });
 
+/** A ListOrganizations response with the given rows and continuation token. */
+function organizationsPage(
+  method: { parent: unknown },
+  organizations: Organization[],
+  nextPageToken: string,
+) {
+  return {
+    method,
+    header: new Headers(),
+    trailer: new Headers(),
+    stream: false,
+    service: method.parent,
+    message: {
+      $typeName: "delino.sandcrew.v1.ListOrganizationsResponse",
+      organizations,
+      nextPageToken,
+    },
+  } as never;
+}
+
 describe("sign-in", () => {
   test("asks a signed-out user to sign in", async () => {
     renderConsole("/", { signedIn: false });
@@ -250,6 +271,64 @@ describe("organization picker", () => {
     expect(
       screen.getByRole("link", { name: "Open the SandRun console" }),
     ).toBeTruthy();
+  });
+
+  test("shows an error instead of a partial list when a continuation token repeats", async () => {
+    const mock = createMockTransport();
+    const acme = create(OrganizationSchema, {
+      organizationId: ACME,
+      name: "Acme Robotics",
+      callerRole: Role.MEMBER,
+    });
+    let reads = 0;
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        if (method.name === "ListOrganizations") {
+          reads++;
+          return organizationsPage(method, [acme], "again");
+        }
+        return mock.unary(method, ...args);
+      },
+    };
+    renderConsole("/", { transport });
+    expect(
+      await screen.findByRole("button", { name: "Try again" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Organizations" })).toBeNull();
+    expect(screen.queryByText("Acme Robotics")).toBeNull();
+    expect(reads).toBe(2);
+  });
+
+  test("completes a list that follows distinct continuation tokens", async () => {
+    const mock = createMockTransport();
+    const rows = ["Alpha", "Beta", "Gamma"].map((name, i) =>
+      create(OrganizationSchema, {
+        organizationId: `0194c000-0000-7000-8000-00000000010${i}`,
+        name,
+        callerRole: Role.MEMBER,
+      }),
+    );
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...rest) {
+        if (method.name === "ListOrganizations") {
+          const input = rest[3] as { pageToken?: string };
+          const index = input.pageToken ? Number(input.pageToken) : 0;
+          return organizationsPage(
+            method,
+            [rows[index]!],
+            index + 1 < rows.length ? String(index + 1) : "",
+          );
+        }
+        return mock.unary(method, ...rest);
+      },
+    };
+    renderConsole("/", { transport });
+    const list = await screen.findByRole("list", { name: "Organizations" });
+    for (const name of ["Alpha", "Beta", "Gamma"]) {
+      expect(within(list).getByText(name)).toBeTruthy();
+    }
   });
 
   test("shows an error with a retry", async () => {
@@ -383,6 +462,36 @@ describe("organization route with a cached membership list", () => {
       await screen.findByRole("navigation", { name: "Organization" }),
     ).toBeTruthy();
     expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions`);
+  });
+
+  test("keeps the route and the selection when the list never completes", async () => {
+    writeSelectedOrganization(MISSING);
+    const { transport, queryClient, reads } = seededCache(
+      async (_read, count) => {
+        const mock = createMockTransport();
+        const response = await mock.unary(
+          OrganizationService.method.listOrganizations,
+          undefined,
+          undefined,
+          undefined,
+          {},
+        );
+        return organizationsPage(
+          OrganizationService.method.listOrganizations,
+          (response.message as { organizations: Organization[] }).organizations,
+          count > 0 ? "again" : "",
+        );
+      },
+    );
+    renderConsole(`/orgs/${MISSING}/sessions`, { transport, queryClient });
+    expect(
+      await screen.findByRole("button", { name: "Try again" }),
+    ).toBeTruthy();
+    await settle(60);
+    expect(reads()).toBe(2);
+    expect(window.location.pathname).toBe(`/orgs/${MISSING}/sessions`);
+    expect(screen.queryByText(lossNotice)).toBeNull();
+    expect(storedText()).toContain(MISSING);
   });
 });
 
