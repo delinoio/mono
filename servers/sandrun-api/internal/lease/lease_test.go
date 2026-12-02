@@ -1034,8 +1034,10 @@ func TestLeaseReleaseWaitsForRenewalInFlight(t *testing.T) {
 		renewEvery: 20 * time.Millisecond, poll: 5 * time.Millisecond}
 	b := &Lease{DB: database, InstanceID: "b", Logger: logger}
 	draining := make(chan struct{})
+	releaseWrite := sync.OnceFunc(func() { close(draining) })
 	written := make(chan error, 1)
 	var calls atomic.Int32
+	var renewalCancelled atomic.Bool
 	a.renew = func(ctx context.Context) (bool, error) {
 		switch calls.Add(1) {
 		case 1:
@@ -1045,10 +1047,10 @@ func TestLeaseReleaseWaitsForRenewalInFlight(t *testing.T) {
 			return false, errors.New("a renewal started after the drain")
 		}
 		// The second call is in flight when the drain starts. The server
-		// runs it a little later, whether or not the client still waits.
+		// holds the write until the test releases it, whether or not the
+		// client still waits.
 		go func() {
 			<-draining
-			time.Sleep(50 * time.Millisecond)
 			_, err := a.TryAcquire(context.Background())
 			written <- err
 		}()
@@ -1057,20 +1059,33 @@ func TestLeaseReleaseWaitsForRenewalInFlight(t *testing.T) {
 			written <- err
 			return err == nil, err
 		case <-ctx.Done():
+			renewalCancelled.Store(true)
 			return false, ctx.Err()
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); a.Run(ctx) }()
-	t.Cleanup(func() { cancel(); <-done })
+	t.Cleanup(func() { releaseWrite(); cancel(); <-done })
 	if err := a.Wait(ctx); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "the renewal in flight", func() bool { return calls.Load() >= 2 })
-	close(draining)
+	// Start the shutdown while the server write is still gated, so that the
+	// drain must decide what to do with a renewal call that has not finished.
 	cancel()
-	<-done
+	// Give the drain time to act on the call in flight. A drain that cancels
+	// the call or returns without it ends Run or the call context here.
+	select {
+	case <-done:
+		t.Fatal("Run returned before the renewal in flight finished")
+	case <-time.After(200 * time.Millisecond):
+	}
+	if renewalCancelled.Load() {
+		t.Fatal("the drain cancelled the renewal call in flight")
+	}
+	releaseWrite()
+	awaitLeaseEvent(t, done, "lease release after the renewal finished")
 	// Wait for the server write, so that a write after the deletion is seen.
 	if err := <-written; err != nil {
 		t.Fatalf("server write of the renewal: %v", err)
