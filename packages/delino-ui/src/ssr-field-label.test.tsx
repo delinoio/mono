@@ -23,6 +23,7 @@ describe.each(FIELD_CASES)(
     test.each([
       ["a caller ID", "example-control"],
       ["a generated ID", undefined],
+      ["an empty caller ID", ""],
     ])(
       "associates the default control with %s before and after hydration",
       async (_case, id) => {
@@ -38,7 +39,7 @@ describe.each(FIELD_CASES)(
         const label = container.querySelector("label");
         expect(control.id).toBeTruthy();
         expect(label?.control).toBe(control);
-        if (id !== undefined) {
+        if (id) {
           expect(control.id).toBe(id);
         }
 

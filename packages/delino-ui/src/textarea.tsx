@@ -36,6 +36,7 @@ export function Textarea({
   error,
   className,
   disabled,
+  id,
   ...props
 }: TextareaProps) {
   const { autoFocus, marker } = useFieldAutoFocus(props.autoFocus, disabled);
@@ -55,7 +56,7 @@ export function Textarea({
     >
       <FieldLabel
         className="dui-text-field-label"
-        render={renderFieldLabel(props.id, props.render != null)}
+        render={renderFieldLabel(id, props.render != null)}
       >
         {label}
       </FieldLabel>
@@ -64,6 +65,7 @@ export function Textarea({
         disabled={disabled}
         data-autofocus={marker}
         {...props}
+        id={id || undefined}
         autoFocus={autoFocus}
       />
       {/* Workaround: the UI SDK Field predicts the description id in
