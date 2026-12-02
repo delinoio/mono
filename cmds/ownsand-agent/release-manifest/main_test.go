@@ -492,3 +492,115 @@ func TestUsageErrors(t *testing.T) {
 		}
 	}
 }
+
+type failingTempFile struct {
+	tempFile
+	writeErr error
+}
+
+func (f failingTempFile) Write(b []byte) (int, error) {
+	if f.writeErr != nil {
+		// Write part of the data first, as a full disk does.
+		f.tempFile.Write(b[:len(b)/2])
+		return len(b) / 2, f.writeErr
+	}
+	return f.tempFile.Write(b)
+}
+
+func TestWriteFileAtomicKeepsExistingBytesOnFailure(t *testing.T) {
+	errInjected := errors.New("injected failure")
+	cases := map[string]func(*fileOps){
+		"write": func(o *fileOps) {
+			o.createTemp = func(dir, pattern string) (tempFile, error) {
+				f, err := os.CreateTemp(dir, pattern)
+				return failingTempFile{tempFile: f, writeErr: errInjected}, err
+			}
+		},
+		"create": func(o *fileOps) {
+			o.createTemp = func(string, string) (tempFile, error) { return nil, errInjected }
+		},
+		"chmod":  func(o *fileOps) { o.chmod = func(string, os.FileMode) error { return errInjected } },
+		"rename": func(o *fileOps) { o.rename = func(string, string) error { return errInjected } },
+	}
+	for name, inject := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "out.json")
+			if err := os.WriteFile(path, []byte("old bytes"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			ops := osFileOps
+			inject(&ops)
+			if err := writeFileAtomic(path, []byte("new bytes that are longer"), 0o644, ops); !errors.Is(err, errInjected) {
+				t.Fatalf("error %v, want the injected failure", err)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil || string(got) != "old bytes" {
+				t.Fatalf("output %q (%v), want the old bytes", got, err)
+			}
+			entries, _ := os.ReadDir(dir)
+			if len(entries) != 1 {
+				t.Fatalf("directory holds %d entries, want only the output (temporary file left behind)", len(entries))
+			}
+		})
+	}
+}
+
+func TestWriteFileAtomicCreatesAndReplaces(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "out")
+	for _, content := range []string{"first", "second, replaced"} {
+		if err := writeFileAtomic(path, []byte(content), 0o644, osFileOps); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != content {
+			t.Fatalf("output %q (%v), want %q", got, err, content)
+		}
+		if runtime.GOOS != "windows" {
+			if info, _ := os.Stat(path); info.Mode().Perm() != 0o644 {
+				t.Fatalf("mode %v, want 0644", info.Mode().Perm())
+			}
+		}
+	}
+}
+
+// The commands keep an existing manifest and signature when the replacement
+// fails: the output directory is read-only, so no temporary file can be made.
+func TestCommandsKeepExistingOutputsOnWriteFailure(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a read-only directory that the user cannot write")
+	}
+	f := newFixture(t)
+	art := f.artifacts(t, "a", "one", PlatformLinuxAmd64)
+	manifest := filepath.Join(f.dir, "m.json")
+	if err := f.addRelease(t, "", "0.1.0", art, manifest, "linux-amd64"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.run(t, "sign", "--manifest", manifest, "--out", manifest+".sig"); err != nil {
+		t.Fatal(err)
+	}
+	art2 := f.artifacts(t, "b", "two", PlatformLinuxAmd64)
+	outDir := filepath.Join(f.dir, "locked")
+	if err := os.Mkdir(outDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(outDir, "m.json")
+	f.writeSignedCurrent(t, out, []byte("old manifest"))
+	oldSig, _ := os.ReadFile(out + ".sig")
+	if err := os.Chmod(outDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(outDir, 0o755) })
+	if err := f.addRelease(t, manifest, "0.2.0", art2, out, "linux-amd64"); err == nil {
+		t.Fatal("add-release succeeded in a read-only directory")
+	}
+	if err := f.run(t, "sign", "--manifest", manifest, "--out", out+".sig"); err == nil {
+		t.Fatal("sign succeeded in a read-only directory")
+	}
+	if got, _ := os.ReadFile(out); string(got) != "old manifest" {
+		t.Fatalf("manifest %q, want the old bytes", got)
+	}
+	if got, _ := os.ReadFile(out + ".sig"); string(got) != string(oldSig) {
+		t.Fatalf("signature changed to %q", got)
+	}
+}
