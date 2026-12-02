@@ -1019,6 +1019,170 @@ test(
   },
 );
 
+const macosArgs = (command) => [
+  command,
+  "--config",
+  embedCef,
+  "--bundles",
+  "app",
+];
+
+function stockCliPath(root) {
+  return join(root, "node_modules", "@tauri-apps", "cli", "tauri.js");
+}
+
+test(
+  "cleans macOS notice staging after the stock CLI exits or cannot start",
+  unixOnly,
+  (t) => {
+    const { root, staging, invoke } = fixture(t, "darwin");
+    writeFileSync(
+      stockCliPath(root),
+      `const { existsSync } = require("node:fs");
+if (!existsSync(process.env.DELIDEV_CEF_NOTICE_DIR)) process.exit(99);
+process.exitCode = Number(process.env.FIXTURE_STATUS);
+`,
+    );
+    for (const code of [0, 2]) {
+      const result = invoke(macosArgs("build"), {
+        FIXTURE_STATUS: String(code),
+      });
+      assert.equal(result.status, code, result.stderr);
+      assert.deepEqual(readdirSync(staging), []);
+    }
+
+    // A CLI that cannot be started still leaves no staging behind.
+    rmSync(stockCliPath(root));
+    const result = invoke(macosArgs("bundle"), { FIXTURE_STATUS: "0" });
+    assert.equal(result.status, 1);
+    assert.deepEqual(readdirSync(staging), []);
+  },
+);
+
+for (const [command, signal, status] of [
+  ["build", "SIGTERM", 143],
+  ["bundle", "SIGTERM", 143],
+  ["bundle", "SIGINT", 130],
+]) {
+  test(
+    `waits for the macOS stock CLI ${command} to handle ${signal} before removing notices`,
+    { ...unixOnly, timeout: 5000 },
+    async (t) => {
+      const { root, staging, start } = fixture(t, "darwin");
+      writeFileSync(
+        stockCliPath(root),
+        `const { existsSync } = require("node:fs");
+const noticeDir = process.env.DELIDEV_CEF_NOTICE_DIR;
+let deliveries = 0;
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.on(signal, () => {
+    deliveries++;
+    console.log(JSON.stringify({ signal, staged: existsSync(noticeDir) }));
+  });
+}
+process.stdin.resume();
+process.stdin.on("end", () => console.log(JSON.stringify({ deliveries })));
+console.log(JSON.stringify({ noticeDir, cliPid: process.pid }));
+`,
+      );
+      const wrapper = start(macosArgs(command));
+      const exited = once(wrapper, "exit");
+      const closed = once(wrapper, "close");
+      let completed = false;
+      let cliPid;
+      t.after(async () => {
+        wrapper.stdin.destroy();
+        if (!completed) killFixtureGroups(cliPid, wrapper.pid);
+        await closed;
+      });
+
+      const lines = createInterface({ input: wrapper.stdout })[
+        Symbol.asyncIterator
+      ]();
+      const ready = JSON.parse((await lines.next()).value);
+      cliPid = ready.cliPid;
+      const { noticeDir } = ready;
+      assert.ok(existsSync(noticeDir));
+      // A terminal Ctrl-C goes to the entire foreground process group.
+      process.kill(signal === "SIGINT" ? -wrapper.pid : wrapper.pid, signal);
+      const shutdown = await Promise.race([
+        lines.next(),
+        exited.then(([code, endingSignal]) => {
+          throw new Error(`Wrapper exited early: ${code ?? endingSignal}`);
+        }),
+      ]);
+      assert.deepEqual(JSON.parse(shutdown.value), { signal, staged: true });
+      assert.equal(wrapper.exitCode, null);
+      assert.ok(existsSync(noticeDir));
+      wrapper.stdin.end();
+      assert.deepEqual(JSON.parse((await lines.next()).value), {
+        deliveries: 1,
+      });
+      assert.deepEqual(await closed, [status, null]);
+      assert.deepEqual(readdirSync(staging), []);
+      completed = true;
+    },
+  );
+}
+
+test(
+  "stops active macOS hook processes before removing notices on SIGTERM",
+  { ...unixOnly, timeout: 10000 },
+  async (t) => {
+    const { root, staging, start } = fixture(t, "darwin");
+    const hookExit = join(root, "hook-exit");
+    // The hook ignores SIGTERM until the staging directory check is recorded,
+    // then ends. It reads the staging directory after the CLI itself is gone.
+    writeFileSync(
+      join(root, "hook.mjs"),
+      `import { existsSync, writeFileSync } from "node:fs";
+const hold = setInterval(() => {}, 1000);
+process.on("SIGTERM", () => {
+  setTimeout(() => {
+    writeFileSync(${JSON.stringify(hookExit)}, String(existsSync(process.env.DELIDEV_CEF_NOTICE_DIR)));
+    clearInterval(hold);
+  }, 200);
+});
+console.log(process.pid);`,
+    );
+    writeFileSync(
+      stockCliPath(root),
+      `const { spawn } = require("node:child_process");
+console.log(JSON.stringify({ cliPid: process.pid }));
+const hook = spawn(process.execPath, [${JSON.stringify(join(root, "hook.mjs"))}], {
+  stdio: ["ignore", "pipe", "inherit"],
+});
+hook.stdout.once("data", () => {
+  console.log(JSON.stringify({ hookPid: hook.pid }));
+});
+// Exit on SIGTERM at once, leaving the hook behind in the group.
+process.on("SIGTERM", () => process.exit(0));
+setInterval(() => {}, 1000);
+`,
+    );
+    const wrapper = start(macosArgs("bundle"));
+    const closed = once(wrapper, "close");
+    const tracked = [];
+    let completed = false;
+    t.after(async () => {
+      if (!completed) await reapFixture(wrapper, closed, tracked);
+    });
+    const lines = createInterface({ input: wrapper.stdout })[
+      Symbol.asyncIterator
+    ]();
+    const { cliPid } = await nextLine(lines, READINESS_TIMEOUT_MS, "cliPid");
+    tracked.push(cliPid);
+    const { hookPid } = await nextLine(lines, READINESS_TIMEOUT_MS, "hookPid");
+    tracked.push(hookPid);
+    wrapper.kill("SIGTERM");
+    assert.deepEqual(await closed, [143, null]);
+    assert.equal(readFileSync(hookExit, "utf8"), "true");
+    assert.equal(isAlive(hookPid), false);
+    assert.deepEqual(readdirSync(staging), []);
+    completed = true;
+  },
+);
+
 // Install the real Linux CLI builder with offline crates and stub Rust tools.
 // The fixture crates carry the pinned patch targets. Their checksums replace
 // the published ones, so the builder runs unchanged without the network.
