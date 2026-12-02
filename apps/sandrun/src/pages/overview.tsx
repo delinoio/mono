@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createClient } from "@connectrpc/connect";
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
 import { BadgeVariant } from "delino-ui/badge";
 import {
@@ -12,8 +12,10 @@ import {
   type DeviceCapacity,
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useReducer, useState } from "react";
 import { watchQueue } from "sandrun-sdk";
+import { invalidateServices } from "../api.ts";
 import { SetupGuide } from "../components/setup.tsx";
 import {
   RunnerProfileNotice,
@@ -276,6 +278,19 @@ function DeviceCapacityTable({
 }) {
   const { t } = useI18n();
   const capacity = useQuery(WorkService.method.getCapacity, { organizationId });
+  const queryClient = useQueryClient();
+  const rejected =
+    capacity.error instanceof ConnectError &&
+    capacity.error.code === Code.FailedPrecondition;
+  // `GetCapacity` fails with `failed_precondition` when OwnSand rejects the
+  // API key, and the service then persists the link as invalid. Re-read the
+  // link so the Overview swaps this table for the key replacement guidance
+  // instead of offering a retry that cannot succeed. Other failures leave the
+  // link untouched, so they keep their retry.
+  useEffect(() => {
+    if (!rejected) return;
+    void invalidateServices(queryClient, OwnSandLinkService);
+  }, [rejected, capacity.errorUpdatedAt, queryClient]);
   return (
     <QueryBoundary query={capacity} loading={t("overview.devices.loading")}>
       {(data) =>
