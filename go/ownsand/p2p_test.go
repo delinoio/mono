@@ -474,8 +474,21 @@ func TestWriteAttemptDeadlineIncludesPeerReplyWait(t *testing.T) {
 	if err != nil || sess == nil {
 		t.Fatalf("route: %v, %v", sess, err)
 	}
-	const budget = time.Second
-	s.c.timing.writeAttemptDeadline = budget
+	// The attempt deadline is a manual expiry: the test ends the attempt
+	// after it observed both phases, so no timer races with the observation.
+	var (
+		mu       sync.Mutex
+		attempts []context.Context
+		expire   context.CancelCauseFunc
+	)
+	s.c.timing.attemptContext = func(parent context.Context) (context.Context, context.CancelFunc) {
+		actx, cancelCause := context.WithCancelCause(parent)
+		mu.Lock()
+		defer mu.Unlock()
+		attempts = append(attempts, actx)
+		expire = cancelCause
+		return actx, func() { cancelCause(context.Canceled) }
+	}
 	sess.sendTurn <- struct{}{}
 	release := sync.OnceFunc(sess.releaseSendTurn)
 	defer release()
@@ -488,23 +501,60 @@ func TestWriteAttemptDeadlineIncludesPeerReplyWait(t *testing.T) {
 		done <- err
 	}()
 	workerDone := requireReady(t, ctx, "the write waiting for the send turn", func() bool { return streamCount(sess) == 1 }, done)
-	time.Sleep(budget / 2)
-	releasedAt := time.Now()
 	release()
 	select {
 	case kind := <-cp.agentHits:
 		if kind != "write" {
 			t.Fatalf("agent received %q, want write", kind)
 		}
+	case err := <-workerDone:
+		t.Fatalf("the attempt ended before the agent received the write: %v", err)
 	case <-ctx.Done():
 		t.Fatalf("the agent did not receive the write: %v", ctx.Err())
 	}
+	// Both phases are observed: the send was admitted and the reply is held.
+	mu.Lock()
+	n, attempt, expireAttempt := len(attempts), attempts[0], expire
+	mu.Unlock()
+	if n != 1 {
+		t.Fatalf("%d attempt contexts for the send and the reply wait, want one shared by both", n)
+	}
+	if err := attempt.Err(); err != nil {
+		t.Fatalf("the attempt context ended before the reply wait: %v", err)
+	}
+	select {
+	case err := <-workerDone:
+		t.Fatalf("the attempt returned %v while the reply was held", err)
+	default:
+	}
+	expireAttempt(errAttemptDeadline)
 	if err := requireWorker(t, ctx, "with the reply still held", workerDone); !errors.Is(err, errAttemptDeadline) {
 		t.Fatalf("attempt: got %v, want errAttemptDeadline", err)
 	}
-	if elapsed := time.Since(releasedAt); elapsed >= budget {
-		t.Fatalf("the reply wait used %s after the send was released, want less than a full attempt budget of %s", elapsed, budget)
-	}
+}
+
+// TestWriteAttemptWorkerEarlyReturnIsReportedPromptly checks that the
+// fixture waits fail at once, not at the outer timeout, when the worker
+// returns before a phase is reached.
+func TestWriteAttemptWorkerEarlyReturnIsReportedPromptly(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+		defer cancel()
+		done := make(chan error, 1)
+		done <- errAttemptDeadline
+		start := time.Now()
+		if _, err := awaitReady(ctx, "the write waiting for the send turn", func() bool { return false }, done); err == nil || ctx.Err() != nil {
+			t.Fatalf("awaitReady: got %v with context error %v, want a worker-exit error", err, ctx.Err())
+		}
+		done <- errAttemptDeadline
+		if got, err := awaitWorker(ctx, "with the reply still held", done); err != nil || !errors.Is(got, errAttemptDeadline) {
+			t.Fatalf("awaitWorker: got %v, %v", got, err)
+		}
+		if elapsed := time.Since(start); elapsed >= readyPoll {
+			t.Fatalf("the early return took %s of fake time, want no wait", elapsed)
+		}
+	})
 }
 
 func TestWriteChunkCallerCancellationWhileWaitingToSend(t *testing.T) {

@@ -36,6 +36,11 @@ type timing struct {
 	grantIdle time.Duration
 	// writeAttemptDeadline is the SDK-side deadline of one WriteFile attempt.
 	writeAttemptDeadline time.Duration
+	// attemptContext is a test seam for the context of one WriteFile attempt.
+	// It is nil in production, which bounds the attempt with
+	// writeAttemptDeadline and errAttemptDeadline as its cause. A test sets
+	// it to end the attempt at a chosen moment instead of by wall-clock time.
+	attemptContext func(parent context.Context) (context.Context, context.CancelFunc)
 	// backoffMin and backoffMax bound the retry back-off.
 	backoffMin time.Duration
 	backoffMax time.Duration
@@ -69,6 +74,16 @@ func defaultTiming() timing {
 		createRetryWindow:    60 * time.Second,
 		callerDeadlineSkew:   250 * time.Millisecond,
 	}
+}
+
+// writeAttemptContext returns the context of one WriteFile attempt: the
+// attemptContext seam when a test installed it, otherwise the parent bounded
+// by writeAttemptDeadline with errAttemptDeadline as its cause.
+func (t timing) writeAttemptContext(parent context.Context) (context.Context, context.CancelFunc) {
+	if t.attemptContext != nil {
+		return t.attemptContext(parent)
+	}
+	return context.WithTimeoutCause(parent, t.writeAttemptDeadline, errAttemptDeadline)
 }
 
 // recovery is the 60-second relay recovery window of one operation. A

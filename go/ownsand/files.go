@@ -778,7 +778,7 @@ func (op *writeOp) send(ctx context.Context, req *ownsandv1.WriteFileRequest) (*
 }
 
 func (op *writeOp) p2pAttempt(ctx context.Context, sess *p2pSession, req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteFileResponse, error) {
-	actx, cancel := context.WithTimeoutCause(ctx, op.s.c.timing.writeAttemptDeadline, errAttemptDeadline)
+	actx, cancel := op.s.c.timing.writeAttemptContext(ctx)
 	defer cancel()
 	attemptErr := func(err error) error {
 		if callerErr := ctx.Err(); callerErr != nil {
@@ -825,7 +825,7 @@ func (op *writeOp) relayAttempt(ctx context.Context, req *ownsandv1.WriteFileReq
 		return nil, true, rec.deadlineErr()
 	}
 	defer op.grant.streamEnded()
-	actx, cancel := context.WithTimeoutCause(ctx, t.writeAttemptDeadline, errAttemptDeadline)
+	actx, cancel := t.writeAttemptContext(ctx)
 	defer cancel()
 	res, err := c.relayFor(op.grant).WriteFile(actx, relayRequest(op.grant, proto.Clone(req).(*ownsandv1.WriteFileRequest)))
 	if err != nil {
