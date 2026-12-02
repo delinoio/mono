@@ -16,6 +16,7 @@ import {
   SessionState,
 } from "@delino/sandcrew-protos/v1/common_pb";
 import {
+  ListSessionsRequestSchema,
   SessionService,
   WatchSessionRequestSchema,
   WatchSessionsRequestSchema,
@@ -684,3 +685,60 @@ test("watchSession releases a caught-up watch when its session is deleted", asyn
     context.abort();
   }
 });
+
+// Call a unary handler directly so the test owns its abort signal.
+function unaryContext(method: "listSessions" | "answerPermission") {
+  return createHandlerContext({
+    service: SessionService,
+    method: SessionService.method[method],
+    protocolName: "connect",
+    requestMethod: "POST",
+    url: "https://in-memory",
+  });
+}
+
+test.each([
+  {
+    method: "listSessions" as const,
+    event: "sandcrew:release-session-snapshot",
+    fixture: { sessionRefreshFixture: () => "watch-first" },
+    request: create(ListSessionsRequestSchema, organization),
+  },
+  {
+    method: "answerPermission" as const,
+    event: "sandcrew:release-chat-action",
+    fixture: { chatActionFixture: () => "hold-permission-denied" },
+    request: { ...session, permissionRequestId: "p1", optionId: "allow" },
+  },
+])(
+  "$method settles and removes its release listener when aborted before release",
+  async ({ method, event, fixture, request }) => {
+    const { service } = createSessionFixture(0, fixture);
+    const context = unaryContext(method);
+    const added = rs.spyOn(window, "addEventListener");
+    const removed = rs.spyOn(window, "removeEventListener");
+    const calls = (spy: typeof added) =>
+      spy.mock.calls.filter(([type]) => String(type) === event);
+    try {
+      const handler = service[method] as (
+        req: unknown,
+        ctx: typeof context,
+      ) => Promise<unknown>;
+      const pending = handler(request, context).catch(
+        (error: unknown) => error,
+      );
+      await until(() => calls(added).length === 1);
+      expect(calls(removed)).toHaveLength(0);
+
+      // Abort without dispatching the release event.
+      context.abort();
+      await pending;
+      expect(calls(removed)).toHaveLength(1);
+      // A late release event has no listener left to run.
+      window.dispatchEvent(new Event(event));
+    } finally {
+      added.mockRestore();
+      removed.mockRestore();
+    }
+  },
+);
