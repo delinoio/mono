@@ -1660,6 +1660,83 @@ describe("NumberInput", () => {
   );
 
   test.each([
+    { value: "\u0663", invalid: false },
+    { value: "\u0663.\u0665", invalid: true },
+    { value: "\u0661\u0661", invalid: true },
+    { value: "\u0660", invalid: true },
+  ])(
+    "validates the draft $value with the Arabic-Indic numbering system (invalid: $invalid)",
+    async ({ value, invalid }) => {
+      const draftRef = createRef<NumberInputDraft>();
+      const onValueCommit = rs.fn();
+      render(
+        <NumberInput
+          label="Amount"
+          locale="en"
+          format={{ numberingSystem: "arab" }}
+          min={1}
+          max={10}
+          defaultValue={5}
+          draftRef={draftRef}
+          validateDraftBounds
+          onValueCommit={onValueCommit}
+        />,
+      );
+      const input = screen.getByRole<HTMLInputElement>("textbox", {
+        name: "Amount",
+      });
+      await act(async () => fireEvent.input(input, { target: { value } }));
+      expect(draftRef.current?.isInvalid()).toBe(invalid);
+
+      await act(async () => fireEvent.blur(input));
+      if (invalid) {
+        expect(input.value).toBe(value);
+        expect(onValueCommit).not.toHaveBeenCalled();
+      } else {
+        expect(onValueCommit).toHaveBeenCalledTimes(1);
+        expect(onValueCommit.mock.calls[0]?.[0]).toBe(3);
+        expect(input.value).toBe(value);
+      }
+    },
+  );
+
+  test.each([
+    { value: `1.${"9".repeat(309)}`, fraction: true },
+    { value: `1.${"0".repeat(309)}`, fraction: false },
+    { value: `1.${"0".repeat(309)}1`, fraction: true },
+    { value: "12", fraction: false },
+  ])(
+    "reports fraction=$fraction for a long draft",
+    async ({ value, fraction }) => {
+      const draftRef = createRef<NumberInputDraft>();
+      const onValueCommit = rs.fn();
+      render(
+        <NumberInput
+          label="Amount"
+          locale="en-US"
+          defaultValue={4}
+          draftRef={draftRef}
+          validateDraftBounds
+          onValueCommit={onValueCommit}
+        />,
+      );
+      const input = screen.getByRole<HTMLInputElement>("textbox", {
+        name: "Amount",
+      });
+      await act(async () => fireEvent.input(input, { target: { value } }));
+      expect(draftRef.current?.hasFraction()).toBe(fraction);
+      expect(draftRef.current?.isInvalid()).toBe(fraction);
+
+      await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
+      await act(async () => fireEvent.blur(input));
+      if (fraction) {
+        expect(input.value).toBe(value);
+        expect(onValueCommit).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  test.each([
     { action: "Enter", value: "2", committed: 2 },
     { action: "blur", value: "2", committed: 2 },
     { action: "Enter", value: "", committed: null },
