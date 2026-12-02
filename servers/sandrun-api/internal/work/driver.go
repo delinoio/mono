@@ -159,7 +159,7 @@ func (e *Engine) drive(ctx context.Context, runnerID string, kick chan struct{})
 		if retired {
 			continue
 		}
-		client, _, err := e.links.ClientForRemoval(ctx, r.OrganizationID)
+		client, lk, err := e.links.ClientForRemoval(ctx, r.OrganizationID)
 		if err != nil {
 			if r.State == runDeleting && connect.CodeOf(err) == connect.CodeFailedPrecondition {
 				// The link and its key are gone: the sandbox cannot be
@@ -205,7 +205,7 @@ func (e *Engine) drive(ctx context.Context, runnerID string, kick chan struct{})
 			}
 			e.checkSandbox(ctx, client, r)
 		case runDeleting:
-			e.stepDeleting(ctx, client, r)
+			e.stepDeleting(ctx, client, lk.CredentialRevision, r)
 		}
 		if next > 0 && !wait(next) {
 			return
@@ -789,25 +789,48 @@ func (e *Engine) programExited(ctx context.Context, runner *Runner, execID strin
 	return nil
 }
 
-// stepDeleting deletes the sandbox and ends the runner.
-func (e *Engine) stepDeleting(ctx context.Context, client ownsandclient.Client, r *Runner) {
+// stepDeleting deletes the sandbox and ends the runner. revision is the
+// credential revision of client.
+func (e *Engine) stepDeleting(ctx context.Context, client ownsandclient.Client, revision string, r *Runner) {
 	if err := e.removeRegistration(ctx, r); err != nil {
 		// The driver repeats the deletion at its next step.
 		return
 	}
-	if e.removeSandbox(ctx, client, r) {
+	if e.removeSandbox(ctx, client, revision, r) {
 		e.finishDelete(ctx, r.ID)
 	}
 }
 
+// keyRejectionFinal reports whether OwnSand's wire unauthenticated answer to
+// a cleanup call may end the cleanup through the sandbox's idle_ttl. revision
+// is the credential revision of the client that the call used. An admin can
+// replace the key while the call is in flight, and then OwnSand rejected a
+// superseded key: the replacement may still delete the sandbox, so the
+// cleanup stays pending for the next attempt. A removed link is not a
+// replacement and keeps the fallback. When the revision cannot be read, the
+// cleanup stays pending too.
+func (e *Engine) keyRejectionFinal(ctx context.Context, orgID, revision string) bool {
+	superseded, err := e.links.CredentialSuperseded(ctx, orgID, revision)
+	if err != nil {
+		e.svc.Logger.WarnContext(ctx, "runner_cleanup_key_revision_check_failed", slog.String("organization_id", orgID), slog.Any("error", err))
+		return false
+	}
+	if superseded {
+		e.svc.Logger.InfoContext(ctx, "runner_cleanup_key_superseded", slog.String("organization_id", orgID),
+			slog.String("detail", "OwnSand rejected a replaced key; the next attempt uses the current key"))
+	}
+	return !superseded
+}
+
 // removeSandbox deletes the sandbox of a DELETING runner and reports
 // whether the runner can end. A runner without a stored sandbox ID first
-// resolves its creation with resolveCreate.
-func (e *Engine) removeSandbox(ctx context.Context, client ownsandclient.Client, r *Runner) bool {
+// resolves its creation with resolveCreate. revision is the credential
+// revision of client.
+func (e *Engine) removeSandbox(ctx context.Context, client ownsandclient.Client, revision string, r *Runner) bool {
 	id := r.SandboxID
 	if id == "" {
 		var ok bool
-		if id, ok = e.resolveCreate(ctx, client, r); !ok {
+		if id, ok = e.resolveCreate(ctx, client, revision, r); !ok {
 			return false
 		}
 		if id == "" {
@@ -822,7 +845,11 @@ func (e *Engine) removeSandbox(ctx context.Context, client ownsandclient.Client,
 		case rejected(err, connect.CodeUnauthenticated):
 			// Only a wire error proves that OwnSand rejected the key. An
 			// intermediary's HTTP 401 reads as the same code, so it takes
-			// the retry branch below and keeps the deletion pending.
+			// the retry branch below and keeps the deletion pending. A
+			// rejection of a replaced key keeps it pending too.
+			if !e.keyRejectionFinal(ctx, r.OrganizationID, revision) {
+				return false
+			}
 			e.svc.Logger.WarnContext(ctx, "runner_sandbox_delete_skipped", slog.String("runner_id", r.ID),
 				slog.String("organization_id", r.OrganizationID), slog.String("sandbox_id", id),
 				slog.String("code", connect.CodeUnauthenticated.String()), slog.String("cleanup", "idle_ttl"))
@@ -856,8 +883,9 @@ func confirmSandboxDelete(ctx context.Context, client ownsandclient.Client, sand
 // resolveCreate finds the sandbox of a runner whose ID was never stored.
 // A replay inside the key window can recover an in-flight creation. After
 // the window, only a complete list can establish that no live sandbox remains.
-// The caller retries when ok is false.
-func (e *Engine) resolveCreate(ctx context.Context, client ownsandclient.Client, r *Runner) (sandboxID string, ok bool) {
+// The caller retries when ok is false. revision is the credential revision of
+// client.
+func (e *Engine) resolveCreate(ctx context.Context, client ownsandclient.Client, revision string, r *Runner) (sandboxID string, ok bool) {
 	req, err := e.storedCreateRequest(ctx, r.ID)
 	if err != nil {
 		e.svc.Logger.WarnContext(ctx, "runner_create_request_load_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
@@ -914,8 +942,9 @@ func (e *Engine) resolveCreate(ctx context.Context, client ownsandclient.Client,
 		return "", true
 	case rejected(err, connect.CodeUnauthenticated):
 		// A key that OwnSand no longer accepts cannot reach the sandbox; its
-		// idle_ttl ends it. An intermediary's HTTP 401 is not that answer.
-		return "", true
+		// idle_ttl ends it. An intermediary's HTTP 401 is not that answer, and
+		// neither is the rejection of a key that an admin has replaced.
+		return "", e.keyRejectionFinal(ctx, r.OrganizationID, revision)
 	}
 	return "", false
 }
@@ -1115,7 +1144,7 @@ func (e *Engine) cleanUpEnded(ctx context.Context, runnerID, orgID string) error
 		return fmt.Errorf("remove registration before sandbox cleanup: %w", err)
 	}
 
-	client, _, err := e.links.ClientForRemoval(ctx, orgID)
+	client, lk, err := e.links.ClientForRemoval(ctx, orgID)
 	if r.hasUnresolvedCursorStart() {
 		if err != nil {
 			return fmt.Errorf("load OwnSand client for Cursor start cleanup: %w", err)
@@ -1132,8 +1161,12 @@ func (e *Engine) cleanUpEnded(ctx context.Context, runnerID, orgID string) error
 		if err := api.CheckTeardown(ctx); err != nil {
 			return err
 		}
-		if err := confirmSandboxDelete(ctx, client, r.SandboxID); err != nil && !rejected(err, connect.CodeNotFound) && !rejected(err, connect.CodeUnauthenticated) {
-			return fmt.Errorf("delete sandbox: %w", err)
+		if err := confirmSandboxDelete(ctx, client, r.SandboxID); err != nil && !rejected(err, connect.CodeNotFound) {
+			// A key that OwnSand rejected on the wire ends the cleanup, unless
+			// an admin replaced it meanwhile: then the retry uses the new key.
+			if !rejected(err, connect.CodeUnauthenticated) || !e.keyRejectionFinal(ctx, orgID, lk.CredentialRevision) {
+				return fmt.Errorf("delete sandbox: %w", err)
+			}
 		}
 	}
 	if err := api.CheckTeardown(ctx); err != nil {
@@ -1301,11 +1334,11 @@ func (e *Engine) deleteSandboxNow(ctx context.Context, r *Runner) {
 		// The driver of the lease holder repeats the deletion.
 		return
 	}
-	client, _, err := e.links.ClientForRemoval(ctx, r.OrganizationID)
+	client, lk, err := e.links.ClientForRemoval(ctx, r.OrganizationID)
 	if err != nil {
 		return
 	}
-	if e.removeSandbox(context.WithoutCancel(ctx), client, r) {
+	if e.removeSandbox(context.WithoutCancel(ctx), client, lk.CredentialRevision, r) {
 		e.finishDelete(ctx, r.ID)
 	}
 }
