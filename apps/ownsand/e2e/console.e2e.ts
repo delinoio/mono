@@ -926,12 +926,16 @@ describe("devices", () => {
     await app.open(`/orgs/${ACME}/devices/${BUILD_BOX}`);
 
     const input = screen.getByLabel("vCPU limit");
+    const notifications = screen.getByRole("region", "Notifications");
     const message = "vCPU limit must be a whole number from 0 to 2147483647.";
     await trackResourceMutation(browser, "ReplaceDeviceLimits");
     await input.fill("2.5");
     await browser.keyboard.press("Enter");
     await expect(input).toHaveAttribute("aria-invalid", "true");
-    await expect(screen.getByText(message)).toHaveCount(2);
+    await expect(
+      screen.getByRole("region", "Limits").getByText(message),
+    ).toBeVisible();
+    await expect(notifications.getByText(message)).toBeVisible();
     expect(await resourceWrites(browser)).toHaveLength(0);
 
     await input.fill("0.5");
@@ -980,7 +984,9 @@ describe("devices", () => {
       await expect(input).toHaveValue("-1");
       await expect(input).toHaveAttribute("aria-invalid", "true");
       await expect(notifications.getByText(message)).toBeVisible();
-      await expect(screen.getByText(message)).toHaveCount(2);
+      await expect(
+        screen.getByRole("region", "Limits").getByText(message),
+      ).toBeVisible();
       expect(await resourceWrites(browser)).toHaveLength(0);
 
       await input.fill("-2");
