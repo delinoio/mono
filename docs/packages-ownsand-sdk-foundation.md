@@ -157,7 +157,11 @@ The SDKs persist nothing. They keep sessions and credentials in memory only.
 ## Security
 
 - Credentials stay in memory. The SDKs never write them to disk or logs.
-- The SDKs connect only to the configured API origin (also for the relay), the STUN servers that `GetIceServers` returns and the agent's ICE candidates.
+- The SDKs connect only to these destinations:
+  - the configured API origin, for the control plane RPCs and `AuthorizeRelay`;
+  - the relay origin of the grant (`relay_origin` of the `AuthorizeRelayResponse`), for the `RelayService` RPCs. If that field is empty, this is the configured API origin. A nonempty relay origin needs the same scheme as the configured API origin ([Security](#security));
+  - the STUN servers that `GetIceServers` returns;
+  - the agent's ICE candidates.
 - The data channel accepts only the DTLS fingerprint in the agent's answer that `OpenSession` returned over the authenticated control plane connection.
 
 ## Logging
