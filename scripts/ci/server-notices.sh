@@ -67,7 +67,7 @@ while IFS=$'\t' read -r -u 3 module version module_dir; do
   # Keep the module directory out of the find patterns so its name is literal.
   if ! (
     cd -- "$module_dir" &&
-      find . -maxdepth 2 -type f \( -ipath './licen[cs]e*' -o -ipath './copying*' -o -ipath './notice*' -o -ipath './patents*' -o -ipath './licenses/*' \) -print0
+      find . -maxdepth 2 -type f \( \( ! -path './*/*' \( -iname 'licen[cs]e*' -o -iname 'copying*' -o -iname 'notice*' -o -iname 'patents*' \) \) -o -ipath './licenses/*' \) -print0
   ) > "$license_paths"; then
     echo "::error::Cannot find license files for $module $version that $service links." >&2
     exit 1

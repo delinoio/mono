@@ -115,6 +115,11 @@ function fixture(options = {}) {
     // Beyond the collector's maximum depth: not part of the bundle.
     write(join(dir, "[cache]/lib/a/b/LICENSE"), "Too deep license text\n");
   }
+  if (options.nestedOnly) {
+    // A name that starts like a license file is not one below the module root.
+    write(join(dir, "[cache]/lib/notice-tools/helper.go"), "package tools\n");
+    write(join(dir, "[cache]/lib/license-docs/guide.md"), "A guide\n");
+  }
   write(join(dir, "[cache]/otherlib/LICENSE"), "Other fixture license text\n");
   write(
     join(dir, "[cache]/targetamd64/LICENSE"),
@@ -261,6 +266,35 @@ test(
     assert.equal(existsSync(out), false, "no partial bundle is left behind");
   },
 );
+
+test(
+  "fails when the only license-like file of a module is in a nested directory",
+  { skip },
+  (t) => {
+    const dir = fixture({ license: false, nestedOnly: true });
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const out = join(dir, "out/THIRD-PARTY-LICENSES.txt");
+    const result = run(dir, ["app", "./cmd/app", out]);
+    assert.notEqual(result.status, 0);
+    assert.match(
+      result.stderr,
+      /::error::Module example\.com\/lib v1\.2\.3 that app links has no license file in /,
+    );
+    assert.equal(existsSync(out), false);
+  },
+);
+
+test("collects only root and LICENSES files of a module", { skip }, (t) => {
+  const dir = fixture({ nestedOnly: true });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const out = join(dir, "out/THIRD-PARTY-LICENSES.txt");
+  const result = run(dir, ["app", "./cmd/app", out]);
+  assert.equal(result.status, 0, result.stderr);
+  const bundle = readFileSync(out, "utf8");
+  assert.match(bundle, /Fixture license text/);
+  assert.match(bundle, /Extra fixture license text/);
+  assert.doesNotMatch(bundle, /notice-tools|license-docs|A guide/);
+});
 
 test("fails when the dependency discovery fails", { skip }, (t) => {
   const dir = fixture();

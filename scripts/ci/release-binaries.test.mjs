@@ -606,6 +606,53 @@ test("build fails for a module without a license file", { skip }, (t) => {
   assert.equal(existsSync(notice), false);
 });
 
+test(
+  "build rejects a module whose only license-like file is in a nested directory",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    // A name that starts like a license file is not one below the module root.
+    write(join(f.dir, "[cache]/c/notice-tools/helper.go"), "package tools\n");
+    write(join(f.dir, "[cache]/c/license-docs/guide.md"), "A guide\n");
+    writeFileSync(
+      join(f.dir, "go-list.tsv"),
+      `example.com/c\tv0.1.0\t${f.dir}/[cache]/c\n`,
+    );
+    const out = join(f.dir, "out");
+    const result = f.run(["build", "cross", out], {}, [cli]);
+    assert.notEqual(result.status, 0);
+    assert.match(
+      result.stderr,
+      /Module example\.com\/c v0\.1\.0 that ownsand-cli links has no license file/,
+    );
+  },
+);
+
+test(
+  "build collects root and LICENSES files but not nested license-like files",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    write(join(f.dir, "[cache]/c/NOTICE"), "C notice\n");
+    write(join(f.dir, "[cache]/c/LICENSES/MIT.txt"), "C MIT\n");
+    write(join(f.dir, "[cache]/c/notice-tools/helper.go"), "package tools\n");
+    writeFileSync(
+      join(f.dir, "go-list.tsv"),
+      `example.com/c\tv0.1.0\t${f.dir}/[cache]/c\n`,
+    );
+    const out = join(f.dir, "out");
+    const result = f.run(["build", "cross", out], {}, [cli]);
+    assert.equal(result.status, 0, result.stderr);
+    const notices = readFileSync(
+      join(out, "release/ownsand-cli/THIRD-PARTY-LICENSES.txt"),
+      "utf8",
+    );
+    assert.match(notices, /example\.com\/c v0\.1\.0: NOTICE/);
+    assert.match(notices, /example\.com\/c v0\.1\.0: LICENSES\/MIT\.txt/);
+    assert.doesNotMatch(notices, /notice-tools/);
+  },
+);
+
 for (const { command, operation, script, error } of [
   {
     command: "sort",
