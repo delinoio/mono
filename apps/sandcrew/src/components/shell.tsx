@@ -136,6 +136,18 @@ export function visibleSections(role: Role | undefined) {
   return SECTIONS.filter((s) => !s.managersOnly || canManageOrganization(role));
 }
 
+/**
+ * The top bar of every signed-out page, including a failed sign-in callback,
+ * so that signed-out visitors can switch the language too.
+ */
+export function SignedOutTopBar() {
+  return (
+    <header className="topbar topbar-signed-out">
+      <LanguageSelect />
+    </header>
+  );
+}
+
 /** The top bar: product name, organization switcher and account links. */
 export function TopBar({
   organizationSwitcher,
