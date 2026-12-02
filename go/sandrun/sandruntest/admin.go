@@ -992,6 +992,10 @@ func (w *workService) ListRunners(_ context.Context, req *connect.Request[sandru
 		}
 		mine = append(mine, r)
 	}
+	// Order by runner ID so pages do not depend on the order of AddRunner calls.
+	slices.SortFunc(mine, func(a, b *sandrunv1.Runner) int {
+		return cmp.Compare(a.GetRunnerId(), b.GetRunnerId())
+	})
 	items, next, err := page(mine, m.GetPageSize(), m.GetPageToken())
 	if err != nil {
 		return nil, err
