@@ -1325,8 +1325,10 @@ function createMockTransportFor(
     }
   };
 
+  // Organization IDs are stored in canonical lowercase; like the server, match
+  // a caller's spelling case-insensitively for every organization-scoped RPC.
   const membership = (orgId: string): { org: OrgState; role: Role } => {
-    const org = orgs.get(orgId);
+    const org = orgs.get(orgId.toLowerCase());
     const m = org?.members.find(
       ({ member }) => member.userId === userId,
     )?.member;
