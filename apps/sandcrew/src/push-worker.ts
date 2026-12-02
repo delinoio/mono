@@ -3,7 +3,7 @@
 import { isRegistered, matchLanguage } from "delino-i18n";
 import registry from "../i18n/locales.json";
 import { type ClickClients, openNotifiedChat } from "./push-click.ts";
-import { type PushCatalog, pushBodyKey } from "./push-copy.ts";
+import { type PushCatalog, pushBodyKey, pushTitle } from "./push-copy.ts";
 import { readPushLanguage } from "./push-language.ts";
 
 const worker = self as unknown as ServiceWorkerGlobalScope;
@@ -48,18 +48,17 @@ worker.addEventListener("push", (event) => {
   const payload = readPayload(event);
   event.waitUntil(
     notificationCatalog().then((catalog) => {
-      const title =
-        typeof payload.label === "string" && payload.label !== ""
-          ? payload.label
-          : catalog["session.untitled"];
-      return worker.registration.showNotification(title, {
-        body: catalog[pushBodyKey(payload.reason)],
-        tag:
-          typeof payload.session_id === "string"
-            ? payload.session_id
-            : undefined,
-        data: { url: sessionUrl(payload) },
-      });
+      return worker.registration.showNotification(
+        pushTitle(payload.label, catalog),
+        {
+          body: catalog[pushBodyKey(payload.reason)],
+          tag:
+            typeof payload.session_id === "string"
+              ? payload.session_id
+              : undefined,
+          data: { url: sessionUrl(payload) },
+        },
+      );
     }),
   );
 });

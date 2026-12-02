@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -365,5 +366,45 @@ func TestServiceLogsInvalidClockModeToGuestLog(t *testing.T) {
 	log := readFile(t, filepath.Join(state, logFile))
 	if strings.Count(log, invalidClockMessage) != 1 || strings.Contains(log, sentinel) || strings.Contains(log, state) {
 		t.Fatalf("unexpected guest.log %q", log)
+	}
+}
+
+// TestWindowsVolumeAPIFindsTheSystemVolume runs the real volume enumeration,
+// mount path query and drive type query, without a flush (a flush needs
+// administrator rights). The volume of the system directory is fixed and
+// mounted, so the enumeration reaches it and ends with io.EOF.
+func TestWindowsVolumeAPIFindsTheSystemVolume(t *testing.T) {
+	t.Parallel()
+	systemRoot := strings.ToUpper(os.Getenv("SystemDrive")) + `\`
+	api := windowsVolumeAPI{}
+	e := api.enumerate()
+	defer e.close()
+	found := false
+	for {
+		guidPath, err := e.next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("enumerate: %v", err)
+		}
+		if !strings.HasPrefix(guidPath, `\\?\Volume{`) || !strings.HasSuffix(guidPath, `\`) {
+			t.Fatalf("volume path %q is not a GUID path with a trailing backslash", guidPath)
+		}
+		paths, err := api.mountPaths(guidPath)
+		if err != nil {
+			t.Fatalf("mount paths of %s: %v", guidPath, err)
+		}
+		for _, p := range paths {
+			if strings.EqualFold(p, systemRoot) {
+				found = true
+				if got := api.driveType(p); got != driveTypeFixed {
+					t.Fatalf("drive type of %s = %d, want fixed", p, got)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no volume is mounted at %s", systemRoot)
 	}
 }
