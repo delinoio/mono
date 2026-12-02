@@ -96,6 +96,39 @@ describe("stylesheet source helper", () => {
     expect(findAtRuleBlock(`${media} { .inside {}`, media)).toBeNull();
   });
 
+  test("treats structural characters inside quoted values as text", () => {
+    const source = [
+      '[data-x="a;b"] { color: red; }',
+      "[data-y='{'] { color: blue; }",
+      '[data-z="}"] { color: green; }',
+      ".after { color: gray; }",
+    ].join("\n");
+    expect(findRuleBlock(source, '[data-x="a;b"]')).toBe("color: red;");
+    expect(findRuleBlock(source, "[data-y='{']")).toBe("color: blue;");
+    expect(findRuleBlock(source, '[data-z="}"]')).toBe("color: green;");
+    expect(findRuleBlock(source, ".after")).toBe("color: gray;");
+  });
+
+  test("keeps whitespace inside quoted selector values", () => {
+    const source =
+      '[data-x="a  b"] { color: red; }\n[data-x="a b"] { color: blue; }';
+    expect(findRuleBlock(source, '[data-x="a  b"]')).toBe("color: red;");
+    expect(findRuleBlock(source, '[data-x="a b"]')).toBe("color: blue;");
+    expect(findRuleBlock(source, '[data-x="a   b"]')).toBeNull();
+    expect(
+      findRuleBlock(
+        '[data-x="a ,  b"],\n.c { top: 0; }',
+        '[data-x="a ,  b"], .c',
+      ),
+    ).toBe("top: 0;");
+  });
+
+  test("does not treat comment markers in strings as comments", () => {
+    const source = '.a::after { content: "/*"; }\n.b { top: 1px; } /* x */';
+    expect(findRuleBlock(source, ".a::after")).toBe('content: "/*";');
+    expect(findRuleBlock(source, ".b")).toBe("top: 1px;");
+  });
+
   test("block() reads the packaged stylesheet by complete selector", () => {
     expect(block(".dui-button")).toContain("display:");
     expect(() => block(".dui-selector-that-does-not-exist")).toThrow();
