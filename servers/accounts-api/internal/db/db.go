@@ -19,6 +19,9 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
+	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -143,6 +146,10 @@ func (d *DB) MigrateTo(ctx context.Context, logger *slog.Logger, version int64) 
 	if err != nil {
 		return fmt.Errorf("load migrations: %w", err)
 	}
+	// Record the applied versions first. Goose reads the latest version after
+	// the last migration commits; when that read fails it returns a plain error
+	// and drops the results, so the diff is the only record of what committed.
+	before, beforeErr := appliedVersions(ctx, provider)
 	var results []*goose.MigrationResult
 	if version == 0 {
 		results, err = provider.Up(ctx)
@@ -150,8 +157,28 @@ func (d *DB) MigrateTo(ctx context.Context, logger *slog.Logger, version int64) 
 		results, err = provider.UpTo(ctx, version)
 	}
 	var partial *goose.PartialError
-	if errors.As(err, &partial) {
+	switch {
+	case errors.As(err, &partial):
 		results = partial.Applied
+	case err != nil && beforeErr == nil:
+		// Not a migration failure, so goose may have committed versions that it
+		// did not report. Read the state again, without the possibly canceled
+		// run context, and log each version that appeared during the run.
+		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), committedReadTimeout)
+		after, afterErr := appliedVersions(readCtx, provider)
+		cancel()
+		if afterErr != nil {
+			logger.Warn("db_migration_committed_versions_unknown", slog.String("error", afterErr.Error()))
+			break
+		}
+		for _, version := range slices.Sorted(maps.Keys(after)) {
+			status := after[version]
+			if _, applied := before[status.Source.Version]; !applied {
+				logger.Info("db_migration_applied",
+					slog.Int64("version", status.Source.Version),
+					slog.String("name", status.Source.Path))
+			}
+		}
 	}
 	for _, r := range results {
 		if r.Error != nil {
@@ -166,6 +193,26 @@ func (d *DB) MigrateTo(ctx context.Context, logger *slog.Logger, version int64) 
 		return fmt.Errorf("apply migrations: %w", err)
 	}
 	return nil
+}
+
+// committedReadTimeout bounds the readback of committed versions after a
+// failed migration run.
+const committedReadTimeout = 10 * time.Second
+
+// appliedVersions returns the migrations that the database has applied,
+// keyed by version.
+func appliedVersions(ctx context.Context, provider *goose.Provider) (map[int64]*goose.MigrationStatus, error) {
+	statuses, err := provider.Status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	applied := make(map[int64]*goose.MigrationStatus, len(statuses))
+	for _, status := range statuses {
+		if status.State == goose.StateApplied {
+			applied[status.Source.Version] = status
+		}
+	}
+	return applied, nil
 }
 
 // IsUniqueViolation reports whether err is a unique constraint violation.
