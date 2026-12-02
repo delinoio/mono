@@ -7,6 +7,7 @@ package vzrt
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -80,6 +81,84 @@ func TestMacOSRuntimeRejectsLinkedBaseStorage(t *testing.T) {
 			})
 			if vm != nil || !errors.Is(err, vmruntime.ErrUnsupported) || !strings.Contains(err.Error(), incomplete) {
 				t.Fatalf("create = %v, %v, want incomplete image precondition", vm, err)
+			}
+		})
+	}
+}
+
+func newMacOSProbeRuntime(t *testing.T, base string) *Runtime {
+	t.Helper()
+	rt, err := New(Options{MacOSImage: base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := rt.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return rt
+}
+
+// TestMacOSImageProbeReadsStableGeneration covers the macOS image probe at
+// the states an image install passes through. The test writes the marker "A"
+// as the hardware model, which no Mac supports, so a coherent read reports the
+// unsupported-model detail instead of the not-built or incomplete detail.
+func TestMacOSImageProbeReadsStableGeneration(t *testing.T) {
+	if !macOSGuestsSupported {
+		t.Skip("macOS guests need an Apple silicon Mac")
+	}
+	const (
+		notBuilt    = "the macOS base image is not built; run `ownsand-agent image build`"
+		incomplete  = "the macOS base image is incomplete; build it again"
+		noModel     = "the macOS base image has no hardware model; build it again"
+		unsupported = "this Mac does not support the hardware model of the macOS base image"
+		canceled    = "the macOS base image check was canceled"
+	)
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, base string)
+		ctx   func(t *testing.T) context.Context
+		want  string
+	}{
+		{name: "missing", setup: func(*testing.T, string) {}, want: notBuilt},
+		{name: "installed generation", setup: func(t *testing.T, base string) {
+			writeMacOSGeneration(t, base, "A", 1, 2048, 1)
+		}, want: unsupported},
+		{name: "interrupted install restores the backup", setup: func(t *testing.T, base string) {
+			writeMacOSGeneration(t, images.OldDir(base), "A", 1, 2048, 1)
+		}, want: unsupported},
+		{name: "incomplete storage", setup: func(t *testing.T, base string) {
+			writeMacOSGeneration(t, base, "A", 1, 2048, 1)
+			if err := os.Remove(filepath.Join(base, images.MacOSAuxStorage)); err != nil {
+				t.Fatal(err)
+			}
+		}, want: incomplete},
+		{name: "missing hardware model", setup: func(t *testing.T, base string) {
+			writeMacOSGeneration(t, base, "A", 1, 2048, 1)
+			if err := os.Remove(filepath.Join(base, images.MacOSHardwareModel)); err != nil {
+				t.Fatal(err)
+			}
+		}, want: noModel},
+		{name: "canceled", setup: func(t *testing.T, base string) {
+			writeMacOSGeneration(t, base, "A", 1, 2048, 1)
+		}, ctx: func(t *testing.T) context.Context {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			return ctx
+		}, want: canceled},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			base := filepath.Join(t.TempDir(), images.MacOSDir)
+			tc.setup(t, base)
+			ctx := t.Context()
+			if tc.ctx != nil {
+				ctx = tc.ctx(t)
+			}
+			model, detail := newMacOSProbeRuntime(t, base).macOSImage(ctx)
+			if detail != tc.want || model != nil {
+				t.Fatalf("macOSImage = %q, %q, want no model and %q", model, detail, tc.want)
 			}
 		})
 	}
