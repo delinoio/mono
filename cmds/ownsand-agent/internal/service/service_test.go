@@ -388,7 +388,11 @@ func TestWindowsExitStatus(t *testing.T) {
 func TestWindowsDefinitionWithoutEnvironmentPrintsTheRecoveryCommands(t *testing.T) {
 	source := `C:\Downloads\ownsand-agent.exe`
 	exe := `C:\Program Files\OwnSand Agent\ownsand-service.exe`
-	lines := strings.Split(strings.TrimSuffix(WindowsDefinition(source, exe, nil), "\n"), "\n")
+	def, err := WindowsDefinition(source, exe, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(def, "\n"), "\n")
 	want := []string{
 		`"C:\Downloads\ownsand-agent.exe" service prepare`,
 		WindowsCommand(exe),
@@ -398,14 +402,18 @@ func TestWindowsDefinitionWithoutEnvironmentPrintsTheRecoveryCommands(t *testing
 	if !reflect.DeepEqual(lines, want) {
 		t.Fatalf("WindowsDefinition() lines = %q, want %q", lines, want)
 	}
-	if strings.Contains(WindowsDefinition(source, exe, []string{}), "reg.exe") {
+	if empty, err := WindowsDefinition(source, exe, []string{}); err != nil || strings.Contains(empty, "reg.exe") {
 		t.Fatal("an empty environment must not print a reg.exe command")
 	}
 }
 
 func TestWindowsDefinitionPrintsTheEnvironmentCommand(t *testing.T) {
 	env := []string{"OWNSAND_AGENT_LOG_LEVEL=debug", `OWNSAND_AGENT_STATE_DIR=D:\ownsand test\`}
-	lines := strings.Split(strings.TrimSuffix(WindowsDefinition(`C:\a.exe`, `C:\launcher.exe`, env), "\n"), "\n")
+	def, err := WindowsDefinition(`C:\a.exe`, `C:\launcher.exe`, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(def, "\n"), "\n")
 	if len(lines) != 5 || !strings.HasPrefix(lines[1], "sc.exe create ownsand-agent") ||
 		!strings.HasPrefix(lines[2], "sc.exe failure ownsand-agent") || !strings.HasPrefix(lines[3], "sc.exe failureflag ownsand-agent") {
 		t.Fatalf("definition lines = %q", lines)
@@ -441,8 +449,12 @@ func TestWindowsEnvironmentCommandErrorsWithoutAFreeSeparator(t *testing.T) {
 	if _, err := WindowsEnvironmentCommand([]string{all}); err == nil {
 		t.Fatal("expected an error when every separator occurs in a value")
 	}
-	if out := WindowsDefinition(`C:\a.exe`, `C:\launcher.exe`, []string{all}); !strings.Contains(out, "REM no reg.exe separator") || strings.Contains(out, "reg.exe add") {
-		t.Fatalf("definition must fall back to a REM line: %q", out)
+	out, err := WindowsDefinition(`C:\a.exe`, `C:\launcher.exe`, []string{all})
+	if err == nil || !strings.Contains(err.Error(), "no reg.exe separator") || !strings.Contains(err.Error(), "service install") {
+		t.Fatalf("WindowsDefinition() error = %v, want the separator error that names service install", err)
+	}
+	if out != "" {
+		t.Fatalf("definition must be empty on error, got %q", out)
 	}
 }
 
