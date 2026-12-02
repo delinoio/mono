@@ -288,7 +288,7 @@
   "devSessions.column.session": "開発セッション",
   "devSessions.column.owner": "所有者",
   "devSessions.deleteDialog.title": "この開発セッションを削除しますか？",
-  "devSessions.deleteDialog.description": "キューで待機中の開発セッションはキャンセルされます。起動中または実行中のセッションは、SandRun がサンドボックスを削除した後に終了し、その中で実行中のコマンドや保存されているファイルは失われます。この操作は取り消せません。",
+  "devSessions.deleteDialog.description": "キューで待機中の開発セッションはキャンセルされます。起動中または実行中のセッションはすぐに終了し、その後 SandRun がサンドボックスを削除しますが、削除はまだ進行中の場合があります。サンドボックス内で実行中のコマンドや保存されているファイルは失われます。この操作は取り消せません。",
   "devSessions.deleteDialog.confirm": "開発セッションを削除",
   "runners.title": "ランナー",
   "runners.description": "各ランナーは 1 つの OwnSand サンドボックスで、処理するリクエストは最大 1 件です。作業が終了すると、SandRun がサンドボックスを削除します。",

@@ -291,7 +291,7 @@
   "devSessions.column.session": "Dev session",
   "devSessions.column.owner": "Owner",
   "devSessions.deleteDialog.title": "Delete this dev session?",
-  "devSessions.deleteDialog.description": "A queued dev session is canceled. A starting or running one ends after SandRun deletes its sandbox; running commands and files in it are lost. This cannot be undone.",
+  "devSessions.deleteDialog.description": "A queued dev session is canceled. A starting or running one ends immediately and SandRun then deletes its sandbox, which can still be in progress; running commands and files in it are lost. This cannot be undone.",
   "devSessions.deleteDialog.confirm": "Delete dev session",
   "runners.title": "Runners",
   "runners.tableRegion": "Runners table",

@@ -288,7 +288,7 @@
   "devSessions.column.session": "개발 세션",
   "devSessions.column.owner": "소유자",
   "devSessions.deleteDialog.title": "이 개발 세션을 삭제하시겠습니까?",
-  "devSessions.deleteDialog.description": "대기 중인 개발 세션은 취소됩니다. 시작 중이거나 실행 중인 세션은 SandRun이 샌드박스를 삭제한 후 종료되며, 샌드박스에서 실행 중인 명령과 그 안의 파일은 모두 사라집니다. 이 작업은 되돌릴 수 없습니다.",
+  "devSessions.deleteDialog.description": "대기 중인 개발 세션은 취소됩니다. 시작 중이거나 실행 중인 세션은 즉시 종료되고 이후 SandRun이 샌드박스를 삭제하며, 이 삭제는 아직 진행 중일 수 있습니다. 샌드박스에서 실행 중인 명령과 그 안의 파일은 모두 사라집니다. 이 작업은 되돌릴 수 없습니다.",
   "devSessions.deleteDialog.confirm": "개발 세션 삭제",
   "runners.title": "러너",
   "runners.description": "각 러너는 하나의 OwnSand 샌드박스이며 최대 하나의 요청을 처리합니다. 작업이 끝나면 SandRun이 러너를 삭제합니다.",

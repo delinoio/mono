@@ -288,7 +288,7 @@
   "devSessions.column.session": "开发会话",
   "devSessions.column.owner": "所有者",
   "devSessions.deleteDialog.title": "删除此开发会话？",
-  "devSessions.deleteDialog.description": "排队中的开发会话将被取消。正在启动或运行的会话将在 SandRun 删除其沙箱后结束，其中正在运行的命令和文件都将丢失。此操作无法撤销。",
+  "devSessions.deleteDialog.description": "排队中的开发会话将被取消。正在启动或运行的会话会立即结束，随后 SandRun 会删除其沙箱，此删除操作可能仍在进行中。沙箱中正在运行的命令和文件都将丢失。此操作无法撤销。",
   "devSessions.deleteDialog.confirm": "删除开发会话",
   "runners.title": "运行器",
   "runners.description": "每个运行器都是一个 OwnSand 沙箱，最多处理一个请求。工作结束后，SandRun 会将其删除。",

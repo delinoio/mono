@@ -288,7 +288,7 @@
   "devSessions.column.session": "Session de développement",
   "devSessions.column.owner": "Propriétaire",
   "devSessions.deleteDialog.title": "Supprimer cette session de développement ?",
-  "devSessions.deleteDialog.description": "Une session en attente est annulée. Une session en cours de démarrage ou d’exécution prend fin après la suppression de son bac à sable par SandRun. Les commandes en cours et les fichiers qu’il contient sont perdus. Cette action est irréversible.",
+  "devSessions.deleteDialog.description": "Une session en attente est annulée. Une session en cours de démarrage ou d’exécution prend fin immédiatement, puis SandRun supprime son bac à sable, et cette suppression peut encore être en cours. Les commandes en cours et les fichiers qu’il contient sont perdus. Cette action est irréversible.",
   "devSessions.deleteDialog.confirm": "Supprimer la session de développement",
   "runners.title": "Exécuteurs",
   "runners.description": "Chaque exécuteur est un bac à sable OwnSand qui traite au plus une demande. SandRun le supprime à la fin du travail.",
