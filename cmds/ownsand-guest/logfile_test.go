@@ -272,7 +272,7 @@ func TestRunReportsFailedLogRotationInTheActiveLog(t *testing.T) {
 			archive, inner := blockArchive(t, stateDir)
 			sock := filepath.Join(shortSocketDir(t), "g.sock")
 
-			args := []string{"--listen", "unix://" + sock, "--state-dir", stateDir, "--clock", "ignore"}
+			args := startupFixtureArgs("unix://"+sock, stateDir)
 			if tc.flagLevel != "" {
 				args = append(args, "--log-level", tc.flagLevel)
 			}

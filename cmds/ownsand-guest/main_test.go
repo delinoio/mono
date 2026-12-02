@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -202,13 +203,34 @@ type helperProcess struct {
 	log      *syncBuffer
 }
 
+// startupFixtureArgs returns the arguments of a fixture that starts the
+// helper on listen. It passes --grow-disk=false so that an inherited
+// OWNSAND_GUEST_GROW_DISK=1 cannot make a test run the disk growth of the
+// platform on the machine that runs the tests: the flag overrides the
+// environment default. extra flags follow and may override the defaults.
+func startupFixtureArgs(listen, stateDir string, extra ...string) []string {
+	return append([]string{"--listen", listen, "--state-dir", stateDir, "--clock", "ignore", "--grow-disk=false"}, extra...)
+}
+
+func TestStartupFixtureArgsDisableDiskGrowth(t *testing.T) {
+	// The caller's environment enables disk growth.
+	t.Setenv(envGrowDisk, "1")
+	args := startupFixtureArgs("unix://g.sock", "state")
+	if !slices.Contains(args, "--grow-disk=false") {
+		t.Fatalf("fixture args %v do not disable disk growth", args)
+	}
+	if got := startupFixtureArgs("unix://g.sock", "state", "--log-level", "error"); !slices.Equal(got[len(got)-2:], []string{"--log-level", "error"}) {
+		t.Fatalf("fixture args %v drop the extra flags", got)
+	}
+}
+
 func startHelper(t *testing.T, sock, stateDir string) *helperProcess {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &helperProcess{stop: cancel, code: make(chan int, 1), finished: make(chan struct{}), log: &syncBuffer{}}
 	go func() {
 		defer close(h.finished)
-		h.code <- run(ctx, []string{"--listen", "unix://" + sock, "--state-dir", stateDir, "--clock", "ignore"},
+		h.code <- run(ctx, startupFixtureArgs("unix://"+sock, stateDir),
 			func(string) (logOutput, error) { return logOutput{W: h.log}, nil })
 	}()
 	t.Cleanup(func() {
