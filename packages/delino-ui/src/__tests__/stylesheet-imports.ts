@@ -23,8 +23,8 @@ function* implementationSources(
       yield* implementationSources(packageRoot, path);
     } else if (
       entry.isFile() &&
-      /\.(tsx?|css)$/.test(entry.name) &&
-      !/\.(test|spec|fixture)\.(tsx?|css)$/.test(entry.name)
+      /\.([cm]?ts|tsx|css)$/.test(entry.name) &&
+      !/\.(test|spec|fixture)\.([cm]?ts|tsx|css)$/.test(entry.name)
     ) {
       yield path;
     }
