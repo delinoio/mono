@@ -481,3 +481,64 @@ func TestCloseAccountCompletesWhenPaddleDoesNotKnowTheSubscription(t *testing.T)
 		wantEntry{LedgerExpiry, -25 * usd, 0},
 	)
 }
+
+// A 404 without Paddle's not_found code does not confirm that the subscription
+// is gone: the deletion fails with unavailable and changes nothing. After
+// Paddle confirms the cancellation, the retry deletes once and forfeits each
+// grant once.
+func TestCloseAccountAmbiguousSubscriptionNotFoundChangesNothing(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		failure *paddletest.Failure
+		raw     string
+		status  int
+	}{
+		"empty 404":      {status: http.StatusNotFound},
+		"plain-text 404": {status: http.StatusNotFound, raw: "Not Found"},
+		"other-code 404": {failure: &paddletest.Failure{Status: http.StatusNotFound, Code: "route_not_found"}},
+		"unreadable 404": {failure: &paddletest.Failure{Status: http.StatusNotFound, Truncate: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			acct := f.account()
+			subID := f.activate(acct)
+			f.grant(acct, LedgerManualTopUp, 25*usd)
+			f.grant(acct, LedgerManualTopUp, 10*usd)
+			if tc.failure != nil {
+				f.paddle.Fail("POST /subscriptions/", tc.failure)
+			} else {
+				f.paddle.Respond("POST /subscriptions/", tc.status, tc.raw)
+			}
+
+			wantConnectCode(t, "close account", f.closeAccount(acct), connect.CodeUnavailable)
+			stored, _ := LoadSubscription(ctx(), f.db.Pool, acct, false)
+			if stored.Status != SubscriptionActive || stored.PaddleSubscriptionID != subID {
+				t.Fatalf("stored subscription = %s %q, want it unchanged", stored.Status, stored.PaddleSubscriptionID)
+			}
+			if f.balance(acct) != 35*usd {
+				t.Fatalf("balance = %d, want the credit intact", f.balance(acct))
+			}
+			f.wantLedger(acct,
+				wantEntry{LedgerManualTopUp, 25 * usd, 25 * usd},
+				wantEntry{LedgerManualTopUp, 10 * usd, 35 * usd},
+			)
+
+			// Paddle confirms the cancellation: the retry deletes once.
+			f.paddle.Fail("POST /subscriptions/", nil)
+			f.paddle.Respond("POST /subscriptions/", 0, "")
+			if err := f.closeAccount(acct); err != nil {
+				t.Fatalf("retry = %v", err)
+			}
+			stored, _ = LoadSubscription(ctx(), f.db.Pool, acct, false)
+			if stored.Status != SubscriptionCanceled {
+				t.Fatalf("stored status %s, want canceled", stored.Status)
+			}
+			f.wantLedger(acct,
+				wantEntry{LedgerManualTopUp, 25 * usd, 25 * usd},
+				wantEntry{LedgerManualTopUp, 10 * usd, 35 * usd},
+				wantEntry{LedgerExpiry, -25 * usd, 10 * usd},
+				wantEntry{LedgerExpiry, -10 * usd, 0},
+			)
+		})
+	}
+}
