@@ -574,6 +574,83 @@ describe("session list", () => {
     },
   );
 
+  test("reconciles the selected list when only another filter caches the live session", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const [row] = (
+      await createClient(SessionService, base).listSessions({
+        organizationId: ACME,
+        pageSize: 50,
+      })
+    ).sessions;
+    const target = create(SessionSchema, { ...row!, ownerUserId: MOCK_USER });
+    // My sessions omits the row while a refresh fails, as after a transient error.
+    let hideFromMine = true;
+    const publish = holdResponse();
+    let mineRequests = 0;
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...args) {
+        const response = await base.unary(method, ...args);
+        if (method.name !== "ListSessions") return response;
+        const input = args[3] as Partial<ListSessionsRequest>;
+        if (input.owner?.case === "ownedByCaller") {
+          mineRequests++;
+          if (hideFromMine) {
+            const page = response.message as ListSessionsResponse;
+            page.sessions = page.sessions.filter(
+              (s) => s.sessionId !== target.sessionId,
+            );
+          }
+        }
+        return response;
+      },
+      async stream(method, ...args) {
+        const response = await base.stream(method, ...args);
+        if (method.name !== "WatchSessions") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            for await (const keepalive of response.message) {
+              yield keepalive;
+              await publish.promise;
+              yield create(WatchSessionsResponseSchema, {
+                event: { case: "session", value: target },
+              }) as unknown as typeof keepalive;
+            }
+          })(),
+        };
+      },
+    };
+    try {
+      renderConsole(`/orgs/${ACME}/sessions`, { transport });
+      await screen.findByRole("list", { name: "Sessions" });
+      await click(screen.getByRole("radio", { name: "All sessions" }));
+      await waitFor(() =>
+        expect(
+          screen.getByRole("list", { name: "Sessions" }).textContent,
+        ).toContain(target.label),
+      );
+      await click(screen.getByRole("radio", { name: "My sessions" }));
+      await waitFor(() =>
+        expect(
+          screen.getByRole("list", { name: "Sessions" }).textContent,
+        ).not.toContain(target.label),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const before = mineRequests;
+      hideFromMine = false;
+      await act(async () => publish.resolve());
+      await waitFor(() => expect(mineRequests).toBeGreaterThan(before));
+      await waitFor(() =>
+        expect(
+          screen.getByRole("list", { name: "Sessions" }).textContent,
+        ).toContain(target.label),
+      );
+    } finally {
+      publish.resolve();
+    }
+  });
+
   test("keeps a streamed deletion from the first page while loading another page", async () => {
     const base = createMockTransport({ singleRowListPages: true });
     const client = createClient(SessionService, base);
