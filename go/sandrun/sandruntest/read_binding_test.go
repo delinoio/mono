@@ -330,3 +330,34 @@ func TestFakeReadStreamChunkLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateTransferPath(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		path string
+		ok   bool
+	}{
+		{"relative", "dir/file.txt", true},
+		{"non-ASCII", "\u00e9.txt", true},
+		{"NUL", "bad\x00path", false},
+		{"invalid UTF-8", "bad\xffpath", false},
+		{"truncated UTF-8", "bad\xe2\x82", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := validateTransferPath(tc.path)
+			if tc.ok {
+				if err != nil {
+					t.Fatalf("validateTransferPath(%q) = %v, want nil", tc.path, err)
+				}
+				return
+			}
+			var rpcErr *connect.Error
+			if !errors.As(err, &rpcErr) || rpcErr.Code() != connect.CodeInvalidArgument ||
+				rpcErr.Message() != "invalid path: must be valid UTF-8 without NUL" {
+				t.Fatalf("validateTransferPath(%q) = %v, want the malformed path error", tc.path, err)
+			}
+		})
+	}
+}

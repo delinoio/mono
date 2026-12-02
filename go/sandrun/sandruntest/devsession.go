@@ -361,6 +361,15 @@ func normalizeExecID(value string) (string, error) {
 	return id.String(), nil
 }
 
+// validateTransferPath rejects a transfer path that sandrun-api rejects before
+// it resolves the path: NUL or invalid UTF-8.
+func validateTransferPath(path string) error {
+	if strings.IndexByte(path, 0) >= 0 || !utf8.ValidString(path) {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid path: must be valid UTF-8 without NUL"))
+	}
+	return nil
+}
+
 func (d *devSessionService) ExecDevSession(ctx context.Context, req *connect.Request[sandrunv1.ExecDevSessionRequest], stream *connect.ServerStream[sandrunv1.ExecDevSessionResponse]) error {
 	ds, err := d.s.runningSession(req.Msg.GetOrganizationId(), req.Msg.GetDevSessionId())
 	if err != nil {
@@ -453,8 +462,8 @@ func (d *devSessionService) ReadDevSessionFile(ctx context.Context, req *connect
 	if path == "" {
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid path: is required"))
 	}
-	if strings.IndexByte(path, 0) >= 0 || !utf8.ValidString(path) {
-		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid path: must be valid UTF-8 without NUL"))
+	if err := validateTransferPath(path); err != nil {
+		return err
 	}
 	data, err := guest.readSnapshot(ds, req.Msg)
 	if err != nil {
@@ -551,6 +560,9 @@ func (d *devSessionService) WriteDevSessionFile(_ context.Context, req *connect.
 	}
 	if m.GetPath() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid path: is required"))
+	}
+	if err := validateTransferPath(m.GetPath()); err != nil {
+		return nil, err
 	}
 	key := writeKey{
 		organizationID: ds.GetOrganizationId(),

@@ -97,6 +97,47 @@ func TestFakeWriteBinding(t *testing.T) {
 		}
 	}
 
+	t.Run("malformed path", func(t *testing.T) {
+		// The client marshals a proto string, so invalid UTF-8 cannot cross the
+		// wire; TestValidateTransferPath covers it.
+		for _, tc := range []struct{ name, path string }{
+			{"NUL", "bad\x00path"},
+			{"NUL at the end", "bad\x00"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				session := newSession(t)
+				id, err := uuidv7.NewString()
+				if err != nil {
+					t.Fatal(err)
+				}
+				const path = "fixture.txt"
+				checkMalformed := func(offset int64) {
+					t.Helper()
+					_, err := write(t, session, id, tc.path, offset, "discard", true)
+					var connectErr *connect.Error
+					if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeInvalidArgument ||
+						connectErr.Message() != "invalid path: must be valid UTF-8 without NUL" {
+						t.Fatalf("write with malformed path returned %v, want the malformed path error", err)
+					}
+				}
+
+				// A malformed path must not bind the write ID, so a corrected
+				// retry with the same ID names any valid path.
+				checkMalformed(0)
+				checkChunk(t, session, id, path, 0, "a", false)
+				// After binding, a malformed path reports the path error and a
+				// different valid path still reports the binding error.
+				checkMalformed(1)
+				if _, err := write(t, session, id, "other.txt", 1, "x", true); connect.CodeOf(err) != connect.CodeInvalidArgument {
+					t.Fatalf("write to a different path returned %v, want invalid_argument", err)
+				}
+				checkChunk(t, session, id, path, 1, "b", true)
+				checkFile(t, session, path, "ab")
+				checkAbsent(t, session, "other.txt")
+			})
+		}
+	})
+
 	t.Run("empty path", func(t *testing.T) {
 		for _, tc := range []struct {
 			name   string
