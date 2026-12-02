@@ -2306,6 +2306,88 @@ describe("narrow screens", () => {
     });
   }
 
+  for (const { width, orientation, key } of [
+    { width: 320, orientation: "vertical", key: "ArrowDown" },
+    { width: 1024, orientation: "horizontal", key: "ArrowRight" },
+  ] as const) {
+    test(`fits the German update modes at ${width} px and saves one by keyboard`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 844 });
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await browser.evaluate(() => {
+        sessionStorage.setItem("ownsand-e2e-agent-policy", "true");
+        return null;
+      });
+      await app.open(`/orgs/${ACME}/settings`);
+      await screen.getByRole("combobox", "Language").tap();
+      await screen.getByRole("option", "Deutsch").tap();
+
+      const group = screen.getByRole("radiogroup", "Update-Modus");
+      await expect(group).toBeVisible();
+      await expect(group).toHaveAttribute("aria-orientation", orientation);
+      const labels = [
+        "Standardversion übernehmen",
+        "Version fixieren",
+        "Updates aussetzen",
+      ];
+      for (const label of labels) {
+        await expect(screen.getByRole("radio", label)).toBeVisible();
+      }
+      const fit = await browser.evaluate(() => {
+        const doc = document.documentElement;
+        const outside = Array.from(
+          document.querySelectorAll('[role="radio"]'),
+        ).filter((el) => {
+          const box = el.getBoundingClientRect();
+          return box.left < 0 || box.right > doc.clientWidth;
+        }).length;
+        return {
+          outside,
+          scrollWidth: doc.scrollWidth,
+          clientWidth: doc.clientWidth,
+        };
+      });
+      expect(fit.outside).toBe(0);
+      expect(fit.scrollWidth).toBeLessThanOrEqual(fit.clientWidth);
+      await browser.evaluate(() => {
+        document
+          .querySelector('[role="radiogroup"]')
+          ?.scrollIntoView({ block: "center" });
+        return null;
+      });
+      await app.screenshot(`agent-policy-modes-german-${width}`);
+
+      // Move from the checked first mode to the next one with the arrow key.
+      await browser.evaluate(() => {
+        (
+          document.querySelector(
+            '[role="radio"][aria-checked="true"]',
+          ) as HTMLElement | null
+        )?.focus();
+        return null;
+      });
+      await browser.keyboard.press(key);
+      const pin = screen.getByRole("radio", "Version fixieren");
+      await expect(pin).toHaveAttribute("aria-checked", "true");
+      await screen.getByRole("textbox", "Festgelegte Version").fill("1.4.2");
+      await screen.getByRole("button", "Richtlinie speichern").tap();
+      await expect(
+        screen.getByText(
+          "Die Richtlinie für die Agent-Version wurde gespeichert.",
+        ),
+      ).toBeVisible();
+      const policy = await browser.evaluate(() =>
+        window.agentPolicyFixture.get(),
+      );
+      expect(policy).toContain('"mode":"AGENT_VERSION_POLICY_MODE_PIN"');
+      expect(policy).toContain('"pinnedVersion":"1.4.2"');
+    });
+  }
+
   test("scrolls the section list inside itself at 390 px", async ({
     app,
     screen,
