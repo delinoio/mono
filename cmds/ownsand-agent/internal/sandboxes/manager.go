@@ -922,6 +922,12 @@ func (m *Manager) create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 		if errors.Is(err, vmruntime.ErrUnsupported) {
 			code = ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION
 		}
+		if sizeErr, ok := errors.AsType[*vmruntime.DiskSizeError](err); ok {
+			// Only the two sizes are safe to report: the error text of a
+			// runtime can carry host paths.
+			return entry, cmdErr(code, "the sandbox disk needs at least %d GiB, not the requested %d GiB",
+				sizeErr.RequiredGiB, sizeErr.RequestedGiB)
+		}
 		return entry, cmdErr(code, "sandbox VM could not start")
 	}
 	guest := guestclient.New(vm.Dial)

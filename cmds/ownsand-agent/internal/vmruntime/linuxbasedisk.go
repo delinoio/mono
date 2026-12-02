@@ -23,6 +23,5 @@ func CheckLinuxBaseDiskSize(path string, requestedGiB int64) error {
 	if requestedGiB >= requiredGiB {
 		return nil
 	}
-	return fmt.Errorf("%w: the Linux base image needs at least %d GiB of disk (requested %d GiB)",
-		ErrUnsupported, requiredGiB, requestedGiB)
+	return &DiskSizeError{Kind: DiskSizeLinuxBase, RequestedGiB: requestedGiB, RequiredGiB: requiredGiB}
 }

@@ -39,6 +39,10 @@ func TestCheckWindowsDiskSize(t *testing.T) {
 			if !errors.Is(err, vmruntime.ErrUnsupported) {
 				t.Fatalf("error %v does not wrap ErrUnsupported", err)
 			}
+			var sizeErr *vmruntime.DiskSizeError
+			if !errors.As(err, &sizeErr) || sizeErr.Kind != vmruntime.DiskSizeWindows {
+				t.Fatalf("error %v is not a Windows *vmruntime.DiskSizeError", err)
+			}
 			if !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("error %q lacks %q", err, tc.wantErr)
 			}
