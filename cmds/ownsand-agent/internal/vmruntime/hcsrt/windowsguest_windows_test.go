@@ -258,3 +258,28 @@ func TestWindowsBaseImageGenerationCancellationAndSnapshot(t *testing.T) {
 		t.Fatalf("restore while the base image is locked = %v, want compute system creation", err)
 	}
 }
+
+func TestSyncGuestClock(t *testing.T) {
+	noop := func(context.Context, *vm) {}
+	newVM := func() *vm { return &vm{exited: make(chan struct{})} }
+
+	t.Run("live guest keeps the VM", func(t *testing.T) {
+		if err := syncGuestClock(t.Context(), newVM(), noop); err != nil {
+			t.Fatalf("syncGuestClock = %v, want nil", err)
+		}
+	})
+	t.Run("cancellation during the clock call fails the create", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		err := syncGuestClock(ctx, newVM(), func(context.Context, *vm) { cancel() })
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("syncGuestClock = %v, want context.Canceled", err)
+		}
+	})
+	t.Run("guest exit during the clock call fails the create", func(t *testing.T) {
+		v := newVM()
+		if err := syncGuestClock(t.Context(), v, func(_ context.Context, v *vm) { v.markExited() }); err == nil {
+			t.Fatal("syncGuestClock = nil, want an error after the guest exit")
+		}
+	})
+}

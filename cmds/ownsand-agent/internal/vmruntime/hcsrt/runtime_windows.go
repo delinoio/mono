@@ -474,7 +474,10 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 	if windowsGuest {
 		// The guest has no time synchronization with the host and its RTC
 		// need not hold UTC, so the clock is set at every boot.
-		r.setGuestClock(ctx, v)
+		if err := syncGuestClock(ctx, v, r.setGuestClock); err != nil {
+			cleanup()
+			return nil, err
+		}
 	}
 	if spec.NetworkMode == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
 		if err := r.attachNetwork(ctx, v); err != nil {

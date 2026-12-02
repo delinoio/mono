@@ -185,6 +185,24 @@ func (r *Runtime) flushGuest(ctx context.Context, v *vm) error {
 	return nil
 }
 
+// syncGuestClock runs setClock and then rechecks the VM. The clock call takes
+// up to clockTimeout after the guest is ready, so the create context may end
+// or the guest may exit meanwhile; either is a create failure and must not be
+// published as a started VM. A clock-only failure is not: setClock only logs
+// it.
+func syncGuestClock(ctx context.Context, v *vm, setClock func(context.Context, *vm)) error {
+	setClock(ctx, v)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case <-v.exited:
+		return errors.New("hcsrt: the VM stopped while the guest clock was set")
+	default:
+		return nil
+	}
+}
+
 // setGuestClock sets the guest clock from the host clock; a failure only
 // logs.
 func (r *Runtime) setGuestClock(ctx context.Context, v *vm) {
