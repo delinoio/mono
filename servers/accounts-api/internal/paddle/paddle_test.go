@@ -5,6 +5,7 @@ package paddle_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -99,6 +100,45 @@ func TestClientCheckoutAndSubscription(t *testing.T) {
 	}
 	if _, err := client.GetSubscription(ctx, "sub_missing"); paddle.Classify(err) != paddle.OutcomeNotFound {
 		t.Fatalf("GetSubscription(missing) = %v", err)
+	}
+}
+
+// A cancellation at the end of the billing period is confirmed only when the
+// scheduled change carries an effective date equal to the end of the current
+// billing period.
+func TestClientCancelSubscriptionVerifiesEffectiveDate(t *testing.T) {
+	ctx := context.Background()
+	client, fake := newClient(t)
+	end := time.Now().UTC().Add(10 * 24 * time.Hour).Truncate(time.Second)
+	period := fmt.Sprintf(`"current_billing_period":{"starts_at":%q,"ends_at":%q}`,
+		end.AddDate(0, -1, 0).Format(time.RFC3339), end.Format(time.RFC3339))
+	body := func(fields string) string {
+		return `{"data":{"id":"sub_1","status":"active",` + fields + `}}`
+	}
+	cancelAt := func(at string) string {
+		return `"scheduled_change":{"action":"cancel"` + at + `}`
+	}
+	for name, tc := range map[string]struct {
+		body    string
+		wantErr bool
+	}{
+		"matching":          {body(period + `,` + cancelAt(`,"effective_at":"`+end.Format(time.RFC3339)+`"`)), false},
+		"same instant":      {body(period + `,` + cancelAt(`,"effective_at":"`+end.In(time.FixedZone("x", 9*3600)).Format(time.RFC3339)+`"`)), false},
+		"omitted":           {body(period + `,` + cancelAt(``)), true},
+		"null":              {body(period + `,` + cancelAt(`,"effective_at":null`)), true},
+		"later":             {body(period + `,` + cancelAt(`,"effective_at":"`+end.Add(time.Hour).Format(time.RFC3339)+`"`)), true},
+		"no billing period": {body(cancelAt(`,"effective_at":"` + end.Format(time.RFC3339) + `"`)), true},
+		"null billing period": {body(`"current_billing_period":null,` +
+			cancelAt(`,"effective_at":"`+end.Format(time.RFC3339)+`"`)), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake.Respond("POST /subscriptions", http.StatusOK, tc.body)
+			defer fake.Respond("POST /subscriptions", 0, "")
+			sub, err := client.CancelSubscription(ctx, "sub_1", paddle.EffectiveNextBillingPeriod)
+			if tc.wantErr != (err != nil) {
+				t.Fatalf("CancelSubscription = %+v, %v, want error = %v", sub, err, tc.wantErr)
+			}
+		})
 	}
 }
 

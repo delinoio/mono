@@ -449,8 +449,10 @@ type Subscription struct {
 // ScheduledChange is a change that Paddle applies later, such as a
 // cancellation at the end of the billing period.
 type ScheduledChange struct {
-	Action      string    `json:"action"`
-	EffectiveAt time.Time `json:"effective_at"`
+	Action string `json:"action"`
+	// EffectiveAt is a pointer so that an omitted or null `effective_at`
+	// stays distinguishable from a real timestamp.
+	EffectiveAt *time.Time `json:"effective_at"`
 }
 
 // Subscription status values of Paddle.
@@ -568,10 +570,20 @@ func (c *Client) CancelSubscription(ctx context.Context, id string, when Effecti
 	var sub Subscription
 	err := c.do(ctx, http.MethodPost, "/subscriptions/"+url.PathEscape(id)+"/cancel",
 		map[string]any{"effective_from": string(when)}, &sub)
-	if err == nil && when == EffectiveNextBillingPeriod && !sub.CancelsAtPeriodEnd() {
+	if err == nil && when == EffectiveNextBillingPeriod && !confirmsCancellationAtPeriodEnd(sub) {
 		return Subscription{}, errors.New("paddle response did not confirm the scheduled cancellation")
 	}
 	return sub, err
+}
+
+// confirmsCancellationAtPeriodEnd reports whether sub carries a scheduled
+// cancellation whose effective date equals the end of the current billing
+// period, as a cancellation with EffectiveNextBillingPeriod requires.
+func confirmsCancellationAtPeriodEnd(sub Subscription) bool {
+	if !sub.CancelsAtPeriodEnd() || sub.ScheduledChange.EffectiveAt == nil || sub.CurrentBillingPeriod == nil {
+		return false
+	}
+	return sub.ScheduledChange.EffectiveAt.Equal(sub.CurrentBillingPeriod.EndsAt)
 }
 
 // RemoveScheduledChange removes a scheduled cancellation (`PATCH

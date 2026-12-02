@@ -375,7 +375,7 @@ func TestSubscriptionChangeRequiresPaddleConfirmation(t *testing.T) {
 			subID := subscribe(t, env, f)
 			observedAt := time.Now().UTC().Truncate(time.Second)
 			end := observedAt.AddDate(0, 1, 0)
-			cancel := &paddle.ScheduledChange{Action: "cancel", EffectiveAt: end}
+			cancel := &paddle.ScheduledChange{Action: "cancel", EffectiveAt: &end}
 			current := paddle.Subscription{
 				ID: subID, Status: paddle.SubscriptionStatusActive, UpdatedAt: observedAt,
 				CurrentBillingPeriod: &paddle.Period{StartsAt: observedAt, EndsAt: end},
@@ -426,7 +426,8 @@ func TestSubscriptionChangeRequiresPaddleConfirmation(t *testing.T) {
 			if !tc.wantCancel {
 				confirmed, unchanged = nullSchedule, cancelSchedule
 			}
-			for _, invalid := range []struct{ name, body string }{
+			type invalidResponse struct{ name, body string }
+			invalids := []invalidResponse{
 				{"blank body", " "},
 				{"null entity", `{"data":null}`},
 				{"empty entity", `{"data":{}}`},
@@ -437,7 +438,18 @@ func TestSubscriptionChangeRequiresPaddleConfirmation(t *testing.T) {
 				{"missing schedule", entity(subID, current.Status, fresh, "")},
 				{"unchanged schedule", entity(subID, current.Status, fresh, unchanged)},
 				{"wrong action", entity(subID, current.Status, fresh, `,"scheduled_change":{"action":"pause"}`)},
-			} {
+			}
+			if tc.wantCancel {
+				// The effective date of the scheduled cancellation must be
+				// present and equal to the end of the billing period.
+				invalids = append(invalids,
+					invalidResponse{"omitted effective date", entity(subID, current.Status, fresh, `,"scheduled_change":{"action":"cancel"}`)},
+					invalidResponse{"null effective date", entity(subID, current.Status, fresh, `,"scheduled_change":{"action":"cancel","effective_at":null}`)},
+					invalidResponse{"later effective date", entity(subID, current.Status, fresh,
+						fmt.Sprintf(`,"scheduled_change":{"action":"cancel","effective_at":%q}`, end.Add(time.Hour).Format(time.RFC3339)))},
+				)
+			}
+			for _, invalid := range invalids {
 				t.Run(invalid.name, func(t *testing.T) {
 					env.Paddle.Respond(tc.paddleCall, http.StatusOK, invalid.body)
 					calls := len(env.Paddle.Requests())
