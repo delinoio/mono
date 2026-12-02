@@ -90,6 +90,110 @@ describe("LogtoBridge", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  test("a token failure during a successful sign-in does not report a sign-in failure", async () => {
+    const tokenError = new Error("Token request failed");
+    let finishSignIn!: () => void;
+    let signInCalls = 0;
+    class SlowSignInClient extends FakeLogtoClient {
+      isAuthenticated = async () => false;
+      getAccessToken = async () => {
+        throw tokenError;
+      };
+      signIn = async () => {
+        signInCalls += 1;
+        await new Promise<void>((resolve) => {
+          finishSignIn = resolve;
+        });
+      };
+    }
+    function Page() {
+      const auth = useAuth();
+      if (auth.isLoading) return null;
+      return (
+        <>
+          <button type="button" onClick={() => void auth.signIn()}>
+            Start sign-in
+          </button>
+          <button type="button" onClick={() => void auth.getAccessToken()}>
+            Request token
+          </button>
+          {auth.signInFailed ? <p role="alert">Sign-in failed</p> : null}
+        </>
+      );
+    }
+    render(
+      <LogtoProvider
+        config={{ endpoint: "https://logto.test", appId: "app" }}
+        LogtoClientClass={SlowSignInClient as never}
+      >
+        <LogtoBridge>
+          <Page />
+        </LogtoBridge>
+      </LogtoProvider>,
+    );
+
+    const start = await screen.findByRole("button", { name: "Start sign-in" });
+    await act(async () => {
+      fireEvent.click(start);
+    });
+    // A second request while one is in flight is not admitted.
+    await act(async () => {
+      fireEvent.click(start);
+    });
+    expect(signInCalls).toBe(1);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Request token" }));
+    });
+    await act(async () => {
+      finishSignIn();
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("reports a rejected sign-in and admits a retry", async () => {
+    let signInCalls = 0;
+    class RejectingClient extends FakeLogtoClient {
+      isAuthenticated = async () => false;
+      signIn = async () => {
+        signInCalls += 1;
+        if (signInCalls === 1) throw new Error("Discovery failed");
+      };
+    }
+    function Page() {
+      const auth = useAuth();
+      if (auth.isLoading) return null;
+      return (
+        <>
+          <button type="button" onClick={() => void auth.signIn()}>
+            Start sign-in
+          </button>
+          {auth.signInFailed ? <p role="alert">Sign-in failed</p> : null}
+        </>
+      );
+    }
+    render(
+      <LogtoProvider
+        config={{ endpoint: "https://logto.test", appId: "app" }}
+        LogtoClientClass={RejectingClient as never}
+      >
+        <LogtoBridge>
+          <Page />
+        </LogtoBridge>
+      </LogtoProvider>,
+    );
+
+    const start = await screen.findByRole("button", { name: "Start sign-in" });
+    await act(async () => {
+      fireEvent.click(start);
+    });
+    expect(screen.getByRole("alert")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(start);
+    });
+    expect(signInCalls).toBe(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   test("a token request does not unmount the page that made it", async () => {
     let mounts = 0;
     // Like the console routes: nothing below renders while `isLoading`.
