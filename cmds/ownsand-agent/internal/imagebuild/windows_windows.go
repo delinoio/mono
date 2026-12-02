@@ -37,7 +37,8 @@ const (
 	provisionTimeout    = 5 * time.Minute
 )
 
-// provisionCommands run through the guest helper once setup finished.
+// provisionCommands run through the guest helper once it answers. The setup
+// files are not among them: cleanupSetupFiles confirms their removal.
 // Sandboxes have no network, so Windows Update only wastes the guest's
 // CPU; a sandbox must not sleep or hibernate while it runs.
 var provisionCommands = [][]string{
@@ -45,9 +46,6 @@ var provisionCommands = [][]string{
 	{`C:\Windows\System32\powercfg.exe`, "/hibernate", "off"},
 	{`C:\Windows\System32\powercfg.exe`, "/change", "standby-timeout-ac", "0"},
 	{`C:\Windows\System32\powercfg.exe`, "/change", "monitor-timeout-ac", "0"},
-	// SetupComplete.cmd deleted the answer file; this repeats it in case
-	// Setup kept a copy.
-	{`C:\Windows\System32\cmd.exe`, "/c", `del /f /q C:\Windows\Panther\unattend.xml C:\Windows\Panther\Unattend\unattend.xml 2>nul & exit /b 0`},
 }
 
 // shutdownCommand shuts the guest down at once; the build then waits for
@@ -63,8 +61,8 @@ func windowsBuilder() (imageBuilder, error) { return buildWindows, nil }
 // selected image of the ISO to a new VHDX offline (no Windows Setup boot
 // from the ISO, which waits for a key press on Hyper-V UEFI), adds the
 // boot files, the answer file and the guest helper, boots the disk once
-// until setup finished and the guest helper answers, provisions and shuts
-// the guest down, and installs the image directory.
+// until setup finished and the guest helper answers, provisions, confirms the
+// removal of the setup files and shuts the guest down, and installs the image directory.
 func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 	logger := opts.Logger.With("guest_os", ownsandv1.GuestOs_GUEST_OS_WINDOWS.String())
 	start := time.Now()
@@ -178,6 +176,15 @@ func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 		if err := runGuest(ctx, vm, c); err != nil {
 			return err
 		}
+	}
+	// The helper answers before SetupComplete.cmd ends. Confirm that the setup
+	// script and both answer files are gone before the shutdown; an
+	// unconfirmed cleanup stops the build before it writes metadata.
+	runInGuest := func(ctx context.Context, command []string) (int64, error) {
+		return runGuestCode(ctx, vm, command)
+	}
+	if err := cleanupSetupFiles(ctx, logger, runInGuest, windowsSetupCleanupTargets, provisionTimeout, setupCleanupPoll); err != nil {
+		return err
 	}
 	logger.Info("shutting the guest down")
 	code, execErr := runGuestCode(ctx, vm, shutdownCommand)
