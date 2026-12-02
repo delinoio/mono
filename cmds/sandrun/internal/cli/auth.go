@@ -205,7 +205,7 @@ func (a *app) logtoTokenSource(st credstore.Store, creds *credstore.Credentials)
 		if fresh() {
 			return creds.AccessToken, nil
 		}
-		if _, err := adopt(st.Load()); err != nil {
+		if _, err := adopt(loadForRequest(ctx, st)); err != nil {
 			return "", err
 		}
 		for attempt := 1; ; attempt++ {
@@ -221,7 +221,7 @@ func (a *app) logtoTokenSource(st credstore.Store, creds *credstore.Credentials)
 			if err != nil {
 				var oe *logto.Error
 				if attempt < maxRefreshAttempts && errors.As(err, &oe) && oe.Code() == logto.InvalidGrant {
-					rotated, adoptErr := adopt(st.Load())
+					rotated, adoptErr := adopt(loadForRequest(ctx, st))
 					if adoptErr != nil {
 						return "", adoptErr
 					}
@@ -259,7 +259,7 @@ func (a *app) logtoTokenSource(st credstore.Store, creds *credstore.Credentials)
 				return "", staleErr
 			case errors.Is(err, credstore.ErrRotated):
 				a.logger.Debug("SandRun discarded a refreshed Logto token after another process stored a newer one")
-				if _, err := adopt(st.Load()); err != nil {
+				if _, err := adopt(loadForRequest(ctx, st)); err != nil {
 					return "", err
 				}
 			default:
@@ -267,6 +267,22 @@ func (a *app) logtoTokenSource(st credstore.Store, creds *credstore.Credentials)
 			}
 		}
 	}, nil
+}
+
+// loadForRequest reloads the stored credentials for a request in flight. The
+// wait for the store lock and the retries of a sharing violation end at the
+// caller's deadline or the store wait limit, whichever comes first, and a
+// canceled caller returns its context error.
+func loadForRequest(ctx context.Context, st credstore.Store) (*credstore.Credentials, error) {
+	return st.LoadContext(ctx, requestLoadDeadline(ctx, time.Now()))
+}
+
+func requestLoadDeadline(ctx context.Context, now time.Time) time.Time {
+	deadline := now.Add(credstore.WaitLimit)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	return deadline
 }
 
 func awaitRefreshRotation(
