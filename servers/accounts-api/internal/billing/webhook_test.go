@@ -188,15 +188,13 @@ func testPaddleWebhookAcrossSuspensionDeadline(t *testing.T, workerSuspends bool
 		ID: subID, Status: paddle.SubscriptionStatusPastDue, UpdatedAt: updatedAt,
 	})
 	signature := paddle.SignatureHeaderValue(whSecret, startedAt, body)
-	response := make(chan int, 1)
 	wantSequence := blocked.Sequence + 1
+	var response <-chan int
 	if err := f.s.InObservedTx(ctx(), func(tx pgx.Tx, observations *TxObservations) error {
 		if err := LockAccount(ctx(), tx, accountID); err != nil {
 			return err
 		}
-		go func() {
-			response <- f.deliver(body, signature)
-		}()
+		response = startWorker(t, ctx(), nil, func(context.Context) int { return f.deliver(body, signature) })
 		f.waitForAccountLockWait(int32(tx.Conn().PgConn().PID()))
 		f.clock.Set(*blocked.SuspendTime)
 		if workerSuspends {

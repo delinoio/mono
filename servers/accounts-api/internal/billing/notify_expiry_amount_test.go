@@ -74,12 +74,13 @@ func TestCreditExpiryNotificationSuppressesAfterDirectoryLookup(t *testing.T) {
 	t.Parallel()
 	f, acct, _, id := expiryAmountFixture(t)
 	first, second := f.resendRecipients(acct)
-	lookup, release := make(chan struct{}), make(chan struct{})
+	lookup, gate := make(chan struct{}), make(chan struct{})
+	release := onceFunc(func() { close(gate) })
 	f.s.directory = notificationDirectoryFunc(func(ctx context.Context, userID string) (directory.User, error) {
 		if userID == second {
 			close(lookup)
 			select {
-			case <-release:
+			case <-gate:
 			case <-ctx.Done():
 				return directory.User{}, ctx.Err()
 			}
@@ -88,8 +89,7 @@ func TestCreditExpiryNotificationSuppressesAfterDirectoryLookup(t *testing.T) {
 	})
 	deliveryCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- f.s.DeliverNotifications(deliveryCtx) }()
+	done := startWorker(t, deliveryCtx, release, f.s.DeliverNotifications)
 	select {
 	case <-lookup:
 	case err := <-done:
@@ -98,7 +98,7 @@ func TestCreditExpiryNotificationSuppressesAfterDirectoryLookup(t *testing.T) {
 		t.Fatal(deliveryCtx.Err())
 	}
 	f.deduct(acct, 10*usd)
-	close(release)
+	release()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}

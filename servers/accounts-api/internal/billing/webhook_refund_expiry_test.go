@@ -199,8 +199,7 @@ func TestPaymentWebhookExpiresCreditBeforePurchase(t *testing.T) {
 			}
 
 			holderPID, release := f.holdAccountLock(acct)
-			result := make(chan error, 1)
-			go func() { result <- deliver(eventID, eventTime) }()
+			result := startWorker(t, ctx(), release, func(context.Context) error { return deliver(eventID, eventTime) })
 			f.waitForAccountLockWait(holderPID)
 			f.clock.Set(accountingTime)
 			release()
@@ -271,10 +270,9 @@ func TestPaymentWebhookExpiresCreditBeforePurchase(t *testing.T) {
 func (f *fixture) refundWhileGrantExpires(acct, txn, adjustmentID string, cents int64, clockAfterWait time.Time) int {
 	f.t.Helper()
 	holderPID, release := f.holdAccountLock(acct)
-	status := make(chan int, 1)
-	go func() {
-		status <- f.webhook(paddle.EventAdjustmentUpdated, paddletest.Adjustment(adjustmentID, "refund", "approved", txn, cents))
-	}()
+	status := startWorker(f.t, ctx(), release, func(context.Context) int {
+		return f.webhook(paddle.EventAdjustmentUpdated, paddletest.Adjustment(adjustmentID, "refund", "approved", txn, cents))
+	})
 	f.waitForAccountLockWait(holderPID)
 	f.clock.Set(clockAfterWait)
 	release()

@@ -33,8 +33,7 @@ func TestReconcilePendingAdjustmentExpiresGrantDueWhileWaitingForLocks(t *testin
 	}
 
 	holderPID, release := f.holdAccountLock(acct)
-	result := make(chan error, 1)
-	go func() { result <- f.s.ReconcilePendingAdjustments(ctx()) }()
+	result := startWorker(t, ctx(), release, f.s.ReconcilePendingAdjustments)
 	f.waitForAccountLockWait(holderPID)
 	f.clock.Set(expire.Add(time.Minute))
 	release()
