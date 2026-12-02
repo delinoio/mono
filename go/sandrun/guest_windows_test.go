@@ -293,6 +293,52 @@ func TestWindowsGuestApplyLinkListPaths(t *testing.T) {
 	}
 }
 
+// TestWindowsGuestApplyKeepsRelativeLinkTargets checks that apply creates a
+// link whose target is relative to the link's parent directory and keeps that
+// target as written. Windows PowerShell 5.1 rejects a relative target in
+// New-Item -ItemType SymbolicLink. The test skips when the host denies symbolic
+// link creation, because apply reports that case as a link failure.
+func TestWindowsGuestApplyKeepsRelativeLinkTargets(t *testing.T) {
+	ws := t.TempDir()
+	writeWindowsFixtureFile(t, filepath.Join(ws, "target.txt"))
+	if err := os.MkdirAll(filepath.Join(ws, "dir", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeWindowsFixtureFile(t, filepath.Join(ws, "dir", "inner.txt"))
+	for _, tc := range []struct {
+		link, target string
+		isDir        bool
+	}{
+		{"sibling-link", "target.txt", false},
+		{"dir/sub/up-link", "../../target.txt", false},
+		{"dir-link", "dir", true},
+		{"dir/sub/dir-up-link", "..", true},
+		{"nested/new/link", "../../target.txt", false},
+	} {
+		out := applyWindowsSyncLists(t, ws, map[string][]byte{
+			guestEnvLinks: windowsLinkList([]localFile{localSymlink(tc.link, tc.target)}),
+		})
+		if bytes.Contains(out, []byte("SANDRUN-LINK-FAILED ")) {
+			t.Skipf("PowerShell cannot create a symbolic link on this host: %s", out)
+		}
+		path := filepath.Join(ws, filepath.FromSlash(tc.link))
+		wantTarget := filepath.FromSlash(tc.target)
+		if got, err := os.Readlink(path); err != nil || got != wantTarget {
+			t.Errorf("link %q target = %q, %v, want the relative target %q", tc.link, got, err, wantTarget)
+		}
+		info, err := os.Stat(path)
+		if err != nil || info.IsDir() != tc.isDir {
+			t.Errorf("link %q resolves to %v, %v, want directory = %t", tc.link, info, err, tc.isDir)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(ws, "dir", "sub", "up-link")); err != nil || string(got) != "fixture" {
+		t.Errorf("read through the relative link = %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(ws, "dir-link", "inner.txt")); err != nil || string(got) != "fixture" {
+		t.Errorf("read through the directory link = %q, %v", got, err)
+	}
+}
+
 // TestWindowsGuestApplyReportsNonASCIILinkFailure checks that the failure
 // record carries the path as UTF-8 bytes without a BOM, whatever code page the
 // console uses. A file in place of the parent directory makes the link fail
