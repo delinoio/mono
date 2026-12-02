@@ -563,11 +563,29 @@ func (r *Runtime) startProcess(ctx context.Context, v *vm) error {
 	return v.api.waitReady(actx, exited)
 }
 
+// resolveKernelPath returns the absolute, symlink-free path of the configured
+// kernel. filepath.Abs would clean the path lexically and collapse
+// "link/../x" into "x", which can name a different file than os.Stat (used by
+// fileExists) selects, because the kernel resolves ".." after following the
+// symlink. The path is therefore made absolute without cleaning and then
+// resolved physically, so validation and cold boot select the same file.
+func resolveKernelPath(kernel string) (string, error) {
+	abs := kernel
+	if !filepath.IsAbs(kernel) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		abs = wd + string(filepath.Separator) + kernel
+	}
+	return filepath.EvalSymlinks(abs)
+}
+
 func (r *Runtime) coldBoot(ctx context.Context, v *vm, spec vmruntime.Spec) error {
 	if err := r.startProcess(ctx, v); err != nil {
 		return err
 	}
-	kernel, err := filepath.Abs(r.opts.Kernel)
+	kernel, err := resolveKernelPath(r.opts.Kernel)
 	if err != nil {
 		return err
 	}

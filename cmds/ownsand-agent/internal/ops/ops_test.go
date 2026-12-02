@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -680,6 +681,89 @@ func TestExecRetentionAndEndedMemory(t *testing.T) {
 	// The ID is remembered: the same request never runs again.
 	if out, _, _ := e.handle(req, nil); out.Error.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
 		t.Fatalf("exec after retention: %+v", out)
+	}
+}
+
+// TestFenceForRemovalStopsExecRecordWrites checks that a save held at its
+// write boundary finishes before FenceForRemoval returns, that no later sweep
+// or exec admission writes execs.json while the fence is set, and that
+// ResumeAfterFailedRemoval restores ordinary persistence.
+func TestFenceForRemovalStopsExecRecordWrites(t *testing.T) {
+	e := newEnv(t)
+	execsPath := e.st.Path(store.ExecsFile)
+	req := e.execReq("/bin/true")
+	e.handle(req, nil)
+	if _, err := os.Stat(execsPath); err != nil {
+		t.Fatalf("exec records after an admitted exec: %v", err)
+	}
+
+	// Hold a retention sweep at its save boundary.
+	e.clk.Advance(11 * time.Minute)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	e.d.SetPersistHookForTest(func() {
+		once.Do(func() { close(entered) })
+		<-release
+	})
+	swept := make(chan struct{})
+	go func() {
+		defer close(swept)
+		e.d.Sweep()
+	}()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sweep did not reach its save")
+	}
+	fenced := make(chan struct{})
+	go func() {
+		defer close(fenced)
+		e.d.FenceForRemoval()
+	}()
+	select {
+	case <-fenced:
+		t.Fatal("the fence returned while a save was in flight")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	for _, c := range []chan struct{}{swept, fenced} {
+		select {
+		case <-c:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the sweep or the fence did not finish after the save was released")
+		}
+	}
+	e.d.SetPersistHookForTest(nil)
+
+	// The state directory wipe deletes the records; nothing may write them again.
+	if err := os.Remove(execsPath); err != nil {
+		t.Fatal(err)
+	}
+	later := e.execReq("/bin/true")
+	if out, _, _ := e.handle(later, nil); out.Error.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
+		t.Fatalf("exec while the exec store is fenced: %+v", out)
+	}
+	e.clk.Advance(30 * time.Minute)
+	e.d.Sweep()
+	if _, err := os.Stat(execsPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("execs.json after a fenced save: %v", err)
+	}
+
+	// A failed removal keeps the agent enrolled: persistence works again.
+	e.d.ResumeAfterFailedRemoval()
+	if _, err := os.Stat(execsPath); err != nil {
+		t.Fatalf("exec records after the fence was lifted: %v", err)
+	}
+	// The test clock moved on, so the new exec_id must carry the clock time.
+	after := e.execReq("/bin/true")
+	id, err := uuidv7.FromTime(e.clk.Now(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after.ExecId = id.String()
+	if out, _, _ := e.handle(after, nil); !out.Finished {
+		t.Fatalf("exec after the fence was lifted: %+v", out)
 	}
 }
 

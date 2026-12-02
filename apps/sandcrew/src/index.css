@@ -746,6 +746,8 @@ h2 {
 
 .diff figcaption {
   margin-bottom: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 0.875rem;
 }
 

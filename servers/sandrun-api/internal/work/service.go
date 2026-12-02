@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -563,7 +564,43 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 	checkpoint := batch.snapshot
 	ticker := time.NewTicker(h.watch.Poll)
 	defer ticker.Stop()
-	lastSend := time.Now()
+	keepalive := time.NewTimer(h.watch.Keepalive)
+	defer keepalive.Stop()
+	// Each poll runs in a reader goroutine so that a slow database read cannot
+	// delay a due keepalive. At most one read is in flight, so polls never
+	// overlap, and only this goroutine calls stream.Send. The reader sends its
+	// result on a buffered channel, so it never blocks after this function
+	// stops receiving.
+	type readResult struct {
+		batch watchBatch
+		err   error
+	}
+	readCtx, cancelRead := context.WithCancel(ctx)
+	var reader sync.WaitGroup
+	defer func() {
+		cancelRead()
+		reader.Wait()
+	}()
+	results := make(chan readResult, 1)
+	reading := false
+	startRead := func() {
+		reading = true
+		reader.Add(1)
+		go func(checkpoint string) {
+			defer reader.Done()
+			batch, err := h.readWatchBatch(readCtx, c.OrganizationID, c.MembershipID, checkpoint, removable)
+			results <- readResult{batch, err}
+		}(checkpoint)
+	}
+	resetKeepalive := func() {
+		if !keepalive.Stop() {
+			select {
+			case <-keepalive.C:
+			default:
+			}
+		}
+		keepalive.Reset(h.watch.Keepalive)
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -574,29 +611,33 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 			}
 			return ctx.Err()
 		case <-ticker.C:
-		}
-		batch, err := h.readWatchBatch(ctx, c.OrganizationID, c.MembershipID, checkpoint, removable)
-		if err != nil {
-			if errors.Is(err, errWatchMembershipEnded) {
-				return membershipEnded()
+			if !reading {
+				startRead()
 			}
-			if ctx.Err() != nil {
-				continue
-			}
-			return s.Internal(ctx, "watch queue", err)
-		}
-		if err := emit(batch); err != nil {
-			return err
-		}
-		checkpoint = batch.snapshot
-		if len(batch.rows) > 0 || len(batch.removed) > 0 {
-			lastSend = time.Now()
-		}
-		if time.Since(lastSend) >= h.watch.Keepalive {
+		case <-keepalive.C:
 			if err := stream.Send(&sandrunv1.WatchQueueResponse{Event: &sandrunv1.WatchQueueResponse_Keepalive{Keepalive: &sandrunv1.WatchQueueKeepalive{}}}); err != nil {
 				return err
 			}
-			lastSend = time.Now()
+			keepalive.Reset(h.watch.Keepalive)
+		case result := <-results:
+			reading = false
+			if result.err != nil {
+				if errors.Is(result.err, errWatchMembershipEnded) {
+					return membershipEnded()
+				}
+				if ctx.Err() != nil {
+					continue
+				}
+				return s.Internal(ctx, "watch queue", result.err)
+			}
+			if err := emit(result.batch); err != nil {
+				return err
+			}
+			checkpoint = result.batch.snapshot
+			if len(result.batch.rows) > 0 || len(result.batch.removed) > 0 {
+				// Any event counts as a heartbeat; restart the keepalive window.
+				resetKeepalive()
+			}
 		}
 	}
 }

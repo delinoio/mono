@@ -112,6 +112,26 @@ func TestZeroCreditSubscriptionInvoices(t *testing.T) {
 		t.Fatalf("grant count = %d, error = %v, want zero grants", grantCount, err)
 	}
 
+	// A failure of the fully discounted renewal after its completion is ignored
+	// and queues no payment-failed notice, although the renewal left no grant.
+	failureBody := paddletest.Event("evt_zero_renewal_failure", paddle.EventTransactionPaymentFailed, env.Clock.Now(),
+		paddletest.Transaction(paddletest.TransactionData{
+			ID: renewalID, SubscriptionID: subID, Origin: paddle.OriginSubscriptionRecurring,
+			PriceID: testenv.PaddlePriceID, SubtotalCents: 1000, DiscountCents: 1000, Status: "past_due",
+		}))
+	failureSig := paddle.SignatureHeaderValue(testenv.PaddleWebhookSecret, env.Clock.Now(), failureBody)
+	if code := env.PostWebhook(failureBody, failureSig); code != http.StatusOK {
+		t.Fatalf("renewal failure status = %d, want 200", code)
+	}
+	var failureResult string
+	var notices int
+	if err := env.DB.Pool.QueryRow(ctx(), `SELECT
+		(SELECT result FROM paddle_events WHERE paddle_event_id = 'evt_zero_renewal_failure'),
+		(SELECT count(*) FROM billing_notifications WHERE billing_account_id = $1 AND kind = 'payment_failed')`,
+		f.AccountID).Scan(&failureResult, &notices); err != nil || failureResult != "ignored" || notices != 0 {
+		t.Fatalf("zero-credit renewal failure = (%q, %d notices), err = %v, want ignored and no notices", failureResult, notices, err)
+	}
+
 	paidID := env.Paddle.NewID("txn")
 	complete("evt_paid_renewal", paddletest.Transaction(paddletest.TransactionData{
 		ID: paidID, SubscriptionID: subID, Origin: paddle.OriginSubscriptionRecurring,

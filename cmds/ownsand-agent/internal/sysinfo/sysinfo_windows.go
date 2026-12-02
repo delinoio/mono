@@ -34,7 +34,7 @@ func memoryBytes() (uint64, error) {
 }
 
 func freeDiskBytes(dir string) (int64, error) {
-	p, err := windows.UTF16PtrFromString(dir)
+	p, err := windows.UTF16PtrFromString(withUNCTrailingSeparator(dir))
 	if err != nil {
 		return 0, err
 	}

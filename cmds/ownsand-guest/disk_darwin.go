@@ -19,9 +19,10 @@ import (
 // cannot grow APFS inside the image, so the guest grows its container
 // itself, like the init process of a Linux guest grows ext4. The image
 // build removes the recovery container behind the system container, so the
-// system container is the last partition of the disk.
-func growSystemDisk(logger *slog.Logger) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+// system container is the last partition of the disk. The growth ends when
+// ctx ends or after ten minutes.
+func growSystemDisk(ctx context.Context, logger *slog.Logger) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	store, err := bootPhysicalStore(ctx)
 	if err != nil {

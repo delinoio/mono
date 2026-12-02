@@ -55,7 +55,7 @@ func TestSubscriptionChangeUsesStandingAtConfirmation(t *testing.T) {
 				confirmedAt := startedAt.Add(time.Minute)
 				expiresAt := startedAt.Add(scenario.expiresIn)
 				periodEnd := startedAt.AddDate(0, 1, 0)
-				cancel := &paddle.ScheduledChange{Action: "cancel", EffectiveAt: periodEnd}
+				cancel := &paddle.ScheduledChange{Action: "cancel", EffectiveAt: &periodEnd}
 				entity := paddle.Subscription{
 					ID: subID, Status: paddle.SubscriptionStatusPastDue, UpdatedAt: startedAt,
 					CurrentBillingPeriod: &paddle.Period{StartsAt: startedAt, EndsAt: periodEnd},

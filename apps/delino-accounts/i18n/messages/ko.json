@@ -95,7 +95,7 @@
   "billingAccounts.empty.title": "아직 결제 계정이 없습니다",
   "billingAccounts.empty.description": "Delino 서비스 비용을 결제하려면 결제 계정을 만들거나 결제 계정 소유자의 초대를 수락하세요.",
   "createAccount.title": "결제 계정 만들기",
-  "createAccount.description": "계정을 만들면 소유자가 됩니다. 계정을 사용하려면 월 $10 구독을 시작하세요.",
+  "createAccount.description": "계정을 만들면 소유자가 됩니다. 계정을 사용하려면 월 {price} 구독을 시작하세요.",
   "createAccount.submit": "만들기",
   "createAccount.name": "이름",
   "createAccount.namePlaceholder": "예: Acme Robotics",

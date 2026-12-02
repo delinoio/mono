@@ -25,3 +25,11 @@ func (d *Dispatcher) ExecContextErr(execID string) (err error, kept bool) {
 	}
 	return op.ctx.Err(), true
 }
+
+// SetPersistHookForTest installs a hook that runs inside the exec record save,
+// under the dispatcher lock, before the records are written.
+func (d *Dispatcher) SetPersistHookForTest(hook func()) {
+	d.mu.Lock()
+	d.persistHook = hook
+	d.mu.Unlock()
+}

@@ -596,6 +596,11 @@ func (c *client) ReadFile(ctx context.Context, sandboxID string, p ownsand.FileR
 	if err := c.running("ReadFile", sandboxID); err != nil {
 		return 0, err
 	}
+	// Reject before binding a read snapshot: a negative offset would panic on the
+	// slice below and must leave no recorded read behind.
+	if p.Offset < 0 {
+		return 0, connect.NewWireError(connect.CodeInvalidArgument, errors.New("offset must not be negative"))
+	}
 	c.f.mu.Lock()
 	org := c.f.orgs[c.org]
 	if err := org.FileError; err != nil {

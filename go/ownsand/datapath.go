@@ -335,15 +335,32 @@ func (d *dataPath) settleDoneSessionLocked(sess *p2pSession) (message string, fe
 	return "ownsand data path session ended while idle", false
 }
 
+// setInUse records the transport of the operation that is running. A
+// transient relay attempt (an operation that used the relay once without
+// moving the handle) must not hide a peer session that another operation
+// installed meanwhile, so the call is ignored while a live session is
+// installed and the handle has not fallen back to the relay for good.
 func (d *dataPath) setInUse(t ownsandv1.DataPathTransport) {
 	d.mu.Lock()
+	defer d.mu.Unlock()
+	if t == ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_RELAY && !d.relay && d.sess != nil && !d.sess.isDone() {
+		return
+	}
 	d.inUse = t
-	d.mu.Unlock()
 }
 
+// current reports the transport of the handle: the relay after a persistent
+// relay fallback, the peer-to-peer transport while a live session is
+// installed, and otherwise the transport that the last operation used.
 func (d *dataPath) current() ownsandv1.DataPathTransport {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	switch {
+	case d.relay:
+		return ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_RELAY
+	case d.sess != nil && !d.sess.isDone():
+		return ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_PEER_TO_PEER
+	}
 	return d.inUse
 }
 
@@ -370,6 +387,10 @@ func (d *dataPath) lookup() (*p2pSession, bool, error) {
 	sess, relay := d.sess, d.relay
 	if relay {
 		sess = nil
+	} else if sess != nil {
+		// An installed session carries the next operations, so the handle
+		// reports the peer even after a transient relay attempt.
+		d.inUse = ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_PEER_TO_PEER
 	}
 	d.mu.Unlock()
 
@@ -727,6 +748,19 @@ func (c *Client) stallContext(ctx context.Context, rec *recovery, budget time.Du
 		close(quit)
 		cancel(context.Canceled)
 	}
+}
+
+// lateStallErr reports errStall for a frame that Receive returned after the
+// idle timer cancelled the attempt context actx. A response body read that
+// was already in progress can still succeed after that cancellation, and the
+// SDK must not accept its frame: the attempt counts as a stalled stream, so
+// recovery resumes from the last frame the caller accepted. A canceled
+// caller context takes precedence and is left to checkStreamFrame.
+func lateStallErr(ctx, actx context.Context) error {
+	if ctx.Err() == nil && errors.Is(context.Cause(actx), errStall) {
+		return errStall
+	}
+	return nil
 }
 
 // streamErr turns the error of a stream that the SDK cancelled into the

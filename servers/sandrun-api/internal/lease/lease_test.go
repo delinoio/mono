@@ -1257,12 +1257,14 @@ func TestLeaseReleaseKeepsOtherHolderRow(t *testing.T) {
 	if lost.Load() != 0 {
 		t.Fatalf("OnLose ran %d times for an instance that never held the lease", lost.Load())
 	}
-	if held, err := b.TryAcquire(context.Background()); err != nil || !held {
-		t.Fatalf("the row of the other holder was deleted: %v %v", held, err)
-	}
+	// Check the row before b renews: a renewal inserts a missing row and
+	// would hide a release that deleted the row of the current holder.
 	var holder string
 	if err := database.Pool.QueryRow(context.Background(), "SELECT holder FROM instance_leases WHERE lease_name = $1", Name).Scan(&holder); err != nil || holder != "b" {
-		t.Fatalf("row holder %q, error %v", holder, err)
+		t.Fatalf("the row of the other holder was deleted: holder %q, error %v", holder, err)
+	}
+	if held, err := b.TryAcquire(context.Background()); err != nil || !held {
+		t.Fatalf("b could not renew after the release of another instance: %v %v", held, err)
 	}
 }
 

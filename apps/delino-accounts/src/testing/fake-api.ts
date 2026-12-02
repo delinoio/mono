@@ -49,6 +49,16 @@ export const OWNER = "user-owner";
 export const ADMIN = "user-admin";
 export const VIEWER = "user-viewer";
 export const OUTSIDER = "user-outsider";
+/** A second signed-in user who is not a member of the seeded account. */
+export const OTHER_OUTSIDER = "user-other-outsider";
+
+/** The address of the seeded pending invitation, which `OUTSIDER` owns. */
+export const OUTSIDER_EMAIL = "pending@example.com";
+export const OTHER_OUTSIDER_EMAIL = "other-outsider@example.com";
+
+/** Folds ASCII letters only, like the server's invitation address match. */
+const emailKey = (email: string) =>
+  email.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
 export const ACCOUNT_ID = "0193a1b2-0000-7000-8000-000000000001";
 export const INVITATION_TOKEN = "bai_valid-token";
@@ -114,12 +124,23 @@ export interface FakeApi {
   nextCreateResponseFault?: CreateResponseFault;
   /** The signed-in user; change it to switch roles. */
   userId: string;
+  /**
+   * The primary email address of each fixture user. `AcceptInvitation`
+   * compares the signed-in user's address with the invitation address; a user
+   * without an entry has no address and never matches.
+   */
+  userEmails: Map<string, string>;
   accounts: Map<string, FakeAccount>;
-  /** Adds a pending invitation row and returns its ID. */
+  /**
+   * Adds a pending invitation row addressed to `email` and returns its ID.
+   * Only a signed-in user with that address (ASCII case-insensitive) can
+   * accept it.
+   */
   addInvitationToken(
     token: string,
     accountId: string,
     role: BillingAccountRole,
+    email: string,
   ): string;
   calls: Call[];
   /** Fails the next call of a method with the given error once. */
@@ -180,7 +201,7 @@ function seedAccount(): FakeAccount {
       {
         invitationId: INVITATION_ID,
         billingAccountId: ACCOUNT_ID,
-        email: "pending@example.com",
+        email: OUTSIDER_EMAIL,
         role: BillingAccountRole.VIEWER,
         state: InvitationState.PENDING,
         inviterUserId: OWNER,
@@ -335,6 +356,13 @@ export function createFakeApi({
   ]);
   const api = {
     userId: OWNER,
+    userEmails: new Map([
+      [OWNER, "owner@example.com"],
+      [ADMIN, "admin@example.com"],
+      [VIEWER, "viewer@example.com"],
+      [OUTSIDER, OUTSIDER_EMAIL],
+      [OTHER_OUTSIDER, OTHER_OUTSIDER_EMAIL],
+    ]),
     accounts: new Map([[ACCOUNT_ID, seedAccount()]]),
     calls: [] as Call[],
     failNext: new Map<string, ConnectError>(),
@@ -364,14 +392,9 @@ export function createFakeApi({
       expireTime: timestampFromMs(nowMs + INVITATION_LIFETIME_MS),
     };
   };
-  api.addInvitationToken = (token, accountId, role) => {
+  api.addInvitationToken = (token, accountId, role, email) => {
     const account = api.accounts.get(accountId)!;
-    const invitation = createInvitationRow(
-      accountId,
-      "alternate-invitee@example.com",
-      role,
-      OWNER,
-    );
+    const invitation = createInvitationRow(accountId, email, role, OWNER);
     account.invitations.unshift(invitation);
     invitationTokens.set(token, {
       accountId,
@@ -620,6 +643,18 @@ export function createFakeApi({
           throw new ConnectError(
             "invitation is no longer pending",
             Code.FailedPrecondition,
+          );
+        }
+        // The server checks the recipient after the pending check and before
+        // any change, so a mismatch leaves the invitation and members as is.
+        const callerEmail = api.userEmails.get(api.userId);
+        if (
+          callerEmail === undefined ||
+          emailKey(callerEmail) !== emailKey(invitation.email)
+        ) {
+          throw new ConnectError(
+            "the invitation was sent to another email address",
+            Code.PermissionDenied,
           );
         }
         if (member(account) !== undefined) {

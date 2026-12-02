@@ -244,7 +244,8 @@ func TestSubscriptionUpdatesAdvanceWithFixedClock(t *testing.T) {
 	fake := newServer(t, func() time.Time { return now })
 	client := paddle.New(paddle.Config{BaseURL: fake.URL, APIKey: APIKey})
 	const id = "sub_fixed_clock"
-	fake.SetSubscription(paddle.Subscription{ID: id, Status: paddle.SubscriptionStatusActive, UpdatedAt: now})
+	fake.SetSubscription(paddle.Subscription{ID: id, Status: paddle.SubscriptionStatusActive, UpdatedAt: now,
+		CurrentBillingPeriod: &paddle.Period{StartsAt: now, EndsAt: now.AddDate(0, 1, 0)}})
 
 	scheduled, err := client.CancelSubscription(t.Context(), id, paddle.EffectiveNextBillingPeriod)
 	if err != nil || !scheduled.UpdatedAt.Equal(now.Add(time.Microsecond)) {
@@ -412,13 +413,14 @@ func TestSubscriptionSnapshotIsolation(t *testing.T) {
 	newSeed := func() paddle.Subscription {
 		next := start.AddDate(0, 1, 0)
 		canceled := start.AddDate(0, 0, 3)
+		effective := next
 		return paddle.Subscription{
 			ID:                   "sub_test",
 			Status:               paddle.SubscriptionStatusActive,
 			CustomData:           map[string]any{"items": []any{map[string]any{"marker": "original"}}, "plan": "pro"},
 			CurrentBillingPeriod: &paddle.Period{StartsAt: start, EndsAt: next},
 			NextBilledAt:         &next,
-			ScheduledChange:      &paddle.ScheduledChange{Action: "cancel", EffectiveAt: next},
+			ScheduledChange:      &paddle.ScheduledChange{Action: "cancel", EffectiveAt: &effective},
 			CanceledAt:           &canceled,
 		}
 	}
@@ -430,6 +432,7 @@ func TestSubscriptionSnapshotIsolation(t *testing.T) {
 		sub.CurrentBillingPeriod.EndsAt = start
 		*sub.NextBilledAt = start
 		sub.ScheduledChange.Action = "edited"
+		*sub.ScheduledChange.EffectiveAt = start
 		*sub.CanceledAt = start
 	}
 

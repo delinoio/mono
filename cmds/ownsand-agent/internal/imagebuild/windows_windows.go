@@ -15,6 +15,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestsync"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime/hcsrt"
@@ -74,8 +75,8 @@ func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 	if err != nil {
 		return err
 	}
-	if st, err := os.Stat(iso); err != nil || !st.Mode().IsRegular() {
-		return fmt.Errorf("imagebuild: the ISO file is not readable: %v", err)
+	if err := checkWindowsISOFile(iso); err != nil {
+		return err
 	}
 	diskGiB := opts.DiskGiB
 	if diskGiB == 0 {
@@ -85,7 +86,7 @@ func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 		return fmt.Errorf("imagebuild: --disk-gib must be at least %d for a Windows image", minimumWindowsDiskGiB)
 	}
 	build := images.BuildDir(dir)
-	if err := protectStagingInputs(build, stagingInput{"--guest-binary", opts.GuestBinary}); err != nil {
+	if err := protectWindowsStagingInputs(build, iso, opts.GuestBinary); err != nil {
 		return err
 	}
 	if err := os.RemoveAll(build); err != nil {
@@ -413,12 +414,37 @@ func runGuest(ctx context.Context, vm *hcsrt.BuildVM, command []string) error {
 	return nil
 }
 
+// errProvisionTimer is the cause of the per-command timer of runGuestCode.
+// It tells the command's own expiry apart from an earlier build deadline.
+var errProvisionTimer = errors.New("guest command timer expired")
+
+// guestRunner runs one command in the guest; guestsync.Run in production and
+// a fake in tests.
+type guestRunner func(ctx context.Context, sandboxID string, dial guestclient.Dialer, command []string) (int64, error)
+
 func runGuestCode(ctx context.Context, vm *hcsrt.BuildVM, command []string) (int64, error) {
-	ctx, cancel := context.WithTimeout(ctx, provisionTimeout)
+	return runGuestCodeWith(ctx, guestsync.Run, vm.Dial, command)
+}
+
+// runGuestCodeWith bounds one guest command by provisionTimeout. A deadline
+// error keeps its chain (errors.Is(err, context.DeadlineExceeded) holds) and
+// gains a diagnostic that names the timer that expired.
+func runGuestCodeWith(ctx context.Context, run guestRunner, dial guestclient.Dialer, command []string) (int64, error) {
+	child, cancel := context.WithTimeoutCause(ctx, provisionTimeout, errProvisionTimer)
 	defer cancel()
-	code, err := guestsync.Run(ctx, buildGuestFrameID, vm.Dial, command)
-	if err != nil && errors.Is(err, context.DeadlineExceeded) {
-		return 0, fmt.Errorf("no result within %v", provisionTimeout)
+	code, err := run(child, buildGuestFrameID, dial, command)
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		return code, err
 	}
-	return code, err
+	var dialErr *guestclient.DialError
+	switch {
+	case errors.As(err, &dialErr):
+		// The dial has its own limit; its diagnostic already says so.
+		return 0, err
+	case errors.Is(context.Cause(child), errProvisionTimer):
+		return 0, fmt.Errorf("no result within %v: %w", provisionTimeout, err)
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return 0, fmt.Errorf("build deadline expired while waiting for the guest result: %w", err)
+	}
+	return 0, err
 }

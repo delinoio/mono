@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"connectrpc.com/connect"
 )
@@ -814,6 +815,129 @@ func TestDownloadArchiveDistinctHardLink(t *testing.T) {
 				t.Fatal(err)
 			}
 			checkDownloadedFiles(t, result, []string{tc.first, tc.second}, []string{"xx", "xxx"})
+		})
+	}
+}
+
+// TestReplacePathSerializesAliasedSpellings checks that spellings of one
+// entry cannot overlap backup, publication or restore when the volume is not
+// provably distinct, that the wait stays cancellable, and that a separate
+// parent directory publishes independently.
+func TestReplacePathSerializesAliasedSpellings(t *testing.T) {
+	const first, second = "Report.txt", "report.txt"
+	for _, aliased := range []bool{true, false} {
+		t.Run(fmt.Sprintf("aliased=%t", aliased), func(t *testing.T) {
+			original := probeDistinctNames
+			probeDistinctNames = func(string) bool { return !aliased }
+			t.Cleanup(func() { probeDistinctNames = original })
+
+			parent, otherParent := t.TempDir(), t.TempDir()
+			dest := filepath.Join(parent, first)
+			aliasDest := filepath.Join(parent, second)
+			otherDest := filepath.Join(otherParent, second)
+			unrelatedDest := filepath.Join(parent, "unrelated.txt")
+			stagedFirst := filepath.Join(parent, "staged-first")
+			stagedAlias := filepath.Join(parent, "staged-alias")
+			stagedOther := filepath.Join(otherParent, "staged-other")
+			stagedUnrelated := filepath.Join(parent, "staged-unrelated")
+			for path, value := range map[string]string{
+				dest: "old", stagedFirst: "first", stagedAlias: "alias", stagedOther: "other", stagedUnrelated: "unrelated",
+			} {
+				if err := os.WriteFile(path, []byte(value), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			synctest.Test(t, func(t *testing.T) {
+				paused := make(chan struct{})
+				resume := make(chan struct{})
+				firstDone := make(chan error, 1)
+				aliasDone := make(chan error, 1)
+				otherDone := make(chan error, 1)
+				unrelatedDone := make(chan error, 1)
+				canceledDone := make(chan error, 1)
+				publishErr := errors.New("publication failed")
+				go func() {
+					_, err := replacePath(t.Context(), stagedFirst, dest, func(from, to string) error {
+						if from == stagedFirst {
+							close(paused)
+							<-resume
+							return publishErr
+						}
+						return os.Rename(from, to)
+					})
+					firstDone <- err
+				}()
+				select {
+				case <-paused:
+				case err := <-firstDone:
+					t.Fatalf("publication did not reach the rename barrier: %v", err)
+				}
+				go func() {
+					_, err := replacePath(t.Context(), stagedAlias, aliasDest, os.Rename)
+					aliasDone <- err
+				}()
+				go func() {
+					_, err := replacePath(t.Context(), stagedOther, otherDest, os.Rename)
+					otherDone <- err
+				}()
+				go func() {
+					_, err := replacePath(t.Context(), stagedUnrelated, unrelatedDest, os.Rename)
+					unrelatedDone <- err
+				}()
+				waitCtx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				go func() {
+					_, err := replacePath(waitCtx, stagedAlias, aliasDest, func(_, _ string) error {
+						return errors.New("canceled publication tried to rename a file")
+					})
+					canceledDone <- err
+				}()
+
+				synctest.Wait()
+				if aliased && len(aliasDone) != 0 {
+					t.Error("an aliased spelling published while the first writer held a backup")
+				}
+				if !aliased && len(aliasDone) == 0 {
+					t.Error("a provably distinct name waited for another entry")
+				}
+				if len(otherDone) == 0 {
+					t.Error("a separate parent directory waited for the first writer")
+				}
+				if len(unrelatedDone) == 0 {
+					t.Error("a name that is not an alias waited for the first writer")
+				}
+				cancel()
+				synctest.Wait()
+				if aliased {
+					if len(canceledDone) == 0 {
+						t.Error("a canceled publication kept waiting")
+					} else if err := <-canceledDone; !errors.Is(err, context.Canceled) {
+						t.Errorf("canceled publication error = %v, want context cancellation", err)
+					}
+				}
+				close(resume)
+				if err := <-firstDone; !errors.Is(err, publishErr) {
+					t.Errorf("first publication error = %v, want %v", err, publishErr)
+				}
+				if err := <-otherDone; err != nil {
+					t.Errorf("separate parent publication error = %v", err)
+				}
+				if err := <-aliasDone; err != nil {
+					t.Errorf("aliased publication error = %v", err)
+				}
+				if !aliased {
+					<-canceledDone
+				}
+			})
+			if aliased {
+				if content, err := os.ReadFile(aliasDest); err != nil || string(content) != "alias" {
+					t.Errorf("aliased destination = %q, %v, want alias", content, err)
+				}
+			}
+			if content, err := os.ReadFile(otherDest); err != nil || string(content) != "other" {
+				t.Errorf("separate destination = %q, %v, want other", content, err)
+			}
 		})
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 
+	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/delinoio/mono/go/ownsand/datapath"
@@ -351,6 +352,10 @@ func (op *readOp) relayAttempt(ctx context.Context) readAttempt {
 	}
 	defer stream.Close()
 	for stream.Receive() {
+		if err := lateStallErr(ctx, actx); err != nil {
+			at.err = err
+			return at
+		}
 		event := stream.Msg().GetEvent()
 		if err := op.rec.checkStreamFrame(ctx, event.GetAccepted() != nil); err != nil {
 			at.err = err
@@ -741,7 +746,7 @@ func (op *writeOp) send(ctx context.Context, req *ownsandv1.WriteFileRequest) (*
 				return nil, cerr
 			}
 			if res.GetWriteId() != req.GetWriteId() {
-				return nil, op.dpErr(errors.New("ownsand: write result ID does not match the request write ID"))
+				return nil, op.dpErr(connect.NewError(connect.CodeInternal, errors.New("ownsand: write result ID does not match the request write ID")))
 			}
 			return res, nil
 		}
@@ -843,6 +848,14 @@ func (op *writeOp) relayAttempt(ctx context.Context, req *ownsandv1.WriteFileReq
 			return nil, false, errAttemptDeadline
 		}
 		return nil, false, err
+	}
+	// A transport can finish the call after the attempt deadline passed (the
+	// response was already in flight when the deadline fired). Such a late
+	// acknowledgement must not confirm the chunk: report the attempt
+	// deadline so send retries the identical request, which the agent
+	// answers from its recorded write.
+	if errors.Is(context.Cause(actx), errAttemptDeadline) && ctx.Err() == nil {
+		return nil, false, errAttemptDeadline
 	}
 	return res.Msg, false, nil
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -54,21 +55,62 @@ func runService(args []string) int {
 	return h.code
 }
 
+// serviceStartWaitHint is the time that the Service Control Manager waits
+// for a progress report while the helper starts. Execute renews it every
+// serviceStartCheckpointInterval for as long as the startup lasts.
+const (
+	serviceStartWaitHint           = 30 * time.Second
+	serviceStartCheckpointInterval = 10 * time.Second
+)
+
 type serviceHandler struct {
 	args               []string
 	code               int
 	reportStartupError func(string) error
+	// serve replaces runWithHooks in tests.
+	serve func(ctx context.Context, args []string, openLog func(string) (logOutput, error), hooks runHooks) int
 }
 
+// Execute reports StartPending until the helper owns its listener and its
+// state directory and is about to serve, and only then Running. A helper
+// that fails to start ends the service with its exit status and never
+// reports Running, so a client that waits for the running state (sc start,
+// Start-Service) sees the failure instead of a service that is already
+// gone. The service accepts no control request until it is running, but it
+// still ends a startup that a stop or shutdown request interrupts.
 func (h *serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
-	status <- svc.Status{State: svc.StartPending}
+	checkpoint := uint32(1)
+	pending := func() svc.Status {
+		s := svc.Status{State: svc.StartPending, CheckPoint: checkpoint, WaitHint: uint32(serviceStartWaitHint.Milliseconds())}
+		checkpoint++
+		return s
+	}
+	status <- pending()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	ready := make(chan struct{})
+	var readyOnce sync.Once
+	hooks := runHooks{ready: func() { readyOnce.Do(func() { close(ready) }) }}
+	serve := h.serve
+	if serve == nil {
+		serve = func(ctx context.Context, args []string, openLog func(string) (logOutput, error), hooks runHooks) int {
+			return runWithHooks(ctx, args, openLog, hooks)
+		}
+	}
 	done := make(chan int, 1)
-	go func() { done <- run(ctx, h.args, h.openServiceLog) }()
-	status <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
+	go func() { done <- serve(ctx, h.args, h.openServiceLog, hooks) }()
+	// The nil channel of a running service never fires.
+	readyCh := (<-chan struct{})(ready)
+	renew := time.NewTicker(serviceStartCheckpointInterval)
+	defer renew.Stop()
+	renewCh := renew.C
 	for {
 		select {
+		case <-readyCh:
+			readyCh, renewCh = nil, nil
+			status <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
+		case <-renewCh:
+			status <- pending()
 		case code := <-done:
 			h.code = code
 			if code != 0 {

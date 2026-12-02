@@ -1216,12 +1216,28 @@ def route_hosts(site):
         raise ValueError("expected a route for one or more hostnames")
     return hosts
 
-def other_targets(routes, hostnames):
+def previously_owned(routes, primary):
     # The shared Caddyfile imports one generated site per service, and that
-    # site lists every hostname of the service. Map each hostname outside
-    # `hostnames` to its upstream. Reject other shapes because they can
-    # overlap a managed hostname. Also count the routes that serve one of
-    # `hostnames`: more than one means that another route serves one of them.
+    # site lists every hostname of the service. The live route that lists the
+    # primary hostname is therefore the previous site of this service, and
+    # its hostnames are the ones that the service owned before this
+    # invocation. A service can remove an additional hostname of its own.
+    # The caller verifies that the route belongs to the service: the load
+    # needs the live upstream of that route to resolve to a container of the
+    # service.
+    owned = set()
+    for site in routes:
+        hosts = route_hosts(site)
+        if primary in hosts:
+            owned.update(hosts)
+    return owned
+
+def other_targets(routes, hostnames, excluded):
+    # Map each hostname outside `excluded` (the hostnames of this invocation plus
+    # the previously owned ones) to its upstream. Reject other shapes because
+    # they can overlap a managed hostname. Also count the routes that serve
+    # one of `hostnames`: more than one means that another route serves one
+    # of them.
     targets = {}
     seen = set()
     own_dials = []
@@ -1229,7 +1245,7 @@ def other_targets(routes, hostnames):
         hosts = route_hosts(site)
         if not hostnames.isdisjoint(hosts):
             own_dials.append(upstream_dial(site))
-        others = [host for host in hosts if host not in hostnames]
+        others = [host for host in hosts if host not in excluded]
         dial = upstream_dial(site) if others else None
         for host in hosts:
             if host in seen:
@@ -1259,8 +1275,10 @@ if not active:
     sys.exit(0)
 
 try:
-    candidate_targets, _ = other_targets(routes, hostnames)
-    active_targets, active_dials = other_targets(site_routes(json.loads(active[0])), hostnames)
+    active_routes = site_routes(json.loads(active[0]))
+    excluded = hostnames | previously_owned(active_routes, hostname_list[0])
+    candidate_targets, _ = other_targets(routes, hostnames, excluded)
+    active_targets, active_dials = other_targets(active_routes, hostnames, excluded)
 except (KeyError, TypeError, ValueError, AttributeError):
     sys.exit("::error::could not compare managed hostname targets in the adapted and live Caddy configurations.")
 if len(active_dials) > 1:

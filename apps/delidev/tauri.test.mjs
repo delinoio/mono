@@ -269,6 +269,67 @@ test(
 );
 
 test(
+  "treats attached multiline JSON like the separated config option",
+  linuxOnly,
+  (t) => {
+    const { run, staging } = fixture(t);
+    const multiline = (embed) =>
+      `{\n  "bundle": {\n    "cef": { "embed": ${embed} }\n  }\n}`;
+    // Each form carries the same JSON value in the same position.
+    const forms = [
+      (json) => ["--config", json],
+      (json) => [`--config=${json}`],
+      (json) => [`-c${json}`],
+      (json) => [`-c=${json}`],
+    ];
+    for (const command of ["build", "bundle"]) {
+      for (const form of forms) {
+        // An attached multiline opt-out keeps the shared CEF backport and
+        // skips notice staging, like the separated form.
+        const optOut = [
+          command,
+          ...form(embedCef),
+          ...form(multiline(false)),
+          "--bundles",
+          "deb",
+        ];
+        assert.deepEqual(run(...optOut), { cli: "patched", args: optOut });
+        assert.deepEqual(readdirSync(staging), []);
+
+        // The last config wins, so an attached opt-in after an opt-out stages
+        // notices. The wrapper inserts its patch right after the caller's
+        // config options and keeps the caller's arguments unchanged.
+        const callerConfigs = [
+          ...form(multiline(false)),
+          ...form(multiline(true)),
+        ];
+        const result = run(command, ...callerConfigs, "--bundles", "deb");
+        assert.equal(result.cli, "patched");
+        const patchIndex = 3 + callerConfigs.length;
+        assert.deepEqual(result.args.slice(3, patchIndex), callerConfigs);
+        assert.equal(result.args[patchIndex], "--config");
+        assert.match(
+          JSON.parse(result.args[patchIndex + 1]).build.beforeBundleCommand,
+          /cef-notices\.mjs/,
+        );
+        assert.deepEqual(result.args.slice(patchIndex + 2), [
+          "--bundles",
+          "deb",
+        ]);
+        assert.deepEqual(
+          Object.keys(JSON.parse(result.args[2]).bundle.linux.deb.files),
+          [
+            "/usr/share/doc/delidev/cef/LICENSE.txt",
+            "/usr/share/doc/delidev/cef/CREDITS.html",
+          ],
+        );
+        assert.deepEqual(readdirSync(staging), []);
+      }
+    }
+  },
+);
+
+test(
   "maps staged notices only into the selected embedded Linux bundles",
   linuxOnly,
   (t) => {

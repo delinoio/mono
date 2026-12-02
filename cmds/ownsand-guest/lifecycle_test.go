@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package main
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// lifecycleRun starts runWithHooks on a unix socket in a goroutine. The
+// fixture never inherits OWNSAND_GUEST_GROW_DISK: growDisk selects the
+// --grow-disk flag explicitly.
+func lifecycleRun(t *testing.T, hooks runHooks, growDisk bool, extra ...string) (sock string, cancel context.CancelFunc, code chan int) {
+	t.Helper()
+	sock = filepath.Join(shortSocketDir(t), "g.sock")
+	grow := "--grow-disk=false"
+	if growDisk {
+		grow = "--grow-disk=true"
+	}
+	args := append(startupFixtureArgs("unix://"+sock, t.TempDir(), fixtureLogLevelArgs...), grow)
+	args = append(args, extra...)
+	ctx, cancel := context.WithCancel(context.Background())
+	code = make(chan int, 1)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		code <- runWithHooks(ctx, args, func(string) (logOutput, error) { return logOutput{W: io.Discard}, nil }, hooks)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-finished:
+		case <-time.After(30 * time.Second):
+		}
+	})
+	return sock, cancel, code
+}
+
+func TestRunReportsReadyOnceTheListenerIsOwned(t *testing.T) {
+	sockCh := make(chan string, 1)
+	readyAt := make(chan error, 1)
+	var calls atomic.Int32
+	hooks := runHooks{ready: func() {
+		calls.Add(1)
+		// The listener exists before ready: a dial reaches it.
+		c, err := net.DialTimeout("unix", <-sockCh, 5*time.Second)
+		if err == nil {
+			_ = c.Close()
+		}
+		readyAt <- err
+	}}
+	sock, cancel, code := lifecycleRun(t, hooks, false)
+	sockCh <- sock
+	select {
+	case err := <-readyAt:
+		if err != nil {
+			t.Fatalf("the listener was not owned when ready fired: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("ready did not fire")
+	}
+	waitServing(t, sock)
+	cancel()
+	select {
+	case c := <-code:
+		if c != 0 {
+			t.Fatalf("exit code %d, want 0", c)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("run did not return")
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("ready fired %d times, want 1", got)
+	}
+}
+
+func TestRunDoesNotReportReadyWhenTheListenerFails(t *testing.T) {
+	var calls atomic.Int32
+	var code int
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		// A listener spec that no platform accepts: run returns 1 before
+		// it serves.
+		code = runWithHooks(context.Background(), startupFixtureArgs("bogus://x", t.TempDir(), fixtureLogLevelArgs...),
+			func(string) (logOutput, error) { return logOutput{W: io.Discard}, nil },
+			runHooks{ready: func() { calls.Add(1) }})
+	}()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("run did not return")
+	}
+	if code != 1 || calls.Load() != 0 {
+		t.Fatalf("exit code %d with %d ready calls, want 1 with none", code, calls.Load())
+	}
+}
+
+func TestRunDoesNotReportReadyWhenTheStateDirectoryFails(t *testing.T) {
+	var calls atomic.Int32
+	state := filepath.Join(t.TempDir(), "occupied")
+	writeFile(t, state, "a file, not a directory")
+	code := runWithHooks(context.Background(), startupFixtureArgs("tcp://127.0.0.1:0", state, fixtureLogLevelArgs...),
+		func(string) (logOutput, error) { return logOutput{W: io.Discard}, nil },
+		runHooks{ready: func() { calls.Add(1) }})
+	if code != 1 || calls.Load() != 0 {
+		t.Fatalf("exit code %d with %d ready calls, want 1 with none", code, calls.Load())
+	}
+}
+
+func TestRunStopsAndWaitsForDiskGrowth(t *testing.T) {
+	started := make(chan struct{})
+	var released atomic.Bool
+	var sawCancel atomic.Bool
+	hooks := runHooks{growDisk: func(ctx context.Context, _ *slog.Logger) {
+		close(started)
+		<-ctx.Done()
+		sawCancel.Store(true)
+		// A killed child takes a moment to be reaped.
+		time.Sleep(200 * time.Millisecond)
+		released.Store(true)
+	}}
+	sock, cancel, code := lifecycleRun(t, hooks, true)
+	waitServing(t, sock)
+	select {
+	case <-started:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the disk growth did not start")
+	}
+	if sawCancel.Load() {
+		t.Fatal("the disk growth was cancelled while the helper serves")
+	}
+	cancel()
+	select {
+	case c := <-code:
+		if c != 0 {
+			t.Fatalf("exit code %d, want 0", c)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("run did not return")
+	}
+	if !sawCancel.Load() || !released.Load() {
+		t.Fatalf("run returned before the disk growth ended (cancelled=%t, returned=%t)", sawCancel.Load(), released.Load())
+	}
+}
+
+func TestRunLetsDiskGrowthFinishWhileServing(t *testing.T) {
+	finished := make(chan error, 1)
+	hooks := runHooks{growDisk: func(ctx context.Context, _ *slog.Logger) {
+		time.Sleep(300 * time.Millisecond)
+		finished <- ctx.Err()
+	}}
+	sock, _, _ := lifecycleRun(t, hooks, true)
+	waitServing(t, sock)
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Fatalf("the disk growth context ended before it finished: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the disk growth did not finish")
+	}
+}
+
+func TestRunWithoutGrowDiskStartsNoGrowth(t *testing.T) {
+	var calls atomic.Int32
+	sock, cancel, code := lifecycleRun(t, runHooks{growDisk: func(context.Context, *slog.Logger) { calls.Add(1) }}, false)
+	waitServing(t, sock)
+	cancel()
+	<-code
+	if calls.Load() != 0 {
+		t.Fatalf("the disk growth started %d times without --grow-disk", calls.Load())
+	}
+}
+
+func TestStartDiskGrowthStopGivesUpOnAStuckGrowth(t *testing.T) {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	stop := startDiskGrowth(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil)), 100*time.Millisecond,
+		func(context.Context, *slog.Logger) { <-release })
+	begin := time.Now()
+	stop()
+	if d := time.Since(begin); d < 100*time.Millisecond || d > 10*time.Second {
+		t.Fatalf("stop took %v, want about the 100ms timeout", d)
+	}
+}

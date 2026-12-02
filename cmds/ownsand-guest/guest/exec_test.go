@@ -7,6 +7,7 @@ package guest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -375,6 +376,57 @@ printf '%s\n' "$$" > "$LEADER_FILE"`, "sh", helperCommand()[0], helperCommand()[
 	}
 }
 
+// firstExecExchangeTimeout bounds the first exec exchange of a test stream.
+const firstExecExchangeTimeout = 10 * time.Second
+
+// awaitStarted receives the first frame of the stream and reports an error
+// when it is not an exec started event, or when the stream context ends first.
+func (s *stream) awaitStarted() error {
+	resp, err := s.s.Receive()
+	if err != nil {
+		return fmt.Errorf("receive first exec event: %w", err)
+	}
+	if f := resp.GetFrame(); f.GetExecEvent().GetStarted() == nil {
+		return fmt.Errorf("first frame %v is not an exec started event", f)
+	}
+	return nil
+}
+
+func TestAwaitStartedFailsOnMissingFirstEvent(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	s := h.open(ctx)
+	start := time.Now()
+	// Nothing is sent, so no first event arrives.
+	if err := s.awaitStarted(); err == nil {
+		t.Fatal("awaitStarted succeeded without a first event")
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("missing first event took %v to fail", elapsed)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("stream context was not ended by its deadline")
+	}
+}
+
+func TestAwaitStartedFailsOnUnexpectedFirstEvent(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), firstExecExchangeTimeout)
+	defer cancel()
+	s := h.open(ctx)
+	s.send(1, &ownsandv1.AttachExecRequest{SandboxId: testSandbox, ExecId: newID(t)})
+	if err := s.awaitStarted(); err == nil {
+		t.Fatal("awaitStarted accepted a not-found error frame")
+	}
+	cancel()
+	if ctx.Err() == nil {
+		t.Fatal("stream context was not canceled")
+	}
+}
+
 func TestExecRunsIndependentlyAndAttach(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
@@ -395,11 +447,14 @@ printf world`)
 		}
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	// The deadline bounds the first exchange; the deferred cancel releases the
+	// first stream on every path. The explicit cancel below is idempotent.
+	ctx, cancel := context.WithTimeout(context.Background(), firstExecExchangeTimeout)
+	defer cancel()
 	s := h.open(ctx)
 	s.send(1, req)
-	if f := s.recv(); f.GetExecEvent().GetStarted() == nil {
-		t.Fatalf("first frame %v", f)
+	if err := s.awaitStarted(); err != nil {
+		t.Fatal(err)
 	}
 	cancel() // The stream ends; the command keeps running.
 

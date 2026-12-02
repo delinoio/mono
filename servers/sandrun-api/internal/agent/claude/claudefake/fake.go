@@ -10,6 +10,7 @@ package claudefake
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -176,20 +177,34 @@ type Spawn struct {
 	NoWorkOrderFile bool
 }
 
-// Spawn runs the spawn-runner hook of the process for one spawn request,
+// Spawn runs SpawnErr and fails the test with the setup error, so only the
+// test goroutine may call it. A worker goroutine uses SpawnErr and returns the
+// error to the test goroutine.
+func (p *Proc) Spawn(s Spawn) (int, string) {
+	p.f.t.Helper()
+	code, stderr, err := p.SpawnErr(s)
+	if err != nil {
+		p.f.t.Fatalf("%s", err)
+	}
+	return code, stderr
+}
+
+// SpawnErr runs the spawn-runner hook of the process for one spawn request,
 // like the orchestrator: the work order in a temporary file (deleted after
 // the hook exits), the CLAUDE_RUNNER_* variables, and the hook path in the
 // hooks directory. The hook gets only these variables, not the
 // orchestrator environment, because the documentation does not state that
-// the orchestrator passes it on. It returns the exit code and stderr.
-func (p *Proc) Spawn(s Spawn) (int, string) {
-	p.f.t.Helper()
+// the orchestrator passes it on. It returns the exit code and stderr. When
+// the work-order file cannot be created, written or closed, it returns an
+// error with a sanitized cause (no path or work-order data) and does not run
+// the hook. It never calls testing.TB.Fatalf, so a worker goroutine can use it.
+func (p *Proc) SpawnErr(s Spawn) (int, string, error) {
 	env := map[string]string{"CLAUDE_RUNNER_ORDER_ID": s.OrderID, "CLAUDE_RUNNER_SESSION_ID": s.SessionID, "CLAUDE_RUNNER_SPAWN_REASON": s.Reason,
 		"CLAUDE_RUNNER_ATTEMPT": "1", "CLAUDE_RUNNER_POOL_ID": "ccpool_test", "CLAUDE_RUNNER_ACCOUNT_EMAIL": "dev@example.com"}
 	if !s.NoWorkOrderFile {
 		f, err := p.f.createWorkOrder()
 		if err != nil {
-			p.f.t.Fatalf("create temporary work-order file: %s", workOrderIOCause(err))
+			return 0, "", fmt.Errorf("create temporary work-order file: %s", workOrderIOCause(err))
 		}
 		path := f.Name()
 		defer os.Remove(path)
@@ -200,16 +215,16 @@ func (p *Proc) Spawn(s Spawn) (int, string) {
 			writeErr = io.ErrShortWrite
 		}
 		if writeErr != nil {
-			p.f.t.Fatalf("write temporary work-order file: %s", workOrderIOCause(writeErr))
+			return 0, "", fmt.Errorf("write temporary work-order file: %s", workOrderIOCause(writeErr))
 		}
 		if closeErr != nil {
-			p.f.t.Fatalf("close temporary work-order file: %s", workOrderIOCause(closeErr))
+			return 0, "", fmt.Errorf("close temporary work-order file: %s", workOrderIOCause(closeErr))
 		}
 		env["CLAUDE_RUNNER_WORK_ORDER_FILE"] = path
 	}
 	var stderr bytes.Buffer
 	code := p.f.runHook(func(k string) string { return env[k] }, filepath.Join(p.Arg("--hooks-dir"), claude.HookName), &stderr)
-	return code, stderr.String()
+	return code, stderr.String(), nil
 }
 
 // workOrderIOCause omits paths and free-form error text from fixture diagnostics.

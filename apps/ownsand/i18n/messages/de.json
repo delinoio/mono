@@ -246,7 +246,7 @@
   "sandboxes.source.template": "Vorlage: {name}",
   "sandboxes.source.snapshot": "Snapshot {id} · {time}",
   "sandboxes.createDialog.title": "Sandbox erstellen",
-  "sandboxes.createDialog.description": "Wähle Quelle, Ressourcen und Zeitlimits. Es ist keine TTL voreingestellt.",
+  "sandboxes.createDialog.description": "Wähle Quelle, Ressourcen und Zeitlimits. Die Leerlauf- und die maximale TTL sind mit 60 Minuten und 24 Stunden vorbelegt; passe sie bei Bedarf an.",
   "sandboxes.createDialog.retry": "Ursprüngliche Anfrage wiederholen",
   "sandboxes.createDialog.loadingSources": "Quellen werden geladen",
   "sandboxes.createDialog.source": "Quelle",

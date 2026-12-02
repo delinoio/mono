@@ -4,6 +4,12 @@ package layers_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,7 +19,11 @@ import (
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/github"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi/githubfake"
 )
 
 // workWorld is an organization with an ACTIVE OwnSand link.
@@ -97,5 +107,154 @@ func stays(t *testing.T, what string, cond func() bool) {
 			t.Fatalf("%s changed", what)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// observeBudget is the whole time an eventuallyCtx wait may take.
+const observeBudget = 15 * time.Second
+
+// observeCondition is one observation of the system under test. It must pass
+// ctx to every RPC so a stalled server cannot outlive the wait deadline.
+type observeCondition func(ctx context.Context) (bool, error)
+
+// waitObserved polls cond until it holds, it fails or budget ends. Each
+// observation runs under a context whose deadline is the end of the budget, so a
+// stalled RPC returns at that deadline instead of hanging the test.
+func waitObserved(budget time.Duration, what string, cond observeCondition) error {
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+	for {
+		ok, err := cond(ctx)
+		if err != nil {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return fmt.Errorf("timed out waiting for %s: %w", what, err)
+			}
+			return fmt.Errorf("observing %s: %w", what, err)
+		}
+		if ok {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("timed out waiting for %s", what)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// holdObserved checks that cond keeps holding for duration. A stalled RPC is
+// reported as an error when ctx, which ends at the same time as the window plus
+// grace, expires.
+func holdObserved(duration, grace time.Duration, what string, cond observeCondition) error {
+	ctx, cancel := context.WithTimeout(context.Background(), duration+grace)
+	defer cancel()
+	until := time.Now().Add(duration)
+	for time.Now().Before(until) {
+		ok, err := cond(ctx)
+		if err != nil {
+			return fmt.Errorf("observing %s: %w", what, err)
+		}
+		if !ok {
+			return fmt.Errorf("%s changed", what)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return nil
+}
+
+// eventuallyCtx is eventually for conditions that call RPCs: each observation
+// receives a context bounded by the wait deadline and reports RPC errors.
+func eventuallyCtx(t *testing.T, what string, cond observeCondition) {
+	t.Helper()
+	if err := waitObserved(observeBudget, what, cond); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// staysCtx is stays for conditions that call RPCs, with a bounded context.
+func staysCtx(t *testing.T, what string, cond observeCondition) {
+	t.Helper()
+	if err := holdObserved(700*time.Millisecond, 5*time.Second, what, cond); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// stalledWorkClient returns a Work client whose server accepts requests and never
+// answers them until the client gives up or the test ends.
+func stalledWorkClient(t *testing.T) sandrunv1connect.WorkServiceClient {
+	t.Helper()
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(func() {
+		close(release)
+		server.Close()
+	})
+	return sandrunv1connect.NewWorkServiceClient(server.Client(), server.URL)
+}
+
+func TestObservationDeadlineBoundsStalledListRequests(t *testing.T) {
+	t.Parallel()
+	work := stalledWorkClient(t)
+	start := time.Now()
+	err := waitObserved(300*time.Millisecond, "request src", func(ctx context.Context) (bool, error) {
+		requests, err := listRequests(ctx, work, "org")
+		return len(requests) > 0, err
+	})
+	if err == nil || !strings.Contains(err.Error(), "timed out waiting for request src") {
+		t.Fatalf("stalled wait error = %v, want a timeout report", err)
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("stalled wait returned after %s, want it near the 300ms deadline", elapsed)
+	}
+
+	start = time.Now()
+	err = holdObserved(300*time.Millisecond, 200*time.Millisecond, "one request", func(ctx context.Context) (bool, error) {
+		requests, err := listRequests(ctx, work, "org")
+		return len(requests) == 1, err
+	})
+	if err == nil || !strings.Contains(err.Error(), "observing one request") {
+		t.Fatalf("stalled stability check error = %v, want an observation error", err)
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("stalled stability check returned after %s, want it near the 500ms deadline", elapsed)
+	}
+}
+
+func TestObservationHelpersDistinguishMatchingFromMissing(t *testing.T) {
+	t.Parallel()
+	polls := 0
+	if err := waitObserved(5*time.Second, "third poll", func(context.Context) (bool, error) {
+		polls++
+		return polls == 3, nil
+	}); err != nil || polls != 3 {
+		t.Fatalf("wait = %v after %d polls, want success on the third", err, polls)
+	}
+	err := waitObserved(100*time.Millisecond, "never", func(context.Context) (bool, error) { return false, nil })
+	if err == nil || !strings.Contains(err.Error(), "timed out waiting for never") {
+		t.Fatalf("missing wait error = %v", err)
+	}
+	if err := holdObserved(100*time.Millisecond, time.Second, "steady", func(context.Context) (bool, error) { return true, nil }); err != nil {
+		t.Fatalf("steady stability check = %v", err)
+	}
+	if err := holdObserved(time.Second, time.Second, "flip", func(context.Context) (bool, error) { return false, nil }); err == nil || !strings.Contains(err.Error(), "flip changed") {
+		t.Fatalf("changed stability check = %v", err)
+	}
+}
+
+// githubAppOptions configures the GitHub App layer against a fake GitHub. The
+// GITHUB_JOB adapter holds queued requests back without the App
+// (CheckDispatch), so a layer test that dispatches a GITHUB_JOB request needs it.
+func githubAppOptions(t *testing.T) github.Options {
+	t.Helper()
+	gh := githubfake.New(time.Now)
+	t.Cleanup(gh.Server.Close)
+	return github.Options{
+		Client:        githubapi.New(gh.Config(), nil, slog.New(slog.DiscardHandler), time.Now),
+		WebhookSecret: gh.WebhookSecret,
 	}
 }

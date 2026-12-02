@@ -49,18 +49,25 @@ describe("file write from a readable stream of another realm", () => {
     const h = setup();
     const pulled = deferred();
     let cancelled: unknown;
-    const stream = foreignReadableStream({
-      pull() {
-        pulled.resolve();
-        // The source never yields.
-        return new Promise(() => {});
+    let pullCount = 0;
+    const stream = foreignReadableStream(
+      {
+        pull() {
+          pullCount += 1;
+          pulled.resolve();
+          // The source never yields.
+          return new Promise(() => {});
+        },
+        cancel(reason) {
+          cancelled = reason;
+          // A source whose cancel never settles must not delay the abort.
+          return new Promise(() => {});
+        },
       },
-      cancel(reason) {
-        cancelled = reason;
-        // A source whose cancel never settles must not delay the abort.
-        return new Promise(() => {});
-      },
-    });
+      // Disable prefetch so pull() runs only while a consumer read is pending.
+      // A lock plus queue prefetch alone cannot reach this checkpoint.
+      { highWaterMark: 0 },
+    );
     const controller = new AbortController();
     const outcome = h.client
       .sandbox(SANDBOX)
@@ -70,6 +77,7 @@ describe("file write from a readable stream of another realm", () => {
         (error) => error,
       );
     await pulled.promise;
+    expect(pullCount).toBe(1);
     expect(stream.locked).toBe(true);
     controller.abort(REASON);
     expect(await outcome).toBe(REASON);
@@ -78,7 +86,7 @@ describe("file write from a readable stream of another realm", () => {
     expect(h.api.callsOf("WriteFile")).toHaveLength(0);
   });
 
-  test("a pre-aborted signal rejects with the reason and sends a request", async () => {
+  test("a pre-aborted signal rejects with the reason and sends no request", async () => {
     const h = setup();
     const stream = foreignReadableStream({});
     const controller = new AbortController();

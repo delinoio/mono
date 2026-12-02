@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -63,15 +64,7 @@ func runInit(args []string) int {
 		fmt.Fprintf(os.Stderr, "ownsand-guest init: bring up lo: %v\n", err)
 	}
 	if pnp, err := os.ReadFile("/proc/net/pnp"); err == nil {
-		var lines []string
-		for _, l := range strings.Split(string(pnp), "\n") {
-			if strings.HasPrefix(l, "nameserver ") {
-				lines = append(lines, l)
-			}
-		}
-		if len(lines) > 0 {
-			_ = os.WriteFile("/etc/resolv.conf", []byte(strings.Join(lines, "\n")+"\n"), 0o644)
-		}
+		writeResolvConf(pnp, os.WriteFile, os.Stderr)
 	}
 	if os.Getenv("PATH") == "" {
 		os.Setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
@@ -95,6 +88,25 @@ func runInit(args []string) int {
 		waitInitHelper(cmd.Process)
 		fmt.Fprintln(os.Stderr, "ownsand-guest init: helper exited; restarting")
 		time.Sleep(time.Second)
+	}
+}
+
+// writeResolvConf writes the nameserver entries of the kernel's IP
+// autoconfiguration (/proc/net/pnp) to /etc/resolv.conf. It is best-effort:
+// a write failure is reported to diag and the init process still starts the
+// helper. Nothing is written or reported when pnp has no nameserver entry.
+func writeResolvConf(pnp []byte, write func(name string, data []byte, perm os.FileMode) error, diag io.Writer) {
+	var lines []string
+	for _, l := range strings.Split(string(pnp), "\n") {
+		if strings.HasPrefix(l, "nameserver ") {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) == 0 {
+		return
+	}
+	if err := write("/etc/resolv.conf", []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		fmt.Fprintf(diag, "ownsand-guest init: write /etc/resolv.conf: %v\n", err)
 	}
 }
 

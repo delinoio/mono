@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -375,7 +376,7 @@ func TestSubscriptionChangeRequiresPaddleConfirmation(t *testing.T) {
 			subID := subscribe(t, env, f)
 			observedAt := time.Now().UTC().Truncate(time.Second)
 			end := observedAt.AddDate(0, 1, 0)
-			cancel := &paddle.ScheduledChange{Action: "cancel", EffectiveAt: end}
+			cancel := &paddle.ScheduledChange{Action: "cancel", EffectiveAt: &end}
 			current := paddle.Subscription{
 				ID: subID, Status: paddle.SubscriptionStatusActive, UpdatedAt: observedAt,
 				CurrentBillingPeriod: &paddle.Period{StartsAt: observedAt, EndsAt: end},
@@ -426,7 +427,8 @@ func TestSubscriptionChangeRequiresPaddleConfirmation(t *testing.T) {
 			if !tc.wantCancel {
 				confirmed, unchanged = nullSchedule, cancelSchedule
 			}
-			for _, invalid := range []struct{ name, body string }{
+			type invalidResponse struct{ name, body string }
+			invalids := []invalidResponse{
 				{"blank body", " "},
 				{"null entity", `{"data":null}`},
 				{"empty entity", `{"data":{}}`},
@@ -437,7 +439,18 @@ func TestSubscriptionChangeRequiresPaddleConfirmation(t *testing.T) {
 				{"missing schedule", entity(subID, current.Status, fresh, "")},
 				{"unchanged schedule", entity(subID, current.Status, fresh, unchanged)},
 				{"wrong action", entity(subID, current.Status, fresh, `,"scheduled_change":{"action":"pause"}`)},
-			} {
+			}
+			if tc.wantCancel {
+				// The effective date of the scheduled cancellation must be
+				// present and equal to the end of the billing period.
+				invalids = append(invalids,
+					invalidResponse{"omitted effective date", entity(subID, current.Status, fresh, `,"scheduled_change":{"action":"cancel"}`)},
+					invalidResponse{"null effective date", entity(subID, current.Status, fresh, `,"scheduled_change":{"action":"cancel","effective_at":null}`)},
+					invalidResponse{"later effective date", entity(subID, current.Status, fresh,
+						fmt.Sprintf(`,"scheduled_change":{"action":"cancel","effective_at":%q}`, end.Add(time.Hour).Format(time.RFC3339)))},
+				)
+			}
+			for _, invalid := range invalids {
 				t.Run(invalid.name, func(t *testing.T) {
 					env.Paddle.Respond(tc.paddleCall, http.StatusOK, invalid.body)
 					calls := len(env.Paddle.Requests())
@@ -1176,8 +1189,8 @@ func TestManualTopUpReplayWindowAcrossAccountLockWaits(t *testing.T) {
 	subscribe(t, env, f)
 	admin := env.Credit(f.Admin.ID)
 	key := newKey(t)
-	topUp := func() error {
-		_, err := admin.CreateTopUp(ctx(), connect.NewRequest(&accountsv1.CreateTopUpRequest{
+	topUp := func(ctx context.Context) error {
+		_, err := admin.CreateTopUp(ctx, connect.NewRequest(&accountsv1.CreateTopUpRequest{
 			BillingAccountId: f.AccountID, IdempotencyKey: key, AmountUsdMicros: 25 * usd,
 		}))
 		return err
@@ -1229,7 +1242,7 @@ func TestManualTopUpReplayWindowAcrossAccountLockWaits(t *testing.T) {
 	deadline := windowStart.Add(24 * time.Hour)
 	now := env.Clock.Now() // This read advances the clock one tick.
 	env.Clock.Advance(deadline.Add(-5*time.Second).Sub(now) - time.Millisecond)
-	if err := topUp(); err != nil {
+	if err := topUp(ctx()); err != nil {
 		t.Fatal(err)
 	}
 	wantOneCharge()
@@ -1244,7 +1257,7 @@ func TestManualTopUpReplayWindowAcrossAccountLockWaits(t *testing.T) {
 	t.Log("retry that waited past the deadline kept the original top-up and one Paddle call")
 
 	// A request that starts after the deadline creates and charges a new top-up.
-	if err := topUp(); err != nil {
+	if err := topUp(ctx()); err != nil {
 		t.Fatal(err)
 	}
 	charges = env.Paddle.Charges()

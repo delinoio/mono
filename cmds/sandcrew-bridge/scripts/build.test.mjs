@@ -56,8 +56,40 @@ test("arguments and environment set the version", () => {
   assert.throws(() => parseArgs(["--commit"], {}));
 });
 
+test("a value-taking option followed by another option has no value", () => {
+  const cases = [
+    [["--version", "--commit"], "--version"],
+    [["--version", "--commit", "abc"], "--version"],
+    [["--out", "--version", "x"], "--out"],
+    [["--commit", "--out"], "--commit"],
+    [["--commit", "--out", "dir"], "--commit"],
+    [["--version"], "--version"],
+    [["--version", ""], "--version"],
+  ];
+  for (const [argv, name] of cases) {
+    assert.throws(() => parseArgs(argv, {}), {
+      message: `build: missing value for ${name}`,
+    });
+  }
+  assert.throws(() =>
+    parseArgs(["--version", ""], { SANDCREW_BRIDGE_VERSION: "2.0.0" }),
+  );
+});
+
+test("omitted or empty-commit arguments keep the environment defaults", () => {
+  assert.equal(parseArgs([], {}).version, "0.0.0-dev");
+  assert.equal(parseArgs(["--commit", ""], {}).commit, "");
+  assert.equal(
+    parseArgs([], { SANDCREW_BRIDGE_COMMIT: "abc123" }).commit,
+    "abc123",
+  );
+  const options = parseArgs(["--version", "1.2.3", "--commit", "abc"], {});
+  assert.equal(options.version, "1.2.3");
+  assert.equal(options.commit, "abc");
+});
+
 test("the output option requires a directory value", () => {
-  const error = { message: "build: unknown or incomplete argument --out" };
+  const error = { message: "build: missing value for --out" };
   assert.throws(() => parseArgs(["--out"], {}), error);
   assert.throws(() => parseArgs(["--out", ""], {}), error);
 });

@@ -534,9 +534,13 @@ type templateCheck struct {
 	err   error
 }
 
-func (e *Engine) templateAllowsCreate(ctx context.Context, client ownsandclient.Client, p *profile.Profile, templates map[string]templateCheck) bool {
+// templateAllowsCreate reports whether the profile's template permits a
+// create. stalled is true when the lookup reached its CreateTimeout budget
+// (also for a cached result of such a lookup) while ctx is still live, so the
+// caller ends the organization pass like a stalled CreateSandbox call.
+func (e *Engine) templateAllowsCreate(ctx context.Context, client ownsandclient.Client, p *profile.Profile, templates map[string]templateCheck) (allowed, stalled bool) {
 	if p.TemplateID == "" {
-		return true
+		return true, false
 	}
 	check, ok := templates[p.TemplateID]
 	if !ok {
@@ -552,14 +556,17 @@ func (e *Engine) templateAllowsCreate(ctx context.Context, client ownsandclient.
 	// Let CreateSandbox handle a missing template through its existing
 	// rejection path. Other lookup errors defer dispatch to a later pass.
 	if check.err != nil {
-		return isCode(check.err, connect.CodeNotFound)
+		if ctx.Err() == nil && (errors.Is(check.err, context.DeadlineExceeded) || isCode(check.err, connect.CodeDeadlineExceeded)) {
+			return false, true
+		}
+		return isCode(check.err, connect.CodeNotFound), false
 	}
 	if check.guest != profile.OwnSandGuestOS(p.GuestOS) {
 		e.svc.Logger.WarnContext(ctx, "dispatch_template_guest_os_mismatch", slog.String("runner_profile_id", p.ID),
 			slog.String("expected_guest_os", p.GuestOS.String()), slog.String("actual_guest_os", check.guest.String()))
-		return false
+		return false, false
 	}
-	return true
+	return true, false
 }
 
 // createRunner stores a new runner with its idempotency key, binds the
@@ -567,7 +574,11 @@ func (e *Engine) templateAllowsCreate(ctx context.Context, client ownsandclient.
 // credential revision of client. req is nil for a warm runner. pool is the
 // runner pool of a kind without BindsAtDispatch.
 func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, p *profile.Profile, req *Request, pool, linkRevision string, templates map[string]templateCheck) createResult {
-	if !e.templateAllowsCreate(ctx, client, p, templates) {
+	allowed, stalled := e.templateAllowsCreate(ctx, client, p, templates)
+	if stalled {
+		return createStalled
+	}
+	if !allowed {
 		return createSkipped
 	}
 	a := e.adapters[p.Kind]

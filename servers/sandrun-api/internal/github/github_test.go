@@ -1762,6 +1762,43 @@ func TestNotConfigured(t *testing.T) {
 	}
 }
 
+// TestDisabledAppSkipsQueuedProvisioning: a replica without the GitHub App
+// neither reserves a runner nor creates a sandbox for a queued request, and
+// the request still expires at its maximum queue wait.
+func TestDisabledAppSkipsQueuedProvisioning(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	w.link(t, 501, "acme")
+	w.createProfile(t, ghProfile("linux", 0))
+	const jobID = 9101
+	w.send(t, "workflow_job", job("queued", 501, jobID, sandRunLinux, ""))
+	if req := w.requestOfJob(t, jobID); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+		t.Fatalf("job before dispatch: %v", req)
+	}
+	var disabled layers.Layers
+	replica := w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{OwnSand: w.os}, &disabled))
+	if disabled.GitHub.Configured() {
+		t.Fatal("the replica has the GitHub App")
+	}
+	disabled.Engine.Pass(t.Context(), w.org.ID)
+	if calls, rows := w.os.Calls("CreateSandbox"), len(w.runners(t)); calls != 0 || rows != 0 {
+		t.Fatalf("got %d CreateSandbox calls and %d runner rows with the App disabled", calls, rows)
+	}
+	if req := w.requestOfJob(t, jobID); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+		t.Fatalf("job after dispatch: %v", req)
+	}
+	// Expiry is not held back: advance past the profile's one-hour wait.
+	replica.Clock.Advance(time.Hour + time.Minute)
+	disabled.Engine.Pass(t.Context(), w.org.ID)
+	if req := w.requestOfJob(t, jobID); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_EXPIRED ||
+		req.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT {
+		t.Fatalf("job after the queue wait: %v", req)
+	}
+	if calls := w.os.Calls("CreateSandbox"); calls != 0 {
+		t.Fatalf("got %d CreateSandbox calls after expiry", calls)
+	}
+}
+
 // TestLinkFlow covers the state, the code exchange and the installation
 // checks of LinkGitHubInstallation, the runner group update and the unlink.
 func TestLinkFlow(t *testing.T) {

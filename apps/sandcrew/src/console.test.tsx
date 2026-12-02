@@ -12,6 +12,7 @@ import {
 } from "@connectrpc/connect-query";
 import {
   AgentActivity,
+  InputRejectionReason,
   PermissionOutcome,
   StopReason,
 } from "@delino/sandcrew-protos/v1/bridge_pb";
@@ -1811,6 +1812,8 @@ describe("chat view", () => {
         await rs.advanceTimersByTimeAsync(elapsed);
         await client.cancelTurn({ ...session, clientMessageId: "stop" });
         await client.cancelTurn({ ...session, clientMessageId: "stop-again" });
+        // A replay of the idle cancel must not reject the input twice.
+        await client.cancelTurn({ ...session, clientMessageId: "stop-again" });
         await rs.advanceTimersByTimeAsync(200);
 
         const stopped = await events();
@@ -1823,6 +1826,18 @@ describe("chat view", () => {
             : []),
           "turnEnded",
           "sessionState",
+          "inputRejected",
+        ]);
+        expect(
+          stopped.filter(({ case: kind }) => kind === "inputRejected"),
+        ).toEqual([
+          {
+            case: "inputRejected",
+            value: expect.objectContaining({
+              inputId: "stop-again",
+              reason: InputRejectionReason.NO_ACTIVE_TURN,
+            }),
+          },
         ]);
         expect(
           stopped.filter(({ case: kind }) => kind === "turnEnded"),

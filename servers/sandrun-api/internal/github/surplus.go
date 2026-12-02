@@ -142,9 +142,25 @@ func (l *Layer) processSurplusCheck(ctx context.Context, check surplusCheck) {
 	// instead of stalling every pool behind this one.
 	ackCtx, ackCancel := context.WithTimeout(ctx, l.timing.SurplusAckTimeout)
 	defer ackCancel()
-	if _, err := conn.Exec(ackCtx, query, args...); err != nil {
+	if err := l.acknowledgeSurplus(ackCtx, conn, query, args); err != nil {
 		l.logSurplusError(ctx, check, "github_surplus_update_failed", "", err)
 	}
+}
+
+// acknowledgeSurplus runs the generation-checked statement on the claim
+// session. A timed-out or terminated check closes that session, and the
+// statement would then fail and leave the check first in line for every later
+// batch. The statement needs no advisory lock, so a closed session falls back
+// to the pool; the generation predicate still protects a newer check.
+func (l *Layer) acknowledgeSurplus(ctx context.Context, conn *pgx.Conn, query string, args []any) error {
+	if !conn.IsClosed() {
+		_, err := conn.Exec(ctx, query, args...)
+		if err == nil || !conn.IsClosed() {
+			return err
+		}
+	}
+	_, err := l.svc.DB.Pool.Exec(ctx, query, args...)
+	return err
 }
 
 func (l *Layer) logSurplusError(ctx context.Context, check surplusCheck, event, runnerID string, err error) {

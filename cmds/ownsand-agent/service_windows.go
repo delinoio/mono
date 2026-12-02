@@ -170,7 +170,7 @@ func serviceDefinition(exe, stateDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return service.WindowsDefinition(exe, launcherPath(dir), serviceEnv(stateDir)), nil
+	return service.WindowsDefinition(exe, launcherPath(dir), serviceEnv(stateDir))
 }
 
 // setServiceEnvironment writes the REG_MULTI_SZ Environment value of the

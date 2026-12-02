@@ -282,7 +282,8 @@ func (m *writeManager) loadRecords() error {
 // canonical record, a complete temporary file might be the only copy of a
 // creation intent or legacy record. Promote it if its write ID matches its
 // name. If promotion fails, return the validated record for loading from the
-// temporary path. When discarding an invalid file, touch only the record.
+// temporary path. If the file cannot be read, keep it for the next startup.
+// When discarding an invalid file, touch only the record.
 func (m *writeManager) settleTempRecords() map[string]writeRecord {
 	items, err := os.ReadDir(m.dir)
 	if err != nil {
@@ -308,7 +309,19 @@ func (m *writeManager) settleTempRecords() map[string]writeRecord {
 			m.logger.Warn("write record temporary file kept: canonical lookup failed", "error", sanitizedError(err))
 			continue
 		}
-		rec, err := readWriteRecord(tempPath)
+		data, err := readWriteRecordFile(tempPath)
+		if err != nil {
+			// A failed read does not show that the record is invalid, and the
+			// temporary file might be the only copy of the creation intent of
+			// a reservation. Keep it for the next startup. Only a record
+			// that entries own is swept, so the reservation stays too.
+			// Reserving the canonical name makes a new write with the same ID
+			// fail with unavailable, like an unreadable canonical record.
+			m.unreadableRecords[canonical] = struct{}{}
+			m.logger.Warn("read write record temporary file failed, keeping the file", "error", sanitizedError(err))
+			continue
+		}
+		rec, err := decodeWriteRecord(data)
 		if err != nil || rec.WriteID == "" || writeRecordName(rec.WriteID) != canonical || !m.validWriteWorkspace(rec) {
 			m.logger.Warn("drop unreadable write record temporary file", "error", recordLoadError(err))
 			m.removeTempRecord(tempPath)

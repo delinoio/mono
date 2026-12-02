@@ -75,7 +75,15 @@ func JoinPath(guest sandrunv1.GuestOs, dir, name string) string {
 // vendor installers put their programs in user directories that the exec
 // PATH may not contain (NOT DOCUMENTED by the vendors; see the contract).
 func posixHome(extraBins ...string) string {
-	s := `[ -n "${HOME:-}" ] || HOME=$(cd ~ 2>/dev/null && pwd) || HOME=/
+	// An unset or empty HOME is resolved from the account database of the
+	// effective user, not from HOME itself: getent where it exists, then
+	// the tilde-user expansion (getpwnam in dash and the macOS /bin/sh).
+	// A result that is not an absolute path falls back to /.
+	s := `if [ -z "${HOME:-}" ]; then
+HOME=$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6)
+case "$HOME" in /*) ;; *) HOME=$(eval echo "~$(id -un)" 2>/dev/null) ;; esac
+case "$HOME" in /*) ;; *) HOME=/ ;; esac
+fi
 export HOME
 export PATH="$HOME/.local/bin`
 	for _, b := range extraBins {

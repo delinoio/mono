@@ -494,6 +494,45 @@ describe("small navigation screen", () => {
   });
 });
 
+// Returns the alpha channel of a computed CSS color. Browsers serialize computed
+// colors as `rgb(r, g, b)`, `rgba(r, g, b, a)`, or the modern space-separated
+// forms such as `rgb(r g b / a)` and `color(srgb r g b / a)`. A color without
+// an alpha component is fully opaque; an unparseable color throws so the test
+// cannot pass on a format it does not understand.
+function computedColorAlpha(color: string): number {
+  const normalized = color.trim().toLowerCase();
+  if (normalized === "transparent") {
+    return 0;
+  }
+  const match = /^(?:rgba?|color)\((.*)\)$/.exec(normalized);
+  if (!match) {
+    throw new Error(`Unrecognized computed color: ${color}`);
+  }
+  const body = match[1];
+  const slash = body.indexOf("/");
+  let alphaText: string | undefined;
+  if (slash >= 0) {
+    alphaText = body.slice(slash + 1).trim();
+  } else if (body.includes(",")) {
+    const parts = body.split(",").map((part) => part.trim());
+    alphaText = parts.length === 4 ? parts[3] : undefined;
+  }
+  if (alphaText === undefined) {
+    return 1;
+  }
+  const alpha = alphaText.endsWith("%")
+    ? parseFloat(alphaText) / 100
+    : parseFloat(alphaText);
+  if (Number.isNaN(alpha)) {
+    throw new Error(`Unrecognized computed color alpha: ${color}`);
+  }
+  return alpha;
+}
+
+function expectVisibleOutlineColor(color: string) {
+  expect(computedColorAlpha(color)).toBeGreaterThan(0);
+}
+
 describe("compact navigation focus", () => {
   function readTriggerOutline(selector: string) {
     const trigger = document.querySelector<HTMLButtonElement>(selector);
@@ -513,6 +552,7 @@ describe("compact navigation focus", () => {
       style: style.outlineStyle,
       width: parseFloat(style.outlineWidth),
       offset: parseFloat(style.outlineOffset),
+      color: style.outlineColor,
     };
   }
 
@@ -547,6 +587,7 @@ describe("compact navigation focus", () => {
         expect(focused.style).toBe("solid");
         expect(focused.width).toBeGreaterThanOrEqual(2);
         expect(focused.offset).toBeGreaterThan(0);
+        expectVisibleOutlineColor(focused.color);
 
         await browser.keyboard.press("Tab");
         await expect(screen.getByRole("link", "Read the docs")).toBeFocused();
@@ -555,6 +596,47 @@ describe("compact navigation focus", () => {
       });
     }
   }
+
+  // Negative control: the color assertion must reject a transparent outline
+  // that still reports a solid style and a nonzero width.
+  test("rejects a transparent keyboard focus outline", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 768, height: 800 });
+    await app.open("/");
+    await browser.mouse.move(10, 200);
+    await browser.evaluate(() => {
+      const style = document.createElement("style");
+      style.textContent =
+        ".rp-nav-hamburger__sm:focus-visible { outline-color: transparent !important; }";
+      document.head.append(style);
+      return true;
+    });
+
+    const trigger = screen.getByRole("button", /^Navigation menu$/);
+    await expect(trigger).toBeVisible();
+    for (let step = 0; step < 2; step++) {
+      await browser.keyboard.press("Tab");
+    }
+    await expect(trigger).toBeFocused();
+
+    const focused = await browser.evaluate(
+      readTriggerOutline,
+      ".rp-nav-hamburger__sm",
+    );
+    expect(focused.style).toBe("solid");
+    expect(focused.width).toBeGreaterThanOrEqual(2);
+    expect(computedColorAlpha(focused.color)).toBe(0);
+    let rejected = false;
+    try {
+      expectVisibleOutlineColor(focused.color);
+    } catch {
+      rejected = true;
+    }
+    expect(rejected).toBe(true);
+  });
 
   for (const width of [768, 769]) {
     test(`reaches the appearance and language controls at ${width}px`, async ({
@@ -696,12 +778,14 @@ describe("appearance switch", () => {
           ),
           outlineStyle: style.outlineStyle,
           outlineWidth: parseFloat(style.outlineWidth),
+          outlineColor: style.outlineColor,
         };
       });
       expect(focus.nativeButton).toBe(true);
       expect(focus.hasInteractiveAncestor).toBe(false);
       expect(focus.outlineStyle).toBe("solid");
       expect(focus.outlineWidth).toBeGreaterThanOrEqual(2);
+      expectVisibleOutlineColor(focus.outlineColor);
 
       await browser.keyboard.press("Enter");
       await expectDarkMode(true);
@@ -807,6 +891,128 @@ describe("appearance switch", () => {
       await browser.keyboard.press("Enter");
       await expect(trigger).toHaveAttribute("aria-expanded", "true");
     }
+  });
+});
+
+describe("medium popup in short viewports", () => {
+  const popup = ".site-nav-popover .rp-hover-group";
+  const languages = ".site-nav-popover button.rp-nav-screen-langs";
+  const choices = ".site-nav-popover .rp-nav-screen-langs-group a[hreflang]";
+
+  // Open the medium popup and its language disclosure from the keyboard.
+  async function openLanguages(
+    browser: WebFixtures["browser"],
+    height: number,
+  ) {
+    await browser.setViewport({ width: 800, height });
+    await browser.mouse.move(10, 200);
+    for (const selector of [".rp-nav-hamburger__md", languages]) {
+      for (let step = 0; step < 10; step++) {
+        await browser.keyboard.press("Tab");
+        if (
+          await browser.evaluate(
+            (target) => document.activeElement?.matches(target) ?? false,
+            selector,
+          )
+        )
+          break;
+      }
+      await expect(browser.locator(selector)).toBeFocused();
+      await browser.keyboard.press("Enter");
+    }
+    await expect(browser.locator(languages)).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    // Measure after the disclosure animation has finished.
+    await browser.evaluate(async () => {
+      const panel = document.querySelector(
+        ".rp-nav-screen-langs-group:not([inert])",
+      );
+      await Promise.all(
+        panel?.getAnimations().map((animation) => animation.finished) ?? [],
+      );
+      return null;
+    });
+  }
+
+  // Measure the popup and the last locale choice in CSS pixels.
+  const measure = (selectors: { popup: string; choices: string }) => {
+    const box = document.querySelector(selectors.popup) as HTMLElement;
+    const links = document.querySelectorAll(selectors.choices);
+    const last = links[links.length - 1] as HTMLElement;
+    const popupRect = box.getBoundingClientRect();
+    const lastRect = last.getBoundingClientRect();
+    return {
+      count: links.length,
+      lastLang: last.getAttribute("hreflang"),
+      scrollable: box.scrollHeight > box.clientHeight,
+      popupBottom: popupRect.bottom,
+      viewportHeight: window.innerHeight,
+      lastVisible:
+        lastRect.top >= popupRect.top &&
+        lastRect.bottom <= popupRect.bottom + 0.5 &&
+        lastRect.bottom <= window.innerHeight,
+    };
+  };
+
+  test("keeps every language choice reachable at 800x300", async ({
+    app,
+    browser,
+  }) => {
+    await app.open("/");
+    await openLanguages(browser, 300);
+
+    const before = await browser.evaluate(measure, { popup, choices });
+    // Eight locales: the current one is not a link.
+    expect(before.count).toBe(7);
+    expect(before.scrollable).toBe(true);
+    expect(before.popupBottom).toBeLessThanOrEqual(before.viewportHeight);
+
+    await browser.evaluate((selector) => {
+      const box = document.querySelector(selector) as HTMLElement;
+      box.scrollTop = box.scrollHeight;
+      return null;
+    }, popup);
+    const after = await browser.evaluate(measure, { popup, choices });
+    expect(after.lastLang).toBe("pt-BR");
+    expect(after.lastVisible).toBe(true);
+    await app.screenshot("medium-popup-short-viewport-last-locale");
+
+    await browser.locator(`${choices}[hreflang="pt-BR"]`).click();
+    await expect(browser.locator("html")).toHaveAttribute("lang", "pt-BR");
+  });
+
+  test("keeps focus and Escape working in a short medium popup", async ({
+    app,
+    browser,
+  }) => {
+    await app.open("/");
+    await openLanguages(browser, 300);
+    const trigger = browser.locator(".rp-nav-hamburger__md");
+
+    await browser.keyboard.press("Escape");
+    await expect(browser.locator(languages)).toBeFocused();
+    await expect(browser.locator(languages)).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    await browser.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("keeps a tall medium popup unscrolled at 800x800", async ({
+    app,
+    browser,
+  }) => {
+    await app.open("/");
+    await openLanguages(browser, 800);
+
+    const metrics = await browser.evaluate(measure, { popup, choices });
+    expect(metrics.count).toBe(7);
+    expect(metrics.scrollable).toBe(false);
+    expect(metrics.lastVisible).toBe(true);
   });
 });
 

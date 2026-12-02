@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -139,4 +140,204 @@ func stageTestLink(t *testing.T, target, link string) string {
 		t.Fatal(err)
 	}
 	return link
+}
+
+// The Windows build clears staging before it reads the ISO, so a --iso path
+// that uses staging must stop the build with the ISO, links and targets intact.
+func TestWindowsStagingProtectsISO(t *testing.T) {
+	const contents = "windows iso"
+	const stale = "stale staging marker"
+	for _, tc := range []struct {
+		name string
+		// path returns the --iso path from the staging directory, a file in
+		// staging, and a file in the sibling windows.build-backup directory.
+		path func(t *testing.T, staging, inside, backup string) string
+		// rejected is false for a path that must stay usable.
+		rejected bool
+	}{
+		{"ISO inside staging", func(_ *testing.T, _, inside, _ string) string { return inside }, true},
+		{"link inside staging to a sibling directory file", func(t *testing.T, staging, _, backup string) string {
+			return stageTestLink(t, backup, filepath.Join(staging, "iso-link"))
+		}, true},
+		{"link outside staging to a staging file", func(t *testing.T, staging, inside, _ string) string {
+			return stageTestLink(t, inside, filepath.Join(filepath.Dir(staging), "iso-link"))
+		}, true},
+		{"link chain through staging to a sibling directory file", func(t *testing.T, staging, _, backup string) string {
+			hop := stageTestLink(t, backup, filepath.Join(staging, "hop"))
+			return stageTestLink(t, hop, filepath.Join(filepath.Dir(staging), "iso-link"))
+		}, true},
+		{"ISO in a sibling directory", func(_ *testing.T, _, _, backup string) string { return backup }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			staging := filepath.Join(dir, "windows.build")
+			inside := filepath.Join(staging, "windows.iso")
+			backup := filepath.Join(dir, "windows.build-backup", "windows.iso")
+			marker := filepath.Join(staging, "marker")
+			for file, data := range map[string]string{inside: contents, backup: contents, marker: stale} {
+				if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(file, []byte(data), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			iso := tc.path(t, staging, inside, backup)
+			err := protectWindowsStagingInputs(staging, iso, "")
+			if !tc.rejected {
+				if err != nil {
+					t.Fatalf("protectWindowsStagingInputs(%q) = %v, want nil", iso, err)
+				}
+				// The build clears staging next: only the old staging contents go.
+				if err := os.RemoveAll(staging); err != nil {
+					t.Fatal(err)
+				}
+				if got, err := os.ReadFile(iso); err != nil || string(got) != contents {
+					t.Errorf("ISO after cleanup = %q, %v", got, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "--iso path") || !strings.Contains(err.Error(), "uses staging") ||
+				!strings.Contains(err.Error(), strconv.Quote(iso)) {
+				t.Fatalf("protectWindowsStagingInputs(%q) = %v, want the --iso uses-staging error", iso, err)
+			}
+			for file, expected := range map[string]string{inside: contents, backup: contents, iso: contents, marker: stale} {
+				if got, err := os.ReadFile(file); err != nil || string(got) != expected {
+					t.Errorf("read %q = %q, %v", file, got, err)
+				}
+			}
+		})
+	}
+}
+
+// Publication removes the installed image and its backup after the exchange,
+// so an explicit --ipsw inside either one must stop the build before staging
+// changes and before the installed image is replaced.
+func TestMacOSReplacedImageProtectsIPSW(t *testing.T) {
+	const contents = "operator restore image"
+	const stale = "stale staging marker"
+	for _, tc := range []struct {
+		name string
+		// path returns the --ipsw path from the installed image directory,
+		// its backup directory and a directory outside both.
+		path func(t *testing.T, installed, backup, outside string) string
+		// firstInstall omits the installed image directory.
+		firstInstall bool
+		// conflict names the replaced directory that the error must report.
+		conflict func(installed, backup string) string
+	}{
+		{name: "IPSW inside the installed image", path: func(_ *testing.T, installed, _, _ string) string {
+			return filepath.Join(installed, "restore.ipsw")
+		}, conflict: func(installed, _ string) string { return installed }},
+		{name: "IPSW inside the backup image", path: func(_ *testing.T, _, backup, _ string) string {
+			return filepath.Join(backup, "restore.ipsw")
+		}, conflict: func(_, backup string) string { return backup }},
+		{name: "link to the installed IPSW", path: func(t *testing.T, installed, _, outside string) string {
+			return stageTestLink(t, filepath.Join(installed, "restore.ipsw"), filepath.Join(outside, "alias.ipsw"))
+		}, conflict: func(installed, _ string) string { return installed }},
+		{name: "link to the installed directory", path: func(t *testing.T, installed, _, outside string) string {
+			return filepath.Join(stageTestLink(t, installed, filepath.Join(outside, "installed-link")), "restore.ipsw")
+		}, conflict: func(installed, _ string) string { return installed }},
+		{name: "link chain to the backup IPSW", path: func(t *testing.T, _, backup, outside string) string {
+			hop := stageTestLink(t, filepath.Join(backup, "restore.ipsw"), filepath.Join(outside, "hop"))
+			return stageTestLink(t, hop, filepath.Join(outside, "alias.ipsw"))
+		}, conflict: func(_, backup string) string { return backup }},
+		{name: "dot dot through the installed image", path: func(t *testing.T, installed, _, outside string) string {
+			if runtime.GOOS == "windows" {
+				t.Skip("Windows normalizes dot components before traversal")
+			}
+			sub := filepath.Join(installed, "sub")
+			if err := os.Mkdir(sub, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			alias := stageTestLink(t, sub, filepath.Join(outside, "sub-link"))
+			return alias + "//../restore.ipsw"
+		}, conflict: func(installed, _ string) string { return installed }},
+		{name: "relative path into the installed image", path: func(t *testing.T, installed, _, _ string) string {
+			t.Chdir(filepath.Dir(installed))
+			return filepath.Join(filepath.Base(installed), "restore.ipsw")
+		}, conflict: func(installed, _ string) string { return installed }},
+		{name: "IPSW in a separate directory", path: func(_ *testing.T, _, _, outside string) string {
+			return filepath.Join(outside, "restore.ipsw")
+		}},
+		{name: "link to a separate directory", path: func(t *testing.T, _, _, outside string) string {
+			return stageTestLink(t, filepath.Join(outside, "restore.ipsw"), filepath.Join(outside, "alias.ipsw"))
+		}},
+		{name: "downloaded restore image", path: func(*testing.T, string, string, string) string { return "" }},
+		{name: "first install", firstInstall: true, path: func(_ *testing.T, installed, _, _ string) string {
+			return filepath.Join(installed, "restore.ipsw")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, images.MacOSDir)
+			backup := images.OldDir(dir)
+			outside := filepath.Join(root, "outside")
+			staging := images.BuildDir(dir)
+			marker := filepath.Join(staging, "marker")
+			files := map[string]string{
+				filepath.Join(backup, "restore.ipsw"):  contents,
+				filepath.Join(outside, "restore.ipsw"): contents,
+				marker:                                 stale,
+			}
+			if !tc.firstInstall {
+				files[filepath.Join(dir, "restore.ipsw")] = contents
+				files[filepath.Join(dir, "disk.img")] = "installed disk"
+			}
+			for file, data := range files {
+				if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(file, []byte(data), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.firstInstall {
+				// The first install has no image to replace, so even a path
+				// under the future image directory is left to the loader.
+				if err := os.RemoveAll(backup); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ipsw := tc.path(t, dir, backup, outside)
+			run := func(context.Context, string, ...string) ([]byte, error) {
+				return []byte(emptyDiskInventory), nil
+			}
+			mounts := func() ([]string, error) { return nil, nil }
+			called := false
+			err := withMacOSBuildDir(t.Context(), dir, Options{IPSW: ipsw}, slog.Default(), run, mounts, func(string) error {
+				called = true
+				if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("stale marker after cleanup: %v", err)
+				}
+				return nil
+			})
+			if tc.conflict == nil {
+				if err != nil || !called {
+					t.Fatalf("callback called = %t, build error = %v", called, err)
+				}
+				if got, err := os.ReadFile(filepath.Join(outside, "restore.ipsw")); err != nil || string(got) != contents {
+					t.Errorf("external IPSW = %q, %v", got, err)
+				}
+				return
+			}
+			want := tc.conflict(dir, backup)
+			if called || err == nil || !strings.Contains(err.Error(), "--ipsw") ||
+				!strings.Contains(err.Error(), strconv.Quote(ipsw)) ||
+				!strings.Contains(err.Error(), strconv.Quote(want)) ||
+				!strings.Contains(err.Error(), "move the input outside it, update the path, and retry") {
+				t.Fatalf("callback called = %t, build error = %v, want the replaced-path error naming %q", called, err, want)
+			}
+			// Nothing changed: staging, the installed image, the backup and
+			// the IPSW keep their exact bytes.
+			for file, expected := range files {
+				if got, err := os.ReadFile(file); err != nil || string(got) != expected {
+					t.Errorf("read %q = %q, %v", file, got, err)
+				}
+			}
+			if got, err := os.ReadFile(ipsw); err != nil || string(got) != contents {
+				t.Errorf("read the selected IPSW %q = %q, %v", ipsw, got, err)
+			}
+		})
+	}
 }

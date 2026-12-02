@@ -6,7 +6,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
+	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -31,8 +34,7 @@ type tokenCredential TokenSource
 func (t tokenCredential) bearer(ctx context.Context) (string, error) {
 	tok, err := t(ctx)
 	if err != nil {
-		var networkError interface{ Timeout() bool }
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &networkError) {
+		if isTransientTokenError(err) {
 			return "", errorf("token source: %w", err)
 		}
 		return "", localError(connect.CodeUnauthenticated, &CredentialError{err: err})
@@ -41,6 +43,39 @@ func (t tokenCredential) bearer(ctx context.Context) (string, error) {
 		return "", localError(connect.CodeUnauthenticated, &CredentialError{})
 	}
 	return checkedBearer(tok, "token source result")
+}
+
+// isTransientTokenError reports whether a token source failure is a context
+// end or a network interruption, which follows the operation's retry and
+// cancellation rules. Every other failure is terminal.
+//
+// A bare Timeout method does not identify a network error. Local filesystem
+// errors such as *fs.PathError wrap a syscall.Errno, and both satisfy
+// net.Error although they report false from Timeout for a missing or
+// unreadable token file. Such an error is terminal unless it reports a
+// timeout.
+func isTransientTokenError(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var pathError *fs.PathError
+	var syscallError *os.SyscallError
+	var linkError *os.LinkError
+	if errors.As(err, &pathError) || errors.As(err, &syscallError) || errors.As(err, &linkError) {
+		return reportsTimeout(err)
+	}
+	var networkError net.Error
+	if errors.As(err, &networkError) {
+		return true
+	}
+	return reportsTimeout(err)
+}
+
+// reportsTimeout reports whether the first error in the chain with a Timeout
+// method returns true.
+func reportsTimeout(err error) bool {
+	var timeoutError interface{ Timeout() bool }
+	return errors.As(err, &timeoutError) && timeoutError.Timeout()
 }
 
 func checkedBearer(tok, source string) (string, error) {

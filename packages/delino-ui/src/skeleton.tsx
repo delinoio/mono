@@ -67,7 +67,6 @@ export function Skeleton({
         : { width: DEFAULT_CIRCLE_DIAMETER, height: DEFAULT_CIRCLE_DIAMETER };
   return (
     <span
-      aria-hidden="true"
       data-circle={circle ? "" : undefined}
       className={className ? `dui-skeleton ${className}` : "dui-skeleton"}
       style={{
@@ -77,6 +76,9 @@ export function Skeleton({
         ...style,
       }}
       {...props}
+      // After the spread so a caller prop, including `undefined`, cannot
+      // expose the placeholder to assistive technology.
+      aria-hidden="true"
     />
   );
 }

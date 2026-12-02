@@ -2636,6 +2636,23 @@ describe("Skeleton", () => {
     expect(skeleton.style.aspectRatio).toBe("1 / 1");
   });
 
+  test("stays hidden from screen readers when a caller passes aria-hidden", () => {
+    const { container } = render(
+      <>
+        <Skeleton aria-hidden="false" data-testid="false" />
+        <Skeleton aria-hidden={undefined} data-testid="undefined" />
+        <Skeleton aria-hidden={false} data-testid="boolean" />
+      </>,
+    );
+
+    const skeletons = Array.from(container.children) as HTMLElement[];
+    expect(skeletons).toHaveLength(3);
+    for (const skeleton of skeletons) {
+      expect(skeleton.getAttribute("aria-hidden")).toBe("true");
+      expect(skeleton.getAttribute("data-testid")).not.toBeNull();
+    }
+  });
+
   test("draws a 1em circle when a circle has no dimension", () => {
     const { container } = render(<Skeleton circle />);
 

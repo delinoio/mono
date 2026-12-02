@@ -17,6 +17,7 @@ import {
   AgentActivity,
   BridgeErrorKind,
   ConfigOptionCategory,
+  InputRejectionReason,
   PermissionOptionKind,
   PermissionOutcome,
   type PermissionRequest,
@@ -138,6 +139,11 @@ export const MOCK_IDS = {
 export const MOCK_VAPID_PUBLIC_KEY =
   "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U";
 
+// A 120-character ASCII filename without a break opportunity, used to check
+// that tool diff captions wrap inside the card at narrow viewports.
+const LONG_DIFF_FILE_NAME = `${"a".repeat(116)}.txt`;
+const LONG_DIFF_LINE = `${"x".repeat(160)}`;
+
 const LONG_UPLOAD_TEST_PATH =
   "uploader/internal/integration/storage/retry/scenarios/concurrentmultipartuploadretrytiming_test.go";
 
@@ -223,6 +229,20 @@ interface OrgState {
 interface MockTurn {
   ended?: true;
   permission?: PermissionRequest;
+  /**
+   * The option of the first accepted answer to `permission`. A later
+   * different answer fails as if the request were no longer pending, even
+   * while the first answer still waits in the input queue.
+   */
+  answeredOptionId?: string;
+}
+
+/** Why the bridge cannot take accepted inputs yet. */
+enum InputHold {
+  /** The guest has not sent hello, or the first prompt has not started. */
+  STARTUP = "startup",
+  /** The session is resuming from a pause. */
+  RESUME = "resume",
 }
 
 interface SessionRecord {
@@ -232,6 +252,10 @@ interface SessionRecord {
   activeTurn?: MockTurn;
   // Pending requests stay answerable when the user sends another message.
   permissionTurns: Map<string, MockTurn>;
+  /** While set, accepted inputs wait in `pendingInputs`. */
+  inputHold?: InputHold;
+  /** Accepted inputs in acceptance order, each delivered once the hold ends. */
+  pendingInputs: Array<() => void | Promise<void>>;
 }
 
 type Listener<T> = (value: T) => void;
@@ -661,13 +685,14 @@ export function createMockTransport(
       events: [],
       acceptedInputs: new Map(),
       permissionTurns: new Map(),
+      pendingInputs: [],
     };
     sessions.set(record.session.sessionId, record);
     for (const event of events) append(record, event);
     return record;
   };
 
-  const hello = (vendor: AgentVendor): EventInit => ({
+  const hello = (vendor: AgentVendor, guestOs: GuestOs): EventInit => ({
     case: "hello",
     value: {
       bridgeVersion: "1.0.0",
@@ -675,7 +700,7 @@ export function createMockTransport(
       vendor,
       agentVersion: "2.1.0",
       adapterVersion: "0.9.0",
-      guestOs: GuestOs.LINUX,
+      guestOs,
     },
   });
 
@@ -720,7 +745,7 @@ export function createMockTransport(
       }),
     },
     [
-      hello(AgentVendor.CLAUDE_CODE),
+      hello(AgentVendor.CLAUDE_CODE, GuestOs.LINUX),
       {
         case: "modeChanged",
         value: {
@@ -883,6 +908,27 @@ export function createMockTransport(
       {
         case: "toolCall",
         value: {
+          toolCallId: "tool-edit-long-diff-path",
+          title: "Edit long diff path",
+          kind: ToolKind.EDIT,
+          status: ToolCallStatus.COMPLETED,
+          content: [
+            {
+              content: {
+                case: "diff",
+                value: {
+                  path: LONG_DIFF_FILE_NAME,
+                  oldText: `${LONG_DIFF_LINE}\n`,
+                  newText: `${LONG_DIFF_LINE}y\n`,
+                },
+              },
+            },
+          ],
+        },
+      },
+      {
+        case: "toolCall",
+        value: {
           toolCallId: "tool-check-retry",
           title: "Check the retry wait",
           kind: ToolKind.EXECUTE,
@@ -990,7 +1036,7 @@ export function createMockTransport(
       resumeWaitExpired: true,
     },
     [
-      hello(AgentVendor.CLAUDE_CODE),
+      hello(AgentVendor.CLAUDE_CODE, GuestOs.LINUX),
       { case: "userMessageChunk", value: text("Upgrade the build tools.") },
       { case: "agentMessageChunk", value: text("Done. Anything else?") },
       { case: "turnEnded", value: { stopReason: StopReason.END_TURN } },
@@ -1011,7 +1057,7 @@ export function createMockTransport(
       endedAt: timestampFromMs(now() - DAY_MS),
     },
     [
-      hello(AgentVendor.CLAUDE_CODE),
+      hello(AgentVendor.CLAUDE_CODE, GuestOs.LINUX),
       { case: "userMessageChunk", value: text("Write the release notes.") },
       { case: "agentMessageChunk", value: text("The notes are in NOTES.md.") },
       { case: "turnEnded", value: { stopReason: StopReason.END_TURN } },
@@ -1036,7 +1082,7 @@ export function createMockTransport(
       endedAt: timestampFromMs(now() - 2 * DAY_MS),
     },
     [
-      hello(AgentVendor.OPENAI_CODEX),
+      hello(AgentVendor.OPENAI_CODEX, GuestOs.MACOS),
       {
         case: "bridgeError",
         value: {
@@ -1078,7 +1124,7 @@ export function createMockTransport(
       guestOs: GuestOs.MACOS,
       state: SessionState.DISCONNECTED,
     },
-    [hello(AgentVendor.CLAUDE_CODE)],
+    [hello(AgentVendor.CLAUDE_CODE, GuestOs.MACOS)],
   );
 
   // ---- Helpers ------------------------------------------------------------
@@ -1328,8 +1374,33 @@ export function createMockTransport(
     await finishUnlessHeld(record, turn);
   };
 
-  /** Resumes a paused session in steps, then runs `then`. */
+  /** Ends the input hold and drops inputs that can no longer be delivered. */
+  const releaseInputs = (record: SessionRecord) => {
+    record.pendingInputs.length = 0;
+    record.inputHold = undefined;
+  };
+
+  /**
+   * Delivers the pending inputs one at a time in acceptance order. The hold
+   * stays set until the queue is empty, so an input accepted meanwhile cannot
+   * overtake a pending one.
+   */
+  const drainInputs = async (record: SessionRecord) => {
+    while (record.pendingInputs.length > 0) {
+      if (
+        !isLiveSession(record) ||
+        record.session.state === SessionState.ENDED
+      ) {
+        break;
+      }
+      await record.pendingInputs.shift()!();
+    }
+    releaseInputs(record);
+  };
+
+  /** Resumes a paused session in steps, then runs `then` and pending inputs. */
   const resume = async (record: SessionRecord, then?: () => Promise<void>) => {
+    record.inputHold = InputHold.RESUME;
     setState(record, SessionState.RESUMING, {
       resumeWaitExpired: false,
       scheduledDeletionTime: undefined,
@@ -1338,15 +1409,37 @@ export function createMockTransport(
     if (
       !isLiveSession(record) ||
       record.session.state !== SessionState.RESUMING
-    )
+    ) {
+      releaseInputs(record);
       return;
+    }
     setState(record, SessionState.WAITING_FOR_INPUT, { pausedAt: undefined });
     if (then) await then();
+    await drainInputs(record);
   };
 
   const isPaused = (record: SessionRecord) =>
     record.session.state === SessionState.PAUSED ||
     record.session.state === SessionState.PAUSING;
+
+  /**
+   * Delivers an accepted input. While the session starts or resumes, the
+   * input stays pending and runs after the bridge is ready, behind the inputs
+   * accepted before it. An input to a paused session also starts the resume.
+   */
+  const submitInput = (
+    record: SessionRecord,
+    run: () => void | Promise<void>,
+  ) => {
+    if (record.inputHold !== undefined) {
+      record.pendingInputs.push(run);
+    } else if (isPaused(record)) {
+      record.pendingInputs.push(run);
+      void resume(record);
+    } else {
+      void run();
+    }
+  };
 
   const requireNotEnded = (record: SessionRecord) => {
     if (record.session.state === SessionState.ENDED) {
@@ -1412,6 +1505,7 @@ export function createMockTransport(
       startedAt: undefined,
       previousSessionId: init.previousSessionId ?? "",
     });
+    record.inputHold = InputHold.STARTUP;
     publishSession(record);
     void (async () => {
       await delay(stepMs);
@@ -1421,7 +1515,7 @@ export function createMockTransport(
       });
       await delay(stepMs);
       if (!isLiveSession(record)) return;
-      append(record, hello(init.vendor));
+      append(record, hello(init.vendor, profile.guestOs));
       const { availableModes, configOptions } = mockAgentOptions(init.vendor);
       const rejectOption = (message: string) => {
         append(record, {
@@ -1454,7 +1548,7 @@ export function createMockTransport(
         value: {
           currentModeId,
           availableModes,
-          permissionMode: PermissionMode.AUTO_APPROVE,
+          permissionMode: record.session.permissionMode,
         },
       });
       if (configOptions.length > 0) {
@@ -1472,7 +1566,12 @@ export function createMockTransport(
           configOptions,
         }),
       };
+      // Inputs accepted before hello run after the first prompt. Without
+      // any, a message sent during the first turn runs at once.
+      const queued = record.pendingInputs.length > 0;
+      if (!queued) record.inputHold = undefined;
       await runTurn(record, startTurn(record), init.firstMessage);
+      if (queued) await drainInputs(record);
     })();
     return record;
   };
@@ -2076,13 +2175,11 @@ export function createMockTransport(
         const response = acceptInput(req, (record) => {
           requireText(req.text, "text");
           requireNotEnded(record);
-          const turn = startTurn(record);
-          const run = () => runTurn(record, turn, req.text);
-          if (isPaused(record)) {
-            void resume(record, run);
-          } else {
-            void run();
-          }
+          // The turn starts at delivery, so a turn that runs later does not
+          // replace the active turn of one that is still waiting.
+          submitInput(record, () =>
+            runTurn(record, startTurn(record), req.text),
+          );
         });
         if (options.dropSendMessageResponse?.()) {
           throw new ConnectError("send response was lost", Code.Unavailable);
@@ -2148,12 +2245,20 @@ export function createMockTransport(
             Code.InvalidArgument,
           );
         }
-        const answer = () =>
-          finishPermission(record, turn, req.optionId, false);
-        if (isPaused(record)) {
-          void resume(record, answer);
+        if (turn.answeredOptionId !== undefined) {
+          // The first accepted answer decides, even while it waits for the
+          // resume. Repeating that option is a retry.
+          if (turn.answeredOptionId !== req.optionId) {
+            throw new ConnectError(
+              "the permission request is not pending",
+              Code.FailedPrecondition,
+            );
+          }
         } else {
-          void answer();
+          turn.answeredOptionId = req.optionId;
+          submitInput(record, () =>
+            finishPermission(record, turn, req.optionId, false),
+          );
         }
         return fixture === ChatActionFixture.PermissionWithoutSession
           ? {}
@@ -2170,7 +2275,19 @@ export function createMockTransport(
             );
           }
           const turn = record.activeTurn;
-          if (turn !== undefined) endTurn(record, turn, StopReason.CANCELLED);
+          if (turn !== undefined) {
+            endTurn(record, turn, StopReason.CANCELLED);
+            return;
+          }
+          // acceptInput short-circuits a replayed clientMessageId, so this
+          // runs once per fresh idle cancel request.
+          append(record, {
+            case: "inputRejected",
+            value: {
+              inputId: req.clientMessageId,
+              reason: InputRejectionReason.NO_ACTIVE_TURN,
+            },
+          });
         });
       },
       async setSessionMode(req) {
@@ -2183,37 +2300,49 @@ export function createMockTransport(
               Code.FailedPrecondition,
             );
           }
-          const agent = record.session.agent;
-          const modes = agent?.availableModes ?? [];
-          let modeId = agent?.currentModeId ?? "";
-          let permissionMode = record.session.permissionMode;
-          if (req.mode.case === "modeId") {
-            if (!modes.some((m) => m.modeId === req.mode.value)) {
-              throw new ConnectError("unknown mode", Code.InvalidArgument);
-            }
-            modeId = req.mode.value;
-          } else if (req.mode.case === "permissionMode") {
-            if (req.mode.value === PermissionMode.UNSPECIFIED) {
-              throw new ConnectError(
-                "permission_mode is unspecified",
-                Code.InvalidArgument,
-              );
-            }
-            permissionMode = req.mode.value;
+          if (
+            req.mode.case === "modeId" &&
+            !(record.session.agent?.availableModes ?? []).some(
+              (m) => m.modeId === req.mode.value,
+            )
+          ) {
+            throw new ConnectError("unknown mode", Code.InvalidArgument);
           }
-          append(record, {
-            case: "modeChanged",
-            value: {
-              currentModeId: modeId,
-              availableModes: modes,
+          if (
+            req.mode.case === "permissionMode" &&
+            req.mode.value === PermissionMode.UNSPECIFIED
+          ) {
+            throw new ConnectError(
+              "permission_mode is unspecified",
+              Code.InvalidArgument,
+            );
+          }
+          // Apply against the state at delivery time: a change accepted
+          // during startup or resume runs after the inputs before it.
+          submitInput(record, () => {
+            const agent = record.session.agent;
+            const modes = agent?.availableModes ?? [];
+            let modeId = agent?.currentModeId ?? "";
+            let permissionMode = record.session.permissionMode;
+            if (req.mode.case === "modeId") {
+              modeId = req.mode.value;
+            } else if (req.mode.case === "permissionMode") {
+              permissionMode = req.mode.value;
+            }
+            append(record, {
+              case: "modeChanged",
+              value: {
+                currentModeId: modeId,
+                availableModes: modes,
+                permissionMode,
+              },
+            });
+            setState(record, record.session.state, {
               permissionMode,
-            },
-          });
-          setState(record, record.session.state, {
-            permissionMode,
-            agent: withAgent(agent, (a) => {
-              a.currentModeId = modeId;
-            }),
+              agent: withAgent(agent, (a) => {
+                a.currentModeId = modeId;
+              }),
+            });
           });
         });
       },
@@ -2240,19 +2369,22 @@ export function createMockTransport(
               Code.InvalidArgument,
             );
           }
-          const options = current.map((o) =>
-            o.configOptionId === req.configOptionId
-              ? create(ConfigOptionSchema, {
-                  ...o,
-                  currentValueId: req.valueId,
-                })
-              : o,
-          );
-          append(record, { case: "configOptions", value: { options } });
-          setState(record, record.session.state, {
-            agent: withAgent(record.session.agent, (a) => {
-              a.configOptions = options;
-            }),
+          submitInput(record, () => {
+            const options = (record.session.agent?.configOptions ?? []).map(
+              (o) =>
+                o.configOptionId === req.configOptionId
+                  ? create(ConfigOptionSchema, {
+                      ...o,
+                      currentValueId: req.valueId,
+                    })
+                  : o,
+            );
+            append(record, { case: "configOptions", value: { options } });
+            setState(record, record.session.state, {
+              agent: withAgent(record.session.agent, (a) => {
+                a.configOptions = options;
+              }),
+            });
           });
         });
       },

@@ -1874,6 +1874,36 @@ describe("chat view", () => {
     await app.screenshot("paused-send-after-retry");
   });
 
+  test("delivers two messages sent while a paused session resumes", async ({
+    app,
+    screen,
+  }) => {
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${PAUSED_SESSION}`,
+    );
+
+    const first = "First prompt during resume";
+    const second = "Second prompt during resume";
+    const composer = screen.getByRole("textbox", "Message");
+    const transcript = screen.getByRole("region", "Transcript");
+    await composer.fill(first);
+    await screen.getByRole("button", "Send and resume").tap();
+    // The composer stays available while the session resumes.
+    await composer.fill(second);
+    await screen.getByRole("button", "Send", { exact: true }).tap();
+
+    await expect(
+      transcript.getByText(`I read your message: ${second}`, { exact: true }),
+    ).toBeVisible();
+    await expect(transcript.getByText(first, { exact: true })).toHaveCount(1);
+    await expect(transcript.getByText(second, { exact: true })).toHaveCount(1);
+    const text = (await transcript.textContent()) ?? "";
+    expect(text.indexOf(first)).toBeGreaterThan(-1);
+    expect(text.indexOf(first)).toBeLessThan(text.indexOf(second));
+    await app.screenshot("paused-two-sends-after-resume");
+  });
+
   test("keeps the ended chat when an older running snapshot arrives", async ({
     app,
     browser,
@@ -2144,6 +2174,49 @@ describe("chat view", () => {
     }
   });
 
+  test("localizes Markdown footnote labels when the language changes", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const path = `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`;
+    await signInAndOpen({ app, screen }, path);
+    await screen
+      .getByLabel("Message")
+      .fill("Twice[^note] and again[^note].\n\n[^note]: Note text.");
+    await screen.getByRole("button", "Send", { exact: true }).tap();
+    const message = '.chat-user .markdown:has-text("Twice")';
+    // `:has-text` is a locator extension, not CSS, so read the DOM by text.
+    const labels = () =>
+      browser.evaluate(() => {
+        const root = [
+          ...document.querySelectorAll(".chat-user .markdown"),
+        ].find((element) => element.textContent?.includes("Twice"));
+        return {
+          heading: root?.querySelector(".footnotes h3")?.textContent ?? null,
+          backLinks: [
+            ...(root?.querySelectorAll("a[data-footnote-backref]") ?? []),
+          ].map((link) => link.getAttribute("aria-label")),
+        };
+      });
+    await expect(browser.locator(`${message} .footnotes h3`)).toBeVisible();
+    expect(await labels()).toEqual({
+      heading: "Footnotes",
+      backLinks: ["Back to reference 1", "Back to reference 1, occurrence 2"],
+    });
+
+    await screen.getByRole("combobox", en["common.language"]).tap();
+    await screen.getByRole("option", "한국어").tap();
+    await expect(
+      screen.getByRole("combobox", ko["common.language"]),
+    ).toBeEnabled();
+    expect(await labels()).toEqual({
+      heading: ko["chat.footnotes.label"],
+      backLinks: ["참조 1(으)로 돌아가기", "참조 1, 2번째 위치로 돌아가기"],
+    });
+    await app.screenshot("chat-markdown-footnote-korean");
+  });
+
   for (const width of [320, 1280]) {
     test(`fits a wide Markdown image at ${width} px`, async ({
       app,
@@ -2209,6 +2282,67 @@ describe("chat view", () => {
       await expect(request).toContainText("Answer: Allow once");
     });
   }
+
+  test("wraps a long tool diff caption at 320 px and keeps code scrolling", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const longName = `${"a".repeat(116)}.txt`;
+    await browser.emulateMedia({ reducedMotion: "reduce" });
+    await browser.setViewport({ width: 320, height: 960 });
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
+    );
+
+    const tool = screen.getByRole("article", "Tool call: Edit long diff path");
+    await expect(tool.getByText(longName, { exact: true })).toBeVisible();
+
+    const layout = await browser.evaluate((name) => {
+      const article = document.querySelector(
+        '[aria-label="Tool call: Edit long diff path"]',
+      );
+      const figure = article?.querySelector(".diff");
+      const caption = figure?.querySelector("figcaption");
+      const code = figure?.querySelector(".code-block");
+      if (!article || !figure || !caption || !code) {
+        throw new Error("The long diff caption is not rendered");
+      }
+      const range = document.createRange();
+      range.selectNodeContents(caption);
+      const lines = Array.from(range.getClientRects());
+      const card = article.getBoundingClientRect();
+      const captionBounds = caption.getBoundingClientRect();
+      return {
+        captionText: caption.textContent,
+        captionLineCount: new Set(lines.map((line) => line.top)).size,
+        captionFits:
+          captionBounds.left >= card.left - 0.5 &&
+          captionBounds.right <= card.right + 0.5 &&
+          lines.every(
+            (line) =>
+              line.left >= captionBounds.left - 0.5 &&
+              line.right <= captionBounds.right + 0.5,
+          ),
+        codeScrolls: code.scrollWidth > code.clientWidth,
+        codeFits: code.getBoundingClientRect().right <= card.right + 0.5,
+        documentWidth: document.documentElement.scrollWidth,
+        nameLength: name.length,
+      };
+    }, longName);
+
+    expect(layout.nameLength).toBeGreaterThanOrEqual(100);
+    expect(layout.captionText).toBe(longName);
+    expect(layout.captionLineCount).toBeGreaterThan(1);
+    expect(layout.captionFits).toBe(true);
+    expect(layout.codeScrolls).toBe(true);
+    expect(layout.codeFits).toBe(true);
+    expect(layout.documentWidth).toBe(320);
+
+    await tool.scrollIntoView();
+    await app.screenshot("chat-tool-diff-caption-320px");
+  });
 
   test("wraps tool locations and plan entries at 320 px", async ({
     app,

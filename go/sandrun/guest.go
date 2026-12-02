@@ -301,7 +301,13 @@ if ($env:SANDRUN_SYNC_LINK_LIST) {
       if (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Force }
       New-Item -ItemType SymbolicLink -Path $t -Value $parts[1] | Out-Null
     } catch {
-      [Console]::Out.WriteLine('SANDRUN-LINK-FAILED ' + $parts[0])
+      # Write UTF-8 bytes without a BOM to the raw stdout stream. Console.Out
+      # encodes with the console code page, which turns non-ASCII paths into
+      # replacement characters that the host cannot match to a link.
+      $b = (New-Object System.Text.UTF8Encoding($false)).GetBytes('SANDRUN-LINK-FAILED ' + $parts[0] + [char]10)
+      $o = [Console]::OpenStandardOutput()
+      $o.Write($b, 0, $b.Length)
+      $o.Flush()
     }
   }
 }
@@ -420,8 +426,8 @@ type guestResult struct {
 	stdout []byte
 	// stderr holds up to the last guestOutputLimit bytes.
 	stderr []byte
-	// stderrDropped is true when the exec delivered more than guestOutputLimit
-	// bytes of stderr, so stderr starts after the first delivered byte.
+	// stderrDropped is true when the capture limit discarded stderr bytes
+	// that contain non-whitespace (diagnostic) text.
 	stderrDropped bool
 	// linkFailures lists the paths of all linkFailedPrefix lines of
 	// stdout, also those after the captured start of stdout.
@@ -435,16 +441,34 @@ type guestResult struct {
 // limit and the maximum line length for the link failure scan.
 const guestOutputLimit = 64 << 10
 
-// appendGuestStderr keeps the latest guestOutputLimit bytes in stream order.
-func appendGuestStderr(tail, chunk []byte) []byte {
+// guestStderrCapture keeps the latest guestOutputLimit bytes of stderr in
+// stream order and records whether it discarded diagnostic text.
+type guestStderrCapture struct {
+	tail []byte
+	// discardedText is true when a discarded byte range contained
+	// non-whitespace text. Whitespace-only discards do not set it.
+	discardedText bool
+}
+
+func (c *guestStderrCapture) append(chunk []byte) {
 	if len(chunk) >= guestOutputLimit {
-		return append(tail[:0], chunk[len(chunk)-guestOutputLimit:]...)
+		c.noteDiscard(c.tail)
+		c.noteDiscard(chunk[:len(chunk)-guestOutputLimit])
+		c.tail = append(c.tail[:0], chunk[len(chunk)-guestOutputLimit:]...)
+		return
 	}
-	if overflow := len(tail) + len(chunk) - guestOutputLimit; overflow > 0 {
-		copy(tail, tail[overflow:])
-		tail = tail[:len(tail)-overflow]
+	if overflow := len(c.tail) + len(chunk) - guestOutputLimit; overflow > 0 {
+		c.noteDiscard(c.tail[:overflow])
+		copy(c.tail, c.tail[overflow:])
+		c.tail = c.tail[:len(c.tail)-overflow]
 	}
-	return append(tail, chunk...)
+	c.tail = append(c.tail, chunk...)
+}
+
+func (c *guestStderrCapture) noteDiscard(dropped []byte) {
+	if !c.discardedText && len(bytes.TrimSpace(dropped)) > 0 {
+		c.discardedText = true
+	}
 }
 
 // linkFailureScan finds the linkFailedPrefix lines in a stdout stream
@@ -515,8 +539,7 @@ func (c *Client) runGuest(ctx context.Context, s *sandrunv1.DevSession, op guest
 		env["COPYFILE_DISABLE"] = "1"
 	}
 	var out bytes.Buffer
-	var stderr []byte
-	var stderrTotal int
+	var stderr guestStderrCapture
 	var scan linkFailureScan
 	res, err := c.Exec(ctx, ExecParams{
 		OrganizationID:   s.GetOrganizationId(),
@@ -532,8 +555,7 @@ func (c *Client) runGuest(ctx context.Context, s *sandrunv1.DevSession, op guest
 				}
 				scan.write(ev.Data)
 			case ExecEventStderr:
-				stderr = appendGuestStderr(stderr, ev.Data)
-				stderrTotal += len(ev.Data)
+				stderr.append(ev.Data)
 			}
 			return nil
 		},
@@ -558,8 +580,8 @@ func (c *Client) runGuest(ctx context.Context, s *sandrunv1.DevSession, op guest
 	return &guestResult{
 		exitCode:      *res.ExitCode,
 		stdout:        out.Bytes(),
-		stderr:        stderr,
-		stderrDropped: stderrTotal > guestOutputLimit,
+		stderr:        stderr.tail,
+		stderrDropped: stderr.discardedText,
 		linkFailures:  scan.paths,
 		outputLost:    scan.lost || res.Incomplete,
 	}, nil

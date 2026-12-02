@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -229,4 +230,27 @@ func isoLockKey(path string) string {
 		path = abs
 	}
 	return strings.ToLower(filepath.Clean(path))
+}
+
+// checkWindowsISOFile requires that the --iso path names a regular file, and
+// follows symbolic links like the mount does. A path that cannot be read keeps
+// its filesystem error; a directory or another nonregular file gets its own
+// message, so that the operator can tell the two apart. The build runs it
+// before it clears staging or attaches the ISO.
+func checkWindowsISOFile(path string) error {
+	st, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("imagebuild: cannot read the --iso file %q: %w", path, err)
+	}
+	if !st.Mode().IsRegular() {
+		return fmt.Errorf("imagebuild: --iso %q must be a regular file", path)
+	}
+	return nil
+}
+
+// protectWindowsStagingInputs refuses a build whose --iso or --guest-binary
+// path uses the staging directory build, because the build clears staging
+// before it reads either input. iso is the absolute ISO path.
+func protectWindowsStagingInputs(build, iso, guestBinary string) error {
+	return protectStagingInputs(build, stagingInput{flag: "--iso", path: iso}, stagingInput{flag: "--guest-binary", path: guestBinary})
 }

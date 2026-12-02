@@ -40,6 +40,9 @@
 #
 # Environment (optional, for tests and slow hosts):
 #   START_CADDY_READY_TIMEOUT   whole decimal seconds to wait for the admin API; default 30.
+#                               Leading zeros are accepted. The maximum is
+#                               90000000000000000, so that the deadline in
+#                               hundredths of a second fits a signed 64-bit integer.
 #   START_CADDY_READY_INTERVAL  seconds between attempts; default 1.
 #
 # A failing `docker pull`, `docker run` or `docker start` fails the script
@@ -73,6 +76,18 @@ if [[ "$check_before_restart" == false ]] &&
   { [[ ! "$ready_timeout" =~ ^[0-9]+$ ]] || [[ ! "$ready_interval" =~ ^[0-9]+(\.[0-9]+)?$ ]]; }; then
   echo "error: START_CADDY_READY_TIMEOUT and START_CADDY_READY_INTERVAL must be numbers of seconds." >&2
   exit 2
+fi
+# The deadline is the clock plus the timeout in hundredths of a second, in
+# 64-bit shell arithmetic. Compare the digits without leading zeros before any
+# arithmetic, so a huge value cannot wrap into a negative deadline.
+max_ready_timeout=90000000000000000
+if [[ "$check_before_restart" == false ]]; then
+  ready_timeout_digits="${ready_timeout#"${ready_timeout%%[!0]*}"}"
+  if (( ${#ready_timeout_digits} > ${#max_ready_timeout} )) ||
+    { (( ${#ready_timeout_digits} == ${#max_ready_timeout} )) && [[ "$ready_timeout_digits" > "$max_ready_timeout" ]]; }; then
+    echo "error: START_CADDY_READY_TIMEOUT must not exceed $max_ready_timeout seconds." >&2
+    exit 2
+  fi
 fi
 
 # Linux exposes elapsed time in hundredths of a second, independent of

@@ -142,10 +142,25 @@ func TestUnlinkWaitsForJITRegistration(t *testing.T) {
 
 func TestJITRegistrationWaitsForUnlink(t *testing.T) {
 	t.Parallel()
-	w := newGHWorld(t, worldOpts{})
+	// Dispatch runs only on demand so a background pass cannot race the
+	// unlink under test. The reconciler still runs, as in unlinkWorld.
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	ctx, cancel := context.WithCancel(t.Context())
+	reconcilerDone := make(chan struct{})
+	go func() {
+		defer close(reconcilerDone)
+		_ = w.l.Engine.RunReconciler(ctx)
+	}()
+	var passes sync.WaitGroup
+	t.Cleanup(func() {
+		cancel()
+		<-reconcilerDone
+		passes.Wait()
+	})
 	inst := w.link(t, 501, "acme")
 	w.createProfile(t, ghProfile("linux", 0))
 	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
+	w.l.Engine.Pass(ctx, w.org.ID)
 	eventually(t, "one registered waiting runner", func() bool {
 		return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == 1
 	})
@@ -169,6 +184,13 @@ func TestJITRegistrationWaitsForUnlink(t *testing.T) {
 		return w.progs.exec(ctx, sandboxID, params)
 	}, w.progs.attach)
 	w.send(t, "workflow_job", job("queued", 501, 2, sandRunLinux, ""))
+	// The pass can block in the gated preparation, so it runs off the test
+	// goroutine.
+	passes.Add(1)
+	go func() {
+		defer passes.Done()
+		w.l.Engine.Pass(ctx, w.org.ID)
+	}()
 	awaitUnlinkStep(t, "second runner preparation", prepareEntered)
 	var secondID string
 	for _, r := range w.runners(t) {
@@ -202,8 +224,20 @@ func TestJITRegistrationWaitsForUnlink(t *testing.T) {
 	w.waitInstallationLock(t, "SHARE")
 	w.gh.Update(func() { w.gh.DeleteGate = nil })
 	releaseDelete()
-	if err := awaitUnlinkStep(t, "unlink result", done); err != nil {
-		t.Fatal(err)
+	// Job 1 stays queued while unlink runs. Repeated passes dispatch its
+	// replacement runner at every point of the unlink, until the unlink returns.
+	var unlinkErr error
+unlinking:
+	for {
+		select {
+		case unlinkErr = <-done:
+			break unlinking
+		default:
+			w.l.Engine.Pass(ctx, w.org.ID)
+		}
+	}
+	if unlinkErr != nil {
+		t.Fatal(unlinkErr)
 	}
 	// Unlink commits the retirement of the first runner before its final
 	// transaction. Job 1 is still queued in that window, so dispatch can

@@ -316,11 +316,11 @@ test("rejects unknown and foreign mock audit event IDs as page tokens", async ()
 });
 
 test.each([
-  { fillAcmeRoster: true, firstPage: 200, nextPageToken: "200" },
-  { fillAcmeRoster: false, firstPage: 4, nextPageToken: "" },
+  { fillAcmeRoster: true, firstPage: 200, hasNextPage: true },
+  { fillAcmeRoster: false, firstPage: 4, hasNextPage: false },
 ])(
   "seeds the Acme roster with fillAcmeRoster: $fillAcmeRoster",
-  async ({ fillAcmeRoster, firstPage, nextPageToken }) => {
+  async ({ fillAcmeRoster, firstPage, hasNextPage }) => {
     const members = createClient(
       MemberService,
       createMockTransport({ fillAcmeRoster }),
@@ -330,7 +330,7 @@ test.each([
       pageSize: 200,
     });
     expect(page.members).toHaveLength(firstPage);
-    expect(page.nextPageToken).toBe(nextPageToken);
+    expect(page.nextPageToken !== "").toBe(hasNextPage);
     if (fillAcmeRoster) return;
     expect(page.members.map(({ userId, role }) => ({ userId, role }))).toEqual([
       { userId: MOCK_USER, role: Role.OWNER },
@@ -378,6 +378,41 @@ test("caps oversized mock roster pages and continues after every full page", asy
   });
   expect(terminal.members).toEqual([]);
   expect(terminal.nextPageToken).toBe("");
+});
+
+test("continues the mock roster after removing seen members, including the cursor row", async () => {
+  const transport = createMockTransport({
+    failFirstAcmeMemberContinuation: false,
+  });
+  const members = createClient(MemberService, transport);
+  const organizationId = MOCK_IDS.acme;
+  const all = await members.listMembers({ organizationId, pageSize: 200 });
+  const rest = await members.listMembers({
+    organizationId,
+    pageSize: 200,
+    pageToken: all.nextPageToken,
+  });
+  const roster = [...all.members, ...rest.members];
+
+  const first = await members.listMembers({ organizationId, pageSize: 3 });
+  expect(first.members.map(({ userId }) => userId)).toEqual(
+    roster.slice(0, 3).map(({ userId }) => userId),
+  );
+  // Remove the last seen member (the cursor row) and the first one.
+  for (const { userId } of [first.members[2], first.members[1]]) {
+    await members.removeMember({ organizationId, userId });
+  }
+  const next = await members.listMembers({
+    organizationId,
+    pageSize: 2,
+    pageToken: first.nextPageToken,
+  });
+  expect(next.members.map(({ userId }) => userId)).toEqual(
+    roster.slice(3, 5).map(({ userId }) => userId),
+  );
+  await expect(
+    members.listMembers({ organizationId, pageToken: "3" }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
 });
 
 test("defaults mock roster page sizes to 50 and rejects invalid pagination", async () => {

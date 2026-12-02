@@ -114,7 +114,13 @@ func start(t *testing.T, cp *testcp.Server, st *store.Store, id *store.Identity)
 // startWith starts the agent like start, after tweak changed its options.
 func startWith(t *testing.T, cp *testcp.Server, st *store.Store, id *store.Identity, tweak func(*Options)) *harness {
 	t.Helper()
-	a := newAgent(t, cp, st, id, tweak)
+	return startAgent(t, cp, st, id, newAgent(t, cp, st, id, tweak))
+}
+
+// startAgent runs an agent that newAgent built, so that a test can change the
+// agent before it runs.
+func startAgent(t *testing.T, cp *testcp.Server, st *store.Store, id *store.Identity, a *Agent) *harness {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	errc := make(chan error, 1)
 	done := make(chan struct{})

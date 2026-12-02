@@ -104,12 +104,15 @@ export async function files(directory) {
   }
 }
 
-const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u;
+// The block between the delimiters may be empty (`---\n---`). The empty
+// alternative comes first so that it ends at the first closing delimiter
+// instead of the lazy capture reaching a later `---` line.
+const FRONTMATTER = /^---\r?\n(?:---|([\s\S]*?)\r?\n---)(?:\r?\n|$)/u;
 
 function frontmatter(text) {
   const match = text.match(FRONTMATTER);
   return {
-    data: match ? yaml.load(match[1]) : null,
+    data: match ? (yaml.load(match[1] ?? "") ?? null) : null,
     body: match ? text.slice(match[0].length) : text,
   };
 }
@@ -391,7 +394,9 @@ function documentRoutes(text) {
   const match = text.match(FRONTMATTER);
   if (match) {
     const offset = text.match(/^---\r?\n/u)[0].length;
-    for (const { start, end, destination } of frontmatterLinkValues(match[1]))
+    for (const { start, end, destination } of frontmatterLinkValues(
+      match[1] ?? "",
+    ))
       routes.push({ start: start + offset, end: end + offset, destination });
   }
   routes.sort((left, right) => left.start - right.start);
@@ -692,16 +697,21 @@ export async function loadProject(root) {
     if (
       typeof locale.lang !== "string" ||
       !/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/u.test(locale.lang) ||
-      !locale.label?.trim() ||
-      seen.has(locale.lang)
+      !locale.label?.trim()
     )
       throw new Error("Invalid or duplicate language registry entry.");
+    let canonical;
     try {
-      Intl.getCanonicalLocales(locale.lang);
+      [canonical] = Intl.getCanonicalLocales(locale.lang);
     } catch {
       throw new Error(`Invalid language tag in registry: ${locale.lang}`);
     }
-    seen.add(locale.lang);
+    // Language tags are case-insensitive (BCP 47), so tags such as pt-BR and
+    // pt-br select the same language. Compare canonical forms; paths and
+    // language selection keep the spelling written in the registry.
+    if (seen.has(canonical))
+      throw new Error("Invalid or duplicate language registry entry.");
+    seen.add(canonical);
   }
   const messages = await json(join(root, `i18n/messages/${sourceLang}.json`));
   if (

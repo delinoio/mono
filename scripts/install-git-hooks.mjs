@@ -89,13 +89,28 @@ function isSharedHooksPath(configured, shared) {
   }
 }
 
+// Lefthook generates every hook from one template. Match whole lines of that
+// template, anchored at line starts, so a custom hook that only mentions
+// "LEFTHOOK" in a comment or string is not mistaken for a generated hook. The
+// lines do not depend on the Lefthook version or its install path.
+const generatedHookLines = [
+  /^if \[ "\$LEFTHOOK" = "0" \]; then$/m,
+  /^call_lefthook\(\)$/m,
+  /^call_lefthook run "pre-commit"/m,
+];
+
+function isLefthookGeneratedHook(content) {
+  const text = content.replace(/\r\n/g, "\n");
+  return generatedHookLines.every((line) => line.test(text));
+}
+
 function protectHookBackup(hooksPath) {
   const hook = join(hooksPath, "pre-commit");
   const backup = `${hook}.old`;
   if (
     lstatSync(backup, { throwIfNoEntry: false }) &&
     statSync(hook, { throwIfNoEntry: false })?.isFile() &&
-    !readFileSync(hook).includes("LEFTHOOK")
+    !isLefthookGeneratedHook(readFileSync(hook, "utf8"))
   ) {
     throw new Error(
       `Refusing to install Lefthook: ${hook} is not managed by Lefthook and ${backup} already exists.\n` +

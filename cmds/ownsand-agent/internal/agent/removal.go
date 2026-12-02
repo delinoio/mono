@@ -36,9 +36,14 @@ func (a *Agent) removeDevice(ctx context.Context) (err error) {
 	// that fails keeps the agent enrolled and retries, so it then lifts
 	// the fence to keep the status renewing.
 	a.stopStatusWriter()
+	// The exec retention sweep and the exec admission write execs.json on
+	// their own schedule, so fence them the same way: a save after the wipe
+	// would leave a file where only enrollment.lock may remain.
+	a.Ops.FenceForRemoval()
 	defer func() {
 		if !errors.Is(err, ErrRemoved) {
 			a.resumeStatusWriter()
+			a.Ops.ResumeAfterFailedRemoval()
 		}
 	}()
 	st, err := a.st.UpdateAgent(func(s *store.AgentState) error {
@@ -49,6 +54,13 @@ func (a *Agent) removeDevice(ctx context.Context) (err error) {
 		return err
 	}
 	a.dataPath.Close()
+	// Cancel the running snapshot exports and wait until each of them has
+	// closed and deleted its temporary archive: the channel can stop before
+	// an export worker ends, and the local wipe must not meet an archive
+	// that is still open (Windows cannot delete it). The wait ends with ctx.
+	if err := a.exports.drain(ctx, a.logger); err != nil {
+		return err
+	}
 	if installDone != nil {
 		select {
 		case <-installDone:

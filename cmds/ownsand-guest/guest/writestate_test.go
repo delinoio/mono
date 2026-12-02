@@ -1467,3 +1467,101 @@ func TestFileIdentity(t *testing.T) {
 		t.Fatalf("missing file: %v", err)
 	}
 }
+
+func TestWriteRecoveryRetainsUnreadableTempRecord(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
+	// Not parallel: the test replaces readWriteRecordFile, which other tests read.
+	var logs syncBuffer
+	h := newHarness(t, nil)
+	target, req := startPartialWrite(t, h)
+	staging := tempPath(target, req.GetWriteId())
+	canonical, temp := demoteRecordToTemp(t, h, req)
+	valid, err := os.ReadFile(temp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reservation, err := readWriteRecord(temp)
+	if err != nil || reservation.Reservation == nil {
+		t.Fatalf("reservation in the temporary record: %v", err)
+	}
+	read := readWriteRecordFile
+	t.Cleanup(func() { readWriteRecordFile = read })
+	readWriteRecordFile = func(path string) ([]byte, error) {
+		if path == temp {
+			return nil, &fs.PathError{Op: "read", Path: path, Err: fs.ErrPermission}
+		}
+		return read(path)
+	}
+	h2 := restart(t, h, func(c *Config) { c.Logger = slog.New(slog.NewJSONHandler(&logs, nil)) })
+	readWriteRecordFile = read
+
+	if data, err := os.ReadFile(temp); err != nil || !bytes.Equal(data, valid) || exists(canonical) {
+		t.Fatalf("temporary record not retained untouched: %v", recordFiles(t, h2))
+	}
+	if !exists(staging) {
+		t.Fatal("staging file removed")
+	}
+	if _, errd := h2.write(req); errd.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
+		t.Fatalf("retry for unreadable temporary record: %v", errd)
+	}
+	out := logs.String()
+	if !strings.Contains(out, "read write record temporary file failed") || !strings.Contains(out, fs.ErrPermission.Error()) ||
+		strings.Contains(out, filepath.Base(temp)) {
+		t.Fatalf("expected read failure and sanitized cause: %s", out)
+	}
+	// Expiry sweeps only records that entries own, so the retained temporary
+	// record keeps its reservation.
+	h2.clock.Advance(16 * time.Minute)
+	h2.srv.Sweep()
+	if !exists(temp) || !exists(staging) {
+		t.Fatal("sweep removed the retained temporary record or its staging file")
+	}
+
+	h3 := restart(t, h2, nil)
+	if exists(temp) || !exists(canonical) {
+		t.Fatalf("record not promoted after the fault ended: %v", recordFiles(t, h3))
+	}
+	if _, errd := h3.write(req); errd.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND || !strings.Contains(errd.GetMessage(), "helper restart") {
+		t.Fatalf("retry for recovered write: %v", errd)
+	}
+	h3.clock.Advance(16 * time.Minute)
+	h3.srv.Sweep()
+	if exists(staging) || exists(canonical) {
+		t.Fatal("staging file or record survived expiry after promotion")
+	}
+}
+
+func TestWriteRecoveryRemovesReadableInvalidTempRecord(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
+	// Not parallel: the test replaces readWriteRecordFile, which other tests read.
+	h := newHarness(t, nil)
+	_, req := startPartialWrite(t, h)
+	_, temp := demoteRecordToTemp(t, h, req)
+	misnamed := h.srv.writes.recordPath("other") + ".tmp"
+	valid, err := os.ReadFile(temp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(misnamed, valid, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	malformed := h.srv.writes.recordPath("malformed") + ".tmp"
+	if err := os.WriteFile(malformed, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	read := readWriteRecordFile
+	t.Cleanup(func() { readWriteRecordFile = read })
+	// Only the valid record fails to read; the others stay readable.
+	readWriteRecordFile = func(path string) ([]byte, error) {
+		if path == temp {
+			return nil, &fs.PathError{Op: "read", Path: path, Err: fs.ErrPermission}
+		}
+		return read(path)
+	}
+	restart(t, h, nil)
+	readWriteRecordFile = read
+	if exists(misnamed) || exists(malformed) {
+		t.Fatal("readable invalid temporary record was not removed")
+	}
+	if !exists(temp) {
+		t.Fatal("unreadable temporary record was removed")
+	}
+}

@@ -95,3 +95,43 @@ func countInitTestPidfds(t *testing.T) int {
 	}
 	return count
 }
+
+func TestWriteResolvConf(t *testing.T) {
+	t.Parallel()
+	const pnp = "domain example\nnameserver 10.0.0.1\nbootserver 10.0.0.2\nnameserver 10.0.0.3\n"
+	tests := []struct {
+		name     string
+		pnp      string
+		writeErr error
+		wantData string
+		wantDiag string
+	}{
+		{name: "success", pnp: pnp, wantData: "nameserver 10.0.0.1\nnameserver 10.0.0.3\n"},
+		{name: "write failure", pnp: pnp, writeErr: errors.New("read-only file system"), wantData: "nameserver 10.0.0.1\nnameserver 10.0.0.3\n", wantDiag: "ownsand-guest init: write /etc/resolv.conf: read-only file system\n"},
+		{name: "no nameserver entries", pnp: "domain example\nbootserver 10.0.0.2\n", writeErr: errors.New("must not be called")},
+		{name: "empty", pnp: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var calls int
+			var gotName, gotData string
+			var diag strings.Builder
+			writeResolvConf([]byte(tt.pnp), func(name string, data []byte, _ os.FileMode) error {
+				calls++
+				gotName, gotData = name, string(data)
+				return tt.writeErr
+			}, &diag)
+			if tt.wantData == "" {
+				if calls != 0 {
+					t.Fatalf("write called %d times, want 0", calls)
+				}
+			} else if calls != 1 || gotName != "/etc/resolv.conf" || gotData != tt.wantData {
+				t.Fatalf("write = %d calls, %q, %q; want 1 call, /etc/resolv.conf, %q", calls, gotName, gotData, tt.wantData)
+			}
+			if diag.String() != tt.wantDiag {
+				t.Fatalf("diagnostic = %q, want %q", diag.String(), tt.wantDiag)
+			}
+		})
+	}
+}

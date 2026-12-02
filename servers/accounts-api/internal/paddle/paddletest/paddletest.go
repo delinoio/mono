@@ -126,6 +126,10 @@ func cloneSubscription(sub paddle.Subscription) paddle.Subscription {
 	}
 	if sub.ScheduledChange != nil {
 		change := *sub.ScheduledChange
+		if change.EffectiveAt != nil {
+			effective := *change.EffectiveAt
+			change.EffectiveAt = &effective
+		}
 		sub.ScheduledChange = &change
 	}
 	if sub.CanceledAt != nil {
@@ -415,7 +419,7 @@ func (s *Server) serveSubscription(w http.ResponseWriter, r *http.Request, parts
 			if sub.CurrentBillingPeriod != nil {
 				at = sub.CurrentBillingPeriod.EndsAt
 			}
-			sub.ScheduledChange = &paddle.ScheduledChange{Action: "cancel", EffectiveAt: at}
+			sub.ScheduledChange = &paddle.ScheduledChange{Action: "cancel", EffectiveAt: &at}
 		}
 		sub.UpdatedAt = nextUpdateTime(now, sub.UpdatedAt)
 	case len(parts) == 3 && parts[2] == "charge" && r.Method == http.MethodPost:

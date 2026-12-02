@@ -1,4 +1,7 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Apache-2.0 AND MIT
+// Includes the Markdown home layout adapted from Rspress 2.1.3 HomeLayout.
+// Copyright (c) 2023-present Bytedance, Inc. and its affiliates.
+// See ../i18n/RSPRESS-LICENSE.
 // Keep the site stylesheets first, as before the `Link` override, so the
 // order of the theme and Rspress styles does not change.
 import "./index.css";
@@ -34,13 +37,17 @@ export function LlmsHint() {
 // English heading `## Features` above the feature cards and reads no theme
 // text. This override renders the same Markdown with the translated
 // `featuresHeading` theme text; `rspress.config.ts` fills it from the
-// `home.featuresHeading` catalog entry of the page language. The HTML layout
-// stays the default one and shows no such heading.
+// `home.featuresHeading` catalog entry of the page language. It also maps the
+// hero action links through `localizeCrossSiteHref`, because the default
+// renderer prints raw frontmatter URLs and bypasses the theme `Link`, so a
+// translated page would send readers to the sibling site's English root. The
+// HTML layout stays the default one and shows no such heading.
 // Scope: delino-site only. Keep the line structure of the default renderer.
 // Remove when the pinned `@rspress/core` localizes this heading.
 function HomeLayoutMarkdown() {
   const { frontmatter } = useFrontmatter();
   const t = useI18n<{ featuresHeading: string }>();
+  const lang = useLang();
   const hero = frontmatter?.hero;
   const features = frontmatter?.features;
   const lines: string[] = [];
@@ -59,7 +66,7 @@ function HomeLayoutMarkdown() {
         hero.actions
           .map(
             (action: { text: string; link: string }) =>
-              `[${action.text}](${action.link})`,
+              `[${action.text}](${localizeCrossSiteHref(action.link, lang)})`,
           )
           .join(" | "),
         "",
