@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/delinoio/mono/cmds/internal/loglevel"
 	"github.com/delinoio/mono/cmds/ownsand-agent/runtimelog"
@@ -63,9 +64,33 @@ func main() {
 	os.Exit(code)
 }
 
+// growStopTimeout bounds the wait of run for the disk growth after the
+// service ends. It is shorter than serviceStopTimeout (service_windows.go),
+// which also covers the drain of the service, so a stuck growth cannot make
+// the Service Control Manager give up on the stop.
+const growStopTimeout = 5 * time.Second
+
+// runHooks holds the optional seams of run. The zero value selects the
+// production behavior.
+type runHooks struct {
+	// ready is called once, after the listener and the state directory are
+	// owned and before the service starts to serve. It is not called when
+	// run returns earlier. The Windows service reports Running when it
+	// fires (service_windows.go).
+	ready func()
+	// growDisk replaces growSystemDisk. It must return soon after its
+	// context ends.
+	growDisk func(ctx context.Context, logger *slog.Logger)
+}
+
 // run serves the GuestService until ctx ends. openLog returns the log
 // output for the state directory; nil logs to standard error.
 func run(ctx context.Context, args []string, openLog func(stateDir string) (logOutput, error), processors ...sdklog.Processor) int {
+	return runWithHooks(ctx, args, openLog, runHooks{}, processors...)
+}
+
+// runWithHooks is run with the seams of hooks.
+func runWithHooks(ctx context.Context, args []string, openLog func(stateDir string) (logOutput, error), hooks runHooks, processors ...sdklog.Processor) int {
 	fs := flag.NewFlagSet("ownsand-guest", flag.ContinueOnError)
 	listen := fs.String("listen", envOr(envListen, guestlisten.DefaultSpec), "listener spec: vsock://:<port>, hvsock://<service GUID>, unix://<path> or tcp://<loopback IP>:<port> (tests only) (env "+envListen+")")
 	stateDir := fs.String("state-dir", envOr(envStateDir, defaultStateDir()), "directory for read snapshots and write records on the guest disk (env "+envStateDir+")")
@@ -149,9 +174,41 @@ func run(ctx context.Context, args []string, openLog func(stateDir string) (logO
 		tunnelFatal = fatal
 	}
 	if *growDisk {
-		go growSystemDisk(logger)
+		grow := hooks.growDisk
+		if grow == nil {
+			grow = growSystemDisk
+		}
+		// The growth ends with ctx, so that stopping the helper also stops
+		// the command that it runs, and run does not return (and the
+		// Windows service does not report stopped) while that command
+		// still runs. Registered after the deferred calls above, so that
+		// it runs before the state lock and the logger are released.
+		defer startDiskGrowth(ctx, logger, growStopTimeout, grow)()
+	}
+	if hooks.ready != nil {
+		hooks.ready()
 	}
 	return serve(ctx, logger, tunnelFatal, func(ctx context.Context) error { return srv.Run(ctx, l) })
+}
+
+// startDiskGrowth runs grow in the background and returns the function that
+// cancels it and waits, for at most stopTimeout, until it returns. The
+// growth also ends when ctx ends.
+func startDiskGrowth(ctx context.Context, logger *slog.Logger, stopTimeout time.Duration, grow func(context.Context, *slog.Logger)) (stop func()) {
+	growCtx, cancel := context.WithCancel(ctx)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		grow(growCtx, logger)
+	}()
+	return func() {
+		cancel()
+		select {
+		case <-finished:
+		case <-time.After(stopTimeout):
+			logger.Warn("the system disk growth did not stop in time", "timeout_ms", stopTimeout.Milliseconds())
+		}
+	}
 }
 
 // serve runs the guest service until it ends and returns the exit code of
