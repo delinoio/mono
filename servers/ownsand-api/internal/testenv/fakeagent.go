@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/lease"
 )
 
@@ -104,20 +105,26 @@ func (e *Env) NewFakeAgent(d *Device) *FakeAgent {
 //
 // The wait is per connection, not per device: Connect returns only after
 // the server acknowledged this agent's own initial state report on its own
-// stream (matched by report sequence) and the channel that the hub holds for
-// the device is a reconciled channel other than the one that was current
-// before Connect. A device that already has a reconciled channel, as in a
-// replacement, therefore does not count as ready until the replacement
-// itself reconciled. The wait fails the test when the channel closes without
-// the acknowledgement, as after a failed first state report, and when the
-// acknowledgement does not arrive within the bound of WaitFor.
+// stream (matched by report sequence), pinned the channel that the hub
+// registered for it (the first channel of the device with a generation above
+// the last one before the channel opened), and that pinned channel is the
+// reconciled channel of the device. A device that already has a reconciled
+// channel, as in a replacement, therefore does not count as ready until the
+// replacement itself reconciled, and a different live channel that replaced
+// this one never makes it ready. The wait fails the test with "channel
+// replaced before ready" when the pinned channel is replaced or closes
+// first, and when the acknowledgement does not arrive within the bound of
+// WaitFor.
 func (a *FakeAgent) Connect() {
 	a.T.Helper()
 	// OpenChannel waits for the lease only, because tests also use it to
 	// open a channel that the server must refuse before the baseline exists.
 	// Connect expects an admitted channel, so it waits for the baseline too.
 	a.Env.WaitForChannelAdmission()
-	before := a.Env.App.Service.Hub.Get(a.Device.ID)
+	h := a.Env.App.Service.Hub
+	// Channels of this device that the hub registers after this point are
+	// candidates for this connection's own channel.
+	after := h.LastGeneration()
 	a.OpenChannel()
 	a.mu.Lock()
 	from, seq := a.openMark, a.openSeq
@@ -126,10 +133,77 @@ func (a *FakeAgent) Connect() {
 		ack := e.GetStateAck().GetStateReport()
 		return ack != nil && ack.GetReportSequence() == seq
 	}, a.closed)
-	a.Eventually("device online", func() bool {
-		live := a.Env.App.Service.Hub.Live(a.Device.ID)
-		return live != nil && live != before
+	// The acknowledgement came over this agent's own stream, so the hub
+	// registered its channel. Pin that channel: readiness is a property of
+	// it, not of whichever channel is live for the device later.
+	var pinned *hub.Conn
+	a.Eventually("this agent's channel to be registered", func() bool {
+		pinned = ownChannel(h, a.Device.ID, after)
+		return pinned != nil || isClosed(a.closed)
 	})
+	if pinned == nil {
+		a.T.Fatalf("channel replaced before ready: the fake agent's channel closed before it was ready")
+	}
+	a.Eventually("device online", func() bool {
+		switch channelReadiness(h, a.Device.ID, pinned) {
+		case channelReady:
+			return true
+		case channelReplaced:
+			a.T.Fatalf("channel replaced before ready: generation %d is no longer the current channel of device %s", pinned.Generation, a.Device.ID)
+		}
+		if isClosed(a.closed) {
+			a.T.Fatalf("channel replaced before ready: the fake agent's channel closed before it was ready")
+		}
+		return false
+	})
+}
+
+// channelState is the readiness of one pinned agent channel.
+type channelState int
+
+const (
+	// channelPending is a channel that is current but not reconciled yet.
+	channelPending channelState = iota
+	// channelReady is the pinned channel being the live channel of the device.
+	channelReady
+	// channelReplaced is the pinned channel having closed or lost the device
+	// to another channel.
+	channelReplaced
+)
+
+// ownChannel returns the current channel of the device when the hub
+// registered it after generation after, or nil.
+func ownChannel(h *hub.Hub, deviceID string, after uint64) *hub.Conn {
+	if c := h.Get(deviceID); c != nil && c.Generation > after {
+		return c
+	}
+	return nil
+}
+
+// channelReadiness classifies pinned. A different live channel never makes
+// pinned ready: it replaces pinned.
+func channelReadiness(h *hub.Hub, deviceID string, pinned *hub.Conn) channelState {
+	if live := h.Live(deviceID); live == pinned {
+		return channelReady
+	}
+	if cur := h.Get(deviceID); cur != pinned {
+		return channelReplaced
+	}
+	select {
+	case <-pinned.Done():
+		return channelReplaced
+	default:
+		return channelPending
+	}
+}
+
+func isClosed(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
 }
 
 // LeaseWaitTimeout bounds how long test setup waits for the instance lease.
