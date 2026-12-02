@@ -534,15 +534,18 @@ func nilIfEmpty(b []byte) any {
 // mergeBuiltImagesTx stores the built base images of a state report in the
 // device capabilities. The caller holds the device row lock and passes the
 // stored capabilities that it read under that lock (raw), so the merge does
-// not lock the row again.
+// not lock the row again. A device that has no stored capabilities yet gets no
+// record from the images alone: a record with built images but no guest OS list
+// would look like a complete report to the scheduler, so the device stays
+// "not reported" (retryable) until its full capability report is stored, and
+// the agent sends its built images again with the next state report.
 func (s *Service) mergeBuiltImagesTx(ctx context.Context, tx pgx.Tx, deviceID string, raw []byte, images []ownsandv1.BaseImage) error {
-	caps := &ownsandv1.DeviceCapabilities{}
-	if len(raw) > 0 {
-		if err := proto.Unmarshal(raw, caps); err != nil {
-			return err
-		}
-	} else if len(images) == 0 {
+	if len(raw) == 0 {
 		return nil
+	}
+	caps := &ownsandv1.DeviceCapabilities{}
+	if err := proto.Unmarshal(raw, caps); err != nil {
+		return err
 	}
 	if slices.Equal(caps.GetBuiltBaseImages(), images) {
 		return nil
