@@ -1692,6 +1692,13 @@ test.each([
     next: "D:\\next",
     invalid: "C:\\work\\nUl.tar.gz",
   },
+  // The final segment leaves no room for the sync file names.
+  {
+    guestOs: GuestOs.LINUX,
+    valid: "/work",
+    next: "/next",
+    invalid: `/home/${"a".repeat(250)}`,
+  },
 ])(
   "rejects workspace $invalid on create and update for guest OS $guestOs",
   async ({ guestOs, valid, next, invalid }) => {

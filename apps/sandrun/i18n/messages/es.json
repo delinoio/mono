@@ -407,6 +407,7 @@
   "profiles.form.codexGuestOsUnavailable": "SandRun no ha verificado ningún sistema operativo invitado para OpenAI Codex. Aún no puedes guardar este perfil.",
   "profiles.form.workspacePath.required": "Introduce la ruta del espacio de trabajo. La sincronización de las sesiones de desarrollo escribe en esa ruta.",
   "profiles.form.workspacePath.tooLong": "Usa una ruta del espacio de trabajo de 1.024 bytes UTF-8 como máximo.",
+  "profiles.form.workspacePath.finalSegmentTooLong": "Usa un último componente de la ruta del espacio de trabajo de {limit} bytes UTF-8 como máximo, para que los nombres de archivo de sincronización junto a él quepan en el sistema de archivos del invitado.",
   "profiles.form.workspacePath.invalidCharacter": "Usa caracteres Unicode válidos y elimina los caracteres de control de la ruta del espacio de trabajo.",
   "profiles.form.workspacePath.windowsAbsolute": "Introduce una ruta absoluta de Windows, por ejemplo, {example}.",
   "profiles.form.workspacePath.absolute": "Introduce una ruta absoluta, por ejemplo, {example}.",

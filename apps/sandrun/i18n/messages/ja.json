@@ -407,6 +407,7 @@
   "profiles.form.codexGuestOsUnavailable": "SandRunでは、OpenAI Codex用のゲストOSの動作確認が済んでいません。このプロファイルはまだ保存できません。",
   "profiles.form.workspacePath.required": "ワークスペースのパスを入力してください。開発セッションの同期データはこのパスに書き込まれます。",
   "profiles.form.workspacePath.tooLong": "ワークスペースのパスはUTF-8で1,024バイト以内にしてください。",
+  "profiles.form.workspacePath.finalSegmentTooLong": "ワークスペースのパスの最後の要素はUTF-8で{limit}バイト以内にしてください。隣に作成される同期用ファイル名がゲストのファイルシステムの上限に収まるようにするためです。",
   "profiles.form.workspacePath.invalidCharacter": "ワークスペースのパスには有効なUnicode文字を使用し、制御文字を削除してください。",
   "profiles.form.workspacePath.windowsAbsolute": "Windowsの絶対パスを入力してください（例：{example}）。",
   "profiles.form.workspacePath.absolute": "絶対パスを入力してください（例：{example}）。",
