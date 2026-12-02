@@ -49,6 +49,13 @@ function createSessionFixture(agentStepMs?: number) {
   return { client, service };
 }
 
+async function tailSequence(
+  client: ReturnType<typeof createSessionFixture>["client"],
+) {
+  const { events } = await client.listSessionEvents(session);
+  return events.at(-1)?.sequence ?? 0n;
+}
+
 function openWatch(
   method: WatchMethod,
   afterSequence = 0n,
@@ -149,9 +156,11 @@ test.each(["watchSession", "watchSessions"] as const)(
 test.each(["watchSession", "watchSessions"] as const)(
   "%s releases ordinary waits and stops between live deliveries",
   async (method) => {
+    const fixture = createSessionFixture();
     const { client, stream, context, pendingAbortListeners } = openWatch(
       method,
-      1000n,
+      await tailSequence(fixture.client),
+      fixture,
     );
     const { initial, subscriberSet } = startWatch(stream, method);
     await initial;
@@ -198,7 +207,12 @@ test.each(["watchSession", "watchSessions"] as const)(
 test.each(["watchSession", "watchSessions"] as const)(
   "%s stops with live events still buffered",
   async (method) => {
-    const { client, stream, context } = openWatch(method, 1000n);
+    const fixture = createSessionFixture();
+    const { client, stream, context } = openWatch(
+      method,
+      await tailSequence(fixture.client),
+      fixture,
+    );
     await stream.next();
     for (const value of [PermissionMode.AUTO_APPROVE, PermissionMode.ASK]) {
       await client.setSessionMode({
@@ -366,5 +380,58 @@ test("completes mock startup and both resume paths for retained sessions", async
     });
   } finally {
     rs.useRealTimers();
+  }
+});
+
+test("watchSession drops live transcript events at or below the cursor", async () => {
+  const fixture = createSessionFixture();
+  const tail = await tailSequence(fixture.client);
+  const { client, stream, context } = openWatch("watchSession", tail, fixture);
+  try {
+    expect((await stream.next()).value?.event.case).toBe("caughtUp");
+    // Each mode change appends one transcript event and publishes the session.
+    // The cursor sits at the tail, so the new event is above it and delivered.
+    await client.setSessionMode({
+      ...session,
+      mode: { case: "permissionMode", value: PermissionMode.AUTO_APPROVE },
+    });
+    const delivered = await stream.next();
+    expect(delivered.value?.event).toMatchObject({
+      case: "transcriptEvent",
+      value: { sequence: tail + 1n },
+    });
+    expect((await stream.next()).value?.event.case).toBe("session");
+  } finally {
+    context.abort();
+  }
+
+  // A cursor at the new tail suppresses that event but keeps metadata.
+  const second = openWatch("watchSession", tail + 1n, fixture);
+  try {
+    expect((await second.stream.next()).value?.event.case).toBe("caughtUp");
+    await client.setSessionMode({
+      ...session,
+      mode: { case: "permissionMode", value: PermissionMode.ASK },
+    });
+    // The new event is at tail + 2, above the cursor.
+    expect((await second.stream.next()).value?.event).toMatchObject({
+      case: "transcriptEvent",
+      value: { sequence: tail + 2n },
+    });
+  } finally {
+    second.context.abort();
+  }
+
+  // A cursor above every live event drops transcript events, keeps sessions.
+  const third = openWatch("watchSession", tail + 1000n, fixture);
+  try {
+    expect((await third.stream.next()).value?.event.case).toBe("caughtUp");
+    await client.setSessionMode({
+      ...session,
+      mode: { case: "permissionMode", value: PermissionMode.AUTO_APPROVE },
+    });
+    expect((await third.stream.next()).value?.event.case).toBe("session");
+  } finally {
+    third.context.abort();
   }
 });
