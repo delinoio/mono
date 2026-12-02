@@ -95,7 +95,7 @@
   "billingAccounts.empty.title": "Noch keine Abrechnungskonten",
   "billingAccounts.empty.description": "Erstellen Sie ein Abrechnungskonto, um Delino-Dienste zu bezahlen, oder nehmen Sie die Einladung eines Kontoinhabers an.",
   "createAccount.title": "Abrechnungskonto erstellen",
-  "createAccount.description": "Sie werden Inhaber des Kontos. Um es zu nutzen, schließen Sie das Abonnement für 10 US-Dollar pro Monat ab.",
+  "createAccount.description": "Sie werden Inhaber des Kontos. Um es zu nutzen, schließen Sie das Abonnement für {price} pro Monat ab.",
   "createAccount.submit": "Erstellen",
   "createAccount.name": "Name",
   "createAccount.namePlaceholder": "Zum Beispiel Acme Robotics",
