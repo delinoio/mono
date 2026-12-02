@@ -37,9 +37,15 @@ type firstBootGuest struct {
 	mu       sync.Mutex
 	commands [][]string
 	shutdown func()
+	// ready runs before CheckReady replies; a test uses it to stop the VM at
+	// the moment the guest answers.
+	ready func()
 }
 
-func (*firstBootGuest) CheckReady(context.Context, *connect.Request[ownsandv1.CheckReadyRequest]) (*connect.Response[ownsandv1.CheckReadyResponse], error) {
+func (g *firstBootGuest) CheckReady(context.Context, *connect.Request[ownsandv1.CheckReadyRequest]) (*connect.Response[ownsandv1.CheckReadyResponse], error) {
+	if g.ready != nil {
+		g.ready()
+	}
 	return connect.NewResponse(&ownsandv1.CheckReadyResponse{HelperVersion: fixtureHelperVersion}), nil
 }
 
@@ -168,6 +174,41 @@ func TestMacOSImageFirstBootShutdown(t *testing.T) {
 			}
 			assertMacOSFixture(t, dir, "previous", "previous")
 		})
+	}
+}
+
+// TestMacOSImageFirstBootRejectsReadinessAfterVMExit checks that a successful
+// readiness reply does not start provisioning when the VM has already exited.
+// The loop covers the random choice of a select with two ready cases.
+func TestMacOSImageFirstBootRejectsReadinessAfterVMExit(t *testing.T) {
+	t.Parallel()
+	for range 50 {
+		states := make(chan vz.VirtualMachineState, 1)
+		exit := vzrt.WatchVMExit(states)
+		guest := &firstBootGuest{ready: func() { states <- vz.VirtualMachineStateStopped }}
+		mux := http.NewServeMux()
+		mux.Handle(ownsandv1connect.NewGuestServiceHandler(guest))
+		srv := httptest.NewUnstartedServer(mux)
+		srv.Config.Protocols = new(http.Protocols)
+		srv.Config.Protocols.SetUnencryptedHTTP2(true)
+		srv.Start()
+		dial := func(ctx context.Context) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "tcp", srv.Listener.Addr().String())
+		}
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		_, err := provisionAndShutdownMacOS(t.Context(), dial, exit, logger, time.Now(), 100*time.Millisecond)
+		srv.Close()
+		close(states)
+		if err == nil || !strings.Contains(err.Error(), "the guest stopped during its first boot") {
+			t.Fatalf("build error = %v, want the first-boot-stopped error", err)
+		}
+		guest.mu.Lock()
+		commands := slices.Clone(guest.commands)
+		guest.mu.Unlock()
+		if len(commands) != 0 {
+			t.Fatalf("guest commands = %q, want none", commands)
+		}
 	}
 }
 

@@ -303,6 +303,14 @@ func provisionAndShutdownMacOS(ctx context.Context, dial guestclient.Dialer, exi
 		if err != nil {
 			return "", fmt.Errorf("imagebuild: the guest helper did not answer after the first boot: %w", err)
 		}
+		// Go picks at random when both channels are ready. A readiness reply
+		// buffered before the VM exit must not start provisioning on a VM
+		// that has already stopped.
+		select {
+		case <-exit.Done():
+			return "", errors.New("imagebuild: the guest stopped during its first boot")
+		default:
+		}
 	case <-exit.Done():
 		return "", errors.New("imagebuild: the guest stopped during its first boot")
 	}
