@@ -808,6 +808,59 @@ func TestCancelTurn(t *testing.T) {
 	h.checkLog()
 }
 
+// TestDuplicateCancelTurnEndsOnlyTheActivePrompt checks the fake ACP agent:
+// a repeated session/cancel ends the active prompt once and does not leak into
+// the next prompt.
+func TestDuplicateCancelTurnEndsOnlyTheActivePrompt(t *testing.T) {
+	h := newHarness(t, askMode)
+	h.run()
+	idle := h.waitIdle()
+	cancelInput := func() string {
+		return h.write(&sandcrewv1.BridgeInput{Input: &sandcrewv1.BridgeInput_CancelTurn{CancelTurn: &sandcrewv1.CancelTurnInput{}}})
+	}
+	countMethods := func(method string) int {
+		methods, _, _, _, _ := h.agent.snapshot()
+		return len(slices.DeleteFunc(slices.Clone(methods), func(m string) bool { return m != method }))
+	}
+
+	h.write(prompt("block"))
+	working := h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
+	// Write both cancels before the turn can end, so one scan handles them. The
+	// bridge may forward the second one or reject it as NO_ACTIVE_TURN once
+	// the first one ended the turn; the fake must handle both outcomes.
+	first, second := cancelInput(), cancelInput()
+	h.waitAccepted(working, first)
+	h.waitFor(working, "outcome of "+second, func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetInputAccepted().GetInputId() == second || e.GetInputRejected().GetInputId() == second
+	})
+	h.agent.waitCancelled(t)
+	end := h.waitKind(working, "turn_ended")
+	if reason := h.events()[end].GetTurnEnded().GetStopReason(); reason != sandcrewv1.StopReason_STOP_REASON_CANCELLED {
+		t.Fatalf("stop reason %s", reason)
+	}
+	idle = h.waitState(end, sandcrewv1.AgentActivity_AGENT_ACTIVITY_IDLE)
+
+	// The next prompt stays pending: the earlier cancels must not end it.
+	h.write(prompt("block"))
+	working = h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
+	time.Sleep(100 * time.Millisecond)
+	for _, e := range h.events()[working:] {
+		if e.GetTurnEnded() != nil {
+			t.Fatalf("the second prompt ended without its own cancel: %v", e)
+		}
+	}
+	cancelsBefore := countMethods("session/cancel")
+	accepted := h.waitAccepted(working, cancelInput())
+	end = h.waitKind(accepted, "turn_ended")
+	if reason := h.events()[end].GetTurnEnded().GetStopReason(); reason != sandcrewv1.StopReason_STOP_REASON_CANCELLED {
+		t.Fatalf("stop reason %s", reason)
+	}
+	if got := countMethods("session/cancel"); got <= cancelsBefore {
+		t.Fatalf("the second prompt ended without a new session/cancel (%d, was %d)", got, cancelsBefore)
+	}
+	h.checkLog()
+}
+
 // slowPrompt delays the start of each prompt, like a goroutine that the
 // scheduler runs late.
 type slowPrompt struct{ agent.Agent }
