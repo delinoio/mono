@@ -178,9 +178,11 @@ func (s *Service) CreateTopUp(ctx context.Context, accountID, actorUserID, key s
 		if _, err := lockAccount(ctx, tx, accountID); err != nil {
 			return err
 		}
+		// Select the earliest eligible row: a request that waited for the lock
+		// must not bind to a later reuse of the key committed after its window.
 		row := tx.QueryRow(ctx, `SELECT `+topUpColumns+` FROM top_ups
 			WHERE billing_account_id = $1 AND idempotency_key = $2 AND create_time > $3
-			ORDER BY create_time DESC LIMIT 1`, accountID, key, requestTime.Add(-TopUpIdempotencyWindow))
+			ORDER BY create_time ASC LIMIT 1`, accountID, key, requestTime.Add(-TopUpIdempotencyWindow))
 		var err error
 		t, err = scanTopUp(row)
 		if err == nil {
