@@ -69,7 +69,21 @@ func TestSelectEdition(t *testing.T) {
 	t.Run("ambiguous folded name", func(t *testing.T) {
 		got, err := selectEdition(caseVariants, "windows 11 pro")
 		if err == nil {
-			t.Errorf("selectEdition(%q) = %+v, nil; want an error", "windows 11 pro", got)
+			t.Fatalf("selectEdition(%q) = %+v, nil; want an error", "windows 11 pro", got)
+		}
+		for _, want := range []string{"multiple images", "1: Windows 11 Pro", "4: WINDOWS 11 PRO", "--edition", "index or an exact name"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q does not contain %q", err, want)
+			}
+		}
+		if strings.Contains(err.Error(), "has no image") {
+			t.Errorf("error %q reports a missing image", err)
+		}
+	})
+	t.Run("missing name keeps missing-image error", func(t *testing.T) {
+		_, err := selectEdition(caseVariants, "Windows 10 Home")
+		if err == nil || !strings.Contains(err.Error(), "has no image named") || strings.Contains(err.Error(), "multiple images") {
+			t.Errorf("selectEdition(missing) error = %v; want the missing-image error", err)
 		}
 	})
 }
