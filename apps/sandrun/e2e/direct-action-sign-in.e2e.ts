@@ -19,6 +19,48 @@ async function releaseDirectAction() {
   return true;
 }
 
+describe("overlapping member role changes", () => {
+  test("keeps the role selector disabled until a held change settles", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1280, height: 900 });
+    await app.open(
+      "/direct-action-fixture.html?action=UpdateMemberRole&outcomes=held-success,success",
+    );
+    const ada = screen.getByRole("combobox", "Role of Ada Park");
+    await ada.tap();
+    await screen.getByRole("option", "Member", { exact: true }).tap();
+    await expect(browser.locator("body")).toHaveAttribute(
+      "data-action-requests",
+      "1",
+    );
+    await expect(ada).toBeDisabled();
+    // The other rows stay usable while Ada's change is held.
+    await expect(
+      screen.getByRole("combobox", "Role of Nora Lee"),
+    ).toBeEnabled();
+    await app.screenshot("member-role-change-held");
+
+    await browser.evaluate(releaseDirectAction);
+    await expect(ada).toBeEnabled();
+    await expect(ada).toHaveText("Member");
+    await expect(browser.locator("body")).toHaveAttribute(
+      "data-action-requests",
+      "1",
+    );
+
+    await ada.tap();
+    await screen.getByRole("option", "Admin", { exact: true }).tap();
+    await expect(browser.locator("body")).toHaveAttribute(
+      "data-action-requests",
+      "2",
+    );
+    await expect(ada).toHaveText("Admin");
+  });
+});
+
 describe("language of member action notices", () => {
   for (const [action, english, german] of [
     ["UpdateMemberRole", "The role is changed.", "Die Rolle wurde geändert."],
