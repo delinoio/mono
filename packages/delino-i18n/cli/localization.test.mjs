@@ -517,7 +517,9 @@ test("failed inference or invalid output does not write translations or fingerpr
   });
   const next = await loadProject(data.root);
   const statePath = join(data.root, "i18n/state.json");
+  const catalogPath = join(data.root, "i18n/messages/ko.json");
   const before = await readFile(statePath, "utf8");
+  const catalogBefore = await readFile(catalogPath, "utf8");
   await assert.rejects(
     generate(next, async () => ({ "messages/greeting": "No placeholder" })),
     /placeholders/u,
@@ -533,6 +535,7 @@ test("failed inference or invalid output does not write translations or fingerpr
     /Usage limit/u,
   );
   assert.equal(await readFile(statePath, "utf8"), before);
+  assert.equal(await readFile(catalogPath, "utf8"), catalogBefore);
 });
 
 test("Markdown protects code, placeholders, links, heading structure and YAML semantics", () => {
