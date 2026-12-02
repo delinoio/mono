@@ -580,6 +580,52 @@ func checkCLIExecJSON(output []byte, tr ownsand.Transport, wantStdout string) er
 	return nil
 }
 
+// checkCLISandboxState checks the sandbox state in the JSON the CLI prints for
+// a sandbox command, because the command exits zero whatever state the sandbox
+// reached.
+func checkCLISandboxState(output []byte, want ownsandv1.SandboxState) error {
+	var sb struct {
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal(output, &sb); err != nil {
+		return fmt.Errorf("decode sandbox output %q: %w", output, err)
+	}
+	if sb.State != want.String() {
+		return fmt.Errorf("sandbox state = %q, want %q", sb.State, want)
+	}
+	return nil
+}
+
+func TestCLISandboxStateJSON(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		output  string
+		want    ownsandv1.SandboxState
+		wantErr string
+	}{
+		{name: "paused", output: `{"state":"SANDBOX_STATE_PAUSED"}`, want: ownsandv1.SandboxState_SANDBOX_STATE_PAUSED},
+		{name: "running", output: `{"state":"SANDBOX_STATE_RUNNING"}`, want: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING},
+		{name: "running after pause", output: `{"state":"SANDBOX_STATE_RUNNING"}`, want: ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, wantErr: `sandbox state = "SANDBOX_STATE_RUNNING"`},
+		{name: "paused after resume", output: `{"state":"SANDBOX_STATE_PAUSED"}`, want: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, wantErr: `sandbox state = "SANDBOX_STATE_PAUSED"`},
+		{name: "missing state", output: `{"sandbox_id":"x"}`, want: ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, wantErr: `sandbox state = ""`},
+		{name: "malformed", output: `state: paused`, want: ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, wantErr: "decode sandbox output"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkCLISandboxState([]byte(tc.output), tc.want)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("checkCLISandboxState error = %v, want %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestCLIExecJSON(t *testing.T) {
 	t.Parallel()
 	const (
@@ -690,9 +736,18 @@ func cliLifecycle(t *testing.T, s *stack, tr ownsand.Transport) {
 		t.Fatalf("file read stdin = (%d, %q, %q)", r.code, r.stdout, r.stderr)
 	}
 
-	for _, cmd := range []string{"pause", "resume"} {
-		if r = s.cli(t, tr, nil, "sandbox", cmd, id, "--format", "json"); r.code != 0 {
-			t.Fatalf("sandbox %s = (%d, %q)", cmd, r.code, r.stderr)
+	for _, step := range []struct {
+		cmd  string
+		want ownsandv1.SandboxState
+	}{
+		{"pause", ownsandv1.SandboxState_SANDBOX_STATE_PAUSED},
+		{"resume", ownsandv1.SandboxState_SANDBOX_STATE_RUNNING},
+	} {
+		if r = s.cli(t, tr, nil, "sandbox", step.cmd, id, "--format", "json"); r.code != 0 {
+			t.Fatalf("sandbox %s = (%d, %q)", step.cmd, r.code, r.stderr)
+		}
+		if err := checkCLISandboxState(r.stdout, step.want); err != nil {
+			t.Fatalf("sandbox %s: %v", step.cmd, err)
 		}
 	}
 	r = s.cli(t, tr, nil, "snapshot", "create", id, "--format", "json")
