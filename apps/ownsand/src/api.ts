@@ -18,6 +18,7 @@ import {
   SnapshotState,
 } from "@delino/ownsand-protos/v1/common_pb";
 import { GetDeviceResponseSchema } from "@delino/ownsand-protos/v1/device_pb";
+import { GetOrganizationResponseSchema } from "@delino/ownsand-protos/v1/organization_pb";
 import { GetSandboxResponseSchema } from "@delino/ownsand-protos/v1/sandbox_pb";
 
 /**
@@ -41,7 +42,9 @@ const requireDetail: Interceptor = (next) => async (request) => {
     (isMessage(message, GetSandboxResponseSchema) &&
       message.sandbox === undefined) ||
     (isMessage(message, GetDeviceResponseSchema) &&
-      message.device === undefined)
+      message.device === undefined) ||
+    (isMessage(message, GetOrganizationResponseSchema) &&
+      message.organization === undefined)
   ) {
     throw new ConnectError(
       `${response.method.name} omitted its detail`,
