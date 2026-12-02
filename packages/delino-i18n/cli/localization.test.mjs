@@ -526,6 +526,55 @@ test("new locales use registry entries and reject traversal or duplicate languag
   await assert.rejects(loadProject(data.root), /Invalid or duplicate/u);
 });
 
+test("registry rejects case-equivalent language tags before reading catalogs", async (t) => {
+  for (const [first, second] of [
+    ["pt-BR", "pt-br"],
+    ["pt-br", "pt-BR"],
+    ["pt-BR", "pt-BR"],
+  ]) {
+    const root = await temporary(t);
+    // No catalogs exist: the registry check must fail before any read.
+    await writeJson(join(root, "i18n/locales.json"), {
+      sourceLang: "en",
+      locales: [
+        { lang: "en", label: "English" },
+        { lang: first, label: "Portuguese" },
+        { lang: second, label: "Portuguese" },
+      ],
+    });
+    await assert.rejects(loadProject(root), /Invalid or duplicate/u);
+  }
+});
+
+test("registry keeps the written spelling of one mixed-case tag", async (t) => {
+  const data = await project(t);
+  const path = join(data.root, "i18n/locales.json");
+  const registry = JSON.parse(await readFile(path, "utf8"));
+  registry.locales.push({ lang: "pt-br", label: "Portuguese" });
+  await writeJson(path, registry);
+  const next = await loadProject(data.root);
+  assert.equal(
+    await generate(next, async (_locale, input) => input, "pt-br"),
+    1,
+  );
+  await readFile(join(data.root, "i18n/messages/pt-br.json"), "utf8");
+  assert.deepEqual((await inspect(await loadProject(data.root))).issues, []);
+});
+
+test("registry rejects fr-FR-fr before reading catalogs", async (t) => {
+  const root = await temporary(t);
+  await writeJson(join(root, "i18n/locales.json"), {
+    sourceLang: "en",
+    locales: [
+      { lang: "en", label: "English" },
+      { lang: "fr-FR-fr", label: "French" },
+    ],
+  });
+  await assert.rejects(loadProject(root), {
+    message: "Invalid language tag in registry: fr-FR-fr",
+  });
+});
+
 test("registry rejects tags that Intl cannot use before reading catalogs", async (t) => {
   const root = await temporary(t);
   await writeJson(join(root, "i18n/locales.json"), {
