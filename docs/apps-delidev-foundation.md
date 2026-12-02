@@ -6,6 +6,7 @@ This contract owns both components of [`delidev`](project-delidev.md):
 
 - `apps/delidev/package.json`: workspace package `delidev` with the frontend scripts and the `tauri` CLI script.
 - `apps/delidev/tauri.mjs`: the Tauri CLI entry point.
+- `apps/delidev/mobile-icons.mjs`: the helper that applies the tracked DeliDev icons to the generated Android and iOS projects and makes the iOS marketing icon opaque.
 - `apps/delidev/cef-notices.mjs`: the Debian and macOS CEF notice staging hook.
 - `apps/delidev/tauri-debian-cli.mjs`: the Tauri CLI backport for Linux bundles with embedded CEF.
 - `apps/delidev/rsbuild.config.ts`, `apps/delidev/index.html`, `apps/delidev/src/` and `apps/delidev/public/`: the `delidev-frontend` web frontend.
@@ -15,7 +16,7 @@ This contract owns both components of [`delidev`](project-delidev.md):
   - `Cargo.toml` and `build.rs`: crate manifest and the `tauri-build` build script.
   - `tauri.conf.json`: Tauri app configuration.
   - `capabilities/`: Tauri permission capabilities.
-  - `icons/`: app icons for every bundle format, generated with `pnpm --filter delidev tauri icon public/icon.svg -o src-tauri/icons`.
+  - `icons/`: app icons for every bundle format, generated with `pnpm --filter delidev tauri icon public/icon.svg -o src-tauri/icons`. `icons/android/` and `icons/ios/` hold the launcher and App Store artwork that the wrapper applies to the generated mobile projects. `icons/ios/AppIcon-512@2x.png` is the 1024x1024 iOS marketing icon and has no alpha channel.
   - `src/`: app shell source and unit tests.
 - `apps/delidev/src-tauri/gen/schemas/`: ignored output that `tauri-build` writes on every build.
 
@@ -104,7 +105,9 @@ Run from the repository root:
 - `pnpm exec turbo run typecheck build --filter=delidev`: frontend type check and production build into `apps/delidev/dist/`.
 - `pnpm --filter delidev test`: offline translation check (`delino-i18n check`) and the Tauri wrapper tests.
 - `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo test --workspace --locked`: Rust checks of the root workspace on the host desktop target.
-- `pnpm --filter delidev tauri android init` and `pnpm --filter delidev tauri ios init`: generate the Android and iOS host projects under `src-tauri/gen/`. Then use `pnpm --filter delidev tauri android dev`, `pnpm --filter delidev tauri android build`, `pnpm --filter delidev tauri ios dev` and `pnpm --filter delidev tauri ios build`.
+- `pnpm --filter delidev tauri android init` and `pnpm --filter delidev tauri ios init`: generate the Android and iOS host projects under `src-tauri/gen/`. The pinned CLI fills a new project with the Tauri template artwork. After a successful init, the wrapper copies `src-tauri/icons/android/` into `src-tauri/gen/android/app/src/main/res/` and `src-tauri/icons/ios/` into `src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/`, and rewrites the copied iOS marketing icon without an alpha channel, which App Store validation requires. The wrapper makes no change for `--help` and does not touch desktop icons. It stops with an error and a non-zero exit code when the tracked icons or the generated icon directory are missing. Remove this step when the pinned CLI applies the project icons itself. Then use `pnpm --filter delidev tauri android dev`, `pnpm --filter delidev tauri android build`, `pnpm --filter delidev tauri ios dev` and `pnpm --filter delidev tauri ios build`.
+
+After `pnpm --filter delidev tauri icon`, the wrapper rewrites the iOS marketing icon that the CLI wrote, in `src-tauri/icons/ios/` or, when the iOS project exists, in `src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/`, without an alpha channel. The stock `icon` command writes it with one. Regenerate the tracked icons before you initialize the mobile projects, because the CLI writes into an existing project instead of `src-tauri/icons/ios/`.
 
 `tauri dev` and `tauri build` for desktop compile the Rust crate with CEF. Physical Android and iOS devices load the development server through the LAN address in `TAURI_DEV_HOST`, which the Tauri CLI sets; `rsbuild.config.ts` binds to that address instead of the loopback address, and `turbo.json` passes `TAURI_DEV_HOST` to the `dev` task. Remove `apps/delidev/dist/` after validation.
 
@@ -112,7 +115,7 @@ The wrapper uses the explicit bundle list when present, including an empty list.
 
 The CEF notice hook reads the CEF version from `Cargo.lock` with LF or CRLF line endings.
 
-CI runs the Rust checks in the `rust-fmt`, `rust-clippy` and `rust-test` jobs of the [workflow contract](repository-workflow-contract.md#validation) on Ubuntu, and clippy and the tests on the macOS and Windows desktop targets in the `rust-platforms` job. CI type-checks and builds the frontend in the `workspace-packages` job of the [workflow contract](repository-workflow-contract.md#validation). CI does not run `tauri build`, mobile builds or the app. The project has no e2e suite yet. The Android and iOS host projects are not generated in the repository yet.
+CI runs the Rust checks in the `rust-fmt`, `rust-clippy` and `rust-test` jobs of the [workflow contract](repository-workflow-contract.md#validation) on Ubuntu, and clippy and the tests on the macOS and Windows desktop targets in the `rust-platforms` job. CI type-checks and builds the frontend in the `workspace-packages` job of the [workflow contract](repository-workflow-contract.md#validation). CI does not run `tauri build`, mobile init or builds, or the app; the wrapper tests cover the icon step with a fake CLI. The project has no e2e suite yet. The Android and iOS host projects are not generated in the repository yet.
 
 ## Dependencies and Integrations
 
