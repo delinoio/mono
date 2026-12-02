@@ -173,7 +173,7 @@ index 142fecc62..5ab6ebdd5 100644
 +    useEffect(()=>{
 +        if (!isScreenOpen) return;
 +        function closeScreenOnTabletWindow() {
-+            if (window.outerWidth >= 768) setIsScreenOpen(false);
++            if (window.matchMedia('(width > 768px)').matches) setIsScreenOpen(false);
 +        }
 +        window.addEventListener('resize', closeScreenOnTabletWindow);
 +        return ()=>window.removeEventListener('resize', closeScreenOnTabletWindow);
