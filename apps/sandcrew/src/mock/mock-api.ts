@@ -183,6 +183,11 @@ export interface MockTransportOptions {
   failFirstSessionList?: boolean;
   /** Fails ListOrganizations when the fixture supplies an error code. */
   failOrganizations?: () => Code | undefined;
+  /**
+   * Makes ListOrganizations return its first row with the same nonempty
+   * continuation token on every page, so that the list never completes.
+   */
+  repeatOrganizationsToken?: () => boolean;
   /** Fails WatchSessions when the fixture supplies an error code. */
   failWatchSessions?: () => Code | undefined;
   /** Fails GetAgentOptions while the browser test holds the failure. */
@@ -1676,10 +1681,11 @@ export function createMockTransport(
         if (errorCode !== undefined) {
           throw new ConnectError("organizations failed", errorCode);
         }
-        const { rows: organizations, nextPageToken } = listPage(
-          [...orgs.values()].map((o) => o.organization),
-          req,
-        );
+        const all = [...orgs.values()].map((o) => o.organization);
+        if (options.repeatOrganizationsToken?.()) {
+          return { organizations: all.slice(0, 1), nextPageToken: "repeat" };
+        }
+        const { rows: organizations, nextPageToken } = listPage(all, req);
         return { organizations, nextPageToken };
       },
       async getOrganizationSettings(req) {
