@@ -1031,3 +1031,34 @@ func TestCallKeepsMalformedReplyErrorWithoutClosure(t *testing.T) {
 		t.Fatal("Call did not return after the callback")
 	}
 }
+
+func TestSupportsResumeRequiresObject(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		json string
+		want bool
+	}{
+		{"object", `{"sessionCapabilities":{"resume":{}}}`, true},
+		{"object with fields", `{"sessionCapabilities":{"resume":{"x":1}}}`, true},
+		{"omitted", `{"sessionCapabilities":{}}`, false},
+		{"null", `{"sessionCapabilities":{"resume":null}}`, false},
+		{"true", `{"sessionCapabilities":{"resume":true}}`, false},
+		{"false", `{"sessionCapabilities":{"resume":false}}`, false},
+		{"string", `{"sessionCapabilities":{"resume":"yes"}}`, false},
+		{"number", `{"sessionCapabilities":{"resume":1}}`, false},
+		{"array", `{"sessionCapabilities":{"resume":[{}]}}`, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var caps AgentCapabilities
+			if err := json.Unmarshal([]byte(tc.json), &caps); err != nil {
+				t.Fatal(err)
+			}
+			if got := caps.SessionCapabilities.SupportsResume(); got != tc.want {
+				t.Fatalf("SupportsResume = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
