@@ -72,12 +72,13 @@ func (a *app) login(ctx context.Context, name string, args []string) error {
 		return err
 	}
 	// The verification URL and the user code are not secrets; the device
-	// code is, and it is never printed.
+	// code is, and it is never printed. Both values come from the provider, so
+	// they are escaped before styling to keep the prompt on one line.
 	url := da.VerificationURIComplete
 	if url == "" {
 		url = da.VerificationURI
 	}
-	if _, err := fmt.Fprintf(a.env.Stderr, "Open %s in a browser and enter the code %s to sign in.\n", a.bold(url), a.bold(da.UserCode)); err != nil {
+	if _, err := fmt.Fprintf(a.env.Stderr, "Open %s in a browser and enter the code %s to sign in.\n", a.bold(safeText(url)), a.bold(safeText(da.UserCode))); err != nil {
 		return fmt.Errorf("write the sign-in instructions: %w", err)
 	}
 	tok, err := cfg.PollToken(ctx, da, a.env.LoginPollInterval)
