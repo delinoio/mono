@@ -2253,6 +2253,67 @@ describe("chat view", () => {
     });
   }
 
+  test("wraps a long tool diff caption at 320 px and keeps code scrolling", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const longName = `${"a".repeat(116)}.txt`;
+    await browser.emulateMedia({ reducedMotion: "reduce" });
+    await browser.setViewport({ width: 320, height: 960 });
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
+    );
+
+    const tool = screen.getByRole("article", "Tool call: Edit long diff path");
+    await expect(tool.getByText(longName, { exact: true })).toBeVisible();
+
+    const layout = await browser.evaluate((name) => {
+      const article = document.querySelector(
+        '[aria-label="Tool call: Edit long diff path"]',
+      );
+      const figure = article?.querySelector(".diff");
+      const caption = figure?.querySelector("figcaption");
+      const code = figure?.querySelector(".code-block");
+      if (!article || !figure || !caption || !code) {
+        throw new Error("The long diff caption is not rendered");
+      }
+      const range = document.createRange();
+      range.selectNodeContents(caption);
+      const lines = Array.from(range.getClientRects());
+      const card = article.getBoundingClientRect();
+      const captionBounds = caption.getBoundingClientRect();
+      return {
+        captionText: caption.textContent,
+        captionLineCount: new Set(lines.map((line) => line.top)).size,
+        captionFits:
+          captionBounds.left >= card.left - 0.5 &&
+          captionBounds.right <= card.right + 0.5 &&
+          lines.every(
+            (line) =>
+              line.left >= captionBounds.left - 0.5 &&
+              line.right <= captionBounds.right + 0.5,
+          ),
+        codeScrolls: code.scrollWidth > code.clientWidth,
+        codeFits: code.getBoundingClientRect().right <= card.right + 0.5,
+        documentWidth: document.documentElement.scrollWidth,
+        nameLength: name.length,
+      };
+    }, longName);
+
+    expect(layout.nameLength).toBeGreaterThanOrEqual(100);
+    expect(layout.captionText).toBe(longName);
+    expect(layout.captionLineCount).toBeGreaterThan(1);
+    expect(layout.captionFits).toBe(true);
+    expect(layout.codeScrolls).toBe(true);
+    expect(layout.codeFits).toBe(true);
+    expect(layout.documentWidth).toBe(320);
+
+    await tool.scrollIntoView();
+    await app.screenshot("chat-tool-diff-caption-320px");
+  });
+
   test("wraps tool locations and plan entries at 320 px", async ({
     app,
     browser,
