@@ -5,6 +5,7 @@
 package processrt
 
 import (
+	"context"
 	"log/slog"
 	"os/exec"
 	"syscall"
@@ -13,7 +14,7 @@ import (
 	"github.com/delinoio/mono/internal/procgroup"
 )
 
-func startHelper(cmd *exec.Cmd, _ *slog.Logger) (helperProcess, func(), error) {
+func startHelper(_ context.Context, cmd *exec.Cmd, _ *slog.Logger) (helperProcess, func(), error) {
 	procgroup.Set(cmd)
 	if err := launcher.Start(cmd); err != nil {
 		return helperProcess{}, nil, err
