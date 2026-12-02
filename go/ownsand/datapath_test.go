@@ -574,12 +574,17 @@ func TestLateDataChannelOpen(t *testing.T) {
 		name          string
 		transport     Transport
 		setupTimeout  bool
+		lateOpen      bool
 		callerCancels bool
 		wantTransport ownsandv1.DataPathTransport
 		wantRelayAuth int
 	}{
 		{name: "auto-timeout", transport: TransportAuto, setupTimeout: true, wantTransport: relayTransport, wantRelayAuth: 1},
 		{name: "forced-peer-timeout", transport: TransportPeerToPeer, setupTimeout: true},
+		// The timer callback has not run: the injected clock is past the
+		// setup window when the channel opens.
+		{name: "auto-late-open", transport: TransportAuto, lateOpen: true, wantTransport: relayTransport, wantRelayAuth: 1},
+		{name: "forced-peer-late-open", transport: TransportPeerToPeer, lateOpen: true},
 		{name: "caller-cancels", transport: TransportAuto, callerCancels: true},
 		{name: "timely-open", transport: TransportAuto, wantTransport: p2pTransport},
 	} {
@@ -594,6 +599,13 @@ func TestLateDataChannelOpen(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			var peer *webrtc.PeerConnection
+			var late atomic.Bool
+			c.p2p.now = func() time.Time {
+				if late.Load() {
+					return time.Now().Add(c.timing.p2pOpenTimeout + time.Second)
+				}
+				return time.Now()
+			}
 			c.p2p.gateDataChannelOpen = func(setup context.Context, pc *webrtc.PeerConnection, opened <-chan struct{}) <-chan struct{} {
 				peer = pc
 				t.Cleanup(func() { _ = pc.Close() })
@@ -601,6 +613,9 @@ func TestLateDataChannelOpen(t *testing.T) {
 				case <-opened:
 				case <-time.After(10 * time.Second):
 					t.Fatal("the loopback data channel did not open")
+				}
+				if tc.lateOpen {
+					late.Store(true)
 				}
 				if tc.callerCancels {
 					cancel()
@@ -622,7 +637,7 @@ func TestLateDataChannelOpen(t *testing.T) {
 				if err != context.Canceled {
 					t.Fatalf("Exec error = %v, want context.Canceled", err)
 				}
-			case tc.setupTimeout && tc.transport == TransportPeerToPeer:
+			case (tc.setupTimeout || tc.lateOpen) && tc.transport == TransportPeerToPeer:
 				var openErr *errP2POpen
 				if !errors.As(err, &openErr) || !errors.Is(err, errSetupTimeout) {
 					t.Fatalf("Exec error = %v, want peer setup timeout", err)
