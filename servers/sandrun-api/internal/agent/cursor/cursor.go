@@ -304,14 +304,13 @@ type workerStatus struct {
 	} `json:"workers"`
 }
 
-// CheckStarted confirms workers that are connected or in use. It returns
-// confirmations from successful batches along with errors from failed batches.
-func (v *Vendor) CheckStarted(ctx context.Context, in integration.Integration, claims []*agent.Claim) ([]string, error) {
+// CheckStarted confirms workers that are connected or in use. It reports
+// each confirmation of a successful batch and returns the errors of failed batches.
+func (v *Vendor) CheckStarted(ctx context.Context, in integration.Integration, claims []*agent.Claim, onStarted func(string)) error {
 	c, err := v.api(ctx, in)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var out []string
 	var errs []error
 	for batch := range slices.Chunk(claims, workerBatch) {
 		if err := ctx.Err(); err != nil {
@@ -331,11 +330,11 @@ func (v *Vendor) CheckStarted(ctx context.Context, in integration.Integration, c
 		}
 		for _, wk := range st.Workers {
 			if req, ok := byWorker[wk.WorkerID]; ok && (wk.ConnectedAtMs > 0 || wk.IsInUse) {
-				out = append(out, req)
+				onStarted(req)
 			}
 		}
 	}
-	return out, errors.Join(errs...)
+	return errors.Join(errs...)
 }
 
 // failMessage is the message that ends the waiting turn of a request that

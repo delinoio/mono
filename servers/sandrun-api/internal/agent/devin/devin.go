@@ -423,12 +423,11 @@ func (v *Vendor) ObserveAdmission(ctx context.Context, in integration.Integratio
 
 // CheckStarted reads the claims' queue entries: an entry that SandRun's
 // acceptor ID holds and whose session runs means that the worker took it.
-func (v *Vendor) CheckStarted(ctx context.Context, in integration.Integration, claims []*agent.Claim) ([]string, error) {
+func (v *Vendor) CheckStarted(ctx context.Context, in integration.Integration, claims []*agent.Claim, onStarted func(string)) error {
 	c, err := v.api(ctx, in)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var out []string
 	var errs []error
 	for _, cl := range claims {
 		e, err := v.entry(ctx, c, cl.VendorRequestID)
@@ -437,10 +436,10 @@ func (v *Vendor) CheckStarted(ctx context.Context, in integration.Integration, c
 			continue
 		}
 		if e.Status.AcceptorID == cl.WorkerID && e.Status.SessionStatus == "running" {
-			out = append(out, cl.RequestID)
+			onStarted(cl.RequestID)
 		}
 	}
-	return out, errors.Join(errs...)
+	return errors.Join(errs...)
 }
 
 // operatorMessage is the banner that SandRun shows in a session that it gave
