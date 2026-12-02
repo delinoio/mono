@@ -125,7 +125,9 @@ func TestSandboxAndSnapshotRecords(t *testing.T) {
 	}
 	var incomplete []string
 	got := loadIDs(func(decode func([]byte) error) error {
-		return s.LoadSnapshots(decode, func(path string) { incomplete = append(incomplete, path) })
+		return s.LoadSnapshots(decode, func(path string) { incomplete = append(incomplete, path) }, func(path string, err error) {
+			t.Errorf("unexpected archive error %s: %v", path, err)
+		})
 	})
 	if !reflect.DeepEqual(got, []string{"s1"}) {
 		t.Fatalf("snapshots %v", got)
@@ -158,6 +160,8 @@ func TestLoadSnapshotsRemovesAbandonedTransferArchives(t *testing.T) {
 		n := 0
 		if err := s.LoadSnapshots(func([]byte) error { n++; return nil }, func(path string) {
 			t.Errorf("unexpected incomplete directory %s", path)
+		}, func(path string, err error) {
+			t.Errorf("unexpected archive error %s: %v", path, err)
 		}); err != nil {
 			t.Fatalf("load %d: %v", i, err)
 		}
@@ -174,6 +178,52 @@ func TestLoadSnapshotsRemovesAbandonedTransferArchives(t *testing.T) {
 				t.Fatalf("load %d: %s removed: %v", i, name, err)
 			}
 		}
+	}
+}
+
+// A transfer archive that cannot be removed is reported and does not stop the
+// load, while an undecodable published record still fails it.
+func TestLoadSnapshotsContinuesWhenArchiveRemovalFails(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := s.Path(SnapshotsDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stuck := filepath.Join(dir, ".export-snap1-1.tar")
+	if err := os.WriteFile(stuck, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveSnapshot("ready", map[string]string{"id": "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	orig := removeFile
+	t.Cleanup(func() { removeFile = orig })
+	removeErr := errors.New("injected unlink failure")
+	removeFile = func(string) error { return removeErr }
+
+	var reported []string
+	handle := func(path string, err error) {
+		if !errors.Is(err, removeErr) {
+			t.Errorf("archive error = %v, want injected failure", err)
+		}
+		reported = append(reported, path)
+	}
+	n := 0
+	if err := s.LoadSnapshots(func([]byte) error { n++; return nil }, func(string) {}, handle); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("snapshots %d, want 1", n)
+	}
+	if want := []string{stuck}; !reflect.DeepEqual(reported, want) {
+		t.Fatalf("reported archives %v, want %v", reported, want)
+	}
+	decodeErr := errors.New("malformed record")
+	if err := s.LoadSnapshots(func([]byte) error { return decodeErr }, func(string) {}, handle); !errors.Is(err, decodeErr) {
+		t.Fatalf("load with malformed record = %v, want decode failure", err)
 	}
 }
 

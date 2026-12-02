@@ -43,6 +43,10 @@ import (
 // never assigns it.
 var removeAll = fsutil.RemoveAll
 
+// removeFile deletes one file for the Store. It is a seam so that a test can
+// inject a removal failure for an abandoned transfer archive.
+var removeFile = os.Remove
+
 // File and directory names inside the state directory.
 const (
 	IdentityFile   = "identity.json"
@@ -507,8 +511,11 @@ var transferArchivePattern = regexp.MustCompile(`^\.(export|import)-.+-[0-9]+\.t
 
 // LoadSnapshots decodes every snapshot record with decode. It passes
 // directories with no published record to handleIncomplete for cleanup.
-// It removes abandoned snapshot transfer archives and leaves other files.
-func (s *Store) LoadSnapshots(decode func(data []byte) error, handleIncomplete func(path string)) error {
+// It removes abandoned snapshot transfer archives and leaves other files. A
+// failed archive removal does not stop the load: it goes to handleArchiveError
+// and the next start retries it. Failures to read or decode a published record
+// still end the load.
+func (s *Store) LoadSnapshots(decode func(data []byte) error, handleIncomplete func(path string), handleArchiveError func(path string, err error)) error {
 	entries, err := os.ReadDir(s.Path(SnapshotsDir))
 	if err != nil {
 		return err
@@ -516,8 +523,9 @@ func (s *Store) LoadSnapshots(decode func(data []byte) error, handleIncomplete f
 	for _, e := range entries {
 		if !e.IsDir() {
 			if e.Type().IsRegular() && transferArchivePattern.MatchString(e.Name()) {
-				if err := os.Remove(s.Path(SnapshotsDir, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
-					return fmt.Errorf("store: remove abandoned transfer archive %s: %w", e.Name(), err)
+				path := s.Path(SnapshotsDir, e.Name())
+				if err := removeFile(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					handleArchiveError(path, err)
 				}
 			}
 			continue
