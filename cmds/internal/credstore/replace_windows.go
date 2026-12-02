@@ -11,11 +11,9 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
-)
 
-// replaceRetryTimeout bounds the retries of a replace that another program
-// blocks for a short time.
-const replaceRetryTimeout = 2 * time.Second
+	"github.com/delinoio/mono/internal/atomicfile"
+)
 
 // replaceRetryInterval is the pause between two replace attempts.
 const replaceRetryInterval = 10 * time.Millisecond
@@ -97,29 +95,6 @@ func readFileRetry(ctx context.Context, deadline time.Time, path string, read fu
 	}
 }
 
-// replaceFile renames src over dst and retries for up to
-// replaceRetryTimeout while the rename fails with access denied or a
-// sharing violation.
-//
-// Workaround: on Windows, MoveFileEx fails with ERROR_ACCESS_DENIED or
-// ERROR_SHARING_VIOLATION while another program holds the destination open
-// without FILE_SHARE_DELETE. Antivirus scanners and the search indexer open a
-// file that was just written for a short time, so a second save soon after
-// the first one can fail although the CLI holds the store lock. The Go
-// toolchain retries the same errors for the same reason
-// (cmd/go/internal/robustio). The retry applies only to the credential file
-// replace on Windows. Remove it if the credential file is no longer replaced
-// by a rename, or if Windows rename semantics that ignore open handles
-// (FILE_RENAME_FLAG_POSIX_SEMANTICS) are used instead.
-func replaceFile(src, dst string) error {
-	return retryTransient(replaceRetryTimeout, replaceRetrySleep, func() error {
-		return os.Rename(src, dst)
-	})
-}
-
-// replaceRetrySleep pauses between two replace attempts. Tests replace it.
-var replaceRetrySleep = time.Sleep
-
 // retryTransient runs op once and, while op fails with a transient replace
 // error, runs it again after a pause. Each pause is capped at the remaining
 // budget, and op never starts at or after the deadline, so the call returns
@@ -129,7 +104,7 @@ func retryTransient(timeout time.Duration, sleep func(time.Duration), op func() 
 	deadline := time.Now().Add(timeout)
 	for {
 		err := op()
-		if err == nil || !isTransientReplaceError(err) {
+		if err == nil || !atomicfile.IsTransientReplaceError(err) {
 			return err
 		}
 		remaining := time.Until(deadline)
@@ -158,8 +133,8 @@ var removeRetrySleep = time.Sleep
 // Workaround: on Windows, DeleteFile fails with ERROR_SHARING_VIOLATION or
 // ERROR_ACCESS_DENIED while another program holds the file open without
 // FILE_SHARE_DELETE, for the same antivirus and indexer reasons as in
-// replaceFile. The retry applies only to the credential file removal on
-// Windows. Remove it together with the replaceFile retry.
+// atomicfile.Replace. The retry applies only to the credential file removal on
+// Windows. Remove it together with the atomicfile.Replace retry.
 func removeFile(path string) error {
 	return retryTransient(removeRetryTimeout, removeRetrySleep, func() error {
 		err := os.Remove(path)
@@ -168,8 +143,4 @@ func removeFile(path string) error {
 		}
 		return err
 	})
-}
-
-func isTransientReplaceError(err error) bool {
-	return errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_SHARING_VIOLATION)
 }

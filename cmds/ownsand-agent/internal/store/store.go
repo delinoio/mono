@@ -34,6 +34,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/delinoio/mono/internal/atomicfile"
 	"github.com/delinoio/mono/internal/fsutil"
 )
 
@@ -46,7 +47,9 @@ var removeAll = fsutil.RemoveAll
 
 // replaceSnapshotFile promotes a staged snapshot record. It is a variable only
 // so that tests can inject a rename failure through SetReplaceFileForTest.
-var replaceSnapshotFile = replaceFile
+var replaceSnapshotFile = func(ctx context.Context, oldPath, newPath string) error {
+	return atomicfile.ReplaceContext(ctx, oldPath, newPath, replaceRetryTimeout)
+}
 
 // removeFile deletes one file for the Store. It is a seam so that a test can
 // inject a removal failure for an abandoned transfer archive.
@@ -157,37 +160,19 @@ func (s *Store) Path(elem ...string) string {
 	return filepath.Join(append([]string{s.dir}, elem...)...)
 }
 
+// replaceRetryTimeout bounds the Windows rename retry of an atomic write and of
+// PublishSnapshot while another program holds the destination open.
+const replaceRetryTimeout = time.Second
+
 // WriteFileAtomic replaces path with data: it writes a temporary file in the
 // same directory, syncs it and renames it into place. On Windows the rename
-// retries for a short time while a reader holds the destination open.
+// retries for up to one second while a reader holds the destination open.
 func WriteFileAtomic(path string, data []byte, perm fs.FileMode) error {
-	return writeFileAtomic(path, data, perm, func(src, dst string) error {
-		return replaceFile(context.Background(), src, dst)
+	return atomicfile.WriteFile(path, data, atomicfile.Options{
+		Perm:                perm,
+		Sync:                true,
+		ReplaceRetryTimeout: replaceRetryTimeout,
 	})
-}
-
-func writeFileAtomic(path string, data []byte, perm fs.FileMode, replace func(string, string) error) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(perm); err != nil && !errors.Is(err, errors.ErrUnsupported) {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return replace(tmp.Name(), path)
 }
 
 func (s *Store) writeJSON(path string, v any) error {
@@ -511,30 +496,6 @@ func (s *Store) PublishSnapshot(ctx context.Context, id string) error {
 	return replaceSnapshotFile(ctx, filepath.Join(dir, stagedSnapshot), filepath.Join(dir, snapshotRecord))
 }
 
-// replaceWithRetry renames oldPath over newPath. It checks ctx before every
-// attempt and ends the wait between attempts when ctx ends, so a rename that
-// has not happened yet never happens after the cancellation. A rename error
-// for which retriable returns false returns at once; a retriable one is
-// retried up to attempts more times, delay apart, before it is returned.
-func replaceWithRetry(ctx context.Context, oldPath, newPath string, rename func(string, string) error, retriable func(error) bool, delay time.Duration, attempts int) error {
-	for attempt := 0; ; attempt++ {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		err := rename(oldPath, newPath)
-		if err == nil || !retriable(err) || attempt >= attempts {
-			return err
-		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
-	}
-}
-
 // DeleteSnapshot deletes a snapshot with its content.
 func (s *Store) DeleteSnapshot(id string) error {
 	dir, err := s.SnapshotDir(id)
@@ -545,7 +506,7 @@ func (s *Store) DeleteSnapshot(id string) error {
 }
 
 // transferArchivePattern matches the temporary archives that snapxfer creates
-// in snapshots/ with os.CreateTemp: ".export-<id>-<digits>.tar" and
+// in snapshots/ with CreateTemp: ".export-<id>-<digits>.tar" and
 // ".import-<id>-<digits>.tar". Keep it in step with the prefixes in snapxfer.
 var transferArchivePattern = regexp.MustCompile(`^\.(export|import)-.+-[0-9]+\.tar$`)
 

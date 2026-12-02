@@ -17,6 +17,7 @@ import (
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmacl"
+	"github.com/delinoio/mono/internal/atomicfile"
 )
 
 // requireTrustedProcess skips a test that needs the privileges of the
@@ -627,7 +628,7 @@ func TestWriteFileAtomicGivesUpOnStuckReader(t *testing.T) {
 	if err == nil {
 		t.Fatal("replace succeeded while a handle was open")
 	}
-	if !isSharingError(err) {
+	if !atomicfile.IsTransientReplaceError(err) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	got, err := os.ReadFile(path)
