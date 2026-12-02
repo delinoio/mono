@@ -422,7 +422,7 @@ export function localizeLinks(
       localizeDestination(links[index].destination),
     )
       .replace(/(^\s*(?:-\s*)?link:\s*["']?)(\/(?!\/)[^\s"']*)/gmu, localize)
-      .replace(/(^\[[^\]\n]+\]:\s*)(\/(?!\/)[^\s]*)/gmu, localize);
+      .replace(/(^\[[^\]\n]+\]:\s*<?)(\/(?!\/)[^\s>]*)/gmu, localize);
   });
 }
 
@@ -432,7 +432,7 @@ function validateDocumentLinks(text, routes, path) {
       ...[...inlineDocumentLinks(masked)].map(({ destination }) => destination),
       ...[
         ...masked.matchAll(/^\s*(?:-\s*)?link:\s*["']?(\/(?!\/)[^\s"']*)/gmu),
-        ...masked.matchAll(/^\[[^\]\n]+\]:\s*(\/(?!\/)[^\s]*)/gmu),
+        ...masked.matchAll(/^\[[^\]\n]+\]:\s*<?(\/(?!\/)[^\s>]*)/gmu),
       ].map(([, destination]) => destination),
     ];
     for (const link of links) {

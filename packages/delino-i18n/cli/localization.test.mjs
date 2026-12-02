@@ -2177,3 +2177,27 @@ test("request concurrency defaults to two and accepts 1 to 8", async (t) => {
   );
   assert.equal(peak, 5);
 });
+
+test("reference definitions localize bare and angle-enclosed root-relative destinations", () => {
+  const source = [
+    "[a]: /shared?ref=docs#start",
+    "[b]: </shared?ref=docs#start>",
+    "[c]: </ko/shared>",
+    "[d]: https://example.test/shared",
+    "[e]: <https://example.test/shared>",
+    "[f]: </source-only#part>",
+    "",
+  ].join("\n");
+  assert.equal(
+    localizeLinks(source, "ko", "en", new Set(["/ko/shared", "/source-only"])),
+    [
+      "[a]: /ko/shared?ref=docs#start",
+      "[b]: </ko/shared?ref=docs#start>",
+      "[c]: </ko/shared>",
+      "[d]: https://example.test/shared",
+      "[e]: <https://example.test/shared>",
+      "[f]: </source-only#part>",
+      "",
+    ].join("\n"),
+  );
+});

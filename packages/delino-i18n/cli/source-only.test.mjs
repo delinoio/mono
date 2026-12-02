@@ -341,3 +341,25 @@ test("generation and offline inspection preserve explicit locale routes", async 
     /Unknown document route.*\/ko\/missing\.html/u,
   );
 });
+
+test("angle-enclosed reference destinations are validated as document routes", async (t) => {
+  const { root } = await fixture(t);
+  await writeFile(
+    join(root, "docs/en/examples.md"),
+    "# Examples\n\n[ok]: </guide>\n",
+  );
+  await writeFile(join(root, "docs/en/guide.md"), "# Guide\n");
+  await generate(await loadProject(root), async (_locale, input) => input);
+  assert.match(
+    await readFile(join(root, "docs/ko/examples.md"), "utf8"),
+    /\[ok\]: <\/ko\/guide>/u,
+  );
+  await writeFile(
+    join(root, "docs/en/examples.md"),
+    "# Examples\n\n[bad]: </missing?q=1#intro>\n",
+  );
+  await assert.rejects(
+    loadProject(root),
+    /Unknown document route in examples\.md: \/missing\?q=1#intro/u,
+  );
+});
