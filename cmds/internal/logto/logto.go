@@ -179,7 +179,57 @@ func (c Config) scope() string {
 	return strings.Join(out, " ")
 }
 
-var errRedirectOrigin = errors.New("logto: redirect leaves the configured tenant origin")
+var (
+	errRedirectOrigin = errors.New("logto: redirect leaves the configured tenant origin")
+	errRedirectLimit  = fmt.Errorf("logto: stopped after %d redirects", maxRedirects)
+	errRedirectParse  = errors.New("logto: the redirect has an invalid Location header")
+)
+
+// redirectPolicyError reports a redirect that the caller's CheckRedirect
+// policy refused. Its message omits the policy error, which can name the
+// redirect destination; Unwrap keeps the policy error classifiable.
+type redirectPolicyError struct{ err error }
+
+func (e *redirectPolicyError) Error() string {
+	return "logto: the redirect was rejected by the client policy"
+}
+func (e *redirectPolicyError) Unwrap() error { return e.err }
+
+// isRedirectParseError reports whether net/http failed to parse the Location
+// header of a redirect response. net/http has no sentinel for it.
+func isRedirectParseError(err error) bool {
+	var uerr *url.Error
+	return errors.As(err, &uerr) && uerr.Err != nil &&
+		strings.HasPrefix(uerr.Err.Error(), "failed to parse Location header")
+}
+
+// redirectFailure returns the error for a client.Do failure after at least
+// one redirect hop. net/http wraps such errors in a *url.Error whose text
+// holds the hop URL and, for an unparsable Location header, the header value;
+// the hop URL can carry a secret query. The result never contains either.
+// Cancellation and timeouts stay classifiable through errors.Is and errors.As
+// because the inner error is kept for them.
+func redirectFailure(path string, err error) error {
+	switch {
+	case errors.Is(err, errRedirectOrigin):
+		return errRedirectOrigin
+	case errors.Is(err, errRedirectLimit):
+		return errRedirectLimit
+	}
+	var policy *redirectPolicyError
+	if errors.As(err, &policy) {
+		return policy
+	}
+	var uerr *url.Error
+	if !errors.As(err, &uerr) {
+		return fmt.Errorf("logto: %s: %w", path, err)
+	}
+	if isRedirectParseError(err) {
+		return errRedirectParse
+	}
+	// Drop the *url.Error wrapper: its text carries the hop URL.
+	return fmt.Errorf("logto: %s: %w", path, uerr.Err)
+}
 
 type origin struct {
 	scheme string
@@ -218,16 +268,21 @@ func (c Config) post(ctx context.Context, path string, form url.Values, out any)
 	client := *c.client()
 	checkRedirect := client.CheckRedirect
 	tenant := requestOrigin(req.URL)
+	redirected := false
 	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		redirected = true
 		if requestOrigin(next.URL) != tenant {
 			return errRedirectOrigin
 		}
 		if len(via) >= maxRedirects {
-			return fmt.Errorf("stopped after %d redirects", maxRedirects)
+			return errRedirectLimit
 		}
 		if checkRedirect != nil {
 			if err := checkRedirect(next, via); err != nil {
-				return err
+				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					return err
+				}
+				return &redirectPolicyError{err: err}
 			}
 			// A caller policy can edit the proposed request.
 			if next.URL == nil || requestOrigin(next.URL) != tenant {
@@ -237,9 +292,10 @@ func (c Config) post(ctx context.Context, path string, form url.Values, out any)
 		return nil
 	}
 	res, err := client.Do(req)
-	if errors.Is(err, errRedirectOrigin) {
+	// A bad Location header fails before the redirect policy runs.
+	if err != nil && (redirected || isRedirectParseError(err)) {
 		// net/http wraps redirect errors with the destination URL.
-		return errRedirectOrigin
+		return redirectFailure(path, err)
 	}
 	if err != nil {
 		return fmt.Errorf("logto: %s: %w", path, err)
