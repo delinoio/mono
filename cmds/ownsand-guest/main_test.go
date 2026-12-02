@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -143,10 +144,8 @@ func TestRunListenFailureLogOmitsSocketPath(t *testing.T) {
 	processor := &guestLogProcessor{}
 	t.Chdir(t.TempDir())
 	// The parent directory does not exist, so the bind fails.
-	code, stderr := runCapturingStderr(t, []string{
-		"--listen", "unix://no-such-dir-secret/guest-secret.sock",
-		"--state-dir", "state", "--clock", "ignore",
-	}, processor)
+	code, stderr := runCapturingStderr(t,
+		startupFixtureArgs("unix://no-such-dir-secret/guest-secret.sock", "state", fixtureLogLevelArgs...), processor)
 	if code != 1 {
 		t.Fatalf("exit code %d, want 1; stderr %q", code, stderr)
 	}
@@ -202,13 +201,42 @@ type helperProcess struct {
 	log      *syncBuffer
 }
 
+// startupFixtureArgs returns the arguments of a fixture that starts the
+// helper on listen. It passes --grow-disk=false so that an inherited
+// OWNSAND_GUEST_GROW_DISK=1 cannot make a test run the disk growth of the
+// platform on the machine that runs the tests: the flag overrides the
+// environment default. It does not set --log-level, because a caller that
+// tests the log level selection supplies its own; fixtures that need a known
+// level pass fixtureLogLevelArgs. extra flags follow the defaults.
+func startupFixtureArgs(listen, stateDir string, extra ...string) []string {
+	return append([]string{"--listen", listen, "--state-dir", stateDir, "--clock", "ignore", "--grow-disk=false"}, extra...)
+}
+
+// fixtureLogLevelArgs pins the log level of a fixture to info, so that an
+// invalid OWNSAND_GUEST_LOG_LEVEL in the caller's shell cannot make run
+// exit during level validation before the branch that the test targets.
+// Tests of the level validation itself pass their own --log-level.
+var fixtureLogLevelArgs = []string{"--log-level", "info"}
+
+func TestStartupFixtureArgsDisableDiskGrowth(t *testing.T) {
+	// The caller's environment enables disk growth.
+	t.Setenv(envGrowDisk, "1")
+	args := startupFixtureArgs("unix://g.sock", "state")
+	if !slices.Contains(args, "--grow-disk=false") {
+		t.Fatalf("fixture args %v do not disable disk growth", args)
+	}
+	if got := startupFixtureArgs("unix://g.sock", "state", "--log-level", "error"); !slices.Equal(got[len(got)-2:], []string{"--log-level", "error"}) {
+		t.Fatalf("fixture args %v drop the extra flags", got)
+	}
+}
+
 func startHelper(t *testing.T, sock, stateDir string) *helperProcess {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &helperProcess{stop: cancel, code: make(chan int, 1), finished: make(chan struct{}), log: &syncBuffer{}}
 	go func() {
 		defer close(h.finished)
-		h.code <- run(ctx, []string{"--listen", "unix://" + sock, "--state-dir", stateDir, "--clock", "ignore"},
+		h.code <- run(ctx, startupFixtureArgs("unix://"+sock, stateDir, fixtureLogLevelArgs...),
 			func(string) (logOutput, error) { return logOutput{W: h.log}, nil })
 	}()
 	t.Cleanup(func() {
