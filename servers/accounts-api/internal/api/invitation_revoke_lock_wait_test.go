@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -14,9 +15,9 @@ import (
 	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
 )
 
-func revokeCall(p person, accountID, invitationID string) func() error {
-	return func() error {
-		_, err := p.Client.RevokeInvitation(ctx(), connect.NewRequest(&accountsv1.RevokeInvitationRequest{
+func revokeCall(p person, accountID, invitationID string) func(ctx context.Context) error {
+	return func(ctx context.Context) error {
+		_, err := p.Client.RevokeInvitation(ctx, connect.NewRequest(&accountsv1.RevokeInvitationRequest{
 			BillingAccountId: accountID, InvitationId: invitationID,
 		}))
 		return err
@@ -64,9 +65,9 @@ func TestRevokeInvitationAfterLockWaitUsesTimeAfterWait(t *testing.T) {
 	var resp *connect.Response[accountsv1.RevokeInvitationResponse]
 	err := raceMembershipChange(t, env, accountID, func(pgx.Tx) {
 		env.Clock.Advance(time.Hour)
-	}, func() error {
+	}, func(ctx context.Context) error {
 		var err error
-		resp, err = owner.Client.RevokeInvitation(ctx(), connect.NewRequest(&accountsv1.RevokeInvitationRequest{
+		resp, err = owner.Client.RevokeInvitation(ctx, connect.NewRequest(&accountsv1.RevokeInvitationRequest{
 			BillingAccountId: accountID, InvitationId: inv.GetInvitationId(),
 		}))
 		return err

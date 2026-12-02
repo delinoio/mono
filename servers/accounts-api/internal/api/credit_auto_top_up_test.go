@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"testing"
@@ -131,9 +132,9 @@ func TestUpdateAutoTopUpSettingsUsesMonthAfterAccountLock(t *testing.T) {
 			var response *connect.Response[accountsv1.UpdateAutoTopUpSettingsResponse]
 			err := raceMembershipChange(t, env, accountID, func(pgx.Tx) {
 				env.Clock.Advance(tc.releaseTime.Sub(env.Clock.Now()) - time.Millisecond)
-			}, func() error {
+			}, func(ctx context.Context) error {
 				var err error
-				response, err = credit.UpdateAutoTopUpSettings(ctx(), connect.NewRequest(&accountsv1.UpdateAutoTopUpSettingsRequest{
+				response, err = credit.UpdateAutoTopUpSettings(ctx, connect.NewRequest(&accountsv1.UpdateAutoTopUpSettingsRequest{
 					BillingAccountId: accountID,
 					Settings:         requested,
 				}))
