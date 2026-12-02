@@ -1333,8 +1333,11 @@ function createMockTransportFor(
       throw new ConnectError("sandbox not found", Code.NotFound);
     return s;
   };
+  // Device IDs are stored in canonical lowercase; like the server, match a
+  // caller's spelling case-insensitively.
   const findDevice = (org: OrgState, id: string) => {
-    const d = org.devices.find((x) => x.deviceId === id);
+    const lowered = id.toLowerCase();
+    const d = org.devices.find((x) => x.deviceId === lowered);
     if (d === undefined)
       throw new ConnectError("device not found", Code.NotFound);
     return d;

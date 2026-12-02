@@ -127,6 +127,64 @@ describe("mock read UUID case variants", () => {
   });
 });
 
+describe("mock device UUID case variants", () => {
+  const organizationId = MOCK_IDS.acme;
+  const deviceId = MOCK_IDS.buildBox;
+  const upperDeviceId = deviceId.toUpperCase();
+  const missingId = "0193A000-0000-7000-8000-0000000000FF";
+
+  test("getDevice returns the same device for both spellings", async () => {
+    const client = createClient(DeviceService, createMockTransport());
+    const lower = await client.getDevice({ organizationId, deviceId });
+    expect(lower.device).toMatchObject({ deviceId });
+    await expect(
+      client.getDevice({ organizationId, deviceId: upperDeviceId }),
+    ).resolves.toEqual(lower);
+  });
+
+  test("replaceDeviceLimits and removeDevice accept an uppercase device ID", async () => {
+    const client = createClient(
+      DeviceService,
+      createMockTransport({ userId: "user-admin-jun" }),
+    );
+    const { device } = await client.replaceDeviceLimits({
+      organizationId,
+      deviceId: upperDeviceId,
+      limits: {
+        vcpuCount: 2,
+        memoryMib: 1024n,
+        diskGib: 10n,
+        vcpuOvercommitPercent: 100,
+      },
+    });
+    expect(device).toMatchObject({ deviceId });
+    const removed = await client.removeDevice({
+      organizationId,
+      deviceId: upperDeviceId,
+    });
+    expect(removed.device).toMatchObject({
+      deviceId,
+      state: DeviceState.REMOVED,
+    });
+  });
+
+  test("keeps not found for an absent device and a wrong organization", async () => {
+    const client = createClient(DeviceService, createMockTransport());
+    await expect(
+      client.getDevice({ organizationId, deviceId: missingId }),
+    ).rejects.toMatchObject({
+      code: Code.NotFound,
+      rawMessage: "device not found",
+    });
+    await expect(
+      client.getDevice({ organizationId: missingId, deviceId: upperDeviceId }),
+    ).rejects.toMatchObject({
+      code: Code.NotFound,
+      rawMessage: "organization not found",
+    });
+  });
+});
+
 describe("mock template deletion", () => {
   const organizationId = MOCK_IDS.acme;
   const unknownTemplateId = "0193a000-0000-7000-8000-0000000000ff";
