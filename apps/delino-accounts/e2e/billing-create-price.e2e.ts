@@ -56,8 +56,7 @@ describe("billing account creation price", () => {
       });
       await app.open("/billing");
       await browser.evaluate(
-        (selected) => localStorage.setItem("delino.language", selected),
-        lang,
+        `localStorage.setItem("delino.language", ${JSON.stringify(lang)})`,
       );
       await browser.reload();
       await screen.getByRole("button", createLabel).click();
