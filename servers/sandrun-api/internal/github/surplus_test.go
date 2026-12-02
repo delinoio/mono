@@ -749,6 +749,72 @@ func TestSurplusRetainsCapacityForQueuedDeliveryBeforeClaim(t *testing.T) {
 	}
 }
 
+func TestQueuedInsertionWaitsForSurplusPoolLock(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	w.link(t, 501, "acme")
+	profileID := w.createProfile(t, ghProfile("linux", 0))
+	var installationID string
+	if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT installation_id::text FROM github_installations WHERE github_installation_id = 501").Scan(&installationID); err != nil {
+		t.Fatal(err)
+	}
+	queued := func(q interface {
+		QueryRow(context.Context, string, ...any) pgx.Row
+	}) int {
+		var n int
+		if err := q.QueryRow(t.Context(), "SELECT count(*) FROM requests WHERE organization_id = $1 AND runner_profile_id = $2 AND state = $3",
+			w.org.ID, profileID, int16(sandrunv1.RequestState_REQUEST_STATE_QUEUED)).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// The holder plays a surplus check between its locked demand read and the
+	// commit of its runner retirement.
+	holder, err := w.env.DB.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			_ = holder.Rollback(context.Background())
+		}
+	}
+	t.Cleanup(release)
+	if _, err := holder.Exec(t.Context(), `SELECT pg_advisory_xact_lock(
+		hashtextextended('sandrun.github-surplus-pool:' || $1::text || ':' || $2::text, 0))`, installationID, profileID); err != nil {
+		t.Fatal(err)
+	}
+	if got := queued(holder); got != 0 {
+		t.Fatalf("queued demand before the delivery = %d, want 0", got)
+	}
+
+	delivered := make(chan struct{})
+	go func() {
+		defer close(delivered)
+		w.gh.Send("workflow_job", job("queued", 501, 2, sandRunLinux, ""))
+	}()
+	select {
+	case <-delivered:
+		t.Fatal("queued delivery committed while the surplus pool lock was held")
+	case <-time.After(500 * time.Millisecond):
+	}
+	if got := queued(w.env.DB.Pool); got != 0 {
+		t.Fatalf("queued requests visible while the pool lock was held = %d, want 0", got)
+	}
+	if got := queued(holder); got != 0 {
+		t.Fatalf("queued demand changed under the held pool lock = %d, want 0", got)
+	}
+
+	release()
+	awaitUnlinkStep(t, "queued delivery after the pool lock release", delivered)
+	if got := queued(w.env.DB.Pool); got != 1 {
+		t.Fatalf("queued requests after the lock release = %d, want 1", got)
+	}
+}
+
 func TestSurplusClaimLeavesDispatchAndAssignmentAvailable(t *testing.T) {
 	t.Parallel()
 	w := newGHWorld(t, worldOpts{manualDispatch: true})

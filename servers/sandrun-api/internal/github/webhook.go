@@ -257,6 +257,13 @@ func (l *Layer) createRequestTx(ctx context.Context, tx pgx.Tx, inst *Installati
 	if p.Kind != sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB || p.Name != name {
 		return nil, nil
 	}
+	// Serialize with the surplus check, which reads queued demand and retires
+	// an idle runner under this lock. The insertion then either precedes the
+	// capacity decision and counts in it, or waits until that decision commits.
+	// The order (organization, installation, profile, pool) matches the worker.
+	if err := lockSurplusPool(ctx, tx, inst.ID, p.ID); err != nil {
+		return nil, err
+	}
 	req, created, err := l.engine.CreateRequest(ctx, tx, work.NewRequest{Profile: p, Source: work.SourceGitHub,
 		SourceKey: strconv.FormatInt(ev.WorkflowJob.ID, 10), PoolKey: inst.PoolKey()})
 	if err != nil {
