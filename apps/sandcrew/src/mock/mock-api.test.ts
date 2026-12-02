@@ -1130,3 +1130,103 @@ test.each([
     }
   },
 );
+
+test("pauses an idle session after the organization pause delay", async () => {
+  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const stepMs = 10;
+    const transport = createMockTransport({ agentStepMs: stepMs });
+    const organizations = createClient(OrganizationService, transport);
+    const sessions = createClient(SessionService, transport);
+    const organizationId = MOCK_IDS.acme;
+    const target = { organizationId, sessionId: MOCK_IDS.activeSession };
+    const stateOf = async () =>
+      (await sessions.getSession(target)).session?.state;
+    const minute = 60_000;
+    await organizations.updateOrganizationSettings({
+      organizationId,
+      updateMask: { paths: ["pause_delay"] },
+      settings: { pauseDelay: durationFromMs(2 * minute) },
+    });
+
+    // The seeded session is idle; a turn that ends starts the idle period.
+    const sent = await sessions.sendMessage({
+      ...target,
+      clientMessageId: "idle-1",
+      text: "hello",
+    });
+    expect(sent.session?.state).not.toBe(SessionState.PAUSED);
+    await rs.advanceTimersByTimeAsync(stepMs * 4);
+    expect(await stateOf()).toBe(SessionState.WAITING_FOR_INPUT);
+
+    // Before the delay nothing changes.
+    await rs.advanceTimersByTimeAsync(2 * minute - stepMs * 6);
+    expect(await stateOf()).toBe(SessionState.WAITING_FOR_INPUT);
+
+    // A fresh turn replaces the timer, so the original deadline passes.
+    await sessions.sendMessage({
+      ...target,
+      clientMessageId: "idle-2",
+      text: "again",
+    });
+    await rs.advanceTimersByTimeAsync(stepMs * 4);
+    expect(await stateOf()).toBe(SessionState.WAITING_FOR_INPUT);
+    await rs.advanceTimersByTimeAsync(2 * minute - stepMs * 4);
+    expect(await stateOf()).toBe(SessionState.WAITING_FOR_INPUT);
+
+    // After the delay the session pauses in two steps and tells the watchers.
+    const abort = new AbortController();
+    const watched: SessionState[] = [];
+    const watch = (async () => {
+      for await (const response of sessions.watchSessions(
+        { organizationId },
+        { signal: abort.signal },
+      )) {
+        if (
+          response.event.case === "session" &&
+          response.event.value.sessionId === target.sessionId
+        ) {
+          watched.push(response.event.value.state);
+        }
+      }
+    })().catch(() => {});
+    await rs.advanceTimersByTimeAsync(stepMs * 2);
+    await rs.advanceTimersByTimeAsync(stepMs * 4);
+    abort.abort();
+    await watch;
+    expect(await stateOf()).toBe(SessionState.PAUSED);
+    expect(watched).toContain(SessionState.PAUSED);
+    const paused = (await sessions.getSession(target)).session;
+    expect(paused?.pausedAt).toBeDefined();
+    expect(paused?.scheduledDeletionTime).toBeDefined();
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("does not pause a deleted session", async () => {
+  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const transport = createMockTransport({ agentStepMs: 10 });
+    const sessions = createClient(SessionService, transport);
+    const organizationId = MOCK_IDS.acme;
+    const target = { organizationId, sessionId: MOCK_IDS.activeSession };
+    await sessions.sendMessage({
+      ...target,
+      clientMessageId: "d-1",
+      text: "hi",
+    });
+    await rs.advanceTimersByTimeAsync(100);
+    expect((await sessions.getSession(target)).session?.state).toBe(
+      SessionState.WAITING_FOR_INPUT,
+    );
+    await sessions.deleteSession(target);
+    expect(rs.getTimerCount()).toBe(0);
+    await rs.advanceTimersByTimeAsync(11 * 60_000);
+    await expect(sessions.getSession(target)).rejects.toMatchObject({
+      code: Code.NotFound,
+    });
+  } finally {
+    rs.useRealTimers();
+  }
+});

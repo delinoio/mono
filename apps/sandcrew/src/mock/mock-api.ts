@@ -542,12 +542,73 @@ export function createMockTransport(
     changes: Partial<Omit<Session, "$typeName">> = {},
   ) => {
     if (!isLiveSession(record)) return;
+    const changed = record.session.state !== state;
     record.session = { ...record.session, ...changes, state };
+    // A new state replaces the idle timer; an update that keeps the state
+    // (a title or deletion-time change) leaves a running timer alone.
+    if (changed) {
+      clearPauseTimer(record);
+      if (state === SessionState.WAITING_FOR_INPUT) armPauseTimer(record);
+    }
     publishSession(record);
+  };
+
+  // An idle session pauses after the organization's pause delay: it enters
+  // PAUSING, then PAUSED after one agent step. The delay is read when the
+  // timer arms, so a later settings change applies from the next idle period.
+  const pauseTimers = new Map<SessionRecord, ReturnType<typeof setTimeout>>();
+  const clearPauseTimer = (record: SessionRecord) => {
+    const timer = pauseTimers.get(record);
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    pauseTimers.delete(record);
+  };
+  const armPauseTimer = (record: SessionRecord) => {
+    const pauseDelay = orgs.get(record.session.organizationId)?.settings
+      ?.pauseDelay;
+    if (pauseDelay === undefined) return;
+    const waitMs =
+      Number(pauseDelay.seconds) * 1000 + Math.floor(pauseDelay.nanos / 1e6);
+    const timer = setTimeout(() => {
+      pauseTimers.delete(record);
+      if (
+        !isLiveSession(record) ||
+        record.session.state !== SessionState.WAITING_FOR_INPUT
+      ) {
+        return;
+      }
+      setState(record, SessionState.PAUSING);
+      const settle = setTimeout(() => {
+        pauseTimers.delete(record);
+        if (
+          !isLiveSession(record) ||
+          record.session.state !== SessionState.PAUSING
+        ) {
+          return;
+        }
+        const pausedAt = timestampFromMs(now());
+        const retention = orgs.get(record.session.organizationId)?.settings
+          ?.pausedSessionRetention?.retention;
+        setState(record, SessionState.PAUSED, {
+          pausedAt,
+          scheduledDeletionTime:
+            retention?.case === "duration"
+              ? {
+                  ...pausedAt,
+                  seconds: pausedAt.seconds + retention.value.seconds,
+                }
+              : undefined,
+        });
+      }, stepMs);
+      // setState above cleared the entry for the PAUSING transition.
+      pauseTimers.set(record, settle);
+    }, waitMs);
+    pauseTimers.set(record, timer);
   };
 
   const removeSession = (record: SessionRecord) => {
     const { organizationId, sessionId } = record.session;
+    clearPauseTimer(record);
     sessions.delete(sessionId);
     record.acceptedInputs.clear();
     // Settle the transcript watches before the list update so none of them
