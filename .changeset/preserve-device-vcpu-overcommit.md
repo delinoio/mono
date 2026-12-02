@@ -1,4 +1,5 @@
 ---
+"@delino/ownsand-protos": patch
 "ownsand-api": patch
 "ownsand-cli": patch
 ---
