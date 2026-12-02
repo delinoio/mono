@@ -275,13 +275,108 @@ function markdownLinkRanges(text) {
     .map(({ start, end }) => ({ start, end }));
 }
 
+// Absolute document routes in inline links and reference definitions. A
+// definition destination is a route whether the definition is plain or
+// angle-enclosed; the node scanner owns both boundaries.
 function* inlineDocumentLinks(text) {
   for (const { type, kind, start, end, destination } of markdownLinkNodes(
     text,
   )) {
-    if (type === "inline" && kind === "link" && /^\/(?!\/)/u.test(destination))
+    if (
+      (type === "definition" || (type === "inline" && kind === "link")) &&
+      /^\/(?!\/)/u.test(destination)
+    )
       yield { start, end, destination };
   }
+}
+
+// Finds absolute `link` values in the YAML frontmatter slice. It reads block
+// and flow mappings, quoted keys and quoted values, and skips quoted strings
+// and comments so that prose containing `link:` is not a field. A quoted value
+// keeps its quotes and a plain value inside a flow collection stops before
+// `,`, `]` or `}`. The offsets are relative to the slice.
+const FRONTMATTER_LINK_KEY = /(?:"link"|'link'|link)[ \t]*:/uy;
+
+function* frontmatterLinkValues(yamlText) {
+  let flowDepth = 0;
+  let index = 0;
+  while (index < yamlText.length) {
+    const char = yamlText[index];
+    const boundary = index === 0 || /[\s,[{]/u.test(yamlText[index - 1]);
+    if (char === "#" && boundary) {
+      const lineEnd = yamlText.indexOf("\n", index);
+      index = lineEnd === -1 ? yamlText.length : lineEnd;
+      continue;
+    }
+    if (!boundary) {
+      index++;
+      continue;
+    }
+    FRONTMATTER_LINK_KEY.lastIndex = index;
+    const key = FRONTMATTER_LINK_KEY.exec(yamlText);
+    const quotedKey = key?.[0].startsWith('"') || key?.[0].startsWith("'");
+    const afterKey = yamlText[index + (key?.[0].length ?? 0)] ?? "";
+    if (key && (quotedKey || /^[ \t\r\n]?$/u.test(afterKey))) {
+      let cursor = index + key[0].length;
+      cursor += yamlText.slice(cursor).match(/^[ \t]*/u)[0].length;
+      const quote = yamlText[cursor];
+      let start = cursor;
+      let end = cursor;
+      if (quote === '"' || quote === "'") {
+        start++;
+        end = start;
+        while (
+          end < yamlText.length &&
+          yamlText[end] !== quote &&
+          !/[\r\n]/u.test(yamlText[end])
+        )
+          end++;
+        if (yamlText[end] !== quote) end = start;
+      } else {
+        const stop = flowDepth > 0 ? /[\s,\]}]/u : /\s/u;
+        while (end < yamlText.length && !stop.test(yamlText[end])) end++;
+      }
+      const destination = yamlText.slice(start, end);
+      if (/^\/(?!\/)/u.test(destination)) yield { start, end, destination };
+      index = Math.max(end, index + key[0].length);
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      let end = index + 1;
+      while (end < yamlText.length) {
+        if (char === '"' && yamlText[end] === "\\") end++;
+        else if (yamlText[end] === char) {
+          if (char === "'" && yamlText[end + 1] === "'") end++;
+          else break;
+        }
+        end++;
+      }
+      index = end + 1;
+      continue;
+    }
+    if (char === "[" || char === "{") flowDepth++;
+    else if ((char === "]" || char === "}") && flowDepth > 0) flowDepth--;
+    index++;
+  }
+}
+
+// Every absolute route that the localizer rewrites and the route check
+// validates, in document order. Frontmatter fields apply to the frontmatter
+// slice only, so a body line that starts with `link:` is prose. Inline links
+// and definitions apply to the whole document.
+function documentRoutes(text) {
+  const routes = [...inlineDocumentLinks(text)];
+  const match = text.match(FRONTMATTER);
+  if (match) {
+    const offset = text.match(/^---\r?\n/u)[0].length;
+    for (const { start, end, destination } of frontmatterLinkValues(match[1]))
+      routes.push({ start: start + offset, end: end + offset, destination });
+  }
+  routes.sort((left, right) => left.start - right.start);
+  // A frontmatter value that is also a Markdown destination counts once.
+  return routes.filter(
+    (route, index) => !index || route.start >= routes[index - 1].end,
+  );
 }
 
 // The kind keeps a link from turning into an image, and the opener check
@@ -539,29 +634,19 @@ export function localizeLinks(
     preservedRoutes.has(routeFromDestination(destination))
       ? destination
       : prefix + destination;
-  const localize = (_match, before, path) => before + localizeDestination(path);
   return maskCode(text, (masked) => {
-    const links = [...inlineDocumentLinks(masked)];
-    return replaceRanges(masked, links, (index) =>
-      localizeDestination(links[index].destination),
-    )
-      .replace(/(^\s*(?:-\s*)?link:\s*["']?)(\/(?!\/)[^\s"']*)/gmu, localize)
-      .replace(/(^\[[^\]\n]+\]:\s*<?)(\/(?!\/)[^\s>]*)/gmu, localize);
+    const routes = documentRoutes(masked);
+    return replaceRanges(masked, routes, (index) =>
+      localizeDestination(routes[index].destination),
+    );
   });
 }
 
 function validateDocumentLinks(text, routes, path) {
   maskCode(text, (masked) => {
-    const links = [
-      ...[...inlineDocumentLinks(masked)].map(({ destination }) => destination),
-      ...[
-        ...masked.matchAll(/^\s*(?:-\s*)?link:\s*["']?(\/(?!\/)[^\s"']*)/gmu),
-        ...masked.matchAll(/^\[[^\]\n]+\]:\s*<?(\/(?!\/)[^\s>]*)/gmu),
-      ].map(([, destination]) => destination),
-    ];
-    for (const link of links) {
-      if (!routes.has(routeFromDestination(link)))
-        throw new Error(`Unknown document route in ${path}: ${link}`);
+    for (const { destination } of documentRoutes(masked)) {
+      if (!routes.has(routeFromDestination(destination)))
+        throw new Error(`Unknown document route in ${path}: ${destination}`);
     }
     return masked;
   });

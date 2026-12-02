@@ -363,3 +363,140 @@ test("angle-enclosed reference destinations are validated as document routes", a
     /Unknown document route in examples\.md: \/missing\?q=1#intro/u,
   );
 });
+
+test("body lines that start with link: are prose, while frontmatter link fields are routes", async (t) => {
+  const { root } = await fixture(t);
+  await writeFile(join(root, "docs/en/guide.md"), "# Guide\n");
+  const source = [
+    "---",
+    "hero:",
+    "  actions:",
+    "    - theme: brand",
+    '      link: "/guide"',
+    "---",
+    "# Examples",
+    "",
+    "link: /not-a-route",
+    "  - link: /also-not-a-route",
+    "[Guide](/guide)",
+    "",
+  ].join("\n");
+  const sourcePath = join(root, "docs/en/examples.md");
+  await writeFile(sourcePath, source);
+
+  await generate(await loadProject(root), async (_locale, input) => input);
+  const targetPath = join(root, "docs/ko/examples.md");
+  assert.equal(
+    await readFile(targetPath, "utf8"),
+    source
+      .replace('link: "/guide"', 'link: "/ko/guide"')
+      .replace("](/guide)", "](/ko/guide)"),
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+
+  // A frontmatter field still needs a known route.
+  await writeFile(sourcePath, source.replace('"/guide"', '"/missing"'));
+  await assert.rejects(
+    loadProject(root),
+    /Unknown document route in examples\.md: \/missing/u,
+  );
+});
+
+test("flow and block YAML frontmatter links are localized and validated", async (t) => {
+  const { root } = await fixture(t);
+  await writeFile(join(root, "docs/en/guide.md"), "# Guide\n");
+  const frontmatter = (hero) =>
+    ["---", "pageType: home", "hero:", ...hero, "---", "# Home", ""].join("\n");
+  const flow = [
+    "  actions:",
+    "    - { theme: brand, text: Start, link: '/guide' }",
+    '    - {"theme": "alt", "link": "/guide?tab=one#start"}',
+    "    - { text: Source, link: /services/perfine/ }",
+    "    - { text: Docs, link: /guide}",
+    "    - { text: Docs, link: https://example.test/guide }",
+    "    - { text: CDN, link: //example.test/guide }",
+    '    - text: "Prose with link: /missing inside a quoted string"',
+    "    - theme: brand",
+    "      link: /guide # trailing comment",
+  ];
+  const source = frontmatter(flow);
+  const sourcePath = join(root, "docs/en/home.md");
+  await writeFile(sourcePath, source);
+
+  await generate(await loadProject(root), async (_locale, input) => input);
+  const localized = await readFile(join(root, "docs/ko/home.md"), "utf8");
+  assert.equal(
+    localized,
+    source
+      .replace("link: '/guide'", "link: '/ko/guide'")
+      .replace('"/guide?tab=one#start"', '"/ko/guide?tab=one#start"')
+      .replace("link: /guide}", "link: /ko/guide}")
+      .replace("link: /guide #", "link: /ko/guide #"),
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+
+  for (const unknown of [
+    "    - { text: Bad, link: '/missing' }",
+    "    - { text: Bad, link: /missing }",
+    '    - {"text": "Bad", "link": "/missing"}',
+    "    - { text: Bad, link: /missing}",
+  ]) {
+    await writeFile(sourcePath, frontmatter([...flow, unknown]));
+    await assert.rejects(
+      loadProject(root),
+      /Unknown document route in home\.md: \/missing/u,
+      unknown,
+    );
+  }
+
+  // The offline check also reports a translation that kept a flow route.
+  await writeFile(sourcePath, source);
+  await writeFile(
+    join(root, "docs/ko/home.md"),
+    frontmatter([...flow, "    - { text: Bad, link: /missing }"]),
+  );
+  assert.match(
+    (await inspect(await loadProject(root))).issues.join("\n"),
+    /Unknown document route in ko\/home\.md: \/missing/u,
+  );
+});
+
+test("angle-enclosed reference definitions localize with their query, fragment and title", async (t) => {
+  const { root } = await fixture(t);
+  await writeFile(join(root, "docs/en/guide.md"), "# Guide\n");
+  const source = [
+    "# Examples",
+    "",
+    '[guide]: </guide?tab=one#start> "Guide title"',
+    "   [indented]: </guide>",
+    "[plain]: /guide?tab=two",
+    "[english]: </services/perfine/?q=1#intro>",
+    "[korean]: </ko/guide>",
+    "[external]: <https://example.test/guide>",
+    "[cdn]: <//example.test/guide>",
+    "",
+    "[guide] [indented] [plain] [english] [korean] [external] [cdn]",
+    "",
+  ].join("\n");
+  const sourcePath = join(root, "docs/en/examples.md");
+  await writeFile(sourcePath, source);
+
+  await generate(await loadProject(root), async (_locale, input) => input);
+  assert.equal(
+    await readFile(join(root, "docs/ko/examples.md"), "utf8"),
+    source
+      .replace("</guide?tab=one#start>", "</ko/guide?tab=one#start>")
+      .replace("</guide>", "</ko/guide>")
+      .replace("/guide?tab=two", "/ko/guide?tab=two"),
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+
+  await writeFile(
+    sourcePath,
+    '# Examples\n\n[bad]: </missing?tab=one#start> "Title"\n\n[bad]\n',
+  );
+  await assert.rejects(
+    loadProject(root),
+    /Unknown document route in examples\.md: \/missing\?tab=one#start/u,
+  );
+});
