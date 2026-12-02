@@ -17,10 +17,16 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/delinoio/mono/internal/atomicfile"
 )
 
 // FileName is the name of the credential file.
 const FileName = "credentials.json"
+
+// replaceRetryTimeout bounds the retries of a replace, read or removal that
+// another program blocks for a short time on Windows.
+const replaceRetryTimeout = 2 * time.Second
 
 // Credentials are the stored Logto tokens. They are secrets: never print or
 // log them.
@@ -204,30 +210,15 @@ func (s Store) write(c *Credentials) error {
 	if err != nil {
 		return fmt.Errorf("credstore: encode: %w", err)
 	}
-	tmp, err := os.CreateTemp(s.Dir, ".credentials-*.tmp")
+	err = atomicfile.WriteFile(s.Path(), b, atomicfile.Options{
+		Perm: 0o600,
+		// Restrict the file before it holds a secret.
+		BeforeWrite:         func(f *os.File) error { return restrictFile(f, f.Name()) },
+		Sync:                true,
+		ReplaceRetryTimeout: replaceRetryTimeout,
+	})
 	if err != nil {
-		return fmt.Errorf("credstore: create file: %w", err)
-	}
-	tmpName := tmp.Name()
-	defer func() { _ = os.Remove(tmpName) }()
-	// Restrict the file before it holds a secret.
-	if err := restrictFile(tmp, tmpName); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(b); err != nil {
-		_ = tmp.Close()
 		return fmt.Errorf("credstore: write: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("credstore: sync: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("credstore: close: %w", err)
-	}
-	if err := replaceFile(tmpName, s.Path()); err != nil {
-		return fmt.Errorf("credstore: replace: %w", err)
 	}
 	return nil
 }
