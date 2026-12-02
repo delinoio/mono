@@ -25,6 +25,44 @@ const contentPages = [
   { route: "ko/guide/introduction", bundleDir: "ko/", lang: "ko" },
 ];
 
+// Expected `llms.txt` preamble and one localized route entry per language. The
+// descriptions come from the language catalogs, not from the English source.
+const llmsTxtExpectations = [
+  {
+    bundle: "llms.txt",
+    description: "Delino documentation",
+    section: "## Guide",
+    entry: "- [Introduction](/guide/introduction.md)",
+  },
+  {
+    bundle: "ko/llms.txt",
+    description: "Delino 문서",
+    section: "## 가이드",
+    entry: "- [소개](/ko/guide/introduction.md)",
+  },
+  {
+    bundle: "ja/llms.txt",
+    description: "Delino のドキュメント",
+    section: "## ガイド",
+    entry: "- [はじめに](/ja/guide/introduction.md)",
+  },
+];
+
+async function checkLlmsTxtLocalization(outDir: string) {
+  for (const { bundle, description, section, entry } of llmsTxtExpectations) {
+    const lines = (await readFile(join(outDir, bundle), "utf8")).split("\n");
+    assert.deepEqual(
+      lines.slice(0, 5),
+      ["# Delino Docs", "", `> ${description}`, "", section],
+      `${bundle} must open with its localized preamble`,
+    );
+    assert.ok(
+      lines.some((line) => line.startsWith(entry)),
+      `${bundle} must list ${entry}`,
+    );
+  }
+}
+
 async function checkMarkdownDiscovery(outDir: string) {
   const notFoundHtml = await readFile(join(outDir, "404.html"), "utf8");
   assert.match(
@@ -86,6 +124,7 @@ describe("production Markdown discovery", () => {
         },
       );
       await checkMarkdownDiscovery(outDir);
+      await checkLlmsTxtLocalization(outDir);
     } finally {
       await rm(outDir, { recursive: true, force: true });
     }
