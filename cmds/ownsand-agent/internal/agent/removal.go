@@ -54,6 +54,13 @@ func (a *Agent) removeDevice(ctx context.Context) (err error) {
 		return err
 	}
 	a.dataPath.Close()
+	// Cancel the running snapshot exports and wait until each of them has
+	// closed and deleted its temporary archive: the channel can stop before
+	// an export worker ends, and the local wipe must not meet an archive
+	// that is still open (Windows cannot delete it). The wait ends with ctx.
+	if err := a.exports.drain(ctx, a.logger); err != nil {
+		return err
+	}
 	if installDone != nil {
 		select {
 		case <-installDone:
