@@ -762,6 +762,14 @@ func openDownloadTargetWith(ctx context.Context, to string, openStaging openStag
 				_ = os.Remove(tmp)
 				return nil, err
 			}
+			// Keep the access restrictions that Windows keeps in the
+			// security descriptor, which the mode bits do not carry. Like
+			// the group, this runs before the CLI writes any content.
+			if err := preserveDownloadAccess(f, path); err != nil {
+				_ = f.Close()
+				_ = os.Remove(tmp)
+				return nil, err
+			}
 			if err := f.Chmod(info.Mode().Perm()); err != nil {
 				_ = f.Close()
 				_ = os.Remove(tmp)
