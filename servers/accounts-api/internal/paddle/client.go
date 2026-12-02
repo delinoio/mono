@@ -215,7 +215,9 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 		return fmt.Errorf("paddle request %s %s: %w", method, redactPath(path), err)
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	// Read one byte past the cap so that an oversized body is detected
+	// instead of silently truncated.
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
 		if resp.StatusCode < 200 || resp.StatusCode > 299 {
 			// The status line already decides the outcome (for example a 429
@@ -227,9 +229,19 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 		return fmt.Errorf("read paddle response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		// The status stays the outcome; an oversized error body is cut to the
+		// cap and only decoded on a best-effort basis.
+		if len(raw) > maxResponseBytes {
+			raw = raw[:maxResponseBytes]
+		}
 		var env errorEnvelope
 		_ = json.Unmarshal(raw, &env)
 		return &APIError{Status: resp.StatusCode, Type: env.Error.Type, Code: env.Error.Code, RequestID: env.Meta.RequestID}
+	}
+	// A successful response that exceeds the cap is rejected even when its
+	// prefix decodes: the decoded entity may not be the whole answer.
+	if len(raw) > maxResponseBytes {
+		return errors.New("paddle response too large")
 	}
 	if out == nil {
 		return nil
