@@ -173,27 +173,62 @@ export function billingReasonOf(error: unknown): BillingReason | undefined {
  * rejected the call. Returns the function that stops watching.
  */
 export function watchBillingErrors(queryClient: QueryClient): () => void {
-  const refresh = (error: unknown) => {
+  const statusKey = createConnectQueryKey({
+    schema: BillingService.method.getBillingStatus,
+    cardinality: undefined,
+  });
+  const refresh = (error: unknown, organizationId: string | undefined) => {
     if (billingReasonOf(error) === undefined) return;
-    void queryClient.invalidateQueries({
-      queryKey: createConnectQueryKey({
-        schema: BillingService.method.getBillingStatus,
-        cardinality: undefined,
-      }),
-    });
+    // A status read that is still in flight and has no cached data would be
+    // reused by the invalidation below, so a response that the server
+    // computed before the rejection could hide the blocked banner. Cancel it
+    // so invalidation starts a fresh read. A cached status keeps its data and
+    // is refetched by the invalidation alone. Scope the cancellation to the
+    // failing request's organization when it is known.
+    void queryClient
+      .cancelQueries({
+        queryKey: statusKey,
+        exact: false,
+        fetchStatus: "fetching",
+        predicate: (query) =>
+          query.state.data === undefined &&
+          (organizationId === undefined ||
+            statusKeyOrganization(query.queryKey) === organizationId),
+      })
+      .finally(() => {
+        void queryClient.invalidateQueries({ queryKey: statusKey });
+      });
   };
   const stopQueries = queryClient.getQueryCache().subscribe((event) => {
     if (event.type === "updated" && event.action.type === "error") {
-      refresh(event.action.error);
+      refresh(event.action.error, organizationIdOf(event.query.queryKey));
     }
   });
   const stopMutations = queryClient.getMutationCache().subscribe((event) => {
     if (event.type === "updated" && event.action.type === "error") {
-      refresh(event.action.error);
+      refresh(
+        event.action.error,
+        organizationIdOf(event.mutation.state.variables),
+      );
     }
   });
   return () => {
     stopQueries();
     stopMutations();
   };
+}
+
+/** The organization id of a request message or a Connect query key. */
+function organizationIdOf(source: unknown): string | undefined {
+  if (Array.isArray(source)) return statusKeyOrganization(source);
+  if (typeof source !== "object" || source === null) return undefined;
+  const value = (source as { organizationId?: unknown }).organizationId;
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+/** The organization id in the input of a Connect query key. */
+function statusKeyOrganization(key: readonly unknown[]): string | undefined {
+  const part = key[1];
+  if (typeof part !== "object" || part === null) return undefined;
+  return organizationIdOf((part as { input?: unknown }).input);
 }
