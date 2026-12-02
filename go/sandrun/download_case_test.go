@@ -835,11 +835,13 @@ func TestReplacePathSerializesAliasedSpellings(t *testing.T) {
 			dest := filepath.Join(parent, first)
 			aliasDest := filepath.Join(parent, second)
 			otherDest := filepath.Join(otherParent, second)
+			unrelatedDest := filepath.Join(parent, "unrelated.txt")
 			stagedFirst := filepath.Join(parent, "staged-first")
 			stagedAlias := filepath.Join(parent, "staged-alias")
 			stagedOther := filepath.Join(otherParent, "staged-other")
+			stagedUnrelated := filepath.Join(parent, "staged-unrelated")
 			for path, value := range map[string]string{
-				dest: "old", stagedFirst: "first", stagedAlias: "alias", stagedOther: "other",
+				dest: "old", stagedFirst: "first", stagedAlias: "alias", stagedOther: "other", stagedUnrelated: "unrelated",
 			} {
 				if err := os.WriteFile(path, []byte(value), 0o644); err != nil {
 					t.Fatal(err)
@@ -852,6 +854,7 @@ func TestReplacePathSerializesAliasedSpellings(t *testing.T) {
 				firstDone := make(chan error, 1)
 				aliasDone := make(chan error, 1)
 				otherDone := make(chan error, 1)
+				unrelatedDone := make(chan error, 1)
 				canceledDone := make(chan error, 1)
 				publishErr := errors.New("publication failed")
 				go func() {
@@ -878,6 +881,10 @@ func TestReplacePathSerializesAliasedSpellings(t *testing.T) {
 					_, err := replacePath(t.Context(), stagedOther, otherDest, os.Rename)
 					otherDone <- err
 				}()
+				go func() {
+					_, err := replacePath(t.Context(), stagedUnrelated, unrelatedDest, os.Rename)
+					unrelatedDone <- err
+				}()
 				waitCtx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				go func() {
@@ -896,6 +903,9 @@ func TestReplacePathSerializesAliasedSpellings(t *testing.T) {
 				}
 				if len(otherDone) == 0 {
 					t.Error("a separate parent directory waited for the first writer")
+				}
+				if len(unrelatedDone) == 0 {
+					t.Error("a name that is not an alias waited for the first writer")
 				}
 				cancel()
 				synctest.Wait()

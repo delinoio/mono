@@ -296,7 +296,8 @@ var probeDistinctNames = namesProvablyDistinct
 // namesProvablyDistinct creates a probe file inside dir and reports whether
 // its case-changed and Unicode-renormalized spellings address no entry. Any
 // probe failure, such as a read-only directory, returns false, which keeps
-// the lock conservative: all destinations of one parent then serialize.
+// the lock conservative: names then match after case folding and
+// canonical decomposition.
 func namesProvablyDistinct(dir string) bool {
 	probe, err := os.MkdirTemp(dir, ".sandrun-probe-*")
 	if err != nil {
@@ -335,9 +336,11 @@ func lockDownloadDestination(ctx context.Context, dest string) (func(), error) {
 			// can be absent during replacement, or itself be a symlink, so
 			// entries are matched by name. A case-insensitive or normalizing
 			// volume can address one entry by different spellings. Unless both
-			// probes proved that names stay distinct, serialize on the parent.
+			// probes proved that names stay distinct, names that match after
+			// case folding and canonical decomposition share one entry.
 			sameEntry := active.name == publication.name ||
-				!(active.distinctNames && publication.distinctNames)
+				!(active.distinctNames && publication.distinctNames) &&
+					foldNormalizedCase(active.name) == foldNormalizedCase(publication.name)
 			if sameEntry && os.SameFile(active.parent, publication.parent) {
 				wait = active.done
 				break
