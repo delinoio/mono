@@ -46,6 +46,16 @@ type VMExit struct {
 // VM exit and more than once. Done does not close because of Release.
 func (e *VMExit) Release() { e.watcher.release() }
 
+// StopForCleanup confirms that machine, the VM that e watches, reached a
+// terminal state within StopTimeout, and then releases e. It returns primary
+// when termination is confirmed, including when the VM never started or is
+// already stopped. Otherwise it joins primary with the stop failure and
+// ErrVMMayRun and keeps e, so the caller must keep the files of the VM. Call it
+// on the failure path instead of Release.
+func (e *VMExit) StopForCleanup(primary error, machine *vz.VirtualMachine) error {
+	return stopWatchedForCleanup(primary, e.watcher, vzMachine{machine}, StopTimeout)
+}
+
 // Done returns a channel that closes when the VM stops or fails.
 func (e *VMExit) Done() <-chan struct{} { return e.done }
 

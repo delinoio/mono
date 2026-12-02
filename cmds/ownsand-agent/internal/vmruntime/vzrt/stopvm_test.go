@@ -416,3 +416,86 @@ func TestStopForCleanupSharesDeadlineBetweenRequestAndTerminalWait(t *testing.T)
 		}
 	})
 }
+
+// startErrorCleanup mirrors the first-boot failure path of the image build: a
+// failed Start returns primary, and the cleanup that firstBoot registered
+// before Start confirms the stop and releases the exit watcher.
+type startErrorCleanup struct {
+	primary error
+	w       *machineWatcher
+}
+
+func newStartErrorCleanup(t *testing.T) *startErrorCleanup {
+	t.Helper()
+	w := watchMachine(make(chan watchTestState), watchTestTerminal)
+	t.Cleanup(w.cancel)
+	return &startErrorCleanup{primary: errors.New("the framework rejected the start"), w: w}
+}
+
+func (c *startErrorCleanup) released() bool {
+	select {
+	case <-c.w.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func TestStopWatchedForCleanupAfterStartErrorOfAStoppedVM(t *testing.T) {
+	c := newStartErrorCleanup(t)
+	// A VM whose Start failed is already stopped: the state read confirms it
+	// and no stop request is needed.
+	m := &fakeMachine{terminal: true, canStop: false}
+	err := stopWatchedForCleanup(c.primary, c.w, m, testStopTimeout)
+	if err != c.primary {
+		t.Fatalf("error = %v, want the original start error unchanged", err)
+	}
+	if errors.Is(err, ErrVMMayRun) {
+		t.Fatal("a confirmed stop must not report ErrVMMayRun")
+	}
+	if m.stops != 0 {
+		t.Fatalf("Stop called %d times for a stopped VM", m.stops)
+	}
+	if !c.released() {
+		t.Fatal("the exit watcher was not released after the confirmed stop")
+	}
+}
+
+func TestStopWatchedForCleanupAfterStartErrorStopsARunningVM(t *testing.T) {
+	c := newStartErrorCleanup(t)
+	m := &fakeMachine{canStop: true, stopEnds: true}
+	if err := stopWatchedForCleanup(c.primary, c.w, m, testStopTimeout); err != c.primary {
+		t.Fatalf("error = %v, want the original start error unchanged", err)
+	}
+	if m.stops != 1 {
+		t.Fatalf("Stop called %d times, want 1", m.stops)
+	}
+	if !c.released() {
+		t.Fatal("the exit watcher was not released after the confirmed stop")
+	}
+}
+
+func TestStopWatchedForCleanupAfterStartErrorKeepsAnUnconfirmedVM(t *testing.T) {
+	rejected := errors.New("framework rejected the stop")
+	for _, tc := range []struct {
+		name    string
+		machine *fakeMachine
+		want    error
+	}{
+		{name: "stop timeout", machine: &fakeMachine{canStop: true}, want: errStopTimeout},
+		{name: "rejected stop", machine: &fakeMachine{canStop: true, stopErr: rejected}, want: rejected},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newStartErrorCleanup(t)
+			err := stopWatchedForCleanup(c.primary, c.w, tc.machine, testStopTimeout)
+			for _, want := range []error{c.primary, ErrVMMayRun, tc.want} {
+				if !errors.Is(err, want) {
+					t.Fatalf("error = %v, want it to wrap %v", err, want)
+				}
+			}
+			if c.released() {
+				t.Fatal("the exit watcher was released although the VM may still run")
+			}
+		})
+	}
+}

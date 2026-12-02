@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -16,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime/vzrt"
 )
 
 const emptyDiskInventory = "<plist><dict><key>images</key><array/></dict></plist>"
@@ -238,4 +241,25 @@ func macOSTestSymlink(t *testing.T, target string) string {
 		t.Fatal(err)
 	}
 	return alias
+}
+
+// TestMacOSFailedBuildKeepsStagingWhenTheFirstBootVMMayRun covers the error
+// that a failed first boot returns when its bounded stop is unconfirmed: the
+// error joins the original start failure with vzrt.ErrVMMayRun, and staging,
+// which the VM may still use, stays.
+func TestMacOSFailedBuildKeepsStagingWhenTheFirstBootVMMayRun(t *testing.T) {
+	build := t.TempDir()
+	startErr := errors.New("imagebuild: start the first boot: framework failure")
+	buildErr := errors.Join(startErr, fmt.Errorf("%w: stop timeout", vzrt.ErrVMMayRun))
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	err := cleanupFailedMacOSBuild(nil, func() ([]string, error) {
+		t.Fatal("cleanup inspected host state although the VM may still run")
+		return nil, nil
+	}, build, logger, buildErr)
+	if !errors.Is(err, startErr) || !errors.Is(err, vzrt.ErrVMMayRun) {
+		t.Fatalf("error = %v, want the start failure and ErrVMMayRun", err)
+	}
+	if _, err := os.Stat(build); err != nil {
+		t.Fatalf("staging stat error = %v, want the directory retained", err)
+	}
 }

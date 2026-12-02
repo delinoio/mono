@@ -135,6 +135,16 @@ func stopForCleanup(primary error, m stoppableMachine, exited <-chan struct{}, t
 	return primary
 }
 
+// stopWatchedForCleanup is stopForCleanup for a VM that w watches. It releases
+// w only after it confirms a terminal state, so an unconfirmed stop keeps the
+// watcher that still observes the VM that may run.
+func stopWatchedForCleanup(primary error, w *machineWatcher, m stoppableMachine, timeout time.Duration) error {
+	if err := w.stop(m, timeout); err != nil {
+		return errors.Join(primary, fmt.Errorf("%w: %w", ErrVMMayRun, err))
+	}
+	return primary
+}
+
 // releaseAfterStop ends the tracked VM v of id. It calls stop first and
 // returns its error without any other change while the VM may still run:
 // v stays in tracked, so a retry of the same operation finds the handle. Only
