@@ -393,6 +393,14 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 			return usageErr("%v", err)
 		}
 		if ctx.Err() != nil {
+			if jsonMode {
+				// Write the held-back bytes of an incomplete character as
+				// replacement text, as at the end of any other output, so that
+				// an interrupt does not drop output already received.
+				if werr := jw.flushAll(); werr != nil {
+					return werr
+				}
+			}
 			return &exitError{code: ExitInterrupted, msg: "interrupted; the command keeps running in the sandbox"}
 		}
 		var lw *localWriteError
