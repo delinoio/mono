@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -197,7 +198,7 @@ func TestWindowsStagingProtectsISO(t *testing.T) {
 				return
 			}
 			if err == nil || !strings.Contains(err.Error(), "--iso path") || !strings.Contains(err.Error(), "uses staging") ||
-				!strings.Contains(err.Error(), iso) {
+				!strings.Contains(err.Error(), strconv.Quote(iso)) {
 				t.Fatalf("protectWindowsStagingInputs(%q) = %v, want the --iso uses-staging error", iso, err)
 			}
 			for file, expected := range map[string]string{inside: contents, backup: contents, iso: contents, marker: stale} {
