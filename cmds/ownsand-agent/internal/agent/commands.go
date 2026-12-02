@@ -263,6 +263,17 @@ func (a *Agent) beginTransfer() (func(), error) {
 }
 
 func (a *Agent) exportSnapshot(ctx context.Context, cmd *ownsandv1.ExportSnapshotCommand) (*ownsandv1.ExportSnapshotResult, error) {
+	// Register with the device-removal fence before any snapshot acquisition
+	// or temporary archive. The device removal cancels the registered exports
+	// and waits for them to end before it wipes the local data, and it
+	// refuses new ones. The registration ends last, after the archive was
+	// closed and deleted.
+	ctx, endRemovalFence, err := a.exports.begin(ctx)
+	if err != nil {
+		a.logger.Warn("snapshot export refused", "snapshot_id", cmd.GetSnapshotId(), "error", err)
+		return nil, err
+	}
+	defer endRemovalFence()
 	dir, release, ok := a.Sandboxes.AcquireSnapshot(cmd.GetSnapshotId())
 	if !ok {
 		return nil, &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, Message: "snapshot is not ready on this device"}

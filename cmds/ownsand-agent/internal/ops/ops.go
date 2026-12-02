@@ -172,6 +172,13 @@ type Dispatcher struct {
 	writes map[string]*fileOp
 	// ended remembers ended or expired operation IDs for 30 minutes.
 	ended map[string]time.Time
+	// persistFenced is set by FenceForRemoval: persistLocked then writes
+	// nothing. It is guarded by mu, so a save that already started finishes
+	// before the fence returns.
+	persistFenced bool
+	// persistHook, when set by a test, runs in persistLocked after the fence
+	// check and before the records are written.
+	persistHook func()
 }
 
 // Options configure a Dispatcher.
@@ -233,9 +240,49 @@ func New(sb Sandboxes, st *store.Store, opts Options) (*Dispatcher, error) {
 	return d, d.persistLocked()
 }
 
+// errPersistFenced is the error of persistLocked while the device removal
+// fences the exec store (see FenceForRemoval).
+var errPersistFenced = errors.New("ops: exec records are fenced for the device removal")
+
+// FenceForRemoval stops every write of the exec records: it waits for a save
+// that is in flight (saves run under d.mu), and every later save does
+// nothing. The device removal calls it before it wipes the state directory,
+// because the retention sweep keeps running during the removal and would
+// otherwise re-create execs.json after the wipe. A new exec is refused while
+// the fence is set, because its record must be on disk before the exec runs.
+// ResumeAfterFailedRemoval lifts the fence.
+func (d *Dispatcher) FenceForRemoval() {
+	d.mu.Lock()
+	d.persistFenced = true
+	d.mu.Unlock()
+}
+
+// ResumeAfterFailedRemoval lifts the fence of FenceForRemoval after a
+// removal attempt that failed and left the agent enrolled. It saves the
+// changes that the fenced sweeps made in memory, so that the records on disk
+// do not stay behind until the next change.
+func (d *Dispatcher) ResumeAfterFailedRemoval() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.persistFenced {
+		return
+	}
+	d.persistFenced = false
+	if err := d.persistLocked(); err != nil {
+		d.logger.Warn("persist exec records after a failed removal failed", "error", err)
+	}
+}
+
 // persistLocked writes the exec records. The caller holds d.mu or has
-// exclusive access.
+// exclusive access. It returns errPersistFenced and writes nothing while the
+// device removal fences the exec store.
 func (d *Dispatcher) persistLocked() error {
+	if d.persistFenced {
+		return errPersistFenced
+	}
+	if d.persistHook != nil {
+		d.persistHook()
+	}
 	records := make([]persistedExec, 0, len(d.execs)+len(d.lost))
 	for id, e := range d.execs {
 		records = append(records, persistedExec{ExecID: id, SandboxID: e.sandboxID, Digest: e.digest, IDTime: e.idTime})
@@ -338,7 +385,10 @@ func (d *Dispatcher) Sweep() {
 		}
 	}
 	if changed {
-		if err := d.persistLocked(); err != nil {
+		// A fenced save is not a failure: the device removal deletes the
+		// records, and a failed removal saves them again when it lifts the
+		// fence.
+		if err := d.persistLocked(); err != nil && !errors.Is(err, errPersistFenced) {
 			d.logger.Warn("persist exec records failed", "error", err)
 		}
 	}
