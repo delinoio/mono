@@ -7073,6 +7073,68 @@ describe("work", () => {
     expect(requestIds(updatedTable)).toEqual([...active, MOCK_IDS.endedJob]);
   });
 
+  test("reflects the selected state in Show ended requests", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/requests`);
+    await screen.findByRole("table", { name: "Requests" });
+    const showEnded = () =>
+      screen.getByRole<HTMLInputElement>("checkbox", {
+        name: "Show ended requests",
+      });
+    const requestIds = async () =>
+      within(await screen.findByRole("table", { name: "Requests" }))
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => row.querySelector("code")?.title);
+    const chooseState = async (name: string) => {
+      await click(screen.getByRole("combobox", { name: "State" }));
+      await click(await screen.findByRole("option", { name }));
+    };
+    const expectHistory = (checked: boolean, disabled: boolean) =>
+      waitFor(() => {
+        expect(showEnded().getAttribute("aria-checked")).toBe(String(checked));
+        expect(
+          showEnded().disabled || showEnded().ariaDisabled === "true",
+        ).toBe(disabled);
+      });
+
+    expect(showEnded().getAttribute("aria-checked")).toBe("false");
+
+    // An ended state is checked and disabled; All states restores the
+    // unchecked preference.
+    await chooseState("Ended");
+    await expectHistory(true, true);
+    await waitFor(async () =>
+      expect(await requestIds()).toEqual([MOCK_IDS.endedJob]),
+    );
+    await chooseState("All states");
+    await expectHistory(false, false);
+    await waitFor(async () =>
+      expect(await requestIds()).not.toContain(MOCK_IDS.endedJob),
+    );
+
+    // An active state is unchecked and disabled; All states restores the
+    // checked preference.
+    await click(showEnded());
+    await expectHistory(true, false);
+    await chooseState("Running");
+    await expectHistory(false, true);
+    await waitFor(async () =>
+      expect(await requestIds()).toEqual([MOCK_IDS.runningJob]),
+    );
+    await chooseState("All states");
+    await expectHistory(true, false);
+    await waitFor(async () =>
+      expect(await requestIds()).toEqual(
+        expect.arrayContaining([MOCK_IDS.runningJob, MOCK_IDS.endedJob]),
+      ),
+    );
+
+    // A terminal state without rows still shows the checked, disabled box.
+    await chooseState("Failed");
+    await expectHistory(true, true);
+    expect(await screen.findByText("No requests match")).toBeTruthy();
+  });
+
   test("pages active requests before ended requests in descending end time", async () => {
     const client = createClient(WorkService, createMockTransport());
     const organizationId = MOCK_IDS.acme;
