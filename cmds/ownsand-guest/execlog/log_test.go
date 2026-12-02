@@ -195,10 +195,30 @@ func TestCursorWaitsAndKeepalive(t *testing.T) {
 func TestApplyDeduplicatesAndFillsGaps(t *testing.T) {
 	l := New("e", 64)
 	now := time.Now()
+	l.Start(now)
 	l.Apply(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Offset: 0, Data: []byte("abc")}}}, now)
 	l.Apply(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Offset: 1, Data: []byte("bcd")}}}, now)
 	if so, _ := l.Offsets(); so != 4 {
 		t.Fatalf("stdout end %d", so)
+	}
+	// The overlapping chunk adds only its unseen byte, so the replay from
+	// offset 0 reconstructs the stream without repeated or lost bytes.
+	var replay []byte
+	c := l.Cursor(0, 0)
+	for {
+		ev, _ := c.TryNext()
+		if ev == nil {
+			break
+		}
+		if out := ev.GetStdout(); out != nil {
+			if int64(len(replay)) != out.GetOffset() {
+				t.Fatalf("stdout offset %d after %d bytes", out.GetOffset(), len(replay))
+			}
+			replay = append(replay, out.GetData()...)
+		}
+	}
+	if string(replay) != "abcd" {
+		t.Fatalf("replay before gap %q", replay)
 	}
 	l.Apply(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Offset: 10, Data: []byte("x")}}}, now)
 	if so, _ := l.Offsets(); so != 11 {
@@ -208,6 +228,10 @@ func TestApplyDeduplicatesAndFillsGaps(t *testing.T) {
 	evs := collect(t, l.Cursor(0, 0))
 	if evs[0].GetStarted() == nil || evs[1].GetOutputTruncated().GetStdoutOffset() != 10 {
 		t.Fatalf("events %v", evs)
+	}
+	// After the gap the replay starts at the gap offset with the new byte.
+	if out := evs[2].GetStdout(); out == nil || out.GetOffset() != 10 || string(out.GetData()) != "x" {
+		t.Fatalf("replay after gap %v", evs)
 	}
 	if !IsFinal(evs[len(evs)-1]) || l.Final() == nil {
 		t.Fatal("missing final")
