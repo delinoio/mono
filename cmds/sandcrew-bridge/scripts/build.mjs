@@ -66,12 +66,18 @@ export function parseArgs(argv, env) {
   for (let i = 0; i < argv.length; i += 2) {
     const name = argv[i];
     const value = argv[i + 1];
-    if (
-      !["--out", "--version", "--commit"].includes(name) ||
-      value === undefined ||
-      (name === "--out" && value === "")
-    ) {
+    if (!["--out", "--version", "--commit"].includes(name)) {
       throw new Error(`build: unknown or incomplete argument ${name}`);
+    }
+    // A value that is absent or starts with "--" is the next option, so the
+    // option before it has no value. An explicit empty --out or --version is
+    // rejected too; an empty --commit stays valid and falls back to HEAD.
+    if (
+      value === undefined ||
+      value.startsWith("--") ||
+      (name !== "--commit" && value === "")
+    ) {
+      throw new Error(`build: missing value for ${name}`);
     }
     if (name === "--out") {
       options.out = resolve(value);
