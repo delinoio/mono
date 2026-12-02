@@ -66,12 +66,12 @@ export function App() {
 }
 
 function LanguageSelect() {
-  const { lang, locales, setLanguage, t } = useI18n();
+  const { lang, locales, pendingLanguage, setLanguage, t } = useI18n();
   return (
     <label className="language">
       <span>{t("app.language")}</span>
       <select
-        value={lang}
+        value={pendingLanguage ?? lang}
         onChange={(event) => {
           setLanguage(event.target.value).catch((error: unknown) => {
             console.error("language selection failed", error);
