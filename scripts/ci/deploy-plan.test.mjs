@@ -24,6 +24,7 @@ import {
   plan,
   readWorkspacePackages,
 } from "./deploy-plan.mjs";
+import { taskPackageDirs } from "./workspace-packages.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -91,6 +92,35 @@ test("releases without a deploy field are versioned but not deployed", () => {
   assert.deepEqual(result.releases, [{ name: "ui", version: "0.0.1" }]);
   assert.deepEqual(result.servers, []);
   assert.deepEqual(result.staticSites, []);
+});
+
+const taskWorkspace = [
+  ...workspace,
+  pkg("cmds/sandcrew-bridge", { name: "sandcrew-bridge", private: true }),
+];
+
+test("a release of a task package fails, alone or beside other releases", () => {
+  for (const releases of [
+    [["sandcrew-bridge", "0.0.1"]],
+    [
+      ["ui", "0.0.1"],
+      ["sandcrew-bridge", "0.0.1"],
+    ],
+  ]) {
+    assert.throws(
+      () => plan(status(...releases), taskWorkspace),
+      (error) =>
+        error instanceof DeployPlanError &&
+        /sandcrew-bridge is a task package, which is not released standalone/.test(
+          error.message,
+        ),
+    );
+  }
+});
+
+test("a release of an ordinary package still plans beside a task package", () => {
+  const result = plan(status(["ui", "0.0.1"]), taskWorkspace);
+  assert.deepEqual(result.releases, [{ name: "ui", version: "0.0.1" }]);
 });
 
 // Shape of `changeset status --output` for a `ui: patch` changeset when `web`
@@ -1497,7 +1527,10 @@ test("a deploy.needs cycle fails even when no release selects it", () => {
 
 test("repository deployables use the documented targets", () => {
   const packages = readWorkspacePackages(root);
-  const all = packages.map((p) => [p.manifest.name, "1.0.0"]);
+  // A task package is never released, so the planner rejects it.
+  const all = packages
+    .filter((p) => !taskPackageDirs.includes(p.dir))
+    .map((p) => [p.manifest.name, "1.0.0"]);
   const result = plan(status(...all), packages);
   assert.deepEqual(
     result.servers.map((d) => [
