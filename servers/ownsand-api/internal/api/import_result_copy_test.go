@@ -188,7 +188,7 @@ func TestImportResultWaitsForInFlightSnapshotDeletion(t *testing.T) {
 	// A deletion that has removed the row but not committed yet.
 	tx := holdFixtureLock(t, env.DB.Pool, "DELETE FROM snapshots WHERE snapshot_id = $1", snapID)
 	sendImportResult(agentB, cmdID)
-	waitForBlockedFixtureQuery(t, env, "SELECT 1 FROM snapshots WHERE snapshot_id = $1 FOR SHARE", tx.Conn().PgConn().PID())
+	waitForBlockedFixtureQuery(t, env, "SELECT 1, COALESCE(macos_hardware_model, ''::bytea) FROM snapshots WHERE snapshot_id = $1 FOR SHARE", tx.Conn().PgConn().PID())
 	if n := deleteSnapshotCommands(agentB, snapID); n != 0 {
 		t.Fatalf("the result was applied while the deletion was uncommitted: %d delete commands", n)
 	}

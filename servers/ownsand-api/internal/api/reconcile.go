@@ -3,6 +3,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -547,6 +548,26 @@ func (s *Service) mergeBuiltImagesTx(ctx context.Context, tx pgx.Tx, deviceID st
 		return nil
 	}
 	caps.BuiltBaseImages = images
+	out, err := proto.Marshal(caps)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, "UPDATE devices SET capabilities = $2 WHERE device_id = $1", deviceID, out)
+	return err
+}
+
+// mergeMacOSModelTx adds one macOS hardware model to the device capabilities
+// that the caller read under the device row lock (raw). A model that the
+// capabilities already list changes nothing.
+func (s *Service) mergeMacOSModelTx(ctx context.Context, tx pgx.Tx, deviceID string, raw, model []byte) error {
+	caps := &ownsandv1.DeviceCapabilities{}
+	if err := proto.Unmarshal(raw, caps); err != nil {
+		return err
+	}
+	if slices.ContainsFunc(caps.GetMacosHardwareModels(), func(m []byte) bool { return bytes.Equal(m, model) }) {
+		return nil
+	}
+	caps.MacosHardwareModels = append(caps.MacosHardwareModels, slices.Clone(model))
 	out, err := proto.Marshal(caps)
 	if err != nil {
 		return err
