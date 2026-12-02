@@ -61,6 +61,65 @@ func TestRunConfigErrorUsesRunStateDirFlagGrammar(t *testing.T) {
 	}
 }
 
+// TestRunUsageErrorUsesConfigErrorHandler checks that an invalid `run` command
+// line with a valid environment goes through the handler, with a diagnostic
+// that holds no argument value, and that other commands and the interactive
+// output do not change.
+func TestRunUsageErrorUsesConfigErrorHandler(t *testing.T) {
+	clearAgentEnv(t)
+	t.Setenv(config.EnvStateDir, "Fallback State")
+	for _, tc := range []struct {
+		name       string
+		args       []string
+		wantDir    string
+		wantDiag   string
+		wantOutput string
+	}{
+		{"missing value", []string{"run", "--state-dir"}, "", "invalid run arguments: flag needs an argument: -state-dir", "flag needs an argument: -state-dir"},
+		{"unknown flag", []string{"run", "--secret-token-value"}, "", "invalid run arguments: unknown flag", "flag provided but not defined: -secret-token-value"},
+		{"invalid flag value", []string{"run", "--disk-gib=secret"}, "", "invalid run arguments: invalid flag value", "invalid value"},
+		{"launcher", []string{"service", "launch", "run", "--state-dir=Agent State", "--unknown"}, "", "invalid run arguments: unknown flag", "flag provided but not defined: -unknown"},
+		{"service manager", []string{"run", "--state-dir=Agent State", "--service-manager=secret-manager"}, "Agent State", "invalid run arguments: unknown service manager", `unknown service manager "secret-manager"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stderr bytes.Buffer
+			var reported error
+			var reportedDir string
+			report := func(err error, dir string, w io.Writer) int {
+				reported, reportedDir = err, dir
+				printConfigError(w, err)
+				return exitUsage
+			}
+			code := runWithConfigErrorHandler(tc.args, nil, io.Discard, &stderr, report)
+			if code != exitUsage || reported == nil || reportedDir != tc.wantDir {
+				t.Fatalf("run = %d, reported %v in %q, want %d in %q", code, reported, reportedDir, exitUsage, tc.wantDir)
+			}
+			if got := redactedConfigError(reported); got != tc.wantDiag {
+				t.Errorf("diagnostic = %q, want %q", got, tc.wantDiag)
+			}
+			// The interactive output is the text that the flag package prints, once.
+			if strings.Count(stderr.String(), tc.wantOutput) != 1 {
+				t.Errorf("stderr = %q, want %q once", stderr.String(), tc.wantOutput)
+			}
+		})
+	}
+	t.Run("invalid environment wins", func(t *testing.T) {
+		t.Setenv(config.EnvLogLevel, "fixture-invalid-level")
+		var reported error
+		report := func(err error, _ string, _ io.Writer) int { reported = err; return exitUsage }
+		if code := runWithConfigErrorHandler([]string{"run", "--unknown"}, nil, io.Discard, io.Discard, report); code != exitUsage || !strings.Contains(redactedConfigError(reported), config.EnvLogLevel) {
+			t.Fatalf("run = %d, reported %v", code, reported)
+		}
+	})
+	t.Run("other commands", func(t *testing.T) {
+		var stderr bytes.Buffer
+		report := func(error, string, io.Writer) int { t.Error("handler called"); return exitUsage }
+		if code := runWithConfigErrorHandler([]string{"status", "--unknown"}, nil, io.Discard, &stderr, report); code != exitUsage || strings.Count(stderr.String(), "flag provided but not defined: -unknown") != 1 {
+			t.Fatalf("status = %d, stderr = %q", code, stderr.String())
+		}
+	})
+}
+
 func TestCLIEnrollStatusReset(t *testing.T) {
 	// Inherited OWNSAND_AGENT_* variables of the caller must not reach run.
 	clearAgentEnv(t)
