@@ -477,6 +477,27 @@ func (a *Adapter) WarmPools(ctx context.Context, orgID string) ([]string, error)
 	return out, rows.Err()
 }
 
+// LockWarmPool share-locks the ACTIVE installation of a pool in the warm
+// reservation transaction. Unlink and suspension lock the row exclusively
+// and retire the idle runners in their own transaction, so a reservation
+// that this lock admits commits before that clean-up and is retired by it.
+// The lock follows the order of a workflow_job delivery: organization, then
+// installation, then profile.
+func (a *Adapter) LockWarmPool(ctx context.Context, tx pgx.Tx, orgID, pool string) (bool, error) {
+	id, err := strconv.ParseInt(pool, 10, 64)
+	if err != nil {
+		return false, nil
+	}
+	var locked int64
+	err = tx.QueryRow(ctx, `SELECT github_installation_id FROM github_installations
+		WHERE organization_id = $1 AND github_installation_id = $2 AND state = $3 FOR SHARE`,
+		orgID, id, int16(sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_ACTIVE)).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // ReclaimWarm deletes a warm runner of a pool for the capacity of a request
 // of another profile (WARM_RECLAIMED). Like a surplus runner, it first
 // loses its GitHub registration, and a runner whose removal GitHub refuses
