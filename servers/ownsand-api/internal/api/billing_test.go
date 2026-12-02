@@ -1695,12 +1695,13 @@ func (f *linkAttemptFixture) holdPendingUnlinkOfNewOwner(t *testing.T) (*account
 // because no call was made, and a prompt retry links.
 func TestBillingLinkExpiredBeforeDispatchStartsNoCall(t *testing.T) {
 	t.Parallel()
-	f := newLinkAttemptFixture(t, "uma")
+	f, advanceAfterInsert := newLinkAttemptFixtureAdvancingAfterInsert(t, "uma")
 	gate, done := f.holdPendingUnlinkOfNewOwner(t)
 	linkCalls := f.fake.Calls(accountstest.MethodLinkOrganization)
-	// The pending unlink in the first transaction takes a minute; the
-	// recorded deadline was computed from the time before it.
-	f.env.Clock.Advance(time.Minute)
+	// The attempt is recorded after the pending unlink, but the rest of the
+	// first transaction takes a minute: the recorded deadline is then older
+	// than the call window when the call would start.
+	advanceAfterInsert(time.Minute)
 	gate.Release()
 	if err := gate.WaitForResult(t, done); testenv.Code(err) != connect.CodeUnavailable {
 		t.Fatalf("link after a delayed first transaction: %v, want unavailable", err)
@@ -1730,12 +1731,15 @@ func TestBillingLinkExpiredBeforeDispatchStartsNoCall(t *testing.T) {
 // window, and cleanup waits for the persisted deadline to protect the late link.
 func TestBillingLinkBoundsCallToRemainingWindow(t *testing.T) {
 	t.Parallel()
-	f := newLinkAttemptFixture(t, "vera")
+	f, advanceAfterInsert := newLinkAttemptFixtureAdvancingAfterInsert(t, "vera")
 	ctx := t.Context()
 	gate, done := f.holdPendingUnlinkOfNewOwner(t)
+	// The attempt deadline starts when the pending unlink has finished, so
+	// the clock does not move before the attempt row is written.
 	start := f.env.Clock.Now()
-	// Only one second of the 15-second dispatch window remains.
-	f.env.Clock.Advance(billing.LinkCallTimeout - time.Second)
+	// Only one second of the 15-second dispatch window remains when the
+	// attempt row has been written.
+	advanceAfterInsert(billing.LinkCallTimeout - time.Second)
 	linkGate := f.fake.Hold(accountstest.MethodLinkOrganization)
 	t.Cleanup(linkGate.Release)
 	gate.Release()

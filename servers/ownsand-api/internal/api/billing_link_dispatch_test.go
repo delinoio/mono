@@ -19,6 +19,7 @@ import (
 	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/accounts/accountstest"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
@@ -100,6 +101,12 @@ func (r *linkDispatchRecorder) record(budget time.Duration) bool {
 	}
 	r.observation.calls++
 	return first
+}
+
+func (r *linkDispatchRecorder) reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.observation = linkDispatchRecord{}
 }
 
 func (r *linkDispatchRecorder) snapshot() linkDispatchRecord {
@@ -367,4 +374,75 @@ func linkDispatchDB(t *testing.T, database *db.DB, trace *linkDispatchTrace) *db
 	}
 	t.Cleanup(pool.Close)
 	return &db.DB{Pool: pool}
+}
+
+// newLinkAttemptFixtureAdvancingAfterInsert returns a fixture and a function
+// that arms a one-shot clock advance. The clock moves right after the next
+// link attempt row is inserted, that is after the attempt deadline is
+// computed and before the call is dispatched.
+func newLinkAttemptFixtureAdvancingAfterInsert(t *testing.T, owner string) (*linkAttemptFixture, func(time.Duration)) {
+	t.Helper()
+	var f *linkAttemptFixture
+	var pending atomic.Int64
+	trace := &linkDispatchTrace{
+		insert: func() {
+			if d := pending.Swap(0); d > 0 {
+				f.env.Clock.Advance(time.Duration(d))
+			}
+		},
+		lookupStart: func(context.Context) {},
+	}
+	f = newLinkAttemptFixture(t, owner, func(o *app.Options) {
+		o.DB = linkDispatchDB(t, o.DB, trace)
+	})
+	return f, func(d time.Duration) { pending.Store(int64(d)) }
+}
+
+// TestBillingLinkDeadlineStartsAfterPendingUnlinkCleanup checks that a slow
+// pending-unlink cleanup does not use up the call window of the new attempt:
+// the persisted deadline and the LinkOrganization call budget derive from the
+// time after the cleanup. The expired control is
+// TestBillingLinkExpiredBeforeDispatchStartsNoCall.
+func TestBillingLinkDeadlineStartsAfterPendingUnlinkCleanup(t *testing.T) {
+	t.Parallel()
+	var recorder linkDispatchRecorder
+	observations := make(chan linkDispatchObservation, 1)
+	var testDB *db.DB
+	f := newLinkAttemptFixture(t, "wanda", func(o *app.Options) {
+		testDB = o.DB
+		o.UsageClient = linkDispatchClient{UsageServiceClient: o.UsageClient, recorder: &recorder, observations: observations}
+	})
+	unlinkGate, done := f.holdPendingUnlinkOfNewOwner(t)
+	// The pending unlink call takes a minute, longer than the whole call window.
+	f.env.Clock.Advance(time.Minute)
+	linkGate := f.fake.Hold(accountstest.MethodLinkOrganization)
+	t.Cleanup(linkGate.Release)
+	// Forget the call of the lost earlier attempt; only the new one counts.
+	recorder.reset()
+	unlinkGate.Release()
+	linkGate.WaitForEntry(t, done)
+
+	wantDeadline := f.env.Clock.Now().Add(billing.LinkCallTimeout + 15*time.Second).Truncate(time.Microsecond)
+	var deadline time.Time
+	if err := testDB.Pool.QueryRow(t.Context(), "SELECT link_call_deadline FROM billing_pending_unlinks WHERE organization_id = $1", f.org.ID).Scan(&deadline); err != nil {
+		t.Fatal(err)
+	}
+	if !deadline.Equal(wantDeadline) {
+		t.Errorf("persisted attempt deadline = %v, want %v (after the pending unlink)", deadline, wantDeadline)
+	}
+	record := recorder.snapshot()
+	if record.calls != 1 {
+		t.Fatalf("recorded Accounts link calls = %d, want 1", record.calls)
+	}
+	if budget := record.firstBudget; budget <= billing.LinkCallTimeout-5*time.Second || budget > billing.LinkCallTimeout {
+		t.Errorf("Accounts call budget = %v, want the normal budget of about %v", budget, billing.LinkCallTimeout)
+	}
+	linkGate.Release()
+	if err := linkGate.WaitForResult(t, done); err != nil {
+		t.Fatalf("link after a slow pending unlink: %v", err)
+	}
+	if account, _, ok := f.fake.Link(f.org.ID); !ok || account != billingAccountB {
+		t.Fatalf("remote link = %q, %v, want the new owner's account", account, ok)
+	}
+	f.wantRows(t, 0, 0)
 }

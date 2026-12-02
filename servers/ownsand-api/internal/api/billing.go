@@ -425,7 +425,10 @@ func (h BillingHandler) LinkBillingAccount(ctx context.Context, req *connect.Req
 			return err
 		}
 		attempt = &linkAttempt{id: newID(), accountID: accountID, request: call}
-		attempt.deadline, err = billing.BeginLinkAttemptTx(ctx, tx, orgID, attempt.id, accountID, now)
+		// Read the clock again: the pending-unlink cleanup above calls
+		// delino-accounts and can take a while, and the attempt deadline must
+		// start after it so a successful cleanup leaves the normal call budget.
+		attempt.deadline, err = billing.BeginLinkAttemptTx(ctx, tx, orgID, attempt.id, accountID, h.now())
 		return err
 	})
 	if err == nil {
