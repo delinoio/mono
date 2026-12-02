@@ -525,9 +525,11 @@ func (s *Service) onPaymentFailed(ctx context.Context, tx pgx.Tx, observations *
 	case txn.Origin == paddle.OriginWeb || txn.Origin == paddle.OriginAPI || acct.Deleted:
 		out.Result = webhookIgnored
 		return out, nil
-	case txn.SubscriptionID != "" && source == accountSourceSubscription:
-		// The historical mapping finds the account. Its current subscription
-		// determines eligibility for a failed-renewal notice.
+	case txn.SubscriptionID != "" && source == accountSourceSubscription && txn.Origin == paddle.OriginSubscriptionRecurring:
+		// The historical mapping finds the account. Only a renewal payment
+		// can send the failed-renewal notice, so a failed immediate change
+		// (subscription_update) falls through to the ignored result. The
+		// current subscription determines eligibility.
 		sub, err := LoadSubscription(ctx, tx, accountID, false)
 		if err != nil {
 			return out, err
@@ -536,9 +538,9 @@ func (s *Service) onPaymentFailed(ctx context.Context, tx pgx.Tx, observations *
 			out.Result = webhookIgnored
 			return out, nil
 		}
-		completed, err := hasSubscriptionCreditGrant(ctx, tx, accountID, txn.ID)
+		completed, err := hasSubscriptionPaymentCompleted(ctx, tx, accountID, txn.ID)
 		if err != nil {
-			return out, fmt.Errorf("read subscription credit grant: %w", err)
+			return out, fmt.Errorf("read subscription payment completion: %w", err)
 		}
 		if completed {
 			out.Result = webhookIgnored

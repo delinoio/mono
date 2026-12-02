@@ -232,12 +232,16 @@ type grantTelemetry struct {
 	Balance  int64
 }
 
-// hasSubscriptionCreditGrant reports whether this payment granted credit,
-// even if the account has since spent the credit.
-func hasSubscriptionCreditGrant(ctx context.Context, q db.Querier, accountID, transactionID string) (bool, error) {
+// hasSubscriptionPaymentCompleted reports whether the account recorded this
+// subscription payment as completed. A paid payment leaves a credit grant,
+// which stays after the account spends the credit. A fully discounted payment
+// grants no credit and leaves a zero-credit subscription invoice instead.
+func hasSubscriptionPaymentCompleted(ctx context.Context, q db.Querier, accountID, transactionID string) (bool, error) {
 	var found bool
 	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM credit_grants
-		WHERE paddle_transaction_id = $1 AND billing_account_id = $2 AND source = $3)`,
+			WHERE paddle_transaction_id = $1 AND billing_account_id = $2 AND source = $3)
+		OR EXISTS (SELECT 1 FROM zero_credit_subscription_invoices
+			WHERE paddle_transaction_id = $1 AND billing_account_id = $2)`,
 		transactionID, accountID, LedgerSubscriptionCredit).Scan(&found)
 	return found, err
 }
