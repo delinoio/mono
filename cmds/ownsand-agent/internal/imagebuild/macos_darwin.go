@@ -298,13 +298,8 @@ func provisionAndShutdownMacOS(ctx context.Context, dial guestclient.Dialer, exi
 		}
 		ready <- err
 	}()
-	select {
-	case err := <-ready:
-		if err != nil {
-			return "", fmt.Errorf("imagebuild: the guest helper did not answer after the first boot: %w", err)
-		}
-	case <-exit.Done():
-		return "", errors.New("imagebuild: the guest stopped during its first boot")
+	if err := awaitMacOSGuestReady(ready, exit.Done()); err != nil {
+		return "", err
 	}
 	logger.Info("macOS guest helper answered", "first_boot_ms", time.Since(start).Milliseconds(), "helper_version", helper)
 	for _, cmd := range macOSProvisionCommands {
