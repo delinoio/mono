@@ -217,7 +217,13 @@ func (d *DataPlane) Revoke(_ agent.Channel, rev *ownsandv1.SessionRevocation) {
 		}
 		d.mu.Unlock()
 		if s != nil {
-			s.end(ownsandv1.SessionEndReason_SESSION_END_REASON_REVOKED)
+			// Stop admission and sends before the caller acknowledges the
+			// revocation, but leave the bounded wait for a buffered peer to
+			// drain off the control receive loop that calls Revoke, like
+			// ChannelLost does.
+			if teardown, ok := s.beginEnd(ownsandv1.SessionEndReason_SESSION_END_REASON_REVOKED); ok {
+				go s.finishEnd(teardown)
+			}
 		} else if p == nil && t.SessionId != "" {
 			d.logger.Info("revocation of a session without a reservation; remembered until its offer or expiry", "session_id", t.SessionId)
 		}

@@ -522,12 +522,12 @@ func TestSessionEndInterruptsBackpressuredSend(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("revocation blocked behind a backpressured send")
 	}
-	dp.mu.Lock()
-	_, kept := dp.sessions[id]
-	dp.mu.Unlock()
-	if kept {
-		t.Fatal("revoked session kept")
-	}
+	// Teardown runs after Revoke returns, so the removal is asynchronous.
+	waitFor(t, "revoked session removal", func() bool {
+		dp.mu.Lock()
+		defer dp.mu.Unlock()
+		return dp.sessions[id] == nil
+	})
 	release()
 }
 
@@ -728,13 +728,15 @@ func TestRevokeDuringOfferGathering(t *testing.T) {
 	s := waitGathering(t, dp, id)
 	dp.Revoke(ch, &ownsandv1.SessionRevocation{RevocationId: "r", Target: &ownsandv1.SessionRevocation_SessionId{SessionId: id}})
 	requireEndedAnswer(t, answers, ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION)
-	requireNoSession(t, dp)
+	// Revoke returns before the teardown finishes, so wait for the removal.
+	waitFor(t, "revoked session removal", func() bool { return dp.sessionCount() == 0 })
 	s.mu.Lock()
 	reason := s.endReason
 	s.mu.Unlock()
 	if reason != ownsandv1.SessionEndReason_SESSION_END_REASON_REVOKED {
 		t.Fatalf("end reason %v", reason)
 	}
+	waitFor(t, "peer connection close", func() bool { return s.pc.ConnectionState() == webrtc.PeerConnectionStateClosed })
 	if st := s.pc.ConnectionState(); st != webrtc.PeerConnectionStateClosed {
 		t.Fatalf("peer connection state %v", st)
 	}
@@ -885,15 +887,16 @@ func TestOfferContextCanceledDuringGathering(t *testing.T) {
 			resume <- struct{}{}
 
 			requireEndedAnswer(t, answers, tc.code)
-			dp.mu.Lock()
-			slots := len(dp.pendingSessions) + len(dp.sessions)
-			dp.mu.Unlock()
-			if slots != 0 {
-				t.Fatalf("occupied session slots %d, want 0", slots)
-			}
+			// A revocation tears the session down after Revoke returns.
+			waitFor(t, "released session slots", func() bool {
+				dp.mu.Lock()
+				defer dp.mu.Unlock()
+				return len(dp.pendingSessions)+len(dp.sessions) == 0
+			})
 			if reason := s.endedBy(); reason != tc.reason {
 				t.Fatalf("end reason %v, want %v", reason, tc.reason)
 			}
+			waitFor(t, "peer connection close", func() bool { return s.pc.ConnectionState() == webrtc.PeerConnectionStateClosed })
 			if st := s.pc.ConnectionState(); st != webrtc.PeerConnectionStateClosed {
 				t.Fatalf("peer connection state %v, want closed", st)
 			}
@@ -1097,5 +1100,109 @@ func TestSessionLifetimeIncludesSetup(t *testing.T) {
 			}
 			c.waitClosed()
 		})
+	}
+}
+
+// gatedDrainChannel reports buffered data until its gate opens, so the
+// teardown of a session that owns it waits for the drain.
+type gatedDrainChannel struct {
+	sessionChannelFixture
+	mu       sync.Mutex
+	gate     chan struct{}
+	polled   chan struct{}
+	pollOnce sync.Once
+	closedCh chan struct{}
+}
+
+func (dc *gatedDrainChannel) BufferedAmount() uint64 {
+	dc.pollOnce.Do(func() { close(dc.polled) })
+	select {
+	case <-dc.gate:
+		return 0
+	default:
+		return 1
+	}
+}
+
+func (dc *gatedDrainChannel) Send(message []byte) error {
+	dc.mu.Lock()
+	defer dc.mu.Unlock()
+	return dc.sessionChannelFixture.Send(message)
+}
+
+func (dc *gatedDrainChannel) Close() error {
+	close(dc.closedCh)
+	return nil
+}
+
+// A revocation stops the session's admission before it returns, but the wait
+// for a buffered peer to drain does not hold the caller, which is the
+// control receive loop. The transport closes once the drain finishes.
+func TestRevokeDoesNotWaitForPeerDrain(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	dp := newPlane(w, Timing{})
+	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pc.Close() })
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	dc := &gatedDrainChannel{gate: make(chan struct{}), polled: make(chan struct{}), closedCh: make(chan struct{})}
+	var once sync.Once
+	release := func() { once.Do(func() { close(dc.gate) }) }
+	t.Cleanup(release)
+	s := &session{
+		d: dp, id: "revoked-session", dc: dc, pc: pc, sandboxID: w.sandbox,
+		ctx: ctx, cancel: cancel, stop: make(chan struct{}),
+		streams: map[uint64]context.CancelFunc{1: func() {}},
+	}
+	dp.mu.Lock()
+	dp.sessions[s.id] = s
+	dp.mu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		dp.Revoke(newChannel(1), &ownsandv1.SessionRevocation{RevocationId: "r", Target: &ownsandv1.SessionRevocation_SessionId{SessionId: s.id}})
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("revocation waited for the peer drain")
+	}
+	select {
+	case <-s.stop:
+	default:
+		t.Fatal("the session still accepted operations after the revocation returned")
+	}
+	select {
+	case <-dc.polled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("teardown did not reach the drain wait")
+	}
+	select {
+	case <-dc.closedCh:
+		t.Fatal("transport closed before the drain finished")
+	default:
+	}
+
+	release()
+	select {
+	case <-dc.closedCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("transport did not close after the drain")
+	}
+	waitFor(t, "session removal", func() bool {
+		dp.mu.Lock()
+		defer dp.mu.Unlock()
+		return dp.sessions[s.id] == nil
+	})
+	dc.mu.Lock()
+	n := len(dc.messages)
+	dc.mu.Unlock()
+	if n == 0 {
+		t.Fatal("no session-end notice was sent")
 	}
 }
