@@ -257,9 +257,11 @@ export function validateExec(input: {
   }
   // The wire type is a protobuf Duration, which holds at most 315576000000
   // seconds; the Go validator rejects a larger timeout the same way.
+  // Compare the seconds field of the sent Duration: a timeout inside the last
+  // second keeps any in-range nanos, as in the Go validator.
   if (
     input.timeoutMs !== undefined &&
-    nanosFromMs(input.timeoutMs) > MAX_DURATION_SECONDS * 1_000_000_000n
+    durationFromMs(input.timeoutMs).seconds > MAX_DURATION_SECONDS
   ) {
     throw new OwnSandValidationError("timeout", "is not a valid duration");
   }
