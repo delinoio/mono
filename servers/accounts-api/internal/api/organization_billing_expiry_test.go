@@ -234,6 +234,108 @@ func testStatusReaderAtExpiry(t *testing.T, reader string, hasTopUp bool) {
 		persisted.Status, persisted.Reason, before.GetSequence(), persisted.Sequence, usageCount, expiryCount)
 }
 
+// The clock advances by one millisecond on every read, so each reader below
+// samples the standing sweep at the last millisecond before the deadline and
+// selects its result at the deadline. Only a recheck of standing deadlines at
+// the selection time can record the transition. The control case keeps the
+// deadline far away and must leave the stored status untouched.
+func TestStatusReadersApplyDeadlineAfterLastSweep(t *testing.T) {
+	t.Parallel()
+	type reader struct {
+		name string
+		// reads is the number of clock reads before the read that selects the
+		// result, including the standing sweep.
+		reads int
+		read  func(t *testing.T, env *testenv.Env, accountID, org string, after int64) []billing.OrganizationStatus
+	}
+	readers := []reader{
+		{name: "incremental poll", reads: 2, read: func(t *testing.T, env *testenv.Env, _, _ string, after int64) []billing.OrganizationStatus {
+			statuses, err := env.Billing.ListStatusChanges(ctx(), "ownsand", after, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return statuses
+		}},
+		{name: "current statuses", reads: 1, read: func(t *testing.T, env *testenv.Env, _, org string, _ int64) []billing.OrganizationStatus {
+			statuses, err := env.Billing.CurrentStatuses(ctx(), "ownsand", []string{org})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return statuses
+		}},
+		{name: "member list", reads: 2, read: func(t *testing.T, env *testenv.Env, accountID, _ string, _ int64) []billing.OrganizationStatus {
+			statuses, err := env.Billing.LinkedOrganizations(ctx(), accountID, time.Time{}, "00000000-0000-0000-0000-000000000000", false, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return statuses
+		}},
+	}
+	for _, r := range readers {
+		t.Run(r.name, func(t *testing.T) {
+			for _, deadline := range []string{"credit expiry", "cancellation", "unexpired control"} {
+				t.Run(deadline, func(t *testing.T) {
+					env := testenv.New(t)
+					f := newFixture(t, env)
+					subscribe(t, env, f)
+					org := newOrg(t)
+					before := link(t, env, f.AccountID, org, f.Owner.ID, "Deadline after sweep").GetStatus()
+
+					var due time.Time
+					switch deadline {
+					case "cancellation":
+						resp, err := env.Credit(f.Owner.ID).CancelSubscription(ctx(), connect.NewRequest(&accountsv1.CancelSubscriptionRequest{BillingAccountId: f.AccountID}))
+						if err != nil {
+							t.Fatal(err)
+						}
+						due = resp.Msg.GetSubscription().GetCurrentPeriodEnd().AsTime()
+					default:
+						if err := env.DB.Pool.QueryRow(ctx(), `SELECT expire_time FROM credit_grants
+							WHERE billing_account_id = $1 AND source = 'subscription_credit'`, f.AccountID).Scan(&due); err != nil {
+							t.Fatal(err)
+						}
+					}
+					first := due.Add(-time.Duration(r.reads) * time.Millisecond)
+					if deadline == "unexpired control" {
+						first = first.Add(-time.Hour)
+					}
+					env.Clock.Advance(first.Sub(env.Clock.Now()) - time.Millisecond)
+
+					statuses := r.read(t, env, f.AccountID, org, before.GetSequence())
+					persisted, found, err := billing.CurrentStatus(ctx(), env.DB.Pool, "ownsand", org)
+					if err != nil || !found {
+						t.Fatalf("read stored status: found = %t, err = %v", found, err)
+					}
+					if deadline == "unexpired control" {
+						if !proto.Equal(persisted.Proto(), before) {
+							t.Fatalf("stored status = %v, want unchanged %v", persisted.Proto(), before)
+						}
+						if r.name == "incremental poll" {
+							if len(statuses) != 0 {
+								t.Fatalf("incremental poll = %v, want no changes", statuses)
+							}
+						} else if len(statuses) != 1 || !proto.Equal(statuses[0].Proto(), before) {
+							t.Fatalf("returned statuses = %v, want %v", statuses, before)
+						}
+						return
+					}
+					wantReason := billing.ReasonNonPositiveBalance
+					if deadline == "cancellation" {
+						wantReason = billing.ReasonNoActiveSubscription
+					}
+					if persisted.Status != billing.StatusBlocked || persisted.Reason != wantReason ||
+						persisted.Sequence <= before.GetSequence() {
+						t.Fatalf("stored status = %v, want blocked (%s) with a new sequence", persisted.Proto(), wantReason)
+					}
+					if len(statuses) != 1 || !proto.Equal(statuses[0].Proto(), persisted.Proto()) {
+						t.Fatalf("returned statuses = %v, want %v", statuses, persisted.Proto())
+					}
+				})
+			}
+		})
+	}
+}
+
 func addLaterTopUp(t *testing.T, env *testenv.Env, f fixture) {
 	t.Helper()
 	env.Clock.Advance(time.Hour)
