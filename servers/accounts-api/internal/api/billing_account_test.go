@@ -1229,11 +1229,10 @@ func TestDeleteBillingAccountTimestampsAfterInvitation(t *testing.T) {
 
 	rpcCtx, cancel := context.WithTimeout(t.Context(), 3*lockObservationTimeout)
 	defer cancel()
-	tx, err := env.DB.Pool.Begin(rpcCtx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rollbackLockHolder(t, tx)
+	// Keep the holder off the application pool so the invitation and the
+	// deletion can both reach PostgreSQL even when the pool has only two
+	// connections.
+	tx := beginDedicatedHolder(t, env)
 	var holderPID int
 	if err := tx.QueryRow(rpcCtx, `SELECT pg_backend_pid()`).Scan(&holderPID); err != nil {
 		t.Fatal(err)
