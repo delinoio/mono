@@ -7,6 +7,17 @@ const frenchCatalog = "**/i18n_messages_fr_json.js";
 const failedMessage = "The language could not be loaded. Try again.";
 const acmeSandboxes = "/orgs/0193a000-0000-7000-8000-000000000001/sandboxes";
 
+async function waitForKoreanCatalogToSettle(browser: Browser) {
+  await expect(
+    browser.locator('script[src$="/i18n_messages_ko_json.js"]'),
+  ).toHaveCount(0);
+  await browser.evaluate(async () => {
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    return null;
+  });
+}
+
 async function waitForFrenchFailure(browser: Browser) {
   // The chunk loader removes the script when it handles the failed request.
   await expect(
@@ -56,6 +67,7 @@ describe("language selection", () => {
       const response = browser.waitForResponse(koreanCatalog);
       releaseKorean();
       await (await response).body();
+      await waitForKoreanCatalogToSettle(browser);
       await expect(menu).toHaveText("English");
       await expect(
         screen.getByRole("button", "Sign in with Delino"),
