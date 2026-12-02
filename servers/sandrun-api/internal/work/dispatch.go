@@ -310,16 +310,9 @@ func (e *Engine) queueFrom(ctx context.Context, q rowQuerier, orgID string) ([]*
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []*Request
-	for rows.Next() {
-		r, err := scanRequest(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (*Request, error) {
+		return scanRequest(row)
+	})
 }
 
 func (e *Engine) openRunners(ctx context.Context, orgID string) ([]*Runner, error) {
@@ -332,16 +325,9 @@ func (e *Engine) openRunnersFrom(ctx context.Context, q rowQuerier, orgID string
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []*Runner
-	for rows.Next() {
-		r, err := scanRunner(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (*Runner, error) {
+		return scanRunner(row)
+	})
 }
 
 // uncovered returns the queued requests that no runner covers, in queue

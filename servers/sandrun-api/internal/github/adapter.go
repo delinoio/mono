@@ -465,16 +465,13 @@ func (a *Adapter) WarmPools(ctx context.Context, orgID string) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (string, error) {
 		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
+		if err := row.Scan(&id); err != nil {
+			return "", err
 		}
-		out = append(out, strconv.FormatInt(id, 10))
-	}
-	return out, rows.Err()
+		return strconv.FormatInt(id, 10), nil
+	})
 }
 
 // LockWarmPool share-locks the ACTIVE installation of a pool in the warm
