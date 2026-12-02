@@ -263,6 +263,31 @@ func (s *Service) resolveSource(ctx context.Context, q db.Querier, orgID string,
 	return &res, nil
 }
 
+// refreshPlacement re-reads where the source snapshot is stored. Call it after
+// placementDevices has locked the device rows: a state report that was
+// reconciling a device holds its device row and can detach the original or an
+// imported copy (snapshots.device_id, snapshot_copies) before it commits, so
+// the placement view read before the wait can name a copy the device no
+// longer has. The query takes no snapshot row lock, which keeps the rule that
+// device locks come before snapshot locks.
+func refreshPlacement(ctx context.Context, q db.Querier, orgID string, src *resolvedSource) error {
+	var deviceID string
+	var copies []string
+	err := q.QueryRow(ctx, `SELECT COALESCE(device_id::text, ''),
+		ARRAY(SELECT device_id::text FROM snapshot_copies WHERE snapshot_id = snapshots.snapshot_id)
+		FROM snapshots WHERE organization_id = $1 AND snapshot_id = $2`,
+		orgID, src.snapshot.pb.GetSnapshotId()).Scan(&deviceID, &copies)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errNotFound("snapshot")
+	}
+	if err != nil {
+		return err
+	}
+	src.snapshot.pb.DeviceId = deviceID
+	src.copies = copies
+	return nil
+}
+
 func schedulerCode(err error) error {
 	var se *scheduler.Error
 	if !errors.As(err, &se) {
@@ -365,6 +390,14 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 		devices, err := h.placementDevices(ctx, tx, orgID, lineage)
 		if err != nil {
 			return err
+		}
+		if src != nil {
+			// The wait for the device locks lets a concurrent state report
+			// finish reconciling; place against the committed copy list.
+			if err := refreshPlacement(ctx, tx, orgID, src); err != nil {
+				return err
+			}
+			sreq.Snapshot.DeviceID, sreq.Snapshot.CopyDeviceIDs = src.snapshot.pb.GetDeviceId(), src.copies
 		}
 		// Measure pending-idle age after the wait for the device locks.
 		decision, err = scheduler.Place(sreq, devices, h.now())
