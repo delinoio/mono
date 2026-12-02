@@ -570,23 +570,29 @@ func (st *p2pStream) recvNext(ctx context.Context, handleDone <-chan struct{}) (
 			return f, nil
 		default:
 		}
-		endErr := st.s.endErr
-		if _, ended := endErr.(*errSessionEnded); ended {
-			// A normal session end must not trigger recovery for an invalid reply.
-			select {
-			case <-st.failed:
-				if _, invalid := st.failErr.(*errInvalidFrame); invalid {
-					return nil, st.failErr
-				}
-			default:
-			}
-		}
-		return nil, endErr
+		return nil, postDrainSessionEnd(st.failed, st.failErr, st.s.endErr)
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-handleDone:
 		return nil, errHandleClosed
 	}
+}
+
+// postDrainSessionEnd picks the error that a receive returns once the session
+// has ended and the stream queue is empty. A stream that already recorded an
+// invalid frame keeps that validation error, whatever ended the session: a
+// normal session end or a data channel closure that follows the bad frame must
+// not turn it into a transport failure that triggers recovery. Without a
+// recorded invalid frame, the session end error is returned unchanged.
+func postDrainSessionEnd(failed <-chan struct{}, failErr, endErr error) error {
+	select {
+	case <-failed:
+		if _, invalid := failErr.(*errInvalidFrame); invalid {
+			return failErr
+		}
+	default:
+	}
+	return endErr
 }
 
 func (st *p2pStream) close() {

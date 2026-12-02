@@ -242,6 +242,7 @@ func TestStreamRecvDrainsQueuedFramesForActiveContext(t *testing.T) {
 	t.Parallel()
 	failErr := &errInvalidFrame{cause: errors.New("invalid response")}
 	endErr := &errSessionEnded{}
+	closedErr := &errP2PFailed{cause: errors.New("channel closed")}
 	tests := []struct {
 		name      string
 		streamErr error
@@ -251,6 +252,8 @@ func TestStreamRecvDrainsQueuedFramesForActiveContext(t *testing.T) {
 		{name: "failed stream", streamErr: failErr, wantErr: failErr},
 		{name: "ended session", endErr: endErr, wantErr: endErr},
 		{name: "failed stream and ended session", streamErr: failErr, endErr: endErr, wantErr: failErr},
+		{name: "failed stream and closed channel", streamErr: failErr, endErr: closedErr, wantErr: failErr},
+		{name: "closed channel only", endErr: closedErr, wantErr: closedErr},
 		{name: "stream overrun", streamErr: errStreamOverrun, wantErr: errStreamOverrun},
 	}
 	for _, tt := range tests {
@@ -527,5 +530,34 @@ func TestPeerExecCloseWithQueuedOutputAndExit(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestPostDrainSessionEnd(t *testing.T) {
+	t.Parallel()
+	invalid := &errInvalidFrame{cause: errors.New("invalid response")}
+	closed := &errP2PFailed{cause: errors.New("channel closed")}
+	other := errors.New("stream failed")
+	open := make(chan struct{})
+	shut := make(chan struct{})
+	close(shut)
+	tests := []struct {
+		name    string
+		failed  <-chan struct{}
+		failErr error
+		endErr  error
+		want    error
+	}{
+		{name: "invalid frame wins over channel closure", failed: shut, failErr: invalid, endErr: closed, want: invalid},
+		{name: "invalid frame wins over normal end", failed: shut, failErr: invalid, endErr: &errSessionEnded{}, want: invalid},
+		{name: "channel closure only", failed: open, endErr: closed, want: closed},
+		{name: "non-validation failure keeps end error", failed: shut, failErr: other, endErr: closed, want: closed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := postDrainSessionEnd(tt.failed, tt.failErr, tt.endErr); got != tt.want {
+				t.Fatalf("postDrainSessionEnd = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
