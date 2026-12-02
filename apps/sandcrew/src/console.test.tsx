@@ -57,7 +57,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { invalidateServices } from "./api.ts";
+import { allPagesKey, invalidateServices } from "./api.ts";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { MAX_AUTH_JSON_BYTES } from "./components/credentials.tsx";
@@ -73,6 +73,7 @@ import {
 import { TranscriptView } from "./pages/session-chat.tsx";
 import { UserSettingsPage } from "./pages/settings-user.tsx";
 import { RouterProvider } from "./router.tsx";
+import { writeSelectedOrganization } from "./storage.ts";
 import { buildTranscript } from "./transcript.ts";
 import { bytesToBase64Url, type PushEnvironment } from "./web-push.ts";
 
@@ -267,6 +268,118 @@ describe("organization picker", () => {
     ).toBeTruthy();
     expect(window.location.pathname).toBe("/");
     expect(window.location.search).toBe("");
+  });
+});
+
+describe("organization route with a cached membership list", () => {
+  const lossNotice =
+    "You no longer have access to that organization. Select another one.";
+  const MISSING = "0194c000-0000-7000-8000-0000000000ff";
+
+  /**
+   * Seeds a successful organization list that lacks the route organization
+   * and keeps it inside the freshness window, so that only an explicit read
+   * can challenge it. `listOrganizations` scripts the current read.
+   */
+  function seededCache(
+    listOrganizations: (
+      read: () => Promise<unknown>,
+      count: number,
+    ) => Promise<unknown>,
+  ) {
+    const mock = createMockTransport({ agentStepMs: 5 });
+    let reads = 0;
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        if (method.name !== "ListOrganizations") {
+          return mock.unary(method, ...args);
+        }
+        return (await listOrganizations(
+          () => mock.unary(method, ...args),
+          ++reads,
+        )) as never;
+      },
+    };
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, staleTime: 60_000 },
+        mutations: { retry: false },
+      },
+    });
+    queryClient.setQueryData(
+      allPagesKey(OrganizationService.method.listOrganizations, {}, transport),
+      [
+        create(OrganizationSchema, {
+          organizationId: MOCK_IDS.northwind,
+          name: "Northwind",
+          callerRole: Role.MEMBER,
+        }),
+      ],
+    );
+    return { transport, queryClient, reads: () => reads };
+  }
+
+  test("keeps the route when a fresh list contains the organization", async () => {
+    const held = holdResponse();
+    const { transport, queryClient, reads } = seededCache(async (read) => {
+      await held.promise;
+      return read();
+    });
+    renderConsole(`/orgs/${ACME}/sessions`, { transport, queryClient });
+    await waitFor(() => expect(reads()).toBe(1));
+    await settle(60);
+    expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions`);
+    expect(screen.queryByText(lossNotice)).toBeNull();
+    await act(async () => held.resolve());
+    expect(
+      await screen.findByRole("navigation", { name: "Organization" }),
+    ).toBeTruthy();
+    expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions`);
+    expect(screen.queryByText(lossNotice)).toBeNull();
+    expect(storedText()).toContain(ACME);
+  });
+
+  test("returns to the picker and clears the selection after a fresh list confirms the absence", async () => {
+    const held = holdResponse();
+    writeSelectedOrganization(MISSING);
+    const { transport, queryClient, reads } = seededCache(async (read) => {
+      await held.promise;
+      return read();
+    });
+    renderConsole(`/orgs/${MISSING}/sessions`, { transport, queryClient });
+    await waitFor(() => expect(reads()).toBe(1));
+    await settle(60);
+    expect(window.location.pathname).toBe(`/orgs/${MISSING}/sessions`);
+    expect(screen.queryByText(lossNotice)).toBeNull();
+    await act(async () => held.resolve());
+    expect(await screen.findByText(lossNotice)).toBeTruthy();
+    expect(window.location.pathname).toBe("/");
+    expect(storedText()).not.toContain(MISSING);
+  });
+
+  test("keeps the route and the selection when the current read fails", async () => {
+    writeSelectedOrganization(ACME);
+    const { transport, queryClient, reads } = seededCache(
+      async (read, count) => {
+        if (count === 1) {
+          throw new ConnectError("organizations failed", Code.Unavailable);
+        }
+        return read();
+      },
+    );
+    renderConsole(`/orgs/${ACME}/sessions`, { transport, queryClient });
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    await settle(60);
+    expect(reads()).toBe(1);
+    expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions`);
+    expect(screen.queryByText(lossNotice)).toBeNull();
+    expect(storedText()).toContain(ACME);
+    await click(retry);
+    expect(
+      await screen.findByRole("navigation", { name: "Organization" }),
+    ).toBeTruthy();
+    expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions`);
   });
 });
 

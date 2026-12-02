@@ -15,6 +15,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
 } from "react";
 import { invalidateServices, useAllPages } from "../api.ts";
 import { useAuth } from "../auth.tsx";
@@ -220,7 +221,18 @@ export function OrgShell({
   const { t, rich } = useI18n();
   const queryClient = useQueryClient();
   const orgs = useOrganizations();
-  const { data: organizations, isSuccess } = orgs;
+  const {
+    data: organizations,
+    isSuccess,
+    isFetching,
+    isFetchedAfterMount,
+    refetch,
+  } = orgs;
+  // A list that this mount did not read itself, such as a cache entry from an
+  // earlier visit, can predate the caller's membership. Only a successful read
+  // that this mount observed confirms that the organization is missing.
+  const confirmed = isSuccess && isFetchedAfterMount && !isFetching;
+  const refetchRequested = useRef(false);
   const organization = organizations?.find(
     (o) => o.organizationId === organizationId,
   );
@@ -245,16 +257,36 @@ export function OrgShell({
 
   useEffect(() => {
     if (organizations === undefined || organization !== undefined) return;
+    if (isFetching) return;
+    if (!isFetchedAfterMount) {
+      // The cached list lacks the organization and nothing has re-read it
+      // since this mount, so a list inside the freshness window would
+      // otherwise stand unchallenged. Ask once; a failure is shown below.
+      if (!refetchRequested.current) {
+        refetchRequested.current = true;
+        void refetch();
+      }
+      return;
+    }
+    // A failed current read leaves the organization unconfirmed.
+    if (!confirmed) return;
     const selected = readSelectedOrganization();
     if (
-      isSuccess &&
       selected !== undefined &&
       !organizations.some((org) => org.organizationId === selected)
     ) {
       writeSelectedOrganization(undefined);
     }
     leave();
-  }, [isSuccess, leave, organization, organizations]);
+  }, [
+    confirmed,
+    isFetchedAfterMount,
+    isFetching,
+    leave,
+    organization,
+    organizations,
+    refetch,
+  ]);
   useEffect(() => {
     if (organization !== undefined) writeSelectedOrganization(organizationId);
   }, [organization, organizationId]);
@@ -273,7 +305,10 @@ export function OrgShell({
     [organization, organizationId, auth.userId, leaveOnNotFound],
   );
 
-  const fullError = showsFullError(orgs);
+  // Without a confirmed organization, a failed read cannot fall back to the
+  // cached list, so it gets the full error with a retry.
+  const fullError =
+    showsFullError(orgs) || (value === undefined && orgs.error != null);
   let body: ReactNode;
   if (fullError) {
     body = (
