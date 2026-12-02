@@ -23,6 +23,7 @@ export function Switch({
   label,
   description,
   className,
+  id,
   ...props
 }: SwitchProps) {
   const hasDescription =
@@ -36,7 +37,7 @@ export function Switch({
       <div className="dui-switch-text">
         <FieldLabel
           className="dui-switch-label"
-          render={renderFieldLabel(props.id, props.render != null)}
+          render={renderFieldLabel(id, props.render != null)}
         >
           {label}
         </FieldLabel>
@@ -56,6 +57,7 @@ export function Switch({
       <SwitchPart
         className={mergeClassName("dui-switch", className)}
         {...props}
+        id={id || undefined}
       >
         <SwitchThumb className="dui-switch-thumb" />
       </SwitchPart>
