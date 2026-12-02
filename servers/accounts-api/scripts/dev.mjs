@@ -175,6 +175,21 @@ const SuperviseFlag = "--supervise";
 const StopGraceMs = 5000;
 const Phase = Object.freeze({ Build: "build", Server: "server" });
 const BuildMessage = Object.freeze({ Exited: "exited", Finish: "finish" });
+const GroupPollMs = 50;
+
+// Resolves once no process of the group `groupId` is left, or after
+// `StopGraceMs`. `kill(-groupId, 0)` fails with ESRCH when the group is empty.
+async function waitForGroupGone(groupId) {
+  const deadline = Date.now() + StopGraceMs;
+  while (Date.now() < deadline) {
+    try {
+      process.kill(-groupId, 0);
+    } catch (error) {
+      if (error.code === "ESRCH") return;
+    }
+    await new Promise((done) => setTimeout(done, GroupPollMs));
+  }
+}
 
 function supervise(phase, command, args) {
   const isBuild = phase === Phase.Build;
@@ -197,8 +212,11 @@ function supervise(phase, command, args) {
       if (!isBuild && !stoppingGroup) child?.kill(signal);
     });
   }
+  // The build supervisor always ends its group: descendants that outlive the
+  // direct build child must not survive the build phase. SIGKILL also ends the
+  // supervisor, so the launcher gets the build status in the `Exited` message.
   const finish = () => {
-    if (stoppingGroup) stopGroup("SIGKILL");
+    if (stoppingGroup || isBuild) stopGroup("SIGKILL");
     process.exit(childStatus);
   };
   const requestGroupStop = (signal) => {
@@ -257,9 +275,12 @@ function supervise(phase, command, args) {
     if (isBuild && !stoppingGroup) {
       // Wait for the launcher to acknowledge the exit. A stop it has already
       // forwarded arrives before that acknowledgment on the same channel.
-      process.send(BuildMessage.Exited, (error) => {
-        if (error) onLauncherGone();
-      });
+      process.send(
+        { type: BuildMessage.Exited, status: childStatus },
+        (error) => {
+          if (error) onLauncherGone();
+        },
+      );
     } else {
       finish();
     }
@@ -306,12 +327,18 @@ function run(phase, command, args, env) {
     // The server supervisor uses this pipe only to detect launcher death.
     const lifetimePipe = child.stdio[3];
     lifetimePipe?.on("error", () => {});
+    // Status of the direct build child, once the build supervisor reported it
+    // and was told to finish (which kills the supervisor and its group).
+    let finishedBuildStatus;
     if (superviseBuild) {
       // A signal can arrive as the build supervisor closes. In that case the
       // launcher has already recorded the signal and will skip the server.
       const send = (message) => child.send(message, () => {});
       child.once("message", (message) => {
-        if (message === BuildMessage.Exited) send(BuildMessage.Finish);
+        if (message?.type === BuildMessage.Exited) {
+          finishedBuildStatus = message.status;
+          send(BuildMessage.Finish);
+        }
       });
       forwardSignal = send;
     } else {
@@ -332,10 +359,17 @@ function run(phase, command, args, env) {
       forwardSignal = null;
       reject(error);
     });
-    child.once("close", (code, signal) => {
+    child.once("close", async (code, signal) => {
       forwardSignal = null;
       lifetimePipe?.destroy();
-      resolvePromise(code ?? (signal ? signalExitCode(signal) : 1));
+      if (signal === "SIGKILL" && finishedBuildStatus !== undefined) {
+        // The supervisor killed its own group, which ended it too. Wait until
+        // every other member is gone before the build directory is removed.
+        await waitForGroupGone(child.pid);
+        resolvePromise(finishedBuildStatus);
+      } else {
+        resolvePromise(code ?? (signal ? signalExitCode(signal) : 1));
+      }
     });
   });
 }

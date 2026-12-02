@@ -209,7 +209,10 @@ function supervise(phase, command, args) {
     });
   }
   const finish = () => {
-    if (stoppingGroup || serverStopRequested) stopGroup("SIGKILL");
+    // The build supervisor always ends its group so descendants cannot outlive
+    // the build phase; SIGKILL also ends it, so the build status travels in
+    // the `Exited` message.
+    if (stoppingGroup || serverStopRequested || isBuild) stopGroup("SIGKILL");
     process.exit(childStatus);
   };
   const drainServerDescendants = () => {
@@ -285,9 +288,12 @@ function supervise(phase, command, args) {
     if (isBuild && !stoppingGroup) {
       // Wait for the coordinator to acknowledge the exit. A stop it has already
       // forwarded arrives before that acknowledgment on the same channel.
-      process.send(BuildMessage.Exited, (error) => {
-        if (error) onLauncherGone();
-      });
+      process.send(
+        { type: BuildMessage.Exited, status: childStatus },
+        (error) => {
+          if (error) onLauncherGone();
+        },
+      );
     } else if (!isBuild && !stoppingGroup && !serverStopRequested) {
       drainServerDescendants();
     } else {
@@ -329,6 +335,9 @@ function run(phase, command, args, env, launcherLifetime) {
     // exit status if the supervisor must kill its group after an unsolicited exit.
     const lifetimePipe = child.stdio[3];
     let serverStatus;
+    // Status of the direct build child, set when the build supervisor reported
+    // it and was told to finish (which kills the supervisor and its group).
+    let finishedBuildStatus;
     lifetimePipe?.on("error", () => {});
     lifetimePipe?.once("data", (status) => {
       serverStatus = status[0];
@@ -344,7 +353,10 @@ function run(phase, command, args, env, launcherLifetime) {
       // coordinator has already recorded the signal and will skip the server.
       const send = (message) => child.send(message, () => {});
       child.once("message", (message) => {
-        if (message === BuildMessage.Exited) send(BuildMessage.Finish);
+        if (message?.type === BuildMessage.Exited) {
+          finishedBuildStatus = message.status;
+          send(BuildMessage.Finish);
+        }
       });
       forwardSignal = send;
     } else {
@@ -363,7 +375,16 @@ function run(phase, command, args, env, launcherLifetime) {
       forwardSignal = null;
       launcherLifetime?.removeEventListener("abort", forceStop);
       lifetimePipe?.destroy();
-      if (signal === "SIGKILL" && serverStatus !== undefined) {
+      if (signal === "SIGKILL" && finishedBuildStatus !== undefined) {
+        // The build supervisor killed its own group. Wait until every other
+        // member is gone before the build directory is removed.
+        try {
+          while (hasLiveGroupDescendants(child.pid)) await delay(GroupPollMs);
+        } catch (error) {
+          logFailure(error);
+        }
+        resolvePromise(finishedBuildStatus);
+      } else if (signal === "SIGKILL" && serverStatus !== undefined) {
         // The supervisor can close before SIGKILL finishes stopping the
         // other group members. Wait before removing the build directory.
         try {

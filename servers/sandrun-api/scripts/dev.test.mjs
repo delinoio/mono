@@ -485,3 +485,94 @@ test(
     });
   },
 );
+
+// Fake `go` scripts for the build drain tests. The build leaves a `sleep` in
+// its own process group with ignored standard streams, so it holds none of the
+// launcher's pipes, publishes its pid and ends without any signal to the
+// launcher. `lingering` publishes the pid first; the 37 build then exits.
+const lingeringDescendant = [
+  "sleep 300 >/dev/null 2>&1 </dev/null &",
+  'echo "$!" > "$PIDS_FILE"',
+];
+const failingBuildScript = [...lingeringDescendant, "exit 37"].join("\n");
+const succeedingBuildScript = [
+  'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
+  `printf '#!/bin/sh\\nexit 0\\n' > "$out"`,
+  'chmod 755 "$out"',
+  ...lingeringDescendant,
+  "exit 0",
+].join("\n");
+
+function descendantPidsFile(t) {
+  const dir = mkdtempSync(join(tmpdir(), "sandrun-api-drain-"));
+  const file = join(dir, "pids");
+  // The drain under test ends the descendant; this only covers a failed test.
+  t.after(() => {
+    for (const pid of readFileSync(file, "utf8").split(/\s+/).filter(Boolean)) {
+      try {
+        process.kill(Number(pid), "SIGKILL");
+      } catch {
+        // Already gone.
+      }
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
+  writeFileSync(file, "");
+  return file;
+}
+
+const descendantPid = (file) => Number(readFileSync(file, "utf8").trim());
+
+test(
+  "a build that exits on its own ends its remaining descendants first",
+  { skip, timeout: Timeout },
+  async (t) => {
+    const pidsFile = descendantPidsFile(t);
+    const { code, output, tmp } = await runLauncher(t, {
+      env: { DATABASE_URL: "postgres://launcher-test", PIDS_FILE: pidsFile },
+      goDir: fakeGo(t, failingBuildScript),
+    });
+
+    // The build status survives the drain, and no server ran.
+    assert.equal(code, 37, output);
+
+    const pid = descendantPid(pidsFile);
+    assert.ok(pid > 1, "the fake build did not publish its descendant");
+    assert.equal(
+      runningPids([pid]).length > 0,
+      false,
+      "a build descendant survived the launcher",
+    );
+    assert.deepEqual(
+      readdirSync(tmp),
+      [],
+      "the build directory was not removed",
+    );
+  },
+);
+
+test(
+  "a successful build ends its remaining descendants before the server starts",
+  { skip, timeout: Timeout },
+  async (t) => {
+    const pidsFile = descendantPidsFile(t);
+    const { code, output, tmp } = await runLauncher(t, {
+      env: { DATABASE_URL: "postgres://launcher-test", PIDS_FILE: pidsFile },
+      goDir: fakeGo(t, succeedingBuildScript),
+    });
+
+    assert.equal(code, 0, output);
+    const pid = descendantPid(pidsFile);
+    assert.ok(pid > 1, "the fake build did not publish its descendant");
+    assert.equal(
+      runningPids([pid]).length > 0,
+      false,
+      "a build descendant survived the launcher",
+    );
+    assert.deepEqual(
+      readdirSync(tmp),
+      [],
+      "the build directory was not removed",
+    );
+  },
+);
