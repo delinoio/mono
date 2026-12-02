@@ -465,16 +465,9 @@ describe("small navigation screen", () => {
 
     const listeners = () =>
       browser.evaluate(() => Reflect.get(window, "navResizeListenerCount"));
+    // Real viewport changes exercise the CSS breakpoint the hook mirrors.
     const resize = (width: number) =>
-      browser.evaluate((outerWidth) => {
-        // The hook uses the outer window width, which viewport emulation
-        // does not control consistently.
-        Object.defineProperty(window, "outerWidth", {
-          configurable: true,
-          value: outerWidth,
-        });
-        return window.dispatchEvent(new Event("resize"));
-      }, width);
+      browser.setViewport({ width, height: 800 });
 
     for (let cycle = 0; cycle < 2; cycle++) {
       await trigger.tap();
@@ -492,6 +485,10 @@ describe("small navigation screen", () => {
     await expect.poll(listeners).toBe(1);
 
     await resize(768);
+    await expect(panel).toBeVisible();
+    await expect.poll(listeners).toBe(1);
+
+    await resize(769);
     await expect(panel).not.toBeVisible();
     await expect.poll(listeners).toBe(0);
   });
