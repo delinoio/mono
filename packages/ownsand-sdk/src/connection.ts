@@ -655,6 +655,70 @@ function loggingInterceptor(
   };
 }
 
+/**
+ * Wraps a response body so that an abort of `signal` ends it. The wrapper
+ * errors with the abort reason and cancels the underlying body, even when
+ * that body does not react to the request signal (for example, the body of
+ * a custom fetch that stays pending after its headers). The listener is
+ * removed when the body ends, fails or is canceled.
+ */
+function abortableBody(
+  body: ReadableStream<Uint8Array>,
+  signal: AbortSignal,
+): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  let finished = false;
+  let detach = (): void => {};
+  const finish = (): boolean => {
+    if (finished) {
+      return false;
+    }
+    finished = true;
+    detach();
+    return true;
+  };
+  return new ReadableStream<Uint8Array>(
+    {
+      start(controller) {
+        const onAbort = (): void => {
+          if (finish()) {
+            controller.error(signal.reason);
+            void reader.cancel(signal.reason).catch(() => {});
+          }
+        };
+        detach = () => signal.removeEventListener("abort", onAbort);
+        signal.addEventListener("abort", onAbort);
+        if (signal.aborted) {
+          onAbort();
+        }
+      },
+      async pull(controller) {
+        try {
+          const { done, value } = await reader.read();
+          if (finished) {
+            return;
+          }
+          if (done) {
+            finish();
+            controller.close();
+          } else {
+            controller.enqueue(value);
+          }
+        } catch (error) {
+          if (finish()) {
+            controller.error(error);
+          }
+        }
+      },
+      cancel(reason) {
+        finish();
+        return reader.cancel(reason);
+      },
+    },
+    { highWaterMark: 0 },
+  );
+}
+
 export function guardedFetch(
   options: ConnectionOptions,
 ): typeof globalThis.fetch {
@@ -686,18 +750,26 @@ export function guardedFetch(
           await lateResponse.body?.cancel();
         })
       : pending);
-    if (activityId === null || response.body === null) {
+    if (response.body === null || (activityId === null && !signal)) {
       return response;
     }
-    const registry = options.activity;
-    const counted = response.body.pipeThrough(
-      new TransformStream<Uint8Array, Uint8Array>({
-        transform(chunk, controller) {
-          registry.notify(activityId);
-          controller.enqueue(chunk);
-        },
-      }),
-    );
+    // A custom fetch can return headers and a body that ignores the request
+    // signal. Keep the body read bounded by the same signal.
+    let body: ReadableStream<Uint8Array> = signal
+      ? abortableBody(response.body, signal)
+      : response.body;
+    if (activityId !== null) {
+      const registry = options.activity;
+      body = body.pipeThrough(
+        new TransformStream<Uint8Array, Uint8Array>({
+          transform(chunk, controller) {
+            registry.notify(activityId);
+            controller.enqueue(chunk);
+          },
+        }),
+      );
+    }
+    const counted = body;
     return new Response(counted, {
       status: response.status,
       statusText: response.statusText,
