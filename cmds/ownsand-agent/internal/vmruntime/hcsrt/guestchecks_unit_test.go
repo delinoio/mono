@@ -4,6 +4,7 @@ package hcsrt_test
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -54,27 +55,30 @@ func TestCheckVMDirAbsent(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(vmsDir, "present"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// A regular file in place of the VMs directory makes the stat fail with
-	// an error that is not "does not exist".
-	blocker := filepath.Join(vmsDir, "blocker")
-	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	for _, tc := range []struct {
-		name   string
-		vmsDir string
-		id     string
-		ok     bool
+		name string
+		id   string
+		ok   bool
 	}{
-		{name: "missing directory", vmsDir: vmsDir, id: "missing", ok: true},
-		{name: "existing directory", vmsDir: vmsDir, id: "present"},
-		{name: "stat error that is not a missing path", vmsDir: blocker, id: "child"},
+		{name: "missing directory", id: "missing", ok: true},
+		{name: "existing directory", id: "present"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if err := checkVMDirAbsent(tc.vmsDir, tc.id); (err == nil) != tc.ok {
+			if err := checkVMDirAbsent(vmsDir, tc.id); (err == nil) != tc.ok {
 				t.Fatalf("checkVMDirAbsent() = %v, want success %v", err, tc.ok)
 			}
 		})
 	}
+	// A stat error that is not "does not exist" is not proof of removal. It is
+	// injected because no real path gives such an error on every OS.
+	t.Run("stat error that is not a missing path", func(t *testing.T) {
+		t.Parallel()
+		denied := func(name string) (os.FileInfo, error) {
+			return nil, &fs.PathError{Op: "stat", Path: name, Err: fs.ErrPermission}
+		}
+		if err := checkVMDirAbsentWith(denied, vmsDir, "missing"); err == nil || !errors.Is(err, fs.ErrPermission) {
+			t.Fatalf("checkVMDirAbsentWith() = %v, want an error that wraps %v", err, fs.ErrPermission)
+		}
+	})
 }

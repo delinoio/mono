@@ -38,7 +38,14 @@ func checkUndersizedDiskRejection(entry *ownsandv1.SandboxStateEntry, err error)
 // sandboxID proves that it does not exist. Any other stat error, such as a
 // permission error, is not proof of removal.
 func checkVMDirAbsent(vmsDir, sandboxID string) error {
-	_, err := os.Stat(filepath.Join(vmsDir, sandboxID))
+	return checkVMDirAbsentWith(os.Stat, vmsDir, sandboxID)
+}
+
+// checkVMDirAbsentWith is checkVMDirAbsent with an injectable stat function,
+// so a test can produce a stat error that is not "does not exist" on every
+// OS (a path below a regular file is "not found" on Windows).
+func checkVMDirAbsentWith(stat func(string) (os.FileInfo, error), vmsDir, sandboxID string) error {
+	_, err := stat(filepath.Join(vmsDir, sandboxID))
 	switch {
 	case err == nil:
 		return fmt.Errorf("the VM directory of sandbox %s exists", sandboxID)
