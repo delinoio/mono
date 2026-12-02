@@ -79,7 +79,7 @@ export class VirtualClock implements Clock {
       }
       this.#fire(next);
     }
-    this.#now = target;
+    this.#now = Math.max(this.#now, target);
     await this.settle();
   }
 
