@@ -95,7 +95,7 @@
   "billingAccounts.empty.title": "暂无账单账户",
   "billingAccounts.empty.description": "创建账单账户以支付 Delino 服务费用，或接受账单账户所有者的邀请。",
   "createAccount.title": "创建账单账户",
-  "createAccount.description": "创建后，你将成为该账户的所有者。要使用该账户，请开通每月 10 美元的订阅。",
+  "createAccount.description": "创建后，你将成为该账户的所有者。要使用该账户，请开通每月 {price} 的订阅。",
   "createAccount.submit": "创建",
   "createAccount.name": "名称",
   "createAccount.namePlaceholder": "例如：Acme Robotics",

@@ -22,6 +22,7 @@ import { checkAccountName } from "../forms.ts";
 import { useAllPages } from "../paging.ts";
 import { labels } from "../format.ts";
 import { useI18n } from "../i18n.ts";
+import { DEFAULT_SUBSCRIPTION_PRICE_USD_MICROS, formatUsd } from "../money.ts";
 import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
 
@@ -110,7 +111,9 @@ function CreateBillingAccountDialog({
       open={open}
       onOpenChange={reset}
       title={t("createAccount.title")}
-      description={t("createAccount.description")}
+      description={t("createAccount.description", {
+        price: formatUsd(DEFAULT_SUBSCRIPTION_PRICE_USD_MICROS, i18n.lang),
+      })}
       submitLabel={t("createAccount.submit")}
       onSubmit={async () => {
         const checked = checkAccountName(name, i18n);

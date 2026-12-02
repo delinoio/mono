@@ -97,7 +97,7 @@
   "billingAccounts.empty.title": "No billing accounts yet",
   "billingAccounts.empty.description": "Create one to pay for Delino services, or accept an invitation from a billing account owner.",
   "createAccount.title": "Create a billing account",
-  "createAccount.description": "You become its owner. To use it, start the $10/month subscription.",
+  "createAccount.description": "You become its owner. To use it, start the {price}/month subscription.",
   "createAccount.submit": "Create",
   "createAccount.name": "Name",
   "createAccount.namePlaceholder": "For example, Acme Robotics",
