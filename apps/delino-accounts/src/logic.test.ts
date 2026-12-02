@@ -29,7 +29,7 @@ import {
 } from "./invitation.ts";
 import { can, canManageMember, Permission } from "./roles.ts";
 import { parseRoute, RouteId, routePath } from "./router.tsx";
-import { uuidV7 } from "./uuid.ts";
+import { sameBillingAccountId, uuidV7 } from "./uuid.ts";
 
 describe("routes", () => {
   test.each([
@@ -522,5 +522,28 @@ describe("uuidV7", () => {
     expect(id).toMatch(
       /^0193a1b2-c3d4-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
     );
+  });
+});
+
+describe("sameBillingAccountId", () => {
+  const id = "0193a1b2-c3d4-7abc-8def-0123456789ab";
+  test("matches the same UUID regardless of letter case", () => {
+    expect(sameBillingAccountId(id, id)).toBe(true);
+    expect(sameBillingAccountId(id.toUpperCase(), id)).toBe(true);
+    expect(
+      sameBillingAccountId(id, "0193A1B2-c3d4-7ABC-8def-0123456789AB"),
+    ).toBe(true);
+  });
+  test("rejects a different UUID", () => {
+    expect(
+      sameBillingAccountId(id, "0193a1b2-c3d4-7abc-8def-0123456789ac"),
+    ).toBe(false);
+  });
+  test("reads a mixed-case path through parseRoute", () => {
+    const route = parseRoute(`/billing/${id.toUpperCase()}`);
+    expect(route.id).toBe(RouteId.BillingAccount);
+    if (route.id === RouteId.BillingAccount) {
+      expect(sameBillingAccountId(route.billingAccountId, id)).toBe(true);
+    }
   });
 });

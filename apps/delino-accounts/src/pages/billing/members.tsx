@@ -42,6 +42,7 @@ import {
 } from "@delino/accounts-protos/v1/billing_account_pb";
 import { can, canManageMember, Permission } from "../../roles.ts";
 import { parseRoute, RouteId, routePath, useRouter } from "../../router.tsx";
+import { sameBillingAccountId } from "../../uuid.ts";
 
 function displayName(member: BillingAccountMember): string {
   return member.displayName !== "" ? member.displayName : member.userId;
@@ -306,7 +307,7 @@ export function MembersSection() {
           const route = parseRoute(window.location.pathname);
           if (
             route.id === RouteId.BillingAccount &&
-            route.billingAccountId === billingAccountId
+            sameBillingAccountId(route.billingAccountId, billingAccountId)
           ) {
             navigate(routePath({ id: RouteId.Billing }));
           }
