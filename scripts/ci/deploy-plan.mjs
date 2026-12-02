@@ -27,6 +27,7 @@ import {
   namedWorkspaceAlias,
   readWorkspacePackages,
   relativePath,
+  taskPackageDirs,
 } from "./workspace-packages.mjs";
 import { isWorkspaceCli } from "./workspace-node.mjs";
 
@@ -831,6 +832,14 @@ export function plan(status, packages) {
   const allReleases = statusReleases.map(({ name, type, newVersion }) => {
     if (!packagesByName.has(name)) {
       throw new DeployPlanError(`release ${name} is not a workspace package`);
+    }
+    // A task package is private, has no release or deployment, and its
+    // binaries are embedded by another component, so a release for it would
+    // only bump a version nothing publishes.
+    if (taskPackageDirs.includes(packagesByName.get(name).dir)) {
+      throw new DeployPlanError(
+        `release ${name} is a task package, which is not released standalone; remove it from the changeset`,
+      );
     }
     return { name, type, version: newVersion };
   });
