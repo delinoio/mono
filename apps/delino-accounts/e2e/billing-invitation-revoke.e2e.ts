@@ -9,9 +9,14 @@ import {
   ListInvitationsResponseSchema,
   RevokeInvitationRequestSchema,
 } from "@delino/accounts-protos/v1/billing_account_pb";
-import { describe, test } from "@e2e-dev/web";
+import { describe, test, type WebRoute } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { API_ORIGIN, seedFixtureSession } from "./fixture-session.ts";
+import {
+  API_ORIGIN,
+  captureFixtureRequestBytes,
+  fixtureRequestBytes,
+  seedFixtureSession,
+} from "./fixture-session.ts";
 
 const account = {
   billingAccountId: "0193a1b2-0000-7000-8000-000000000001",
@@ -22,12 +27,14 @@ const { billingAccountId } = account;
 const staleEmail = "stale@example.com";
 const pendingEmail = "pending@example.com";
 const staleInvitationId = "0193a1b2-0000-7000-8000-000000000002";
+// Requests are compared as exact serialized bytes (hex), because a UTF-8 text
+// view maps different wire values to the same string.
 const firstPageRequest = Buffer.from(
   toBinary(
     ListInvitationsRequestSchema,
     create(ListInvitationsRequestSchema, { billingAccountId, pageSize: 200 }),
   ),
-).toString("utf8");
+).toString("hex");
 const nextPageToken = "next";
 const continuationRequest = Buffer.from(
   toBinary(
@@ -38,7 +45,7 @@ const continuationRequest = Buffer.from(
       pageToken: nextPageToken,
     }),
   ),
-).toString("utf8");
+).toString("hex");
 const revokeRequest = Buffer.from(
   toBinary(
     RevokeInvitationRequestSchema,
@@ -47,7 +54,11 @@ const revokeRequest = Buffer.from(
       invitationId: staleInvitationId,
     }),
   ),
-).toString("utf8");
+).toString("hex");
+
+function requestBytesHex(request: WebRoute["request"]): string {
+  return Buffer.from(fixtureRequestBytes(request)).toString("hex");
+}
 
 describe("recovering from a stale billing invitation revoke", () => {
   for (const { failRefresh, paginated } of [
@@ -62,8 +73,12 @@ describe("recovering from a stale billing invitation revoke", () => {
       screen,
     }) => {
       await seedFixtureSession(browser, app.baseUrl);
-      const invitationRequests: Array<string | null | undefined> = [];
-      const revokeRequests: Array<string | null | undefined> = [];
+      await captureFixtureRequestBytes(browser, app.baseUrl, [
+        "ListInvitations",
+        "RevokeInvitation",
+      ]);
+      const invitationRequests: string[] = [];
+      const revokeRequests: string[] = [];
       let revokedElsewhere = false;
       let refreshAttempts = 0;
       let releaseContinuation!: () => void;
@@ -98,8 +113,9 @@ describe("recovering from a stale billing invitation revoke", () => {
             }),
           );
         } else if (method === "ListInvitations") {
-          invitationRequests.push(route.request.postData);
-          const isContinuation = route.request.postData === continuationRequest;
+          const requestHex = requestBytesHex(route.request);
+          invitationRequests.push(requestHex);
+          const isContinuation = requestHex === continuationRequest;
           if (isContinuation) {
             await continuation;
             await route.fulfill({
@@ -147,7 +163,7 @@ describe("recovering from a stale billing invitation revoke", () => {
           );
         } else if (method === "RevokeInvitation") {
           if (!revokedElsewhere) throw new Error("Expected a stale invitation");
-          revokeRequests.push(route.request.postData);
+          revokeRequests.push(requestBytesHex(route.request));
           await route.fulfill({
             status: 400,
             contentType: "application/json",

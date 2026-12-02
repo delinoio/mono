@@ -11,7 +11,12 @@ import {
 } from "@delino/accounts-protos/v1/billing_account_pb";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { API_ORIGIN, seedFixtureSession } from "./fixture-session.ts";
+import {
+  API_ORIGIN,
+  captureFixtureRequestBytes,
+  fixtureRequestBytes,
+  seedFixtureSession,
+} from "./fixture-session.ts";
 
 const billingAccountId = "0193a1b2-0000-7000-8000-000000000001";
 const invitee = "pending@example.test";
@@ -46,6 +51,10 @@ describe("sending a billing invitation", () => {
   ]) {
     test(scenario.name, async ({ app, browser, screen }) => {
       await seedFixtureSession(browser, app.baseUrl);
+      await captureFixtureRequestBytes(browser, app.baseUrl, [
+        "ListInvitations",
+        "CreateInvitation",
+      ]);
       let releaseStaleResponse!: () => void;
       const staleResponse = new Promise<void>((resolve) => {
         releaseStaleResponse = resolve;
@@ -64,7 +73,7 @@ describe("sending a billing invitation", () => {
       });
       let writes = 0;
       const listRequests: {
-        body: string | null | undefined;
+        body: string;
         afterCreate: boolean;
       }[] = [];
       let sent = false;
@@ -94,7 +103,9 @@ describe("sending a billing invitation", () => {
           );
         } else if (method === "ListInvitations") {
           listRequests.push({
-            body: route.request.postData,
+            body: Buffer.from(fixtureRequestBytes(route.request)).toString(
+              "hex",
+            ),
             afterCreate: sent,
           });
           body = toBinary(
@@ -122,7 +133,7 @@ describe("sending a billing invitation", () => {
           if (scenario.reopen) await createResponse;
           const request = fromBinary(
             CreateInvitationRequestSchema,
-            Buffer.from(route.request.postData ?? ""),
+            fixtureRequestBytes(route.request),
           );
           expect(request.billingAccountId).toBe(billingAccountId);
           expect(request.email).toBe(invitee);
@@ -155,7 +166,8 @@ describe("sending a billing invitation", () => {
         await app.open(`/billing/${billingAccountId}`);
         await screen.getByRole("tab", "Members").click();
         const initialRequest = {
-          // The route API exposes request bytes as UTF-8 text.
+          // Exact serialized bytes (hex): a UTF-8 text view would map
+          // different wire values to the same string.
           body: Buffer.from(
             toBinary(
               ListInvitationsRequestSchema,
@@ -164,7 +176,7 @@ describe("sending a billing invitation", () => {
                 pageSize: 200,
               }),
             ),
-          ).toString("utf8"),
+          ).toString("hex"),
           afterCreate: false,
         };
         if (scenario.holdFirst) {
