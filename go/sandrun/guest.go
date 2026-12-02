@@ -292,6 +292,35 @@ if ($env:SANDRUN_SYNC_ARCHIVE) {
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 if ($env:SANDRUN_SYNC_LINK_LIST) {
+  # New-Item -ItemType SymbolicLink needs a fully qualified target in Windows
+  # PowerShell 5.1 and rejects a relative or dangling one. Call
+  # CreateSymbolicLinkW directly so the target stays verbatim, relative to the
+  # link's parent directory. Remove this when the guest minimum is PowerShell 7.
+  Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+
+public static class SandRunSymbolicLink {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    private static extern bool CreateSymbolicLinkW(string link, string target, uint flags);
+
+    public static void Create(string link, string target) {
+        const uint directory = 0x1, allowUnprivilegedCreate = 0x2;
+        string resolved = Path.IsPathRooted(target) ? target : Path.Combine(Path.GetDirectoryName(link), target);
+        uint flags = Directory.Exists(resolved) ? directory : 0;
+        // Developer mode lets an unelevated process create links; hosts that
+        // predate the flag reject it as an invalid parameter.
+        if (CreateSymbolicLinkW(link, target, flags | allowUnprivilegedCreate)) return;
+        int error = Marshal.GetLastWin32Error();
+        const int invalidParameter = 87;
+        if (error == invalidParameter && CreateSymbolicLinkW(link, target, flags)) return;
+        throw new Win32Exception(error == invalidParameter ? Marshal.GetLastWin32Error() : error);
+    }
+}
+'@
   foreach ($line in [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_LINK_LIST, [System.Text.Encoding]::UTF8)) {
     if ($line -eq '') { continue }
     $parts = $line.Split([char]9, 2)
@@ -299,7 +328,7 @@ if ($env:SANDRUN_SYNC_LINK_LIST) {
     try {
       [System.IO.Directory]::CreateDirectory((Split-Path -Parent $t)) | Out-Null
       if (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Force }
-      New-Item -ItemType SymbolicLink -Path $t -Value $parts[1] | Out-Null
+      [SandRunSymbolicLink]::Create($t, $parts[1])
     } catch {
       # Write UTF-8 bytes without a BOM to the raw stdout stream. Console.Out
       # encodes with the console code page, which turns non-ASCII paths into

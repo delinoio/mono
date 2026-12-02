@@ -4687,6 +4687,18 @@ func TestRunGuestReadsEveryLinkFailure(t *testing.T) {
 	}
 }
 
+// TestWindowsApplyScriptCreatesLinksNatively guards the Windows apply script
+// against a return to New-Item -ItemType SymbolicLink, which Windows
+// PowerShell 5.1 rejects for a relative target. The Windows fixtures run the
+// script itself.
+func TestWindowsApplyScriptCreatesLinksNatively(t *testing.T) {
+	t.Parallel()
+	script := windowsScripts[opApply]
+	if strings.Contains(script, "SymbolicLink -Path") || !strings.Contains(script, "[SandRunSymbolicLink]::Create($t, $parts[1])") {
+		t.Fatal("the Windows apply script must create links with CreateSymbolicLinkW and the verbatim target")
+	}
+}
+
 func TestLinkOutcome(t *testing.T) {
 	links := []localFile{{rel: "a/l1"}, {rel: "l2"}, {rel: "l3"}}
 	failed, warnings := linkOutcome(links, &guestResult{linkFailures: []string{`a\l1`, "a/l1", "not-sent"}})
