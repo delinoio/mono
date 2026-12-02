@@ -1573,6 +1573,41 @@ func TestSessionDownloadEscapesGuestEntryNames(t *testing.T) {
 	}
 }
 
+func TestSessionDownloadEscapesDestinationInSummary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake guest runs POSIX sh commands and Windows file names cannot hold a newline")
+	}
+	f := newFixture(t)
+	f.srv.AddDevSessionProfile(f.org, "linux", sandrunv1.GuestOs_GUEST_OS_LINUX, f.wd)
+	f.env[EnvAPIKey] = f.srv.APIKey
+	f.env[EnvOrganization] = f.org
+	created := f.ok("", "--output", "json", "session", "create", "linux")
+	var session sandrunv1.DevSession
+	if err := protojson.Unmarshal([]byte(created.stdout), &session); err != nil {
+		t.Fatal(err)
+	}
+	id := session.GetDevSessionId()
+	f.ok("", "session", "exec", id, "--", "sh", "-c", `printf data > file.txt`)
+
+	const textName, jsonName = "text\nout.txt", "json\nout.txt"
+	text := f.ok("", "session", "download", id, "file.txt", textName)
+	if want := "Downloaded 1 files (4 bytes) to " + filepath.Join(f.wd, `text\nout.txt`) + ".\n"; text.stdout != want {
+		t.Errorf("text stdout = %q, want %q", text.stdout, want)
+	}
+	if data, err := os.ReadFile(filepath.Join(f.wd, textName)); err != nil || string(data) != "data" {
+		t.Errorf("downloaded file = %q, error = %v, want data under the raw name", data, err)
+	}
+
+	r := f.ok("", "--output", "json", "session", "download", id, "file.txt", jsonName)
+	var download sandrun.DownloadResult
+	if err := json.Unmarshal([]byte(r.stdout), &download); err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(f.wd, jsonName); download.LocalPath != want {
+		t.Errorf("JSON LocalPath = %q, want %q", download.LocalPath, want)
+	}
+}
+
 func TestSessionWaitBoundUsageErrors(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
