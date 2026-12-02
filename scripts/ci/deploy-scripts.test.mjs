@@ -11199,7 +11199,17 @@ function setupWorkerRelay(t) {
   assert.deepEqual(activeRoute(setup.dir, "shared.example.com").match, [
     { host: ["worker.example.com", "shared.example.com"] },
   ]);
-  return { setup, workerDial };
+  // The environment that makes the stub list the running `worker` container
+  // of the seed deployment, so that a later `worker` run can replace it.
+  const workerContainer = seed.calls
+    .find((call) => call.startsWith("docker run "))
+    .match(/ --name (\S+)/)[1];
+  const workerEnv = {
+    STUB_INVENTORY_SERVICE: "worker",
+    STUB_OLD_IDS: workerContainer,
+    STUB_RUNNING_IDS: workerContainer,
+  };
+  return { setup, workerDial, workerEnv };
 }
 
 test(
@@ -11212,6 +11222,110 @@ test(
     assert.equal(activeDial(setup.dir, "relay.example.com"), expectedApiDial);
     assert.equal(activeDial(setup.dir, "worker.example.com"), workerDial);
     assert.equal(activeDial(setup.dir, "shared.example.com"), workerDial);
+  },
+);
+
+test(
+  "vps deploy removes an additional host name of its own service and keeps other routes",
+  { skip: skipVps },
+  (t) => {
+    const { setup, workerEnv } = setupWorkerRelay(t);
+    const apiDial = activeDial(setup.dir);
+    assert.equal(apiDial, "api-old:8080");
+    const result = executeVps(setup, workerArgs, workerEnv);
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.calls.some(isProxyLoad));
+    const dial = activeDial(setup.dir, "worker.example.com");
+    assert.match(dial, /^worker-[0-9a-f]+:9000$/);
+    assert.equal(activeRoute(setup.dir, "shared.example.com"), undefined);
+    assert.deepEqual(activeRoute(setup.dir, "worker.example.com").match, [
+      { host: ["worker.example.com"] },
+    ]);
+    assert.equal(activeDial(setup.dir), apiDial);
+    assert.doesNotMatch(result.read("caddy/sites/worker.caddy"), /shared/);
+  },
+);
+
+test(
+  "vps deploy lets a rollback shrink the host names of its own service",
+  { skip: skipVps },
+  (t) => {
+    const { setup, workerEnv } = setupWorkerRelay(t);
+    // A rollback runs the script again for the earlier image and manifest.
+    const result = executeVps(
+      setup,
+      ["worker", olderImage, ...workerArgs.slice(2)],
+      workerEnv,
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(activeRoute(setup.dir, "shared.example.com"), undefined);
+    assert.match(
+      activeDial(setup.dir, "worker.example.com"),
+      /^worker-[0-9a-f]+:9000$/,
+    );
+    assert.equal(activeDial(setup.dir), "api-old:8080");
+  },
+);
+
+test(
+  "vps deploy still rejects a change to another route when it removes its own host name",
+  { skip: skipVps },
+  (t) => {
+    for (const [name, prepare] of [
+      // The route of `api` disappears from the candidate.
+      ["removed route", (root) => rmSync(join(root, "caddy/sites/api.caddy"))],
+      // The route of `api` points at another upstream in the candidate.
+      [
+        "moved route",
+        (root) =>
+          writeFileSync(
+            join(root, "caddy/sites/api.caddy"),
+            oldApiRoute.replace("api-old", "api-moved"),
+          ),
+      ],
+    ]) {
+      const { setup, workerDial, workerEnv } = setupWorkerRelay(t);
+      prepare(setup.deployRoot);
+      const result = executeVps(setup, workerArgs, workerEnv);
+      assert.equal(result.status, 1, `${name}: ${result.stderr}`);
+      assert.match(
+        result.stderr,
+        /changes the route for 'api\.example\.com'/,
+        name,
+      );
+      assert.ok(!result.calls.some(isProxyLoad), name);
+      assert.equal(activeDial(setup.dir), "api-old:8080", name);
+      assert.equal(activeDial(setup.dir, "shared.example.com"), workerDial);
+    }
+  },
+);
+
+test(
+  "vps deploy does not let a service remove a host name that another route owns",
+  { skip: skipVps },
+  (t) => {
+    const { setup, workerDial, workerEnv } = setupWorkerRelay(t);
+    // `shared.example.com` now belongs to its own route and not to the route
+    // of `worker`, so dropping it from the candidate changes another route.
+    const live = JSON.parse(
+      readFileSync(join(setup.dir, "active-caddy.json"), "utf8"),
+    );
+    const routes = live.apps.http.servers.srv0.routes;
+    const workerRoute = routes.find((route) =>
+      route.match[0].host.includes("worker.example.com"),
+    );
+    workerRoute.match[0].host = ["worker.example.com"];
+    routes.push({
+      ...structuredClone(workerRoute),
+      match: [{ host: ["shared.example.com"] }],
+    });
+    writeFileSync(join(setup.dir, "active-caddy.json"), JSON.stringify(live));
+    const result = executeVps(setup, workerArgs, workerEnv);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /changes the route for 'shared\.example\.com'/);
+    assert.ok(!result.calls.some(isProxyLoad));
+    assert.equal(activeDial(setup.dir, "shared.example.com"), workerDial);
+    assert.equal(activeDial(setup.dir), "api-old:8080");
   },
 );
 
