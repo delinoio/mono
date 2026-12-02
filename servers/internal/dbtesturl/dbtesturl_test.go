@@ -248,3 +248,20 @@ func TestChildErrorOmitsCredentials(t *testing.T) {
 		}
 	}
 }
+
+func TestAppendParams(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, in, want string }{
+		{"no query", "postgres://h/db", "postgres://h/db?a=1"},
+		{"empty query", "postgres://h/db?", "postgres://h/db?a=1"},
+		{"populated query", "postgres://h/db?x=y", "postgres://h/db?x=y&a=1"},
+		{"trailing ampersand", "postgres://h/db?x=y&", "postgres://h/db?x=y&a=1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := AppendParams(tc.in, "a=1"); got != tc.want {
+				t.Errorf("AppendParams(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}

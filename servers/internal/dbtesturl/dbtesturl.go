@@ -48,3 +48,19 @@ func appendDatabase(query, name string) string {
 	}
 	return query + "dbname=" + name
 }
+
+// AppendParams appends raw query parameters to a PostgreSQL URL, preserving
+// the existing bytes. It adds "?" when the URL has no query delimiter and "&"
+// only when a non-empty query does not already end in a delimiter, so an
+// empty query or a trailing ampersand never yields an empty pair.
+func AppendParams(rawURL, params string) string {
+	_, query, hasQuery := strings.Cut(rawURL, "?")
+	switch {
+	case !hasQuery:
+		return rawURL + "?" + params
+	case query == "" || strings.HasSuffix(query, "&"):
+		return rawURL + params
+	default:
+		return rawURL + "&" + params
+	}
+}
