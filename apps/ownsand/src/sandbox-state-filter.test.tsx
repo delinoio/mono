@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: Apache-2.0
+import { type Transport } from "@connectrpc/connect";
+import { SandboxState } from "@delino/ownsand-protos/v1/common_pb";
+import { type ListSandboxesRequest } from "@delino/ownsand-protos/v1/sandbox_pb";
+import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { MOCK_IDS, createMockTransport } from "./mock/mock-api.ts";
+import { renderConsole } from "./test-support.tsx";
+
+const WAIT = { timeout: 10_000 };
+
+beforeEach(() => {
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+const checkbox = () =>
+  screen.getByRole("checkbox", {
+    name: "Show ended sandboxes",
+  }) as HTMLElement;
+
+const isChecked = () => checkbox().getAttribute("aria-checked") === "true";
+const isDisabled = () =>
+  checkbox().hasAttribute("disabled") ||
+  checkbox().getAttribute("aria-disabled") === "true";
+
+/** Chooses `name` in the State filter. */
+async function chooseState(name: string) {
+  await act(async () => {
+    fireEvent.click(screen.getByRole("combobox", { name: "State" }));
+  });
+  await act(async () => {
+    fireEvent.click(await screen.findByRole("option", { name }, WAIT));
+  });
+}
+
+function recordingTransport() {
+  const mock = createMockTransport();
+  const requests: ListSandboxesRequest[] = [];
+  const transport: Transport = {
+    ...mock,
+    async unary(method, ...args) {
+      if (method.name === "ListSandboxes") {
+        requests.push(args[3] as ListSandboxesRequest);
+      }
+      return mock.unary(method, ...args);
+    },
+  };
+  return { transport, requests };
+}
+
+describe("Show ended sandboxes with a state filter", () => {
+  test("follows the selected state and restores the saved preference", async () => {
+    const { transport, requests } = recordingTransport();
+    renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, { transport });
+    await screen.findByText("Paused", {}, WAIT);
+    expect(isChecked()).toBe(false);
+    expect(isDisabled()).toBe(false);
+
+    // Save the preference under All states.
+    await act(async () => {
+      fireEvent.click(checkbox());
+    });
+    await waitFor(() => expect(isChecked()).toBe(true), WAIT);
+
+    // An ended state is checked and locked, and the request sends false.
+    await chooseState("Deleted");
+    await waitFor(() => expect(isDisabled()).toBe(true), WAIT);
+    expect(isChecked()).toBe(true);
+    await screen.findByText("Deleted", { selector: "td *, td" }, WAIT);
+    expect(requests.at(-1)).toMatchObject({
+      state: SandboxState.DELETED,
+      includeEnded: false,
+    });
+
+    // A state with no rows still reads as ended.
+    await chooseState("Failed");
+    await screen.findByText("No sandboxes match", {}, WAIT);
+    expect(isChecked()).toBe(true);
+    expect(isDisabled()).toBe(true);
+
+    // Another explicit state is unchecked and locked, even with the saved preference.
+    await chooseState("Paused");
+    await waitFor(() => expect(isChecked()).toBe(false), WAIT);
+    expect(isDisabled()).toBe(true);
+    expect(requests.at(-1)).toMatchObject({
+      state: SandboxState.PAUSED,
+      includeEnded: false,
+    });
+
+    // All states unlocks the checkbox and restores the saved preference.
+    await chooseState("All states");
+    await waitFor(() => expect(isDisabled()).toBe(false), WAIT);
+    expect(isChecked()).toBe(true);
+    expect(requests.at(-1)).toMatchObject({
+      state: undefined,
+      includeEnded: true,
+    });
+  });
+});

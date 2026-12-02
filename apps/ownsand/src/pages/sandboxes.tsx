@@ -128,6 +128,7 @@ export function SandboxesPage() {
     id: string;
     name: string | undefined;
   } | null>(null);
+  // The saved "Show ended sandboxes" preference. It applies only under All states.
   const [includeEnded, setIncludeEnded] = useState(false);
   const [creating, setCreating] = useState(false);
   const deviceList = useDevices(organizationId);
@@ -147,6 +148,16 @@ export function SandboxesPage() {
     deviceFilter && deviceList.isComplete && !deviceNames.has(deviceFilter.id)
       ? deviceFilter.name || deviceFilter.id
       : undefined;
+  // An explicit state decides whether ended sandboxes show: DELETED and FAILED
+  // select only ended rows, and any other state selects none. Only All states
+  // lets the saved preference decide, so the request sends it only there.
+  const explicitState =
+    state === ALL ? undefined : (Number(state) as SandboxState);
+  const stateIsEnded =
+    explicitState === SandboxState.DELETED ||
+    explicitState === SandboxState.FAILED;
+  const effectiveIncludeEnded =
+    explicitState === undefined ? includeEnded : stateIsEnded;
   const transport = useTransport();
   const listOptions = createInfiniteQueryOptions(
     SandboxService.method.listSandboxes,
@@ -154,9 +165,9 @@ export function SandboxesPage() {
       organizationId,
       pageSize: 50,
       pageToken: "",
-      state: state === ALL ? undefined : (Number(state) as SandboxState),
+      state: explicitState,
       deviceId,
-      includeEnded,
+      includeEnded: explicitState === undefined ? includeEnded : false,
     },
     {
       transport,
@@ -286,7 +297,8 @@ export function SandboxesPage() {
         </Select>
         <Checkbox
           label={t("sandboxes.filters.showEnded")}
-          checked={includeEnded}
+          checked={effectiveIncludeEnded}
+          disabled={explicitState !== undefined}
           onCheckedChange={(checked) => setIncludeEnded(checked === true)}
         />
       </div>
