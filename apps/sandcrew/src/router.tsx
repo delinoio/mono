@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { isOpenChatMessage } from "./push-click.ts";
 
 /** Stable route IDs of the console contract. */
 export enum RouteId {
@@ -149,6 +150,32 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     },
     [updateVisit],
   );
+  // A notification click asks this tab to open a chat in-app, because the
+  // browser reports a tab by the URL it was loaded with, not where it is now.
+  useEffect(() => {
+    const container = navigator.serviceWorker;
+    if (container === undefined) return;
+    const onMessage = (event: MessageEvent) => {
+      if (!isOpenChatMessage(event.data)) return;
+      const port = event.ports[0];
+      let target: URL;
+      try {
+        target = new URL(event.data.url, window.location.origin);
+      } catch {
+        return;
+      }
+      if (target.origin !== window.location.origin) return;
+      const path = target.pathname + target.search + target.hash;
+      const current =
+        window.location.pathname +
+        window.location.search +
+        window.location.hash;
+      if (path !== current) navigate(path);
+      port?.postMessage({ ok: true });
+    };
+    container.addEventListener("message", onMessage);
+    return () => container.removeEventListener("message", onMessage);
+  }, [navigate]);
   const value = useMemo(
     () => ({
       route: parseRoute(visit.pathname),
