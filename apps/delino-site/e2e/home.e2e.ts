@@ -1002,6 +1002,35 @@ describe("medium popup in short viewports", () => {
     await expect(trigger).toHaveAttribute("aria-expanded", "false");
   });
 
+  test("closes the hover-opened medium popup with Escape", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 900, height: 800 });
+    await app.open("/");
+
+    const trigger = browser.locator(".rp-nav-hamburger__md");
+    const link = browser.locator(".rp-home-hero__action").first();
+    await expect(link).toBeVisible();
+    await link.focus();
+    await trigger.hover();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await expect(link).toBeFocused();
+
+    await browser.keyboard.press("Escape");
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(link).toBeFocused();
+
+    // Escape from inside the disclosure still returns focus to the button.
+    await trigger.focus();
+    await browser.keyboard.press("Enter");
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await browser.keyboard.press("Tab");
+    await browser.keyboard.press("Escape");
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(trigger).toBeFocused();
+  });
+
   test("keeps a tall medium popup unscrolled at 800x800", async ({
     app,
     browser,
