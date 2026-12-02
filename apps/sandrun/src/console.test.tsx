@@ -2337,12 +2337,18 @@ describe("work management dialogs and organization role refresh", () => {
     );
     expect(name).toHaveProperty("value", "linux-build-updated");
     await click(form.getByRole("button", { name: editProfile.action }));
-    expect(mutations).toMatchObject([
-      {
-        method: "UpdateRunnerProfile",
-        input: { runnerProfileId: MOCK_IDS.linuxProfile },
+    await waitFor(() => expect(mutations[0]?.result).toBeDefined());
+    expect(mutations).toHaveLength(1);
+    expect(mutations[0]).toMatchObject({
+      method: "UpdateRunnerProfile",
+      input: {
+        runnerProfileId: MOCK_IDS.linuxProfile,
+        profile: { name: "linux-build-updated" },
+        updateMask: { paths: ["name"] },
       },
-    ]);
+    });
+    expect(mutations[0]?.error).toBeUndefined();
+    expect(await screen.findByText(/linux-build-updated ·/)).toBeTruthy();
   });
 
   test("keeps the caller's dev session confirmation after a downgrade", async () => {
