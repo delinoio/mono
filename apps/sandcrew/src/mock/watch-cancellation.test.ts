@@ -32,10 +32,13 @@ const organization = { organizationId: MOCK_IDS.acme };
 const session = { ...organization, sessionId: MOCK_IDS.activeSession };
 type WatchMethod = "watchSession" | "watchSessions";
 
-function createSessionFixture(agentStepMs?: number) {
+function createSessionFixture(
+  agentStepMs?: number,
+  options: Parameters<typeof createMockTransport>[0] = {},
+) {
   const client = createClient(
     SessionService,
-    createMockTransport({ agentStepMs }),
+    createMockTransport({ agentStepMs, ...options }),
   );
   const register = rs.mocked(createRouterTransport).mock.lastCall?.[0];
   if (!register) throw new Error("Expected mock route registration");
@@ -244,6 +247,91 @@ test("watchSession stops during transcript replay", async () => {
   context.abort();
   await expect(stream.next()).resolves.toMatchObject({ done: true });
 });
+
+const releaseWatchEvent = "sandcrew:release-session-watch";
+
+async function until(condition: () => boolean) {
+  for (let attempt = 0; attempt < 200 && !condition(); attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  expect(condition()).toBe(true);
+}
+
+test("watchSessions stops while waiting for the first list snapshot", async () => {
+  const fixture = createSessionFixture(undefined, {
+    sessionRefreshFixture: () => "snapshot-first",
+  });
+  const { stream, context, pendingAbortListeners } = openWatch(
+    "watchSessions",
+    0n,
+    fixture,
+  );
+  const pending = stream.next();
+  // The snapshot wait and the pre-registered release wait each hold one.
+  await until(() => pendingAbortListeners() === 2);
+
+  context.abort();
+  await expect(pending).resolves.toMatchObject({ done: true });
+  expect(pendingAbortListeners()).toBe(0);
+});
+
+test("watchSessions removes the snapshot-first release listener on abort", async () => {
+  const fixture = createSessionFixture(undefined, {
+    sessionRefreshFixture: () => "snapshot-first",
+  });
+  const added = rs.spyOn(window, "addEventListener");
+  const removed = rs.spyOn(window, "removeEventListener");
+  const releaseCalls = (spy: typeof added) =>
+    spy.mock.calls.filter(([type]) => String(type) === releaseWatchEvent);
+  try {
+    const { stream, context, pendingAbortListeners } = openWatch(
+      "watchSessions",
+      0n,
+      fixture,
+    );
+    const pending = stream.next();
+    const list = fixture.client.listSessions(organization);
+    await until(() => releaseCalls(added).length === 1);
+    expect(releaseCalls(removed)).toHaveLength(0);
+
+    // The handler waits for the release event; abort without dispatching it.
+    context.abort();
+    await expect(pending).resolves.toMatchObject({ done: true });
+    expect(releaseCalls(removed)).toHaveLength(1);
+    expect(pendingAbortListeners()).toBe(0);
+    void list.catch(() => {});
+  } finally {
+    added.mockRestore();
+    removed.mockRestore();
+  }
+});
+
+test.each(["snapshot-first", "watch-first"])(
+  "watchSessions still continues after the %s fixture signals arrive",
+  async (name) => {
+    const fixture = createSessionFixture(undefined, {
+      sessionRefreshFixture: () => name,
+    });
+    const { stream, context } = openWatch("watchSessions", 0n, fixture);
+    const pending = stream.next();
+    const list = fixture.client.listSessions(organization);
+    // Let both handlers reach their fixture waits before releasing them.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    window.dispatchEvent(
+      new Event(
+        name === "watch-first"
+          ? "sandcrew:release-session-snapshot"
+          : releaseWatchEvent,
+      ),
+    );
+    await list;
+    await expect(pending).resolves.toMatchObject({
+      done: false,
+      value: { event: { case: "keepalive" } },
+    });
+    context.abort();
+  },
+);
 
 const agentStepMs = 400;
 const startupRequest = {
