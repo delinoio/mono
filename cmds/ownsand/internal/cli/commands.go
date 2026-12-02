@@ -24,15 +24,17 @@ import (
 
 // positional parses fs and requires exactly the named positional arguments.
 func (a *app) positional(fs *flag.FlagSet, args []string, names ...string) ([]string, error) {
+	want := ""
+	for _, n := range names {
+		want += " <" + n + ">"
+	}
+	// Set before parsing: the implicit help of fs prints it.
+	a.operands = want
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return nil, err
 	}
 	if len(rest) != len(names) {
-		want := ""
-		for _, n := range names {
-			want += " <" + n + ">"
-		}
 		return nil, usageErr("usage: ownsand %s [flags]%s", fs.Name(), want)
 	}
 	return rest, nil

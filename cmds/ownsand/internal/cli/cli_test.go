@@ -311,6 +311,87 @@ func TestHelpRejectsInvalidFlags(t *testing.T) {
 	}
 }
 
+// TestImplicitHelpValidatesLaterArguments checks that an unknown flag or an
+// invalid format after -h or --help is a usage error, as it is after the
+// explicit help command, and that the help alias stays valid before them.
+func TestImplicitHelpValidatesLaterArguments(t *testing.T) {
+	r := newRunner(t)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--help", "--bogus"}, "flag provided but not defined: -bogus"},
+		{[]string{"-h", "--bogus"}, "flag provided but not defined: -bogus"},
+		{[]string{"org", "list", "--help", "--bogus"}, "flag provided but not defined: -bogus"},
+		{[]string{"org", "list", "-h", "--bogus"}, "flag provided but not defined: -bogus"},
+		{[]string{"--help", "--format", "yaml"}, `unknown format "yaml"`},
+		{[]string{"org", "list", "--help", "--format=yaml"}, `unknown format "yaml"`},
+		{[]string{"org", "list", "--bogus", "--help"}, "flag provided but not defined: -bogus"},
+		{[]string{"org", "list", "--help", "-h", "--bogus"}, "flag provided but not defined: -bogus"},
+		{[]string{"sandbox", "exec", "--help", "--bogus", "id", "--", "ls"}, "flag provided but not defined: -bogus"},
+	} {
+		res := r.run(tc.args...)
+		if res.code != ExitUsage || res.stdout != "" || !strings.Contains(res.stderr, tc.want) {
+			t.Errorf("%v: %+v, want exit %d, empty stdout, and diagnostic containing %q", tc.args, res, ExitUsage, tc.want)
+		}
+	}
+}
+
+// TestImplicitHelpControls pins the valid help forms and the arguments that
+// stay outside the help alias.
+func TestImplicitHelpControls(t *testing.T) {
+	r := newRunner(t)
+	for _, args := range [][]string{
+		{"--help", "--no-color"},
+		{"--org", "example", "-h", "--format=json"},
+		{"org", "list", "--help", "--format", "json"},
+		{"org", "list", "--help", "--", "--bogus"},
+		{"sandbox", "exec", "--help", "id", "--", "ls", "--bogus"},
+		{"sandbox", "exec", "--help", "id", "ls", "--bogus"},
+	} {
+		res := r.run(args...)
+		if res.code != ExitOK || !strings.HasPrefix(res.stdout, "Usage: ownsand") || res.stderr != "" {
+			t.Errorf("%v: %+v, want help on stdout and exit 0", args, res)
+		}
+	}
+	// "--" ends the flag parsing, so a later help token is not an alias.
+	for _, args := range [][]string{
+		{"org", "list", "--", "--help"},
+		{"--", "org", "list", "--help"},
+	} {
+		res := r.run(args...)
+		if strings.HasPrefix(res.stdout, "Usage: ownsand") {
+			t.Errorf("%v: printed help after the terminator: %+v", args, res)
+		}
+	}
+}
+
+// TestSubcommandHelpShowsOperands checks that the usage line of a
+// subcommand help lists the operands that the command accepts, and that a
+// command without operands keeps the plain flag synopsis.
+func TestSubcommandHelpShowsOperands(t *testing.T) {
+	r := newRunner(t)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"device", "get", "--help"}, "Usage: ownsand device get [flags] <device-id>\n"},
+		{[]string{"device", "get", "-h"}, "Usage: ownsand device get [flags] <device-id>\n"},
+		{[]string{"sandbox", "get", "--help"}, "Usage: ownsand sandbox get [flags] <sandbox-id>\n"},
+		{[]string{"sandbox", "exec", "--help"}, "Usage: ownsand sandbox exec [flags] <sandbox-id> [--] <command> [arguments]\n"},
+		{[]string{"file", "read", "--help"}, "Usage: ownsand file read [flags] <sandbox-id> <guest-path>\n"},
+		{[]string{"file", "write", "--help"}, "Usage: ownsand file write [flags] <sandbox-id> <guest-path>\n"},
+		{[]string{"member", "set-role", "--help"}, "Usage: ownsand member set-role [flags] <user-id>\n"},
+		{[]string{"org", "list", "--help"}, "Usage: ownsand org list [flags]\n"},
+		{[]string{"sandbox", "create", "--help"}, "Usage: ownsand sandbox create [flags]\n"},
+	} {
+		res := r.run(tc.args...)
+		if res.code != ExitOK || res.stderr != "" || !strings.HasPrefix(res.stdout, tc.want+"\nFlags:\n") {
+			t.Errorf("%v: %+v, want exit 0 and stdout starting with %q", tc.args, res, tc.want)
+		}
+	}
+}
+
 func TestMissingOrganizationFailsBeforeRequest(t *testing.T) {
 	r := newRunner(t)
 	delete(r.env, ownsand.EnvOrganization)

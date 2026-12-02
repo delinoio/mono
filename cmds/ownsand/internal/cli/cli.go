@@ -137,6 +137,10 @@ type app struct {
 	logger              *slog.Logger
 	client              *ownsand.Client
 	rootFlagsTerminated bool
+	// operands is the operand syntax of the running command, for example
+	// " <device-id>". The command sets it before it parses its flags, so the
+	// implicit help of the flag set can show it after "[flags]".
+	operands string
 }
 
 func (a *app) getenv(k string) string {
@@ -246,15 +250,21 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 	}
 	var positional []string
 	var terminated bool
+	// helpRequested records an implicit -h or --help alias. The help is
+	// written only after the remaining arguments parse, so an unknown flag or
+	// an invalid format after the alias is a usage error, as it is after the
+	// explicit help command.
+	var helpRequested bool
 	for {
 		if err := fs.Parse(args); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
-				// A failed write of the help (a full disk or a closed pipe)
-				// exits with 1 and the write error, as a failed result does.
-				if werr := a.printFlags(fs); werr != nil {
-					return nil, false, werr
-				}
-				return nil, false, &exitError{code: ExitOK}
+				helpRequested = true
+				// fs.Args() holds the tokens after the alias; the flags
+				// before it are already set on fs. Parse them again without
+				// the alias. A help alias after "--" is not an alias: it is
+				// never seen here, because "--" ends the flag parsing.
+				args = fs.Args()
+				continue
 			}
 			return nil, false, a.flagUsageErr(fs, "%s: %v", fs.Name(), err)
 		}
@@ -279,6 +289,14 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 		return nil, false, a.flagUsageErr(fs, "%v", err)
 	}
 	a.applyGlobals(f)
+	if helpRequested {
+		// A failed write of the help (a full disk or a closed pipe) exits
+		// with 1 and the write error, as a failed result does.
+		if werr := a.printFlags(fs); werr != nil {
+			return nil, false, werr
+		}
+		return nil, false, &exitError{code: ExitOK}
+	}
 	return positional, terminated, nil
 }
 
@@ -326,7 +344,7 @@ func (a *app) printFlags(fs *flag.FlagSet) error {
 	// flag.FlagSet.PrintDefaults has no error result, so a stickyWriter keeps
 	// the first write error across the header and the flag lines.
 	w := &stickyWriter{w: a.env.Stdout}
-	fmt.Fprintf(w, "Usage: ownsand %s [flags]\n\nFlags:\n", fs.Name())
+	fmt.Fprintf(w, "Usage: ownsand %s [flags]%s\n\nFlags:\n", fs.Name(), a.operands)
 	fs.SetOutput(w)
 	fs.PrintDefaults()
 	fs.SetOutput(io.Discard)
