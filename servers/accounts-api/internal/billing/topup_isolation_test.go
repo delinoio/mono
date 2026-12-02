@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package billing
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+const isolationFixtureTimeout = 15 * time.Second
+
+// useRepeatableReadDefault sets the default isolation level of all new
+// sessions in this test's database, as a deployment with a REPEATABLE READ
+// default does. It resets the pool so sessions opened earlier also use it.
+func (f *fixture) useRepeatableReadDefault() {
+	f.t.Helper()
+	ctx, cancel := context.WithTimeout(ctx(), isolationFixtureTimeout)
+	defer cancel()
+	pool := f.db.Pool
+	database := pgx.Identifier{pool.Config().ConnConfig.Database}.Sanitize()
+	if _, err := pool.Exec(ctx, "ALTER DATABASE "+database+" SET default_transaction_isolation TO 'repeatable read'"); err != nil {
+		f.t.Fatalf("set database isolation default: %v", err)
+	}
+	pool.Reset()
+
+	var isolation string
+	if err := pool.QueryRow(ctx, "SHOW default_transaction_isolation").Scan(&isolation); err != nil {
+		f.t.Fatalf("read session isolation default: %v", err)
+	}
+	if isolation != "repeatable read" {
+		f.t.Fatalf("session isolation default = %q, want repeatable read", isolation)
+	}
+}
+
+// claimAfterSettingsUpdate runs the automatic top-up worker while a settings
+// update holds the billing account lock. The claim waits for the lock, and
+// the update commits only after the claim waits.
+func (f *fixture) claimAfterSettingsUpdate(acct string, enabled bool) {
+	f.t.Helper()
+	ctx, cancel := context.WithTimeout(ctx(), isolationFixtureTimeout)
+	defer cancel()
+	tx, err := f.db.Pool.Begin(ctx)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	var holderPID int
+	if err := tx.QueryRow(ctx, lockCapAccount, acct).Scan(&holderPID); err != nil {
+		f.t.Fatal(err)
+	}
+	if _, err := UpdateAutoTopUp(ctx, tx, acct, autoSettings(enabled, 10*usd, 25*usd, 100*usd), f.s.timestamp()); err != nil {
+		f.t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- f.s.ProcessAutoTopUps(ctx) }()
+	waitForClaimLock(f.t, ctx, f, holderPID, done)
+
+	if err := tx.Commit(ctx); err != nil {
+		f.t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			f.t.Fatal(err)
+		}
+	case <-ctx.Done():
+		f.t.Fatal("claim did not finish after the settings update committed")
+	}
+}
+
+func isolationFixture(t *testing.T) (*fixture, string) {
+	t.Helper()
+	f := newFixture(t)
+	acct := f.account()
+	f.activate(acct)
+	f.grant(acct, LedgerManualTopUp, 30*usd)
+	f.enableAutoTopUp(acct, 10*usd, 25*usd, 100*usd)
+	if res := f.deduct(acct, 25*usd); !res.AutoTopUpQueued {
+		t.Fatal("no top-up queued")
+	}
+	f.useRepeatableReadDefault()
+	return f, acct
+}
+
+// A claim that waits for the account lock must see the settings that the
+// lock holder commits, even when the database default isolation level is
+// REPEATABLE READ (a snapshot from before the wait would still allow the
+// top-up).
+func TestAutoTopUpClaimSeesSettingsCommittedDuringLockWaitUnderRepeatableRead(t *testing.T) {
+	t.Parallel()
+	f, acct := isolationFixture(t)
+	f.claimAfterSettingsUpdate(acct, false)
+
+	if charges := f.paddle.Charges(); len(charges) != 0 {
+		t.Fatalf("a top-up that the settings disallow called Paddle: %+v", charges)
+	}
+	if got := f.topUpStatuses(acct); len(got) != 1 || got[0] != "failed:settings_changed" {
+		t.Fatalf("top-ups = %v, want failed:settings_changed", got)
+	}
+	if st, _ := loadSettings(ctx(), f.db.Pool, acct); st.ConsecutiveFailures != 0 {
+		t.Fatalf("the obsolete top-up counted as a failure: %+v", st)
+	}
+}
+
+func TestAutoTopUpClaimChargesOnceWhenSettingsStillAllowItUnderRepeatableRead(t *testing.T) {
+	t.Parallel()
+	f, acct := isolationFixture(t)
+	f.claimAfterSettingsUpdate(acct, true)
+
+	if charges := f.paddle.Charges(); len(charges) != 1 {
+		t.Fatalf("charges = %d, want 1", len(charges))
+	}
+	if got := f.topUpStatuses(acct); len(got) != 1 || got[0] != "charged" {
+		t.Fatalf("top-ups = %v, want charging", got)
+	}
+}
