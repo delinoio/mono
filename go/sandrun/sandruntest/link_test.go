@@ -5,6 +5,7 @@ package sandruntest_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
@@ -90,6 +91,11 @@ func TestOwnSandLinkLifecycle(t *testing.T) {
 	}
 	checkStored(firstLink, initialKey)
 
+	if firstLink.GetCreateTime() == nil || firstLink.GetCredentialSetAt() == nil {
+		t.Fatalf("initial link = %v, want create time and credential time", firstLink)
+	}
+	// Timestamps have nanosecond resolution; a short pause makes the rotation time distinguishable.
+	time.Sleep(5 * time.Millisecond)
 	rotated, err := set(ownsandOrgID, rotatedKey, &firstLink.OwnsandLinkId)
 	if err != nil {
 		t.Fatalf("rotate key: %v", err)
@@ -100,6 +106,12 @@ func TestOwnSandLinkLifecycle(t *testing.T) {
 	}
 	if got := rotatedLink.GetOwnsandOrganizationId(); got != ownsandOrgID {
 		t.Fatalf("target after key rotation = %q, want %q", got, ownsandOrgID)
+	}
+	if !proto.Equal(rotatedLink.GetCreateTime(), firstLink.GetCreateTime()) {
+		t.Fatalf("create time after key rotation = %v, want %v", rotatedLink.GetCreateTime(), firstLink.GetCreateTime())
+	}
+	if !rotatedLink.GetCredentialSetAt().AsTime().After(firstLink.GetCredentialSetAt().AsTime()) {
+		t.Fatalf("credential set time after key rotation = %v, want after %v", rotatedLink.GetCredentialSetAt(), firstLink.GetCredentialSetAt())
 	}
 	checkStored(rotatedLink, rotatedKey)
 

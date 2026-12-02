@@ -420,14 +420,20 @@ func (l *linkService) SetOwnSandLink(_ context.Context, req *connect.Request[san
 	if existing != nil && existing.GetOwnsandOrganizationId() != targetID {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the organization is linked to another OwnSand organization; remove the link first"))
 	}
+	now := timestamppb.Now()
 	linkID := existing.GetOwnsandLinkId()
 	if linkID == "" {
 		linkID = l.s.newID()
 	}
+	// Key rotation keeps the link's original creation time; only fresh links record now.
+	createTime := now
+	if existing != nil && existing.GetCreateTime() != nil {
+		createTime = existing.GetCreateTime()
+	}
 	link := &sandrunv1.OwnSandLink{
 		OwnsandLinkId: linkID, OrganizationId: org, OwnsandOrganizationId: targetID,
 		State: sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE, CredentialSet: true,
-		CredentialSetAt: timestamppb.Now(), CreateTime: timestamppb.Now(),
+		CredentialSetAt: now, CreateTime: proto.CloneOf(createTime),
 	}
 	l.s.links[org] = link
 	if l.s.linkKeys == nil {
