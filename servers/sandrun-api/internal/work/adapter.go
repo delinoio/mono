@@ -7,6 +7,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/delinoio/mono/go/ownsand"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -110,6 +112,19 @@ type DispatchChecker interface {
 // kind get no warm runners.
 type WarmPooler interface {
 	WarmPools(ctx context.Context, orgID string) ([]string, error)
+}
+
+// WarmPoolLocker is an optional interface of a WarmPooler. The dispatcher
+// reads WarmPools before it reserves a warm runner, so a pool can end in
+// between (GITHUB_JOB: an unlink or a suspension of the installation).
+// LockWarmPool runs in the reservation transaction, after the organization
+// share lock, and takes a share lock on the pool's source row when the pool
+// is still active. It reports false when the pool ended; the dispatcher then
+// reserves no runner. A change that ends a pool takes the exclusive lock of
+// the same row, so a reservation either commits before the change (and the
+// clean-up of the change retires it) or sees the ended pool.
+type WarmPoolLocker interface {
+	LockWarmPool(ctx context.Context, tx pgx.Tx, orgID, pool string) (bool, error)
 }
 
 // WarmReclaimer is an optional interface of a WarmPooler. When OwnSand has

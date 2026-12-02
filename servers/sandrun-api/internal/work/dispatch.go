@@ -631,6 +631,17 @@ func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, 
 			return errLinkChanged
 		}
 		if req == nil {
+			// Recheck the pool under a lock: WarmPools ran before this
+			// transaction, so the pool may have ended since then.
+			if locker, ok := a.(WarmPoolLocker); ok && pool != "" {
+				active, err := locker.LockWarmPool(ctx, tx, p.OrganizationID, pool)
+				if err != nil {
+					return err
+				}
+				if !active {
+					return errSkip
+				}
+			}
 			if err := e.allowWarmCreate(ctx, tx, r); err != nil {
 				return err
 			}
