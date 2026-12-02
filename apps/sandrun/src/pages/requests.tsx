@@ -138,6 +138,13 @@ export function RequestsPage() {
     useWorkRunnerProfiles(organizationId);
   const effectiveProfileId = profileNames?.has(profileId) ? profileId : "";
   const stateFilter = state === ALL ? [] : [Number(state) as RequestState];
+  const hasStateFilter = stateFilter.length > 0;
+  // An explicit state takes precedence over the history preference on the
+  // server, so the checkbox shows what that state implies; the saved
+  // preference applies again under "All states".
+  const effectiveIncludeEnded = hasStateFilter
+    ? stateFilter.some((s) => TERMINAL_REQUEST_STATES.has(s))
+    : includeEnded;
   const listOptions = createInfiniteQueryOptions(
     WorkService.method.listRequests,
     {
@@ -150,8 +157,7 @@ export function RequestsPage() {
           : (Number(kind) as WorkloadKind),
       runnerProfileId: effectiveProfileId,
       states: stateFilter,
-      includeEnded:
-        includeEnded || stateFilter.some((s) => TERMINAL_REQUEST_STATES.has(s)),
+      includeEnded: effectiveIncludeEnded,
     },
     {
       transport,
@@ -226,7 +232,8 @@ export function RequestsPage() {
         />
         <Checkbox
           label={t("requests.filter.showEnded")}
-          checked={includeEnded}
+          checked={effectiveIncludeEnded}
+          disabled={hasStateFilter}
           onCheckedChange={(checked) => setIncludeEnded(checked === true)}
         />
       </div>

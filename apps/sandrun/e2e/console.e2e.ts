@@ -2313,6 +2313,64 @@ describe("setup after a GitHub scan fails to refresh", () => {
   }
 });
 
+describe("requests", () => {
+  test("reflects explicit states in Show ended requests", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${ACME}/requests`);
+
+    const state = screen.getByRole("combobox", "State");
+    const showEnded = screen.getByRole("checkbox", "Show ended requests");
+    const requests = screen.getByRole("table", "Requests");
+    const running = requests.getByRole("cell", "Running", { exact: true });
+    const ended = requests.getByRole("cell", "Ended", { exact: true });
+
+    await expect(showEnded).toBeEnabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "false");
+    await expect(running).toBeVisible();
+    await expect(ended).toBeHidden();
+
+    await state.tap();
+    await screen.getByRole("option", "Ended", { exact: true }).tap();
+    await expect(showEnded).toBeDisabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "true");
+    await expect(ended).toBeVisible();
+    await expect(running).toBeHidden();
+    await app.screenshot("requests-filter-ended");
+
+    await state.tap();
+    await screen.getByRole("option", "Running", { exact: true }).tap();
+    await expect(showEnded).toBeDisabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "false");
+    await expect(running).toBeVisible();
+    await expect(ended).toBeHidden();
+    await app.screenshot("requests-filter-running");
+
+    await state.tap();
+    await screen.getByRole("option", "All states", { exact: true }).tap();
+    await expect(showEnded).toBeEnabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "false");
+    await showEnded.tap();
+    await expect(ended).toBeVisible();
+
+    await state.tap();
+    await screen.getByRole("option", "Running", { exact: true }).tap();
+    await expect(showEnded).toHaveAttribute("aria-checked", "false");
+    await expect(ended).toBeHidden();
+
+    await state.tap();
+    await screen.getByRole("option", "All states", { exact: true }).tap();
+    await expect(showEnded).toBeEnabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "true");
+    await expect(running).toBeVisible();
+    await expect(ended).toBeVisible();
+    await app.screenshot("requests-filter-all-states");
+  });
+});
+
 describe("runners", () => {
   test("reflects explicit states in Show ended runners", async ({
     app,
