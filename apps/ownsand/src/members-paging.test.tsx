@@ -160,6 +160,18 @@ describe("members page", () => {
   );
 
   test(
+    "loads the members for an uppercase organization UUID",
+    async () => {
+      renderConsole(`/orgs/${MOCK_IDS.acme.toUpperCase()}/members`, {
+        transport: createMockTransport(),
+      });
+      await waitFor(() => expect(memberRows().length).toBeGreaterThan(0), WAIT);
+      expect(screen.getByText("Mina Kim")).toBeTruthy();
+    },
+    WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
     "sends one request when the response has no token",
     async () => {
       const { transport, state } = await pagedMembers([[OWNER, ADMIN, MEMBER]]);

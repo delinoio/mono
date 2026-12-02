@@ -86,6 +86,37 @@ describe("mock read UUID case variants", () => {
     }
   });
 
+  test("returns identical members and pagination data for both spellings", async () => {
+    const client = createClient(MemberService, createMockTransport());
+    const lower = await client.listMembers({ organizationId });
+    expect(lower.members.length).toBeGreaterThan(0);
+    await expect(
+      client.listMembers({ organizationId: upperOrganizationId }),
+    ).resolves.toEqual(lower);
+    const paged = await client.listMembers({ organizationId, pageSize: 1 });
+    expect(paged.nextPageToken).not.toBe("");
+    await expect(
+      client.listMembers({
+        organizationId: upperOrganizationId,
+        pageSize: 1,
+      }),
+    ).resolves.toEqual(paged);
+  });
+
+  test("keeps not found for unknown and nonmember organizations on ListMembers", async () => {
+    await expect(
+      createClient(MemberService, createMockTransport()).listMembers({
+        organizationId: missingId,
+      }),
+    ).rejects.toMatchObject(missingOrganization);
+    await expect(
+      createClient(
+        MemberService,
+        createMockTransport({ userId: "user-outside-acme" }),
+      ).listMembers({ organizationId: upperOrganizationId }),
+    ).rejects.toMatchObject(missingOrganization);
+  });
+
   test("retains not found responses for missing UUIDs", async () => {
     const transport = createMockTransport();
     const organizations = createClient(OrganizationService, transport);
