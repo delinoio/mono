@@ -5453,6 +5453,15 @@ describe("runner profiles", () => {
     expect(screen.getByRole("dialog")).toBe(dialog);
     expect(creates).toHaveLength(0);
 
+    // A final component of 250 bytes leaves no room for the sync file names.
+    await type(path, `/home/${"a".repeat(250)}`);
+    await click(save);
+    expect(
+      form.getByText(/^Use a final workspace path component of at most 191/),
+    ).toBeTruthy();
+    expect(path.getAttribute("aria-invalid")).toBe("true");
+    expect(creates).toHaveLength(0);
+
     await type(path, "/work");
     await click(save);
     expect(await screen.findByText(/linux-dev · Dev session/)).toBeTruthy();
