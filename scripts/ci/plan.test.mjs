@@ -2670,6 +2670,7 @@ function dependencyFreePlannerArgs(t) {
   t.after(() => rmSync(bare, { recursive: true, force: true }));
   for (const file of [
     "plan.mjs",
+    "empty-comparison.mjs",
     "format-changed.mjs",
     "workspace-packages.mjs",
     "workspace-node.mjs",

@@ -48,7 +48,11 @@ const lefthook = require("lefthook/get-exe.js").getExePath();
 isolateGitEnvironment(process.env);
 
 function writeFormatterScripts(write) {
-  for (const name of ["format-changed.mjs", "workspace-node.mjs"]) {
+  for (const name of [
+    "empty-comparison.mjs",
+    "format-changed.mjs",
+    "workspace-node.mjs",
+  ]) {
     const path = `scripts/ci/${name}`;
     write(path, readFileSync(join(root, path), "utf8"));
   }

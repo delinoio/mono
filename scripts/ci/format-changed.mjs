@@ -11,6 +11,10 @@ import { createRequire } from "node:module";
 import { constants } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import {
+  createEmptyTreeCommit,
+  EMPTY_TREE_COMMIT_SHA,
+} from "./empty-comparison.mjs";
 import { isWorkspaceCli } from "./workspace-node.mjs";
 
 const require = createRequire(import.meta.url);
@@ -213,8 +217,32 @@ function revision(cwd, value) {
       "Formatting requires a nonzero 40-character comparison SHA",
     );
   }
+  if (value === EMPTY_TREE_COMMIT_SHA && !commitExists(cwd, value)) {
+    // The `changes` job created this comparison commit in another checkout and
+    // never pushed it, so a job that runs elsewhere (`quality`) lacks it. Its
+    // content is fixed, so recreating it yields the same SHA. Only this exact
+    // SHA is recreated; every other missing revision still fails below.
+    if (createEmptyTreeCommit(cwd) !== EMPTY_TREE_COMMIT_SHA) {
+      throw new Error(
+        "The recreated empty comparison commit does not match its fixed SHA",
+      );
+    }
+  }
   git(cwd, ["cat-file", "-e", `${value}^{commit}`]);
   return value;
+}
+
+// Silent, because a missing object is an expected answer here, not an error.
+function commitExists(cwd, value) {
+  try {
+    execFileSync("git", ["cat-file", "-e", `${value}^{commit}`], {
+      cwd,
+      stdio: "ignore",
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // A tracked path is gone when it is missing, when a parent component was
