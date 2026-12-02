@@ -51,6 +51,39 @@ type harness struct {
 	clock  *fakeClock
 }
 
+// newServerAndListener opens a server and a loopback listener for it and fails
+// the test when either step fails.
+func newServerAndListener(t *testing.T, cfg Config) (*Server, net.Listener) {
+	t.Helper()
+	srv, l, err := openServerAndListener(t, cfg, net.Listen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return srv, l
+}
+
+// openServerAndListener registers Close right after New succeeds, so a failing
+// listen (or any later test failure) still releases the state directory lock:
+// Windows cannot delete the open lock file when t.TempDir removes the state
+// directory. Cleanups run last-in first-out, so a cleanup that the caller
+// registers later to stop Run still runs before this one. Close is safe to
+// call more than once.
+func openServerAndListener(t *testing.T, cfg Config, listen func(network, address string) (net.Listener, error)) (*Server, net.Listener, error) {
+	t.Helper()
+	srv, err := New(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	t.Cleanup(func() { srv.Close() })
+	// Loopback TCP: a unix socket path under a deep TMPDIR can exceed the
+	// 108-byte limit.
+	l, err := listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, nil, err
+	}
+	return srv, l, nil
+}
+
 func newHarness(t *testing.T, mutate func(*Config)) *harness {
 	t.Helper()
 	clock := &fakeClock{now: time.Now()}
@@ -62,16 +95,7 @@ func newHarness(t *testing.T, mutate func(*Config)) *harness {
 		cfg.StateDir = t.TempDir()
 	}
 	// A caller may pass the state directory of an earlier server.
-	srv, err := New(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Loopback TCP: a unix socket path under a deep TMPDIR can exceed the
-	// 108-byte limit.
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	srv, l := newServerAndListener(t, cfg)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
