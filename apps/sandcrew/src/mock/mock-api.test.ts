@@ -10,6 +10,7 @@ import {
 import {
   AgentVendor,
   CredentialScope,
+  GuestOs,
   PermissionMode,
   SessionState,
   VendorCredentialKind,
@@ -19,7 +20,7 @@ import { NotificationService } from "@delino/sandcrew-protos/v1/notification_pb"
 import { OrganizationService } from "@delino/sandcrew-protos/v1/organization_pb";
 import { SessionService } from "@delino/sandcrew-protos/v1/session_pb";
 import { expect, rs, test } from "@rstest/core";
-import { createMockTransport, MOCK_IDS } from "./mock-api.ts";
+import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock-api.ts";
 
 test.each([2, 0])(
   "watchSession keeps live updates after caughtUp with %i stored events to replay",
@@ -1466,3 +1467,61 @@ test("applies startup inputs in creation order after the mock hello", async () =
     rs.useRealTimers();
   }
 });
+
+test("seeded transcripts report the session guest OS in hello", async () => {
+  const client = createClient(SessionService, createMockTransport());
+  const organizationId = MOCK_IDS.acme;
+  const { sessions } = await client.listSessions({
+    organizationId,
+    pageSize: 200,
+  });
+  const reported = new Set<GuestOs>();
+  for (const session of sessions) {
+    // Other users' transcripts are not readable through the mock.
+    if (session.ownerUserId !== MOCK_USER) continue;
+    const { events } = await client.listSessionEvents({
+      organizationId,
+      sessionId: session.sessionId,
+    });
+    for (const { event } of events) {
+      if (event.case !== "hello") continue;
+      expect(event.value.guestOs).toBe(session.guestOs);
+      reported.add(event.value.guestOs);
+    }
+  }
+  expect(reported).toEqual(new Set([GuestOs.LINUX, GuestOs.MACOS]));
+});
+
+test.each([
+  [MOCK_IDS.linuxProfile, GuestOs.LINUX],
+  [MOCK_IDS.macosProfile, GuestOs.MACOS],
+])(
+  "a new session on profile %s reports guest OS %i in hello",
+  async (runnerProfileId, guestOs) => {
+    rs.useFakeTimers();
+    try {
+      const client = createClient(
+        SessionService,
+        createMockTransport({ agentStepMs: 20 }),
+      );
+      const { session } = await client.createSession({
+        organizationId: MOCK_IDS.acme,
+        vendor: AgentVendor.CLAUDE_CODE,
+        runnerProfileId,
+        firstMessage: "Hi",
+      });
+      if (!session) throw new Error("Expected a created session");
+      expect(session.guestOs).toBe(guestOs);
+      await rs.advanceTimersByTimeAsync(300);
+      const { events } = await client.listSessionEvents({
+        organizationId: MOCK_IDS.acme,
+        sessionId: session.sessionId,
+      });
+      const hello = events.find(({ event }) => event.case === "hello")?.event;
+      if (hello?.case !== "hello") throw new Error("Expected a hello event");
+      expect(hello.value.guestOs).toBe(guestOs);
+    } finally {
+      rs.useRealTimers();
+    }
+  },
+);
