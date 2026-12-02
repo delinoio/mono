@@ -29,9 +29,12 @@ func TestDeferredRunnerTemplateGuestOS(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := &workWorld{world: newWorld(t), osOrg: api.NewID()}
-			linuxTemplate, windowsTemplate := api.NewID(), api.NewID()
-			p := devProfileProto("windows-dev", tc.warm, 0)
-			p.GuestOs, p.WorkspacePath = sandrunv1.GuestOs_GUEST_OS_WINDOWS, "C:\\work"
+			linuxTemplate, macTemplate := api.NewID(), api.NewID()
+			// A Windows template cannot be saved: the profile rejects it because
+			// OwnSand needs NONE networking for Windows guests. macOS stands in as
+			// the guest OS that differs from the first template.
+			p := devProfileProto("macos-dev", tc.warm, 0)
+			p.GuestOs = sandrunv1.GuestOs_GUEST_OS_MACOS
 			p.Source = &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: linuxTemplate}
 			profileID := w.createProfile(t, p)
 			member := w.env.User(w.org.Member)
@@ -43,7 +46,7 @@ func TestDeferredRunnerTemplateGuestOS(t *testing.T) {
 			key := ownsandKey('a')
 			w.fake.AddOrg(w.osOrg, key)
 			w.fake.SetTemplate(w.osOrg, linuxTemplate, ownsandv1.GuestOs_GUEST_OS_LINUX)
-			w.fake.SetTemplate(w.osOrg, windowsTemplate, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
+			w.fake.SetTemplate(w.osOrg, macTemplate, ownsandv1.GuestOs_GUEST_OS_MACOS)
 			if _, err := w.setLink(w.org.Admin, w.osOrg, key); err != nil {
 				t.Fatal(err)
 			}
@@ -61,7 +64,7 @@ func TestDeferredRunnerTemplateGuestOS(t *testing.T) {
 			}
 			_, err := w.env.User(w.org.Admin).Profile.UpdateRunnerProfile(t.Context(), connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
 				OrganizationId: w.org.ID, RunnerProfileId: profileID,
-				Profile:    &sandrunv1.RunnerProfile{Source: &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: windowsTemplate}},
+				Profile:    &sandrunv1.RunnerProfile{Source: &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: macTemplate}},
 				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"ownsand_template_id"}},
 			}))
 			if err != nil {
