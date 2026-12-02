@@ -207,6 +207,33 @@ describe("sandbox create TTLs", () => {
 });
 
 describe("sandbox create memory", () => {
+  for (const entry of ["typed", "pasted"] as const) {
+    testCreateForm(
+      `rejects a ${entry} negative memory value without a request`,
+      async ({ app, browser, screen, creates }) => {
+        const dialog = screen.getByRole("dialog", "Create a sandbox");
+        const memory = dialog.getByLabel("Memory (MiB)");
+        if (entry === "typed") {
+          await memory.focus();
+          await browser.keyboard.press("Control+A");
+          await browser.keyboard.type("-300");
+        } else {
+          // Fill inserts the whole text at once, as a paste does.
+          await memory.fill("-300");
+        }
+        await browser.keyboard.press("Enter");
+        await expect(
+          dialog.getByText("Enter the memory in MiB."),
+        ).toBeVisible();
+        await expect(memory).toHaveAttribute("aria-invalid", "true");
+        await expect(memory).toHaveValue("-300");
+        await expect(dialog).toBeVisible();
+        expect(await creates()).toEqual([]);
+        await app.screenshot(`sandbox-create-${entry}-negative-memory`);
+      },
+    );
+  }
+
   for (const action of ["Enter", "blur"] as const) {
     for (const draft of ["1", "255", "1000000000000257", "9007199254740991"]) {
       testCreateForm(
