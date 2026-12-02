@@ -66,7 +66,7 @@ Flags common to every command:
 `
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	os.Exit(runCLI(os.Args[1:], os.Stdin))
 }
 
 // colors prints ANSI colors unless --no-color or NO_COLOR is set.
