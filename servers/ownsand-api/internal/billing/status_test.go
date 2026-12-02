@@ -1051,10 +1051,8 @@ func (f *statusFixture) pendingUnlink(t *testing.T, org string) (attempts int, n
 func (f *statusFixture) lockOrganization(t *testing.T, org string) (tx pgx.Tx, finish func()) {
 	t.Helper()
 	ctx := context.Background()
-	tx, err := f.db.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// A dedicated connection keeps the pool free for the workers that wait.
+	tx = beginFixtureLock(t, f.db.Pool)
 	if _, err := tx.Exec(ctx, "SELECT 1 FROM organizations WHERE organization_id = $1 FOR NO KEY UPDATE", org); err != nil {
 		_ = tx.Rollback(ctx)
 		t.Fatal(err)
@@ -1076,18 +1074,8 @@ func (f *statusFixture) lockOrganization(t *testing.T, org string) (tx pgx.Tx, f
 // waitForLockWaiter blocks until a database session waits for a lock.
 func (f *statusFixture) waitForLockWaiter(t *testing.T) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		var n int
-		if err := f.db.Pool.QueryRow(context.Background(), "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()").Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		if n > 0 {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatal("no session is waiting for a database lock")
+	waitForFixtureLockWaiter(t, f.db.Pool, "a database session to wait for a lock",
+		"SELECT count(*) > 0 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()")
 }
 
 const statusWorkerTimeout = 10 * time.Second
@@ -1278,11 +1266,7 @@ func TestPendingUnlinkDeletedOrganizationLockWait(t *testing.T) {
 		if _, err := f.db.Pool.Exec(ctx, "UPDATE billing_pending_unlinks SET next_attempt_time = $2, unlink_not_before = $2 WHERE organization_id = $1", org1, due); err != nil {
 			t.Fatal(err)
 		}
-		holder, err := f.db.Pool.Begin(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = holder.Rollback(ctx) }()
+		holder := beginFixtureLock(t, f.db.Pool)
 		if _, err := holder.Exec(ctx, "SELECT 1 FROM billing_pending_unlinks WHERE organization_id = $1 FOR UPDATE", org1); err != nil {
 			t.Fatal(err)
 		}

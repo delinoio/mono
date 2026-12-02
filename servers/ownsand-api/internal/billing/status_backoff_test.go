@@ -69,11 +69,7 @@ func TestPendingUnlinkBackoffAfterLockWait(t *testing.T) {
 	f.addPendingUnlink(t, org1)
 	f.fake.Fail(accountstest.MethodUnlinkOrganization, connect.NewError(connect.CodeUnavailable, errors.New("down")))
 
-	holder, err := f.db.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = holder.Rollback(ctx) }()
+	holder := beginFixtureLock(t, f.db.Pool)
 	if _, err := holder.Exec(ctx, "SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE", org1); err != nil {
 		t.Fatal(err)
 	}
@@ -82,32 +78,14 @@ func TestPendingUnlinkBackoffAfterLockWait(t *testing.T) {
 		return f.statuses.UnlinkPending(ctx, org1)
 	})
 	// Wait on a separate connection until the attempt blocks on the holder.
-	const waitingForHolder = `
+	waitForFixtureLockWaiter(t, f.db.Pool, "the attempt to wait for the organization lock", `
 		SELECT EXISTS (
 			SELECT 1 FROM pg_stat_activity
 			WHERE datname = current_database()
 				AND wait_event_type = 'Lock'
 				AND query LIKE '%FOR NO KEY UPDATE%'
 				AND $1 = ANY(pg_blocking_pids(pid))
-		)`
-	waitCtx, cancelWait := context.WithTimeout(ctx, 10*time.Second)
-	defer cancelWait()
-	poll := time.NewTicker(10 * time.Millisecond)
-	defer poll.Stop()
-	for {
-		var waiting bool
-		if err := f.db.Pool.QueryRow(waitCtx, waitingForHolder, holderPID).Scan(&waiting); err != nil {
-			t.Fatalf("observe the organization lock wait: %v", err)
-		}
-		if waiting {
-			break
-		}
-		select {
-		case <-waitCtx.Done():
-			t.Fatal("the attempt did not wait for the organization lock")
-		case <-poll.C:
-		}
-	}
+		)`, int32(holderPID))
 	f.clock.Advance(10 * time.Second)
 	if err := holder.Commit(ctx); err != nil {
 		t.Fatal(err)

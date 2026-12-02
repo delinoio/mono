@@ -305,35 +305,17 @@ func TestStateReportCreatesNoCopyRow(t *testing.T) {
 	})
 }
 
-const copyRecoveryRaceMinPoolConns = 3 // holder and two waiters
+// The lock holder and the observer use dedicated connections, so the pool
+// only serves the two waiting RPCs.
+const copyRecoveryRaceMinPoolConns = 2
 
 const reportSnapshotLock = "SELECT snapshot_id::text, organization_id::text, state, export_state,%FROM snapshots%ORDER BY snapshot_id FOR UPDATE"
 
+// waitLockWaiters observes lock waits on a dedicated, bounded connection, so
+// a saturated application pool cannot starve the observation.
 func waitLockWaiters(t *testing.T, env *testenv.Env, want int) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	tick := time.NewTicker(10 * time.Millisecond)
-	defer tick.Stop()
-	for ctx.Err() == nil {
-		var n int
-		err := env.DB.Pool.QueryRow(ctx,
-			"SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").Scan(&n)
-		if ctx.Err() != nil {
-			break
-		}
-		if err != nil {
-			t.Fatalf("observe at least %d lock waiters: %v", want, err)
-		}
-		if n >= want {
-			return
-		}
-		select {
-		case <-ctx.Done():
-		case <-tick.C:
-		}
-	}
-	t.Fatalf("timed out waiting for at least %d lock waiters: %v", want, ctx.Err())
+	waitForDatabaseLockWaiters(t, env, want)
 }
 
 // TestStateReportCopyRecoveryCommitOrder holds the snapshot row lock from a
@@ -351,16 +333,7 @@ func TestStateReportCopyRecoveryCommitOrder(t *testing.T) {
 		_, agent2 := setupAgent(t, env, org, nil)
 		agent2.AddSnapshot(readySnapshotEntry(snapID))
 		before := waitForStartupReportLog(t, env, agent2.Device.ID)
-		ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
-		defer cancel()
-		tx, err := env.DB.Pool.Begin(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { rollbackFixtureLock(t, tx) })
-		if _, err := tx.Exec(ctx, "SELECT 1 FROM snapshots WHERE snapshot_id = $1 FOR UPDATE", snapID); err != nil {
-			t.Fatal(err)
-		}
+		tx := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM snapshots WHERE snapshot_id = $1 FOR UPDATE", snapID)
 		return env, org, agent2, snapID, tx, before
 	}
 	deleteSnapshot := func(t *testing.T, org *testenv.Org, snapID string) (<-chan error, context.CancelFunc) {

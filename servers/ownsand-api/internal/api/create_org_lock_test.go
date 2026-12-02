@@ -163,14 +163,7 @@ func TestCreateRPCAfterOrganizationDeletionCommits(t *testing.T) {
 
 			// Delete the organization in a transaction that the test
 			// commits later: the real handler cannot be paused midway.
-			holder, err := env.DB.Pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = holder.Rollback(ctx) }()
-			if _, err := holder.Exec(ctx, "SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE", f.org.ID); err != nil {
-				t.Fatal(err)
-			}
+			holder := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE", f.org.ID)
 			rpcDone := make(chan error, 1)
 			go func() { rpcDone <- rpc.call(ctx, f) }()
 			waitForLockWaiter(t, env, "FROM organizations WHERE organization_id", "FOR KEY SHARE")
@@ -221,17 +214,10 @@ func TestCreateRPCWhenOrganizationDeletionCommitsBeforeBillingCheck(t *testing.T
 			ctx := context.Background()
 			f := newCreateOrgLockFixture(t, env)
 
-			holder, err := env.DB.Pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = holder.Rollback(ctx) }()
 			// The billing check is the first statement of the RPC that
 			// reads organization_billing, and it runs after the membership
 			// read of the authorization.
-			if _, err := holder.Exec(ctx, "LOCK TABLE organization_billing IN ACCESS EXCLUSIVE MODE"); err != nil {
-				t.Fatal(err)
-			}
+			holder := holdFixtureLock(t, env.DB.Pool, "LOCK TABLE organization_billing IN ACCESS EXCLUSIVE MODE")
 			rpcDone := make(chan error, 1)
 			go func() { rpcDone <- rpc.call(ctx, f) }()
 			waitForLockWaiter(t, env, "FROM organization_billing", "WHERE organization_id")
