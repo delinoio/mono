@@ -27,8 +27,8 @@ export type TokenSource = string | (() => string | Promise<string>);
 
 /**
  * Validates an API origin and returns it in canonical form. Write an http or
- * https origin as scheme://host[:port][/], without credentials, path, query,
- * fragment or backslash.
+ * https origin as scheme://host[:port][/], without credentials, an empty port, path,
+ * query, fragment or backslash.
  */
 export function resolveApiOrigin(value: string | undefined): string {
   const raw = value === undefined || value === "" ? DEFAULT_API_ORIGIN : value;
@@ -71,6 +71,11 @@ export function resolveApiOrigin(value: string | undefined): string {
     throw new SandRunConfigError(
       "origin contains a tab, line feed or carriage return in the authority",
     );
+  }
+  // The URL parser drops an empty port, so check the written authority. This
+  // covers a host (`x:`) and a bracketed IPv6 address (`[::1]:`).
+  if (writtenAuthority.endsWith(":")) {
+    throw new SandRunConfigError("origin must not have an empty port");
   }
   return url.origin;
 }

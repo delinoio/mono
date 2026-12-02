@@ -69,6 +69,25 @@ describe("client configuration", () => {
   );
 
   test.each([
+    "https://api.example.test:",
+    "https://api.example.test:/",
+    "http://127.0.0.1:",
+    "https://[::1]:",
+    "https://[::1]:/",
+  ])("rejects a written origin with an empty port (%s)", (origin) => {
+    const fetch = rstest.fn<typeof globalThis.fetch>();
+    const resolveOrigin = () => resolveApiOrigin(origin);
+    const createClient = () =>
+      new SandRunClient({ origin, token: "test-token", fetch });
+    const expectedMessage = /^origin must not have an empty port$/;
+    expect(resolveOrigin).toThrow(SandRunConfigError);
+    expect(resolveOrigin).toThrow(expectedMessage);
+    expect(createClient).toThrow(SandRunConfigError);
+    expect(createClient).toThrow(expectedMessage);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  test.each([
     ["tab in the hostname", "https://ap\ti.test"],
     ["line feed in the hostname", "https://ap\ni.test"],
     ["carriage return in the hostname", "https://ap\ri.test"],
@@ -117,6 +136,10 @@ describe("client configuration", () => {
     ["https://api.example.test/", "https://api.example.test"],
     [" \t https://A.TEST/ \r\n", "https://a.test"],
     ["http://[::1]:8080/", "http://[::1]:8080"],
+    ["https://[::1]", "https://[::1]"],
+    ["https://[::1]/", "https://[::1]"],
+    ["https://api.example.test:8443", "https://api.example.test:8443"],
+    ["https://api.example.test:443/", "https://api.example.test"],
   ])("canonicalizes a valid explicit origin (%s)", (origin, expected) => {
     expect(resolveApiOrigin(origin)).toBe(expected);
     expect(new SandRunClient({ origin, token: "test-token" }).origin).toBe(
