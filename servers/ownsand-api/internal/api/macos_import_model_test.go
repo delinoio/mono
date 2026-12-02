@@ -190,6 +190,62 @@ func TestMacOSFirstImportWithUnreportedModel(t *testing.T) {
 	})
 }
 
+// TestMacOSReuseAfterImportBeforeCapabilityReport checks that a Mac that
+// imported an exported macOS snapshot reuses its copy for the next create
+// before it sends another capability report: the successful import confirms
+// the hardware model, so the copy is not a permanent model mismatch.
+func TestMacOSReuseAfterImportBeforeCapabilityReport(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	org := env.NewOrg("alice")
+	c := org.OwnerClient
+	devA, _ := macAgent(t, env, org, macModelA)
+	snapID := exportedMacSnapshot(t, org, devA.ID)
+
+	t.Run("a second create reuses the imported copy", func(t *testing.T) {
+		devB, agentB := macAgent(t, env, org) // reports no model
+		first, err := macSnapshotCreate(org, snapID, devB.ID)
+		if err != nil {
+			t.Fatalf("first create: %v", err)
+		}
+		waitState(t, c, org.ID, first.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+		// The source lineage is reserved while the sandbox runs.
+		deleteSandboxAndWait(t, org, first.GetSandboxId())
+		// The device sent no capability report since the import.
+		second, err := macSnapshotCreate(org, snapID, devB.ID)
+		if err != nil {
+			t.Fatalf("second create before a capability report: %v", err)
+		}
+		waitState(t, c, org.ID, second.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+		defer deleteSandboxAndWait(t, org, second.GetSandboxId())
+		if got := commandKinds(agentB); len(got) != 3 || got[0] != "import" || got[1] != "create" || got[2] != "create" {
+			t.Fatalf("commands on the importing device = %v, want [import create create]", got)
+		}
+	})
+
+	t.Run("a rejected import records no model", func(t *testing.T) {
+		devB, agentB := macAgent(t, env, org, macModelB)
+		agentB.SetOnCommand(func(fa *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
+			if cmd.GetImportSnapshot() != nil {
+				return &ownsandv1.AgentCommandResult{Error: &ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, Message: "the Mac does not support the hardware model"}}
+			}
+			return fa.DefaultAnswer(cmd)
+		})
+		for range 2 {
+			sb, err := macSnapshotCreate(org, snapID, devB.ID)
+			if err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			waitState(t, c, org.ID, sb.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_FAILED)
+		}
+		// The device stays a model-unknown device: each create imports again
+		// and the agent rejects it again.
+		if got := commandKinds(agentB); len(got) != 2 || got[0] != "import" || got[1] != "import" {
+			t.Fatalf("commands after two rejected imports = %v, want [import import]", got)
+		}
+	})
+}
+
 // TestMacOSPlacementPrefersReportedModel checks that automatic placement
 // uses a Mac that reports the hardware model before a less loaded Mac that
 // does not report it, and uses the unreporting Mac when no other qualifies.

@@ -901,8 +901,9 @@ var errImportResultNotApplied = errors.New("the import-snapshot result could not
 func (s *Service) registerImportedCopy(ctx context.Context, conn *hub.Conn, info commandInfo, log *slog.Logger) error {
 	present := false
 	deviceActive := true
+	var model []byte
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
-		present, deviceActive = false, true
+		present, deviceActive, model = false, true, nil
 		var state int16
 		err := tx.QueryRow(ctx, "SELECT state FROM devices WHERE device_id = $1 FOR SHARE", conn.DeviceID).Scan(&state)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -917,7 +918,7 @@ func (s *Service) registerImportedCopy(ctx context.Context, conn *hub.Conn, info
 			return nil
 		}
 		var one int
-		err = tx.QueryRow(ctx, "SELECT 1 FROM snapshots WHERE snapshot_id = $1 FOR SHARE", info.snapshotID).Scan(&one)
+		err = tx.QueryRow(ctx, "SELECT 1, COALESCE(macos_hardware_model, ''::bytea) FROM snapshots WHERE snapshot_id = $1 FOR SHARE", info.snapshotID).Scan(&one, &model)
 		if errors.Is(err, pgx.ErrNoRows) {
 			present = false
 			return nil
@@ -939,8 +940,48 @@ func (s *Service) registerImportedCopy(ctx context.Context, conn *hub.Conn, info
 	if !present {
 		log.InfoContext(ctx, "snapshot_import_result_late", slog.String("snapshot_id", info.snapshotID))
 		s.sendDeleteSnapshot(ctx, conn, info.orgID, info.snapshotID)
+		return nil
 	}
-	return nil
+	return s.recordImportedModel(ctx, conn.DeviceID, model)
+}
+
+// recordImportedModel adds the macOS hardware model of a snapshot that the
+// device imported to the stored capabilities of the device. The agent checks
+// that it supports the model before it downloads the snapshot, so a
+// successful import confirms the support, but the agent reports the model in
+// its capability report only later. Without this record, the scheduler
+// treats the missing model of a device that holds the snapshot as a
+// permanent mismatch until that report, and a second create from the same
+// snapshot on the device would import the snapshot again elsewhere or fail.
+// The next capability report of the agent replaces the stored value, so an
+// agent that no longer lists the model withdraws it.
+//
+// The write runs in its own transaction after the copy row committed, so the
+// device row is locked FOR UPDATE and never upgraded from the FOR SHARE lock
+// of the copy transaction (two results of one device would deadlock on the
+// upgrade). It is idempotent, so the result application retry may repeat it.
+// A snapshot without a model (not a macOS snapshot) changes nothing, and a
+// device without stored capabilities stays without them: the scheduler
+// treats that device as not reported yet.
+func (s *Service) recordImportedModel(ctx context.Context, deviceID string, model []byte) error {
+	if len(model) == 0 {
+		return nil
+	}
+	return s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		var state int16
+		var raw []byte
+		err := tx.QueryRow(ctx, "SELECT state, capabilities FROM devices WHERE device_id = $1 FOR UPDATE", deviceID).Scan(&state, &raw)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if ownsandv1.DeviceState(state) == ownsandv1.DeviceState_DEVICE_STATE_REMOVED || len(raw) == 0 {
+			return nil
+		}
+		return s.mergeMacOSModelTx(ctx, tx, deviceID, raw, model)
+	})
 }
 
 func (s *Service) applyResultEntry(ctx context.Context, conn *hub.Conn, e *ownsandv1.SandboxStateEntry) error {
