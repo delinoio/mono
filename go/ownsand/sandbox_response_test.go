@@ -7,11 +7,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+
+	"google.golang.org/protobuf/proto"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
@@ -35,7 +38,7 @@ func (f *resourceControlPlane) sandbox(state ownsandv1.SandboxState) *ownsandv1.
 	if f.empty {
 		return nil
 	}
-	return &ownsandv1.Sandbox{SandboxId: f.sandboxID, OrganizationId: f.orgID, State: state}
+	return &ownsandv1.Sandbox{SandboxId: f.sandboxID, OrganizationId: f.orgID, State: state, Labels: map[string]string{"k": "v"}}
 }
 
 func (f *resourceControlPlane) CreateSandbox(context.Context, *connect.Request[ownsandv1.CreateSandboxRequest]) (*connect.Response[ownsandv1.CreateSandboxResponse], error) {
@@ -179,4 +182,102 @@ func TestWaitStableStopsOnMissingResource(t *testing.T) {
 	if n := cp.getCalls.Load(); n != 1 {
 		t.Fatalf("WaitStable polled %d times", n)
 	}
+}
+
+// TestInfoIsIsolatedFromCallers checks that the record a successful RPC
+// returns, and the record Info returns, are copies: a change to either does
+// not change the handle's cached record.
+func TestInfoIsIsolatedFromCallers(t *testing.T) {
+	t.Parallel()
+	calls := map[string]func(context.Context, *Sandbox) (*ownsandv1.Sandbox, error){
+		"Get":    func(ctx context.Context, s *Sandbox) (*ownsandv1.Sandbox, error) { return s.Get(ctx) },
+		"Pause":  func(ctx context.Context, s *Sandbox) (*ownsandv1.Sandbox, error) { return s.Pause(ctx) },
+		"Resume": func(ctx context.Context, s *Sandbox) (*ownsandv1.Sandbox, error) { return s.Resume(ctx) },
+		"Delete": func(ctx context.Context, s *Sandbox) (*ownsandv1.Sandbox, error) { return s.Delete(ctx) },
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, _, s := startResourceControlPlane(t, false)
+			got, err := call(context.Background(), s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := proto.Clone(got)
+
+			got.State = ownsandv1.SandboxState_SANDBOX_STATE_FAILED
+			got.Labels["k"] = "changed"
+			got.Labels["extra"] = "x"
+			if info := s.Info(); !proto.Equal(info, want) {
+				t.Fatalf("changing the %s result changed Info: %v, want %v", name, info, want)
+			}
+
+			info := s.Info()
+			info.State = ownsandv1.SandboxState_SANDBOX_STATE_FAILED
+			info.Labels["k"] = "changed"
+			delete(info.Labels, "k")
+			if again := s.Info(); !proto.Equal(again, want) {
+				t.Fatalf("changing an Info result changed the next Info: %v, want %v", again, want)
+			}
+		})
+	}
+}
+
+// TestInfoLaterResponseUpdatesCache checks that a later successful response
+// replaces the cached record.
+func TestInfoLaterResponseUpdatesCache(t *testing.T) {
+	t.Parallel()
+	_, _, s := startResourceControlPlane(t, false)
+	if _, err := s.Get(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Info().GetState(); got != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+		t.Fatalf("state after Get = %v", got)
+	}
+	if _, err := s.Pause(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Info().GetState(); got != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+		t.Fatalf("state after Pause = %v", got)
+	}
+}
+
+// TestInfoNilBeforeAnyRecord checks that Info of a handle without a record
+// is nil-safe.
+func TestInfoNilBeforeAnyRecord(t *testing.T) {
+	t.Parallel()
+	s := &Sandbox{}
+	if info := s.Info(); info != nil {
+		t.Fatalf("Info = %v, want nil", info)
+	}
+}
+
+// TestInfoConcurrentCallerMutation checks, under the race detector, that a
+// caller that changes a returned record does not race with Info readers.
+func TestInfoConcurrentCallerMutation(t *testing.T) {
+	t.Parallel()
+	_, _, s := startResourceControlPlane(t, false)
+	got, err := s.Get(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for range 200 {
+			got.Labels["k"] = "changed"
+			got.State = ownsandv1.SandboxState_SANDBOX_STATE_FAILED
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 200 {
+			if info := s.Info(); info.GetLabels()["k"] != "v" || info.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+				t.Errorf("Info changed with the caller's record: %v", info)
+				return
+			}
+		}
+	}()
+	wg.Wait()
 }
