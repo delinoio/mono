@@ -12,6 +12,19 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// stagingCreateMode is the mode that the exclusive create of a download's
+// staging file requests. The default for a new destination is 0666 before the
+// umask, the mode that os.Create gives. For an existing destination, the
+// request keeps only the permission bits that the destination has, so that
+// the staging file never has a bit that the destination lacks, not even
+// between the create and the Chmod that sets the exact bits.
+func stagingCreateMode(destination os.FileInfo) os.FileMode {
+	if destination == nil {
+		return 0o666
+	}
+	return 0o666 & destination.Mode().Perm()
+}
+
 func downloadFileWriter(ctx context.Context, f *os.File) (io.Writer, error) {
 	info, err := f.Stat()
 	if err != nil {
