@@ -534,6 +534,34 @@ func TestCreateRestoreClockErrorWithLiveParent(t *testing.T) {
 	}
 }
 
+// The firecracker process can end while the clock RPC runs, with a live
+// context. The create must fail and release the VM; it must not return the
+// dead VM, and it must not boot the snapshot disk cold.
+func TestCreateProcessExitedDuringRestoreClock(t *testing.T) {
+	f := newCreateFixture(t, loadClockFail)
+	f.r.setClock = func(_ context.Context, v *vm, _ time.Time) error {
+		if err := syscall.Kill(v.launch.pid, syscall.SIGKILL); err != nil {
+			t.Errorf("kill the fake firecracker: %v", err)
+		}
+		select {
+		case <-v.exited:
+		case <-time.After(5 * time.Second):
+			t.Error("the runtime did not observe the process exit")
+		}
+		return errors.New("clock rpc: connection reset")
+	}
+	m, err := f.r.Create(context.Background(), f.spec)
+	if m != nil || !errors.Is(err, errFirecrackerExitedDuringBoot) {
+		t.Fatalf("create returned VM=%v, error=%v, want nil VM and %v", m != nil, err, errFirecrackerExitedDuringBoot)
+	}
+	if n := f.launches(t); n != 1 {
+		t.Fatalf("%d firecracker launches, want 1", n)
+	}
+	f.requireNoColdFallback(t)
+	requireProcessGone(t, f.firstPID(t))
+	requireReleased(t, f)
+}
+
 // The context can end while the first process stops, after the restore failed
 // with a live context.
 func TestCreateContextEndedWhileStoppingFailedRestore(t *testing.T) {

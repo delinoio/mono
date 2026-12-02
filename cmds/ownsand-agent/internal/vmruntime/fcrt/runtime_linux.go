@@ -73,6 +73,9 @@ type Runtime struct {
 	// capability and the executable lookup; New sets the real ones.
 	hasNetAdmin func() bool
 	lookPath    func(string) (string, error)
+	// setClock sends the post-restore clock RPC to v; tests replace it to
+	// end the firecracker process while the RPC runs.
+	setClock func(ctx context.Context, v *vm, now time.Time) error
 }
 
 var _ vmruntime.Runtime = (*Runtime)(nil)
@@ -125,6 +128,9 @@ func newRuntime(opts Options, hostCleanup func() error) (*Runtime, error) {
 		opts: opts, logger: opts.Logger, vms: map[string]*vm{},
 		hostCleanup: hostCleanup,
 		hasNetAdmin: hasNetAdmin, lookPath: exec.LookPath,
+		setClock: func(ctx context.Context, v *vm, now time.Time) error {
+			return guestclient.SetClockOnce(ctx, v.Dial, now)
+		},
 		host:          newLinuxProcs(),
 		signalGroup:   func(pid int) error { return syscall.Kill(-pid, syscall.SIGKILL) },
 		stopTimeout:   exitTimeout,
@@ -451,11 +457,18 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 				return nil, err
 			}
 			clockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			clockErr := guestclient.SetClockOnce(clockCtx, v.Dial, time.Now())
+			clockErr := r.setClock(clockCtx, v, time.Now())
 			cancel()
 			if err := ctx.Err(); err != nil {
 				cleanup()
 				return nil, fmt.Errorf("fcrt: restore memory state: %w", err)
+			}
+			// A process that exited during the clock RPC left no VM to
+			// return, whatever the RPC reported; the restore itself
+			// succeeded, so the cold boot below must not run.
+			if err := checkGuestExit(v.exited); err != nil {
+				cleanup()
+				return nil, err
 			}
 			if clockErr != nil {
 				r.logger.Warn("set guest clock after memory restore failed", "sandbox_id", v.id, "error", clockErr)
