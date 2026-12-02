@@ -76,8 +76,8 @@ func holdDirectAdmission(t *testing.T, database *db.DB) heldTx {
 	return holdTxOn(t, conn.Begin, "SELECT pg_advisory_xact_lock(42)")
 }
 
-// waitForDirectAdmission waits for a lock waiter. A hook worker sends its
-// fixture setup error to setupErrs (nil for no workers); the wait then ends at
+// waitForDirectAdmission waits for a lock waiter. A hook or delivery worker
+// sends its error to setupErrs (nil for no workers); the wait then ends at
 // once and the test reports that error instead of timing out.
 func waitForDirectAdmission(t *testing.T, observer *pgx.Conn, blockerPID int32, query string, setupErrs <-chan error) int32 {
 	t.Helper()
@@ -101,7 +101,7 @@ func waitForDirectAdmission(t *testing.T, observer *pgx.Conn, blockerPID int32, 
 	case err := <-setupErrs:
 		cancel()
 		<-found
-		t.Fatalf("direct-admission fixture setup failed: %v", err)
+		t.Fatalf("direct-admission worker failed: %v", err)
 		return 0
 	}
 }
@@ -121,7 +121,7 @@ func requireDirectAdmissionRows(t *testing.T, observer *pgx.Conn, w *agentWorld,
 	}
 }
 
-// directAdmissionResult waits for a worker result. A worker setup error on
+// directAdmissionResult waits for a worker result. A worker error on
 // setupErrs (nil for no workers) fails the test at once.
 func directAdmissionResult[T any](t *testing.T, done <-chan T, description string, setupErrs <-chan error) T {
 	t.Helper()
@@ -129,7 +129,7 @@ func directAdmissionResult[T any](t *testing.T, done <-chan T, description strin
 	defer timer.Stop()
 	select {
 	case err := <-setupErrs:
-		t.Fatalf("direct-admission fixture setup failed while waiting for %s: %v", description, err)
+		t.Fatalf("direct-admission worker failed while waiting for %s: %v", description, err)
 		var zero T
 		return zero
 	case result, ok := <-done:
@@ -269,22 +269,17 @@ func TestCodexDirectAdmission(t *testing.T) {
 	client := *sender.Client
 	client.Timeout = 3 * lockWaitTimeout
 	sender.Client = &client
-	deliver := func(id string) <-chan int {
-		done := make(chan int, 1)
-		deliveries.Go(func() {
-			defer close(done)
-			done <- sender.Send(t, codexfake.Delivery{ID: id, Body: body})
-		})
-		return done
+	deliver := func(id string) *asyncDelivery {
+		return startDelivery(t, &deliveries, &sender, codexfake.Delivery{ID: id, Body: body})
 	}
 	first := deliver("wh_concurrent_1")
-	firstPID := waitForDirectAdmission(t, observer, holder.pid, "commit", nil)
+	firstPID := waitForDirectAdmission(t, observer, holder.pid, "commit", first.errs)
 	second := deliver("wh_concurrent_2")
-	waitForDirectAdmission(t, observer, firstPID, "SELECT pg_advisory_xact_lock(", nil)
+	waitForDirectAdmission(t, observer, firstPID, "SELECT pg_advisory_xact_lock(", second.errs)
 	requireDirectAdmissionRows(t, observer, w.agentWorld, 0, 0)
 	holder.commit()
-	a := directAdmissionResult(t, first, "the first delivery", nil)
-	b := directAdmissionResult(t, second, "the second delivery", nil)
+	a := first.status(t, "the first delivery")
+	b := second.status(t, "the second delivery")
 	if a != http.StatusOK || b != http.StatusOK {
 		t.Fatalf("delivery status = %d and %d, want 200 for both", a, b)
 	}
@@ -300,9 +295,42 @@ func TestCodexDirectAdmission(t *testing.T) {
 	req := w.requestBySource(t, baseKey)
 	w.cancel(t, req.GetRequestId())
 	w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_CANCELED)
-	if code := directAdmissionResult(t, deliver("wh_concurrent_3"), "the follow-up delivery", nil); code != http.StatusOK {
+	if code := deliver("wh_concurrent_3").status(t, "the follow-up delivery"); code != http.StatusOK {
 		t.Fatalf("follow-up status = %d, want 200", code)
 	}
 	w.requestBySource(t, baseKey+"#2")
 	requireDirectAdmissionRows(t, observer, w.agentWorld, 2, 0)
+}
+
+type failingTransport struct{ err error }
+
+func (f failingTransport) RoundTrip(*http.Request) (*http.Response, error) { return nil, f.err }
+
+// TestDeliveryWorkerReportsTransportError: a delivery worker returns the
+// original transport error instead of calling Fatal, and the test goroutine
+// observes it without a database lock or the lock wait timeout.
+func TestDeliveryWorkerReportsTransportError(t *testing.T) {
+	t.Parallel()
+	errTransport := errors.New("distinctive transport failure")
+	sender := &codexfake.Sender{
+		URL: "http://sandrun.invalid/webhooks/openai/x", Secret: "whsec_dGVzdC1zZWNyZXQ=",
+		Client: &http.Client{Transport: failingTransport{err: errTransport}},
+	}
+	var deliveries sync.WaitGroup
+	t.Cleanup(deliveries.Wait)
+	delivery := startDelivery(t, &deliveries, sender, codexfake.Delivery{ID: "wh_stub", Body: []byte("{}")})
+	timer := time.NewTimer(lockWaitTimeout)
+	defer timer.Stop()
+	select {
+	case err := <-delivery.errs:
+		if !errors.Is(err, errTransport) {
+			t.Fatalf("early worker error = %v, want the transport error", err)
+		}
+	case <-timer.C:
+		t.Fatal("the test goroutine did not observe the worker error")
+	}
+	r := directAdmissionResult(t, delivery.result, "the failed delivery", nil)
+	if !errors.Is(r.err, errTransport) || r.status != 0 {
+		t.Fatalf("worker result = %+v, want status 0 and the transport error", r)
+	}
 }
