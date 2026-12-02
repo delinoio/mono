@@ -35,10 +35,20 @@ case "$1" in
     set --
     kind=rootfs
     out_mount=
+    mount_source() {
+      local v="${1#type=bind,}"
+      v="${v%,readonly}"
+      v="${v%,target=*}"
+      case "$v" in
+        \"*) v="${v#\"source=}"; v="${v%\"}"; v="${v//\"\"/\"}" ;;
+        *) v="${v#source=}" ;;
+      esac
+      printf '%s' "$v"
+    }
     while IFS= read -r -d '' arg; do
       case "$arg" in
         OUT_NAME=*) kind=kernel ;;
-        *:/out) out_mount="${arg%:/out}" ;;
+        *,target=/out) out_mount="$(mount_source "$arg")" ;;
       esac
       set -- "$@" "$arg"
     done < "$STUB_LOG_DIR/$id.args"

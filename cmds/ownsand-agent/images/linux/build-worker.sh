@@ -41,6 +41,25 @@ build_go() {
   CGO_ENABLED=0 GOOS="$1" GOARCH="$2" exec go build "${@:3}"
 }
 
+# Sets bind_mount_arg to a `docker create --mount` value that binds the host
+# path $1 at the container path $2, read-only when $3 is ro. Unlike `-v`, the
+# value never splits on a colon in the host path. Docker reads --mount as CSV,
+# so a source with a comma, a double quote or a line break is quoted as one
+# CSV field with doubled quotes. The result goes into a variable because
+# command substitution would trim trailing line breaks of the path.
+bind_mount_arg=
+set_bind_mount_arg() {
+  local source="$1" field
+  field="source=$source"
+  case "$source" in
+    *[,\"$'\n\r']*) field="\"source=${source//\"/\"\"}\"" ;;
+  esac
+  bind_mount_arg="type=bind,$field,target=$2"
+  if [ "${3:-}" = ro ]; then
+    bind_mount_arg+=",readonly"
+  fi
+}
+
 create_build_container() (
   # Let this short request settle before cleanup reads the container ID.
   trap '' HUP INT TERM

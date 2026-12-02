@@ -4,6 +4,7 @@ package linux
 
 import (
 	"context"
+	"encoding/csv"
 	"io"
 	"os"
 	"os/exec"
@@ -24,13 +25,23 @@ printf '%s\0' "$@" >"$STUB_LOG_DIR/docker.args"
 out_dir=""
 out_name=""
 prev=""
+mount_source() {
+  local v="${1#type=bind,}"
+  v="${v%,readonly}"
+  v="${v%,target=*}"
+  case "$v" in
+    \"*) v="${v#\"source=}"; v="${v%\"}"; v="${v//\"\"/\"}" ;;
+    *) v="${v#source=}" ;;
+  esac
+  printf '%s' "$v"
+}
 for arg in "$@"; do
   case "$arg" in
     OUT_NAME=*) out_name="${arg#OUT_NAME=}" ;;
   esac
-  if [ "$prev" = "-v" ]; then
+  if [ "$prev" = "--mount" ]; then
     case "$arg" in
-      *:/out) out_dir="${arg%:/out}" ;;
+      *,target=/out) out_dir="$(mount_source "$arg")" ;;
     esac
   fi
   prev="$arg"
@@ -206,15 +217,72 @@ func (b *kernelBuild) dockerArgs() []string {
 	return strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
 }
 
-// cacheMounts returns every -v argument that mounts at /cache.
-func cacheMounts(args []string) []string {
-	var mounts []string
-	for i := 0; i+1 < len(args); i++ {
-		if args[i] == "-v" && strings.HasSuffix(args[i+1], ":/cache") {
-			mounts = append(mounts, args[i+1])
+// bindMount is a parsed `--mount type=bind` argument.
+type bindMount struct {
+	source, target string
+	readOnly       bool
+}
+
+// parseBindMount reads a --mount value the way Docker does: as one CSV record
+// of key=value fields.
+func parseBindMount(t *testing.T, arg string) bindMount {
+	t.Helper()
+	fields, err := csv.NewReader(strings.NewReader(arg)).Read()
+	if err != nil {
+		t.Fatalf("mount %q is not valid CSV: %v", arg, err)
+	}
+	var m bindMount
+	var bind bool
+	for _, field := range fields {
+		key, value, _ := strings.Cut(field, "=")
+		switch key {
+		case "type":
+			bind = value == "bind"
+		case "source":
+			m.source = value
+		case "target":
+			m.target = value
+		case "readonly":
+			m.readOnly = true
+		default:
+			t.Fatalf("mount %q has the unexpected field %q", arg, field)
+		}
+	}
+	if !bind {
+		t.Fatalf("mount %q is not a bind mount", arg)
+	}
+	return m
+}
+
+// bindMounts returns every --mount argument, parsed. It fails the test when
+// the arguments still use -v or -v-style volume flags.
+func bindMounts(t *testing.T, args []string) []bindMount {
+	t.Helper()
+	var mounts []bindMount
+	for i, arg := range args {
+		if arg == "-v" || arg == "--volume" {
+			t.Fatalf("docker arguments use %s, which splits a host path on a colon: %q", arg, args)
+		}
+		if arg == "--mount" && i+1 < len(args) {
+			mounts = append(mounts, parseBindMount(t, args[i+1]))
 		}
 	}
 	return mounts
+}
+
+// mountAt returns the one mount whose target is target.
+func mountAt(t *testing.T, args []string, target string) bindMount {
+	t.Helper()
+	var found []bindMount
+	for _, m := range bindMounts(t, args) {
+		if m.target == target {
+			found = append(found, m)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("mounts at %s = %v, want exactly one (docker arguments %q)", target, found, args)
+	}
+	return found[0]
 }
 
 // wantCacheMount fails the test unless docker ran with exactly one cache
@@ -225,16 +293,15 @@ func (b *kernelBuild) wantCacheMount(dir string) string {
 	if args == nil {
 		b.t.Fatal("docker did not run")
 	}
-	mounts := cacheMounts(args)
-	if len(mounts) != 1 || mounts[0] != dir+":/cache" {
-		b.t.Fatalf("cache mounts = %q, want [%q]", mounts, dir+":/cache")
+	mount := mountAt(b.t, args, "/cache")
+	if mount.source != dir || mount.readOnly {
+		b.t.Fatalf("cache mount = %+v, want a writable mount of %q", mount, dir)
 	}
-	source := strings.TrimSuffix(mounts[0], ":/cache")
-	info, err := os.Stat(source)
+	info, err := os.Stat(mount.source)
 	if err != nil || !info.IsDir() {
-		b.t.Fatalf("the cache directory %q does not exist as a directory: %v", source, err)
+		b.t.Fatalf("the cache directory %q does not exist as a directory: %v", mount.source, err)
 	}
-	return source
+	return mount.source
 }
 
 // realPath resolves symbolic links of a directory the way the script's
@@ -453,12 +520,7 @@ func TestBuildKernelPreservesTrailingNewlinesInOutputPaths(t *testing.T) {
 			if want := "OUT_NAME=" + filepath.Base(tc.physical); !slices.Contains(args, want) {
 				t.Fatalf("docker arguments lack %q: %q", want, args)
 			}
-			var stage string
-			for i := 0; i+1 < len(args); i++ {
-				if args[i] == "-v" && strings.HasSuffix(args[i+1], ":/out") {
-					stage = filepath.Dir(strings.TrimSuffix(args[i+1], ":/out"))
-				}
-			}
+			stage := filepath.Dir(mountAt(t, args, "/out").source)
 			if want := realPath(t, parent); stage == "" || filepath.Dir(stage) != want {
 				t.Fatalf("docker stage %q should be in %q", stage, want)
 			}
@@ -915,5 +977,41 @@ func TestBuildKernelChecksumTools(t *testing.T) {
 				b.requireNoStage()
 			})
 		}
+	}
+}
+
+// Docker must receive literal host paths: a colon would split a -v value, and
+// a comma or double quote would split a --mount value unless it is quoted.
+func TestBuildKernelMountsHostPathsWithSpecialCharacters(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, dir string }{
+		{"plain", "plain"},
+		{"colon", "with:colon"},
+		{"comma and quote", `a:b,c"d`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			b := newKernelBuild(t)
+			outDir := filepath.Join(b.work, "out-"+tc.dir)
+			cache := filepath.Join(b.work, "cache-"+tc.dir)
+			for _, dir := range []string{outDir, cache} {
+				if err := os.Mkdir(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if out, err := b.runOutput(filepath.Join(outDir, "vmlinux"), &cache); err != nil {
+				t.Fatalf("build-kernel.sh failed: %v\n%s", err, out)
+			}
+			b.wantCacheMount(filepath.Join(realPath(t, b.work), "cache-"+tc.dir))
+			args := b.dockerArgs()
+			src := mountAt(t, args, "/src")
+			if want := realPath(t, filepath.Dir(b.script)); src.source != want || !src.readOnly {
+				t.Fatalf("source mount = %+v, want read-only %q", src, want)
+			}
+			out := mountAt(t, args, "/out")
+			if want := realPath(t, outDir); filepath.Dir(out.source) == out.source || filepath.Dir(filepath.Dir(out.source)) != want || out.readOnly {
+				t.Fatalf("output mount = %+v, want a writable directory in a stage inside %q", out, want)
+			}
+		})
 	}
 }

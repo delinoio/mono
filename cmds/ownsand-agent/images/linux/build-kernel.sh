@@ -79,7 +79,7 @@ case "$cache" in
   *) cache="./$cache" ;;
 esac
 mkdir -p -- "$cache"
-# Docker reads a -v source without a slash as the name of a named volume, so
+# Docker reads a bind source without a slash as the name of a named volume, so
 # a bare name such as kernel-cache would hide the host archives. The absolute
 # physical path names the same host directory as mkdir.
 # The marker keeps command substitution from trimming newlines in the path.
@@ -135,10 +135,16 @@ trap 'exit 143' TERM
 stage="$(mktemp -d "$out_dir/.ownsand-kernel-stage.XXXXXX")"
 mkdir -- "$stage/out" "$stage/previous"
 
+set_bind_mount_arg "$here" /src ro
+mount_src="$bind_mount_arg"
+set_bind_mount_arg "$stage/out" /out
+mount_out="$bind_mount_arg"
+set_bind_mount_arg "$cache" /cache
+mount_cache="$bind_mount_arg"
 run_build_container "${DOCKER_DEFAULT_PLATFORM:-}" \
-  -v "$here:/src:ro" \
-  -v "$stage/out:/out" \
-  -v "$cache:/cache" \
+  --mount "$mount_src" \
+  --mount "$mount_out" \
+  --mount "$mount_cache" \
   -e "VERSION=$version" \
   -e "SHA256=$sha256" \
   -e "TARGET=$arch" \

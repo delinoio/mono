@@ -99,10 +99,16 @@ stage="$(mktemp -d "$out_dir/.ownsand-image-stage.XXXXXX")"
 mkdir -- "$stage/guest" "$stage/out" "$stage/previous"
 run_build_worker group build_go linux "$arch" -trimpath -buildvcs=false -o "$stage/guest/ownsand-guest" ./cmds/ownsand-guest
 
+set_bind_mount_arg "$repo/cmds/ownsand-agent/images/linux" /scripts ro
+mount_scripts="$bind_mount_arg"
+set_bind_mount_arg "$stage/guest" /stage ro
+mount_stage="$bind_mount_arg"
+set_bind_mount_arg "$stage/out" /out
+mount_out="$bind_mount_arg"
 run_build_container "linux/$arch" \
-  -v "$repo/cmds/ownsand-agent/images/linux:/scripts:ro" \
-  -v "$stage/guest:/stage:ro" \
-  -v "$stage/out:/out" \
+  --mount "$mount_scripts" \
+  --mount "$mount_stage" \
+  --mount "$mount_out" \
   -e "GOARCH=$arch" \
   -e "SIZE_MIB=$size_mib" \
   "$image" bash -euo pipefail -c '
