@@ -32,7 +32,8 @@ import {
   MAX_WORKSPACE_FINAL_SEGMENT_BYTES,
   parseProfileResourceDraft,
   type ProfileFormValues,
-  profileErrors as localizedProfileErrors,
+  localizeProfileErrors,
+  profileErrors as profileErrorDescriptors,
   profileFromForm,
   profileUpdateMask,
   SourceKind,
@@ -67,7 +68,10 @@ function profileErrors(
   values: ProfileFormValues,
   vendor: AgentVendor | undefined,
 ) {
-  return localizedProfileErrors(values, vendor, sourceLocalizer.t);
+  return localizeProfileErrors(
+    profileErrorDescriptors(values, vendor),
+    sourceLocalizer.t,
+  );
 }
 
 describe("configuration", () => {

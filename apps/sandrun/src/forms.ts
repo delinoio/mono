@@ -83,7 +83,13 @@ export interface ProfileFormValues {
 }
 
 export type ProfileField = keyof ProfileFormValues;
-export type ProfileErrors = Partial<Record<ProfileField, string>>;
+/**
+ * A validation error as a catalog key and its values. Errors stay
+ * untranslated so the visible text follows the selected language without
+ * another validation.
+ */
+export type ProfileError = Parameters<Translate>;
+export type ProfileErrors = Partial<Record<ProfileField, ProfileError>>;
 
 export function emptyProfileForm(): ProfileFormValues {
   return {
@@ -222,16 +228,15 @@ function normalizedDurationMs(value: number, unitMs: number): number {
 }
 
 /**
- * Returns the field errors of a runner profile form in the language of `t`,
- * or an empty object. `vendor` is the vendor of the selected agent
- * integration.
+ * Returns the field errors of a runner profile form as untranslated
+ * descriptors, or an empty object. `vendor` is the vendor of the selected
+ * agent integration.
  */
 export function profileErrors(
   values: ProfileFormValues,
   vendor: AgentVendor | undefined,
-  t: Translate,
 ): ProfileErrors {
-  const WHOLE_MILLISECONDS = t("profiles.form.wholeMilliseconds");
+  const WHOLE_MILLISECONDS: ProfileError = ["profiles.form.wholeMilliseconds"];
   const errors: ProfileErrors = {};
   const agentVendor =
     values.workloadKind === WorkloadKind.AGENT_SESSION ? vendor : undefined;
@@ -246,26 +251,26 @@ export function profileErrors(
     values.name.length > 40 ||
     !PROFILE_NAME.test(values.name)
   ) {
-    errors.name = t("profiles.form.nameInvalid", { example: "linux-build" });
+    errors.name = ["profiles.form.nameInvalid", { example: "linux-build" }];
   }
   if (
     values.workloadKind === WorkloadKind.AGENT_SESSION &&
     values.agentIntegrationId === ""
   ) {
-    errors.agentIntegrationId = t("profiles.form.integrationRequired");
+    errors.agentIntegrationId = ["profiles.form.integrationRequired"];
   }
   if (values.workloadKind === WorkloadKind.DEV_SESSION) {
     const issue = workspacePathIssue(values.guestOs, values.workspacePath);
-    if (issue !== undefined) errors.workspacePath = t(...issue);
+    if (issue !== undefined) errors.workspacePath = issue;
   }
   if (codex && guestOses?.length === 0) {
-    errors.guestOs = t(CODEX_GUEST_OS_UNAVAILABLE);
+    errors.guestOs = [CODEX_GUEST_OS_UNAVAILABLE];
   } else if (values.guestOs === GuestOs.UNSPECIFIED) {
-    errors.guestOs = t("profiles.form.guestOsRequired");
+    errors.guestOs = ["profiles.form.guestOsRequired"];
   } else if (guestOses && !guestOses.includes(values.guestOs)) {
     errors.guestOs = codex
-      ? t("profiles.form.guestOsNotVerified")
-      : t("profiles.form.guestOsUnsupported");
+      ? ["profiles.form.guestOsNotVerified"]
+      : ["profiles.form.guestOsUnsupported"];
   }
   if (
     values.guestOs === GuestOs.WINDOWS &&
@@ -273,39 +278,39 @@ export function profileErrors(
   ) {
     // The API rejects a Windows base image: OwnSand Windows base images need
     // NONE networking and SandRun requires OUTBOUND.
-    errors.sourceKind = t("profiles.form.windowsBaseImage");
+    errors.sourceKind = ["profiles.form.windowsBaseImage"];
   }
   if (values.sourceKind === SourceKind.Template) {
     const templateId = values.templateId.trim();
     if (templateId === "") {
-      errors.templateId = t("profiles.form.templateRequired");
+      errors.templateId = ["profiles.form.templateRequired"];
     } else if (!isUuidV7(templateId.toLowerCase())) {
-      errors.templateId = t("profiles.form.templateInvalid");
+      errors.templateId = ["profiles.form.templateInvalid"];
     }
   }
   if (values.vcpuCount === null || values.vcpuCount <= 0) {
-    errors.vcpuCount = t("profiles.form.vcpuRequired");
+    errors.vcpuCount = ["profiles.form.vcpuRequired"];
   } else if (
     !Number.isInteger(values.vcpuCount) ||
     values.vcpuCount > MAX_VCPU_COUNT
   ) {
-    errors.vcpuCount = t("profiles.form.vcpuRange", { max: MAX_VCPU_COUNT });
+    errors.vcpuCount = ["profiles.form.vcpuRange", { max: MAX_VCPU_COUNT }];
   }
   if (values.memoryMib === null || values.memoryMib <= 0) {
-    errors.memoryMib = t("profiles.form.memoryRequired");
+    errors.memoryMib = ["profiles.form.memoryRequired"];
   } else if (
     !Number.isInteger(values.memoryMib) ||
     values.memoryMib > MAX_MEMORY_MIB
   ) {
-    errors.memoryMib = t("profiles.form.memoryRange", { max: MAX_MEMORY_MIB });
+    errors.memoryMib = ["profiles.form.memoryRange", { max: MAX_MEMORY_MIB }];
   }
   if (values.diskGib === null || values.diskGib <= 0) {
-    errors.diskGib = t("profiles.form.diskRequired");
+    errors.diskGib = ["profiles.form.diskRequired"];
   } else if (
     !Number.isInteger(values.diskGib) ||
     values.diskGib > MAX_DISK_GIB
   ) {
-    errors.diskGib = t("profiles.form.diskRange", { max: MAX_DISK_GIB });
+    errors.diskGib = ["profiles.form.diskRange", { max: MAX_DISK_GIB }];
   }
   const idleTtlMs = normalizedDurationMs(values.idleTtlMinutes ?? 0, MINUTE_MS);
   const maxTtlMs = normalizedDurationMs(values.maxTtlHours ?? 0, HOUR_MS);
@@ -314,27 +319,27 @@ export function profileErrors(
     MINUTE_MS,
   );
   if (!positive(values.idleTtlMinutes)) {
-    errors.idleTtlMinutes = t("profiles.form.idleTtlRequired");
+    errors.idleTtlMinutes = ["profiles.form.idleTtlRequired"];
   } else if (Number.isFinite(idleTtlMs) && !Number.isInteger(idleTtlMs)) {
     errors.idleTtlMinutes = WHOLE_MILLISECONDS;
   }
   if (!positive(values.maxTtlHours)) {
-    errors.maxTtlHours = t("profiles.form.maxTtlRequired");
+    errors.maxTtlHours = ["profiles.form.maxTtlRequired"];
   } else if (maxTtlMs > MAX_TTL_MS) {
-    errors.maxTtlHours = t("profiles.form.maxTtlTooLong");
+    errors.maxTtlHours = ["profiles.form.maxTtlTooLong"];
   } else if (!Number.isInteger(maxTtlMs)) {
     errors.maxTtlHours = WHOLE_MILLISECONDS;
   } else if (errors.idleTtlMinutes === undefined && idleTtlMs > maxTtlMs) {
-    errors.idleTtlMinutes = t("profiles.form.idleTtlTooLong");
+    errors.idleTtlMinutes = ["profiles.form.idleTtlTooLong"];
   }
   const limit = codex ? OPENAI_MAX_QUEUE_WAIT_MS : MAX_QUEUE_WAIT_MS;
   if (!positive(values.maxQueueWaitMinutes)) {
-    errors.maxQueueWaitMinutes = t("profiles.form.maxQueueWaitRequired");
+    errors.maxQueueWaitMinutes = ["profiles.form.maxQueueWaitRequired"];
   } else if (maxQueueWaitMs > limit) {
     errors.maxQueueWaitMinutes =
       limit === OPENAI_MAX_QUEUE_WAIT_MS
-        ? t("profiles.form.maxQueueWaitOpenAi")
-        : t("profiles.form.maxQueueWaitTooLong");
+        ? ["profiles.form.maxQueueWaitOpenAi"]
+        : ["profiles.form.maxQueueWaitTooLong"];
   } else if (!Number.isInteger(maxQueueWaitMs)) {
     errors.maxQueueWaitMinutes = WHOLE_MILLISECONDS;
   }
@@ -344,11 +349,30 @@ export function profileErrors(
     values.warmCount < 0 ||
     values.warmCount > MAX_WARM_COUNT
   ) {
-    errors.warmCount = t("profiles.form.warmCountRange", {
-      max: MAX_WARM_COUNT,
-    });
+    errors.warmCount = [
+      "profiles.form.warmCountRange",
+      {
+        max: MAX_WARM_COUNT,
+      },
+    ];
   }
   return errors;
+}
+
+/** Translates the errors of a runner profile form into the language of `t`. */
+export function localizeProfileErrors(
+  errors: ProfileErrors,
+  t: Translate,
+): Partial<Record<ProfileField, string>> {
+  const text: Partial<Record<ProfileField, string>> = {};
+  for (const [field, error] of Object.entries(errors) as [
+    ProfileField,
+    ProfileError | undefined,
+  ][]) {
+    // The form clears an error by setting its field to undefined.
+    if (error !== undefined) text[field] = t(...error);
+  }
+  return text;
 }
 
 function profileSourceFromForm(

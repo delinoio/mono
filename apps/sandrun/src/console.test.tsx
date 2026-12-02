@@ -138,6 +138,8 @@ import {
   PAGE_SIZE,
 } from "./api.ts";
 import { Console } from "./App.tsx";
+import type { InitialLanguage } from "delino-i18n/react";
+import { I18nProvider, loadInitialLanguage, useI18n } from "./i18n.ts";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { ErrorNotice } from "./components/ui.tsx";
 import { AuthMode } from "./config.ts";
@@ -197,6 +199,14 @@ const config = {
   logto: undefined,
 };
 
+type I18nState = ReturnType<typeof useI18n>;
+
+/** Reports the latest i18n state to a test. */
+function I18nProbe({ onState }: { onState: (state: I18nState) => void }) {
+  onState(useI18n());
+  return null;
+}
+
 function renderConsole(
   path: string,
   options: {
@@ -205,6 +215,8 @@ function renderConsole(
     transport?: Transport;
     mock?: MockTransportOptions;
     staleTime?: number;
+    /** Renders inside the real I18nProvider and hands out its state. */
+    i18n?: { initial: InitialLanguage; onState: (state: I18nState) => void };
   } = {},
 ) {
   window.history.replaceState(null, "", path);
@@ -226,14 +238,25 @@ function renderConsole(
       },
     }),
   );
-  render(
+  const consoleElement = (
     <AuthContextProvider value={auth}>
       <Console
         config={config}
         transport={options.transport ?? createMockTransport(options.mock)}
         queryClient={queryClient}
       />
-    </AuthContextProvider>,
+    </AuthContextProvider>
+  );
+  const i18n = options.i18n;
+  render(
+    i18n === undefined ? (
+      consoleElement
+    ) : (
+      <I18nProvider initial={i18n.initial}>
+        <I18nProbe onState={i18n.onState} />
+        {consoleElement}
+      </I18nProvider>
+    ),
   );
   return queryClient;
 }
@@ -4668,6 +4691,56 @@ describe("runner profiles", () => {
         );
       },
     );
+  });
+
+  test("translates visible profile errors when the language changes", async () => {
+    const initial = await loadInitialLanguage(["en-US"]);
+    let i18n: I18nState | undefined;
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+      i18n: { initial, onState: (state) => (i18n = state) },
+    });
+    await click(
+      await screen.findByRole("button", { name: "Create runner profile" }),
+    );
+    const form = within(
+      await screen.findByRole("dialog", { name: "Create a runner profile" }),
+    );
+    await type(form.getByRole("spinbutton", { name: "vCPUs" }), "2000");
+    await click(form.getByRole("button", { name: "Create profile" }));
+    // One error with an example value and one with a limit.
+    expect(
+      form.getByText(
+        "Use 1 to 40 lowercase letters, digits and single hyphens, for example linux-build.",
+      ),
+    ).toBeTruthy();
+    expect(
+      form.getByText("Enter a whole number of vCPUs from 1 to 1024."),
+    ).toBeTruthy();
+
+    await act(async () => {
+      await i18n!.setLanguage("ko");
+    });
+    await settle();
+
+    // The dialog stays open with its draft and shows the Korean errors.
+    const korean = within(
+      await screen.findByRole("dialog", { name: "러너 프로필 만들기" }),
+    );
+    expect(
+      korean.getByText(
+        "소문자, 숫자, 연속되지 않는 하이픈으로 1~40자를 입력하세요. 예: linux-build",
+      ),
+    ).toBeTruthy();
+    expect(
+      korean.getByText("vCPU 개수를 1~1024 사이의 정수로 입력하세요."),
+    ).toBeTruthy();
+    expect(
+      (korean.getByRole("spinbutton", { name: "vCPU 수" }) as HTMLInputElement)
+        .value,
+    ).toBe("2000");
+    expect(
+      screen.queryByText("Enter a whole number of vCPUs from 1 to 1024."),
+    ).toBeNull();
   });
 
   test("resolves a later-page integration's name, vendor and ID", async () => {
