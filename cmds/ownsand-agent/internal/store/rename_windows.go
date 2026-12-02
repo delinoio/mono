@@ -5,6 +5,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"os"
 	"time"
@@ -26,19 +27,14 @@ const (
 // replacement fails even if that handle shares delete access, so a reader
 // cannot avoid it. Such a handle is short-lived, so the replacement retries
 // for a bounded time before it reports the error; the caller keeps its
-// previous report meanwhile. Other errors return at once.
+// previous report meanwhile. Other errors return at once. A context that ends
+// before an attempt or during the wait returns the context error, and no
+// further rename happens.
 //
 // Workaround scope: Windows only. Remove it if Windows replaces a destination
 // that other processes have open.
-func replaceFile(oldPath, newPath string) error {
-	var err error
-	for attempt := 0; ; attempt++ {
-		err = os.Rename(oldPath, newPath)
-		if err == nil || !isSharingError(err) || attempt >= replaceRetryAttempts {
-			return err
-		}
-		time.Sleep(replaceRetryDelay)
-	}
+func replaceFile(ctx context.Context, oldPath, newPath string) error {
+	return replaceWithRetry(ctx, oldPath, newPath, os.Rename, isSharingError, replaceRetryDelay, replaceRetryAttempts)
 }
 
 func isSharingError(err error) bool {
