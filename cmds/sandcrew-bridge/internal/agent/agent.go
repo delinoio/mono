@@ -307,6 +307,17 @@ func NewACPAgent(process Process, opts ACPOptions) *ACPAgent {
 		defer close(a.done)
 		defer func() { <-a.stopped }()
 		defer a.conn.Close()
+		// Release the read end of stdout on every path once the reader is
+		// finished or abandoned, so Done never leaves the descriptor open.
+		var closeStdout sync.Once
+		releaseStdout := func() {
+			closeStdout.Do(func() {
+				if closer, ok := process.Stdout().(io.Closer); ok {
+					_ = closer.Close()
+				}
+			})
+		}
+		defer releaseStdout()
 		deadline := time.NewTimer(2 * drainTimeout)
 		defer deadline.Stop()
 		select {
@@ -314,9 +325,8 @@ func NewACPAgent(process Process, opts ACPOptions) *ACPAgent {
 		case <-time.After(drainTimeout):
 			a.logger.Warn("the agent output did not end after the agent exit")
 			a.conn.Close()
-			if closer, ok := process.Stdout().(io.Closer); ok {
-				_ = closer.Close()
-			}
+			// Close promptly to unblock the reader.
+			releaseStdout()
 		}
 		a.mu.Lock()
 		promptDone := a.promptDone

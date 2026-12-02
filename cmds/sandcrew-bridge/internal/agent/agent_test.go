@@ -5,6 +5,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
@@ -176,5 +177,103 @@ func TestAConnectionFailureStopsTheAgent(t *testing.T) {
 	}
 	if exit := a.Exit(); exit.Signal != "terminated" {
 		t.Fatalf("exit %+v", exit)
+	}
+}
+
+// closableStdout records Close calls. When errAfter is set, Read returns
+// the lines first and then that error instead of EOF.
+type closableStdout struct {
+	reader  io.Reader
+	mu      sync.Mutex
+	closed  int
+	unblock chan struct{}
+}
+
+func (s *closableStdout) Read(b []byte) (int, error) {
+	n, err := s.reader.Read(b)
+	if err != nil && s.unblock != nil {
+		<-s.unblock
+	}
+	return n, err
+}
+
+func (s *closableStdout) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed++
+	if s.closed == 1 && s.unblock != nil {
+		close(s.unblock)
+	}
+	return nil
+}
+
+func (s *closableStdout) closeCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
+}
+
+type closableProcess struct {
+	stdin  io.WriteCloser
+	stdout *closableStdout
+}
+
+func (p *closableProcess) Stdin() io.WriteCloser { return p.stdin }
+func (p *closableProcess) Stdout() io.Reader     { return p.stdout }
+func (p *closableProcess) Wait() Exit            { return Exit{Code: 0} }
+func (p *closableProcess) Kill() <-chan struct{} {
+	done := make(chan struct{})
+	close(done)
+	return done
+}
+
+// errThenReader returns the data and then err.
+type errThenReader struct {
+	data io.Reader
+	err  error
+}
+
+func (r *errThenReader) Read(b []byte) (int, error) {
+	n, err := r.data.Read(b)
+	if err == io.EOF {
+		return n, r.err
+	}
+	return n, err
+}
+
+func TestDoneClosesStdout(t *testing.T) {
+	lines := strings.Repeat(updateLine+"\n", 10)
+	tests := []struct {
+		name   string
+		stdout func() *closableStdout
+	}{
+		{"eof", func() *closableStdout {
+			return &closableStdout{reader: strings.NewReader(lines)}
+		}},
+		{"read error", func() *closableStdout {
+			return &closableStdout{reader: &errThenReader{data: strings.NewReader(lines), err: errors.New("boom")}}
+		}},
+		{"blocked read", func() *closableStdout {
+			// Blocks after the data until Close, like a child that keeps stdout open.
+			return &closableStdout{reader: strings.NewReader(lines), unblock: make(chan struct{})}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			old := drainTimeout
+			drainTimeout = 50 * time.Millisecond
+			defer func() { drainTimeout = old }()
+			_, stdin := io.Pipe()
+			stdout := tt.stdout()
+			handler := &countingHandler{}
+			a := NewACPAgent(&closableProcess{stdin: stdin, stdout: stdout}, ACPOptions{Handler: handler})
+			waitDone(t, a)
+			if got := stdout.closeCount(); got != 1 {
+				t.Fatalf("stdout closed %d times by Done, want 1", got)
+			}
+			if got := handler.count(); got != 10 {
+				t.Fatalf("handled %d updates, want 10", got)
+			}
+		})
 	}
 }
