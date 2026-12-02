@@ -36,9 +36,14 @@ func (a *Agent) removeDevice(ctx context.Context) (err error) {
 	// that fails keeps the agent enrolled and retries, so it then lifts
 	// the fence to keep the status renewing.
 	a.stopStatusWriter()
+	// The exec retention sweep and the exec admission write execs.json on
+	// their own schedule, so fence them the same way: a save after the wipe
+	// would leave a file where only enrollment.lock may remain.
+	a.Ops.FenceForRemoval()
 	defer func() {
 		if !errors.Is(err, ErrRemoved) {
 			a.resumeStatusWriter()
+			a.Ops.ResumeAfterFailedRemoval()
 		}
 	}()
 	st, err := a.st.UpdateAgent(func(s *store.AgentState) error {
