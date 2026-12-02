@@ -72,6 +72,9 @@ The scaffold stores no app data other than the selected language tag in the webv
 ## Logging
 
 - `src/logging.rs` installs a `tracing` subscriber that writes structured events to stderr.
+- Windows file log: a release build starts from File Explorer without a standard error handle, and Rust discards stderr writes then. On Windows, the subscriber therefore also writes the same events to `delidev.log` in the Tauri application log directory, `%LOCALAPPDATA%\io.delino.delidev\logs` (the identifier is the `identifier` of `tauri.conf.json`). The file uses the `DELIDEV_LOG` filter, never contains ANSI escapes, and is opened in append mode. To retrieve it, open that directory from File Explorer or the Run dialog (`%LOCALAPPDATA%\io.delino.delidev\logs`) and attach `delidev.log` to a support request. Other platforms have no file sink.
+- Retention: when `delidev.log` is at least 1 MiB at start, it becomes `delidev.log.1`, the previous `.1` becomes `.2`, and the previous `.2` is deleted, so at most three files of about 1 MiB each remain.
+- When the log directory or file cannot be created or opened, the app still starts with stderr only and prints the failure to stderr when stderr exists.
 - `DELIDEV_LOG` holds `tracing` filter directives. The default is `info`, which is also used when the value is empty or not valid.
 - ANSI color is on by default. A non-empty `NO_COLOR` turns it off.
 - `run()` logs one `starting delidev` event with the version, runtime, platform and operating system.
