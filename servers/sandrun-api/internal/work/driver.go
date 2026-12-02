@@ -316,8 +316,7 @@ func (e *Engine) startupSandbox(ctx context.Context, client ownsandclient.Client
 	readDeadline := pollStarted.Add(e.timing.createTimeout())
 	if creating {
 		if remaining <= 0 {
-			e.startFailed(ctx, r, "sandbox_start_timeout")
-			return nil, 0
+			return nil, e.startTimedOut(ctx, r)
 		}
 		readDeadline = pollStarted.Add(remaining)
 	}
@@ -336,8 +335,7 @@ func (e *Engine) startupSandbox(ctx context.Context, client ownsandclient.Client
 		return nil, 0
 	case creating && remaining <= 0:
 		// The lease is still active. Use it to record the failure and clean up.
-		e.startFailed(ctx, r, "sandbox_start_timeout")
-		return nil, 0
+		return nil, e.startTimedOut(ctx, r)
 	case isCode(err, connect.CodeNotFound):
 		e.startFailed(ctx, r, "sandbox_not_found")
 		return nil, e.timing.SandboxPoll
@@ -353,13 +351,23 @@ func (e *Engine) startupSandbox(ctx context.Context, client ownsandclient.Client
 	case err == nil && sb.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING:
 		return sb, 0
 	case remaining < 0:
-		e.startFailed(ctx, r, "sandbox_start_timeout")
-		return nil, 0
+		return nil, e.startTimedOut(ctx, r)
 	}
 	if err != nil {
 		return nil, next
 	}
 	return nil, min(next, 2*time.Second)
+}
+
+// startTimedOut records the start timeout and returns the wait before the next
+// step. A rejected failure write leaves the runner in its startup state with
+// the deadline already passed, so the driver waits one poll interval before
+// the retry and does not spin on the rejected transaction.
+func (e *Engine) startTimedOut(ctx context.Context, r *Runner) time.Duration {
+	if err := e.startFailed(ctx, r, "sandbox_start_timeout"); err != nil {
+		return e.timing.SandboxPoll
+	}
+	return 0
 }
 
 func (e *Engine) checkRunnerGuestOS(ctx context.Context, r *Runner, sb *ownsandv1.Sandbox) bool {
