@@ -5,6 +5,7 @@ package hcsrt_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -227,20 +228,21 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	if out, _ := e.exec(sb.GetSandboxId(), "cmd.exe", "/c", `type C:\marker.txt`); out != "state\r\n" {
 		t.Fatalf("read marker %q", out)
 	}
-	// The guest helper extends C: to the grown disk at start.
-	var size int64
-	deadline := time.Now().Add(5 * time.Minute)
-	for {
-		out, _ := e.exec(sb.GetSandboxId(), "powershell.exe", "-NoProfile", "-Command", "(Get-Partition -DriveLetter C).Size")
-		size, _ = strconv.ParseInt(strings.TrimSpace(out), 10, 64)
-		if size > (windowsDiskGiB-2)<<30 || time.Now().After(deadline) {
-			break
+	// The guest helper extends C: to the grown disk at start. The poll, each
+	// probe command and the acceptance of an answer share one deadline.
+	pollCtx, cancelPoll := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancelPoll()
+	poll, err := waitForPartitionSize(pollCtx, (windowsDiskGiB-2)<<30, 5*time.Second, func(ctx context.Context) (string, error) {
+		out, ex, err := e.tryExec(ctx, sb.GetSandboxId(), "powershell.exe", "-NoProfile", "-Command", "(Get-Partition -DriveLetter C).Size")
+		if err == nil && !execSucceeded(ex) {
+			err = fmt.Errorf("probe exited %v", ex)
 		}
-		time.Sleep(5 * time.Second)
+		return out, err
+	})
+	if err != nil {
+		t.Fatalf("C: did not grow to the %d GiB disk: %v", windowsDiskGiB, err)
 	}
-	if size <= (windowsDiskGiB-2)<<30 {
-		t.Fatalf("C: did not grow to the %d GiB disk: %d bytes", windowsDiskGiB, size)
-	}
+	size := poll.Size
 	t.Logf("C: is %d bytes after %v", size, time.Since(start))
 	// No network adapter in a NONE sandbox.
 	if out, _ := e.exec(sb.GetSandboxId(), "powershell.exe", "-NoProfile", "-Command", "@(Get-NetAdapter).Count"); strings.TrimSpace(out) != "0" {

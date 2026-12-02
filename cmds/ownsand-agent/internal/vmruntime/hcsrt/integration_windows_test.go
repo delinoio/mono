@@ -112,13 +112,33 @@ func createCommand(snapshotID string, memMiB, diskGiB int64, network ownsandv1.N
 	return cmd
 }
 
+// exec runs cmd in the guest under the default 60-second bound and fails the
+// test when the guest reports an error.
 func (e *env) exec(sandboxID string, cmd ...string) (string, *ownsandv1.ExecExited) {
+	e.t.Helper()
+	return e.execContext(context.Background(), sandboxID, cmd...)
+}
+
+// execContext is exec bounded by parent as well as by the 60-second default,
+// so a caller that polls under a deadline never runs a command past it.
+func (e *env) execContext(parent context.Context, sandboxID string, cmd ...string) (string, *ownsandv1.ExecExited) {
+	e.t.Helper()
+	out, exited, err := e.tryExec(parent, sandboxID, cmd...)
+	if err != nil {
+		e.t.Fatalf("exec error %v", err)
+	}
+	return out, exited
+}
+
+// tryExec runs cmd in the guest and returns the first guest error frame as an
+// error instead of failing the test, for a caller that retries.
+func (e *env) tryExec(parent context.Context, sandboxID string, cmd ...string) (string, *ownsandv1.ExecExited, error) {
 	e.t.Helper()
 	id, _ := uuidv7.NewString()
 	salt := make([]byte, 32)
 	rand.Read(salt)
 	s := &sink{}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 60*time.Second)
 	defer cancel()
 	e.d.Handle(ctx, ops.Request{Frame: datapath.MustNewFrame(1, sandboxID, &ownsandv1.ExecRequest{
 		OrganizationId: orgID, SandboxId: sandboxID, ExecId: id, Command: cmd, BindingSalt: salt,
@@ -132,10 +152,10 @@ func (e *env) exec(sandboxID string, cmd ...string) (string, *ownsandv1.ExecExit
 			exited = ex
 		}
 		if f.GetError() != nil {
-			e.t.Fatalf("exec error %v", f.GetError())
+			return out.String(), exited, fmt.Errorf("guest error frame: %v", f.GetError())
 		}
 	}
-	return out.String(), exited
+	return out.String(), exited, nil
 }
 
 func execSucceeded(exited *ownsandv1.ExecExited) bool {
