@@ -22,7 +22,12 @@ import {
 } from "./testing/fake-api.ts";
 import type { Checkout } from "./paddle.tsx";
 import { deferNextCall } from "./testing/form-submit-deferral.ts";
-import { fakeCheckout, renderApp, settle } from "./testing/render.tsx";
+import {
+  fakeCheckout,
+  renderApp,
+  renderAppWithI18n,
+  settle,
+} from "./testing/render.tsx";
 
 function startableApi() {
   const api = createFakeApi();
@@ -74,7 +79,7 @@ describe("subscription checkout", () => {
     [SubscriptionStatus.NONE, "Start subscription"],
     [SubscriptionStatus.PENDING, "Continue checkout"],
   ] as const) {
-    test(`guards ${label} through the RPC, credit refresh and checkout initialization`, async () => {
+    test(`guards ${label} through the RPC and checkout initialization`, async () => {
       const { api } = startableApi();
       api.accounts.get(ACCOUNT_ID)!.subscription.status = status;
       const request = deferNextCall(api, "StartSubscription");
@@ -200,6 +205,88 @@ describe("subscription checkout", () => {
       expect(checkout.signals[0]?.aborted).toBe(false);
     });
   }
+
+  for (const [status, label] of [
+    [SubscriptionStatus.NONE, "Start subscription"],
+    [SubscriptionStatus.PENDING, "Continue checkout"],
+  ] as const) {
+    test(`opens the checkout for ${label} while a credit read is pending`, async () => {
+      const { api } = startableApi();
+      api.accounts.get(ACCOUNT_ID)!.subscription.status = status;
+      const readStarted = hold();
+      const readRelease = hold();
+      let holdBalance = false;
+      const unary = api.transport.unary.bind(api.transport);
+      api.transport.unary = async (method, ...args) => {
+        if (
+          method.parent.typeName === CreditService.typeName &&
+          method.name === CreditService.method.getBalance.name &&
+          holdBalance
+        ) {
+          readStarted.resolve();
+          await readRelease.promise;
+        }
+        return unary(method, ...args);
+      };
+      const checkout = fakeCheckout();
+      renderApp(`/billing/${ACCOUNT_ID}`, { api, checkout });
+      const button = await screen.findByRole("button", { name: label });
+      await settle();
+      holdBalance = true;
+      await act(async () => fireEvent.click(button));
+      // The post-start credit read began and is still held, yet the overlay
+      // already opened for the returned transaction.
+      await act(async () => readStarted.promise);
+      await waitFor(() => expect(checkout.opened).toEqual(["txn_checkout1"]));
+      expect(checkout.signals).toHaveLength(1);
+      expect(checkout.signals[0]?.aborted).toBe(false);
+
+      // Closing the checkout still reads the stored subscription again.
+      const subscriptionReads = () =>
+        api.calls.filter((call) => call.method === "GetSubscription").length;
+      const readsBefore = subscriptionReads();
+      await act(async () => {
+        readRelease.resolve();
+        checkout.close();
+      });
+      await waitFor(() =>
+        expect(subscriptionReads()).toBeGreaterThan(readsBefore),
+      );
+      await screen.findByText(
+        "Waiting for Paddle to confirm the first payment.",
+        { exact: false },
+      );
+    });
+  }
+
+  test("opens the checkout in the language selected while the request is pending", async () => {
+    const { api } = startableApi();
+    const held = deferNextCall(api, "StartSubscription");
+    const checkout = fakeCheckout();
+    await renderAppWithI18n(`/billing/${ACCOUNT_ID}`, { api, checkout });
+    await startSubscription();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
+    });
+    await act(async () => {
+      fireEvent.click(await screen.findByRole("option", { name: "한국어" }));
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "언어" })).toBeTruthy(),
+    );
+    held.release();
+    await waitFor(() => expect(checkout.opened).toEqual(["txn_checkout1"]));
+    expect(checkout.locales).toEqual(["ko"]);
+  });
+
+  test("keeps the usual language when no language switch happens", async () => {
+    const { api } = startableApi();
+    const checkout = fakeCheckout();
+    await renderAppWithI18n(`/billing/${ACCOUNT_ID}`, { api, checkout });
+    await startSubscription();
+    await waitFor(() => expect(checkout.opened).toEqual(["txn_checkout1"]));
+    expect(checkout.locales).toEqual(["en"]);
+  });
 
   test("does not open a checkout when the response arrives after the user left the account", async () => {
     const { api, secondId } = startableApi();

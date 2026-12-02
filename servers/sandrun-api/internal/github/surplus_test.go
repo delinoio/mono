@@ -431,6 +431,51 @@ func TestSurplusAcknowledgesBusyRenamedRunner(t *testing.T) {
 	}
 }
 
+// A refused removal means the runner took a job, so it is not spare capacity.
+// With a warm count of one and two idle runners, the refusal of the newest
+// runner must leave the other runner in place instead of trimming the pool to
+// zero.
+func TestSurplusRefusalKeepsWarmReserve(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	w.link(t, 501, "acme")
+	w.createProfile(t, ghProfile("linux", 1))
+	runSurplusTestDrivers(t, w)
+	waiting := sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+	for _, id := range []int64{1, 2} {
+		w.send(t, "workflow_job", job("queued", 501, id, sandRunLinux, ""))
+	}
+	w.l.Engine.Pass(t.Context(), w.org.ID)
+	eventually(t, "two idle runners", func() bool { return len(w.runnersIn(t, waiting)) == 2 })
+	idle := w.runnersIn(t, waiting)
+	// The removal candidate is the newest idle runner. GitHub refuses it.
+	newest, other := idle[0], idle[1]
+	if c := newest.GetCreatedAt().AsTime().Compare(other.GetCreatedAt().AsTime()); c < 0 || (c == 0 && newest.GetRunnerId() < other.GetRunnerId()) {
+		newest, other = other, newest
+	}
+	w.gh.SetBusy("sandrun-"+newest.GetRunnerId(), true)
+
+	for _, id := range []int64{1, 2} {
+		w.send(t, "workflow_job", job("completed", 501, id, sandRunLinux, ""))
+	}
+	w.l.GitHub.CheckSurplusOnce(t.Context())
+	if w.gh.Calls("delete_runner") != 1 || !strings.Contains(w.env.Logs.String(), `"runner_id":"`+newest.GetRunnerId()+`"`) ||
+		!strings.Contains(w.env.Logs.String(), "github_runner_removal_refused") {
+		t.Fatalf("delete_runner calls = %d, want one refused call for %s", w.gh.Calls("delete_runner"), newest.GetRunnerId())
+	}
+	for _, r := range []*sandrunv1.Runner{newest, other} {
+		if got := w.runner(t, r.GetRunnerId()).GetState(); got != waiting {
+			t.Fatalf("runner %s state = %v, want WAITING_FOR_WORK", r.GetRunnerId(), got)
+		}
+		if _, ok := w.gh.RunnerByName("sandrun-" + r.GetRunnerId()); !ok {
+			t.Fatalf("registration of runner %s was removed", r.GetRunnerId())
+		}
+	}
+	if w.os.Calls("DeleteSandbox") != 0 {
+		t.Fatal("a sandbox was deleted although the refused runner needs the other as warm reserve")
+	}
+}
+
 func TestSurplusAcknowledgmentPreservesNewerGeneration(t *testing.T) {
 	t.Parallel()
 	w := newGHWorld(t, worldOpts{manualDispatch: true})

@@ -67,6 +67,13 @@ func lockFileUntil(ctx context.Context, f *os.File, retryDeadline time.Time, try
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
+			// The retry deadline can equal the caller deadline. The wait
+			// then ends when the clock reaches that instant, which can be
+			// before the context's own timer marks the context done, so
+			// ctx.Err is still nil. The caller deadline wins that tie.
+			if d, ok := ctx.Deadline(); ok && !time.Now().Before(d) {
+				return nil, context.DeadlineExceeded
+			}
 			return nil, ErrLockTimeout
 		}
 		ok, err = tryLock(f)

@@ -1,0 +1,414 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package sandrun
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"sort"
+	"strings"
+
+	"connectrpc.com/connect"
+
+	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+)
+
+// createdFilesSuffix names the guest file next to the workspace that records
+// the regular files that a sync created outside the published manifest.
+const createdFilesSuffix = ".sandrun-sync-created"
+
+// Inspect result states. A path in a list the inspect command reads gets one
+// of these lines. See opInspect in guest.go.
+const (
+	inspectAbsent     = "absent"
+	inspectFile       = "file"
+	inspectUnverified = "unverified"
+	inspectOther      = "other"
+)
+
+// Mode characters of the entries of an inspect list.
+const (
+	inspectModeHash   = 'h'
+	inspectModeExists = 'e'
+)
+
+// createdRecord is the ownership evidence of regular files that a sync created
+// in the guest before it published its manifest. It maps a workspace-relative
+// path to the SHA-256 digests of the content that the sync uploaded to that
+// path. A guest file at the path belongs to a failed sync only while it is a
+// regular file with one of these digests.
+//
+// The SDK writes the record under the sync lock before apply, for each
+// incoming regular file whose path is absent from the published manifest and
+// from the guest. It removes the record only after it confirms the new
+// manifest, so a sync that fails before publication leaves it for the retry.
+// The record is not a delete list: a retry deletes a recorded file only when
+// the local tree no longer selects the path and the guest file still matches.
+type createdRecord map[string]map[string]struct{}
+
+func (r createdRecord) add(rel, digest string) {
+	if r[rel] == nil {
+		r[rel] = map[string]struct{}{}
+	}
+	r[rel][digest] = struct{}{}
+}
+
+func (r createdRecord) owns(rel, digest string) bool {
+	_, ok := r[rel][digest]
+	return ok
+}
+
+func (r createdRecord) clone() createdRecord {
+	out := make(createdRecord, len(r))
+	for rel, digests := range r {
+		out[rel] = maps.Clone(digests)
+	}
+	return out
+}
+
+// extends reports whether r holds an entry that other lacks. A record that
+// only lost entries needs no write: the stored evidence stays valid, and the
+// next retry drops what no longer matches.
+func (r createdRecord) extends(other createdRecord) bool {
+	for rel, digests := range r {
+		for digest := range digests {
+			if !other.owns(rel, digest) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// size returns the encoded size of the record in bytes.
+func (r createdRecord) size() int64 {
+	var n int64
+	for rel, digests := range r {
+		n += int64(len(digests)) * (int64(len(rel)) + 1 + sha256HexLength + 1)
+	}
+	return n
+}
+
+// sha256HexLength is the length of a hexadecimal SHA-256 digest.
+const sha256HexLength = 64
+
+// encode returns NUL-terminated path and digest fields in sorted order. Like
+// the pending update list, the SDK consumes the record itself, so it uses one
+// format on every guest OS.
+func (r createdRecord) encode() []byte {
+	var b bytes.Buffer
+	for _, rel := range slices.Sorted(maps.Keys(r)) {
+		for _, digest := range slices.Sorted(maps.Keys(r[rel])) {
+			b.WriteString(rel)
+			b.WriteByte(0)
+			b.WriteString(digest)
+			b.WriteByte(0)
+		}
+	}
+	return b.Bytes()
+}
+
+func parseCreatedRecord(body []byte) (createdRecord, error) {
+	record := createdRecord{}
+	if len(body) == 0 {
+		return record, nil
+	}
+	if body[len(body)-1] != 0 {
+		return nil, errInvalidCreatedRecord
+	}
+	fields := bytes.Split(body[:len(body)-1], []byte{0})
+	if len(fields)%2 != 0 {
+		return nil, errInvalidCreatedRecord
+	}
+	for i := 0; i < len(fields); i += 2 {
+		rel, digest := string(fields[i]), string(fields[i+1])
+		if !validRelPath(rel) || !validSHA256Hex(digest) {
+			return nil, errInvalidCreatedRecord
+		}
+		record.add(rel, digest)
+	}
+	return record, nil
+}
+
+var errInvalidCreatedRecord = errors.New("invalid sync created-file record")
+
+func validSHA256Hex(s string) bool {
+	if len(s) != sha256HexLength {
+		return false
+	}
+	for i := range len(s) {
+		if c := s[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// readCreatedRecord reads the created-file record. An absent record, as of a
+// workspace that no failed sync has touched, counts as empty. An invalid or
+// oversized record ends the sync before it changes the guest.
+func (c *Client) readCreatedRecord(ctx context.Context, s *sandrunv1.DevSession, limit int64) (createdRecord, error) {
+	var b bytes.Buffer
+	n, err := c.readGuestFile(ctx, s, guestSibling(s, createdFilesSuffix), limit, &b, nil)
+	if err != nil {
+		if n == 0 && connect.CodeOf(err) == connect.CodeNotFound {
+			return createdRecord{}, nil
+		}
+		var limitError *readLimitError
+		if errors.As(err, &limitError) {
+			return nil, localError(connect.CodeFailedPrecondition, fmt.Errorf("sync created-file record exceeds the size limit of %d bytes", limit))
+		}
+		return nil, fmt.Errorf("read sync created-file record: %w", err)
+	}
+	record, err := parseCreatedRecord(b.Bytes())
+	if err != nil {
+		return nil, localError(connect.CodeFailedPrecondition, err)
+	}
+	return record, nil
+}
+
+func (c *Client) writeCreatedRecord(ctx context.Context, s *sandrunv1.DevSession, record createdRecord, limit int64) error {
+	if record.size() > limit {
+		return localError(connect.CodeFailedPrecondition, fmt.Errorf("sync created-file record exceeds the size limit of %d bytes", limit))
+	}
+	if _, err := c.writeGuestFile(ctx, s, guestSibling(s, createdFilesSuffix), 0o644, bytes.NewReader(record.encode()), nil); err != nil {
+		return fmt.Errorf("write sync created-file record: %w", err)
+	}
+	return nil
+}
+
+// inspectedPath is the inspect command's result for one path.
+type inspectedPath struct {
+	state  string
+	digest string
+}
+
+// inspectGuest asks the guest what it holds at paths, which are workspace-relative.
+// hash lists the paths for which it also needs the SHA-256 of a regular file;
+// the others get an existence check. The command never follows a symbolic
+// link, so a symbolic link or a path below one reports inspectOther.
+func (c *Client) inspectGuest(ctx context.Context, s *sandrunv1.DevSession, syncID string, hash, exists []string, cleanupEnv map[string]string, limit int64) (map[string]inspectedPath, error) {
+	windows := s.GetGuestOs() == sandrunv1.GuestOs_GUEST_OS_WINDOWS
+	entries := make([]string, 0, len(hash)+len(exists))
+	paths := make([]string, 0, len(hash)+len(exists))
+	for _, rel := range hash {
+		entries = append(entries, string(inspectModeHash)+rel)
+		paths = append(paths, rel)
+	}
+	for _, rel := range exists {
+		entries = append(entries, string(inspectModeExists)+rel)
+		paths = append(paths, rel)
+	}
+	list := guestSibling(s, ".sandrun-sync-"+syncID+".inspect")
+	result := guestSibling(s, ".sandrun-sync-"+syncID+".inspected")
+	cleanupEnv[guestEnvInspectList], cleanupEnv[guestEnvInspectResult] = list, result
+	if _, err := c.writeGuestFile(ctx, s, list, 0o644, bytes.NewReader(pathList(entries, windows)), nil); err != nil {
+		return nil, err
+	}
+	r, err := c.runGuest(ctx, s, opInspect, map[string]string{
+		guestEnvInspectWorkspace: s.GetWorkspacePath(), guestEnvInspectList: list, guestEnvInspectResult: result,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if r.exitCode != 0 {
+		return nil, r.failure(opInspect)
+	}
+	var b bytes.Buffer
+	if _, err := c.readGuestFile(ctx, s, result, limit, &b, nil); err != nil {
+		return nil, fmt.Errorf("read sync inspect result: %w", err)
+	}
+	lines := strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n")
+	if b.Len() == 0 {
+		lines = nil
+	}
+	if len(lines) != len(paths) {
+		return nil, localError(connect.CodeInternal, fmt.Errorf("sandrun: the guest inspect command reported %d results for %d paths", len(lines), len(paths)))
+	}
+	out := make(map[string]inspectedPath, len(paths))
+	for i, line := range lines {
+		state, digest, _ := strings.Cut(strings.TrimRight(line, "\r"), " ")
+		switch state {
+		case inspectAbsent, inspectOther, inspectUnverified:
+		case inspectFile:
+			if digest != "" && !validSHA256Hex(digest) {
+				return nil, localError(connect.CodeInternal, errors.New("sandrun: the guest inspect command reported an invalid digest"))
+			}
+		default:
+			return nil, localError(connect.CodeInternal, errors.New("sandrun: the guest inspect command reported an unknown state"))
+		}
+		out[paths[i]] = inspectedPath{state: state, digest: digest}
+	}
+	return out, nil
+}
+
+// createdPlan is the outcome of reconciling the created-file record with the
+// local selection.
+type createdPlan struct {
+	// record is the evidence to hold in the guest before apply changes it.
+	record createdRecord
+	// recovered lists the sorted paths that the retry deletes: regular files
+	// that a failed sync created, that the local tree no longer selects, and
+	// whose guest content still matches the recorded digest.
+	recovered []string
+	// candidates lists the incoming regular files that the sync journals once
+	// the guest confirms that their paths are absent.
+	candidates []localFile
+}
+
+// reconcileCreated decides which recorded files a retry removes and which new
+// files the sync journals before apply. It runs under the sync lock after the
+// manifest and the pending list were read, and before the empty-plan return.
+//
+// A recorded path is dropped when the manifest tracks it (publication
+// happened) or when the guest no longer holds the recorded content. It is
+// recovered when the local tree does not select it. The incoming regular
+// files that the manifest lacks become candidates; journalCreated adds those
+// that the guest also lacks to the record.
+//
+// When workspaceMissing is true, apply creates the workspace, so every path
+// is absent and the guest has nothing to inspect.
+func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, syncID string, local *localList, cur manifest, pending map[string]struct{}, plan *syncPlan, stored createdRecord, workspaceMissing bool, cleanupEnv map[string]string, limit int64) (*createdPlan, error) {
+	key := syncPathKey(s.GetGuestOs())
+	trackedKeys := make(map[string]bool, len(cur.Files))
+	for rel := range cur.Files {
+		trackedKeys[key(rel)] = true
+	}
+	stale := make(map[string]bool, len(plan.stale))
+	for _, rel := range plan.stale {
+		stale[rel] = true
+	}
+	selected := make(map[string]localFile, len(local.files))
+	for _, f := range local.files {
+		selected[f.rel] = f
+	}
+
+	// Only evidence for paths outside the published manifest can matter.
+	retained := stored.clone()
+	if workspaceMissing {
+		retained = createdRecord{}
+	}
+	for rel := range retained {
+		if _, tracked := cur.Files[rel]; tracked || underSkipped(local.skipped, rel) {
+			delete(retained, rel)
+		}
+	}
+
+	out := &createdPlan{record: createdRecord{}}
+	for _, f := range plan.changed {
+		if f.entry.Mode != modeFile && f.entry.Mode != modeExecutable {
+			continue
+		}
+		if _, tracked := cur.Files[f.rel]; tracked {
+			continue
+		}
+		if _, journaled := pending[f.rel]; journaled {
+			continue
+		}
+		if _, recorded := retained[f.rel]; recorded {
+			continue
+		}
+		if belowTracked(f.rel, trackedKeys, key) {
+			// A manifest file that becomes a directory is journaled in the
+			// pending list together with the new paths below it.
+			continue
+		}
+		out.candidates = append(out.candidates, f)
+	}
+	if len(retained) == 0 {
+		return out, nil
+	}
+
+	hash := slices.Sorted(maps.Keys(retained))
+	results, err := c.inspectGuest(ctx, s, syncID, hash, nil, cleanupEnv, limit)
+	if err != nil {
+		return nil, err
+	}
+	for _, rel := range hash {
+		got := results[rel]
+		f, isSelected := selected[rel]
+		regular := isSelected && (f.entry.Mode == modeFile || f.entry.Mode == modeExecutable)
+		switch {
+		case got.state == inspectUnverified:
+			// The guest cannot hash the file. Keep the evidence and the file.
+			out.record[rel] = retained[rel]
+		case got.state == inspectAbsent:
+			// The failed sync never created the file, or the guest removed it.
+			// If the local tree still selects it, apply creates it now.
+			if regular {
+				out.record.add(rel, f.entry.SHA256)
+			}
+		case got.state != inspectFile || !retained.owns(rel, got.digest):
+			// The guest holds content that the failed sync did not upload.
+			// The sync has no claim on it.
+		case isSelected:
+			// Apply overwrites the owned file with the current content.
+			out.record[rel] = retained[rel]
+			if regular {
+				out.record.add(rel, f.entry.SHA256)
+			}
+		case stale[rel]:
+			// The pending list already removes this path.
+			out.record[rel] = retained[rel]
+		default:
+			// The failed sync created this file, the guest still holds it, and
+			// the local tree no longer selects the path. A local directory at
+			// the path also lands here, because the file blocks the directory.
+			out.record[rel] = retained[rel]
+			out.recovered = append(out.recovered, rel)
+		}
+	}
+	sort.Strings(out.recovered)
+	return out, nil
+}
+
+// journalCreated adds each candidate whose path the guest does not hold to
+// the record. It runs after the uploads and before the SDK saves the record,
+// and so before apply creates the files.
+func (c *Client) journalCreated(ctx context.Context, s *sandrunv1.DevSession, syncID string, plan *createdPlan, workspaceMissing bool, cleanupEnv map[string]string, limit int64) error {
+	if len(plan.candidates) == 0 {
+		return nil
+	}
+	var results map[string]inspectedPath
+	if !workspaceMissing {
+		exists := make([]string, 0, len(plan.candidates))
+		for _, f := range plan.candidates {
+			exists = append(exists, f.rel)
+		}
+		var err error
+		if results, err = c.inspectGuest(ctx, s, syncID, nil, exists, cleanupEnv, limit); err != nil {
+			return err
+		}
+	}
+	for _, f := range plan.candidates {
+		if workspaceMissing || results[f.rel].state == inspectAbsent {
+			plan.record.add(f.rel, f.entry.SHA256)
+		}
+	}
+	return nil
+}
+
+// pathDir returns the parent of a slash-separated relative path, or "" for a
+// path at the workspace root.
+func pathDir(rel string) string {
+	i := strings.LastIndexByte(rel, '/')
+	if i < 0 {
+		return ""
+	}
+	return rel[:i]
+}
+
+// belowTracked reports whether an ancestor directory of rel has the path of a
+// manifest entry, compared with the guest's path key.
+func belowTracked(rel string, trackedKeys map[string]bool, key func(string) string) bool {
+	for dir := pathDir(rel); dir != ""; dir = pathDir(dir) {
+		if trackedKeys[key(dir)] {
+			return true
+		}
+	}
+	return false
+}

@@ -482,3 +482,52 @@ func TestRunGuestCodeDeadlines(t *testing.T) {
 		}
 	})
 }
+
+// A build canceled after the image was applied and the ISO released must
+// return before it creates the first-boot VM; a live build starts it.
+func TestStartFirstBootVM(t *testing.T) {
+	t.Parallel()
+	opts := hcsrt.BuildVMOptions{ID: "ownsand-image-build-windows-test", VCPUs: 2, MemoryMiB: 4096}
+	logger := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	t.Run("canceled context skips the start", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		started := 0
+		vm, err := startFirstBootVM(ctx, logger, opts, func(hcsrt.BuildVMOptions) (*hcsrt.BuildVM, error) {
+			started++
+			return &hcsrt.BuildVM{}, nil
+		})
+		if !errors.Is(err, context.Canceled) || vm != nil {
+			t.Fatalf("startFirstBootVM = %v, %v; want nil and context.Canceled", vm, err)
+		}
+		if started != 0 {
+			t.Errorf("the first-boot VM started %d times after cancellation", started)
+		}
+	})
+	t.Run("live context starts the VM", func(t *testing.T) {
+		t.Parallel()
+		want := &hcsrt.BuildVM{}
+		var got hcsrt.BuildVMOptions
+		vm, err := startFirstBootVM(context.Background(), logger, opts, func(o hcsrt.BuildVMOptions) (*hcsrt.BuildVM, error) {
+			got = o
+			return want, nil
+		})
+		if err != nil || vm != want {
+			t.Fatalf("startFirstBootVM = %p, %v; want the started VM", vm, err)
+		}
+		if got.ID != opts.ID || got.VCPUs != opts.VCPUs || got.MemoryMiB != opts.MemoryMiB {
+			t.Errorf("start options = %+v, want %+v", got, opts)
+		}
+	})
+	t.Run("start failure is returned", func(t *testing.T) {
+		t.Parallel()
+		startErr := errors.New("create the compute system")
+		vm, err := startFirstBootVM(context.Background(), logger, opts, func(hcsrt.BuildVMOptions) (*hcsrt.BuildVM, error) {
+			return nil, startErr
+		})
+		if !errors.Is(err, startErr) || vm != nil {
+			t.Fatalf("startFirstBootVM = %v, %v; want nil and the start error", vm, err)
+		}
+	})
+}

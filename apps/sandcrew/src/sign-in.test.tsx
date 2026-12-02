@@ -13,6 +13,7 @@ import { StrictMode } from "react";
 import { Console } from "./App.tsx";
 import { LogtoBridge } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
+import { I18nProvider, loadInitialLanguage } from "./i18n.ts";
 import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
 import { sessionPath } from "./router.tsx";
 
@@ -75,9 +76,12 @@ class FakeLogtoClient {
   };
 }
 
-function open(path: string) {
+function open(
+  path: string,
+  language?: Awaited<ReturnType<typeof loadInitialLanguage>>,
+) {
   window.history.replaceState(null, "", path);
-  return render(
+  const app = (
     <StrictMode>
       <LogtoProvider config={LOGTO} LogtoClientClass={FakeLogtoClient as never}>
         <LogtoBridge>
@@ -91,7 +95,14 @@ function open(path: string) {
           />
         </LogtoBridge>
       </LogtoProvider>
-    </StrictMode>,
+    </StrictMode>
+  );
+  return render(
+    language === undefined ? (
+      app
+    ) : (
+      <I18nProvider initial={language}>{app}</I18nProvider>
+    ),
   );
 }
 
@@ -235,3 +246,22 @@ test("discards the destination if Logto cannot start sign-in", async () => {
   expect(window.location.pathname).toBe(CHAT);
   expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull();
 });
+
+test.each(["unreadable", "failed"])(
+  "shows the language menu on a callback in the %s state",
+  async (scenario) => {
+    await beginSignIn("/");
+    if (scenario === "unreadable")
+      window.sessionStorage.setItem(SESSION_KEY, "{");
+    failCallback = scenario === "failed";
+    if (failCallback) captureSdkError();
+    open(CALLBACK, await loadInitialLanguage(["en-US"]));
+
+    await screen.findByText("Something went wrong. Try again.");
+    const menu = screen.getByRole("combobox", { name: "Language" });
+    expect(menu).toBeTruthy();
+    fireEvent.click(menu);
+    fireEvent.click(await screen.findByRole("option", { name: "한국어" }));
+    await screen.findByRole("combobox", { name: "언어" });
+  },
+);

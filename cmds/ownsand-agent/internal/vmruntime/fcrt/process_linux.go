@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/delinoio/mono/internal/atomicfile"
 )
 
 // launchRecordFile is the name of the launch record inside a VM directory.
@@ -220,23 +222,9 @@ func writeLaunchRecord(host procHost, dir, sandboxID string, pid int) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, launchRecordFile+".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(raw); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), filepath.Join(dir, launchRecordFile))
+	// No fsync: the record is valid only for the boot that wrote it (BootID),
+	// so durability across a power loss has no value.
+	return atomicfile.WriteFile(filepath.Join(dir, launchRecordFile), raw, atomicfile.Options{Perm: 0o600})
 }
 
 // privateToAgent reports whether the file is owned by the agent's user and

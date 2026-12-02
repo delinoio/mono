@@ -220,16 +220,9 @@ func (ps *Profiles) ListAll(ctx context.Context, q db.Querier, orgID string) ([]
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []*Profile
-	for rows.Next() {
-		p, err := Scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, p)
-	}
-	return out, rows.Err()
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (*Profile, error) {
+		return Scan(row)
+	})
 }
 
 func durationField(field string, d interface {

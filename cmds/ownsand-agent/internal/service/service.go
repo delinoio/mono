@@ -285,11 +285,15 @@ func WindowsRecoveryCommands() []string {
 
 // WindowsEnvironmentCommand returns the reg.exe command that sets the
 // Environment value of the service to the NAME=value entries, or an empty
-// string when env is empty. It errors when every candidate separator occurs
-// in an entry.
+// string when env is empty. It errors when the entries hold a percent sign
+// that the command shell can expand (see windowsPercentError) and when every
+// candidate separator occurs in an entry.
 func WindowsEnvironmentCommand(env []string) (string, error) {
 	if len(env) == 0 {
 		return "", nil
+	}
+	if err := windowsPercentError(env); err != nil {
+		return "", err
 	}
 	joined := strings.Join(env, "")
 	sep := ""
@@ -306,11 +310,39 @@ func WindowsEnvironmentCommand(env []string) (string, error) {
 		WindowsServiceRegistryKey, WindowsEnvironmentValue, sep, windowsQuote(strings.Join(env, sep))), nil
 }
 
+// windowsPercentError rejects entries that the printed reg.exe command cannot
+// carry literally. The command shell expands %NAME% in a typed or pasted
+// command line, also inside double quotes, and quoting cannot prevent it, so
+// `%TEMP%` in a value would reach the registry as the current value of TEMP.
+// Whether a name between two percent signs is a defined variable is unknown
+// when the command is rendered, and the whole data string is one command line
+// in which a percent sign of one entry can pair with one of another entry.
+// The check therefore rejects every set of entries with two or more percent
+// signs. A single percent sign stays literal in the shell. The error names
+// the variables that hold a percent sign and never their values.
+// `service install` writes the registry directly and has no such limit.
+func windowsPercentError(env []string) error {
+	var names []string
+	percents := 0
+	for _, entry := range env {
+		n := strings.Count(entry, "%")
+		if n == 0 {
+			continue
+		}
+		percents += n
+		name, _, _ := strings.Cut(entry, "=")
+		names = append(names, name)
+	}
+	if percents < 2 {
+		return nil
+	}
+	return fmt.Errorf("percent signs in the environment (%s) would be expanded by Command Prompt in the printed reg.exe command", strings.Join(names, ", "))
+}
+
 // windowsQuote quotes s as one command-line argument for the C runtime
 // parser that reg.exe uses: it doubles backslashes before a quote or the
-// closing quote and escapes quotes. The command shell still expands %NAME%
-// inside quotes, so a value that contains a percent sign is not safe to paste
-// (`service install` writes the registry directly and is not affected).
+// closing quote and escapes quotes. It does not protect a percent sign from
+// the command shell; WindowsEnvironmentCommand rejects those values first.
 func windowsQuote(s string) string {
 	var b strings.Builder
 	b.WriteByte('"')
@@ -335,7 +367,8 @@ func windowsQuote(s string) string {
 // WindowsDefinition returns the printed Windows service definition: the
 // sc.exe create command, the two sc.exe failure-action commands and, when env
 // is not empty, the reg.exe command that sets the service environment. When
-// the environment cannot be encoded for reg.exe, it returns an error and no
+// the environment cannot be encoded for reg.exe (a free separator is missing
+// or a value holds percent signs that the shell expands), it returns an error and no
 // partial definition, so that a caller never prints registration commands
 // that would create a service without its environment.
 func WindowsDefinition(source, launcher string, env []string) (string, error) {

@@ -15,7 +15,9 @@
 #                        (`Deployment run:`), so that `release-recovery.sh`
 #                        binds a landed release to the run that made it.
 #   GITHUB_STEP_SUMMARY  optional summary file.
-#   DEPLOY_RELEASE_MAX_ATTEMPTS  optional push attempts (default 3).
+#   DEPLOY_RELEASE_MAX_ATTEMPTS  optional push attempts (default 3 when unset); a positive
+#                        decimal integer, where leading zeros are padding
+#                        (`010` means 10).
 set -euo pipefail
 
 # Empty arrays under `set -u` and `mapfile` need Bash 4.4 or newer.
@@ -25,7 +27,17 @@ if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) ))
 fi
 
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
-max_attempts="${DEPLOY_RELEASE_MAX_ATTEMPTS:-3}"
+# Only an unset variable selects the default; an empty value is invalid.
+max_attempts="${DEPLOY_RELEASE_MAX_ATTEMPTS-3}"
+# Bash treats a leading zero as octal unless the base is explicit. Strip the
+# padding and compare the decimal conversion with the unpadded digits to
+# detect overflow.
+if ! [[ "$max_attempts" =~ ^0*([1-9][0-9]*)$ ]] ||
+  [[ "$((10#${BASH_REMATCH[1]}))" != "${BASH_REMATCH[1]}" ]]; then
+  echo "::error::DEPLOY_RELEASE_MAX_ATTEMPTS must be a positive decimal integer in range."
+  exit 1
+fi
+max_attempts="${BASH_REMATCH[1]}"
 
 # A missing or malformed list would consume the changesets without tags.
 # `[]` is valid: every release kept its version.

@@ -356,3 +356,108 @@ func TestEncodeFailureChangesNoState(t *testing.T) {
 		t.Fatalf("sequence %d, offset %d, want 2 and %d", next.GetSequence(), next.GetLogEndOffset(), stdout.Len())
 	}
 }
+
+// recordingFile accepts the first write, rejects every later one and records
+// the order of Sync and Close calls.
+type recordingFile struct {
+	writes  int
+	calls   []string
+	syncErr error
+}
+
+func (f *recordingFile) Write(p []byte) (int, error) {
+	f.writes++
+	if f.writes > 1 {
+		return 0, errors.New("permanent")
+	}
+	f.calls = append(f.calls, "write")
+	return len(p), nil
+}
+
+func (f *recordingFile) Sync() error {
+	f.calls = append(f.calls, "sync")
+	return f.syncErr
+}
+
+func (f *recordingFile) Close() error {
+	f.calls = append(f.calls, "close")
+	return nil
+}
+
+// failedLog returns a log with one dirty event followed by a permanent append
+// failure.
+func failedLog(t *testing.T, file *recordingFile, logs *bytes.Buffer) *Log {
+	t.Helper()
+	log, err := Open(filepath.Join(t.TempDir(), "events.jsonl"), Options{
+		OpenFile:   func(string) (File, error) { return file, nil },
+		Logger:     slog.New(slog.NewTextHandler(logs, nil)),
+		RetryDelay: time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := log.Append(accepted("a")); err != nil {
+		t.Fatal(err)
+	}
+	if err := log.Append(accepted("b")); !errors.Is(err, ErrWriteFailed) {
+		t.Fatalf("error %v", err)
+	}
+	return log
+}
+
+func TestCloseSyncsEarlierEventsAfterAnAppendFailure(t *testing.T) {
+	file := &recordingFile{}
+	log := failedLog(t, file, &bytes.Buffer{})
+	sequence, offset := log.LastSequence(), log.offset
+	if err := log.Append(accepted("c")); !errors.Is(err, ErrWriteFailed) {
+		t.Fatal("the log accepted an event after a failure")
+	}
+	if log.LastSequence() != sequence || log.offset != offset || sequence != 1 {
+		t.Fatalf("sequence %d offset %d changed from %d %d", log.LastSequence(), log.offset, sequence, offset)
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(file.calls, ","), "write,sync,close"; got != want {
+		t.Fatalf("calls %s, want %s", got, want)
+	}
+	if log.dirty {
+		t.Fatal("a successful sync left the log dirty")
+	}
+	// A clean log does not sync again.
+	log.Sync()
+	if got := strings.Join(file.calls, ","); got != "write,sync,close" {
+		t.Fatalf("calls %s after a second sync", got)
+	}
+}
+
+func TestCloseOfACleanFailedLogDoesNotSync(t *testing.T) {
+	file := &recordingFile{}
+	log := failedLog(t, file, &bytes.Buffer{})
+	log.Sync()
+	log.Sync()
+	if got := strings.Join(file.calls, ","); got != "write,sync" {
+		t.Fatalf("calls %s, want one sync", got)
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(file.calls, ","); got != "write,sync,close" {
+		t.Fatalf("calls %s", got)
+	}
+}
+
+func TestCloseStillClosesAfterAFailedSync(t *testing.T) {
+	file := &recordingFile{syncErr: errors.New("sync broke")}
+	var logs bytes.Buffer
+	log := failedLog(t, file, &logs)
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(file.calls, ","); got != "write,sync,close" {
+		t.Fatalf("calls %s", got)
+	}
+	if !log.dirty || !strings.Contains(logs.String(), "event log sync failed") {
+		t.Fatalf("dirty %v, logs %q", log.dirty, logs.String())
+	}
+}

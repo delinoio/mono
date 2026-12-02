@@ -8,6 +8,7 @@ import {
   takeSignInDestination,
   useAuth,
 } from "../auth.tsx";
+import { SignedOutTopBar } from "../components/shell.tsx";
 import { ErrorNotice, Loading } from "../components/ui.tsx";
 import { useI18n } from "../i18n.ts";
 import { RouteId, routePath, useRouter } from "../router.tsx";
@@ -50,7 +51,12 @@ function CallbackError({ error }: { error: Error }) {
   useEffect(() => {
     if (isCurrentVisit()) saveSignInDestination();
   }, [isCurrentVisit]);
-  return <ErrorNotice error={error} />;
+  return (
+    <>
+      <SignedOutTopBar />
+      <ErrorNotice error={error} />
+    </>
+  );
 }
 
 function CompleteSignIn() {

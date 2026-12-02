@@ -15,7 +15,8 @@ type CreateResponse =
   | "held-valid"
   | "valid"
   | "lost"
-  | "lost-twice";
+  | "lost-twice"
+  | "lost-unauthenticated";
 
 interface ListOptions {
   hold?: { organizationId: string; includeEnded: boolean };
@@ -212,6 +213,34 @@ describe("sandbox create replies", () => {
       await expect(browser).toHaveURL(SANDBOXES);
       expect(await fixture.creates()).toEqual([first, first]);
       await app.screenshot("sandbox-create-lost-expired");
+    },
+  );
+
+  createSandbox(
+    "offers sign-in and no retry when the replay is unauthenticated",
+    async ({ app, browser, screen, fixture }) => {
+      await fixture.open("lost-unauthenticated");
+      const dialog = screen.getByRole("dialog", "Create a sandbox");
+      const labels = dialog.getByLabel("Labels");
+      await labels.fill("team=expired-session");
+      await dialog.getByRole("button", "Create").tap();
+      const retry = dialog.getByRole("button", "Retry original request");
+      await expect(retry).toBeEnabled();
+      await retry.tap();
+
+      await expect(dialog.getByRole("alert")).toContainText(
+        "The sandbox may have been created.",
+      );
+      await expect(
+        dialog.getByRole("button", "Sign in with Delino"),
+      ).toBeVisible();
+      await expect(retry).toBeDisabled();
+      await expect(labels).toBeDisabled();
+      await expect(labels).toHaveValue("team=expired-session");
+      await expect(browser).toHaveURL(SANDBOXES);
+      const [first] = await fixture.creates();
+      expect(await fixture.creates()).toEqual([first, first]);
+      await app.screenshot("sandbox-create-replay-unauthenticated");
     },
   );
 

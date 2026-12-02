@@ -132,7 +132,9 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, T>(
     queryFn: async ({ signal }) => {
       const items: T[] = [];
       let pageToken = "";
-      // A server that returns the same token again would loop forever.
+      // A server that returns the same token again would loop forever, and
+      // the rows read so far are only part of the list. Only an empty token
+      // completes the list, so a repeated token fails the query instead.
       const seen = new Set<string>();
       for (;;) {
         const response = await callUnaryMethod(
@@ -147,7 +149,13 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, T>(
         );
         const { items: pageItems, nextPageToken } = page(response);
         items.push(...pageItems);
-        if (nextPageToken === "" || seen.has(nextPageToken)) return items;
+        if (nextPageToken === "") return items;
+        if (seen.has(nextPageToken)) {
+          throw new ConnectError(
+            "the list continuation token repeated",
+            Code.Internal,
+          );
+        }
         seen.add(nextPageToken);
         pageToken = nextPageToken;
       }

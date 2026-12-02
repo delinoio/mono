@@ -20,19 +20,24 @@ export function fakeCheckout(): Checkout & {
   opened: string[];
   /** The signal of every `open` call, in call order. */
   signals: (AbortSignal | undefined)[];
+  /** The locale of every opened checkout, resolved when it opened. */
+  locales: (string | undefined)[];
   close(): void;
 } {
   let onClosed: (() => void) | undefined;
   const opened: string[] = [];
   const signals: (AbortSignal | undefined)[] = [];
+  const locales: (string | undefined)[] = [];
   return {
     opened,
     signals,
-    async open(transactionId, closed, signal) {
+    locales,
+    async open(transactionId, closed, signal, locale) {
       signals.push(signal);
       // Like the Paddle adapter, an aborted request opens nothing.
       if (signal?.aborted) return;
       opened.push(transactionId);
+      locales.push(typeof locale === "function" ? locale() : locale);
       onClosed = closed;
     },
     close() {

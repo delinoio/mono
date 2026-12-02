@@ -309,7 +309,7 @@ func TestMountISOCleanupFailureIsJoinedWithThePrimaryError(t *testing.T) {
 	}
 }
 
-func TestMountISOMountRunsDetachedFromCancellation(t *testing.T) {
+func TestMountISOCanceledDuringQuerySkipsTheMount(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	f := &fakeISOHost{}
@@ -320,13 +320,45 @@ func TestMountISOMountRunsDetachedFromCancellation(t *testing.T) {
 		return f.run(c, script, env...)
 	}
 	m, err := mountTestISO(ctx, `C:\iso\g.iso`, run)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if m != nil {
+		t.Fatal("a canceled build received an attachment")
+	}
+	if got := strings.Join(f.steps, ","); got != "query" {
+		t.Errorf("steps = %q, want only the query", got)
+	}
+}
+
+func TestMountISOMountRunsDetachedFromCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f := &fakeISOHost{}
+	run := func(c context.Context, script string, env ...string) ([]byte, error) {
+		out, err := f.run(c, script, env...)
+		if script == isoMountScript {
+			cancel() // the build is canceled after the mount has started
+		}
+		return out, err
+	}
+	m, err := mountTestISO(ctx, `C:\iso\g.iso`, run)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := f.ctxErrs["mount"][0]; got != nil {
 		t.Errorf("the mount ran on a canceled context: %v", got)
 	}
+	// The cleanup of the canceled build runs on a fresh context and completes.
 	m.release(context.Background(), slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
+	if f.attached {
+		t.Error("the ISO stayed attached after the release")
+	}
+	for _, got := range f.ctxErrs["dismount"] {
+		if got != nil {
+			t.Errorf("the cleanup ran on a canceled context: %v", got)
+		}
+	}
 }
 
 func TestMountISOAmbiguousMountFailureIsReconciled(t *testing.T) {

@@ -35,8 +35,25 @@ func terminalState(state vz.VirtualMachineState) bool {
 
 // VMExit records the first terminal state reported by a VM.
 type VMExit struct {
-	done  <-chan struct{}
-	state vz.VirtualMachineState
+	done    <-chan struct{}
+	state   vz.VirtualMachineState
+	watcher *machineWatcher
+}
+
+// Release ends the state notification goroutine and waits for it to return.
+// Call it when the VM attempt is over, on every return path, including a
+// failed Start that sends no terminal state. It is safe to call after the
+// VM exit and more than once. Done does not close because of Release.
+func (e *VMExit) Release() { e.watcher.release() }
+
+// StopForCleanup confirms that machine, the VM that e watches, reached a
+// terminal state within StopTimeout, and then releases e. It returns primary
+// when termination is confirmed, including when the VM never started or is
+// already stopped. Otherwise it joins primary with the stop failure and
+// ErrVMMayRun and keeps e, so the caller must keep the files of the VM. Call it
+// on the failure path instead of Release.
+func (e *VMExit) StopForCleanup(primary error, machine *vz.VirtualMachine) error {
+	return stopWatchedForCleanup(primary, e.watcher, vzMachine{machine}, StopTimeout)
 }
 
 // Done returns a channel that closes when the VM stops or fails.
@@ -59,6 +76,7 @@ func WatchVMExit(notify <-chan vz.VirtualMachineState) *VMExit {
 		return true
 	})
 	exit.done = watcher.exited
+	exit.watcher = watcher
 	return exit
 }
 

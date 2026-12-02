@@ -51,6 +51,49 @@ function lineEndingChanged(a: TextLine, b: TextLine): boolean {
 }
 
 /**
+ * Without the LCS, compare endings only on matches that need no search: the
+ * common prefix and suffix, then lines whose text occurs exactly once on each
+ * side of the remaining lines.
+ */
+function overCapLineEndingsChanged(a: TextLine[], b: TextLine[]): boolean {
+  const limit = Math.min(a.length, b.length);
+  let start = 0;
+  while (start < limit && a[start]!.text === b[start]!.text) {
+    if (lineEndingChanged(a[start]!, b[start]!)) return true;
+    start++;
+  }
+  let endA = a.length;
+  let endB = b.length;
+  while (
+    endA > start &&
+    endB > start &&
+    a[endA - 1]!.text === b[endB - 1]!.text
+  ) {
+    if (lineEndingChanged(a[endA - 1]!, b[endB - 1]!)) return true;
+    endA--;
+    endB--;
+  }
+  const unique = (
+    lines: TextLine[],
+    end: number,
+  ): Map<string, TextLine | null> => {
+    const seen = new Map<string, TextLine | null>();
+    for (let k = start; k < end; k++) {
+      const line = lines[k]!;
+      seen.set(line.text, seen.has(line.text) ? null : line);
+    }
+    return seen;
+  };
+  const oldUnique = unique(a, endA);
+  const newUnique = unique(b, endB);
+  for (const [text, oldLine] of oldUnique) {
+    const newLine = newUnique.get(text);
+    if (oldLine && newLine && lineEndingChanged(oldLine, newLine)) return true;
+  }
+  return false;
+}
+
+/**
  * A line diff of a tool call `Diff`: the longest common subsequence of the
  * lines, with removed lines before added lines in each changed run. An
  * unset old text (a new file) shows every line as added. Compare line endings
@@ -75,7 +118,7 @@ export function diffLines(
         ...a.map(({ text }) => ({ kind: DiffLineKind.Removed, text })),
         ...b.map(({ text }) => ({ kind: DiffLineKind.Added, text })),
       ],
-      lineEndingsChanged: false,
+      lineEndingsChanged: overCapLineEndingsChanged(a, b),
     };
   }
   // lengths[i][j]: LCS length of a[i:] and b[j:].

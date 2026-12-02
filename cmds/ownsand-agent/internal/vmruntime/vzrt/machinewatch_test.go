@@ -117,3 +117,32 @@ func TestMachineWatchCancellationDoesNotSignalExit(t *testing.T) {
 	default:
 	}
 }
+
+func TestMachineWatchReleaseEndsIdleWatcher(t *testing.T) {
+	w := watchMachine(make(chan watchTestState), watchTestTerminal)
+	w.release()
+	select {
+	case <-w.done:
+	default:
+		t.Fatal("release returned while the watcher goroutine was still active")
+	}
+	select {
+	case <-w.exited:
+		t.Fatal("release was reported as a terminal event")
+	default:
+	}
+	w.release() // Safe to repeat.
+}
+
+func TestMachineWatchReleaseAfterTerminalEvent(t *testing.T) {
+	notify := make(chan watchTestState, 1)
+	w := watchMachine(notify, watchTestTerminal)
+	notify <- watchTestStopped
+	<-w.exited
+	w.release()
+	select {
+	case <-w.done:
+	default:
+		t.Fatal("release returned before the watcher goroutine ended")
+	}
+}

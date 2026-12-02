@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/delinoio/mono/internal/atomicfile"
 )
 
 // Durable cleanup records of unfinished writes.
@@ -124,32 +126,10 @@ func saveWriteRecord(e *writeEntry, durable bool) error {
 }
 
 func saveWriteState(path string, data []byte, durable bool) error {
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if durable {
-		if err := f.Sync(); err != nil {
-			f.Close()
-			os.Remove(tmp)
-			return err
-		}
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return nil
+	// The fixed temporary name keeps settleTempRecords working: it promotes a
+	// valid <record>.json.tmp that a crash left before the rename. A random
+	// name would leave leftovers that the helper never settles.
+	return atomicfile.WriteFile(path, data, atomicfile.Options{Perm: 0o600, Sync: durable, TempPath: path + ".tmp"})
 }
 
 // Tests replace removeRecordFile to fail record removal without blocking reads.

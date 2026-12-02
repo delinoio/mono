@@ -123,16 +123,11 @@ func (h MemberHandler) ListInvitations(ctx context.Context, req *connect.Request
 	if err != nil {
 		return nil, h.Internal(ctx, "list invitations", err)
 	}
-	defer rows.Close()
 	resp := &sandrunv1.ListInvitationsResponse{}
-	for rows.Next() {
-		inv, err := scanInvitation(rows, func() time.Time { return cutoff })
-		if err != nil {
-			return nil, h.Internal(ctx, "list invitations", err)
-		}
-		resp.Invitations = append(resp.Invitations, inv)
-	}
-	if err := rows.Err(); err != nil {
+	resp.Invitations, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (*sandrunv1.Invitation, error) {
+		return scanInvitation(row, func() time.Time { return cutoff })
+	})
+	if err != nil {
 		return nil, h.Internal(ctx, "list invitations", err)
 	}
 	last := ""

@@ -411,19 +411,9 @@ func listRequests(ctx context.Context, q db.Querier, orgID, after, owner, profil
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var reqs []*work.Request
-	for rows.Next() {
-		r, err := work.ScanRequest(rows)
-		if err != nil {
-			return nil, err
-		}
-		reqs = append(reqs, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return reqs, nil
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (*work.Request, error) {
+		return work.ScanRequest(row)
+	})
 }
 
 // errRebound signals that a session acquired a runner after the runner lookup.
