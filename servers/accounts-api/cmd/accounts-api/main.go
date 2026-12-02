@@ -121,6 +121,11 @@ func run(dispatchWorker workerDispatcher) (runErr error) {
 		return err
 	}
 
+	// Registered after the database close, so it runs before it: a manual
+	// top-up handler that outlived the public drain can still record its
+	// outcome in the database. See drainManualTopUps.
+	defer drainManualTopUps(billingService, billing.ManualTopUpDrainTimeout, logger)
+
 	if ctx.Err() != nil {
 		stop()
 		return nil
@@ -234,6 +239,24 @@ func runServers(ctx context.Context, stop func(), srv *http.Server, listener net
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// drainManualTopUps waits for the manual top-ups that are still running after
+// the public server stopped, within timeout, and logs the result. net/http
+// does not join a handler when the drain deadline expires and srv.Close cuts
+// the connection, so a manual top-up whose charging row is committed can still
+// wait for Paddle. The caller runs it before it closes the database, because
+// the outcome write needs the pool. A timeout is logged only: run already
+// returns the public drain error, and the top-up stays charging for its
+// webhook or the top-up timeout to resolve.
+func drainManualTopUps(service *billing.Service, timeout time.Duration, logger *slog.Logger) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	if err := service.DrainManualTopUps(ctx); err != nil {
+		logger.Error("manual_top_up_drain_failed", slog.Any("error", err))
+		return
+	}
+	logger.Info("manual_top_up_drain_completed")
 }
 
 // runAsync runs fn in a goroutine and returns the channel of its result.

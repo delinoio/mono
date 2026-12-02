@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -87,6 +88,15 @@ type Service struct {
 
 	// wake asks the worker to charge queued automatic top-ups at once.
 	wake chan struct{}
+
+	// manualCharges tracks the manual top-ups that run on a public handler,
+	// so that shutdown can wait for a charge that may already be committed
+	// (see CreateTopUp and DrainManualTopUps). chargesMu orders admission
+	// against the start of the drain: admit never calls Add after the drain
+	// has started waiting.
+	chargesMu     sync.Mutex
+	chargesDrain  bool
+	manualCharges sync.WaitGroup
 }
 
 // New returns the billing service.
@@ -128,6 +138,44 @@ func (s *Service) Wake() {
 	select {
 	case s.wake <- struct{}{}:
 	default:
+	}
+}
+
+// admitManualTopUp registers one manual top-up with the shutdown drain and
+// returns the function that ends the registration. It fails with an
+// unavailable error once the drain has started, so no new top-up can commit
+// after the drain stopped waiting for them.
+func (s *Service) admitManualTopUp() (func(), error) {
+	s.chargesMu.Lock()
+	defer s.chargesMu.Unlock()
+	if s.chargesDrain {
+		return nil, unavailable("the server is shutting down; try again later")
+	}
+	s.manualCharges.Add(1)
+	return s.manualCharges.Done, nil
+}
+
+// DrainManualTopUps rejects new manual top-ups and waits until every admitted
+// one has returned or ctx is done. A manual top-up that committed its
+// charging row runs its Paddle call and writes the outcome with deadlines
+// that are independent of the HTTP request, so the wait is bounded by
+// ManualTopUpDrainTimeout. The caller must run it before it closes the
+// database, because the outcome write needs the pool.
+func (s *Service) DrainManualTopUps(ctx context.Context) error {
+	s.chargesMu.Lock()
+	s.chargesDrain = true
+	s.chargesMu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		s.manualCharges.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return context.Cause(ctx)
 	}
 }
 
