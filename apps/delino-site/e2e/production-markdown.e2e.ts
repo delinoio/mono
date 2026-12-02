@@ -19,6 +19,84 @@ const markdownAlternate =
 const discoveryHint =
   /(<div\b[^>]*\sclass="rp-llms-hint"[^>]*>)([^<]*)<\/div>/g;
 
+const featuresHeadingKey = "home.featuresHeading";
+
+async function readFeaturesHeading(lang: string) {
+  const catalog = JSON.parse(
+    await readFile(
+      join(appDirectory, "i18n", "messages", `${lang}.json`),
+      "utf8",
+    ),
+  ) as Record<string, string>;
+  return catalog[featuresHeadingKey];
+}
+
+interface LocaleBundles {
+  /** Route-relative Markdown file of the home page, such as `ko/index.md`. */
+  pageMarkdownFile: string;
+  llmsTxt: string;
+  llmsFullTxt: string;
+  pageMarkdown: string;
+  featuresHeading: string;
+  /** English heading that a translated page must not contain. */
+  sourceFeaturesHeading: string;
+}
+
+// Rejects a bundle that only carries a title or a URL: the index must list the
+// emitted Markdown file of the same locale and the full bundle must contain
+// that file's content under its URL.
+function checkLocaleBundles(bundles: LocaleBundles) {
+  const {
+    pageMarkdownFile,
+    llmsTxt,
+    llmsFullTxt,
+    pageMarkdown,
+    featuresHeading,
+    sourceFeaturesHeading,
+  } = bundles;
+  const pageUrl = `/${pageMarkdownFile}`;
+
+  const indexLinks = [...llmsTxt.matchAll(/^- \[[^\]]+\]\(([^)\s]+)\)/gm)].map(
+    (match) => match[1],
+  );
+  assert.ok(
+    indexLinks.includes(pageUrl),
+    `llms.txt must list ${pageUrl}; found ${JSON.stringify(indexLinks)}`,
+  );
+
+  const body = pageMarkdown.trim();
+  assert.ok(body, `${pageMarkdownFile} must contain content`);
+  const entry = `---\nurl: ${pageUrl}\n---\n`;
+  const entryStart = llmsFullTxt.indexOf(entry);
+  assert.ok(
+    entryStart >= 0,
+    `llms-full.txt must contain an entry for ${pageUrl}`,
+  );
+  assert.ok(
+    llmsFullTxt
+      .slice(entryStart + entry.length)
+      .trimStart()
+      .startsWith(body),
+    `llms-full.txt must contain the content of ${pageUrl}`,
+  );
+
+  // The localized feature heading appears in the page and in the full bundle.
+  assert.ok(featuresHeading, "the feature heading must be in the catalog");
+  for (const [name, text] of [
+    [pageMarkdownFile, pageMarkdown],
+    ["llms-full.txt", llmsFullTxt],
+  ]) {
+    assert.match(text, new RegExp(`^## ${featuresHeading}$`, "m"), name);
+    if (featuresHeading !== sourceFeaturesHeading) {
+      assert.doesNotMatch(
+        text,
+        new RegExp(`^## ${sourceFeaturesHeading}$`, "m"),
+        `${name} must not keep the English feature heading`,
+      );
+    }
+  }
+}
+
 async function checkMarkdownDiscovery(outDir: string) {
   const notFoundHtml = await readFile(join(outDir, "404.html"), "utf8");
 
@@ -68,14 +146,71 @@ async function checkMarkdownDiscovery(outDir: string) {
       await readFile(join(outDir, pageMarkdown), "utf8"),
       /^> For AI agents:/,
     );
-    for (const file of bundleFiles) {
-      assert.ok(
-        (await readFile(join(outDir, file), "utf8")).trim(),
-        `${file} must contain content`,
-      );
-    }
+    const [llmsTxt, llmsFullTxt] = await Promise.all(
+      bundleFiles.map((file) => readFile(join(outDir, file), "utf8")),
+    );
+    checkLocaleBundles({
+      pageMarkdownFile: pageMarkdown,
+      llmsTxt,
+      llmsFullTxt,
+      pageMarkdown: await readFile(join(outDir, pageMarkdown), "utf8"),
+      featuresHeading: await readFeaturesHeading(lang),
+      sourceFeaturesHeading: await readFeaturesHeading("en"),
+    });
   }
 }
+
+describe("production Markdown bundle checks", () => {
+  const page = "# Delino\n\n## 주요 기능\n\n- **카드**: 설명\n";
+  const complete: LocaleBundles = {
+    pageMarkdownFile: "ko/index.md",
+    llmsTxt: "# Delino\n\n> Delino\n\n- [Delino](/ko/index.md): Delino",
+    llmsFullTxt: `---\nurl: /ko/index.md\n---\n\n${page}\n`,
+    pageMarkdown: page,
+    featuresHeading: "주요 기능",
+    sourceFeaturesHeading: "Features",
+  };
+
+  test("accepts a complete locale bundle", () => {
+    checkLocaleBundles(complete);
+  });
+
+  test("rejects malformed locale bundles", () => {
+    const malformed: [string, Partial<LocaleBundles>][] = [
+      ["title-only index", { llmsTxt: "# Delino\n\n> Delino" }],
+      [
+        "index entry for another locale",
+        { llmsTxt: "- [Delino](/index.md): Delino" },
+      ],
+      [
+        "URL-only full bundle",
+        { llmsFullTxt: "---\nurl: /ko/index.md\n---\n" },
+      ],
+      [
+        "full bundle without the page content",
+        { llmsFullTxt: "---\nurl: /ko/index.md\n---\n\n# Other\n" },
+      ],
+      [
+        "empty page Markdown",
+        { pageMarkdown: "\n", llmsFullTxt: "---\nurl: /ko/index.md\n---\n\n" },
+      ],
+      [
+        "untranslated feature heading",
+        {
+          pageMarkdown: page.replace("주요 기능", "Features"),
+          llmsFullTxt: complete.llmsFullTxt.replace("주요 기능", "Features"),
+        },
+      ],
+    ];
+    for (const [name, override] of malformed) {
+      assert.throws(
+        () => checkLocaleBundles({ ...complete, ...override }),
+        assert.AssertionError,
+        name,
+      );
+    }
+  });
+});
 
 describe("production Markdown discovery", () => {
   test("advertises generated Markdown on the home page and omits it from the 404 page", async () => {
