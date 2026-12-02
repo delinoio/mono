@@ -1303,3 +1303,77 @@ func TestValidateImageResources(t *testing.T) {
 		}
 	}
 }
+
+// An absent agent.json is not an error, but an agent.json that cannot be read
+// or decoded is: status still prints every readable section and exits with 1.
+func TestStatusAgentStateFile(t *testing.T) {
+	tests := []struct {
+		name      string
+		place     func(t *testing.T, path string)
+		wantErr   bool
+		wantStder string
+	}{
+		{name: "absent", place: func(*testing.T, string) {}},
+		{
+			name: "malformed JSON",
+			place: func(t *testing.T, path string) {
+				if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantErr:   true,
+			wantStder: "ownsand-agent: read agent.json: ",
+		},
+		{
+			name: "directory",
+			place: func(t *testing.T, path string) {
+				if err := os.Mkdir(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantErr:   true,
+			wantStder: "ownsand-agent: read agent.json: ",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			st := statusFixture(t)
+			if err := st.SaveStatus(&agent.Status{
+				APIURL: "https://effective.example.test", Connected: true,
+				AgentVersion: "1.2.3", Runtime: "process", UpdatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			path := st.Path(store.AgentFile)
+			tt.place(t, path)
+			before, beforeErr := os.Lstat(path)
+
+			var out, errb bytes.Buffer
+			code := run([]string{"status", "--no-color"}, nil, &out, &errb)
+			stdout := out.String()
+			for _, want := range []string{
+				"Enrollment: enrolled (device dev-1, organization org-1)",
+				"Control plane: https://effective.example.test",
+				"Connection: connected",
+				"Sandboxes: 0 records",
+				"Snapshots: 0",
+			} {
+				if !strings.Contains(stdout, want) {
+					t.Fatalf("stdout = %q; want it to contain %q", stdout, want)
+				}
+			}
+			if tt.wantErr {
+				if code != exitError || !strings.HasPrefix(errb.String(), tt.wantStder) || strings.Count(errb.String(), "\n") != 1 {
+					t.Fatalf("status: %d / stderr %q; want exit %d and one %q line", code, errb.String(), exitError, tt.wantStder)
+				}
+			} else if code != exitOK || errb.Len() != 0 {
+				t.Fatalf("status: %d / stderr %q; want exit 0 and no diagnostic", code, errb.String())
+			}
+			// status never repairs, creates or re-permissions the file.
+			after, afterErr := os.Lstat(path)
+			if (beforeErr == nil) != (afterErr == nil) || (beforeErr == nil && (before.Mode() != after.Mode() || before.Size() != after.Size())) {
+				t.Fatalf("agent.json changed: %v %v -> %v %v", before, beforeErr, after, afterErr)
+			}
+		})
+	}
+}

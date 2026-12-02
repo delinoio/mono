@@ -510,6 +510,13 @@ func status(cfg config.Config, stdout, stderr io.Writer, c colors) int {
 		fmt.Fprintf(report, "%s %s %s\n", c.bold("Update:"), s.UpdateState, s.UpdateTarget)
 		printCapabilities(report, *s, c)
 	}
+	// Only an absent agent.json is expected (an enrollment that has saved no
+	// control plane URL yet). A file that cannot be read or decoded hides the
+	// saved URL and the removal state above, so it is an error.
+	if agentErr != nil && !errors.Is(agentErr, store.ErrNotFound) {
+		fmt.Fprintln(stderr, "ownsand-agent: read agent.json:", agentErr)
+		code = exitError
+	}
 	// A failed inventory read is an error, never a smaller count: the partial
 	// result is discarded, the line shows the count as unavailable, the
 	// diagnostic names the inventory on standard error, and the command exits
