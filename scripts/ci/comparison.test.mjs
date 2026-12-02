@@ -12,7 +12,7 @@ import fs, {
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import {
   BaseSource,
@@ -20,6 +20,8 @@ import {
   main,
   resolveComparison,
 } from "./comparison.mjs";
+import { EMPTY_TREE_COMMIT_SHA } from "./empty-comparison.mjs";
+import { changedFormatFiles } from "./format-changed.mjs";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
 import { plan } from "./plan.mjs";
 
@@ -308,6 +310,74 @@ test("a push without a prior commit compares a local empty-tree commit", (t) => 
   assert.equal(f.git("ls-tree", comparison.base), "");
   // The planner accepts the empty-tree commit although it is not an ancestor.
   assert.equal(plan(f.cwd, comparison.base, comparison.head).go, true);
+});
+
+test("the empty-tree comparison commit has a fixed SHA in every checkout", (t) => {
+  const first = fixture(t);
+  first.commit("docs/guide.md");
+  // A different identity, signing default and clock must not change the SHA.
+  const second = fixture(t);
+  second.git("config", "user.name", "Someone else");
+  second.git("config", "commit.gpgsign", "true");
+  for (const f of [first, second]) {
+    const comparison = resolveComparison(
+      { GITHUB_EVENT_NAME: ComparisonEvent.Push, PUSH_BASE: "0".repeat(40) },
+      f.cwd,
+    );
+    assert.equal(comparison.base, EMPTY_TREE_COMMIT_SHA);
+  }
+});
+
+test("the formatter recreates the empty-tree comparison commit that a second checkout lacks", (t) => {
+  const f = fixture(t);
+  f.commit("docs/guide.md", "# Guide\n");
+  const head = f.commit("src/app.ts", "export const app = 1;\n");
+  const comparison = resolveComparison(
+    { GITHUB_EVENT_NAME: ComparisonEvent.Push, PUSH_BASE: "0".repeat(40) },
+    f.cwd,
+  );
+  // The quality job runs in another checkout of the same commit; the local
+  // comparison commit of the changes job was never pushed there.
+  const clone = mkdtempSync(join(tmpdir(), "ci-comparison-clone-"));
+  t.after(() => rmSync(clone, { recursive: true, force: true }));
+  // A `file://` URL uses the transport, which copies only reachable objects; a
+  // plain local path would hardlink the unreachable comparison commit too.
+  execFileSync("git", ["clone", "--quiet", pathToFileURL(f.cwd).href, clone], {
+    env: isolateGitEnvironment({ ...process.env }),
+  });
+  const cloneGit = (...args) =>
+    execFileSync("git", args, {
+      cwd: clone,
+      encoding: "utf8",
+      env: isolateGitEnvironment({ ...process.env }),
+    }).trim();
+  assert.throws(() =>
+    cloneGit("cat-file", "-e", `${comparison.base}^{commit}`),
+  );
+  // Every formattable path of the head is checked, not only the last commit.
+  assert.deepEqual(changedFormatFiles(clone, comparison.base, head), [
+    "docs/guide.md",
+    "src/app.ts",
+  ]);
+  assert.equal(cloneGit("cat-file", "-t", comparison.base), "commit");
+  // A regular ancestor comparison keeps its range.
+  assert.deepEqual(changedFormatFiles(clone, f.fork, head), [
+    "docs/guide.md",
+    "src/app.ts",
+  ]);
+  assert.deepEqual(changedFormatFiles(clone, head, head), []);
+});
+
+test("the formatter still fails for any other missing base", (t) => {
+  const f = fixture(t);
+  const head = f.commit("docs/guide.md");
+  // A SHA that is not the fixed empty-tree comparison commit is not recreated.
+  assert.throws(() => changedFormatFiles(f.cwd, "a".repeat(40), head));
+  assert.throws(() => changedFormatFiles(f.cwd, "0".repeat(40), head));
+  // A tree SHA is not a commit.
+  assert.throws(() =>
+    changedFormatFiles(f.cwd, f.git("rev-parse", `${head}^{tree}`), head),
+  );
 });
 
 test("the planner accepts no other unrelated base", (t) => {

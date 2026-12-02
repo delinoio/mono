@@ -18,6 +18,7 @@ import {
   openSync,
   unlinkSync,
 } from "node:fs";
+import { createEmptyTreeCommit } from "./empty-comparison.mjs";
 import { repositoryRoot } from "./format-changed.mjs";
 import { isWorkspaceCli } from "./workspace-node.mjs";
 
@@ -36,7 +37,9 @@ export const BaseSource = Object.freeze({
   MergeParent: "merge-parent",
   // The merge base of the requested base and the checkout.
   MergeBase: "merge-base",
-  // A local commit of the empty tree, for a push without a prior commit.
+  // A local commit of the empty tree, for a push without a prior commit. Its
+  // SHA is fixed (`scripts/ci/empty-comparison.mjs`), so the formatter
+  // recreates it in a checkout that lacks it.
   EmptyTree: "empty-tree",
   // The checkout itself, for the scheduled run.
   Checkout: "checkout",
@@ -80,23 +83,10 @@ function mergeBase(cwd, base, head) {
 }
 
 // A push without a prior commit (the first push of the branch) compares
-// against a local commit of the empty tree, so every path of the head is
-// changed. The commit is never pushed; the protos job skips its
-// breaking-change check because its checkout does not contain the commit.
-function emptyTreeCommit(cwd) {
-  const tree = git(cwd, "hash-object", "-t", "tree", "--stdin");
-  return git(
-    cwd,
-    "-c",
-    "user.name=CI",
-    "-c",
-    "user.email=ci@example.invalid",
-    "commit-tree",
-    tree,
-    "-m",
-    "Empty comparison",
-  );
-}
+// against a local commit of the empty tree (`createEmptyTreeCommit`), so every
+// path of the head is changed. The commit is never pushed; the formatter
+// recreates it by its fixed SHA, and the protos job skips its breaking-change
+// check because its checkout does not contain the commit.
 
 // Returns { base, head, requestedBase, baseSource }. `head` is always the
 // checkout, the revision that the jobs validate.
@@ -137,7 +127,7 @@ export function resolveComparison(env, cwd = process.cwd()) {
       const before = env.PUSH_BASE ?? "";
       if (before === FIRST_PUSH_BASE) {
         return {
-          base: emptyTreeCommit(root),
+          base: createEmptyTreeCommit(root),
           head,
           requestedBase: before,
           baseSource: BaseSource.EmptyTree,
