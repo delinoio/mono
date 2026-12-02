@@ -41,14 +41,20 @@ export function parseGitVersion(output) {
 let gitVersionChecked = false;
 
 // Throws when the installed Git is older than 2.32 or its version output
-// cannot be parsed. Runs `git --version` once per process.
-export function assertSupportedGitVersion() {
+// cannot be parsed. Runs `git --version` once per process. The probe child
+// receives `env` (default: a sanitized copy of `process.env`, see
+// `sanitizedGitEnvironment`), never the ambient GIT_TRACE* or LEFTHOOK*
+// variables, which would make it write trace output into the developer's files.
+export function assertSupportedGitVersion(
+  env = sanitizedGitEnvironment(process.env),
+) {
   if (gitVersionChecked) {
     return;
   }
   const output = execFileSync("git", ["--version"], {
     encoding: "utf8",
     shell: false,
+    env,
   }).trim();
   const version = parseGitVersion(output);
   if (!version) {
@@ -67,10 +73,28 @@ export function assertSupportedGitVersion() {
   gitVersionChecked = true;
 }
 
+// Returns a copy of `env` without any GIT_* or LEFTHOOK* variable. `platform`
+// selects the name matching rules and exists so tests can exercise the Windows
+// behavior on any host.
+export function sanitizedGitEnvironment(env, platform = process.platform) {
+  const clean = {};
+  for (const [name, value] of Object.entries(env)) {
+    const comparable = platform === "win32" ? name.toUpperCase() : name;
+    if (!comparable.startsWith("GIT_") && !comparable.startsWith("LEFTHOOK")) {
+      clean[name] = value;
+    }
+  }
+  return clean;
+}
+
 // `platform` selects the name matching rules and exists so tests can exercise
 // the Windows behavior on any host.
 export function isolateGitEnvironment(env, platform = process.platform) {
-  assertSupportedGitVersion();
+  // The version probe runs with the sanitized environment so that ambient
+  // GIT_TRACE* variables cannot make it write to the developer's trace files.
+  // The probe keeps resolving `git` through the process PATH, as before, so it
+  // uses the sanitized process environment, not the caller-supplied `env`.
+  assertSupportedGitVersion(sanitizedGitEnvironment(process.env, platform));
   for (const name of Object.keys(env)) {
     const comparable = platform === "win32" ? name.toUpperCase() : name;
     if (comparable.startsWith("GIT_") || comparable.startsWith("LEFTHOOK")) {
