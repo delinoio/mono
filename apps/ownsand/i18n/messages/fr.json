@@ -332,7 +332,7 @@
   "device.details.guests": "Invités",
   "device.details.allocated": "Ressources allouées",
   "device.limits.title": "Limites",
-  "device.limits.description": "Les sandboxes de cet appareil se partagent ces limites. Le suralokage de vCPU permet au planificateur d’allouer plus de vCPU que la limite fixée. La mémoire et l’espace disque ne sont jamais suralloués.",
+  "device.limits.description": "Les sandboxes de cet appareil se partagent ces limites. La surallocation de vCPU permet au planificateur d’allouer plus de vCPU que la limite fixée. La mémoire et l’espace disque ne sont jamais suralloués.",
   "device.limits.vcpu": "Limite de vCPU",
   "device.limits.memory": "Limite de mémoire (Mio)",
   "device.limits.disk": "Limite d’espace disque (Gio)",
