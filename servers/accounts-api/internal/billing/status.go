@@ -406,39 +406,7 @@ func (s *Service) SuspendDue(ctx context.Context, f SuspendFilter) error {
 func (s *Service) refreshStanding(ctx context.Context, service string, organizationIDs []string, accountID *string) error {
 	var after *string
 	for {
-		// Match cancellationDue and ignore a zero end stored by older writes.
-		rows, err := s.db.Pool.Query(ctx, `WITH scoped_links AS NOT MATERIALIZED (
-			SELECT l.billing_account_id, l.billing_status, l.status_reason
-			FROM organization_links l
-			WHERE l.unlink_time IS NULL
-				AND ($2::uuid IS NULL OR l.billing_account_id = $2)
-				AND ($3::uuid IS NULL OR l.billing_account_id > $3)
-				AND ($4 = '' OR l.service = $4)
-				AND ($5::text[] IS NULL OR l.organization_id = ANY($5))
-		), candidates AS (
-			SELECT g.billing_account_id
-			FROM credit_grants g JOIN billing_accounts a USING (billing_account_id)
-			WHERE a.delete_time IS NULL AND g.remaining_usd_micros > 0 AND g.expire_time <= $1
-				AND EXISTS (SELECT 1 FROM scoped_links l
-					WHERE l.billing_account_id = g.billing_account_id AND l.billing_status = 'allowed')
-			GROUP BY g.billing_account_id, a.balance_usd_micros
-			HAVING SUM(g.remaining_usd_micros) >= a.balance_usd_micros
-			UNION
-			SELECT sub.billing_account_id
-			FROM subscriptions sub JOIN billing_accounts a USING (billing_account_id)
-			WHERE a.delete_time IS NULL AND sub.status = 'active' AND sub.cancel_at_period_end
-				AND NULLIF(sub.paddle_subscription_id, '') IS NOT NULL
-				AND sub.current_period_end <> TIMESTAMPTZ '0001-01-01 00:00:00+00'
-				AND sub.current_period_end <= $1
-				AND EXISTS (SELECT 1 FROM scoped_links l
-					WHERE l.billing_account_id = sub.billing_account_id AND l.status_reason <> 'no_active_subscription')
-		)
-		SELECT billing_account_id::text FROM candidates ORDER BY candidates.billing_account_id LIMIT $6`,
-			s.timestamp(), accountID, after, service, organizationIDs, statusRefreshBatchSize)
-		if err != nil {
-			return err
-		}
-		accounts, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		accounts, err := s.standingCandidates(ctx, s.timestamp(), service, organizationIDs, accountID, nil, after, statusRefreshBatchSize)
 		if err != nil {
 			return err
 		}
@@ -458,6 +426,90 @@ func (s *Service) refreshStanding(ctx context.Context, service string, organizat
 		}
 		after = &accounts[len(accounts)-1]
 	}
+}
+
+// standingCandidates returns up to limit billing accounts, ordered by ID and
+// after the cursor, whose expired credit or confirmed cancellation is due at
+// the time at for a link in scope. A nil organizationIDs, an empty service and
+// a nil accountID leave that part of the scope open. A nil accountIDs selects
+// every account; otherwise only the listed accounts can match.
+func (s *Service) standingCandidates(ctx context.Context, at time.Time, service string, organizationIDs []string, accountID *string, accountIDs []string, after *string, limit int) ([]string, error) {
+	// Match cancellationDue and ignore a zero end stored by older writes.
+	rows, err := s.db.Pool.Query(ctx, `WITH scoped_links AS NOT MATERIALIZED (
+		SELECT l.billing_account_id, l.billing_status, l.status_reason
+		FROM organization_links l
+		WHERE l.unlink_time IS NULL
+			AND ($2::uuid IS NULL OR l.billing_account_id = $2)
+			AND ($3::uuid IS NULL OR l.billing_account_id > $3)
+			AND ($4 = '' OR l.service = $4)
+			AND ($5::text[] IS NULL OR l.organization_id = ANY($5))
+			AND ($7::uuid[] IS NULL OR l.billing_account_id = ANY($7))
+	), candidates AS (
+		SELECT g.billing_account_id
+		FROM credit_grants g JOIN billing_accounts a USING (billing_account_id)
+		WHERE a.delete_time IS NULL AND g.remaining_usd_micros > 0 AND g.expire_time <= $1
+			AND EXISTS (SELECT 1 FROM scoped_links l
+				WHERE l.billing_account_id = g.billing_account_id AND l.billing_status = 'allowed')
+		GROUP BY g.billing_account_id, a.balance_usd_micros
+		HAVING SUM(g.remaining_usd_micros) >= a.balance_usd_micros
+		UNION
+		SELECT sub.billing_account_id
+		FROM subscriptions sub JOIN billing_accounts a USING (billing_account_id)
+		WHERE a.delete_time IS NULL AND sub.status = 'active' AND sub.cancel_at_period_end
+			AND NULLIF(sub.paddle_subscription_id, '') IS NOT NULL
+			AND sub.current_period_end <> TIMESTAMPTZ '0001-01-01 00:00:00+00'
+			AND sub.current_period_end <= $1
+			AND EXISTS (SELECT 1 FROM scoped_links l
+				WHERE l.billing_account_id = sub.billing_account_id AND l.status_reason <> 'no_active_subscription')
+	)
+	SELECT billing_account_id::text FROM candidates ORDER BY candidates.billing_account_id LIMIT $6`,
+		at, accountID, after, service, organizationIDs, limit, accountIDs)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// pageDue returns the billing accounts that need a recomputation at one
+// decision time after a page was selected: suspensions of the page past their
+// deadline, plus expired credit or confirmed cancellations that no sweep
+// recorded yet. The standing check covers the accounts of the page, or every
+// link of the service when wholeService is set, because a link behind a
+// cursor can move into the page with a new sequence.
+func (s *Service) pageDue(ctx context.Context, service string, statuses []OrganizationStatus, wholeService bool) ([]string, error) {
+	now := s.timestamp()
+	due := s.dueAccounts(statuses, now)
+	var ids []string
+	limit := statusRefreshBatchSize
+	if !wholeService {
+		if len(statuses) == 0 {
+			return due, nil
+		}
+		ids = make([]string, 0, len(statuses))
+		seen := map[string]bool{}
+		for _, o := range statuses {
+			if !seen[o.BillingAccountID] {
+				seen[o.BillingAccountID] = true
+				ids = append(ids, o.BillingAccountID)
+			}
+		}
+		// The page is bounded by the caller's limit, so one query covers it.
+		limit = len(ids)
+	}
+	standing, err := s.standingCandidates(ctx, now, service, nil, nil, ids, nil, limit)
+	if err != nil {
+		return nil, err
+	}
+	have := map[string]bool{}
+	for _, id := range due {
+		have[id] = true
+	}
+	for _, id := range standing {
+		if !have[id] {
+			due = append(due, id)
+		}
+	}
+	return due, nil
 }
 
 func nonNilIDs(ids []string) []string {
@@ -502,20 +554,24 @@ func (s *Service) CurrentStatuses(ctx context.Context, service string, organizat
 
 		// Another link can become due while the sweep waits for an account
 		// lock. Reread the same scope and check the deadlines again.
-		due := s.dueAccounts(statuses)
+		due, err := s.pageDue(ctx, service, statuses, false)
+		if err != nil {
+			return nil, err
+		}
 		if len(due) == 0 {
 			return statuses, nil
 		}
-		if err := s.SuspendDue(ctx, SuspendFilter{Service: service, BillingAccountIDs: due}); err != nil {
-			return nil, err
+		for _, accountID := range due {
+			if err := s.SyncAccount(ctx, accountID); err != nil {
+				return nil, err
+			}
 		}
 	}
 }
 
 // dueAccounts returns the billing accounts of statuses that are BLOCKED past
 // their suspension time.
-func (s *Service) dueAccounts(statuses []OrganizationStatus) []string {
-	now := s.timestamp()
+func (s *Service) dueAccounts(statuses []OrganizationStatus, now time.Time) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, o := range statuses {
@@ -644,7 +700,10 @@ func (s *Service) ListStatusChanges(ctx context.Context, service string, after i
 		// Deadlines can pass during the sweep or a previous recomputation.
 		// Read the same page again after syncing because new sequences can
 		// move links out of the page and make room for other links.
-		due := s.dueAccounts(statuses)
+		due, err := s.pageDue(ctx, service, statuses, true)
+		if err != nil {
+			return nil, err
+		}
 		if len(due) == 0 {
 			return statuses, nil
 		}
@@ -720,7 +779,11 @@ func (s *Service) LinkedOrganizations(ctx context.Context, accountID string, aft
 
 		// A deadline can pass while the sweep or the page query waits.
 		// After recomputing, read the same page for the persisted statuses and sequences.
-		if len(s.dueAccounts(statuses)) == 0 {
+		due, err := s.pageDue(ctx, "", statuses, false)
+		if err != nil {
+			return nil, err
+		}
+		if len(due) == 0 {
 			return statuses, nil
 		}
 		if err := s.SyncAccount(ctx, accountID); err != nil {
