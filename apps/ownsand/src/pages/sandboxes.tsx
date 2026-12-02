@@ -180,6 +180,9 @@ export function SandboxesPage() {
     refetchOnWindowFocus: refetchUnlessRetryableLaterPageFailed,
     refetchOnReconnect: refetchUnlessRetryableLaterPageFailed,
     refetchInterval: (query) => {
+      // A terminal error (not found, permission denied, unauthenticated)
+      // cannot clear on its own, so stale settling rows must not poll.
+      if (isTerminalError(query.state.error)) return false;
       if (!refetchUnlessRetryableLaterPageFailed(query)) return false;
       return query.state.data?.pages.some((p) =>
         p.sandboxes.some(sandboxSettling),
