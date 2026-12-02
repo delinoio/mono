@@ -150,19 +150,34 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	}
 	// A disk request below the virtual size of the image fails as a failed
 	// precondition before any VM starts, and its VM directory is removed.
-	vmDirsBefore, _ := os.ReadDir(vmsDir)
+	// Only the typed FAILED_PRECONDITION error and the CREATE_FAILED record
+	// count: another create failure must not pass for the rejection.
+	vmDirsBefore, err := os.ReadDir(vmsDir)
+	if err != nil {
+		t.Fatalf("list VM directories before the undersized create: %v", err)
+	}
 	id, _ = uuidv7.NewString()
 	small := windowsCommand(id, "", vcpus, mem, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
 	small.Resources.DiskGib = 1
-	if sb, _ := m.Create(context.Background(), small); sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_FAILED {
-		t.Fatalf("a create below the image disk size: %v", sb)
+	sb, err := m.Create(context.Background(), small)
+	if err := checkUndersizedDiskRejection(sb, err); err != nil {
+		t.Fatalf("a create below the image disk size: entry %v: %v", sb, err)
 	}
-	if vmDirsAfter, _ := os.ReadDir(vmsDir); len(vmDirsAfter) != len(vmDirsBefore) {
+	// The directory of the failed sandbox itself must be gone; a count alone
+	// could hide a leftover that another entry offsets.
+	if err := checkVMDirAbsent(vmsDir, id); err != nil {
+		t.Fatalf("the failed create left a VM directory: %v", err)
+	}
+	vmDirsAfter, err := os.ReadDir(vmsDir)
+	if err != nil {
+		t.Fatalf("list VM directories after the undersized create: %v", err)
+	}
+	if len(vmDirsAfter) != len(vmDirsBefore) {
 		t.Fatalf("the failed create left a VM directory: %d entries before, %d after", len(vmDirsBefore), len(vmDirsAfter))
 	}
 
 	start := time.Now()
-	sb, err := create("", ownsandv1.NetworkMode_NETWORK_MODE_NONE)
+	sb, err = create("", ownsandv1.NetworkMode_NETWORK_MODE_NONE)
 	if err != nil || sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
 		t.Fatalf("create %v %v", sb, err)
 	}
