@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -1563,5 +1564,33 @@ func TestWriteRecoveryRemovesReadableInvalidTempRecord(t *testing.T) { //nolint:
 	}
 	if !exists(temp) {
 		t.Fatal("unreadable temporary record was removed")
+	}
+}
+
+// saveWriteState publishes a private record through atomicfile and leaves no
+// fixed temporary file behind, with and without the durable sync.
+func TestSaveWriteStatePublishesPrivateRecord(t *testing.T) {
+	t.Parallel()
+	for _, durable := range []bool{false, true} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, writeRecordName("w1"))
+		for _, content := range []string{`{"a":1}`, `{"a":2,"longer":true}`} {
+			if err := saveWriteState(path, []byte(content), durable); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil || string(got) != content {
+				t.Fatalf("durable=%v: record %q, %v; want %q", durable, got, err, content)
+			}
+		}
+		if runtime.GOOS != "windows" {
+			if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+				t.Fatalf("durable=%v: record mode %v, %v; want 0600", durable, info.Mode().Perm(), err)
+			}
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("durable=%v: directory holds %v, %v; want only the record", durable, entries, err)
+		}
 	}
 }
