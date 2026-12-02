@@ -274,6 +274,34 @@ export function errorMessage(
   }
 }
 
+/**
+ * The stable Connect code name of a failed request, such as `unavailable` or
+ * `permission_denied`. It is not localized. Errors that are not a
+ * `ConnectError` have none.
+ */
+export function errorCodeLabel(error: unknown): string | undefined {
+  if (!(error instanceof ConnectError)) return undefined;
+  const name = Code[error.code];
+  if (name === undefined) return undefined;
+  return name.replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase();
+}
+
+/**
+ * The text of a failed request followed by its Connect code, for example
+ * `The service is unavailable. (unavailable)`. Without a code it equals
+ * `errorMessage`.
+ */
+export function errorMessageWithCode(
+  error: unknown,
+  t: Translate,
+  fallback?: string,
+): string {
+  const message = errorMessage(error, t, fallback);
+  const code = errorCodeLabel(error);
+  if (code === undefined) return message;
+  return message === "" ? `(${code})` : `${message} (${code})`;
+}
+
 /** The display name of a session. */
 export function sessionTitle(session: { label: string }, t: Translate): string {
   return session.label === "" ? t("session.untitled") : session.label;

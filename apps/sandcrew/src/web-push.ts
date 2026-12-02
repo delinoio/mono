@@ -207,11 +207,11 @@ export async function subscribeToPush(
 
 /** A short browser name for the subscription list, for example "Firefox on Linux". */
 export function browserLabel(userAgent: string): string {
-  const browser = /EdgA?\//.test(userAgent)
+  const browser = /EdgA?\/|EdgiOS\//.test(userAgent)
     ? "Edge"
-    : /Firefox\//.test(userAgent)
+    : /Firefox\/|FxiOS\//.test(userAgent)
       ? "Firefox"
-      : /Chrome\//.test(userAgent)
+      : /Chrome\/|CriOS\//.test(userAgent)
         ? "Chrome"
         : /Safari\//.test(userAgent)
           ? "Safari"

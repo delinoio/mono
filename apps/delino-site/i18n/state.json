@@ -38,7 +38,8 @@
     "messages/theme.promptCollapseText": "be6eb1fc3b05bf9dceebad2eac7841d1b2f40bda9aa2da34df8ca22af02bc3ed",
     "docs/index.md": "42921cf0888c1db070157f585ae27a42cb5656e5792eeedb2a0290605e4a2676",
     "messages/nav.darkMode": "9b7878aef90b527c22be169ed4ab97a5e216b6a1c719dc779883ef64eb85520b",
-    "messages/nav.menuLabel": "3f9abc8733ba366a159b56d7e23f02a37c817e13b0a8a259c4cbdf994275caa3"
+    "messages/nav.menuLabel": "3f9abc8733ba366a159b56d7e23f02a37c817e13b0a8a259c4cbdf994275caa3",
+    "messages/home.featuresHeading": "5697d03daef4de9cf8db7cb11755f71358a32b4acca94909a9d449f71040d2dd"
   },
   "ja": {
     "messages/nav.docs": "7af023c43013b9a53fbff7dd4b5821588bba3319308878229740489152c43f6d",
@@ -79,7 +80,8 @@
     "messages/theme.promptCollapseText": "be6eb1fc3b05bf9dceebad2eac7841d1b2f40bda9aa2da34df8ca22af02bc3ed",
     "docs/index.md": "42921cf0888c1db070157f585ae27a42cb5656e5792eeedb2a0290605e4a2676",
     "messages/nav.darkMode": "9b7878aef90b527c22be169ed4ab97a5e216b6a1c719dc779883ef64eb85520b",
-    "messages/nav.menuLabel": "3f9abc8733ba366a159b56d7e23f02a37c817e13b0a8a259c4cbdf994275caa3"
+    "messages/nav.menuLabel": "3f9abc8733ba366a159b56d7e23f02a37c817e13b0a8a259c4cbdf994275caa3",
+    "messages/home.featuresHeading": "5697d03daef4de9cf8db7cb11755f71358a32b4acca94909a9d449f71040d2dd"
   },
   "zh-Hans": {
     "messages/nav.docs": "7af023c43013b9a53fbff7dd4b5821588bba3319308878229740489152c43f6d",
@@ -120,7 +122,8 @@
     "messages/theme.promptCollapseText": "be6eb1fc3b05bf9dceebad2eac7841d1b2f40bda9aa2da34df8ca22af02bc3ed",
     "docs/index.md": "42921cf0888c1db070157f585ae27a42cb5656e5792eeedb2a0290605e4a2676",
     "messages/nav.darkMode": "9b7878aef90b527c22be169ed4ab97a5e216b6a1c719dc779883ef64eb85520b",
-    "messages/nav.menuLabel": "3f9abc8733ba366a159b56d7e23f02a37c817e13b0a8a259c4cbdf994275caa3"
+    "messages/nav.menuLabel": "3f9abc8733ba366a159b56d7e23f02a37c817e13b0a8a259c4cbdf994275caa3",
+    "messages/home.featuresHeading": "5697d03daef4de9cf8db7cb11755f71358a32b4acca94909a9d449f71040d2dd"
   },
   "es": {
     "messages/nav.docs": "7af023c43013b9a53fbff7dd4b5821588bba3319308878229740489152c43f6d",
@@ -161,7 +164,8 @@
     "messages/theme.promptCollapseText": "be6eb1fc3b05bf9dceebad2eac7841d1b2f40bda9aa2da34df8ca22af02bc3ed",
     "docs/index.md": "42921cf0888c1db070157f585ae27a42cb5656e5792eeedb2a0290605e4a2676",
     "messages/nav.darkMode": "9b7878aef90b527c22be169ed4ab97a5e216b6a1c719dc779883ef64eb85520b",
-    "messages/nav.menuLabel": "3f9abc8733ba366a159b56d7e23f02a37c817e13b0a8a259c4cbdf994275caa3"
+    "messages/nav.menuLabel": "3f9abc8733ba366a159b56d7e23f02a37c817e13b0a8a259c4cbdf994275caa3",
+    "messages/home.featuresHeading": "5697d03daef4de9cf8db7cb11755f71358a32b4acca94909a9d449f71040d2dd"
   },
   "fr": {
     "messages/nav.docs": "7af023c43013b9a53fbff7dd4b5821588bba3319308878229740489152c43f6d",
@@ -202,7 +206,8 @@
     "messages/theme.promptCollapseText": "be6eb1fc3b05bf9dceebad2eac7841d1b2f40bda9aa2da34df8ca22af02bc3ed",
     "docs/index.md": "42921cf0888c1db070157f585ae27a42cb5656e5792eeedb2a0290605e4a2676",
     "messages/nav.darkMode": "9b7878aef90b527c22be169ed4ab97a5e216b6a1c719dc779883ef64eb85520b",
-    "messages/nav.menuLabel": "3f9abc8733ba366a159b56d7e23f02a37c817e13b0a8a259c4cbdf994275caa3"
+    "messages/nav.menuLabel": "3f9abc8733ba366a159b56d7e23f02a37c817e13b0a8a259c4cbdf994275caa3",
+    "messages/home.featuresHeading": "5697d03daef4de9cf8db7cb11755f71358a32b4acca94909a9d449f71040d2dd"
   },
   "de": {
     "messages/nav.docs": "7af023c43013b9a53fbff7dd4b5821588bba3319308878229740489152c43f6d",
@@ -243,7 +248,8 @@
     "messages/theme.promptCollapseText": "be6eb1fc3b05bf9dceebad2eac7841d1b2f40bda9aa2da34df8ca22af02bc3ed",
     "docs/index.md": "42921cf0888c1db070157f585ae27a42cb5656e5792eeedb2a0290605e4a2676",
     "messages/nav.darkMode": "9b7878aef90b527c22be169ed4ab97a5e216b6a1c719dc779883ef64eb85520b",
-    "messages/nav.menuLabel": "3f9abc8733ba366a159b56d7e23f02a37c817e13b0a8a259c4cbdf994275caa3"
+    "messages/nav.menuLabel": "3f9abc8733ba366a159b56d7e23f02a37c817e13b0a8a259c4cbdf994275caa3",
+    "messages/home.featuresHeading": "5697d03daef4de9cf8db7cb11755f71358a32b4acca94909a9d449f71040d2dd"
   },
   "pt-BR": {
     "messages/nav.docs": "7af023c43013b9a53fbff7dd4b5821588bba3319308878229740489152c43f6d",
@@ -284,6 +290,10 @@
     "messages/theme.promptCollapseText": "be6eb1fc3b05bf9dceebad2eac7841d1b2f40bda9aa2da34df8ca22af02bc3ed",
     "docs/index.md": "42921cf0888c1db070157f585ae27a42cb5656e5792eeedb2a0290605e4a2676",
     "messages/nav.darkMode": "9b7878aef90b527c22be169ed4ab97a5e216b6a1c719dc779883ef64eb85520b",
-    "messages/nav.menuLabel": "3f9abc8733ba366a159b56d7e23f02a37c817e13b0a8a259c4cbdf994275caa3"
+    "messages/nav.menuLabel": "3f9abc8733ba366a159b56d7e23f02a37c817e13b0a8a259c4cbdf994275caa3",
+    "messages/home.featuresHeading": "5697d03daef4de9cf8db7cb11755f71358a32b4acca94909a9d449f71040d2dd"
+  },
+  "en": {
+    "messages/home.featuresHeading": "5697d03daef4de9cf8db7cb11755f71358a32b4acca94909a9d449f71040d2dd"
   }
 }

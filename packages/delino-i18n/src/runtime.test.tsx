@@ -197,6 +197,69 @@ describe("createI18n", () => {
     expect(loads).toEqual(["ko", "ko", "fr"]);
   });
 
+  it("persists the effective language of a first load", async () => {
+    const persisted: string[] = [];
+    const i18n = createI18n({
+      registry,
+      source,
+      storageKey: "test.language",
+      load: async () => korean,
+      persistEffectiveLanguage: async (lang) => {
+        persisted.push(lang);
+      },
+    });
+    await i18n.loadInitialLanguage(["ko"]);
+    // An unavailable catalog falls back to the source language.
+    const failing = createI18n({
+      registry,
+      source,
+      storageKey: "test.language.failing",
+      load: async () => {
+        throw new Error("missing catalog");
+      },
+      persistEffectiveLanguage: async (lang) => {
+        persisted.push(lang);
+      },
+    });
+    await failing.loadInitialLanguage(["fr"]);
+    expect(persisted).toEqual(["ko", "en"]);
+  });
+
+  it("keeps a newer selection of another tab while a catalog loads", async () => {
+    const persisted: string[] = [];
+    let release: (() => void) | undefined;
+    const i18n = createI18n({
+      registry,
+      source,
+      storageKey: "test.language",
+      load: async (lang) => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        if (lang === "ko") return korean;
+        throw new Error("missing catalog");
+      },
+      persistEffectiveLanguage: async (lang) => {
+        persisted.push(lang);
+      },
+    });
+    const starting = i18n.loadInitialLanguage(["ko"]);
+    // Another tab selects French and stores it while this start is slow.
+    localStorage.setItem("test.language", "fr");
+    release?.();
+    const initial = await starting;
+    expect(initial.lang).toBe("ko");
+    expect(persisted).toEqual(["fr"]);
+
+    // An unchanged stored selection still persists the effective language.
+    persisted.length = 0;
+    localStorage.setItem("test.language", "ko");
+    const unchanged = i18n.loadInitialLanguage(["fr"]);
+    release?.();
+    await unchanged;
+    expect(persisted).toEqual(["ko"]);
+  });
+
   it("renders, switches and keeps the language", async () => {
     const { i18n } = setup();
     let api: ReturnType<typeof i18n.useI18n> | undefined;

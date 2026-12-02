@@ -51,18 +51,23 @@ function UnreadableSessionNotice() {
 }
 
 function CompleteSignIn({ pending }: { pending: boolean }) {
-  const { navigate } = useRouter();
+  const { navigate, isCurrentVisit: currentVisit } = useRouter();
   const { t } = useI18n();
+  // Keep the check of the visit that mounted this page. A later render may
+  // see a newer visit, and a sign-in that completes after Back must not pull
+  // the user away from the page they returned to.
+  const [isCurrentVisit] = useState(() => currentVisit);
   const { isLoading, error } = useHandleSignInCallback(() => {
+    if (!isCurrentVisit()) return;
     navigate(afterSignInPath(), { replace: true });
   });
   // StrictMode runs effects twice and keeps refs between the runs.
   const left = useRef(false);
   useEffect(() => {
-    if (pending || left.current) return;
+    if (pending || left.current || !isCurrentVisit()) return;
     left.current = true;
     navigate(afterSignInPath(), { replace: true });
-  }, [pending, navigate]);
+  }, [pending, navigate, isCurrentVisit]);
   useEffect(() => {
     if (error) pendingInvitation.clear();
   }, [error]);
@@ -72,10 +77,11 @@ function CompleteSignIn({ pending }: { pending: boolean }) {
 
 /** Route `callback` with the mock API. */
 export function MockCallbackPage() {
-  const { navigate } = useRouter();
+  const { navigate, isCurrentVisit } = useRouter();
   const { t } = useI18n();
   useEffect(() => {
+    if (!isCurrentVisit()) return;
     navigate(afterSignInPath(), { replace: true });
-  }, [navigate]);
+  }, [navigate, isCurrentVisit]);
   return <Loading label={t("callback.signingIn")} />;
 }

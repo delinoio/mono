@@ -161,7 +161,19 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
       console.error("i18n_catalog_load_failed", { lang, error });
       current = { lang: registry.sourceLang, messages: source };
     }
-    if (persistEffectiveLanguage) await persistEffectiveLanguage(current.lang);
+    if (persistEffectiveLanguage) {
+      // The catalog can load slowly. Another tab may store a newer explicit
+      // selection meanwhile, and this start must not overwrite it in the
+      // shared persistence, for example the push worker preference.
+      const latestStored = readStoredLanguage(storageKey);
+      const persisted =
+        latestStored !== stored &&
+        latestStored &&
+        isRegistered(registry, latestStored)
+          ? latestStored
+          : current.lang;
+      await persistEffectiveLanguage(persisted);
+    }
     applyDocumentLanguage(current.lang);
     return current;
   }

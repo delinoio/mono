@@ -32,11 +32,9 @@ func TestGetOrganizationBillingSerializesWithUsageReports(t *testing.T) {
 
 	rpcCtx, cancel := context.WithTimeout(t.Context(), 2*lockObservationTimeout)
 	defer cancel()
-	tableLock, err := env.DB.Pool.Begin(rpcCtx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rollbackLockHolder(t, tableLock)
+	// The holder stays off the application pool so the reader and the report
+	// both reach PostgreSQL when the pool has only two connections.
+	tableLock := beginDedicatedHolder(t, env)
 	execTx(t, tableLock, `LOCK TABLE usage_reports IN ACCESS EXCLUSIVE MODE`)
 
 	getBilling := func() (*connect.Response[accountsv1.GetOrganizationBillingResponse], error) {
@@ -61,7 +59,7 @@ func TestGetOrganizationBillingSerializesWithUsageReports(t *testing.T) {
 		WHERE l.relation = 'usage_reports'::regclass AND NOT l.granted AND a.query LIKE '%GROUP BY meter%'`
 	waitForLockWaiterCount(t, env.DB.Pool, "organization usage read", 1, usageReadWaiters)
 	var canLockAccount, canLockOrganization bool
-	err = tableLock.QueryRow(rpcCtx, `SELECT
+	err := tableLock.QueryRow(rpcCtx, `SELECT
 		EXISTS (SELECT 1 FROM billing_accounts WHERE billing_account_id = $1 FOR UPDATE SKIP LOCKED),
 		pg_try_advisory_xact_lock(hashtextextended('usage_attr:ownsand:' || $2::text, 0))`,
 		f.AccountID, org).Scan(&canLockAccount, &canLockOrganization)

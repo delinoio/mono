@@ -2337,12 +2337,18 @@ describe("work management dialogs and organization role refresh", () => {
     );
     expect(name).toHaveProperty("value", "linux-build-updated");
     await click(form.getByRole("button", { name: editProfile.action }));
-    expect(mutations).toMatchObject([
-      {
-        method: "UpdateRunnerProfile",
-        input: { runnerProfileId: MOCK_IDS.linuxProfile },
+    await waitFor(() => expect(mutations[0]?.result).toBeDefined());
+    expect(mutations).toHaveLength(1);
+    expect(mutations[0]).toMatchObject({
+      method: "UpdateRunnerProfile",
+      input: {
+        runnerProfileId: MOCK_IDS.linuxProfile,
+        profile: { name: "linux-build-updated" },
+        updateMask: { paths: ["name"] },
       },
-    ]);
+    });
+    expect(mutations[0]?.error).toBeUndefined();
+    expect(await screen.findByText(/linux-build-updated ·/)).toBeTruthy();
   });
 
   test("keeps the caller's dev session confirmation after a downgrade", async () => {
@@ -4728,6 +4734,73 @@ describe("runner profiles", () => {
       edit.getByRole("combobox", { name: "Agent integration" }),
     ).toHaveProperty("disabled", true);
   }, 20_000);
+
+  test.each(["source", "guest-os"] as const)(
+    "blocks a Windows base image and submits after changing only the %s",
+    async (change) => {
+      const mock = createMockTransport();
+      const created: CreateRunnerProfileRequest[] = [];
+      renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+        transport: {
+          ...mock,
+          async unary(method, signal, timeout, header, input, context) {
+            const request = create(method.input, input);
+            if (isMessage(request, CreateRunnerProfileRequestSchema)) {
+              created.push(request);
+            }
+            return mock.unary(method, signal, timeout, header, input, context);
+          },
+        },
+      });
+      await click(
+        await screen.findByRole("button", { name: "Create runner profile" }),
+      );
+      const dialog = await screen.findByRole("dialog", {
+        name: "Create a runner profile",
+      });
+      const form = within(dialog);
+      const windowsBaseImage =
+        "A Windows guest cannot use a base image. Select a template or choose a Linux or macOS guest.";
+      await type(form.getByRole("textbox", { name: "Name" }), "windows-base");
+      await selectProfileOption(dialog, "Guest OS", "Windows");
+      await click(form.getByRole("button", { name: "Create profile" }));
+
+      expect(await form.findByText(windowsBaseImage)).toBeTruthy();
+      // The error belongs to the Source field, not to the Guest OS field.
+      expect(
+        form
+          .getByRole("combobox", { name: "Source" })
+          .closest(".dui-text-field")?.textContent,
+      ).toContain(windowsBaseImage);
+      expect(created).toHaveLength(0);
+
+      if (change === "source") {
+        await selectProfileOption(dialog, "Source", "OwnSand template");
+        expect(form.queryByText(windowsBaseImage)).toBeNull();
+        await type(
+          form.getByRole("textbox", { name: "Template ID" }),
+          "0193a000-0000-7000-8000-0000000000ca",
+        );
+      } else {
+        await selectProfileOption(dialog, "Guest OS", "macOS");
+        expect(form.queryByText(windowsBaseImage)).toBeNull();
+      }
+      await click(form.getByRole("button", { name: "Create profile" }));
+      await waitFor(() => expect(created).toHaveLength(1));
+      expect(created[0]?.profile?.guestOs).toBe(
+        change === "source" ? GuestOs.WINDOWS : GuestOs.MACOS,
+      );
+      expect(created[0]?.profile?.source).toEqual(
+        change === "source"
+          ? {
+              case: "ownsandTemplateId",
+              value: "0193a000-0000-7000-8000-0000000000ca",
+            }
+          : { case: "baseImage", value: GuestOs.MACOS },
+      );
+    },
+    20_000,
+  );
 
   test.each(["create", "edit"] as const)(
     "keeps the %s dialog open without sending a request for invalid resources",

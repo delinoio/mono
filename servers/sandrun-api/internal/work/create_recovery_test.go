@@ -98,3 +98,33 @@ func TestFindCreatedSandbox(t *testing.T) {
 		})
 	}
 }
+
+func TestCreateBillingBackoff(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	e := &Engine{svc: &api.Service{Now: func() time.Time { return now }}, timing: Timing{PassInterval: 15 * time.Second}}
+	for failures, want := range map[int16]time.Duration{
+		1: 15 * time.Second, 2: 30 * time.Second, 3: time.Minute, 5: 4 * time.Minute, 6: maxCreateBillingBackoff, 63: maxCreateBillingBackoff,
+	} {
+		if got := e.createBillingBackoff(failures); got != want {
+			t.Errorf("backoff after %d rejections = %v, want %v", failures, got, want)
+		}
+	}
+	if got := (&Engine{}).createBillingBackoff(1); got <= 0 {
+		t.Errorf("backoff without a pass interval = %v, want a positive wait", got)
+	}
+	later, earlier := now.Add(time.Minute), now.Add(-time.Minute)
+	for _, tc := range []struct {
+		name       string
+		retryAfter *time.Time
+		want       time.Duration
+	}{
+		{name: "no rejection"},
+		{name: "backoff running", retryAfter: &later, want: time.Minute},
+		{name: "backoff over", retryAfter: &earlier},
+	} {
+		if got := e.createBillingWait(&Runner{createBillingRetryAfter: tc.retryAfter}); got != tc.want {
+			t.Errorf("%s: wait = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

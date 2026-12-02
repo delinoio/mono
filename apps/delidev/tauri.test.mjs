@@ -30,7 +30,7 @@ function fixture(t, platform = process.platform) {
   mkdirSync(configDir, { recursive: true });
   mkdirSync(npmCli, { recursive: true });
   mkdirSync(staging);
-  for (const file of ["tauri.mjs", "cef-notices.mjs"])
+  for (const file of ["tauri.mjs", "cef-notices.mjs", "process-group.mjs"])
     copyFileSync(new URL(`./${file}`, import.meta.url), join(root, file));
   writeFileSync(
     join(root, "platform.cjs"),
@@ -94,7 +94,7 @@ console.log(JSON.stringify({ cli: "stock", args }));
   );
   writeFileSync(
     join(root, "tauri-debian-cli.mjs"),
-    'import { fileURLToPath } from "node:url"; export const linuxCefCli = () => fileURLToPath(new URL("./cargo-tauri", import.meta.url));',
+    'import { fileURLToPath } from "node:url"; export class CliBuildCancelled extends Error {} export const linuxCefCli = () => fileURLToPath(new URL("./cargo-tauri", import.meta.url));',
   );
   writeFileSync(
     join(root, "cargo-tauri"),
@@ -114,22 +114,17 @@ console.log(JSON.stringify({ cli: "stock", args }));
       },
     );
   const invoke = (args, env = {}) => launch(spawnSync, args, env);
-  const start = (args) =>
-    launch(
-      spawn,
-      args,
-      {},
-      {
-        detached: true,
-        stdio: ["pipe", "pipe", "inherit"],
-      },
-    );
+  const start = (args, env = {}) =>
+    launch(spawn, args, env, {
+      detached: true,
+      stdio: ["pipe", "pipe", "inherit"],
+    });
   const run = (...args) => {
     const result = invoke(args);
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout);
   };
-  return { root, staging, invoke, run, start };
+  return { root, workspace, staging, invoke, run, start };
 }
 
 const linuxOnly = { skip: process.platform !== "linux" };
@@ -843,68 +838,374 @@ console.log(JSON.stringify({ noticeDir, cliPid: process.pid }));
   );
 }
 
-test(
-  "waits for active Linux hook processes after the CLI exits on SIGTERM",
-  { ...linuxOnly, timeout: 5000 },
-  async (t) => {
-    const { root, staging, start } = fixture(t);
-    const hook = join(root, "held-hook.mjs");
-    const hookExit = join(root, "hook-exit");
-    writeFileSync(
-      hook,
-      `import { existsSync, writeFileSync } from "node:fs";
+const READINESS_TIMEOUT_MS = 3000;
+const CLEANUP_TIMEOUT_MS = 2000;
+
+// Reject when the next fixture line does not arrive before the deadline, so a
+// held hook fails the test instead of hanging it until the test timeout.
+async function nextLine(lines, timeoutMs, what) {
+  let timer;
+  try {
+    const line = await Promise.race([
+      lines.next(),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`Timed out waiting for ${what}`)),
+          timeoutMs,
+        );
+      }),
+    ]);
+    return JSON.parse(line.value);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function isAlive(pid) {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat[stat.lastIndexOf(")") + 2] !== "Z";
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+// Kill every tracked fixture group and bound the wait for the wrapper to
+// close, so a process that never reports ready cannot hang cleanup.
+async function reapFixture(wrapper, closed, pids) {
+  killFixtureGroups(...pids, wrapper.pid);
+  for (const pid of pids) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch (error) {
+      if (error.code !== "ESRCH") throw error;
+    }
+  }
+  let timer;
+  try {
+    await Promise.race([
+      closed,
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("Fixture did not close after SIGKILL")),
+          CLEANUP_TIMEOUT_MS,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// The fixture CLI reports its own pid first and each hook pid as soon as the
+// hook is spawned, before it waits for the hooks to become ready. A hook run
+// in "held" mode never reports ready.
+function writeHookFixture(root, hook, hookExit, heldMode) {
+  writeFileSync(
+    hook,
+    `import { existsSync, writeFileSync } from "node:fs";
 const [mode, hookExit] = process.argv.slice(2);
 const hold = setInterval(() => {}, 1000);
 process.on("SIGTERM", () => {
-  if (mode === "stubborn") return;
+  if (mode === "stubborn" || mode === "held") return;
   setTimeout(() => {
     writeFileSync(hookExit, String(existsSync(process.env.DELIDEV_CEF_NOTICE_DIR)));
     clearInterval(hold);
   }, 100);
 });
-console.log(process.pid);`,
-    );
-    writeFileSync(
-      join(root, "cargo-tauri"),
-      `#!/usr/bin/env node
+if (mode !== "held") console.log(process.pid);`,
+  );
+  writeFileSync(
+    join(root, "cargo-tauri"),
+    `#!/usr/bin/env node
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 
-const children = await Promise.all(["cooperative", "stubborn"].map(async (mode) => {
+console.log(JSON.stringify({ cliPid: process.pid }));
+const children = await Promise.all(${JSON.stringify(["cooperative", heldMode])}.map(async (mode) => {
   const child = spawn(process.execPath, [${JSON.stringify(hook)}, mode, ${JSON.stringify(hookExit)}], {
     stdio: ["ignore", "pipe", "inherit"],
   });
+  console.log(JSON.stringify({ hookPid: child.pid }));
   await once(child.stdout, "data");
   return child.pid;
 }));
-console.log(JSON.stringify({ cliPid: process.pid, children }));`,
-    );
-    const wrapper = start(debianArgs("bundle"));
-    const closed = once(wrapper, "close");
-    let cliPid;
-    let completed = false;
-    t.after(async () => {
-      if (!completed) killFixtureGroups(cliPid, wrapper.pid);
-      await closed;
-    });
+console.log(JSON.stringify({ children }));`,
+  );
+}
 
-    const lines = createInterface({ input: wrapper.stdout })[
-      Symbol.asyncIterator
-    ]();
-    const ready = JSON.parse((await lines.next()).value);
-    cliPid = ready.cliPid;
-    wrapper.kill("SIGTERM");
-    assert.deepEqual(await closed, [143, null]);
-    assert.equal(readFileSync(hookExit, "utf8"), "true");
-    for (const pid of ready.children) {
-      try {
-        const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-        assert.equal(stat[stat.lastIndexOf(")") + 2], "Z");
-      } catch (error) {
-        if (error.code !== "ENOENT") throw error;
-      }
+async function startHookFixture(t, heldMode) {
+  const { root, staging, start } = fixture(t);
+  const hookExit = join(root, "hook-exit");
+  writeHookFixture(root, join(root, "held-hook.mjs"), hookExit, heldMode);
+  const wrapper = start(debianArgs("bundle"));
+  const closed = once(wrapper, "close");
+  const tracked = [];
+  let completed = false;
+  t.after(async () => {
+    if (!completed) await reapFixture(wrapper, closed, tracked);
+  });
+  const lines = createInterface({ input: wrapper.stdout })[
+    Symbol.asyncIterator
+  ]();
+  return {
+    staging,
+    hookExit,
+    wrapper,
+    closed,
+    lines,
+    tracked,
+    complete: () => {
+      completed = true;
+    },
+  };
+}
+
+test(
+  "waits for active Linux hook processes after the CLI exits on SIGTERM",
+  { ...linuxOnly, timeout: 10000 },
+  async (t) => {
+    const fx = await startHookFixture(t, "stubborn");
+    const { cliPid } = await nextLine(fx.lines, READINESS_TIMEOUT_MS, "cliPid");
+    fx.tracked.push(cliPid);
+    let ready;
+    while (!ready) {
+      const message = await nextLine(fx.lines, READINESS_TIMEOUT_MS, "hooks");
+      if (message.hookPid) fx.tracked.push(message.hookPid);
+      else ready = message;
     }
-    assert.deepEqual(readdirSync(staging), []);
-    completed = true;
+    fx.wrapper.kill("SIGTERM");
+    assert.deepEqual(await fx.closed, [143, null]);
+    assert.equal(readFileSync(fx.hookExit, "utf8"), "true");
+    for (const pid of ready.children) assert.equal(isAlive(pid), false);
+    assert.deepEqual(readdirSync(fx.staging), []);
+    fx.complete();
   },
 );
+
+test(
+  "cleans up detached fixture processes when a hook never reports ready",
+  { ...linuxOnly, timeout: 10000 },
+  async (t) => {
+    const fx = await startHookFixture(t, "held");
+    const { cliPid } = await nextLine(fx.lines, READINESS_TIMEOUT_MS, "cliPid");
+    fx.tracked.push(cliPid);
+    // Both hook pids are tracked before readiness, so the held hook is known.
+    for (let hooks = 0; hooks < 2; hooks++) {
+      const { hookPid } = await nextLine(
+        fx.lines,
+        READINESS_TIMEOUT_MS,
+        "hook pid",
+      );
+      fx.tracked.push(hookPid);
+    }
+    // The held hook never prints, so the readiness deadline must expire.
+    await assert.rejects(
+      nextLine(fx.lines, 300, "readiness"),
+      /Timed out waiting for readiness/,
+    );
+    for (const pid of fx.tracked) assert.equal(isAlive(pid), true);
+
+    await reapFixture(fx.wrapper, fx.closed, fx.tracked);
+    for (const pid of [...fx.tracked, fx.wrapper.pid]) {
+      assert.equal(
+        isAlive(pid),
+        false,
+        `fixture process ${pid} is still alive`,
+      );
+    }
+    fx.complete();
+  },
+);
+
+// Install the real Linux CLI builder with offline crates and stub Rust tools.
+// The fixture crates carry the pinned patch targets. Their checksums replace
+// the published ones, so the builder runs unchanged without the network.
+function coldCacheFixture(t) {
+  const base = fixture(t);
+  const { root, workspace } = base;
+  const source = readFileSync(
+    new URL("./tauri-debian-cli.mjs", import.meta.url),
+    "utf8",
+  );
+  const crates = [
+    ...source.matchAll(/name: "([\w-]+)",\s+version: "([^"]+)",/g),
+  ].map(([, name, version]) => ({ name, version }));
+  assert.equal(crates.length, 2);
+  const crateDir = join(workspace, "crates");
+  const cratePaths = {
+    "tauri-cli": {
+      "Cargo.toml": '[package]\nname = "tauri-cli"\n',
+      "src/runtime/mod.rs": `      // CEF is shipped with the app
+      Self::Cef | Self::Other => &[GTK],`,
+    },
+    "tauri-bundler": Object.fromEntries(
+      ["debian.rs", "rpm.rs", "appimage/sharun_cef.rs"].map((file) => [
+        `src/bundle/linux/${file}`,
+        '      // ANGLE support\n      "libEGL.so",\n      "libGLESv2.so",\n',
+      ]),
+    ),
+  };
+  mkdirSync(crateDir);
+  const hashes = [];
+  for (const { name, version } of crates) {
+    const packageName = `${name}-${version}`;
+    for (const [path, content] of Object.entries(cratePaths[name])) {
+      const file = join(workspace, "crate-src", packageName, path);
+      mkdirSync(join(file, ".."), { recursive: true });
+      writeFileSync(file, content);
+    }
+    const archive = join(crateDir, `${packageName}.crate`);
+    execFileSync("tar", [
+      "-czf",
+      archive,
+      "-C",
+      join(workspace, "crate-src"),
+      packageName,
+    ]);
+    hashes.push(
+      createHash("sha256").update(readFileSync(archive)).digest("hex"),
+    );
+  }
+  let index = 0;
+  writeFileSync(
+    join(root, "tauri-debian-cli.mjs"),
+    source.replace(
+      /sha256: "[0-9a-f]{64}"/g,
+      () => `sha256: "${hashes[index++]}"`,
+    ),
+  );
+  copyFileSync(
+    new URL("./package.json", import.meta.url),
+    join(root, "package.json"),
+  );
+  writeFileSync(
+    join(root, "fetch-stub.cjs"),
+    `const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+globalThis.fetch = async (url) =>
+  new Response(readFileSync(join(process.env.DELIDEV_TEST_CRATES, String(url).split("/").pop())));
+`,
+  );
+
+  const bin = join(workspace, "bin");
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "rustc"),
+    "#!/bin/sh\necho 'host: x86_64-unknown-linux-gnu'\n",
+    { mode: 0o755 },
+  );
+  writeFileSync(
+    join(bin, "cargo"),
+    `#!/usr/bin/env node
+import { appendFileSync, chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { join } from "node:path";
+const { FIXTURE_CARGO_MODE, FIXTURE_CARGO_RUNS } = process.env;
+if (FIXTURE_CARGO_MODE === "block") {
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+    stdio: "ignore",
+  });
+  console.log(JSON.stringify({ cargoPid: process.pid, childPid: child.pid }));
+  setInterval(() => {}, 1000);
+} else {
+  const args = process.argv.slice(2);
+  const target = args[args.indexOf("--target") + 1];
+  const output = join(args[args.indexOf("--target-dir") + 1], target, "release");
+  mkdirSync(output, { recursive: true });
+  const executable = join(output, "cargo-tauri");
+  writeFileSync(executable, '#!/usr/bin/env node\\nconsole.log(JSON.stringify({ cli: "built", args: process.argv.slice(2) }));\\n');
+  chmodSync(executable, 0o755);
+  appendFileSync(FIXTURE_CARGO_RUNS, "run\\n");
+}
+`,
+    { mode: 0o755 },
+  );
+
+  const cache = join(workspace, "cache");
+  const env = (mode) => ({
+    PATH: `${bin}:${process.env.PATH}`,
+    XDG_CACHE_HOME: cache,
+    NODE_OPTIONS: `--require ${join(root, "fetch-stub.cjs")}`,
+    DELIDEV_TEST_CRATES: crateDir,
+    FIXTURE_CARGO_MODE: mode,
+    FIXTURE_CARGO_RUNS: join(workspace, "cargo-runs"),
+  });
+  const cacheEntries = () =>
+    existsSync(cache) ? readdirSync(cache, { recursive: true }) : [];
+  return { ...base, env, cacheEntries };
+}
+
+function isRunning(pid) {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return !["Z", "X"].includes(stat[stat.lastIndexOf(")") + 2]);
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+for (const [signal, status] of [
+  ["SIGTERM", 143],
+  ["SIGINT", 130],
+]) {
+  test(
+    `cancels a cold-cache Linux CLI build on ${signal} and allows a retry`,
+    { ...linuxOnly, timeout: 15000 },
+    async (t) => {
+      const { staging, start, invoke, env, cacheEntries, workspace } =
+        coldCacheFixture(t);
+      const wrapper = start(debianArgs("build"), env("block"));
+      const closed = once(wrapper, "close");
+      let pids = {};
+      let completed = false;
+      t.after(async () => {
+        if (!completed) {
+          killFixtureGroups(pids.cargoPid, wrapper.pid);
+          if (pids.childPid) process.kill(pids.childPid, "SIGKILL");
+        }
+        await closed;
+      });
+
+      const lines = createInterface({ input: wrapper.stdout })[
+        Symbol.asyncIterator
+      ]();
+      pids = JSON.parse((await lines.next()).value);
+      assert.ok(isRunning(pids.cargoPid) && isRunning(pids.childPid));
+      assert.ok(cacheEntries().some((entry) => /build-/.test(entry)));
+      // A terminal Ctrl-C goes only to the foreground process group.
+      process.kill(signal === "SIGINT" ? -wrapper.pid : wrapper.pid, signal);
+      assert.deepEqual(await closed, [status, null]);
+      assert.equal(isRunning(pids.cargoPid), false);
+      assert.equal(isRunning(pids.childPid), false);
+      assert.deepEqual(
+        cacheEntries().filter((entry) => /build-|cargo-tauri/.test(entry)),
+        [],
+      );
+      assert.deepEqual(readdirSync(staging), []);
+      completed = true;
+
+      // The canceled build left the cache ready: a retry builds and
+      // publishes the executable once, and later runs reuse it.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const result = invoke(debianArgs("build"), env("build"));
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(JSON.parse(result.stdout).cli, "built");
+        assert.equal(
+          readFileSync(join(workspace, "cargo-runs"), "utf8"),
+          "run\n",
+        );
+        assert.deepEqual(
+          cacheEntries().filter((entry) => /build-/.test(entry)),
+          [],
+        );
+        assert.equal(
+          cacheEntries().filter((entry) => /cargo-tauri$/.test(entry)).length,
+          1,
+        );
+      }
+    },
+  );
+}

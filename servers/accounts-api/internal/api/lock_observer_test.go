@@ -63,6 +63,29 @@ func waitForLockWaiterCount(t *testing.T, pool *pgxpool.Pool, lockName string, n
 	}
 }
 
+// beginDedicatedHolder starts a transaction on a connection that the fixture
+// owns, outside the application pool. The holder then does not consume one of
+// the connections that the staged RPCs need, so both RPCs reach PostgreSQL
+// even when the pool has only the documented minimum of two connections. The
+// cleanup rolls the transaction back and then closes the connection.
+func beginDedicatedHolder(t *testing.T, env *testenv.Env) pgx.Tx {
+	t.Helper()
+	setupCtx, cancel := context.WithTimeout(t.Context(), lockObservationTimeout)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(setupCtx, env.DB.Pool.Config().ConnConfig)
+	if err != nil {
+		t.Fatalf("connect lock holder: %v", err)
+	}
+	// Cleanups run last in, first out: the rollback runs before the close.
+	t.Cleanup(func() { closeLockObserver(conn) })
+	tx, err := conn.Begin(setupCtx)
+	if err != nil {
+		t.Fatalf("begin lock holder: %v", err)
+	}
+	t.Cleanup(func() { rollbackLockHolder(t, tx) })
+	return tx
+}
+
 func rollbackLockHolder(t *testing.T, tx pgx.Tx) {
 	t.Helper()
 	// A failed observation can already have used all of its time.

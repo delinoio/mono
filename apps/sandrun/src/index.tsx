@@ -18,21 +18,27 @@ async function start() {
   // condition compares the inlined build-time value, so the minifier drops
   // the import from every other build; a production build also rejects the
   // mock setting (src/config.ts).
-  const mockTransport =
+  const mock =
     import.meta.env.PUBLIC_SANDRUN_MOCK_API === "true" &&
     CONSOLE_CONFIG.authMode === AuthMode.Mock
-      ? (await import("./mock/mock-api.ts")).createMockTransport({
-          agentIntegrationPageSize: 200,
-          runnerProfileCount: 201,
-        })
+      ? await import("./mock/mock-api.ts")
       : undefined;
+  const mockTransport = mock?.createMockTransport({
+    agentIntegrationPageSize: 200,
+    runnerProfileCount: 201,
+  });
+  const mockQueryClient = mock?.createMockQueryClient();
   // Load the selected catalog before the first render, so the first render
   // (including the sign-in and callback pages) shows the selected language.
   const initial = await loadInitialLanguage();
   createRoot(root!).render(
     <StrictMode>
       <I18nProvider initial={initial}>
-        <App config={CONSOLE_CONFIG} mockTransport={mockTransport} />
+        <App
+          config={CONSOLE_CONFIG}
+          mockTransport={mockTransport}
+          mockQueryClient={mockQueryClient}
+        />
       </I18nProvider>
     </StrictMode>,
   );

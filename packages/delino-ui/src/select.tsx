@@ -103,11 +103,25 @@ export function Select({
                   }
                   // The SDK can remember an older label while the list is closed.
                   // Use the current JSX until the SDK refreshes closed-item labels.
-                  const option =
-                    typeof state.value === "string"
-                      ? findSelectOption(options, state.value)
-                      : undefined;
-                  return (option && getOptionText(option).label) || state.label;
+                  if (typeof state.value !== "string") {
+                    return state.label;
+                  }
+                  const { option, opaque } = findSelectOption(
+                    options,
+                    state.value,
+                    rootProps.isItemEqualToValue,
+                  );
+                  if (option) {
+                    return getOptionText(option).label || state.label;
+                  }
+                  // No declared option matches. When every option is a plain
+                  // `SelectOption` element, the SDK's remembered label belongs to
+                  // an option that has since disappeared, so show the raw value.
+                  // Opaque components and an `items` list can supply options the
+                  // JSX scan cannot see, so they keep the SDK label.
+                  return opaque || rootProps.items != null
+                    ? state.label
+                    : state.value;
                 }}
           </SelectValue>
           <svg
@@ -160,8 +174,38 @@ export type SelectOptionProps = Omit<
 };
 
 /**
- * Collects text from strings, numbers and bigints. Reads arrays and element
- * children in order and skips booleans, null and undefined.
+ * Turns non-string iterables other than arrays and elements, such as a `Set`,
+ * into arrays so every traversal reads them like array children. Returns
+ * `undefined` for any other node.
+ */
+function iterableChildren(
+  node: React.ReactNode,
+): React.ReactNode[] | undefined {
+  if (
+    typeof node === "object" &&
+    node !== null &&
+    !Array.isArray(node) &&
+    !React.isValidElement(node) &&
+    typeof (node as Iterable<React.ReactNode>)[Symbol.iterator] === "function"
+  ) {
+    return Array.from(node as Iterable<React.ReactNode>);
+  }
+  return undefined;
+}
+
+/** Whether an element opts out of the visible tree with `hidden` or `aria-hidden`. */
+function isHiddenElement(props: {
+  hidden?: unknown;
+  "aria-hidden"?: unknown;
+}): boolean {
+  const ariaHidden = props["aria-hidden"];
+  return Boolean(props.hidden) || ariaHidden === true || ariaHidden === "true";
+}
+
+/**
+ * Collects text from strings, numbers and bigints. Reads arrays, other
+ * iterables and element children in order. Skips booleans, null, undefined and
+ * elements marked `hidden` or `aria-hidden`.
  */
 function nodeText(node: React.ReactNode): string {
   if (
@@ -174,10 +218,17 @@ function nodeText(node: React.ReactNode): string {
   if (Array.isArray(node)) {
     return node.map(nodeText).join("");
   }
-  if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
-    return nodeText(node.props.children);
+  if (
+    React.isValidElement<{
+      children?: React.ReactNode;
+      hidden?: unknown;
+      "aria-hidden"?: unknown;
+    }>(node)
+  ) {
+    return isHiddenElement(node.props) ? "" : nodeText(node.props.children);
   }
-  return "";
+  const iterable = iterableChildren(node);
+  return iterable ? nodeText(iterable) : "";
 }
 
 function hasBigintChild(node: React.ReactNode): boolean {
@@ -187,7 +238,8 @@ function hasBigintChild(node: React.ReactNode): boolean {
   if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
     return hasBigintChild(node.props.children);
   }
-  return typeof node === "bigint";
+  const iterable = iterableChildren(node);
+  return iterable ? hasBigintChild(iterable) : typeof node === "bigint";
 }
 
 // UI SDK learns selected labels from the JSX tree before SelectOption renders.
@@ -201,7 +253,8 @@ function withBigintOptionLabels(node: React.ReactNode): React.ReactNode {
   if (
     !React.isValidElement<{ children?: React.ReactNode; label?: string }>(node)
   ) {
-    return node;
+    const iterable = iterableChildren(node);
+    return iterable ? iterable.map(withBigintOptionLabels) : node;
   }
 
   const { children, label } = node.props;
@@ -217,25 +270,56 @@ function withBigintOptionLabels(node: React.ReactNode): React.ReactNode {
     : React.cloneElement(node, { children: nested });
 }
 
+type SelectOptionSearch = {
+  option?: SelectOptionProps;
+  /**
+   * Whether the scan met a component other than `SelectOption` and
+   * fragments. Such a component can render options that the scan cannot see.
+   */
+  opaque: boolean;
+};
+
+/**
+ * Finds the declared `SelectOption` whose value the select treats as selected.
+ * Uses the caller's `isItemEqualToValue` like the SDK does, and strict
+ * equality otherwise.
+ */
 function findSelectOption(
   node: React.ReactNode,
   value: string,
-): SelectOptionProps | undefined {
+  isItemEqualToValue?: (itemValue: string, value: string) => boolean,
+  search: SelectOptionSearch = { opaque: false },
+): SelectOptionSearch {
   if (Array.isArray(node)) {
     for (const child of node) {
-      const match = findSelectOption(child, value);
-      if (match) return match;
+      findSelectOption(child, value, isItemEqualToValue, search);
+      if (search.option) return search;
     }
-    return undefined;
+    return search;
   }
 
   if (!React.isValidElement<SelectOptionProps>(node)) {
-    return undefined;
+    const iterable = iterableChildren(node);
+    return iterable
+      ? findSelectOption(iterable, value, isItemEqualToValue, search)
+      : search;
   }
   if (node.type === SelectOption) {
-    return node.props.value === value ? node.props : undefined;
+    const matches = isItemEqualToValue
+      ? isItemEqualToValue(node.props.value, value)
+      : node.props.value === value;
+    if (matches) search.option = node.props;
+    return search;
   }
-  return findSelectOption(node.props.children, value);
+  if (typeof node.type !== "string" && node.type !== React.Fragment) {
+    search.opaque = true;
+  }
+  return findSelectOption(
+    node.props.children,
+    value,
+    isItemEqualToValue,
+    search,
+  );
 }
 
 function getOptionText({

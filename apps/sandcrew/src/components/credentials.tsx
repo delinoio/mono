@@ -95,7 +95,11 @@ export function VendorCredentialSection({ scope }: { scope: CredentialScope }) {
 
   return (
     <>
-      <QueryBoundary query={credentials} loading={t("credentials.loading")}>
+      <QueryBoundary
+        query={credentials}
+        loading={t("credentials.loading")}
+        organizationScoped
+      >
         {(list) => (
           <ul
             className="list"

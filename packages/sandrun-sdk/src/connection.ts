@@ -219,6 +219,37 @@ export function guardedFetch(
     if (new URL(url).origin !== origin) {
       throw new TypeError("request to an origin other than the API origin");
     }
-    return fetch(input, init);
+    const signal = init?.signal;
+    if (signal === undefined || signal === null) {
+      return fetch(input, init);
+    }
+    signal.throwIfAborted();
+    // A custom fetch can ignore the signal while it awaits response headers.
+    // Race the opening against the abort so the caller settles at once with
+    // the abort reason, then observe the late settlement: swallow a late
+    // rejection and cancel the body of a late response.
+    // Remove this race only if every supported custom fetch honors its signal.
+    const opening = Promise.resolve().then(() => fetch(input, init));
+    let onAbort!: () => void;
+    const aborted = new Promise<never>((_resolve, reject) => {
+      onAbort = () => reject(signal.reason);
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+    try {
+      return await Promise.race([opening, aborted]);
+    } catch (error) {
+      if (signal.aborted) {
+        opening.then(
+          (response) => {
+            void response.body?.cancel().catch(() => {});
+          },
+          () => {},
+        );
+      }
+      throw error;
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+      aborted.catch(() => {});
+    }
   };
 }
