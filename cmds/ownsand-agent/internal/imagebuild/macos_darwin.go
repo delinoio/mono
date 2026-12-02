@@ -265,6 +265,10 @@ func firstBootMacOS(ctx context.Context, m vzrt.MacOSMachine, logger *slog.Logge
 		return "", fmt.Errorf("imagebuild: create the first-boot VM: %w", err)
 	}
 	exit := vzrt.WatchVMExit(machine.StateChangedNotify())
+	// Release the watcher on every return path. A failed Start can send no
+	// terminal state, and the cleanup below can confirm the stop by polling.
+	// This defer runs after the cleanup defer.
+	defer exit.Release()
 	start := time.Now()
 	if err := machine.Start(); err != nil {
 		return "", fmt.Errorf("imagebuild: start the first boot: %w", err)

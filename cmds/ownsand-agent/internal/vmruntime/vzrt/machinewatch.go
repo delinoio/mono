@@ -45,6 +45,14 @@ func (w *machineWatcher) signalExit() {
 	w.exitOnce.Do(func() { close(w.exited) })
 }
 
+// release ends the notification goroutine and waits for it to return. It does
+// not signal exit, and it is safe to call after the watcher already returned
+// and to call more than once.
+func (w *machineWatcher) release() {
+	w.cancel()
+	<-w.done
+}
+
 // stop releases the watcher only after stopMachine confirms termination.
 func (w *machineWatcher) stop(m stoppableMachine, timeout time.Duration) error {
 	if err := w.stopper.stopMachine(m, w.exited, timeout); err != nil {
@@ -52,7 +60,6 @@ func (w *machineWatcher) stop(m stoppableMachine, timeout time.Duration) error {
 	}
 	// A state read can confirm termination before a notification arrives.
 	w.signalExit()
-	w.cancel()
-	<-w.done
+	w.release()
 	return nil
 }
