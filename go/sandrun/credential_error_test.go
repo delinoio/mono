@@ -8,9 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -31,6 +34,13 @@ func TestTerminalTokenSourceFailure(t *testing.T) {
 	session := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
 	wait := WaitDevSessionParams{OrganizationID: org, DevSessionID: session.GetDevSessionId()}
 	revoked := &revokedTokenError{}
+	// A token file that does not exist is a local filesystem error. It has a
+	// Timeout method that reports false and must stay terminal.
+	_, missingTokenFileErr := os.ReadFile(filepath.Join(t.TempDir(), "missing-token"))
+	var pathErr *fs.PathError
+	if !errors.As(missingTokenFileErr, &pathErr) || !errors.Is(missingTokenFileErr, fs.ErrNotExist) {
+		t.Fatalf("read of a missing file = %v, want *fs.PathError wrapping fs.ErrNotExist", missingTokenFileErr)
+	}
 
 	operations := []struct {
 		name      string
@@ -69,6 +79,8 @@ func TestTerminalTokenSourceFailure(t *testing.T) {
 		{"revoked", fmt.Errorf("refresh: %w", revoked), revoked},
 		{"empty", nil, nil},
 		{"provider EOF", fmt.Errorf("read credential: %w", io.EOF), io.EOF},
+		{"missing token file", missingTokenFileErr, fs.ErrNotExist},
+		{"wrapped missing token file", fmt.Errorf("read credential: %w", missingTokenFileErr), fs.ErrNotExist},
 	} {
 		for _, op := range operations {
 			t.Run(source.name+"/"+op.name, func(t *testing.T) {
@@ -253,6 +265,34 @@ func TestWaitAndWatchRecoverAfterTokenSourceInterruption(t *testing.T) {
 			})
 			if err != stop || calls != 2 || gaps != 1 {
 				t.Fatalf("watch: error = %v, token calls = %d, gaps = %d", err, calls, gaps)
+			}
+		})
+	}
+}
+
+type timeoutStubError struct{ timeout bool }
+
+func (e timeoutStubError) Error() string { return "stub timeout" }
+func (e timeoutStubError) Timeout() bool { return e.timeout }
+
+func TestTokenSourceFailureClassification(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		err       error
+		transient bool
+	}{
+		{"canceled", fmt.Errorf("x: %w", context.Canceled), true},
+		{"deadline", fmt.Errorf("x: %w", context.DeadlineExceeded), true},
+		{"net.OpError", &net.OpError{Op: "read", Net: "tcp", Err: errors.New("reset")}, true},
+		{"custom timeout", timeoutStubError{timeout: true}, true},
+		{"path error with timeout", &fs.PathError{Op: "read", Path: "token", Err: timeoutStubError{timeout: true}}, true},
+		{"custom non-timeout", timeoutStubError{}, false},
+		{"path error not exist", &fs.PathError{Op: "open", Path: "token", Err: fs.ErrNotExist}, false},
+		{"plain", errors.New("revoked"), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := isTransientTokenError(test.err); got != test.transient {
+				t.Fatalf("isTransientTokenError = %v, want %v", got, test.transient)
 			}
 		})
 	}
