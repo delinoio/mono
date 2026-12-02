@@ -97,6 +97,24 @@ function checkLocaleBundles(bundles: LocaleBundles) {
   }
 }
 
+// The hero of every translated home page keeps the sibling site URL
+// unprefixed in its frontmatter. The Markdown output and the aggregate bundle
+// of that language must link to the same-language sibling home page, and
+// English must keep the unprefixed root.
+const homeSiblingLinks = [
+  { bundleDir: "", link: "](https://docs.delino.io)" },
+  { bundleDir: "ko/", link: "](https://docs.delino.io/ko/)" },
+];
+
+async function checkHomeSiblingLinks(outDir: string) {
+  for (const { bundleDir, link } of homeSiblingLinks) {
+    for (const file of [`${bundleDir}index.md`, `${bundleDir}llms-full.txt`]) {
+      const text = await readFile(join(outDir, file), "utf8");
+      assert.ok(text.includes(link), `${file} must contain ${link}`);
+    }
+  }
+}
+
 async function checkMarkdownDiscovery(outDir: string) {
   const notFoundHtml = await readFile(join(outDir, "404.html"), "utf8");
 
@@ -228,6 +246,7 @@ describe("production Markdown discovery", () => {
         },
       );
       await checkMarkdownDiscovery(outDir);
+      await checkHomeSiblingLinks(outDir);
     } finally {
       await rm(outDir, { recursive: true, force: true });
     }
