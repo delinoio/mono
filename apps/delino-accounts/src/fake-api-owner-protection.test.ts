@@ -193,4 +193,65 @@ describe("fake owner protection", () => {
 
     expect(error.code).toBe(Code.NotFound);
   });
+
+  test.each([
+    ["OWNER", BillingAccountRole.OWNER],
+    ["UNSPECIFIED", BillingAccountRole.UNSPECIFIED],
+    ["an unsupported value", 99 as BillingAccountRole],
+  ])(
+    "rejects granting %s through updateMemberRole and keeps every role",
+    async (_name, role) => {
+      const { client, listMemberRoles } = setup(OWNER);
+      const before = await listMemberRoles();
+
+      const error = await rejection(
+        client.updateMemberRole({
+          billingAccountId: ACCOUNT_ID,
+          userId: VIEWER,
+          role,
+        }),
+      );
+
+      expect(error.code).toBe(Code.InvalidArgument);
+      expect(error.rawMessage).toBe("role must be ADMIN or VIEWER");
+      expect(await listMemberRoles()).toEqual(before);
+    },
+  );
+
+  test.each([
+    ["OWNER", BillingAccountRole.OWNER],
+    ["UNSPECIFIED", BillingAccountRole.UNSPECIFIED],
+    ["an unsupported value", 99 as BillingAccountRole],
+  ])(
+    "rejects an invitation granting %s and creates no invitation",
+    async (_name, role) => {
+      const { api, client } = setup(OWNER);
+      const before = api.accounts.get(ACCOUNT_ID)!.invitations.length;
+
+      const error = await rejection(
+        client.createInvitation({
+          billingAccountId: ACCOUNT_ID,
+          email: "new-owner@example.com",
+          role,
+        }),
+      );
+
+      expect(error.code).toBe(Code.InvalidArgument);
+      expect(error.rawMessage).toBe("role must be ADMIN or VIEWER");
+      expect(api.accounts.get(ACCOUNT_ID)!.invitations.length).toBe(before);
+    },
+  );
+
+  test("still grants ADMIN and VIEWER through invitations", async () => {
+    const { client } = setup(OWNER);
+
+    for (const role of [BillingAccountRole.ADMIN, BillingAccountRole.VIEWER]) {
+      const { invitation } = await client.createInvitation({
+        billingAccountId: ACCOUNT_ID,
+        email: "invitee@example.com",
+        role,
+      });
+      expect(invitation?.role).toBe(role);
+    }
+  });
 });

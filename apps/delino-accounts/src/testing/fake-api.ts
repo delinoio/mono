@@ -302,6 +302,21 @@ const PAYMENT_ROLES = new Set([
   BillingAccountRole.ADMIN,
 ]);
 
+/**
+ * Rejects every role an invitation or a role change may not grant. Like the
+ * production service, only ADMIN and VIEWER are grantable; ownership moves
+ * through transferOwnership.
+ */
+function grantableRole(role: BillingAccountRole): BillingAccountRole {
+  if (role !== BillingAccountRole.ADMIN && role !== BillingAccountRole.VIEWER) {
+    throw new ConnectError(
+      "role must be ADMIN or VIEWER",
+      Code.InvalidArgument,
+    );
+  }
+  return role;
+}
+
 /** Assigns seeded usage to the given UTC month or the current month of each request. */
 export function createFakeApi({
   subscriptionResponse,
@@ -527,7 +542,8 @@ export function createFakeApi({
         record("CreateInvitation", req);
         await awaitDeferredCall(api, "CreateInvitation");
         const { account } = load(req.billingAccountId, PAYMENT_ROLES);
-        const invitation = createInvitationRow(account.id, req.email, req.role);
+        const role = grantableRole(req.role);
+        const invitation = createInvitationRow(account.id, req.email, role);
         account.invitations.unshift(invitation);
         return { invitation };
       },
@@ -636,6 +652,7 @@ export function createFakeApi({
         record("UpdateMemberRole", req);
         await awaitDeferredCall(api, "UpdateMemberRole");
         const { account } = load(req.billingAccountId, PAYMENT_ROLES);
+        const role = grantableRole(req.role);
         const target = account.members.find((m) => m.userId === req.userId);
         if (target === undefined) {
           throw new ConnectError("member not found", Code.NotFound);
@@ -648,7 +665,7 @@ export function createFakeApi({
             Code.FailedPrecondition,
           );
         }
-        target.role = req.role;
+        target.role = role;
         return { member: target };
       },
       removeMember(req) {
