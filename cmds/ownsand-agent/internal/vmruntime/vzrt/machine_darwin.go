@@ -75,23 +75,45 @@ func DialGuest(ctx context.Context, machine *vz.VirtualMachine, port uint32, exi
 	if len(devices) == 0 {
 		return nil, errors.New("vzrt: the VM has no socket device")
 	}
+	return dialGuestWith(ctx, func(port uint32) (net.Conn, error) {
+		return devices[0].Connect(port)
+	}, port, exited, dialTimeout)
+}
+
+// dialGuestWith runs connect for port and waits for it. Tests replace connect
+// and timeout; DialGuest passes the virtio socket device and dialTimeout.
+// It never starts connect for a context that has already ended, and it closes
+// a connection that completes after ctx ended or after the dial gave up.
+func dialGuestWith(ctx context.Context, connect func(port uint32) (net.Conn, error), port uint32, exited <-chan struct{}, timeout time.Duration) (net.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	type result struct {
 		conn net.Conn
 		err  error
 	}
 	ch := make(chan result, 1)
 	go func() {
-		c, err := devices[0].Connect(port)
+		c, err := connect(port)
 		if err != nil {
 			ch <- result{nil, err}
 			return
 		}
 		ch <- result{c, nil}
 	}()
-	timer := time.NewTimer(dialTimeout)
+	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
 	case res := <-ch:
+		// select picks randomly among ready cases, so a result can win
+		// over an ended ctx. Honor the cancellation and release the
+		// connection instead of returning it to a caller that gave up.
+		if res.conn != nil {
+			if err := ctx.Err(); err != nil {
+				res.conn.Close()
+				return nil, err
+			}
+		}
 		return res.conn, res.err
 	case <-ctx.Done():
 	case <-timer.C:
