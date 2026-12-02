@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { EmptySchema } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
+import { runInNewContext } from "node:vm";
 import { expect, test } from "@rstest/core";
 import { connectCodeOf, redactError } from "./errors.ts";
 
@@ -214,4 +215,42 @@ test("keeps the aggregate and readable siblings when one entry cannot be inspect
   expect(JSON.stringify([copy.message, copy.errors.map(String)])).not.toContain(
     token,
   );
+});
+
+test("reads the Connect code through errors from another realm", () => {
+  const connect = new ConnectError("busy", Code.Unavailable);
+  const foreign = runInNewContext("new Error('wrapper')") as Error;
+  expect(foreign instanceof Error).toBe(false);
+  foreign.cause = connect;
+  const outer = new Error("outer", { cause: foreign });
+
+  expect(connectCodeOf(foreign)).toBe(Code.Unavailable);
+  expect(connectCodeOf(outer)).toBe(Code.Unavailable);
+});
+
+test("keeps ordinary objects with a cause outside the Connect code lookup", () => {
+  const connect = new ConnectError("busy", Code.Unavailable);
+
+  expect(connectCodeOf({ cause: connect })).toBeUndefined();
+  expect(
+    connectCodeOf({ [Symbol.toStringTag]: "Error", cause: connect }),
+  ).toBeUndefined();
+});
+
+test("bounds foreign error cause chains and survives a throwing cause", () => {
+  let chain: unknown = new ConnectError("deep", Code.Aborted);
+  for (let i = 0; i < 20; i++) {
+    const link = runInNewContext("new Error('link')") as Error;
+    link.cause = chain;
+    chain = link;
+  }
+  expect(connectCodeOf(chain)).toBeUndefined();
+
+  const hostile = runInNewContext("new Error('hostile')") as Error;
+  Object.defineProperty(hostile, "cause", {
+    get() {
+      throw new Error("no cause");
+    },
+  });
+  expect(connectCodeOf(hostile)).toBeUndefined();
 });

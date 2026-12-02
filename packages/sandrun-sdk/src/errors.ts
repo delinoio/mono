@@ -36,10 +36,22 @@ export function connectCodeOf(error: unknown): Code | undefined {
     if (current instanceof ConnectError) {
       return current.code;
     }
-    if (!(current instanceof Error) || current.cause === undefined) {
+    // Errors from another JavaScript realm fail `instanceof Error`; the
+    // built-in tag check accepts them without accepting ordinary objects.
+    if (!(current instanceof Error) && !isForeignError(current)) {
       return undefined;
     }
-    current = current.cause;
+    let next: unknown;
+    try {
+      next = current.cause;
+    } catch {
+      // A throwing `cause` getter ends the lookup.
+      return undefined;
+    }
+    if (next === undefined) {
+      return undefined;
+    }
+    current = next;
   }
   return undefined;
 }
