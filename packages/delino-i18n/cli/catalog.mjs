@@ -148,6 +148,10 @@ export function scanInlineLinkDestination(text, offset) {
 // column 0 to 3. An angle-enclosed destination ends at its closing `>` and may
 // contain spaces; an unterminated one falls back to the first word. The
 // optional title stays outside the destination span.
+function referenceLabel(label) {
+  return label.trim().replace(/\s+/gu, " ").toLowerCase();
+}
+
 function scanReferenceDefinitions(text) {
   const definitions = [];
   let covered = 0;
@@ -172,6 +176,7 @@ function scanReferenceDefinitions(text) {
     }
     covered = end;
     definitions.push({
+      label: referenceLabel(match[1]),
       start: match.index,
       end,
       destinationStart,
@@ -194,6 +199,11 @@ function markdownLinkNodes(text) {
     end: destinationEnd,
     destination: text.slice(destinationStart, destinationEnd),
   }));
+  // The first definition of a label wins, as in CommonMark.
+  const labels = new Map();
+  for (const { label, destinationStart, destinationEnd } of definitions)
+    if (!labels.has(label))
+      labels.set(label, text.slice(destinationStart, destinationEnd));
   const tokens = /\\[!-\/:-@[-`{-~]|<https?:\/\/[^>]+>|!?\[|\]/gu;
   const openers = [];
   let next = 0;
@@ -207,7 +217,7 @@ function markdownLinkNodes(text) {
     }
     const [token] = match;
     if (token === "[" || token === "![") {
-      openers.push(token);
+      openers.push({ token, start: match.index, end: tokens.lastIndex });
     } else if (token.startsWith("<")) {
       nodes.push({
         type: "autolink",
@@ -216,17 +226,42 @@ function markdownLinkNodes(text) {
         destination: token,
       });
     } else if (token === "]" && openers.length) {
-      const kind = openers.pop() === "[" ? "link" : "image";
-      if (text[tokens.lastIndex] !== "(") continue;
-      const link = scanInlineLinkDestination(text, tokens.lastIndex + 1);
-      if (!link) continue;
-      tokens.lastIndex = link.close + 1;
+      const opener = openers.pop();
+      const kind = opener.token === "[" ? "link" : "image";
+      const link =
+        text[tokens.lastIndex] === "(" &&
+        scanInlineLinkDestination(text, tokens.lastIndex + 1);
+      if (link) {
+        tokens.lastIndex = link.close + 1;
+        nodes.push({
+          type: "inline",
+          kind,
+          start: link.start,
+          end: link.end,
+          destination: text.slice(link.start, link.end),
+        });
+        continue;
+      }
+      // Full, collapsed and shortcut references resolve through a definition.
+      const own = referenceLabel(text.slice(opener.end, match.index));
+      const written = /\[((?:\\[\s\S]|[^\[\]\\])*)\]/uy;
+      written.lastIndex = tokens.lastIndex;
+      const named = written.exec(text);
+      let identifier = own;
+      if (named) {
+        // A second label that names no definition is plain text, and the
+        // first label is then not a shortcut reference either.
+        identifier = referenceLabel(named[1]) || own;
+        if (!labels.has(identifier)) continue;
+        tokens.lastIndex = written.lastIndex;
+      }
+      if (!labels.has(identifier)) continue;
       nodes.push({
-        type: "inline",
+        type: "reference",
         kind,
-        start: link.start,
-        end: link.end,
-        destination: text.slice(link.start, link.end),
+        start: opener.start,
+        end: opener.start,
+        destination: labels.get(identifier),
       });
     }
   }
@@ -235,7 +270,9 @@ function markdownLinkNodes(text) {
 
 // Spans of link destinations and autolinks. Titles and labels stay prose.
 function markdownLinkRanges(text) {
-  return markdownLinkNodes(text).map(({ start, end }) => ({ start, end }));
+  return markdownLinkNodes(text)
+    .filter(({ type }) => type !== "reference")
+    .map(({ start, end }) => ({ start, end }));
 }
 
 function* inlineDocumentLinks(text) {
@@ -248,11 +285,21 @@ function* inlineDocumentLinks(text) {
 }
 
 // The kind keeps a link from turning into an image, and the opener check
-// keeps a translation from dropping the opening bracket of a link.
+// keeps a translation from dropping the opening bracket of a link. Inline
+// links, definitions and autolinks compare as a set, so a translation can
+// reorder them. A reference use compares in document order and by the
+// destination that its label resolves to; the label text itself can change.
 function protectedMarkdownLinks(text) {
-  return markdownLinkNodes(text)
-    .map(({ type, kind, destination }) => `${kind ?? type}:${destination}`)
-    .sort();
+  const nodes = markdownLinkNodes(text);
+  const entry = ({ type, kind, destination }) =>
+    `${kind ?? type}:${destination}`;
+  return {
+    links: nodes
+      .filter(({ type }) => type !== "reference")
+      .map(entry)
+      .sort(),
+    references: nodes.filter(({ type }) => type === "reference").map(entry),
+  };
 }
 
 function bareUrls(text) {
