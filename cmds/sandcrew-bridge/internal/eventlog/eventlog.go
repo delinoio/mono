@@ -293,8 +293,11 @@ func (l *Log) Close() error {
 	return l.file.Close()
 }
 
+// syncLocked flushes lines that were written before. It also runs after a
+// failed append: failed only stops new appends, and the earlier lines still
+// need a best-effort flush.
 func (l *Log) syncLocked() {
-	if !l.dirty || l.failed {
+	if !l.dirty {
 		return
 	}
 	if err := l.file.Sync(); err != nil {
