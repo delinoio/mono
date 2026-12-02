@@ -442,6 +442,13 @@ func (o *execOp) receive(ctx context.Context, retryDeadline time.Time) (a execAt
 		}
 	}
 	a.err = stream.Err()
+	if a.err != nil && retryTimer != nil && !a.progressed && !time.Now().Before(retryDeadline) {
+		// A status can finish after the recovery deadline without the timer
+		// canceling the read. Treat it as expiry so run() keeps the last timely
+		// retryable error instead of accepting the late status.
+		a.expired = true
+		return a
+	}
 	a.healthyIdle = !idleSince.IsZero() && time.Since(idleSince) >= o.c.timing.retryBudget
 	return a
 }
