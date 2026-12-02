@@ -192,7 +192,7 @@ test("keeps readable entries when one aggregate slot throws", () => {
   expect(redact(aggregate).errors).toEqual(["readable: [redacted]"]);
 });
 
-test("keeps the aggregate and readable siblings when one entry cannot be inspected", () => {
+test("keeps the aggregate and every entry when one entry has an unreadable cause", () => {
   const unreadable = new Error("unreadable");
   Object.defineProperty(unreadable, "cause", {
     get() {
@@ -208,8 +208,10 @@ test("keeps the aggregate and readable siblings when one entry cannot be inspect
   const copy = redact(aggregate);
 
   expect(copy).toBeInstanceOf(AggregateError);
-  expect(copy.errors).toHaveLength(1);
-  expect((copy.errors[0] as Error).message).toBe("sibling: [redacted]");
+  expect(copy.errors).toHaveLength(2);
+  expect((copy.errors[0] as Error).message).toBe("unreadable");
+  expect((copy.errors[0] as Error).cause).toBeUndefined();
+  expect((copy.errors[1] as Error).message).toBe("sibling: [redacted]");
   expect(copy.cause).toBeInstanceOf(ConnectError);
   expect(connectCodeOf(copy.cause)).toBe(Code.Unavailable);
   expect(JSON.stringify([copy.message, copy.errors.map(String)])).not.toContain(
@@ -253,4 +255,59 @@ test("bounds foreign error cause chains and survives a throwing cause", () => {
     },
   });
   expect(connectCodeOf(hostile)).toBeUndefined();
+});
+
+test("keeps a Connect error and its sanitized message when its cause cannot be read", () => {
+  const error = new ConnectError(`denied: ${token}`, Code.PermissionDenied);
+  Object.defineProperty(error, "cause", {
+    get() {
+      throw new Error(`getter failure: ${token}`);
+    },
+  });
+
+  const copy = redactError(error, [token]) as ConnectError;
+
+  expect(copy).toBeInstanceOf(ConnectError);
+  expect(copy.code).toBe(Code.PermissionDenied);
+  expect(copy.rawMessage).toBe("denied: [redacted]");
+  expect(copy.cause).toBeUndefined();
+});
+
+test("keeps a plain error and copies it without an unreadable cause", () => {
+  const error = new Error("plain failure");
+  Object.defineProperty(error, "cause", {
+    get() {
+      throw new Error(token);
+    },
+  });
+
+  const copy = redactError(error, [token]) as Error;
+
+  expect(copy).toBeInstanceOf(Error);
+  expect(copy.message).toBe("plain failure");
+  expect(copy.cause).toBeUndefined();
+});
+
+test("still redacts readable nested causes and cycles next to an unreadable one", () => {
+  const unreadable = new Error("unreadable");
+  Object.defineProperty(unreadable, "cause", {
+    get() {
+      throw new Error(token);
+    },
+  });
+  const cyclic = new Error(`cycle: ${token}`);
+  Object.defineProperty(cyclic, "cause", { value: cyclic });
+  const outer = new AggregateError([unreadable, cyclic], `outer: ${token}`, {
+    cause: new Error(`inner: ${token}`),
+  });
+
+  const copy = redact(outer);
+
+  expect((copy.cause as Error).message).toBe("inner: [redacted]");
+  expect(copy.errors).toHaveLength(2);
+  expect((copy.errors[1] as Error).message).toBe("cycle: [redacted]");
+  expect((copy.errors[1] as Error).cause).toBeUndefined();
+  expect(JSON.stringify([copy.message, copy.errors.map(String)])).not.toContain(
+    token,
+  );
 });
