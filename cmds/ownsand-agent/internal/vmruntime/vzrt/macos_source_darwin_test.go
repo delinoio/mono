@@ -117,40 +117,42 @@ func TestMacOSImageProbeReadsStableGeneration(t *testing.T) {
 		incomplete  = "the macOS base image is incomplete; build it again"
 		noModel     = "the macOS base image has no hardware model; build it again"
 		unsupported = "this Mac does not support the hardware model of the macOS base image"
-		canceled    = "the macOS base image check was canceled"
 	)
 	tests := []struct {
 		name  string
 		setup func(t *testing.T, base string)
 		ctx   func(t *testing.T) context.Context
 		want  string
+		// state is the expected probe state; the zero value is ProbePresent,
+		// so every case names it.
+		state images.ProbeState
 	}{
-		{name: "missing", setup: func(*testing.T, string) {}, want: notBuilt},
+		{name: "missing", setup: func(*testing.T, string) {}, want: notBuilt, state: images.ProbeAbsent},
 		{name: "installed generation", setup: func(t *testing.T, base string) {
 			writeMacOSGeneration(t, base, "A", 1, 2048, 1)
-		}, want: unsupported},
+		}, want: unsupported, state: images.ProbeAbsent},
 		{name: "interrupted install restores the backup", setup: func(t *testing.T, base string) {
 			writeMacOSGeneration(t, images.OldDir(base), "A", 1, 2048, 1)
-		}, want: unsupported},
+		}, want: unsupported, state: images.ProbeAbsent},
 		{name: "incomplete storage", setup: func(t *testing.T, base string) {
 			writeMacOSGeneration(t, base, "A", 1, 2048, 1)
 			if err := os.Remove(filepath.Join(base, images.MacOSAuxStorage)); err != nil {
 				t.Fatal(err)
 			}
-		}, want: incomplete},
+		}, want: incomplete, state: images.ProbeAbsent},
 		{name: "missing hardware model", setup: func(t *testing.T, base string) {
 			writeMacOSGeneration(t, base, "A", 1, 2048, 1)
 			if err := os.Remove(filepath.Join(base, images.MacOSHardwareModel)); err != nil {
 				t.Fatal(err)
 			}
-		}, want: noModel},
+		}, want: noModel, state: images.ProbeAbsent},
 		{name: "canceled", setup: func(t *testing.T, base string) {
 			writeMacOSGeneration(t, base, "A", 1, 2048, 1)
 		}, ctx: func(t *testing.T) context.Context {
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 			return ctx
-		}, want: canceled},
+		}, want: "the macOS base image was not sampled", state: images.ProbeDeferred},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -160,9 +162,9 @@ func TestMacOSImageProbeReadsStableGeneration(t *testing.T) {
 			if tc.ctx != nil {
 				ctx = tc.ctx(t)
 			}
-			model, detail := newMacOSProbeRuntime(t, base).macOSImage(ctx)
-			if detail != tc.want || model != nil {
-				t.Fatalf("macOSImage = %q, %q, want no model and %q", model, detail, tc.want)
+			got := newMacOSProbeRuntime(t, base).macOSImage(ctx)
+			if got.state != tc.state || got.model != nil || !strings.HasPrefix(got.detail, tc.want) {
+				t.Fatalf("macOSImage = %+v, want state %v, no model and detail %q", got, tc.state, tc.want)
 			}
 		})
 	}

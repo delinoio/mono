@@ -283,3 +283,107 @@ func TestMacOSDiskPreparationUsesOnlySnapshotInputs(t *testing.T) {
 	}
 	checkMacOSGeneration(t, spec, model, "A")
 }
+
+func supportAnyMacOSModel([]byte) bool { return true }
+
+func TestProbeMacOSImageReportsInstalledGenerationAndModel(t *testing.T) {
+	t.Parallel()
+	base := filepath.Join(t.TempDir(), images.MacOSDir)
+	writeMacOSGeneration(t, base, "A", 1, 2048, 1)
+	got := probeMacOSImage(t.Context(), base, supportAnyMacOSModel)
+	if got.state != images.ProbePresent || string(got.model) != "A" {
+		t.Fatalf("probe = %+v, want present with model A", got)
+	}
+	writeMacOSGeneration(t, images.BuildDir(base), "B", 1, 2048, 1)
+	if err := images.Install(t.Context(), base, ownsandv1.GuestOs_GUEST_OS_MACOS); err != nil {
+		t.Fatal(err)
+	}
+	got = probeMacOSImage(t.Context(), base, supportAnyMacOSModel)
+	if got.state != images.ProbePresent || string(got.model) != "B" {
+		t.Fatalf("probe after the replacement = %+v, want present with model B", got)
+	}
+}
+
+func TestProbeMacOSImageDefersWhileRecoveryIsBlocked(t *testing.T) {
+	t.Parallel()
+	base := filepath.Join(t.TempDir(), images.MacOSDir)
+	// An install that ended between its renames: only the backup is complete.
+	writeMacOSGeneration(t, images.OldDir(base), "A", 1, 2048, 1)
+	build, err := images.TryLock(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := probeMacOSImage(t.Context(), base, supportAnyMacOSModel)
+	if got.state != images.ProbeDeferred || !errors.Is(got.cause, images.ErrLocked) || got.model != nil {
+		t.Fatalf("probe while a builder holds the build lock = %+v, want deferred with ErrLocked and no model", got)
+	}
+	if !strings.Contains(got.detail, "not sampled") {
+		t.Errorf("detail = %q, want the not-sampled text", got.detail)
+	}
+	if err := build.Release(); err != nil {
+		t.Fatal(err)
+	}
+	got = probeMacOSImage(t.Context(), base, supportAnyMacOSModel)
+	if got.state != images.ProbePresent || string(got.model) != "A" {
+		t.Fatalf("probe after the lock is released = %+v, want the restored backup", got)
+	}
+}
+
+func TestProbeMacOSImageReportsConfirmedFailures(t *testing.T) {
+	t.Parallel()
+	const (
+		incomplete  = "the macOS base image is incomplete; build it again"
+		noModel     = "the macOS base image has no hardware model; build it again"
+		unsupported = "this Mac does not support the hardware model of the macOS base image"
+	)
+	tests := []struct {
+		name      string
+		setup     func(t *testing.T, base string)
+		supported func([]byte) bool
+		want      string
+	}{
+		{name: "missing", setup: func(*testing.T, string) {}, want: macOSNotBuiltDetail},
+		{name: "incomplete storage", setup: func(t *testing.T, base string) {
+			writeMacOSGeneration(t, base, "A", 1, 2048, 1)
+			if err := os.Remove(filepath.Join(base, images.MacOSAuxStorage)); err != nil {
+				t.Fatal(err)
+			}
+		}, want: incomplete},
+		{name: "missing hardware model", setup: func(t *testing.T, base string) {
+			writeMacOSGeneration(t, base, "A", 1, 2048, 1)
+			if err := os.Remove(filepath.Join(base, images.MacOSHardwareModel)); err != nil {
+				t.Fatal(err)
+			}
+		}, want: noModel},
+		{name: "unsupported hardware model", setup: func(t *testing.T, base string) {
+			writeMacOSGeneration(t, base, "A", 1, 2048, 1)
+		}, supported: func([]byte) bool { return false }, want: unsupported},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			base := filepath.Join(t.TempDir(), images.MacOSDir)
+			tc.setup(t, base)
+			supported := supportAnyMacOSModel
+			if tc.supported != nil {
+				supported = tc.supported
+			}
+			got := probeMacOSImage(t.Context(), base, supported)
+			if got.state != images.ProbeAbsent || got.model != nil || got.detail != tc.want {
+				t.Fatalf("probe = %+v, want absent with %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestProbeMacOSImageCancellationNeverReportsMissingImage(t *testing.T) {
+	t.Parallel()
+	base := filepath.Join(t.TempDir(), images.MacOSDir)
+	writeMacOSGeneration(t, base, "A", 1, 2048, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	got := probeMacOSImage(ctx, base, supportAnyMacOSModel)
+	if got.state != images.ProbeDeferred || !errors.Is(got.cause, context.Canceled) {
+		t.Fatalf("probe with a canceled context = %+v, want deferred with context.Canceled", got)
+	}
+}

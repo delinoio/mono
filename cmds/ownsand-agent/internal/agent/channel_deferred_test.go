@@ -245,3 +245,231 @@ func TestInitialDeferredProbeStopsOnCancellationWithoutReport(t *testing.T) {
 		t.Errorf("the agent published %d envelopes while the probe stayed deferred", n)
 	}
 }
+
+const macOSImageCheckID = "macos-base-image"
+
+// macOSCapabilities builds a runtime sample like the Virtualization.framework
+// runtime does: a present image lists BASE_IMAGE_MACOS, its hardware model and
+// a passing check, an absent one none of them, and a deferred one only a
+// placeholder check and the Deferred entry.
+func macOSCapabilities(state string, model string) vmruntime.Capabilities {
+	caps := vmruntime.Capabilities{
+		GuestOSes:            []ownsandv1.GuestOs{ownsandv1.GuestOs_GUEST_OS_LINUX, ownsandv1.GuestOs_GUEST_OS_MACOS},
+		MacOSGuestsSupported: true,
+		BaseImages:           []ownsandv1.BaseImage{ownsandv1.BaseImage_BASE_IMAGE_LINUX},
+		Checks:               []*ownsandv1.HypervisorCheck{{CheckId: "virtualization-framework", Passed: true}},
+	}
+	switch state {
+	case "present":
+		caps.BaseImages = append(caps.BaseImages, ownsandv1.BaseImage_BASE_IMAGE_MACOS)
+		caps.MacOSHardwareModels = [][]byte{[]byte(model)}
+		caps.Checks = append(caps.Checks, &ownsandv1.HypervisorCheck{CheckId: macOSImageCheckID, Passed: true, Detail: model})
+	case "absent":
+		caps.Checks = append(caps.Checks, &ownsandv1.HypervisorCheck{CheckId: macOSImageCheckID, Passed: false, Detail: "not built"})
+	case "deferred":
+		caps.Checks = append(caps.Checks, &ownsandv1.HypervisorCheck{CheckId: macOSImageCheckID, Passed: false, Detail: "deferred placeholder"})
+		caps.Deferred = []vmruntime.DeferredBaseImage{{
+			BaseImage: ownsandv1.BaseImage_BASE_IMAGE_MACOS, CheckID: macOSImageCheckID, Cause: errors.New("locked"),
+		}}
+	}
+	return caps
+}
+
+func TestRetainDeferredKeepsLastMacOSAnswerAndModel(t *testing.T) {
+	t.Parallel()
+	last := &ownsandv1.DeviceCapabilities{
+		BuiltBaseImages:     []ownsandv1.BaseImage{ownsandv1.BaseImage_BASE_IMAGE_LINUX, ownsandv1.BaseImage_BASE_IMAGE_MACOS},
+		MacosHardwareModels: [][]byte{[]byte("image-model"), []byte("snapshot-model")},
+		HypervisorChecks: []*ownsandv1.HypervisorCheck{
+			{CheckId: "virtualization-framework", Passed: true},
+			{CheckId: macOSImageCheckID, Passed: true, Detail: "generation-1"},
+		},
+	}
+	sample := macOSCapabilities("deferred", "")
+	// The current sample holds the model of a local snapshot only.
+	current := &ownsandv1.DeviceCapabilities{
+		BuiltBaseImages:     sample.BaseImages,
+		MacosHardwareModels: [][]byte{[]byte("snapshot-model")},
+		HypervisorChecks:    sample.Checks,
+	}
+	retainDeferred(current, last, sample.Deferred)
+	if !slices.Contains(current.GetBuiltBaseImages(), ownsandv1.BaseImage_BASE_IMAGE_MACOS) {
+		t.Errorf("deferred probe dropped BASE_IMAGE_MACOS: %v", current.GetBuiltBaseImages())
+	}
+	if got := current.GetMacosHardwareModels(); len(got) != 2 || string(got[0]) != "snapshot-model" || string(got[1]) != "image-model" {
+		t.Errorf("deferred probe changed the hardware models: %q", got)
+	}
+	if got := current.GetHypervisorChecks()[1]; got.GetDetail() != "generation-1" || !got.GetPassed() {
+		t.Errorf("deferred probe replaced the last macOS check: %v", got)
+	}
+
+	// A last report without the image adds neither the image nor a model.
+	lastWithout := &ownsandv1.DeviceCapabilities{
+		MacosHardwareModels: [][]byte{[]byte("snapshot-model"), []byte("deleted-snapshot-model")},
+		HypervisorChecks:    []*ownsandv1.HypervisorCheck{{CheckId: macOSImageCheckID, Detail: "not built"}},
+	}
+	current = &ownsandv1.DeviceCapabilities{
+		BuiltBaseImages:     []ownsandv1.BaseImage{ownsandv1.BaseImage_BASE_IMAGE_LINUX},
+		MacosHardwareModels: [][]byte{[]byte("snapshot-model")},
+		HypervisorChecks:    sample.Checks,
+	}
+	retainDeferred(current, lastWithout, sample.Deferred)
+	if slices.Contains(current.GetBuiltBaseImages(), ownsandv1.BaseImage_BASE_IMAGE_MACOS) || len(current.GetMacosHardwareModels()) != 1 {
+		t.Errorf("deferred probe added the image or a model: %v, %q", current.GetBuiltBaseImages(), current.GetMacosHardwareModels())
+	}
+}
+
+// TestHeartbeatRetainsMacOSImageWhileProbeDefers checks that a due probe during
+// a complete-to-complete replacement keeps BASE_IMAGE_MACOS and the model of
+// the image in the last published report and in every report that another
+// change makes due, that heartbeats continue, and that the next probe after
+// the release reports the replacement generation.
+func TestHeartbeatRetainsMacOSImageWhileProbeDefers(t *testing.T) {
+	t.Parallel()
+	var free atomic.Int64
+	free.Store(10 << 30)
+	var published atomic.Pointer[vmruntime.Capabilities]
+	present := macOSCapabilities("present", "model-1")
+	published.Store(&present)
+	cp := testcp.New(t)
+	st, id := enrollDevice(t, cp)
+	a := newAgent(t, cp, st, id, func(opts *Options) {
+		opts.FreeDisk = func() (int64, error) { return free.Load(), nil }
+		opts.Runtime = capabilityRuntime{Runtime: opts.Runtime, probe: func(context.Context) vmruntime.Capabilities {
+			return *published.Load()
+		}}
+	})
+	t.Cleanup(a.shutdown)
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		c := &conn{queue: make(chan *ownsandv1.AgentEnvelope, sendQueue), done: make(chan struct{}), acked: time.Now()}
+		a.conn = c
+		initial, deferred := a.sampleCapabilities(ctx)
+		if len(deferred) != 0 || !slices.Contains(initial.GetCapabilities().GetBuiltBaseImages(), ownsandv1.BaseImage_BASE_IMAGE_MACOS) {
+			t.Fatalf("initial sample = %v, deferred %v", initial, deferred)
+		}
+		a.setCapabilities(ctx, c, initial.GetCapabilities())
+		go a.heartbeats(ctx, c, cancel, time.Now(), initial)
+
+		publish := func(caps vmruntime.Capabilities) { published.Store(&caps) }
+		tick := func(seq uint64) *ownsandv1.CapabilityReport {
+			t.Helper()
+			time.Sleep(a.opts.HeartbeatInterval)
+			synctest.Wait()
+			select {
+			case e := <-c.queue:
+				if e.GetHeartbeat().GetSequence() != seq {
+					t.Fatalf("heartbeat sequence = %d, want %d", e.GetHeartbeat().GetSequence(), seq)
+				}
+			default:
+				t.Fatalf("missing heartbeat %d", seq)
+			}
+			select {
+			case e := <-c.queue:
+				return e.GetCapabilityReport()
+			default:
+				return nil
+			}
+		}
+		models := func(report *ownsandv1.CapabilityReport) []string {
+			var out []string
+			for _, m := range report.GetCapabilities().GetMacosHardwareModels() {
+				out = append(out, string(m))
+			}
+			return out
+		}
+		macOSCheck := func(report *ownsandv1.CapabilityReport) *ownsandv1.HypervisorCheck {
+			for _, check := range report.GetCapabilities().GetHypervisorChecks() {
+				if check.GetCheckId() == macOSImageCheckID {
+					return check
+				}
+			}
+			return nil
+		}
+
+		// The install holds exclusive access between its renames: nothing is
+		// reported while the probe only defers, and every heartbeat is sent.
+		publish(macOSCapabilities("deferred", ""))
+		for seq := uint64(1); seq <= 2; seq++ {
+			if report := tick(seq); report != nil {
+				t.Fatalf("heartbeat %d: a deferred probe sent a capability report: %v", seq, report)
+			}
+		}
+		if !slices.Contains(a.status.BaseImages, ownsandv1.BaseImage_BASE_IMAGE_MACOS.String()) {
+			t.Errorf("local status lost BASE_IMAGE_MACOS during deferral: %v", a.status.BaseImages)
+		}
+
+		// Another change makes a report due while the probe still defers: the
+		// report keeps the image, its model and its check.
+		free.Store(5 << 30)
+		report := tick(3)
+		if report == nil {
+			t.Fatal("a free-disk change during deferral sent no report")
+		}
+		if !slices.Contains(report.GetCapabilities().GetBuiltBaseImages(), ownsandv1.BaseImage_BASE_IMAGE_MACOS) {
+			t.Errorf("report during deferral omits BASE_IMAGE_MACOS: %v", report.GetCapabilities().GetBuiltBaseImages())
+		}
+		if got := models(report); !slices.Equal(got, []string{"model-1"}) {
+			t.Errorf("report during deferral hardware models = %q, want model-1", got)
+		}
+		if check := macOSCheck(report); check.GetDetail() != "model-1" || !check.GetPassed() {
+			t.Errorf("report during deferral macOS check = %v, want the last passing check", check)
+		}
+
+		// The install finished: the next probe sees the replacement.
+		publish(macOSCapabilities("present", "model-2"))
+		report = tick(4)
+		if report == nil {
+			t.Fatal("the replacement generation was not reported")
+		}
+		if got := models(report); !slices.Equal(got, []string{"model-2"}) {
+			t.Errorf("replacement report hardware models = %q, want model-2", got)
+		}
+		if !slices.Contains(report.GetCapabilities().GetBuiltBaseImages(), ownsandv1.BaseImage_BASE_IMAGE_MACOS) {
+			t.Errorf("replacement report omits BASE_IMAGE_MACOS: %v", report.GetCapabilities().GetBuiltBaseImages())
+		}
+
+		// A confirmed missing image still omits the capability and the model.
+		publish(macOSCapabilities("absent", ""))
+		report = tick(5)
+		if report == nil || slices.Contains(report.GetCapabilities().GetBuiltBaseImages(), ownsandv1.BaseImage_BASE_IMAGE_MACOS) || len(models(report)) != 0 {
+			t.Errorf("a confirmed missing image was not reported as missing: %v", report)
+		}
+	})
+}
+
+// TestInitialReportsWaitForAuthoritativeMacOSResult checks that a probe that
+// defers during channel setup opens no channel and that both initial reports
+// use the one result of the later successful probe.
+func TestInitialReportsWaitForAuthoritativeMacOSResult(t *testing.T) {
+	t.Parallel()
+	var probes atomic.Int32
+	cp := testcp.New(t)
+	st, id := enrollDevice(t, cp)
+	h := startWith(t, cp, st, id, func(opts *Options) {
+		opts.Runtime = capabilityRuntime{Runtime: opts.Runtime, probe: func(context.Context) vmruntime.Capabilities {
+			if probes.Add(1) <= 2 {
+				return macOSCapabilities("deferred", "")
+			}
+			return macOSCapabilities("present", "model-2")
+		}}
+	})
+
+	capability, i := h.wait(0, "capability report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetCapabilityReport() != nil })
+	state, _ := h.wait(i+1, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+	if n := probes.Load(); n < 3 {
+		t.Errorf("probed %d times, want at least two deferred probes and one result", n)
+	}
+	want := []ownsandv1.BaseImage{ownsandv1.BaseImage_BASE_IMAGE_LINUX, ownsandv1.BaseImage_BASE_IMAGE_MACOS}
+	if got := capability.GetCapabilityReport().GetCapabilities().GetBuiltBaseImages(); !slices.Equal(got, want) {
+		t.Errorf("initial capability report images = %v, want %v", got, want)
+	}
+	if got := state.GetStateReport().GetBuiltBaseImages(); !slices.Equal(got, want) {
+		t.Errorf("initial state report images = %v, want the same %v", got, want)
+	}
+	if n := cp.Channels(); n != 1 {
+		t.Errorf("control plane saw %d channels, want only the one after the deferred probes", n)
+	}
+}
