@@ -659,11 +659,25 @@ func (f *fixture) deliverWithFinalReceiptBlocked(lastAddress string, cancelPass,
 func (f *fixture) waitForFinalReceiptLock(ctx context.Context, done <-chan error) {
 	t := f.t
 	t.Helper()
+	// The lock holder and the blocked INSERT can occupy every pooled
+	// connection, so observe through a dedicated connection.
+	conn, err := pgx.ConnectConfig(ctx, f.db.Pool.Config().ConnConfig)
+	if err != nil {
+		t.Fatalf("connect PostgreSQL receipt lock observer: %v", err)
+	}
+	defer func() {
+		// The observation may have exhausted ctx.
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := conn.Close(closeCtx); err != nil {
+			t.Errorf("close PostgreSQL receipt lock observer: %v", err)
+		}
+	}()
 	poll := time.NewTicker(10 * time.Millisecond)
 	defer poll.Stop()
 	for {
 		var blocked bool
-		if err := f.db.Pool.QueryRow(ctx, `SELECT EXISTS (
+		if err := conn.QueryRow(ctx, `SELECT EXISTS (
 			SELECT 1 FROM pg_locks
 			WHERE relation = 'billing_notification_deliveries'::regclass
 				AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
