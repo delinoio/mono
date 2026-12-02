@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -777,6 +778,92 @@ func compareListRequests(a, b *sandrunv1.Request) int {
 	return cmp.Compare(a.GetRequestId(), b.GetRequestId())
 }
 
+// activeRequestTokenPrefix marks a sort-key continuation token for active-only
+// ListRequests pages. The payload is "<priority>,<queued_at unix nanos>,<id>";
+// the queued_at field is empty when the request has no queue time.
+const activeRequestTokenPrefix = "q1:"
+
+func activeRequestToken(r *sandrunv1.Request) string {
+	queued := ""
+	if t := r.GetQueuedAt(); t != nil {
+		queued = strconv.FormatInt(t.AsTime().UnixNano(), 10)
+	}
+	raw := activeRequestTokenPrefix + strconv.Itoa(int(r.GetPriority())) + "," + queued + "," + r.GetRequestId()
+	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+}
+
+// parseActiveRequestToken returns a synthetic open request that carries the
+// sort key of the last row of the previous page. ok is false for a token that
+// is not a sort-key token.
+func parseActiveRequestToken(token string) (boundary *sandrunv1.Request, ok bool, err error) {
+	raw, decodeErr := base64.RawURLEncoding.DecodeString(token)
+	if decodeErr != nil {
+		return nil, false, nil
+	}
+	value, found := strings.CutPrefix(string(raw), activeRequestTokenPrefix)
+	if !found {
+		return nil, false, nil
+	}
+	invalid := connect.NewError(connect.CodeInvalidArgument, errors.New("invalid page token"))
+	parts := strings.Split(value, ",")
+	if len(parts) != 3 {
+		return nil, true, invalid
+	}
+	priority, queued, id := parts[0], parts[1], parts[2]
+	p, perr := strconv.ParseInt(priority, 10, 32)
+	if perr != nil || id == "" {
+		return nil, true, invalid
+	}
+	boundary = &sandrunv1.Request{
+		RequestId: id,
+		State:     sandrunv1.RequestState_REQUEST_STATE_QUEUED,
+		Priority:  sandrunv1.Priority(p),
+	}
+	if queued != "" {
+		n, qerr := strconv.ParseInt(queued, 10, 64)
+		if qerr != nil {
+			return nil, true, invalid
+		}
+		boundary.QueuedAt = timestamppb.New(time.Unix(0, n))
+	}
+	return boundary, true, nil
+}
+
+// pageActiveRequests pages a sorted active-only request list. A sort-key
+// token resumes after the last returned row even when that row has since left
+// the list, so a request that ends between pages neither shifts nor skips the
+// rows after it. A numeric offset token stays accepted, like the production
+// legacy offset token.
+func pageActiveRequests(items []*sandrunv1.Request, size int32, token string) ([]*sandrunv1.Request, string, error) {
+	if token == "" {
+		return pageActiveRequestsFrom(items, size)
+	}
+	boundary, ok, err := parseActiveRequestToken(token)
+	if err != nil {
+		return nil, "", err
+	}
+	if !ok {
+		// Not a sort-key token: page rejects anything but a numeric offset.
+		return page(items, size, token)
+	}
+	start := sort.Search(len(items), func(i int) bool {
+		return compareListRequests(items[i], boundary) > 0
+	})
+	return pageActiveRequestsFrom(items[start:], size)
+}
+
+func pageActiveRequestsFrom(items []*sandrunv1.Request, size int32) ([]*sandrunv1.Request, string, error) {
+	limit, err := listPageSize(size)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(items) <= limit {
+		return items, "", nil
+	}
+	items = items[:limit]
+	return items, activeRequestToken(items[limit-1]), nil
+}
+
 func (w *workService) ListRequests(_ context.Context, req *connect.Request[sandrunv1.ListRequestsRequest]) (*connect.Response[sandrunv1.ListRequestsResponse], error) {
 	m := req.Msg
 	w.s.mu.Lock()
@@ -810,7 +897,18 @@ func (w *workService) ListRequests(_ context.Context, req *connect.Request[sandr
 		mine = append(mine, r)
 	}
 	slices.SortStableFunc(mine, compareListRequests)
-	items, next, err := page(mine, m.GetPageSize(), m.GetPageToken())
+	// Mirror the production activeOnly rule: explicit or default states that
+	// are all open. Such listings continue from a sort-key token.
+	activeOnly := len(states) > 0 && !slices.ContainsFunc(states, func(state sandrunv1.RequestState) bool {
+		return !slices.Contains(openRequestStates, state)
+	})
+	var items []*sandrunv1.Request
+	var next string
+	if activeOnly {
+		items, next, err = pageActiveRequests(mine, m.GetPageSize(), m.GetPageToken())
+	} else {
+		items, next, err = page(mine, m.GetPageSize(), m.GetPageToken())
+	}
 	if err != nil {
 		return nil, err
 	}
