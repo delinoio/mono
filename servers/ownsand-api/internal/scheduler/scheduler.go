@@ -171,6 +171,14 @@ func Evaluate(req Request, d Device, now time.Time) (Outcome, string) {
 		return Permanent, "the request needs more disk than the device limit"
 	}
 	caps := d.Capabilities
+	// A stored record without any guest OS is a partial one (for example built
+	// images that a state report stored before the first full capability
+	// report persisted), not a report that lacks every guest OS. Treat it as
+	// "not reported" so placement stays retryable until a complete report
+	// arrives. A device reports at least one guest OS in a complete report.
+	if caps != nil && len(caps.GetGuestOses()) == 0 {
+		caps = nil
+	}
 	if caps != nil {
 		if !slices.Contains(caps.GetGuestOses(), req.GuestOS) {
 			return Permanent, "the device does not support the guest OS"

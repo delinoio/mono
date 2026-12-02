@@ -766,3 +766,27 @@ func TestHyperVLinuxDiskLimit(t *testing.T) {
 		t.Fatalf("Place on a Windows host only = %v, want an error", err)
 	}
 }
+
+// TestPartialCapabilityRecordIsNotReported covers a device whose first full
+// capability write failed while a state report stored built images: the stored
+// record lists no guest OS and must read as "not reported" (retryable), not as
+// a permanent guest OS mismatch.
+func TestPartialCapabilityRecordIsNotReported(t *testing.T) {
+	t.Parallel()
+	partial := linuxDevice("d1")
+	partial.Capabilities = &ownsandv1.DeviceCapabilities{
+		BuiltBaseImages: []ownsandv1.BaseImage{ownsandv1.BaseImage_BASE_IMAGE_LINUX},
+	}
+	if _, err := Place(linuxRequest(), []Device{partial}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
+		t.Fatalf("partial record: %v", err)
+	}
+	req := linuxRequest()
+	req.DeviceID = "d1"
+	if _, err := Place(req, []Device{partial}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
+		t.Fatalf("partial record with an explicit device: %v", err)
+	}
+	// A later complete report restores placement.
+	if got, err := Place(linuxRequest(), []Device{linuxDevice("d1")}, now); err != nil || got.DeviceID != "d1" {
+		t.Fatalf("complete record: %v %v", got, err)
+	}
+}
