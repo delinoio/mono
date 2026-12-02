@@ -334,20 +334,23 @@ func windowsQuote(s string) string {
 
 // WindowsDefinition returns the printed Windows service definition: the
 // sc.exe create command, the two sc.exe failure-action commands and, when env
-// is not empty, the reg.exe command that sets the service environment.
-func WindowsDefinition(source, launcher string, env []string) string {
+// is not empty, the reg.exe command that sets the service environment. When
+// the environment cannot be encoded for reg.exe, it returns an error and no
+// partial definition, so that a caller never prints registration commands
+// that would create a service without its environment.
+func WindowsDefinition(source, launcher string, env []string) (string, error) {
 	out := fmt.Sprintf(`"%s" service prepare`+"\n", source) + WindowsCommand(launcher) + "\n"
 	for _, c := range WindowsRecoveryCommands() {
 		out += c + "\n"
 	}
 	if len(env) == 0 {
-		return out
+		return out, nil
 	}
 	reg, err := WindowsEnvironmentCommand(env)
 	if err != nil {
-		return out + "REM " + err.Error() + "; use `ownsand-agent service install`, which writes the Environment value directly\n"
+		return "", fmt.Errorf("%w; use `ownsand-agent service install`, which writes the Environment value directly", err)
 	}
-	return out + reg + "\n"
+	return out + reg + "\n", nil
 }
 
 // InstallWindowsEnvironment writes the service environment after the
