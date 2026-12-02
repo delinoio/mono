@@ -21,6 +21,8 @@ Write all messages to the user in the language of the user's request.
 - Pass each value to the CLI through a file (`NAME=@<file>` or `--file=<file>`), never as a literal command-line argument, because the shell history and the process list keep command-line arguments. Create the file with mode `0600` outside the repository's tracked paths (in a T3 Code worktree, in `.t3-tmp/`), and delete it immediately after the command.
 - A folder holds only the variables of its own package. Never put a server credential in a frontend folder. A frontend folder holds only public `PUBLIC_` build values, because the build inlines them into the browser bundle.
 - Do not define a name that the contract forbids in a development folder: `PORTLESS` and `PORTLESS_*`, a listen address or port (for example `ADDR` or `STUN_ADDR`), and the reserved names that the launcher skips (`HOME`, `PATH`, `XDG_*`, `LC_*` and the others in the contract). A `.env.example` file can list such a name for deployments; do not copy it.
+- A personal override depends on a shared entry of the same name in the same folder: Infisical rejects a personal create when that shared entry is missing. Never create a personal value first. Create the shared prerequisite first, and only with the user's approval of a suitable shared value.
+- Keep a private developer value (for example a database URL of the user's own machine) in personal scope. Do not store it as a shared value. A shared prerequisite for such an override holds only a placeholder or default that the user approves for every maintainer.
 - Shared values in the `dev` environment affect every maintainer. Do not overwrite or delete an existing value unless the user approves that specific change.
 - Never commit `.infisical.yaml`, `.infisical.json` or a file that contains a value.
 
@@ -89,11 +91,24 @@ infisical export --env=dev --path="<folder>" --format=json --silent \
   '
 ```
 
-The command fails when the folder does not exist; check the folder with the `folders get` command of your command family. The export includes your personal overrides, so a name can be your own override and not a shared value.
+The command fails when the folder does not exist; check the folder with the `folders get` command of your command family. This effective export includes your personal overrides, so it cannot tell a shared name from your own override.
+
+Run the same command a second time with `--secret-overriding=false` to list the shared names only. Confirm the flag in `infisical export --help` (or `infisical secrets-manager secrets export --help`) before you use it. Do not guess a flag, and do not use a command that prints values. Both passes print names only.
+
+Compare the two name lists and give each name one scope state:
+
+| In effective list | In shared-only list | Scope state                                                              |
+| ----------------- | ------------------- | ------------------------------------------------------------------------ |
+| yes               | yes                 | `shared`: a shared entry exists. A personal override can be planned.     |
+| yes               | no                  | `personal-only`: an effective name without a shared entry. Report it; do not assume that it is complete. |
+| no                | no                  | `missing`: neither scope has the name.                                   |
+
+A shared name can also have a personal override of the same name. The two lists cannot show it, because the effective list has the same names as the shared list. To check whether a personal override exists for a shared name, ask the user. If the user does not know, treat the name as possibly overridden and preserve it.
 
 Compare the existing names with the inventory:
 
-- A required name that exists: keep it. Do not ask for it again unless the user reports that its value is wrong.
+- A required name that exists: keep it. Do not ask for it again unless the user reports that its value is wrong. A name in the `shared` state can still need a personal override when the value differs for each developer; ask in step 4.
+- An existing personal override: keep it. Replace it only when the user approves that specific change.
 - A name that the contract forbids in the folder, or a server credential in a frontend folder: report it to the user and ask whether to delete it.
 - A name that the package does not read: report it. Do not delete it without the user's approval.
 
@@ -108,6 +123,11 @@ Ask for all `user` and `optional` values in one batch, not one at a time. For ea
 
 Also ask whether each value is the same for every maintainer (store it as a shared value) or differs for each developer (store it as a personal override with `--type=personal`). A team tenant value is usually shared. A URL of a database on the user's own machine is usually personal. When the answer is not clear, ask; do not decide alone.
 
+For each value that the user wants as a personal override, check its scope state from step 3:
+
+- `shared`: the shared prerequisite exists. Plan the personal override.
+- `missing` or `personal-only`: the shared prerequisite is missing. Tell the user that Infisical rejects a personal create without it. Ask whether to create a shared entry first, and which suitable shared value to use (for example a placeholder or a default that is valid for every maintainer). Never put the private developer value in the shared entry. If the user does not approve a shared value, leave the override unresolved.
+
 Collect values safely:
 
 - For a secret value, use the harness's secret input tool when one exists, for example T3 Code `request_secret` with `delivery: "file"`, and pass the file it returns to the CLI as `NAME=@<file>`. Without such a tool, give the user a file path (mode `0600`, outside the tracked paths) and ask the user to write the value into it. Do not ask the user to paste a secret into the chat.
@@ -117,15 +137,19 @@ If the user skips a value, leave it unset and record what does not work without 
 
 ## 5. Confirm and write
 
-1. Show the plan to the user before you write anything. List each folder, and for each variable: the name, the disposition, the source (contract, default, generated or user) and `shared` or `personal`. Mark each change to an existing value. Do not show values.
+1. Show the plan to the user before you write anything. List each folder, and for each variable: the name, the disposition, the source (contract, default, generated or user) and `shared` or `personal`. Mark each change to an existing value. Show names and scope only; do not show values.
+   - For each personal override, list its shared prerequisite in the plan: `exists`, or `to create` (with the approved source of its shared value). Order the plan shared first, personal second.
+   - List each override that stays unresolved because the user did not approve a shared prerequisite, with the reason.
+   - List each existing personal override as `preserved`, unless the user approved a change.
 2. Write only after the user approves the plan.
-3. Create each missing folder with the `folders create` command of your command family, with `--env=dev`. Current CLI versions create missing parent folders; with a legacy CLI, create `/servers` or `/apps` first when it is missing.
-4. For each new name, run the `create` command (legacy: `secrets set`) with `--env=dev --path="<folder>"`, the `--type` from the plan and `NAME=@<file>`. For an approved change to an existing name, use the `update` command (legacy: `secrets set`).
-5. Delete each value file immediately after its command, also when the command fails.
+3. Write in this order: folders, then shared entries (including each shared prerequisite), then personal overrides. Never run a personal create before its shared entry exists. If a shared write fails, skip the dependent personal overrides and report them as unresolved.
+4. Create each missing folder with the `folders create` command of your command family, with `--env=dev`. Current CLI versions create missing parent folders; with a legacy CLI, create `/servers` or `/apps` first when it is missing.
+5. For each new name, run the `create` command (legacy: `secrets set`) with `--env=dev --path="<folder>"`, the `--type` from the plan and `NAME=@<file>`. For an approved change to an existing name, use the `update` command (legacy: `secrets set`).
+6. Delete each value file immediately after its command, also when the command fails.
 
 ## 6. Verify
 
-1. Run the names-only export from [step 3](#3-read-the-current-state) for each folder, and compare the names with the plan.
+1. Run both names-only exports from [step 3](#3-read-the-current-state) for each folder, and compare the names and the scope of each name with the plan.
 2. Start each configured package's development server once with `pnpm --filter <package> dev`, and stop it after it reports that it is ready or after it fails. Read the `dev_env_infisical` record of the launcher: it gives the mode and the count of injected variables. Confirm that the server started (for example a server answers `GET /healthz` on its loopback port, and a frontend development server starts without a configuration validation error). Do not print the server's environment.
 3. If a server fails because of its configuration, find the variable, fix it through steps 4 and 5, and verify again. If it fails for another reason (for example no Postgres server runs at the URL that the user gave), report the cause and do not change unrelated code or configuration.
 4. Stop every process that you started, and delete every value file that you created.
@@ -136,6 +160,8 @@ Report in the user's language:
 
 - for each folder: the names that you set, with their disposition, source and `shared` or `personal`, and the names that already existed;
 - each name that you left unset, and why;
+- each personal override that stays unresolved because its shared prerequisite is missing or the user did not approve a shared value, and what the user can do;
+- each existing personal override that you preserved;
 - each value that the user skipped, and what does not work without it;
 - the result of each development server start;
 - any action that only the user can do (for example start a local Postgres server or register a Logto application).
