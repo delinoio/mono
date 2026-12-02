@@ -54,6 +54,7 @@ import {
   InvitationState,
   NetworkMode,
   PrincipalKind,
+  type Resources,
   Role,
   SandboxEndReason,
   SandboxRestorePath,
@@ -110,6 +111,7 @@ import {
 import {
   isDisplayNameTooLong,
   MAX_DISPLAY_NAME_BYTES,
+  MAX_DISK_GIB,
   MAX_INT64,
   MAX_TTL_SECONDS,
 } from "../forms.ts";
@@ -241,6 +243,44 @@ const ts = (offsetSeconds = 0): Timestamp =>
   timestampFromMs(now() + offsetSeconds * 1000);
 const dur = (seconds: number): Duration =>
   ({ seconds: BigInt(seconds), nanos: 0 }) as Duration;
+
+/**
+ * Mirrors `validate.Resources` in `go/ownsand/validate`: vcpu_count,
+ * memory_mib and disk_gib must be present and greater than zero, and disk_gib
+ * must be at most `MAX_DISK_GIB`.
+ */
+function requireResources(resources: Resources | undefined): void {
+  if (resources === undefined) {
+    throw new ConnectError(
+      "invalid resources: is required",
+      Code.InvalidArgument,
+    );
+  }
+  if (resources.vcpuCount <= 0) {
+    throw new ConnectError(
+      "invalid resources.vcpu_count: must be greater than zero",
+      Code.InvalidArgument,
+    );
+  }
+  if (resources.memoryMib <= 0n) {
+    throw new ConnectError(
+      "invalid resources.memory_mib: must be greater than zero",
+      Code.InvalidArgument,
+    );
+  }
+  if (resources.diskGib <= 0n) {
+    throw new ConnectError(
+      "invalid resources.disk_gib: must be greater than zero",
+      Code.InvalidArgument,
+    );
+  }
+  if (resources.diskGib > BigInt(MAX_DISK_GIB)) {
+    throw new ConnectError(
+      `invalid resources.disk_gib: must be at most ${MAX_DISK_GIB}`,
+      Code.InvalidArgument,
+    );
+  }
+}
 
 function ttlNanos(
   ttl: Duration | undefined,
@@ -1996,6 +2036,8 @@ function createMockTransportFor(
             Code.InvalidArgument,
           );
         }
+        // The real API validates the resources before the TTLs.
+        requireResources(req.resources);
         const idleTtlNanos = ttlNanos(req.idleTtl, "idle_ttl");
         const maxTtlNanos = ttlNanos(req.maxTtl, "max_ttl");
         if (maxTtlNanos > MAX_TTL_NANOS) {
