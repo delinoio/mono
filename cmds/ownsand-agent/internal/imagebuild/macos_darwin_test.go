@@ -37,13 +37,20 @@ type firstBootGuest struct {
 	mu       sync.Mutex
 	commands [][]string
 	shutdown func()
+	// blockOn, when set, makes the guest hold the command with this first
+	// element open until the RPC context ends, after signaling blocked.
+	blockOn string
+	blocked chan struct{}
+	// failOn, when set, makes the guest exit that command with failCode.
+	failOn   string
+	failCode int32
 }
 
 func (*firstBootGuest) CheckReady(context.Context, *connect.Request[ownsandv1.CheckReadyRequest]) (*connect.Response[ownsandv1.CheckReadyResponse], error) {
 	return connect.NewResponse(&ownsandv1.CheckReadyResponse{HelperVersion: fixtureHelperVersion}), nil
 }
 
-func (g *firstBootGuest) Serve(_ context.Context, stream *connect.BidiStream[ownsandv1.ServeRequest, ownsandv1.ServeResponse]) error {
+func (g *firstBootGuest) Serve(ctx context.Context, stream *connect.BidiStream[ownsandv1.ServeRequest, ownsandv1.ServeResponse]) error {
 	req, err := stream.Receive()
 	if err != nil {
 		return err
@@ -57,7 +64,16 @@ func (g *firstBootGuest) Serve(_ context.Context, stream *connect.BidiStream[own
 		g.shutdown()
 		panic(http.ErrAbortHandler) // The guest disconnects without a shutdown reply.
 	}
-	exited := &ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0}}
+	if g.blockOn != "" && command[0] == g.blockOn {
+		g.blocked <- struct{}{}
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	var code int32
+	if g.failOn != "" && command[0] == g.failOn {
+		code = g.failCode
+	}
+	exited := &ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: int64(code)}}
 	event := &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Exited{Exited: exited}}
 	return stream.Send(&ownsandv1.ServeResponse{Frame: datapath.MustNewFrame(frame.GetStreamId(), frame.GetExecRequest().GetSandboxId(), event)})
 }
@@ -165,6 +181,89 @@ func TestMacOSImageFirstBootShutdown(t *testing.T) {
 				}
 			} else if _, err := os.Stat(filepath.Join(build, images.MetadataFile)); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("staged metadata stat error = %v, want os.ErrNotExist", err)
+			}
+			assertMacOSFixture(t, dir, "previous", "previous")
+		})
+	}
+}
+
+func TestMacOSImageProvisioningCommandFailures(t *testing.T) {
+	const guestOS = ownsandv1.GuestOs_GUEST_OS_MACOS
+	tests := []struct {
+		name    string
+		guest   *firstBootGuest
+		cancel  bool
+		wantErr []string
+	}{
+		{
+			name:    "canceled while a provisioning command runs",
+			guest:   &firstBootGuest{blockOn: "/usr/bin/pmset", blocked: make(chan struct{}, 1)},
+			cancel:  true,
+			wantErr: []string{"/usr/bin/pmset", "interrupted"},
+		},
+		{
+			name:    "nonzero exit names the command and code",
+			guest:   &firstBootGuest{failOn: "/usr/bin/mdutil", failCode: 7},
+			wantErr: []string{"/usr/bin/mdutil", "exit code 7"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), images.MacOSDir)
+			build := images.BuildDir(dir)
+			writeMacOSFixture(t, dir, "previous")
+			writeMacOSFixture(t, build, "staged")
+			if err := images.WriteMetadata(dir, images.Metadata{GuestOS: guestOS, GuestVersion: "previous"}); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			states := make(chan vz.VirtualMachineState, 1)
+			exit := vzrt.WatchVMExit(states)
+			t.Cleanup(func() { close(states) })
+			mux := http.NewServeMux()
+			mux.Handle(ownsandv1connect.NewGuestServiceHandler(tt.guest))
+			srv := httptest.NewUnstartedServer(mux)
+			srv.Config.Protocols = new(http.Protocols)
+			srv.Config.Protocols.SetUnencryptedHTTP2(true)
+			srv.Start()
+			t.Cleanup(srv.Close)
+			dial := func(ctx context.Context) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "tcp", srv.Listener.Addr().String())
+			}
+			if tt.cancel {
+				go func() {
+					select {
+					case <-tt.guest.blocked:
+						cancel()
+					case <-ctx.Done():
+					}
+				}()
+			}
+			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			done := make(chan error, 1)
+			go func() {
+				done <- finishMacOSImage(ctx, dir, images.Metadata{GuestOS: guestOS}, "", os.Remove, func() (string, error) {
+					return provisionAndShutdownMacOS(ctx, dial, exit, logger, time.Now(), 100*time.Millisecond)
+				})
+			}()
+			var err error
+			select {
+			case err = <-done:
+			case <-time.After(30 * time.Second):
+				t.Fatal("the build did not return")
+			}
+			if err == nil {
+				t.Fatal("build error = nil, want a provisioning failure")
+			}
+			for _, want := range tt.wantErr {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("build error = %v, want it to contain %q", err, want)
+				}
+			}
+			if got := errors.Is(err, context.Canceled); got != tt.cancel {
+				t.Fatalf("errors.Is(%v, context.Canceled) = %t, want %t", err, got, tt.cancel)
 			}
 			assertMacOSFixture(t, dir, "previous", "previous")
 		})

@@ -311,8 +311,16 @@ func provisionAndShutdownMacOS(ctx context.Context, dial guestclient.Dialer, exi
 		cctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		code, err := guestsync.Run(cctx, buildSandboxID, dial, cmd)
 		cancel()
-		if err != nil || code != 0 {
-			return "", fmt.Errorf("imagebuild: provisioning command %q failed (exit code %d): %v", cmd[0], code, err)
+		// The build context's cause wins over the per-command timeout and
+		// over any transport error that the cancellation produced.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", fmt.Errorf("imagebuild: provisioning command %q interrupted: %w", cmd[0], context.Cause(ctx))
+		}
+		if err != nil {
+			return "", fmt.Errorf("imagebuild: provisioning command %q failed (exit code %d): %w", cmd[0], code, err)
+		}
+		if code != 0 {
+			return "", fmt.Errorf("imagebuild: provisioning command %q failed (exit code %d)", cmd[0], code)
 		}
 	}
 	logger.Info("macOS guest provisioned; shutting down")
