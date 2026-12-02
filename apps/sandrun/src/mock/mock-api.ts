@@ -2868,6 +2868,10 @@ const VENDOR_CREDENTIAL_CASE: Record<
   [AgentVendor.DEVIN]: "devinCredentials",
 };
 
+/** The message of sandrun-api for a WINDOWS runner profile. */
+export const WINDOWS_PROFILE_MESSAGE =
+  "invalid guest_os: WINDOWS runner profiles are not supported yet: OwnSand Windows guests require NONE networking, but SandRun requires OUTBOUND. Select LINUX or MACOS and a matching source.";
+
 /** The runner profile rules of the control plane contract. */
 function validateProfile(p: RunnerProfile): RunnerProfile["source"] {
   function fail(message: string): never {
@@ -2907,6 +2911,10 @@ function validateProfile(p: RunnerProfile): RunnerProfile["source"] {
   if (p.workloadKind !== WorkloadKind.DEV_SESSION && p.workspacePath !== "")
     fail("workspace_path is only for DEV_SESSION");
   if (p.guestOs === GuestOs.UNSPECIFIED) fail("guest_os is required");
+  // Mirrors the API: OwnSand Windows guests require NONE networking and
+  // SandRun requires OUTBOUND, so a Windows profile can never start. Remove
+  // this check when sandrun-api accepts WINDOWS profiles again.
+  if (p.guestOs === GuestOs.WINDOWS) fail(WINDOWS_PROFILE_MESSAGE);
   if (
     p.workloadKind === WorkloadKind.DEV_SESSION &&
     workspacePathIssue(p.guestOs, p.workspacePath) !== undefined
@@ -2926,10 +2934,6 @@ function validateProfile(p: RunnerProfile): RunnerProfile["source"] {
   }
   if (p.networkMode !== NetworkMode.OUTBOUND)
     fail("network_mode must be OUTBOUND");
-  if (source.case === "baseImage" && source.value === GuestOs.WINDOWS)
-    fail(
-      "invalid source.base_image: OwnSand Windows base images require NONE networking. SandRun requires OUTBOUND. Select a Linux or macOS guest and a matching source.",
-    );
   const r = p.resources;
   if (
     r === undefined ||

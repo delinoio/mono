@@ -338,11 +338,18 @@ describe("roles", () => {
 
 describe("runner profile form", () => {
   const windowsTemplateId = "0193a000-0000-7000-8000-0000000000ca";
-  /** The API rejects a Windows base image, so a Windows form needs a template. */
-  const sourceOf = (guestOs: GuestOs) =>
-    guestOs === GuestOs.WINDOWS
-      ? { sourceKind: SourceKind.Template, templateId: windowsTemplateId }
-      : {};
+  /**
+   * The field errors without the Windows guest OS rejection. The workspace
+   * path rules of a legacy Windows profile still apply while its form is open.
+   */
+  const withoutGuestOsError = (
+    values: Parameters<typeof profileErrors>[0],
+  ): Record<string, unknown> =>
+    Object.fromEntries(
+      Object.entries(profileErrors(values, undefined)).filter(
+        ([field]) => field !== "guestOs",
+      ),
+    );
 
   test.each([
     ["", null],
@@ -585,7 +592,6 @@ describe("runner profile form", () => {
       name: "win-dev",
       workloadKind: WorkloadKind.DEV_SESSION,
       guestOs: GuestOs.WINDOWS,
-      ...sourceOf(GuestOs.WINDOWS),
     };
     expect(profileErrors(values, undefined).workspacePath).toContain(
       "workspace path",
@@ -595,7 +601,7 @@ describe("runner profile form", () => {
         .workspacePath,
     ).toContain("Windows");
     expect(
-      profileErrors({ ...values, workspacePath: "C:\\work" }, undefined),
+      withoutGuestOsError({ ...values, workspacePath: "C:\\work" }),
     ).toEqual({});
     const linux = { ...values, guestOs: GuestOs.LINUX, workspacePath: "work" };
     expect(profileErrors(linux, undefined).workspacePath).toBeDefined();
@@ -632,10 +638,9 @@ describe("runner profile form", () => {
         name: "dev-session",
         workloadKind: WorkloadKind.DEV_SESSION,
         guestOs,
-        ...sourceOf(guestOs),
       };
       for (const workspacePath of paths) {
-        expect(profileErrors({ ...form, workspacePath }, undefined)).toEqual({
+        expect(withoutGuestOsError({ ...form, workspacePath })).toEqual({
           workspacePath: expect.any(String),
         });
       }
@@ -681,10 +686,9 @@ describe("runner profile form", () => {
         name: "dev-session",
         workloadKind: WorkloadKind.DEV_SESSION,
         guestOs,
-        ...sourceOf(guestOs),
         workspacePath,
       };
-      expect(profileErrors(form, undefined)).toEqual({});
+      expect(withoutGuestOsError(form)).toEqual({});
     },
   );
 
@@ -740,10 +744,9 @@ describe("runner profile form", () => {
         name: "dev-session",
         workloadKind: WorkloadKind.DEV_SESSION,
         guestOs,
-        ...sourceOf(guestOs),
         workspacePath,
       };
-      expect(profileErrors(form, undefined)).toEqual({});
+      expect(withoutGuestOsError(form)).toEqual({});
       const request = create(CreateRunnerProfileRequestSchema, {
         profile: profileFromForm(form),
       });
@@ -782,18 +785,15 @@ describe("runner profile form", () => {
     },
   );
 
-  test("rejects a Windows base image and keeps the supported sources", () => {
+  test("rejects a Windows guest with either source and keeps the supported guests", () => {
     const form = { ...emptyProfileForm(), name: "windows-build" };
-    const windowsBase = { ...form, guestOs: GuestOs.WINDOWS };
-    expect(profileErrors(windowsBase, undefined)).toEqual({
-      sourceKind: expect.stringContaining(
-        "Windows guest cannot use a base image",
+    const windowsError = {
+      guestOs: expect.stringContaining(
+        "Windows runner profiles are not supported yet",
       ),
-    });
-    for (const guestOs of [GuestOs.LINUX, GuestOs.MACOS]) {
-      expect(profileErrors({ ...form, guestOs }, undefined)).toEqual({});
-    }
-    // Change only the source or only the guest OS to a supported combination.
+    };
+    const windowsBase = { ...form, guestOs: GuestOs.WINDOWS };
+    expect(profileErrors(windowsBase, undefined)).toEqual(windowsError);
     expect(
       profileErrors(
         {
@@ -803,7 +803,11 @@ describe("runner profile form", () => {
         },
         undefined,
       ),
-    ).toEqual({});
+    ).toEqual(windowsError);
+    for (const guestOs of [GuestOs.LINUX, GuestOs.MACOS]) {
+      expect(profileErrors({ ...form, guestOs }, undefined)).toEqual({});
+    }
+    // Moving a saved Windows profile to a supported guest clears the error.
     expect(
       profileErrors({ ...windowsBase, guestOs: GuestOs.LINUX }, undefined),
     ).toEqual({});
@@ -812,6 +816,7 @@ describe("runner profile form", () => {
       profileErrors(
         {
           ...windowsBase,
+          guestOs: GuestOs.LINUX,
           sourceKind: SourceKind.Template,
           templateId: "not-a-uuid",
         },
@@ -841,7 +846,6 @@ describe("runner profile form", () => {
         agentIntegrationId: "i1",
         maxQueueWaitMinutes: 5,
         guestOs,
-        ...sourceOf(guestOs),
       };
       expect(profileErrors(codex, AgentVendor.OPENAI_CODEX)).toEqual({
         guestOs: expect.stringContaining("has not verified a guest OS"),

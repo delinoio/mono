@@ -291,6 +291,9 @@ func (h *Handler) CreateDevSession(ctx context.Context, req *connect.Request[san
 		if p.Kind != sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION {
 			return api.ErrInvalidf("invalid runner_profile_id: the profile is not a DEV_SESSION profile")
 		}
+		if err := h.e.Profiles().IneligibleError(p); err != nil {
+			return err
+		}
 		var locked int
 		if err := tx.QueryRow(ctx, "SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR UPDATE", c.OrganizationID, c.UserID).Scan(&locked); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {

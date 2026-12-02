@@ -79,6 +79,15 @@ func (o *outcome) ignore(detail string) error {
 	return nil
 }
 
+// ignoreNoRequest ignores a delivery that created no request. It keeps
+// the detail of an earlier ignore that explains why.
+func (o *outcome) ignoreNoRequest() error {
+	if o.detail != "" {
+		return nil
+	}
+	return o.ignore("labels match no runner profile")
+}
+
 // errBadPayload rejects a signed body that does not parse.
 var errBadPayload = errors.New("invalid payload")
 
@@ -257,6 +266,15 @@ func (l *Layer) createRequestTx(ctx context.Context, tx pgx.Tx, inst *Installati
 	if p.Kind != sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB || p.Name != name {
 		return nil, nil
 	}
+	if !l.profiles.Eligible(p) {
+		// A profile that an earlier release saved can fail the current
+		// rules (a WINDOWS guest). The job stays with GitHub and no runner
+		// ever starts for it.
+		l.svc.Logger.WarnContext(ctx, "github_job_profile_guest_os_unsupported", slog.String("organization_id", inst.OrganizationID),
+			slog.String("runner_profile_id", p.ID), slog.String("profile_name", p.Name), slog.Int64("github_job_id", ev.WorkflowJob.ID))
+		_ = o.ignore("runner profile guest OS is not supported")
+		return nil, nil
+	}
 	// Serialize with the surplus check, which reads queued demand and retires
 	// an idle runner under this lock. The insertion then either precedes the
 	// capacity decision and counts in it, or waits until that decision commits.
@@ -346,7 +364,7 @@ func (l *Layer) workflowJob(ctx context.Context, tx pgx.Tx, body []byte, o *outc
 			return err
 		}
 		if req == nil {
-			return o.ignore("labels match no runner profile")
+			return o.ignoreNoRequest()
 		}
 		o.requestID = req.ID
 		if req.State != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
@@ -375,7 +393,7 @@ func (l *Layer) jobInProgress(ctx context.Context, tx pgx.Tx, inst *Installation
 			return err
 		}
 		if req == nil {
-			return o.ignore("labels match no runner profile")
+			return o.ignoreNoRequest()
 		}
 	}
 	o.requestID = req.ID
@@ -427,7 +445,7 @@ func (l *Layer) jobCompleted(ctx context.Context, tx pgx.Tx, inst *Installation,
 			return err
 		}
 		if req == nil {
-			return o.ignore("labels match no runner profile")
+			return o.ignoreNoRequest()
 		}
 	}
 	o.requestID = req.ID

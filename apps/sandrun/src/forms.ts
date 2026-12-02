@@ -267,18 +267,15 @@ export function profileErrors(
     errors.guestOs = [CODEX_GUEST_OS_UNAVAILABLE];
   } else if (values.guestOs === GuestOs.UNSPECIFIED) {
     errors.guestOs = ["profiles.form.guestOsRequired"];
+  } else if (values.guestOs === GuestOs.WINDOWS) {
+    // The API rejects every Windows profile: OwnSand Windows guests need NONE
+    // networking and SandRun requires OUTBOUND. Remove this rule together
+    // with the API rejection when SandRun supports Windows guests again.
+    errors.guestOs = ["profiles.form.guestOsWindowsUnsupported"];
   } else if (guestOses && !guestOses.includes(values.guestOs)) {
     errors.guestOs = codex
       ? ["profiles.form.guestOsNotVerified"]
       : ["profiles.form.guestOsUnsupported"];
-  }
-  if (
-    values.guestOs === GuestOs.WINDOWS &&
-    values.sourceKind === SourceKind.BaseImage
-  ) {
-    // The API rejects a Windows base image: OwnSand Windows base images need
-    // NONE networking and SandRun requires OUTBOUND.
-    errors.sourceKind = ["profiles.form.windowsBaseImage"];
   }
   if (values.sourceKind === SourceKind.Template) {
     const templateId = values.templateId.trim();

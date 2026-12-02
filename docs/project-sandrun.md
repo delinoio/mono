@@ -13,6 +13,7 @@ SandRun is a separate service on top of OwnSand. OwnSand stays a general sandbox
 Success criterion: a SandRun organization is linked to an OwnSand organization that has one Linux device, one macOS device and one Windows device. On this device pool:
 
 - GitHub Actions jobs with Linux, macOS and Windows guests run in SandRun runners.
+  - Temporary limitation: OwnSand supports Windows guests only without outbound networking, so SandRun rejects Windows runner profiles until OwnSand adds Windows `OUTBOUND` support. See [Runner profiles](servers-sandrun-api-foundation.md#runner-profiles). The Windows criteria stay open until that support exists and a native Windows run is accepted.
 - Sessions of Claude Code, Cursor, OpenAI Codex and Devin run in SandRun runners on guest OSes that each vendor supports. For OpenAI Codex, SandRun accepts a guest OS for a runner profile only after an acceptance run verifies it; see the Runner programs decision.
 - When the free capacity is not sufficient, requests wait in the SandRun queue and start in priority order when capacity becomes free.
 

@@ -149,6 +149,9 @@ type worldOpts struct {
 	labelClaimTimeout time.Duration
 	// surplusAckTimeout overrides the surplus acknowledgment budget when set.
 	surplusAckTimeout time.Duration
+	// windowsGuests lets saved WINDOWS profiles route work (a fake OwnSand
+	// stands in for the Windows OUTBOUND support that production lacks).
+	windowsGuests bool
 }
 
 func newGHWorld(t *testing.T, o worldOpts, extra ...testenv.Option) *ghWorld {
@@ -167,7 +170,7 @@ func newGHWorld(t *testing.T, o worldOpts, extra ...testenv.Option) *ghWorld {
 	w.gh = githubfake.New(now)
 	t.Cleanup(w.gh.Server.Close)
 	w.os.SetExec(w.progs.exec, w.progs.attach)
-	opts := layers.Options{OwnSand: w.os}
+	opts := layers.Options{OwnSand: w.os, WindowsGuests: o.windowsGuests}
 	if !o.unconfigured {
 		opts.GitHub = w.githubOptions(now)
 	}

@@ -330,7 +330,8 @@ func TestDevSessionPerUserLimit(t *testing.T) {
 // TestDevSessionEnds covers the end reasons of the runner lifecycle.
 func TestDevSessionEnds(t *testing.T) {
 	t.Parallel()
-	w := newWorkWorld(t, devsession.Timing{})
+	// The lifecycle includes a Windows runner, so WINDOWS profiles may route work.
+	w := newWindowsWorkWorld(t, devsession.Timing{})
 	profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
 	member := w.env.User(w.org.Member)
 	sandboxOf := func(s *sandrunv1.DevSession) string { return w.runner(t, s.GetRunnerId()).GetOwnsandSandboxId() }
@@ -1305,7 +1306,7 @@ func TestDevSessionFilesAfterBindingSaltRotation(t *testing.T) {
 
 func TestDevSessionWindowsUNCPaths(t *testing.T) {
 	t.Parallel()
-	w := newWorkWorld(t, devsession.Timing{})
+	w := newWindowsWorkWorld(t, devsession.Timing{})
 	const workspace = `C:\work`
 	profile := devProfileProto("windows-dev", 0, 0)
 	profile.GuestOs = sandrunv1.GuestOs_GUEST_OS_WINDOWS
@@ -1537,6 +1538,15 @@ func TestDevSessionFilesOwnSandErrors(t *testing.T) {
 func newWorkWorld(t *testing.T, ds devsession.Timing) *workWorld {
 	t.Helper()
 	return newWorkWorldWithTiming(t, ds, nil)
+}
+
+// newWindowsWorkWorld is newWorkWorld with profile.Rules.WindowsGuests, for
+// tests that cover Windows guest behavior against the fake OwnSand. Production
+// rules reject WINDOWS profiles until OwnSand supports Windows with OUTBOUND.
+func newWindowsWorkWorld(t *testing.T, ds devsession.Timing) *workWorld {
+	t.Helper()
+	fake := ownsandfake.New()
+	return newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: fake, DevSessionTiming: ds, WindowsGuests: true})
 }
 
 func newWorkWorldWithTiming(t *testing.T, ds devsession.Timing, timing *work.Timing) *workWorld {

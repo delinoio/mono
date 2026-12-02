@@ -2833,6 +2833,13 @@ describe("Dev Sessions after profile rename", () => {
     await edit.getByLabel("Name").tap();
     await browser.keyboard.press("ControlOrMeta+A");
     await browser.keyboard.type("windows-dev-renamed");
+    // The seeded profile is a legacy Windows profile, which the API rejects
+    // unless the save also moves it to a supported guest OS.
+    await edit.getByRole("combobox", "Guest OS").tap();
+    await screen.getByRole("option", "Linux", { exact: true }).tap();
+    await edit.getByLabel("Workspace path").tap();
+    await browser.keyboard.press("ControlOrMeta+A");
+    await browser.keyboard.type("/work");
     await edit.getByRole("button", "Save changes").tap();
     await waitForDialogExit(browser);
     await expect(
@@ -5738,7 +5745,7 @@ describe("runner profiles", () => {
     });
   });
 
-  test("validates template IDs and saves a corrected Windows profile", async ({
+  test("validates template IDs and saves a corrected template profile", async ({
     app,
     screen,
     browser,
@@ -5766,12 +5773,16 @@ describe("runner profiles", () => {
       screen.getByText("template-id-check · GitHub job · Linux"),
     ).toBeHidden();
 
-    const windows = screen
+    // Saved Windows profiles are rejected by the API, so use a supported
+    // profile and switch its source to a template.
+    const profile = screen
       .getByRole("listitem")
-      .filter({ hasText: "windows-dev ·" });
-    const openEdit = windows.getByRole("button", "Edit");
+      .filter({ hasText: "linux-build ·" });
+    const openEdit = profile.getByRole("button", "Edit");
     await openEdit.tap();
-    const edit = screen.getByRole("dialog", "Edit windows-dev");
+    const edit = screen.getByRole("dialog", "Edit linux-build");
+    await edit.getByRole("combobox", "Source").tap();
+    await screen.getByRole("option", "OwnSand template", { exact: true }).tap();
     const editTemplate = edit.getByLabel("Template ID");
     const save = edit.getByRole("button", "Save changes");
     await editTemplate.tap();
@@ -6433,15 +6444,6 @@ describe("runner profiles", () => {
     await screen.getByRole("option", "Agent session").tap();
     await screen.getByRole("combobox", "Agent integration").tap();
     await screen.getByRole("option", "claude-team (Claude Code)").tap();
-
-    await screen.getByRole("combobox", "Guest OS").tap();
-    await screen.getByRole("option", "Windows").tap();
-    await screen.getByRole("button", "Create profile").tap();
-    await expect(
-      screen.getByText(
-        "The vendor of this integration does not run on this guest OS.",
-      ),
-    ).toBeVisible();
 
     await screen.getByRole("combobox", "Guest OS").tap();
     await screen.getByRole("option", "Linux").tap();

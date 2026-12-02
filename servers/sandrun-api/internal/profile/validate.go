@@ -62,6 +62,36 @@ var CodexCandidateGuestOSes = []sandrunv1.GuestOs{sandrunv1.GuestOs_GUEST_OS_LIN
 type Rules struct {
 	// CodexGuestOSes are the guest OSes that OPENAI_CODEX profiles may use.
 	CodexGuestOSes []sandrunv1.GuestOs
+	// WindowsGuests accepts WINDOWS runner profiles and lets them route work.
+	//
+	// Workaround: OwnSand creates Windows guests only with NONE networking,
+	// but SandRun requires OUTBOUND for every runner, so a Windows runner
+	// can never start. The production rules leave this false: Create and
+	// Update reject WINDOWS profiles, and the work layers refuse to route
+	// work to, or to create warm runners for, a profile that an earlier
+	// release saved. Only in-process tests that exercise Windows guest
+	// behavior against a fake OwnSand set it. Remove this field and the
+	// guards that read it when OwnSand supports Windows with OUTBOUND
+	// networking and SandRun accepts a native Windows run.
+	WindowsGuests bool
+}
+
+// windowsGuestUnsupported explains why the production rules reject WINDOWS.
+const windowsGuestUnsupported = "WINDOWS runner profiles are not supported yet: OwnSand Windows guests require NONE networking, but SandRun requires OUTBOUND"
+
+// GuestOSSupported reports whether the rules let a runner profile use the
+// guest OS.
+func (r Rules) GuestOSSupported(g sandrunv1.GuestOs) bool {
+	return g != sandrunv1.GuestOs_GUEST_OS_WINDOWS || r.WindowsGuests
+}
+
+// UnsupportedGuestOSes returns the guest OSes that the rules reject. The
+// dispatcher and the admission queries use it to find legacy profiles.
+func (r Rules) UnsupportedGuestOSes() []sandrunv1.GuestOs {
+	if r.WindowsGuests {
+		return nil
+	}
+	return []sandrunv1.GuestOs{sandrunv1.GuestOs_GUEST_OS_WINDOWS}
 }
 
 // DefaultRules returns the production rules.
@@ -195,6 +225,9 @@ func (rules Rules) Validate(p *Profile, vendor sandrunv1.AgentVendor) error {
 	default:
 		return api.ErrInvalidf("invalid guest_os: must be LINUX, MACOS or WINDOWS")
 	}
+	if !rules.GuestOSSupported(p.GuestOS) {
+		return api.ErrInvalidf("invalid guest_os: %s. Select LINUX or MACOS and a matching source.", windowsGuestUnsupported)
+	}
 	if p.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION {
 		if p.AgentIntegrationID == "" {
 			return api.ErrInvalidf("invalid agent_integration_id: is required for AGENT_SESSION")
@@ -252,9 +285,6 @@ func (rules Rules) Validate(p *Profile, vendor sandrunv1.AgentVendor) error {
 	}
 	if p.NetworkMode != sandrunv1.NetworkMode_NETWORK_MODE_OUTBOUND {
 		return api.ErrInvalidf("invalid network_mode: must be OUTBOUND")
-	}
-	if p.BaseImage == sandrunv1.GuestOs_GUEST_OS_WINDOWS {
-		return api.ErrInvalidf("invalid source.base_image: OwnSand Windows base images require NONE networking. SandRun requires OUTBOUND. Select a Linux or macOS guest and a matching source.")
 	}
 	if err := validate.TTL(durationpb.New(p.IdleTTL), durationpb.New(p.MaxTTL)); err != nil {
 		return api.ErrInvalidf("invalid ttl: %v", err)

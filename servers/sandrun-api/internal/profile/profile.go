@@ -140,6 +140,26 @@ func Register(r *app.Registry, links *link.Links, integrations *integration.Stor
 // OnDeletion registers a deletion hook.
 func (ps *Profiles) OnDeletion(h DeletionHook) { ps.hooks = append(ps.hooks, h) }
 
+// Rules returns the validation rules of the store. The work layers read
+// the guest OS eligibility from them.
+func (ps *Profiles) Rules() Rules { return ps.rules }
+
+// Eligible reports whether a saved profile can route work and keep warm
+// runners. A profile that an earlier release saved can fail the current
+// rules (for example, a WINDOWS profile). Such a profile stays visible so
+// an administrator can edit or delete it, but it never reaches OwnSand.
+func (ps *Profiles) Eligible(p *Profile) bool { return ps.rules.GuestOSSupported(p.GuestOS) }
+
+// IneligibleError returns the failed_precondition error that names why a
+// saved profile cannot route work, or nil when the profile is eligible.
+func (ps *Profiles) IneligibleError(p *Profile) error {
+	if ps.Eligible(p) {
+		return nil
+	}
+	return api.ErrPrecondition("runner profile " + p.Name + " cannot start runners: " + windowsGuestUnsupported +
+		". Edit the profile to use LINUX or MACOS with a matching source, delete it, or choose another profile.")
+}
+
 // OnGitHubLabelClaim registers the GitHub layer's name claim checks.
 func (ps *Profiles) OnGitHubLabelClaim(h GitHubLabelClaim) { ps.githubLabelClaim = h }
 
@@ -381,11 +401,6 @@ func (ps *Profiles) checkTemplate(ctx context.Context, p *Profile) error {
 	}
 	if guest != OwnSandGuestOS(p.GuestOS) {
 		return api.ErrInvalidf("invalid source.ownsand_template_id: the template's guest OS is not guest_os")
-	}
-	// OwnSand creates Windows guests only with NONE networking, but SandRun
-	// requires OUTBOUND, so a runner could never be provisioned from this template.
-	if guest == ownsandv1.GuestOs_GUEST_OS_WINDOWS {
-		return api.ErrInvalidf("invalid source.ownsand_template_id: OwnSand Windows guests require NONE networking. SandRun requires OUTBOUND. Select a Linux or macOS template and a matching guest_os.")
 	}
 	return nil
 }
