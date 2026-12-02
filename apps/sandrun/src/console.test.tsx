@@ -5681,6 +5681,77 @@ describe("overview", () => {
     expect(pool.queryByRole("alert")).toBeNull();
   });
 
+  test("shows the key replacement guidance once a capacity rejection invalidates the link", async () => {
+    const mock = createMockTransport();
+    const calls = { capacity: 0, link: 0 };
+    let invalid = false;
+    const transport: Transport = {
+      ...mock,
+      unary: async (method, ...rest) => {
+        if (method.name === "GetCapacity") {
+          calls.capacity++;
+          invalid = true;
+          throw new ConnectError(
+            "OwnSand rejected the API key used for this capacity request.",
+            Code.FailedPrecondition,
+          );
+        }
+        const response = await mock.unary(method, ...rest);
+        if (method.name === "GetOwnSandLink") {
+          calls.link++;
+          const message = response.message as { link?: { state: number } };
+          if (invalid && message.link !== undefined) {
+            message.link = { ...message.link, state: OwnSandLinkState.INVALID };
+          }
+        }
+        return response;
+      },
+    };
+    renderConsole(`/orgs/${MOCK_IDS.acme}`, { transport });
+    const pool = within(
+      await screen.findByRole("region", { name: "Device pool" }),
+    );
+    expect(await pool.findByText(/replace the OwnSand API key/)).toBeTruthy();
+    expect(
+      pool
+        .getByRole("link", { name: "Go to integrations" })
+        .getAttribute("href"),
+    ).toBe(`/orgs/${MOCK_IDS.acme}/integrations`);
+    expect(pool.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(pool.queryByRole("alert")).toBeNull();
+    expect(calls.link).toBeGreaterThanOrEqual(2);
+    await settle(60);
+    expect(calls.capacity).toBe(1);
+  });
+
+  test("keeps the capacity retry when a transient failure leaves the link active", async () => {
+    const mock = createMockTransport();
+    let capacityCalls = 0;
+    let linkCalls = 0;
+    const transport: Transport = {
+      ...mock,
+      unary: async (method, ...rest) => {
+        if (method.name === "GetOwnSandLink") linkCalls++;
+        if (method.name === "GetCapacity") {
+          capacityCalls++;
+          throw new ConnectError("Capacity unavailable", Code.Unknown);
+        }
+        return mock.unary(method, ...rest);
+      },
+    };
+    renderConsole(`/orgs/${MOCK_IDS.acme}`, { transport });
+    const pool = within(
+      await screen.findByRole("region", { name: "Device pool" }),
+    );
+    const alert = await pool.findByRole("alert");
+    expect(
+      within(alert).getByRole("button", { name: "Try again" }),
+    ).toBeTruthy();
+    await settle(60);
+    expect(linkCalls).toBe(1);
+    expect(capacityCalls).toBe(1);
+  });
+
   test("shows waiting requests in queue order and the device pool", async () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}`);
     const table = await screen.findByRole("table", {
