@@ -53,15 +53,17 @@ type fakeAgent struct {
 	fast          bool
 	nextID        int
 	responses     map[string]chan json.RawMessage
-	cancelled     chan struct{}
-	release       chan struct{}
-	exited        chan struct{}
-	scannerDone   chan struct{}
-	exitOnce      sync.Once
-	exitCode      int
-	exitSignal    string
-	withoutModes  bool
-	modeOption    string
+	// activeCancel is closed by session/cancel and belongs to the latest
+	// session/prompt; it is nil once a cancel consumed it.
+	activeCancel chan struct{}
+	release      chan struct{}
+	exited       chan struct{}
+	scannerDone  chan struct{}
+	exitOnce     sync.Once
+	exitCode     int
+	exitSignal   string
+	withoutModes bool
+	modeOption   string
 	// killDelay delays the process exit after Kill.
 	killDelay time.Duration
 	// holdMethod is observed on methodHeld without sending a reply.
@@ -91,7 +93,6 @@ func newFakeAgent(t *testing.T) *fakeAgent {
 		currentMode: "default",
 		modelValue:  "sonnet",
 		responses:   make(map[string]chan json.RawMessage),
-		cancelled:   make(chan struct{}, 8),
 		release:     make(chan struct{}),
 		exited:      make(chan struct{}),
 		scannerDone: make(chan struct{}),
@@ -212,8 +213,22 @@ func (f *fakeAgent) serve() {
 		}
 		f.mu.Lock()
 		f.methods = append(f.methods, m.Method)
+		// Scope cancellation to the prompt in scan order, because handlers run
+		// in their own goroutines: session/prompt installs a fresh channel,
+		// and session/cancel closes it once and ignores a repeated cancel.
+		var promptCancel chan struct{}
+		switch m.Method {
+		case "session/prompt":
+			promptCancel = make(chan struct{})
+			f.activeCancel = promptCancel
+		case "session/cancel":
+			if f.activeCancel != nil {
+				close(f.activeCancel)
+				f.activeCancel = nil
+			}
+		}
 		f.mu.Unlock()
-		go f.handle(m)
+		go f.handle(m, promptCancel)
 	}
 }
 
@@ -252,7 +267,7 @@ func (f *fakeAgent) modeState() map[string]any {
 	return map[string]any{"currentModeId": f.currentMode, "availableModes": available}
 }
 
-func (f *fakeAgent) handle(m rpc) {
+func (f *fakeAgent) handle(m rpc, promptCancel chan struct{}) {
 	if m.Method == f.holdMethod {
 		close(f.methodHeld)
 		return
@@ -352,7 +367,7 @@ func (f *fakeAgent) handle(m rpc) {
 		}
 		f.reply(m.ID, map[string]any{"configOptions": f.configOptions()})
 	case "session/cancel":
-		f.cancelled <- struct{}{}
+		// Handled in the scan loop.
 	case "session/prompt":
 		var params struct {
 			Prompt []struct {
@@ -360,13 +375,13 @@ func (f *fakeAgent) handle(m rpc) {
 			} `json:"prompt"`
 		}
 		_ = json.Unmarshal(m.Params, &params)
-		f.prompt(m.ID, params.Prompt[0].Text)
+		f.prompt(m.ID, params.Prompt[0].Text, promptCancel)
 	default:
 		f.replyError(m.ID, -32601, "method not found")
 	}
 }
 
-func (f *fakeAgent) prompt(id json.RawMessage, text string) {
+func (f *fakeAgent) prompt(id json.RawMessage, text string, cancelled <-chan struct{}) {
 	switch text {
 	case "null result":
 		f.reply(id, nil)
@@ -444,7 +459,7 @@ func (f *fakeAgent) prompt(id json.RawMessage, text string) {
 		f.reply(id, map[string]any{"stopReason": reason})
 	case "block":
 		select {
-		case <-f.cancelled:
+		case <-cancelled:
 			f.reply(id, map[string]any{"stopReason": "cancelled"})
 		case <-f.exited:
 		}
