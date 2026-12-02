@@ -394,7 +394,13 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 		return nil, m.canceledSnapshotError(id, err)
 	}
 	if saveErr == nil {
-		saveErr = m.st.PublishSnapshot(id)
+		saveErr = m.st.PublishSnapshot(ctx, id)
+	}
+	if saveErr != nil && ctx.Err() != nil && errors.Is(saveErr, ctx.Err()) {
+		// The publication stopped on the cancellation: the record stays
+		// staged and the capture reports its cancellation.
+		m.mu.Unlock()
+		return nil, m.canceledSnapshotError(id, ctx.Err())
 	}
 	if saveErr != nil {
 		m.mu.Unlock()
@@ -926,7 +932,10 @@ func (m *Manager) AddImportedSnapshot(ctx context.Context, entry *ownsandv1.Snap
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := m.st.PublishSnapshot(snap.rec.SnapshotID); err != nil {
+	if err := m.st.PublishSnapshot(ctx, snap.rec.SnapshotID); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+			return nil, ctxErr
+		}
 		return nil, fmt.Errorf("sandboxes: publish imported snapshot: %w", err)
 	}
 	m.snapshots[snap.rec.SnapshotID] = snap

@@ -30,6 +30,9 @@ const (
 	// ExpiryPollInterval bounds how long the expiry watcher sleeps; it also
 	// wakes at the deadline when that is sooner.
 	ExpiryPollInterval = time.Second
+	// releaseTimeout bounds the release, including its wait for an
+	// acquisition that is still settling in the database.
+	releaseTimeout = 5 * time.Second
 )
 
 // Reasons of the lease_lost log.
@@ -264,10 +267,15 @@ func (l *Lease) Wait(ctx context.Context) error {
 // the call) stays no later than the expire_time that the database wrote.
 func (l *Lease) TryAcquire(ctx context.Context) (bool, error) {
 	var holder string
-	err := l.DB.Pool.QueryRow(ctx, `INSERT INTO instance_leases (lease_name, holder, expire_time) VALUES ($1, $2, now() + make_interval(secs => $3))
+	err := pgx.BeginFunc(ctx, l.DB.Pool, func(tx pgx.Tx) error {
+		if err := lockLeaseName(ctx, tx); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `INSERT INTO instance_leases (lease_name, holder, expire_time) VALUES ($1, $2, now() + make_interval(secs => $3))
 		ON CONFLICT (lease_name) DO UPDATE SET holder = EXCLUDED.holder, expire_time = EXCLUDED.expire_time
 		WHERE instance_leases.holder = EXCLUDED.holder OR instance_leases.expire_time <= now()
 		RETURNING holder`, Name, l.InstanceID, TTL.Seconds()).Scan(&holder)
+	})
 	if err != nil {
 		// No row: another instance holds a valid lease.
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -276,6 +284,18 @@ func (l *Lease) TryAcquire(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	return holder == l.InstanceID, nil
+}
+
+// lockLeaseName takes the transaction-scoped advisory lock that orders the
+// acquisition and the release of the lease row. The acquisition holds it
+// until its transaction ends, so a release that runs while an acquisition is
+// still settling on the server (the client may have returned after a
+// cancellation or a socket deadline) waits for the acquisition to commit or
+// roll back and then deletes the row it wrote. The lock key is derived from
+// the lease name only; the delete stays scoped to the holder.
+func lockLeaseName(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", "ownsand-api/instance_leases/"+Name)
+	return err
 }
 
 // loseLocked ends the current ownership period. The caller holds
@@ -488,9 +508,20 @@ func (l *Lease) Run(ctx context.Context) {
 // instance stays.
 func (l *Lease) Release() {
 	l.lose(reasonReleased)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), releaseTimeout)
 	defer cancel()
-	if _, err := l.DB.Pool.Exec(ctx, "DELETE FROM instance_leases WHERE lease_name = $1 AND holder = $2", Name, l.InstanceID); err != nil {
+	// The delete runs under the advisory lock of the acquisition, so it is
+	// ordered after an acquisition that the client has abandoned but the
+	// database has not yet settled; otherwise that acquisition could insert
+	// the row after the delete and block the replacement until the TTL ends.
+	err := pgx.BeginFunc(ctx, l.DB.Pool, func(tx pgx.Tx) error {
+		if err := lockLeaseName(ctx, tx); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "DELETE FROM instance_leases WHERE lease_name = $1 AND holder = $2", Name, l.InstanceID)
+		return err
+	})
+	if err != nil {
 		l.Logger.Warn("lease_release_failed", slog.Any("error", err))
 	}
 }

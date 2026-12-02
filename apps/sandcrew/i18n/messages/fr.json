@@ -307,7 +307,7 @@
   "secrets.error.valueTooLarge": "La valeur dépasse 32 Kio.",
   "notifications.unsupported": "Ce navigateur ne prend pas en charge les notifications.",
   "notifications.notGranted": "Les notifications ne sont pas autorisées pour ce site. Autorisez-les dans les paramètres du navigateur, puis réessayez.",
-  "userSettings.description": "Vos identifiants de fournisseurs, secrets de session et notifications dans cette organisation. SandCrew ne réaffiche jamais une valeur enregistrée.",
+  "userSettings.description": "Vos identifiants de fournisseurs et secrets de session dans cette organisation, ainsi que vos notifications. Les identifiants et les secrets appartiennent à cette organisation. Les notifications vous appartiennent et s'appliquent à ce navigateur dans toutes les organisations. SandCrew ne réaffiche jamais une valeur enregistrée.",
   "userSettings.credentialsHelp": "Pour vos sessions, votre identifiant remplace celui de l’organisation pour le même fournisseur. Le code exécuté dans le bac à sable d’une session peut lire l’identifiant de cette session.",
   "secrets.description": "Variables d’environnement que vous pouvez transmettre à vos sessions, comme un jeton GitHub. Sélectionnez-les dans le formulaire de création de session.",
   "secrets.add": "Ajouter un secret",

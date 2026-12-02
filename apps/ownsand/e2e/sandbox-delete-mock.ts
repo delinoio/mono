@@ -71,7 +71,7 @@ export function sandboxDeleteTransport(
   }
 
   const { deleteSandbox, getSandbox, listSandboxes } = SandboxService.method;
-  const { listDevices } = DeviceService.method;
+  const { getDevice, listDevices } = DeviceService.method;
   const fixture = createRouterTransport((router) => {
     router.rpc(deleteSandbox, async () => {
       deletes++;
@@ -121,6 +121,18 @@ export function sandboxDeleteTransport(
       }
       return response;
     });
+    // The sandbox detail page reads its device with GetDevice, the device
+    // list page with ListDevices; both report the device allocation.
+    router.rpc(getDevice, async (request) => {
+      const response = await deviceClient.getDevice(request);
+      if (response.device?.deviceId === MOCK_IDS.buildBox) {
+        deviceReads++;
+        allocatedVcpus = Number(
+          response.device.allocation?.vcpuTotalCount ?? 0n,
+        );
+      }
+      return response;
+    });
     router.rpc(listDevices, async (request) => {
       const response = await deviceClient.listDevices(request);
       deviceReads++;
@@ -135,6 +147,7 @@ export function sandboxDeleteTransport(
     deleteSandbox,
     getSandbox,
     listSandboxes,
+    getDevice,
     listDevices,
   ]);
   return {

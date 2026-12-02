@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -67,7 +68,14 @@ func TestTerminateEndsTheProcessTree(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer cmd.Process.Kill()
+	// Release the command on every path, including early failures: kill the
+	// tree root, then Wait exactly once so Go closes the process handle.
+	var waitOnce sync.Once
+	reap := func() { waitOnce.Do(func() { _ = cmd.Wait() }) }
+	defer func() {
+		_ = cmd.Process.Kill()
+		reap()
+	}()
 	var tree []uint32
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -99,7 +107,7 @@ func TestTerminateEndsTheProcessTree(t *testing.T) {
 			t.Fatalf("process %d still runs after terminate (%#x, %v)", tree[i], ev, err)
 		}
 	}
-	_ = cmd.Wait()
+	reap()
 }
 
 // waitForPidFile waits for a helper to write its pid file.
@@ -138,7 +146,11 @@ func processEnded(t *testing.T, pid uint32, wait time.Duration) bool {
 // finished commands again.
 func TestProcessExited(t *testing.T) {
 	t.Parallel()
-	start := func(t *testing.T, mode string) *exec.Cmd {
+	// start returns the running command and a wait function. The wait function
+	// calls cmd.Wait at most once, and the cleanup calls it after Kill, so every
+	// started command is waited for exactly once whether or not a subtest
+	// waits for it itself.
+	start := func(t *testing.T, mode string) (*exec.Cmd, func() error) {
 		t.Helper()
 		cmd := exec.Command(helperCommand()[0], helperCommand()[1:]...)
 		cmd.Env = append(os.Environ(),
@@ -150,29 +162,40 @@ func TestProcessExited(t *testing.T) {
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = cmd.Process.Kill() })
-		return cmd
+		var (
+			once    sync.Once
+			waitErr error
+		)
+		wait := func() error {
+			once.Do(func() { waitErr = cmd.Wait() })
+			return waitErr
+		}
+		t.Cleanup(func() {
+			_ = cmd.Process.Kill()
+			_ = wait()
+		})
+		return cmd, wait
 	}
 
 	t.Run("running", func(t *testing.T) {
-		cmd := start(t, "sleep")
+		cmd, _ := start(t, "sleep")
 		if processExited(cmd.Process) {
 			t.Fatal("a running process counts as exited")
 		}
 	})
 	t.Run("killed and waited", func(t *testing.T) {
-		cmd := start(t, "sleep")
+		cmd, wait := start(t, "sleep")
 		if err := cmd.Process.Kill(); err != nil {
 			t.Fatal(err)
 		}
-		_ = cmd.Wait()
+		_ = wait()
 		if !processExited(cmd.Process) {
 			t.Fatal("a killed process that Wait reaped does not count as exited")
 		}
 	})
 	t.Run("exited and waited", func(t *testing.T) {
-		cmd := start(t, "exit")
-		if err := cmd.Wait(); err != nil {
+		cmd, wait := start(t, "exit")
+		if err := wait(); err != nil {
 			t.Fatal(err)
 		}
 		if !processExited(cmd.Process) {

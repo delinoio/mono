@@ -28,13 +28,28 @@ if ($max -gt $before + 16MB) { Resize-Partition -DriveLetter C -Size $max }
 
 // growSystemDisk extends the Windows partition (C:) to the end of its disk
 // with the Storage module of PowerShell, which every Windows edition with
-// the guest helper includes.
-func growSystemDisk(logger *slog.Logger) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+// the guest helper includes. The growth ends when ctx ends or after ten
+// minutes; the end of ctx kills the PowerShell process, so a stopped
+// service leaves no child behind.
+func growSystemDisk(ctx context.Context, logger *slog.Logger) {
+	ps := filepath.Join(os.Getenv("SystemRoot"), `System32\WindowsPowerShell\v1.0\powershell.exe`)
+	growSystemDiskWith(ctx, logger, ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", growScript)
+}
+
+// growCommandWaitDelay bounds the wait for the output of a killed grow
+// command: a process that inherited its output pipe could otherwise keep
+// the wait open after the kill.
+const growCommandWaitDelay = 2 * time.Second
+
+// growSystemDiskWith runs the grow command name with args under ctx and
+// logs its result. Tests run a stand-in command here.
+func growSystemDiskWith(ctx context.Context, logger *slog.Logger, name string, args ...string) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	start := time.Now()
-	ps := filepath.Join(os.Getenv("SystemRoot"), `System32\WindowsPowerShell\v1.0\powershell.exe`)
-	out, err := exec.CommandContext(ctx, ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", growScript).CombinedOutput()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = growCommandWaitDelay
+	out, err := cmd.CombinedOutput()
 	text := strings.TrimSpace(string(out))
 	if err != nil {
 		// The output holds sizes and PowerShell error records only.

@@ -36,10 +36,22 @@ export function connectCodeOf(error: unknown): Code | undefined {
     if (current instanceof ConnectError) {
       return current.code;
     }
-    if (!(current instanceof Error) || current.cause === undefined) {
+    // Errors from another JavaScript realm fail `instanceof Error`; the
+    // built-in tag check accepts them without accepting ordinary objects.
+    if (!(current instanceof Error) && !isForeignError(current)) {
       return undefined;
     }
-    current = current.cause;
+    let next: unknown;
+    try {
+      next = current.cause;
+    } catch {
+      // A throwing `cause` getter ends the lookup.
+      return undefined;
+    }
+    if (next === undefined) {
+      return undefined;
+    }
+    current = next;
   }
   return undefined;
 }
@@ -176,11 +188,19 @@ function redactChain(
   let checkedCause: unknown;
   let aggregate: { entries: unknown[]; changed: boolean } | undefined;
   try {
-    originalCause = value.cause;
-    checkedCause =
-      originalCause === undefined
-        ? undefined
-        : redactChain(originalCause, secrets, depth + 1, traversal);
+    try {
+      originalCause = value.cause;
+      checkedCause =
+        originalCause === undefined
+          ? undefined
+          : redactChain(originalCause, secrets, depth + 1, traversal);
+    } catch {
+      // The cause is optional diagnostics. A getter that throws must not
+      // replace the request error, so treat the cause as absent. Marking it
+      // as dropped makes the copy omit the unreadable cause.
+      originalCause = DROPPED;
+      checkedCause = undefined;
+    }
     // Standard foreign aggregates have the Error tag and an own,
     // non-enumerable errors property.
     aggregate =

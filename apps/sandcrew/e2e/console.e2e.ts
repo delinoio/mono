@@ -1874,6 +1874,36 @@ describe("chat view", () => {
     await app.screenshot("paused-send-after-retry");
   });
 
+  test("delivers two messages sent while a paused session resumes", async ({
+    app,
+    screen,
+  }) => {
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${PAUSED_SESSION}`,
+    );
+
+    const first = "First prompt during resume";
+    const second = "Second prompt during resume";
+    const composer = screen.getByRole("textbox", "Message");
+    const transcript = screen.getByRole("region", "Transcript");
+    await composer.fill(first);
+    await screen.getByRole("button", "Send and resume").tap();
+    // The composer stays available while the session resumes.
+    await composer.fill(second);
+    await screen.getByRole("button", "Send", { exact: true }).tap();
+
+    await expect(
+      transcript.getByText(`I read your message: ${second}`, { exact: true }),
+    ).toBeVisible();
+    await expect(transcript.getByText(first, { exact: true })).toHaveCount(1);
+    await expect(transcript.getByText(second, { exact: true })).toHaveCount(1);
+    const text = (await transcript.textContent()) ?? "";
+    expect(text.indexOf(first)).toBeGreaterThan(-1);
+    expect(text.indexOf(first)).toBeLessThan(text.indexOf(second));
+    await app.screenshot("paused-two-sends-after-resume");
+  });
+
   test("keeps the ended chat when an older running snapshot arrives", async ({
     app,
     browser,

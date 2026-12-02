@@ -32,6 +32,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/delinoio/mono/internal/fsutil"
 )
@@ -42,6 +43,10 @@ import (
 // read-only directory inside the tree no longer fails it. Production code
 // never assigns it.
 var removeAll = fsutil.RemoveAll
+
+// replaceSnapshotFile promotes a staged snapshot record. It is a variable only
+// so that tests can inject a rename failure through SetReplaceFileForTest.
+var replaceSnapshotFile = replaceFile
 
 // removeFile deletes one file for the Store. It is a seam so that a test can
 // inject a removal failure for an abandoned transfer archive.
@@ -156,7 +161,9 @@ func (s *Store) Path(elem ...string) string {
 // same directory, syncs it and renames it into place. On Windows the rename
 // retries for a short time while a reader holds the destination open.
 func WriteFileAtomic(path string, data []byte, perm fs.FileMode) error {
-	return writeFileAtomic(path, data, perm, replaceFile)
+	return writeFileAtomic(path, data, perm, func(src, dst string) error {
+		return replaceFile(context.Background(), src, dst)
+	})
 }
 
 func writeFileAtomic(path string, data []byte, perm fs.FileMode, replace func(string, string) error) error {
@@ -494,12 +501,38 @@ func (s *Store) writeSnapshotRecord(id, name string, v any) error {
 
 // PublishSnapshot installs the staged snapshot record under the loader's name.
 // The caller serializes publication with the decision to discard the snapshot.
-func (s *Store) PublishSnapshot(id string) error {
+// A context that ends before the record is promoted, including during the
+// Windows retry wait, returns the context error and leaves the record staged.
+func (s *Store) PublishSnapshot(ctx context.Context, id string) error {
 	dir, err := s.SnapshotDir(id)
 	if err != nil {
 		return err
 	}
-	return replaceFile(filepath.Join(dir, stagedSnapshot), filepath.Join(dir, snapshotRecord))
+	return replaceSnapshotFile(ctx, filepath.Join(dir, stagedSnapshot), filepath.Join(dir, snapshotRecord))
+}
+
+// replaceWithRetry renames oldPath over newPath. It checks ctx before every
+// attempt and ends the wait between attempts when ctx ends, so a rename that
+// has not happened yet never happens after the cancellation. A rename error
+// for which retriable returns false returns at once; a retriable one is
+// retried up to attempts more times, delay apart, before it is returned.
+func replaceWithRetry(ctx context.Context, oldPath, newPath string, rename func(string, string) error, retriable func(error) bool, delay time.Duration, attempts int) error {
+	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := rename(oldPath, newPath)
+		if err == nil || !retriable(err) || attempt >= attempts {
+			return err
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
 }
 
 // DeleteSnapshot deletes a snapshot with its content.

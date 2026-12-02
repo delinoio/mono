@@ -27,10 +27,12 @@ func TestAppendGuestStderr(t *testing.T) {
 		[]byte("after oversized event\n"),
 		bytes.Repeat([]byte("D"), limit),
 	}
-	var delivered, tail []byte
+	var delivered []byte
+	var capture guestStderrCapture
 	for i, chunk := range chunks {
 		delivered = append(delivered, chunk...)
-		tail = appendGuestStderr(tail, chunk)
+		capture.append(chunk)
+		tail := capture.tail
 		want := delivered[max(len(delivered)-limit, 0):]
 		if !bytes.Equal(tail, want) {
 			t.Fatalf("event %d: captured %d bytes, want the last %d bytes in stream order", i, len(tail), len(want))
@@ -105,6 +107,28 @@ func TestRunGuestStderr(t *testing.T) {
 			name:   "complete capture at the raw limit",
 			chunks: []string{"short diagnostic" + strings.Repeat(" ", 65_536-len("short diagnostic"))},
 			want:   message + ": short diagnostic",
+		},
+		{
+			name: "dropped early diagnostic with ASCII padding",
+			chunks: []string{
+				"early diagnostic\n", strings.Repeat(" ", 64<<10), "final line\n",
+			},
+			want: message + ": ...final line",
+		},
+		{
+			name:   "dropped early diagnostic in one event",
+			chunks: []string{"early diagnostic\n" + strings.Repeat(" ", 64<<10) + "final line\n"},
+			want:   message + ": ...final line",
+		},
+		{
+			name:   "exact capture limit with leading whitespace",
+			chunks: []string{strings.Repeat(" ", 65_536-len("final line\n")) + "final line\n"},
+			want:   message + ": final line",
+		},
+		{
+			name:   "dropped whitespace only before diagnostic",
+			chunks: []string{strings.Repeat(" ", 70_000), "final line\n"},
+			want:   message + ": final line",
 		},
 		{name: "empty", want: message},
 		{name: "whitespace only", chunks: []string{" \t\u3000\n"}, want: message},

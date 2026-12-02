@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"testing"
@@ -131,9 +132,9 @@ func TestUpdateAutoTopUpSettingsUsesMonthAfterAccountLock(t *testing.T) {
 			var response *connect.Response[accountsv1.UpdateAutoTopUpSettingsResponse]
 			err := raceMembershipChange(t, env, accountID, func(pgx.Tx) {
 				env.Clock.Advance(tc.releaseTime.Sub(env.Clock.Now()) - time.Millisecond)
-			}, func() error {
+			}, func(ctx context.Context) error {
 				var err error
-				response, err = credit.UpdateAutoTopUpSettings(ctx(), connect.NewRequest(&accountsv1.UpdateAutoTopUpSettingsRequest{
+				response, err = credit.UpdateAutoTopUpSettings(ctx, connect.NewRequest(&accountsv1.UpdateAutoTopUpSettingsRequest{
 					BillingAccountId: accountID,
 					Settings:         requested,
 				}))
@@ -163,8 +164,10 @@ func TestUpdateAutoTopUpSettingsUsesMonthAfterAccountLock(t *testing.T) {
 				accountID, api.AuditAutoTopUpSettingsUpdated).Scan(&settingsTime, &auditTime); err != nil {
 				t.Fatal(err)
 			}
-			if !settingsTime.Equal(requestTime) || !auditTime.Equal(requestTime) {
-				t.Fatalf("settings time = %s, audit time = %s, want request time %s for both", settingsTime, auditTime, requestTime)
+			// The mutation is stamped after the account lock is acquired, so
+			// both rows carry the release time, not the pre-lock request time.
+			if !settingsTime.Equal(tc.releaseTime) || !auditTime.Equal(tc.releaseTime) {
+				t.Fatalf("settings time = %s, audit time = %s, want lock acquisition time %s for both", settingsTime, auditTime, tc.releaseTime)
 			}
 		})
 	}

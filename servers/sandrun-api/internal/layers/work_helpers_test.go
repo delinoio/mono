@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,6 +21,9 @@ import (
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/github"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi/githubfake"
 )
 
 // workWorld is an organization with an ACTIVE OwnSand link.
@@ -239,5 +243,18 @@ func TestObservationHelpersDistinguishMatchingFromMissing(t *testing.T) {
 	}
 	if err := holdObserved(time.Second, time.Second, "flip", func(context.Context) (bool, error) { return false, nil }); err == nil || !strings.Contains(err.Error(), "flip changed") {
 		t.Fatalf("changed stability check = %v", err)
+	}
+}
+
+// githubAppOptions configures the GitHub App layer against a fake GitHub. The
+// GITHUB_JOB adapter holds queued requests back without the App
+// (CheckDispatch), so a layer test that dispatches a GITHUB_JOB request needs it.
+func githubAppOptions(t *testing.T) github.Options {
+	t.Helper()
+	gh := githubfake.New(time.Now)
+	t.Cleanup(gh.Server.Close)
+	return github.Options{
+		Client:        githubapi.New(gh.Config(), nil, slog.New(slog.DiscardHandler), time.Now),
+		WebhookSecret: gh.WebhookSecret,
 	}
 }

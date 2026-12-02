@@ -68,7 +68,10 @@ type fakeAgent struct {
 	killDelay time.Duration
 	// holdMethod is observed on methodHeld without sending a reply.
 	holdMethod string
-	methodHeld chan struct{}
+	// resumeCapability overrides the `sessionCapabilities.resume` value of
+	// the initialize reply when set; the default is an empty object.
+	resumeCapability any
+	methodHeld       chan struct{}
 	// onSessionNew runs before the session/new answer.
 	onSessionNew func()
 	// rejectModes are offered modes that session/set_mode rejects.
@@ -274,11 +277,15 @@ func (f *fakeAgent) handle(m rpc, promptCancel chan struct{}) {
 	}
 	switch m.Method {
 	case "initialize":
+		var resume any = map[string]any{}
+		if f.resumeCapability != nil {
+			resume = f.resumeCapability
+		}
 		f.reply(m.ID, map[string]any{
 			"protocolVersion": 1,
 			"agentCapabilities": map[string]any{
 				"loadSession":         true,
-				"sessionCapabilities": map[string]any{"resume": map[string]any{}},
+				"sessionCapabilities": map[string]any{"resume": resume},
 			},
 			"authMethods": []map[string]any{{"id": "api-key", "name": "API key"}},
 			"agentInfo":   map[string]any{"name": "fake-agent", "version": "9.9.9"},

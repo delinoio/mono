@@ -74,6 +74,47 @@ func newCodexWorldWithTiming(t *testing.T, guest sandrunv1.GuestOs, timing agent
 	return cw
 }
 
+// asyncDelivery is a webhook delivery that a worker goroutine sends. The worker
+// never calls t.Fatal: it returns the HTTP status or the fixture error on
+// result, and also on errs when the delivery failed, so a test goroutine that
+// waits for a lock the delivery never reached can select on errs.
+type asyncDelivery struct {
+	result chan deliveryResult
+	errs   chan error
+}
+
+type deliveryResult struct {
+	status int
+	err    error
+}
+
+// startDelivery sends d from a goroutine that deliveries joins. The test
+// context ends a delivery that is still waiting when the test returns.
+func startDelivery(t *testing.T, deliveries *sync.WaitGroup, sender *codexfake.Sender, d codexfake.Delivery) *asyncDelivery {
+	a := &asyncDelivery{result: make(chan deliveryResult, 1), errs: make(chan error, 1)}
+	ctx := t.Context()
+	deliveries.Go(func() {
+		defer close(a.result)
+		status, err := sender.SendErr(ctx, d)
+		if err != nil {
+			a.errs <- err
+		}
+		a.result <- deliveryResult{status: status, err: err}
+	})
+	return a
+}
+
+// status waits for the delivery and returns its HTTP status. A delivery error
+// fails the test with the original error.
+func (a *asyncDelivery) status(t *testing.T, description string) int {
+	t.Helper()
+	r := directAdmissionResult(t, a.result, description, a.errs)
+	if r.err != nil {
+		t.Fatalf("%s failed: %v", description, r.err)
+	}
+	return r.status
+}
+
 func (w *codexWorld) deliver(t *testing.T, id string, body []byte) int {
 	t.Helper()
 	return w.sender.Send(t, codexfake.Delivery{ID: id, Body: body})
@@ -133,12 +174,8 @@ func TestCodexAdmissionDuringOwnSandUnlink(t *testing.T) {
 			client := *sender.Client
 			client.Timeout = 3 * lockWaitTimeout
 			sender.Client = &client
-			done := make(chan int, 1)
-			deliveries.Go(func() {
-				defer close(done)
-				done <- sender.Send(t, codexfake.Delivery{ID: deliveryID, Body: body})
-			})
-			waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: "SELECT pg_advisory_xact_lock("})
+			done := startDelivery(t, &deliveries, &sender, codexfake.Delivery{ID: deliveryID, Body: body})
+			waitForLockWaiterOrError(t, w.env, lockWait{blockerPID: holder.pid, query: "SELECT pg_advisory_xact_lock("}, done.errs)
 
 			ctx, cancel := context.WithTimeout(t.Context(), lockWaitTimeout)
 			defer cancel()
@@ -160,7 +197,7 @@ func TestCodexAdmissionDuringOwnSandUnlink(t *testing.T) {
 				}
 			}
 			holder.commit()
-			w.assertDelivery(t, deliveryID, directAdmissionResult(t, done, "paused Codex delivery"), http.StatusOK, webhook.ResultIgnored)
+			w.assertDelivery(t, deliveryID, done.status(t, "paused Codex delivery"), http.StatusOK, webhook.ResultIgnored)
 			w.assertNoRequestsOrClaims(t)
 
 			if change == "replaced" {
@@ -191,12 +228,8 @@ func TestOwnSandUnlinkWaitsForCodexAdmission(t *testing.T) {
 	client := *sender.Client
 	client.Timeout = 3 * lockWaitTimeout
 	sender.Client = &client
-	delivery := make(chan int, 1)
-	deliveries.Go(func() {
-		defer close(delivery)
-		delivery <- sender.Send(t, codexfake.Delivery{ID: "wh_before_unlink", Body: codexfake.ActionRequired(concurrentDemandID)})
-	})
-	admissionPID := waitForLockWaiter(t, w.env, lockWait{blockerPID: barrier.pid, query: "commit"})
+	delivery := startDelivery(t, &deliveries, &sender, codexfake.Delivery{ID: "wh_before_unlink", Body: codexfake.ActionRequired(concurrentDemandID)})
+	admissionPID := waitForLockWaiterOrError(t, w.env, lockWait{blockerPID: barrier.pid, query: "commit"}, delivery.errs)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 3*lockWaitTimeout)
 	defer cancel()
@@ -206,11 +239,11 @@ func TestOwnSandUnlinkWaitsForCodexAdmission(t *testing.T) {
 			connect.NewRequest(&sandrunv1.RemoveOwnSandLinkRequest{OrganizationId: w.org.ID}))
 		unlink <- err
 	}()
-	waitForLockWaiter(t, w.env, lockWait{blockerPID: admissionPID, query: "FROM ownsand_links WHERE organization_id = $1 FOR UPDATE"})
+	waitForLockWaiterOrError(t, w.env, lockWait{blockerPID: admissionPID, query: "FROM ownsand_links WHERE organization_id = $1 FOR UPDATE"}, delivery.errs)
 	barrier.commit()
 
-	w.assertDelivery(t, "wh_before_unlink", directAdmissionResult(t, delivery, "Codex admission"), http.StatusOK, webhook.ResultProcessed)
-	if err := directAdmissionResult(t, unlink, "OwnSand unlink"); err != nil {
+	w.assertDelivery(t, "wh_before_unlink", delivery.status(t, "Codex admission"), http.StatusOK, webhook.ResultProcessed)
+	if err := directAdmissionResult(t, unlink, "OwnSand unlink", nil); err != nil {
 		t.Fatal(err)
 	}
 	req := w.requestBySource(t, concurrentDemandID+":"+environmentID)

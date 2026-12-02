@@ -9,6 +9,7 @@
   "common.copyValue": "{label}をコピー",
   "common.tryAgain": "再試行",
   "common.showMore": "もっと表示",
+  "common.startOver": "最初からやり直す",
   "common.loading": "読み込み中",
   "common.nameControlCharacter": "名前から制御文字を削除してください。",
   "errors.generic": "エラーが発生しました。もう一度お試しください。",

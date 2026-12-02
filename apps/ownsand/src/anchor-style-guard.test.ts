@@ -12,11 +12,58 @@ import { describe, expect, test } from "@rstest/core";
 // `.button-link`, and recolor those links.
 const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
 
-/** The selectors of every top-level rule whose selector starts with `a`. */
+/**
+ * The normalized selector list of every top-level rule that targets the `a`
+ * element. A small scanner replaces a line-anchored regular expression so
+ * that indentation, an opening brace on its own line, comments and nested
+ * rules (inside `@media` or `@layer`) are handled the same way as the
+ * standard formatting.
+ */
 function anchorSelectors(source: string): string[] {
-  return Array.from(source.matchAll(/^(a[^{\n]*)\{/gm), (m) =>
-    (m[1] ?? "").trim(),
-  );
+  const text = source.replace(/\/\*[\s\S]*?\*\//g, "");
+  const selectors: string[] = [];
+  let depth = 0;
+  let prelude = "";
+  for (const char of text) {
+    if (char === "{") {
+      if (depth === 0) {
+        const normalized = prelude.replace(/\s+/g, " ").trim();
+        if (!normalized.startsWith("@") && targetsAnchor(normalized)) {
+          selectors.push(normalized);
+        }
+      }
+      depth += 1;
+      prelude = "";
+    } else if (char === "}") {
+      depth = Math.max(0, depth - 1);
+      prelude = "";
+    } else if (depth === 0) {
+      if (char === ";") {
+        prelude = "";
+      } else {
+        prelude += char;
+      }
+    }
+  }
+  return selectors;
+}
+
+/** Whether any selector of a comma-separated list starts with the `a` element. */
+function targetsAnchor(selectorList: string): boolean {
+  let depth = 0;
+  let start = 0;
+  const parts: string[] = [];
+  for (let i = 0; i < selectorList.length; i += 1) {
+    const char = selectorList[i];
+    if (char === "(" || char === "[") depth += 1;
+    else if (char === ")" || char === "]") depth -= 1;
+    else if (char === "," && depth === 0) {
+      parts.push(selectorList.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(selectorList.slice(start));
+  return parts.some((part) => /^a(?![\w-])/.test(part.trim()));
 }
 
 describe("global anchor rules", () => {
@@ -26,5 +73,34 @@ describe("global anchor rules", () => {
       "a:where(:not(.dui-button)):hover",
       "a:where(:not(.dui-button)):focus-visible",
     ]);
+  });
+
+  test("report an extra top-level rule in every formatting variant", () => {
+    const variants: Array<[string, string]> = [
+      ["a:hover { color: red; }", "a:hover"],
+      ["  a:hover { color: red; }", "a:hover"],
+      ["a:hover\n{\n  color: red;\n}", "a:hover"],
+      ["\ta:hover\n\t{\n\t\tcolor: red;\n\t}", "a:hover"],
+      ["b,\n  a:hover { color: red; }", "b, a:hover"],
+    ];
+    for (const [rule, expected] of variants) {
+      expect(anchorSelectors(`.x { color: blue; }\n${rule}\n`)).toEqual([
+        expected,
+      ]);
+    }
+  });
+
+  test("ignore selectors in comments, nested rules and non-anchor names", () => {
+    const source = [
+      "/* a { color: red; } */",
+      "@media (min-width: 40em) {",
+      "  a { color: red; }",
+      "}",
+      "@layer base { a:hover { color: red; } }",
+      "article { color: red; }",
+      "a-b { color: red; }",
+      ".a { color: red; }",
+    ].join("\n");
+    expect(anchorSelectors(source)).toEqual([]);
   });
 });

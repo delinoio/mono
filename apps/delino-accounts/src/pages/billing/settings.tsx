@@ -52,6 +52,7 @@ import { useCurrentI18n, useI18n } from "../../i18n.ts";
 import { formatUsd, toAmountInput } from "../../money.ts";
 import { can, Permission } from "../../roles.ts";
 import { parseRoute, RouteId, routePath, useRouter } from "../../router.tsx";
+import { sameBillingAccountId } from "../../uuid.ts";
 
 /** The settings tab: name, automatic top-up, alerts and deletion. */
 export function SettingsSection() {
@@ -621,7 +622,7 @@ function DeleteSection() {
           const route = parseRoute(window.location.pathname);
           if (
             route.id === RouteId.BillingAccount &&
-            route.billingAccountId === billingAccountId
+            sameBillingAccountId(route.billingAccountId, billingAccountId)
           ) {
             navigate(routePath({ id: RouteId.Billing }));
           }

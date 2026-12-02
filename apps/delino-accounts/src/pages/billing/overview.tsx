@@ -22,7 +22,11 @@ import {
   SubscriptionStatus,
 } from "@delino/accounts-protos/v1/credit_pb";
 import { useCurrentI18n, useI18n } from "../../i18n.ts";
-import { formatUsd, usd } from "../../money.ts";
+import {
+  DEFAULT_SUBSCRIPTION_PRICE_USD_MICROS,
+  formatUsd,
+  usd,
+} from "../../money.ts";
 import { useCheckout } from "../../paddle.tsx";
 import { can, Permission } from "../../roles.ts";
 import { TopUpActions } from "./top-up.tsx";
@@ -47,8 +51,6 @@ function pendingSubscriptionInterval(query: {
     : false;
 }
 
-/** The subscription price when the server does not send one. */
-const DEFAULT_PRICE_USD_MICROS = usd(10n);
 const SUBSCRIPTION_CREDIT_CAP_USD_MICROS = usd(10n);
 
 /** The overview tab: balance, subscription and credit grants. */
@@ -250,7 +252,7 @@ function SubscriptionCard() {
   const price =
     sub !== undefined && sub.priceUsdMicros > 0n
       ? sub.priceUsdMicros
-      : DEFAULT_PRICE_USD_MICROS;
+      : DEFAULT_SUBSCRIPTION_PRICE_USD_MICROS;
   const startable =
     status === SubscriptionStatus.NONE ||
     status === SubscriptionStatus.CANCELED ||

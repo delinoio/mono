@@ -608,9 +608,9 @@ func (s *Service) subscriptionFailureSuppressionReason(ctx context.Context, n no
 		}
 	}
 	if transactionID, ok := strings.CutPrefix(n.DedupKey, subscriptionFailureNotificationPrefix); ok && transactionID != "" {
-		completed, err := hasSubscriptionCreditGrant(ctx, s.db.Pool, n.BillingAccountID, transactionID)
+		completed, err := hasSubscriptionPaymentCompleted(ctx, s.db.Pool, n.BillingAccountID, transactionID)
 		if err != nil {
-			return "", fmt.Errorf("read subscription credit grant: %w", err)
+			return "", fmt.Errorf("read subscription payment completion: %w", err)
 		}
 		if completed {
 			return "subscription_payment_completed", nil

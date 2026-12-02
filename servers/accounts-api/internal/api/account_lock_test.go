@@ -3,7 +3,12 @@
 package api_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,7 +52,7 @@ func readBusinessState(t *testing.T, env *testenv.Env, accountID string) busines
 // change in the holder transaction, commits it and returns the error of
 // call. It exercises a caller that was authorized before a serialized
 // membership change and acquires the account lock after it.
-func raceMembershipChange(t *testing.T, env *testenv.Env, accountID string, change func(tx pgx.Tx), call func() error) error {
+func raceMembershipChange(t *testing.T, env *testenv.Env, accountID string, change func(tx pgx.Tx), call func(ctx context.Context) error) error {
 	t.Helper()
 	return raceLockWait(t, env, "billing account lock", func(tx pgx.Tx) {
 		var locked int
@@ -57,9 +62,35 @@ func raceMembershipChange(t *testing.T, env *testenv.Env, accountID string, chan
 	}, change, call)
 }
 
+// lockRPCTimeout bounds the RPC that raceLockWait starts: the lock
+// observation, the holder commit and the wait for the RPC result.
+const lockRPCTimeout = 3 * lockObservationTimeout
+
+// startFixtureRPC runs call in a goroutine with a context that the fixture
+// owns: it ends after timeout, when stop runs or when the test finishes.
+// stop cancels the context and waits for call to return, so a stalled RPC
+// releases its HTTP handler and connection instead of leaking past the test.
+// It returns the channel that receives the result of call.
+func startFixtureRPC(t *testing.T, timeout time.Duration, call func(ctx context.Context) error) (done <-chan error, stop func()) {
+	t.Helper()
+	rpcCtx, cancel := context.WithTimeout(t.Context(), timeout)
+	result := make(chan error, 1)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		result <- call(rpcCtx)
+	}()
+	return result, func() {
+		cancel()
+		<-finished
+	}
+}
+
 // raceLockWait runs an RPC while a separate transaction holds a lock.
 // It runs change only after Postgres confirms the RPC is waiting on the holder.
-func raceLockWait(t *testing.T, env *testenv.Env, lockName string, lock, change func(pgx.Tx), call func() error) error {
+// call must pass its context to the RPC: the fixture cancels that context when
+// the test ends or times out, so a stalled RPC cannot outlive the test.
+func raceLockWait(t *testing.T, env *testenv.Env, lockName string, lock, change func(pgx.Tx), call func(ctx context.Context) error) error {
 	t.Helper()
 	tx, err := env.DB.Pool.Begin(ctx())
 	if err != nil {
@@ -72,8 +103,10 @@ func raceLockWait(t *testing.T, env *testenv.Env, lockName string, lock, change 
 	}
 	lock(tx)
 
-	done := make(chan error, 1)
-	go func() { done <- call() }()
+	done, stop := startFixtureRPC(t, lockRPCTimeout, call)
+	// Deferred after rollbackLockHolder, so it runs first: cancel the RPC
+	// and let it return before the holder transaction is rolled back.
+	defer stop()
 
 	err = observeLockWaiters(env.DB.Pool, lockObservationTimeout, "observe the RPC waiting for the "+lockName,
 		`SELECT count(*) FROM pg_stat_activity
@@ -143,23 +176,23 @@ func TestMutationUsesMembershipAfterLockWait(t *testing.T) {
 			execTx(t, tx, `UPDATE billing_account_members SET role = 'owner' WHERE billing_account_id = $1 AND user_id = $2`, f.AccountID, f.Viewer.ID)
 		}
 	}
-	createInvitation := func(p person, f fixture) func() error {
-		return func() error {
-			_, err := p.Client.CreateInvitation(ctx(), connect.NewRequest(&accountsv1.CreateInvitationRequest{
+	createInvitation := func(p person, f fixture) func(ctx context.Context) error {
+		return func(ctx context.Context) error {
+			_, err := p.Client.CreateInvitation(ctx, connect.NewRequest(&accountsv1.CreateInvitationRequest{
 				BillingAccountId: f.AccountID, Email: fmt.Sprintf("late-%d@example.com", userSeq.Add(1)), Role: roleViewer,
 			}))
 			return err
 		}
 	}
-	deleteAccount := func(p person, f fixture) func() error {
-		return func() error {
-			_, err := p.Client.DeleteBillingAccount(ctx(), connect.NewRequest(&accountsv1.DeleteBillingAccountRequest{BillingAccountId: f.AccountID}))
+	deleteAccount := func(p person, f fixture) func(ctx context.Context) error {
+		return func(ctx context.Context) error {
+			_, err := p.Client.DeleteBillingAccount(ctx, connect.NewRequest(&accountsv1.DeleteBillingAccountRequest{BillingAccountId: f.AccountID}))
 			return err
 		}
 	}
-	transferOwnership := func(p person, f fixture) func() error {
-		return func() error {
-			_, err := p.Client.TransferOwnership(ctx(), connect.NewRequest(&accountsv1.TransferOwnershipRequest{BillingAccountId: f.AccountID, UserId: f.Viewer2.ID}))
+	transferOwnership := func(p person, f fixture) func(ctx context.Context) error {
+		return func(ctx context.Context) error {
+			_, err := p.Client.TransferOwnership(ctx, connect.NewRequest(&accountsv1.TransferOwnershipRequest{BillingAccountId: f.AccountID, UserId: f.Viewer2.ID}))
 			return err
 		}
 	}
@@ -168,7 +201,7 @@ func TestMutationUsesMembershipAfterLockWait(t *testing.T) {
 		name   string
 		change func(t *testing.T, f fixture) func(tx pgx.Tx)
 		caller func(f fixture) person
-		call   func(p person, f fixture) func() error
+		call   func(p person, f fixture) func(ctx context.Context) error
 		want   connect.Code
 	}{
 		{"demoted admin cannot create an invitation", demote(func(f fixture) person { return f.Admin }), func(f fixture) person { return f.Admin }, createInvitation, connect.CodePermissionDenied},
@@ -222,8 +255,8 @@ func TestMutationAfterUnrelatedLockWaitSucceeds(t *testing.T) {
 	before := readBusinessState(t, env, f.AccountID)
 	err := raceMembershipChange(t, env, f.AccountID, func(tx pgx.Tx) {
 		execTx(t, tx, `UPDATE billing_account_members SET role = $3 WHERE billing_account_id = $1 AND user_id = $2`, f.AccountID, f.Viewer2.ID, api.RoleAdmin)
-	}, func() error {
-		_, err := f.Admin.Client.CreateInvitation(ctx(), connect.NewRequest(&accountsv1.CreateInvitationRequest{
+	}, func(ctx context.Context) error {
+		_, err := f.Admin.Client.CreateInvitation(ctx, connect.NewRequest(&accountsv1.CreateInvitationRequest{
 			BillingAccountId: f.AccountID, Email: fmt.Sprintf("control-%d@example.com", userSeq.Add(1)), Role: roleViewer,
 		}))
 		return err
@@ -234,5 +267,85 @@ func TestMutationAfterUnrelatedLockWaitSucceeds(t *testing.T) {
 	after := readBusinessState(t, env, f.AccountID)
 	if after.Invitations != before.Invitations+1 || after.AuditEvents != before.AuditEvents+1 {
 		t.Fatalf("the invitation was not recorded: before=%+v after=%+v", before, after)
+	}
+}
+
+// TestStartFixtureRPCCancelsStalledHandler proves that the fixture context
+// reaches the HTTP handler: a handler that blocks until its request context
+// ends sees the cancellation when the fixture timeout expires, and closing the
+// server returns instead of waiting for the stalled handler.
+func TestStartFixtureRPCCancelsStalledHandler(t *testing.T) {
+	t.Parallel()
+	entered := make(chan struct{})
+	handlerCanceled := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		close(entered)
+		<-r.Context().Done()
+		close(handlerCanceled)
+	}))
+	// The fixture timeout expires while the handler is still stalled.
+	done, stop := startFixtureRPC(t, 200*time.Millisecond, func(ctx context.Context) error {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
+		if err != nil {
+			return err
+		}
+		resp, err := server.Client().Do(req)
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		return err
+	})
+	defer stop()
+
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stalled handler was never reached")
+	}
+	serverClosed := make(chan struct{})
+	go func() {
+		defer close(serverClosed)
+		// Close blocks until every outstanding request has finished.
+		server.Close()
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("the RPC returned %v, want context.DeadlineExceeded", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the fixture timeout did not end the RPC")
+	}
+	select {
+	case <-handlerCanceled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the handler did not observe the request cancellation")
+	}
+	select {
+	case <-serverClosed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server did not close after the timeout")
+	}
+}
+
+// TestStartFixtureRPCStopCancelsStalledCall proves that stop, which a failing
+// fixture runs on exit, cancels the context and waits for the call to return.
+func TestStartFixtureRPCStopCancelsStalledCall(t *testing.T) {
+	t.Parallel()
+	started := make(chan struct{})
+	var canceled atomic.Bool
+	done, stop := startFixtureRPC(t, time.Hour, func(ctx context.Context) error {
+		close(started)
+		<-ctx.Done()
+		canceled.Store(true)
+		return ctx.Err()
+	})
+	<-started
+	stop()
+	if !canceled.Load() {
+		t.Fatal("stop returned before the call observed the cancellation")
+	}
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the call returned %v, want context.Canceled", err)
 	}
 }

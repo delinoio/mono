@@ -146,10 +146,13 @@ export function ErrorNotice({
   title,
   error,
   onRetry,
+  retryLabel,
 }: {
   title?: string;
   error: unknown;
   onRetry?: () => void;
+  /** Replaces the "Try again" label when the action is not a plain retry. */
+  retryLabel?: string;
 }) {
   const { t } = useI18n();
   if (error instanceof ConnectError && error.code === Code.Unauthenticated) {
@@ -171,7 +174,7 @@ export function ErrorNotice({
           pendingAnnouncement={t("common.loading")}
           onClick={onRetry}
         >
-          {t("common.tryAgain")}
+          {retryLabel ?? t("common.tryAgain")}
         </Button>
       ) : null}
     </div>
@@ -278,18 +281,39 @@ export function QueryBoundary<T>({
 /** Retries the continuation separately from a refresh of the loaded pages. */
 export function ListPagination({
   query,
+  onRestart,
 }: {
   query: BoundaryQuery<unknown> & {
     hasNextPage: boolean;
     isFetchNextPageError: boolean;
     fetchNextPage: (options: { cancelRefetch: boolean }) => unknown;
   };
+  /**
+   * Restarts the list from its first page. When set, a continuation that the
+   * server rejects as `invalid_argument` (an expired or invalid page token)
+   * offers this action instead of retrying the same token, which can never
+   * succeed. Other failures keep retrying with the same token.
+   */
+  onRestart?: () => void;
 }) {
   const { t } = useI18n();
   if (!query.hasNextPage || showsFullError(query)) return null;
 
   const loadMore = () => void query.fetchNextPage({ cancelRefetch: false });
   if (query.isFetchNextPageError && !query.isFetching) {
+    if (
+      onRestart &&
+      query.error instanceof ConnectError &&
+      query.error.code === Code.InvalidArgument
+    ) {
+      return (
+        <ErrorNotice
+          error={query.error}
+          retryLabel={t("common.startOver")}
+          onRetry={onRestart}
+        />
+      );
+    }
     return <ErrorNotice error={query.error} onRetry={loadMore} />;
   }
   return (

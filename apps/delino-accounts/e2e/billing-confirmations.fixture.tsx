@@ -71,6 +71,41 @@ if (params.has("matching-members") || params.has("long-member-name")) {
   }
 }
 
+// The retry window is 24 hours long, so the fixture owns both clocks. Offsets
+// let a test move the wall clock and the monotonic clock independently,
+// including a backward wall-clock step.
+const DAY_MS = 24 * 60 * 60 * 1000;
+let wallOffset = 0;
+let monotonicOffset = 0;
+const realNow = Date.now.bind(Date);
+const realPerformanceNow = performance.now.bind(performance);
+Date.now = () => realNow() + wallOffset;
+performance.now = () => realPerformanceNow() + monotonicOffset;
+
+// Timers longer than one hour are the retry-expiry timers. Capture them so a
+// test can hold their callbacks and run them at a chosen moment. The real
+// timer is never started because it could not fire within the test.
+const expiryTimers = new Map<number, () => void>();
+let nextExpiryTimer = 1_000_000_000;
+const realSetTimeout = window.setTimeout.bind(window);
+const realClearTimeout = window.clearTimeout.bind(window);
+window.setTimeout = ((
+  handler: TimerHandler,
+  delay?: number,
+  ...args: unknown[]
+) => {
+  if (typeof handler === "function" && (delay ?? 0) > 60 * 60 * 1000) {
+    const id = nextExpiryTimer++;
+    expiryTimers.set(id, () => handler(...args));
+    return id;
+  }
+  return realSetTimeout(handler, delay, ...args);
+}) as typeof window.setTimeout;
+window.clearTimeout = ((id?: number) => {
+  if (id !== undefined && expiryTimers.delete(id)) return;
+  realClearTimeout(id);
+}) as typeof window.clearTimeout;
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => {
@@ -305,9 +340,23 @@ const fixture = {
     return null;
   },
   advanceTopUpClock() {
-    const now = Date.now;
-    Date.now = () => now() + 24 * 60 * 60 * 1000;
+    return fixture.moveClocks({ wall: DAY_MS, monotonic: DAY_MS });
+  },
+  /** Shifts the wall clock and the monotonic clock independently, in ms. */
+  moveClocks({ wall, monotonic }: { wall: number; monotonic: number }) {
+    wallOffset += wall;
+    monotonicOffset += monotonic;
     return null;
+  },
+  /** Runs the pending long timers that a mounted dialog scheduled to expire. */
+  runExpiryTimers() {
+    const due = [...expiryTimers];
+    expiryTimers.clear();
+    for (const callback of due.map(([, run]) => run)) callback();
+    return due.length;
+  },
+  expiryTimerCount() {
+    return expiryTimers.size;
   },
   balanceReadCount() {
     return api.calls.filter(({ method }) => method === "GetBalance").length;

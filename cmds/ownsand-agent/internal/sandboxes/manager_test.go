@@ -5573,3 +5573,195 @@ func TestBusyUntilRestartCleanupConfirmsStop(t *testing.T) {
 		t.Fatal("busy after the restart cleanup confirmed the stop")
 	}
 }
+
+// TestPauseResumeEndedContextSkipsRuntime checks that a pause or resume whose
+// context ends while it waits for the sandbox command lock fails before the
+// runtime call and leaves the state and revision as they were.
+func TestPauseResumeEndedContextSkipsRuntime(t *testing.T) {
+	t.Parallel()
+	endings := []struct {
+		name string
+		end  func(t *testing.T) (context.Context, func())
+	}{
+		{"canceled", func(t *testing.T) (context.Context, func()) {
+			ctx, cancel := context.WithCancel(t.Context())
+			return ctx, cancel
+		}},
+		{"expired deadline", func(t *testing.T) (context.Context, func()) {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+			return ctx, func() { <-ctx.Done(); cancel() }
+		}},
+	}
+	for _, pause := range []bool{true, false} {
+		name := "resume"
+		if pause {
+			name = "pause"
+		}
+		for _, ending := range endings {
+			t.Run(name+"/"+ending.name, func(t *testing.T) {
+				t.Parallel()
+				e := newEnv(t)
+				id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+				run := func(ctx context.Context) (*ownsandv1.SandboxStateEntry, error) {
+					if pause {
+						return e.m.Pause(ctx, &ownsandv1.PauseSandboxCommand{SandboxId: id})
+					}
+					return e.m.Resume(ctx, &ownsandv1.ResumeSandboxCommand{SandboxId: id})
+				}
+				if !pause {
+					if _, err := e.m.Pause(t.Context(), &ownsandv1.PauseSandboxCommand{SandboxId: id}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				runtimeCalls := func() int {
+					e.rt.mu.Lock()
+					defer e.rt.mu.Unlock()
+					return e.rt.pauseCalls + e.rt.resumeCalls
+				}
+				before, callsBefore, updates := e.m.StateEntry(id), runtimeCalls(), e.out.count()
+
+				sb, ok := e.m.get(id)
+				if !ok {
+					t.Fatal("sandbox is unknown")
+				}
+				ctx, end := ending.end(t)
+				sb.cmdMu.Lock()
+				type result struct {
+					entry *ownsandv1.SandboxStateEntry
+					err   error
+				}
+				done := make(chan result, 1)
+				go func() {
+					entry, err := run(ctx)
+					done <- result{entry, err}
+				}()
+				end()
+				sb.cmdMu.Unlock()
+				got := <-done
+
+				var ce *CommandError
+				if got.entry != nil || !errors.As(got.err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_ABORTED {
+					t.Fatalf("command = %v, %v, want no entry and ABORTED", got.entry, got.err)
+				}
+				if n := runtimeCalls(); n != callsBefore {
+					t.Errorf("runtime calls = %d, want %d", n, callsBefore)
+				}
+				if after := e.m.StateEntry(id); !proto.Equal(after, before) || e.out.count() != updates {
+					t.Errorf("record = %v, want %v with no update", after, before)
+				}
+
+				// Control: the same command with an active context goes through.
+				entry, err := run(t.Context())
+				want := ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
+				if pause {
+					want = ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
+				}
+				if err != nil || entry.GetState() != want || runtimeCalls() != callsBefore+1 {
+					t.Fatalf("control = %v, %v after %d runtime calls, want state %v and one call", entry, err, runtimeCalls()-callsBefore, want)
+				}
+			})
+		}
+	}
+}
+
+// TestTickRestoresTheRecordedStateAfterAFailedRollback checks that a manager
+// tick moves the VM back to the recorded state once the runtime can, without a
+// public request or a new revision, and then makes no further runtime move.
+func TestTickRestoresTheRecordedStateAfterAFailedRollback(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"pause_rollback", "resume_rollback"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			ctx := t.Context()
+			id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+			original, undoFault, wantPaused := e.m.Pause, &e.rt.resumeErr, false
+			if name == "resume_rollback" {
+				if _, err := e.m.Pause(ctx, &ownsandv1.PauseSandboxCommand{SandboxId: id}); err != nil {
+					t.Fatal(err)
+				}
+				wantPaused, undoFault = true, &e.rt.pauseErr
+			}
+			run := func() error {
+				if wantPaused {
+					_, err := e.m.Resume(ctx, &ownsandv1.ResumeSandboxCommand{SandboxId: id})
+					return err
+				}
+				_, err := original(ctx, &ownsandv1.PauseSandboxCommand{SandboxId: id})
+				return err
+			}
+			before := e.m.StateEntry(id)
+			restore := breakFile(t, filepath.Join(e.st.Dir(), store.AgentFile))
+			undoErr := errors.New("injected undo failure")
+			*undoFault = undoErr
+			err := run()
+			restore()
+			if err == nil || !errors.Is(err, undoErr) || !strings.Contains(err.Error(), "sandboxes: persist revision:") {
+				t.Fatalf("failed command error = %v; want both errors", err)
+			}
+			// The runtime still fails: the tick keeps the uncertainty.
+			e.m.Tick(ctx, false)
+			if paused, _, _ := e.rt.vmState(id); paused == wantPaused {
+				t.Fatalf("VM matches the record while the runtime fails: paused=%v", paused)
+			}
+			if entry, _ := e.m.PauseResumeFenceEntry(id); entry != nil {
+				t.Fatalf("fence = %v; want no state while the runtime is uncertain", entry)
+			}
+			*undoFault = nil
+			e.m.Tick(ctx, false)
+			paused, pauseCalls, resumeCalls := e.rt.vmState(id)
+			if paused != wantPaused {
+				t.Fatalf("VM paused=%v after the recovery tick; want %v", paused, wantPaused)
+			}
+			if after := e.m.StateEntry(id); !proto.Equal(after, before) {
+				t.Fatalf("record after recovery = %v; want unchanged %v", after, before)
+			}
+			if entry, known := e.m.PauseResumeFenceEntry(id); !known || !proto.Equal(entry, before) {
+				t.Fatalf("fence after recovery = %v, known=%v; want %v", entry, known, before)
+			}
+			e.m.Tick(ctx, false)
+			if _, p, r := e.rt.vmState(id); p != pauseCalls || r != resumeCalls {
+				t.Fatalf("calls after a settled tick = %d/%d; want %d/%d", p, r, pauseCalls, resumeCalls)
+			}
+			// A repeated command for the recorded state makes no extra move.
+			settled := func() error {
+				if wantPaused {
+					_, err := e.m.Pause(ctx, &ownsandv1.PauseSandboxCommand{SandboxId: id})
+					return err
+				}
+				_, err := e.m.Resume(ctx, &ownsandv1.ResumeSandboxCommand{SandboxId: id})
+				return err
+			}
+			if err := settled(); err != nil {
+				t.Fatal(err)
+			}
+			if _, p, r := e.rt.vmState(id); p != pauseCalls || r != resumeCalls {
+				t.Fatalf("calls after a settled command = %d/%d; want %d/%d", p, r, pauseCalls, resumeCalls)
+			}
+		})
+	}
+}
+
+// TestTickDoesNotRestoreAfterDelete checks that a delete that takes ownership
+// of the sandbox prevents a later stale restore.
+func TestTickDoesNotRestoreAfterDelete(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+	restore := breakFile(t, filepath.Join(e.st.Dir(), store.AgentFile))
+	e.rt.resumeErr = errors.New("injected undo failure")
+	if _, err := e.m.Pause(ctx, &ownsandv1.PauseSandboxCommand{SandboxId: id}); err == nil {
+		t.Fatal("pause unexpectedly succeeded")
+	}
+	restore()
+	e.rt.resumeErr = nil
+	if _, err := e.m.Delete(ctx, &ownsandv1.DeleteSandboxCommand{SandboxId: id}); err != nil {
+		t.Fatal(err)
+	}
+	_, p0, r0 := e.rt.vmState(id)
+	e.m.Tick(ctx, false)
+	if _, p, r := e.rt.vmState(id); p != p0 || r != r0 {
+		t.Fatalf("tick moved the runtime after delete: %d/%d, want %d/%d", p, r, p0, r0)
+	}
+}

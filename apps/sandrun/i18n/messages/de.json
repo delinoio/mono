@@ -9,6 +9,7 @@
   "common.copyValue": "{label} kopieren",
   "common.tryAgain": "Erneut versuchen",
   "common.showMore": "Mehr anzeigen",
+  "common.startOver": "Neu beginnen",
   "common.loading": "Wird geladen",
   "common.nameControlCharacter": "Entfernen Sie Steuerzeichen aus dem Namen.",
   "errors.generic": "Etwas ist schiefgelaufen. Versuchen Sie es erneut.",

@@ -1059,3 +1059,61 @@ func TestCopyDiskEndsWithItsContext(t *testing.T) {
 		t.Fatalf("copy = %d bytes, %v", len(got), err)
 	}
 }
+
+func TestResolveKernelPathFollowsSymlinkBeforeDotDot(t *testing.T) {
+	root := t.TempDir()
+	// Lexical "link/.." is root; physical "link/.." is root/real.
+	real := filepath.Join(root, "real")
+	deep := filepath.Join(real, "deep")
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(deep, filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	lexical := filepath.Join(root, "vmlinux")
+	physical := filepath.Join(real, "vmlinux")
+	for _, p := range []string{lexical, physical} {
+		if err := os.WriteFile(p, []byte(p), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configured := filepath.Join(root, "link") + "/../vmlinux"
+	if !fileExists(configured) {
+		t.Fatal("validation rejected the configured kernel")
+	}
+	got, err := resolveKernelPath(configured)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(physical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("resolved %q, want physically resolved %q", got, want)
+	}
+	// Relative and direct absolute paths stay unchanged.
+	if got, err := resolveKernelPath(physical); err != nil || got != want {
+		t.Fatalf("absolute path resolved to %q, %v; want %q", got, err, want)
+	}
+	rel, err := filepath.Rel(mustGetwd(t), physical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := resolveKernelPath(rel); err != nil || got != want {
+		t.Fatalf("relative path resolved to %q, %v; want %q", got, err, want)
+	}
+	if _, err := resolveKernelPath(filepath.Join(root, "missing")); err == nil {
+		t.Fatal("missing kernel resolved without error")
+	}
+}
+
+func mustGetwd(t *testing.T) string {
+	t.Helper()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return wd
+}
