@@ -293,14 +293,16 @@ func invitationFollowUpContext(ctx context.Context) (context.Context, context.Ca
 // could not deliver, under the billing account lock, and records the
 // invitation_revoked audit event with the reason. Nothing happens when the
 // invitation is no longer pending, for example because an owner revoked it or
-// the billing account was deleted meanwhile. A failure is logged and not
+// the billing account was deleted meanwhile or it expired while waiting for
+// the lock: an expired invitation keeps its expired state and gets no
+// revoke time or audit event. A failure is logged and not
 // returned: the invitation then stays pending until an owner or admin revokes
 // it.
 func (h *BillingAccountHandler) revokeUndelivered(ctx context.Context, inv invitation, actorUserID, reason string) {
 	followUp, cancel := invitationFollowUpContext(ctx)
 	defer cancel()
-	now := h.timestamp()
 	audit := &auditLog{}
+	var now time.Time
 	err := h.db.InTx(followUp, func(tx pgx.Tx) error {
 		var locked bool
 		err := tx.QueryRow(followUp, `SELECT true FROM billing_accounts
@@ -311,8 +313,11 @@ func (h *BillingAccountHandler) revokeUndelivered(ctx context.Context, inv invit
 		if err != nil {
 			return err
 		}
+		// Sample the time after the lock: the wait may have carried the
+		// invitation past its expiry, and an expired invitation is not revoked.
+		now = h.timestamp()
 		tag, err := tx.Exec(followUp, `UPDATE billing_account_invitations SET revoke_time = $2
-			WHERE invitation_id = $1 AND accept_time IS NULL AND revoke_time IS NULL`, inv.ID, now)
+			WHERE invitation_id = $1 AND accept_time IS NULL AND revoke_time IS NULL AND expire_time > $2`, inv.ID, now)
 		if err != nil {
 			return err
 		}
