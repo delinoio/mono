@@ -123,6 +123,10 @@ const checkout =
         environment: PaddleEnvironment.Sandbox,
       });
 const openedTransactions: string[] = [];
+// Holds every GetBalance read that starts after `holdBalanceReads()`, so a
+// test can observe checkout opening while a post-start credit read is pending.
+let balanceHold: ReturnType<typeof deferred<void>> | undefined;
+let balanceReadStarted = deferred<void>();
 const responseReady = deferred<void>();
 const releaseResponse = deferred<void>();
 let scriptReady = deferred<HTMLScriptElement>();
@@ -145,6 +149,14 @@ function failCheckout() {
 const transport: Transport = {
   ...api.transport,
   async unary(method, ...args) {
+    if (
+      method.parent.typeName === CreditService.typeName &&
+      method.name === "GetBalance" &&
+      balanceHold !== undefined
+    ) {
+      balanceReadStarted.resolve();
+      await balanceHold.promise;
+    }
     const response = api.transport.unary(method, ...args);
     if (
       method.parent.typeName !== CreditService.typeName ||
@@ -246,6 +258,17 @@ const fixture = {
   },
   releaseStartResponse() {
     releaseResponse.resolve();
+  },
+  holdBalanceReads() {
+    balanceHold = deferred<void>();
+    balanceReadStarted = deferred<void>();
+  },
+  async waitForHeldBalanceRead() {
+    await balanceReadStarted.promise;
+  },
+  releaseBalanceReads() {
+    balanceHold?.resolve();
+    balanceHold = undefined;
   },
   async waitForPaddleScript() {
     await scriptReady.promise;

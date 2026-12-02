@@ -767,6 +767,46 @@ describe("subscription Resume pending announcement", () => {
 });
 
 describe("subscription checkout launch", () => {
+  test("opens the checkout while a post-start credit read is pending", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open(`${FIXTURE}?checkout=response`);
+    const action = screen.getByRole("button", "Start subscription");
+    await expect(action).toBeEnabled();
+    await browser.evaluate(() => {
+      window.billingConfirmations.holdBalanceReads();
+      [...document.querySelectorAll("button")]
+        .find((button) => button.textContent?.trim() === "Start subscription")!
+        .click();
+      return null;
+    });
+    await browser.evaluate(async () => {
+      await window.billingConfirmations.waitForStartResponse();
+      window.billingConfirmations.releaseStartResponse();
+      await window.billingConfirmations.waitForHeldBalanceRead();
+      await window.billingConfirmations.loadPaddle();
+      return null;
+    });
+    // The credit read is still held, yet Paddle opened the transaction.
+    await expect
+      .poll(
+        async () =>
+          (
+            await browser.evaluate(() =>
+              window.billingConfirmations.checkoutState(),
+            )
+          ).openedTransactions,
+      )
+      .toEqual(["txn_checkout1"]);
+    await app.screenshot("checkout-opened-while-credit-read-pending");
+    await browser.evaluate(() => {
+      window.billingConfirmations.releaseBalanceReads();
+      return null;
+    });
+  });
+
   for (const [label, query] of [
     ["Start subscription", ""],
     ["Continue checkout", "&pending"],
