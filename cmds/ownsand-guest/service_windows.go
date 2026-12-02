@@ -90,7 +90,11 @@ func (h *serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, 
 	defer cancel()
 	ready := make(chan struct{})
 	var readyOnce sync.Once
-	hooks := runHooks{ready: func() { readyOnce.Do(func() { close(ready) }) }}
+	hooks := runHooks{
+		ready: func() { readyOnce.Do(func() { close(ready) }) },
+		// An Event Log failure never changes the exit status.
+		invalidLogLevel: func(message string) { _ = h.reportStartupError(message) },
+	}
 	serve := h.serve
 	if serve == nil {
 		serve = func(ctx context.Context, args []string, openLog func(string) (logOutput, error), hooks runHooks) int {

@@ -81,7 +81,19 @@ type runHooks struct {
 	// growDisk replaces growSystemDisk. It must return soon after its
 	// context ends.
 	growDisk func(ctx context.Context, logger *slog.Logger)
+	// invalidLogLevel replaces the standard error line for an invalid log
+	// level. The Windows service sets it, because a service has no standard
+	// error and the level check runs before the log opens
+	// (servicelog_windows.go). The message never contains the rejected value.
+	invalidLogLevel func(message string)
 }
+
+// Fixed configuration diagnostics. They name the setting and its accepted
+// values and omit the rejected value and the state path.
+const (
+	invalidLogLevelMessage = "invalid log level: set --log-level or " + envLogLevel + " to debug, info, warn or error"
+	invalidClockMessage    = "invalid clock mode: set --clock or " + envClock + " to set or ignore"
+)
 
 // run serves the GuestService until ctx ends. openLog returns the log
 // output for the state directory; nil logs to standard error.
@@ -107,7 +119,11 @@ func runWithHooks(ctx context.Context, args []string, openLog func(stateDir stri
 	}
 	level, err := loglevel.Parse(*logLevel)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ownsand-guest: invalid log level %q\n", *logLevel)
+		if hooks.invalidLogLevel != nil {
+			hooks.invalidLogLevel(invalidLogLevelMessage)
+		} else {
+			fmt.Fprintf(os.Stderr, "ownsand-guest: invalid log level %q\n", *logLevel)
+		}
 		return 2
 	}
 	var logOut io.Writer = os.Stderr
@@ -140,7 +156,13 @@ func runWithHooks(ctx context.Context, args []string, openLog func(stateDir stri
 	case "ignore":
 		mode = guest.ClockModeIgnore
 	default:
-		fmt.Fprintf(os.Stderr, "ownsand-guest: invalid clock mode %q\n", *clock)
+		if openLog != nil {
+			// A service-style log output replaces standard error, which the
+			// service does not expose. Log a fixed message through it.
+			logger.Error(invalidClockMessage)
+		} else {
+			fmt.Fprintf(os.Stderr, "ownsand-guest: invalid clock mode %q\n", *clock)
+		}
 		return 2
 	}
 	// Take the listener before the state directory: a helper that cannot

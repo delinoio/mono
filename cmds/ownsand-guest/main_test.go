@@ -410,3 +410,59 @@ func TestSecondHelperDoesNotTouchStateOfRunningHelper(t *testing.T) {
 		t.Fatalf("replacement exit code %d, want 0; log %s", code, replacement.log)
 	}
 }
+
+// TestRunReportsInvalidLogLevelThroughTheHook checks that a service-style
+// hook receives the fixed message instead of standard error, that the log
+// never opens, and that the message omits the rejected value.
+func TestRunReportsInvalidLogLevelThroughTheHook(t *testing.T) {
+	const sentinel = "sentinel-level"
+	var messages []string
+	opened := false
+	openLog := func(string) (logOutput, error) {
+		opened = true
+		return logOutput{W: io.Discard}, nil
+	}
+	code := runWithHooks(context.Background(), []string{"--log-level", sentinel, "--state-dir", "private-state-sentinel"}, openLog,
+		runHooks{invalidLogLevel: func(m string) { messages = append(messages, m) }})
+	if code != 2 || opened {
+		t.Fatalf("exit code %d, log opened %t; want 2, false", code, opened)
+	}
+	if len(messages) != 1 || messages[0] != invalidLogLevelMessage {
+		t.Fatalf("got messages %q, want one %q", messages, invalidLogLevelMessage)
+	}
+	for _, want := range []string{"--log-level", envLogLevel, "debug, info, warn or error"} {
+		if !strings.Contains(messages[0], want) {
+			t.Errorf("message %q lacks %q", messages[0], want)
+		}
+	}
+	if strings.Contains(messages[0], sentinel) || strings.Contains(messages[0], "private-state") {
+		t.Errorf("message %q leaks a rejected value or path", messages[0])
+	}
+}
+
+// TestRunLogsInvalidClockModeThroughTheServiceLog checks the clock error
+// record of a run with a log output, also at the error level.
+func TestRunLogsInvalidClockModeThroughTheServiceLog(t *testing.T) {
+	for _, level := range []string{"info", "error"} {
+		var buf bytes.Buffer
+		code := run(context.Background(), []string{"--clock", "sentinel-clock", "--log-level", level, "--state-dir", "private-state-sentinel"},
+			func(string) (logOutput, error) { return logOutput{W: &buf}, nil })
+		if code != 2 {
+			t.Fatalf("level %s: exit code %d, want 2", level, code)
+		}
+		var rec map[string]any
+		lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+		if len(lines) != 1 {
+			t.Fatalf("level %s: got %d records %q, want 1", level, len(lines), lines)
+		}
+		if err := json.Unmarshal([]byte(lines[0]), &rec); err != nil {
+			t.Fatal(err)
+		}
+		if rec["level"] != "ERROR" || rec["msg"] != invalidClockMessage {
+			t.Errorf("level %s: record %v", level, rec)
+		}
+		if strings.Contains(lines[0], "sentinel") {
+			t.Errorf("level %s: record %q leaks a rejected value or path", level, lines[0])
+		}
+	}
+}
