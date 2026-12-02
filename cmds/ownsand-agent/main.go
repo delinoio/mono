@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/agent"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/config"
@@ -257,6 +258,10 @@ func enroll(cfg config.Config, apiURL, tokenFile, name string, stdin io.Reader, 
 	return exitOK
 }
 
+// confirmedRemovalLockWait bounds the wait for the enrollment lock at the start
+// of a confirmed removal cleanup.
+const confirmedRemovalLockWait = 45 * time.Second
+
 // runAgent runs the agent until ctx ends and returns the exit code.
 func runAgent(ctx context.Context, cfg config.Config) int {
 	code, _ := runAgentOutcome(ctx, cfg)
@@ -281,6 +286,20 @@ func runAgentWithInstaller(ctx context.Context, cfg config.Config, installer upd
 		}
 		logger.Error("open state directory failed", "error", err)
 		return exitError, false
+	}
+	// A confirmed removal needs only local work: finish it before ordinary
+	// initialization, also when the identity is already gone, and never start
+	// the runtime or contact the control plane for it.
+	lockCtx, lockCancel := context.WithTimeout(ctx, confirmedRemovalLockWait)
+	finished, err := st.FinishConfirmedRemoval(lockCtx)
+	lockCancel()
+	switch {
+	case err != nil:
+		logger.Error("finish confirmed device removal failed", "error", err)
+		return exitError, false
+	case finished:
+		logger.Info("finished a confirmed device removal; the device is not enrolled")
+		return exitNotEnrolled, false
 	}
 	id, err := st.LoadIdentity()
 	switch {

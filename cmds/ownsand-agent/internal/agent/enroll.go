@@ -64,6 +64,16 @@ func Enroll(ctx context.Context, st *store.Store, cp *cpclient.Client, token, na
 	}
 	defer unlock()
 
+	// A confirmed removal that was not finished still owns the directory: its
+	// final deletion could otherwise remove the identity written below. Finish
+	// it first. The lock is held, so the record is checked under the lock.
+	if finished, err := st.FinishConfirmedRemovalLocked(); err != nil {
+		logger.Error("finish confirmed device removal failed", "error", err)
+		return nil, fmt.Errorf("agent: enroll: a confirmed device removal is not finished: %w", err)
+	} else if finished {
+		logger.Info("finished a confirmed device removal before enrollment")
+	}
+
 	id, err := st.LoadIdentity()
 	switch {
 	case err == nil && id.DeviceID != "":

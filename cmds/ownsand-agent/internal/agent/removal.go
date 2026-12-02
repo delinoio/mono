@@ -25,8 +25,9 @@ func (a *Agent) requestRemoval() {
 // removal notice, drains the updater, deletes every local sandbox, snapshot
 // and image, records the finished clean-up, and deletes the runtime's host
 // network resources (see vmruntime.HostCleaner). It confirms removal with a
-// signed nonce before deleting the device key. An unknown device means an
-// earlier confirmation succeeded.
+// signed nonce, records the confirmation and then deletes the device key and
+// the other local entries, agent.json last. An unknown device means an earlier
+// confirmation succeeded.
 func (a *Agent) removeDevice(ctx context.Context) (err error) {
 	installDone := a.updater.FenceForRemoval()
 	// Fence the status file before cleanup: statusLoop is still running when the
@@ -94,20 +95,39 @@ func (a *Agent) removeDevice(ctx context.Context) (err error) {
 			a.logger.Info("removal host network clean-up finished")
 		}
 	}
-	b := backoff.Backoff{Min: a.opts.BackoffMin, Max: max(a.opts.BackoffMax, a.opts.BackoffMin)}
-	for {
-		err := a.cp.ConfirmRemoval(ctx, a.DeviceID(), a.key)
-		if err == nil || errors.Is(err, cpclient.ErrUnknownDevice) {
-			a.logger.Info("removal confirmed", "unknown_device", err != nil)
-			break
+	// A confirmed record means an earlier process already got the confirmation
+	// (the control plane deleted the tombstone), so only the final deletion is
+	// left and the control plane is not contacted again.
+	if !st.Removal.Confirmed {
+		b := backoff.Backoff{Min: a.opts.BackoffMin, Max: max(a.opts.BackoffMax, a.opts.BackoffMin)}
+		for {
+			err := a.cp.ConfirmRemoval(ctx, a.DeviceID(), a.key)
+			if err == nil || errors.Is(err, cpclient.ErrUnknownDevice) {
+				a.logger.Info("removal confirmed", "unknown_device", err != nil)
+				break
+			}
+			delay := b.Next()
+			a.logger.Warn("confirm removal failed; retrying", "error", err, "retry_in_ms", delay.Milliseconds())
+			if backoff.Sleep(ctx, delay) != nil {
+				return ctx.Err()
+			}
 		}
-		delay := b.Next()
-		a.logger.Warn("confirm removal failed; retrying", "error", err, "retry_in_ms", delay.Milliseconds())
-		if backoff.Sleep(ctx, delay) != nil {
-			return ctx.Err()
+		// Save the confirmation before the final deletion. The final deletion
+		// removes the identity before the record, so an interruption or a failed
+		// deletion leaves a record that the next start finishes locally (see
+		// store.FinishConfirmedRemoval) instead of an enrolled identity without
+		// a removal record. A failed save keeps the older record, and the next
+		// start repeats the confirmation, which the control plane answers with
+		// an unknown device.
+		if _, err := a.st.UpdateAgent(func(s *store.AgentState) error {
+			s.Removal.Confirmed = true
+			return nil
+		}); err != nil {
+			return err
 		}
 	}
-	if err := cleanup.Reset(); err != nil {
+	if err := cleanup.FinishRemoval(); err != nil {
+		a.logger.Error("removal final clean-up failed; the next start continues it", "error", err)
 		return err
 	}
 	a.logger.Info("device key deleted; the agent is no longer enrolled")

@@ -1021,10 +1021,12 @@ func TestInterruptedRemovalTreatsUnknownDeviceAsConfirmed(t *testing.T) {
 	st, id := enrollDevice(t, cp)
 	// An earlier process finished the clean-up and its confirmation
 	// succeeded, but the response was lost.
-	st.UpdateAgent(func(a *store.AgentState) error {
+	if _, err := st.UpdateAgent(func(a *store.AgentState) error {
 		a.Removal = store.RemovalRecord{NoticeReceived: true, CleanupDone: true}
 		return nil
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	cp.Forget(id.DeviceID)
 	h := start(t, cp, st, id)
 	select {
@@ -1035,6 +1037,8 @@ func TestInterruptedRemovalTreatsUnknownDeviceAsConfirmed(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("agent did not finish the removal")
 	}
+	// The retry still deletes the identity and the removal record.
+	requireEmptyStateDir(t, st)
 }
 
 type unknownDeviceChallengeClient struct {

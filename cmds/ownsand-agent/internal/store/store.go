@@ -272,6 +272,13 @@ func (s *Store) DeleteIdentity() error {
 type RemovalRecord struct {
 	NoticeReceived bool `json:"notice_received"`
 	CleanupDone    bool `json:"cleanup_done"`
+	// Confirmed records that the control plane accepted the removal (or
+	// reported the device as unknown after an earlier confirmation). Only the
+	// local final deletion is left. The record stays in agent.json until the
+	// identity and every other entry are gone, so a restart can finish the
+	// deletion without the control plane. Records written by earlier agent
+	// versions lack the field and keep the confirmation retry.
+	Confirmed bool `json:"confirmed,omitempty"`
 }
 
 // PendingUpdate records an installed update that the next start confirms.
