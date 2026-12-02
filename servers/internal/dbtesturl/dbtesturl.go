@@ -5,7 +5,6 @@ package dbtesturl
 
 import (
 	"errors"
-	"net/url"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -17,20 +16,19 @@ var errInvalidURL = errors.New("invalid PostgreSQL test database URL")
 // pgx lets the final dbname override the path and any earlier dbname or
 // database setting. The error omits the URL and its credentials.
 func Child(admin, name string) (string, error) {
-	u, err := url.Parse(admin)
-	if err == nil {
-		u.Path = "/" + name
-		u.RawPath = ""
-		u.RawQuery = appendDatabase(u.RawQuery, name)
-		return u.String(), nil
-	}
-
 	scheme, rest, ok := strings.Cut(admin, "://")
 	if !ok || (scheme != "postgres" && scheme != "postgresql") {
 		return "", errInvalidURL
 	}
+	// pgx follows libpq's URI grammar, not net/url's: it accepts host lists,
+	// escaped ASCII hosts, escaped slashes and a raw '#' in query values, all
+	// of which net/url rejects or reinterprets. Validate with pgx and edit the
+	// raw string so the child URL keeps exactly the settings pgx reads.
+	if _, err := pgconn.ParseConfig(admin); err != nil {
+		return "", errInvalidURL
+	}
 	// Match pgx's userinfo boundary so an escaped slash in a password does
-	// not count as an encoded socket host.
+	// not count as the end of the authority.
 	hostAndPath := rest
 	if i := strings.IndexAny(rest, "@/"); i >= 0 && rest[i] == '@' {
 		hostAndPath = rest[i+1:]
@@ -38,15 +36,6 @@ func Child(admin, name string) (string, error) {
 	hostEnd := strings.IndexAny(hostAndPath, "/?")
 	if hostEnd < 0 {
 		hostEnd = len(hostAndPath)
-	}
-	host := hostAndPath[:hostEnd]
-	if !strings.ContainsRune(host, ',') && !strings.Contains(strings.ToLower(host), "%2f") {
-		return "", errInvalidURL
-	}
-	// net/url can reject host lists with mixed ports and authorities with
-	// escaped slashes. Validate with pgx before preserving the raw URL parts.
-	if _, err := pgconn.ParseConfig(admin); err != nil {
-		return "", errInvalidURL
 	}
 	authority := admin[:len(admin)-len(hostAndPath)+hostEnd]
 	_, query, _ := strings.Cut(hostAndPath[hostEnd:], "?")
