@@ -62,7 +62,7 @@ export const MAX_RESOURCE_INT64 = Number.MAX_SAFE_INTEGER;
  * The control plane's disk limit keeps the size in bytes within an `int64`.
  * See `go/ownsand/validate` and `docs/protos-ownsand-api-contract.md`.
  */
-const MAX_DISK_GIB = 8589934591;
+export const MAX_DISK_GIB = 8589934591;
 
 /**
  * Returns field errors before the form sends resources outside the supported
