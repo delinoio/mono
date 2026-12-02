@@ -4044,6 +4044,9 @@ const sandrunArgs = ["sandrun-api", ...httpArgs.slice(1)];
 //                 fails for.
 //   STUB_UNLABELLED_IMAGES space-separated image references and IDs without
 //                 the claim-time cap capability label.
+//   STUB_NO_CURSOR_START_IMAGES space-separated image references that carry
+//                 the rollback guard label but not the Cursor start
+//                 reservation label.
 //   STUB_IMAGE_ID overrides the installed image ID resolved by a digest.
 //   STUB_INVENTORY_REMAINS 1 leaves removed IDs in the inventory.
 //   STUB_RUN_EXIT   exit code of `docker run` (default 0), printed with a
@@ -4421,6 +4424,8 @@ case "$1" in
         elif [[ " \${STUB_UNLABELLED_IMAGES:-} " != *" $5 "* ]]; then
           case "$4" in
             *ownsand.pending-unlinks*) echo nullable-account-v1 ;;
+            *sandrun.cursor-start*)
+              [[ " \${STUB_NO_CURSOR_START_IMAGES:-} " == *" $5 "* ]] || echo reservation-v1 ;;
             *sandrun.*) echo rollback-guard-v1 ;;
             *) echo claim-time ;;
           esac
@@ -5136,6 +5141,48 @@ test(
       if (!allowlisted)
         assert.ok(!result.calls.some((call) => call.startsWith("docker run ")));
     }
+  },
+);
+
+test(
+  "SandRun rejects a guard image without Cursor start reservations before it starts",
+  { skip: skipVps },
+  (t) => {
+    const route = "api.example.com {\n\treverse_proxy before:8080\n}\n";
+    const rejected = runVps(
+      t,
+      [sandrunArgs[0], olderImage, ...sandrunArgs.slice(2)],
+      {
+        old: ["old1"],
+        route,
+        state: `${vpsImage}\n`,
+        env: { STUB_NO_CURSOR_START_IMAGES: olderImage },
+      },
+    );
+    assert.equal(rejected.status, 1, rejected.stderr);
+    assert.match(rejected.stderr, /ignores Cursor start reservations/);
+    assert.match(rejected.stderr, /the route was not changed/);
+    assert.equal(rejected.read("caddy/sites/sandrun-api.caddy"), route);
+    assert.equal(rejected.read("state/sandrun-api.current"), `${vpsImage}\n`);
+    assert.ok(
+      !rejected.calls.some(
+        (call) =>
+          call.startsWith("docker run ") ||
+          call.startsWith("docker create ") ||
+          call.startsWith("docker start ") ||
+          call.includes("ownsand-rollback") ||
+          call.startsWith("docker exec -i caddy") ||
+          call.startsWith("docker stop "),
+      ),
+      rejected.calls.join("\n"),
+    );
+    const accepted = runVps(
+      t,
+      [sandrunArgs[0], olderImage, ...sandrunArgs.slice(2)],
+      { old: ["old1"], state: `${vpsImage}\n` },
+    );
+    assert.equal(accepted.status, 0, accepted.stderr);
+    assert.equal(accepted.read("state/sandrun-api.current"), `${olderImage}\n`);
   },
 );
 
