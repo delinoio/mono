@@ -52,14 +52,7 @@ func (l *shutdownListener) Close() error {
 func startShutdownRig(t *testing.T) *shutdownRig {
 	t.Helper()
 	clock := &fakeClock{now: time.Now()}
-	srv, err := New(Config{StateDir: t.TempDir(), Version: "test", Clock: ClockModeIgnore, Now: clock.Now, KeepaliveInterval: time.Hour, SweepInterval: time.Hour})
-	if err != nil {
-		t.Fatal(err)
-	}
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	srv, l := newServerAndListener(t, Config{StateDir: t.TempDir(), Version: "test", Clock: ClockModeIgnore, Now: clock.Now, KeepaliveInterval: time.Hour, SweepInterval: time.Hour})
 	listener := &shutdownListener{Listener: l, closed: make(chan struct{})}
 	ctx, cancel := context.WithCancel(context.Background())
 	result := make(chan error, 1)
@@ -558,4 +551,27 @@ func TestWriteCloseRejectsNewWork(t *testing.T) {
 	if got, err := os.ReadFile(target); err != nil || string(got) != "old" {
 		t.Fatalf("original target after expiry: %q, %v", got, err)
 	}
+}
+
+// TestListenerFailureReleasesStateDirLock fails the listen after New succeeded
+// and requires that the state directory can be opened again once the test that
+// owned the server has finished.
+func TestListenerFailureReleasesStateDirLock(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	listenErr := errors.New("listen refused")
+	t.Run("listen fails", func(t *testing.T) {
+		_, _, err := openServerAndListener(t, Config{StateDir: dir, Version: "test"}, func(string, string) (net.Listener, error) {
+			return nil, listenErr
+		})
+		if !errors.Is(err, listenErr) {
+			t.Fatalf("error = %v, want %v", err, listenErr)
+		}
+	})
+	// The subtest cleanup has run: the lock must be free.
+	reopened, err := New(Config{StateDir: dir})
+	if err != nil {
+		t.Fatalf("state directory still locked after a listener failure: %v", err)
+	}
+	reopened.Close()
 }
