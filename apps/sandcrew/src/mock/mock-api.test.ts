@@ -155,7 +155,7 @@ test("paginates mock organizations, runner profiles, credentials and session sec
     scope: CredentialScope.USER,
     vendor: AgentVendor.OPENAI_CODEX,
     kind: VendorCredentialKind.CODEX_AUTH_JSON,
-    value: new Uint8Array([1]),
+    value: new TextEncoder().encode("{}"),
   });
   await expectSingleRowPages(
     [AgentVendor.CLAUDE_CODE, AgentVendor.OPENAI_CODEX],
@@ -1525,3 +1525,73 @@ test.each([
     }
   },
 );
+
+test("setVendorCredential rejects invalid input and keeps the saved row", async () => {
+  const client = createClient(CredentialService, createMockTransport());
+  const organizationId = MOCK_IDS.acme;
+  const encode = (text: string) => new TextEncoder().encode(text);
+  const savedRows = async () =>
+    (await client.listVendorCredentials({ organizationId })).credentials;
+  const codexRow = async () =>
+    (await savedRows()).find((c) => c.vendor === AgentVendor.OPENAI_CODEX);
+
+  const original = await client.setVendorCredential({
+    organizationId,
+    scope: CredentialScope.USER,
+    vendor: AgentVendor.OPENAI_CODEX,
+    kind: VendorCredentialKind.CODEX_AUTH_JSON,
+    value: encode('{"tokens":{}}'),
+  });
+  const before = await savedRows();
+
+  const oversized = encode(`{"pad":"${"a".repeat(64 * 1024)}"}`);
+  const invalid: [string, VendorCredentialKind, Uint8Array, AgentVendor?][] = [
+    ["array", VendorCredentialKind.CODEX_AUTH_JSON, encode("[]")],
+    ["scalar", VendorCredentialKind.CODEX_AUTH_JSON, encode("42")],
+    ["null", VendorCredentialKind.CODEX_AUTH_JSON, encode("null")],
+    ["not JSON", VendorCredentialKind.CODEX_AUTH_JSON, encode("{nope")],
+    [
+      "invalid UTF-8",
+      VendorCredentialKind.CODEX_AUTH_JSON,
+      new Uint8Array([0x7b, 0xff, 0x7d]),
+    ],
+    ["oversized", VendorCredentialKind.CODEX_AUTH_JSON, oversized],
+    ["mismatched kind", VendorCredentialKind.CLAUDE_OAUTH_TOKEN, encode("x")],
+    ["unspecified kind", VendorCredentialKind.UNSPECIFIED, encode("x")],
+    [
+      "Claude with a Codex kind",
+      VendorCredentialKind.CODEX_AUTH_JSON,
+      encode("{}"),
+      AgentVendor.CLAUDE_CODE,
+    ],
+  ];
+  for (const [, kind, value, vendor] of invalid) {
+    await expect(
+      client.setVendorCredential({
+        organizationId,
+        scope: CredentialScope.USER,
+        vendor: vendor ?? AgentVendor.OPENAI_CODEX,
+        kind,
+        value,
+      }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  }
+  expect(await savedRows()).toEqual(before);
+  expect((await codexRow())?.vendorCredentialId).toBe(
+    original.credential?.vendorCredentialId,
+  );
+
+  const replaced = await client.setVendorCredential({
+    organizationId,
+    scope: CredentialScope.USER,
+    vendor: AgentVendor.OPENAI_CODEX,
+    kind: VendorCredentialKind.CODEX_AUTH_JSON,
+    value: encode('{"tokens":{"refresh":"synthetic"}}'),
+  });
+  expect(replaced.credential?.vendorCredentialId).not.toBe(
+    original.credential?.vendorCredentialId,
+  );
+  expect((await codexRow())?.vendorCredentialId).toBe(
+    replaced.credential?.vendorCredentialId,
+  );
+});
