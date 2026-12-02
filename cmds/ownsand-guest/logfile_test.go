@@ -171,6 +171,10 @@ func TestOpenLogFileAtExactlyRotateLimitWarnsNothing(t *testing.T) {
 	if err := f.Truncate(logRotateBytes); err != nil {
 		t.Fatal(err)
 	}
+	// End the file with a newline so that the open adds no separator.
+	if _, err := f.WriteAt([]byte{'\n'}, logRotateBytes-1); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -257,6 +261,68 @@ func TestOpenLogFileRotatesOnTheNextStartAfterTheBlockEnds(t *testing.T) {
 	}
 	if got := readFile(t, path); got != "" {
 		t.Fatalf("the new active log %q is not empty", got)
+	}
+}
+
+// TestOpenLogFileStartsTheFirstRecordOnItsOwnLine covers an active log whose
+// last record has no newline: the first new record must not join it.
+func TestOpenLogFileStartsTheFirstRecordOnItsOwnLine(t *testing.T) {
+	const tail = `{"level":"INFO","msg":"cut o`
+	for _, tc := range []struct {
+		name   string
+		seeded string
+		want   string // the seeded bytes followed by what the helper added before the first record
+	}{
+		{"unterminated tail", "old line\n" + tail, "old line\n" + tail + "\n"},
+		{"newline-terminated file", "old line\n", "old line\n"},
+		{"empty file", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, logFile)
+			if tc.seeded != "" {
+				writeFile(t, path, tc.seeded)
+			}
+			out := openLogForTest(t, dir, logRotateBytes)
+			logger := slog.New(slog.NewJSONHandler(out.W, nil))
+			logger.Info("first new record")
+			data := readFile(t, path)
+			rest, ok := strings.CutPrefix(data, tc.want)
+			if !ok {
+				t.Fatalf("log %q does not start with %q", data, tc.want)
+			}
+			records, err := parseLogRecords(rest)
+			if err != nil || len(records) != 1 || records[0]["msg"] != "first new record" {
+				t.Fatalf("appended %q: records %v, error %v; want one record on its own line", rest, records, err)
+			}
+			if strings.HasPrefix(rest, "\n") {
+				t.Fatalf("an extra blank line precedes the first record: %q", data)
+			}
+		})
+	}
+}
+
+func TestOpenLogFileKeepsTheFailedRotationWarningOnItsOwnLine(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, logFile)
+	const seeded = `old line` + "\n" + `{"level":"INFO","msg":"cut o` // over the limit, no newline
+	writeFile(t, path, seeded)
+	blockArchive(t, dir)
+
+	out := openLogForTest(t, dir, smallLogLimit)
+	if len(out.Notes) != 1 {
+		t.Fatalf("got %d notes, want 1", len(out.Notes))
+	}
+	logger := slog.New(slog.NewJSONHandler(out.W, nil))
+	out.Notes[0](logger)
+
+	data := readFile(t, path)
+	if !strings.HasPrefix(data, seeded+"\n{") {
+		t.Fatalf("the warning does not start on its own line after the old tail: %q", data)
+	}
+	records := appendedLogRecords(t, data, seeded+"\n")
+	if len(records) != 1 || records[0]["level"] != "WARN" {
+		t.Fatalf("got %v, want the one rotation warning", records)
 	}
 }
 

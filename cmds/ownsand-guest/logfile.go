@@ -53,6 +53,30 @@ func rotateLog(path string, limit int64) error {
 	return os.Rename(path, path+".1")
 }
 
+// terminateLogTail ends an unfinished last record of f with a newline, so
+// that the first record that the helper appends starts on its own line. An
+// earlier run can leave a record without its newline when it stops in the
+// middle of a write. An empty file and a file that ends with a newline stay
+// unchanged, and the old bytes are never altered.
+func terminateLogTail(f *os.File) error {
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if st.Size() == 0 {
+		return nil
+	}
+	var last [1]byte
+	if _, err := f.ReadAt(last[:], st.Size()-1); err != nil {
+		return err
+	}
+	if last[0] == '\n' {
+		return nil
+	}
+	_, err = f.Write([]byte{'\n'})
+	return err
+}
+
 type logSetupOperation string
 
 const (
@@ -86,8 +110,13 @@ func openLogFile(stateDir string, limit int64) (logOutput, error) {
 				"operation", "rotate", "path", path, "archive", path+".1", "limit_bytes", limit, "error", err)
 		})
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	// The file opens for reading too, to inspect its last byte.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
 	if err != nil {
+		return logOutput{}, &logSetupError{operation: openGuestLog, cause: err}
+	}
+	if err := terminateLogTail(f); err != nil {
+		_ = f.Close()
 		return logOutput{}, &logSetupError{operation: openGuestLog, cause: err}
 	}
 	out.W = f
