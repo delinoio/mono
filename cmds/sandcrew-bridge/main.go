@@ -49,6 +49,10 @@ func run(args []string, stdout, stderr io.Writer) bridge.ExitCode {
 	}
 	switch args[0] {
 	case "version":
+		if len(args) != 1 {
+			fmt.Fprint(stderr, usage)
+			return bridge.ExitUsage
+		}
 		fmt.Fprintf(stdout, "sandcrew-bridge %s (protocol %d.%d)\n", version.String(), bridge.ProtocolMajor, bridge.ProtocolMinor)
 		return bridge.ExitAgentExited
 	case "run":
