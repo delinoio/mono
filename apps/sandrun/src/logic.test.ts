@@ -882,6 +882,28 @@ describe("runner profile form", () => {
       "warm_count",
     ]);
   });
+
+  test("ignores case and whitespace edits of a template ID", () => {
+    const saved = {
+      ...emptyProfileForm(),
+      sourceKind: SourceKind.Template,
+      templateId: windowsTemplateId,
+    };
+    const edited = {
+      ...saved,
+      templateId: "  " + windowsTemplateId.toUpperCase() + " ",
+    };
+    expect(profileUpdateMask(saved, edited).paths).toEqual([]);
+    expect(profileFromForm(edited).source).toEqual(
+      profileFromForm(saved).source,
+    );
+    expect(
+      profileUpdateMask(saved, {
+        ...saved,
+        templateId: "0193A000-0000-7000-8000-0000000000CB",
+      }).paths,
+    ).toEqual(["source"]);
+  });
 });
 
 describe("queue view", () => {

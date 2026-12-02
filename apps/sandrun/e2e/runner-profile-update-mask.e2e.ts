@@ -91,6 +91,11 @@ describe("runner profile source edits", () => {
       paths: [],
     },
     {
+      title: "uppercases the saved template ID",
+      edit: "upper",
+      paths: [],
+    },
+    {
       title: "changes the saved template ID",
       edit: "replace",
       paths: ["source"],
@@ -113,7 +118,9 @@ describe("runner profile source edits", () => {
       await app.open(`/orgs/${MOCK_IDS.acme}/profiles`);
 
       const startsWithTemplate =
-        scenario.edit === "pad" || scenario.edit === "replace";
+        scenario.edit === "pad" ||
+        scenario.edit === "upper" ||
+        scenario.edit === "replace";
       const name = startsWithTemplate ? "windows-dev" : "linux-build";
       await screen
         .getByRole("listitem")
@@ -134,7 +141,11 @@ describe("runner profile source edits", () => {
         await dialog.getByLabel("Template ID").tap();
         await browser.keyboard.press("ControlOrMeta+A");
         await browser.keyboard.type(
-          scenario.edit === "pad" ? " " + savedTemplateId + " " : newTemplateId,
+          scenario.edit === "pad"
+            ? " " + savedTemplateId + " "
+            : scenario.edit === "upper"
+              ? " " + savedTemplateId.toUpperCase() + " "
+              : newTemplateId,
         );
         if (scenario.edit === "revert" || scenario.edit === "rename") {
           await source.tap();

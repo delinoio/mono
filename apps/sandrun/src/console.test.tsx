@@ -5223,14 +5223,16 @@ describe("runner profiles", () => {
         expect(saves).toHaveLength(0);
       }
 
-      const valid = "0193A000-0000-7000-8000-0000000000C9";
+      // The saved template of the edited profile is ...c9, so use a different
+      // ID; the request carries the canonical lowercase form.
+      const valid = "0193A000-0000-7000-8000-0000000000CA";
       await type(template, ` ${valid} `);
       await click(submit);
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       expect(saves).toHaveLength(1);
       expect(saves[0]?.profile?.source).toEqual({
         case: "ownsandTemplateId",
-        value: valid,
+        value: valid.toLowerCase(),
       });
     },
   );

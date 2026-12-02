@@ -356,7 +356,22 @@ function profileSourceFromForm(
 ): RunnerProfile["source"] {
   return values.sourceKind === SourceKind.BaseImage
     ? { case: "baseImage", value: values.guestOs }
-    : { case: "ownsandTemplateId", value: values.templateId.trim() };
+    : {
+        case: "ownsandTemplateId",
+        value: canonicalTemplateId(values.templateId),
+      };
+}
+
+/**
+ * Canonical form of a template ID: trimmed and, when it is a valid UUIDv7,
+ * lowercased. UUIDs compare case-insensitively, so a case-only edit must
+ * neither change the update mask nor the stored value. Malformed IDs are
+ * only trimmed and still fail validation.
+ */
+function canonicalTemplateId(value: string): string {
+  const trimmed = value.trim();
+  const lowered = trimmed.toLowerCase();
+  return isUuidV7(lowered) ? lowered : trimmed;
 }
 
 /** Builds the runner profile of a valid form. */
