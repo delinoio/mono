@@ -72,3 +72,33 @@ func TestClampFreeBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestWithUNCTrailingSeparator(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		dir  string
+		want string
+	}{
+		{"share without separator", `\\server\share`, `\\server\share\`},
+		{"share with separator", `\\server\share\`, `\\server\share\`},
+		{"directory without separator", `\\server\share\dir`, `\\server\share\dir\`},
+		{"directory with separator", `\\server\share\dir\`, `\\server\share\dir\`},
+		{"directory with forward slash", `\\server\share\dir/`, `\\server\share\dir/`},
+		{"drive path", `C:\state`, `C:\state`},
+		{"drive root", `C:\`, `C:\`},
+		{"relative path", `state`, `state`},
+		{"extended-length path", `\\?\C:\state`, `\\?\C:\state`},
+		{"extended-length UNC path", `\\?\UNC\server\share`, `\\?\UNC\server\share`},
+		{"device path", `\\.\C:`, `\\.\C:`},
+		{"server only", `\\server`, `\\server`},
+		{"empty share", `\\server\`, `\\server\`},
+		{"empty", ``, ``},
+		{"unix path", `/var/lib/ownsand-agent`, `/var/lib/ownsand-agent`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := withUNCTrailingSeparator(tc.dir); got != tc.want {
+				t.Fatalf("withUNCTrailingSeparator(%q) = %q, want %q", tc.dir, got, tc.want)
+			}
+		})
+	}
+}
