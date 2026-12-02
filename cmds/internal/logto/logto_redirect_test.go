@@ -236,3 +236,119 @@ func TestLogtoRedirectChecksCallerRewrite(t *testing.T) {
 		t.Fatalf("got error %v after %d requests, want origin rejection after one request", err, requests)
 	}
 }
+
+func TestLogtoRedirectFailuresOmitDestination(t *testing.T) {
+	t.Parallel()
+	const secret = "device_code=abc"
+	const placeholder = "placeholder-refresh-token"
+	assertRedacted := func(t *testing.T, err error) {
+		t.Helper()
+		for _, leaked := range []string{secret, "secret.invalid", "/token?", placeholder, "test-app"} {
+			if strings.Contains(err.Error(), leaked) {
+				t.Fatalf("error %q leaks %q", err, leaked)
+			}
+		}
+	}
+
+	t.Run("foreign origin", func(t *testing.T) {
+		t.Parallel()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "http://secret.invalid/token?"+secret, http.StatusTemporaryRedirect)
+		}))
+		defer server.Close()
+		_, err := Config{Endpoint: server.URL, AppID: "test-app"}.Refresh(context.Background(), placeholder)
+		if !errors.Is(err, errRedirectOrigin) {
+			t.Fatalf("got %v, want the origin error", err)
+		}
+		assertRedacted(t, err)
+	})
+
+	t.Run("unparsable location", func(t *testing.T) {
+		t.Parallel()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Location", "http://secret.invalid/%zz?"+secret)
+			w.WriteHeader(http.StatusTemporaryRedirect)
+		}))
+		defer server.Close()
+		_, err := Config{Endpoint: server.URL, AppID: "test-app"}.Refresh(context.Background(), placeholder)
+		if !errors.Is(err, errRedirectParse) {
+			t.Fatalf("got %v, want the parse error", err)
+		}
+		assertRedacted(t, err)
+	})
+
+	t.Run("hop limit", func(t *testing.T) {
+		t.Parallel()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/loop?"+secret, http.StatusTemporaryRedirect)
+		}))
+		defer server.Close()
+		_, err := Config{Endpoint: server.URL, AppID: "test-app"}.Refresh(context.Background(), placeholder)
+		if !errors.Is(err, errRedirectLimit) {
+			t.Fatalf("got %v, want the limit error", err)
+		}
+		assertRedacted(t, err)
+	})
+
+	t.Run("caller policy", func(t *testing.T) {
+		t.Parallel()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/same?"+secret, http.StatusTemporaryRedirect)
+		}))
+		defer server.Close()
+		refused := errors.New("refused " + secret)
+		client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return refused }}
+		_, err := Config{Endpoint: server.URL, AppID: "test-app", HTTPClient: client}.Refresh(context.Background(), placeholder)
+		if !errors.Is(err, refused) {
+			t.Fatalf("got %v, want an error that wraps the caller refusal", err)
+		}
+		assertRedacted(t, err)
+	})
+
+	t.Run("cancellation after redirect", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/oidc/token" {
+				http.Redirect(w, r, "/same?"+secret, http.StatusTemporaryRedirect)
+				return
+			}
+			cancel()
+			// Read the body so the server notices the client closing the connection.
+			_, _ = io.Copy(io.Discard, r.Body)
+			<-r.Context().Done()
+		}))
+		defer server.Close()
+		_, err := Config{Endpoint: server.URL, AppID: "test-app"}.Refresh(ctx, placeholder)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("got %v, want context.Canceled", err)
+		}
+		assertRedacted(t, err)
+	})
+
+	t.Run("timeout after redirect", func(t *testing.T) {
+		t.Parallel()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/oidc/token" {
+				http.Redirect(w, r, "/same?"+secret, http.StatusTemporaryRedirect)
+				return
+			}
+			// Read the body so the server notices the client closing the connection.
+			_, _ = io.Copy(io.Discard, r.Body)
+			<-r.Context().Done()
+		}))
+		defer server.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		_, err := Config{Endpoint: server.URL, AppID: "test-app"}.Refresh(ctx, placeholder)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("got %v, want context.DeadlineExceeded", err)
+		}
+		var timeout interface{ Timeout() bool }
+		if !errors.As(err, &timeout) || !timeout.Timeout() {
+			t.Fatalf("got %v, want a timeout error", err)
+		}
+		assertRedacted(t, err)
+	})
+}
