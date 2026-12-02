@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -20,16 +21,45 @@ const (
 	envVZRootfs = "OWNSAND_VZ_TEST_ROOTFS"
 )
 
-// virtualizationAgentEnv signs the built agent ad hoc with the
-// virtualization entitlement, which needs no developer identity, and
-// returns the agent environment of the Virtualization.framework runtime
+// agentSigner signs the agent binary at a path with the entitlements file.
+type agentSigner func(binary, entitlements string) ([]byte, error)
+
+// codesignAgent signs the agent ad hoc with the virtualization entitlement,
+// which needs no developer identity. --force replaces any earlier signature.
+func codesignAgent(binary, entitlements string) ([]byte, error) {
+	return exec.Command("codesign", "--sign", "-", "--force", "--entitlements", entitlements, binary).CombinedOutput()
+}
+
+// signOnce signs one binary once per process and gives every caller the same
+// result. All tests of a process share one built agent, so parallel tests
+// that each ran codesign --force would rewrite the same file at the same
+// time and could execute a half-written binary.
+type signOnce struct {
+	once sync.Once
+	err  error
+	out  []byte
+}
+
+// sign runs the signer on the first call only. Later calls get the recorded
+// error and output, so every test that needs the agent reports the failure.
+func (s *signOnce) sign(signer agentSigner, binary, entitlements string) ([]byte, error) {
+	s.once.Do(func() {
+		s.out, s.err = signer(binary, entitlements)
+	})
+	return s.out, s.err
+}
+
+// sharedAgentSignature guards the signing of the shared built agent.
+var sharedAgentSignature signOnce
+
+// virtualizationAgentEnv signs the shared built agent once per test process
+// and returns the agent environment of the Virtualization.framework runtime
 // with the base image.
 func virtualizationAgentEnv(t *testing.T, kernel, rootfs string) []string {
 	t.Helper()
 	bins := buildBinaries(t)
 	entitlements := filepath.Join(moduleRoot(t), "cmds", "ownsand-agent", "entitlements.plist")
-	if out, err := exec.Command("codesign", "--sign", "-", "--force", "--entitlements", entitlements,
-		filepath.Join(bins, "ownsand-agent")).CombinedOutput(); err != nil {
+	if out, err := sharedAgentSignature.sign(codesignAgent, filepath.Join(bins, "ownsand-agent"), entitlements); err != nil {
 		t.Fatalf("codesign: %v\n%s", err, out)
 	}
 	return []string{
