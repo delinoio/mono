@@ -359,6 +359,18 @@ const maxProbeAttempts = 4
 // When ctx ends the probe returns ProbeDeferred with the context error, so a
 // canceled caller never sees a false missing-image result.
 func ProbeBaseImage(ctx context.Context, dir string, guestOS ownsandv1.GuestOs) ProbeResult {
+	return ProbeBaseImageRead(ctx, dir, guestOS, nil)
+}
+
+// ProbeBaseImageRead is ProbeBaseImage for a caller that must read more of the
+// installed image than its metadata, for example the macOS hardware model.
+// When the installed image is complete, read runs under the same shared
+// publication access as the check, so what it reads comes from the generation
+// that the check validated. Read must only read the image and return before
+// the probe releases access. A read error is a confirmed failure of the
+// installed image: the probe returns ProbeAbsent with the error. Read is not
+// called when the image is deferred or incomplete, and may be nil.
+func ProbeBaseImageRead(ctx context.Context, dir string, guestOS ownsandv1.GuestOs, read func(Metadata) error) ProbeResult {
 	deferred := func(err error) ProbeResult {
 		return ProbeResult{State: ProbeDeferred, Err: fmt.Errorf("images: probe %s: %w", dir, err)}
 	}
@@ -375,12 +387,19 @@ func ProbeBaseImage(ctx context.Context, dir string, guestOS ownsandv1.GuestOs) 
 		}
 		m, validationErr := readCompleteMetadata(dir, guestOS)
 		if validationErr == nil || !Complete(OldDir(dir), guestOS) {
+			var readErr error
+			if validationErr == nil && read != nil {
+				readErr = read(m)
+			}
 			lock.releaseAndLog()
 			if err := ctx.Err(); err != nil {
 				return deferred(err)
 			}
 			if validationErr != nil {
 				return ProbeResult{State: ProbeAbsent, Err: fmt.Errorf("%w: %s: %w", ErrIncompleteBaseImage, dir, validationErr)}
+			}
+			if readErr != nil {
+				return ProbeResult{State: ProbeAbsent, Err: fmt.Errorf("images: probe %s: read the installed image: %w", dir, readErr)}
 			}
 			return ProbeResult{State: ProbePresent, Metadata: m}
 		}

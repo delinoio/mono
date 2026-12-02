@@ -375,6 +375,9 @@ func retainDeferred(current, last *ownsandv1.DeviceCapabilities, deferred []vmru
 		current.BuiltBaseImages = slices.DeleteFunc(current.BuiltBaseImages, func(b ownsandv1.BaseImage) bool { return b == d.BaseImage })
 		if slices.Contains(last.GetBuiltBaseImages(), d.BaseImage) {
 			current.BuiltBaseImages = append(current.BuiltBaseImages, d.BaseImage)
+			if d.BaseImage == ownsandv1.BaseImage_BASE_IMAGE_MACOS {
+				retainMacOSHardwareModels(current, last)
+			}
 		}
 		var previous *ownsandv1.HypervisorCheck
 		for _, c := range last.GetHypervisorChecks() {
@@ -389,6 +392,21 @@ func retainDeferred(current, last *ownsandv1.DeviceCapabilities, deferred []vmru
 			if c.GetCheckId() == d.CheckID {
 				current.HypervisorChecks[i] = proto.Clone(previous).(*ownsandv1.HypervisorCheck)
 			}
+		}
+	}
+}
+
+// retainMacOSHardwareModels adds the hardware models of last that current does
+// not list. The macOS base image supplies a hardware model that the scheduler
+// matches against macOS snapshots, so a deferred probe of the image must not
+// drop it while it keeps BASE_IMAGE_MACOS. The report lists the model of the
+// image together with the models of local snapshots and does not tell them
+// apart, so the model of a snapshot that was deleted since the last report can
+// stay until the next probe is not deferred.
+func retainMacOSHardwareModels(current, last *ownsandv1.DeviceCapabilities) {
+	for _, model := range last.GetMacosHardwareModels() {
+		if !slices.ContainsFunc(current.GetMacosHardwareModels(), func(m []byte) bool { return bytes.Equal(m, model) }) {
+			current.MacosHardwareModels = append(current.MacosHardwareModels, slices.Clone(model))
 		}
 	}
 }

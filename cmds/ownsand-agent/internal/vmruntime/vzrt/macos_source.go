@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -94,4 +95,74 @@ func copyMacOSSource(ctx context.Context, src, dst string, copyFile func(context
 		return fmt.Errorf("vzrt: prepare auxiliary storage: %w", err)
 	}
 	return nil
+}
+
+const macOSNotBuiltDetail = "the macOS base image is not built; run `ownsand-agent image build`"
+
+// macOSImageState is the result of one probe of the macOS base image.
+type macOSImageState struct {
+	state images.ProbeState
+	// model is the hardware model of the installed image. It is set only when
+	// state is ProbePresent.
+	model []byte
+	// detail is the text of the hypervisor check.
+	detail string
+	// cause is the lock, recovery or cancellation error of a deferred probe.
+	cause error
+}
+
+// probeMacOSImage samples the macOS base image in dir without waiting. It
+// checks the disk and auxiliary storage, reads the metadata and reads the
+// hardware model under one shared publication access, so all three come from
+// the same installed generation, and it restores the previous image when an
+// `ownsand-agent image build` ended between the two renames of its install
+// (see images.ProbeBaseImageRead).
+//
+// While an install or recovery holds an image lock, or when ctx ends, the
+// state is ProbeDeferred: the image is unsampled, not missing, so the caller
+// must keep its previous answer and probe again later. Only a confirmed
+// failure (no complete image, an unsupported hardware model) is ProbeAbsent.
+func probeMacOSImage(ctx context.Context, dir string, modelSupported func([]byte) bool) macOSImageState {
+	var model []byte
+	res := images.ProbeBaseImageRead(ctx, dir, ownsandv1.GuestOs_GUEST_OS_MACOS, func(images.Metadata) error {
+		var err error
+		model, err = os.ReadFile(filepath.Join(dir, images.MacOSHardwareModel))
+		return err
+	})
+	switch res.State {
+	case images.ProbePresent:
+		if !modelSupported(model) {
+			return macOSImageState{state: images.ProbeAbsent, detail: "this Mac does not support the hardware model of the macOS base image"}
+		}
+		return macOSImageState{state: images.ProbePresent, model: model, detail: "the macOS base image is present"}
+	case images.ProbeDeferred:
+		slog.Debug("macOS base image probe deferred", "image_dir", dir, "error", res.Err)
+		return macOSImageState{state: images.ProbeDeferred, cause: res.Err,
+			detail: fmt.Sprintf("the macOS base image was not sampled because an image build or recovery is in progress or the probe was canceled; the previous result stays until the next probe: %v", res.Err)}
+	}
+	if errors.Is(res.Err, images.ErrIncompleteBaseImage) {
+		return macOSImageState{state: images.ProbeAbsent, detail: macOSIncompleteDetail(dir)}
+	}
+	// A failed lock open, recovery or hardware-model read, not a missing
+	// image: keep the cause.
+	slog.Warn("check the macOS base image failed", "image_dir", dir, "error", res.Err)
+	return macOSImageState{state: images.ProbeAbsent, detail: fmt.Sprintf("checking or recovering the macOS base image failed: %v", res.Err)}
+}
+
+// macOSIncompleteDetail explains why the published directory dir holds no
+// complete macOS image. The probe already confirmed that the image is
+// unusable, so a change between the probe and this diagnosis only affects the
+// text. The diagnosis reads the directory without publication access and
+// never recovers a backup.
+func macOSIncompleteDetail(dir string) string {
+	if _, err := images.ReadMetadata(dir); err != nil {
+		return macOSNotBuiltDetail
+	}
+	if _, err := images.MacOSStorage(dir); err != nil {
+		return "the macOS base image is incomplete; build it again"
+	}
+	if _, err := os.Stat(filepath.Join(dir, images.MacOSHardwareModel)); err != nil {
+		return "the macOS base image has no hardware model; build it again"
+	}
+	return "the macOS base image is incomplete; build it again"
 }

@@ -246,3 +246,70 @@ func TestProbeBaseImageReportsRecoveryFailureCause(t *testing.T) {
 		t.Errorf("probe with failing recovery = %v, %v; want absent keeping the cause", res.State, res.Err)
 	}
 }
+
+func TestProbeBaseImageReadRunsUnderSharedPublicationAccess(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), WindowsDir)
+	writeWindowsImage(t, dir, "generation-1")
+	var exclusiveErr error
+	var seen Metadata
+	res := ProbeBaseImageRead(t.Context(), dir, ownsandv1.GuestOs_GUEST_OS_WINDOWS, func(m Metadata) error {
+		seen = m
+		// An installer needs exclusive publication access, so it must be
+		// locked out while the reader still reads the image.
+		writer, err := tryLock(publicationLockPath(dir), exclusiveLock)
+		if err == nil {
+			writer.releaseAndLog()
+		}
+		exclusiveErr = err
+		return nil
+	})
+	if res.State != ProbePresent || res.Err != nil || seen.Source != "generation-1" {
+		t.Fatalf("probe = %+v, read saw %q; want present with generation-1", res, seen.Source)
+	}
+	if !errors.Is(exclusiveErr, ErrLocked) {
+		t.Errorf("exclusive access during the read = %v, want ErrLocked", exclusiveErr)
+	}
+	// The probe released shared access when it returned.
+	writer, err := tryLock(publicationLockPath(dir), exclusiveLock)
+	if err != nil {
+		t.Fatalf("exclusive access after the probe: %v", err)
+	}
+	writer.releaseAndLog()
+}
+
+func TestProbeBaseImageReadSkipsReadWhenDeferredOrIncomplete(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), WindowsDir)
+	writeWindowsImage(t, dir, "generation-1")
+	called := false
+	read := func(Metadata) error {
+		called = true
+		return nil
+	}
+	writer, err := tryLock(publicationLockPath(dir), exclusiveLock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := ProbeBaseImageRead(t.Context(), dir, ownsandv1.GuestOs_GUEST_OS_WINDOWS, read)
+	writer.releaseAndLog()
+	if res.State != ProbeDeferred || !errors.Is(res.Err, ErrLocked) || called {
+		t.Fatalf("probe during publication = %+v, read called = %t; want deferred without a read", res, called)
+	}
+	missing := filepath.Join(t.TempDir(), WindowsDir)
+	res = ProbeBaseImageRead(t.Context(), missing, ownsandv1.GuestOs_GUEST_OS_WINDOWS, read)
+	if res.State != ProbeAbsent || !errors.Is(res.Err, ErrIncompleteBaseImage) || called {
+		t.Fatalf("probe of a missing image = %+v, read called = %t; want absent without a read", res, called)
+	}
+}
+
+func TestProbeBaseImageReadErrorIsAConfirmedFailure(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), WindowsDir)
+	writeWindowsImage(t, dir, "generation-1")
+	readErr := errors.New("read failed")
+	res := ProbeBaseImageRead(t.Context(), dir, ownsandv1.GuestOs_GUEST_OS_WINDOWS, func(Metadata) error { return readErr })
+	if res.State != ProbeAbsent || !errors.Is(res.Err, readErr) || errors.Is(res.Err, ErrIncompleteBaseImage) {
+		t.Fatalf("probe = %+v; want absent with the read error and not an incomplete image", res)
+	}
+}
