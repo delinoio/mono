@@ -7,6 +7,7 @@ import es from "../i18n/messages/es.json";
 import fr from "../i18n/messages/fr.json";
 import ko from "../i18n/messages/ko.json";
 import ptBR from "../i18n/messages/pt-BR.json";
+import { waitForDialogExit } from "./dialog-exit.ts";
 
 // The suite runs the development server with PUBLIC_SANDCREW_MOCK_API=true
 // (see e2e.config.ts): an in-browser fake control plane and a fake signed-in
@@ -892,8 +893,7 @@ describe("new-session form", () => {
     await app.screenshot("chat-starting-options");
     await browser.keyboard.press("Escape");
 
-    // The backdrop intercepts clicks until the dialog's exit transition ends.
-    await expect(browser.locator(".dui-dialog-backdrop")).toHaveCount(0);
+    await waitForDialogExit(browser);
     const sessionPath = await browser.evaluate(() => window.location.pathname);
     await screen.getByRole("link", "Sessions").tap();
     const list = screen.getByRole("list", "Sessions");
@@ -994,6 +994,7 @@ describe("new-session form", () => {
     await expect(
       screen.getByRole("dialog", "Add a session secret"),
     ).toBeHidden();
+    await waitForDialogExit(browser);
     await screen.getByRole("link", "New session").tap();
     await expect(screen.getByLabel("First message")).toBeFocused();
     await browser.keyboard.type("Build");
@@ -2465,6 +2466,7 @@ describe("settings", () => {
     await list.getByRole("button", `Replace the value of ${name}`).tap();
     await expect(screen.getByRole("dialog", `Replace ${name}`)).toBeVisible();
     await browser.keyboard.press("Escape");
+    await waitForDialogExit(browser);
     await list.getByRole("button", `Delete ${name}`).tap();
     await expect(
       screen.getByRole("alertdialog", `Delete ${name}?`),
@@ -2683,6 +2685,7 @@ describe("settings", () => {
     await subscriptions.getByRole("button").first().tap();
     await confirmation.getByRole("button", "Turn off").tap();
     await expect(confirmation).toBeHidden();
+    await waitForDialogExit(browser);
     await expect(subscriptions.getByRole("listitem")).toHaveCount(1);
     await expect(subscriptions).toContainText(
       "https://rotated.push.example.com",
@@ -2692,6 +2695,7 @@ describe("settings", () => {
     await subscriptions.getByRole("button").first().tap();
     await confirmation.getByRole("button", "Turn off").tap();
     await expect(confirmation).toBeHidden();
+    await waitForDialogExit(browser);
     await expect(subscriptions.getByRole("listitem")).toHaveCount(0);
     await expect(
       screen.getByText("No browser gets notifications"),
