@@ -891,3 +891,180 @@ test("listSessions rejects undefined vendor and state enum values", async () => 
     }),
   ).resolves.toMatchObject({ nextPageToken: "" });
 });
+
+const KIB = 1024;
+
+test("rejects an oversized secret value and a 101st secret without changing rows", async () => {
+  const transport = createMockTransport();
+  const credentials = createClient(CredentialService, transport);
+  const organizationId = MOCK_IDS.acme;
+  const listNames = async () =>
+    (await credentials.listSessionSecrets({ organizationId, pageSize: 200 }))
+      .secrets;
+
+  // 32 KiB is the limit in bytes, so a multi-byte character counts by its
+  // UTF-8 length and not by its code point.
+  await credentials.setSessionSecret({
+    organizationId,
+    name: "AT_LIMIT",
+    value: "a".repeat(32 * KIB),
+  });
+  await expect(
+    credentials.setSessionSecret({
+      organizationId,
+      name: "TOO_LARGE",
+      value: "a".repeat(32 * KIB + 1),
+    }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  await expect(
+    credentials.setSessionSecret({
+      organizationId,
+      name: "TOO_LARGE_UTF8",
+      value: "é".repeat(16 * KIB + 1),
+    }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  const [atLimit] = (await listNames()).filter((r) => r.name === "AT_LIMIT");
+  // An oversized replacement leaves the stored row unchanged.
+  await expect(
+    credentials.setSessionSecret({
+      organizationId,
+      name: "AT_LIMIT",
+      value: "a".repeat(32 * KIB + 1),
+    }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  expect((await listNames()).filter((r) => r.name === "AT_LIMIT")).toEqual([
+    atLimit,
+  ]);
+
+  // The seeded GITHUB_TOKEN and AT_LIMIT already exist: fill up to 100.
+  for (let index = (await listNames()).length; index < 100; index += 1) {
+    await credentials.setSessionSecret({
+      organizationId,
+      name: `FILL_${index}`,
+      value: "x",
+    });
+  }
+  const full = await listNames();
+  expect(full).toHaveLength(100);
+
+  await expect(
+    credentials.setSessionSecret({
+      organizationId,
+      name: "ONE_TOO_MANY",
+      value: "x",
+    }),
+  ).rejects.toMatchObject({ code: Code.ResourceExhausted });
+  expect(await listNames()).toEqual(full);
+
+  // Replacing an entry of a full set is not a new entry.
+  const replaced = await credentials.setSessionSecret({
+    organizationId,
+    name: "FILL_50",
+    value: "y",
+  });
+  expect(replaced.secret?.name).toBe("FILL_50");
+  expect(await listNames()).toHaveLength(100);
+
+  // The limit is per organization: another organization is unaffected.
+  await expect(
+    credentials.setSessionSecret({
+      organizationId: MOCK_IDS.globex,
+      name: "OTHER_ORG",
+      value: "x",
+    }),
+  ).resolves.toMatchObject({ secret: { name: "OTHER_ORG" } });
+});
+
+test("rejects a session whose selected secrets exceed 192 KiB before creating it", async () => {
+  const transport = createMockTransport();
+  const credentials = createClient(CredentialService, transport);
+  const sessions = createClient(SessionService, transport);
+  const organizationId = MOCK_IDS.acme;
+  // Six names of 8 bytes and values of at most 32 KiB each: five full values
+  // and a sixth value that makes names plus values exactly 192 KiB.
+  const names = Array.from({ length: 6 }, (_, index) => `SECRET_${index}`);
+  const lastAtLimit = 192 * KIB - names.length * 8 - 5 * 32 * KIB;
+  const ids: string[] = [];
+  for (const [index, name] of names.entries()) {
+    const { secret } = await credentials.setSessionSecret({
+      organizationId,
+      name,
+      value: "v".repeat(index === 5 ? lastAtLimit - 1 : 32 * KIB),
+    });
+    if (!secret) throw new Error("Expected a stored secret");
+    ids.push(secret.sessionSecretId);
+  }
+  const countSessions = async () =>
+    (await sessions.listSessions({ organizationId, pageSize: 200 })).sessions
+      .length;
+  const create = () =>
+    sessions.createSession({
+      organizationId,
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      firstMessage: "Check the environment size",
+      sessionSecretIds: ids,
+    });
+  const before = await countSessions();
+
+  // One byte below the limit.
+  const below = await create();
+  expect(below.session?.sessionId).toBeTruthy();
+  expect(await countSessions()).toBe(before + 1);
+
+  // Exactly at the limit: the replacement updates the stored size.
+  await credentials.setSessionSecret({
+    organizationId,
+    name: names[5],
+    value: "v".repeat(lastAtLimit),
+  });
+  const atLimit = await create();
+  expect(atLimit.session?.sessionId).toBeTruthy();
+  expect(await countSessions()).toBe(before + 2);
+
+  // One byte above the limit.
+  await credentials.setSessionSecret({
+    organizationId,
+    name: names[5],
+    value: "v".repeat(lastAtLimit + 1),
+  });
+  await expect(create()).rejects.toMatchObject({ code: Code.InvalidArgument });
+  expect(await countSessions()).toBe(before + 2);
+
+  // A smaller selection of the same secrets still starts.
+  await expect(
+    sessions.createSession({
+      organizationId,
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      firstMessage: "Check a smaller selection",
+      sessionSecretIds: ids.slice(0, 5),
+    }),
+  ).resolves.toBeDefined();
+  // A repeated ID counts once and unselected secrets do not count.
+  await expect(
+    sessions.createSession({
+      organizationId,
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      firstMessage: "Check a repeated ID",
+      sessionSecretIds: [ids[0], ids[0]],
+    }),
+  ).resolves.toBeDefined();
+});
+
+test("never returns secret values from the mock", async () => {
+  const credentials = createClient(CredentialService, createMockTransport());
+  const organizationId = MOCK_IDS.acme;
+  const { secret } = await credentials.setSessionSecret({
+    organizationId,
+    name: "PRIVATE_VALUE",
+    value: "synthetic-private-value",
+  });
+  const listed = await credentials.listSessionSecrets({ organizationId });
+  // Protobuf timestamps hold bigint seconds, which JSON.stringify rejects.
+  const serialized = JSON.stringify([secret, listed], (_key, value) =>
+    typeof value === "bigint" ? value.toString() : value,
+  );
+  expect(serialized).not.toContain("synthetic-private-value");
+});

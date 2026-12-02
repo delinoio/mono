@@ -87,6 +87,20 @@ import { secretNameError } from "../session-secret.ts";
  */
 
 export const MOCK_USER = MOCK_USER_ID;
+
+/**
+ * Session secret limits of the control plane contract
+ * (`servers-sandcrew-api-foundation.md#credentials-and-secrets`).
+ */
+export const SESSION_SECRET_LIMITS = {
+  /** Secrets per organization and user. */
+  maxCount: 100,
+  /** Bytes of one secret value. */
+  maxValueBytes: 32 * 1024,
+  /** Bytes of the selected names and values of one session. */
+  maxEnvironmentBytes: 192 * 1024,
+} as const;
+const utf8 = new TextEncoder();
 /** Another member of the seeded organizations. */
 export const MOCK_OTHER_USER = "mock-user-member";
 
@@ -336,17 +350,20 @@ export function createMockTransport(
     organizationId: string;
     userId: string;
     secret: SessionSecret;
+    /** UTF-8 byte length of the name plus the value. The value is never kept. */
+    encodedBytes: number;
   }[] = [];
-  function availableSecrets(organizationId: string) {
+  function availableSecretRows(organizationId: string) {
     const removedName = options.removedSessionSecret?.();
-    return secrets
-      .filter(
-        (row) =>
-          row.organizationId === organizationId &&
-          row.userId === MOCK_USER &&
-          row.secret.name !== removedName,
-      )
-      .map((row) => row.secret);
+    return secrets.filter(
+      (row) =>
+        row.organizationId === organizationId &&
+        row.userId === MOCK_USER &&
+        row.secret.name !== removedName,
+    );
+  }
+  function availableSecrets(organizationId: string) {
+    return availableSecretRows(organizationId).map((row) => row.secret);
   }
 
   const pushSubscriptions = new Map<string, PushSubscription>();
@@ -492,6 +509,7 @@ export function createMockTransport(
       createdAt: timestampFromMs(now() - DAY_MS),
       valueSetAt: timestampFromMs(now() - DAY_MS),
     }),
+    encodedBytes: utf8.encode("GITHUB_TOKEN").byteLength,
   });
 
   // ---- Sessions and transcripts -------------------------------------------
@@ -1708,13 +1726,34 @@ export function createMockTransport(
             Code.InvalidArgument,
           );
         }
+        // The value itself is never kept: only its encoded size, which
+        // CreateSession needs for the combined environment limit.
+        const valueBytes = utf8.encode(req.value).byteLength;
+        if (valueBytes > SESSION_SECRET_LIMITS.maxValueBytes) {
+          throw new ConnectError(
+            "the secret value is longer than 32 KiB",
+            Code.InvalidArgument,
+          );
+        }
+        const encodedBytes = utf8.encode(req.name).byteLength + valueBytes;
         const existing = secrets.find(
           (s) =>
             s.organizationId === req.organizationId &&
             s.userId === MOCK_USER &&
             s.secret.name === req.name,
         );
+        if (
+          !existing &&
+          availableSecretRows(req.organizationId).length >=
+            SESSION_SECRET_LIMITS.maxCount
+        ) {
+          throw new ConnectError(
+            "you have reached the limit of 100 session secrets",
+            Code.ResourceExhausted,
+          );
+        }
         if (existing) {
+          existing.encodedBytes = encodedBytes;
           existing.secret = create(SessionSecretSchema, {
             ...existing.secret,
             valueSetAt: timestampFromMs(now()),
@@ -1731,6 +1770,7 @@ export function createMockTransport(
           organizationId: req.organizationId,
           userId: MOCK_USER,
           secret,
+          encodedBytes,
         });
         return { secret };
       },
@@ -1776,6 +1816,17 @@ export function createMockTransport(
         );
         if (req.sessionSecretIds.some((id) => !secretIds.has(id))) {
           throw new ConnectError("secret not found", Code.NotFound);
+        }
+        // Count each selected secret once, as the control plane does.
+        const selectedIds = new Set(req.sessionSecretIds);
+        const environmentBytes = availableSecretRows(req.organizationId)
+          .filter((row) => selectedIds.has(row.secret.sessionSecretId))
+          .reduce((sum, row) => sum + row.encodedBytes, 0);
+        if (environmentBytes > SESSION_SECRET_LIMITS.maxEnvironmentBytes) {
+          throw new ConnectError(
+            "the selected secrets are larger than 192 KiB together",
+            Code.InvalidArgument,
+          );
         }
         const record = createSessionRecord(req.organizationId, {
           vendor: req.vendor,
