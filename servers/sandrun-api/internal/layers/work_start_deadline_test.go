@@ -142,6 +142,77 @@ func TestStartFailureSandboxStatusOverHTTP2(t *testing.T) {
 	}
 }
 
+// TestStartTimeoutWriteRetry checks that a rejected start-timeout transaction
+// leaves the runner in CREATING and the driver waits one poll interval before
+// the retry instead of spinning, without a status RPC after the deadline.
+func TestStartTimeoutWriteRetry(t *testing.T) {
+	t.Parallel()
+	const poll = 2 * time.Second
+	fake := ownsandfake.New()
+	timing := testenv.FastWorkTiming()
+	timing.SandboxPoll = poll
+	w := newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: fake, WorkTiming: &timing})
+	var creates atomic.Int32
+	fake.SetCreateHook(func(context.Context) error {
+		// Prevent replacement sandboxes once the first attempt fails.
+		if creates.Add(1) > 1 {
+			return connect.NewWireError(connect.CodeUnavailable, errors.New("fixture allows one sandbox"))
+		}
+		w.env.Clock.Advance(timing.StartTimeout)
+		return nil
+	})
+	ctx := t.Context()
+	pool := w.env.DB.Pool
+	const failure = "injected start failure write rejection"
+	_, err := pool.Exec(ctx, fmt.Sprintf(`
+		CREATE FUNCTION reject_start_failure() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			RAISE EXCEPTION '%s';
+		END;
+		$$;
+		CREATE TRIGGER reject_start_failure BEFORE UPDATE OF state ON runners
+		FOR EACH ROW WHEN (OLD.state = %d AND NEW.state = %d)
+		EXECUTE FUNCTION reject_start_failure();`, failure,
+		sandrunv1.RunnerState_RUNNER_STATE_CREATING, sandrunv1.RunnerState_RUNNER_STATE_FAILED))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
+	session := w.createSession(t, w.env.User(w.org.Member), profileID)
+	requestID := session.GetDevSessionId()
+	eventually(t, "the first rejected timeout write", func() bool {
+		return strings.Contains(w.env.Logs.String(), failure)
+	})
+	// A driver that retried at once would log many rejections in this window.
+	time.Sleep(poll / 2)
+	if got := strings.Count(w.env.Logs.String(), "runner_start_failure_update_failed"); got != 1 {
+		t.Fatalf("rejected timeout writes within %v = %d, want 1 before the poll interval elapses", poll/2, got)
+	}
+	var runnerID string
+	if err := pool.QueryRow(ctx, "SELECT runner_id FROM runners WHERE organization_id = $1", w.org.ID).Scan(&runnerID); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.runner(t, runnerID).GetState(); got != sandrunv1.RunnerState_RUNNER_STATE_CREATING {
+		t.Fatalf("state after rejected timeout write = %s, want CREATING", got)
+	}
+
+	if _, err := pool.Exec(ctx, "DROP TRIGGER reject_start_failure ON runners"); err != nil {
+		t.Fatal(err)
+	}
+	w.l.Engine.RunnerChanged(runnerID)
+	eventually(t, "runner failed with START_FAILED", func() bool {
+		r := w.runner(t, runnerID)
+		return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_FAILED &&
+			r.GetEndReason() == sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED
+	})
+	eventually(t, "sandbox deleted", func() bool { return fake.Active(w.osOrg) == 0 })
+	w.waitState(t, requestID, sandrunv1.RequestState_REQUEST_STATE_QUEUED)
+	if got := fake.Calls("GetSandbox"); got != 0 {
+		t.Fatalf("expired runner issued %d GetSandbox calls, want 0", got)
+	}
+}
+
 func TestRunnerTransitionWriteRetry(t *testing.T) {
 	t.Parallel()
 	const poll = 2 * time.Second
