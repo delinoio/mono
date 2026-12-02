@@ -361,6 +361,25 @@ func normalizeExecID(value string) (string, error) {
 	return id.String(), nil
 }
 
+// normalizeTransferID validates a client-generated read_id or write_id and
+// returns its canonical lowercase form, as sandrun-api does.
+func normalizeTransferID(field, value string) (string, error) {
+	id, err := uuidv7.Parse(value)
+	if err != nil {
+		return "", connect.NewError(connect.CodeInvalidArgument, errors.New("invalid "+field+": must be a UUID v7"))
+	}
+	return id.String(), nil
+}
+
+// validateTransferPath rejects a transfer path that sandrun-api rejects before
+// it resolves the path: NUL or invalid UTF-8.
+func validateTransferPath(path string) error {
+	if strings.IndexByte(path, 0) >= 0 || !utf8.ValidString(path) {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid path: must be valid UTF-8 without NUL"))
+	}
+	return nil
+}
+
 func (d *devSessionService) ExecDevSession(ctx context.Context, req *connect.Request[sandrunv1.ExecDevSessionRequest], stream *connect.ServerStream[sandrunv1.ExecDevSessionResponse]) error {
 	ds, err := d.s.runningSession(req.Msg.GetOrganizationId(), req.Msg.GetDevSessionId())
 	if err != nil {
@@ -437,8 +456,9 @@ func (d *devSessionService) ReadDevSessionFile(ctx context.Context, req *connect
 	if err != nil {
 		return err
 	}
-	if req.Msg.GetReadId() == "" {
-		return connect.NewError(connect.CodeInvalidArgument, errors.New("read_id is required"))
+	readID, err := normalizeTransferID("read_id", req.Msg.GetReadId())
+	if err != nil {
+		return err
 	}
 	guest := d.s.guest
 	guest.mu.Lock()
@@ -453,10 +473,10 @@ func (d *devSessionService) ReadDevSessionFile(ctx context.Context, req *connect
 	if path == "" {
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid path: is required"))
 	}
-	if strings.IndexByte(path, 0) >= 0 || !utf8.ValidString(path) {
-		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid path: must be valid UTF-8 without NUL"))
+	if err := validateTransferPath(path); err != nil {
+		return err
 	}
-	data, err := guest.readSnapshot(ds, req.Msg)
+	data, err := guest.readSnapshot(ds, readID, req.Msg)
 	if err != nil {
 		return err
 	}
@@ -483,8 +503,8 @@ func (d *devSessionService) ReadDevSessionFile(ctx context.Context, req *connect
 	return stream.Send(&sandrunv1.ReadDevSessionFileResponse{Event: &sandrunv1.ReadDevSessionFileResponse_End{End: &sandrunv1.DevSessionFileEnd{SizeBytes: off}}})
 }
 
-func (g *guest) readSnapshot(ds *sandrunv1.DevSession, req *sandrunv1.ReadDevSessionFileRequest) ([]byte, error) {
-	id, path := req.GetReadId(), guestPath(ds, req.GetPath())
+func (g *guest) readSnapshot(ds *sandrunv1.DevSession, id string, req *sandrunv1.ReadDevSessionFileRequest) ([]byte, error) {
+	path := guestPath(ds, req.GetPath())
 	orgID, sessionID := ds.GetOrganizationId(), ds.GetDevSessionId()
 	g.mu.Lock()
 	snapshot, ok := g.snapshots[id]
@@ -536,9 +556,13 @@ func (d *devSessionService) WriteDevSessionFile(_ context.Context, req *connect.
 		return nil, err
 	}
 	m := req.Msg
+	writeID, err := normalizeTransferID("write_id", m.GetWriteId())
+	if err != nil {
+		return nil, err
+	}
 	chunkSize := int64(len(m.GetData()))
-	if m.GetWriteId() == "" || chunkSize > 1<<20 {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("write_id is required and a chunk holds at most 1 MiB"))
+	if chunkSize > 1<<20 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("a chunk holds at most 1 MiB"))
 	}
 	if m.GetOffset() < 0 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid offset: must not be negative"))
@@ -552,10 +576,13 @@ func (d *devSessionService) WriteDevSessionFile(_ context.Context, req *connect.
 	if m.GetPath() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid path: is required"))
 	}
+	if err := validateTransferPath(m.GetPath()); err != nil {
+		return nil, err
+	}
 	key := writeKey{
 		organizationID: ds.GetOrganizationId(),
 		devSessionID:   ds.GetDevSessionId(),
-		writeID:        m.GetWriteId(),
+		writeID:        writeID,
 	}
 	path := guestPath(ds, m.GetPath())
 	g := d.s.guest
@@ -580,7 +607,7 @@ func (d *devSessionService) WriteDevSessionFile(_ context.Context, req *connect.
 	if err := w.stageChunk(m.GetOffset(), m.GetData()); err != nil {
 		return nil, err
 	}
-	res := &sandrunv1.WriteDevSessionFileResponse{WriteId: m.GetWriteId(), Offset: m.GetOffset(), Length: chunkSize}
+	res := &sandrunv1.WriteDevSessionFileResponse{WriteId: writeID, Offset: m.GetOffset(), Length: chunkSize}
 	if m.GetFinal() {
 		var data []byte
 		switch {

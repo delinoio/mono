@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -96,6 +97,107 @@ func TestFakeWriteBinding(t *testing.T) {
 			t.Fatalf("stat %s: got %v, want file absent", path, err)
 		}
 	}
+
+	t.Run("malformed path", func(t *testing.T) {
+		// The client marshals a proto string, so invalid UTF-8 cannot cross the
+		// wire; TestValidateTransferPath covers it.
+		for _, tc := range []struct{ name, path string }{
+			{"NUL", "bad\x00path"},
+			{"NUL at the end", "bad\x00"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				session := newSession(t)
+				id, err := uuidv7.NewString()
+				if err != nil {
+					t.Fatal(err)
+				}
+				const path = "fixture.txt"
+				checkMalformed := func(offset int64) {
+					t.Helper()
+					_, err := write(t, session, id, tc.path, offset, "discard", true)
+					var connectErr *connect.Error
+					if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeInvalidArgument ||
+						connectErr.Message() != "invalid path: must be valid UTF-8 without NUL" {
+						t.Fatalf("write with malformed path returned %v, want the malformed path error", err)
+					}
+				}
+
+				// A malformed path must not bind the write ID, so a corrected
+				// retry with the same ID names any valid path.
+				checkMalformed(0)
+				checkChunk(t, session, id, path, 0, "a", false)
+				// After binding, a malformed path reports the path error and a
+				// different valid path still reports the binding error.
+				checkMalformed(1)
+				if _, err := write(t, session, id, "other.txt", 1, "x", true); connect.CodeOf(err) != connect.CodeInvalidArgument {
+					t.Fatalf("write to a different path returned %v, want invalid_argument", err)
+				}
+				checkChunk(t, session, id, path, 1, "b", true)
+				checkFile(t, session, path, "ab")
+				checkAbsent(t, session, "other.txt")
+			})
+		}
+	})
+
+	t.Run("invalid write IDs", func(t *testing.T) {
+		for _, tc := range []struct{ name, id string }{
+			{"empty", ""},
+			{"not a UUID", "write"},
+			{"UUID v4", "550e8400-e29b-41d4-a716-446655440000"},
+			{"nil UUID", "00000000-0000-0000-0000-000000000000"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				session := newSession(t)
+				const path = "fixture.txt"
+				_, err := write(t, session, tc.id, path, 0, "discard", true)
+				var connectErr *connect.Error
+				if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeInvalidArgument ||
+					connectErr.Message() != "invalid write_id: must be a UUID v7" {
+					t.Fatalf("write returned %v, want the invalid write_id error", err)
+				}
+				checkAbsent(t, session, path)
+			})
+		}
+	})
+
+	t.Run("case-equivalent write ID", func(t *testing.T) {
+		session := newSession(t)
+		lower, err := uuidv7.NewString()
+		if err != nil {
+			t.Fatal(err)
+		}
+		upper := strings.ToUpper(lower)
+		const path = "fixture.txt"
+		checkCanonical := func(res *connect.Response[sandrunv1.WriteDevSessionFileResponse], err error) {
+			t.Helper()
+			if err != nil || res.Msg.GetWriteId() != lower {
+				t.Fatalf("write returned %v, %v, want the canonical lowercase write ID %q", res, err, lower)
+			}
+		}
+
+		// Both spellings address one pending write, including a path-bound
+		// chunk, and every response carries the canonical ID.
+		checkCanonical(write(t, session, upper, path, 0, "a", false))
+		checkCanonical(write(t, session, lower, path, 1, "b", false))
+		if _, err := write(t, session, upper, "other.txt", 2, "x", true); connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Fatalf("write to a different path returned %v, want invalid_argument", err)
+		}
+		res, err := write(t, session, upper, path, 2, "c", true)
+		checkCanonical(res, err)
+		if !res.Msg.GetFinished() || res.Msg.GetSizeBytes() != 3 {
+			t.Fatalf("final write returned %v, want a finished write of 3 bytes", res.Msg)
+		}
+		checkFile(t, session, path, "abc")
+		checkAbsent(t, session, "other.txt")
+
+		// A retry of the completed final chunk under the other spelling returns
+		// the saved response.
+		res, err = write(t, session, lower, path, 2, "c", true)
+		checkCanonical(res, err)
+		if !res.Msg.GetFinished() {
+			t.Fatalf("completed retry returned %v, want a finished write", res.Msg)
+		}
+	})
 
 	t.Run("empty path", func(t *testing.T) {
 		for _, tc := range []struct {
@@ -251,7 +353,7 @@ func TestFakeWriteBinding(t *testing.T) {
 
 	t.Run("completed write in another session", func(t *testing.T) {
 		first, second := newSession(t), newSession(t)
-		const id, path = "shared-completed", "fixture.txt"
+		const id, path = "018f0000-0000-7000-8000-000000000011", "fixture.txt"
 
 		checkChunk(t, first, id, path, 0, "a", true)
 		checkChunk(t, second, id, path, 0, "xyz", true)
@@ -261,7 +363,7 @@ func TestFakeWriteBinding(t *testing.T) {
 
 	t.Run("pending writes in both sessions", func(t *testing.T) {
 		first, second := newSession(t), newSession(t)
-		const id, path = "shared-pending", "fixture.txt"
+		const id, path = "018f0000-0000-7000-8000-000000000012", "fixture.txt"
 
 		checkChunk(t, first, id, path, 0, "a", false)
 		checkChunk(t, second, id, path, 0, "xy", false)
@@ -273,7 +375,7 @@ func TestFakeWriteBinding(t *testing.T) {
 
 	t.Run("changed destination", func(t *testing.T) {
 		session := newSession(t)
-		const id, original, changed = "path-bound", "first.txt", "second.txt"
+		const id, original, changed = "018f0000-0000-7000-8000-000000000013", "first.txt", "second.txt"
 		checkRejected := func() {
 			t.Helper()
 			if _, err := write(t, session, id, changed, 1, "x", true); connect.CodeOf(err) != connect.CodeInvalidArgument {
@@ -301,7 +403,7 @@ func TestFakeWriteBinding(t *testing.T) {
 			request := &sandrunv1.WriteDevSessionFileRequest{
 				OrganizationId: orgID,
 				DevSessionId:   session.GetDevSessionId(),
-				WriteId:        "invalid-initial-mode",
+				WriteId:        "018f0000-0000-7000-8000-000000000017",
 				Path:           "rejected.txt",
 				Data:           []byte("rejected"),
 				Mode:           0o10000,
@@ -322,7 +424,7 @@ func TestFakeWriteBinding(t *testing.T) {
 		})
 
 		t.Run("final chunk", func(t *testing.T) {
-			const id, path = "invalid-final-mode", "pending.txt"
+			const id, path = "018f0000-0000-7000-8000-000000000014", "pending.txt"
 			checkChunk(t, session, id, path, 0, "ab", false)
 			request := &sandrunv1.WriteDevSessionFileRequest{
 				OrganizationId: orgID,
@@ -349,7 +451,7 @@ func TestFakeWriteBinding(t *testing.T) {
 
 	t.Run("maximum mode", func(t *testing.T) {
 		session := newSession(t)
-		const id, path = "maximum-mode", "maximum.txt"
+		const id, path = "018f0000-0000-7000-8000-000000000015", "maximum.txt"
 		res, err := sendWrite(t, &sandrunv1.WriteDevSessionFileRequest{
 			OrganizationId: orgID,
 			DevSessionId:   session.GetDevSessionId(),
@@ -368,7 +470,7 @@ func TestFakeWriteBinding(t *testing.T) {
 
 	t.Run("completed retry", func(t *testing.T) {
 		session := newSession(t)
-		const id, path = "retry-completed", "fixture.txt"
+		const id, path = "018f0000-0000-7000-8000-000000000016", "fixture.txt"
 		checkChunk(t, session, id, path, 0, "ab", false)
 		final := &sandrunv1.WriteDevSessionFileRequest{
 			OrganizationId: orgID,

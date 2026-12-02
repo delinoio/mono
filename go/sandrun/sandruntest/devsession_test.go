@@ -188,7 +188,7 @@ func TestCreateDevSessionLabelControls(t *testing.T) {
 }
 
 func TestWriteDevSessionFileRejectsInvalidOffsets(t *testing.T) {
-	const writeID, fileName = "write-offset", "out.txt"
+	const writeID, fileName = "018f0000-0000-7000-8000-000000000031", "out.txt"
 	workspace := t.TempDir()
 	s := New()
 	t.Cleanup(s.Close)

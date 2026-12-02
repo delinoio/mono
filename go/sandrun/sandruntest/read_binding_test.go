@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -112,7 +113,7 @@ func TestFakeReadBinding(t *testing.T) {
 	writeFixture(first, path, original)
 	writeFixture(first, otherPath, "different path")
 	writeFixture(second, path, independent)
-	const retainedID = "retained-read"
+	const retainedID = "018f0000-0000-7000-8000-000000000001"
 	checkRead(t, read(first, retainedID, path, 0), original, int64(len(original)))
 
 	for _, tc := range []struct {
@@ -147,10 +148,10 @@ func TestFakeReadBinding(t *testing.T) {
 		})
 	}
 	t.Run("directory", func(t *testing.T) {
-		checkRejected(t, read(first, "directory-read", ".", 0), connect.CodeFailedPrecondition)
+		checkRejected(t, read(first, "018f0000-0000-7000-8000-000000000007", ".", 0), connect.CodeFailedPrecondition)
 	})
 	t.Run("missing file", func(t *testing.T) {
-		checkRejected(t, read(first, "missing-read", "missing.txt", 0), connect.CodeNotFound)
+		checkRejected(t, read(first, "018f0000-0000-7000-8000-000000000008", "missing.txt", 0), connect.CodeNotFound)
 	})
 	t.Run("symlink to regular file", func(t *testing.T) {
 		const link = "link.txt"
@@ -160,7 +161,7 @@ func TestFakeReadBinding(t *testing.T) {
 			}
 			t.Fatal(err)
 		}
-		checkRead(t, read(first, "symlink-read", link, 0), original, int64(len(original)))
+		checkRead(t, read(first, "018f0000-0000-7000-8000-000000000009", link, 0), original, int64(len(original)))
 	})
 	t.Run("FIFO without a writer", func(t *testing.T) {
 		if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
@@ -172,12 +173,12 @@ func TestFakeReadBinding(t *testing.T) {
 		if out, err := exec.CommandContext(setupCtx, "mkfifo", filepath.Join(first.GetWorkspacePath(), pipe)).CombinedOutput(); err != nil {
 			t.Fatalf("mkfifo: %v: %s", err, out)
 		}
-		checkRejected(t, read(first, "fifo-read", pipe, 0), connect.CodeFailedPrecondition)
+		checkRejected(t, read(first, "018f0000-0000-7000-8000-000000000010", pipe, 0), connect.CodeFailedPrecondition)
 	})
 
 	t.Run("different session", func(t *testing.T) {
 		checkRejected(t, read(second, retainedID, path, 0), connect.CodeAlreadyExists)
-		checkRead(t, read(second, "independent-read", path, 0), independent, int64(len(independent)))
+		checkRead(t, read(second, "018f0000-0000-7000-8000-000000000018", path, 0), independent, int64(len(independent)))
 	})
 	t.Run("different path", func(t *testing.T) {
 		checkRejected(t, read(first, retainedID, otherPath, 0), connect.CodeFailedPrecondition)
@@ -187,6 +188,53 @@ func TestFakeReadBinding(t *testing.T) {
 		const offset = 4
 		absolute := filepath.Join(first.GetWorkspacePath(), path)
 		checkRead(t, read(first, retainedID, absolute, offset), original[offset:], int64(len(original)))
+	})
+	t.Run("case-equivalent read ID", func(t *testing.T) {
+		s.guest.mu.Lock()
+		before := len(s.guest.snapshots)
+		s.guest.mu.Unlock()
+		upper := strings.ToUpper(retainedID)
+		if upper == retainedID {
+			t.Fatalf("fixture read ID %q has no letters to change case", retainedID)
+		}
+		// The uppercase spelling addresses the snapshot that the lowercase
+		// spelling bound, even though the file has changed since.
+		checkRead(t, read(first, upper, path, 0), original, int64(len(original)))
+		checkRead(t, read(first, upper, path, 4), original[4:], int64(len(original)))
+		checkRejected(t, read(second, upper, path, 0), connect.CodeAlreadyExists)
+		checkRejected(t, read(first, upper, otherPath, 0), connect.CodeFailedPrecondition)
+		s.guest.mu.Lock()
+		after := len(s.guest.snapshots)
+		s.guest.mu.Unlock()
+		if after != before {
+			t.Fatalf("snapshots grew from %d to %d, want the canonical ID to share one snapshot", before, after)
+		}
+	})
+	t.Run("invalid read IDs", func(t *testing.T) {
+		for _, tc := range []struct{ name, id string }{
+			{"empty", ""},
+			{"not a UUID", "retained-read"},
+			{"UUID v4", "550e8400-e29b-41d4-a716-446655440000"},
+			{"nil UUID", "00000000-0000-0000-0000-000000000000"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				s.guest.mu.Lock()
+				snapshots, reads := len(s.guest.snapshots), len(s.guest.reads)
+				s.guest.mu.Unlock()
+				got := read(first, tc.id, path, 0)
+				checkRejected(t, got, connect.CodeInvalidArgument)
+				var rpcErr *connect.Error
+				if !errors.As(got.err, &rpcErr) || rpcErr.Message() != "invalid read_id: must be a UUID v7" {
+					t.Fatalf("read returned %v, want the invalid read_id message", got.err)
+				}
+				s.guest.mu.Lock()
+				defer s.guest.mu.Unlock()
+				if len(s.guest.snapshots) != snapshots || len(s.guest.reads) != reads {
+					t.Fatalf("invalid read ID left %d snapshots and %d recorded reads, want %d and %d",
+						len(s.guest.snapshots), len(s.guest.reads), snapshots, reads)
+				}
+			})
+		}
 	})
 	t.Run("snapshot size boundary", func(t *testing.T) {
 		size := int64(len(original))
@@ -199,7 +247,7 @@ func TestFakeReadBinding(t *testing.T) {
 	})
 
 	t.Run("concurrent first reads", func(t *testing.T) {
-		const id = "concurrent-read"
+		const id = "018f0000-0000-7000-8000-000000000002"
 		sessions := [2]*sandrunv1.DevSession{first, second}
 		var results [2]readResult
 		var requests sync.WaitGroup
@@ -242,18 +290,18 @@ func TestFakeReadBinding(t *testing.T) {
 			}
 		}
 		t.Run("retry on another path", func(t *testing.T) {
-			const id = "negative-read-other-path"
+			const id = "018f0000-0000-7000-8000-000000000003"
 			checkNegative(t, id, path)
 			checkRead(t, read(first, id, otherPath, 0), "different path", int64(len("different path")))
 		})
 		t.Run("retry after file changes", func(t *testing.T) {
-			const id = "negative-read-edited-file"
+			const id = "018f0000-0000-7000-8000-000000000004"
 			checkNegative(t, id, path)
 			writeFixture(first, path, "new")
 			checkRead(t, read(first, id, path, 0), "new", 3)
 		})
 		t.Run("missing path", func(t *testing.T) {
-			checkNegative(t, "negative-read-missing-path", "missing.txt")
+			checkNegative(t, "018f0000-0000-7000-8000-000000000005", "missing.txt")
 		})
 	})
 }
@@ -302,7 +350,7 @@ func TestFakeReadStreamChunkLimit(t *testing.T) {
 			checkStream := func(offset int64, want ...*sandrunv1.ReadDevSessionFileResponse) {
 				t.Helper()
 				stream, err := client.ReadDevSessionFile(ctx, listTestRequest(&sandrunv1.ReadDevSessionFileRequest{
-					OrganizationId: org, DevSessionId: session.GetDevSessionId(), ReadId: "read", Path: path, Offset: offset,
+					OrganizationId: org, DevSessionId: session.GetDevSessionId(), ReadId: "018f0000-0000-7000-8000-000000000006", Path: path, Offset: offset,
 				}))
 				if err != nil {
 					t.Fatal(err)
@@ -326,6 +374,37 @@ func TestFakeReadStreamChunkLimit(t *testing.T) {
 			checkStream(0, tc.want...)
 			if tc.limit == 1 {
 				checkStream(1, end)
+			}
+		})
+	}
+}
+
+func TestValidateTransferPath(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		path string
+		ok   bool
+	}{
+		{"relative", "dir/file.txt", true},
+		{"non-ASCII", "\u00e9.txt", true},
+		{"NUL", "bad\x00path", false},
+		{"invalid UTF-8", "bad\xffpath", false},
+		{"truncated UTF-8", "bad\xe2\x82", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := validateTransferPath(tc.path)
+			if tc.ok {
+				if err != nil {
+					t.Fatalf("validateTransferPath(%q) = %v, want nil", tc.path, err)
+				}
+				return
+			}
+			var rpcErr *connect.Error
+			if !errors.As(err, &rpcErr) || rpcErr.Code() != connect.CodeInvalidArgument ||
+				rpcErr.Message() != "invalid path: must be valid UTF-8 without NUL" {
+				t.Fatalf("validateTransferPath(%q) = %v, want the malformed path error", tc.path, err)
 			}
 		})
 	}
