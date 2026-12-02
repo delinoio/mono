@@ -2169,6 +2169,40 @@ func TestInboxSetupFailure(t *testing.T) {
 	}
 }
 
+func TestBadUTF8InRawJSONKeepsTheSession(t *testing.T) {
+	h := newHarness(t)
+	h.run()
+	idle := h.waitIdle()
+	h.write(prompt("bad-utf8"))
+	end := h.waitKind(idle, "turn_ended")
+	h.waitState(end, sandcrewv1.AgentActivity_AGENT_ACTIVITY_IDLE)
+	events := h.events()[idle+1:]
+	want := []string{
+		"input_accepted", "user_message_chunk", "session_state",
+		"tool_call", "tool_call_update", "agent_thought_chunk", "unknown_update", "agent_message_chunk",
+		"turn_ended", "session_state",
+	}
+	if got := kinds(events); !slices.Equal(got, want) {
+		t.Fatalf("events %v, want %v", got, want)
+	}
+	if got := events[3].GetToolCall().GetRawOutput(); got != "{\"out\":\"a\ufffdb\"}" {
+		t.Fatalf("raw output %q", got)
+	}
+	if got := events[4].GetToolCallUpdate().GetRawInput(); got != "\"x\ufffdy\"" {
+		t.Fatalf("raw input %q", got)
+	}
+	if !strings.Contains(events[5].GetAgentThoughtChunk().GetContent().GetUnsupported(), "\ufffd") ||
+		!strings.Contains(events[6].GetUnknownUpdate().GetRawJson(), "\ufffd") {
+		t.Fatalf("unsupported %v, unknown %v", events[5], events[6])
+	}
+	if events[7].GetAgentMessageChunk().GetContent().GetText() != "after" {
+		t.Fatalf("after chunk %v", events[7])
+	}
+	if code := h.stop(); code == ExitEventLogFailed {
+		t.Fatalf("exit code %d", code)
+	}
+}
+
 func TestEventLogFailureStopsTheBridge(t *testing.T) {
 	h := newHarness(t)
 	var file *failingFile

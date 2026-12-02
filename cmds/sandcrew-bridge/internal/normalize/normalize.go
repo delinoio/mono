@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/acp"
 	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
@@ -630,11 +631,14 @@ func present(raw json.RawMessage) bool {
 }
 
 // compact returns raw as compact JSON text, or raw unchanged when it does
-// not parse (the caller already parsed it).
+// not parse (the caller already parsed it). Invalid UTF-8 bytes become
+// U+FFFD, because the protobuf JSON encoder of the event log rejects a
+// string field that is not valid UTF-8.
 func compact(raw json.RawMessage) string {
+	valid := strings.ToValidUTF8(string(raw), "\uFFFD")
 	var buf bytes.Buffer
-	if err := json.Compact(&buf, raw); err != nil {
-		return string(raw)
+	if err := json.Compact(&buf, []byte(valid)); err != nil {
+		return valid
 	}
 	return buf.String()
 }

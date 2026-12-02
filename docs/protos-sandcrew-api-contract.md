@@ -189,7 +189,7 @@ The schemas own no storage. The [control plane contract](servers-sandcrew-api-fo
 
 - No response message carries a credential or a secret value.
 - `credential_update` carries no credential content. The control plane reads the changed file itself ([control plane contract](servers-sandcrew-api-foundation.md#credentials-and-secrets)).
-- `raw_input`, `raw_output` and `unknown_update.raw_json` are agent data and can contain anything that the agent saw. They are transcript content: only the session owner reads them, and they are never logged.
+- `raw_input`, `raw_output` and `unknown_update.raw_json` are agent data and can contain anything that the agent saw. They are transcript content: only the session owner reads them, and they are never logged. The bridge replaces invalid UTF-8 bytes in `raw_input`, `raw_output`, `unsupported` and `unknown_update.raw_json` with U+FFFD, so these fields hold valid UTF-8.
 
 ## Logging
 
