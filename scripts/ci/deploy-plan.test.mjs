@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -2343,4 +2344,103 @@ test("a binary release with deploy.buildEnv fails", () => {
       ),
     /tool: deploy.buildEnv is allowed only for the cloudflare-pages target/,
   );
+});
+
+test("check and plan mode accept only regular pending changeset files", (t) => {
+  const cli = fileURLToPath(new URL("./deploy-plan.mjs", import.meta.url));
+  const setup = (dir, make) => {
+    const repo = mkdtempSync(join(tmpdir(), "deploy-plan-regular-"));
+    mkdirSync(join(repo, dir), { recursive: true });
+    make(repo);
+    return repo;
+  };
+  const cases = [
+    {
+      name: "symlink to a regular file",
+      dir: ".changeset",
+      make: (repo) => {
+        writeFileSync(join(repo, "real.txt"), "---\n---\n");
+        symlinkSync("../real.txt", join(repo, ".changeset", "x.md"));
+      },
+    },
+    {
+      name: "dangling symlink",
+      dir: ".changeset",
+      make: (repo) =>
+        symlinkSync("../missing.txt", join(repo, ".changeset", "x.md")),
+    },
+    {
+      name: "directory named x.md",
+      dir: ".changeset",
+      make: (repo) => mkdirSync(join(repo, ".changeset", "x.md")),
+    },
+    {
+      // The id `pre/x` already fails the plain file name rule; the file check
+      // must not weaken that.
+      name: "pre symlink",
+      dir: ".changeset/pre",
+      message: /pre\/x.* is not a plain file name/,
+      make: (repo) => {
+        writeFileSync(join(repo, "real.txt"), "---\n---\n");
+        symlinkSync("../../real.txt", join(repo, ".changeset", "pre", "x.md"));
+      },
+    },
+  ];
+  for (const { name, dir, make, message = /is not a regular file/ } of cases) {
+    let repo;
+    try {
+      repo = setup(dir, make);
+    } catch (error) {
+      if (error?.code !== "EPERM") throw error;
+      t.diagnostic(`skipped ${name}: cannot create a symlink`);
+      continue;
+    }
+    try {
+      assert.throws(() => check(repo), message, name);
+      const run = spawnSync(process.execPath, [cli, "--check", repo], {
+        encoding: "utf8",
+      });
+      assert.equal(run.status, 2, name);
+      assert.match(run.stderr, message, name);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  }
+
+  // Plan mode rejects before it writes the ids file.
+  let repo;
+  try {
+    repo = setup(".changeset", (r) =>
+      symlinkSync("../real.txt", join(r, ".changeset", "x.md")),
+    );
+  } catch (error) {
+    if (error?.code !== "EPERM") throw error;
+    return;
+  }
+  try {
+    const statusPath = join(repo, "status.json");
+    const idsPath = join(repo, "ids.json");
+    writeFileSync(
+      statusPath,
+      JSON.stringify({ changesets: [{ id: "x", releases: [] }], releases: [] }),
+    );
+    assert.throws(
+      () => main({ argv: [statusPath, idsPath], env: {}, repoRoot: repo }),
+      /is not a regular file/,
+    );
+    assert.equal(existsSync(idsPath), false);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("check accepts a regular pending changeset file", () => {
+  const repo = mkdtempSync(join(tmpdir(), "deploy-plan-regular-"));
+  try {
+    mkdirSync(join(repo, ".changeset"), { recursive: true });
+    writeFileSync(join(repo, ".changeset", "x.md"), "---\n---\n");
+    assert.deepEqual(check(repo), ["x"]);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
 });
