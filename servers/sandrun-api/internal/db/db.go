@@ -42,6 +42,8 @@ import (
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/database"
 	"github.com/pressly/goose/v3/lock"
+
+	"github.com/delinoio/mono/servers/internal/migratelock"
 )
 
 //go:embed migrations/*.sql
@@ -259,6 +261,8 @@ func (d *DB) migrate(ctx context.Context, logger *slog.Logger, maxVersion int64,
 	if err != nil {
 		return fmt.Errorf("migration lock: %w", err)
 	}
+	// Bound the unlock so a stalled connection cannot block startup shutdown.
+	locker = migratelock.Wrap(locker)
 	checkV9 := maxVersion == 0 || maxVersion >= watchTransactionVersion
 	var store database.Store
 	if checkV9 {
@@ -329,7 +333,7 @@ func (l watchTransactionLocker) SessionLock(ctx context.Context, conn *sql.Conn)
 	// Check it here on the session that will apply the migrations, while it
 	// holds the same advisory lock as every other SandRun migrator.
 	if err := l.checkHistory(ctx, conn); err != nil {
-		return errors.Join(err, l.SessionUnlock(context.WithoutCancel(ctx), conn))
+		return errors.Join(err, l.SessionUnlock(ctx, conn))
 	}
 	return nil
 }

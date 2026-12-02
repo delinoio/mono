@@ -31,6 +31,8 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/lock"
+
+	"github.com/delinoio/mono/servers/internal/migratelock"
 )
 
 //go:embed migrations/*.sql
@@ -217,6 +219,8 @@ func (d *DB) MigrateTo(ctx context.Context, logger *slog.Logger, version int64) 
 	if err != nil {
 		return fmt.Errorf("migration lock: %w", err)
 	}
+	// Bound the unlock so a stalled connection cannot block startup shutdown.
+	locker = migratelock.Wrap(locker)
 	var sqlDB *sql.DB
 	if d.direct != nil {
 		sqlDB = stdlib.OpenDB(*d.direct.Copy())
