@@ -275,9 +275,12 @@ export async function* watchedRelayStream<T>(
       if (result.done) {
         return;
       }
+      // A frame that arrives after the caller cancelled is discarded for
+      // every stream, not only one bounded by a recovery window. The
+      // `finally` below still cleans up the response iterator.
+      callerSignal?.throwIfAborted();
       lastActivity = clock.now();
       if (acceptanceBound && !stopDeadline.signal.aborted) {
-        callerSignal?.throwIfAborted();
         const reason = call.signal.reason;
         if (reason instanceof AcceptanceDeadlineError) {
           throw reason;
