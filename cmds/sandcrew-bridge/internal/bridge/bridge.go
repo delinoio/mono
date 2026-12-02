@@ -116,6 +116,10 @@ type Config struct {
 	// FallbackPollInterval is the inbox poll interval while file system
 	// notifications work. Defaults to inbox.FallbackPollInterval.
 	FallbackPollInterval time.Duration
+	// NotifyInbox starts the inbox file system notifications. Defaults to
+	// the Notify method of the inbox. Tests replace it to run the bridge
+	// without notifications.
+	NotifyInbox func(*inbox.Inbox) (*inbox.Notifier, error)
 	// CredentialInterval is the credential file check interval. Defaults
 	// to credwatch.Interval.
 	CredentialInterval time.Duration
@@ -475,12 +479,19 @@ func (b *Bridge) readStart() (*sandcrewv1.BridgeStartConfig, error) {
 	return &start, nil
 }
 
+func (b *Bridge) notifyInbox() (*inbox.Notifier, error) {
+	if b.cfg.NotifyInbox != nil {
+		return b.cfg.NotifyInbox(b.inbox)
+	}
+	return b.inbox.Notify()
+}
+
 func (b *Bridge) loop(ctx context.Context) ExitCode {
 	// Notifications start before the first read of the inbox, so a file
 	// that arrives between them is not missed.
 	interval := b.cfg.PollInterval
 	var notified <-chan struct{}
-	if notifier, err := b.inbox.Notify(); err != nil {
+	if notifier, err := b.notifyInbox(); err != nil {
 		b.logger.Warn("inbox notifications are not available; polling only", "error", err, "poll_interval", interval.String())
 	} else {
 		defer notifier.Close()
