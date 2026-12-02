@@ -88,9 +88,13 @@ func TestMacOSRuntimeRejectsLinkedBaseStorage(t *testing.T) {
 
 func newMacOSProbeRuntime(t *testing.T, base string) *Runtime {
 	t.Helper()
-	rt, err := New(Options{MacOSImage: base})
+	created, err := New(Options{MacOSImage: base})
 	if err != nil {
 		t.Fatal(err)
+	}
+	rt, ok := created.(*Runtime)
+	if !ok {
+		t.Fatalf("New returned %T, want *Runtime", created)
 	}
 	t.Cleanup(func() {
 		if err := rt.Close(); err != nil {
