@@ -292,6 +292,120 @@ func WithBaseImage(ctx context.Context, dir string, guestOS ownsandv1.GuestOs, r
 	}
 }
 
+// ProbeState is the outcome of ProbeBaseImage.
+type ProbeState int
+
+const (
+	// ProbePresent means the installed image is complete for the guest OS. The
+	// returned metadata comes from the same installed generation as the disk
+	// check, because both ran under shared publication access.
+	ProbePresent ProbeState = iota
+	// ProbeAbsent means the probe confirmed that no complete image is
+	// installed (and no complete backup could be restored), or that checking
+	// or recovering the image failed for a reason other than lock contention.
+	// ProbeResult.Err holds the cause.
+	ProbeAbsent
+	// ProbeDeferred means the probe could not sample the image: an install or
+	// a recovery holds an image lock, or the context ended. The image state is
+	// unknown, so a caller must keep its previous answer and probe again later;
+	// it must not treat Deferred as a missing image. ProbeResult.Err holds the
+	// cause (ErrLocked or the context error).
+	ProbeDeferred
+)
+
+func (s ProbeState) String() string {
+	switch s {
+	case ProbePresent:
+		return "present"
+	case ProbeAbsent:
+		return "absent"
+	case ProbeDeferred:
+		return "deferred"
+	}
+	return fmt.Sprintf("ProbeState(%d)", int(s))
+}
+
+// ProbeResult is the result of ProbeBaseImage.
+type ProbeResult struct {
+	State ProbeState
+	// Metadata is valid when State is ProbePresent.
+	Metadata Metadata
+	// Err is the cause when State is ProbeAbsent or ProbeDeferred. For
+	// ProbeAbsent it wraps ErrIncompleteBaseImage when the image is not
+	// complete, so a caller can tell a confirmed missing image from a
+	// failed recovery.
+	Err error
+}
+
+// maxProbeAttempts bounds the recover-and-recheck loop of ProbeBaseImage. A
+// loop that keeps finding a recoverable backup after a successful recovery
+// means another process keeps replacing the image, so the probe defers.
+const maxProbeAttempts = 4
+
+// ProbeBaseImage samples the installed image for guestOS without waiting. It
+// uses the lock order and the backup recheck of WithBaseImage: it takes shared
+// publication access, checks the disk and reads the metadata under that one
+// access, and when the installed image is incomplete but a complete backup
+// exists, it releases shared access, recovers the backup with the build and
+// publication locks and checks again.
+//
+// An Install that holds exclusive publication access (between the two renames
+// of its exchange) makes the probe return ProbeDeferred with ErrLocked, never
+// ProbeAbsent: the previous complete image is in the backup at that moment, so
+// the missing canonical directory says nothing about the image. A recovery
+// that another process holds also defers. A complete installed image stays
+// reportable while only the build lock is held (staging).
+//
+// When ctx ends the probe returns ProbeDeferred with the context error, so a
+// canceled caller never sees a false missing-image result.
+func ProbeBaseImage(ctx context.Context, dir string, guestOS ownsandv1.GuestOs) ProbeResult {
+	deferred := func(err error) ProbeResult {
+		return ProbeResult{State: ProbeDeferred, Err: fmt.Errorf("images: probe %s: %w", dir, err)}
+	}
+	for attempt := 0; attempt < maxProbeAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return deferred(err)
+		}
+		lock, err := tryLock(publicationLockPath(dir), sharedLock)
+		if errors.Is(err, ErrLocked) {
+			return deferred(err)
+		}
+		if err != nil {
+			return ProbeResult{State: ProbeAbsent, Err: fmt.Errorf("images: probe %s: %w", dir, err)}
+		}
+		m, validationErr := readCompleteMetadata(dir, guestOS)
+		if validationErr == nil || !Complete(OldDir(dir), guestOS) {
+			lock.releaseAndLog()
+			if err := ctx.Err(); err != nil {
+				return deferred(err)
+			}
+			if validationErr != nil {
+				return ProbeResult{State: ProbeAbsent, Err: fmt.Errorf("%w: %s: %w", ErrIncompleteBaseImage, dir, validationErr)}
+			}
+			return ProbeResult{State: ProbePresent, Metadata: m}
+		}
+		// Release shared access before recovery: recovery needs exclusive
+		// publication access, which a held shared lock would block.
+		lock.releaseAndLog()
+		if _, err := recoverWithLocks(dir, guestOS, tryLock); err != nil {
+			if errors.Is(err, ErrLocked) {
+				return deferred(err)
+			}
+			return ProbeResult{State: ProbeAbsent, Err: err}
+		}
+	}
+	return deferred(ErrLocked)
+}
+
+// readCompleteMetadata validates that dir is a complete image for guestOS and
+// returns its metadata. The caller holds publication access.
+func readCompleteMetadata(dir string, guestOS ownsandv1.GuestOs) (Metadata, error) {
+	if err := validateComplete(dir, guestOS); err != nil {
+		return Metadata{}, err
+	}
+	return readMetadataForGuestOS(dir, guestOS)
+}
+
 // recoveryNeeded reports whether a backup should be restored. A caller
 // that will rename directories must recheck under exclusive publication access.
 func recoveryNeeded(dir string, guestOS ownsandv1.GuestOs) (RecoverResult, bool) {
