@@ -5,7 +5,7 @@ import type {
   MessageInitShape,
   MessageShape,
 } from "@bufbuild/protobuf";
-import type { ConnectError } from "@connectrpc/connect";
+import { Code, ConnectError } from "@connectrpc/connect";
 import { useInfiniteQuery } from "@connectrpc/connect-query";
 import type {
   InfiniteData,
@@ -61,7 +61,12 @@ type PageTokenInfiniteQuery = <I extends DescMessage, O extends DescMessage>(
   input: object,
   options: {
     pageParamKey: "pageToken";
-    getNextPageParam: (last: MessageShape<O>) => string | undefined;
+    getNextPageParam: (
+      last: MessageShape<O>,
+      allPages: MessageShape<O>[],
+      lastPageParam: unknown,
+      allPageParams: unknown[],
+    ) => string | undefined;
     refetchOnMount: (query: Query) => boolean;
     refetchOnReconnect: (query: Query) => boolean;
     refetchOnWindowFocus: (query: Query) => boolean;
@@ -70,6 +75,26 @@ type PageTokenInfiniteQuery = <I extends DescMessage, O extends DescMessage>(
   InfiniteData<MessageShape<O>, unknown>,
   ConnectError
 >;
+
+/**
+ * The failure of a chain whose last page returns a token that the chain has
+ * already used. Following it would read a page again, forever for a cycle.
+ * `DataLoss` keeps the generic error text and is not an ended session, so the
+ * notice offers a retry.
+ */
+const REPEATED_TOKEN_ERROR = new ConnectError(
+  "The server returned a page token that the list already used.",
+  Code.DataLoss,
+);
+
+/**
+ * Whether `token` is a continuation that the chain of `usedParams` has used:
+ * the page parameters of the loaded pages, which start with the empty token of
+ * the first page. An empty token ends the list and is never a repeat.
+ */
+function isRepeatedToken(token: string, usedParams: readonly unknown[]) {
+  return token !== "" && usedParams.includes(token);
+}
 
 /**
  * An automatic refetch starts at page one and can clear a continuation error.
@@ -105,7 +130,13 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
     { ...scope, pageSize: LIST_PAGE_SIZE, pageToken: "" },
     {
       pageParamKey: "pageToken",
-      getNextPageParam: (last) => read(last).nextPageToken || undefined,
+      // A repeated token has no next page: the chain failed, see below.
+      getNextPageParam: (last, _pages, _lastParam, usedParams) => {
+        const token = read(last).nextPageToken;
+        return token === "" || isRepeatedToken(token, usedParams)
+          ? undefined
+          : token;
+      },
       refetchOnMount: canRefetchListOnLifecycle,
       refetchOnReconnect: canRefetchListOnLifecycle,
       refetchOnWindowFocus: canRefetchListOnLifecycle,
@@ -120,6 +151,13 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
     fetchNextPage,
     refetch,
   } = query;
+  // The last loaded page returned a token that an earlier request of the
+  // chain already used. The chain cannot finish, so it is a pagination
+  // failure: the loaded items stay and the retry reads from the first page.
+  const lastPage = data?.pages.at(-1);
+  const repeatedToken =
+    lastPage !== undefined &&
+    isRepeatedToken(read(lastPage).nextPageToken, data?.pageParams ?? []);
   // Read the next page as soon as the previous one has loaded. A failed page
   // stops the loop until the user retries it, so a failing server is not
   // called in a tight loop. A failed refresh stops it too until the retry.
@@ -129,6 +167,7 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   useEffect(() => {
     if (
       hasNextPage &&
+      !repeatedToken &&
       fetchStatus === "idle" &&
       !isFetchNextPageError &&
       !isRefetchError
@@ -138,6 +177,7 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   }, [
     data,
     hasNextPage,
+    repeatedToken,
     fetchStatus,
     isFetchNextPageError,
     isRefetchError,
@@ -166,9 +206,20 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
     // After a failed refresh the cache can still hold the token of its last
     // loaded page, but the effect above pauses until the retry, so nothing
     // is loading.
-    isLoadingMore: hasNextPage && !isFetchNextPageError && !isRefetchError,
-    continuationError: isFetchNextPageError ? query.error : undefined,
+    isLoadingMore:
+      hasNextPage && !repeatedToken && !isFetchNextPageError && !isRefetchError,
+    continuationError: isFetchNextPageError
+      ? query.error
+      : repeatedToken && !isRefetchError
+        ? REPEATED_TOKEN_ERROR
+        : undefined,
     refetch: () => refetch({ cancelRefetch: false }),
-    retryContinuation: () => fetchNextPage({ cancelRefetch: false }),
+    // The token of a repeated chain cannot be requested again, so the retry
+    // reads the list again from the first page. The loaded items stay until
+    // the new chain replaces them.
+    retryContinuation: () =>
+      repeatedToken
+        ? refetch({ cancelRefetch: false })
+        : fetchNextPage({ cancelRefetch: false }),
   };
 }
