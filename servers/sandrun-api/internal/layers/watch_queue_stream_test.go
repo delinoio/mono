@@ -695,7 +695,76 @@ func TestWatchQueueRotationDuringRead(t *testing.T) {
 	}
 }
 
+func TestWatchQueueRotationDuringMembershipLookup(t *testing.T) {
+	t.Parallel()
+	timing := work.WatchQueueTiming{
+		Lifetime: 500 * time.Millisecond, WriteGrace: 250 * time.Millisecond,
+		Poll: 35 * time.Millisecond, Keepalive: time.Hour,
+	}
+	for _, tc := range []struct {
+		name          string
+		callerTimeout time.Duration
+		wantCode      connect.Code
+	}{
+		{name: "rotation deadline"},
+		{name: "earlier caller deadline", callerTimeout: 200 * time.Millisecond, wantCode: connect.CodeDeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Keep background work off this replica so only the watch reads memberships.
+			primary := testenv.New(t)
+			eventually(t, "core instance holds lease", primary.App.Lease.Held)
+			env := primary.NewReplica(t, testenv.WithLayerOptions(layers.Options{
+				OwnSand: ownsandfake.New(), WatchQueueTiming: timing,
+			}, &layers.Layers{}))
+			org := env.NewOrg("alice")
+			client := env.User(org.Member)
+			client.HTTP.Timeout = 4 * time.Second
+			setupCtx, cancelSetup := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancelSetup()
+			writer := beginQueueWatchWriter(t, setupCtx, env)
+			if _, err := writer.Exec(setupCtx, "LOCK TABLE memberships IN ACCESS EXCLUSIVE MODE"); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = writer.Rollback(context.WithoutCancel(setupCtx)) })
+			type watchResult struct {
+				stream *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse]
+				err    error
+			}
+			opened := make(chan watchResult, 1)
+			go func() {
+				req := connect.NewRequest(&sandrunv1.WatchQueueRequest{OrganizationId: org.ID})
+				if tc.callerTimeout > 0 {
+					req.Header().Set("Connect-Timeout-Ms", strconv.FormatInt(tc.callerTimeout.Milliseconds(), 10))
+				}
+				stream, err := client.Work.WatchQueue(t.Context(), req)
+				opened <- watchResult{stream, err}
+			}()
+			waitForWatchQueueQuery(t, env, writer.Conn().PgConn().PID(), "FROM memberships WHERE organization_id = $1")
+			result := <-opened
+			if result.err != nil {
+				t.Fatal(result.err)
+			}
+			watch := result.stream
+			t.Cleanup(func() { _ = watch.Close() })
+			if watch.Receive() {
+				t.Fatalf("unexpected event before final status: %v", watch.Msg())
+			}
+			err := watch.Err()
+			if got := testenv.Code(err); got != tc.wantCode || (err != nil && !connect.IsWireError(err)) {
+				t.Fatalf("final status = %v, want on-wire code %v", err, tc.wantCode)
+			}
+		})
+	}
+}
+
 func waitForWatchQueueRead(t *testing.T, env *testenv.Env, writerPID uint32) {
+	t.Helper()
+	waitForWatchQueueQuery(t, env, writerPID, "FROM runners WHERE organization_id = $1 AND")
+}
+
+// waitForWatchQueueQuery waits until a statement that contains queryPart is
+// blocked on a lock held by writerPID.
+func waitForWatchQueueQuery(t *testing.T, env *testenv.Env, writerPID uint32, queryPart string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
@@ -713,19 +782,19 @@ func waitForWatchQueueRead(t *testing.T, env *testenv.Env, writerPID uint32) {
 		err := observer.QueryRow(ctx, `SELECT EXISTS (
 			SELECT FROM pg_stat_activity
 			WHERE datname = current_database() AND wait_event_type = 'Lock'
-			  AND strpos(query, 'FROM runners WHERE organization_id = $1 AND') > 0
-			  AND $1 = ANY(pg_blocking_pids(pid)))`, writerPID).Scan(&blocked)
+			  AND strpos(query, $2) > 0
+			  AND $1 = ANY(pg_blocking_pids(pid)))`, writerPID, queryPart).Scan(&blocked)
 		if err != nil {
 			t.Fatalf("observe blocked WatchQueue read: %v", err)
 		}
 		if blocked {
-			t.Logf("WatchQueue was blocked on the runners lock held by PID %d", writerPID)
+			t.Logf("WatchQueue was blocked on a lock held by PID %d", writerPID)
 			return
 		}
 		select {
 		case <-tick.C:
 		case <-ctx.Done():
-			t.Fatal("WatchQueue did not block on the runners lock")
+			t.Fatalf("WatchQueue did not block on %q", queryPart)
 		}
 	}
 }
