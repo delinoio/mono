@@ -14,6 +14,7 @@ import (
 
 	"github.com/delinoio/mono/go/ownsand"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
@@ -160,11 +161,26 @@ func agentProfileProto(name, integrationID string, guest sandrunv1.GuestOs, maxW
 // requests returns the requests of the organization, including ended ones.
 func (w *agentWorld) requests(t *testing.T) []*sandrunv1.Request {
 	t.Helper()
-	resp, err := w.env.User(w.org.Owner).Work.ListRequests(context.Background(), connect.NewRequest(&sandrunv1.ListRequestsRequest{OrganizationId: w.org.ID, IncludeEnded: true}))
+	requests, err := w.requestsCtx(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return resp.Msg.GetRequests()
+	return requests
+}
+
+// requestsCtx is requests with a caller context, so a wait can bound the RPC and
+// report its error from the test goroutine.
+func (w *agentWorld) requestsCtx(ctx context.Context) ([]*sandrunv1.Request, error) {
+	return listRequests(ctx, w.env.User(w.org.Owner).Work, w.org.ID)
+}
+
+// listRequests lists the requests of an organization, including ended ones.
+func listRequests(ctx context.Context, work sandrunv1connect.WorkServiceClient, organizationID string) ([]*sandrunv1.Request, error) {
+	resp, err := work.ListRequests(ctx, connect.NewRequest(&sandrunv1.ListRequestsRequest{OrganizationId: organizationID, IncludeEnded: true}))
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg.GetRequests(), nil
 }
 
 func (w *agentWorld) assertNoRequestsOrClaims(t *testing.T) {
@@ -184,14 +200,18 @@ func (w *agentWorld) assertNoRequestsOrClaims(t *testing.T) {
 func (w *agentWorld) requestBySource(t *testing.T, key string) *sandrunv1.Request {
 	t.Helper()
 	var out *sandrunv1.Request
-	eventually(t, "request "+key, func() bool {
-		for _, r := range w.requests(t) {
+	eventuallyCtx(t, "request "+key, func(ctx context.Context) (bool, error) {
+		requests, err := w.requestsCtx(ctx)
+		if err != nil {
+			return false, err
+		}
+		for _, r := range requests {
 			if r.GetSourceKey() == key {
 				out = r
-				return true
+				return true, nil
 			}
 		}
-		return false
+		return false, nil
 	})
 	return out
 }
