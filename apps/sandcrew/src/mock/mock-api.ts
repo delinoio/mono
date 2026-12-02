@@ -2073,7 +2073,19 @@ export function createMockTransport(
         const queue = streamQueue<WatchSessionResponse>(ctx.signal);
         const listeners = transcriptListeners.get(req.sessionId) ?? new Set();
         transcriptListeners.set(req.sessionId, listeners);
-        listeners.add(queue.push);
+        // Live transcript events at or below the request cursor were already
+        // covered by the client's cursor, so only newer ones are delivered.
+        // Session metadata updates are not sequenced and always pass.
+        const push = (response: WatchSessionResponse) => {
+          if (
+            response.event.case === "transcriptEvent" &&
+            response.event.value.sequence <= req.afterSequence
+          ) {
+            return;
+          }
+          queue.push(response);
+        };
+        listeners.add(push);
         try {
           // Capture replay before the first yield. The queue receives later
           // updates while the client reads the stored events.
@@ -2095,7 +2107,7 @@ export function createMockTransport(
           }
           yield* queue.drain();
         } finally {
-          listeners.delete(queue.push);
+          listeners.delete(push);
           if (listeners.size === 0) transcriptListeners.delete(req.sessionId);
         }
       },
