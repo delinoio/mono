@@ -35,6 +35,7 @@ import {
   readConsoleConfig,
   REQUIRED_API_SCOPE,
 } from "./config.ts";
+import { pluginConsoleConfig } from "./config-plugin.ts";
 import { errorCodeLabel, errorMessageWithCode } from "./format.ts";
 import { diffLines, DiffLineKind, MAX_DIFF_CELLS } from "./diff.ts";
 import { safeHref } from "./markdown.tsx";
@@ -157,6 +158,108 @@ describe("configuration", () => {
         { production: true },
       ),
     ).toThrow(`PUBLIC_API_ORIGIN ${error}`);
+  });
+
+  const emptyPorts = [
+    "https://example.invalid:",
+    "https://example.invalid:/",
+    "https://[::1]:/",
+  ];
+
+  test.each(emptyPorts)("rejects an empty API origin port in %j", (value) => {
+    for (const production of [true, false]) {
+      expect(() =>
+        readConsoleConfig({ PUBLIC_API_ORIGIN: value }, { production }),
+      ).toThrow(/^PUBLIC_API_ORIGIN must specify a port after the colon$/);
+    }
+    // The API check also runs in mock mode.
+    expect(() =>
+      readConsoleConfig(
+        { PUBLIC_API_ORIGIN: value, PUBLIC_SANDCREW_MOCK_API: "true" },
+        { production: false },
+      ),
+    ).toThrow(/^PUBLIC_API_ORIGIN must specify a port after the colon$/);
+  });
+
+  test.each(emptyPorts)(
+    "rejects an empty Logto endpoint port in %j with and without an app ID",
+    (value) => {
+      for (const production of [true, false]) {
+        for (const appId of [{ PUBLIC_LOGTO_APP_ID: "app" }, {}]) {
+          expect(() =>
+            readConsoleConfig(
+              { PUBLIC_LOGTO_ENDPOINT: value, ...appId },
+              { production },
+            ),
+          ).toThrow(
+            /^PUBLIC_LOGTO_ENDPOINT must specify a port after the colon$/,
+          );
+        }
+      }
+    },
+  );
+
+  test("skips the Logto endpoint in development mock mode", () => {
+    const config = readConsoleConfig(
+      {
+        PUBLIC_LOGTO_ENDPOINT: "https://example.invalid:",
+        PUBLIC_SANDCREW_MOCK_API: "true",
+      },
+      { production: false },
+    );
+    expect(config.authMode).toBe(AuthMode.Mock);
+    expect(config.logto).toBeUndefined();
+  });
+
+  test.each([
+    ["https://example.invalid/", "https://example.invalid"],
+    ["https://example.invalid:8443/", "https://example.invalid:8443"],
+    ["https://example.invalid:443/", "https://example.invalid"],
+    ["https://[::1]/", "https://[::1]"],
+    ["http://[::1]:8080/", "http://[::1]:8080"],
+  ])("accepts the origin %j as %j", (value, origin) => {
+    expect(
+      readConsoleConfig({ PUBLIC_API_ORIGIN: value }, { production: true })
+        .apiOrigin,
+    ).toBe(origin);
+    expect(
+      readConsoleConfig(
+        { PUBLIC_LOGTO_ENDPOINT: value, PUBLIC_LOGTO_APP_ID: "app" },
+        { production: true },
+      ).logto?.endpoint,
+    ).toBe(origin);
+  });
+
+  test.each([["PUBLIC_API_ORIGIN"], ["PUBLIC_LOGTO_ENDPOINT"]] as const)(
+    "fails the Rsbuild validation for an empty %s port",
+    (name) => {
+      for (const mode of ["production", "development"]) {
+        const callbacks: Array<(config: unknown) => void> = [];
+        pluginConsoleConfig({ [name]: "https://[::1]:/" }).setup({
+          context: { action: "build" },
+          modifyEnvironmentConfig: (callback: (config: unknown) => void) => {
+            callbacks.push(callback);
+          },
+        } as never);
+        expect(() => callbacks[0]({ mode, source: { define: {} } })).toThrow(
+          `${name} must specify a port after the colon`,
+        );
+      }
+    },
+  );
+
+  test("passes the Rsbuild validation for a valid origin", () => {
+    const callbacks: Array<(config: unknown) => void> = [];
+    pluginConsoleConfig({
+      PUBLIC_API_ORIGIN: "https://example.invalid:8443/",
+    }).setup({
+      context: { action: "build" },
+      modifyEnvironmentConfig: (callback: (config: unknown) => void) => {
+        callbacks.push(callback);
+      },
+    } as never);
+    const config = { mode: "production", source: { define: {} } };
+    expect(() => callbacks[0](config)).not.toThrow();
   });
 });
 
