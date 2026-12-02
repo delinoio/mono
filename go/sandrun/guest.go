@@ -671,5 +671,50 @@ func guestSibling(s *sandrunv1.DevSession, suffix string) string {
 	return guestTrim(s.GetGuestOs(), s.GetWorkspacePath()) + suffix
 }
 
+// Limits of the guest file names that sync and download create next to the
+// workspace path.
+const (
+	// guestFileNameLimit is the file name limit of the guest filesystems:
+	// 255 bytes (ext4, APFS) or 255 UTF-16 code units (NTFS). Counting UTF-8
+	// bytes is at least as strict for every guest.
+	guestFileNameLimit = 255
+	// guestSiblingSuffixLimit is the length of the longest suffix that sync
+	// and download add to the workspace name: `.sandrun-sync-` (14), a UUID
+	// (36) and `.replace-alias` (14). The longer of the download archive
+	// `.sandrun-download-<uuid>.tar` is 58.
+	guestSiblingSuffixLimit = 64
+	// workspaceFinalSegmentLimit is the largest final segment of a workspace
+	// path in UTF-8 bytes. Keep it equal to MaxWorkspaceFinalSegment in
+	// servers/sandrun-api/internal/profile/validate.go.
+	workspaceFinalSegmentLimit = guestFileNameLimit - guestSiblingSuffixLimit
+)
+
+// checkWorkspaceSiblingNames reports a failed_precondition error when the
+// final segment of the workspace path leaves no room for the sibling names
+// of sync and download. The control plane rejects such a segment in new and
+// updated profiles, but a profile that an earlier version saved can still
+// have one, and the guest would fail it only when it creates the lock.
+func checkWorkspaceSiblingNames(s *sandrunv1.DevSession) error {
+	base := guestTrim(s.GetGuestOs(), s.GetWorkspacePath())
+	last := base
+	if i := strings.LastIndexAny(base, guestSeparators(s.GetGuestOs())); i >= 0 {
+		last = base[i+1:]
+	}
+	if len(last) <= workspaceFinalSegmentLimit {
+		return nil
+	}
+	return localError(connect.CodeFailedPrecondition, fmt.Errorf(
+		"sandrun: the final segment of the workspace path %s has %d bytes, more than the limit of %d bytes that leaves room for the sync file names next to it; change the workspace path of the runner profile",
+		s.GetWorkspacePath(), len(last), workspaceFinalSegmentLimit))
+}
+
+// guestSeparators returns the path separators of the guest OS.
+func guestSeparators(os sandrunv1.GuestOs) string {
+	if os == sandrunv1.GuestOs_GUEST_OS_WINDOWS {
+		return `\/`
+	}
+	return "/"
+}
+
 // errNoWorkspace reports a dev session without a workspace path.
 var errNoWorkspace = errors.New("sandrun: the dev session has no workspace path")
