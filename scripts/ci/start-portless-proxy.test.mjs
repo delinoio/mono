@@ -110,8 +110,16 @@ function recordProxy(dir, version) {
 function run(dir, env = {}, psOptions) {
   const record = join(dir, "record.jsonl");
   const ps = createPsFixture(dir, psOptions);
-  // A PORTLESS value from the developer's shell must not select a branch.
-  const { PORTLESS: _shellPortless, ...shellEnv } = process.env;
+  // PORTLESS, PORTLESS_PORT, PORTLESS_HTTPS and PORTLESS_UNPRIVILEGED values
+  // from the developer's shell must not select a branch or change the
+  // recorded `proxy start` arguments.
+  const {
+    PORTLESS: _shellPortless,
+    PORTLESS_PORT: _shellPort,
+    PORTLESS_HTTPS: _shellHttps,
+    PORTLESS_UNPRIVILEGED: _shellUnprivileged,
+    ...shellEnv
+  } = process.env;
   // The proxy of the developer's machine must not select a branch either.
   const childEnv = {
     ...shellEnv,
@@ -151,6 +159,28 @@ test("starts the proxy once with the portless of a portless app", (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(result.calls, [
     { args: ["proxy", "start"], cwd: join(dir, "apps", "b-web") },
+  ]);
+});
+
+test("ignores Portless proxy settings exported in the parent shell", (t) => {
+  const dir = fixture(t, [
+    { name: "web", dev: "portless run --prefix=", installed: true },
+  ]);
+  const names = ["PORTLESS_PORT", "PORTLESS_HTTPS", "PORTLESS_UNPRIVILEGED"];
+  const saved = names.map((name) => process.env[name]);
+  names.forEach((name) => {
+    process.env[name] = "12345";
+  });
+  t.after(() => {
+    names.forEach((name, index) => {
+      if (saved[index] === undefined) delete process.env[name];
+      else process.env[name] = saved[index];
+    });
+  });
+  const result = run(dir);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.calls, [
+    { args: ["proxy", "start"], cwd: join(dir, "apps", "web") },
   ]);
 });
 
