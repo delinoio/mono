@@ -41,6 +41,7 @@ type Fake struct {
 	htmlWatches     int
 	failLookup      bool
 	failRelease     bool
+	redirectRelease bool
 	queuePages      map[string]map[string]any
 	claimAttempts   []string
 	watchCursors    []string
@@ -200,6 +201,11 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			obj["status"].(map[string]any)["claim_deadline"] = time.Now().Add(time.Minute).Unix()
 			writeJSON(w, http.StatusOK, obj)
 		case r.Method == http.MethodPost && action == "release":
+			if f.redirectRelease {
+				// A redirect without a Location header cannot be followed.
+				w.WriteHeader(http.StatusTemporaryRedirect)
+				return
+			}
 			if f.failRelease {
 				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
 				return
@@ -443,6 +449,14 @@ func (f *Fake) FailReleases(fail bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.failRelease = fail
+}
+
+// RedirectReleases sets whether release calls answer 307 without a Location
+// header, a redirect that no client can resolve.
+func (f *Fake) RedirectReleases(redirect bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.redirectRelease = redirect
 }
 
 // Streams returns the number of open watches.

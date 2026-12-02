@@ -712,6 +712,33 @@ func testDevinLookupFailureReleaseGrace(t *testing.T, failLookup func(*devinfake
 	}
 }
 
+func TestDevinReleaseRetriesAfterUnresolvedRedirect(t *testing.T) {
+	t.Parallel()
+
+	const sid = "ses-release-redirect"
+	w, requestID, endedAt := newDevinReleaseWorld(t, sid)
+	ctx := t.Context()
+	if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE requests SET end_time = $2 WHERE request_id = $1", requestID, endedAt); err != nil {
+		t.Fatal(err)
+	}
+	// The test world configures one minute of release grace.
+	w.env.Clock.Advance(time.Minute)
+
+	w.devin.RedirectReleases(true)
+	w.l.Agents.Poll(ctx)
+	w.assertClaim(t, requestID, agent.ClaimHeld)
+	if attempts := w.devin.ReleaseAttempts(sid); attempts != 1 {
+		t.Fatalf("release attempts after the redirect = %d, want 1", attempts)
+	}
+
+	w.devin.RedirectReleases(false)
+	w.l.Agents.Poll(ctx)
+	w.assertClaim(t, requestID, agent.ClaimReleased)
+	if attempts, releases := w.devin.ReleaseAttempts(sid), w.devin.Releases(sid); attempts != 2 || releases != 1 {
+		t.Fatalf("release attempts = %d and successes = %d, want 2 and 1", attempts, releases)
+	}
+}
+
 func TestDevinValidLookupReleaseGrace(t *testing.T) {
 	t.Parallel()
 	const sid = "ses-valid-release"
