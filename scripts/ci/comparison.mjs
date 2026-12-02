@@ -41,12 +41,20 @@ export const BaseSource = Object.freeze({
   // SHA is fixed (`scripts/ci/empty-comparison.mjs`), so the formatter
   // recreates it in a checkout that lacks it.
   EmptyTree: "empty-tree",
+  // The same empty-tree commit, for a push whose prior commit is missing from
+  // the checkout and cannot be fetched (a force push that GitHub no longer
+  // serves the old tip for). The comparison is conservative: every path of the
+  // head counts as changed, so the planner selects every check.
+  UnavailablePrior: "unavailable-prior",
   // The checkout itself, for the scheduled run.
   Checkout: "checkout",
 });
 
 // GitHub supplies this push base when the branch has no prior commit.
 const FIRST_PUSH_BASE = "0".repeat(40);
+
+// Upper bound for the best-effort fetch of a missing prior commit.
+const PRIOR_FETCH_TIMEOUT_MS = 60_000;
 
 // The base branch revision for a manual dispatch without a `base` input.
 const MANUAL_DEFAULT_BASE = "origin/main";
@@ -67,6 +75,35 @@ function commitSha(value, name) {
     throw new Error(`${name} must be a nonzero 40-character commit SHA`);
   }
   return value;
+}
+
+function hasCommit(cwd, sha) {
+  try {
+    execFileSync("git", ["cat-file", "-e", `${sha}^{commit}`], {
+      cwd,
+      input: "",
+      stdio: ["pipe", "ignore", "ignore"],
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Best effort: a rewritten push can leave the old tip outside every fetched
+// ref. A failed or slow fetch is not an error; the caller falls back to the
+// conservative comparison when the commit stays missing.
+function fetchCommit(cwd, sha) {
+  try {
+    execFileSync("git", ["fetch", "--no-tags", "--quiet", "origin", sha], {
+      cwd,
+      input: "",
+      stdio: ["pipe", "ignore", "ignore"],
+      timeout: PRIOR_FETCH_TIMEOUT_MS,
+    });
+  } catch {
+    // Handled by the caller's second presence check.
+  }
 }
 
 function mergeBase(cwd, base, head) {
@@ -137,6 +174,19 @@ export function resolveComparison(env, cwd = process.cwd()) {
       // history; then the merge base excludes the commits that the push
       // removed.
       const requestedBase = commitSha(before, "PUSH_BASE");
+      if (!hasCommit(root, requestedBase)) {
+        fetchCommit(root, requestedBase);
+      }
+      if (!hasCommit(root, requestedBase)) {
+        // Validate everything rather than fail the run: the prior tip of a
+        // rewritten branch is not always retrievable.
+        return {
+          base: createEmptyTreeCommit(root),
+          head,
+          requestedBase,
+          baseSource: BaseSource.UnavailablePrior,
+        };
+      }
       return {
         base: mergeBase(root, requestedBase, head),
         head,
@@ -261,7 +311,10 @@ export function main(env = process.env, cwd = process.cwd()) {
     [env.GITHUB_OUTPUT, `base=${comparison.base}\nhead=${comparison.head}\n`],
     [
       env.GITHUB_STEP_SUMMARY,
-      `Validation revision: ${comparison.head}\nComparison: ${comparison.base}..${comparison.head}\n`,
+      `Validation revision: ${comparison.head}\nComparison: ${comparison.base}..${comparison.head}\n` +
+        (comparison.baseSource === BaseSource.UnavailablePrior
+          ? `Prior commit ${comparison.requestedBase} is unavailable; comparing against the empty tree, so every check runs.\n`
+          : ""),
     ],
   ]);
   // Logged last so a failed publication never leaves a success record behind.
