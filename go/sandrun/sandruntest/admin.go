@@ -287,6 +287,10 @@ func (o *orgService) DeleteOrganization(_ context.Context, req *connect.Request[
 	s.profiles = slices.DeleteFunc(s.profiles, func(profile *sandrunv1.RunnerProfile) bool {
 		return profile.GetOrganizationId() == orgID
 	})
+	// integrationReqs stays: it is the request history, not per-organization state.
+	s.integration = slices.DeleteFunc(s.integration, func(it *sandrunv1.AgentIntegration) bool {
+		return it.GetOrganizationId() == orgID
+	})
 	delete(s.links, orgID)
 	delete(s.linkKeys, orgID)
 	execScopes := make(map[string]*sessionExecs)
@@ -494,6 +498,9 @@ func (i *integrationService) CreateAgentIntegration(_ context.Context, req *conn
 func (i *integrationService) ListAgentIntegrations(_ context.Context, req *connect.Request[sandrunv1.ListAgentIntegrationsRequest]) (*connect.Response[sandrunv1.ListAgentIntegrationsResponse], error) {
 	i.s.mu.Lock()
 	defer i.s.mu.Unlock()
+	if _, err := i.s.requireOrg(req.Msg.GetOrganizationId()); err != nil {
+		return nil, err
+	}
 	var mine []*sandrunv1.AgentIntegration
 	for _, it := range i.s.integration {
 		if it.GetOrganizationId() == req.Msg.GetOrganizationId() {

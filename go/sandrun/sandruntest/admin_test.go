@@ -106,6 +106,52 @@ func TestDeleteOrganizationRemovesProfilesAndOwnSandLink(t *testing.T) {
 	}
 }
 
+func TestDeleteOrganizationRemovesAgentIntegrations(t *testing.T) {
+	t.Parallel()
+
+	s := New()
+	t.Cleanup(s.Close)
+	ctx := t.Context()
+	orgs := sandrunv1connect.NewOrganizationServiceClient(http.DefaultClient, s.URL)
+	integrations := sandrunv1connect.NewAgentIntegrationServiceClient(http.DefaultClient, s.URL)
+	target := s.AddOrganization("target").GetOrganizationId()
+	control := s.AddOrganization("control").GetOrganizationId()
+	for _, orgID := range []string{target, control} {
+		if _, err := integrations.CreateAgentIntegration(ctx, listTestRequest(&sandrunv1.CreateAgentIntegrationRequest{
+			OrganizationId: orgID, Name: "integration-" + orgID,
+		})); err != nil {
+			t.Fatalf("create integration for %s: %v", orgID, err)
+		}
+	}
+	if _, err := orgs.DeleteOrganization(ctx, listTestRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: target})); err != nil {
+		t.Fatalf("delete organization: %v", err)
+	}
+
+	for name, orgID := range map[string]string{"deleted": target, "never seeded": s.newID()} {
+		if _, err := integrations.ListAgentIntegrations(ctx, listTestRequest(&sandrunv1.ListAgentIntegrationsRequest{
+			OrganizationId: orgID,
+		})); connect.CodeOf(err) != connect.CodeNotFound {
+			t.Errorf("list integrations of %s organization: got %v, want not_found", name, err)
+		}
+	}
+	res, err := integrations.ListAgentIntegrations(ctx, listTestRequest(&sandrunv1.ListAgentIntegrationsRequest{
+		OrganizationId: control,
+	}))
+	if err != nil {
+		t.Fatalf("list control integrations: %v", err)
+	}
+	if list := res.Msg.GetIntegrations(); len(list) != 1 || list[0].GetOrganizationId() != control {
+		t.Errorf("control integrations = %v, want exactly its own", list)
+	}
+	stored, reqs := s.Integrations()
+	if len(stored) != 1 || stored[0].GetOrganizationId() != control {
+		t.Errorf("stored integrations = %v, want only the control organization's", stored)
+	}
+	if len(reqs) != 2 {
+		t.Errorf("integration request history length = %d, want 2", len(reqs))
+	}
+}
+
 func TestListRunnerProfilesFilters(t *testing.T) {
 	s := New()
 	t.Cleanup(s.Close)
