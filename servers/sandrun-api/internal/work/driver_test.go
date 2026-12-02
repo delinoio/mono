@@ -188,3 +188,60 @@ func TestCheckSandboxBoundsStatusRead(t *testing.T) {
 		})
 	}
 }
+
+// deleteSandboxClient answers DeleteSandbox with del and fails every other call.
+type deleteSandboxClient struct {
+	ownsandclient.Client
+	del func(ctx context.Context) (*ownsandv1.Sandbox, error)
+}
+
+func (c deleteSandboxClient) DeleteSandbox(ctx context.Context, _ string) (*ownsandv1.Sandbox, error) {
+	return c.del(ctx)
+}
+
+// TestRemoveSandboxUnauthenticatedProvenance verifies that only a wire
+// unauthenticated error ends the cleanup through the sandbox's idle_ttl. The
+// Connect client also reports an intermediary's plain HTTP 401 as
+// unauthenticated; that answer says nothing about the OwnSand key, so the
+// deletion stays pending for a retry.
+func TestRemoveSandboxUnauthenticatedProvenance(t *testing.T) {
+	t.Parallel()
+	// New needs a pool; removeSandbox with a stored sandbox ID never uses it.
+	pool, err := pgxpool.New(t.Context(), "postgres://postgres@127.0.0.1/postgres?sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.Close()
+	deleted := &ownsandv1.Sandbox{SandboxId: "sandbox", State: ownsandv1.SandboxState_SANDBOX_STATE_DELETED}
+	for _, tc := range []struct {
+		name        string
+		err         error
+		wantDone    bool
+		wantSkipLog bool
+	}{
+		{name: "success", wantDone: true},
+		{name: "wire not found", err: connect.NewWireError(connect.CodeNotFound, errors.New("sandbox not found")), wantDone: true},
+		{name: "wire unauthenticated", err: connect.NewWireError(connect.CodeUnauthenticated, errors.New("invalid API key")), wantDone: true, wantSkipLog: true},
+		{name: "intermediary unauthenticated", err: connect.NewError(connect.CodeUnauthenticated, errors.New("proxy authentication required"))},
+		{name: "wire unavailable", err: connect.NewWireError(connect.CodeUnavailable, errors.New("device busy"))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var logs bytes.Buffer
+			e := New(&api.Service{DB: &db.DB{Pool: pool}, Logger: slog.New(slog.NewTextHandler(&logs, nil))}, nil, nil, nil, Timing{})
+			client := deleteSandboxClient{del: func(context.Context) (*ownsandv1.Sandbox, error) {
+				if tc.err != nil {
+					return nil, tc.err
+				}
+				return deleted, nil
+			}}
+			done := e.removeSandbox(t.Context(), client, &Runner{ID: "runner", SandboxID: "sandbox"})
+			if done != tc.wantDone {
+				t.Fatalf("removeSandbox = %t, want %t\n%s", done, tc.wantDone, logs.String())
+			}
+			if got := strings.Contains(logs.String(), "runner_sandbox_delete_skipped"); got != tc.wantSkipLog {
+				t.Fatalf("idle_ttl fallback logged = %t, want %t\n%s", got, tc.wantSkipLog, logs.String())
+			}
+		})
+	}
+}

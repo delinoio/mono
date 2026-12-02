@@ -252,7 +252,7 @@ func Code(err error) string {
 }
 
 // Instrumented records OwnSand metrics and logs. It calls OnUnauthenticated
-// when OwnSand rejects the key, so the link layer marks the link INVALID.
+// when OwnSand rejects the key with a wire error, so the link layer marks the link INVALID.
 type Instrumented struct {
 	Inner   Client
 	Metrics *metrics.Metrics
@@ -280,7 +280,10 @@ func (c *Instrumented) logAndInvalidate(ctx context.Context, rpc string, start t
 		level = slog.LevelWarn
 	}
 	c.Logger.LogAttrs(ctx, level, "ownsand_call", all...)
-	if connect.CodeOf(err) == connect.CodeUnauthenticated && c.OnUnauthenticated != nil {
+	// Only a wire error proves that OwnSand rejected the key. The Connect
+	// client also reports an intermediary's plain HTTP 401 as unauthenticated;
+	// that response must not mark a valid link INVALID.
+	if connect.CodeOf(err) == connect.CodeUnauthenticated && connect.IsWireError(err) && c.OnUnauthenticated != nil {
 		c.OnUnauthenticated()
 	}
 }
