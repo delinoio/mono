@@ -732,16 +732,23 @@ func TestLateActiveEventDoesNotReplaceNewCheckout(t *testing.T) {
 // the result stored for the event.
 func (f *fixture) webhookResult(eventType string, data any) string {
 	f.t.Helper()
-	eventID := fmt.Sprintf("evt_result_%d", txnSeq.Add(1))
+	_, result := f.webhookResultWithEventID(eventType, data)
+	return result
+}
+
+// webhookResultWithEventID is webhookResult that also returns the ID of the
+// delivered event.
+func (f *fixture) webhookResultWithEventID(eventType string, data any) (eventID, result string) {
+	f.t.Helper()
+	eventID = fmt.Sprintf("evt_result_%d", txnSeq.Add(1))
 	body := paddletest.Event(eventID, eventType, f.clock.Now(), data)
 	if code := f.deliver(body, paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body)); code != http.StatusOK {
 		f.t.Fatalf("webhook %s status = %d", eventType, code)
 	}
-	var result string
 	if err := f.db.Pool.QueryRow(ctx(), `SELECT result FROM paddle_events WHERE paddle_event_id = $1`, eventID).Scan(&result); err != nil {
 		f.t.Fatal(err)
 	}
-	return result
+	return eventID, result
 }
 
 // canceledReplacement ends subscription A, completes a new checkout with
