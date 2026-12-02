@@ -185,6 +185,17 @@ export interface MockTransportOptions {
    * stops a running turn races with that end.
    */
   holdTurns?: boolean;
+  /**
+   * The quiet period after which a watch sends a keepalive. Default 20 s; the
+   * API contract requires one at least every 30 s.
+   */
+  watchKeepaliveMs?: number;
+  /**
+   * The lifetime after which a watch ends gracefully so the console
+   * reconnects. Default 13 minutes; the API contract ends a stream before 14
+   * minutes.
+   */
+  watchRotationMs?: number;
 }
 
 interface OrgState {
@@ -347,6 +358,8 @@ export function createMockTransport(
     string,
     Set<Listener<WatchSessionResponse>>
   >();
+  // Closes the transcript watches of a session when the session is deleted.
+  const transcriptClosers = new Map<string, Set<() => void>>();
 
   // ---- Seed data ----------------------------------------------------------
 
@@ -519,6 +532,9 @@ export function createMockTransport(
     const { organizationId, sessionId } = record.session;
     sessions.delete(sessionId);
     record.acceptedInputs.clear();
+    // Settle the transcript watches before the list update so none of them
+    // yields another frame for the removed session.
+    for (const close of [...(transcriptClosers.get(sessionId) ?? [])]) close();
     for (const listener of sessionListeners) {
       listener({
         organizationId,
@@ -1380,33 +1396,76 @@ export function createMockTransport(
 
   /**
    * An async queue for a server stream: listeners push into it, and the
-   * handler yields until the client aborts.
+   * handler yields until the client aborts, the stream is closed or the
+   * rotation bound passes. After `keepaliveMs` without output it yields a
+   * keepalive. Queued items keep their order and are delivered before the
+   * stream rotates. `close` ends the stream with a NotFound error at once and
+   * drops anything still queued.
    */
-  function streamQueue<T>(signal: AbortSignal) {
+  function streamQueue<T>(signal: AbortSignal, keepalive: () => T) {
+    const keepaliveMs = options.watchKeepaliveMs ?? 20_000;
+    const rotationMs = options.watchRotationMs ?? 13 * 60_000;
     const items: T[] = [];
     let wake: (() => void) | undefined;
+    let closed = false;
     const push = (item: T) => {
       items.push(item);
       wake?.();
     };
+    const close = () => {
+      closed = true;
+      items.length = 0;
+      wake?.();
+    };
     async function* drain(): AsyncGenerator<T> {
-      while (!signal.aborted) {
-        if (items.length > 0) {
-          yield items.shift()!;
-        } else {
+      let rotated = false;
+      const rotation = setTimeout(() => {
+        rotated = true;
+        wake?.();
+      }, rotationMs);
+      try {
+        while (!signal.aborted && !closed) {
+          if (items.length > 0) {
+            yield items.shift()!;
+            continue;
+          }
+          if (rotated) return;
+          let quiet = false;
           await new Promise<void>((resolve) => {
+            const idle = setTimeout(() => {
+              quiet = true;
+              resume();
+            }, keepaliveMs);
             const resume = () => {
               wake = undefined;
+              clearTimeout(idle);
               signal.removeEventListener("abort", resume);
               resolve();
             };
             wake = resume;
             signal.addEventListener("abort", resume, { once: true });
           });
+          if (quiet && items.length === 0 && !rotated && !closed) {
+            if (signal.aborted) return;
+            yield keepalive();
+          }
         }
+        if (closed && !signal.aborted) {
+          throw new ConnectError("session not found", Code.NotFound);
+        }
+      } finally {
+        clearTimeout(rotation);
       }
     }
-    return { push, drain };
+    return {
+      push,
+      close,
+      drain,
+      /** Throws the deleted-session result once the stream was closed. */
+      assertOpen: () => {
+        if (closed) throw new ConnectError("session not found", Code.NotFound);
+      },
+    };
   }
 
   function listPage<T>(
@@ -2112,7 +2171,13 @@ export function createMockTransport(
       async *watchSession(req, ctx: HandlerContext) {
         const record = ownSession(req.organizationId, req.sessionId);
         if (ctx.signal.aborted) return;
-        const queue = streamQueue<WatchSessionResponse>(ctx.signal);
+        const queue = streamQueue<WatchSessionResponse>(ctx.signal, () =>
+          create(WatchSessionResponseSchema, {
+            event: { case: "keepalive", value: {} },
+          }),
+        );
+        const closers = transcriptClosers.get(req.sessionId) ?? new Set();
+        transcriptClosers.set(req.sessionId, closers);
         const listeners = transcriptListeners.get(req.sessionId) ?? new Set();
         transcriptListeners.set(req.sessionId, listeners);
         // Live transcript events at or below the request cursor were already
@@ -2128,6 +2193,7 @@ export function createMockTransport(
           queue.push(response);
         };
         listeners.add(push);
+        closers.add(queue.close);
         try {
           // Capture replay before the first yield. The queue receives later
           // updates while the client reads the stored events.
@@ -2136,14 +2202,17 @@ export function createMockTransport(
           );
           for (const event of replay) {
             if (ctx.signal.aborted) return;
+            queue.assertOpen();
             yield create(WatchSessionResponseSchema, {
               event: { case: "transcriptEvent", value: event },
             });
           }
           if (ctx.signal.aborted) return;
+          queue.assertOpen();
           yield create(WatchSessionResponseSchema, {
             event: { case: "caughtUp", value: {} },
           });
+          queue.assertOpen();
           if (req.sessionId === MOCK_IDS.pausedSession) {
             markPausedSessionWatched();
           }
@@ -2151,6 +2220,8 @@ export function createMockTransport(
         } finally {
           listeners.delete(push);
           if (listeners.size === 0) transcriptListeners.delete(req.sessionId);
+          closers.delete(queue.close);
+          if (closers.size === 0) transcriptClosers.delete(req.sessionId);
         }
       },
       async *watchSessions(req, ctx: HandlerContext) {
@@ -2203,7 +2274,11 @@ export function createMockTransport(
             { once: true, signal: ctx.signal },
           );
         }
-        const queue = streamQueue<WatchSessionsResponse>(ctx.signal);
+        const queue = streamQueue<WatchSessionsResponse>(ctx.signal, () =>
+          create(WatchSessionsResponseSchema, {
+            event: { case: "keepalive", value: {} },
+          }),
+        );
         const listener: Listener<{
           organizationId: string;
           response: WatchSessionsResponse;

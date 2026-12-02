@@ -393,12 +393,21 @@ test.each(["queued", "starting", "explicit resume", "message resume"] as const)(
         value: expect.objectContaining({ sessionId: target.sessionId }),
       });
       const nextList = list.stream.next();
-      const nextChat = chat.stream.next();
+      // The deleted session's chat ends with the deleted-session result. The
+      // organization list stays open and only sends its quiet-period keepalive.
+      const chatEnded = expect(chat.stream.next()).rejects.toMatchObject({
+        code: Code.NotFound,
+      });
       await rs.runAllTimersAsync();
+      await chatEnded;
+      await expect(nextList).resolves.toMatchObject({
+        done: false,
+        value: { event: { case: "keepalive" } },
+      });
       list.context.abort();
       chat.context.abort();
-      await expect(nextList).resolves.toMatchObject({ done: true });
-      await expect(nextChat).resolves.toMatchObject({ done: true });
+      await expect(list.stream.next()).resolves.toMatchObject({ done: true });
+      await expect(chat.stream.next()).resolves.toMatchObject({ done: true });
 
       await expect(client.getSession(target)).rejects.toMatchObject({
         code: Code.NotFound,
@@ -521,5 +530,153 @@ test("watchSession drops live transcript events at or below the cursor", async (
     expect((await third.stream.next()).value?.event.case).toBe("session");
   } finally {
     third.context.abort();
+  }
+});
+
+const keepaliveMs = 100;
+const rotationMs = 350;
+
+test.each(["watchSession", "watchSessions"] as const)(
+  "%s sends keepalives while idle and rotates at its lifetime bound",
+  async (method) => {
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const fixture = createSessionFixture(undefined, {
+        watchKeepaliveMs: keepaliveMs,
+        watchRotationMs: rotationMs,
+      });
+      const { stream, client, context } = openWatch(
+        method,
+        await tailSequence(fixture.client),
+        fixture,
+      );
+      await stream.next(); // caughtUp for watchSession, keepalive otherwise.
+
+      for (let quiet = 0; quiet < 2; quiet++) {
+        const idle = stream.next();
+        await rs.advanceTimersByTimeAsync(keepaliveMs);
+        await expect(idle).resolves.toMatchObject({
+          done: false,
+          value: { event: { case: "keepalive" } },
+        });
+      }
+
+      // Updates that arrive during a quiet period keep their order.
+      const queued = stream.next();
+      await client.setSessionMode({
+        ...session,
+        mode: { case: "permissionMode", value: PermissionMode.ASK },
+      });
+      const delivered = [(await queued).value?.event.case];
+      if (method === "watchSession") {
+        delivered.push((await stream.next()).value?.event.case);
+      }
+      expect(delivered).toEqual(
+        method === "watchSession"
+          ? ["transcriptEvent", "session"]
+          : ["session"],
+      );
+
+      // The stream ends gracefully once the rotation bound passes.
+      // A keepalive can still fall before the bound; the stream then ends.
+      const ended = stream.next();
+      await rs.advanceTimersByTimeAsync(rotationMs);
+      let result = await ended;
+      if (!result.done) {
+        expect(result.value.event?.case).toBe("keepalive");
+        result = await stream.next();
+      }
+      expect(result.done).toBe(true);
+      expect(rs.getTimerCount()).toBe(0);
+      context.abort();
+    } finally {
+      rs.useRealTimers();
+    }
+  },
+);
+
+test.each(["watchSession", "watchSessions"] as const)(
+  "%s releases its keepalive and rotation timers on abort",
+  async (method) => {
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const fixture = createSessionFixture(undefined, {
+        watchKeepaliveMs: keepaliveMs,
+        watchRotationMs: rotationMs,
+      });
+      const { stream, context } = openWatch(
+        method,
+        await tailSequence(fixture.client),
+        fixture,
+      );
+      await stream.next();
+      const idle = stream.next();
+      await rs.advanceTimersByTimeAsync(keepaliveMs);
+      await idle;
+      const waiting = stream.next();
+      context.abort();
+      await expect(waiting).resolves.toMatchObject({ done: true });
+      expect(rs.getTimerCount()).toBe(0);
+      await rs.advanceTimersByTimeAsync(rotationMs * 2);
+      await expect(stream.next()).resolves.toMatchObject({ done: true });
+    } finally {
+      rs.useRealTimers();
+    }
+  },
+);
+
+test("watchSession stops replaying after its session is deleted", async () => {
+  const fixture = createSessionFixture();
+  const replayed = await fixture.client.listSessionEvents(session);
+  expect(replayed.events.length).toBeGreaterThan(1);
+  const pausedTarget = { ...organization, sessionId: MOCK_IDS.pausedSession };
+  const other = openWatch(
+    "watchSession",
+    (await fixture.client.listSessionEvents(pausedTarget)).events.at(-1)
+      ?.sequence ?? 0n,
+    fixture,
+    pausedTarget,
+  );
+  const { stream, context } = openWatch("watchSession", 0n, fixture);
+  try {
+    expect((await other.stream.next()).value?.event.case).toBe("caughtUp");
+    expect((await stream.next()).value?.event.case).toBe("transcriptEvent");
+
+    await fixture.client.deleteSession(session);
+    await expect(stream.next()).rejects.toMatchObject({
+      code: Code.NotFound,
+    });
+    await expect(stream.next()).resolves.toMatchObject({ done: true });
+
+    // The unrelated chat keeps streaming its own updates.
+    const next = other.stream.next();
+    await fixture.client.resumeSession(pausedTarget);
+    expect((await next).done).toBe(false);
+  } finally {
+    context.abort();
+    other.context.abort();
+  }
+});
+
+test("watchSession releases a caught-up watch when its session is deleted", async () => {
+  const fixture = createSessionFixture();
+  const { stream, context, pendingAbortListeners } = openWatch(
+    "watchSession",
+    await tailSequence(fixture.client),
+    fixture,
+  );
+  const { initial, subscriberSet } = startWatch(stream, "watchSession");
+  try {
+    expect((await initial).value?.event.case).toBe("caughtUp");
+    const waiting = stream.next();
+    expect(pendingAbortListeners()).toBe(1);
+
+    await fixture.client.deleteSession(session);
+    await expect(waiting).rejects.toMatchObject({ code: Code.NotFound });
+    expect(pendingAbortListeners()).toBe(0);
+    expect(subscriberSet?.size).toBe(0);
+    await expect(stream.next()).resolves.toMatchObject({ done: true });
+  } finally {
+    context.abort();
   }
 });
