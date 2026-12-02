@@ -162,8 +162,7 @@ func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 	if err != nil {
 		return fmt.Errorf("imagebuild: generate the Windows build VM ID: %w", err)
 	}
-	logger.Info("booting the image once; Windows Setup finishes the specialize and OOBE passes")
-	vm, err := hcsrt.StartBuildVM(hcsrt.BuildVMOptions{ID: "ownsand-image-build-windows-" + id, Disk: disk, Dir: build, VCPUs: cpus, MemoryMiB: memory, Logger: logger})
+	vm, err := startFirstBootVM(ctx, logger, hcsrt.BuildVMOptions{ID: "ownsand-image-build-windows-" + id, Disk: disk, Dir: build, VCPUs: cpus, MemoryMiB: memory, Logger: logger}, hcsrt.StartBuildVM)
 	if err != nil {
 		return err
 	}
@@ -217,6 +216,23 @@ func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 		"apply_ms", applied.Sub(start).Milliseconds(), "first_boot_ms", ready.Sub(applied).Milliseconds(),
 		"total_ms", time.Since(start).Milliseconds())
 	return nil
+}
+
+// buildVMStarter creates and starts the first-boot VM: hcsrt.StartBuildVM in
+// production and a fake in tests, which cannot create a Hyper-V compute system.
+type buildVMStarter func(hcsrt.BuildVMOptions) (*hcsrt.BuildVM, error)
+
+// startFirstBootVM boots the applied image once. It returns the build
+// context's error before it calls start: a canceled build must not create a
+// host VM that the caller then has to tear down. Once start has begun, the
+// caller's deferred Close releases the VM.
+func startFirstBootVM(ctx context.Context, logger *slog.Logger, opts hcsrt.BuildVMOptions, start buildVMStarter) (*hcsrt.BuildVM, error) {
+	if err := ctx.Err(); err != nil {
+		logger.Info("the build was canceled; skipping the first boot", "error", err)
+		return nil, err
+	}
+	logger.Info("booting the image once; Windows Setup finishes the specialize and OOBE passes")
+	return start(opts)
 }
 
 // applyImage attaches the new disk, partitions it, applies the image,
