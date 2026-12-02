@@ -302,12 +302,26 @@ function protectedMarkdownLinks(text) {
   };
 }
 
+// A bare URL that fills its whole line (a catalog value, a Markdown line or a
+// frontmatter field) has no surrounding prose, so trailing punctuation belongs
+// to the URL. Inside prose, sentence punctuation after a URL is not part of it.
+function fillsLine(text, start, end) {
+  const before = text.slice(text.lastIndexOf("\n", start - 1) + 1, start);
+  const lineEnd = text.indexOf("\n", end);
+  const after = text.slice(end, lineEnd === -1 ? text.length : lineEnd);
+  return !before.trim() && !after.trim();
+}
+
 function bareUrls(text) {
   const urls = [];
   const candidates =
     /(?<![\w])https?:\/\/[^\s\x00-\x1f<>"`“”‘’«»「」『』（）。，、！？；：…]+/giu;
   for (const match of text.matchAll(candidates)) {
     const candidate = match[0];
+    if (fillsLine(text, match.index, match.index + candidate.length)) {
+      if (!candidate.endsWith("://")) urls.push(candidate);
+      continue;
+    }
     // Keep balanced parentheses and brackets, including IPv6 host delimiters.
     let parentheses = 0;
     let brackets = 0;

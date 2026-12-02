@@ -942,6 +942,69 @@ test("generation and offline check preserve bare URLs in messages, Markdown and 
   }
 });
 
+test("a bare URL that fills its line keeps its trailing query and fragment characters", () => {
+  const rejected = (source, target, markdown = false) =>
+    assert.throws(
+      () => validateTranslation(source, target, markdown),
+      /Translation changed protected bare URLs\./u,
+    );
+  const page = (description, body = "Body") =>
+    `---\ndescription: "${description}"\n---\n\n${body}\n`;
+  for (const [source, target] of [
+    [
+      "https://example.test/search?q=stop!",
+      "https://example.test/search?q=stop?",
+    ],
+    [
+      "https://example.test/search?q=stop!",
+      "https://example.test/search?q=stop",
+    ],
+    [
+      "https://example.test/search?q=stop!",
+      "https://example.test/search?q=stop.",
+    ],
+    ["https://example.test/page#top.", "https://example.test/page#top"],
+    ["https://example.test/a?b=c;", "https://example.test/a?b=c"],
+    ["https://example.test/a?b=c'", "https://example.test/a?b=c"],
+    ["https://example.test/a?b=c)", "https://example.test/a?b=c"],
+  ]) {
+    // Catalog value, Markdown line and frontmatter field.
+    rejected(source, target);
+    rejected(`  ${source}  `, target);
+    rejected(`Intro\n\n${source}\n`, `Intro\n\n${target}\n`, true);
+    rejected(page(source), page(target), true);
+  }
+  // An unchanged URL that fills its line stays valid, even when the text
+  // around it changes.
+  validateTranslation(
+    "https://example.test/a?b=c!",
+    "https://example.test/a?b=c!",
+  );
+  validateTranslation(
+    "Intro\n\nhttps://example.test/a?b=c!\n",
+    "Introduction\n\nhttps://example.test/a?b=c!\n",
+    true,
+  );
+  // Inside prose, sentence punctuation around an unchanged URL can change.
+  for (const [source, target] of [
+    ["See https://example.test/a?b=c.", "Voir https://example.test/a?b=c!"],
+    ["See https://example.test/a?b=c!", "https://example.test/a?b=c Voir"],
+    ["(https://example.test/a?b=c)", "Voir https://example.test/a?b=c."],
+    ["https://example.test/a?b=c, then", "Puis https://example.test/a?b=c;"],
+  ])
+    validateTranslation(source, target);
+  validateTranslation(
+    "See https://example.test/a?b=c.\n",
+    "Voir https://example.test/a?b=c!\n",
+    true,
+  );
+  // A changed query inside prose still fails.
+  rejected(
+    "See https://example.test/a?b=c.",
+    "Voir https://example.test/a?b=d.",
+  );
+});
+
 test("generation and offline check apply the same protected link rules", async (t) => {
   const { root } = await project(t);
   const sourcePage = join(root, "docs/en/guide.md");
