@@ -17,6 +17,7 @@
   }
 }
 
+/* Keep this range equal to MEDIUM_NAV_QUERY in nav-hamburger.tsx. */
 @media (768px < width <= 1280px) {
   .site-nav-popover {
     display: flex;

@@ -777,6 +777,40 @@ describe("appearance switch", () => {
     await browser.mouse.up();
     await expect(trigger).toHaveAttribute("aria-expanded", "false");
   });
+
+  test("resets the medium popup when the viewport leaves the medium range", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 900, height: 900 });
+    await app.open("/");
+    const trigger = screen.getByRole("button", /^Navigation menu$/);
+    const toggle = screen.getByRole("button", "Dark mode");
+
+    await tabTo(browser, ".rp-nav-hamburger");
+    await browser.keyboard.press("Space");
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await expect(toggle).toBeVisible();
+
+    // A resize inside the range keeps the popup open.
+    await browser.setViewport({ width: 1000, height: 900 });
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+    for (const width of [1300, 600]) {
+      // The popup is open here: from the keyboard step, then from the reopen.
+      await browser.setViewport({ width, height: 900 });
+      // Let the browser apply the range change before returning to it.
+      await expect(browser.locator(".rp-nav-hamburger__md")).not.toBeVisible();
+      await browser.setViewport({ width: 900, height: 900 });
+      await expect(trigger).toBeVisible();
+      await expect(trigger).toHaveAttribute("aria-expanded", "false");
+      await expect(toggle).not.toBeVisible();
+      await trigger.focus();
+      await browser.keyboard.press("Enter");
+      await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    }
+  });
 });
 
 describe("brand colors", () => {
