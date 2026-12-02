@@ -50,10 +50,13 @@ func TestSubscriptionCreditLimitedToPaidAmount(t *testing.T) {
 			if tc.malformed {
 				payment["details"] = map[string]any{"totals": map[string]any{"subtotal": "invalid", "discount": "0"}}
 			}
+			var deliveredIDs []string
 			for range 2 {
-				if result := f.webhookResult(paddle.EventTransactionCompleted, payment); result != webhookApplied {
+				eventID, result := f.webhookResultWithEventID(paddle.EventTransactionCompleted, payment)
+				if result != webhookApplied {
 					t.Fatalf("payment result %q, want %q", result, webhookApplied)
 				}
+				deliveredIDs = append(deliveredIDs, eventID)
 			}
 			var want []wantEntry
 			if tc.grant > 0 {
@@ -103,16 +106,18 @@ func TestSubscriptionCreditLimitedToPaidAmount(t *testing.T) {
 			if len(decisions) != wantCount {
 				t.Fatalf("credit decisions = %+v, want %d", decisions, wantCount)
 			}
-			for _, decision := range decisions {
+			// Decision i is logged while delivery i is processed: a reduced grant is
+			// logged once, by the first delivery; a skipped credit is logged by both.
+			for i, decision := range decisions {
 				want := creditDecision{
 					Message: tc.message, Level: tc.level, AccountID: acct, TransactionID: txnID,
-					EventID: decision.EventID, Paid: &tc.paid,
+					EventID: deliveredIDs[i], Paid: &tc.paid,
 				}
 				if tc.grant > 0 {
 					want.Granted = &tc.grant
 				}
-				if decision.EventID == "" || !reflect.DeepEqual(decision, want) {
-					t.Errorf("credit decision = %+v, want %+v", decision, want)
+				if !reflect.DeepEqual(decision, want) {
+					t.Errorf("credit decision %d = %+v, want %+v", i, decision, want)
 				}
 			}
 		})
