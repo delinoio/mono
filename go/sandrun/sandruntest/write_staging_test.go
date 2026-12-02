@@ -132,7 +132,7 @@ func TestWriteDevSessionFileFinalization(t *testing.T) {
 			write := func(offset int64, data string, final bool) (*connect.Response[sandrunv1.WriteDevSessionFileResponse], error) {
 				return client.WriteDevSessionFile(t.Context(), listTestRequest(&sandrunv1.WriteDevSessionFileRequest{
 					OrganizationId: org, DevSessionId: session.Msg.GetDevSession().GetDevSessionId(),
-					WriteId: "write", Path: filepath.Join("nested", name),
+					WriteId: "018f0000-0000-7000-8000-000000000021", Path: filepath.Join("nested", name),
 					Offset: offset, Data: []byte(data), Mode: test.mode, Final: final,
 				}))
 			}
@@ -204,7 +204,7 @@ func TestWriteDevSessionFileIgnoresModeOnWindows(t *testing.T) {
 	write := func(mode uint32) (*connect.Response[sandrunv1.WriteDevSessionFileResponse], error) {
 		return client.WriteDevSessionFile(t.Context(), listTestRequest(&sandrunv1.WriteDevSessionFileRequest{
 			OrganizationId: org, DevSessionId: session.Msg.GetDevSession().GetDevSessionId(),
-			WriteId: "write", Path: name, Data: []byte("x"), Mode: mode, Final: true,
+			WriteId: "018f0000-0000-7000-8000-000000000021", Path: name, Data: []byte("x"), Mode: mode, Final: true,
 		}))
 	}
 	res, err := write(0o444)
