@@ -84,8 +84,12 @@ func TestCursorAdmissionCommitOutcome(t *testing.T) {
 			if worker, held := fake.Claim(key); !held || worker != c.WorkerID {
 				t.Fatalf("Cursor claim = %q, held = %t, want %q", worker, held, c.WorkerID)
 			}
-			stays(t, "one request and no release after commit", func() bool {
-				return len(w.requests(t)) == 1 && fake.ReleaseAttempts(key) == 0 && kicks.Load() == 1
+			staysCtx(t, "one request and no release after commit", func(ctx context.Context) (bool, error) {
+				requests, err := w.requestsCtx(ctx)
+				if err != nil {
+					return false, err
+				}
+				return len(requests) == 1 && fake.ReleaseAttempts(key) == 0 && kicks.Load() == 1, nil
 			})
 		})
 	}
@@ -229,7 +233,11 @@ func TestCursorAdmissionRecoveryAfterRestart(t *testing.T) {
 			if worker, held := fake.Claim(key); !held || worker != claim.WorkerID {
 				t.Fatalf("vendor owns %q, held = %t, want %q", worker, held, claim.WorkerID)
 			}
-			if requests := rw.requests(t); len(requests) != 1 || fake.ClaimCount(key) != 1 || fake.ReleaseAttempts(key) != 0 {
+			requests, err := rw.requestsCtx(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(requests) != 1 || fake.ClaimCount(key) != 1 || fake.ReleaseAttempts(key) != 0 {
 				t.Fatalf("after recovery: %d requests, %d vendor claims, %d release attempts", len(requests), fake.ClaimCount(key), fake.ReleaseAttempts(key))
 			}
 			assertNoPendingAdmission(t, replica, w.org.ID)
