@@ -38,7 +38,10 @@ import {
   CODEX_GUEST_OS_UNAVAILABLE,
   emptyProfileForm,
   formFromProfile,
+  HOUR_MS,
   MAX_WARM_COUNT,
+  MINUTE_MS,
+  parseProfileDurationDraft,
   parseProfileResourceDraft,
   type ProfileErrors,
   localizeProfileErrors,
@@ -78,12 +81,13 @@ const RESOURCE_FIELDS = [
   MessageKey,
 ])[];
 const DURATION_FIELDS = [
-  ["idleTtlMinutes", "profiles.dialog.idleTtl"],
-  ["maxTtlHours", "profiles.dialog.maxTtl"],
-  ["maxQueueWaitMinutes", "profiles.dialog.maxQueueWait"],
+  ["idleTtlMinutes", "profiles.dialog.idleTtl", MINUTE_MS],
+  ["maxTtlHours", "profiles.dialog.maxTtl", HOUR_MS],
+  ["maxQueueWaitMinutes", "profiles.dialog.maxQueueWait", MINUTE_MS],
 ] as const satisfies readonly (readonly [
   keyof ProfileFormValues,
   MessageKey,
+  number,
 ])[];
 
 /** The priority part of a profile summary, such as "priority high". */
@@ -656,7 +660,7 @@ function ProfileDialog({
         ))}
       </div>
       <div className="field-row">
-        {DURATION_FIELDS.map(([field, label]) => (
+        {DURATION_FIELDS.map(([field, label, unitMs]) => (
           <TextField
             key={field}
             label={t(label)}
@@ -664,10 +668,12 @@ function ProfileDialog({
             inputMode="decimal"
             step="any"
             defaultValue={String(initial[field] ?? "")}
-            onChange={(event) => {
-              const value = event.currentTarget.valueAsNumber;
-              set(field, Number.isNaN(value) ? null : value);
-            }}
+            onChange={(event) =>
+              set(
+                field,
+                parseProfileDurationDraft(event.currentTarget.value, unitMs),
+              )
+            }
             error={errorText[field]}
           />
         ))}
