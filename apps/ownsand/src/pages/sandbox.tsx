@@ -87,7 +87,7 @@ function sourceText(
 /** Route `sandbox`: one sandbox with pause, resume, snapshot and delete. */
 export function SandboxPage({ sandboxId }: { sandboxId: string }) {
   const { organizationId } = useOrg();
-  const { signInError, reportActionError } = useActionSignInNotice();
+  const { signInError, startAction } = useActionSignInNotice();
   const i18n = useI18n();
   const { t, lang } = i18n;
   const queryClient = useQueryClient();
@@ -167,10 +167,13 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
     run: () => Promise<T>,
     notify: (response: T) => void,
   ) => {
+    const action = startAction();
     try {
-      notify(await run());
+      const response = await run();
+      action.reportSuccess();
+      notify(response);
     } catch (error) {
-      reportActionError(error);
+      action.reportActionError(error);
     }
   };
   async function confirmDeleteSandbox() {
