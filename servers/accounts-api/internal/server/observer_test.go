@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -1600,6 +1601,146 @@ func TestHandlerResponseBytesAreNeverARejection(t *testing.T) {
 			}
 		})
 	}
+}
+
+// writeCheckpoints wraps the connections that a listener accepts, below the
+// observer, and snapshots the log at every outbound write that starts a 417
+// response. The observer logs a rejection before it forwards the write, so a
+// snapshot shows what the observer decided about exactly that write.
+type writeCheckpoints struct {
+	net.Listener
+	mu   sync.Mutex
+	logs *lockedBuffer
+	// status417 holds one snapshot per write that starts with a 417 status
+	// line, in write order.
+	status417 []string
+}
+
+func (l *writeCheckpoints) setLogs(logs *lockedBuffer) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.logs = logs
+}
+
+func (l *writeCheckpoints) snapshots() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.status417...)
+}
+
+func (l *writeCheckpoints) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &checkpointConn{Conn: conn, owner: l}, nil
+}
+
+type checkpointConn struct {
+	net.Conn
+	owner *writeCheckpoints
+}
+
+func (c *checkpointConn) Write(p []byte) (int, error) {
+	if bytes.HasPrefix(p, []byte("HTTP/1.1 417 ")) {
+		c.owner.mu.Lock()
+		if c.owner.logs != nil {
+			c.owner.status417 = append(c.owner.status417, c.owner.logs.String())
+		}
+		c.owner.mu.Unlock()
+	}
+	return c.Conn.Write(p)
+}
+
+// pipelinedRejectionCheckpoints serves the pipelined 417 scenario of
+// TestHandlerResponseBytesAreNeverARejection and returns the log snapshots of
+// the two writes that start a 417 response: the handler's own body, flushed
+// after the handler returned, and the 417 that net/http writes for the
+// pipelined request. When clearAtHandlerReturn is set, the server ends the
+// response at handler return, which is the regression that the checkpoints
+// must detect.
+func pipelinedRejectionCheckpoints(t *testing.T, clearAtHandlerReturn bool) []string {
+	t.Helper()
+	checkpoints := &writeCheckpoints{}
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/probe" {
+			return
+		}
+		if clearAtHandlerReturn {
+			if obs := observerFrom(r.Context()); obs != nil {
+				// The handler's deferred call runs before net/http flushes the
+				// buffered body, like handlerFinished in logRequests.
+				defer obs.responseFinished()
+			}
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(expectationFailedResponse)))
+		w.WriteHeader(http.StatusOK)
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			t.Errorf("flush: %v", err)
+		}
+		_, _ = io.WriteString(w, expectationFailedResponse)
+	}
+	addr, logs, _ := serveObservedClosing(t, handler, nil, func(l net.Listener) net.Listener {
+		checkpoints.Listener = l
+		return checkpoints
+	}, nil)
+	checkpoints.setLogs(logs)
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	request := "GET /probe HTTP/1.1\r\nHost: t\r\n\r\nGET /bad HTTP/1.1\r\nHost: t\r\nExpect: a-pony\r\n\r\n"
+	if _, err := io.WriteString(conn, request); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	readUntilServerClose(t, conn)
+	return checkpoints.snapshots()
+}
+
+// pipelinedRejectionViolations lists what the two snapshots of
+// pipelinedRejectionCheckpoints get wrong. At the handler's own body write only
+// the handler's record may exist; the 417 record must appear exactly once, at
+// the write of the 417 that net/http made for the pipelined request.
+func pipelinedRejectionViolations(snapshots []string) []string {
+	if len(snapshots) != 2 {
+		return []string{fmt.Sprintf("got %d writes that start a 417, want 2", len(snapshots))}
+	}
+	var violations []string
+	body, rejection := snapshots[0], snapshots[1]
+	if got := strings.Count(body, `"msg":"http_request"`); got != 1 {
+		violations = append(violations, fmt.Sprintf("at the body write: http_request records = %d, want 1 (the handler's)", got))
+	}
+	if strings.Contains(body, `"status":417`) || strings.Contains(body, `"path":"/bad"`) {
+		violations = append(violations, "at the body write: the 417 of the pipelined request is already logged")
+	}
+	if got := strings.Count(rejection, `"msg":"http_request"`); got != 2 {
+		violations = append(violations, fmt.Sprintf("at the 417 write: http_request records = %d, want 2", got))
+	}
+	if got := strings.Count(rejection, `"path":"/bad","status":417`); got != 1 {
+		violations = append(violations, fmt.Sprintf("at the 417 write: 417 records = %d, want exactly 1", got))
+	}
+	return violations
+}
+
+// TestPipelinedRejectionIsClaimedByTheRejectionWrite shows which outbound write
+// triggers the rejection claim in the pipelined 417 case. The control ends the
+// response at handler return, and the same assertions must then fail, which
+// proves that the checkpoints can tell the two writes apart.
+func TestPipelinedRejectionIsClaimedByTheRejectionWrite(t *testing.T) {
+	t.Run("claims at the 417 write only", func(t *testing.T) {
+		for _, v := range pipelinedRejectionViolations(pipelinedRejectionCheckpoints(t, false)) {
+			t.Error(v)
+		}
+	})
+	t.Run("control: clearing responding at handler return is detected", func(t *testing.T) {
+		violations := pipelinedRejectionViolations(pipelinedRejectionCheckpoints(t, true))
+		if len(violations) == 0 {
+			t.Fatal("the checkpoints did not detect a response that ends at handler return")
+		}
+		t.Logf("detected: %v", violations)
+	})
 }
 
 // TestObservedHTTP10ExpectationFailedWithoutKeepAlives sends an HTTP/1.0
