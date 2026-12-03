@@ -77,6 +77,8 @@ A personal API key authorizes as its user in the organization of the key. The se
 
 `CreateOrganization`, `ListOrganizations` and `AcceptInvitation` take no `organization_id` and need no membership. They follow the same rules as in [OwnSand](servers-ownsand-api-foundation.md#authorization).
 
+`CreateOrganization` generates the organization ID before its transaction. When COMMIT fails with an uncertain outcome, it looks up that ID and the caller's owner membership with a fresh bounded query. It returns the stored organization when the lookup finds it. It returns `UNAVAILABLE` (retryable) when the lookup proves that nothing was created, and `INTERNAL` when the lookup is inconclusive or PostgreSQL confirmed that COMMIT failed.
+
 | Action                                                                                                                                            | `owner`                   | `admin`                   | `member`                  |
 | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- | ------------------------- | ------------------------- |
 | Delete the organization, transfer ownership                                                                                                       | yes                       | no                        | no                        |
