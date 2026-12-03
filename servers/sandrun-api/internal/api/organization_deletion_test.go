@@ -481,3 +481,120 @@ func TestOrganizationDeletionClearsIntentWhilePoolIsBusy(t *testing.T) {
 		t.Fatalf("transfer ownership after the cancelled deletion: %v", err)
 	}
 }
+
+// finalCommitHooks counts which finishing step of the deletion hooks runs.
+type finalCommitHooks struct {
+	prepared, afterCommit, aborted atomic.Int32
+}
+
+func (h *finalCommitHooks) extension(failInTx bool) testenv.Option {
+	return testenv.WithExtension(func(r *app.Registry) error {
+		r.OnOrganizationDeletion(api.OrganizationDeletionHook{
+			Name: "final-commit",
+			Prepare: func(context.Context, api.OrganizationDeletion) (api.OrganizationDeletionSteps, error) {
+				h.prepared.Add(1)
+				return api.OrganizationDeletionSteps{
+					InTx: func(context.Context, pgx.Tx) error {
+						if failInTx {
+							return errors.New("injected final transaction failure")
+						}
+						return nil
+					},
+					AfterCommit: func(context.Context) { h.afterCommit.Add(1) },
+					Abort:       func(context.Context) { h.aborted.Add(1) },
+				}, nil
+			},
+		})
+		return nil
+	})
+}
+
+func deleteFinalCommitOrg(t *testing.T, env *testenv.Env, org testenv.Org) error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	_, err := env.User(org.Owner).Organization.DeleteOrganization(ctx, connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: org.ID}))
+	return err
+}
+
+func organizationRow(t *testing.T, env *testenv.Env, org testenv.Org) (present bool, attempt *string) {
+	t.Helper()
+	err := env.DB.Pool.QueryRow(t.Context(), "SELECT deletion_attempt_id FROM organizations WHERE organization_id = $1", org.ID).Scan(&attempt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return true, attempt
+}
+
+// PostgreSQL commits the final transaction, but the client loses the COMMIT
+// reply. The handler must confirm the commit on a fresh session, run the
+// after-commit hooks and return success.
+func TestOrganizationDeletionConfirmsLostFinalCommitReply(t *testing.T) {
+	hooks := &finalCommitHooks{}
+	fault := &testenv.SessionCommitFault{Nth: 2}
+	env := testenv.New(t, testenv.WithSessionCommitFault(t, fault), hooks.extension(false))
+	org := env.NewOrg("alice")
+	if err := deleteFinalCommitOrg(t, env, org); err != nil {
+		t.Fatalf("deletion with lost final commit reply: %v", err)
+	}
+	if n := fault.Acknowledged.Load(); n != 1 {
+		t.Fatalf("dropped COMMIT responses = %d, want 1", n)
+	}
+	if present, _ := organizationRow(t, env, org); present {
+		t.Fatal("organization still exists after the committed deletion")
+	}
+	if hooks.afterCommit.Load() != 1 || hooks.aborted.Load() != 0 {
+		t.Fatalf("after-commit hooks = %d, abort hooks = %d, want 1 and 0", hooks.afterCommit.Load(), hooks.aborted.Load())
+	}
+	logs := env.Logs.String()
+	if !strings.Contains(logs, `"msg":"organization_deleted"`) || !strings.Contains(logs, `"msg":"organization_deletion_commit_reply_lost"`) {
+		t.Fatalf("missing completion logs: %s", logs)
+	}
+	t.Log("Postgres committed the final transaction and the reply was dropped. The RPC returned success, ran the after-commit hook once and no abort hook.")
+}
+
+// A failure inside the final transaction rolls it back. The fresh read finds
+// the organization, so the abort hooks run and the RPC fails.
+func TestOrganizationDeletionAbortsConfirmedFinalRollback(t *testing.T) {
+	hooks := &finalCommitHooks{}
+	env := testenv.New(t, hooks.extension(true))
+	org := env.NewOrg("alice")
+	wantCode(t, "failed final transaction", deleteFinalCommitOrg(t, env, org), connect.CodeInternal)
+	present, attempt := organizationRow(t, env, org)
+	if !present {
+		t.Fatal("organization deleted by a rolled back transaction")
+	}
+	if attempt != nil {
+		t.Fatalf("deletion intent still set after the rollback: %s", *attempt)
+	}
+	if hooks.aborted.Load() != 1 || hooks.afterCommit.Load() != 0 {
+		t.Fatalf("abort hooks = %d, after-commit hooks = %d, want 1 and 0", hooks.aborted.Load(), hooks.afterCommit.Load())
+	}
+	if logs := env.Logs.String(); strings.Contains(logs, `"msg":"organization_deleted"`) {
+		t.Fatalf("completion logged for a rolled back deletion: %s", logs)
+	}
+}
+
+// When the reply is lost and no fresh session can confirm the outcome, the
+// handler returns an error and must not run the abort hooks, because the
+// deletion may have committed.
+func TestOrganizationDeletionKeepsHooksWhenFinalOutcomeIsUnconfirmed(t *testing.T) {
+	hooks := &finalCommitHooks{}
+	fault := &testenv.SessionCommitFault{Nth: 2, FailLaterSessions: true}
+	env := testenv.New(t, testenv.WithSessionCommitFault(t, fault), hooks.extension(false))
+	org := env.NewOrg("alice")
+	wantCode(t, "unconfirmed final commit", deleteFinalCommitOrg(t, env, org), connect.CodeInternal)
+	if hooks.aborted.Load() != 0 || hooks.afterCommit.Load() != 0 {
+		t.Fatalf("abort hooks = %d, after-commit hooks = %d, want 0 and 0", hooks.aborted.Load(), hooks.afterCommit.Load())
+	}
+	logs := env.Logs.String()
+	if !strings.Contains(logs, `"msg":"organization_deletion_outcome_unconfirmed"`) || strings.Contains(logs, `"msg":"organization_deleted"`) {
+		t.Fatalf("unexpected logs: %s", logs)
+	}
+	if present, _ := organizationRow(t, env, org); present {
+		t.Fatal("the fixture should have committed the deletion")
+	}
+}
