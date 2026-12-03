@@ -216,16 +216,9 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	}
 	// Check the encoded manifest before taking the lock or uploading anything.
 	// Apply can only make it smaller by leaving out failed Windows links.
-	next := manifest{Version: manifestVersion, Files: make(map[string]manifestEntry, len(local.files)), PathsValidated: true}
-	for _, f := range local.files {
-		next.Files[f.rel] = f.entry
-	}
-	body, err := json.Marshal(next)
+	next, body, err := candidateManifest(local, plan.kept, metadataLimit)
 	if err != nil {
 		return nil, err
-	}
-	if int64(len(body)) > metadataLimit {
-		return nil, localError(connect.CodeFailedPrecondition, fmt.Errorf("sync candidate manifest exceeds the size limit of %d bytes (encoded size %d bytes)", metadataLimit, len(body)))
 	}
 
 	// Step 6: the lock.
@@ -282,6 +275,10 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	if workspaceMissing || len(pending) > 0 || cur.PathsValidated != old.PathsValidated || !maps.Equal(cur.Files, old.Files) {
 		c.logger.DebugContext(ctx, "sandrun sync replanning under the lock", "dev_session_id", s.GetDevSessionId(), "workspace_missing", workspaceMissing)
 		if plan, err = planSync(local, cur, pending); err != nil {
+			return nil, err
+		}
+		// The carried entries come from the manifest read under the lock.
+		if next, body, err = candidateManifest(local, plan.kept, metadataLimit); err != nil {
 			return nil, err
 		}
 	}
@@ -660,7 +657,11 @@ type syncPlan struct {
 	// outside the manifest, that the local tree no longer selects and that the
 	// guest still holds with the recorded content. The guest removes them like
 	// deleted files, and they count as deleted files.
-	recovered        []string
+	recovered []string
+	// kept holds the previous manifest entries at or below skipped
+	// directories. The sync leaves their guest files alone and carries the
+	// entries into the published manifest.
+	kept             map[string]manifestEntry
 	ambiguousDeletes []string
 	changedTotal     int64
 }
@@ -690,6 +691,27 @@ func (m manifest) ambiguousPath(rel string) bool {
 	return !m.PathsValidated && strings.ContainsRune(rel, utf8.RuneError)
 }
 
+// candidateManifest builds the manifest that a sync publishes and encodes it.
+// kept holds the entries of the previous manifest below skipped directories.
+// The sync does not manage these paths, so the new manifest carries them over
+// and a later sync that selects the directory again still knows the files.
+// The size check covers the carried entries.
+func candidateManifest(local *localList, kept map[string]manifestEntry, metadataLimit int64) (manifest, []byte, error) {
+	next := manifest{Version: manifestVersion, Files: make(map[string]manifestEntry, len(local.files)+len(kept)), PathsValidated: true}
+	maps.Copy(next.Files, kept)
+	for _, f := range local.files {
+		next.Files[f.rel] = f.entry
+	}
+	body, err := json.Marshal(next)
+	if err != nil {
+		return next, nil, err
+	}
+	if int64(len(body)) > metadataLimit {
+		return next, nil, localError(connect.CodeFailedPrecondition, fmt.Errorf("sync candidate manifest exceeds the size limit of %d bytes (encoded size %d bytes)", metadataLimit, len(body)))
+	}
+	return next, body, nil
+}
+
 // planSync selects new, changed and pending files for upload, applies the
 // changed-file limits and derives deletions from the guest manifest.
 func planSync(local *localList, old manifest, pending map[string]struct{}) (*syncPlan, error) {
@@ -713,8 +735,18 @@ func planSync(local *localList, old manifest, pending map[string]struct{}) (*syn
 	for _, d := range local.skipped {
 		skippedDirs[d] = true
 	}
-	for rel := range old.Files {
-		if current[rel] || skippedDirs[rel] {
+	for rel, entry := range old.Files {
+		if current[rel] {
+			continue
+		}
+		// Sync does not manage a skipped directory or anything below it, so
+		// the guest keeps these files and the new manifest carries them over.
+		// underSkipped checks the path boundary: "sub-other" is not below "sub".
+		if skippedDirs[rel] || underSkipped(local.skipped, rel) {
+			if plan.kept == nil {
+				plan.kept = map[string]manifestEntry{}
+			}
+			plan.kept[rel] = entry
 			continue
 		}
 		if old.ambiguousPath(rel) {

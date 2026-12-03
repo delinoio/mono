@@ -4921,3 +4921,107 @@ func TestGuestCommandsAndPaths(t *testing.T) {
 
 // Keep the fake import used when tests are filtered.
 var _ = sandruntest.DefaultAPIKey
+
+func TestSyncKeepsFilesBelowNewlySkippedDirectory(t *testing.T) {
+	needPOSIX(t)
+	c, srv, org := newTestClient(t, "")
+	ctx := context.Background()
+	dir := newRepo(t, map[string]string{
+		"sub/a.txt":       "a",
+		"sub/deep/c.txt":  "c",
+		"sub-other/b.txt": "b",
+		"keep.txt":        "keep",
+		"gone.txt":        "gone",
+	}, nil, "")
+	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	params := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
+	if _, err := c.Sync(ctx, params); err != nil {
+		t.Fatal(err)
+	}
+
+	// Turn sub into an untracked nested repository that keeps its files.
+	git(t, dir, "rm", "-r", "-q", "--cached", "sub")
+	git(t, dir, "init", "-q", "--template=", "--object-format=sha1", filepath.Join(dir, "sub"))
+
+	// A sync that changes nothing else leaves the guest and manifest alone.
+	res, err := c.Sync(ctx, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Deleted != 0 || res.Uploaded != 0 || !slices.Equal(res.Submodules, []string{"sub"}) {
+		t.Fatalf("first sync after skipping = %+v", res)
+	}
+	if got := readGuest(t, ds, "sub/a.txt"); got != "a" {
+		t.Fatalf("sub/a.txt = %q", got)
+	}
+
+	// An unrelated change forces manifest publication.
+	if err := os.Remove(filepath.Join(dir, "gone.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "sub-other", "b.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "keep.txt"), []byte("changed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err = c.Sync(ctx, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The files outside the skipped subtree are deleted, including the one
+	// in the sibling directory with the common name prefix.
+	if res.Deleted != 2 || res.Uploaded != 1 {
+		t.Fatalf("second sync = %+v", res)
+	}
+	for _, rel := range []string{"sub/a.txt", "sub/deep/c.txt"} {
+		if _, err := os.Stat(filepath.Join(ds.GetWorkspacePath(), rel)); err != nil {
+			t.Fatalf("guest lost %s: %v", rel, err)
+		}
+	}
+	for _, rel := range []string{"gone.txt", "sub-other/b.txt"} {
+		if _, err := os.Stat(filepath.Join(ds.GetWorkspacePath(), rel)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("guest kept %s: %v", rel, err)
+		}
+	}
+	m := guestManifest(t, ds)
+	for _, rel := range []string{"sub/a.txt", "sub/deep/c.txt", "keep.txt"} {
+		if _, ok := m.Files[rel]; !ok {
+			t.Fatalf("manifest lost %s: %v", rel, m.Files)
+		}
+	}
+	for _, rel := range []string{"gone.txt", "sub-other/b.txt"} {
+		if _, ok := m.Files[rel]; ok {
+			t.Fatalf("manifest kept %s", rel)
+		}
+	}
+}
+
+func TestPlanSyncBoundaryOfSkippedDirectory(t *testing.T) {
+	t.Parallel()
+	entry := manifestEntry{Mode: modeFile, Size: 1}
+	old := manifest{Files: map[string]manifestEntry{
+		"sub":             entry,
+		"sub/a.txt":       entry,
+		"sub-other/b.txt": entry,
+		"other.txt":       entry,
+	}}
+	plan, err := planSync(&localList{skipped: []string{"sub"}}, old, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"other.txt", "sub-other/b.txt"}; !slices.Equal(plan.deleted, want) {
+		t.Fatalf("deleted = %v, want %v", plan.deleted, want)
+	}
+	if len(plan.kept) != 2 || plan.kept["sub/a.txt"] != entry || plan.kept["sub"] != entry {
+		t.Fatalf("kept = %v", plan.kept)
+	}
+	// The candidate manifest carries the entries and counts them in the size check.
+	next, body, err := candidateManifest(&localList{skipped: []string{"sub"}}, plan.kept, 1<<20)
+	if err != nil || len(next.Files) != 2 {
+		t.Fatalf("candidate = %v, %v", next.Files, err)
+	}
+	if _, _, err := candidateManifest(&localList{}, plan.kept, int64(len(body))-1); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("size check: %v", err)
+	}
+}
