@@ -3481,6 +3481,52 @@ describe("settings", () => {
     expect(storedText()).not.toContain("super-secret");
   });
 
+  test("rejects an Add name that a listed secret already uses and keeps Replace", async () => {
+    const { transport, calls } = recording(createMockTransport());
+    renderConsole(`/orgs/${ACME}/settings`, { transport });
+    const list = await screen.findByRole("list", { name: "Session secrets" });
+    await within(list).findByText("GITHUB_TOKEN");
+    await click(screen.getByRole("button", { name: "Add secret" }));
+    let dialog = await screen.findByRole("dialog");
+    await type(
+      within(dialog).getByRole("textbox", { name: "Name" }),
+      " GITHUB_TOKEN ",
+    );
+    await type(within(dialog).getByLabelText("Value"), "new-value");
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    expect(
+      await within(dialog).findByText(
+        "This name is already in use. Use Replace on that secret to change its value.",
+      ),
+    ).toBeTruthy();
+    expect(
+      calls.filter((call) => call.method === "SetSessionSecret"),
+    ).toHaveLength(0);
+    // The match is exact and case-sensitive, like the service.
+    await type(
+      within(dialog).getByRole("textbox", { name: "Name" }),
+      "github_token",
+    );
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      calls.filter((call) => call.method === "SetSessionSecret"),
+    ).toHaveLength(1);
+    // Replace still replaces the listed secret.
+    await click(
+      await screen.findByRole("button", {
+        name: "Replace the value of GITHUB_TOKEN",
+      }),
+    );
+    dialog = await screen.findByRole("dialog");
+    await type(within(dialog).getByLabelText("Value"), "replaced");
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      calls.filter((call) => call.method === "SetSessionSecret"),
+    ).toHaveLength(2);
+  });
+
   test("tells a browser without Web Push support", async () => {
     renderConsole(`/orgs/${ACME}/settings`);
     expect(
