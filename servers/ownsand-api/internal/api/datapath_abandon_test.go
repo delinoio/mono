@@ -146,8 +146,9 @@ func TestOpenSessionCancelRevokesSession(t *testing.T) {
 }
 
 // endOnAnswerContext stays active while OpenSession waits for the answer.
-// After the offer has reached the fake agent, the next Err check ends the
-// context. This lets the successful answer win the select every time.
+// After answerReady closes, the next Err check ends the context. The test
+// closes answerReady only from the decision hook, after OpenSession has
+// selected a timely answer, so the context ends strictly after the select.
 type endOnAnswerContext struct {
 	context.Context
 	answerReady <-chan struct{}
@@ -183,6 +184,22 @@ func TestOpenSessionEndedContextOnSuccessfulAnswer(t *testing.T) {
 			silentAgent(agent)
 
 			answerReady := make(chan struct{})
+			// End the context only once the handler has selected a timely
+			// answer. When the signaling timer wins instead, the context
+			// stays active, the handler reports a timeout and the test fails.
+			decisions := make(chan bool, 4)
+			var endOnce sync.Once
+			env.App.Plane.SetAfterSignalingDecision(func(answered, timely bool) {
+				// The settle round trip below calls the hook again; only the
+				// first decision, for the abandoned request, counts.
+				endOnce.Do(func() {
+					decisions <- answered && timely
+					if answered && timely {
+						close(answerReady)
+					}
+				})
+			})
+			t.Cleanup(func() { env.App.Plane.SetAfterSignalingDecision(nil) })
 			handlerErrors := make(chan error, 1)
 			svc := env.App.Service
 			interceptors := svc.Interceptors(&api.Authenticator{Service: svc}, config.ClientAddressDirect)
@@ -222,10 +239,17 @@ func TestOpenSessionEndedContextOnSuccessfulAnswer(t *testing.T) {
 					return e.GetSessionRevocation().GetSessionId() == sessionID
 				})
 			}
-			close(answerReady)
 			sendSignalingAnswer(agent, sessionID)
 
 			got := <-results
+			select {
+			case timelyAnswer := <-decisions:
+				if !timelyAnswer {
+					t.Fatal("OpenSession did not select a timely answer")
+				}
+			default:
+				t.Fatal("OpenSession did not decide between the answer and the timeout")
+			}
 			if got.resp != nil || connect.CodeOf(got.err) != tc.code {
 				t.Fatalf("OpenSession returned a response: %t, error: %v, want %v", got.resp != nil, got.err, tc.code)
 			}
