@@ -365,8 +365,9 @@ func TestSponsoredNoDeviceDuringDeactivation(t *testing.T) {
 				t.Error("SandRun logged a failed cleanup or deadlock")
 			}
 			wantState, wantReason := sandrunv1.RequestState_REQUEST_STATE_CANCELED, sandrunv1.RequestEndReason_REQUEST_END_REASON_INTEGRATION_REMOVED
-			// The deactivation moves the idle runner to DELETING and finishes its
-			// deletion before the webhook returns.
+			// The deactivation commits the idle runner as DELETING. The webhook
+			// answers HTTP 204 first and then deletes the sandbox in the
+			// background, so the runner reaches DELETED shortly after the answer.
 			wantRunner, wantRunnerReason := sandrunv1.RunnerState_RUNNER_STATE_DELETED, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP
 			if tc.cleanupFirst {
 				wantState, wantReason = sandrunv1.RequestState_REQUEST_STATE_FAILED, sandrunv1.RequestEndReason_REQUEST_END_REASON_NO_ELIGIBLE_DEVICE
@@ -375,6 +376,11 @@ func TestSponsoredNoDeviceDuringDeactivation(t *testing.T) {
 			if got := w.requestOfJob(t, sponsor); got.GetState() != wantState || got.GetEndReason() != wantReason ||
 				got.GetStartAttempts() != 1 || got.GetRunnerId() != "" {
 				t.Fatalf("sponsor after deactivation: %v", got)
+			}
+			if !tc.cleanupFirst {
+				eventually(t, "the deactivated runner to finish its background deletion", func() bool {
+					return w.runner(t, runnerID).GetState() == wantRunner
+				})
 			}
 			if got := w.runner(t, runnerID); got.GetState() != wantRunner || got.GetEndReason() != wantRunnerReason ||
 				got.GetRequestId() != "" || got.GetOwnsandSandboxId() != "" {
