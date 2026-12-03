@@ -373,16 +373,30 @@ func (s *Service) reconcileSnapshotsTx(ctx context.Context, tx pgx.Tx, deviceID,
 	}
 	// The third alternative selects an export that runs on this device
 	// although another device (or none) holds the original: the retry of an
-	// export on an imported copy.
+	// export on an imported copy. The fourth alternative selects a snapshot
+	// whose export failed (EXPORT_FAILED) when a sandbox of this device was
+	// created from it: the sandbox row is the durable evidence of an import
+	// that the control plane sent to this device. The import result may have
+	// been lost (a channel or control plane restart before
+	// registerImportedCopy committed), and the verification failure then
+	// left the snapshot outside the EXPORTED recovery rule, so without this
+	// alternative the copy that the device lists would stay untracked and a
+	// later DeleteSnapshot fanout would miss it. A device without such a
+	// sandbox still cannot claim a copy of an EXPORT_FAILED snapshot.
 	rows, err := tx.Query(ctx, `SELECT snapshot_id::text, organization_id::text, state, export_state,
 			COALESCE(export_command_id::text, ''), COALESCE(export_channel_id::text, ''), COALESCE(export_device_id::text, ''), device_id = $1 FROM snapshots
 		WHERE device_id = $1 OR (snapshot_id = ANY($2::uuid[]) AND organization_id = $3 AND state = $4 AND export_state = $5
 			AND host_os = $6 AND arch = $7)
 			OR (export_device_id = $1 AND export_state = $8)
+			OR (snapshot_id = ANY($2::uuid[]) AND organization_id = $3 AND state = $4 AND export_state = $9
+			AND host_os = $6 AND arch = $7
+			AND EXISTS (SELECT 1 FROM sandboxes sb WHERE sb.device_id = $1 AND sb.organization_id = $3
+				AND sb.resolved_snapshot_id = snapshots.snapshot_id))
 		ORDER BY snapshot_id FOR UPDATE`,
 		deviceID, readyIDs, devOrg, int16(ownsandv1.SnapshotState_SNAPSHOT_STATE_READY),
 		int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED), devHost, devArch,
-		int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING))
+		int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING),
+		int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED))
 	if err != nil {
 		return snapshotReconcileResult{}, err
 	}
