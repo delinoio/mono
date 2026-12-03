@@ -65,6 +65,11 @@ type Server struct {
 	failures      map[string]*Failure
 	raw           map[string]rawResponse
 	seq           atomic.Int64
+
+	// shutdown is closed when the test ends, before the HTTP server closes,
+	// so that a handler that waits on a Hang rule returns.
+	shutdown     chan struct{}
+	shutdownOnce sync.Once
 }
 
 // New starts a fake Paddle API that stops when the test ends.
@@ -80,9 +85,16 @@ func newServer(t testing.TB, now func() time.Time) *Server {
 		transactions:  map[string]*paddle.Transaction{},
 		failures:      map[string]*Failure{},
 		raw:           map[string]rawResponse{},
+		shutdown:      make(chan struct{}),
 	}
 	srv := httptest.NewServer(http.HandlerFunc(s.serve))
-	t.Cleanup(srv.Close)
+	// httptest.Server.Close waits for active handlers and does not cancel
+	// their request contexts. Release hanging handlers first, or a live
+	// client would block the teardown.
+	t.Cleanup(func() {
+		s.shutdownOnce.Do(func() { close(s.shutdown) })
+		srv.Close()
+	})
 	s.URL = srv.URL
 	return s
 }
@@ -250,11 +262,21 @@ func cloneJSONValue(value any) any {
 func (s *Server) Charges() []Request {
 	var out []Request
 	for _, r := range s.Requests() {
-		if r.Method == http.MethodPost && strings.HasSuffix(r.Path, "/charge") {
+		if isChargeRoute(r.Method, r.Path) {
 			out = append(out, r)
 		}
 	}
 	return out
+}
+
+// isChargeRoute reports whether the request is a one-time charge, which is
+// exactly `POST /subscriptions/{id}/charge` with a non-empty ID.
+func isChargeRoute(method, path string) bool {
+	if method != http.MethodPost {
+		return false
+	}
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	return len(parts) == 3 && parts[0] == "subscriptions" && parts[1] != "" && parts[2] == "charge"
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -263,9 +285,12 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-func writeError(w http.ResponseWriter, r *http.Request, f *Failure) {
+func (s *Server) writeError(w http.ResponseWriter, r *http.Request, f *Failure) {
 	if f.Hang {
-		<-r.Context().Done()
+		select {
+		case <-r.Context().Done():
+		case <-s.shutdown:
+		}
 		return
 	}
 	if f.Truncate {
@@ -301,7 +326,7 @@ func longestMatchingRule[T any](rules map[string]T, requestMethod, path string) 
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Authorization") != "Bearer "+APIKey || r.Header.Get("Paddle-Version") != "1" {
-		writeError(w, r, &Failure{Status: http.StatusForbidden, Code: "forbidden"})
+		s.writeError(w, r, &Failure{Status: http.StatusForbidden, Code: "forbidden"})
 		return
 	}
 	var body map[string]any
@@ -311,7 +336,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.requests = append(s.requests, Request{Method: r.Method, Path: r.URL.Path, Body: body})
 	failure, _ := longestMatchingRule(s.failures, r.Method, r.URL.Path)
-	if failure == nil && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/charge") {
+	if failure == nil && isChargeRoute(r.Method, r.URL.Path) {
 		failure = s.chargeFailure
 	}
 	var override rawResponse
@@ -321,7 +346,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	if failure != nil {
-		writeError(w, r, failure)
+		s.writeError(w, r, failure)
 		return
 	}
 	if hasOverride {
@@ -355,7 +380,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	case len(parts) >= 2 && parts[0] == "subscriptions":
 		s.serveSubscription(w, r, parts, body)
 	default:
-		writeError(w, r, &Failure{Status: http.StatusNotFound, Code: "not_found"})
+		s.writeError(w, r, &Failure{Status: http.StatusNotFound, Code: "not_found"})
 	}
 }
 
@@ -422,7 +447,7 @@ func (s *Server) serveSubscription(w http.ResponseWriter, r *http.Request, parts
 			sub.ScheduledChange = &paddle.ScheduledChange{Action: "cancel", EffectiveAt: &at}
 		}
 		sub.UpdatedAt = nextUpdateTime(now, sub.UpdatedAt)
-	case len(parts) == 3 && parts[2] == "charge" && r.Method == http.MethodPost:
+	case isChargeRoute(r.Method, r.URL.Path):
 		if sub.Status == paddle.SubscriptionStatusPastDue {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"type": "request_error", "code": paddle.CodeUpdateWhenPastDue}})
 			return
