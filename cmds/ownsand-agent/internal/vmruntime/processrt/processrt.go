@@ -215,8 +215,14 @@ type vm struct {
 	workerStopWait time.Duration
 }
 
-// process is one row of the process listing.
-type process struct{ pid, ppid, pgid int }
+// process is one row of the process listing. A row with unreadable set only
+// carries the PID: the process exists but the kernel denied access to its
+// details (for example procfs mounted with hidepid), so its parent and group
+// are unknown.
+type process struct {
+	pid, ppid, pgid int
+	unreadable      bool
+}
 
 func (v *vm) SandboxID() string                         { return v.id }
 func (v *vm) RestorePath() ownsandv1.SandboxRestorePath { return v.restore }
