@@ -168,7 +168,7 @@ func TestLeaseLossCancelsComponentsBeforeLostLog(t *testing.T) {
 	l.init()
 	for period := int32(1); period <= 2; period++ {
 		epoch, _, _ := l.snapshot()
-		l.applyRenewal(epoch, true, "", clock.Now().Add(time.Second))
+		l.applyRenewal(context.Background(), epoch, true, "", clock.Now().Add(time.Second))
 		var ctx context.Context
 		select {
 		case ctx = <-started:

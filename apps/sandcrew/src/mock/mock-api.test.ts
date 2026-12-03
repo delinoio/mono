@@ -1807,6 +1807,30 @@ test("setVendorCredential rejects invalid input and keeps the saved row", async 
       }),
     ).rejects.toMatchObject({ code: Code.InvalidArgument });
   }
+  // Unspecified (zero) and unknown enum numbers for scope and vendor.
+  const validValue = encode('{"tokens":{}}');
+  for (const scope of [CredentialScope.UNSPECIFIED, 99]) {
+    await expect(
+      client.setVendorCredential({
+        organizationId,
+        scope,
+        vendor: AgentVendor.OPENAI_CODEX,
+        kind: VendorCredentialKind.CODEX_AUTH_JSON,
+        value: validValue,
+      }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  }
+  for (const vendor of [AgentVendor.UNSPECIFIED, 99]) {
+    await expect(
+      client.setVendorCredential({
+        organizationId,
+        scope: CredentialScope.USER,
+        vendor,
+        kind: VendorCredentialKind.CODEX_AUTH_JSON,
+        value: validValue,
+      }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  }
   expect(await savedRows()).toEqual(before);
   expect((await codexRow())?.vendorCredentialId).toBe(
     original.credential?.vendorCredentialId,

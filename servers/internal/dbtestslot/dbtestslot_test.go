@@ -7,10 +7,13 @@ import (
 	"errors"
 	"math/rand/v2"
 	"os"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/delinoio/mono/servers/internal/dbtesturl"
@@ -156,7 +159,7 @@ func newTestServer(t *testing.T, admin string, namespace int32) *server {
 	if err != nil {
 		t.Fatal("invalid admin database URL")
 	}
-	s := &server{config: config.ConnConfig, namespace: namespace, held: map[int32]bool{}}
+	s := &server{config: config.ConnConfig, namespace: namespace, held: map[int32]bool{}, suspect: map[int32]bool{}}
 	s.mu.Lock()
 	err = s.connect(t.Context())
 	s.slots = 2
@@ -239,5 +242,263 @@ func testExclusiveSlots(t *testing.T, firstAdmin, secondAdmin string) {
 	releaseA2()
 	if len(a.held) != 0 {
 		t.Fatalf("slots held after the releases = %d, want 0", len(a.held))
+	}
+}
+
+// faultConn wraps a slot connection and fails chosen statements. A failed
+// probe or unlock does not reach the wrapped connection, as with an error
+// that the driver returns before it sends the statement.
+type faultConn struct {
+	slotConn
+	mu sync.Mutex
+	// failProbe and failUnlock count the statements that still fail.
+	failProbe, failUnlock int
+	// failPing makes Ping fail, as for a connection that no longer answers.
+	failPing bool
+}
+
+type errRow struct{ err error }
+
+func (r errRow) Scan(...any) error { return r.err }
+
+var errInjected = errors.New("injected statement error")
+
+func (c *faultConn) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	c.mu.Lock()
+	fail := c.failProbe > 0
+	if fail {
+		c.failProbe--
+	}
+	c.mu.Unlock()
+	if fail {
+		return errRow{errInjected}
+	}
+	return c.slotConn.QueryRow(ctx, sql, args...)
+}
+
+func (c *faultConn) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	c.mu.Lock()
+	fail := c.failUnlock > 0
+	if fail {
+		c.failUnlock--
+	}
+	c.mu.Unlock()
+	if fail {
+		return pgconn.CommandTag{}, errInjected
+	}
+	return c.slotConn.Exec(ctx, sql, args...)
+}
+
+func (c *faultConn) Ping(ctx context.Context) error {
+	c.mu.Lock()
+	failPing := c.failPing
+	c.mu.Unlock()
+	if failPing {
+		return errInjected
+	}
+	return c.slotConn.Ping(ctx)
+}
+
+// lockedElsewhere reports whether another session holds the advisory lock of
+// slot, by trying to take it on the session of probe.
+func lockedElsewhere(t *testing.T, probe *pgx.Conn, namespace, slot int32) bool {
+	t.Helper()
+	var got bool
+	if err := probe.QueryRow(t.Context(), "SELECT pg_try_advisory_lock($1, $2)", namespace, slot).Scan(&got); err != nil {
+		t.Fatalf("probe slot %d: %v", slot, err)
+	}
+	if got {
+		if _, err := probe.Exec(t.Context(), "SELECT pg_advisory_unlock($1, $2)", namespace, slot); err != nil {
+			t.Fatalf("release probe of slot %d: %v", slot, err)
+		}
+	}
+	return !got
+}
+
+// newFaultServer returns a server with the slot connection of newTestServer
+// wrapped in a faultConn, and a second session for checks.
+func newFaultServer(t *testing.T) (*server, *faultConn, *pgx.Conn, int32) {
+	t.Helper()
+	admin := adminURL(t)
+	namespace := rand.Int32()
+	s := newTestServer(t, admin, namespace)
+	fc := &faultConn{slotConn: s.conn}
+	s.mu.Lock()
+	s.conn = fc
+	s.mu.Unlock()
+	config, err := pgxpool.ParseConfig(admin)
+	if err != nil {
+		t.Fatal("invalid admin database URL")
+	}
+	cc := config.ConnConfig.Copy()
+	cc.Database = coordinationDatabase
+	probe, err := pgx.ConnectConfig(t.Context(), cc)
+	if err != nil {
+		t.Fatal("connect the probe session failed")
+	}
+	t.Cleanup(func() { _ = probe.Close(context.Background()) })
+	return s, fc, probe, namespace
+}
+
+func TestCanceledProbeKeepsTheHeldSlots(t *testing.T) {
+	t.Parallel()
+	s, _, probe, namespace := newFaultServer(t)
+	release, err := s.lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	var held int32
+	for slot := range s.held {
+		held = slot
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.lock(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("lock with a canceled context = %v, want the canceled error", err)
+	}
+	if !lockedElsewhere(t, probe, namespace, held) {
+		t.Fatal("the canceled probe released a slot of another test")
+	}
+	if !s.held[held] {
+		t.Fatal("the canceled probe dropped the held slot from the process state")
+	}
+}
+
+func TestFailedProbeKeepsTheHeldSlots(t *testing.T) {
+	t.Parallel()
+	s, fc, probe, namespace := newFaultServer(t)
+	release, err := s.lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	var held int32
+	for slot := range s.held {
+		held = slot
+	}
+	fc.mu.Lock()
+	fc.failProbe = 1
+	fc.mu.Unlock()
+	if _, err := s.lock(t.Context()); err == nil {
+		t.Fatal("lock with a failing probe succeeded")
+	}
+	if !lockedElsewhere(t, probe, namespace, held) {
+		t.Fatal("the failed probe released a slot of another test")
+	}
+}
+
+func TestFailedUnlockKeepsTheOtherSlotAndReconcilesTheKey(t *testing.T) {
+	t.Parallel()
+	s, fc, probe, namespace := newFaultServer(t)
+	release1, err := s.lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release2, err := s.lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release2()
+	slots := make([]int32, 0, 2)
+	for slot := range s.held {
+		slots = append(slots, slot)
+	}
+	// The wrapper fails the first unlock only; the reconciliation succeeds.
+	fc.mu.Lock()
+	fc.failUnlock = 1
+	fc.mu.Unlock()
+	release1()
+	if s.conn == nil {
+		t.Fatal("a recoverable unlock error closed the connection")
+	}
+	// Exactly one of the two slots was released by release1; the other one
+	// is still locked by the session for the second test.
+	locked := 0
+	for _, slot := range slots {
+		if lockedElsewhere(t, probe, namespace, slot) {
+			locked++
+		}
+	}
+	if locked != 1 {
+		t.Fatalf("slots still locked after one release = %d, want 1", locked)
+	}
+	if len(s.suspect) != 0 {
+		t.Fatalf("suspect slots after the reconciliation = %d, want 0", len(s.suspect))
+	}
+}
+
+func TestFailedUnlockKeepsTheKeyUnavailableUntilReconciled(t *testing.T) {
+	t.Parallel()
+	s, fc, probe, namespace := newFaultServer(t)
+	release1, err := s.lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release2, err := s.lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release2()
+	both := make([]int32, 0, 2)
+	for slot := range s.held {
+		both = append(both, slot)
+	}
+	// The unlock, the immediate reconciliation and the reconciliation of
+	// the next lock attempt fail.
+	fc.mu.Lock()
+	fc.failUnlock = 3
+	fc.mu.Unlock()
+	release1()
+	if s.conn == nil {
+		t.Fatal("a recoverable unlock error closed the connection")
+	}
+	if len(s.suspect) != 1 {
+		t.Fatalf("suspect slots = %d, want 1", len(s.suspect))
+	}
+	var suspectSlot int32
+	for slot := range s.suspect {
+		suspectSlot = slot
+	}
+	other := both[0]
+	if suspectSlot == other {
+		other = both[1]
+	}
+	if !lockedElsewhere(t, probe, namespace, other) {
+		t.Fatal("the failed unlock released the other held slot")
+	}
+	// One slot is held and one is suspect, so an attempt gets no slot while
+	// the reconciliation fails.
+	if _, _, ok, err := s.tryLock(t.Context()); err != nil || ok {
+		t.Fatalf("tryLock with a suspect slot = ok %v, err %v; want no slot", ok, err)
+	}
+	if !s.suspect[suspectSlot] {
+		t.Fatal("the key became available before it was reconciled")
+	}
+	// The next lock reconciles the key and takes it.
+	release3, err := s.lock(t.Context())
+	if err != nil {
+		t.Fatalf("lock after the reconciliation: %v", err)
+	}
+	release3()
+	if len(s.suspect) != 0 {
+		t.Fatalf("suspect slots after the reconciliation = %d, want 0", len(s.suspect))
+	}
+}
+
+func TestDeadConnectionIsClosed(t *testing.T) {
+	t.Parallel()
+	s, fc, _, _ := newFaultServer(t)
+	release, err := s.lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc.mu.Lock()
+	fc.failUnlock = 1
+	fc.failPing = true
+	fc.mu.Unlock()
+	release()
+	if s.conn != nil || len(s.held) != 0 || len(s.suspect) != 0 {
+		t.Fatal("a dead connection stayed open or kept slot state")
 	}
 }
