@@ -2399,11 +2399,32 @@ describe("peer-to-peer data path", () => {
   });
 
   describe("slow consumers", () => {
-    /** Deterministic file content, so that a gap or a duplicate shows. */
-    function source(size: number): Uint8Array {
+    /**
+     * Deterministic file content whose every byte depends on its position, so
+     * that a gap, a duplicate or a swapped chunk of equal size shows. A short
+     * period (a linear pattern repeats every 64 KiB) would make equal-size
+     * chunks identical. The position goes through an integer hash instead, and
+     * a self-check proves that all `chunk`-sized blocks differ pairwise.
+     */
+    function source(size: number, chunk: number): Uint8Array {
       const bytes = new Uint8Array(size);
       for (let i = 0; i < size; i++) {
-        bytes[i] = (i * 31 + (i >> 8)) & 255;
+        let h = Math.imul(i ^ (i >>> 15), 0x2c1b3c6d);
+        h = Math.imul(h ^ (h >>> 12), 0x297a2d39);
+        bytes[i] = (h ^ (h >>> 15)) & 255;
+      }
+      const seen = new Map<string, number>();
+      for (let at = 0; at < size; at += chunk) {
+        const key = Buffer.from(bytes.subarray(at, at + chunk)).toString(
+          "base64",
+        );
+        const previous = seen.get(key);
+        if (previous !== undefined) {
+          throw new Error(
+            `fixture blocks at ${previous} and ${at} are identical (chunk ${chunk})`,
+          );
+        }
+        seen.set(key, at);
       }
       return bytes;
     }
@@ -2525,7 +2546,7 @@ describe("peer-to-peer data path", () => {
     ])(
       "a slow file read passes $name, fails its stream and continues from the delivered offset",
       async ({ size, chunk }) => {
-        const file = source(size);
+        const file = source(size, chunk);
         const records: LogRecord[] = [];
         const overrun = gate();
         const p = p2pSetup(readAgent(file, chunk), {
@@ -2570,7 +2591,7 @@ describe("peer-to-peer data path", () => {
     );
 
     test("a concurrent exec on the session is unaffected by a slow read", async () => {
-      const file = source(2 << 20);
+      const file = source(2 << 20, 4 << 10);
       const overrun = gate();
       let execPeer: FakeAgentPeer | undefined;
       let execStream = 0n;
@@ -2612,7 +2633,7 @@ describe("peer-to-peer data path", () => {
 
     test("a consumer that keeps up never overruns", async () => {
       // 10 MiB in total: more than one stream queue holds.
-      const file = source(10 << 20);
+      const file = source(10 << 20, 512 << 10);
       const records: LogRecord[] = [];
       const p = p2pSetup(readAgent(file, 512 << 10, undefined, true), {
         logger: (record) => records.push(record),
@@ -2630,7 +2651,7 @@ describe("peer-to-peer data path", () => {
     test("a read cancelled while the consumer is paused delivers no buffered chunk and no success", async () => {
       // Three chunks and the end frame arrive while the consumer holds the
       // first chunk: the queue then holds a buffered terminal frame.
-      const file = source(3 << 10);
+      const file = source(3 << 10, 1 << 10);
       const p = p2pSetup(readAgent(file, 1 << 10));
       const controller = new AbortController();
       const reason = new Error("caller cancelled");
@@ -2655,7 +2676,7 @@ describe("peer-to-peer data path", () => {
     });
 
     test("a transport failure still lets the consumer drain the buffered chunks and continues the read on the relay", async () => {
-      const file4k = source(4 << 10);
+      const file4k = source(4 << 10, 1 << 10);
       const kib = 1 << 10;
       let peerRef: FakeAgentPeer | undefined;
       // The agent sends the first three KiB and then never ends the read.
@@ -2725,7 +2746,7 @@ describe("peer-to-peer data path", () => {
     describe("a channel failure that an old session reports late", () => {
       const chunkSize = 1 << 10;
       const relayOffset = 3 * chunkSize;
-      const snapshot = source(4 << 10);
+      const snapshot = source(4 << 10, 1 << 10);
 
       /**
        * Three chunks of a read, no end frame, and an exec that starts and
@@ -2922,7 +2943,7 @@ describe("peer-to-peer data path", () => {
     test("a burst below both limits is queued without failing the stream", async () => {
       // 64 frames of 1 KiB: the chunks and the end frame reach 64 frames at
       // the most, below 8 MiB.
-      const file = source(63 << 10);
+      const file = source(63 << 10, 1 << 10);
       const records: LogRecord[] = [];
       const wait = gate();
       const p = p2pSetup(readAgent(file, 1 << 10), {
