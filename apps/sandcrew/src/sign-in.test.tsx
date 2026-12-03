@@ -37,6 +37,7 @@ const TRANSCRIPT_TEST_TIMEOUT = 15_000;
 let failCallback: boolean;
 let failStart: boolean;
 let callbackCalls: number;
+let signInCalls: number;
 
 class FakeLogtoClient {
   isAuthenticated = async () => false;
@@ -53,6 +54,7 @@ class FakeLogtoClient {
   clearAllTokens = async () => {};
 
   signIn = async (redirectUri: string) => {
+    signInCalls += 1;
     if (failStart) throw new Error("Sign-in request failed");
     expect(redirectUri).toBe(window.location.origin + "/callback");
     window.sessionStorage.setItem(
@@ -136,6 +138,7 @@ beforeEach(() => {
   failCallback = false;
   failStart = false;
   callbackCalls = 0;
+  signInCalls = 0;
 });
 
 afterEach(() => {
@@ -263,5 +266,31 @@ test.each(["unreadable", "failed"])(
     fireEvent.click(menu);
     fireEvent.click(await screen.findByRole("option", { name: "한국어" }));
     await screen.findByRole("combobox", { name: "언어" });
+  },
+);
+
+test.each(["unreadable", "failed"])(
+  "offers a new sign-in attempt after a callback in the %s state",
+  async (scenario) => {
+    await beginSignIn("/");
+    if (scenario === "unreadable")
+      window.sessionStorage.setItem(SESSION_KEY, "{");
+    failCallback = scenario === "failed";
+    if (failCallback) captureSdkError();
+    open(CALLBACK);
+
+    await screen.findByText("Something went wrong. Try again.");
+    const callsBefore = signInCalls;
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Sign in with Delino" }),
+      );
+    });
+
+    expect(signInCalls).toBe(callsBefore + 1);
+    // The error stays visible until the redirect navigates away.
+    expect(screen.getByText("Something went wrong. Try again.")).toBeTruthy();
+    expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull();
+    expect(callbackCalls).toBe(scenario === "failed" ? 1 : 0);
   },
 );
