@@ -164,9 +164,17 @@ type executeResult struct {
 // context and the hooks of the helper.
 func startExecute(t *testing.T, serve func(context.Context, runHooks) int) *executeFixture {
 	t.Helper()
+	return startExecuteWith(t, make(chan svc.ChangeRequest), make(chan svc.Status, 64), serve)
+}
+
+// startExecuteWith is startExecute with the request and status channels of
+// the caller, so that a test can queue requests before Execute reads them
+// or hold Execute at a status report.
+func startExecuteWith(t *testing.T, requests chan svc.ChangeRequest, status chan svc.Status, serve func(context.Context, runHooks) int) *executeFixture {
+	t.Helper()
 	f := &executeFixture{
-		requests: make(chan svc.ChangeRequest),
-		status:   make(chan svc.Status, 64),
+		requests: requests,
+		status:   status,
 		hooks:    make(chan runHooks, 1),
 		result:   make(chan executeResult, 1),
 	}
@@ -299,6 +307,104 @@ func TestServiceStopWaitsForTheHelperToReturn(t *testing.T) {
 	case <-released:
 	default:
 		t.Fatal("Execute returned before the helper returned")
+	}
+}
+
+// TestServiceAcceptedStopWinsOverHelperFailure holds Execute at its Running
+// report, queues a stop or shutdown request, and only then lets the helper
+// fail. Execute then sees the helper's exit and the request together, and
+// Go picks between the ready cases at random, so the loop covers both
+// orders many times.
+func TestServiceAcceptedStopWinsOverHelperFailure(t *testing.T) {
+	for _, cmd := range []svc.Cmd{svc.Stop, svc.Shutdown} {
+		for i := 0; i < 100; i++ {
+			release := make(chan struct{})
+			returning := make(chan struct{})
+			// The status channel is unbuffered, so Execute blocks at its
+			// Running report until the test reads it.
+			f := startExecuteWith(t, make(chan svc.ChangeRequest, 4), make(chan svc.Status), func(_ context.Context, hooks runHooks) int {
+				hooks.ready()
+				<-release
+				close(returning)
+				return 3
+			})
+			if s := f.next(t); s.State != svc.StartPending {
+				t.Fatalf("first status %+v, want StartPending", s)
+			}
+			// Execute now blocks while it sends the Running status.
+			f.requests <- svc.ChangeRequest{Cmd: cmd}
+			close(release)
+			<-returning
+			// Give the helper goroutine time to hand its exit code to
+			// Execute, so that both cases are ready at the same time.
+			time.Sleep(5 * time.Millisecond)
+			if s := f.next(t); s.State != svc.Running {
+				t.Fatalf("status %+v, want Running", s)
+			}
+			if s := f.next(t); s.State != svc.StopPending {
+				t.Fatalf("cmd %v iteration %d: status after the stop %+v, want StopPending", cmd, i, s)
+			}
+			if r := f.finish(t); r.specific || r.code != 0 {
+				t.Fatalf("cmd %v iteration %d: Execute = %+v, want a plain exit because the accepted stop wins", cmd, i, r)
+			}
+		}
+	}
+}
+
+func TestServiceHelperFailureWithoutStopKeepsItsExitCode(t *testing.T) {
+	release := make(chan struct{})
+	f := startExecuteWith(t, make(chan svc.ChangeRequest, 4), make(chan svc.Status, 64), func(_ context.Context, hooks runHooks) int {
+		hooks.ready()
+		<-release
+		return 3
+	})
+	f.next(t)
+	if s := f.next(t); s.State != svc.Running {
+		t.Fatalf("status %+v, want Running", s)
+	}
+	// An interrogate request is not a stop.
+	f.requests <- svc.ChangeRequest{Cmd: svc.Interrogate, CurrentStatus: svc.Status{State: svc.Running}}
+	if s := f.next(t); s.State != svc.Running {
+		t.Fatalf("interrogate echo %+v, want Running", s)
+	}
+	close(release)
+	if r := f.finish(t); !r.specific || r.code != 3 {
+		t.Fatalf("Execute = %+v, want service-specific code 3", r)
+	}
+}
+
+func TestTakePendingStop(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		queued  []svc.Cmd
+		want    bool
+		echoes  int
+		pending int
+	}{
+		{name: "none"},
+		{name: "stop", queued: []svc.Cmd{svc.Stop}, want: true},
+		{name: "shutdown", queued: []svc.Cmd{svc.Shutdown}, want: true},
+		{name: "interrogate only", queued: []svc.Cmd{svc.Interrogate}, echoes: 1},
+		{name: "stop behind interrogate", queued: []svc.Cmd{svc.Interrogate, svc.Stop}, want: true, echoes: 1},
+		{name: "ignores other controls", queued: []svc.Cmd{svc.Pause, svc.Continue}},
+		{name: "stops at the first stop", queued: []svc.Cmd{svc.Stop, svc.Shutdown}, want: true, pending: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := make(chan svc.ChangeRequest, 4)
+			status := make(chan svc.Status, 4)
+			for _, cmd := range tc.queued {
+				requests <- svc.ChangeRequest{Cmd: cmd, CurrentStatus: svc.Status{State: svc.Running}}
+			}
+			if got := takePendingStop(requests, status); got != tc.want {
+				t.Fatalf("takePendingStop = %v, want %v", got, tc.want)
+			}
+			if len(status) != tc.echoes {
+				t.Fatalf("%d status echoes, want %d", len(status), tc.echoes)
+			}
+			if len(requests) != tc.pending {
+				t.Fatalf("%d requests left, want %d", len(requests), tc.pending)
+			}
+		})
 	}
 }
 
