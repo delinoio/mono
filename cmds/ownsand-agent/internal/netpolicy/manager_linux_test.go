@@ -123,6 +123,7 @@ func newFakeManager(t *testing.T) (*Manager, *fakeHost) {
 	m.resolvConf = filepath.Join(t.TempDir(), "resolv.conf")
 	m.refresh = func(context.Context, refreshMode) error { return nil }
 	m.setForwarding = func() error { return nil }
+	m.hostInterfaces = func() ([]interfacePrefix, error) { return nil, nil }
 	m.run = h.run
 	m.tableState = func(context.Context) (nftTableState, error) { return nftTablePresent, nil }
 	m.startDNS = func(listen netip.AddrPort, _ string, _ *slog.Logger) (dnsForwarder, error) {
