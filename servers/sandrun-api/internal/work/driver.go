@@ -486,7 +486,7 @@ func (e *Engine) stepStart(ctx context.Context, client ownsandclient.Client, r *
 			g.SandboxMaxTTL = req.GetMaxTtl().AsDuration()
 		}
 	}
-	if g.Request != nil && g.Request.Source == SourceCursor {
+	if g.Request != nil && reservesProgramStart(g.Request.Source) {
 		if !e.reserveCursorStart(ctx, g) {
 			return e.timing.SandboxPoll
 		}
@@ -1033,8 +1033,8 @@ func (e *Engine) recordStartFailure(ctx context.Context, runner *Runner, cause, 
 			if failedExecID != "" && (req.State != reqStarting || req.RunnerID != cur.ID) {
 				return nil
 			}
-			if failedExecID != "" && req.Source == SourceCursor {
-				// Use the Cursor cleanup path even if Started already
+			if failedExecID != "" && reservesProgramStart(req.Source) {
+				// Use the reserved-start cleanup path even if Started already
 				// promoted the exec. Keep the claim bound until deletion.
 				pendingCursorExecID = failedExecID
 			} else {

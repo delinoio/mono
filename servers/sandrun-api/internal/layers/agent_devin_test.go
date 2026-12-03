@@ -23,6 +23,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
+	"github.com/delinoio/mono/go/ownsand"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/devin"
@@ -1687,5 +1688,132 @@ func TestDevinOperatorMessageSurvivesReleaseRetry(t *testing.T) {
 	}
 	if m := w.devin.Messages(sid); len(m) != 1 {
 		t.Fatalf("operator messages after the release = %q, want one", m)
+	}
+}
+
+// TestDevinRecoversPendingStartAfterLeaseHandoff: the driver that sends the
+// Devin worker start loses its lease after OwnSand reports Started and before
+// the start outcome commits. The successor must attach to the reserved exec in
+// the original sandbox and must not write the credential or start a second
+// worker.
+func TestDevinRecoversPendingStartAfterLeaseHandoff(t *testing.T) {
+	t.Parallel()
+	w := newDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	type execRef struct{ sandboxID, execID string }
+	starts := make(chan execRef, 8)
+	attaches := make(chan execRef, 8)
+	exit := make(chan struct{})
+	var attempts atomic.Int32
+	w.fake.SetExec(func(ctx context.Context, sandboxID string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
+		code := int64(0)
+		if !strings.Contains(p.Command[len(p.Command)-1], agent.LogFile) {
+			return &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
+		}
+		select {
+		case starts <- execRef{sandboxID, p.ExecID}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		now := time.Now()
+		return nil, p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: p.ExecID, StartTime: &now})
+	}, func(ctx context.Context, sandboxID, execID string, p ownsand.AttachParams) (*ownsand.ExecResult, error) {
+		select {
+		case attaches <- execRef{sandboxID, execID}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		if attempts.Add(1) == 1 {
+			return nil, connect.NewWireError(connect.CodeUnavailable, errors.New("injected attachment failure"))
+		}
+		now := time.Now()
+		if err := p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: execID, StartTime: &now}); err != nil {
+			return nil, err
+		}
+		select {
+		case <-exit:
+			return &ownsand.ExecResult{ExecID: execID, Kind: ownsand.ExecResultExited, ExitCode: new(int64)}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	// Keep the start outcome from committing until the old driver stops.
+	pool := w.env.DB.Pool
+	if _, err := pool.Exec(t.Context(), `
+		CREATE FUNCTION fail_devin_start() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			RAISE EXCEPTION 'injected Devin start commit failure' USING ERRCODE = '40001';
+		END;
+		$$;
+		CREATE CONSTRAINT TRIGGER fail_devin_start
+			AFTER UPDATE ON runners DEFERRABLE INITIALLY DEFERRED
+			FOR EACH ROW WHEN (OLD.program_exec_id IS NULL AND NEW.program_exec_id IS NOT NULL)
+			EXECUTE FUNCTION fail_devin_start();`); err != nil {
+		t.Fatal(err)
+	}
+	w.devin.AddSession("ses-handoff", true)
+	req := w.requestBySource(t, "ses-handoff")
+	var start execRef
+	select {
+	case start = <-starts:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the Devin worker start did not reach OwnSand")
+	}
+	eventually(t, "the failed start commit", func() bool {
+		return strings.Contains(w.env.Logs.String(), "injected Devin start commit failure")
+	})
+	w.env.StopBackground()
+	runnerID := w.request(t, req.GetRequestId()).GetRunnerId()
+	runner := w.runner(t, runnerID)
+	if runner.GetState() != sandrunv1.RunnerState_RUNNER_STATE_PREPARING || runner.GetOwnsandSandboxId() != start.sandboxID {
+		t.Fatalf("runner after failed start commit = %v", runner)
+	}
+	execIDs := func() (pending, saved string) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `
+			SELECT COALESCE(pending_program_exec_id::text, ''), COALESCE(program_exec_id::text, '')
+			FROM runners WHERE runner_id = $1`, runnerID).Scan(&pending, &saved); err != nil {
+			t.Fatal(err)
+		}
+		return pending, saved
+	}
+	if pending, saved := execIDs(); pending != start.execID || saved != "" {
+		t.Fatalf("pending and saved exec IDs = %q and %q, want %q pending only", pending, saved, start.execID)
+	}
+	writes := w.fake.Calls("WriteFile")
+	if _, err := pool.Exec(t.Context(), "DROP TRIGGER fail_devin_start ON runners; DROP FUNCTION fail_devin_start();"); err != nil {
+		t.Fatal(err)
+	}
+	w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{
+		OwnSand: w.fake, AgentTiming: fastAgentTiming(),
+		Devin: devin.Options{BaseURL: w.devin.Server.URL, ReleaseGrace: time.Minute},
+	}, &layers.Layers{}))
+
+	// The first attach fails; the second one confirms the original start.
+	for range 2 {
+		select {
+		case got := <-attaches:
+			if got != start {
+				t.Fatalf("AttachExec = %v, want the original %v", got, start)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the successor did not attach to the original exec")
+		}
+	}
+	w.waitRunner(t, runnerID, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)
+	if pending, saved := execIDs(); pending != "" || saved != start.execID {
+		t.Fatalf("pending and saved exec IDs = %q and %q, want %q saved only", pending, saved, start.execID)
+	}
+	if got := w.fake.Calls("WriteFile"); got != writes {
+		t.Fatalf("credential writes = %d, want %d", got, writes)
+	}
+	close(exit)
+	ended := w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_ENDED)
+	if ended.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED {
+		t.Fatalf("recovered request outcome = %v", ended)
+	}
+	select {
+	case duplicate := <-starts:
+		t.Fatalf("second worker start = %v", duplicate)
+	default:
 	}
 }

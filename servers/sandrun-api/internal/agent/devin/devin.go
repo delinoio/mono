@@ -576,6 +576,9 @@ func (v *Vendor) Prepare(ctx context.Context, g *work.Guest, _ integration.Integ
 //
 // The worker serves that session and exits.
 func (v *Vendor) Start(ctx context.Context, g *work.Guest, in integration.Integration, cl *agent.Claim) (work.StartResult, error) {
+	if g.ProgramExecID == "" {
+		return work.StartResult{}, errors.New("the Devin program exec ID must be reserved before start")
+	}
 	token, err := v.hub.Credential(ctx, in, sandrunv1.AgentCredential_AGENT_CREDENTIAL_OUTPOST_TOKEN)
 	if err != nil {
 		return work.StartResult{}, err
