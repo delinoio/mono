@@ -120,6 +120,27 @@ func TestNewFrameCoversEveryKind(t *testing.T) {
 	}
 }
 
+// supportedKindsFrame builds a SUPPORTED_FRAME_KINDS announcement by hand,
+// with a fixed literal kind list. It deliberately avoids frameFor,
+// MustNewFrame and IsConnectionKind so that a regression in the connection-kind
+// classifier cannot move the fixture and the validator together.
+func supportedKindsFrame(streamID uint64, sandbox string) *ownsandv1.DataFrame {
+	return &ownsandv1.DataFrame{
+		StreamId:  streamID,
+		SandboxId: sandbox,
+		Kind:      ownsandv1.DataFrameKind_DATA_FRAME_KIND_SUPPORTED_FRAME_KINDS,
+		Payload: &ownsandv1.DataFrame_SupportedFrameKinds{
+			SupportedFrameKinds: &ownsandv1.SupportedFrameKinds{
+				Kinds: []ownsandv1.DataFrameKind{
+					ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_STREAM_OPEN,
+					ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE,
+					ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_REQUEST,
+				},
+			},
+		},
+	}
+}
+
 func TestValidateFrame(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -134,6 +155,10 @@ func TestValidateFrame(t *testing.T) {
 		{"typed nil exec request", &ownsandv1.DataFrame{StreamId: 1, Kind: ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_REQUEST, Payload: (*ownsandv1.DataFrame_ExecRequest)(nil)}, ErrMalformedFrame},
 		{"typed nil keepalive", &ownsandv1.DataFrame{StreamId: 0, Kind: ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE, Payload: (*ownsandv1.DataFrame_RelayKeepalive)(nil)}, ErrMalformedFrame},
 		{"payload on stream 0", MustNewFrame(0, sandboxID, &ownsandv1.ExecEvent{}), ErrMalformedFrame},
+		{"supported kinds on a stream", supportedKindsFrame(3, ""), ErrMalformedFrame},
+		{"supported kinds with sandbox", supportedKindsFrame(0, sandboxID), ErrMalformedFrame},
+		{"supported kinds on a stream with sandbox", supportedKindsFrame(3, sandboxID), ErrMalformedFrame},
+		{"supported kinds on stream 0 without sandbox", supportedKindsFrame(0, ""), nil},
 	}
 	for _, tc := range cases {
 		if err := ValidateFrame(tc.frame); !errors.Is(err, tc.want) {
