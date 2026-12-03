@@ -246,9 +246,10 @@ describe("fake owner protection", () => {
     const { client } = setup(OWNER);
 
     for (const role of [BillingAccountRole.ADMIN, BillingAccountRole.VIEWER]) {
+      // A repeat address is rejected while pending, so use one per role.
       const { invitation } = await client.createInvitation({
         billingAccountId: ACCOUNT_ID,
-        email: "invitee@example.com",
+        email: `invitee-${BillingAccountRole[role].toLowerCase()}@example.com`,
         role,
       });
       expect(invitation?.role).toBe(role);

@@ -259,6 +259,11 @@ func (a *app) orgUse(ctx context.Context, name string, args []string) error {
 	if err != nil {
 		return err
 	}
+	// Reject an empty ID before any lookup or settings write: saving it would
+	// clear the selected organization while reporting success.
+	if rest[0] == "" {
+		return usageErr("organization-id must not be empty")
+	}
 	// With Logto tokens, check that the organization exists for the user.
 	// A personal API key cannot read organizations.
 	if a.getenv(EnvAPIKey) == "" {
@@ -1446,12 +1451,17 @@ func (a *app) orgSettingsGet(ctx context.Context, name string, args []string) er
 	if err != nil {
 		return err
 	}
+	// A reply without an organization is malformed. A reply without settings
+	// means no setting is configured, so it prints like an empty settings message.
+	if res.Msg.GetOrganization() == nil {
+		return errors.New("the API reply has no organization")
+	}
 	st := res.Msg.GetOrganization().GetSettings()
 	if a.fmt == FormatJSON {
 		return a.printMessage(st)
 	}
 	limit := "none"
-	if st.MaxDevSessionsPerUser != nil {
+	if st != nil && st.MaxDevSessionsPerUser != nil {
 		limit = strconv.Itoa(int(st.GetMaxDevSessionsPerUser()))
 	}
 	_, err = fmt.Fprintf(a.env.Stdout, "%s: %s\n", a.paint(ansiCyan, "max_dev_sessions_per_user"), limit)

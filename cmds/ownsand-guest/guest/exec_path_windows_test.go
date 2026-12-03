@@ -176,7 +176,7 @@ func TestRequestOverridesLookupFoldsKeyCase(t *testing.T) {
 // that Windows loaded for it.
 func TestWindowsExecutableName(t *testing.T) {
 	t.Parallel()
-	if os.Getenv(helperModeEnv) != "executable-name" {
+	if !isHelperChild() || os.Getenv(helperModeEnv) != "executable-name" {
 		return
 	}
 	name, err := os.Executable()
@@ -220,7 +220,7 @@ func TestExecBareNameUsesRequestPathExtWindows(t *testing.T) { //nolint:parallel
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			req := helperExecReq(t, "executable-name", "", 30*time.Second)
-			req.Command = []string{tc.command, "-test.run=^TestWindowsExecutableName$"}
+			req.Command = helperCommandFor(tc.command, "TestWindowsExecutableName")
 			req.Env["pAtHeXt"] = tc.exts
 			evs := h.runExec(req)
 			last := evs[len(evs)-1]
@@ -246,7 +246,7 @@ func TestExecBareNameUsesRequestPathExtWindows(t *testing.T) { //nolint:parallel
 		// match that this case needs.
 		unsetenv(t, "NoDefaultCurrentDirectoryInExePath")
 		req := helperExecReq(t, "executable-name", "", 30*time.Second)
-		req.Command = []string{prog, "-test.run=^TestWindowsExecutableName$"}
+		req.Command = helperCommandFor(prog, "TestWindowsExecutableName")
 		req.Env["pAtHeXt"] = ".COM"
 		evs := h.runExec(req)
 		if got := evs[len(evs)-1].GetFailed().GetReason(); got != ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_OTHER {
@@ -286,7 +286,7 @@ func TestExecBareNameUsesRequestPathWindows(t *testing.T) {
 	h := newHarness(t, nil)
 
 	req := helperExecReq(t, "exit", "", 30*time.Second)
-	req.Command = []string{prog, "-test.run=^TestHelperProcess$"}
+	req.Command = helperCommandFor(prog, "TestHelperProcess")
 	// The system directories stay in the request PATH so that the copy
 	// finds its libraries as the original does.
 	req.Env["pAtH"] = dir + string(os.PathListSeparator) + helperPath
@@ -302,7 +302,7 @@ func TestExecBareNameUsesRequestPathWindows(t *testing.T) {
 	// Run from an empty directory so that no current-directory match exists.
 	t.Chdir(t.TempDir())
 	req = helperExecReq(t, "exit", "", 30*time.Second)
-	req.Command = []string{prog, "-test.run=^TestHelperProcess$"}
+	req.Command = helperCommandFor(prog, "TestHelperProcess")
 	evs = h.runExec(req)
 	if got := evs[len(evs)-1].GetFailed().GetReason(); got != ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_PROGRAM_NOT_FOUND {
 		t.Fatalf("events %v", evs)
@@ -311,7 +311,7 @@ func TestExecBareNameUsesRequestPathWindows(t *testing.T) {
 	t.Run("absolute request PATH names the helper current directory", func(t *testing.T) {
 		t.Chdir(dir)
 		req := helperExecReq(t, "exit", "", 30*time.Second)
-		req.Command = []string{prog, "-test.run=^TestHelperProcess$"}
+		req.Command = helperCommandFor(prog, "TestHelperProcess")
 		req.Env["Path"] = ";" + dir + ";" + helperPath
 		evs := h.runExec(req)
 		if err := requireExplicitSuccess(evs[len(evs)-1]); err != nil {

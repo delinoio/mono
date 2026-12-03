@@ -56,9 +56,13 @@ type SyncParams struct {
 
 // SyncResult is the result of a sync.
 type SyncResult struct {
-	// Uploaded counts the new, changed and retried files, Deleted the files that
-	// the sync removed from the guest, and Skipped the unchanged files and
-	// the submodules and nested repositories that sync does not enter.
+	// Uploaded counts the new, changed and retried files, and Skipped the
+	// unchanged files and the submodules and nested repositories that sync does
+	// not enter. Deleted counts the manifest deletions that the sync processed:
+	// the tracked paths that are missing locally and the files that a recovery
+	// removes. It includes a path that is already absent from the guest, for
+	// example on a retry after an earlier attempt removed it but failed to
+	// publish the manifest.
 	Uploaded int `json:"uploaded"`
 	Deleted  int `json:"deleted"`
 	Skipped  int `json:"skipped"`
@@ -524,9 +528,8 @@ func (c *Client) cleanupSync(ctx context.Context, s *sandrunv1.DevSession, env m
 }
 
 func (c *Client) cleanupFailedSync(ctx context.Context, s *sandrunv1.DevSession, env map[string]string) {
-	if r, err := c.cleanupSync(ctx, s, env); err != nil || r.exitCode != 0 {
-		c.logger.DebugContext(ctx, "sandrun sync clean-up failed", "dev_session_id", s.GetDevSessionId(), "code", codeText(err))
-	}
+	r, err := c.cleanupSync(ctx, s, env)
+	c.logGuestCleanupFailure(ctx, "sandrun sync clean-up failed", s, r, err)
 }
 
 // syncLockAcquired requires an explicit exit code that proves ownership.
