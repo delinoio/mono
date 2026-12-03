@@ -217,8 +217,23 @@ func TestOfferSessionLimitCountsSessionsInSetup(t *testing.T) {
 	dp.Configure([]string{silentSTUN(t)})
 	t.Cleanup(dp.Close)
 	ch := newChannel(1)
-	_, first, answers := w.startOffer(t, dp, ch)
+	// Hold the first offer at its gathering select so it stays in setup for
+	// the whole capacity check, however fast gathering would finish.
+	_, firstSDP := newCaller(t, DataChannelLabel)
+	first := newID(t)
+	selecting, resume := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	t.Cleanup(release)
+	answers := make(chan *ownsandv1.SignalingAnswer, 1)
+	go func() {
+		answers <- dp.Offer(&gatheringOfferContext{Context: context.Background(), selecting: selecting, resume: resume}, ch, &ownsandv1.SignalingOffer{SessionId: first, SandboxId: w.sandbox, ExpiresIn: durationpb.New(time.Hour), Sdp: firstSDP})
+	}()
 	waitGathering(t, dp, first)
+	select {
+	case <-selecting:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first offer did not wait for gathering")
+	}
 
 	_, sdp := newCaller(t, DataChannelLabel)
 	id := newID(t)
@@ -230,6 +245,7 @@ func TestOfferSessionLimitCountsSessionsInSetup(t *testing.T) {
 	// Ending the first offer's session frees the slot; its offer answers
 	// without waiting for the gathering timeout.
 	dp.Close()
+	release()
 	requireEndedAnswer(t, answers, ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE)
 }
 
