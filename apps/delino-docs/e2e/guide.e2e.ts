@@ -1711,39 +1711,55 @@ describe("brand colors", () => {
     fixtures: WebFixtures,
     screenshotLabel: string,
   ) => {
-    const { stops, wordmarkBackgroundLowest } = await fixtures.browser.evaluate(
-      (selector) => {
+    const { stops, renderedStops, opacity, wordmarkBackgroundLowest } =
+      await fixtures.browser.evaluate((selector) => {
         const element = document.querySelector(selector);
         if (!element) {
           throw new Error("The hero wordmark is missing");
         }
         const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
         const stops = kit.stops(getComputedStyle(element).backgroundImage);
+        // The rendered alpha of a gradient stop also depends on the element's
+        // own opacity and on the opacity of every ancestor, because each of
+        // them composites the whole subtree.
+        let opacity = 1;
+        for (
+          let node: Element | null = element;
+          node;
+          node = node.parentElement
+        ) {
+          opacity *= Number(getComputedStyle(node).opacity);
+        }
+        const renderedStops = stops.map((stop) => ({
+          ...stop,
+          a: stop.a * opacity,
+        }));
         const background = kit.resolve("--rp-c-bg");
         if (background.a !== 1) {
           throw new Error("The hero wordmark needs an opaque --rp-c-bg");
         }
         return {
           stops,
+          renderedStops,
+          opacity,
           wordmarkBackgroundLowest: Math.min(
-            ...stops.map((stop) =>
+            ...renderedStops.map((stop) =>
               kit.ratio(kit.over(stop, background), background),
             ),
           ),
         };
-      },
-      wordmarkSelector,
-    );
+      }, wordmarkSelector);
 
     return {
       stops,
+      opacity,
       wordmarkBackgroundLowest,
       wordmarkGlowLowest: await readHeroBackdrop(
         fixtures,
         screenshotLabel,
         wordmarkSelector,
         { visibility: "hidden" },
-        stops,
+        renderedStops,
       ),
     };
   };
@@ -2120,6 +2136,48 @@ describe("brand colors", () => {
         );
       }
       await expect(browser.locator(wordmarkSelector)).toBeVisible();
+    });
+
+    test(`detects a near-transparent hero wordmark with unchanged stops in ${mode} mode`, async ({
+      app,
+      browser,
+    }) => {
+      await app.open("/");
+      await expect(browser.locator(wordmarkSelector)).toBeVisible();
+      await browser.evaluate(installColorKit());
+      await browser.evaluate((dark) => {
+        document.documentElement.classList.toggle("rp-dark", dark);
+        return true;
+      }, mode === "dark");
+
+      const control = await readWordmarkContrast(
+        { app, browser },
+        `wordmark-${mode}-opacity-control`,
+      );
+      expect(control.opacity).toBe(1);
+      expect(control.wordmarkBackgroundLowest).toBeGreaterThanOrEqual(3);
+      expect(control.wordmarkGlowLowest).toBeGreaterThanOrEqual(3);
+
+      // Only the opacity changes: the gradient stops stay the stock stops, so
+      // the contrast check must account for the rendered opacity by itself.
+      await browser.evaluate((selector) => {
+        const wordmark = document.querySelector<HTMLElement>(selector);
+        if (!wordmark) {
+          throw new Error("The hero wordmark is missing");
+        }
+        wordmark.style.setProperty("opacity", "0.01", "important");
+        return true;
+      }, wordmarkSelector);
+
+      await app.screenshot(`wordmark-${mode}-low-opacity`);
+      const faded = await readWordmarkContrast(
+        { app, browser },
+        `wordmark-${mode}-low-opacity-backing`,
+      );
+      expect(faded.opacity).toBeCloseTo(0.01, 5);
+      expect(faded.stops).toEqual(control.stops);
+      expect(faded.wordmarkBackgroundLowest).toBeLessThan(3);
+      expect(faded.wordmarkGlowLowest).toBeLessThan(3);
     });
 
     test(`accounts for translucent hero gradient stops in ${mode} mode`, async ({
