@@ -142,14 +142,20 @@ func (l *dataCountingListener) Accept() (net.Conn, error) {
 // dataCountingConn parses the HTTP/2 frames that the server writes. A server
 // connection writes no connection preface, only frames: a 9-byte header whose
 // first 3 bytes are the payload length and whose fourth byte is the type.
+// It counts a DATA payload byte only after the underlying connection reports
+// that it wrote the byte, so split writes and short writes count each byte
+// once.
 type dataCountingConn struct {
 	net.Conn
 	l  *dataCountingListener
 	mu sync.Mutex
 	// header holds the bytes of a frame header that is not complete yet.
 	header []byte
-	// skip is the count of payload bytes of the current frame not yet seen.
-	skip int
+	// remaining is the count of payload bytes of the current frame not yet
+	// written.
+	remaining int
+	// data reports whether the current frame is a DATA frame.
+	data bool
 }
 
 const (
@@ -159,12 +165,22 @@ const (
 
 func (c *dataCountingConn) Write(p []byte) (int, error) {
 	n, err := c.Conn.Write(p)
+	c.account(p[:n])
+	return n, err
+}
+
+// account parses written, the bytes that the connection accepted, and adds
+// the DATA payload bytes among them to the listener count.
+func (c *dataCountingConn) account(written []byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for written := p[:n]; len(written) > 0; {
-		if c.skip > 0 {
-			k := min(c.skip, len(written))
-			c.skip -= k
+	for len(written) > 0 {
+		if c.remaining > 0 {
+			k := min(c.remaining, len(written))
+			if c.data {
+				c.l.data.Add(int64(k))
+			}
+			c.remaining -= k
 			written = written[k:]
 			continue
 		}
@@ -174,13 +190,10 @@ func (c *dataCountingConn) Write(p []byte) (int, error) {
 		if len(c.header) < http2FrameHeaderLen {
 			break
 		}
-		length := int(c.header[0])<<16 | int(c.header[1])<<8 | int(c.header[2])
-		if c.header[3] == http2FrameTypeData {
-			c.l.data.Add(int64(length))
-		}
-		c.header, c.skip = c.header[:0], length
+		c.remaining = int(c.header[0])<<16 | int(c.header[1])<<8 | int(c.header[2])
+		c.data = c.header[3] == http2FrameTypeData
+		c.header = c.header[:0]
 	}
-	return n, err
 }
 
 // sendInFlight reports whether a goroutine is inside the server side of a
@@ -398,6 +411,101 @@ func TestRelayAgentConnectEndsBlockedSendBeforeReturning(t *testing.T) { //nolin
 			case <-senderDone:
 			case <-time.After(5 * time.Second):
 				t.Fatal("the stream sender is still running after the connection closed")
+			}
+		})
+	}
+}
+
+// shortWriteConn is a net.Conn stub whose Write accepts at most the next
+// scripted number of bytes and returns the scripted error with it.
+type shortWriteConn struct {
+	net.Conn
+	accept []int
+	err    error
+}
+
+func (c *shortWriteConn) Write(p []byte) (int, error) {
+	n := len(p)
+	if len(c.accept) > 0 {
+		n = min(n, c.accept[0])
+		c.accept = c.accept[1:]
+		if n < len(p) {
+			return n, c.err
+		}
+	}
+	return n, nil
+}
+
+func http2TestFrame(frameType byte, payload int) []byte {
+	frame := make([]byte, http2FrameHeaderLen+payload)
+	frame[0], frame[1], frame[2] = byte(payload>>16), byte(payload>>8), byte(payload)
+	frame[3] = frameType
+	return frame
+}
+
+func TestDataCountingConnCountsOnlyWrittenDataPayload(t *testing.T) {
+	t.Parallel()
+
+	errShort := errors.New("short write")
+	data := http2TestFrame(http2FrameTypeData, 100)
+	headers := http2TestFrame(0x1, 40)
+
+	tests := []struct {
+		name string
+		// writes are the buffers that the server writes, in order.
+		writes [][]byte
+		// accept is how many bytes each write is allowed to accept.
+		accept []int
+		want   int64
+	}{
+		{name: "header only write adds nothing", writes: [][]byte{data[:http2FrameHeaderLen]}, want: 0},
+		{name: "whole frame", writes: [][]byte{data}, want: 100},
+		{
+			name:   "header split across writes",
+			writes: [][]byte{data[:4], data[4:http2FrameHeaderLen], data[http2FrameHeaderLen:]},
+			want:   100,
+		},
+		{
+			name:   "payload split across writes counts each byte once",
+			writes: [][]byte{data[:http2FrameHeaderLen+10], data[http2FrameHeaderLen+10 : http2FrameHeaderLen+60], data[http2FrameHeaderLen+60:]},
+			want:   100,
+		},
+		{
+			name:   "partial payload counts only the written bytes",
+			writes: [][]byte{data[:http2FrameHeaderLen+30]},
+			want:   30,
+		},
+		{name: "non data frame adds nothing", writes: [][]byte{headers}, want: 0},
+		{name: "data after non data frame", writes: [][]byte{append(append([]byte{}, headers...), data...)}, want: 100},
+		{
+			name:   "short write with an error counts only the bytes written",
+			writes: [][]byte{data},
+			accept: []int{http2FrameHeaderLen + 25},
+			want:   25,
+		},
+		{
+			name:   "short write inside the header counts nothing",
+			writes: [][]byte{data},
+			accept: []int{5},
+			want:   0,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			l := &dataCountingListener{}
+			c := &dataCountingConn{Conn: &shortWriteConn{accept: tc.accept, err: errShort}, l: l}
+			for _, w := range tc.writes {
+				n, err := c.Write(w)
+				if err != nil && !errors.Is(err, errShort) {
+					t.Fatalf("Write() error = %v", err)
+				}
+				if err == nil && n != len(w) {
+					t.Fatalf("Write() = %d, nil, want %d", n, len(w))
+				}
+			}
+			if got := l.data.Load(); got != tc.want {
+				t.Fatalf("counted DATA payload = %d, want %d", got, tc.want)
 			}
 		})
 	}
