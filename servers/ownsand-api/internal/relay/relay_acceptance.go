@@ -42,18 +42,23 @@ func (a *streamAcceptance) extend(receivedAt time.Duration) {
 	a.deadline = max(a.deadline, receivedAt+a.window)
 }
 
-func (c *Conn) recordStreamReceipt(f *ownsandv1.DataFrame, size int, receivedAt time.Duration, receivedWall int64) *Stream {
+// recordStreamReceipt applies the receipt of a frame. openAtReceipt reports
+// whether the source stream was open when the reader sampled receivedAt. A
+// large frame of such a stream extends the other windows even if the stream
+// closed before this bookkeeping; the frame itself is then dropped. A frame of
+// a stream that was closed or unknown at receipt changes nothing.
+func (c *Conn) recordStreamReceipt(f *ownsandv1.DataFrame, size int, receivedAt time.Duration, receivedWall int64, openAtReceipt bool) *Stream {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	s := c.streams[f.GetStreamId()]
-	if s == nil || s.isClosed() {
-		return nil
-	}
-	if size >= LargeFrameBytes {
+	if openAtReceipt && size >= LargeFrameBytes {
 		c.lastLarge.Store(receivedWall)
 		for _, stream := range c.streams {
 			stream.acceptance.extend(receivedAt)
 		}
+	}
+	s := c.streams[f.GetStreamId()]
+	if s == nil || s.isClosed() {
+		return nil
 	}
 	if !s.acceptance.expired(receivedAt) {
 		switch f.GetKind() {
