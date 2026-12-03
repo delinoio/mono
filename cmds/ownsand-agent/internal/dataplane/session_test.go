@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -759,11 +760,38 @@ func TestCloseDuringOfferGathering(t *testing.T) {
 }
 
 // A lost channel cancels its pending offer and closes its peer connection;
-// an offer on a live channel continues and gets its answer.
+// an offer on a live channel continues and gets its answer. The test keeps
+// the lost channel's Done open, so only the ChannelLost callback can end an
+// offer. One lost offer gathers candidates (a live session). Another is still
+// a reservation inside the peer connection constructor, which only the
+// pendingSessions cleanup of ChannelLost can reach.
+// TestChannelDoneDuringOfferGathering covers the Done-only path.
 func TestChannelLostDuringOfferGathering(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	dp := newGatheringPlane(w, silentSTUN(t))
+	// The constructor of a held offer reports that it was entered, waits for
+	// the release and records the peer connection it returns.
+	var holdNext atomic.Bool
+	entered, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	releaseHeld := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseHeld)
+	var heldMu sync.Mutex
+	var heldPC *webrtc.PeerConnection
+	newPeerConnection := dp.newPeerConnection
+	dp.newPeerConnection = func(stun []string) (*webrtc.PeerConnection, error) {
+		if !holdNext.CompareAndSwap(true, false) {
+			return newPeerConnection(stun)
+		}
+		close(entered)
+		<-release
+		pc, err := newPeerConnection(stun)
+		heldMu.Lock()
+		heldPC = pc
+		heldMu.Unlock()
+		return pc, err
+	}
 	lost, live := newChannel(1), newChannel(2)
 	dp.ChannelOpened(lost)
 	dp.ChannelOpened(live)
@@ -771,9 +799,31 @@ func TestChannelLostDuringOfferGathering(t *testing.T) {
 	liveCaller, liveID, liveAnswers := w.startOffer(t, dp, live)
 	lostSession := waitGathering(t, dp, lostID)
 	waitGathering(t, dp, liveID)
-	lost.Close()
+	holdNext.Store(true)
+	_, heldID, heldAnswers := w.startOffer(t, dp, lost)
+	select {
+	case <-entered:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the held offer did not reach the peer connection constructor")
+	}
+	dp.mu.Lock()
+	heldPending := dp.pendingSessions[heldID] != nil
+	dp.mu.Unlock()
+	if !heldPending {
+		t.Fatal("the held offer has no reservation")
+	}
+	// Do not close lost: its Done stays open until teardown.
+	t.Cleanup(lost.Close)
 	dp.ChannelLost(lost)
 	requireEndedAnswer(t, lostAnswers, ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION)
+	if reason := lostSession.endedBy(); reason != ownsandv1.SessionEndReason_SESSION_END_REASON_AGENT_CHANNEL_LOST {
+		t.Fatalf("end reason %v, want AGENT_CHANNEL_LOST", reason)
+	}
+	select {
+	case <-lost.Done():
+		t.Fatal("the lost channel's Done closed before teardown")
+	default:
+	}
 	waitFor(t, "lost offer cleanup", func() bool {
 		dp.mu.Lock()
 		defer dp.mu.Unlock()
@@ -785,9 +835,23 @@ func TestChannelLostDuringOfferGathering(t *testing.T) {
 	if !liveKept {
 		t.Fatal("the live session was removed")
 	}
-	if st := lostSession.pc.ConnectionState(); st != webrtc.PeerConnectionStateClosed {
-		t.Fatalf("peer connection state %v", st)
+	waitFor(t, "lost peer connection close", func() bool { return lostSession.pc.ConnectionState() == webrtc.PeerConnectionStateClosed })
+	// Release the held offer after the loss: its reservation carries the end
+	// reason that ChannelLost set, so it must not become a session.
+	releaseHeld()
+	requireEndedAnswer(t, heldAnswers, ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION)
+	waitFor(t, "held offer cleanup", func() bool {
+		dp.mu.Lock()
+		defer dp.mu.Unlock()
+		return dp.pendingSessions[heldID] == nil && dp.sessions[heldID] == nil
+	})
+	heldMu.Lock()
+	hpc := heldPC
+	heldMu.Unlock()
+	if hpc == nil {
+		t.Fatal("the held offer did not construct a peer connection")
 	}
+	waitFor(t, "held peer connection close", func() bool { return hpc.ConnectionState() == webrtc.PeerConnectionStateClosed })
 	select {
 	case a := <-liveAnswers:
 		liveCaller.accept(a)

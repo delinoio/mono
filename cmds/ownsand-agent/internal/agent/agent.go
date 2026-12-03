@@ -107,6 +107,8 @@ type Agent struct {
 	// beforeSnapshotPublishHook, when set by a test, runs in importSnapshot
 	// after the content was written and before the ready entry is published.
 	beforeSnapshotPublishHook func()
+	// channelAttempt, when set by a test, replaces runChannel in channelLoop.
+	channelAttempt func(context.Context) (time.Duration, error)
 }
 
 // New builds the agent and reconciles its local state.
@@ -283,8 +285,23 @@ func (a *Agent) shutdown() {
 // attempts.
 func (a *Agent) channelLoop(ctx context.Context) {
 	b := backoff.Backoff{Min: a.opts.BackoffMin, Max: a.opts.BackoffMax}
+	attempt := a.channelAttempt
+	if attempt == nil {
+		attempt = a.runChannel
+	}
 	for {
-		uptime, err := a.runChannel(ctx)
+		// Check before every attempt: backoff.Sleep picks randomly between a
+		// ready timer and a canceled context, so it can return nil after
+		// cancellation, and an attempt starts with a state read that
+		// shutdown would then wait for.
+		select {
+		case <-a.removal:
+			return
+		case <-ctx.Done():
+			return
+		default:
+		}
+		uptime, err := attempt(ctx)
 		select {
 		case <-a.removal:
 			return

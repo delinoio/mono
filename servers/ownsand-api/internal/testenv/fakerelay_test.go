@@ -109,6 +109,10 @@ func (b *recordingTB) Fatal(args ...any) {
 	runtime.Goexit()
 }
 
+func (b *recordingTB) Fatalf(format string, args ...any) {
+	b.Fatal(fmt.Sprintf(format, args...))
+}
+
 func (b *recordingTB) failures() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
