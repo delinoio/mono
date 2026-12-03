@@ -1549,21 +1549,39 @@ describe("mock createSandbox base image placement", () => {
   });
 
   test("automatic placement prefers a compatible online device to an offline one", async () => {
+    // Both devices run Linux/AMD64 and advertise every guest, so only the
+    // availability differs. The offline device comes first in fixture order,
+    // so a policy that ignores availability would pick it.
     const platform = { hostOs: HostOs.LINUX, arch: Arch.AMD64 };
-    const client = createClient(
-      SandboxService,
-      createMockTransport({
-        deviceCapabilities: {
-          ...allGuests,
-          [MOCK_IDS.buildBox]: allGuests[MOCK_IDS.studioMac],
-        },
-      }),
-    );
+    const transport = createMockTransport({
+      deviceCapabilities: {
+        ...allGuests,
+        [MOCK_IDS.buildBox]: allGuests[MOCK_IDS.studioMac],
+      },
+      devicePlacement: {
+        [MOCK_IDS.buildBox]: { ...platform, state: DeviceState.OFFLINE },
+        [MOCK_IDS.studioMac]: { ...platform, state: DeviceState.ONLINE },
+      },
+    });
+    const devices = createClient(DeviceService, transport);
+    const client = createClient(SandboxService, transport);
     const { sandbox } = await client.createSandbox({
       ...request(BaseImage.WINDOWS),
       placement: platform,
     });
-    expect(sandbox?.deviceId).toBe(MOCK_IDS.buildBox);
+    expect(sandbox?.deviceId).toBe(MOCK_IDS.studioMac);
+
+    // Only the compatible offline device remains: retryable, not permanent.
+    await devices.removeDevice({
+      organizationId,
+      deviceId: MOCK_IDS.studioMac,
+    });
+    await expect(
+      client.createSandbox({
+        ...request(BaseImage.WINDOWS),
+        placement: platform,
+      }),
+    ).rejects.toMatchObject({ code: Code.Unavailable });
   });
 
   test("removal turns an offline-only rejection into a permanent rejection", async () => {
