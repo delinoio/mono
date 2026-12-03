@@ -54,18 +54,26 @@ type FakeRelay struct {
 // credential. Options apply to the relay client.
 func (a *FakeAgent) ConnectRelay(onRequest func(s *RelayStream, f *ownsandv1.DataFrame), opts ...connect.ClientOption) *FakeRelay {
 	a.T.Helper()
-	return a.connectRelay(8<<20, onRequest, opts...)
+	return a.connectRelay(a.T, 8<<20, onRequest, opts...)
+}
+
+// ConnectRelayT is ConnectRelay that registers the relay cleanup on t, which a
+// subtest passes as its own handle. Read frames with WaitFrameT on the same
+// handle.
+func (a *FakeAgent) ConnectRelayT(t testing.TB, onRequest func(s *RelayStream, f *ownsandv1.DataFrame), opts ...connect.ClientOption) *FakeRelay {
+	t.Helper()
+	return a.connectRelay(t, 8<<20, onRequest, opts...)
 }
 
 // ConnectRelayWithWindow sets the initial credit that the fake agent grants
 // per stream. With zero credit, the test controls when to send window updates.
 func (a *FakeAgent) ConnectRelayWithWindow(window int64, onRequest func(s *RelayStream, f *ownsandv1.DataFrame)) *FakeRelay {
 	a.T.Helper()
-	return a.connectRelay(window, onRequest)
+	return a.connectRelay(a.T, window, onRequest)
 }
 
-func (a *FakeAgent) connectRelay(window int64, onRequest func(s *RelayStream, f *ownsandv1.DataFrame), opts ...connect.ClientOption) *FakeRelay {
-	a.T.Helper()
+func (a *FakeAgent) connectRelay(t testing.TB, window int64, onRequest func(s *RelayStream, f *ownsandv1.DataFrame), opts ...connect.ClientOption) *FakeRelay {
+	t.Helper()
 	cred := a.Env.SessionCredential(a.Device)
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &FakeRelay{agent: a, cancel: cancel, window: window, OnRequest: onRequest, changed: make(chan struct{}), closed: make(chan struct{}),
@@ -74,7 +82,7 @@ func (a *FakeAgent) connectRelay(window int64, onRequest func(s *RelayStream, f 
 	r.stream = ownsandv1connect.NewRelayAgentServiceClient(a.Env.Server.Client(), a.Env.Server.URL, opts...).Connect(ctx)
 	r.SendFrame(datapath.MustNewFrame(0, "", &ownsandv1.RelayKeepalive{}))
 	go r.read(r.stream.Receive)
-	a.T.Cleanup(r.Close)
+	t.Cleanup(r.Close)
 	return r
 }
 
@@ -95,15 +103,11 @@ func (r *FakeRelay) SendFrame(f *ownsandv1.DataFrame) {
 // Close closes the connection.
 func (r *FakeRelay) Close() {
 	r.ResumeReads()
-	r.cancel()
-	r.sendMu.Lock()
-	_ = r.stream.CloseRequest()
-	r.sendMu.Unlock()
-	_ = r.stream.CloseResponse()
-	select {
-	case <-r.closed:
-	case <-time.After(5 * time.Second):
-	}
+	closeStreamOrdered(r.agent.T, "the fake relay connection", r.cancel, func() {
+		r.sendMu.Lock()
+		_ = r.stream.CloseRequest()
+		r.sendMu.Unlock()
+	}, r.closed, func() { _ = r.stream.CloseResponse() })
 }
 
 // Closed is closed when the connection ends.

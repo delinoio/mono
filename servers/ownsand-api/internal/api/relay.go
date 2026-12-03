@@ -511,11 +511,23 @@ func (p *DataPlane) sendRequest(ctx context.Context, c *relayCall, f *ownsandv1.
 		if errors.Is(err, relay.ErrStreamClosed) {
 			// The stream ended (the agent ended it, or the RPC closed it)
 			// before the request frame was queued; this is not a deadline.
-			return errUnavailable("the relay stream closed")
+			return connect.NewError(connect.CodeUnavailable, errRelayStreamClosed)
 		}
 		return connect.NewError(connect.CodeDeadlineExceeded, errors.New("the request was not forwarded within the request deadline"))
 	}
 	return nil
+}
+
+// errRelayStreamClosed is the cause of the unavailable status that sendRequest
+// returns when the stream closed before the request was forwarded.
+var errRelayStreamClosed = errors.New("the relay stream closed")
+
+// uploadStreamClosed reports whether err is the stream-closed result of
+// sendRequest. serveStream then reads the stream's own failure with Next (the
+// queue limit or an unknown frame kind) instead of the generic status, so those
+// failures keep their mapping.
+func uploadStreamClosed(err error) bool {
+	return errors.Is(err, errRelayStreamClosed)
 }
 
 // endFromAgent maps an agent session-end or error frame to the RPC error.
@@ -575,9 +587,10 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 		if uploadDone != nil {
 			select {
 			case err := <-uploadDone:
-				if err != nil {
+				if err != nil && !uploadStreamClosed(err) {
 					return c.responseError(ctx, err)
 				}
+				// A closed stream: Next reports the reason below.
 				uploadDone = nil
 			default:
 			}
@@ -638,6 +651,13 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 				// Publish acceptance only after forwarding succeeded.
 				if uploadDone != nil {
 					if err := <-uploadDone; err != nil {
+						if uploadStreamClosed(err) {
+							// The stream closed before forwarding was
+							// confirmed, so acceptance is not published. Next
+							// reports the reason, as unavailable.
+							uploadDone = nil
+							continue
+						}
 						return c.responseError(ctx, err)
 					}
 					uploadDone = nil

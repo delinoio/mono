@@ -138,9 +138,22 @@ func NewWithOptions(opts Options) (*Runtime, error) {
 }
 
 func findGuestBinary() string {
-	if exe, err := os.Executable(); err == nil {
+	exe, err := os.Executable()
+	if err != nil {
+		exe = ""
+	}
+	return findGuestBinaryFrom(exe)
+}
+
+// findGuestBinaryFrom looks for the guest helper next to exe and then on PATH.
+// The sibling wins only when it is a regular file with an execute bit, so a
+// non-executable sibling does not hide a usable helper on PATH.
+// exec.LookPath applies the same execute-bit rule to PATH candidates. An empty
+// exe skips the sibling lookup.
+func findGuestBinaryFrom(exe string) string {
+	if exe != "" {
 		candidate := filepath.Join(filepath.Dir(exe), "ownsand-guest")
-		if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
+		if st, err := os.Stat(candidate); err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o111 != 0 {
 			return candidate
 		}
 	}
