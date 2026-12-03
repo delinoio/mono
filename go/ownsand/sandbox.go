@@ -122,6 +122,11 @@ func (c *Client) CreateSandbox(ctx context.Context, p CreateSandboxParams) (*San
 		if rec.inRecovery() {
 			left := rec.remaining()
 			if left <= 0 {
+				// The caller's context has precedence over the end of the
+				// window.
+				if cerr := ctx.Err(); cerr != nil {
+					return nil, cerr
+				}
 				return nil, rec.err()
 			}
 			attemptCtx, cancel = context.WithCancelCause(ctx)

@@ -786,6 +786,10 @@ func (op *writeOp) send(ctx context.Context, req *ownsandv1.WriteFileRequest) (*
 		if berr := rec.backoff(ctx, t, delay); berr != nil {
 			return nil, op.dpErr(berr)
 		}
+		// The caller's context has precedence over the end of the window.
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, cerr
+		}
 		if rec.expired() {
 			return nil, op.dpErr(rec.err())
 		}
