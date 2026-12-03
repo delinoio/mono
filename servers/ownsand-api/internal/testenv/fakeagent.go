@@ -370,16 +370,29 @@ func (a *FakeAgent) publishChannel(next agentStream) {
 func (a *FakeAgent) Close() {
 	ch := a.channel()
 	if ch.cancel != nil {
-		ch.cancel()
-		a.sendMu.Lock()
-		_ = ch.stream.CloseRequest()
-		a.sendMu.Unlock()
-		_ = ch.stream.CloseResponse()
-		select {
-		case <-ch.closed:
-		case <-time.After(5 * time.Second):
-			a.T.Errorf("the fake agent channel did not close")
-		}
+		closeStreamOrdered(a.T, "the fake agent channel", ch.cancel, func() {
+			a.sendMu.Lock()
+			_ = ch.stream.CloseRequest()
+			a.sendMu.Unlock()
+		}, ch.closed, func() { _ = ch.stream.CloseResponse() })
+	}
+}
+
+// closeStreamOrdered ends a client stream of a fake. Connect requires that
+// operations on the response side of a stream do not run concurrently, and
+// the reader goroutine is still inside Receive until the cancellation reaches
+// it. So it cancels, closes the request side, waits (bounded) until the
+// reader ended, and only then calls closeResponse. When the reader does not
+// end in time, it reports the failure and skips closeResponse, so no
+// response operation runs concurrently with the reader.
+func closeStreamOrdered(t testing.TB, what string, cancel context.CancelFunc, closeRequest func(), readerDone <-chan struct{}, closeResponse func()) {
+	cancel()
+	closeRequest()
+	select {
+	case <-readerDone:
+		closeResponse()
+	case <-time.After(5 * time.Second):
+		t.Errorf("%s did not close", what)
 	}
 }
 
