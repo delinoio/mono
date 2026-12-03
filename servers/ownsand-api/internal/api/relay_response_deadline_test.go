@@ -130,7 +130,18 @@ func TestRelayResponseWriteDeadline(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The agent accepts the sibling request and keeps it open. The relay
+			// ends it at rotation, which falls after the stalled response
+			// expires because the sibling starts shortly before that expiry.
+			other := newExec(org.ID, sandboxID)
 			peer.SetOnRequest(func(s *testenv.RelayStream, f *ownsandv1.DataFrame) {
+				if f.GetExecRequest().GetExecId() == other.GetExecId() {
+					s.Send(&ownsandv1.RequestAccepted{})
+					s.Send(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Started{
+						Started: &ownsandv1.ExecStarted{ExecId: other.GetExecId()},
+					}})
+					return
+				}
 				if tc.terminal || f.GetExecRequest().GetExecId() != req.GetExecId() {
 					serveExec(s, f)
 					return
@@ -226,24 +237,39 @@ func TestRelayResponseWriteDeadline(t *testing.T) {
 				}
 			}
 
-			if tc.wantReset && tc.stall != stallRelayFlush {
-				other := newExec(org.ID, sandboxID)
+			type siblingResult struct {
+				acceptanceResult
+				finished time.Time
+			}
+			var sibling chan siblingResult
+			var siblingConn chan net.Conn
+			const siblingLead = 200 * time.Millisecond
+			if tc.wantReset {
 				otherGrant, err := authorizeExec(t, org.OwnerClient, other)
 				if err != nil {
 					t.Fatal(err)
 				}
-				otherConn := make(chan net.Conn, 1)
+				// Start the sibling so that it is open on the shared connection
+				// when the stalled response expires.
+				time.Sleep(time.Until(deadline.Add(-siblingLead)))
+				siblingConn = make(chan net.Conn, 1)
 				otherCtx := httptrace.WithClientTrace(budget, &httptrace.ClientTrace{
-					GotConn: func(info httptrace.GotConnInfo) { otherConn <- info.Conn },
+					GotConn: func(info httptrace.GotConnInfo) { siblingConn <- info.Conn },
 				})
-				events, err := run(otherCtx, other, otherGrant.GetGrantId())
+				sibling = make(chan siblingResult, 1)
+				go func() {
+					events, err := run(otherCtx, other, otherGrant.GetGrantId())
+					sibling <- siblingResult{acceptanceResult{events: events, err: err}, time.Now()}
+				}()
+				peer.WaitFrame("sibling stream open", func(f *ownsandv1.DataFrame) bool {
+					return f.GetRelayStreamOpen().GetGrantId() == otherGrant.GetGrantId()
+				})
 				select {
 				case <-returned:
-					t.Fatal("first response ended before the second response completed")
+					t.Fatal("stalled response ended before the sibling request was in flight")
+				case r := <-sibling:
+					t.Fatalf("sibling finished before the stalled response expired: %d events, error %v", len(r.events), r.err)
 				default:
-				}
-				if err != nil || len(events) == 0 || events[len(events)-1].GetExited() == nil || <-otherConn != <-gotConn {
-					t.Fatalf("second response did not finish on the same connection: %d events, error %v", len(events), err)
 				}
 			}
 
@@ -301,6 +327,22 @@ func TestRelayResponseWriteDeadline(t *testing.T) {
 				last := result.events[len(result.events)-1]
 				if tc.terminal && last.GetExited() == nil || !tc.terminal && (last.GetKeepalive() == nil || elapsed < rotation || elapsed >= hard) {
 					t.Fatalf("writable response ended after %v with event %T", elapsed, last.GetEvent())
+				}
+			}
+			if tc.wantReset {
+				// Only the stalled stream is reset. The sibling that was open on
+				// the same connection at expiry must still finish on it.
+				select {
+				case r := <-sibling:
+					if r.err != nil || !hasAccepted(r.events) || !r.finished.After(deadline) {
+						t.Fatalf("sibling did not finish after the stalled response expired: accepted=%v, error %v, finished %v after the deadline",
+							hasAccepted(r.events), r.err, r.finished.Sub(deadline))
+					}
+				case <-budget.Done():
+					t.Fatal("sibling did not finish after the stalled response expired")
+				}
+				if <-siblingConn != <-gotConn {
+					t.Fatal("sibling did not finish on the stalled response's connection")
 				}
 			}
 			waitForClose()
