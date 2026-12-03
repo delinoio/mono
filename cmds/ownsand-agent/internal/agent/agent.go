@@ -98,6 +98,8 @@ type Agent struct {
 	// the device removal (see stopStatusWriter). It is acquired before mu.
 	statusMu      sync.Mutex
 	statusStopped bool
+	// statusInterval overrides statusRenewInterval; tests set it.
+	statusInterval time.Duration
 	// statusWriteHook, when set by a test, runs inside writeStatus after
 	// statusMu is taken and before the file is written.
 	statusWriteHook func()

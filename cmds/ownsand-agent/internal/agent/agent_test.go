@@ -330,8 +330,11 @@ func TestRemovalFencesInFlightStatusWrite(t *testing.T) {
 	cp.MarkRemoved(id.DeviceID)
 	entered := make(chan struct{})
 	release := make(chan struct{})
+	// The removal also writes the status after its local wipe, so only the
+	// first write signals and waits; later writes pass the hook.
+	signalEntered := sync.OnceFunc(func() { close(entered) })
 	a.statusWriteHook = func() {
-		close(entered)
+		signalEntered()
 		<-release
 	}
 	written := make(chan struct{})
