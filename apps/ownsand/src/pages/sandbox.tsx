@@ -156,7 +156,14 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
   }, [polledState, queryClient]);
 
   if (query.isPending) return <Loading label={t("sandbox.loading")} />;
-  if (query.data === undefined || showsFullError(query))
+  const showError = query.data === undefined || showsFullError(query);
+  // Full error recovery never preserves an open dialog: clear it during render
+  // so a successful Retry does not reopen the Delete confirmation. A transient
+  // refresh error with cached data is not a full error and keeps it.
+  if (showError && confirmDelete) {
+    setConfirmDelete(false);
+  }
+  if (showError)
     return (
       <ErrorNotice error={query.error} onRetry={() => void query.refetch()} />
     );
