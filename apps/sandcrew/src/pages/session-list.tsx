@@ -12,6 +12,10 @@ import {
 } from "@delino/sandcrew-protos/v1/session_pb";
 import {
   type InfiniteData,
+  type Query,
+  type QueryCache,
+  type QueryClient,
+  type QueryKey,
   useInfiniteQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -168,6 +172,64 @@ function createSessionListOptions(
 }
 
 /**
+ * Invalidates the cached session lists that match `queryKey`. A list that is
+ * loading a further page ("Show more") is not cancelled: the default
+ * invalidation would cancel that fetch and refetch only the cached pages, so
+ * the user's click would append nothing. Such a list is invalidated without
+ * cancelling and again once its continuation settles, which reloads it then.
+ */
+async function reconcileSessionLists(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  predicate: (query: Query) => boolean = () => true,
+): Promise<void> {
+  const cache = queryClient.getQueryCache();
+  const continuing = cache
+    .findAll({ queryKey, predicate })
+    .filter(
+      (query) =>
+        query.state.fetchStatus === "fetching" &&
+        query.state.fetchMeta?.fetchMore !== undefined,
+    );
+  const rest = (query: Query) =>
+    predicate(query) && !continuing.includes(query);
+  const pending = [
+    queryClient.invalidateQueries({ queryKey, predicate: rest }),
+  ];
+  for (const query of continuing) {
+    pending.push(
+      queryClient.invalidateQueries(
+        { queryKey, predicate: (other) => other === query },
+        { cancelRefetch: false },
+      ),
+      settled(cache, query).then(() =>
+        // A failed continuation keeps its error and retry for the user.
+        query.state.status === "error"
+          ? undefined
+          : queryClient.invalidateQueries({
+              queryKey,
+              predicate: (other) => other === query,
+            }),
+      ),
+    );
+  }
+  await Promise.all(pending);
+}
+
+/** Resolves once `query` is no longer fetching. */
+function settled(cache: QueryCache, query: Query): Promise<void> {
+  return new Promise((resolve) => {
+    if (query.state.fetchStatus === "idle") return resolve();
+    const unsubscribe = cache.subscribe((event) => {
+      if (event.query === query && query.state.fetchStatus === "idle") {
+        unsubscribe();
+        resolve();
+      }
+    });
+  });
+}
+
+/**
  * Keeps the cached session lists of an organization current with
  * WatchSessions while the page is visible. A new session reloads the list.
  * WatchSessions has no replay cursor, so each stream reloads the list once
@@ -222,14 +284,15 @@ function useWatchSessions(
               exact: true,
             });
           }
-          void queryClient.invalidateQueries({
+          void reconcileSessionLists(
+            queryClient,
             queryKey,
             // A failed load keeps its error and retry until the user acts.
-            predicate: (query) =>
+            (query) =>
               query.state.data !== undefined ||
               (query === activeQuery &&
                 (query.state.status === "pending" || restartInitialLoad)),
-          });
+          );
         }
         const event = response.event;
         if (event.case !== "session" && event.case !== "sessionDeleted") {
@@ -258,7 +321,7 @@ function useWatchSessions(
           (filter === SessionFilter.All || next.ownerUserId === userId) &&
           activeData !== undefined
         ) {
-          void queryClient.invalidateQueries({ queryKey });
+          void reconcileSessionLists(queryClient, queryKey);
         }
       }
     },
