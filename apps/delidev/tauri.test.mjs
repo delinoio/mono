@@ -75,22 +75,38 @@ function fixture(t, platform = process.platform) {
   writeFileSync(join(npmCli, "package.json"), '{"main":"index.js"}');
   writeFileSync(
     join(npmCli, "index.js"),
-    `const { mkdirSync, writeFileSync } = require("node:fs");
+    `const { existsSync, mkdirSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 exports.run = (args) => {
-  // The pinned CLI's mobile init writes the Tauri template artwork.
+  // The pinned CLI's mobile init writes the Tauri template artwork into a new
+  // host project and leaves an existing one alone.
   const [platform, subcommand] = args;
   if (subcommand === "init" && !args.includes("--help")) {
     const gen = join("src-tauri", "gen");
+    const host = join(gen, platform === "ios" ? "apple" : "android");
     const icons =
       platform === "ios"
-        ? join(gen, "apple", "Assets.xcassets", "AppIcon.appiconset")
-        : join(gen, "android", "app", "src", "main", "res", "mipmap-hdpi");
-    mkdirSync(icons, { recursive: true });
-    writeFileSync(
-      join(icons, platform === "ios" ? "AppIcon-512@2x.png" : "ic_launcher.png"),
-      "template",
-    );
+        ? join(host, "Assets.xcassets", "AppIcon.appiconset")
+        : join(host, "app", "src", "main", "res", "mipmap-hdpi");
+    if (!existsSync(host)) {
+      mkdirSync(icons, { recursive: true });
+      writeFileSync(
+        join(icons, platform === "ios" ? "AppIcon-512@2x.png" : "ic_launcher.png"),
+        "template",
+      );
+      if (platform === "ios") {
+        writeFileSync(
+          join(icons, "Contents.json"),
+          process.env.DELIDEV_TEST_CATALOG ??
+            JSON.stringify({
+              images: [
+                { filename: "AppIcon-60x60@3x.png" },
+                { filename: "AppIcon-512@2x.png" },
+              ],
+            }),
+        );
+      }
+    }
   }
   console.log(JSON.stringify({ cli: "stock", args }));
 };`,
@@ -1554,6 +1570,83 @@ test("applies the DeliDev icons and an opaque marketing icon after iOS init", (t
   assert.equal(
     hasAlphaChannel(readFileSync(join(icons, "ios", "AppIcon-512@2x.png"))),
     true,
+  );
+});
+
+test("keeps the icons of an existing mobile host unless a refresh is requested", (t) => {
+  const { invoke, root, res, appiconset } = mobileIconFixture(t);
+  const customize = (directory, file) => {
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, file), "custom");
+  };
+  customize(join(res, "mipmap-hdpi"), "ic_launcher.png");
+  customize(appiconset, "AppIcon-60x60@3x.png");
+
+  for (const platform of ["android", "ios"]) {
+    const result = invoke([platform, "init"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /Kept the icons of the existing/);
+  }
+  assert.equal(
+    readFileSync(join(res, "mipmap-hdpi", "ic_launcher.png"), "utf8"),
+    "custom",
+  );
+  assert.equal(
+    readFileSync(join(appiconset, "AppIcon-60x60@3x.png"), "utf8"),
+    "custom",
+  );
+  assert.equal(existsSync(join(res, "values")), false);
+
+  const refreshed = invoke(["android", "init"], {
+    DELIDEV_REFRESH_LAUNCHER_ICONS: "1",
+  });
+  assert.equal(refreshed.status, 0, refreshed.stderr);
+  assert.equal(
+    readFileSync(join(res, "mipmap-hdpi", "ic_launcher.png"), "utf8"),
+    "launcher",
+  );
+  // The refresh covers only the platform that init ran for.
+  assert.equal(
+    readFileSync(join(appiconset, "AppIcon-60x60@3x.png"), "utf8"),
+    "custom",
+  );
+  assert.equal(existsSync(join(root, "src-tauri", "gen", "android")), true);
+});
+
+test("initializes only the requested platform's host", (t) => {
+  const { invoke, root, appiconset, res } = mobileIconFixture(t);
+  const result = invoke(["android", "init"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(res), true);
+  assert.equal(existsSync(join(root, "src-tauri", "gen", "apple")), false);
+  assert.equal(existsSync(appiconset), false);
+
+  // A later iOS init on a fresh iOS host still installs its icons, while the
+  // existing Android host keeps what it has.
+  writeFileSync(join(res, "mipmap-hdpi", "ic_launcher.png"), "custom");
+  const ios = invoke(["ios", "init"]);
+  assert.equal(ios.status, 0, ios.stderr);
+  assert.equal(
+    readFileSync(join(appiconset, "AppIcon-60x60@3x.png"), "utf8"),
+    "ios launcher",
+  );
+  assert.equal(
+    readFileSync(join(res, "mipmap-hdpi", "ic_launcher.png"), "utf8"),
+    "custom",
+  );
+});
+
+test("fails iOS init when the generated catalog names an icon that is not tracked", (t) => {
+  const { invoke } = mobileIconFixture(t);
+  const result = invoke(["ios", "init"], {
+    DELIDEV_TEST_CATALOG: JSON.stringify({
+      images: [{ filename: "AppIcon-1024.png" }, { idiom: "universal" }],
+    }),
+  });
+  assert.equal(result.status, 1);
+  assert.match(
+    result.stderr,
+    /still lacks the launcher icons AppIcon-1024\.png/,
   );
 });
 
