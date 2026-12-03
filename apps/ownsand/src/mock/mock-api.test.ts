@@ -2139,9 +2139,10 @@ describe("mock createSandbox restore restrictions", () => {
 
     await snapshots.exportSnapshot({ organizationId, snapshotId });
     for (const source of sources) {
-      const restore = await sandboxes.createSandbox(
-        request(source, MOCK_IDS.buildBox),
-      );
+      // Automatic placement picks the first compatible online device in
+      // fixture order, so the exported snapshot now lands on buildBox, which
+      // precedes the holder.
+      const restore = await sandboxes.createSandbox(request(source));
       expect(restore.sandbox?.deviceId).toBe(MOCK_IDS.buildBox);
     }
   });
