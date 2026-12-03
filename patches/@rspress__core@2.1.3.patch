@@ -1,3 +1,33 @@
+diff --git a/dist/runtime/utils.js b/dist/runtime/utils.js
+index b8a12b56a6532627ba60f5afdb2246ed0e894c26..dc1e8a0115895701101f5732ff2215bf7eaaac63 100644
+--- a/dist/runtime/utils.js
++++ b/dist/runtime/utils.js
+@@ -12,12 +12,23 @@ function utils_removeBase(url) {
+ function isEqualPath(a, b) {
+     return utils_removeBase(normalizeHref(removeHash(a), true)) === utils_removeBase(normalizeHref(removeHash(b), true));
+ }
++// Rspress 2.1.3 decodes the whole link, query and hash included, before it
++// splits them off. An encoded `?`, `#` or `%` in a query value then changes
++// the URL, and a literal `%` throws a URIError. Normalize only the pathname of
++// an absolute internal link and keep the raw query and hash as they are.
++// Remove this patch when upstream keeps the query and hash out of the decode.
++function normalizeHrefKeepingSuffix(link, cleanUrls) {
++    if (!link || !link.startsWith('/')) return normalizeHref(link, cleanUrls);
++    const suffixStart = link.search(/[?#]/);
++    if (-1 === suffixStart) return normalizeHref(link, cleanUrls);
++    return normalizeHref(link.slice(0, suffixStart), cleanUrls) + link.slice(suffixStart);
++}
+ function normalizeHrefInRuntime(link) {
+     const cleanUrls = Boolean(siteData?.route?.cleanUrls);
+-    return normalizeHref(link, cleanUrls);
++    return normalizeHrefKeepingSuffix(link, cleanUrls);
+ }
+ function cleanUrlByConfig(link) {
+-    if (siteData?.route?.cleanUrls) return normalizeHref(link, true);
++    if (siteData?.route?.cleanUrls) return normalizeHrefKeepingSuffix(link, true);
+     return link;
+ }
+ function normalizeImagePath(imagePath) {
 diff --git a/dist/theme/components/Llms/LlmsHint.js b/dist/theme/components/Llms/LlmsHint.js
 index 8f7efac5a..915a3895b 100644
 --- a/dist/theme/components/Llms/LlmsHint.js
@@ -146,6 +176,46 @@ index 09f84667b..ba34dc093 100644
  }
  function NavVersions() {
      const { activeValue, items } = useVersionsMenu();
+diff --git a/dist/theme/components/Nav/hooks.js b/dist/theme/components/Nav/hooks.js
+index 056af6c932f569759c2fcf98fdada125dc71b80d..32c03e067df86e85a37f67fb9b5a0399435d6694 100644
+--- a/dist/theme/components/Nav/hooks.js
++++ b/dist/theme/components/Nav/hooks.js
+@@ -1,8 +1,17 @@
+ import { addLeadingSlash, normalizeHrefInRuntime, removeBase, useLocation, usePage, useSite, useVersion } from "@rspress/core/runtime";
++// Rspress 2.1.3 passes `pathname + search` through `normalizeHrefInRuntime`,
++// which decodes the whole string before it splits off the query. An encoded
++// `?`, `#` or `%` in a query value then changes the URL, and a literal `%`
++// throws a URIError. Rewrite only the pathname and append the raw query
++// afterwards. Remove this patch when upstream keeps the query out of the decode.
+ function replaceLang(rawUrl, lang, version, cleanUrls, isPageNotFound) {
+     let url = removeBase(rawUrl);
+     if (!url || isPageNotFound) url = '/';
+-    url = normalizeHrefInRuntime(url);
++    try {
++        url = normalizeHrefInRuntime(url);
++    } catch (error) {
++        // A pathname with a malformed percent sequence cannot be decoded; keep it as typed.
++    }
+     let versionPart = '';
+     let langPart = '';
+     const parts = url.split('/').filter(Boolean);
+@@ -35,14 +44,14 @@ function useLangsMenu() {
+             const isCurrentLang = item.lang === currentLang;
+             return {
+                 text: item?.label,
+-                link: isCurrentLang ? '' : replaceLang(pathname + search, {
++                link: isCurrentLang ? '' : replaceLang(pathname, {
+                     current: currentLang,
+                     target: item.lang,
+                     default: defaultLang
+                 }, {
+                     current: currentVersion,
+                     default: defaultVersion
+-                }, cleanUrls, '404' === pageType),
++                }, cleanUrls, '404' === pageType) + ('404' === pageType ? '' : search),
+                 lang: item.lang,
+                 rel: 'alternate'
+             };
 diff --git a/dist/theme/components/NavHamburger/useNavScreen.js b/dist/theme/components/NavHamburger/useNavScreen.js
 index 142fecc62..5ab6ebdd5 100644
 --- a/dist/theme/components/NavHamburger/useNavScreen.js

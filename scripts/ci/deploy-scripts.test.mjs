@@ -4127,6 +4127,9 @@ const sandrunArgs = ["sandrun-api", ...httpArgs.slice(1)];
 //   STUB_STATUS   `docker inspect` container status (default running).
 //   STUB_HEALTHY  `curl` completes a request when 1 (default 1); otherwise it
 //                 fails with a transport error and no status.
+//   STUB_UNHEALTHY_AFTER_ADAPT  1 makes `curl` fail once `caddy adapt` has run,
+//                 so the readiness check under the proxy lock passes and the
+//                 final check before the route load fails.
 //   STUB_HTTP_CODE  HTTP status that a completed `curl` request prints (default 200).
 //   STUB_PS_EXIT exit code of `docker ps` (default 0).
 //   STUB_RELOAD   0 applies the candidate, 1 rejects it, lost-applied applies
@@ -4490,6 +4493,7 @@ case "$1" in
       esac
     elif [[ "$3" == caddy && "$4" == adapt ]]; then
       [[ "\${STUB_CADDY_ADAPT_FAIL:-0}" == 0 ]] || exit 1
+      touch "$STUB_DIR/adapted"
       shopt -s nullglob
       # One line per site: its comma-separated host names, its upstream and
       # "h2c" when the site enables "versions h2c" ("http" otherwise).
@@ -4590,7 +4594,7 @@ esac`,
   shellStub(
     bin,
     "curl",
-    '[[ "${STUB_HEALTHY:-1}" == 1 ]] || exit 7; printf "%s" "${STUB_HTTP_CODE:-200}"',
+    '[[ "${STUB_HEALTHY:-1}" == 1 ]] || exit 7; [[ "${STUB_UNHEALTHY_AFTER_ADAPT:-0}" == 0 || ! -e "$STUB_DIR/adapted" ]] || exit 7; printf "%s" "${STUB_HTTP_CODE:-200}"',
   );
   // Advances the fixture clock by the given number of centiseconds. It needs
   // the `clock` option of `runVps`.
@@ -4715,6 +4719,9 @@ test(
       "curl --disable",
       "docker exec",
       "docker exec",
+      "docker inspect",
+      "docker inspect",
+      "curl --disable",
       "docker exec",
       "docker inspect",
       "docker stop",
@@ -5864,6 +5871,9 @@ test(
       "curl --disable",
       "docker exec",
       "docker exec",
+      "docker inspect",
+      "docker inspect",
+      "curl --disable",
       "docker exec",
       "docker inspect",
       "docker stop",
@@ -7055,6 +7065,49 @@ test(
       );
       assert.ok(!result.calls.some((call) => call.startsWith("docker stop")));
     }
+  },
+);
+
+test(
+  "vps deploy sends no load request when the replacement fails the final health check after route preparation",
+  { skip: skipVps },
+  (t) => {
+    const result = runVps(t, undefined, {
+      old: ["old1"],
+      state: `${olderImage}\n`,
+      previous: `${oldestImage}\n`,
+      route: oldApiRoute,
+      env: { STUB_UNHEALTHY_AFTER_ADAPT: "1" },
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(
+      result.stderr,
+      /did not pass the final health check before the route load; no load request was sent for api/,
+    );
+    assert.match(
+      result.stderr,
+      /the route of api was not switched; the previous container keeps serving/,
+    );
+    const calls = result.calls;
+    assert.ok(
+      calls.some((call) => call.includes("caddy adapt")),
+      calls.join("\n"),
+    );
+    assert.ok(!calls.some(isProxyLoad), calls.join("\n"));
+    assert.equal(result.read("caddy/sites/api.caddy"), oldApiRoute);
+    assert.equal(result.read("state/api.current"), `${olderImage}\n`);
+    assert.equal(result.read("state/api.previous"), `${oldestImage}\n`);
+    // The replacement is discarded and the predecessor is neither stopped nor removed.
+    assert.ok(!calls.some((call) => call.startsWith("docker stop old1")));
+    assert.ok(!calls.some((call) => call === "docker rm old1"));
+    assert.ok(
+      calls.some(
+        (call) =>
+          call.startsWith("docker rm --force") ||
+          call.startsWith("docker stop api-"),
+      ),
+      calls.join("\n"),
+    );
   },
 );
 
@@ -11581,16 +11634,26 @@ cat "$response"`,
         const statuses = calls.filter((call) => call.includes(".State.Status"));
         const addresses = calls.filter((call) => call.includes(".IPAddress"));
         const probes = calls.filter((call) => call.startsWith("curl "));
-        assert.equal(statuses.length, 2);
-        assert.equal(addresses.length, blockStatus ? 1 : 2);
-        assert.equal(probes.length, blockStatus ? 1 : 2);
+        // The healthy case adds the final check before the route load.
+        const final = code === "204" ? 1 : 0;
+        assert.equal(statuses.length, 2 + final);
+        assert.equal(addresses.length, (blockStatus ? 1 : 2) + final);
+        assert.equal(probes.length, (blockStatus ? 1 : 2) + final);
         const routePath = "caddy/sites/api.caddy";
         if (code === "204") {
           assert.equal(result.status, 0, result.stderr);
-          assert.ok(
-            calls.findIndex((call) => call.startsWith("docker exec ")) >
-              calls.lastIndexOf(probes[1]),
+          // Probe calls are identical strings, so locate the second probe
+          // (the check under the proxy lock) by position. Route preparation
+          // follows it and the final probe sits right before the load.
+          const curlIndexes = calls.flatMap((call, index) =>
+            call.startsWith("curl ") ? [index] : [],
           );
+          const firstExec = calls.findIndex((call) =>
+            call.startsWith("docker exec "),
+          );
+          assert.ok(firstExec > curlIndexes[1]);
+          assert.ok(curlIndexes[2] > firstExec);
+          assert.ok(curlIndexes[2] < calls.findIndex(isProxyLoad));
           assert.notEqual(setup.read(routePath), route);
           assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
           assert.equal(setup.read("state/api.previous"), state);

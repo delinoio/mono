@@ -62,16 +62,30 @@ func (f Fixture) NewURL(t testing.TB) string {
 // NewURLAtVersion creates a database and applies migrations through maxVersion.
 func (f Fixture) NewURLAtVersion(t testing.TB, maxVersion int64) string {
 	t.Helper()
-	return f.newURL(t, maxVersion, f.Migrate)
+	return f.newURL(t, maxVersion, f.Migrate, "")
+}
+
+// NumericCollationCreateOptions are the CREATE DATABASE options that give a
+// database an ICU default collation sorting digit runs numerically, so a text
+// ORDER BY diverges from the byte order of a uuid. The options keep the
+// libc locale of template0.
+const NumericCollationCreateOptions = "TEMPLATE template0 LOCALE_PROVIDER icu ICU_LOCALE 'und-u-kn-true'"
+
+// NewURLWithCreateOptions is NewURL for a database created with extra CREATE
+// DATABASE options. The options must be a trusted constant such as
+// NumericCollationCreateOptions, because they are appended to the statement.
+func (f Fixture) NewURLWithCreateOptions(t testing.TB, createOptions string) string {
+	t.Helper()
+	return f.newURL(t, 0, f.Migrate, createOptions)
 }
 
 // NewEmptyURL creates a database without applying migrations.
 func (f Fixture) NewEmptyURL(t testing.TB) string {
 	t.Helper()
-	return f.newURL(t, 0, nil)
+	return f.newURL(t, 0, nil, "")
 }
 
-func (f Fixture) newURL(t testing.TB, maxVersion int64, migrate func(context.Context, string, int64) error) string {
+func (f Fixture) newURL(t testing.TB, maxVersion int64, migrate func(context.Context, string, int64) error, createOptions string) string {
 	t.Helper()
 	if len(f.NamePrefix) > maxPrefixLength || !validNamePrefix.MatchString(f.NamePrefix) {
 		t.Fatal("dbtest: invalid test database name prefix")
@@ -101,7 +115,7 @@ func (f Fixture) newURL(t testing.TB, maxVersion int64, migrate func(context.Con
 	if err != nil {
 		t.Fatalf("connect to test database: %s", redact(err, cfg.ConnConfig.Password, admin))
 	}
-	createErr := createDatabase(name, func(sql string) error {
+	createErr := createDatabaseWithOptions(name, createOptions, func(sql string) error {
 		// Read the response directly. pgx.Conn.Exec can replace a read EOF
 		// with a "conn closed" error that SafeToRetry treats as before-send.
 		return conn.PgConn().Exec(ctx, sql).Close()
@@ -130,7 +144,15 @@ func (f Fixture) newURL(t testing.TB, maxVersion int64, migrate func(context.Con
 }
 
 func createDatabase(name string, exec func(string) error, registerCleanup func()) error {
-	err := exec("CREATE DATABASE " + name)
+	return createDatabaseWithOptions(name, "", exec, registerCleanup)
+}
+
+func createDatabaseWithOptions(name, options string, exec func(string) error, registerCleanup func()) error {
+	statement := "CREATE DATABASE " + name
+	if options != "" {
+		statement += " " + options
+	}
+	err := exec(statement)
 	if pgconn.SafeToRetry(err) {
 		return err
 	}

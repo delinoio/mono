@@ -900,6 +900,48 @@ describe("mock idempotent createSandbox", () => {
   const timestampNs = ({ seconds, nanos }: Timestamp) =>
     seconds * 1_000_000_000n + BigInt(nanos);
 
+  test.each([
+    ["an empty network message", {}],
+    ["an unspecified mode", { mode: NetworkMode.UNSPECIFIED }],
+    ["an unknown mode", { mode: 99 }],
+  ])(
+    "%s is rejected before the key is consumed and a corrected request succeeds once",
+    async (_name, network) => {
+      const transport = createMockTransport();
+      const devices = createClient(DeviceService, transport);
+      const sandboxes = createClient(SandboxService, transport);
+      const listRequest = { organizationId, includeEnded: true };
+      const sandboxesBefore = await sandboxes.listSandboxes(listRequest);
+      const devicesBefore = await devices.listDevices({ organizationId });
+
+      const key = uuidV7();
+      await expect(
+        sandboxes.createSandbox({ ...request(key), network }),
+      ).rejects.toMatchObject({
+        code: Code.InvalidArgument,
+        rawMessage:
+          "invalid network.mode: must be NETWORK_MODE_OUTBOUND or NETWORK_MODE_NONE",
+      });
+      expect(await sandboxes.listSandboxes(listRequest)).toEqual(
+        sandboxesBefore,
+      );
+      expect(await devices.listDevices({ organizationId })).toEqual(
+        devicesBefore,
+      );
+
+      const corrected = {
+        ...request(key),
+        network: { mode: NetworkMode.OUTBOUND },
+      };
+      const first = await sandboxes.createSandbox(corrected);
+      await expect(sandboxes.createSandbox(corrected)).resolves.toEqual(first);
+      const after = await sandboxes.listSandboxes(listRequest);
+      expect(after.sandboxes).toHaveLength(
+        sandboxesBefore.sandboxes.length + 1,
+      );
+    },
+  );
+
   test("charges each reservation once in device list and detail", async () => {
     const transport = createMockTransport();
     const devices = createClient(DeviceService, transport);
