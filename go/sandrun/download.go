@@ -264,9 +264,8 @@ func (c *Client) cleanupDownloadArchive(ctx context.Context, s *sandrunv1.DevSes
 	}
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
-	if r, err := c.runGuest(cleanupCtx, s, opRemoveArchive, map[string]string{guestEnvDLArchive: archive}); err != nil || r.exitCode != 0 {
-		c.logger.DebugContext(ctx, "sandrun download clean-up failed", "dev_session_id", s.GetDevSessionId(), "code", codeText(err))
-	}
+	r, err := c.runGuest(cleanupCtx, s, opRemoveArchive, map[string]string{guestEnvDLArchive: archive})
+	c.logGuestCleanupFailure(ctx, "sandrun download clean-up failed", s, r, err)
 }
 
 // wrapLimit gives a *LimitError the failed_precondition Connect code.

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -14,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/delinoio/mono/cmds/sandrun/internal/cli"
 )
 
 // The FIFO opened by os.ReadFile can use Go's poller. Inherited stdin is
@@ -48,6 +51,16 @@ func TestSecondInterruptEndsBlockedCredentialRead(t *testing.T) {
 	for _, input := range []string{"fifo", "stdin"} {
 		t.Run(input, func(t *testing.T) {
 			testBlockedCredentialInterrupt(t, input, acknowledgeInterrupt, 5*time.Second)
+		})
+	}
+}
+
+// The parent of a background job in a non-interactive shell starts the CLI
+// with SIGINT ignored. The second interrupt must still end it, with status 130.
+func TestSecondInterruptEndsBlockedCredentialReadWithInheritedIgnore(t *testing.T) {
+	for _, input := range []string{"fifo", "stdin"} {
+		t.Run(input, func(t *testing.T) {
+			testBlockedCredentialInterrupt(t, input, acknowledgeIgnoredInterrupt, 5*time.Second)
 		})
 	}
 }
@@ -101,6 +114,13 @@ func testBlockedCredentialInterrupt(t *testing.T, input, mode string, exitTimeou
 		stdin = r
 	}
 	cmd := sandRunCommand(t, srv.URL, args...)
+	if mode == acknowledgeIgnoredInterrupt {
+		// A shell trap with an empty command ignores SIGINT, and exec keeps the
+		// disposition. This starts the CLI the way a background job would.
+		wrapped := exec.Command("sh", append([]string{"-c", `trap "" INT; exec "$0" "$@"`, cmd.Path}, cmd.Args[1:]...)...)
+		wrapped.Env = cmd.Env
+		cmd = wrapped
+	}
 	if stdin != nil {
 		cmd.Stdin = stdin
 	}
@@ -168,7 +188,11 @@ func testBlockedCredentialInterrupt(t *testing.T, input, mode string, exitTimeou
 		if mode == consumeSecondInterrupt {
 			t.Fatalf("control child exited after two interrupts: %v", cmd.ProcessState)
 		}
-		if status := cmd.ProcessState.Sys().(syscall.WaitStatus); status.Signal() != syscall.SIGINT {
+		if mode == acknowledgeIgnoredInterrupt {
+			if code := cmd.ProcessState.ExitCode(); code != cli.ExitInterrupted {
+				t.Fatalf("SandRun ended with %v, want exit %d", cmd.ProcessState, cli.ExitInterrupted)
+			}
+		} else if status := cmd.ProcessState.Sys().(syscall.WaitStatus); status.Signal() != syscall.SIGINT {
 			t.Fatalf("SandRun ended with %v, want SIGINT", cmd.ProcessState)
 		}
 	case <-time.After(exitTimeout):

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -93,13 +94,30 @@ func TestCreditExpiryNotificationDeadlineReachesLaterRecipients(t *testing.T) {
 
 	provider := &notificationProvider{clock: f.clock}
 	f.useNotificationProvider(provider)
-	f.s.notificationDeliveryBudget = time.Second
+	// The delivery deadline fires when the lookup of the blocking recipient is
+	// reached, not after a fixed wall-clock time: under CI load a short real
+	// budget could end before an earlier recipient was recorded.
+	var expireDelivery func()
+	f.s.notificationDeliveryContext = func(parent context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
+		ctx := &manualDeadlineContext{Context: parent, done: make(chan struct{})}
+		expireDelivery = sync.OnceFunc(func() { close(ctx.done) })
+		return ctx, expireDelivery
+	}
 	var lookups []string
 	f.s.directory = notificationDirectoryFunc(func(ctx context.Context, userID string) (directory.User, error) {
 		lookups = append(lookups, userID)
 		if userID == "b" || userID == "c" {
-			<-ctx.Done()
-			return directory.User{}, ctx.Err()
+			expireDelivery()
+			// The fixture timeout is independent of the delivery context, so a
+			// service that stops passing that context to the lookup fails here
+			// promptly instead of hanging until the go test timeout.
+			select {
+			case <-ctx.Done():
+				return directory.User{}, ctx.Err()
+			case <-time.After(5 * time.Second):
+				t.Error("delivery deadline not propagated to the lookup")
+				return directory.User{}, errors.New("fixture timeout waiting for the delivery deadline")
+			}
 		}
 		return directory.User{PrimaryEmail: userID + "@example.com"}, nil
 	})

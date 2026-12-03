@@ -914,9 +914,31 @@ func (e *Engine) dropRunner(ctx context.Context, r *Runner, noDevice bool) {
 				return err
 			}
 		}
+		// Lock the sponsor request before the runner, in the order that GitHub
+		// deactivation uses: it locks open requests and then idle runners.
+		// Locking the runner first would invert that order and deadlock.
+		var sponsor *Request
+		sponsored := noDevice && r.RequestID == "" && r.sponsorRequestID != ""
+		if sponsored {
+			var err error
+			sponsor, err = e.LockRequest(ctx, tx, r.sponsorRequestID)
+			if isCode(err, connect.CodeNotFound) {
+				// Request retention can remove the sponsor while a runner is
+				// still retrying creation.
+				sponsor = nil
+			} else if err != nil {
+				return err
+			}
+		}
 		cur, err := e.lockRunner(ctx, tx, r.ID)
 		if err != nil || cur.State != runCreating {
 			return err
+		}
+		if sponsored && (cur.RequestID != "" || cur.sponsorRequestID != r.sponsorRequestID) {
+			// The runner changed its binding while this transaction waited for
+			// the sponsor lock, so the sponsor locked above is no longer the
+			// request that this result concerns.
+			return nil
 		}
 		if !noDevice {
 			if _, err := tx.Exec(ctx, "DELETE FROM runners WHERE runner_id = $1", r.ID); err != nil {
@@ -934,6 +956,13 @@ func (e *Engine) dropRunner(ctx context.Context, r *Runner, noDevice bool) {
 		if requestID == "" {
 			requestID = cur.sponsorRequestID
 		}
+		if sponsored {
+			// The sponsor was locked before the runner; a missing sponsor
+			// lets the runner failure commit alone.
+			if sponsor == nil {
+				return nil
+			}
+		}
 		if requestID == "" {
 			if cur.warmProfileRevision != "" {
 				// Device eligibility can change without a profile or link edit.
@@ -942,14 +971,21 @@ func (e *Engine) dropRunner(ctx context.Context, r *Runner, noDevice bool) {
 			}
 			return nil
 		}
-		req, err := e.LockRequest(ctx, tx, requestID)
-		if isCode(err, connect.CodeNotFound) {
-			// Request retention can remove the sponsor while a runner is
-			// still retrying creation.
-			return nil
+		req := sponsor
+		if !sponsored {
+			var err error
+			req, err = e.LockRequest(ctx, tx, requestID)
+			if isCode(err, connect.CodeNotFound) {
+				// Request retention can remove the request while a runner is
+				// still retrying creation.
+				return nil
+			}
+			if err != nil {
+				return err
+			}
 		}
-		if err != nil || req.State != reqQueued {
-			return err
+		if req.State != reqQueued {
+			return nil
 		}
 		expired, err := e.expireQueuedTx(ctx, tx, req)
 		if err != nil || expired {

@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package api_test
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	jose "github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
+
+	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/config"
+)
+
+const cancelTestAudience = "https://sandrun.api.delino.io"
+
+// streamConn is the smallest streaming handler connection that the
+// interceptor reads: the spec, the peer and the request headers.
+type streamConn struct {
+	connect.StreamingHandlerConn
+	header http.Header
+}
+
+func (c streamConn) Spec() connect.Spec         { return connect.Spec{Procedure: "/test/Stream"} }
+func (c streamConn) Peer() connect.Peer         { return connect.Peer{} }
+func (c streamConn) RequestHeader() http.Header { return c.header }
+
+// cancelFixture wires the real Logto validator to a test-owned key server
+// that answers only after release is called.
+type cancelFixture struct {
+	interceptors []connect.Interceptor
+	token        string
+	arrived      <-chan struct{}
+	release      func()
+}
+
+func newCancelFixture(t *testing.T) cancelFixture {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const kid, issuer = "k1", "https://tenant.logto.app/oidc"
+	set, err := json.Marshal(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: kid, Algorithm: string(jose.ES384), Use: "sig"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := make(chan struct{})
+	seen := make(chan struct{}, 16)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- struct{}{}
+		select {
+		case <-gate:
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = w.Write(set)
+	}))
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			close(gate)
+		}
+	}
+	t.Cleanup(func() { release(); srv.Close() })
+
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES384, Key: key},
+		(&jose.SignerOptions{}).WithHeader("kid", kid).WithType("at+jwt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	token, err := jwt.Signed(signer).Claims(map[string]any{
+		"iss": issuer, "aud": cancelTestAudience, "sub": "user-1", "client_id": "app-1",
+		"exp": now.Add(time.Hour).Unix(), "iat": now.Unix(), "scope": "openid " + auth.RequiredScope,
+	}).Serialize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	validator := auth.NewLogtoValidator(auth.LogtoConfig{Issuer: issuer, Audience: cancelTestAudience, JWKSURL: srv.URL, Now: func() time.Time { return now }})
+	svc := &api.Service{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: time.Now}
+	return cancelFixture{
+		interceptors: svc.Interceptors(&api.Authenticator{Service: svc, Logto: validator}, config.ClientAddressDirect),
+		token:        token,
+		arrived:      seen,
+		release:      release,
+	}
+}
+
+func (f cancelFixture) unary(ctx context.Context, bearer string) error {
+	req := connect.NewRequest(&struct{}{})
+	req.Header().Set("Authorization", "Bearer "+bearer)
+	next := func(context.Context, connect.AnyRequest) (connect.AnyResponse, error) { return nil, nil }
+	wrapped := connect.UnaryFunc(next)
+	for i := len(f.interceptors) - 1; i >= 0; i-- {
+		wrapped = f.interceptors[i].WrapUnary(wrapped)
+	}
+	_, err := wrapped(ctx, req)
+	return err
+}
+
+func (f cancelFixture) stream(ctx context.Context, bearer string) error {
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+bearer)
+	next := func(context.Context, connect.StreamingHandlerConn) error { return nil }
+	wrapped := connect.StreamingHandlerFunc(next)
+	for i := len(f.interceptors) - 1; i >= 0; i-- {
+		wrapped = f.interceptors[i].WrapStreamingHandler(wrapped)
+	}
+	return wrapped(ctx, streamConn{header: header})
+}
+
+func TestAuthenticateCallerContextEndsDuringKeyLookup(t *testing.T) {
+	t.Parallel()
+	for name, call := range map[string]func(cancelFixture, context.Context, string) error{
+		"unary":     cancelFixture.unary,
+		"streaming": cancelFixture.stream,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newCancelFixture(t)
+			live := make(chan error, 1)
+			go func() { live <- call(f, context.Background(), f.token) }()
+			<-f.arrived // The shared key fetch is in flight.
+
+			canceled, cancel := context.WithCancel(context.Background())
+			canceledResult := make(chan error, 1)
+			go func() { canceledResult <- call(f, canceled, f.token) }()
+			expired, cancelExpired := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancelExpired()
+			expiredResult := make(chan error, 1)
+			go func() { expiredResult <- call(f, expired, f.token) }()
+			time.Sleep(50 * time.Millisecond)
+			cancel()
+
+			if err := <-canceledResult; connect.CodeOf(err) != connect.CodeCanceled {
+				t.Fatalf("canceled caller: code = %v (%v), want canceled", connect.CodeOf(err), err)
+			}
+			err := <-expiredResult
+			if connect.CodeOf(err) != connect.CodeDeadlineExceeded {
+				t.Fatalf("expired caller: code = %v (%v), want deadline_exceeded", connect.CodeOf(err), err)
+			}
+			// Another waiter on the same shared fetch is unaffected.
+			f.release()
+			if err := <-live; err != nil {
+				t.Fatalf("live waiter: %v", err)
+			}
+		})
+	}
+}
+
+func TestAuthenticateInvalidCredentialsStayUnauthenticated(t *testing.T) {
+	t.Parallel()
+	f := newCancelFixture(t)
+	f.release()
+	for name, call := range map[string]func(context.Context, string) error{"unary": f.unary, "streaming": f.stream} {
+		err := call(context.Background(), "a.b.c")
+		var ce *connect.Error
+		if !errors.As(err, &ce) || ce.Code() != connect.CodeUnauthenticated || ce.Message() != "invalid access token" {
+			t.Fatalf("%s: err = %v, want unauthenticated invalid access token", name, err)
+		}
+	}
+}

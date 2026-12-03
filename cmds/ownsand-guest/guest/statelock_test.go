@@ -17,6 +17,11 @@ func TestNewRejectsSecondServerOnStateDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Release the state lock on every exit path so an early failure does not
+	// leave the lock file open when t.TempDir cleanup removes the directory
+	// (Windows cannot delete an open file). Close is idempotent, so the
+	// explicit Close calls below stay for the reopen check.
+	t.Cleanup(func() { _ = first.Close() })
 	// A retained read snapshot of the running helper.
 	snapshot := filepath.Join(dir, "reads", "snapshot")
 	if err := os.WriteFile(snapshot, []byte("kept"), 0o600); err != nil {

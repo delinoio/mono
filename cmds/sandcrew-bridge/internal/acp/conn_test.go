@@ -794,6 +794,61 @@ func TestConcurrentTransportFailuresKeepFirstError(t *testing.T) {
 	})
 }
 
+func TestTransportFailureOrder(t *testing.T) {
+	t.Parallel()
+
+	readErr := errors.New("adapter output failed")
+	writeErr := errors.New("adapter input failed")
+	for _, tc := range []struct {
+		name         string
+		firstIsRead  bool
+		first, other error
+	}{
+		{name: "read failure first", firstIsRead: true, first: readErr, other: writeErr},
+		{name: "write failure first", firstIsRead: false, first: writeErr, other: readErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				reader, adapterOut := io.Pipe()
+				adapterIn, writer := io.Pipe()
+				defer adapterOut.Close()
+				defer adapterIn.Close()
+				conn := NewConn(reader, writer, &recordingHandler{})
+				defer conn.Close()
+
+				pending := make(chan error, 1)
+				go func() { pending <- conn.Call(t.Context(), "session/prompt", nil, nil) }()
+				synctest.Wait()
+
+				fail := func(isRead bool, err error) {
+					if isRead {
+						adapterOut.CloseWithError(err)
+					} else {
+						adapterIn.CloseWithError(err)
+					}
+				}
+				// Fail one pipe and wait until the connection has settled on
+				// that error before the other pipe fails.
+				fail(tc.firstIsRead, tc.first)
+				<-conn.Done()
+				synctest.Wait()
+				if err := conn.Err(); !errors.Is(err, tc.first) {
+					t.Fatalf("terminal error after first failure = %v, want %v", err, tc.first)
+				}
+				fail(!tc.firstIsRead, tc.other)
+				synctest.Wait()
+				if err := conn.Err(); !errors.Is(err, tc.first) || errors.Is(err, tc.other) {
+					t.Fatalf("terminal error after second failure = %v, want %v", err, tc.first)
+				}
+				if err := <-pending; !errors.Is(err, ErrClosed) {
+					t.Fatalf("pending call returned %v, want ErrClosed", err)
+				}
+			})
+		})
+	}
+}
+
 func TestConnRejectsEnvelopesMixingMethodAndOutcome(t *testing.T) {
 	t.Parallel()
 	const exchangeTimeout = 5 * time.Second
@@ -1060,5 +1115,93 @@ func TestSupportsResumeRequiresObject(t *testing.T) {
 				t.Fatalf("SupportsResume = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// requestRecordingHandler records the method names that reach HandleRequest.
+type requestRecordingHandler struct {
+	recordingHandler
+	reqMu    sync.Mutex
+	requests []string
+}
+
+func (h *requestRecordingHandler) HandleRequest(ctx context.Context, method string, params json.RawMessage) (any, error) {
+	h.reqMu.Lock()
+	h.requests = append(h.requests, method)
+	h.reqMu.Unlock()
+	return h.recordingHandler.HandleRequest(ctx, method, params)
+}
+
+func TestConnRejectsMethodMessagesWithInvalidIDTypes(t *testing.T) {
+	t.Parallel()
+	const exchangeTimeout = 5 * time.Second
+	agentOut, connIn := net.Pipe()
+	t.Cleanup(func() { _ = agentOut.Close() })
+	t.Cleanup(func() { _ = connIn.Close() })
+	connOut, agentIn := net.Pipe()
+	t.Cleanup(func() { _ = connOut.Close() })
+	t.Cleanup(func() { _ = agentIn.Close() })
+	handler := &requestRecordingHandler{}
+	conn := NewConn(agentOut, agentIn, handler)
+	t.Cleanup(conn.Close)
+	fromConn := bufio.NewScanner(connOut)
+	if err := connOut.SetReadDeadline(time.Now().Add(exchangeTimeout)); err != nil {
+		t.Fatalf("set read deadline: %v", err)
+	}
+	if err := connIn.SetWriteDeadline(time.Now().Add(exchangeTimeout)); err != nil {
+		t.Fatalf("set write deadline: %v", err)
+	}
+	send := func(line string) {
+		t.Helper()
+		if _, err := connIn.Write([]byte(line + "\n")); err != nil {
+			t.Fatalf("send %s: %v", line, err)
+		}
+	}
+	// Invalid IDs are rejected before any handler runs; the connection keeps
+	// reading, so the valid messages after them are still dispatched.
+	send(`{"jsonrpc":"2.0","id":{"a":1},"method":"bad/object"}`)
+	send(`{"jsonrpc":"2.0","id":[1],"method":"bad/array"}`)
+	send(`{"jsonrpc":"2.0","id":true,"method":"bad/bool"}`)
+	send(`{"jsonrpc":"2.0","id":"abc","method":"ok/string"}`)
+	if !fromConn.Scan() {
+		t.Fatalf("no reply to the string ID request: %v", fromConn.Err())
+	}
+	if got, want := fromConn.Text(), `{"jsonrpc":"2.0","id":"abc","result":{"echo":"ok/string"}}`; got != want {
+		t.Errorf("string ID reply = %s, want %s", got, want)
+	}
+	send(`{"jsonrpc":"2.0","id":7,"method":"ok/number"}`)
+	if !fromConn.Scan() {
+		t.Fatalf("no reply to the numeric ID request: %v", fromConn.Err())
+	}
+	if got, want := fromConn.Text(), `{"jsonrpc":"2.0","id":7,"result":{"echo":"ok/number"}}`; got != want {
+		t.Errorf("numeric ID reply = %s, want %s", got, want)
+	}
+	send(`{"jsonrpc":"2.0","method":"ok/notification"}`)
+	deadline := time.Now().Add(exchangeTimeout)
+	for {
+		handler.mu.Lock()
+		n := len(handler.notifications)
+		handler.mu.Unlock()
+		if n == 1 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	handler.checkMalformed(t,
+		"acp: request id has invalid type object",
+		"acp: request id has invalid type array",
+		"acp: request id has invalid type boolean",
+	)
+	handler.mu.Lock()
+	notifications := slices.Clone(handler.notifications)
+	handler.mu.Unlock()
+	if !slices.Equal(notifications, []string{"ok/notification"}) {
+		t.Errorf("notifications = %q, want only ok/notification", notifications)
+	}
+	handler.reqMu.Lock()
+	requests := slices.Clone(handler.requests)
+	handler.reqMu.Unlock()
+	if !slices.Equal(requests, []string{"ok/string", "ok/number"}) {
+		t.Errorf("requests = %q, want ok/string and ok/number", requests)
 	}
 }

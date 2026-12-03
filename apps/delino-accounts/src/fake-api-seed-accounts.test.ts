@@ -5,7 +5,9 @@ import {
   BillingAccountRole,
   BillingAccountService,
 } from "@delino/accounts-protos/v1/billing_account_pb";
+import { CreditService } from "@delino/accounts-protos/v1/credit_pb";
 import {
+  ACCOUNT_ID,
   addBillingAccounts,
   createFakeApi,
   OUTSIDER,
@@ -62,5 +64,36 @@ describe("addBillingAccounts", () => {
 
     const { billingAccounts } = await client.listBillingAccounts({});
     expect(billingAccounts.map((a) => a.name)).toContain(SEEDED_NAME);
+  });
+
+  test("gives each generated account its own ledger entries", async () => {
+    const api = createFakeApi();
+    addBillingAccounts(api, 2);
+    const client = createClient(CreditService, api.transport);
+    const generated = [...api.accounts.values()].filter(
+      (a) => a.name.startsWith("Account ") && a.id !== ACCOUNT_ID,
+    );
+    expect(generated.length).toBeGreaterThanOrEqual(2);
+
+    const seededEntries = (
+      await client.listLedgerEntries({ billingAccountId: ACCOUNT_ID })
+    ).ledgerEntries;
+    expect(seededEntries.length).toBeGreaterThan(0);
+    for (const entry of seededEntries) {
+      expect(entry.billingAccountId).toBe(ACCOUNT_ID);
+    }
+
+    const entryIds = seededEntries.map((e) => e.ledgerEntryId);
+    for (const account of generated) {
+      const { ledgerEntries } = await client.listLedgerEntries({
+        billingAccountId: account.id,
+      });
+      expect(ledgerEntries).toHaveLength(seededEntries.length);
+      for (const entry of ledgerEntries) {
+        expect(entry.billingAccountId).toBe(account.id);
+        entryIds.push(entry.ledgerEntryId);
+      }
+    }
+    expect(new Set(entryIds).size).toBe(entryIds.length);
   });
 });

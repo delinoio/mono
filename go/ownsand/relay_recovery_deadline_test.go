@@ -46,7 +46,7 @@ func TestRecoveryTimelyAcceptancePreventsTimerCancellation(t *testing.T) {
 		rec := newRecovery(window)
 		rec.fail(errors.New(firstRelayFailure))
 		c := &Client{timing: defaultTiming()}
-		actx, _, stop := c.stallContext(t.Context(), rec, window)
+		actx, _, stop := c.stallContext(t.Context(), rec, time.Now().Add(window))
 		defer stop()
 
 		time.Sleep(window - time.Nanosecond)

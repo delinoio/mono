@@ -135,6 +135,9 @@ type DataPlane struct {
 	sessionRejected limitRejectLog
 	streamRejected  limitRejectLog
 
+	// closeWait overrides sessionTeardownWait when positive; tests shorten it.
+	closeWait time.Duration
+
 	newPeerConnection func([]string) (*webrtc.PeerConnection, error)
 
 	mu              sync.Mutex
@@ -149,6 +152,11 @@ type DataPlane struct {
 }
 
 var _ agent.DataPath = (*DataPlane)(nil)
+
+// sessionTeardownWait bounds how long Close waits for session teardowns that
+// ChannelLost or Revoke started: the 2-second drain of session-end frames plus
+// time to close the data channel and the peer connection.
+const sessionTeardownWait = 5 * time.Second
 
 // New returns a data plane.
 func New(opts Options) *DataPlane {
@@ -251,6 +259,22 @@ func (d *DataPlane) Close() {
 	d.mu.Unlock()
 	for _, s := range sessions {
 		s.end(ownsandv1.SessionEndReason_SESSION_END_REASON_AGENT_CHANNEL_LOST)
+	}
+	// ChannelLost and Revoke finish their teardown on a goroutine, so end
+	// returns at once for a session that is already ending. Wait for those
+	// teardowns, bounded by one shared budget, so that shutdown does not
+	// return while a peer still drains or closes.
+	wait := d.closeWait
+	if wait <= 0 {
+		wait = sessionTeardownWait
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	for _, s := range sessions {
+		if !s.awaitEnd(timer.C) {
+			d.logger.Warn("session teardown still running at data plane close", "session_id", s.id)
+			break
+		}
 	}
 	d.relay.close()
 }

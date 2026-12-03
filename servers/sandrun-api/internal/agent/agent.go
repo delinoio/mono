@@ -162,7 +162,8 @@ func Register(r *app.Registry, engine *work.Engine, integrations *integration.St
 	r.AddLeaseComponent(lease.ComponentFunc{ComponentName: "agent_watchers", RunFunc: h.runWatchers})
 	r.AddLeaseComponent(lease.ComponentFunc{ComponentName: "agent_claims", RunFunc: h.runPoller})
 	r.OnOrganizationDeletion(api.OrganizationDeletionHook{
-		Name: "agent",
+		Name:     "agent",
+		Precheck: h.precheckOrgDeletion,
 		Prepare: func(ctx context.Context, d api.OrganizationDeletion) (api.OrganizationDeletionSteps, error) {
 			if err := h.prepareOrgDeletion(ctx, d); err != nil {
 				return api.OrganizationDeletionSteps{}, err
@@ -479,10 +480,15 @@ func (h *Hub) prepareOrgDeletionWithCleanup(ctx context.Context, d api.Organizat
 	return cleanup(ctx, d.OrganizationID)
 }
 
-func (h *Hub) releaseOrgClaims(ctx context.Context, orgID string) error {
-	// The deletion intent prevents new admissions and renewals. Check
-	// before reading held claims, since an in-flight call can turn its
-	// marker into a held claim in the meantime.
+// precheckOrgDeletion refuses the deletion while a vendor claim is pending.
+// The core runs it before any hook's Prepare, so the refusal happens before
+// the work layer commits irreversible runner clean-up. releaseOrgClaims checks
+// again for a claim that is still pending when it runs.
+func (h *Hub) precheckOrgDeletion(ctx context.Context, d api.OrganizationDeletion) error {
+	return h.checkNoPendingClaims(ctx, d.OrganizationID)
+}
+
+func (h *Hub) checkNoPendingClaims(ctx context.Context, orgID string) error {
 	var pending bool
 	err := api.OrganizationDeletionQuerier(ctx, h.svc.DB.Pool).QueryRow(ctx,
 		"SELECT EXISTS (SELECT 1 FROM pending_agent_claims WHERE organization_id = $1)", orgID).Scan(&pending)
@@ -491,6 +497,16 @@ func (h *Hub) releaseOrgClaims(ctx context.Context, orgID string) error {
 	}
 	if pending {
 		return api.ErrPrecondition("a vendor claim is still pending for this organization; try again after it settles")
+	}
+	return nil
+}
+
+func (h *Hub) releaseOrgClaims(ctx context.Context, orgID string) error {
+	// The deletion intent prevents new admissions and renewals. Check
+	// before reading held claims, since an in-flight call can turn its
+	// marker into a held claim in the meantime.
+	if err := h.checkNoPendingClaims(ctx, orgID); err != nil {
+		return err
 	}
 	claims, err := h.heldClaims(ctx, strictClaimLookup, "c.organization_id = $1", orgID)
 	if err != nil {

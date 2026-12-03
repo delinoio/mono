@@ -110,6 +110,9 @@ func (a *Agent) writeStatus(ctx context.Context) {
 // directory, because statusLoop keeps running during the removal and
 // would otherwise re-create status.json after the delete.
 func (a *Agent) stopStatusWriter() {
+	if a.statusDrainHook != nil {
+		a.statusDrainHook()
+	}
 	a.statusMu.Lock()
 	a.statusStopped = true
 	a.statusMu.Unlock()

@@ -9,7 +9,7 @@ import {
   useAuth,
 } from "../auth.tsx";
 import { SignedOutTopBar } from "../components/shell.tsx";
-import { ErrorNotice, Loading } from "../components/ui.tsx";
+import { ErrorNotice, Loading, SignInAction } from "../components/ui.tsx";
 import { useI18n } from "../i18n.ts";
 import { RouteId, routePath, useRouter } from "../router.tsx";
 
@@ -55,6 +55,8 @@ function CallbackError({ error }: { error: Error }) {
     <>
       <SignedOutTopBar />
       <ErrorNotice error={error} />
+      {/* Both callback failures leave no session to retry, so offer a new attempt. */}
+      <SignInAction />
     </>
   );
 }

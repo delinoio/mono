@@ -64,6 +64,14 @@ type Lease struct {
 	// waits for it, so any I/O of OnAcquire must stop with its context.
 	OnAcquire func(ctx context.Context)
 	OnLose    func()
+	// OnLoseBegin runs once per lost ownership period, right after local
+	// ownership is cleared and before the synchronous lease_lost log. It is
+	// for cancelation only: it must return without blocking, so a blocked
+	// log sink cannot keep workers running after another instance can take
+	// over the row. OnLose still runs afterwards and waits for the cleanup.
+	// It does not run when the period ends while draining, because OnDrain
+	// already started the cleanup.
+	OnLoseBegin func()
 	// OnDrain starts cleanup in place of OnLose during process shutdown.
 	// It must return without blocking. Its channel closes when cleanup
 	// finishes. A nil channel indicates that no cleanup is pending.
@@ -209,7 +217,8 @@ func (l *Lease) renewExisting(ctx context.Context) (bool, error) {
 
 // loseLocked ends the current ownership period. The caller holds
 // transitionMu and mu and has checked that the instance owns the lease;
-// loseLocked releases mu and runs OnLose if cleanup has not started.
+// loseLocked releases mu, starts the cancelation through OnLoseBegin, logs the
+// loss and runs OnLose, unless cleanup has already started by a drain.
 func (l *Lease) loseLocked(reason string) {
 	draining := l.draining
 	l.held = false
@@ -220,6 +229,10 @@ func (l *Lease) loseLocked(reason string) {
 	l.signalChangeLocked()
 	l.completeExpiryRequestLocked()
 	l.mu.Unlock()
+	// Cancel the workers before the log: the log call can block on its sink.
+	if !draining && l.OnLoseBegin != nil {
+		l.OnLoseBegin()
+	}
 	l.Logger.Warn("lease_lost", slog.String("instance_id", l.InstanceID), slog.String("reason", reason))
 	if !draining && l.OnLose != nil {
 		l.OnLose()
@@ -274,13 +287,17 @@ func (l *Lease) expireIfDue(request <-chan struct{}) {
 // result from an earlier period (the instance lost or released the lease
 // while the call was in flight) is dropped, so a late success cannot
 // reactivate it, and a result that arrives after the expiry does not extend
-// it. A fresh acquisition starts a new period.
-func (l *Lease) applyRenewal(epoch uint64, ok bool, reason string, expireAt time.Time) {
+// it. A fresh acquisition starts a new period. ctx is the context of the
+// caller that confirmed the renewal. The call can wait on transitionMu while
+// an earlier transition runs its callback, so applyRenewal checks ctx again
+// under the lock: a canceled caller (Run is shutting down) starts no period
+// and runs no OnAcquire, and Release then deletes the row.
+func (l *Lease) applyRenewal(ctx context.Context, epoch uint64, ok bool, reason string, expireAt time.Time) {
 	l.init()
 	l.transitionMu.Lock()
 	defer l.transitionMu.Unlock()
 	l.mu.Lock()
-	if l.epoch != epoch {
+	if ctx.Err() != nil || l.epoch != epoch {
 		l.mu.Unlock()
 		return
 	}
@@ -412,7 +429,7 @@ func (l *Lease) confirmRenewal(ctx, callCtx context.Context, renew func(context.
 		l.Logger.Warn("lease_renew_failed", slog.Any("error", err))
 		return
 	}
-	l.applyRenewal(epoch, ok, reasonNotHolder, start.Add(TTL))
+	l.applyRenewal(ctx, epoch, ok, reasonNotHolder, start.Add(TTL))
 }
 
 // Run keeps the lease while ctx is active. On shutdown it starts draining

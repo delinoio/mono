@@ -514,10 +514,16 @@ func TestWaitForOutcomes(t *testing.T) {
 			t.Errorf("stale request count: got %d/%d/%d after %d calls, want 10/2/8 after 2 calls", req, resp, limited, calls)
 		}
 
-		// Missing outcomes return the incomplete sample at the deadline.
-		req, resp, limited = waitForOutcomes(func() (int64, int64, int64) { return 10, 5, 4 }, 10, 30*time.Millisecond)
-		if resp+limited != 9 || req != 10 {
-			t.Fatalf("timeout sample %d/%d/%d", req, resp, limited)
+		// Missing outcomes return the incomplete sample only at the deadline. The
+		// bubble's fake clock makes the elapsed time exact, so an early return fails.
+		const missingTimeout = 30 * time.Millisecond
+		missingStart := time.Now()
+		req, resp, limited = waitForOutcomes(func() (int64, int64, int64) { return 10, 5, 4 }, 10, missingTimeout)
+		if resp+limited != 9 || req != 10 || resp != 5 || limited != 4 {
+			t.Fatalf("timeout sample %d/%d/%d, want 10/5/4", req, resp, limited)
+		}
+		if elapsed := time.Since(missingStart); elapsed != missingTimeout {
+			t.Fatalf("missing outcomes returned after %s, want exactly %s", elapsed, missingTimeout)
 		}
 
 		timeout := 30 * time.Millisecond

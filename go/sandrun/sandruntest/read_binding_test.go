@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -60,10 +61,12 @@ func TestFakeReadBinding(t *testing.T) {
 	}
 
 	type readResult struct {
-		data   string
-		events int
-		size   int64
-		err    error
+		data string
+		// offsets holds the wire offset of each data chunk in arrival order.
+		offsets []int64
+		events  int
+		size    int64
+		err     error
 	}
 	read := func(session *sandrunv1.DevSession, id, path string, offset int64) readResult {
 		readCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -81,6 +84,7 @@ func TestFakeReadBinding(t *testing.T) {
 			result.events++
 			event := stream.Msg()
 			if chunk := event.GetChunk(); chunk != nil {
+				result.offsets = append(result.offsets, chunk.GetOffset())
 				result.data += string(chunk.GetData())
 			}
 			if end := event.GetEnd(); end != nil {
@@ -90,11 +94,27 @@ func TestFakeReadBinding(t *testing.T) {
 		result.err = stream.Err()
 		return result
 	}
-	checkRead := func(t *testing.T, got readResult, want string, size int64) {
+	// checkReadFrom also verifies the wire offset of the first chunk equals the
+	// requested offset, so a fake that sends the right bytes with a
+	// rounded-down offset fails.
+	checkReadFrom := func(t *testing.T, got readResult, offset int64, want string, size int64) {
 		t.Helper()
 		if got.err != nil || got.data != want || got.size != size {
 			t.Fatalf("read returned %+v, want %q and end size %d", got, want, size)
 		}
+		if want == "" {
+			if len(got.offsets) != 0 {
+				t.Fatalf("read returned chunk offsets %v, want no chunks", got.offsets)
+			}
+			return
+		}
+		if len(got.offsets) == 0 || got.offsets[0] != offset {
+			t.Fatalf("read returned chunk offsets %v, want the first offset to equal the requested offset %d", got.offsets, offset)
+		}
+	}
+	checkRead := func(t *testing.T, got readResult, want string, size int64) {
+		t.Helper()
+		checkReadFrom(t, got, 0, want, size)
 	}
 	checkRejected := func(t *testing.T, got readResult, code connect.Code) {
 		t.Helper()
@@ -187,7 +207,7 @@ func TestFakeReadBinding(t *testing.T) {
 	t.Run("resume original snapshot", func(t *testing.T) {
 		const offset = 4
 		absolute := filepath.Join(first.GetWorkspacePath(), path)
-		checkRead(t, read(first, retainedID, absolute, offset), original[offset:], int64(len(original)))
+		checkReadFrom(t, read(first, retainedID, absolute, offset), offset, original[offset:], int64(len(original)))
 	})
 	t.Run("case-equivalent read ID", func(t *testing.T) {
 		s.guest.mu.Lock()
@@ -200,7 +220,7 @@ func TestFakeReadBinding(t *testing.T) {
 		// The uppercase spelling addresses the snapshot that the lowercase
 		// spelling bound, even though the file has changed since.
 		checkRead(t, read(first, upper, path, 0), original, int64(len(original)))
-		checkRead(t, read(first, upper, path, 4), original[4:], int64(len(original)))
+		checkReadFrom(t, read(first, upper, path, 4), 4, original[4:], int64(len(original)))
 		checkRejected(t, read(second, upper, path, 0), connect.CodeAlreadyExists)
 		checkRejected(t, read(first, upper, otherPath, 0), connect.CodeFailedPrecondition)
 		s.guest.mu.Lock()
@@ -252,6 +272,41 @@ func TestFakeReadBinding(t *testing.T) {
 		var results [2]readResult
 		var requests sync.WaitGroup
 		start := make(chan struct{})
+
+		// Stage both handlers at the initial snapshot miss, before either binds,
+		// so the post-read recheck decides the winner. Deleting the recheck then
+		// binds the ID twice and the fixture fails.
+		var staged sync.WaitGroup
+		staged.Add(len(sessions))
+		release := make(chan struct{})
+		var missCount atomic.Int32
+		s.guest.mu.Lock()
+		s.guest.afterSnapshotMiss = func(missID string) {
+			if missID != id {
+				return
+			}
+			missCount.Add(1)
+			staged.Done()
+			select {
+			case <-release:
+			case <-time.After(timeout):
+			}
+		}
+		s.guest.mu.Unlock()
+		t.Cleanup(func() {
+			s.guest.mu.Lock()
+			s.guest.afterSnapshotMiss = nil
+			s.guest.mu.Unlock()
+		})
+		go func() {
+			bothStaged := make(chan struct{})
+			go func() { staged.Wait(); close(bothStaged) }()
+			select {
+			case <-bothStaged:
+			case <-time.After(timeout):
+			}
+			close(release)
+		}()
 		for i, session := range sessions {
 			requests.Go(func() {
 				<-start
@@ -260,6 +315,9 @@ func TestFakeReadBinding(t *testing.T) {
 		}
 		close(start)
 		requests.Wait()
+		if got := missCount.Load(); got != int32(len(sessions)) {
+			t.Fatalf("%d reads reached the initial snapshot miss, want %d", got, len(sessions))
+		}
 
 		// Until the minimum Go version includes the fix for golang/go#80127,
 		// select the expected string directly to avoid an ARM64 stack slot overlap.
@@ -272,7 +330,7 @@ func TestFakeReadBinding(t *testing.T) {
 		size := int64(len(want))
 		checkRead(t, results[winner], want, size)
 		checkRejected(t, results[loser], connect.CodeAlreadyExists)
-		checkRead(t, read(sessions[winner], id, path, 1), want[1:], size)
+		checkReadFrom(t, read(sessions[winner], id, path, 1), 1, want[1:], size)
 	})
 
 	t.Run("negative offsets", func(t *testing.T) {
