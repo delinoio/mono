@@ -33,6 +33,17 @@ export const IOS_ICON_TARGET = join(
   "Assets.xcassets",
   "AppIcon.appiconset",
 );
+/** The host project directory that `tauri <platform> init` creates, below `src-tauri/`. */
+export const IOS_HOST = join("gen", "apple");
+export const ANDROID_HOST = join("gen", "android");
+/**
+ * Set to `1` to install the tracked icons into a host project that existed
+ * before this `init` run, for example one generated before the wrapper applied
+ * the icons. Without it, init leaves an existing host's icons untouched so
+ * launcher customizations survive.
+ */
+export const REFRESH_LAUNCHER_ICONS_ENV = "DELIDEV_REFRESH_LAUNCHER_ICONS";
+
 export const ANDROID_ICON_SOURCE = join("icons", "android");
 export const ANDROID_ICON_TARGET = join(
   "gen",
@@ -283,10 +294,62 @@ function listFiles(directory, prefix = "") {
   return files;
 }
 
+/** Returns whether the host project of `platform` exists below `tauriDir`. */
+export function mobileHostExists(platform, tauriDir) {
+  return existsSync(
+    join(tauriDir, platform === "ios" ? IOS_HOST : ANDROID_HOST),
+  );
+}
+
+/**
+ * Decides whether `init` installs the tracked icons. A host that `init` just
+ * created always gets them. A host that existed before only gets them when
+ * `env` sets `DELIDEV_REFRESH_LAUNCHER_ICONS=1`.
+ */
+export function shouldInstallMobileIcons(hostExisted, env = process.env) {
+  return !hostExisted || env[REFRESH_LAUNCHER_ICONS_ENV] === "1";
+}
+
+function missingFiles(directory, files) {
+  return files.filter((file) => !existsSync(join(directory, file)));
+}
+
+// Verifies that the host the icons were copied into names only files that now
+// exist. Android's manifest selects `@mipmap/ic_launcher`; iOS lists its files
+// in the asset catalog's Contents.json.
+function verifyInstalledIcons(platform, target) {
+  let required;
+  if (platform === "ios") {
+    const catalog = join(target, "Contents.json");
+    if (!existsSync(catalog)) {
+      throw new Error(
+        `The ios project has no asset catalog at ${catalog}; cannot verify the installed icons`,
+      );
+    }
+    required = JSON.parse(readFileSync(catalog, "utf8")).images.flatMap(
+      (image) => (image.filename ? [image.filename] : []),
+    );
+  } else {
+    required = [
+      ...readdirSync(target)
+        .filter((entry) => /^mipmap-(?!anydpi)/.test(entry))
+        .map((entry) => join(entry, "ic_launcher.png")),
+      join("mipmap-anydpi-v26", "ic_launcher.xml"),
+    ];
+  }
+  const missing = missingFiles(target, required);
+  if (missing.length > 0) {
+    throw new Error(
+      `The ${platform} project at ${target} still lacks the launcher icons ${missing.join(", ")}; add them under ${platform === "ios" ? IOS_ICON_SOURCE : ANDROID_ICON_SOURCE}`,
+    );
+  }
+}
+
 /**
  * Copies the tracked DeliDev icons into the project that `tauri <platform>
  * init` generated below `tauriDir` and returns the number of copied files.
- * The iOS marketing icon is made opaque on the way.
+ * The iOS marketing icon is made opaque on the way. Afterwards it checks that
+ * every launcher file the generated project names exists.
  */
 export function syncMobileIcons(platform, tauriDir) {
   const ios = platform === "ios";
@@ -313,5 +376,6 @@ export function syncMobileIcons(platform, tauriDir) {
   if (ios && !flattenIosMarketingIcon(target)) {
     throw new Error(`The ${platform} icons have no ${IOS_MARKETING_ICON}`);
   }
+  verifyInstalledIcons(platform, target);
   return files.length;
 }
