@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -599,6 +600,60 @@ func TestClaudeWorkOrderExpiryBeforeLaunch(t *testing.T) {
 	}
 }
 
+// shutdownWatchdog is the test-owned limit for a stop that never returns. It
+// is longer than the shutdown budget so a late completion is reported as late,
+// not as missing.
+const shutdownWatchdog = 30 * time.Second
+
+// checkShutdownCompletion compares the recorded stop completion time with
+// start+budget. A completion after the budget is an error even when the
+// observer resumes late or both outcomes are ready. The watchdog bounds the
+// wait for a stop that never returns.
+func checkShutdownCompletion(completed <-chan time.Time, start time.Time, budget, watchdog time.Duration) (time.Duration, error) {
+	select {
+	case at := <-completed:
+		elapsed := at.Sub(start)
+		if elapsed > budget {
+			return elapsed, fmt.Errorf("the lease supervisor stopped in %v, after its shutdown budget %v", elapsed, budget)
+		}
+		return elapsed, nil
+	case <-time.After(watchdog):
+		return 0, fmt.Errorf("the lease supervisor did not stop within the %v watchdog", watchdog)
+	}
+}
+
+func TestShutdownDeadlineCheck(t *testing.T) {
+	t.Parallel()
+	const budget = 3 * time.Second
+	start := time.Now()
+	completion := func(at time.Time) <-chan time.Time {
+		c := make(chan time.Time, 1)
+		c <- at
+		return c
+	}
+	t.Run("on time", func(t *testing.T) {
+		t.Parallel()
+		// The completion is already ready long after it happened.
+		elapsed, err := checkShutdownCompletion(completion(start.Add(budget)), start, budget, time.Second)
+		if err != nil || elapsed != budget {
+			t.Fatalf("elapsed = %v, error = %v, want %v and no error", elapsed, err, budget)
+		}
+	})
+	t.Run("late", func(t *testing.T) {
+		t.Parallel()
+		elapsed, err := checkShutdownCompletion(completion(start.Add(budget+time.Millisecond)), start, budget, time.Second)
+		if err == nil || elapsed != budget+time.Millisecond {
+			t.Fatalf("elapsed = %v, error = %v, want a late-completion error", elapsed, err)
+		}
+	})
+	t.Run("missing", func(t *testing.T) {
+		t.Parallel()
+		if _, err := checkShutdownCompletion(make(chan time.Time), start, budget, 20*time.Millisecond); err == nil {
+			t.Fatal("a stop that never returns passed")
+		}
+	})
+}
+
 func TestClaudeStartupExpiryDuringLeaseShutdown(t *testing.T) {
 	t.Parallel()
 	const expectedSpawn = 2 * time.Minute
@@ -649,10 +704,12 @@ func TestClaudeStartupExpiryDuringLeaseShutdown(t *testing.T) {
 			close(finishInstall)
 			waitForLockWaiter(t, w.env, lockWait{blockerPID: blocker, query: "FROM requests WHERE request_id = $1 FOR UPDATE"})
 			start := time.Now()
-			stopped := make(chan struct{})
+			// The goroutine records when the stop returned, so the budget check
+			// does not depend on when this test goroutine observes it.
+			stopped := make(chan time.Time, 1)
 			go func() {
-				defer close(stopped)
 				w.env.StopBackground()
+				stopped <- time.Now()
 			}()
 			if !holdLock {
 				eventually(t, "the orchestrator to stop after lease cancellation", proc.Exited)
@@ -660,12 +717,11 @@ func TestClaudeStartupExpiryDuringLeaseShutdown(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			select {
-			case <-stopped:
-				t.Logf("lease supervisor stopped in %v", time.Since(start))
-			case <-time.After(time.Until(start.Add(shutdownBudget))):
-				t.Fatal("the lease supervisor exceeded its shutdown budget")
+			elapsed, err := checkShutdownCompletion(stopped, start, shutdownBudget, shutdownWatchdog)
+			if err != nil {
+				t.Fatal(err)
 			}
+			t.Logf("lease supervisor stopped in %v", elapsed)
 
 			r := w.request(t, id)
 			if holdLock {
