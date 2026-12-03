@@ -62,6 +62,9 @@ type Fake struct {
 	DeleteErrorHeaders http.Header
 	// DeleteErrorMessage supplies the JSON message when FailDelete is set.
 	DeleteErrorMessage string
+	// DeleteTruncateBody makes the FailDelete answer announce a longer body than
+	// it sends, so the client cannot read the body to the end.
+	DeleteTruncateBody bool
 	// FailJIT makes generate-jitconfig answer this status once.
 	FailJIT int
 	// FailInstallationToken makes token issuance answer this status (0: normal).
@@ -539,6 +542,12 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 		case f.FailDelete != 0:
 			for name, values := range f.DeleteErrorHeaders {
 				w.Header()[name] = values
+			}
+			if f.DeleteTruncateBody {
+				w.Header().Set("Content-Length", "1024")
+				w.WriteHeader(f.FailDelete)
+				_, _ = w.Write([]byte(`{"message":"`))
+				return
 			}
 			writeJSON(w, f.FailDelete, map[string]string{"message": cmp.Or(f.DeleteErrorMessage, "failed")})
 		case x == nil || x.accountID != inst.Account.ID:

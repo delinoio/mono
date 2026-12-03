@@ -916,6 +916,9 @@ func TestRealProcessReset(t *testing.T) {
 // startProcess writes the launch record of the real child, and stop kills
 // the child and waits until it ended.
 func TestStartProcessRecordsLaunchAndStopKillsChild(t *testing.T) {
+	// verifyLaunch opens a pidfd and reads /proc, like the orphan cleanup
+	// tests. Skip on hosts without usable pidfds instead of failing.
+	requireOrphanCleanupPrerequisites(t)
 	bin := helperBinary(t)
 	vms := t.TempDir()
 	r, err := newRuntime(Options{Binary: bin, VMsDir: vms, Logger: quiet()}, func() error { return nil })
