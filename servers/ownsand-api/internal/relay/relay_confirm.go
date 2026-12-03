@@ -20,7 +20,9 @@ import (
 // window when the transport send succeeds before the context deadline.
 //
 // The wait for credit, for a place in the queue and for the writer all end
-// when ctx ends or the connection closes. A ready result records whether the
+// when ctx ends or the connection closes. The wait for the writer also ends
+// with ErrStreamClosed when the stream closes; ctx and connection failures
+// take precedence. A ready result records whether the
 // transport finished before the deadline, even if the waiter resumed later.
 // The writer publishes the result before it runs onWritten.
 // A frame that is queued when ctx ends may still be written later. The caller
@@ -52,6 +54,10 @@ func (w *confirmedWrite) wait(ctx context.Context) error {
 		return result.requestError(w.deadline)
 	case <-ctx.Done():
 	case <-conn.Done():
+	case <-w.stream.closedCh:
+		// The stream closed (for example by the receive queue limit) while
+		// the frame waits for the writer. The request cannot be forwarded
+		// any more, so end the wait without the forwarding deadline.
 	}
 	// Prefer a ready result. Its completion time determines whether the send
 	// met the deadline when the result and context expiry are both ready.
@@ -63,7 +69,10 @@ func (w *confirmedWrite) wait(ctx context.Context) error {
 	if conn.ctx.Err() != nil {
 		return ErrConnClosed
 	}
-	return ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return ErrStreamClosed
 }
 
 type writeResult struct {
