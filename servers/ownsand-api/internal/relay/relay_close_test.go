@@ -480,8 +480,19 @@ func TestCloseAfterConnectionClosedQueuesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got := perGrantCount(c, "grant-a"); got != 1 {
+		t.Fatalf("grant slots after open = %d, want 1", got)
+	}
 	c.Close(ErrConnClosed)
+	// Closing the connection only fails the stream; the slot stays held until
+	// the stream's own close releases it.
+	if got := perGrantCount(c, "grant-a"); got != 1 {
+		t.Fatalf("grant slots after connection close = %d, want 1", got)
+	}
 	s.Close(true)
+	if got := perGrantCount(c, "grant-a"); got != 0 {
+		t.Fatalf("grant slots after stream close = %d, want 0", got)
+	}
 	if got := pendingFinals(c); got != 0 {
 		t.Fatalf("pending finals = %d, want 0", got)
 	}
