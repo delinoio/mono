@@ -130,8 +130,18 @@ func TestWarmRunnersAndReclaim(t *testing.T) {
 		t.Fatalf("%d reclaimed warm runners", reclaimed)
 	}
 	// Warm runners wait while a request is uncovered: no warm runner comes
-	// back while the pool is full.
-	stays(t, "no warm runner while full", func() bool { return w.fake.Active(w.osOrg) <= 2 })
+	// back while the pool is full, and a refill attempt never displaces an
+	// assigned runner. Failed refill attempts stay allowed.
+	sessionRunnerID, highRunnerID := s.GetRunnerId(), h.GetRunnerId()
+	stays(t, "no warm runner while full", func() bool {
+		return len(listWarm()) == 0 && w.fake.Active(w.osOrg) == 2 &&
+			w.session(t, s.GetDevSessionId()).GetState() == sandrunv1.RequestState_REQUEST_STATE_RUNNING &&
+			w.session(t, s.GetDevSessionId()).GetRunnerId() == sessionRunnerID &&
+			w.runner(t, sessionRunnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_BUSY &&
+			w.session(t, h.GetDevSessionId()).GetState() == sandrunv1.RequestState_REQUEST_STATE_RUNNING &&
+			w.session(t, h.GetDevSessionId()).GetRunnerId() == highRunnerID &&
+			w.runner(t, highRunnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_BUSY
+	})
 }
 
 func TestDispatchDemandAfterOwnSandLinkReplacement(t *testing.T) {
