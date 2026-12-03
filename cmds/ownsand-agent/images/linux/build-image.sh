@@ -100,6 +100,9 @@ trap 'exit 143' TERM
 stage="$(mktemp -d "$out_dir/.ownsand-image-stage.XXXXXX")"
 mkdir -- "$stage/guest" "$stage/out" "$stage/previous"
 run_build_worker group build_go linux "$arch" -trimpath -buildvcs=false -o "$stage/guest/ownsand-guest" ./cmds/ownsand-guest
+# The container has no checkout, so stage the license of the guest helper
+# beside the helper. build-rootfs.sh installs it into the image.
+cp -- "$repo/cmds/ownsand-guest/LICENSE" "$stage/guest/LICENSE"
 
 set_bind_mount_arg "$repo/cmds/ownsand-agent/images/linux" /scripts ro
 mount_scripts="$bind_mount_arg"
@@ -118,7 +121,7 @@ run_build_container "linux/$arch" \
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends busybox-static e2fsprogs file >/dev/null
     mkdir -p /work/cmds/ownsand-agent/images/linux
     cp /scripts/build-rootfs.sh /work/cmds/ownsand-agent/images/linux/
-    GUEST_BINARY=/stage/ownsand-guest BUSYBOX=/bin/busybox \
+    GUEST_BINARY=/stage/ownsand-guest GUEST_LICENSE=/stage/LICENSE BUSYBOX=/bin/busybox \
       /work/cmds/ownsand-agent/images/linux/build-rootfs.sh /out/rootfs.ext4 "$SIZE_MIB"
   '
 run_build_worker wrapper "$here/build-kernel.sh" "$arch" "$stage/out/vmlinux"
