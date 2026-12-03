@@ -1184,6 +1184,76 @@ func TestLinkOrganizationRoles(t *testing.T) {
 	}
 }
 
+// TestLinkOrganizationFirstNonpaymentStartsAtLinkTime links an organization to
+// an account that has no good standing and no recorded non-payment. The
+// test clock advances on every read, so a status sync that samples the clock
+// again after the link insert would start the block after the link time.
+func TestLinkOrganizationFirstNonpaymentStartsAtLinkTime(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	owner := newPerson(env, "owner")
+	accountID := createAccount(t, owner, "Empty").GetBillingAccountId()
+	org := newOrg(t)
+
+	resp := link(t, env, accountID, org, owner.ID, "Org")
+
+	var linkTime time.Time
+	var nonpayment *time.Time
+	if err := env.DB.Pool.QueryRow(ctx(), `SELECT l.link_time, a.nonpayment_since
+		FROM organization_links l JOIN billing_accounts a USING (billing_account_id)
+		WHERE l.service = $1 AND l.organization_id = $2`, "ownsand", org).Scan(&linkTime, &nonpayment); err != nil {
+		t.Fatal(err)
+	}
+	if nonpayment == nil || !nonpayment.Equal(linkTime) {
+		t.Errorf("nonpayment_since = %v, want link time %v", nonpayment, linkTime)
+	}
+	st := resp.GetStatus()
+	if st.GetStatus() != blocked {
+		t.Fatalf("status = %v, want blocked", st.GetStatus())
+	}
+	if got := st.GetBlockedSince().AsTime(); !got.Equal(linkTime) {
+		t.Errorf("blocked_since = %v, want link time %v", got, linkTime)
+	}
+	suspend := linkTime.Add(billing.SuspendAfter)
+	if got := st.GetSuspendTime().AsTime(); !got.Equal(suspend) {
+		t.Errorf("suspend_time = %v, want %v", got, suspend)
+	}
+	var key, suspendDetail string
+	if err := env.DB.Pool.QueryRow(ctx(), `SELECT dedup_key, details->>'suspend_time' FROM billing_notifications
+		WHERE billing_account_id = $1 AND kind = $2`, accountID, string(billing.NotifyOrganizationBlocked)).Scan(&key, &suspendDetail); err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("/%d", linkTime.UnixMicro()); !strings.HasSuffix(key, want) {
+		t.Errorf("notice key %q does not end in %q", key, want)
+	}
+	if want := suspend.UTC().Format(time.RFC3339Nano); suspendDetail != want {
+		t.Errorf("notice suspend_time = %q, want %q", suspendDetail, want)
+	}
+
+	// The suspension boundary: one microsecond before it the link is still
+	// blocked, at it the link is suspended. The next clock read returns
+	// the time that the clock holds after the advance.
+	syncAt := func(at time.Time) billing.OrganizationStatus {
+		t.Helper()
+		peek := env.Clock.Now() // the clock now holds peek plus one millisecond
+		env.Clock.Advance(at.Sub(peek) - time.Millisecond)
+		if err := env.Billing.SyncAccount(ctx(), accountID); err != nil {
+			t.Fatal(err)
+		}
+		cur, ok, err := billing.CurrentStatus(ctx(), env.DB.Pool, "ownsand", org)
+		if err != nil || !ok {
+			t.Fatalf("CurrentStatus = %v, %v", ok, err)
+		}
+		return cur
+	}
+	if cur := syncAt(suspend.Add(-time.Microsecond)); cur.Status != billing.StatusBlocked {
+		t.Errorf("status one microsecond before the boundary = %v, want blocked", cur.Status)
+	}
+	if cur := syncAt(suspend); cur.Status != billing.StatusSuspended {
+		t.Errorf("status at the boundary = %v, want suspended", cur.Status)
+	}
+}
+
 type organizationLinkLog struct {
 	Message          string `json:"msg"`
 	Level            string `json:"level"`
