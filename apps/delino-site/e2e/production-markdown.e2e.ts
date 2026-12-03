@@ -86,11 +86,16 @@ function checkLocaleBundles(bundles: LocaleBundles) {
     [pageMarkdownFile, pageMarkdown],
     ["llms-full.txt", llmsFullTxt],
   ]) {
-    assert.match(text, new RegExp(`^## ${featuresHeading}$`, "m"), name);
+    // Compare whole lines literally: a heading may contain regex punctuation
+    // such as parentheses, which a pattern built from it would reinterpret.
+    const lines = text.split(/\r?\n/);
+    assert.ok(
+      lines.includes(`## ${featuresHeading}`),
+      `${name} must contain the line "## ${featuresHeading}"`,
+    );
     if (featuresHeading !== sourceFeaturesHeading) {
-      assert.doesNotMatch(
-        text,
-        new RegExp(`^## ${sourceFeaturesHeading}$`, "m"),
+      assert.ok(
+        !lines.includes(`## ${sourceFeaturesHeading}`),
         `${name} must not keep the English feature heading`,
       );
     }
@@ -205,6 +210,71 @@ describe("production Markdown bundle checks", () => {
 
   test("accepts a complete locale bundle", () => {
     checkLocaleBundles(complete);
+  });
+
+  describe("feature headings with regular expression punctuation", () => {
+    const localized = "주요 기능 (미리 보기)";
+    const english = "Features (Preview)";
+    const bundleFor = (heading: string, fullHeading = heading) => {
+      const pageMarkdown = `# Delino\n\n## ${heading}\n\n- **카드**: 설명\n`;
+      return {
+        ...complete,
+        pageMarkdown,
+        llmsFullTxt: `---\nurl: /ko/index.md\n---\n\n${pageMarkdown.replace(
+          `## ${heading}`,
+          `## ${fullHeading}`,
+        )}\n`,
+        featuresHeading: localized,
+        sourceFeaturesHeading: english,
+      } satisfies LocaleBundles;
+    };
+
+    test("accepts the exact parenthesized localized heading", () => {
+      checkLocaleBundles(bundleFor(localized));
+    });
+
+    test("rejects altered headings", () => {
+      for (const altered of ["주요 기능 미리 보기", "주요 기능 (미리 보기"]) {
+        assert.throws(
+          () => checkLocaleBundles(bundleFor(altered)),
+          assert.AssertionError,
+          altered,
+        );
+      }
+      // The regular expression form of the heading would also match this line.
+      assert.throws(
+        () => checkLocaleBundles(bundleFor(localized, "주요 기능 미리 보기")),
+        assert.AssertionError,
+      );
+    });
+
+    test("rejects a leaked English heading in the page or only in the full bundle", () => {
+      // The localized heading has no punctuation, so only the comparison of
+      // the English heading can reject the leak.
+      const plain = {
+        ...complete,
+        sourceFeaturesHeading: english,
+      } satisfies LocaleBundles;
+      assert.throws(
+        () =>
+          checkLocaleBundles({
+            ...plain,
+            pageMarkdown: `${page}\n## ${english}\n`,
+            llmsFullTxt: `---\nurl: /ko/index.md\n---\n\n${page}\n## ${english}\n`,
+          }),
+        assert.AssertionError,
+        "page",
+      );
+      assert.throws(
+        () =>
+          checkLocaleBundles({
+            ...plain,
+            llmsFullTxt: `${plain.llmsFullTxt}\n## ${english}\n`,
+          }),
+        assert.AssertionError,
+        "llms-full.txt",
+      );
+    });
   });
 
   test("rejects malformed locale bundles", () => {
