@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -281,6 +282,16 @@ func TestOpenSessionAnswerWhileCommandResultIsBlocked(t *testing.T) {
 			}
 		}
 	})
+	// receipts carries the server's own receipt time of each answer, so
+	// timeliness is judged by the clock reading the server used and not by
+	// when this goroutine happens to run.
+	var receiptsMu sync.Mutex
+	receipts := map[string]time.Time{}
+	env.App.Plane.SetAfterSignalingReceipt(func(sessionID string, receivedAt time.Time) {
+		receiptsMu.Lock()
+		defer receiptsMu.Unlock()
+		receipts[sessionID] = receivedAt
+	})
 	type openResult struct {
 		response *connect.Response[ownsandv1.OpenSessionResponse]
 		err      error
@@ -323,8 +334,16 @@ func TestOpenSessionAnswerWhileCommandResultIsBlocked(t *testing.T) {
 	}).GetSignaling().GetOffer()
 	sendSignalingAnswer(agent, probeOffer.GetSessionId())
 	requireAnswer(probe, probeOffer.GetSessionId())
-	if !time.Now().Before(deadline) {
-		t.Fatal("could not confirm receipt of the first answer before its deadline")
+	// Both answers were received while the result was blocked. Judge the
+	// first by the receipt time the server recorded for it.
+	receiptsMu.Lock()
+	firstReceipt, ok := receipts[sessionID]
+	receiptsMu.Unlock()
+	if !ok {
+		t.Fatal("the server did not record receipt of the first answer")
+	}
+	if !firstReceipt.Before(deadline) {
+		t.Fatalf("the first answer was received at %v, not before its deadline %v", firstReceipt, deadline)
 	}
 	const sequence = 43
 	agent.Heartbeat(sequence)

@@ -124,6 +124,10 @@ type DataPlane struct {
 	signals     *hub.Waiters[signalingKey, signalingResult]
 	// beforeSignalingWait lets tests pause the consumer after the timer starts.
 	beforeSignalingWait atomic.Pointer[func(ctx context.Context, deadline time.Time)]
+	// afterSignalingReceipt is a test hook that ReceiveSignalingAnswer calls
+	// with the session ID and the recorded receipt time of each answer it
+	// accepts. It is nil in production.
+	afterSignalingReceipt atomic.Pointer[func(sessionID string, receivedAt time.Time)]
 
 	mu          sync.Mutex
 	sessions    map[string]*session
@@ -167,6 +171,18 @@ func (p *DataPlane) SetBeforeSignalingWait(fn func(ctx context.Context, deadline
 		return
 	}
 	p.beforeSignalingWait.Store(&fn)
+}
+
+// SetAfterSignalingReceipt sets a test callback that ReceiveSignalingAnswer
+// calls with the session ID and receipt time of every accepted answer, so a
+// test can judge timeliness by the same clock reading as the server. Nil
+// removes the callback. It never changes how an answer is handled.
+func (p *DataPlane) SetAfterSignalingReceipt(fn func(sessionID string, receivedAt time.Time)) {
+	if fn == nil {
+		p.afterSignalingReceipt.Store(nil)
+		return
+	}
+	p.afterSignalingReceipt.Store(&fn)
 }
 
 func (p *DataPlane) sendDataPathMessage(ctx context.Context, conn *hub.Conn, env *ownsandv1.AgentEnvelope) error {
@@ -269,6 +285,9 @@ func (p *DataPlane) ReceiveSignalingAnswer(conn *hub.Conn, answer *ownsandv1.Sig
 	}
 	key := signalingKey{sessionID: answer.GetSessionId(), generation: conn.Generation}
 	p.signals.Deliver(key, signalingResult{answer: answer, receivedAt: receivedAt})
+	if hook := p.afterSignalingReceipt.Load(); hook != nil {
+		(*hook)(answer.GetSessionId(), receivedAt)
+	}
 }
 
 // HandleEnvelope implements DataPathHooks.
