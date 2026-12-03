@@ -341,6 +341,11 @@ func TestLoadR2Endpoint(t *testing.T) {
 		"https://acct.example.test/?",
 		"https://acct.example.test/#copy",
 		"https://acct.example.test/#",
+		"https://r2%C2%A0.example.test",
+		"https://r2%20.example.test",
+		"https://r2%09.example.test",
+		"https://r2%E2%80%83.example.test/",
+		"https://r2%C2%A0.example.test:8443",
 	} {
 		v := minimal()
 		setR2(v, endpoint)
@@ -360,6 +365,8 @@ func TestLoadR2Endpoint(t *testing.T) {
 		"https://acct.example.test/",
 		"http://127.0.0.1:13100",
 		"http://127.0.0.1:13100/",
+		"https://acct.r2.cloudflarestorage.com",
+		"https://r2.example.test",
 	} {
 		v := minimal()
 		setR2(v, endpoint)
