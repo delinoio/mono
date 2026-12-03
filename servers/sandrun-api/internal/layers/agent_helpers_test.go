@@ -64,7 +64,10 @@ func newGuestRecorder(fake *ownsandfake.Fake) *guestRecorder {
 		}
 		g.mu.Unlock()
 		if isProgram {
-			if err := p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: p.ExecID}); err != nil {
+			// A real guest start carries its start time; a reserved exec
+			// stays pending without it.
+			now := time.Now()
+			if err := p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: p.ExecID, StartTime: &now}); err != nil {
 				return nil, err
 			}
 		}
