@@ -21,8 +21,10 @@
 # preserves the certificates in the `caddy-data` volume and can interrupt
 # open connections. Obtain the image before removing the old container.
 # Keep a running container if the target image would change a live service
-# route or the route comparison fails. Keep any existing container if its
-# settings cannot be read or the pull fails.
+# route, the route comparison fails, or the target image cannot validate the
+# Caddyfile (`caddy validate` in a temporary container without network,
+# bounded to 25 seconds). Keep any existing container if its settings cannot
+# be read or the pull fails.
 # When both settings match, start a stopped container or reload a running
 # one. A container reads the current Caddyfile when it starts.
 # Before completing a create or start, or reloading a running container,
@@ -311,6 +313,26 @@ check_running_proxy() (
     return 1
   fi
   etag="$(compare_service_routes "$work/candidate.json" "$work/live")" || return 1
+  if [[ "$action" == replace ]]; then
+    # `caddy adapt` only translates the Caddyfile. A Caddyfile can adapt and
+    # keep every service route, yet stop Caddy from starting (for example a
+    # `tls` directive that names a missing file). Provision the same file with
+    # the replacement image before the only running proxy goes away. The
+    # container has no network and reads the same bind mount read-only.
+    # Provisioning can write to the storage directories (for example the
+    # local CA of `tls internal`), so /data and /config are scratch tmpfs
+    # mounts: validation neither fails on a read-only volume nor changes the
+    # certificates and state of the running proxy. Caddy writes the diagnostic
+    # to standard error; the script then exits and the old container keeps
+    # running.
+    if ! timeout --signal=KILL 25s "${docker_command[@]}" run --rm --network none \
+      --volume "$root/caddy:/etc/caddy:ro" \
+      --tmpfs /data --tmpfs /config \
+      "$caddy_image" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile > /dev/null; then
+      echo "error: the replacement Caddy image cannot start with the provisioning Caddyfile; the running caddy container is unchanged. Fix the Caddyfile and rerun provisioning." >&2
+      return 1
+    fi
+  fi
   if [[ "$action" != reload ]]; then return 0; fi
 
   # Load the exact bytes that passed comparison, with the tag from that snapshot.
