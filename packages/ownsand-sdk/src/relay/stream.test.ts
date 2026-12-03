@@ -351,6 +351,35 @@ describe("watchedRelayStream caller abort while an event is held", () => {
     expect(count(caller.signal)).toBe(0);
   });
 
+  test("releases the registration and listener while the hold is still active", async () => {
+    const { ctx, clock } = setup();
+    const registrations = trackRegistrations(ctx);
+    const caller = new AbortController();
+    const hold = new ConsumerHold();
+    const stream = watchedRelayStream(
+      ctx,
+      "g",
+      caller.signal,
+      () => items(5),
+      undefined,
+      hold,
+    );
+    // The consumer reads one event and keeps holding it: the hold is never
+    // released before the caller aborts.
+    expect((await stream.next()).value).toBe(0);
+    expect(hold.active).toBe(true);
+    expect(registrations.live).toBe(1);
+    expect(count(caller.signal)).toBe(1);
+    caller.abort(new Error("caller stop"));
+    await clock.advance(0);
+    expect(registrations.live).toBe(0);
+    expect(count(caller.signal)).toBe(0);
+    // Closing the stream later repeats the release harmlessly.
+    await stream.return(undefined);
+    expect(registrations.live).toBe(0);
+    expect(count(caller.signal)).toBe(0);
+  });
+
   test("a normal completion still releases the registration", async () => {
     const { ctx } = setup();
     const registrations = trackRegistrations(ctx);

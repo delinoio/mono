@@ -28,13 +28,13 @@ itself.
 
 ```tsx
 // Immediately clear what this renders
-<ThreadComposer channelId="abc" />
+<ThreadComposer channelId="abc" />;
 
 // Or
-<EditMessageComposer messageId="xyz" />
+<EditMessageComposer messageId="xyz" />;
 
 // Or
-<ForwardMessageComposer messageId="123" />
+<ForwardMessageComposer messageId="123" />;
 ```
 
 Each implementation is unique, explicit and self-contained. Yet they can each

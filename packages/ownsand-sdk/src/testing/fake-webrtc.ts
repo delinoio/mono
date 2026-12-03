@@ -92,6 +92,11 @@ export interface FakeChannelControl {
    * `RTCDataChannel` does with an `OperationError`; undefined sends normally.
    */
   sendError: Error | undefined;
+  /**
+   * The number of sends on an open channel, including those that `sendError`
+   * refused. A message that reached the fake peer is one that `afterSend` saw.
+   */
+  readonly sendAttempts: number;
   /** Runs after each message that the SDK sent, before the next one. */
   afterSend: (bytes: Uint8Array) => void;
   /**
@@ -147,6 +152,7 @@ class FakeChannel
   bufferedAmountLowThreshold = 0;
   readonly label: string;
   sendError: Error | undefined;
+  sendAttempts = 0;
   suppressCloseEvent = false;
   onSend: (bytes: Uint8Array) => void = () => {};
   afterSend: (bytes: Uint8Array) => void = () => {};
@@ -158,6 +164,7 @@ class FakeChannel
 
   send(data: Uint8Array): void {
     if (this.readyState !== "open") throw new Error("channel not open");
+    this.sendAttempts++;
     if (this.sendError !== undefined) throw this.sendError;
     this.onSend(data);
     this.afterSend(data);

@@ -89,6 +89,8 @@
   "session.untitled": "Untitled session",
   "auth.signIn": "Sign in with Delino",
   "auth.signInFailed": "Sign-in did not start. Check your connection and try again.",
+  "auth.sharedSignOutFailed": "Shared sign-out did not start. Your Delino session may still be active.",
+  "auth.retrySignOut": "Retry sign-out",
   "auth.notConfigured": "Sign-in is not configured for this build.",
   "auth.storageUnavailable": "Sign-in is unavailable because your browser blocks local storage.",
   "auth.signingIn": "Signing in",

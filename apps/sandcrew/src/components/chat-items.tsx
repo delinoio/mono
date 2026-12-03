@@ -17,7 +17,7 @@ import {
   CollapsiblePanel,
   CollapsibleTrigger,
 } from "delino-ui/collapsible";
-import type { ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { diffLines, DiffLineKind } from "../diff.ts";
 import { labels } from "../format.ts";
 import { useI18n } from "../i18n.ts";
@@ -245,6 +245,22 @@ function PermissionView({
   actions: PermissionActions;
 }) {
   const { t } = useI18n();
+  // The option whose answer is in flight. One request takes one answer at a
+  // time, so the other options stay disabled until that call settles. The ref
+  // closes the gap before the state update renders.
+  const [answeringOptionId, setAnsweringOptionId] = useState<string>();
+  const answeringRef = useRef(false);
+  const answer = (optionId: string) => {
+    if (answeringRef.current || actions.answer === undefined) {
+      return undefined;
+    }
+    answeringRef.current = true;
+    setAnsweringOptionId(optionId);
+    return actions.answer(item.permissionRequestId, optionId).finally(() => {
+      answeringRef.current = false;
+      setAnsweringOptionId(undefined);
+    });
+  };
   const subject = item.toolTitle || t("chat.permission.aToolCall");
   const response = item.response;
   let outcome: ReactNode = null;
@@ -292,9 +308,11 @@ function PermissionView({
                 size={ButtonSize.Small}
                 variant={optionVariant(option)}
                 pendingAnnouncement={t("common.loading")}
-                onClick={() =>
-                  actions.answer!(item.permissionRequestId, option.optionId)
+                disabled={
+                  answeringOptionId !== undefined &&
+                  answeringOptionId !== option.optionId
                 }
+                onClick={() => answer(option.optionId)}
               >
                 {option.name}
               </Button>

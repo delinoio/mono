@@ -89,6 +89,8 @@
   "session.untitled": "Unbenannte Sitzung",
   "auth.signIn": "Mit Delino anmelden",
   "auth.signInFailed": "Die Anmeldung konnte nicht gestartet werden. Überprüfe deine Verbindung und versuche es erneut.",
+  "auth.sharedSignOutFailed": "Die gemeinsame Abmeldung wurde nicht gestartet. Deine Delino-Sitzung ist möglicherweise noch aktiv.",
+  "auth.retrySignOut": "Abmeldung wiederholen",
   "auth.notConfigured": "Die Anmeldung ist für diesen Build nicht konfiguriert.",
   "auth.storageUnavailable": "Die Anmeldung ist nicht verfügbar, da dein Browser den lokalen Speicher blockiert.",
   "auth.signingIn": "Anmeldung läuft",
