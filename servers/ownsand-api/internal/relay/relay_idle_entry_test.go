@@ -18,20 +18,44 @@ const sendEntryWait = 2 * time.Second
 // first, the error wraps its result. If neither signal arrives by the
 // deadline, the error reports the wait duration.
 func sendEntryError(entered <-chan struct{}, done <-chan error, within time.Duration) error {
-	select {
-	case <-entered:
-		return nil
-	default:
-	}
 	timer := time.NewTimer(within)
 	defer timer.Stop()
+	return sendEntryErrorUntil(entered, done, within, timer.C)
+}
+
+// sendEntryErrorUntil is sendEntryError with the deadline injected as a
+// channel, so a test controls when the deadline fires. within only appears in
+// the timeout diagnostic.
+//
+// The fake send closes entered before the Run result lands on done, and Go
+// picks a ready select case at random. Each non-entry branch therefore
+// re-checks entered, so an entry that preceded the result or the deadline is
+// never reported as an early exit or a timeout. A probe before the select
+// would hide that race from tests, so there is none.
+func sendEntryErrorUntil(entered <-chan struct{}, done <-chan error, within time.Duration, deadline <-chan time.Time) error {
 	select {
 	case <-entered:
 		return nil
 	case err := <-done:
+		if sendEntered(entered) {
+			return nil
+		}
 		return fmt.Errorf("Run exited before the send was entered: %w", err)
-	case <-timer.C:
+	case <-deadline:
+		if sendEntered(entered) {
+			return nil
+		}
 		return fmt.Errorf("the send was not entered within %v", within)
+	}
+}
+
+// sendEntered reports without blocking whether entered is closed.
+func sendEntered(entered <-chan struct{}) bool {
+	select {
+	case <-entered:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -85,13 +109,65 @@ func TestSendEntryErrorReportsRunExitBeforeEntry(t *testing.T) {
 	}
 }
 
+// TestSendEntryErrorReportsEntryThenRunWhileWaiting covers an entry signal
+// followed at once by the Run result, with both ready when the helper
+// selects. The helper must report the entry on every run, whichever ready
+// case Go picks. The loop makes a missing re-check fail with near certainty.
+func TestSendEntryErrorReportsEntryThenRunWhileWaiting(t *testing.T) {
+	for i := 0; i < 500; i++ {
+		entered := make(chan struct{})
+		done := make(chan error, 1)
+		got := make(chan error, 1)
+		go func() {
+			got <- sendEntryErrorUntil(entered, done, time.Second, make(chan time.Time))
+		}()
+		close(entered)
+		done <- ErrIdle
+		if err := <-got; err != nil {
+			t.Fatalf("iteration %d: entry then Run result: %v, want nil", i, err)
+		}
+	}
+}
+
+// TestSendEntryErrorReportsMissingEntryAtDeadline drives the deadline by hand:
+// no error appears before it fires, and the error appears once it does.
 func TestSendEntryErrorReportsMissingEntryAtDeadline(t *testing.T) {
-	start := time.Now()
-	err := sendEntryError(make(chan struct{}), make(chan error), 20*time.Millisecond)
+	const within = 20 * time.Millisecond
+	deadline := make(chan time.Time)
+	got := make(chan error, 1)
+	go func() {
+		got <- sendEntryErrorUntil(make(chan struct{}), make(chan error), within, deadline)
+	}()
+	// The deadline has not fired, so the helper must still wait. The pause
+	// only gives an early return time to show; it does not decide the result.
+	select {
+	case err := <-got:
+		t.Fatalf("helper returned before the deadline: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	deadline <- time.Now()
+	err := <-got
 	if err == nil || !strings.Contains(err.Error(), "the send was not entered within 20ms") {
 		t.Fatalf("missing entry: %v, want a not-entered error", err)
 	}
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
-		t.Fatalf("missing entry was reported after %v, want about the 20ms deadline", elapsed)
+}
+
+// TestSendEntryErrorPrefersEntryAtDeadline covers entry and the deadline that
+// are both ready: entry wins.
+func TestSendEntryErrorPrefersEntryAtDeadline(t *testing.T) {
+	entered := make(chan struct{})
+	close(entered)
+	deadline := make(chan time.Time, 1)
+	deadline <- time.Now()
+	if err := sendEntryErrorUntil(entered, make(chan error), time.Second, deadline); err != nil {
+		t.Fatalf("entry at the deadline: %v, want nil", err)
+	}
+}
+
+// TestSendEntryErrorUsesRealTimerDeadline keeps the real-time wrapper honest.
+func TestSendEntryErrorUsesRealTimerDeadline(t *testing.T) {
+	err := sendEntryError(make(chan struct{}), make(chan error), 10*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "the send was not entered within 10ms") {
+		t.Fatalf("missing entry: %v, want a not-entered error", err)
 	}
 }
