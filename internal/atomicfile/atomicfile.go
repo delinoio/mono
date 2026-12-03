@@ -201,7 +201,8 @@ const replaceRetryInterval = 10 * time.Millisecond
 // replaceWithRetry calls rename and, while it fails with an error for which
 // transient returns true, calls it again after a pause. Each pause is capped
 // at the remaining budget and rename never starts at or after the deadline,
-// so the call returns the last transient error once the timeout is used up.
+// so the call returns the last transient error once the timeout is used up,
+// or the context error when ctx has ended by then.
 func replaceWithRetry(ctx context.Context, src, dst string, timeout time.Duration, rename func(string, string) error, transient func(error) bool, interval time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -214,7 +215,7 @@ func replaceWithRetry(ctx context.Context, src, dst string, timeout time.Duratio
 		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
-			return err
+			return errorAtExhaustion(ctx, err)
 		}
 		timer := time.NewTimer(min(interval, remaining))
 		select {
@@ -224,7 +225,18 @@ func replaceWithRetry(ctx context.Context, src, dst string, timeout time.Duratio
 		case <-timer.C:
 		}
 		if !time.Now().Before(deadline) {
-			return err
+			return errorAtExhaustion(ctx, err)
 		}
 	}
+}
+
+// errorAtExhaustion picks the error for a retry budget that is used up. When
+// ctx has ended too, the context error wins: the timer and ctx.Done() can
+// become ready together and select picks one at random, so the caller would
+// otherwise see the transient rename error for a canceled or expired call.
+func errorAtExhaustion(ctx context.Context, last error) error {
+	if cerr := ctx.Err(); cerr != nil {
+		return cerr
+	}
+	return last
 }
