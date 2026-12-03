@@ -3307,7 +3307,7 @@ func TestSyncCleanupWarnings(t *testing.T) {
 			ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
 			dir := newRepo(t, map[string]string{"a.txt": "a"}, nil, "")
 			var logs bytes.Buffer
-			c.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			c.logger = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 			srv.BeforeExec = func(req *sandrunv1.ExecDevSessionRequest) {
 				env := req.GetEnv()
 				if env[guestEnvWorkspace] != "" && env[guestEnvLock] == "" && scenario == "manifest write fails" {
@@ -3334,9 +3334,7 @@ func TestSyncCleanupWarnings(t *testing.T) {
 				if _, err := os.Stat(ws + manifestSuffix); !errors.Is(err, os.ErrNotExist) {
 					t.Errorf("manifest after failed write: %v", err)
 				}
-				if !strings.Contains(logs.String(), "sandrun sync clean-up failed") {
-					t.Error("missing deferred cleanup debug message")
-				}
+				assertCleanupExitLog(t, logs.String(), "sandrun sync clean-up failed")
 			} else {
 				if err != nil || res == nil || res.Uploaded != 1 {
 					t.Fatalf("sync = %+v, %v", res, err)
