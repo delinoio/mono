@@ -84,6 +84,21 @@ func newFakeS3(t *testing.T) *fakeS3 {
 	return f
 }
 
+// newFakeS3Client returns an HTTP client with its own transport.
+//
+// A client without a transport shares http.DefaultTransport, and every
+// httptest.Server.Close in a parallel test calls CloseIdleConnections on that
+// shared transport. That call can close a connection that a request on
+// another test's fake S3 client has just taken from the idle pool, so the
+// request fails with "http: CloseIdleConnections called". A private transport
+// keeps the connections of one test out of reach of the other tests.
+func newFakeS3Client(t *testing.T) *http.Client {
+	t.Helper()
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	t.Cleanup(transport.CloseIdleConnections)
+	return &http.Client{Transport: transport, Timeout: 10 * time.Second}
+}
+
 // sizes returns the size of every object whose key starts with prefix.
 func (f *fakeS3) sizes(prefix string) map[string]int {
 	f.mu.Lock()
@@ -260,7 +275,7 @@ func listFakeS3Objects(t *testing.T, ctx context.Context, client *http.Client, f
 func TestFakeS3ListObjectsV2(t *testing.T) {
 	t.Parallel()
 	f := newFakeS3(t)
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := newFakeS3Client(t)
 	for _, object := range []struct{ key, body string }{
 		{"parts/2", ""},
 		{"parts/1", "abc"},
@@ -281,7 +296,7 @@ func TestFakeS3ListObjectsV2ConcurrentPut(t *testing.T) {
 	t.Parallel()
 	f := newFakeS3(t)
 	defer f.releasePuts()
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := newFakeS3Client(t)
 
 	for round := range 64 {
 		prefix := fmt.Sprintf("parts/%d/", round)
@@ -377,7 +392,7 @@ func TestFakeS3HeldPutDisconnect(t *testing.T) {
 func TestFakeS3ImportPartGets(t *testing.T) {
 	t.Parallel()
 	f := newFakeS3(t)
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := newFakeS3Client(t)
 	retry := []string{"retry/1", "retry/2"}
 	abandoned := []string{"abandoned/1", "abandoned/2"}
 	for _, key := range retry {

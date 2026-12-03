@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"net/http"
 	"strconv"
 	"strings"
 	"testing"
@@ -219,7 +218,7 @@ func TestExportAttemptsRejectsAliasedPartKey(t *testing.T) {
 	s := &stack{orgID: "org", objects: newFakeS3(t)}
 	const snapID = "snapshot"
 	prefix := s.exportAttemptsPrefix(snapID) + "attempt/"
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := newFakeS3Client(t)
 	for i, contents := range []string{"abcd", "efgh", "ij"} {
 		if err := putFakeS3Object(client, s.objects, prefix+strconv.Itoa(i+1), contents); err != nil {
 			t.Fatal(err)
