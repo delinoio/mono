@@ -204,7 +204,9 @@ func (e *Engine) drive(ctx context.Context, runnerID string, kick chan struct{})
 				}
 			}
 		case runWaiting, runBusy:
-			if r.ProgramExecID != "" && !following {
+			// A reserved exec that the first holder never saved (its BUSY
+			// transition came from the in-progress webhook) is followed by ID.
+			if (r.ProgramExecID != "" || r.pendingProgramExecID != "") && !following {
 				following = true
 				followers.Go(func() { e.followProgram(followCtx, r) })
 			}
@@ -491,12 +493,28 @@ func (e *Engine) stepStart(ctx context.Context, client ownsandclient.Client, r *
 			g.SandboxMaxTTL = req.GetMaxTtl().AsDuration()
 		}
 	}
-	if g.Request != nil && reservesProgramStart(g.Request.Source) {
+	switch {
+	case r.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB:
+		// GitHub registers the runner before it sends the exec. A holder that
+		// stops during the registration leaves no exec behind, so the start
+		// retry must stay possible until the adapter is about to send the
+		// exec. The adapter reserves the ID right before it.
+		g.ReserveProgramExec = func(ctx context.Context) (string, error) {
+			if !e.reserveCursorStart(ctx, g) {
+				return "", ErrProgramStartNotReserved
+			}
+			return g.ProgramExecID, nil
+		}
+	case reservesRunnerStart(g.Request):
 		if !e.reserveCursorStart(ctx, g) {
 			return e.timing.SandboxPoll
 		}
 	}
 	res, err := a.Start(ctx, g)
+	if errors.Is(err, ErrProgramStartNotReserved) {
+		// Another driver or a state change owns the start. Read it again.
+		return e.timing.SandboxPoll
+	}
 	if err != nil {
 		if ctx.Err() == nil {
 			e.svc.Logger.WarnContext(ctx, "runner_start_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
@@ -564,9 +582,10 @@ func (e *Engine) applyStartResult(ctx context.Context, tx pgx.Tx, r *Runner, res
 		return resetWarmRetry(ctx, tx, n)
 	case runBusy:
 		// GitHub can bind the request before Start returns. Keep its BUSY
-		// transition and store the missing ID for the program follower.
+		// transition, store the missing ID for the program follower and settle
+		// the reservation that made the ID recoverable.
 		if !res.Busy && res.ProgramExecID != "" {
-			_, err := tx.Exec(ctx, "UPDATE runners SET program_exec_id = $2, update_time = $3 WHERE runner_id = $1",
+			_, err := tx.Exec(ctx, "UPDATE runners SET program_exec_id = $2, pending_program_exec_id = NULL, update_time = $3 WHERE runner_id = $1",
 				r.ID, res.ProgramExecID, e.svc.NowUTC())
 			if err != nil {
 				return err
@@ -1105,6 +1124,10 @@ func (e *Engine) recordStartFailure(ctx context.Context, runner *Runner, cause, 
 }
 
 func (e *Engine) finishStartFailureTx(ctx context.Context, tx pgx.Tx, r *Runner) (*Request, error) {
+	if r.RequestID == "" {
+		// A warm runner has no request to retry.
+		return nil, nil
+	}
 	req, err := e.LockRequest(ctx, tx, r.RequestID)
 	if r.hasUnresolvedCursorStart() && isCode(err, connect.CodeNotFound) {
 		// A concurrently ended request can expire while cleanup is pending.

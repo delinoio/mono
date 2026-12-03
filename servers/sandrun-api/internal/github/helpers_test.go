@@ -92,12 +92,19 @@ func (p *programs) exec(ctx context.Context, sandboxID string, e ownsand.ExecPar
 	return &ownsand.ExecResult{ExecID: e.ExecID, Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
 }
 
-func (p *programs) attach(ctx context.Context, sandboxID, execID string, _ ownsand.AttachParams) (*ownsand.ExecResult, error) {
+func (p *programs) attach(ctx context.Context, sandboxID, execID string, ap ownsand.AttachParams) (*ownsand.ExecResult, error) {
 	p.mu.Lock()
 	program := p.running[sandboxID]
 	p.mu.Unlock()
 	if program == nil || program.execID != execID {
 		return nil, connect.NewError(connect.CodeNotFound, nil)
+	}
+	if ap.OnEvent != nil {
+		// OwnSand replays the started event of a running exec on attach.
+		now := time.Now()
+		if err := ap.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: execID, StartTime: &now}); err != nil {
+			return nil, err
+		}
 	}
 	select {
 	case <-ctx.Done():
