@@ -169,12 +169,22 @@ func TestRelayWriteUsageDuringShutdown(t *testing.T) {
 			finished := make(chan error, 1)
 			httpDraining := make(chan time.Time, 1)
 			const httpDrainTimeout = 100 * time.Millisecond
+			serverExited := make(chan struct{})
 			go func() {
+				defer close(serverExited)
 				finished <- runServers(serverCtx, func() {}, srv, listener, env.Logger,
 					httpDrainTimeout, func() {
 						env.Stop()
 						httpDraining <- time.Now()
 					}, func() {}, usage, nil, nil)
+			}()
+			// Runs on every exit, including early t.Fatal, before the cleanup
+			// that stops the app and closes the pool. Later defers (agent and
+			// caller cancellation) run first and unblock the handlers.
+			defer func() {
+				releaseWriter()
+				stop()
+				joinShutdownServer(t, serverExited)
 			}()
 
 			var protocols http.Protocols
