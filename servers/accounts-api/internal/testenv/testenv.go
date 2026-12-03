@@ -269,12 +269,25 @@ func (e *Env) Webhook(eventType string, data any) int {
 }
 
 // PostWebhook posts body with the signature header (none when empty) and
-// returns the HTTP status.
+// returns the HTTP status. It fails the test on a transport error, so call it
+// only from the test goroutine; use PostWebhookStatus elsewhere.
 func (e *Env) PostWebhook(body []byte, signature string) int {
 	e.t.Helper()
-	req, err := http.NewRequest(http.MethodPost, e.URL+"/webhooks/paddle", bytes.NewReader(body))
+	code, err := e.PostWebhookStatus(body, signature)
 	if err != nil {
 		e.t.Fatal(err)
+	}
+	return code
+}
+
+// PostWebhookStatus posts body with the signature header (none when empty)
+// and returns the HTTP status. Unlike PostWebhook it reports request
+// construction and transport errors to the caller and never touches the test,
+// so a goroutine other than the test goroutine can call it.
+func (e *Env) PostWebhookStatus(body []byte, signature string) (int, error) {
+	req, err := http.NewRequest(http.MethodPost, e.URL+"/webhooks/paddle", bytes.NewReader(body))
+	if err != nil {
+		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if signature != "" {
@@ -282,10 +295,10 @@ func (e *Env) PostWebhook(body []byte, signature string) int {
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		e.t.Fatal(err)
+		return 0, err
 	}
 	_ = resp.Body.Close()
-	return resp.StatusCode
+	return resp.StatusCode, nil
 }
 
 // User registers a Logto user with a primary email and a display name and
