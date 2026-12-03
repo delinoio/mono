@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 )
@@ -232,4 +233,16 @@ func formatBytes(n int64) string {
 	s := fmt.Sprintf("%.1f", v)
 	s = strings.TrimSuffix(s, ".0")
 	return s + " " + string("KMGTPE"[exp]) + "iB"
+}
+
+// requireValidUTF8 returns an invalid_argument error that names field when
+// value is not valid UTF-8. Protobuf string fields reject such values when the
+// request is marshaled, and the codec reports that failure as a retryable
+// internal error, so the SDK checks identifiers before any transport attempt.
+// The message never contains the value.
+func requireValidUTF8(field, value string) error {
+	if utf8.ValidString(value) {
+		return nil
+	}
+	return localError(connect.CodeInvalidArgument, fmt.Errorf("sandrun: %s is not valid UTF-8", field))
 }
