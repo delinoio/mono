@@ -2059,27 +2059,50 @@ describe("peer-to-peer data path", () => {
     });
 
     test("an invalid frame on stream 0 or on a stream that is not open is ignored", async () => {
-      const { h, rtc } = p2pSetup((frame, peer) => {
-        if (frame.kind === DataFrameKind.EXEC_REQUEST) {
-          peer.send(execFrame(0n, UNKNOWN_KIND));
-          peer.send(execFrame(0n, DataFrameKind.ERROR));
-          peer.send(execFrame(77n, UNKNOWN_KIND));
-          execEvent(peer, frame.streamId, ev.started());
-          execEvent(peer, frame.streamId, ev.exited(0));
-          // The stream finished; this frame has no open stream.
-          queueMicrotask(() =>
-            queueMicrotask(() =>
-              peer.send(execFrame(frame.streamId, UNKNOWN_KIND)),
-            ),
-          );
-        }
-      });
+      const records: LogRecord[] = [];
+      let agentPeer: FakeAgentPeer | undefined;
+      let firstStream: bigint | undefined;
+      const { h, rtc } = p2pSetup(
+        (frame, peer) => {
+          if (frame.kind === DataFrameKind.EXEC_REQUEST) {
+            if (firstStream === undefined) {
+              agentPeer = peer;
+              firstStream = frame.streamId;
+            }
+            peer.send(execFrame(0n, UNKNOWN_KIND));
+            peer.send(execFrame(0n, DataFrameKind.ERROR));
+            peer.send(execFrame(77n, UNKNOWN_KIND));
+            execEvent(peer, frame.streamId, ev.started());
+            execEvent(peer, frame.streamId, ev.exited(0));
+          }
+        },
+        { logger: (record) => records.push(record) },
+      );
+      const invalidFrames = () =>
+        records.filter((r) => r.event === LogEvent.InvalidFrame);
       const sandbox = h.client.sandbox(SANDBOX);
       const first = await h.clock.run(sandbox.run({ command: ["a"] }));
       expect(first.result.kind).toBe(ExecResultKind.Exited);
+      // The first run has finished, so its stream is closed. Send the invalid
+      // frame only now, instead of racing the stream's end with microtasks.
+      expect(agentPeer).toBeDefined();
+      expect(firstStream).toBeDefined();
+      expect(invalidFrames()).toHaveLength(0);
+      agentPeer!.send(execFrame(firstStream!, UNKNOWN_KIND));
+      // Let the fake channel deliver the frame, which takes a microtask.
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+      // Independent check that the frame hit a closed stream: an open stream
+      // would have logged an invalid frame and failed with InvalidFrameError.
+      expect(invalidFrames()).toHaveLength(0);
+      expect(first.result.kind).toBe(ExecResultKind.Exited);
+      expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+      expect(rtc.connections).toHaveLength(1);
+      // Control: the same session still serves another run.
       const second = await h.clock.run(sandbox.run({ command: ["b"] }));
       expect(second.result.kind).toBe(ExecResultKind.Exited);
+      expect(invalidFrames()).toHaveLength(0);
       expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+      expect(rtc.connections).toHaveLength(1);
       expect(rtc.frames).toHaveLength(2);
     });
 
