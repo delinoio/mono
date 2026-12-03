@@ -37,6 +37,12 @@ const (
 	readyTimeout = 60 * time.Second
 	// exitTimeout bounds the wait for a killed firecracker process to end.
 	exitTimeout = 10 * time.Second
+	// versionProbeTimeout bounds the "firecracker --version" capability probe.
+	versionProbeTimeout = 5 * time.Second
+	// versionProbeWaitDelay bounds how long the probe waits for the output
+	// pipe to close after the process exits or the probe context ends. Without
+	// it a helper that keeps stdout open would stall Capabilities.
+	versionProbeWaitDelay = time.Second
 )
 
 const (
@@ -225,8 +231,10 @@ func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 		check("kvm-access", false, "/dev/kvm is not accessible")
 	}
 	fc := false
-	vctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	out, err := exec.CommandContext(vctx, r.opts.Binary, "--version").Output()
+	vctx, cancel := context.WithTimeout(ctx, versionProbeTimeout)
+	versionCmd := exec.CommandContext(vctx, r.opts.Binary, "--version")
+	versionCmd.WaitDelay = versionProbeWaitDelay
+	out, err := versionCmd.Output()
 	cancel()
 	if err == nil {
 		v := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])

@@ -105,6 +105,10 @@ type Error struct {
 	Status int
 
 	rateLimited bool
+	// bodyUnread marks a 403 whose body could not be read to the end. Without
+	// the body the client cannot tell a secondary rate limit from a permission
+	// refusal, so the caller must treat the answer as transient.
+	bodyUnread bool
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("github %s: HTTP %d", e.Op, e.Status) }
@@ -122,6 +126,14 @@ func StatusOf(err error) int {
 func IsRateLimited(err error) bool {
 	var e *Error
 	return errors.As(err, &e) && (e.Status == http.StatusTooManyRequests || e.rateLimited)
+}
+
+// IsUnclassifiedForbidden reports a 403 whose body read failed before the
+// client could check it for a secondary rate limit. A caller that retries
+// rate limits retries this answer as well.
+func IsUnclassifiedForbidden(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.bodyUnread
 }
 
 // ErrRunnerRefused is the answer of DeleteRunner when GitHub refuses the
@@ -227,6 +239,11 @@ func (c *Client) do(ctx context.Context, r request) (http.Header, error) {
 			return resp.Header, nil
 		}
 		data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+		if err != nil && ctx.Err() != nil {
+			// The caller canceled or timed out while the body was read. Return the
+			// context error, like the transport path above, and drop the partial page.
+			return nil, fmt.Errorf("github %s: %w", r.op, ctx.Err())
+		}
 		if err != nil || len(data) > maxResponseBytes || json.Unmarshal(data, r.out) != nil {
 			c.logger.WarnContext(ctx, "github_api_error", slog.String("op", r.op), slog.Int("status", resp.StatusCode), slog.String("error", "invalid response body"))
 			return nil, fmt.Errorf("github %s: invalid response body", r.op)
@@ -238,8 +255,15 @@ func (c *Client) do(ctx context.Context, r request) (http.Header, error) {
 	if resp.StatusCode == http.StatusForbidden {
 		// GitHub can report a secondary limit in the message alone.
 		_, retryAfterErr := strconv.ParseUint(resp.Header.Get("Retry-After"), 10, 64)
-		apiErr.rateLimited = resp.Header.Get("X-RateLimit-Remaining") == "0" ||
-			retryAfterErr == nil || secondaryRateLimitMessage(errorBody)
+		apiErr.rateLimited = resp.Header.Get("X-RateLimit-Remaining") == "0" || retryAfterErr == nil
+		if !apiErr.rateLimited {
+			var readErr error
+			apiErr.rateLimited, readErr = secondaryRateLimitMessage(errorBody)
+			// A read error is a timeout or transport failure, not a complete
+			// ordinary 403. Do not rely on ctx.Err(): the parent context can
+			// stay active when the shorter HTTP deadline fires.
+			apiErr.bodyUnread = readErr != nil
+		}
 	}
 	_, _ = io.Copy(io.Discard, errorBody)
 	if resp.StatusCode == http.StatusUnauthorized && r.installationID != 0 {
@@ -249,16 +273,21 @@ func (c *Client) do(ctx context.Context, r request) (http.Header, error) {
 	return nil, apiErr
 }
 
-func secondaryRateLimitMessage(body io.Reader) bool {
+// secondaryRateLimitMessage reports whether the body names a secondary rate
+// limit. It returns the read error when the body could not be read.
+func secondaryRateLimitMessage(body io.Reader) (bool, error) {
 	data, err := io.ReadAll(io.LimitReader(body, maxRateLimitBodyBytes+1))
-	if err != nil || len(data) > maxRateLimitBodyBytes {
-		return false
+	if err != nil {
+		return false, err
+	}
+	if len(data) > maxRateLimitBodyBytes {
+		return false, nil
 	}
 	var response struct {
 		Message string `json:"message"`
 	}
 	return json.Unmarshal(data, &response) == nil &&
-		strings.HasPrefix(strings.ToLower(response.Message), "you have exceeded a secondary rate limit")
+		strings.HasPrefix(strings.ToLower(response.Message), "you have exceeded a secondary rate limit"), nil
 }
 
 func (c *Client) api(path string) string { return c.cfg.APIOrigin + path }

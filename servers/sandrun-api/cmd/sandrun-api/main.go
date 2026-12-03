@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/pressly/goose/v3"
 
 	"github.com/delinoio/mono/servers/internal/telemetry"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/claude"
@@ -182,7 +183,23 @@ func databaseStartupCanceled(ctx context.Context, err error) bool {
 	}
 	// Goose's lock retry can return the signal cause instead of context.Canceled.
 	cause := context.Cause(ctx)
-	return (errors.Is(err, context.Canceled) || errors.Is(err, cause)) && onlyDatabaseCancellationErrors(err, cause)
+	if errors.Is(err, context.Canceled) || errors.Is(err, cause) {
+		return onlyDatabaseCancellationErrors(err, cause)
+	}
+	return canceledMigrationRollback(err, cause)
+}
+
+// canceledMigrationRollback reports whether err is the Goose failure left by a
+// stop that canceled the context after the migration transaction had already
+// been rolled back. database/sql rolls the transaction back on cancellation,
+// so Goose's commit and its follow-up rollback return sql.ErrTxDone without
+// context.Canceled in the error tree. Goose wraps that failure in a
+// *goose.PartialError. Require that wrapper, at least one sql.ErrTxDone and
+// only expected cleanup errors, so a bare cleanup error or an independent
+// failure joined into the tree is still reported.
+func canceledMigrationRollback(err, cause error) bool {
+	var partial *goose.PartialError
+	return errors.As(err, &partial) && errors.Is(err, sql.ErrTxDone) && onlyDatabaseCancellationErrors(err, cause)
 }
 
 func onlyDatabaseCancellationErrors(err, cause error) bool {

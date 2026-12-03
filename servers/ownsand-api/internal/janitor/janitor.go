@@ -40,6 +40,11 @@ const controlEventsJob = "DELETE FROM control_events WHERE create_time < $1::tim
 const endedSandboxesJob = `DELETE FROM sandboxes WHERE end_time IS NOT NULL AND end_time < $1::timestamptz - interval '30 days'
 	AND (machine_lineage IS NULL OR (max_deadline, max_deadline_ns_remainder) <= ($1, $2))`
 
+// A create idempotency key expires at its exact instant, including the
+// nanosecond remainder. $1 and $2 are the run time split into whole
+// microseconds and a remainder.
+const sandboxCreateKeysJob = "DELETE FROM sandbox_create_keys WHERE (expire_time, expire_time_ns_remainder) <= ($1, $2)"
+
 type job struct {
 	name string
 	sql  string
@@ -49,7 +54,6 @@ func jobs() []job {
 	return []job{
 		{"consumed_nonces", "DELETE FROM consumed_nonces WHERE expire_time <= $1"},
 		{"device_sessions", "DELETE FROM device_sessions WHERE expire_time <= $1"},
-		{"sandbox_create_keys", "DELETE FROM sandbox_create_keys WHERE expire_time <= $1"},
 		// Lookups already treat an expired tombstone as absent; this deletes
 		// it, also when its scheduled deletion was missed.
 		{"device_tombstones", "DELETE FROM devices WHERE state = 3 /* REMOVED */ AND tombstone_expire_time <= $1"},
@@ -72,6 +76,7 @@ func RunOnce(ctx context.Context, d *db.DB, logger *slog.Logger, now time.Time, 
 	run(ctx, d, logger, "usage_flush_receipts", "DELETE FROM usage_flush_receipts WHERE create_time < $1",
 		now.Add(-billing.FlushReceiptRetention))
 	cutoff, cutoffRemainder := db.SplitTimestamp(now)
+	run(ctx, d, logger, "sandbox_create_keys", sandboxCreateKeysJob, cutoff, cutoffRemainder)
 	run(ctx, d, logger, "ended_sandboxes", endedSandboxesJob, cutoff, cutoffRemainder)
 	if cursor == nil {
 		return

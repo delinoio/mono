@@ -321,3 +321,51 @@ func TestAcceptanceDeadlineWhileReceiptBookkeepingWaits(t *testing.T) {
 		})
 	}
 }
+
+// TestAcceptanceReceiptBeforeWindowStartKeepsDeadline stages the reader
+// sampling a large receipt, the writer then opening the window of a later
+// request, and the reader applying the old receipt under Conn.mu.
+func TestAcceptanceReceiptBeforeWindowStartKeepsDeadline(t *testing.T) {
+	t.Parallel()
+	window := testAcceptanceWindow
+	for _, tc := range []struct {
+		name      string
+		receiptAt time.Duration
+		// wantDeadline is the expected deadline after the receipt is applied.
+		wantDeadline time.Duration
+	}{
+		{name: "receipt before window start does not shorten it", receiptAt: 10 * time.Second, wantDeadline: 40*time.Second + window},
+		{name: "receipt during active window extends it", receiptAt: 50 * time.Second, wantDeadline: 50*time.Second + window},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			clock := newStepClock()
+			c := NewConnWithClock(context.Background(), "device", 1, testLimits, clock)
+			s := openStream(t, c)
+			filler := openStream(t, c)
+			clock.advance(40 * time.Second)
+			// The window of the later request starts at 40s.
+			writeAcceptanceRequest(t, s, func(*ownsandv1.DataFrame) error { return nil })
+			large := datapath.MustNewFrame(filler.ID, filler.SandboxID, &ownsandv1.ExecEvent{
+				Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Data: make([]byte, LargeFrameBytes)}},
+			})
+			if tc.receiptAt > 40*time.Second {
+				clock.advance(tc.receiptAt - clock.Elapsed())
+			}
+			c.recordStreamReceipt(large, datapath.EncodedSize(large), tc.receiptAt, 0)
+			c.mu.Lock()
+			got := s.acceptance.deadline
+			c.mu.Unlock()
+			if got != tc.wantDeadline {
+				t.Fatalf("deadline = %v, want %v", got, tc.wantDeadline)
+			}
+			// An acceptance inside the original window is on time.
+			notice := acceptedFrame(s)
+			c.recordStreamReceipt(notice, datapath.EncodedSize(notice), 40*time.Second+window-time.Nanosecond, 0)
+			clock.advance(time.Minute)
+			if s.AcceptanceExpired() {
+				t.Fatal("an acceptance inside the window was judged expired")
+			}
+		})
+	}
+}

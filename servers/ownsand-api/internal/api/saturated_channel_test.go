@@ -366,9 +366,85 @@ func TestImportCreateSendDeadlineFailsCreate(t *testing.T) {
 	testenv.Eventually(t, "create send failure logged", func() bool {
 		return logHasSendFailure(env.Logs.String(), id)
 	})
+	testenv.Eventually(t, "import timeout logged", func() bool {
+		return logHasEvent(env.Logs.String(), "import_timeout_create_failed", id)
+	})
+	if logHasEvent(env.Logs.String(), "create_send_failed", id) {
+		t.Fatal("an expired import flow must not be logged as a create send failure")
+	}
 	if conn := env.App.Service.Hub.Get(devB.ID); conn == nil || conn.Context().Err() != nil {
 		t.Fatal("the channel must stay connected")
 	}
+}
+
+// TestImportCreateAdmissionDeadlineFailsCreate checks that the own deadline of
+// the create admission after a successful import, which passes while the
+// import flow context is still live, is handled as an unsent create with its
+// own diagnostic and not as an import timeout.
+func TestImportCreateAdmissionDeadlineFailsCreate(t *testing.T) {
+	t.Parallel()
+	timing := api.Timing{HeartbeatTimeout: 45 * time.Second, CommandWait: time.Second, EventPoll: 50 * time.Millisecond, OfflineSweep: time.Hour, CleanupPoll: time.Hour, ImportWait: time.Hour, CreateFailTimeout: 2 * time.Second}
+	env := testenv.New(t, func(o *app.Options) { o.Timing = &timing })
+	org := env.NewOrg("alice")
+	snapID, devB, agentB := importFixture(t, env, org)
+	var importCmdID atomic.Value
+	agentB.SetOnCommand(func(fa *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
+		if cmd.GetImportSnapshot() != nil {
+			importCmdID.Store(cmd.GetCommandId())
+			return nil // the test answers once the sandbox row is locked
+		}
+		return fa.DefaultAnswer(cmd)
+	})
+	created, err := org.OwnerClient.Sandbox.CreateSandbox(context.Background(), connect.NewRequest(importCreateReq(org.ID, snapID, devB.ID)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Msg.GetSandbox().GetSandboxId()
+	testenv.Eventually(t, "import command received", func() bool { return importCmdID.Load() != nil })
+
+	// Hold the row lock so that the admission of the create command waits
+	// until its own deadline (Timing.CreateFailTimeout) passes.
+	ctx := context.Background()
+	tx, err := env.DB.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			_ = tx.Rollback(ctx)
+		}
+	}
+	defer release()
+	if _, err := tx.Exec(ctx, "SELECT 1 FROM sandboxes WHERE sandbox_id = $1 FOR UPDATE", id); err != nil {
+		t.Fatal(err)
+	}
+	agentB.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{CommandResult: &ownsandv1.AgentCommandResult{
+		CommandId: importCmdID.Load().(string), Result: &ownsandv1.AgentCommandResult_ImportSnapshot{ImportSnapshot: &ownsandv1.ImportSnapshotResult{}},
+	}}})
+	testenv.Eventually(t, "create admission deadline logged", func() bool {
+		return logHasSendFailure(env.Logs.String(), id)
+	})
+	// The guarded transition proceeds once the lock is gone.
+	release()
+	assertImportCreateFailed(t, org, id, devB.ID)
+	testenv.Eventually(t, "create send failure logged", func() bool {
+		return logHasEvent(env.Logs.String(), "create_send_failed", id)
+	})
+	if logHasEvent(env.Logs.String(), "import_timeout_create_failed", id) || logHasEvent(env.Logs.String(), "import_timeout_fail_create_failed", id) {
+		t.Fatal("a create admission deadline must not be logged as an import timeout")
+	}
+}
+
+// logHasEvent reports whether a log line records the event for the sandbox.
+func logHasEvent(logs, event, sandboxID string) bool {
+	for _, line := range strings.Split(logs, "\n") {
+		if strings.Contains(line, event) && strings.Contains(line, sandboxID) {
+			return true
+		}
+	}
+	return false
 }
 
 // logHasSendFailure reports whether a log line records a failed command send
