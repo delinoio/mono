@@ -200,6 +200,24 @@ func TestRelayWriteFileQueueLimitBeforeCredit(t *testing.T) {
 		o.RelayLimits = &limits
 	})
 	defer c.releaseWriteResult()
+	// Close the receive queue only after the writer waits for credit, so the
+	// call cannot take the already-ended path in SendWriteRequest.
+	g := c.env.App.Plane.Grants.Get(c.grant)
+	if g == nil {
+		t.Fatal("the grant of the call is gone")
+	}
+	conn := c.env.App.Plane.Relays.Get(g.DeviceID, g.ChannelGen)
+	if conn == nil {
+		t.Fatal("the agent relay connection is gone")
+	}
+	creditWait := conn.WatchCreditWaitForTest(c.stream)
+	select {
+	case <-creditWait:
+	case err := <-c.done:
+		t.Fatalf("WriteFile ended with %v before it waited for send credit", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("WriteFile never reached the send credit wait")
+	}
 	for range limits.MaxQueuedFrames + 1 {
 		c.relay.SendFrame(datapath.MustNewFrame(c.stream, c.sandboxID, &ownsandv1.WriteFileResponse{}))
 	}
