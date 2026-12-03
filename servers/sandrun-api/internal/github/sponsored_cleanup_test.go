@@ -5,6 +5,7 @@ package github_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -223,6 +224,163 @@ func TestSponsoredNoDeviceDuringProfileDeletion(t *testing.T) {
 				t.Fatalf("cleanup changed the unrelated queued job: %v", got)
 			}
 			t.Logf("Deletion committed. Runner end reason: %s. Sponsor end reason: %s. The start-attempt count remained 1.", wantRunnerReason, wantReason)
+		})
+	}
+}
+
+// TestSponsoredNoDeviceDuringDeactivation covers a definitive no-device result
+// for an unbound sponsored runner that races with the deactivation of the
+// installation. Deactivation locks open requests and then idle runners, so the
+// cleanup must lock the sponsor before the runner instead of the reverse.
+func TestSponsoredNoDeviceDuringDeactivation(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		cleanupFirst bool
+	}{
+		{name: "deactivation_first"},
+		{name: "cleanup_first", cleanupFirst: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newGHWorld(t, worldOpts{manualDispatch: true})
+			const installation, sponsor = 501, 9001
+			w.link(t, installation, "acme")
+			profileID := w.createProfile(t, ghProfile("linux", 0))
+			w.send(t, "workflow_job", job("queued", installation, sponsor, sandRunLinux, ""))
+			sponsorID := w.requestOfJob(t, sponsor).GetRequestId()
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			var workers sync.WaitGroup
+			defer func() {
+				cancel()
+				workers.Wait()
+			}()
+			observer := newGitHubLockObserver(t, ctx, w)
+
+			creates := make(chan struct{}, 8)
+			rejectCreate := make(chan struct{})
+			factory := newCreateSandboxPeer(t, func(ctx context.Context, _ *ownsandv1.CreateSandboxRequest) error {
+				select {
+				case creates <- struct{}{}:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+				select {
+				case <-rejectCreate:
+					return connect.NewError(connect.CodeFailedPrecondition, errors.New("no eligible device"))
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			})
+			client, err := factory.New(w.osOrg, "osk_"+strings.Repeat("a", 43))
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.os.SetCreateRequestHook(func(ctx context.Context, req *ownsandv1.CreateSandboxRequest) error {
+				_, err := client.CreateSandbox(ctx, req)
+				return err
+			})
+			dispatchDone := make(chan struct{})
+			workers.Go(func() {
+				defer close(dispatchDone)
+				w.l.Engine.Pass(ctx, w.org.ID)
+			})
+			select {
+			case <-creates:
+			case <-ctx.Done():
+				t.Fatal("OwnSand never received CreateSandbox")
+			}
+			var runnerID, storedSponsor string
+			if err := w.env.DB.Pool.QueryRow(ctx, `SELECT runner_id::text, sponsor_request_id::text FROM runners
+				WHERE runner_profile_id = $1 AND request_id IS NULL AND ownsand_sandbox_id IS NULL`, profileID).Scan(&runnerID, &storedSponsor); err != nil || storedSponsor != sponsorID {
+				t.Fatalf("unbound sponsored reservation: runner %q, sponsor %q, error %v", runnerID, storedSponsor, err)
+			}
+
+			// Hold the sponsor so that whichever operation starts first waits
+			// for it before the second operation arrives.
+			barrier, err := w.env.DB.Pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rollbackGitHubTestBarrier(t, barrier)
+			if _, err := barrier.Exec(ctx, "UPDATE requests SET start_attempts = 1 WHERE request_id = $1", sponsorID); err != nil {
+				t.Fatal(err)
+			}
+			barrierPID := int32(barrier.Conn().PgConn().PID())
+			const cleanupQuery = "%FROM requests WHERE request_id =% FOR UPDATE"
+			const deactivationQuery = "SELECT request_id::text, state FROM requests%WHERE organization_id =%FOR UPDATE"
+			deactivation := make(chan int, 1)
+			startDeactivation := func() {
+				// The webhook only deactivates when GitHub reports the suspension.
+				w.gh.SetSuspended(installation, true)
+				workers.Go(func() {
+					_, status := w.gh.Send("installation", installationEvent("suspend", installation, "acme"))
+					deactivation <- status
+				})
+			}
+			// requireRunnerUnlocked proves that the waiting cleanup does not
+			// hold the runner: a NOWAIT lock must succeed at once.
+			requireRunnerUnlocked := func() {
+				t.Helper()
+				probe, err := w.env.DB.Pool.Begin(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer rollbackGitHubTestBarrier(t, probe)
+				var locked string
+				if err := probe.QueryRow(ctx, "SELECT runner_id::text FROM runners WHERE runner_id = $1 FOR UPDATE NOWAIT", runnerID).Scan(&locked); err != nil {
+					t.Fatalf("cleanup holds the runner lock while it waits for the sponsor: %v", err)
+				}
+			}
+			if tc.cleanupFirst {
+				close(rejectCreate)
+				cleanupPID, _ := waitForGitHubTestLockMatchingSQL(t, ctx, observer, []int32{barrierPID}, cleanupQuery)
+				requireRunnerUnlocked()
+				startDeactivation()
+				waitForGitHubTestLockMatchingSQL(t, ctx, observer, []int32{barrierPID, cleanupPID}, deactivationQuery)
+			} else {
+				startDeactivation()
+				deactivationPID, _ := waitForGitHubTestLockMatchingSQL(t, ctx, observer, []int32{barrierPID}, deactivationQuery)
+				close(rejectCreate)
+				waitForGitHubTestLockMatchingSQL(t, ctx, observer, []int32{barrierPID, deactivationPID}, cleanupQuery)
+				requireRunnerUnlocked()
+			}
+			if err := barrier.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case status := <-deactivation:
+				if status != http.StatusNoContent {
+					t.Errorf("suspend webhook returned HTTP %d, want %d", status, http.StatusNoContent)
+				}
+			case <-ctx.Done():
+				t.Fatal("deactivation did not finish")
+			}
+			select {
+			case <-dispatchDone:
+			case <-ctx.Done():
+				t.Fatal("dispatch did not finish")
+			}
+
+			if logs := w.env.Logs.String(); strings.Contains(logs, "40P01") || strings.Contains(logs, "dispatch_drop_runner_failed") {
+				t.Error("SandRun logged a failed cleanup or deadlock")
+			}
+			wantState, wantReason := sandrunv1.RequestState_REQUEST_STATE_CANCELED, sandrunv1.RequestEndReason_REQUEST_END_REASON_INTEGRATION_REMOVED
+			// The deactivation moves the idle runner to DELETING and finishes its
+			// deletion before the webhook returns.
+			wantRunner, wantRunnerReason := sandrunv1.RunnerState_RUNNER_STATE_DELETED, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP
+			if tc.cleanupFirst {
+				wantState, wantReason = sandrunv1.RequestState_REQUEST_STATE_FAILED, sandrunv1.RequestEndReason_REQUEST_END_REASON_NO_ELIGIBLE_DEVICE
+				wantRunner, wantRunnerReason = sandrunv1.RunnerState_RUNNER_STATE_FAILED, sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED
+			}
+			if got := w.requestOfJob(t, sponsor); got.GetState() != wantState || got.GetEndReason() != wantReason ||
+				got.GetStartAttempts() != 1 || got.GetRunnerId() != "" {
+				t.Fatalf("sponsor after deactivation: %v", got)
+			}
+			if got := w.runner(t, runnerID); got.GetState() != wantRunner || got.GetEndReason() != wantRunnerReason ||
+				got.GetRequestId() != "" || got.GetOwnsandSandboxId() != "" {
+				t.Fatalf("runner after deactivation: %v", got)
+			}
+			t.Logf("Deactivation committed with HTTP 204. Runner end reason: %s. Sponsor end reason: %s.", wantRunnerReason, wantReason)
 		})
 	}
 }
