@@ -1703,22 +1703,50 @@ func TestElevenOperationsRecoverAtOnce(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)
 	cp.agent.run = lineRun(4, 10*time.Millisecond)
+	const operations = 11
+	// Overlap barrier: the first `operations` AttachExec calls block until all of
+	// them are in flight at once, so a client that serializes recovery cannot
+	// release the barrier. relayScript runs outside the fake control plane lock,
+	// so blocking here is safe. A bounded timeout records a failure instead of
+	// hanging the test.
+	var (
+		attachArrivals atomic.Int32
+		barrierTimeout atomic.Bool
+		barrierOnce    sync.Once
+		barrierOpen    = make(chan struct{})
+	)
 	cp.relayScript = func(method string, n int) relayAction {
-		if method == "Exec" {
+		switch method {
+		case "Exec":
 			return relayAction{abortAfter: 1}
+		case "AttachExec":
+			if attachArrivals.Add(1) > operations {
+				return relayAction{}
+			}
+			if attachArrivals.Load() >= operations {
+				barrierOnce.Do(func() { close(barrierOpen) })
+			}
+			if barrierTimeout.Load() {
+				return relayAction{}
+			}
+			select {
+			case <-barrierOpen:
+			case <-time.After(7 * time.Second):
+				barrierTimeout.Store(true)
+			}
 		}
 		return relayAction{}
 	}
 	s := cp.handle(t, cp.client(t, TransportRelay))
 	var wg sync.WaitGroup
-	errs := make(chan error, 11)
-	for range 11 {
+	errs := make(chan error, operations)
+	for range operations {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			r := &recorder{}
 			res, err := s.Exec(context.Background(), ExecParams{Command: []string{"run"}, OnEvent: r.on})
-			if err == nil && (res.ExitCode == nil || r.stdout.String() != expectedLines(4)) {
+			if err == nil && (res.ExitCode == nil || *res.ExitCode != 3 || r.stdout.String() != expectedLines(4)) {
 				err = fmt.Errorf("result %+v %q", res, r.stdout.String())
 			}
 			errs <- err
@@ -1726,6 +1754,9 @@ func TestElevenOperationsRecoverAtOnce(t *testing.T) {
 	}
 	wg.Wait()
 	close(errs)
+	if barrierTimeout.Load() {
+		t.Errorf("recovery attempts did not overlap: only %d of %d AttachExec calls were in flight together", attachArrivals.Load(), operations)
+	}
 	for err := range errs {
 		if err != nil {
 			t.Error(err)
