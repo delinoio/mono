@@ -358,3 +358,41 @@ func TestSandboxPollReplyAdmission(t *testing.T) {
 		})
 	}
 }
+
+// TestSandboxEndedReportsAttemptTransport checks that the synthetic
+// sandbox-ended result reports the transport of the operation's own last
+// attempt, even when another operation moves the shared handle route to the
+// relay while this one waits for the sandbox to resume.
+func TestSandboxEndedReportsAttemptTransport(t *testing.T) {
+	t.Parallel()
+	cp := newFakeCP(t)
+	id := mustID(t)
+	scriptPausedPeerAttach(cp)
+	cp.beforeGetSandbox = func(context.Context) error {
+		cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
+		return nil
+	}
+	c := cp.client(t, TransportPeerToPeer)
+	s := cp.handle(t, c)
+	// Simulate another operation that falls back to the relay between the
+	// paused event and the terminal state poll.
+	prev := cp.beforeGetSandbox
+	cp.beforeGetSandbox = func(ctx context.Context) error {
+		s.dp.mu.Lock()
+		s.dp.relay = true
+		s.dp.mu.Unlock()
+		return prev(ctx)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	res, err := s.AttachExec(ctx, id, AttachParams{})
+	if err != nil {
+		t.Fatalf("AttachExec error = %v", err)
+	}
+	if res == nil || res.Kind != ExecResultSandboxEnded || res.Transport != ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_PEER_TO_PEER {
+		t.Fatalf("result = %+v, want sandbox ended on the peer-to-peer transport", res)
+	}
+	if n := len(cp.relayExecs) + len(cp.relayAttaches); n != 0 {
+		t.Fatalf("relay requests = %d, want none", n)
+	}
+}
