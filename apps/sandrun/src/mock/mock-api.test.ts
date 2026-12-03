@@ -2435,8 +2435,8 @@ test.each<{ paths: string[]; source?: RunnerProfile["source"] }>([
 
 test.each([
   {
-    label: "one nanosecond in the future",
-    expiresAt: { ...apiKeyClockTimestamp, nanos: 250_000_001 },
+    label: "one microsecond in the future",
+    expiresAt: { ...apiKeyClockTimestamp, nanos: 250_001_000 },
   },
   {
     label: "later in the same second",
@@ -2468,9 +2468,34 @@ test.each([
   }
 });
 
+test("truncates an API key expiry to whole microseconds before storing it", async () => {
+  const clock = rs.spyOn(Date, "now").mockReturnValue(apiKeyClock);
+  try {
+    const apiKeys = createClient(ApiKeyService, createMockTransport());
+    const organizationId = MOCK_IDS.acme;
+    const name = "truncated fixture key";
+    const { apiKey } = await apiKeys.createApiKey({
+      organizationId,
+      name,
+      expiresAt: { ...apiKeyClockTimestamp, nanos: 250_001_001 },
+    });
+    expect(apiKey?.expiresAt?.seconds).toBe(apiKeyClockTimestamp.seconds);
+    expect(apiKey?.expiresAt?.nanos).toBe(250_001_000);
+
+    const listed = await apiKeys.listApiKeys({ organizationId });
+    expect(
+      listed.apiKeys.find((key) => key.name === name)?.expiresAt?.nanos,
+    ).toBe(250_001_000);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 test.each([
   { label: "at the current time", nanos: 250_000_000 },
   { label: "one nanosecond in the past", nanos: 249_999_999 },
+  { label: "one nanosecond in the future", nanos: 250_000_001 },
+  { label: "999 nanoseconds in the future", nanos: 250_000_999 },
 ])(
   "rejects an API key expiry $label without creating it",
   async ({ nanos }) => {

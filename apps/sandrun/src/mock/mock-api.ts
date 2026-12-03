@@ -2652,9 +2652,18 @@ export function createMockTransport(
         const { org } = membership(req.organizationId);
         const name = trimDisplayName(req.name);
         requireValidDisplayName(name, API_KEY_NAME_LIMIT);
+        // The production API truncates the supplied expiry to whole
+        // microseconds before validating and storing it; mirror that here.
+        const expiresAt =
+          req.expiresAt === undefined
+            ? undefined
+            : create(TimestampSchema, {
+                seconds: req.expiresAt.seconds,
+                nanos: req.expiresAt.nanos - (req.expiresAt.nanos % 1000),
+              });
         if (
-          req.expiresAt !== undefined &&
-          compareTimestamps(req.expiresAt, timestampFromMs(now())) <= 0
+          expiresAt !== undefined &&
+          compareTimestamps(expiresAt, timestampFromMs(now())) <= 0
         )
           throw new ConnectError(
             "expires_at must be in the future",
@@ -2670,7 +2679,7 @@ export function createMockTransport(
             displayPrefix: value.slice(0, 9),
             state: ApiKeyState.ACTIVE,
             createdAt: ts(),
-            expiresAt: req.expiresAt,
+            expiresAt,
           }),
           { userId },
         );
