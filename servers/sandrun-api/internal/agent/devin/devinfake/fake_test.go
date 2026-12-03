@@ -327,9 +327,25 @@ func TestEndStreamsAllowsAnotherWatch(t *testing.T) {
 		if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "text/event-stream" {
 			t.Fatalf("watch at %q did not open: %s, %q", cursor, res.Status, res.Header.Get("Content-Type"))
 		}
+		// A handler that returns headers and exits at once would also pass the
+		// status check, so require the fake to still hold the stream.
+		waitForStreams(t, ctx, fake, 1)
 		fake.EndStreams()
 		if _, err := io.Copy(io.Discard, res.Body); err != nil {
 			t.Fatalf("watch at %q failed to end cleanly: %v", cursor, err)
+		}
+		waitForStreams(t, ctx, fake, 0)
+	}
+}
+
+// waitForStreams polls until the fake holds want open streams or ctx ends.
+func waitForStreams(t *testing.T, ctx context.Context, fake *Fake, want int) {
+	t.Helper()
+	for fake.Streams() != want {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("Streams() = %d, want %d", fake.Streams(), want)
+		case <-time.After(5 * time.Millisecond):
 		}
 	}
 }
