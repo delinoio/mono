@@ -1009,7 +1009,7 @@ func (h SandboxHandler) pauseOrResume(ctx context.Context, rawOrgID, rawSandboxI
 		return nil, h.internal(ctx, "load sandbox", err)
 	}
 	var sb *sandboxRow
-	err = h.withSandboxOrder(ctx, sandboxID, func(conn *pgx.Conn) error {
+	err = h.withSandboxOrderCaller(ctx, orgID, sandboxID, func(conn *pgx.Conn) error {
 		_, pending, err := pendingSandboxCommands(ctx, conn, orgID, sandboxID)
 		if err != nil {
 			return h.internal(ctx, "check pending billing resume", err)
