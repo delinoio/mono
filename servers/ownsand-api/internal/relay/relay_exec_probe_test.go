@@ -81,9 +81,9 @@ func TestExecSendProbeEnqueuedNeverFollowsSent(t *testing.T) {
 	for i := range 200 {
 		c := newExecProbeConn()
 		s := openStream(t, c)
-	if err := s.send.Add(1 << 20); err != nil {
-		t.Fatalf("grant send credit: %v", err)
-	}
+		if err := s.send.Add(1 << 20); err != nil {
+			t.Fatalf("grant send credit: %v", err)
+		}
 		exec := datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.ExecRequest{ExecId: "exec"})
 		enqueued, sent := c.WatchExecSendForTest(s.ID, "exec")
 		runDone := runConn(c, blockingRecv(c), func(*ownsandv1.DataFrame) error { return nil })
