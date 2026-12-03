@@ -135,6 +135,10 @@ func (h OrganizationHandler) DeleteOrganization(ctx context.Context, req *connec
 	var removedDevices []string
 	var unlink billing.Change
 	var unlinkPending bool
+	// The audit event ID identifies this attempt's commit, so a lost COMMIT
+	// reply is reconciled against this attempt and no other mutation.
+	auditID := newID()
+	var prepared bool
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
 		// The organization lock also serializes the deletion with concurrent
 		// creates in the organization and with an ownership transfer.
@@ -148,11 +152,16 @@ func (h OrganizationHandler) DeleteOrganization(ctx context.Context, req *connec
 		if unlink, unlinkPending, err = h.removeBillingLinkTx(ctx, tx, orgID, billing.SourceDelete); err != nil {
 			return err
 		}
-		removedDevices, err = h.deleteOrganizationTx(ctx, tx, orgID, p)
-		return err
+		if removedDevices, err = h.deleteOrganizationTx(ctx, tx, orgID, p, auditID); err != nil {
+			return err
+		}
+		prepared = true
+		return nil
 	})
 	if err != nil {
-		return nil, h.internal(ctx, "delete organization", err)
+		if !prepared || !h.organizationMutationCommitted(ctx, "delete organization", orgID, auditID, err) {
+			return nil, h.internal(ctx, "delete organization", err)
+		}
 	}
 	for _, deviceID := range removedDevices {
 		h.afterDeviceRemoved(ctx, deviceID)
@@ -226,7 +235,7 @@ func lockOrganizationShare(ctx context.Context, tx pgx.Tx, orgID string) error {
 // it succeeds and sweeps the prefix once more after every signed upload URL
 // expired. Deleting the records in the same transaction stops every signed
 // URL issuance for the organization. It returns the removed device IDs.
-func (s *Service) deleteOrganizationTx(ctx context.Context, tx pgx.Tx, orgID string, actor auth.Principal) ([]string, error) {
+func (s *Service) deleteOrganizationTx(ctx context.Context, tx pgx.Tx, orgID string, actor auth.Principal, auditID string) ([]string, error) {
 	// Lock every device row before the first removal locks any snapshot
 	// row, in device_id order. An import result holds its importing device
 	// row FOR SHARE while it waits for the parent snapshot row, and the
@@ -255,7 +264,7 @@ func (s *Service) deleteOrganizationTx(ctx context.Context, tx pgx.Tx, orgID str
 		return nil, err
 	}
 	if err := s.writeAudit(ctx, tx, auditEvent{
-		OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_ORGANIZATION_DELETED, Actor: actor,
+		ID: auditID, OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_ORGANIZATION_DELETED, Actor: actor,
 		TargetKind: ownsandv1.AuditTargetKind_AUDIT_TARGET_KIND_ORGANIZATION, TargetID: orgID,
 	}); err != nil {
 		return nil, err
@@ -302,6 +311,8 @@ func (h OrganizationHandler) TransferOwnership(ctx context.Context, req *connect
 	}
 	var unlink billing.Change
 	var unlinkPending bool
+	auditID := newID() // identifies this attempt's commit, see DeleteOrganization
+	var prepared bool
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
 		p, _, err := h.authorizeOwnerLocked(ctx, tx, orgID)
 		if err != nil {
@@ -329,13 +340,19 @@ func (h OrganizationHandler) TransferOwnership(ctx context.Context, req *connect
 		if unlink, unlinkPending, err = h.removeBillingLinkTx(ctx, tx, orgID, billing.SourceTransfer); err != nil {
 			return err
 		}
-		return h.writeAudit(ctx, tx, auditEvent{
-			OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_OWNERSHIP_TRANSFERRED, Actor: p,
+		if err := h.writeAudit(ctx, tx, auditEvent{
+			ID: auditID, OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_OWNERSHIP_TRANSFERRED, Actor: p,
 			TargetKind: ownsandv1.AuditTargetKind_AUDIT_TARGET_KIND_MEMBERSHIP, TargetID: membershipID,
-		})
+		}); err != nil {
+			return err
+		}
+		prepared = true
+		return nil
 	})
 	if err != nil {
-		return nil, h.internal(ctx, "transfer ownership", err)
+		if !prepared || !h.organizationMutationCommitted(ctx, "transfer ownership", orgID, auditID, err) {
+			return nil, h.internal(ctx, "transfer ownership", err)
+		}
 	}
 	h.finishBillingUnlink(ctx, orgID, unlink, unlinkPending)
 	return connect.NewResponse(&ownsandv1.TransferOwnershipResponse{}), nil
