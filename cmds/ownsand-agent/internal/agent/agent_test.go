@@ -130,6 +130,7 @@ func startAgent(t *testing.T, cp *testcp.Server, st *store.Store, id *store.Iden
 		close(done)
 	}()
 	t.Cleanup(func() {
+		notifyTeardown(t, teardownAgent)
 		cancel()
 		select {
 		case <-done:
@@ -451,19 +452,25 @@ func TestHeartbeatReportsFreeDiskChanges(t *testing.T) {
 			return samples[i], nil
 		}
 	})
-	next := func(e *ownsandv1.AgentEnvelope) bool {
-		return e.GetHeartbeat() != nil || e.GetCapabilityReport() != nil
-	}
-	env, index := h.wait(0, "initial capability report", next)
+	// A refresh runs after its heartbeat on a worker goroutine, so a slow
+	// probe lets the next heartbeat reach the control plane first. Follow the
+	// heartbeats and the capability reports as two ordered streams instead of
+	// one interleaved sequence.
+	isHeartbeat := func(e *ownsandv1.AgentEnvelope) bool { return e.GetHeartbeat() != nil }
+	isReport := func(e *ownsandv1.AgentEnvelope) bool { return e.GetCapabilityReport() != nil }
+	env, index := h.wait(0, "initial capability report", isReport)
 	if got := env.GetCapabilityReport().GetCapabilities().GetFreeDiskBytes(); got != 10*gib {
 		t.Fatalf("initial report free disk = %d, want %d", got, 10*gib)
 	}
+	reportFrom, heartbeatFrom := index+1, 0
 	for i, want := range []int64{6 * gib, 8 * gib} {
-		env, index = h.wait(index+1, "heartbeat", next)
+		env, index = h.wait(heartbeatFrom, "heartbeat", isHeartbeat)
+		heartbeatFrom = index + 1
 		if got := env.GetHeartbeat().GetSequence(); got != uint64(i+1) {
 			t.Fatalf("heartbeat sequence = %d, want %d", got, i+1)
 		}
-		env, index = h.wait(index+1, "free disk refresh", next)
+		env, index = h.wait(reportFrom, "free disk refresh", isReport)
+		reportFrom = index + 1
 		if got := env.GetCapabilityReport().GetCapabilities().GetFreeDiskBytes(); got != want {
 			t.Fatalf("capability report after heartbeat %d has free disk %d, want %d", i+1, got, want)
 		}
@@ -832,8 +839,8 @@ func TestDeviceRemovalFencesDispatchedCreate(t *testing.T) {
 			case <-time.After(10 * time.Second):
 				t.Fatal("agent did not reach removal confirmation")
 			}
-			if state, err := st.LoadAgent(); err != nil || !state.Removal.CleanupDone {
-				t.Fatalf("clean-up was not recorded before confirmation: %+v, %v", state, err)
+			if state := loadAgentState(t, st, "clean-up recorded before confirmation"); !state.Removal.CleanupDone {
+				t.Fatalf("clean-up was not recorded before confirmation: %+v", state.Removal)
 			}
 
 			resumeCreate()
@@ -960,6 +967,68 @@ func (r *failFirstDeleteRuntime) Delete(ctx context.Context, id string) error {
 	return r.Runtime.Delete(ctx, id)
 }
 
+// fatalfer is the part of testing.TB that loadAgentState reports through, so
+// a test can observe the failure message.
+type fatalfer interface {
+	Helper()
+	Fatalf(format string, args ...any)
+}
+
+// loadAgentState loads agent.json and fails the test with the load error and
+// the given description when the record is unreadable, so a caller never
+// dereferences the nil state that store.LoadAgent returns with an error.
+func loadAgentState(t fatalfer, st *store.Store, what string) *store.AgentState {
+	t.Helper()
+	state, err := st.LoadAgent()
+	if err != nil {
+		t.Fatalf("%s: load agent state: %v", what, err)
+		return nil
+	}
+	return state
+}
+
+// failureRecorder captures a Fatalf call without ending the test; it panics
+// with a sentinel so that the code after Fatalf does not run, as FailNow does.
+type failureRecorder struct{ msg string }
+
+type recordedFatal struct{}
+
+func (*failureRecorder) Helper() {}
+
+func (r *failureRecorder) Fatalf(format string, args ...any) {
+	r.msg = fmt.Sprintf(format, args...)
+	panic(recordedFatal{})
+}
+
+// TestLoadAgentStateReportsLoadError checks that an unreadable agent.json is
+// reported with the load error instead of a nil-state dereference, and that
+// a valid record is returned unchanged.
+func TestLoadAgentStateReportsLoadError(t *testing.T) {
+	t.Parallel()
+	cp := testcp.New(t)
+	st, _ := enrollDevice(t, cp)
+	if state := loadAgentState(t, st, "valid record"); state == nil {
+		t.Fatal("valid record: nil state")
+	}
+	if err := os.WriteFile(st.Path(store.AgentFile), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := &failureRecorder{}
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				if _, ok := r.(recordedFatal); !ok {
+					t.Fatalf("loadAgentState panicked with %v, want a reported load error", r)
+				}
+			}
+		}()
+		loadAgentState(rec, st, "unreadable record")
+	}()
+	if !strings.Contains(rec.msg, "unreadable record: load agent state:") || !strings.Contains(rec.msg, "invalid character") {
+		t.Fatalf("failure message %q does not name the load error", rec.msg)
+	}
+}
+
 // TestRemovalRetriesFailedSandboxDeletion checks that a runtime deletion
 // that fails during the device removal keeps the clean-up pending, with the
 // sandbox record on disk and no removal confirmation, and that the retry of
@@ -999,8 +1068,8 @@ func TestRemovalRetriesFailedSandboxDeletion(t *testing.T) {
 	if cp.Confirms() != 0 {
 		t.Fatal("removal confirmed although the clean-up failed")
 	}
-	if state, err := st.LoadAgent(); err != nil || !state.Removal.NoticeReceived || state.Removal.CleanupDone {
-		t.Fatalf("removal state after the failed clean-up: %+v, %v", state.Removal, err)
+	if state := loadAgentState(t, st, "removal state after the failed clean-up"); !state.Removal.NoticeReceived || state.Removal.CleanupDone {
+		t.Fatalf("removal state after the failed clean-up: %+v", state.Removal)
 	}
 	if _, err := os.Stat(st.Path(store.SandboxesDir, sandboxID+".json")); err != nil {
 		t.Fatalf("sandbox record after the failed clean-up: %v", err)
@@ -1137,8 +1206,41 @@ func bucketWithHook(t *testing.T, hook func(r *http.Request) int) *httptest.Serv
 			w.Write(b)
 		}
 	}))
-	t.Cleanup(srv.Close)
+	t.Cleanup(func() {
+		notifyTeardown(t, teardownBucket)
+		srv.Close()
+	})
 	return srv
+}
+
+// teardownStage names a fixture teardown step that a teardownObserver sees.
+type teardownStage string
+
+const (
+	// teardownAgent is the entry of the cleanup that stops the agent.
+	teardownAgent teardownStage = "agent"
+	// teardownBucket is the entry of the cleanup that closes the bucket
+	// server, which waits for the requests that are still active.
+	teardownBucket teardownStage = "bucket"
+)
+
+// teardownObservers maps a *testing.T to the func that observes the teardown
+// steps of the fixtures that this test created.
+var teardownObservers sync.Map
+
+// observeTeardown makes observe run at the entry of every agent and bucket
+// teardown cleanup of t. It removes the observer in the cleanup that runs
+// last, so call it before the fixture is created.
+func observeTeardown(t *testing.T, observe func(teardownStage)) {
+	t.Helper()
+	teardownObservers.Store(t, observe)
+	t.Cleanup(func() { teardownObservers.Delete(t) })
+}
+
+func notifyTeardown(t *testing.T, stage teardownStage) {
+	if observe, ok := teardownObservers.Load(t); ok {
+		observe.(func(teardownStage))(stage)
+	}
 }
 
 func TestSnapshotExportImport(t *testing.T) {
@@ -1343,6 +1445,9 @@ type getGate struct {
 	earlyGET chan struct{}
 	release  chan struct{}
 	once     sync.Once
+
+	teardownSeen []teardownStage
+	teardownHeld []teardownStage
 }
 
 func newGetGate(id string) *getGate {
@@ -1358,13 +1463,47 @@ func newGetGate(id string) *getGate {
 // id and registers the gate release right after the fixture exists. Cleanups
 // run last in, first out, so the release runs before the bucket and agent
 // teardown wait for the blocked download, and it is registered before any
-// matching GET can start.
+// matching GET can start. The gate records whether it was still held at the
+// entry of each of those teardown steps.
 func newGatedImportFixture(t *testing.T, id string, tweak func(*Options)) (*getGate, *importFixture) {
 	t.Helper()
+	return newGatedImportFixtureWith(t, id, tweak, true)
+}
+
+// newGatedImportFixtureWith is newGatedImportFixture that registers the early
+// gate release only when releaseEarly is true. Without it, the teardown starts
+// while the gate is held, which is the negative control of the ordering check.
+func newGatedImportFixtureWith(t *testing.T, id string, tweak func(*Options), releaseEarly bool) (*getGate, *importFixture) {
+	t.Helper()
 	gate := newGetGate(id)
+	observeTeardown(t, gate.observeTeardown)
 	f := newImportFixtureWith(t, gate.hook, tweak)
-	t.Cleanup(gate.Release)
+	if releaseEarly {
+		t.Cleanup(gate.Release)
+	}
 	return gate, f
+}
+
+// observeTeardown records the teardown step stage when the gate is still held.
+// It also records every step it sees, so that a test can tell a missing
+// observation from a released gate.
+func (g *getGate) observeTeardown(stage teardownStage) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.teardownSeen = append(g.teardownSeen, stage)
+	select {
+	case <-g.release:
+	default:
+		g.teardownHeld = append(g.teardownHeld, stage)
+	}
+}
+
+// teardownObservations returns the teardown steps seen so far and the ones
+// that started while the gate was held.
+func (g *getGate) teardownObservations() (seen, held []teardownStage) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.teardownSeen), slices.Clone(g.teardownHeld)
 }
 
 // Release unblocks the gated download. It is idempotent, and every release
@@ -3346,8 +3485,8 @@ func testRemovalRetriesRetainedFailedCreate(t *testing.T, runtimeForStore func(*
 	case <-ctx.Done():
 		t.Fatal("first removal did not return")
 	}
-	if state, err := st.LoadAgent(); err != nil || !state.Removal.NoticeReceived || state.Removal.CleanupDone {
-		t.Fatalf("state after the failed stop: %+v, %v", state, err)
+	if state := loadAgentState(t, st, "state after the failed stop"); !state.Removal.NoticeReceived || state.Removal.CleanupDone {
+		t.Fatalf("state after the failed stop: %+v", state.Removal)
 	}
 	if running, err := rt.Running(ctx); err != nil || len(running) != 1 || running[0] != sandboxID {
 		t.Fatalf("VMs after the failed stop = %v, %v, want the retained VM", running, err)
@@ -3367,8 +3506,8 @@ func testRemovalRetriesRetainedFailedCreate(t *testing.T, runtimeForStore func(*
 	case <-ctx.Done():
 		t.Fatal("removal retry did not reach confirmation")
 	}
-	if state, err := st.LoadAgent(); err != nil || !state.Removal.CleanupDone {
-		t.Fatalf("state at confirmation: %+v, %v", state, err)
+	if state := loadAgentState(t, st, "state at confirmation"); !state.Removal.CleanupDone {
+		t.Fatalf("state at confirmation: %+v", state.Removal)
 	}
 	if running, err := rt.Running(ctx); err != nil || len(running) != 0 || rt.calls() != 2 {
 		t.Fatalf("VMs at confirmation = %v, %v, Delete calls = %d", running, err, rt.calls())
