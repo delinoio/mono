@@ -125,11 +125,30 @@ func saveWriteRecord(e *writeEntry, durable bool) error {
 	return saveWriteState(path, data, durable)
 }
 
+// syncRecordDirectory flushes the directory entry of a durable record; tests
+// replace it to count or fail the flush.
+var syncRecordDirectory = syncDirectoryEntries
+
+// saveWriteState replaces the state file at path atomically. durable also
+// syncs the file and, after the rename, the directory that holds it. The
+// callers of a durable save expose staging only after it returns, so a
+// directory sync failure fails the save and blocks that publication: without
+// the flush, a power loss could keep the staging link but lose the rename of
+// the record that describes it. A refresh (durable false) skips both syncs.
 func saveWriteState(path string, data []byte, durable bool) error {
 	// The fixed temporary name keeps settleTempRecords working: it promotes a
 	// valid <record>.json.tmp that a crash left before the rename. A random
 	// name would leave leftovers that the helper never settles.
-	return atomicfile.WriteFile(path, data, atomicfile.Options{Perm: 0o600, Sync: durable, TempPath: path + ".tmp"})
+	if err := atomicfile.WriteFile(path, data, atomicfile.Options{Perm: 0o600, Sync: durable, TempPath: path + ".tmp"}); err != nil {
+		return err
+	}
+	if !durable {
+		return nil
+	}
+	if err := syncRecordDirectory(filepath.Dir(path)); err != nil {
+		return fmt.Errorf("guest: sync write record directory: %w", pathFree(err))
+	}
+	return nil
 }
 
 // Tests replace removeRecordFile to fail record removal without blocking reads.

@@ -50,3 +50,23 @@ func identityOfPath(path string) (fileIdentity, error) {
 	}
 	return identityOfInfo(info)
 }
+
+// syncDirectoryEntries flushes the entries of a directory (a file created or
+// renamed in it) to stable storage. A file sync does not do that: after a
+// power loss, a record that was synced but whose rename was not can be gone.
+//
+// A file system that cannot synchronize a directory (EINVAL or ENOTSUP) has
+// no stronger guarantee to offer, so that answer is not an error. Every other
+// failure is returned.
+func syncDirectoryEntries(path string) error {
+	d, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	serr := d.Sync()
+	cerr := d.Close()
+	if serr != nil && !errors.Is(serr, syscall.EINVAL) && !errors.Is(serr, syscall.ENOTSUP) {
+		return serr
+	}
+	return cerr
+}

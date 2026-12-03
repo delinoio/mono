@@ -59,3 +59,9 @@ func identityOfPath(path string) (fileIdentity, error) {
 	defer syscall.CloseHandle(h)
 	return identityOfHandle(h)
 }
+
+// syncDirectoryEntries does nothing on Windows guests: NTFS offers no
+// directory flush through the standard library, and the file sync of a record
+// already flushes the file metadata that its rename depends on. Remove this
+// no-op when a documented Windows directory flush is adopted.
+func syncDirectoryEntries(string) error { return nil }

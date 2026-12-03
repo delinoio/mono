@@ -371,3 +371,87 @@ func TestWriteReservationOnDifferentVolume(t *testing.T) { //nolint:paralleltest
 		t.Fatalf("expected an empty reusable workspace: %v %v", items, err)
 	}
 }
+
+// A durable record save flushes the record directory after the rename. The
+// refresh save skips the flush, and a flush failure fails the durable save.
+func TestSaveWriteStateSyncsRecordDirectory(t *testing.T) { //nolint:paralleltest // Replaces syncRecordDirectory.
+	original := syncRecordDirectory
+	defer func() { syncRecordDirectory = original }()
+	dir := t.TempDir()
+	path := filepath.Join(dir, writeRecordName("w1"))
+	var synced []string
+	var renamedAtSync []bool
+	syncRecordDirectory = func(d string) error {
+		synced = append(synced, d)
+		_, err := os.Stat(path)
+		renamedAtSync = append(renamedAtSync, err == nil)
+		return nil
+	}
+	if err := saveWriteState(path, []byte(`{"a":1}`), false); err != nil {
+		t.Fatal(err)
+	}
+	if len(synced) != 0 {
+		t.Fatalf("refresh save synced %v; want no directory sync", synced)
+	}
+	if err := saveWriteState(path, []byte(`{"a":2}`), true); err != nil {
+		t.Fatal(err)
+	}
+	if len(synced) != 1 || synced[0] != dir || !renamedAtSync[0] {
+		t.Fatalf("durable save synced %v (record in place %v); want %q after the rename", synced, renamedAtSync, dir)
+	}
+	syncRecordDirectory = func(string) error { return errors.New("injected directory sync failure") }
+	if err := saveWriteState(path, []byte(`{"a":3}`), true); err == nil {
+		t.Fatal("durable save ignored a directory sync failure")
+	}
+}
+
+// The creation intent reaches stable storage before staging is exposed, and a
+// directory sync failure blocks the staging link and cleans up.
+func TestWriteIntentDirectorySyncBeforeStaging(t *testing.T) { //nolint:paralleltest // Replaces syncRecordDirectory and stageLink.
+	for _, fail := range []bool{false, true} {
+		name := "success"
+		if fail {
+			name = "failure"
+		}
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			req := newInterruptedWrite(t, h)
+			recordDir := filepath.Dir(h.srv.writes.recordPath(req.GetWriteId()))
+			originalSync, originalLink := syncRecordDirectory, stageLink
+			defer func() { syncRecordDirectory, stageLink = originalSync, originalLink }()
+			syncs, linked := 0, 0
+			syncRecordDirectory = func(d string) error {
+				if d != recordDir {
+					t.Errorf("synced %q; want the record directory %q", d, recordDir)
+				}
+				syncs++
+				if fail {
+					return errors.New("injected directory sync failure")
+				}
+				return originalSync(d)
+			}
+			stageLink = func(seed, staging string) error {
+				// Three durable saves (intent, directory identity, file
+				// identity) precede the staging link.
+				if syncs != 3 {
+					t.Errorf("directory syncs before staging = %d; want 3", syncs)
+				}
+				linked++
+				return originalLink(seed, staging)
+			}
+			_, err := h.srv.writes.apply(req)
+			if fail {
+				if err == nil || linked != 0 {
+					t.Fatalf("apply = %v with %d staging links; want a failure before staging", err, linked)
+				}
+				if exists(tempPath(req.GetPath(), req.GetWriteId())) {
+					t.Fatal("staging file exists after failed intent save")
+				}
+				return
+			}
+			if err != nil || linked != 1 {
+				t.Fatalf("apply = %v with %d staging links; want success", err, linked)
+			}
+		})
+	}
+}
