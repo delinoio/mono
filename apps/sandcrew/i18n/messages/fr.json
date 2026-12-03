@@ -16,7 +16,7 @@
   "enum.endReason.startFailed": "La session n’a pas pu démarrer",
   "enum.endReason.queueExpired": "La session est restée trop longtemps en file d’attente",
   "enum.endReason.agentExited": "L’agent s’est arrêté",
-  "enum.endReason.deviceLost": "La connexion à l’appareil de la session a été perdue",
+  "enum.endReason.deviceLost": "L’appareil de la session a été perdu",
   "enum.endReason.restoreFailed": "L’état enregistré n’a pas pu être restauré",
   "enum.endReason.pausedRetentionExpired": "Le délai de conservation de la session en pause a expiré",
   "enum.endReason.bridgeUnsupported": "La session utilise une version non prise en charge du pont",

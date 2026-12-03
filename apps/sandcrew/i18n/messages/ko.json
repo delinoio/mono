@@ -16,7 +16,7 @@
   "enum.endReason.startFailed": "세션을 시작할 수 없음",
   "enum.endReason.queueExpired": "세션이 대기열에서 대기 시간 한도를 초과함",
   "enum.endReason.agentExited": "에이전트가 종료됨",
-  "enum.endReason.deviceLost": "세션이 실행되던 기기와 연결이 끊김",
+  "enum.endReason.deviceLost": "세션이 실행되던 기기가 유실됨",
   "enum.endReason.restoreFailed": "저장된 상태를 복원할 수 없음",
   "enum.endReason.pausedRetentionExpired": "일시 중지된 세션의 보존 기간이 만료됨",
   "enum.endReason.bridgeUnsupported": "세션이 지원되지 않는 브리지 버전을 사용함",

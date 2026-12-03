@@ -16,7 +16,7 @@
   "enum.endReason.startFailed": "セッションを開始できませんでした",
   "enum.endReason.queueExpired": "セッションのキュー待機時間が上限を超えました",
   "enum.endReason.agentExited": "エージェントが終了しました",
-  "enum.endReason.deviceLost": "セッションのデバイスとの接続が失われました",
+  "enum.endReason.deviceLost": "セッションのデバイスが失われました",
   "enum.endReason.restoreFailed": "保存された状態を復元できませんでした",
   "enum.endReason.pausedRetentionExpired": "一時停止したセッションの保持期間が終了しました",
   "enum.endReason.bridgeUnsupported": "セッションで使用しているブリッジのバージョンはサポートされていません",
