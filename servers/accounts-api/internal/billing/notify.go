@@ -680,18 +680,30 @@ func (s *Service) finish(ctx context.Context, n notification, failed error, fail
 	if attempts >= notificationMaxAttempts {
 		abandon = &now
 	}
-	s.logger.WarnContext(ctx, "billing_notification_failed",
-		slog.String("billing_account_id", n.BillingAccountID),
-		slog.String("kind", string(n.Kind)),
-		slog.String("notification_id", n.ID),
-		slog.Int("attempts", attempts),
-		slog.Bool("abandoned", abandon != nil),
-		slog.Int("failed_recipients", failedRecipients),
-		slog.Any("error", failed))
+	// Settle first and log the persisted state: a failed settlement leaves the
+	// attempt count and the claim eligibility unchanged, so the record must
+	// not claim an abandonment that the row does not have.
 	_, err := s.db.Pool.Exec(ctx, `UPDATE billing_notifications SET attempts = $2, abandon_time = $4, resume_after_user_id = NULL,
 		next_attempt_time = CASE WHEN expiry_next_attempt_time IS NULL THEN $3 ELSE next_attempt_time END,
 		expiry_next_attempt_time = CASE WHEN expiry_next_attempt_time IS NOT NULL THEN $3::timestamptz END
 		WHERE notification_id = $1`, n.ID, attempts, now.Add(backoff), abandon)
+	loggedAttempts, abandoned := attempts, abandon != nil
+	if err != nil {
+		loggedAttempts, abandoned = n.Attempts, false
+	}
+	attrs := []any{
+		slog.String("billing_account_id", n.BillingAccountID),
+		slog.String("kind", string(n.Kind)),
+		slog.String("notification_id", n.ID),
+		slog.Int("attempts", loggedAttempts),
+		slog.Bool("abandoned", abandoned),
+		slog.Int("failed_recipients", failedRecipients),
+		slog.Any("error", failed),
+	}
+	if err != nil {
+		attrs = append(attrs, slog.Any("settlement_error", err))
+	}
+	s.logger.WarnContext(ctx, "billing_notification_failed", attrs...)
 	return err
 }
 

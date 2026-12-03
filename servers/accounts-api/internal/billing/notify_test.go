@@ -3,10 +3,13 @@
 package billing
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -929,4 +932,106 @@ func TestNotificationOrdinaryFailureKeepsBackoff(t *testing.T) {
 	if want := key + "/" + st.Recipients[0]; msgs[0].IdempotencyKey != want {
 		t.Fatalf("key %q, want %q", msgs[0].IdempotencyKey, want)
 	}
+}
+
+// TestNotificationFailureLogReportsPersistedSettlement checks that the
+// billing_notification_failed record reports the state of the row after the
+// settlement write, including when that write fails.
+func TestNotificationFailureLogReportsPersistedSettlement(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		priorAttempts int
+		failSettle    bool
+		wantAttempts  int
+		wantAbandoned bool
+		wantSettleErr bool
+	}{
+		{name: "non-final failure", priorAttempts: 2, wantAttempts: 3},
+		{name: "final failure settles", priorAttempts: 9, wantAttempts: 10, wantAbandoned: true},
+		{name: "final failure settlement fails", priorAttempts: 9, failSettle: true, wantAttempts: 9, wantSettleErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			acct := f.account()
+			id, _ := f.queueNotice(acct)
+			if _, err := f.db.Pool.Exec(t.Context(), `UPDATE billing_notifications SET attempts = $2 WHERE notification_id = $1`, id, tc.priorAttempts); err != nil {
+				t.Fatal(err)
+			}
+			if tc.failSettle {
+				// The trigger rejects only the final-attempt write of this
+				// notice, so that the delivery itself still runs.
+				suffix := strings.ReplaceAll(id, "-", "")
+				if _, err := f.db.Pool.Exec(t.Context(), fmt.Sprintf(`CREATE FUNCTION reject_abandon_%[1]s() RETURNS trigger AS $$
+					BEGIN
+						IF NEW.abandon_time IS NOT NULL THEN
+							RAISE EXCEPTION 'settlement rejected';
+						END IF;
+						RETURN NEW;
+					END $$ LANGUAGE plpgsql`, suffix)); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.db.Pool.Exec(t.Context(), fmt.Sprintf(`CREATE TRIGGER reject_abandon_%[1]s BEFORE UPDATE ON billing_notifications
+					FOR EACH ROW WHEN (NEW.notification_id = '%[2]s') EXECUTE FUNCTION reject_abandon_%[1]s()`, suffix, id)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var first string
+			if err := f.db.Pool.QueryRow(t.Context(), `SELECT min(user_id) FROM billing_account_members
+				WHERE billing_account_id = $1 AND role IN ('owner', 'admin')`, acct).Scan(&first); err != nil {
+				t.Fatal(err)
+			}
+			f.email.SetErrFor(first+"@example.com", errSendTest)
+			logs := f.captureLogs()
+
+			err := f.s.DeliverNotifications(t.Context())
+			rec := failedRecord(t, logs.Bytes())
+			t.Logf("pass error %v, record %v", err, rec)
+			if (err != nil) != tc.failSettle {
+				t.Fatalf("pass error %v, want error %v", err, tc.failSettle)
+			}
+			if got := int(rec["attempts"].(float64)); got != tc.wantAttempts {
+				t.Fatalf("logged attempts %d, want %d", got, tc.wantAttempts)
+			}
+			if got := rec["abandoned"].(bool); got != tc.wantAbandoned {
+				t.Fatalf("logged abandoned %v, want %v", got, tc.wantAbandoned)
+			}
+			if _, ok := rec["settlement_error"]; ok != tc.wantSettleErr {
+				t.Fatalf("settlement_error present %v, want %v", ok, tc.wantSettleErr)
+			}
+			if rec["error"] == nil {
+				t.Fatalf("record lacks the delivery error: %v", rec)
+			}
+			st := f.noticeState(id)
+			if st.Attempts != tc.wantAttempts || st.Abandoned != tc.wantAbandoned || st.Sent {
+				t.Fatalf("row %+v, want attempts %d abandoned %v", st, tc.wantAttempts, tc.wantAbandoned)
+			}
+		})
+	}
+}
+
+// failedRecord returns the billing_notification_failed record of the JSON log
+// lines.
+func failedRecord(t *testing.T, logs []byte) map[string]any {
+	t.Helper()
+	var found map[string]any
+	for _, line := range bytes.Split(logs, []byte("\n")) {
+		if len(line) == 0 {
+			continue
+		}
+		var rec map[string]any
+		if err := json.Unmarshal(line, &rec); err != nil {
+			t.Fatalf("log line %q: %v", line, err)
+		}
+		if rec["msg"] == "billing_notification_failed" {
+			if found != nil {
+				t.Fatalf("more than one billing_notification_failed record: %s", logs)
+			}
+			found = rec
+		}
+	}
+	if found == nil {
+		t.Fatalf("no billing_notification_failed record in %s", logs)
+	}
+	return found
 }
