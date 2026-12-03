@@ -470,9 +470,11 @@ $p = $env:SANDRUN_DOWNLOAD_PATH
 if (Test-Path -LiteralPath $p -PathType Container) {
   & "$env:SystemRoot\System32\tar.exe" -c -f $env:SANDRUN_DOWNLOAD_ARCHIVE -C $p .
   if ($LASTEXITCODE -ne 0) { exit 1 }
-  [Console]::Out.WriteLine('dir ' + (Get-Item -LiteralPath $env:SANDRUN_DOWNLOAD_ARCHIVE).Length)
+  [Console]::Out.WriteLine('dir ' + (Get-Item -LiteralPath $env:SANDRUN_DOWNLOAD_ARCHIVE -Force).Length)
 } elseif (Test-Path -LiteralPath $p -PathType Leaf) {
-  [Console]::Out.WriteLine('file ' + (Get-Item -LiteralPath $p).Length)
+  # -Force lets Get-Item see a file with the Hidden or System attribute,
+  # which it otherwise reports as not found.
+  [Console]::Out.WriteLine('file ' + (Get-Item -LiteralPath $p -Force).Length)
 } else {
   exit 66
 }`,
