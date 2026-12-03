@@ -148,6 +148,11 @@ export function SignedOutTopBar() {
   );
 }
 
+/** Organization ids are UUIDs, which are equal when only the hex case differs. */
+export function sameOrganizationId(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
+}
+
 /** The top bar: product name, organization switcher and account links. */
 export function TopBar({
   organizationSwitcher,
@@ -175,8 +180,11 @@ export function TopBar({
         label={t("shell.organization")}
         value={organizationId}
         onValueChange={(value) => {
-          if (value === null || value === organizationId) return;
-          const next = organizations.find((o) => o.organizationId === value);
+          if (value === null || sameOrganizationId(value, organizationId))
+            return;
+          const next = organizations.find((o) =>
+            sameOrganizationId(o.organizationId, value),
+          );
           // Members cannot open the organization settings of another
           // organization, so they land on its sessions.
           const target =
@@ -245,9 +253,12 @@ export function OrgShell({
   // that this mount observed confirms that the organization is missing.
   const confirmed = isSuccess && isFetchedAfterMount && !isFetching;
   const refetchRequested = useRef(false);
-  const organization = organizations?.find(
-    (o) => o.organizationId === organizationId,
+  // UUID spellings differ only in hex case, so the route's spelling can differ
+  // from the API row's. Everything below uses the row's API id.
+  const organization = organizations?.find((o) =>
+    sameOrganizationId(o.organizationId, organizationId),
   );
+  const apiOrganizationId = organization?.organizationId ?? organizationId;
 
   const leave = useCallback(() => {
     void invalidateServices(queryClient, OrganizationService);
@@ -256,7 +267,8 @@ export function OrgShell({
   const leaveOnNotFound = useCallback(
     (error: unknown) => {
       if (error instanceof ConnectError && error.code === Code.NotFound) {
-        if (readSelectedOrganization() === organizationId) {
+        const saved = readSelectedOrganization();
+        if (saved !== undefined && sameOrganizationId(saved, organizationId)) {
           writeSelectedOrganization(undefined);
         }
         leave();
@@ -285,7 +297,9 @@ export function OrgShell({
     const selected = readSelectedOrganization();
     if (
       selected !== undefined &&
-      !organizations.some((org) => org.organizationId === selected)
+      !organizations.some((org) =>
+        sameOrganizationId(org.organizationId, selected),
+      )
     ) {
       writeSelectedOrganization(undefined);
     }
@@ -300,21 +314,23 @@ export function OrgShell({
     refetch,
   ]);
   useEffect(() => {
-    if (organization !== undefined) writeSelectedOrganization(organizationId);
-  }, [organization, organizationId]);
+    if (organization !== undefined) {
+      writeSelectedOrganization(organization.organizationId);
+    }
+  }, [organization]);
 
   const value = useMemo(
     () =>
       organization === undefined
         ? undefined
         : {
-            organizationId,
+            organizationId: apiOrganizationId,
             organization,
             role: organization.callerRole,
             userId: auth.userId,
             leaveOnNotFound,
           },
-    [organization, organizationId, auth.userId, leaveOnNotFound],
+    [organization, apiOrganizationId, auth.userId, leaveOnNotFound],
   );
 
   // Without a confirmed organization, a failed read cannot fall back to the
@@ -348,7 +364,7 @@ export function OrgShell({
                 return (
                   <li key={s.id}>
                     <Link
-                      to={orgPath(s.id, organizationId)}
+                      to={orgPath(s.id, apiOrganizationId)}
                       aria-current={current ? "page" : undefined}
                     >
                       {t(s.title)}
@@ -378,7 +394,7 @@ export function OrgShell({
             ) : (
               <div className="notice notice-error" role="alert">
                 <p>{t("shell.managersOnly")}</p>
-                <Link to={orgPath(RouteId.SessionList, organizationId)}>
+                <Link to={orgPath(RouteId.SessionList, apiOrganizationId)}>
                   {t("shell.goToSessions")}
                 </Link>
               </div>
@@ -394,7 +410,7 @@ export function OrgShell({
         organizationSwitcher={
           fullError || organizations === undefined
             ? undefined
-            : { organizationId, organizations }
+            : { organizationId: apiOrganizationId, organizations }
         }
       />
       {body}

@@ -77,7 +77,10 @@ import {
 import { TranscriptView } from "./pages/session-chat.tsx";
 import { UserSettingsPage } from "./pages/settings-user.tsx";
 import { RouterProvider } from "./router.tsx";
-import { writeSelectedOrganization } from "./storage.ts";
+import {
+  readSelectedOrganization,
+  writeSelectedOrganization,
+} from "./storage.ts";
 import { usePageVisible } from "./streams.ts";
 import { buildTranscript } from "./transcript.ts";
 import { bytesToBase64Url, type PushEnvironment } from "./web-push.ts";
@@ -559,6 +562,117 @@ describe("organization loss on organization-scoped reads", () => {
     expect(screen.queryByText(lossNotice)).toBeNull();
     expect(window.location.pathname).toBe(`/orgs/${ACME}/settings`);
     expect(storedText()).toContain(ACME);
+  });
+});
+
+describe("organization route with a differently cased id", () => {
+  const lossNotice =
+    "You no longer have access to that organization. Select another one.";
+  const MEMBER_ORG = "0194ab00-0000-7000-8000-0000000000aa";
+  const upper = (id: string) => id.toUpperCase();
+  const mixed = (id: string) =>
+    id
+      .split("")
+      .map((c, i) => (i % 2 === 0 ? c.toUpperCase() : c))
+      .join("");
+
+  test.each([
+    ["uppercase", upper(ACME)],
+    ["mixed-case", mixed(ACME)],
+    ["lowercase", ACME],
+  ])("opens the session list for a %s id with the API id", async (_, id) => {
+    const { transport, calls } = recording(
+      createMockTransport({ agentStepMs: 5 }),
+    );
+    renderConsole(`/orgs/${id}/sessions`, { transport });
+    const nav = await screen.findByRole("navigation", {
+      name: "Organization",
+    });
+    expect(screen.queryByText(lossNotice)).toBeNull();
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "ListSessions" &&
+            (c.input as { organizationId: string }).organizationId === ACME,
+        ),
+      ).toBe(true),
+    );
+    for (const call of calls.filter((c) => c.method === "ListSessions")) {
+      expect((call.input as { organizationId: string }).organizationId).toBe(
+        ACME,
+      );
+    }
+    for (const link of within(nav).getAllByRole("link")) {
+      const href = link.getAttribute("href") ?? "";
+      if (href.startsWith("/")) expect(href).toContain(`/orgs/${ACME}/`);
+    }
+    expect(readSelectedOrganization()).toBe(ACME);
+    expect(
+      screen.getByRole("combobox", { name: "Organization" }).textContent,
+    ).toContain("Acme Robotics");
+  });
+
+  test("still enforces the member role for a mixed-case organization settings path", async () => {
+    const mock = createMockTransport({ agentStepMs: 5 });
+    const member = create(OrganizationSchema, {
+      organizationId: MEMBER_ORG,
+      name: "Synthetic Member Org",
+      callerRole: Role.MEMBER,
+    });
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        if (method.name === "ListOrganizations") {
+          return organizationsPage(method, [member], "");
+        }
+        return mock.unary(method, ...args);
+      },
+    };
+    renderConsole(`/orgs/${upper(MEMBER_ORG)}/settings/organization`, {
+      transport,
+    });
+    expect(
+      await screen.findByText(
+        "Only owners and admins of the organization change its SandCrew settings.",
+      ),
+    ).toBeTruthy();
+    expect(readSelectedOrganization()).toBe(MEMBER_ORG);
+  });
+
+  test("keeps an accessible saved selection when an unknown organization is opened", async () => {
+    writeSelectedOrganization(ACME);
+    renderConsole(
+      `/orgs/${upper(MOCK_IDS.northwind).replace(/.$/, "F")}/sessions`,
+    );
+    expect(await screen.findByText(lossNotice)).toBeTruthy();
+    expect(window.location.pathname).toBe("/");
+    expect(readSelectedOrganization()).toBe(ACME);
+  });
+
+  test("clears the saved selection when the selected organization is confirmed lost, in any case", async () => {
+    const missing = "0194c000-0000-7000-8000-0000000000ff";
+    writeSelectedOrganization(upper(missing));
+    renderConsole(`/orgs/${missing}/sessions`);
+    expect(await screen.findByText(lossNotice)).toBeTruthy();
+    expect(readSelectedOrganization()).toBeUndefined();
+  });
+
+  test("clears the saved selection on NotFound for the selected organization", async () => {
+    const mock = createMockTransport({ agentStepMs: 5 });
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        if (method.name === "ListSessions") {
+          throw new ConnectError("gone", Code.NotFound);
+        }
+        return mock.unary(method, ...args);
+      },
+    };
+    writeSelectedOrganization(ACME);
+    renderConsole(`/orgs/${upper(ACME)}/sessions`, { transport });
+    expect(await screen.findByText(lossNotice)).toBeTruthy();
+    expect(readSelectedOrganization()).toBeUndefined();
   });
 });
 
