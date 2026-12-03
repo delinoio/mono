@@ -702,8 +702,8 @@ func TestDownloadArchiveRepeatedDirectoryName(t *testing.T) {
 
 func checkDownloadCleanup(t *testing.T, parent string, fake *scriptedDownloadSession) {
 	t.Helper()
-	if matches, err := filepath.Glob(filepath.Join(parent, ".sandrun-download-*")); err != nil || len(matches) != 0 {
-		t.Fatalf("local staging remains: %v, %v", matches, err)
+	if matches := artifactsIn(t, parent, ".sandrun-download-"); len(matches) != 0 {
+		t.Fatalf("local staging remains: %v", matches)
 	}
 	fake.mu.Lock()
 	guestArchive := fake.path
