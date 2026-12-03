@@ -19,14 +19,37 @@ import (
 
 func TestCreateReplayCutoff(t *testing.T) {
 	t.Parallel()
+	// The literals below come from the sandrun-api contract (idempotency keys are
+	// kept 24h; a create replays only while the full default 15s RPC budget fits
+	// before 23h after the stored creation time). They are deliberately
+	// independent of the production constants so that changing either constant
+	// fails this test instead of silently moving the asserted boundary.
+	const (
+		contractWindow  = 23 * time.Hour
+		contractTimeout = 15 * time.Second
+	)
+	if createReplayWindow != contractWindow {
+		t.Fatalf("createReplayWindow = %v, want %v", createReplayWindow, contractWindow)
+	}
 	now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	e := &Engine{svc: &api.Service{Now: func() time.Time { return now }}}
-	cutoff := now.Add(e.timing.createTimeout() - createReplayWindow)
-	if !e.canReplayCreate(&Runner{CreateTime: cutoff.Add(time.Microsecond)}) {
-		t.Fatal("replay with time for the full RPC budget was refused")
+	if got := e.timing.createTimeout(); got != contractTimeout {
+		t.Fatalf("default createTimeout() = %v, want %v", got, contractTimeout)
 	}
-	if e.canReplayCreate(&Runner{CreateTime: cutoff}) || e.canReplayCreate(&Runner{CreateTime: now.Add(-24 * time.Hour)}) {
-		t.Fatal("replay at or beyond the cutoff was allowed")
+	cutoff := now.Add(contractTimeout - contractWindow)
+	for _, tc := range []struct {
+		name       string
+		createTime time.Time
+		want       bool
+	}{
+		{name: "one microsecond before the cutoff", createTime: cutoff.Add(time.Microsecond), want: true},
+		{name: "exactly at the cutoff", createTime: cutoff, want: false},
+		{name: "one microsecond after the cutoff", createTime: cutoff.Add(-time.Microsecond), want: false},
+		{name: "24 hours old", createTime: now.Add(-24 * time.Hour), want: false},
+	} {
+		if got := e.canReplayCreate(&Runner{CreateTime: tc.createTime}); got != tc.want {
+			t.Errorf("%s: canReplayCreate = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 
