@@ -28,6 +28,7 @@ import (
 type rotationHarness struct {
 	t      *testing.T
 	plane  *DataPlane
+	conn   *relay.Conn
 	call   *relayCall
 	logs   *bytes.Buffer
 	in     chan *ownsandv1.DataFrame
@@ -51,6 +52,7 @@ func newRotationHarness(t *testing.T, timing RelayTiming, beforeSend func(*ownsa
 		runEnd: make(chan error, 1), sent: make(chan *ownsandv1.DataFrame, 64),
 	}
 	conn := relay.NewConn(context.Background(), "device", 1, limits)
+	h.conn = conn
 	// recv signals on idle each time it asks for the next frame. The
 	// connection dispatches a frame before it calls recv again, so a receive
 	// from idle after a feed proves that the frame reached its stream queue.
@@ -365,6 +367,7 @@ func TestRotationWhileReturningRelayCredit(t *testing.T) {
 	ctx, cancel := context.WithDeadline(context.Background(), rotateAt.Add(time.Second))
 	defer cancel()
 	h.feed(&ownsandv1.RequestAccepted{})
+	var creditWait <-chan struct{}
 	err := h.serve(ctx, func() {
 		fillCtx, stop := context.WithTimeout(ctx, 100*time.Millisecond)
 		defer stop()
@@ -393,6 +396,10 @@ func TestRotationWhileReturningRelayCredit(t *testing.T) {
 		if filled != 1024 {
 			t.Fatalf("queued %d frames, want all 1024 ordinary slots filled", filled)
 		}
+		// Watch for the credit return of this stream before the stdout
+		// reaches it. The probe fires only when the return finds the
+		// outbound queue full and has to wait for a slot.
+		creditWait = h.conn.WatchWindowUpdateWaitForTest(h.call.stream.ID)
 		h.feed(stdout("before rotation"))
 		if !time.Now().Before(rotateAt) {
 			t.Fatal("the setup exceeded the rotation deadline")
@@ -403,6 +410,13 @@ func TestRotationWhileReturningRelayCredit(t *testing.T) {
 	}
 	if time.Now().Before(rotateAt) {
 		t.Fatal("the stream ended before its rotation deadline")
+	}
+	// Rotation must interrupt a credit return that already waits for room.
+	// Without this check, the test passes when no credit return happens.
+	select {
+	case <-creditWait:
+	default:
+		t.Fatal("the credit return for the delivered output never waited for an outbound slot")
 	}
 	if got := h.eventKinds(); len(got) != 2 || got[0] != "accepted" || got[1] != "stdout" {
 		t.Fatalf("events = %v, want accepted and stdout without a final event", got)
