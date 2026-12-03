@@ -1971,6 +1971,54 @@ describe("chat view", () => {
     });
   });
 
+  test("disables the other options while one answer is pending and re-enables them after a failure", async () => {
+    const held = holdResponse();
+    const base = createMockTransport({ agentStepMs: 5 });
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "AnswerPermission") {
+          const first =
+            calls.filter((c) => c.method === "AnswerPermission").length === 1;
+          if (first) await held.promise;
+        }
+        return base.unary(method, ...rest);
+      },
+    });
+    renderConsole(chatPath, { transport });
+    const request = await screen.findByRole("article", {
+      name: "Permission request for go test ./...",
+    });
+    const answers = () =>
+      calls
+        .filter((c) => c.method === "AnswerPermission")
+        .map((c) => c.input as { clientMessageId: string; optionId: string });
+    const button = (name: string) =>
+      within(request).getByRole("button", { name });
+    await click(button("Allow once"));
+    await waitFor(() => expect(answers()).toHaveLength(1));
+    await waitFor(() =>
+      expect(button("Reject").hasAttribute("disabled")).toBe(true),
+    );
+    expect(button("Always allow").hasAttribute("disabled")).toBe(true);
+    await click(button("Reject"));
+    await click(button("Always allow"));
+    expect(answers()).toHaveLength(1);
+
+    await act(async () => {
+      held.reject(new ConnectError("answer reply was lost", Code.Unavailable));
+    });
+    await waitFor(() =>
+      expect(button("Reject").hasAttribute("disabled")).toBe(false),
+    );
+    expect(button("Always allow").hasAttribute("disabled")).toBe(false);
+
+    await click(button("Allow once"));
+    expect(await screen.findByText("The command finished.")).toBeTruthy();
+    expect(answers()).toHaveLength(2);
+    expect(answers()[1].clientMessageId).toBe(answers()[0].clientMessageId);
+  });
+
   test("offers sign-in when a permission answer is unauthenticated", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     const transport: Transport = {
