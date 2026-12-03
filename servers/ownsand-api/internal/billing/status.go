@@ -423,12 +423,14 @@ func LinkTx(ctx context.Context, tx pgx.Tx, orgID, billingAccountID string, r *a
 		BlockedSince: next.BlockedSince, Source: SourceLink}, nil
 }
 
-// UnlinkTx removes the link of the organization in tx: it becomes BLOCKED
-// with ACCOUNT_REQUIRED. The block starts now unless the organization was
-// already in non-payment, which keeps the earlier start. It returns the
-// status after the unlink, the former billing account ID (empty when the
-// organization had no link or does not exist, and nothing changed) and the
-// change.
+// UnlinkTx removes the link of the organization in tx. The organization is
+// BLOCKED (ACCOUNT_REQUIRED, no link) during the 3-day grace period, or
+// SUSPENDED once its non-payment start is 3 days old or more. The block
+// starts now unless the organization was already in non-payment, which
+// retains the earlier start, so the grace period does not restart. It
+// returns the status after the unlink, the former billing account ID (empty
+// when the organization had no link or does not exist, and nothing changed)
+// and the change.
 func UnlinkTx(ctx context.Context, tx pgx.Tx, orgID, source string, now time.Time) (Status, string, Change, error) {
 	st, ok, err := LoadStatus(ctx, tx, orgID, true)
 	if err != nil || !ok {
