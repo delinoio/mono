@@ -113,6 +113,34 @@ func newTestListener(t *testing.T) net.Listener {
 	return listener
 }
 
+// serveStopTimeout bounds how long a fixture cleanup waits for serve to return
+// after its context is cancelled.
+const serveStopTimeout = 5 * time.Second
+
+// stopServe cancels the serve context and waits at most serveStopTimeout for
+// serve to return. When serve stalls, it reports a test error and closes the
+// listener, so that the cleanup chain (including the listener cleanup that was
+// registered earlier) can proceed instead of hanging until the test binary
+// times out.
+func stopServe(t *testing.T, cancel context.CancelFunc, done <-chan error, listener net.Listener) {
+	t.Helper()
+	stopServeWithin(t.Error, cancel, done, serveStopTimeout, listener)
+}
+
+// stopServeWithin is stopServe with an injectable failure reporter and
+// deadline, so that tests can exercise the stalled path.
+func stopServeWithin(report func(args ...any), cancel context.CancelFunc, done <-chan error, timeout time.Duration, listener net.Listener) {
+	cancel()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		report("serve did not return during cleanup")
+		_ = listener.Close()
+	}
+}
+
 func newTestLogger() *slog.Logger {
 	return slog.New(slog.NewJSONHandler(io.Discard, nil))
 }
@@ -594,10 +622,7 @@ func startShortTimeoutServer(t *testing.T, timeout time.Duration) (string, *sync
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- serve(ctx, noStop, srv, listener, logger, time.Second) }()
-	t.Cleanup(func() {
-		cancel()
-		<-done
-	})
+	t.Cleanup(func() { stopServe(t, cancel, done, listener) })
 	return listener.Addr().String(), logs
 }
 
@@ -981,10 +1006,7 @@ func startRequestLogServerOnListener(t *testing.T, listener net.Listener) (strin
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- serve(ctx, noStop, srv, listener, logger, time.Second) }()
-	t.Cleanup(func() {
-		cancel()
-		<-done
-	})
+	t.Cleanup(func() { stopServe(t, cancel, done, listener) })
 	return listener.Addr().String(), logs, closed
 }
 
@@ -1145,4 +1167,42 @@ func TestNewServerGeneralOptionsBodyIsBounded(t *testing.T) {
 			t.Errorf("unexpected request logs: %v", records)
 		}
 	})
+}
+
+func TestStopServeReturnsPromptlyOnNormalTeardown(t *testing.T) {
+	t.Parallel()
+	listener := newTestListener(t)
+	done := make(chan error, 1)
+	done <- nil
+	var reported bool
+	start := time.Now()
+	stopServeWithin(func(...any) { reported = true }, func() {}, done, time.Minute, listener)
+	if reported {
+		t.Fatal("stopServe reported a failure for a serve that had returned")
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("stopServe took %v for a returned serve", elapsed)
+	}
+}
+
+func TestStopServeFailsAndClosesListenerWhenServeStalls(t *testing.T) {
+	t.Parallel()
+	listener := newTestListener(t)
+	done := make(chan error) // never receives: serve is stalled
+	var messages []string
+	cancelled := false
+	start := time.Now()
+	stopServeWithin(func(args ...any) { messages = append(messages, fmt.Sprint(args...)) }, func() { cancelled = true }, done, 50*time.Millisecond, listener)
+	if !cancelled {
+		t.Error("stopServe did not cancel the serve context")
+	}
+	if len(messages) != 1 {
+		t.Fatalf("reported %d failures, want 1: %v", len(messages), messages)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("stopServe took %v, want it bounded by the deadline", elapsed)
+	}
+	if _, err := listener.Accept(); err == nil {
+		t.Fatal("listener still accepts after a stalled serve; want it closed")
+	}
 }
