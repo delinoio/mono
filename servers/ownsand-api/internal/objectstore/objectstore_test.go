@@ -371,6 +371,7 @@ func TestListPrefixAndDeletePrefixRejectInvalidPages(t *testing.T) {
 	const truncatedPage = pageWithObject + `<IsTruncated>true</IsTruncated>`
 	const nextPage = `<NextContinuationToken>more</NextContinuationToken></ListBucketResult>`
 	const unexpectedToken = "objectstore: continuation token on a list page without IsTruncated=true"
+	const outsidePrefix = "objectstore: listed object key is outside the requested prefix"
 	pageWithToken := func(token string) string {
 		return truncatedPage + "<NextContinuationToken>" + token + "</NextContinuationToken></ListBucketResult>"
 	}
@@ -445,6 +446,19 @@ func TestListPrefixAndDeletePrefixRejectInvalidPages(t *testing.T) {
 				"next": {body: `<ListBucketResult><Contents><Key>p/2</Key><Size>-1</Size></Contents></ListBucketResult>`},
 			},
 			wantTokens: []string{"", "next"}, wantError: "objectstore: listed object has a negative Size",
+		},
+		{
+			name:       "key outside the prefix on first page",
+			pages:      map[string]listPage{"": {body: `<ListBucketResult><Contents><Key>other/1</Key><Size>1</Size></Contents></ListBucketResult>`}},
+			wantTokens: []string{""}, wantError: outsidePrefix,
+		},
+		{
+			name: "key outside the prefix after a valid page",
+			pages: map[string]listPage{
+				"":     {body: pageWithToken("next")},
+				"next": {body: `<ListBucketResult><Contents><Key>p/2</Key><Size>2</Size></Contents><Contents><Key>other/3</Key><Size>3</Size></Contents></ListBucketResult>`},
+			},
+			wantTokens: []string{"", "next"}, wantError: outsidePrefix,
 		},
 		{
 			name: "immediate repeat", pages: map[string]listPage{"": {body: pageWithToken("page-2")}, "page-2": {body: pageWithToken("page-2")}},
