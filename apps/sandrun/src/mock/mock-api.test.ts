@@ -441,6 +441,160 @@ test("defaults mock roster page sizes to 50 and rejects invalid pagination", asy
   ).rejects.toMatchObject({ code: Code.InvalidArgument });
 });
 
+test("removing a member ends their started dev sessions and runners only", async () => {
+  const organizationId = MOCK_IDS.acme;
+  const otherUser = "mock-user-ada";
+  const dev = (
+    requestId: string,
+    ownerUserId: string,
+    state: RequestState,
+  ) => ({
+    requestId,
+    kind: WorkloadKind.DEV_SESSION,
+    state,
+    ownerUserId,
+    runnerId: `${requestId}-runner`,
+  });
+  const session = (
+    devSessionId: string,
+    ownerUserId: string,
+    state: RequestState,
+  ) => ({
+    devSessionId,
+    ownerUserId,
+    state,
+    runnerId: `${devSessionId}-runner`,
+  });
+  const runner = (requestId: string, state: RunnerState) => ({
+    runnerId: `${requestId}-runner`,
+    requestId,
+    kind: WorkloadKind.DEV_SESSION,
+    state,
+  });
+  const transport = createMockTransport({
+    invitationFixtures: [
+      { ...rejoinInvitation, expireTime: timestampFromMs(Date.now() + 60_000) },
+    ],
+    workFixtures: [
+      {
+        organizationId,
+        requests: [
+          dev("leaver-running", MOCK_USER, RequestState.RUNNING),
+          dev("leaver-starting", MOCK_USER, RequestState.STARTING),
+          {
+            ...dev("leaver-queued", MOCK_USER, RequestState.QUEUED),
+            runnerId: "",
+          },
+          dev("leaver-ended", MOCK_USER, RequestState.ENDED),
+          dev("other-running", otherUser, RequestState.RUNNING),
+        ],
+        devSessions: [
+          session("leaver-running", MOCK_USER, RequestState.RUNNING),
+          session("leaver-starting", MOCK_USER, RequestState.STARTING),
+          {
+            ...session("leaver-queued", MOCK_USER, RequestState.QUEUED),
+            runnerId: "",
+          },
+          session("leaver-ended", MOCK_USER, RequestState.ENDED),
+          session("other-running", otherUser, RequestState.RUNNING),
+        ],
+        runners: [
+          runner("leaver-running", RunnerState.BUSY),
+          runner("leaver-starting", RunnerState.CREATING),
+          runner("other-running", RunnerState.BUSY),
+        ],
+      },
+    ],
+  });
+  const members = createClient(MemberService, transport);
+  const organizations = createClient(OrganizationService, transport);
+  const sessions = createClient(DevSessionService, transport);
+  const work = createClient(WorkService, transport);
+  await organizations.transferOwnership({ organizationId, userId: otherUser });
+  const untouched = {
+    session: structuredClone(
+      (
+        await sessions.getDevSession({
+          organizationId,
+          devSessionId: "other-running",
+        })
+      ).devSession,
+    ),
+    runner: structuredClone(
+      (await work.listRunners({ organizationId })).runners.find(
+        (x) => x.runnerId === "other-running-runner",
+      ),
+    ),
+  };
+  const endedBefore = structuredClone(
+    (
+      await sessions.getDevSession({
+        organizationId,
+        devSessionId: "leaver-ended",
+      })
+    ).devSession,
+  );
+
+  await members.removeMember({ organizationId, userId: MOCK_USER });
+  await members.acceptInvitation({ invitationSecret: rejoinInvitation.secret });
+
+  for (const id of ["leaver-running", "leaver-starting"]) {
+    const { devSession } = await sessions.getDevSession({
+      organizationId,
+      devSessionId: id,
+    });
+    const { request } = await work.getRequest({
+      organizationId,
+      requestId: id,
+    });
+    const ended = {
+      state: RequestState.ENDED,
+      endReason: RequestEndReason.MEMBER_REMOVED,
+    };
+    expect(devSession).toMatchObject(ended);
+    expect(request).toMatchObject(ended);
+    expect(devSession?.endedAt).toEqual(request?.endedAt);
+  }
+  const queued = await sessions.getDevSession({
+    organizationId,
+    devSessionId: "leaver-queued",
+  });
+  expect(queued.devSession).toMatchObject({
+    state: RequestState.CANCELED,
+    endReason: RequestEndReason.MEMBER_REMOVED,
+  });
+  expect(
+    (
+      await sessions.getDevSession({
+        organizationId,
+        devSessionId: "leaver-ended",
+      })
+    ).devSession,
+  ).toEqual(endedBefore);
+
+  const runners = (
+    await work.listRunners({ organizationId, includeEnded: true })
+  ).runners;
+  for (const id of ["leaver-running-runner", "leaver-starting-runner"]) {
+    expect(runners.find((x) => x.runnerId === id)).toMatchObject({
+      state: RunnerState.DELETED,
+      endReason: RunnerEndReason.DELETED_BY_USER,
+    });
+    expect(runners.find((x) => x.runnerId === id)?.endedAt).toBeDefined();
+  }
+  expect(runners.find((x) => x.runnerId === "other-running-runner")).toEqual(
+    untouched.runner,
+  );
+  expect(
+    (
+      await sessions.getDevSession({
+        organizationId,
+        devSessionId: "other-running",
+      })
+    ).devSession,
+  ).toEqual(untouched.session);
+});
+
 test("ends the departing member's queued dev session and publishes one update", async () => {
   const transport = connectToAcmeWithRejoinInvitation();
   const organizationId = MOCK_IDS.acme;
