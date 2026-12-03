@@ -128,6 +128,12 @@ http.request = (options, onResponse) => {
     const probe = JSON.parse(process.env.FAKE_PORTLESS_PROBE)[options.port] ?? "refused";
     if (probe === "refused") {
       socket.emit("error", new Error("ECONNREFUSED"));
+    } else if (probe === "silent") {
+      // Accept the TCP connection and never send response headers.
+      const tcp = new EventEmitter();
+      tcp.connecting = true;
+      socket.emit("socket", tcp);
+      tcp.emit("connect");
     } else {
       onResponse({ headers: probe === "portless" ? { "x-portless": "1" } : {} });
     }
@@ -671,13 +677,19 @@ test("root dev rejects an unrelated listener on the effective port", async (t) =
       { mode: { PORTLESS_PORT: "15443" } },
       15443,
     ],
+    [
+      "connected listener that never responds",
+      { stateDir: "override", silent: true },
+      443,
+    ],
   ]) {
     await t.test(name, (t) => {
       const { dir, appDir } = fixture(t);
+      const { silent, ...rest } = config;
       const result = run(dir, {
         script: launcher,
-        ...config,
-        probe: { [port]: "unrelated" },
+        ...rest,
+        probe: { [port]: silent ? "silent" : "unrelated" },
       });
       assert.equal(result.status, 1, result.stderr);
       // No proxy command and no Turbo task run behind the unrelated listener.
