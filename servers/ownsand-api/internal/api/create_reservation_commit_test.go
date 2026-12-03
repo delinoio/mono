@@ -75,16 +75,96 @@ func reservedSandboxID(t *testing.T, env *testenv.Env, req *ownsandv1.CreateSand
 
 func assertCreateRecoveryAudits(t *testing.T, env *testenv.Env, orgID, sandboxID string, reason ownsandv1.SandboxEndReason) {
 	t.Helper()
-	var created, ended int
-	err := env.DB.Pool.QueryRow(t.Context(), `SELECT count(*) FILTER (WHERE action = $3),
-		count(*) FILTER (WHERE action = $4 AND end_reason = $5)
-		FROM audit_events WHERE organization_id = $1 AND target_id = $2`, orgID, sandboxID,
-		int16(ownsandv1.AuditAction_AUDIT_ACTION_SANDBOX_CREATED), int16(ownsandv1.AuditAction_AUDIT_ACTION_SANDBOX_DELETED), int16(reason)).Scan(&created, &ended)
-	if err != nil {
+	if err := checkCreateRecoveryAudits(t.Context(), env, orgID, sandboxID, reason); err != nil {
 		t.Fatal(err)
 	}
-	if created != 1 || ended != 1 {
-		t.Fatalf("creation and terminal audit counts = %d and %d, want one each for %s", created, ended, reason)
+}
+
+// checkCreateRecoveryAudits requires exactly one creation audit event and
+// exactly one terminal audit event for the sandbox. It counts every terminal
+// event, whatever its end reason (including NULL), so an extra row fails, and
+// it checks the end reason of the sole terminal row separately.
+func checkCreateRecoveryAudits(ctx context.Context, env *testenv.Env, orgID, sandboxID string, reason ownsandv1.SandboxEndReason) error {
+	rows, err := env.DB.Pool.Query(ctx, `SELECT action, end_reason FROM audit_events
+		WHERE organization_id = $1 AND target_id = $2 AND action IN ($3, $4)`, orgID, sandboxID,
+		int16(ownsandv1.AuditAction_AUDIT_ACTION_SANDBOX_CREATED), int16(ownsandv1.AuditAction_AUDIT_ACTION_SANDBOX_DELETED))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var created int
+	var endReasons []*int16
+	for rows.Next() {
+		var action int16
+		var endReason *int16
+		if err := rows.Scan(&action, &endReason); err != nil {
+			return err
+		}
+		switch ownsandv1.AuditAction(action) {
+		case ownsandv1.AuditAction_AUDIT_ACTION_SANDBOX_CREATED:
+			created++
+		case ownsandv1.AuditAction_AUDIT_ACTION_SANDBOX_DELETED:
+			endReasons = append(endReasons, endReason)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if created != 1 || len(endReasons) != 1 {
+		return fmt.Errorf("creation and terminal audit counts = %d and %d, want one each", created, len(endReasons))
+	}
+	if got := endReasons[0]; got == nil || ownsandv1.SandboxEndReason(*got) != reason {
+		return fmt.Errorf("terminal audit end reason = %v, want %s", got, reason)
+	}
+	return nil
+}
+
+func TestCheckCreateRecoveryAuditsRejectsExtraTerminalRows(t *testing.T) {
+	t.Parallel()
+	const reason = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED
+	other := int16(ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER)
+	for _, tc := range []struct {
+		name     string
+		extraRow bool
+		extra    *int16
+		wrong    bool
+	}{
+		{name: "exact"},
+		{name: "extra terminal row with another reason", extraRow: true, extra: &other},
+		{name: "extra terminal row with NULL reason", extraRow: true},
+		{name: "sole terminal row with another reason", wrong: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := testenv.New(t)
+			orgID, sandboxID := "00000000-0000-4000-8000-0000000000a1", "00000000-0000-4000-8000-0000000000b1"
+			insert := func(action ownsandv1.AuditAction, endReason *int16) {
+				t.Helper()
+				if _, err := env.DB.Pool.Exec(t.Context(), `INSERT INTO audit_events (audit_event_id, organization_id, action, actor_kind, actor_id, end_reason, target_kind, target_id, request_id, create_time)
+					VALUES (gen_random_uuid(), $1, $2, 1, 'test', $3, 1, $4, 'test', now())`, orgID, int16(action), endReason, sandboxID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			first := int16(reason)
+			if tc.wrong {
+				first = other
+			}
+			insert(ownsandv1.AuditAction_AUDIT_ACTION_SANDBOX_CREATED, nil)
+			insert(ownsandv1.AuditAction_AUDIT_ACTION_SANDBOX_DELETED, &first)
+			if tc.extraRow {
+				insert(ownsandv1.AuditAction_AUDIT_ACTION_SANDBOX_DELETED, tc.extra)
+			}
+			err := checkCreateRecoveryAudits(t.Context(), env, orgID, sandboxID, reason)
+			if tc.name == "exact" {
+				if err != nil {
+					t.Fatalf("exact audits rejected: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("audits with an extra or wrong terminal row were accepted")
+			}
+		})
 	}
 }
 
