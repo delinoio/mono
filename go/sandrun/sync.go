@@ -474,6 +474,15 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		}
 	}
 	if _, err := c.writeGuestFile(ctx, s, guestSibling(s, manifestSuffix), 0o644, bytes.NewReader(body), nil); err != nil {
+		if manifestWriteOutcomeUnknown(ctx, err) {
+			// The guest may still apply the admitted write after this sync
+			// returns. Releasing the lock would let a later sync publish its
+			// manifest first and the late write replace it, so keep the lock
+			// and the recovery records until the caller forces a new sync.
+			cleanupOnError = false
+			c.logger.DebugContext(ctx, "sandrun sync kept the lock and inputs after an unconfirmed manifest write",
+				"dev_session_id", s.GetDevSessionId(), "code", codeText(err))
+		}
 		return nil, err
 	}
 	res.Uploaded = len(changed) - len(failedLinks)
@@ -530,6 +539,29 @@ func (c *Client) syncLockAcquired(ctx context.Context, s *sandrunv1.DevSession, 
 	}
 	return result.Kind == ExecResultExited && result.ExitCode != nil &&
 		(*result.ExitCode == 0 || *result.ExitCode == exitWorkspaceMissing)
+}
+
+// manifestWriteOutcomeUnknown reports whether the guest may still apply the
+// final manifest write after writeGuestFile returned err. A definitive
+// rejection by the server (a wire error that the server returns before it
+// admits the write) leaves the previous manifest in place. A canceled or
+// expired caller, an exhausted retry budget, a transport failure without a
+// server status, an acknowledgement that does not match the request and the
+// server statuses that can follow admission leave the outcome unknown.
+func manifestWriteOutcomeUnknown(ctx context.Context, err error) bool {
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errTransferBudget) {
+		return true
+	}
+	if !connect.IsWireError(err) {
+		return true
+	}
+	switch connect.CodeOf(err) {
+	case connect.CodeInvalidArgument, connect.CodeNotFound, connect.CodeAlreadyExists,
+		connect.CodePermissionDenied, connect.CodeResourceExhausted, connect.CodeFailedPrecondition,
+		connect.CodeOutOfRange, connect.CodeUnimplemented, connect.CodeUnauthenticated:
+		return false
+	}
+	return true
 }
 
 // waitForSyncApply observes the original exec because its command can keep

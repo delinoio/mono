@@ -696,10 +696,15 @@ func TestSyncRejectsInvalidWriteAcknowledgement(t *testing.T) {
 					t.Errorf("sync did not apply before the manifest write: %d apply calls, phases %v", applies, phases)
 				}
 			}
-			for _, suffix := range []string{manifestSuffix, lockSuffix} {
-				if _, err := os.Stat(ws + suffix); !errors.Is(err, os.ErrNotExist) {
-					t.Errorf("unexpected guest path with suffix %s: %v", suffix, err)
-				}
+			if _, err := os.Stat(ws + manifestSuffix); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("unexpected guest manifest: %v", err)
+			}
+			// An archive acknowledgement fails before apply, so sync releases the
+			// lock. An unconfirmed manifest write keeps it, because the guest may
+			// still apply that write.
+			_, err = os.Stat(ws + lockSuffix)
+			if target == "archive" && !errors.Is(err, os.ErrNotExist) || target == "manifest" && err != nil {
+				t.Errorf("stat of lock after the %s acknowledgement mismatch = %v", target, err)
 			}
 		})
 	}
@@ -733,9 +738,15 @@ func TestSyncRetainsPendingUpdatesWhenManifestAcknowledgementIsInvalid(t *testin
 	if got := guestManifest(t, ds).Files["a.txt"].SHA256; got != hex.EncodeToString(sum[:]) {
 		t.Fatalf("manifest was not published before the invalid acknowledgement: digest %q", got)
 	}
+	// The unconfirmed manifest write keeps the sync lock until a forced sync.
+	if res, err := upstream.Sync(t.Context(), params); res != nil || !errors.Is(err, ErrSyncLocked) {
+		t.Fatalf("retry without force after invalid manifest acknowledgement = %+v, %v, want ErrSyncLocked", res, err)
+	}
+	checkPendingUpdates(t, ws, "a.txt")
+	params.Force = true
 	res, err := upstream.Sync(t.Context(), params)
 	if err != nil || res.Uploaded != 1 || readGuest(t, ds, "a.txt") != "bravo" {
-		t.Fatalf("retry after invalid manifest acknowledgement = %+v, %v", res, err)
+		t.Fatalf("forced retry after invalid manifest acknowledgement = %+v, %v", res, err)
 	}
 	checkPendingUpdates(t, ws)
 }
