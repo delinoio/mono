@@ -730,6 +730,63 @@ func TestDeleteRunnerSecondaryRateLimitBody(t *testing.T) {
 	}
 }
 
+func TestDeleteRunnerUnreadableForbiddenBody(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// stall holds the body open until the HTTP deadline instead of cutting it short.
+		stall bool
+	}{
+		{name: "stalled body", stall: true},
+		{name: "truncated body"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := githubfake.New(nil)
+			t.Cleanup(fake.Server.Close)
+			fake.AddInstallation(1, "acme", "Organization")
+			release := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodDelete {
+					fake.Server.Config.Handler.ServeHTTP(w, r)
+					return
+				}
+				w.Header().Set("X-RateLimit-Remaining", "10")
+				w.Header().Set("Content-Length", "1024")
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = fmt.Fprint(w, `{"message":"`)
+				if tc.stall {
+					w.(http.Flusher).Flush()
+					select {
+					case <-r.Context().Done():
+					case <-release:
+					}
+				}
+			}))
+			t.Cleanup(server.Close)
+			t.Cleanup(func() { close(release) })
+			cfg := fake.Config()
+			cfg.APIOrigin = server.URL
+			// The HTTP deadline is shorter than the test context, which stays active.
+			httpClient := &http.Client{Timeout: 300 * time.Millisecond}
+			c := githubapi.New(cfg, httpClient, slog.New(slog.DiscardHandler), nil)
+			ctx := t.Context()
+			err := c.DeleteRunner(ctx, 1, "acme", 42)
+			if ctx.Err() != nil {
+				t.Fatal("the parent context ended; the test needs an active parent")
+			}
+			if got := githubapi.RunnerDeletionStatus(err); got != http.StatusForbidden {
+				t.Fatalf("runner deletion status = %d (%v), want 403", got, err)
+			}
+			if githubapi.IsRateLimited(err) {
+				t.Error("an unreadable body must not be reported as a rate limit")
+			}
+			if !githubapi.IsUnclassifiedForbidden(err) {
+				t.Error("an unreadable 403 body was not marked as unclassified")
+			}
+		})
+	}
+}
+
 func TestFakeDeleteRunnerOrganization(t *testing.T) {
 	c, f, _ := newClient(t)
 	const ownerID, otherID = 1, 2
