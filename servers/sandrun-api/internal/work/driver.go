@@ -706,7 +706,7 @@ func (e *Engine) followProgram(ctx context.Context, r *Runner) {
 		if event.StartTime == nil {
 			// A paused attach may acknowledge an admitted exec before its
 			// guest start. Retry the attach to get the actual start or result.
-			return errCursorStartUnconfirmed
+			return ErrStartUnconfirmed
 		}
 		promote()
 		return ctx.Err()
