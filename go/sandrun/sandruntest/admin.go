@@ -50,6 +50,21 @@ func (s *Server) addOrgLocked(name string) *sandrunv1.Organization {
 	return o
 }
 
+// AddMember adds a member with the given user ID and role to an organization.
+// It returns false when the organization is unknown. The server treats only its
+// own user, the seeded owner, as the caller of owner-only rules.
+func (s *Server) AddMember(orgID, userID string, role sandrunv1.Role) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.members[orgID]; !ok {
+		return false
+	}
+	s.members[orgID] = append(s.members[orgID], &sandrunv1.Member{
+		OrganizationId: orgID, UserId: userID, Role: role, JoinTime: timestamppb.Now(),
+	})
+	return true
+}
+
 // Organizations returns copies of the organizations.
 func (s *Server) Organizations() []*sandrunv1.Organization {
 	s.mu.Lock()
