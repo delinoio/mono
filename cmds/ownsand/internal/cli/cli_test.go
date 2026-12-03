@@ -1355,7 +1355,21 @@ func TestSandboxCreateWaitsAndSendsFlags(t *testing.T) {
 		t.Fatalf("captured %d CreateSandbox requests, want 1", n)
 	}
 	req := r.f.creat[0]
+	polled := slices.Clone(r.f.getSandboxIDs)
 	r.f.mu.Unlock()
+	// The wait must poll the sandbox that CreateSandbox returned, not another
+	// one, and must poll at least once.
+	if len(polled) == 0 {
+		t.Fatal("create did not poll GetSandbox")
+	}
+	for _, id := range polled {
+		if id != r.f.sb {
+			t.Fatalf("GetSandbox polled %q, want the created sandbox %q (all polls %v)", id, r.f.sb, polled)
+		}
+	}
+	if !strings.Contains(res.stdout, r.f.sb) {
+		t.Fatalf("output does not carry the created sandbox ID %q: %s", r.f.sb, res.stdout)
+	}
 	// The getters are nil-safe, so a missing placement fails here with a
 	// message instead of a panic.
 	if got := req.GetPlacement().GetHostOs(); got != ownsandv1.HostOs_HOST_OS_LINUX {
@@ -2332,6 +2346,9 @@ func TestInt32FlagBoundariesAreAccepted(t *testing.T) {
 	}
 	r.f.mu.Lock()
 	defer r.f.mu.Unlock()
+	if len(r.f.listOrgPageSizes) != 1 || r.f.listOrgPageSizes[0] != 2147483647 {
+		t.Fatalf("captured ListOrganizations page sizes %v, want exactly [2147483647]", r.f.listOrgPageSizes)
+	}
 	if len(r.f.creat) != 1 {
 		t.Fatalf("captured %d CreateSandbox requests, want 1", len(r.f.creat))
 	}
