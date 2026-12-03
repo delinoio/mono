@@ -1804,3 +1804,42 @@ func (a *fakeAgent) writeRequests() []*ownsandv1.WriteFileRequest {
 	defer a.mu.Unlock()
 	return append([]*ownsandv1.WriteFileRequest(nil), a.writeReqs...)
 }
+
+// tapStartedEvent observes the client side of the installed session of s and
+// returns a channel that closes once the client has queued the started event
+// of an exec on its stream. A frame that the client queued is delivered to
+// the exec before any later session end, so the exec marks the attempt as
+// served. delay holds every incoming message back before the client handles
+// it, which a real network does too: the agent finishing its send does not
+// show that the client received the event. Call it before the agent sends the
+// started event, for example from the p2pScript callback, which runs when the
+// agent receives the request.
+func tapStartedEvent(t *testing.T, s *Sandbox, delay time.Duration) <-chan struct{} {
+	t.Helper()
+	sess := s.installedSession()
+	if sess == nil {
+		t.Error("no installed session to observe")
+		return nil
+	}
+	started := make(chan struct{})
+	var once sync.Once
+	// This decoder is a second copy of the one that the session owns, fed
+	// with the same ordered bytes.
+	dec := datapath.NewDecoder()
+	sess.dc.OnMessage(func(msg webrtc.DataChannelMessage) {
+		time.Sleep(delay)
+		// Dispatch first, so that the frame is queued when the channel closes.
+		sess.onMessage(msg)
+		frames, err := dec.Push(msg.Data)
+		if err != nil {
+			t.Errorf("tap decoder: %v", err)
+			return
+		}
+		for _, f := range frames {
+			if f.GetExecEvent().GetStarted() != nil {
+				once.Do(func() { close(started) })
+			}
+		}
+	})
+	return started
+}

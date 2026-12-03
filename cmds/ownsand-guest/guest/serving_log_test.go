@@ -125,6 +125,10 @@ func TestServingEventReportsTCPNetwork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Close the loopback socket even when runServingEvent fails during setup,
+	// before the server owns the listener. A second close after the server
+	// shut down returns an error that is ignored here.
+	t.Cleanup(func() { _ = l.Close() })
 	events := runServingEvent(t, l)
 	ev := servingEvent(t, events)
 	if ev["network"] != "tcp" {

@@ -358,6 +358,71 @@ test(
   (t) => assertWriteFailureRollsBack(t, "delino/accounts/v1/new_pb.ts"),
 );
 
+// Puts a directory with a sentinel file at the staged binding path `target`
+// (relative to the repository), checks that generate refuses with a
+// diagnostic naming it and changes nothing, then removes the directory and
+// checks that a rerun publishes the complete staged set.
+function assertDirectoryTargetRefused(t, target) {
+  const f = fixture(t);
+  const edited = join(f.repo, "protos", "delino", "sandcrew", "v1", "a_pb.ts");
+  write(edited, "local edit\n");
+  const directory = join(f.repo, target);
+  const sentinel = join(directory, "sentinel.txt");
+  write(sentinel, "keep me\n");
+  const before = bindings(f.repo);
+
+  const refused = run(f, "generate");
+  assert.equal(refused.status, 1, refused.stderr);
+  assert.ok(
+    refused.stderr.includes(`protos/${target.split(sep).slice(1).join("/")}`),
+    refused.stderr,
+  );
+  assert.match(refused.stderr, /refusing to replace non-file/);
+  assert.equal(statSync(directory).isDirectory(), true);
+  assert.equal(readFileSync(sentinel, "utf8"), "keep me\n");
+  assert.deepEqual(bindings(f.repo), before);
+  assert.equal(readFileSync(edited, "utf8"), "local edit\n");
+  assert.deepEqual(readdirSync(f.scratch), []);
+
+  rmSync(directory, { recursive: true });
+  const rerun = run(f, "generate");
+  assert.equal(rerun.status, 0, rerun.stderr);
+  const after = bindings(f.repo);
+  assert.equal(
+    after.get(join("protos", "delino", "ownsand", "v1", "new.pb.go")),
+    "new go\n",
+  );
+  for (const pkg of tsPackages) {
+    const dir = join("protos", "delino", pkg, "v1");
+    assert.equal(after.get(join(dir, "new_pb.ts")), `new ts delino/${pkg}\n`);
+    assert.equal(after.has(join(dir, "stale_pb.ts")), false);
+  }
+  assert.equal(
+    after.has(join("protos", "delino", "ownsand", "v1", "stale.pb.go")),
+    false,
+  );
+}
+
+test(
+  "a directory at a staged Go binding path is refused and a rerun publishes",
+  { skip },
+  (t) =>
+    assertDirectoryTargetRefused(
+      t,
+      join("protos", "delino", "ownsand", "v1", "new.pb.go"),
+    ),
+);
+
+test(
+  "a directory at a staged later TypeScript binding path is refused and a rerun publishes",
+  { skip },
+  (t) =>
+    assertDirectoryTargetRefused(
+      t,
+      join("protos", "delino", "sandcrew", "v1", "new_pb.ts"),
+    ),
+);
+
 test(
   "a failing Go generator preserves the Go and TypeScript bindings",
   { skip },
