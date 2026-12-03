@@ -30,6 +30,7 @@ type resourceControlPlane struct {
 	orgID       string
 	snapshotID  string
 	empty       bool
+	emptyID     bool // CreateSandbox returns a sandbox whose sandbox_id is empty
 	createCalls atomic.Int32
 	getCalls    atomic.Int32
 }
@@ -43,7 +44,11 @@ func (f *resourceControlPlane) sandbox(state ownsandv1.SandboxState) *ownsandv1.
 
 func (f *resourceControlPlane) CreateSandbox(context.Context, *connect.Request[ownsandv1.CreateSandboxRequest]) (*connect.Response[ownsandv1.CreateSandboxResponse], error) {
 	f.createCalls.Add(1)
-	return connect.NewResponse(&ownsandv1.CreateSandboxResponse{Sandbox: f.sandbox(ownsandv1.SandboxState_SANDBOX_STATE_CREATING)}), nil
+	sb := f.sandbox(ownsandv1.SandboxState_SANDBOX_STATE_CREATING)
+	if f.emptyID && sb != nil {
+		sb.SandboxId = ""
+	}
+	return connect.NewResponse(&ownsandv1.CreateSandboxResponse{Sandbox: sb}), nil
 }
 
 func (f *resourceControlPlane) GetSandbox(context.Context, *connect.Request[ownsandv1.GetSandboxRequest]) (*connect.Response[ownsandv1.GetSandboxResponse], error) {
@@ -98,6 +103,48 @@ func startResourceControlPlane(t *testing.T, empty bool) (*resourceControlPlane,
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	return cp, c, s
+}
+
+// TestCreateSandboxEmptySandboxID checks that a successful reply whose sandbox
+// has no sandbox_id is a terminal error with no handle and one create RPC,
+// while a reply with an identifier still returns a usable handle.
+func TestCreateSandboxEmptySandboxID(t *testing.T) {
+	t.Parallel()
+	t.Run("empty id", func(t *testing.T) {
+		cp, c, _ := startResourceControlPlane(t, false)
+		cp.emptyID = true
+		sb, err := c.CreateSandbox(context.Background(), validParams())
+		if err == nil {
+			t.Fatal("CreateSandbox accepted a sandbox without a sandbox_id")
+		}
+		if sb != nil {
+			t.Fatalf("CreateSandbox returned a handle with an error: %+v", sb)
+		}
+		if !strings.Contains(err.Error(), "sandbox_id") {
+			t.Fatalf("error does not name the missing sandbox_id: %v", err)
+		}
+		if n := cp.createCalls.Load(); n != 1 {
+			t.Fatalf("CreateSandbox sent %d create RPCs, want exactly 1", n)
+		}
+	})
+	t.Run("valid id", func(t *testing.T) {
+		cp, c, _ := startResourceControlPlane(t, false)
+		sb, err := c.CreateSandbox(context.Background(), validParams())
+		if err != nil || sb == nil || sb.ID() != cp.sandboxID {
+			t.Fatalf("CreateSandbox = %+v, %v; want a handle for %q", sb, err, cp.sandboxID)
+		}
+		t.Cleanup(func() { _ = sb.Close() })
+	})
+	t.Run("absent sandbox", func(t *testing.T) {
+		cp, c, _ := startResourceControlPlane(t, true)
+		sb, err := c.CreateSandbox(context.Background(), validParams())
+		if err == nil || sb != nil || !strings.Contains(err.Error(), "no sandbox") {
+			t.Fatalf("CreateSandbox = %+v, %v; want the absent-sandbox error", sb, err)
+		}
+		if n := cp.createCalls.Load(); n != 1 {
+			t.Fatalf("CreateSandbox sent %d create RPCs, want 1", n)
+		}
+	})
 }
 
 // TestMissingResourceResponses checks that a successful response without its
