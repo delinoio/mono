@@ -243,6 +243,23 @@ function setup(t, { services = ["api"], serving = false, route, state } = {}) {
   return { dir, bin, deployRoot, read, containers, calls };
 }
 
+// Builds the diagnostic text that every assertion message shows. `result` has
+// the shape of a `spawnSync` result. A child that did not launch or that died
+// from a signal prints nothing, so the reason is appended on its own lines.
+export function formatChildOutput(result) {
+  let output = (result.stdout ?? "") + (result.stderr ?? "");
+  if (result.error) {
+    output += `${output && !output.endsWith("\n") ? "\n" : ""}spawn error: ${result.error.message}\n`;
+  }
+  if (result.signal) {
+    output += `${output && !output.endsWith("\n") ? "\n" : ""}signal: ${result.signal}\n`;
+  }
+  if (result.status === null && (result.error || result.signal)) {
+    output += "status: null\n";
+  }
+  return output;
+}
+
 // Runs the deploy script on its standard input, as `deploy-targets.sh` does.
 // `uuid` is written to the identifier source file; `idSource` replaces its
 // path, and `null` leaves the default (the kernel) in place.
@@ -286,7 +303,7 @@ function deploy(
     ],
     { encoding: "utf8", input: script, env: spawnEnv },
   );
-  return { ...result, output: result.stdout + result.stderr };
+  return { ...result, output: formatChildOutput(result) };
 }
 
 const withCalls = (s, prefix) =>
@@ -546,3 +563,40 @@ test(
     );
   },
 );
+
+test("formatChildOutput keeps the text of an ordinary exit unchanged", () => {
+  assert.equal(
+    formatChildOutput({
+      status: 1,
+      signal: null,
+      stdout: "out\n",
+      stderr: "err\n",
+    }),
+    "out\nerr\n",
+  );
+  assert.equal(
+    formatChildOutput({ status: 0, signal: null, stdout: "", stderr: "" }),
+    "",
+  );
+});
+
+test("formatChildOutput reports a child that did not launch", () => {
+  const output = formatChildOutput({
+    status: null,
+    signal: null,
+    stdout: null,
+    stderr: null,
+    error: new Error("spawnSync bash ENOENT"),
+  });
+  assert.equal(output, "spawn error: spawnSync bash ENOENT\nstatus: null\n");
+});
+
+test("formatChildOutput reports a child that died from a signal", () => {
+  const output = formatChildOutput({
+    status: null,
+    signal: "SIGKILL",
+    stdout: "partial",
+    stderr: "",
+  });
+  assert.equal(output, "partial\nsignal: SIGKILL\nstatus: null\n");
+});
