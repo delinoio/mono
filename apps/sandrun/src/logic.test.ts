@@ -1262,6 +1262,29 @@ describe("GitHub callback", () => {
     ).toBeUndefined();
   });
 
+  test.each([
+    ["ASCII code", "code", "a", 512],
+    ["multibyte code", "code", "é", 512],
+    ["ASCII state", "state", "a", 128],
+    ["multibyte state", "state", "€", 128],
+  ] as const)("limits the %s by UTF-8 bytes", (_name, param, char, limit) => {
+    const bytes = new TextEncoder().encode(char).length;
+    const atLimit =
+      char.repeat(Math.floor(limit / bytes)) + "a".repeat(limit % bytes);
+    expect(new TextEncoder().encode(atLimit).length).toBe(limit);
+    // One more character crosses the limit, even when its character count is
+    // far below the byte limit.
+    const overLimit = atLimit + char;
+    const query = (value: string) =>
+      new URLSearchParams({
+        installation_id: "42",
+        code: param === "code" ? value : "c",
+        state: param === "state" ? value : "s",
+      }).toString();
+    expect(parseGitHubCallback(query(atLimit))).toBeDefined();
+    expect(parseGitHubCallback(query(overLimit))).toBeUndefined();
+  });
+
   test("removes the query from the address bar", () => {
     const calls: string[] = [];
     stripCallbackFromAddress(

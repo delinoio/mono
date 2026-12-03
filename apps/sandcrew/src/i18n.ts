@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { type FormatValues, Translator } from "delino-i18n";
 import { createI18n } from "delino-i18n/react";
+import { useCallback, useRef } from "react";
 import registry from "../i18n/locales.json";
 import source from "../i18n/messages/en.json";
 import { persistPushLanguage } from "./push-language.ts";
@@ -24,6 +25,22 @@ export type MessageKey = Extract<keyof typeof source, string>;
  * from `useI18n()` of their caller.
  */
 export type Translate = (key: MessageKey, values?: FormatValues) => string;
+
+/**
+ * Returns a stable `Translate` function that always uses the language
+ * selected when it is called, not the language of the render that created
+ * it. Use it for text that an async action shows after it awaits a request,
+ * for example a success toast, because the language menu stays enabled
+ * while the request is pending.
+ */
+export function useLatestTranslate(): Translate {
+  const { t } = useI18n();
+  const latest = useRef(t);
+  // Updated on every render, so a call after an await sees the current
+  // language.
+  latest.current = t;
+  return useCallback((key, values) => latest.current(key, values), []);
+}
 
 /** The translation state that text-producing helpers need. */
 export interface Localizer {
