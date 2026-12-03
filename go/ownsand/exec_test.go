@@ -2247,13 +2247,14 @@ func recoveryDeadlineClient(t *testing.T, cp *fakeCP, window time.Duration) *Cli
 	return c
 }
 
-// heldDurations returns how long each held relay stream stayed open. It
-// waits briefly for the fake to see the cancellation of every held stream
-// that began, because the server handler ends after the client call returns.
+// heldDurations returns how long each held relay stream that began stayed
+// open, in start order. It waits briefly for the fake to see the cancellation
+// of every held stream, because the server handler ends after the client call
+// returns. A stream that still has not ended is measured up to now.
 func (cp *fakeCP) heldDurations() []time.Duration {
 	for range 100 {
 		cp.mu.Lock()
-		done := len(cp.heldEnds) >= len(cp.heldStarts)
+		done := cp.held.outstanding() == 0
 		cp.mu.Unlock()
 		if done {
 			break
@@ -2262,11 +2263,58 @@ func (cp *fakeCP) heldDurations() []time.Duration {
 	}
 	cp.mu.Lock()
 	defer cp.mu.Unlock()
-	var d []time.Duration
-	for i := range min(len(cp.heldStarts), len(cp.heldEnds)) {
-		d = append(d, cp.heldEnds[i].Sub(cp.heldStarts[i]))
+	return cp.held.durations(time.Now())
+}
+
+func TestHeldRecorderCompletedStream(t *testing.T) {
+	t.Parallel()
+	base := time.Unix(1000, 0)
+	var h heldRecorder
+	id := h.begin(base)
+	h.finish(id, base.Add(3*time.Second))
+	if got := h.outstanding(); got != 0 {
+		t.Fatalf("outstanding = %d, want 0", got)
 	}
-	return d
+	got := h.durations(base.Add(time.Hour))
+	if len(got) != 1 || got[0] != 3*time.Second {
+		t.Fatalf("durations = %v, want [3s]", got)
+	}
+}
+
+func TestHeldRecorderOutstandingStreamIsReported(t *testing.T) {
+	t.Parallel()
+	base := time.Unix(1000, 0)
+	var h heldRecorder
+	first := h.begin(base)
+	h.finish(first, base.Add(2*time.Second))
+	h.begin(base.Add(5 * time.Second))
+	if got := h.outstanding(); got != 1 {
+		t.Fatalf("outstanding = %d, want 1", got)
+	}
+	got := h.durations(base.Add(9 * time.Second))
+	want := []time.Duration{2 * time.Second, 4 * time.Second}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("durations = %v, want %v", got, want)
+	}
+}
+
+func TestHeldRecorderOutOfOrderCompletion(t *testing.T) {
+	t.Parallel()
+	base := time.Unix(1000, 0)
+	var h heldRecorder
+	first := h.begin(base)
+	second := h.begin(base.Add(1 * time.Second))
+	// The second stream ends before the first.
+	h.finish(second, base.Add(2*time.Second))
+	if got := h.outstanding(); got != 1 {
+		t.Fatalf("outstanding = %d, want 1", got)
+	}
+	h.finish(first, base.Add(10*time.Second))
+	got := h.durations(base.Add(time.Hour))
+	want := []time.Duration{10 * time.Second, 1 * time.Second}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("durations = %v, want %v (each from its own start and end)", got, want)
+	}
 }
 
 func TestExecContinuationNotAcceptedEndsAtRecoveryDeadline(t *testing.T) {

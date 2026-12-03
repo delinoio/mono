@@ -240,10 +240,10 @@ type fakeCP struct {
 	readOffsets []int64
 
 	relayAttaches []*ownsandv1.AttachExecRequest
-	// heldEnded records when a held (holdOpen or keepalivesOnly) relay
-	// stream ended because the caller cancelled it, and when it began.
-	heldStarts  []time.Time
-	heldEnds    []time.Time
+	// held records every held (holdOpen or keepalivesOnly) relay stream
+	// per stream: when it began and, once the caller cancelled it, when it
+	// ended. Guarded by mu.
+	held        heldRecorder
 	relayScript func(method string, n int) relayAction
 
 	openSessions int
@@ -971,6 +971,59 @@ func (r *relaySender) sendEvent(ev *ownsandv1.ExecEvent) error {
 	return nil
 }
 
+// heldRecord is one held relay stream. ended is false while the stream is
+// still outstanding.
+type heldRecord struct {
+	start time.Time
+	end   time.Time
+	ended bool
+}
+
+// heldRecorder records held relay streams per stream, so overlapping streams
+// that end in a different order, or a stream that has not ended yet, never
+// shift another stream's start or end. It is not safe for concurrent use; the
+// caller guards it (fakeCP holds it under cp.mu).
+type heldRecorder struct {
+	records []heldRecord
+}
+
+// begin records a started stream and returns the id that finish takes.
+func (h *heldRecorder) begin(now time.Time) int {
+	h.records = append(h.records, heldRecord{start: now})
+	return len(h.records) - 1
+}
+
+// finish records the end of the stream that begin returned id for.
+func (h *heldRecorder) finish(id int, now time.Time) {
+	h.records[id].end = now
+	h.records[id].ended = true
+}
+
+// outstanding returns how many started streams have not ended.
+func (h *heldRecorder) outstanding() int {
+	n := 0
+	for _, r := range h.records {
+		if !r.ended {
+			n++
+		}
+	}
+	return n
+}
+
+// durations returns one duration per started stream in start order. An
+// outstanding stream is measured up to now, so it is reported and not dropped.
+func (h *heldRecorder) durations(now time.Time) []time.Duration {
+	var d []time.Duration
+	for _, r := range h.records {
+		end := r.end
+		if !r.ended {
+			end = now
+		}
+		d = append(d, end.Sub(r.start))
+	}
+	return d
+}
+
 // hold serves the pre-acceptance hold actions. It reports whether it held
 // the stream; the caller then returns the result.
 func (f *fakeRelay) hold(ctx context.Context, act relayAction, keepalive func() error) (bool, error) {
@@ -979,7 +1032,7 @@ func (f *fakeRelay) hold(ctx context.Context, act relayAction, keepalive func() 
 	}
 	cp := f.cp
 	cp.mu.Lock()
-	cp.heldStarts = append(cp.heldStarts, time.Now())
+	heldID := cp.held.begin(time.Now())
 	cp.mu.Unlock()
 	select {
 	case cp.heldEntered <- struct{}{}:
@@ -987,7 +1040,7 @@ func (f *fakeRelay) hold(ctx context.Context, act relayAction, keepalive func() 
 	}
 	defer func() {
 		cp.mu.Lock()
-		cp.heldEnds = append(cp.heldEnds, time.Now())
+		cp.held.finish(heldID, time.Now())
 		cp.mu.Unlock()
 	}()
 	if act.holdOpen {
