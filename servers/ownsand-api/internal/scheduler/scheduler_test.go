@@ -5,6 +5,7 @@ package scheduler
 import (
 	"errors"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -216,8 +217,19 @@ func TestMacOSRules(t *testing.T) {
 	if _, err := Place(linux, []Device{m}, now); err != nil {
 		t.Fatalf("linux guest on a full Mac: %v", err)
 	}
-	if _, err := Place(req, []Device{linuxDevice("d1")}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION {
-		t.Fatalf("macOS on Linux: %v", err)
+	// The host rule is isolated: each case changes only the host OS or only
+	// the architecture of an otherwise eligible Mac, so no capability or limit
+	// rule can produce the failure.
+	for name, mutate := range map[string]func(*Device){
+		"non-macOS host":     func(d *Device) { d.HostOS = ownsandv1.HostOs_HOST_OS_LINUX },
+		"non-ARM64 Mac host": func(d *Device) { d.Arch = ownsandv1.Arch_ARCH_AMD64 },
+	} {
+		host := macDevice("m1")
+		mutate(&host)
+		_, err := Place(req, []Device{host}, now)
+		if code(err) != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION || !strings.Contains(err.Error(), "macOS guests need an Apple silicon Mac") {
+			t.Fatalf("macOS guest on %s: %v", name, err)
+		}
 	}
 	// A reserved machine identifier is transient.
 	m = macDevice("m1")
