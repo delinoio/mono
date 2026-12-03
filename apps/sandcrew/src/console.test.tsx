@@ -18,6 +18,7 @@ import {
 } from "@delino/sandcrew-protos/v1/bridge_pb";
 import {
   AgentVendor,
+  PermissionMode,
   Role,
   SessionEndReason,
   SessionState,
@@ -2342,7 +2343,7 @@ describe("chat view", () => {
     expect(await screen.findByText("Turn stopped")).toBeTruthy();
   });
 
-  test("switches between auto-approve and ask in the mode menu, and Esc closes it", async () => {
+  test("switches between auto-approve and ask in the mode menu, selects a model and Esc closes it", async () => {
     const { transport, calls } = recording(
       createMockTransport({ agentStepMs: 5 }),
     );
@@ -2351,15 +2352,30 @@ describe("chat view", () => {
     const dialog = await screen.findByRole("dialog", {
       name: "Mode and model",
     });
-    await choose(
-      within(dialog).getByRole("combobox", { name: "Permissions" }),
-      "Auto-approve",
+    const permissions = () =>
+      within(dialog).getByRole("combobox", { name: "Permissions" });
+    const permissionModes = () =>
+      calls
+        .filter((c) => c.method === "SetSessionMode")
+        .map(
+          (c) =>
+            (c.input as { mode?: { case?: string; value?: unknown } }).mode,
+        );
+    await choose(permissions(), "Auto-approve");
+    await waitFor(() =>
+      expect(permissions().textContent).toContain("Auto-approve"),
     );
-    expect(
-      calls.find((c) => c.method === "SetSessionMode")?.input,
-    ).toMatchObject({
-      mode: { case: "permissionMode", value: 1 },
-    });
+    expect(permissionModes()).toEqual([
+      { case: "permissionMode", value: PermissionMode.AUTO_APPROVE },
+    ]);
+    await choose(permissions(), "Ask before tools run");
+    await waitFor(() =>
+      expect(permissions().textContent).toContain("Ask before tools run"),
+    );
+    expect(permissionModes()).toEqual([
+      { case: "permissionMode", value: PermissionMode.AUTO_APPROVE },
+      { case: "permissionMode", value: PermissionMode.ASK },
+    ]);
     await choose(
       within(dialog).getByRole("combobox", { name: "Model" }),
       "Opus",
