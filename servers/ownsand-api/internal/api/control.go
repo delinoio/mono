@@ -270,7 +270,7 @@ func (c *Control) processEvents(ctx context.Context) {
 		return
 	}
 	for {
-		c.drainDeferredDeletes(ctx, gen)
+		c.drainDeferredDeletes(ctx, period, gen)
 		if ctx.Err() != nil || !c.cursorCurrent(gen) {
 			return
 		}
@@ -405,11 +405,9 @@ func (c *Control) handle(ctx context.Context, e events.Event, channels channelGe
 			return nil
 		}
 		// The clean-up command goes out first; the nil envelope makes the
-		// writer close the channel after it.
-		if _, err := s.sendCommand(ctx, conn, commandInfo{kind: cmdCleanUp, orgID: e.OrganizationID},
-			&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_CleanUp{CleanUp: &ownsandv1.CleanUpCommand{}}}); err == nil {
-			_ = conn.Send(ctx, nil)
-		}
+		// writer close the channel after it. A heartbeat or state report
+		// that saw the removal first has already done this once.
+		s.cleanUpRemovedDevice(ctx, conn)
 	}
 	if s.DataPath != nil {
 		switch e.Kind {
@@ -487,9 +485,16 @@ func (c *Control) finishInitialReport(conn *hub.Conn, res reconcileResult) {
 
 // drainDeferredDeletes claims ready queues between cursor reads. A failed
 // lookup stays pending on its original channel while the cursor and other
-// deferred deletes can advance.
-func (c *Control) drainDeferredDeletes(ctx context.Context, gen uint64) {
+// deferred deletes can advance. Each delivery needs the same admission as an
+// ordinary event: the captured lease period must still hold the confirmed
+// lease and the cursor generation must be unchanged. The context alone is not
+// enough, because it ends only when the loss callback runs, which can be after
+// the confirmed deadline.
+func (c *Control) drainDeferredDeletes(ctx context.Context, period *lease.Period, gen uint64) {
 	if ctx.Err() != nil {
+		return
+	}
+	if _, admitted := c.admitEvent(period, gen); !admitted {
 		return
 	}
 	c.mu.Lock()
@@ -512,8 +517,11 @@ func (c *Control) drainDeferredDeletes(ctx context.Context, gen uint64) {
 
 	for conn, pending := range ready {
 		retry := pending[:0]
-		for _, e := range pending {
-			if ctx.Err() != nil || !c.cursorCurrent(gen) {
+		for i, e := range pending {
+			if _, admitted := c.admitEvent(period, gen); !admitted || ctx.Err() != nil {
+				// Keep the undelivered deletes for a later pass of this
+				// period; a new generation discards them with the channel.
+				c.requeueDeferred(conn, gen, append(retry, pending[i:]...))
 				return
 			}
 			if c.S.Hub.Get(conn.DeviceID) != conn {
@@ -528,12 +536,18 @@ func (c *Control) drainDeferredDeletes(ctx context.Context, gen uint64) {
 		}
 		if len(retry) != 0 {
 			clear(pending[len(retry):])
-			c.mu.Lock()
-			if c.cursorGen == gen && c.S.Hub.Get(conn.DeviceID) == conn {
-				c.deferredDeletes[conn] = retry
-			}
-			c.mu.Unlock()
+			c.requeueDeferred(conn, gen, retry)
 		}
+	}
+}
+
+// requeueDeferred stores pending as the deferred deletes of conn when the
+// cursor generation and the channel are still current.
+func (c *Control) requeueDeferred(conn *hub.Conn, gen uint64, pending []events.Event) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cursorGen == gen && c.S.Hub.Get(conn.DeviceID) == conn {
+		c.deferredDeletes[conn] = pending
 	}
 }
 

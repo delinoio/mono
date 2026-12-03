@@ -301,6 +301,7 @@ func TestRootfsRejectsIncompatibleExecutablesBeforeFormatting(t *testing.T) {
 		{"non-ELF guest", "STUB_GUEST_FILE_DESCRIPTION=Mach-O 64-bit x86-64 executable", "guest helper must be a Linux ELF executable for amd64"},
 		{"wrong guest ELF ABI", "STUB_GUEST_FILE_DESCRIPTION=ELF 64-bit LSB executable, x86-64, version 1 (FreeBSD), statically linked", "guest helper must be a Linux ELF executable for amd64"},
 		{"wrong ELF type", "STUB_GUEST_FILE_DESCRIPTION=ELF 64-bit LSB relocatable, x86-64, version 1 (SYSV)", "guest helper must be a Linux ELF executable for amd64"},
+		{"dynamically linked guest", "STUB_GUEST_FILE_DESCRIPTION=ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2", "guest helper must be statically linked"},
 		{"unsupported guest architecture", "GOARCH=386", "unsupported Linux guest architecture: 386"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

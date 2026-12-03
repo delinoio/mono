@@ -139,3 +139,42 @@ func TestCreateIdempotencyExpiryBoundary(t *testing.T) {
 		t.Fatalf("replay after reuse: %v %v", replay, err)
 	}
 }
+
+// TestCreateIdempotencyExpiryNanosecondBoundary checks that a key created at
+// an instant with a nanosecond remainder expires at exactly creation plus 24
+// hours: a retry 1 ns before replays the original sandbox, and a retry at
+// expiry reserves a new sandbox.
+func TestCreateIdempotencyExpiryNanosecondBoundary(t *testing.T) {
+	t.Parallel()
+	for _, remainder := range []time.Duration{0, 1, 123, 999} {
+		t.Run(remainder.String(), func(t *testing.T) {
+			t.Parallel()
+			env := testenv.New(t)
+			ctx := context.Background()
+			org := env.NewOrg("alice")
+			setupAgent(t, env, org, nil)
+			c := org.OwnerClient
+			req := createReq(org.ID)
+			env.Clock.Advance(remainder)
+			first, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(req))
+			if err != nil {
+				t.Fatal(err)
+			}
+			firstID := first.Msg.GetSandbox().GetSandboxId()
+
+			env.Clock.Advance(24*time.Hour - time.Nanosecond)
+			before, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(req))
+			if err != nil || before.Msg.GetSandbox().GetSandboxId() != firstID {
+				t.Fatalf("retry 1 ns before expiry: %v %v, want replay of %s", before, err, firstID)
+			}
+			env.Clock.Advance(time.Nanosecond)
+			at, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(req))
+			if err != nil {
+				t.Fatalf("retry at expiry: %v", err)
+			}
+			if at.Msg.GetSandbox().GetSandboxId() == firstID {
+				t.Fatalf("retry at expiry replayed the expired key's sandbox %s", firstID)
+			}
+		})
+	}
+}

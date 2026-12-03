@@ -183,6 +183,7 @@ type Conn struct {
 	writeWaiters sync.Map // *ownsandv1.DataFrame -> *confirmedWrite
 
 	windowUpdateWait atomic.Pointer[windowUpdateWaitProbe]
+	creditWait       atomic.Pointer[creditWaitProbe]
 	execSend         atomic.Pointer[execSendProbe]
 }
 
@@ -197,6 +198,27 @@ type windowUpdateWaitProbe struct {
 func (c *Conn) WatchWindowUpdateWaitForTest(streamID uint64) <-chan struct{} {
 	probe := &windowUpdateWaitProbe{streamID: streamID, reached: make(chan struct{})}
 	c.windowUpdateWait.Store(probe)
+	return probe.reached
+}
+
+type creditWaitProbe struct {
+	streamID uint64
+	reached  chan struct{}
+}
+
+// WatchCreditWaitForTest signals the first credit-consuming frame of streamID
+// that finds too little send credit and goes on to wait for the agent's
+// credit. It only observes: the frame takes the same path as without the
+// probe. A wait that began before the call also signals.
+func (c *Conn) WatchCreditWaitForTest(streamID uint64) <-chan struct{} {
+	probe := &creditWaitProbe{streamID: streamID, reached: make(chan struct{})}
+	c.creditWait.Store(probe)
+	c.mu.Lock()
+	s := c.streams[streamID]
+	c.mu.Unlock()
+	if s != nil && s.creditWaited.Load() && c.creditWait.CompareAndSwap(probe, nil) {
+		close(probe.reached)
+	}
 	return probe.reached
 }
 
@@ -658,6 +680,10 @@ func (c *Conn) dispatchFrame(f *ownsandv1.DataFrame, receivedAt time.Duration, r
 
 // Stream is one relay stream.
 type Stream struct {
+	// creditWaited records that a credit-consuming frame found too little
+	// send credit (see Conn.WatchCreditWaitForTest).
+	creditWaited atomic.Bool
+
 	ID        uint64
 	GrantID   string
 	SandboxID string
@@ -677,6 +703,9 @@ type Stream struct {
 	closed        bool
 	agentEnded    bool
 	cancelWrite   context.CancelFunc
+	// closedCh is closed when the stream closes (markClosedLocked), so a wait
+	// that does not use cancelWrite can observe the close.
+	closedCh chan struct{}
 	// Started is when the stream_id was allocated.
 	Started time.Time
 }
@@ -725,7 +754,7 @@ func (c *Conn) Open(ctx context.Context, grantID, sandboxID string) (*Stream, er
 		return nil, ErrTooManyStreams
 	}
 	c.next++
-	s := &Stream{ID: c.next, GrantID: grantID, SandboxID: sandboxID, conn: c, recv: recv, send: send, notify: make(chan struct{}), Started: time.Now()}
+	s := &Stream{ID: c.next, GrantID: grantID, SandboxID: sandboxID, conn: c, recv: recv, send: send, notify: make(chan struct{}), closedCh: make(chan struct{}), Started: time.Now()}
 	c.streams[s.ID] = s
 	c.perGrant[grantID]++
 	c.mu.Unlock()
@@ -764,6 +793,13 @@ func (s *Stream) sendFrame(ctx context.Context, of outFrame) error {
 			case <-ctx.Done():
 			}
 		}()
+		if s.send.Available() < datapath.FrameCost(f) && ctx.Err() == nil {
+			s.creditWaited.Store(true)
+			if probe := s.conn.creditWait.Load(); probe != nil &&
+				probe.streamID == s.ID && s.conn.creditWait.CompareAndSwap(probe, nil) {
+				close(probe.reached)
+			}
+		}
 		if err := s.send.Consume(ctx, datapath.FrameCost(f)); err != nil {
 			if s.conn.ctx.Err() != nil {
 				return ErrConnClosed
@@ -852,6 +888,12 @@ func (s *Stream) enqueueFrame(ctx context.Context, of outFrame) error {
 		err = ctx.Err()
 		if err == nil {
 			// The token guarantees room, see Conn.enqueueFrame.
+			// Test probe only: sample and publish the enqueue time before
+			// the frame becomes visible to the writer, so the observation
+			// is ordered before any send observation of the same frame.
+			if probe := c.execSend.Load(); probe.matches(of.frame) {
+				recordExecSendTime(probe.enqueued, time.Now())
+			}
 			c.out <- of
 		}
 	}
@@ -860,9 +902,6 @@ func (s *Stream) enqueueFrame(ctx context.Context, of outFrame) error {
 	if err != nil {
 		<-c.slots
 		return err
-	}
-	if probe := c.execSend.Load(); probe.matches(of.frame) {
-		recordExecSendTime(probe.enqueued, time.Now())
 	}
 	return nil
 }
@@ -1041,6 +1080,9 @@ func (s *Stream) closeWith(final *ownsandv1.DataFrame) {
 }
 
 func (s *Stream) markClosedLocked() {
+	if !s.closed {
+		close(s.closedCh)
+	}
 	s.closed = true
 	s.queue = nil
 	s.queuedFrames, s.controlFrames, s.controlBytes = 0, 0, 0

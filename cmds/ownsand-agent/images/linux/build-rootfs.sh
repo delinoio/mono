@@ -48,6 +48,13 @@ require_elf_architecture() {
   fi
 }
 
+# The image has no dynamic loader or shared libraries, so every executable that
+# the script copies in must be statically linked. file prints "static-pie
+# linked" for a static PIE executable.
+is_statically_linked() {
+  grep -Eq 'statically linked|static-pie linked' <<< "$1"
+}
+
 work="$(mktemp -d "${TMPDIR:-/tmp}/ownsand-rootfs.XXXXXX")"
 # A relative TMPDIR makes mktemp print a relative path. The Go build below runs
 # in the checkout, so resolve the scratch directory to an absolute path first;
@@ -73,7 +80,7 @@ fi
 # description. file prints "static-pie linked" for a static PIE executable.
 cp -- "$busybox" "$rootfs/bin/busybox"
 busybox_description="$(LC_ALL=C file -b -L -- "$rootfs/bin/busybox")"
-if ! grep -Eq 'statically linked|static-pie linked' <<< "$busybox_description"; then
+if ! is_statically_linked "$busybox_description"; then
   echo "busybox must be statically linked: $busybox" >&2
   exit 1
 fi
@@ -88,6 +95,10 @@ if [ -n "${GUEST_BINARY:-}" ]; then
   cp -- "$GUEST_BINARY" "$rootfs/sbin/ownsand-guest"
   guest_description="$(LC_ALL=C file -b -L -- "$rootfs/sbin/ownsand-guest")"
   require_elf_architecture "$guest_description" "guest helper" "$GUEST_BINARY"
+  if ! is_statically_linked "$guest_description"; then
+    echo "guest helper must be statically linked because the image has no dynamic loader or shared libraries: $GUEST_BINARY ($guest_description)" >&2
+    exit 1
+  fi
   chmod 0755 "$rootfs/sbin/ownsand-guest"
 else
   # Go also reads TMPDIR for its own work directory and runs in the checkout,

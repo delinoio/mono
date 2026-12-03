@@ -138,3 +138,48 @@ func TestControlLeaseLossWhileDeliveryWaitsForQueue(t *testing.T) {
 		}
 	})
 }
+
+// TestControlDeferredDeleteRequiresLeaseAdmission checks that a deferred
+// delete is admitted only while the captured lease period still holds the
+// lease, even when the loss callback has not run yet.
+func TestControlDeferredDeleteRequiresLeaseAdmission(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		ownedAtSend bool
+		wantQueued  int
+	}{
+		{name: "ownership ended before the loss callback", ownedAtSend: false, wantQueued: 0},
+		{name: "ownership held", ownedAtSend: true, wantQueued: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newCursorHarness(t, 0)
+			s := h.c.S
+			owner := &ownershipLease{held: true}
+			s.Lease = owner
+			h.acquire(0, nil)
+			conn := s.Hub.Register(t.Context(), "device", "org")
+			h.c.beginInitialReport(conn)
+			h.c.deferredDeletes[conn] = []events.Event{
+				{ID: 1, Kind: events.KindSnapshotDeleted, OrganizationID: "org", DeviceID: "device", SnapshotID: "snap"},
+			}
+			conn.SetReconciled()
+			h.c.mu.Lock()
+			gen := h.c.cursorGen
+			h.c.mu.Unlock()
+			// The confirmed deadline passes; the loss callback has not run, so
+			// the context and the cursor generation are still valid.
+			owner.held = tc.ownedAtSend
+
+			h.c.drainDeferredDeletes(t.Context(), nil, gen)
+
+			if got := s.PendingCommands(); got != tc.wantQueued {
+				t.Fatalf("pending commands = %d, want %d", got, tc.wantQueued)
+			}
+			if got := conn.PendingOutbound(); got != tc.wantQueued {
+				t.Fatalf("outbound queue = %d, want %d", got, tc.wantQueued)
+			}
+		})
+	}
+}

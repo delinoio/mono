@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -124,6 +125,14 @@ func TestMembershipEndHookErrorRollsBack(t *testing.T) {
 
 func TestDeleteOrganizationHooks(t *testing.T) {
 	rec := &recorder{}
+	// orgGone records, for each AfterCommit callback, whether a separate
+	// session already saw the organization row deleted. The core runs the
+	// deletion on a dedicated session connection, so a query through the
+	// shared pool uses another connection and sees only committed data.
+	var visibility recorder
+	var pool interface {
+		QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	}
 	failPrepare := true
 	env := testenv.New(t, testenv.WithExtension(func(r *app.Registry) error {
 		for _, name := range []string{"requests", "credentials"} {
@@ -146,13 +155,22 @@ func TestDeleteOrganizationHooks(t *testing.T) {
 							rec.add("in_tx:" + name)
 							return nil
 						},
-						AfterCommit: func(context.Context) { rec.add("after:" + name) },
+						AfterCommit: func(ctx context.Context) {
+							rec.add("after:" + name)
+							var n int
+							if err := pool.QueryRow(ctx, "SELECT count(*) FROM organizations WHERE organization_id = $1", d.OrganizationID).Scan(&n); err != nil {
+								visibility.add("query error:" + name + ": " + err.Error())
+								return
+							}
+							visibility.add("org_gone:" + name + "=" + strconv.FormatBool(n == 0))
+						},
 					}, nil
 				},
 			})
 		}
 		return nil
 	}))
+	pool = env.DB.Pool
 	ctx := context.Background()
 	org := env.NewOrg("alice")
 	env.NewAPIKey(org.ID, org.Member)
@@ -178,6 +196,12 @@ func TestDeleteOrganizationHooks(t *testing.T) {
 	if got := rec.get(); !slices.Equal(got, want) {
 		t.Fatalf("hook order %v, want %v", got, want)
 	}
+	// AfterCommit must run after COMMIT: another session already sees the
+	// organization row deleted when each callback runs.
+	wantVisible := []string{"org_gone:requests=true", "org_gone:credentials=true"}
+	if got := visibility.get(); !slices.Equal(got, wantVisible) {
+		t.Fatalf("organization visibility in AfterCommit %v, want %v", got, wantVisible)
+	}
 	_, err = owner.Organization.GetOrganization(ctx, connect.NewRequest(&sandrunv1.GetOrganizationRequest{OrganizationId: org.ID}))
 	wantCode(t, "after deletion", err, connect.CodeNotFound)
 	for _, table := range []string{"memberships", "invitations", "api_keys"} {
@@ -194,6 +218,61 @@ func TestDeleteOrganizationHooks(t *testing.T) {
 	actions := auditActions(t, env, org.ID)
 	if actions[0] != sandrunv1.AuditAction_AUDIT_ACTION_ORGANIZATION_DELETED || countAction(actions, sandrunv1.AuditAction_AUDIT_ACTION_API_KEY_REVOKED) != 1 {
 		t.Fatalf("audit %v", actions)
+	}
+}
+
+// TestDeleteOrganizationHooksFinalTransactionFailure fails the deletion
+// transaction after the first hooks ran their InTx steps and checks that the
+// rollback runs Abort for every prepared hook, never runs AfterCommit and
+// leaves the organization in place.
+func TestDeleteOrganizationHooksFinalTransactionFailure(t *testing.T) {
+	rec := &recorder{}
+	env := testenv.New(t, testenv.WithExtension(func(r *app.Registry) error {
+		for _, name := range []string{"requests", "credentials", "failing"} {
+			r.OnOrganizationDeletion(api.OrganizationDeletionHook{
+				Name: name,
+				Prepare: func(context.Context, api.OrganizationDeletion) (api.OrganizationDeletionSteps, error) {
+					rec.add("prepare:" + name)
+					return api.OrganizationDeletionSteps{
+						InTx: func(context.Context, pgx.Tx) error {
+							rec.add("in_tx:" + name)
+							if name == "failing" {
+								return errors.New("injected failure after earlier hooks ran")
+							}
+							return nil
+						},
+						AfterCommit: func(context.Context) { rec.add("after:" + name) },
+						Abort:       func(context.Context) { rec.add("abort:" + name) },
+					}, nil
+				},
+			})
+		}
+		return nil
+	}))
+	ctx := context.Background()
+	org := env.NewOrg("alice")
+	key, _ := env.NewAPIKey(org.ID, org.Member)
+	owner := env.User(org.Owner)
+	_, err := owner.Organization.DeleteOrganization(ctx, connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: org.ID}))
+	wantCode(t, "failing final transaction", err, connect.CodeInternal)
+	want := []string{
+		"prepare:requests", "prepare:credentials", "prepare:failing",
+		"in_tx:requests", "in_tx:credentials", "in_tx:failing",
+		"abort:requests", "abort:credentials", "abort:failing",
+	}
+	if got := rec.get(); !slices.Equal(got, want) {
+		t.Fatalf("hook calls %v, want %v", got, want)
+	}
+	// The rollback keeps the organization, its key and its members.
+	if _, err := owner.Organization.GetOrganization(ctx, connect.NewRequest(&sandrunv1.GetOrganizationRequest{OrganizationId: org.ID})); err != nil {
+		t.Fatalf("organization gone after a rolled back deletion: %v", err)
+	}
+	var orgs, members, active int
+	_ = env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM organizations WHERE organization_id = $1", org.ID).Scan(&orgs)
+	_ = env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM memberships WHERE organization_id = $1", org.ID).Scan(&members)
+	_ = env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM api_keys WHERE organization_id = $1 AND api_key_id::text = $2 AND revoke_time IS NULL", org.ID, key).Scan(&active)
+	if orgs != 1 || members != 3 || active != 1 {
+		t.Fatalf("organizations %d, members %d, active keys %d after a rollback", orgs, members, active)
 	}
 }
 

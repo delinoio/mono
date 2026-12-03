@@ -4,6 +4,7 @@ package github_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -394,19 +395,54 @@ func TestUnlinkRetiresRegisteredRunnersOnFailure(t *testing.T) {
 	}
 }
 
+// TestUnlinkMarkerWriteFailureIsInternal checks that a database failure while
+// recording the removal marker is not reported as a GitHub failure.
+func TestUnlinkMarkerWriteFailureIsInternal(t *testing.T) {
+	t.Parallel()
+	w, installationID, first, second := unlinkWorld(t, false)
+	ctx := t.Context()
+	// The trigger names this test's runners so tests that share the database
+	// do not hit it.
+	if _, err := w.env.DB.Pool.Exec(ctx, fmt.Sprintf(`
+		CREATE FUNCTION fail_removal_marker() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			RAISE EXCEPTION 'injected removal marker write failure';
+		END;
+		$$;
+		CREATE TRIGGER fail_removal_marker
+			BEFORE UPDATE ON github_runners
+			FOR EACH ROW WHEN (NEW.registration_removed AND NEW.runner_id IN ('%s', '%s')) EXECUTE FUNCTION fail_removal_marker();`, first.GetRunnerId(), second.GetRunnerId())); err != nil {
+		t.Fatal(err)
+	}
+	err := w.unlink(t, installationID)
+	wantCode(t, "unlink with a failing marker write", err, connect.CodeInternal)
+	if err != nil && strings.Contains(err.Error(), "GitHub runner registration could not be removed") {
+		t.Fatalf("database failure reported as a GitHub failure: %v", err)
+	}
+	if w.gh.Calls("delete_runner") != 1 {
+		t.Fatalf("GitHub DELETE calls = %d, want 1", w.gh.Calls("delete_runner"))
+	}
+	if !installationPresent(t, w, installationID) {
+		t.Fatal("failed marker write removed the installation")
+	}
+	if state := w.runner(t, first.GetRunnerId()).GetState(); state != sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK {
+		t.Fatalf("runner state after failed marker write = %v", state)
+	}
+}
+
 func TestUnlinkRetirementSurvivesFinalCommitFailure(t *testing.T) {
 	t.Parallel()
 	w, installationID, first, second := unlinkWorld(t, true)
 	ctx := t.Context()
-	if _, err := w.env.DB.Pool.Exec(ctx, `
+	if _, err := w.env.DB.Pool.Exec(ctx, fmt.Sprintf(`
 		CREATE FUNCTION fail_runner_retirement() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN
 			RAISE EXCEPTION 'injected runner retirement commit failure' USING ERRCODE = '40001';
 		END;
 		$$;
 		CREATE CONSTRAINT TRIGGER fail_runner_retirement
-			AFTER UPDATE ON github_runners DEFERRABLE INITIALLY DEFERRED
-			FOR EACH ROW WHEN (NEW.registration_removed) EXECUTE FUNCTION fail_runner_retirement();`); err != nil {
+			AFTER UPDATE ON runners DEFERRABLE INITIALLY DEFERRED
+			FOR EACH ROW WHEN (NEW.state = %d) EXECUTE FUNCTION fail_runner_retirement();`, int16(sandrunv1.RunnerState_RUNNER_STATE_DELETING))); err != nil {
 		t.Fatal(err)
 	}
 	wantCode(t, "failed runner retirement commit", w.unlink(t, installationID), connect.CodeInternal)
@@ -419,12 +455,27 @@ func TestUnlinkRetirementSurvivesFinalCommitFailure(t *testing.T) {
 	}
 	var removed bool
 	if err := w.env.DB.Pool.QueryRow(ctx, "SELECT registration_removed FROM github_runners WHERE runner_id = $1", first.GetRunnerId()).
-		Scan(&removed); err != nil || removed {
-		t.Fatalf("removal marker after failed retirement commit = %v, error = %v", removed, err)
+		Scan(&removed); err != nil || !removed {
+		t.Fatalf("removal marker after failed retirement commit = %v, error = %v, want it committed", removed, err)
 	}
-	t.Log("GitHub accepted the first removal. The failed runner commit rolled back the marker and state and stopped unlink.")
+	t.Log("GitHub accepted the first removal and the marker committed. The failed runner commit kept the runner idle and stopped unlink.")
 
-	if _, err := w.env.DB.Pool.Exec(ctx, "DROP TRIGGER fail_runner_retirement ON github_runners"); err != nil {
+	// A dispatch pass before any unlink retry must not count the runner whose
+	// registration GitHub already removed: it needs replacement capacity.
+	w.l.Engine.Pass(ctx, w.org.ID)
+	if got := len(w.runners(t)); got != 3 || w.os.Active(w.osOrg) != 3 {
+		t.Fatalf("dispatch pass left %d stored runners and %d active sandboxes, want 3 and 3 (one replacement)", got, w.os.Active(w.osOrg))
+	}
+	// The replacement starts asynchronously. Unlink retires only idle runners
+	// with a registration in committed steps, so wait until the replacement is
+	// registered and idle. Otherwise the final rollback also rolls back the
+	// deletion of a still-starting replacement and keeps its sandbox active.
+	eventually(t, "the replacement runner registered and idle", func() bool {
+		return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == 3 && len(w.gh.Runners()) == 2
+	})
+	t.Log("The dispatch pass excluded the runner without a registration and started a replacement.")
+
+	if _, err := w.env.DB.Pool.Exec(ctx, "DROP TRIGGER fail_runner_retirement ON runners"); err != nil {
 		t.Fatal(err)
 	}
 	// Simulate a marker left by an older unlink implementation.
@@ -458,10 +509,10 @@ func TestUnlinkRetirementSurvivesFinalCommitFailure(t *testing.T) {
 			t.Fatalf("final rollback did not preserve job %d: %v", id, r)
 		}
 	}
-	if w.gh.Calls("delete_runner") != 2 || !strings.Contains(w.ghLogs.String(), `"op":"delete_runner","status":404`) {
-		t.Fatal("expected only one additional GitHub DELETE, returning 404 for the first registration")
+	if w.gh.Calls("delete_runner") != 2 {
+		t.Fatalf("GitHub DELETE calls = %d, want 2: the first runner and the replacement; the stored markers skip the others", w.gh.Calls("delete_runner"))
 	}
-	t.Log("Existing marker and GitHub 404 retired both runners. PostgreSQL rejected the final commit and kept both jobs queued.")
+	t.Log("Stored markers retired both runners and unlink removed the replacement registration. PostgreSQL rejected the final commit and kept both jobs queued.")
 
 	if _, err := w.env.DB.Pool.Exec(ctx, "DROP TRIGGER fail_final_unlink ON github_installations"); err != nil {
 		t.Fatal(err)

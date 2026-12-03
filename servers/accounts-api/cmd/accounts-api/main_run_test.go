@@ -118,7 +118,10 @@ func TestRunFailsOnMetricsBindErrorBeforeStartingWorker(t *testing.T) {
 		metricsAddr string
 	}{
 		{name: "address in use", metricsAddr: held.Addr().String()},
-		{name: "host that does not resolve", metricsAddr: "nonexistent.invalid:9100"},
+		// 192.0.2.1 is a TEST-NET-1 literal address (RFC 5737) that no host
+		// assigns to an interface, so the operating system refuses the bind with
+		// an address-not-available error. The literal needs no DNS lookup.
+		{name: "address not assigned to the host", metricsAddr: "192.0.2.1:0"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -175,6 +178,11 @@ func TestRunIgnoresInheritedOTLPEndpoints(t *testing.T) {
 	}
 }
 
+// runBindErrorTimeout bounds how long run may take to report a metrics listen
+// error. The failure happens before any network call, so the value only has to
+// exceed scheduling delay on a loaded runner.
+const runBindErrorTimeout = 30 * time.Second
+
 func assertRunMetricsBindError(t *testing.T) {
 	t.Helper()
 	originalLogger := slog.Default()
@@ -185,15 +193,27 @@ func assertRunMetricsBindError(t *testing.T) {
 		log.SetFlags(originalLogFlags)
 	})
 
-	dispatches := 0
+	var dispatches atomic.Int64
 	dispatchWorker := func(func() error) <-chan error {
-		dispatches++
+		dispatches.Add(1)
 		result := make(chan error, 1)
 		result <- nil
 		return result
 	}
 
-	err := run(dispatchWorker)
+	// Run in a goroutine under a deadline. If a regression lets run bind the
+	// metrics listener, run enters normal serving and waits for an OS signal,
+	// which a test cannot send portably. The deadline then reports a fixture
+	// failure instead of a package-wide timeout. On that failure path the
+	// goroutine stays blocked until the test process exits.
+	runDone := make(chan error, 1)
+	go func() { runDone <- run(dispatchWorker) }()
+	var err error
+	select {
+	case err = <-runDone:
+	case <-time.After(runBindErrorTimeout):
+		t.Fatalf("run did not return within %s; the metrics listener bound instead of failing", runBindErrorTimeout)
+	}
 	if err == nil {
 		t.Fatal("run succeeded; want the metrics listen error")
 	}
@@ -201,8 +221,8 @@ func assertRunMetricsBindError(t *testing.T) {
 	if !errors.As(err, &opErr) || opErr.Op != "listen" {
 		t.Fatalf("run error = %v; want a listen error", err)
 	}
-	if dispatches != 0 {
-		t.Errorf("billing worker dispatches = %d; want 0 after a metrics listen error", dispatches)
+	if got := dispatches.Load(); got != 0 {
+		t.Errorf("billing worker dispatches = %d; want 0 after a metrics listen error", got)
 	}
 }
 

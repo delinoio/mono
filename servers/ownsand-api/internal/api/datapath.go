@@ -124,6 +124,9 @@ type DataPlane struct {
 	signals     *hub.Waiters[signalingKey, signalingResult]
 	// beforeSignalingWait lets tests pause the consumer after the timer starts.
 	beforeSignalingWait atomic.Pointer[func(ctx context.Context, deadline time.Time)]
+	// afterSignalingDecision lets tests observe the outcome of the signaling
+	// select before OpenSession checks the request context.
+	afterSignalingDecision atomic.Pointer[func(answered, timely bool)]
 	// afterSignalingReceipt is a test hook that ReceiveSignalingAnswer calls
 	// with the session ID and the recorded receipt time of each answer it
 	// accepts. It is nil in production.
@@ -171,6 +174,19 @@ func (p *DataPlane) SetBeforeSignalingWait(fn func(ctx context.Context, deadline
 		return
 	}
 	p.beforeSignalingWait.Store(&fn)
+}
+
+// SetAfterSignalingDecision sets a test callback that runs once OpenSession
+// has chosen between an answer and the signaling timeout, before it checks the
+// request context. It receives whether the select produced an answer and
+// whether that answer arrived before the deadline. Nil removes the callback.
+// It never changes how the request is handled.
+func (p *DataPlane) SetAfterSignalingDecision(fn func(answered, timely bool)) {
+	if fn == nil {
+		p.afterSignalingDecision.Store(nil)
+		return
+	}
+	p.afterSignalingDecision.Store(&fn)
 }
 
 // SetAfterSignalingReceipt sets a test callback that ReceiveSignalingAnswer
@@ -632,6 +648,9 @@ func (h DataPathHandler) OpenSession(ctx context.Context, req *connect.Request[o
 	}
 
 	timely := result.answer != nil && result.receivedAt.Before(deadline)
+	if hook := h.afterSignalingDecision.Load(); hook != nil {
+		(*hook)(result.answer != nil, timely)
+	}
 	if timely {
 		if e := result.answer.GetError(); e != nil {
 			return fail(errorFromDetail(e))

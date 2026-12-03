@@ -131,7 +131,11 @@ func (c *Control) RunExportVerifyOnce(parent context.Context) {
 		if ctx.Err() == nil && !errors.Is(err, errExportVerifyLeaseEnded) {
 			s.Logger.Warn("export_verification_scan_failed", slog.Any("error", err))
 		}
-		return
+		// Chunks that committed before the failure advanced their rows'
+		// deadlines, so verify their jobs now.
+		if len(jobs) == 0 {
+			return
+		}
 	}
 	// Check the captured period directly. Its context may still be waiting
 	// for cancellation to propagate, or this instance may have reacquired.
@@ -166,28 +170,65 @@ func (c *Control) RunExportVerifyOnce(parent context.Context) {
 	}
 }
 
+// exportVerifyClaimChunk bounds the rows that one claim transaction updates
+// while it holds the shared lease row lock. A lease renewal needs a conflicting
+// lock on that row, so the lock duration must not grow with exportVerifyBatch.
+const exportVerifyClaimChunk = 5
+
 // claimExportVerifyJobs schedules the first check for rows without a deadline
-// and returns jobs whose deadline has passed. It advances the next claim time
-// before releasing the row locks so errors cannot keep other due jobs waiting.
-// The R2 listing runs outside the transaction. When applying a result, the
-// verifier locks the row again and checks that it still names the same attempt.
+// and returns jobs whose deadline has passed. It claims at most exportVerifyBatch
+// rows in chunks of exportVerifyClaimChunk, each in its own transaction, and
+// advances the next claim time of a row before releasing its row lock so errors
+// cannot keep other due jobs waiting. The R2 listing runs outside the
+// transaction. When applying a result, the verifier locks the row again and
+// checks that it still names the same attempt.
+//
+// A chunk keeps the shared lease row lock only for its fenced updates; it reads
+// the manifests before taking that lock. A failure after an earlier chunk
+// committed returns the jobs of the committed chunks together with the error.
 func (s *Service) claimExportVerifyJobs(ctx context.Context, period *lease.Period) ([]exportVerifyJob, error) {
+	// One time sample serves every chunk, so a row that an earlier chunk
+	// advanced past it is not due again in this pass.
+	now := s.now()
+	var jobs []exportVerifyJob
+	for claimed := 0; claimed < exportVerifyBatch; {
+		limit := min(exportVerifyClaimChunk, exportVerifyBatch-claimed)
+		chunk, due, err := s.claimExportVerifyChunk(ctx, period, now, limit)
+		jobs = append(jobs, chunk...)
+		if err != nil {
+			if errors.Is(err, errExportVerifyLeaseEnded) {
+				return nil, err
+			}
+			return jobs, err
+		}
+		claimed += due
+		if due < limit {
+			break
+		}
+	}
+	return jobs, nil
+}
+
+// claimExportVerifyChunk claims up to limit due rows in one transaction and
+// returns their jobs and the number of rows it claimed.
+func (s *Service) claimExportVerifyChunk(ctx context.Context, period *lease.Period, now time.Time, limit int) ([]exportVerifyJob, int, error) {
 	type scheduledVerification struct {
 		snapshotID string
 		after      time.Time
 	}
 	var jobs []exportVerifyJob
 	var scheduled []scheduledVerification
+	var claimed int
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
-		now := s.now()
 		type row struct {
 			snapshotID, orgID, commandID string
 			after                        *time.Time
+			parts                        map[int32]int64
 		}
 		rows, err := tx.Query(ctx, `SELECT snapshot_id::text, organization_id::text, COALESCE(export_command_id::text, ''), export_verify_after
 			FROM snapshots WHERE export_state = $1 AND NOT export_verified AND (export_verify_after IS NULL OR export_verify_after <= $2)
 			ORDER BY export_verify_after NULLS FIRST, snapshot_id LIMIT $3 FOR UPDATE SKIP LOCKED`,
-			int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED), now, exportVerifyBatch)
+			int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED), now, limit)
 		if err != nil {
 			return err
 		}
@@ -200,6 +241,18 @@ func (s *Service) claimExportVerifyJobs(ctx context.Context, period *lease.Perio
 		})
 		if err != nil || len(due) == 0 {
 			return err
+		}
+		claimed = len(due)
+		// Read the manifests before the shared lease lock: the snapshot row
+		// locks already keep them stable, and the lease lock must not wait
+		// for these reads.
+		for i := range due {
+			if due[i].after == nil {
+				continue
+			}
+			if due[i].parts, err = loadManifest(ctx, tx, due[i].snapshotID); err != nil {
+				return err
+			}
 		}
 		// Lock snapshots first so a wait on them cannot stall takeover.
 		// The shared lease lock serializes the claim commit with takeover.
@@ -229,21 +282,17 @@ func (s *Service) claimExportVerifyJobs(ctx context.Context, period *lease.Perio
 				scheduled = append(scheduled, scheduledVerification{snapshotID: r.snapshotID, after: after})
 				continue
 			}
-			parts, err := loadManifest(ctx, tx, r.snapshotID)
-			if err != nil {
-				return err
-			}
-			jobs = append(jobs, exportVerifyJob{orgID: r.orgID, snapshotID: r.snapshotID, commandID: r.commandID, parts: parts})
+			jobs = append(jobs, exportVerifyJob{orgID: r.orgID, snapshotID: r.snapshotID, commandID: r.commandID, parts: r.parts})
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	for _, r := range scheduled {
 		s.Logger.InfoContext(ctx, "export_verification_scheduled", slog.String("snapshot_id", r.snapshotID), slog.Time("verify_after", r.after.UTC()))
 	}
-	return jobs, nil
+	return jobs, claimed, nil
 }
 
 // loadManifest returns the part sizes that the agent reported for snapshotID.

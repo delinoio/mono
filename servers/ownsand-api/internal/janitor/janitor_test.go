@@ -350,3 +350,47 @@ func TestSandboxTTLRetentionUsesExactLineageCutoff(t *testing.T) {
 		}
 	}
 }
+
+// TestSandboxCreateKeyRetentionUsesExactCutoff checks that the janitor deletes
+// a create key at its exact expiry, including the nanosecond remainder.
+func TestSandboxCreateKeyRetentionUsesExactCutoff(t *testing.T) {
+	t.Parallel()
+	d := dbtest.New(t)
+	ctx := t.Context()
+	const org = "018f0000-0000-7000-8000-0000000000e1"
+	const device = "018f0000-0000-7000-8000-0000000000e2"
+	const id = "018f0000-0000-7000-8000-0000000000e3"
+	base := time.Now().UTC().Truncate(time.Microsecond)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := d.Pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, 'org', $2)", org, base)
+	exec(`INSERT INTO devices (device_id, organization_id, public_key, name, host_os, arch, agent_version, state, create_time)
+		VALUES ($1, $2, '\x00', 'host', 2, 2, '1.0.0', 1, $3)`, device, org, base)
+	exec(`INSERT INTO sandboxes (sandbox_id, organization_id, device_id, agent_state, vcpu_count, memory_mib, disk_gib,
+		guest_os, host_os, arch, network_mode, idle_ttl_ms, max_ttl_ms, idle_deadline, max_deadline, created_by_kind, created_by_id, create_time)
+		VALUES ($1, $2, $3, 1, 1, 512, 1, 2, 2, 2, 1, 90000, 3600000, $4, $4, 1, 'alice', $4)`, id, org, device, base)
+	exec(`INSERT INTO sandbox_create_keys (organization_id, idempotency_key, request_sha256, sandbox_id, expire_time, expire_time_ns_remainder)
+		VALUES ($1, '018f0000-0000-7000-8000-0000000000f1', '\x00', $2, $3, 500)`, org, id, base)
+
+	expiry := base.Add(500 * time.Nanosecond)
+	for _, tc := range []struct {
+		now  time.Time
+		want bool
+	}{
+		{expiry.Add(-time.Nanosecond), true},
+		{expiry, false},
+	} {
+		janitor.RunOnce(ctx, d, testenv.Discard(), tc.now, nil)
+		var exists bool
+		if err := d.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM sandbox_create_keys WHERE idempotency_key = '018f0000-0000-7000-8000-0000000000f1')").Scan(&exists); err != nil {
+			t.Fatal(err)
+		}
+		if exists != tc.want {
+			t.Fatalf("key exists at %v = %t, want %t", tc.now, exists, tc.want)
+		}
+	}
+}

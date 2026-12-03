@@ -47,7 +47,7 @@ type FakeAgent struct {
 	// OnOffer answers a signaling offer; nil answers with a fixed SDP.
 	OnOffer func(o *ownsandv1.SignalingOffer) *ownsandv1.SignalingAnswer
 
-	// chanMu guards ctx, cancel, stream and closed, which OpenChannel
+	// chanMu guards ctx, cancel, stream, closed and end, which OpenChannel
 	// replaces when the agent reconnects while a late command result, Send,
 	// Close or Closed call from an earlier stream is still running. Readers
 	// take one consistent snapshot with channel; OpenChannel publishes a
@@ -57,6 +57,7 @@ type FakeAgent struct {
 	cancel context.CancelFunc
 	stream *connect.BidiStreamForClient[ownsandv1.ChannelRequest, ownsandv1.ChannelResponse]
 	closed chan struct{}
+	end    *streamEnd
 	// sendMu serializes writes to the stream. Lock order: sendMu, then chanMu.
 	sendMu sync.Mutex
 
@@ -78,7 +79,6 @@ type FakeAgent struct {
 	snapshotHasMemoryState     *bool
 	received                   []*ownsandv1.AgentEnvelope
 	changed                    chan struct{}
-	closeErr                   error
 	// openMark is the number of envelopes that the agent had received when
 	// OpenChannel started its stream, and openSeq is the sequence of the
 	// state report that OpenChannel sent first. Together they identify the
@@ -106,10 +106,20 @@ func DefaultLinuxCapabilities() *ownsandv1.DeviceCapabilities {
 	}
 }
 
-// NewFakeAgent returns an agent for d that is not connected yet.
+// NewFakeAgent returns an agent for d that is not connected yet. It reports
+// failures on the test handle of e.
 func (e *Env) NewFakeAgent(d *Device) *FakeAgent {
+	return e.NewFakeAgentT(e.T, d)
+}
+
+// NewFakeAgentT returns an agent for d that is not connected yet and that
+// reports every failure, and registers its cleanup, on t. A subtest that
+// builds an agent calls it with its own handle, because a failure that
+// reaches the parent test from a subtest aborts the parent and skips the
+// sibling subtests.
+func (e *Env) NewFakeAgentT(t testing.TB, d *Device) *FakeAgent {
 	return &FakeAgent{
-		T: e.T, Env: e, Device: d,
+		T: t, Env: e, Device: d,
 		HostOS: ownsandv1.HostOs_HOST_OS_LINUX, Arch: ownsandv1.Arch_ARCH_AMD64, Capabilities: DefaultLinuxCapabilities(),
 		AgentVersion: "1.0.0",
 		sandboxes:    map[string]*ownsandv1.SandboxStateEntry{}, snapshots: map[string]*ownsandv1.SnapshotStateEntry{},
@@ -140,7 +150,7 @@ func (a *FakeAgent) Connect() {
 	// OpenChannel waits for the lease only, because tests also use it to
 	// open a channel that the server must refuse before the baseline exists.
 	// Connect expects an admitted channel, so it waits for the baseline too.
-	a.Env.WaitForChannelAdmission()
+	a.Env.WaitForChannelAdmissionT(a.T)
 	h := a.Env.App.Service.Hub
 	// Channels of this device that the hub registers after this point are
 	// candidates for this connection's own channel.
@@ -149,7 +159,7 @@ func (a *FakeAgent) Connect() {
 	a.mu.Lock()
 	from, seq := a.openMark, a.openSeq
 	a.mu.Unlock()
-	a.waitFrom(from, "the acknowledgement of the initial state report", func(e *ownsandv1.AgentEnvelope) bool {
+	a.waitFrom(a.T, from, "the acknowledgement of the initial state report", func(e *ownsandv1.AgentEnvelope) bool {
 		ack := e.GetStateAck().GetStateReport()
 		return ack != nil && ack.GetReportSequence() == seq
 	}, a.Closed())
@@ -235,6 +245,13 @@ const LeaseWaitTimeout = 10 * time.Second
 // with the lease error when it does not within LeaseWaitTimeout.
 func (e *Env) WaitForLease() {
 	e.T.Helper()
+	e.WaitForLeaseT(e.T)
+}
+
+// WaitForLeaseT is WaitForLease that reports the failure on t, which a
+// subtest passes as its own handle.
+func (e *Env) WaitForLeaseT(t testing.TB) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), LeaseWaitTimeout)
 	defer cancel()
 	join, err := WaitLease(ctx, e.App.Lease)
@@ -247,7 +264,7 @@ func (e *Env) WaitForLease() {
 			defer e.leaseWaits.Done()
 			join()
 		}()
-		e.T.Fatalf("instance lease not acquired: waiting up to %s for the instance lease: %v", LeaseWaitTimeout, err)
+		t.Fatalf("instance lease not acquired: waiting up to %s for the instance lease: %v", LeaseWaitTimeout, err)
 	}
 }
 
@@ -260,14 +277,25 @@ func (e *Env) WaitForLease() {
 // LeaseWaitTimeout, like WaitForLease.
 func (e *Env) WaitForChannelAdmission() {
 	e.T.Helper()
-	e.WaitForLease()
+	e.WaitForChannelAdmissionT(e.T)
+}
+
+// WaitForChannelAdmissionT is WaitForChannelAdmission that reports the
+// failure on t, which a subtest passes as its own handle.
+func (e *Env) WaitForChannelAdmissionT(t testing.TB) {
+	t.Helper()
+	e.WaitForLeaseT(t)
 	if e.baselineReady == nil {
 		return
 	}
-	deadline := time.Now().Add(LeaseWaitTimeout)
+	wait := LeaseWaitTimeout
+	if e.admissionWait > 0 {
+		wait = e.admissionWait
+	}
+	deadline := time.Now().Add(wait)
 	for !e.baselineReady() {
 		if time.Now().After(deadline) {
-			e.T.Fatalf("the control event baseline was not established within %s", LeaseWaitTimeout)
+			t.Fatalf("the control event baseline was not established within %s", wait)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -330,7 +358,7 @@ func (a *FakeAgent) OpenChannel() {
 // report. The caller sends the first state report when its fixture is ready.
 func (a *FakeAgent) OpenChannelWithoutStateReport() {
 	a.T.Helper()
-	a.Env.WaitForLease()
+	a.Env.WaitForLeaseT(a.T)
 	cred := a.Env.SessionCredential(a.Device)
 	ctx, cancel := context.WithCancel(context.Background())
 	a.mu.Lock()
@@ -340,11 +368,7 @@ func (a *FakeAgent) OpenChannelWithoutStateReport() {
 	// Build the replacement locally and publish it as one unit, so a late
 	// Send or Close sees the old channel or the new one, never a mix. The
 	// read loop gets its own snapshot and keeps using it for its lifetime.
-	next := agentStream{
-		ctx: ctx, cancel: cancel,
-		stream: a.Env.Clients(cred).Agent.Channel(ctx),
-		closed: make(chan struct{}),
-	}
+	next := newAgentStream(ctx, cancel, a.Env.Clients(cred).Agent.Channel(ctx))
 	a.publishChannel(next)
 	go a.readChannel(next)
 	a.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: &ownsandv1.CapabilityReport{
@@ -359,53 +383,85 @@ type agentStream struct {
 	cancel context.CancelFunc
 	stream *connect.BidiStreamForClient[ownsandv1.ChannelRequest, ownsandv1.ChannelResponse]
 	closed chan struct{}
+	// end holds the terminal receive error of this stream only, so a stream
+	// that a replacement superseded cannot change what the replacement reports.
+	end *streamEnd
+}
+
+// streamEnd is the terminal state of one stream. The read loop of the stream
+// sets err once before it closes the closed channel of the stream, and readers
+// look at err only after they observed that channel closed.
+type streamEnd struct {
+	err error
+}
+
+// newAgentStream returns an open stream snapshot with its own terminal state.
+func newAgentStream(ctx context.Context, cancel context.CancelFunc, stream *connect.BidiStreamForClient[ownsandv1.ChannelRequest, ownsandv1.ChannelResponse]) agentStream {
+	return agentStream{ctx: ctx, cancel: cancel, stream: stream, closed: make(chan struct{}), end: &streamEnd{}}
 }
 
 // channel returns the current stream of the agent as one snapshot.
 func (a *FakeAgent) channel() agentStream {
 	a.chanMu.RLock()
 	defer a.chanMu.RUnlock()
-	return agentStream{ctx: a.ctx, cancel: a.cancel, stream: a.stream, closed: a.closed}
+	return agentStream{ctx: a.ctx, cancel: a.cancel, stream: a.stream, closed: a.closed, end: a.end}
 }
 
 // publishChannel makes next the current channel of the agent.
-// The error of the previous channel does not describe next, so it is cleared
-// in the same step. Lock order: mu, then chanMu.
 func (a *FakeAgent) publishChannel(next agentStream) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.chanMu.Lock()
 	defer a.chanMu.Unlock()
-	a.closeErr = nil
-	a.ctx, a.cancel, a.stream, a.closed = next.ctx, next.cancel, next.stream, next.closed
+	a.ctx, a.cancel, a.stream, a.closed, a.end = next.ctx, next.cancel, next.stream, next.closed, next.end
 }
 
 // Close closes the current channel.
 func (a *FakeAgent) Close() {
 	ch := a.channel()
 	if ch.cancel != nil {
-		ch.cancel()
-		a.sendMu.Lock()
-		_ = ch.stream.CloseRequest()
-		a.sendMu.Unlock()
-		_ = ch.stream.CloseResponse()
-		select {
-		case <-ch.closed:
-		case <-time.After(5 * time.Second):
-			a.T.Errorf("the fake agent channel did not close")
-		}
+		closeStreamOrdered(a.T, "the fake agent channel", ch.cancel, func() {
+			a.sendMu.Lock()
+			_ = ch.stream.CloseRequest()
+			a.sendMu.Unlock()
+		}, ch.closed, func() { _ = ch.stream.CloseResponse() })
+	}
+}
+
+// closeStreamOrdered ends a client stream of a fake. Connect requires that
+// operations on the response side of a stream do not run concurrently, and
+// the reader goroutine is still inside Receive until the cancellation reaches
+// it. So it cancels, closes the request side, waits (bounded) until the
+// reader ended, and only then calls closeResponse. When the reader does not
+// end in time, it reports the failure and skips closeResponse, so no
+// response operation runs concurrently with the reader.
+func closeStreamOrdered(t testing.TB, what string, cancel context.CancelFunc, closeRequest func(), readerDone <-chan struct{}, closeResponse func()) {
+	cancel()
+	closeRequest()
+	select {
+	case <-readerDone:
+		closeResponse()
+	case <-time.After(5 * time.Second):
+		t.Errorf("%s did not close", what)
 	}
 }
 
 // Closed is closed when the server ends the channel.
 func (a *FakeAgent) Closed() <-chan struct{} { return a.channel().closed }
 
-// CloseErr returns the error that ended the channel, or nil while the channel
-// is open or when it ended without an error. Read it after Closed is closed.
+// CloseErr returns the raw receive error that ended the current channel
+// (io.EOF for a clean end), or nil while the current channel is open. The
+// error belongs to the current stream: the end of an earlier stream that a
+// replacement superseded does not change it. Read it after Closed is closed.
 func (a *FakeAgent) CloseErr() error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.closeErr
+	ch := a.channel()
+	if ch.closed == nil || ch.end == nil {
+		return nil
+	}
+	select {
+	case <-ch.closed:
+		return ch.end.err
+	default:
+		return nil
+	}
 }
 
 // Send sends one envelope.
@@ -508,14 +564,8 @@ func (a *FakeAgent) readChannel(ch agentStream) {
 		}
 		resp, err := ch.stream.Receive()
 		if err != nil {
-			// Record the error only while ch is still the current channel.
-			// A read loop of a replaced channel can end after the reopen,
-			// and its error must not appear as the error of the replacement.
-			a.mu.Lock()
-			if a.channel().closed == ch.closed {
-				a.closeErr = err
-			}
-			a.mu.Unlock()
+			// Publish the error before the deferred close of ch.closed.
+			ch.end.err = err
 			return
 		}
 		env := resp.GetEnvelope()
@@ -782,14 +832,21 @@ func (a *FakeAgent) Received() []*ownsandv1.AgentEnvelope {
 // returns it.
 func (a *FakeAgent) WaitFor(what string, match func(*ownsandv1.AgentEnvelope) bool) *ownsandv1.AgentEnvelope {
 	a.T.Helper()
-	return a.waitFrom(0, what, match, nil)
+	return a.waitFrom(a.T, 0, what, match, nil)
 }
 
-func (a *FakeAgent) waitFrom(from int, what string, match func(*ownsandv1.AgentEnvelope) bool, abort <-chan struct{}) *ownsandv1.AgentEnvelope {
-	a.T.Helper()
+// WaitForT is WaitFor that reports a missing envelope on t, which a subtest
+// passes as its own handle so that the failure does not abort the parent.
+func (a *FakeAgent) WaitForT(t testing.TB, what string, match func(*ownsandv1.AgentEnvelope) bool) *ownsandv1.AgentEnvelope {
+	t.Helper()
+	return a.waitFrom(t, 0, what, match, nil)
+}
+
+func (a *FakeAgent) waitFrom(t testing.TB, from int, what string, match func(*ownsandv1.AgentEnvelope) bool, abort <-chan struct{}) *ownsandv1.AgentEnvelope {
+	t.Helper()
 	env, err := a.waitForEnvelope(from, what, match, abort)
 	if err != nil {
-		a.T.Fatalf("%v", err)
+		t.Fatalf("%v", err)
 	}
 	return env
 }

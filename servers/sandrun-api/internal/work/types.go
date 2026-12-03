@@ -76,8 +76,10 @@ type Runner struct {
 	legacyCursorStart    bool
 	// A pool runner can have a queued sponsor before GitHub assigns work.
 	sponsorRequestID string
-	// Pending surplus removal makes a pool runner unavailable to dispatch.
-	surplusRemovalPending bool
+	// A pending surplus removal, or a GitHub registration that is already
+	// removed while the runner is still idle (for example after a failed
+	// unlink retirement commit), makes a pool runner unavailable to dispatch.
+	removalPending bool
 	// The revisions are set only for runners created by warm fill.
 	warmProfileRevision string
 	warmLinkRevision    string
@@ -165,7 +167,8 @@ const runnerColumns = `runner_id::text, organization_id::text, runner_profile_id
 	COALESCE(program_exec_id::text, ''), COALESCE(pending_program_exec_id::text, ''), legacy_cursor_start,
 	create_time, ready_time, end_time, update_time, change_seq,
 	COALESCE(warm_profile_revision::text, ''), COALESCE(warm_link_revision::text, ''), COALESCE(sponsor_request_id::text, ''),
-	EXISTS (SELECT FROM github_surplus_checks WHERE claimed_runner_id = runners.runner_id),
+	EXISTS (SELECT FROM github_surplus_checks WHERE claimed_runner_id = runners.runner_id)
+		OR EXISTS (SELECT FROM github_runners g WHERE g.runner_id = runners.runner_id AND g.registration_removed AND g.github_runner_id IS NOT NULL),
 	create_uncertain, create_billing_failures, create_billing_retry_after`
 
 func scanRunner(row scanner) (*Runner, error) {
@@ -173,7 +176,7 @@ func scanRunner(row scanner) (*Runner, error) {
 	var kind, guest, state, reason int16
 	if err := row.Scan(&r.ID, &r.OrganizationID, &r.ProfileID, &kind, &guest, &state, &reason, &r.RequestID, &r.PoolKey, &r.IdempotencyKey,
 		&r.SandboxID, &r.DeviceID, &r.OwnSandEndReason, &r.WorkspacePath, &r.ProgramExecID, &r.pendingProgramExecID, &r.legacyCursorStart,
-		&r.CreateTime, &r.ReadyTime, &r.EndTime, &r.UpdateTime, &r.ChangeSeq, &r.warmProfileRevision, &r.warmLinkRevision, &r.sponsorRequestID, &r.surplusRemovalPending,
+		&r.CreateTime, &r.ReadyTime, &r.EndTime, &r.UpdateTime, &r.ChangeSeq, &r.warmProfileRevision, &r.warmLinkRevision, &r.sponsorRequestID, &r.removalPending,
 		&r.createUncertain, &r.createBillingFailures, &r.createBillingRetryAfter); err != nil {
 		return nil, err
 	}

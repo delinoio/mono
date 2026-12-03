@@ -57,36 +57,42 @@ func (l *Layer) retireUnlinkRunners(ctx context.Context, lockTx pgx.Tx, inst *In
 	return retired, skip, nil
 }
 
+// retireUnlinkRunner retires one idle runner in two commits on conn. The first
+// commits the removal marker right after GitHub accepted the registration
+// DELETE, so dispatch stops counting the runner as capacity even if the second
+// commit fails. The second moves the runner to DELETING.
 func (l *Layer) retireUnlinkRunner(ctx context.Context, conn *pgx.Conn, inst *Installation, runnerID string, expected *registration) (retired, refused bool, err error) {
+	found := false
 	err = db.InTxWithContexts(ctx, ctx, conn.Begin, func(tx pgx.Tx) error {
-		var current registration
-		err := tx.QueryRow(ctx, `
-			SELECT g.github_installation_id, g.github_runner_id, g.registration_removed
-			FROM runners r JOIN github_runners g USING (runner_id)
-			WHERE r.runner_id = $1 AND r.organization_id = $2 AND r.request_id IS NULL AND r.state = ANY($3)
-			  AND g.github_runner_id IS NOT NULL
-			FOR UPDATE OF r, g`, runnerID, inst.OrganizationID, idleRunnerStates).
-			Scan(&current.githubInstallationID, &current.githubRunnerID, &current.removed)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
+		current, ok, err := lockUnlinkRunner(ctx, tx, inst, runnerID, expected)
+		if err != nil || !ok {
 			return err
 		}
-		if current.githubInstallationID != inst.GitHubID || current.githubRunnerID != expected.githubRunnerID {
-			return errors.New("GitHub runner registration changed during unlink")
+		found = true
+		if current.removed {
+			return nil
 		}
-		if !current.removed {
-			refused, err = l.removeKnownRegistration(ctx, tx, inst, runnerID, &current)
-			if err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
+		refused, err = l.removeKnownRegistration(ctx, tx, inst, runnerID, current)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if pe := new(providerRemovalError); errors.As(err, &pe) {
 				return api.ErrUnavailable("GitHub runner registration could not be removed; try again")
 			}
-			if refused {
-				return nil
-			}
+			// A marker write failure is a database error: the caller applies
+			// the standard database error classification.
+			return err
+		}
+		return nil
+	})
+	if err != nil || !found || refused {
+		return false, refused, err
+	}
+	err = db.InTxWithContexts(ctx, ctx, conn.Begin, func(tx pgx.Tx) error {
+		_, ok, err := lockUnlinkRunner(ctx, tx, inst, runnerID, expected)
+		if err != nil || !ok {
+			return err
 		}
 		r, err := l.engine.DeleteIdleRunnerTx(ctx, tx, inst.OrganizationID, runnerID, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP)
 		if err == nil && r == nil {
@@ -95,5 +101,28 @@ func (l *Layer) retireUnlinkRunner(ctx context.Context, conn *pgx.Conn, inst *In
 		retired = r != nil
 		return err
 	})
-	return err == nil && retired, refused, err
+	return err == nil && retired, false, err
+}
+
+// lockUnlinkRunner locks an idle runner and its registration and reports
+// false when the runner is no longer idle or has no registration.
+func lockUnlinkRunner(ctx context.Context, tx pgx.Tx, inst *Installation, runnerID string, expected *registration) (*registration, bool, error) {
+	var current registration
+	err := tx.QueryRow(ctx, `
+		SELECT g.github_installation_id, g.github_runner_id, g.registration_removed
+		FROM runners r JOIN github_runners g USING (runner_id)
+		WHERE r.runner_id = $1 AND r.organization_id = $2 AND r.request_id IS NULL AND r.state = ANY($3)
+		  AND g.github_runner_id IS NOT NULL
+		FOR UPDATE OF r, g`, runnerID, inst.OrganizationID, idleRunnerStates).
+		Scan(&current.githubInstallationID, &current.githubRunnerID, &current.removed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if current.githubInstallationID != inst.GitHubID || current.githubRunnerID != expected.githubRunnerID {
+		return nil, false, errors.New("GitHub runner registration changed during unlink")
+	}
+	return &current, true, nil
 }

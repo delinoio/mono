@@ -138,6 +138,76 @@ func TestWatchQueueStalledResponse(t *testing.T) {
 	}
 }
 
+// TestWatchQueueSlotHeldUntilFinalStatus checks that the admission slot stays
+// held while Connect writes the final status after WatchQueue returned, and is
+// released once that response ends.
+func TestWatchQueueSlotHeldUntilFinalStatus(t *testing.T) {
+	t.Parallel()
+	const procedure = sandrunv1connect.WorkServiceWatchQueueProcedure
+	snapshotComplete := &sandrunv1.WatchQueueResponse{
+		Event: &sandrunv1.WatchQueueResponse_SnapshotComplete{SnapshotComplete: &sandrunv1.WatchQueueSnapshotComplete{}},
+	}
+	timing := work.WatchQueueTiming{
+		Lifetime: 600 * time.Millisecond, WriteGrace: 1500 * time.Millisecond,
+		Poll: 20 * time.Millisecond, Keepalive: time.Second, StreamsPerUser: 1,
+	}
+	env := testenv.New(t, testenv.WithLayerOptions(layers.Options{
+		OwnSand: ownsandfake.New(), WatchQueueTiming: timing,
+	}, &layers.Layers{}))
+	org := env.NewOrg("alice")
+	finalFlush := make(chan struct{})
+	var finalFlushOnce sync.Once
+	finished := make(chan time.Duration, 1)
+	handler := env.App.Handler()
+	// Only the stalled raw request goes through this wrapper; the replacement
+	// watches use the environment client.
+	client, baseURL := startStreamH2C(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		handler.ServeHTTP(watchFlushObserver{w, func() {
+			if time.Since(start) >= timing.Lifetime {
+				finalFlushOnce.Do(func() { close(finalFlush) })
+			}
+		}}, r)
+		finished <- time.Since(start)
+	}), 5+proto.Size(snapshotComplete))
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	msg, err := proto.Marshal(&sandrunv1.WatchQueueRequest{OrganizationId: org.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := binary.BigEndian.AppendUint32([]byte{0}, uint32(len(msg)))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+procedure, bytes.NewReader(append(body, msg...)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/connect+proto")
+	req.Header.Set("Authorization", "Bearer "+testenv.UserTokenPrefix+org.Member)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	// Leave the body unread so the final status write stalls on the window.
+	select {
+	case <-finalFlush:
+	case <-ctx.Done():
+		t.Fatal("final status flush did not start")
+	}
+	requireWatchQueueRejected(t, startQueueWatch(t, ctx, env, org), connect.CodeResourceExhausted)
+	t.Log("A replacement watch was rejected while the final status was still being written.")
+	select {
+	case elapsed := <-finished:
+		if deadline := timing.Lifetime + timing.WriteGrace; elapsed < deadline {
+			t.Fatalf("stalled response finished after %s, want the write deadline near %s", elapsed, deadline)
+		}
+	case <-ctx.Done():
+		t.Fatal("stalled response did not finish by the write deadline")
+	}
+	waitForQueueWatchSlot(t, ctx, env, org)
+	t.Log("A replacement watch was admitted after the earlier response ended.")
+}
+
 func TestWatchQueueStreamLimitDefault(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t, testenv.WithLayers(ownsandfake.New(), &layers.Layers{}))
@@ -434,7 +504,7 @@ func TestWatchQueueEndsWithMembership(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.rejoin {
-				env.Join(org.ID, org.Owner, org.Member, sandrunv1.Role_ROLE_MEMBER)
+				env.JoinContext(ctx, org.ID, org.Owner, org.Member, sandrunv1.Role_ROLE_MEMBER)
 			}
 			requestID := seedQueueWatchRow(t, env, org.ID, false)
 			runnerID := seedQueueWatchRow(t, env, org.ID, true)
