@@ -1118,6 +1118,13 @@ func TestWriteFileObservesCancellationInsideAChunkFill(t *testing.T) {
 				if err != nil || n != int64(len(want)) {
 					t.Fatalf("got %d, %v, want %d and no error", n, err, len(want))
 				}
+				got, ok := cp.agent.file("/out")
+				if !ok {
+					t.Fatal("agent has no committed /out file")
+				}
+				if !bytes.Equal(got, want) {
+					t.Fatalf("committed %d bytes differ from the %d source bytes", len(got), len(want))
+				}
 			})
 		})
 	}
