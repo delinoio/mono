@@ -636,8 +636,12 @@ describe("session list", () => {
     await expect(notice).toBeVisible();
     await expect(list).toBeVisible();
     await app.screenshot("session-watch-manual-retry");
+    // The cached-list fixture changes the list on the server when a watch
+    // opens, and the console shows that change only after the replacement
+    // watch delivers its first response. The retry must reach a live watch.
     await browser.evaluate(() => {
       sessionStorage.removeItem("sandcrew.mock-watch-sessions-error");
+      sessionStorage.setItem("sandcrew.mock-session-refresh", "cached-list");
       return null;
     });
 
@@ -645,6 +649,12 @@ describe("session list", () => {
     await expect(notice).toBeHidden();
     await expect(browser).toHaveURL(new RegExp(`/orgs/${ACME}/sessions$`));
     await expect(list).toBeVisible();
+    await expect(
+      list.getByRole("link", "Updated before registration"),
+    ).toBeVisible();
+    await expect(
+      list.getByRole("link", "Fix the flaky upload test"),
+    ).toHaveCount(0);
   });
 
   test("shows the states and end reasons of my sessions", async ({
