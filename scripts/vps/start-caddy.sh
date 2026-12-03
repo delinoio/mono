@@ -112,11 +112,23 @@ run_with_readiness_limit() {
   LC_ALL=C timeout --signal=KILL "$duration" "$@"
 }
 
+# Replaces control characters with spaces, trims the text and keeps at most
+# 300 characters so a probe diagnostic cannot flood or garble the terminal.
+sanitize_diagnostic() {
+  local text="$1"
+  text="$(LC_ALL=C; text="${text//[[:cntrl:]]/ }"; text="${text:0:300}"; printf '%s' "$text")"
+  text="${text#"${text%%[![:space:]]*}"}"
+  printf '%s' "${text%"${text##*[![:space:]]}"}"
+}
+
 # Waits until the selected Caddy container answers its admin API.
 wait_ready() {
   local proxy="$1"
   local deadline=$(( $(readiness_clock) + 10#$ready_timeout * 100 ))
   local remaining probe_budget state last_state=unavailable attempts=0
+  # Latest non-empty probe stderr, sanitized and bounded, so a Docker exec
+  # setup error (for example an OCI runtime error) reaches the final error.
+  local probe_output last_probe_error=
   while readiness_budget; do
     if state="$(run_with_readiness_limit "$remaining" "${docker_command[@]}" inspect --format '{{.State.Status}}' "$proxy" 2>&1)"; then
       last_state="$state"
@@ -133,10 +145,12 @@ wait_ready() {
       running)
         attempts=$((attempts + 1))
         probe_budget=$((remaining < 1000 ? remaining : 1000))
-        if { run_with_readiness_limit "$probe_budget" "${docker_command[@]}" exec "$proxy" wget -q -T 2 -O /dev/null http://127.0.0.1:2019/config/; } > /dev/null 2>&1 &&
+        if probe_output="$({ run_with_readiness_limit "$probe_budget" "${docker_command[@]}" exec "$proxy" wget -q -T 2 -O /dev/null http://127.0.0.1:2019/config/; } 2>&1 > /dev/null)" &&
           readiness_budget; then
           return 0
         fi
+        probe_output="$(sanitize_diagnostic "$probe_output")"
+        if [[ -n "$probe_output" ]]; then last_probe_error="$probe_output"; fi
         ;;
       created) ;;
       *)
@@ -153,6 +167,9 @@ wait_ready() {
   done
 
   echo "error: Caddy did not answer its admin API (http://127.0.0.1:2019/config/) within ${ready_timeout} seconds; the container state is $last_state after $attempts probe attempts." >&2
+  if [[ -n "$last_probe_error" ]]; then
+    echo "Last probe error: $last_probe_error" >&2
+  fi
   echo "Run \`$logs_command\` to see why Caddy is not ready." >&2
   return 1
 }

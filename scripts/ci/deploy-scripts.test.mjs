@@ -9295,7 +9295,9 @@ case "$1" in
       count="$(cat "$STUB_DIR/wget.count" 2> /dev/null || echo 0)"
       echo $((count + 1)) > "$STUB_DIR/wget.count"
       if [[ "\${STUB_WGET_FAILS:-0}" == always ]] || (( count < \${STUB_WGET_FAILS:-0} )); then
-        echo "wget: can't connect to remote host" >&2
+        message="\${STUB_WGET_MESSAGE:-}"
+        if [[ -z "$message" ]]; then message="wget: can't connect to remote host"; fi
+        printf '%b\\n' "$message" >&2
         exit 1
       fi
     fi
@@ -10704,6 +10706,50 @@ test("start-caddy fails when Caddy never answers", caddyReadiness, (t) => {
     assert.ok(probes >= 2 && probes <= 60, `${label}: ${probes} probes`);
   }
 });
+
+test(
+  "start-caddy reports the latest bounded probe diagnostic",
+  caddyReadiness,
+  (t) => {
+    const result = runCaddy(t, {
+      wgetFails: "always",
+      env: {
+        STUB_WGET_MESSAGE:
+          "OCI runtime exec failed: \\033[31mcannot exec in a stopped container\\033[0m\\r\\nsecond line " +
+          "x".repeat(600),
+      },
+    });
+    assert.equal(result.status, 1, result.stderr);
+    const line = result.stderr
+      .split("\n")
+      .find((entry) => entry.startsWith("Last probe error: "));
+    assert.ok(line, result.stderr);
+    assert.match(
+      line,
+      /OCI runtime exec failed: .*cannot exec in a stopped container/,
+    );
+    // eslint-disable-next-line no-control-regex
+    assert.doesNotMatch(line, /[\u0000-\u001f\u007f]/);
+    assert.ok(
+      line.length <= "Last probe error: ".length + 300,
+      `${line.length}`,
+    );
+    assert.ok(result.stderr.includes(caddyLogs));
+  },
+);
+
+test(
+  "start-caddy still succeeds after a transient probe failure",
+  caddyReadiness,
+  (t) => {
+    const result = runCaddy(t, {
+      wgetFails: 1,
+      env: { STUB_WGET_MESSAGE: "OCI runtime exec failed" },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stderr, /Last probe error/);
+  },
+);
 
 test(
   "start-caddy skips readiness commands at a zero deadline",
