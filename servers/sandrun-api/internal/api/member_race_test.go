@@ -32,7 +32,7 @@ func TestAdminRemoveAndDemoteConcurrently(t *testing.T) {
 
 func testConcurrentAdminMembershipChanges(t *testing.T, removes [2]bool) {
 	t.Helper()
-	env := testenv.New(t)
+	env := testenv.New(t, testenv.WithPoolCapacityAtLeast(t, lockHolderPoolCapacity))
 	org := env.NewOrg("owner")
 	admins := [2]string{org.Admin, "second-admin"}
 	env.Join(org.ID, org.Owner, admins[1], sandrunv1.Role_ROLE_ADMIN)

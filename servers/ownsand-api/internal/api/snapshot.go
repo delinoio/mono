@@ -579,12 +579,15 @@ func (s *Service) releaseUnsentExport(ctx context.Context, orgID, snapshotID, co
 // computed after the last upload URL of the attempt was signed: the attempt
 // can sign no more URL once the row is not EXPORTING. The failed attempt's
 // objects never outlive the sweep, and a retry writes to the prefix of its
-// own attempt. The caller logs the returned outcome after commit.
+// own attempt. An export that started before migration 0004 has no attempt
+// ID and wrote to the legacy parts/ prefix, so the job sweeps that prefix
+// (exportedPartsPrefix) and never the malformed attempts// prefix. The caller
+// logs the returned outcome after commit.
 func (s *Service) failExportTx(ctx context.Context, tx pgx.Tx, orgID, snapshotID, attemptID, reason string) (*snapshotExportOutcome, error) {
 	if _, err := tx.Exec(ctx, "UPDATE snapshots SET export_state = $2 WHERE snapshot_id = $1", snapshotID, int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED)); err != nil {
 		return nil, err
 	}
-	if err := s.startCleanupJobTx(ctx, tx, orgID, attemptPrefix(orgID, snapshotID, attemptID)); err != nil {
+	if err := s.startCleanupJobTx(ctx, tx, orgID, exportedPartsPrefix(orgID, snapshotID, attemptID)); err != nil {
 		return nil, err
 	}
 	return &snapshotExportOutcome{snapshotID: snapshotID, commandID: attemptID, reason: reason}, nil

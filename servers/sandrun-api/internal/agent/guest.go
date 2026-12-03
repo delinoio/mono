@@ -152,6 +152,11 @@ func RunStep(ctx context.Context, g *work.Guest, step, script string, timeout ti
 	if res.TimedOut {
 		return &StepError{Step: step, Code: -1, Msg: "timed out"}
 	}
+	if res.Kind == ownsand.ExecResultExited && res.ExitCode == nil && res.Signal != nil {
+		// A process that a signal ended has no exit code. Report the signal so
+		// that the error says why the step failed.
+		return &StepError{Step: step, Code: -1, Msg: fmt.Sprintf("ended by signal %d", *res.Signal)}
+	}
 	if res.Kind != ownsand.ExecResultExited || res.ExitCode == nil {
 		return &StepError{Step: step, Code: -1, Msg: res.Kind.String()}
 	}
@@ -304,6 +309,7 @@ func StartProgram(ctx context.Context, g *work.Guest, p Program) (work.StartResu
 		}
 	}
 	execID := g.ProgramExecID
+	reserved := execID != ""
 	if execID == "" {
 		execID = api.NewID()
 	}
@@ -312,6 +318,12 @@ func StartProgram(ctx context.Context, g *work.Guest, p Program) (work.StartResu
 	res, err := g.Exec(ctx, ownsand.ExecParams{ExecID: execID, Command: Command(g.Runner.GuestOS, StartScript(g.Runner.GuestOS, p)),
 		OnEvent: func(e ownsand.ExecEvent) error {
 			if e.Kind == ownsand.ExecEventStarted {
+				if e.StartTime == nil && reserved {
+					// A paused attach can acknowledge an admitted exec before
+					// the guest starts it. The reserved exec stays pending
+					// until the pending follower sees a timestamped start.
+					return work.ErrStartUnconfirmed
+				}
 				return errStarted
 			}
 			return nil

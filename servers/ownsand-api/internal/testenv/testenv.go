@@ -135,6 +135,10 @@ type Env struct {
 	// Service.BaselineReady, which GateChannelAdmission replaces with a
 	// wrapper that can pause the caller.
 	baselineReady func() bool
+	// admissionWait, when positive, replaces LeaseWaitTimeout as the bound of
+	// the baseline wait of WaitForChannelAdmission. Tests of the failure path
+	// set it to a short bound.
+	admissionWait time.Duration
 	// leaseWaits tracks the lease wait goroutines that WaitForLease left
 	// running after a timeout. leaseWaitsCleanup registers their join once.
 	leaseWaits        sync.WaitGroup
@@ -499,20 +503,27 @@ type Device struct {
 // device.
 func (e *Env) EnrollDevice(orgID string, admin *Clients, hostOS ownsandv1.HostOs, arch ownsandv1.Arch) *Device {
 	e.T.Helper()
+	return e.EnrollDeviceT(e.T, orgID, admin, hostOS, arch)
+}
+
+// EnrollDeviceT is EnrollDevice that reports a failure on t, which a subtest
+// passes as its own handle so that the failure does not abort the parent.
+func (e *Env) EnrollDeviceT(t testing.TB, orgID string, admin *Clients, hostOS ownsandv1.HostOs, arch ownsandv1.Arch) *Device {
+	t.Helper()
 	ctx := context.Background()
 	tok, err := admin.Device.CreateEnrollmentToken(ctx, connect.NewRequest(&ownsandv1.CreateEnrollmentTokenRequest{OrganizationId: orgID, Ttl: durationpb.New(time.Hour)}))
 	if err != nil {
-		e.T.Fatalf("create enrollment token: %v", err)
+		t.Fatalf("create enrollment token: %v", err)
 	}
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
-		e.T.Fatal(err)
+		t.Fatal(err)
 	}
 	resp, err := e.Clients("").Agent.Enroll(ctx, connect.NewRequest(&ownsandv1.EnrollRequest{
 		EnrollmentToken: tok.Msg.GetEnrollmentToken(), PublicKey: pub, Name: "host", HostOs: hostOS, Arch: arch, AgentVersion: "1.0.0",
 	}))
 	if err != nil {
-		e.T.Fatalf("enroll: %v", err)
+		t.Fatalf("enroll: %v", err)
 	}
 	epoch, _ := uuidv7.NewString()
 	return &Device{ID: resp.Msg.GetDeviceId(), OrgID: orgID, PrivateKey: priv, Epoch: epoch}

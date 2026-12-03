@@ -313,6 +313,9 @@ func (c *Instrumented) TemplateGuestOS(ctx context.Context, templateID string) (
 		})
 	} else {
 		g, err = c.Inner.TemplateGuestOS(ctx, templateID)
+		// An alternate client reports no per-RPC callback, so count the whole
+		// lookup once as ListTemplates. logAndInvalidate below does not count.
+		c.Metrics.OwnSandCall("ListTemplates", Code(err))
 	}
 	// Keep one log and at most one key invalidation for the complete lookup.
 	c.logAndInvalidate(ctx, "ListTemplates", start, err, Code(err), slog.String("ownsand_template_id", templateID))

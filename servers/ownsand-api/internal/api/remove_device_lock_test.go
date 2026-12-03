@@ -118,11 +118,12 @@ func TestRemoveDeviceAfterOrganizationDeletion(t *testing.T) {
 	deleted := startFixtureLockWorker(t, "DeleteOrganization", func(ctx context.Context) error {
 		return deleteOrganizationWithContext(ctx, org)
 	})
-	deletionPID := waitForBlockedFixtureQuery(t, env, deviceRemovalUpdate, holder.Conn().PgConn().PID())
-	// The deletion stamped the tombstone with this clock. A later clock makes
-	// an overwrite of the tombstone visible.
-	deletionClock := env.Clock.Now()
+	deletionPID := waitForBlockedFixtureQuery(t, env, organizationDeviceLock, holder.Conn().PgConn().PID())
+	// The deletion stamps the tombstone after it locked the device row, so
+	// it reads the clock after the rollback below. Fix that clock before
+	// RemoveDevice starts: an overwrite by RemoveDevice would use a later one.
 	env.Clock.Advance(time.Minute)
+	deletionClock := env.Clock.Now()
 	removed := startFixtureLockWorker(t, "RemoveDevice", func(ctx context.Context) error {
 		return removeDeviceWithContext(ctx, org, dev.ID)
 	})

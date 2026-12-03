@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/pressly/goose/v3"
 
 	"github.com/delinoio/mono/servers/internal/telemetry"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/config"
@@ -37,12 +38,22 @@ func TestDatabaseStartupCanceled(t *testing.T) {
 	startupErr := errors.New("database rejected the connection")
 	cleanupErr := errors.Join(sql.ErrTxDone, fmt.Errorf("unlock: %w", driver.ErrBadConn), sql.ErrConnDone)
 
+	rollbackErr := &goose.PartialError{Err: fmt.Errorf("commit: %w", errors.Join(sql.ErrTxDone, cleanupErr))}
+	rollbackWithIndependentErr := &goose.PartialError{Err: errors.Join(sql.ErrTxDone, startupErr)}
+	rollbackWithoutTxDone := &goose.PartialError{Err: errors.Join(driver.ErrBadConn, sql.ErrConnDone)}
+
 	for _, tc := range []struct {
 		name string
 		ctx  context.Context
 		err  error
 		want bool
 	}{
+		{"canceled migration rolled back by database/sql", ctx, rollbackErr, true},
+		{"canceled migration rollback with only a transaction error", ctx, &goose.PartialError{Err: sql.ErrTxDone}, true},
+		{"migration rollback with an independent error", ctx, rollbackWithIndependentErr, false},
+		{"migration cleanup errors without a transaction error", ctx, rollbackWithoutTxDone, false},
+		{"migration rollback without a stop", t.Context(), rollbackErr, false},
+		{"migration rollback after an independent deadline", ctx, &goose.PartialError{Err: errors.Join(sql.ErrTxDone, context.DeadlineExceeded)}, false},
 		{"canceled ping", ctx, pingErr, true},
 		{"canceled migration lock retry", ctx, lockErr, true},
 		{"canceled migration with cleanup errors", ctx, fmt.Errorf("migrate: %w", errors.Join(context.Canceled, cleanupErr)), true},
