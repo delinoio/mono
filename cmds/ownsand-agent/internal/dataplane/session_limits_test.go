@@ -274,6 +274,17 @@ func TestOfferSessionReservationDuringConstruction(t *testing.T) {
 					return nil, errors.New("test constructor failed")
 				}
 				pc, err := dp.createPeerConnection(stun)
+				if err == nil {
+					// Start gathering so that closing the canceled peer has
+					// transports to stop and takes long enough to observe.
+					if _, err := pc.CreateDataChannel(DataChannelLabel, nil); err != nil {
+						t.Errorf("create data channel: %v", err)
+					} else if offer, err := pc.CreateOffer(nil); err != nil {
+						t.Errorf("create offer: %v", err)
+					} else if err := pc.SetLocalDescription(offer); err != nil {
+						t.Errorf("set local description: %v", err)
+					}
+				}
 				constructed <- pc
 				return pc, err
 			}
@@ -314,9 +325,20 @@ func TestOfferSessionReservationDuringConstruction(t *testing.T) {
 				t.Errorf("constructor ran %d times while one slot was reserved, want 1", n)
 			}
 			releaseConstructor()
-			requireEndedAnswer(t, answers, tt.code)
+			var pc *webrtc.PeerConnection
 			if !failConstruction {
-				pc := <-constructed
+				select {
+				case pc = <-constructed:
+				case <-time.After(3 * time.Second):
+					t.Fatal("canceled construction did not return its peer connection")
+				}
+			}
+			if pc != nil && !shutdown {
+				requireSlotHeldUntilPeerClosed(t, dp, id, pc, answers, tt.code, nextChannel, sdp, w.sandbox)
+			} else {
+				requireEndedAnswer(t, answers, tt.code)
+			}
+			if !failConstruction {
 				if pc == nil || pc.ConnectionState() != webrtc.PeerConnectionStateClosed || pc.RemoteDescription() != nil {
 					t.Fatal("canceled construction must close the connection without using it")
 				}
@@ -341,5 +363,50 @@ func TestOfferSessionReservationDuringConstruction(t *testing.T) {
 				t.Fatalf("constructor ran %d times after a valid retry, want 2", n)
 			}
 		})
+	}
+}
+
+// requireSlotHeldUntilPeerClosed watches the canceled offer of the session ID
+// after its constructor returned pc, until the offer answers. The slot belongs
+// to the setup until the peer connection is closed, so a reservation that is
+// gone while pc is not Closed, or a competing offer that is admitted while pc
+// is still not Closed when the offer returns, means that the slot was released
+// too early. Probe offers name a missing sandbox, so an admitted probe ends with a
+// failed-precondition answer without constructing a peer connection.
+func requireSlotHeldUntilPeerClosed(t *testing.T, dp *DataPlane, id string, pc *webrtc.PeerConnection, answers <-chan *ownsandv1.SignalingAnswer, code ownsandv1.ErrorCode, ch *fakeChannel, sdp, sandbox string) {
+	t.Helper()
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case a := <-answers:
+			if a.GetError() == nil || a.GetSdp() != "" || a.GetError().GetCode() != code {
+				t.Fatalf("canceled offer answer %v, want an error answer with code %v and no SDP body", a, code)
+			}
+			return
+		case <-deadline:
+			t.Fatal("offer did not end before the gathering timeout")
+		default:
+		}
+		// Read the peer state under the lock that guards the reservation, so
+		// the two observations belong to the same moment.
+		dp.mu.Lock()
+		_, reserved := dp.pendingSessions[id]
+		closed := pc.ConnectionState() == webrtc.PeerConnectionStateClosed
+		dp.mu.Unlock()
+		if !reserved && !closed {
+			t.Fatal("slot was released while the canceled peer connection was still open")
+		}
+		probe := &ownsandv1.SignalingOffer{SessionId: newID(t), SandboxId: sandbox + "-missing", ExpiresIn: durationpb.New(time.Hour), Sdp: sdp}
+		a := dp.Offer(context.Background(), ch, probe)
+		if a.GetError().GetCode() == ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED {
+			requireSessionCapacityAnswer(t, a, probe.GetSessionId())
+			continue
+		}
+		// Closed is final, so an offer that was admitted legitimately sees it
+		// by the time Offer returns; an offer admitted early may still see the
+		// peer open.
+		if pc.ConnectionState() != webrtc.PeerConnectionStateClosed {
+			t.Fatalf("competing offer was admitted (%v) while the canceled peer connection was still open", a.GetError().GetCode())
+		}
 	}
 }
