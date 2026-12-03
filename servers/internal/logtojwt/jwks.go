@@ -25,7 +25,10 @@ const (
 	refreshKey      = "jwks"
 )
 
-var errUnknownKeyID = errors.New("unknown key id")
+var (
+	errUnknownKeyID = errors.New("unknown key id")
+	errJWKSTooLarge = errors.New("jwks response too large")
+)
 
 // key returns cached keys immediately. Callers with an uncached key can stop
 // waiting for the shared fetch when their own context ends.
@@ -155,5 +158,14 @@ func (v *Validator) fetch(ctx context.Context) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("jwks status %d", resp.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, maxJWKSBytes))
+	// Read one byte past the cap so an oversized body fails instead of being
+	// silently truncated into a document that can still parse.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxJWKSBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > maxJWKSBytes {
+		return nil, errJWKSTooLarge
+	}
+	return body, nil
 }

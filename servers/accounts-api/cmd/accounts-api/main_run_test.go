@@ -287,10 +287,15 @@ func TestMainExitDuringStartupMigration(t *testing.T) {
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
+			// Wait runs in one goroutine so the observation loop can notice a
+			// child that exits early. Its result is consumed exactly once.
+			waitResult := make(chan error, 1)
+			go func() { waitResult <- cmd.Wait() }()
+			waited := false
 			defer func() {
-				if cmd.ProcessState == nil {
+				if !waited {
 					_ = cmd.Process.Kill()
-					_ = cmd.Wait()
+					<-waitResult
 				}
 			}()
 
@@ -314,6 +319,12 @@ func TestMainExitDuringStartupMigration(t *testing.T) {
 						break
 					}
 					select {
+					case err := <-waitResult:
+						waited = true
+						// Wait returned, so the output copiers are done and the
+						// buffer is safe to read.
+						t.Fatalf("child exited before probing the migration lock (exit code %d, wait error: %v, output: %s)",
+							cmd.ProcessState.ExitCode(), err, output.String())
 					case <-ctx.Done():
 						t.Fatal("child did not probe the migration lock")
 					case <-ticker.C:
@@ -324,7 +335,8 @@ func TestMainExitDuringStartupMigration(t *testing.T) {
 				}
 				wantStatus = 0
 			}
-			err = cmd.Wait()
+			err = <-waitResult
+			waited = true
 			logs := output.String()
 			if status := cmd.ProcessState.ExitCode(); status != wantStatus {
 				t.Errorf("exit status = %d, want %d (wait error: %v, output: %s)", status, wantStatus, err, logs)
