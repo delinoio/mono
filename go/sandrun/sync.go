@@ -528,9 +528,8 @@ func (c *Client) cleanupSync(ctx context.Context, s *sandrunv1.DevSession, env m
 }
 
 func (c *Client) cleanupFailedSync(ctx context.Context, s *sandrunv1.DevSession, env map[string]string) {
-	if r, err := c.cleanupSync(ctx, s, env); err != nil || r.exitCode != 0 {
-		c.logger.DebugContext(ctx, "sandrun sync clean-up failed", "dev_session_id", s.GetDevSessionId(), "code", codeText(err))
-	}
+	r, err := c.cleanupSync(ctx, s, env)
+	c.logGuestCleanupFailure(ctx, "sandrun sync clean-up failed", s, r, err)
 }
 
 // syncLockAcquired requires an explicit exit code that proves ownership.

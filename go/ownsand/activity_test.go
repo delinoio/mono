@@ -164,7 +164,7 @@ func TestStallContextByteBeforeExpiryResetsIdle(t *testing.T) {
 		tick := c.timing.streamStall / 20 // mirrors stallContext's check period
 
 		start := time.Now()
-		actx, _, stop := c.stallContext(context.Background(), nil, 0)
+		actx, _, stop := c.stallContext(context.Background(), nil, time.Time{})
 		defer stop()
 		a, ok := actx.Value(activityKey{}).(*activity)
 		if !ok {

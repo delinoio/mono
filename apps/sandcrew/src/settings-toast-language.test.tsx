@@ -37,6 +37,7 @@ const auth: Auth = {
   userId: MOCK_USER,
   signIn: async () => {},
   signInFailed: false,
+  signOutFailed: false,
   signOut: async () => {},
   getAccessToken: async () => "token",
 };

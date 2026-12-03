@@ -77,7 +77,10 @@ import {
 import { TranscriptView } from "./pages/session-chat.tsx";
 import { UserSettingsPage } from "./pages/settings-user.tsx";
 import { RouterProvider } from "./router.tsx";
-import { writeSelectedOrganization } from "./storage.ts";
+import {
+  readSelectedOrganization,
+  writeSelectedOrganization,
+} from "./storage.ts";
 import { usePageVisible } from "./streams.ts";
 import { buildTranscript } from "./transcript.ts";
 import { bytesToBase64Url, type PushEnvironment } from "./web-push.ts";
@@ -97,6 +100,7 @@ function auth(signedIn = true): Auth {
     userId: signedIn ? MOCK_USER : undefined,
     signIn: async () => {},
     signInFailed: false,
+    signOutFailed: false,
     signOut: async () => {},
     getAccessToken: async () => "token",
   };
@@ -559,6 +563,117 @@ describe("organization loss on organization-scoped reads", () => {
     expect(screen.queryByText(lossNotice)).toBeNull();
     expect(window.location.pathname).toBe(`/orgs/${ACME}/settings`);
     expect(storedText()).toContain(ACME);
+  });
+});
+
+describe("organization route with a differently cased id", () => {
+  const lossNotice =
+    "You no longer have access to that organization. Select another one.";
+  const MEMBER_ORG = "0194ab00-0000-7000-8000-0000000000aa";
+  const upper = (id: string) => id.toUpperCase();
+  const mixed = (id: string) =>
+    id
+      .split("")
+      .map((c, i) => (i % 2 === 0 ? c.toUpperCase() : c))
+      .join("");
+
+  test.each([
+    ["uppercase", upper(ACME)],
+    ["mixed-case", mixed(ACME)],
+    ["lowercase", ACME],
+  ])("opens the session list for a %s id with the API id", async (_, id) => {
+    const { transport, calls } = recording(
+      createMockTransport({ agentStepMs: 5 }),
+    );
+    renderConsole(`/orgs/${id}/sessions`, { transport });
+    const nav = await screen.findByRole("navigation", {
+      name: "Organization",
+    });
+    expect(screen.queryByText(lossNotice)).toBeNull();
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "ListSessions" &&
+            (c.input as { organizationId: string }).organizationId === ACME,
+        ),
+      ).toBe(true),
+    );
+    for (const call of calls.filter((c) => c.method === "ListSessions")) {
+      expect((call.input as { organizationId: string }).organizationId).toBe(
+        ACME,
+      );
+    }
+    for (const link of within(nav).getAllByRole("link")) {
+      const href = link.getAttribute("href") ?? "";
+      if (href.startsWith("/")) expect(href).toContain(`/orgs/${ACME}/`);
+    }
+    expect(readSelectedOrganization()).toBe(ACME);
+    expect(
+      screen.getByRole("combobox", { name: "Organization" }).textContent,
+    ).toContain("Acme Robotics");
+  });
+
+  test("still enforces the member role for a mixed-case organization settings path", async () => {
+    const mock = createMockTransport({ agentStepMs: 5 });
+    const member = create(OrganizationSchema, {
+      organizationId: MEMBER_ORG,
+      name: "Synthetic Member Org",
+      callerRole: Role.MEMBER,
+    });
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        if (method.name === "ListOrganizations") {
+          return organizationsPage(method, [member], "");
+        }
+        return mock.unary(method, ...args);
+      },
+    };
+    renderConsole(`/orgs/${upper(MEMBER_ORG)}/settings/organization`, {
+      transport,
+    });
+    expect(
+      await screen.findByText(
+        "Only owners and admins of the organization change its SandCrew settings.",
+      ),
+    ).toBeTruthy();
+    expect(readSelectedOrganization()).toBe(MEMBER_ORG);
+  });
+
+  test("keeps an accessible saved selection when an unknown organization is opened", async () => {
+    writeSelectedOrganization(ACME);
+    renderConsole(
+      `/orgs/${upper(MOCK_IDS.northwind).replace(/.$/, "F")}/sessions`,
+    );
+    expect(await screen.findByText(lossNotice)).toBeTruthy();
+    expect(window.location.pathname).toBe("/");
+    expect(readSelectedOrganization()).toBe(ACME);
+  });
+
+  test("clears the saved selection when the selected organization is confirmed lost, in any case", async () => {
+    const missing = "0194c000-0000-7000-8000-0000000000ff";
+    writeSelectedOrganization(upper(missing));
+    renderConsole(`/orgs/${missing}/sessions`);
+    expect(await screen.findByText(lossNotice)).toBeTruthy();
+    expect(readSelectedOrganization()).toBeUndefined();
+  });
+
+  test("clears the saved selection on NotFound for the selected organization", async () => {
+    const mock = createMockTransport({ agentStepMs: 5 });
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        if (method.name === "ListSessions") {
+          throw new ConnectError("gone", Code.NotFound);
+        }
+        return mock.unary(method, ...args);
+      },
+    };
+    writeSelectedOrganization(ACME);
+    renderConsole(`/orgs/${upper(ACME)}/sessions`, { transport });
+    expect(await screen.findByText(lossNotice)).toBeTruthy();
+    expect(readSelectedOrganization()).toBeUndefined();
   });
 });
 
@@ -1971,6 +2086,54 @@ describe("chat view", () => {
     });
   });
 
+  test("disables the other options while one answer is pending and re-enables them after a failure", async () => {
+    const held = holdResponse();
+    const base = createMockTransport({ agentStepMs: 5 });
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "AnswerPermission") {
+          const first =
+            calls.filter((c) => c.method === "AnswerPermission").length === 1;
+          if (first) await held.promise;
+        }
+        return base.unary(method, ...rest);
+      },
+    });
+    renderConsole(chatPath, { transport });
+    const request = await screen.findByRole("article", {
+      name: "Permission request for go test ./...",
+    });
+    const answers = () =>
+      calls
+        .filter((c) => c.method === "AnswerPermission")
+        .map((c) => c.input as { clientMessageId: string; optionId: string });
+    const button = (name: string) =>
+      within(request).getByRole("button", { name });
+    await click(button("Allow once"));
+    await waitFor(() => expect(answers()).toHaveLength(1));
+    await waitFor(() =>
+      expect(button("Reject").hasAttribute("disabled")).toBe(true),
+    );
+    expect(button("Always allow").hasAttribute("disabled")).toBe(true);
+    await click(button("Reject"));
+    await click(button("Always allow"));
+    expect(answers()).toHaveLength(1);
+
+    await act(async () => {
+      held.reject(new ConnectError("answer reply was lost", Code.Unavailable));
+    });
+    await waitFor(() =>
+      expect(button("Reject").hasAttribute("disabled")).toBe(false),
+    );
+    expect(button("Always allow").hasAttribute("disabled")).toBe(false);
+
+    await click(button("Allow once"));
+    expect(await screen.findByText("The command finished.")).toBeTruthy();
+    expect(answers()).toHaveLength(2);
+    expect(answers()[1].clientMessageId).toBe(answers()[0].clientMessageId);
+  });
+
   test("offers sign-in when a permission answer is unauthenticated", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     const transport: Transport = {
@@ -2985,6 +3148,104 @@ describe("chat view", () => {
     );
     const list = await screen.findByRole("list", { name: "Sessions" });
     expect(within(list).queryByText("Fix the flaky upload test")).toBeNull();
+  });
+
+  describe("a delete whose reply is held after the session is gone", () => {
+    // The mock removes the session, then holds the reply. A metadata read in
+    // between reports not_found and unmounts the chat view.
+    async function startHeldDelete() {
+      const base = createMockTransport({ agentStepMs: 5 });
+      let release: () => void = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let removed: () => void = () => {};
+      const removedOnServer = new Promise<void>((resolve) => {
+        removed = resolve;
+      });
+      const { transport, calls } = recording({
+        ...base,
+        async unary(method, ...rest) {
+          if (method.name !== "DeleteSession") {
+            return base.unary(method, ...rest);
+          }
+          const response = await base.unary(method, ...rest);
+          removed();
+          await held;
+          return response;
+        },
+      });
+      const queryClient = testQueryClient();
+      renderConsole(chatPath, { queryClient, transport });
+      const sessionKey = createConnectQueryKey({
+        schema: SessionService.method.getSession,
+        input: { organizationId: ACME, sessionId: MOCK_IDS.activeSession },
+        transport,
+        cardinality: "finite",
+      });
+      await click(
+        await screen.findByRole("button", { name: "Delete session" }),
+      );
+      const dialog = await screen.findByRole("alertdialog");
+      await click(
+        within(dialog).getByRole("button", { name: "Delete session" }),
+      );
+      await removedOnServer;
+      return { calls, queryClient, sessionKey, release };
+    }
+
+    async function failMetadataRead(
+      queryClient: QueryClient,
+      sessionKey: ReturnType<typeof createConnectQueryKey>,
+    ) {
+      await act(async () => {
+        await queryClient.invalidateQueries({ queryKey: sessionKey });
+      });
+      expect(
+        await screen.findByText(
+          "It was not found, or you no longer have access to it. (not_found)",
+        ),
+      ).toBeTruthy();
+    }
+
+    test("opens the session list after the chat view unmounted", async () => {
+      const { calls, queryClient, sessionKey, release } =
+        await startHeldDelete();
+      await failMetadataRead(queryClient, sessionKey);
+      expect(window.location.pathname).toBe(chatPath);
+      await act(async () => release());
+      await waitFor(() =>
+        expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions`),
+      );
+      expect(calls.filter((c) => c.method === "DeleteSession")).toHaveLength(1);
+    });
+
+    test("keeps the route when the confirmation was dismissed", async () => {
+      const { queryClient, sessionKey, release } = await startHeldDelete();
+      const dialog = screen.getByRole("alertdialog");
+      await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      await act(async () => release());
+      await settle();
+      await failMetadataRead(queryClient, sessionKey);
+      await settle();
+      expect(window.location.pathname).toBe(chatPath);
+    });
+
+    test("keeps the other route when the user left and came back", async () => {
+      const { queryClient, sessionKey, release } = await startHeldDelete();
+      await failMetadataRead(queryClient, sessionKey);
+      await click(screen.getByRole("link", { name: "Settings" }));
+      expect(window.location.pathname).toBe(`/orgs/${ACME}/settings`);
+      await act(async () => {
+        window.history.back();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(window.location.pathname).toBe(chatPath);
+      await act(async () => release());
+      await settle();
+      expect(window.location.pathname).toBe(chatPath);
+    });
   });
 
   test("shows a not-found notice for a deleted session", async () => {

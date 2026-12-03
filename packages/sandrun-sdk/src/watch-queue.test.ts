@@ -467,6 +467,35 @@ describe("watchQueue", () => {
     },
   );
 
+  test("keeps the original organization across reconnects after the options change", async () => {
+    const clock = new RecordingClock();
+    const organizations: string[] = [];
+    const caller: WatchQueueCaller = {
+      watchQueue(request) {
+        organizations.push(request.organizationId ?? "");
+        const stream = organizations.length;
+        return (async function* () {
+          if (stream <= 2) {
+            yield firstSnapshot;
+          }
+        })();
+      },
+    };
+    const abort = new AbortController();
+    const options = { organizationId: ORG, signal: abort.signal, clock };
+    const events = watchQueue(caller, options);
+    expect(summarize((await events.next()).value!)).toBe("snapshot complete");
+    options.organizationId = "0193a000-0000-7000-8000-000000000002";
+    expect(summarize((await events.next()).value!)).toMatch(/^gap/);
+    expect(summarize((await events.next()).value!)).toBe("snapshot complete");
+    expect(summarize((await events.next()).value!)).toMatch(/^gap/);
+    // The third stream ends without a snapshot, which yields one more gap.
+    expect(summarize((await events.next()).value!)).toMatch(/^gap/);
+    abort.abort();
+    expect(await events.next()).toEqual({ done: true, value: undefined });
+    expect(organizations).toEqual([ORG, ORG, ORG]);
+  });
+
   test("ends after a successful consumer return", async () => {
     const clock = new RecordingClock();
     const { caller, counts } = recordingCaller(

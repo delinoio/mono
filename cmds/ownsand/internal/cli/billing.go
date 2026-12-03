@@ -173,7 +173,12 @@ func (a *app) printBillingText(w *stickyWriter, org string, billing *ownsandv1.O
 	for _, m := range usage.GetMeterUsages() {
 		rows = append(rows, []string{meterLabel(m.GetMeter()), meterQuantity(m.GetMeter(), m.GetQuantity()), formatUsageCost(m.GetAmountUsdMicros())})
 	}
-	_ = a.printTable(w, headers, rows) // w keeps the error
+	if err := a.printTable(w, headers, rows); err != nil {
+		// A short write with a nil error never reaches w, so record it here
+		// and skip the notes that follow the table.
+		w.fail(err)
+		return
+	}
 	fmt.Fprintln(w, "Usage of the last 5 to 10 minutes may not be included yet.")
 }
 

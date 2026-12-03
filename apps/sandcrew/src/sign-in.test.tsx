@@ -38,9 +38,13 @@ let failCallback: boolean;
 let failStart: boolean;
 let callbackCalls: number;
 let signInCalls: number;
+let authenticated: boolean;
+let signOutAttempts: string[];
+let failSignOut: boolean;
+let holdSignOut: Promise<void> | undefined;
 
 class FakeLogtoClient {
-  isAuthenticated = async () => false;
+  isAuthenticated = async () => authenticated;
   getIdTokenClaims = async () => ({ sub: MOCK_USER });
   getAccessToken = async () => "fixture";
   getRefreshToken = async () => undefined;
@@ -48,7 +52,14 @@ class FakeLogtoClient {
   getOrganizationToken = async () => undefined;
   getOrganizationTokenClaims = async () => undefined;
   getIdToken = async () => undefined;
-  signOut = async () => {};
+  // Like the SDK: the local session is gone before the end-session redirect,
+  // and a discovery failure rejects after that.
+  signOut = async (postLogoutRedirectUri?: string) => {
+    signOutAttempts.push(postLogoutRedirectUri ?? "");
+    authenticated = false;
+    await holdSignOut;
+    if (failSignOut) throw new Error("Discovery request failed");
+  };
   fetchUserInfo = async () => undefined;
   clearAccessToken = async () => {};
   clearAllTokens = async () => {};
@@ -139,6 +150,10 @@ beforeEach(() => {
   failStart = false;
   callbackCalls = 0;
   signInCalls = 0;
+  authenticated = false;
+  signOutAttempts = [];
+  failSignOut = false;
+  holdSignOut = undefined;
 });
 
 afterEach(() => {
@@ -294,3 +309,81 @@ test.each(["unreadable", "failed"])(
     expect(callbackCalls).toBe(scenario === "failed" ? 1 : 0);
   },
 );
+
+const SHARED_SIGN_OUT_FAILED =
+  "Shared sign-out did not start. Your Delino session may still be active.";
+
+async function openSignedIn() {
+  authenticated = true;
+  open("/");
+  return screen.findByRole("button", { name: "Sign out" });
+}
+
+test("keeps the sign-out failure and a retry after the local session cleared", async () => {
+  failSignOut = true;
+  const logged = captureSdkError();
+  fireEvent.click(await openSignedIn());
+
+  // The SDK cleared the local session, so the signed-out page shows the notice.
+  const notice = await screen.findByText(SHARED_SIGN_OUT_FAILED);
+  expect(notice.closest("[role=alert]")).toBeTruthy();
+  expect(logged).toHaveBeenCalledWith(
+    expect.objectContaining({ message: "Discovery request failed" }),
+  );
+  expect(
+    screen.getByRole("button", { name: "Sign in with Delino" }),
+  ).toBeTruthy();
+  expect(signOutAttempts).toEqual([window.location.origin]);
+
+  // A retry that fails again keeps the notice.
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Retry sign-out" }));
+  });
+  await screen.findByText(SHARED_SIGN_OUT_FAILED);
+  expect(signOutAttempts).toEqual([
+    window.location.origin,
+    window.location.origin,
+  ]);
+
+  // A retry that succeeds removes the notice.
+  failSignOut = false;
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Retry sign-out" }));
+  });
+  await waitFor(() =>
+    expect(screen.queryByText(SHARED_SIGN_OUT_FAILED)).toBeNull(),
+  );
+  expect(signOutAttempts).toHaveLength(3);
+  expect(screen.queryByRole("button", { name: "Retry sign-out" })).toBeNull();
+});
+
+test("shows no notice after a successful sign-out", async () => {
+  fireEvent.click(await openSignedIn());
+
+  // The SDK navigates to the end-session endpoint after a successful call,
+  // so the success path keeps the redirect and shows no notice.
+  await waitFor(() =>
+    expect(signOutAttempts).toEqual([window.location.origin]),
+  );
+  await act(async () => {});
+  expect(screen.queryByText(SHARED_SIGN_OUT_FAILED)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry sign-out" })).toBeNull();
+});
+
+test("does not run two sign-outs at once", async () => {
+  let release: () => void = () => {};
+  holdSignOut = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const button = await openSignedIn();
+  await act(async () => {
+    fireEvent.click(button);
+    fireEvent.click(button);
+  });
+  expect(signOutAttempts).toHaveLength(1);
+  await act(async () => {
+    release();
+  });
+  expect(signOutAttempts).toHaveLength(1);
+  expect(screen.queryByText(SHARED_SIGN_OUT_FAILED)).toBeNull();
+});
