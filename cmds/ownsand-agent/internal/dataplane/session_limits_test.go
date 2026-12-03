@@ -337,13 +337,55 @@ func TestSessionStreamLimitKeepsIdleRule(t *testing.T) {
 	c.waitClosed()
 }
 
-func requireSessionCapacityAnswer(t *testing.T, a *ownsandv1.SignalingAnswer, id string) {
-	t.Helper()
+// sessionCapacityAnswerError reports why a is not the session-capacity answer
+// for session id: an error answer without an SDP body, with the
+// resource_exhausted code and the exact session-capacity message.
+func sessionCapacityAnswerError(a *ownsandv1.SignalingAnswer, id string) error {
 	if a.GetSessionId() != id || a.GetSdp() != "" {
-		t.Fatalf("answer %v, want an error answer for session %s without an SDP body", a, id)
+		return fmt.Errorf("answer %v, want an error answer for session %s without an SDP body", a, id)
 	}
 	if got := a.GetError().GetCode(); got != ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED {
-		t.Fatalf("answer error code %v, want resource_exhausted", got)
+		return fmt.Errorf("answer error code %v, want resource_exhausted", got)
+	}
+	if got := a.GetError().GetMessage(); got != "agent peer-to-peer session capacity reached" {
+		return fmt.Errorf("answer message %q, want the session capacity message", got)
+	}
+	return nil
+}
+
+func requireSessionCapacityAnswer(t *testing.T, a *ownsandv1.SignalingAnswer, id string) {
+	t.Helper()
+	if err := sessionCapacityAnswerError(a, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The session-capacity check must reject an answer whose message is empty or
+// is another capacity message, so a missing message assertion cannot pass.
+func TestSessionCapacityAnswerChecksMessage(t *testing.T) {
+	t.Parallel()
+	const id = "session-1"
+	answer := func(message string) *ownsandv1.SignalingAnswer {
+		return answerError(id, ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, message)
+	}
+	for _, tt := range []struct {
+		name    string
+		answer  *ownsandv1.SignalingAnswer
+		wantErr bool
+	}{
+		{"exact session capacity message", answer("agent peer-to-peer session capacity reached"), false},
+		{"empty message", answer(""), true},
+		{"stream capacity message", answer("agent peer-to-peer stream capacity reached"), true},
+		{"other session", answerError("session-2", ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "agent peer-to-peer session capacity reached"), true},
+		{"other code", answerError(id, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "agent peer-to-peer session capacity reached"), true},
+		{"SDP body", &ownsandv1.SignalingAnswer{SessionId: id, Sdp: "v=0"}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if err := sessionCapacityAnswerError(tt.answer, id); (err != nil) != tt.wantErr {
+				t.Fatalf("error %v, want error %v", err, tt.wantErr)
+			}
+		})
 	}
 }
 
