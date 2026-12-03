@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
 )
 
 // This file holds the attach and detach logic of the Windows installation ISO
@@ -257,7 +259,11 @@ func checkWindowsISOFile(path string) error {
 
 // protectWindowsStagingInputs refuses a build whose --iso or --guest-binary
 // path uses the staging directory build, because the build clears staging
-// before it reads either input. iso is the absolute ISO path.
-func protectWindowsStagingInputs(build, iso, guestBinary string) error {
-	return protectStagingInputs(build, stagingInput{flag: "--iso", path: iso}, stagingInput{flag: "--guest-binary", path: guestBinary})
+// before it reads either input. Publication also replaces the installed image
+// directory dir and removes its backup, so an --iso inside either one would be
+// deleted by a successful build and is refused too. iso is the absolute ISO
+// path.
+func protectWindowsStagingInputs(dir, build, iso, guestBinary string) error {
+	replaced := []string{dir, images.OldDir(dir)}
+	return protectStagingInputs(build, stagingInput{flag: "--iso", path: iso, replaced: replaced}, stagingInput{flag: "--guest-binary", path: guestBinary})
 }

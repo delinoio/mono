@@ -84,7 +84,7 @@ func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 		return fmt.Errorf("imagebuild: --disk-gib must be at least %d for a Windows image", minimumWindowsDiskGiB)
 	}
 	build := images.BuildDir(dir)
-	if err := protectWindowsStagingInputs(build, iso, opts.GuestBinary); err != nil {
+	if err := protectWindowsStagingInputs(dir, build, iso, opts.GuestBinary); err != nil {
 		return err
 	}
 	if err := os.RemoveAll(build); err != nil {
