@@ -246,6 +246,22 @@ test(
   },
 );
 
+test("passes leading help and version flags directly to the stock CLI", (t) => {
+  for (const [platform, format] of [
+    ["linux", "deb"],
+    ["darwin", "app"],
+  ]) {
+    const { run, staging } = fixture(t, platform);
+    for (const command of ["build", "bundle"]) {
+      for (const flag of ["--help", "-h", "--version", "-V", "-vh"]) {
+        const args = [flag, command, "--config", embedCef, "--bundles", format];
+        assert.deepEqual(run(...args), { cli: "stock", args });
+        assert.deepEqual(readdirSync(staging), []);
+      }
+    }
+  }
+});
+
 test("passes subcommand version queries directly to the stock CLI", (t) => {
   for (const [platform, format] of [
     ["linux", "deb"],
