@@ -101,6 +101,12 @@ type Agent struct {
 	// statusWriteHook, when set by a test, runs inside writeStatus after
 	// statusMu is taken and before the file is written.
 	statusWriteHook func()
+	// statusDrainHook, when set by a test, runs in stopStatusWriter before
+	// it takes statusMu, so a test knows that the removal reached the drain.
+	statusDrainHook func()
+	// installerDrainHook, when set by a test, runs in removeDevice right
+	// before it waits for an admitted installation to finish.
+	installerDrainHook func()
 	// exports tracks the snapshot exports that the device removal drains
 	// before the local wipe.
 	exports exportTracker

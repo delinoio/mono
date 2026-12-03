@@ -342,15 +342,40 @@ func TestRemovalFencesInFlightStatusWrite(t *testing.T) {
 			waitClosed(t, written, "the status write to finish")
 		})
 	}
-	t.Cleanup(finishWriter)
+	// The drain hook proves that the removal reached stopStatusWriter while
+	// the writer still holds statusMu, so the wait below is not a guess about
+	// goroutine scheduling.
+	drainEntered := make(chan struct{})
+	a.statusDrainHook = func() { close(drainEntered) }
+	removalStarted := make(chan struct{})
+	removed := make(chan error, 1)
+	removalDone := make(chan struct{})
+	// The cleanup releases the writer first and then joins the removal
+	// goroutine, so no goroutine outlives the test on any exit path.
+	t.Cleanup(func() {
+		finishWriter()
+		select {
+		case <-removalStarted:
+			select {
+			case <-removalDone:
+			case <-time.After(20 * time.Second):
+				t.Error("removal goroutine did not finish")
+			}
+		default:
+		}
+	})
 	go func() {
 		defer close(written)
 		a.writeStatus(t.Context())
 	}()
 	waitClosed(t, entered, "the status write to enter the hook")
 
-	removed := make(chan error, 1)
-	go func() { removed <- a.removeDevice(context.Background()) }()
+	go func() {
+		defer close(removalDone)
+		close(removalStarted)
+		removed <- a.removeDevice(context.Background())
+	}()
+	waitClosed(t, drainEntered, "the removal to reach the status drain")
 	select {
 	case err := <-removed:
 		t.Fatalf("removal finished while a status write was in flight: %v", err)
