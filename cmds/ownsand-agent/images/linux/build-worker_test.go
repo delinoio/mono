@@ -261,14 +261,19 @@ func waitForPIDFile(t *testing.T, path string) int {
 
 func requireProcessGone(t *testing.T, name string, pid int) {
 	t.Helper()
+	// os.FindProcess and Process.Signal keep this file buildable on Windows,
+	// where syscall.Kill does not exist; the tests that call it skip there.
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		return
+	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		err := syscall.Kill(pid, 0)
-		if errors.Is(err, syscall.ESRCH) {
+		if err := proc.Signal(syscall.Signal(0)); errors.Is(err, os.ErrProcessDone) {
 			return
 		}
 		if time.Now().After(deadline) {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
+			_ = proc.Kill()
 			t.Fatalf("%s process %d is still running", name, pid)
 		}
 		time.Sleep(20 * time.Millisecond)
