@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"strings"
 	"sync/atomic"
@@ -137,20 +139,67 @@ func TestOrganizationDeletionSerializesWithoutOwnSandLink(t *testing.T) {
 }
 
 func TestOrganizationDeletionSessionLimit(t *testing.T) {
-	const applicationName = "organization-deletion-test"
-	var dials atomic.Int32
+	// unroutableHost is a TEST-NET-1 address (RFC 5737). The fallback case
+	// resolves the database host to this address first. The counting dialer
+	// refuses it without opening a socket.
+	const unroutableHost = "192.0.2.1"
+	for _, tc := range []struct {
+		name string
+		// urlApplicationName simulates a test database URL that already carries
+		// an application_name, which every non-session connection inherits.
+		urlApplicationName string
+		// fallbackAddress makes the first resolved address of each dedicated
+		// session fail so that pgx dials a second address.
+		fallbackAddress bool
+	}{
+		{name: "plain URL"},
+		{name: "URL with the legacy fixture name", urlApplicationName: "organization-deletion-test"},
+		{name: "dialer falls back to a second address", fallbackAddress: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testOrganizationDeletionSessionLimit(t, tc.urlApplicationName, tc.fallbackAddress, unroutableHost)
+		})
+	}
+}
+
+func testOrganizationDeletionSessionLimit(t *testing.T, urlApplicationName string, fallbackAddress bool, unroutableHost string) {
+	// Only ConnectSession sessions carry this per-test marker. Pooled
+	// connections, including the observer's, keep the URL's name.
+	marker := fmt.Sprintf("sandrun-deletion-session-%016x", rand.Uint64())
+	// dialAttempts counts every transport dial of a ConnectSession session,
+	// including failed attempts at a first address. A session can use several.
+	var dialAttempts atomic.Int32
 	held := holdOrganizationDeletionSessions(t, func(o *app.Options) {
 		cfg := o.DB.Pool.Config()
 		dial := cfg.ConnConfig.DialFunc
+		lookup := cfg.ConnConfig.LookupFunc
+		host := cfg.ConnConfig.Host
+		if fallbackAddress && strings.HasPrefix(host, "/") {
+			t.Skip("the test database listens on a Unix socket, so there is no second address to fall back to")
+		}
 		cfg.BeforeConnect = func(_ context.Context, conn *pgx.ConnConfig) error {
-			// ConnectSession bypasses BeforeConnect. Measure only its sessions.
+			// ConnectSession bypasses BeforeConnect. Restore the plain dialer,
+			// resolver and URL application name for pooled connections.
 			conn.DialFunc = dial
-			delete(conn.RuntimeParams, "application_name")
+			conn.LookupFunc = lookup
+			if urlApplicationName == "" {
+				delete(conn.RuntimeParams, "application_name")
+			} else {
+				conn.RuntimeParams["application_name"] = urlApplicationName
+			}
 			return nil
 		}
-		cfg.ConnConfig.RuntimeParams["application_name"] = applicationName
+		cfg.ConnConfig.RuntimeParams["application_name"] = marker
+		if fallbackAddress {
+			cfg.ConnConfig.LookupFunc = func(context.Context, string) ([]string, error) {
+				return []string{unroutableHost, host}, nil
+			}
+		}
 		cfg.ConnConfig.DialFunc = func(ctx context.Context, network, address string) (net.Conn, error) {
-			dials.Add(1)
+			dialAttempts.Add(1)
+			if fallbackAddress && strings.HasPrefix(address, unroutableHost+":") {
+				return nil, errors.New("fixture: first address is unreachable")
+			}
 			return dial(ctx, network, address)
 		}
 		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
@@ -164,14 +213,25 @@ func TestOrganizationDeletionSessionLimit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	org := held.nextOrg
-	var sessions int
-	if err := held.env.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
-		WHERE datname = current_database() AND application_name = $1`, applicationName).Scan(&sessions); err != nil {
-		t.Fatal(err)
+	// The observer connection is excluded explicitly, so a URL name that
+	// equals the marker could not inflate the count.
+	countSessions := func() int {
+		t.Helper()
+		var sessions int
+		if err := held.env.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND application_name = $1
+			AND pid <> pg_backend_pid()`, marker).Scan(&sessions); err != nil {
+			t.Fatal(err)
+		}
+		return sessions
 	}
-	if sessions != 4 {
+	if sessions := countSessions(); sessions != 4 {
 		t.Fatalf("dedicated PostgreSQL sessions = %d, want 4", sessions)
 	}
+	if fallbackAddress && dialAttempts.Load() < 8 {
+		t.Fatalf("dial attempts = %d, want at least 8 (a failed first address and a second address per session)", dialAttempts.Load())
+	}
+	dialsBefore := dialAttempts.Load()
 
 	// Use a different spelling to check that the warning uses the canonical ID.
 	err := held.deleteOrg(org.Owner, strings.ToUpper(org.ID))
@@ -180,8 +240,11 @@ func TestOrganizationDeletionSessionLimit(t *testing.T) {
 	if !errors.As(err, &rpcErr) || rpcErr.Message() != "too many organization deletions are in progress; retry later" {
 		t.Fatalf("unexpected error at capacity: %v", err)
 	}
-	if n := dials.Load(); n != 4 {
-		t.Fatalf("dedicated session dials = %d, want 4", n)
+	if n := dialAttempts.Load(); n != dialsBefore {
+		t.Fatalf("dedicated session dial attempts after the rejected call = %d, want %d", n, dialsBefore)
+	}
+	if sessions := countSessions(); sessions != 4 {
+		t.Fatalf("dedicated PostgreSQL sessions after the rejected call = %d, want 4", sessions)
 	}
 	if n := held.preparations.Load(); n != 4 {
 		t.Fatalf("preparation calls = %d, want 4", n)
