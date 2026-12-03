@@ -2352,6 +2352,60 @@ func TestWithRunningRejectsRestartPendingCleanup(t *testing.T) {
 	}
 }
 
+// TestTouchFileAfterIdleDeadline checks that a file operation that arrives
+// after the idle deadline elapsed does not renew it, while one before the
+// deadline does, and that a running exec or Touch (exec start/end) still renews.
+func TestTouchFileAfterIdleDeadline(t *testing.T) {
+	ctx := context.Background()
+	t.Run("late file operation does not renew", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.create(time.Hour, 4*time.Hour).GetSandboxId()
+		e.clk.Advance(time.Hour + time.Second)
+		e.m.TouchFile(id)
+		e.m.Tick(ctx, false)
+		e.m.bg.Wait()
+		if state, _ := e.m.State(id); state != ownsandv1.SandboxState_SANDBOX_STATE_DELETED ||
+			endReason(e.m, id) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
+			t.Errorf("state = %v, reason = %v, want DELETED/IDLE_TTL_EXPIRED", state, endReason(e.m, id))
+		}
+	})
+	t.Run("file operation before the deadline renews", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.create(time.Hour, 4*time.Hour).GetSandboxId()
+		e.clk.Advance(59 * time.Minute)
+		e.m.TouchFile(id)
+		e.clk.Advance(2 * time.Minute)
+		e.m.Tick(ctx, false)
+		e.m.bg.Wait()
+		if state, _ := e.m.State(id); state != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+			t.Errorf("state = %v, want RUNNING", state)
+		}
+	})
+	t.Run("running exec keeps the sandbox active", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.create(time.Hour, 4*time.Hour).GetSandboxId()
+		e.ex.running[id] = true
+		e.clk.Advance(time.Hour + time.Second)
+		e.m.TouchFile(id)
+		e.m.Tick(ctx, false)
+		e.m.bg.Wait()
+		if state, _ := e.m.State(id); state != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+			t.Errorf("state = %v, want RUNNING", state)
+		}
+	})
+	t.Run("Touch still renews an elapsed deadline", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.create(time.Hour, 4*time.Hour).GetSandboxId()
+		e.clk.Advance(time.Hour + time.Second)
+		e.m.Touch(id)
+		e.m.Tick(ctx, false)
+		e.m.bg.Wait()
+		if state, _ := e.m.State(id); state != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+			t.Errorf("state = %v, want RUNNING", state)
+		}
+	})
+}
+
 func TestSurvivingVMIsStoppedAtStart(t *testing.T) {
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
