@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestParse(t *testing.T) {
@@ -221,16 +222,79 @@ func serveOnce(l net.Listener) {
 	}
 }
 
-func requireAnswers(t *testing.T, path string) {
-	t.Helper()
-	c, err := net.Dial("unix", path)
+// fixtureIOTimeout bounds every dial and read the fixtures make, so a
+// listener that accepts and never answers fails the test with a diagnostic
+// instead of hanging until the package timeout.
+const fixtureIOTimeout = 5 * time.Second
+
+// answerFromListener dials the unix socket at path and reads the one-byte
+// answer, bounding both the dial and the read by timeout. It closes the
+// connection before it returns and reports failures as errors so that its own
+// failing path can be tested.
+func answerFromListener(path string, timeout time.Duration) error {
+	c, err := net.DialTimeout("unix", path, timeout)
 	if err != nil {
-		t.Fatalf("dial the live listener: %v", err)
+		return fmt.Errorf("dial the live listener: %w", err)
 	}
 	defer c.Close()
+	if err := c.SetReadDeadline(time.Now().Add(timeout)); err != nil {
+		return fmt.Errorf("set the read deadline: %w", err)
+	}
 	buf := make([]byte, 1)
 	if _, err := c.Read(buf); err != nil || buf[0] != 'x' {
-		t.Fatalf("live listener answer %q %v", buf, err)
+		return fmt.Errorf("live listener answer %q %w", buf, err)
+	}
+	return nil
+}
+
+func requireAnswers(t *testing.T, path string) {
+	t.Helper()
+	if err := answerFromListener(path, fixtureIOTimeout); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAnswerFromListenerTimesOutOnStalledListener(t *testing.T) {
+	t.Parallel()
+	dir, err := os.MkdirTemp("", "gl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	path := dir + "/s.sock"
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	// The listener accepts, never replies and reports when the client closes.
+	closed := make(chan struct{})
+	go func() {
+		c, err := l.Accept()
+		if err != nil {
+			close(closed)
+			return
+		}
+		defer c.Close()
+		// Read returns only when the client closes (EOF) or fails.
+		c.Read(make([]byte, 1))
+		close(closed)
+	}()
+	start := time.Now()
+	err = answerFromListener(path, 100*time.Millisecond)
+	if err == nil {
+		t.Fatal("a stalled listener must fail the answer check")
+	}
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("want a deadline error, got %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("stalled listener took %v, want a bounded wait", elapsed)
+	}
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the client connection was not closed after the timeout")
 	}
 }
 
