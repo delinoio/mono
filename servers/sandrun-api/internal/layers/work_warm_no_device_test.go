@@ -194,6 +194,75 @@ func TestNoDeviceRejectionForQueuedDemand(t *testing.T) {
 	}
 }
 
+// TestWarmCreateRejectionStreakResets covers the streak of consecutive
+// qualifying CreateSandbox rejections: a definitive no-capacity reply ends
+// the streak, while three rejections in a row still stop warm fill.
+func TestWarmCreateRejectionStreakResets(t *testing.T) {
+	t.Parallel()
+	rejection := func() error {
+		return connect.NewWireError(connect.CodeInvalidArgument, errors.New("fixture rejects the profile"))
+	}
+	noCapacity := func() error {
+		return connect.NewWireError(connect.CodeUnavailable, errors.New("fixture has no capacity"))
+	}
+	for _, tc := range []struct {
+		name         string
+		replies      []func() error
+		wantWarm     bool
+		wantRejected int
+	}{
+		{"alternating_never_stops", []func() error{rejection, noCapacity, rejection, noCapacity, rejection, noCapacity, rejection, nil}, true, 0},
+		{"three_in_a_row_stops", []func() error{rejection, rejection, rejection, nil}, false, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorkWorld(t, devsession.Timing{})
+			var calls atomic.Int32
+			w.fake.SetCreateHook(func(context.Context) error {
+				n := int(calls.Add(1))
+				if n > len(tc.replies) || tc.replies[n-1] == nil {
+					return nil
+				}
+				return tc.replies[n-1]()
+			})
+			profileID := w.createProfile(t, devProfileProto("warm", 1, 0))
+			attempts := len(tc.replies)
+			if !tc.wantWarm {
+				attempts = 3
+			}
+			for n := 1; n <= attempts; n++ {
+				eventually(t, "the create call runs", func() bool { return int(calls.Load()) == n })
+				if tc.replies[n-1] == nil {
+					break
+				}
+				eventually(t, "the runner settles", func() bool {
+					return profileRunnerCount(t, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_CREATING) == 0
+				})
+				// Move past any cooldown (the cap is ten minutes).
+				w.env.Clock.Advance(11 * time.Minute)
+				w.l.Engine.Kick(w.org.ID)
+			}
+			if tc.wantWarm {
+				eventually(t, "warm fill continues to a warm runner", func() bool {
+					return profileRunnerCount(t, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_WARM) == 1
+				})
+			} else {
+				stays(t, "warm fill stops after three rejections", func() bool {
+					return calls.Load() == 3 && profileRunnerCount(t, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_WARM) == 0
+				})
+			}
+			var rejections int
+			if err := w.env.DB.Pool.QueryRow(t.Context(),
+				"SELECT warm_create_rejections FROM runner_profiles WHERE runner_profile_id = $1", profileID).Scan(&rejections); err != nil {
+				t.Fatal(err)
+			}
+			if rejections != tc.wantRejected {
+				t.Fatalf("warm_create_rejections = %d, want %d", rejections, tc.wantRejected)
+			}
+		})
+	}
+}
+
 func assertWarmNoDeviceRetry(t *testing.T, w *workWorld, profileID string, wantFailures int, wantRetryAt *time.Time) {
 	t.Helper()
 	var failures, rejections int

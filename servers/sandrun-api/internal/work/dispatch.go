@@ -894,10 +894,11 @@ func rejected(err error, code connect.Code) bool {
 func (e *Engine) dropRunner(ctx context.Context, r *Runner, noDevice bool) {
 	var ended *Request
 	err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
-		if noDevice {
-			if err := lockWarmOutcomeProfile(ctx, tx, r); err != nil {
-				return err
-			}
+		// Take the profile lock before the runner lock, as profile deletion
+		// does, for both outcomes: a no-capacity reply also updates the
+		// profile's warm retry state.
+		if err := lockWarmOutcomeProfile(ctx, tx, r); err != nil {
+			return err
 		}
 		if noDevice && r.RequestID == "" && r.sponsorRequestID != "" {
 			// Profile deletion locks queued requests before runners. Hold the
@@ -918,8 +919,12 @@ func (e *Engine) dropRunner(ctx context.Context, r *Runner, noDevice bool) {
 			return err
 		}
 		if !noDevice {
-			_, err := tx.Exec(ctx, "DELETE FROM runners WHERE runner_id = $1", r.ID)
-			return err
+			if _, err := tx.Exec(ctx, "DELETE FROM runners WHERE runner_id = $1", r.ID); err != nil {
+				return err
+			}
+			// A definitive no-capacity reply breaks a streak of qualifying
+			// rejections; the cooldown schedule is unchanged.
+			return clearWarmRejections(ctx, tx, cur)
 		}
 		if _, err := e.setRunnerTx(ctx, tx, r.ID, []sandrunv1.RunnerState{runCreating}, runFailed, "end_reason = $4",
 			int16(sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED)); err != nil {
