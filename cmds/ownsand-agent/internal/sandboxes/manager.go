@@ -91,6 +91,10 @@ type sandbox struct {
 	vm           vmruntime.VM
 	guest        *guestclient.Client
 	createCancel context.CancelFunc
+	// captureCancel cancels the snapshot capture in progress. It is set
+	// under Manager.mu while the capture holds cmdMu, and cleared when the
+	// capture ends. Tick calls it when the maximum TTL expires.
+	captureCancel context.CancelFunc
 	// ending is true while the agent itself stops the VM.
 	ending bool
 	// createExpiryClaimed records that Tick owns the expiry of a create.
@@ -1677,6 +1681,12 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 				sb.createExpiryClaimed = sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_CREATING
 				if sb.createCancel != nil {
 					sb.createCancel()
+				}
+				// The maximum TTL is a hard limit: an unpublished capture
+				// must not delay the end or publish after the deadline. An
+				// idle-TTL expiry leaves the capture running.
+				if reason == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED && sb.captureCancel != nil {
+					sb.captureCancel()
 				}
 				expired = append(expired, expiry{sb: sb, reason: reason})
 				continue
