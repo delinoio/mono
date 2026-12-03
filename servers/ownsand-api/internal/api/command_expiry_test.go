@@ -74,8 +74,11 @@ func TestUnansweredCommandsExpireAfterChannelClose(t *testing.T) {
 			return countLogs(env, `"commands_marked_for_expiry":1`) == i+1
 		})
 		// The record is still there inside the grace period.
+		// Run the expiry pass synchronously so that a sweep that removed the
+		// record too early fails the assertion; a sleep would not prove that
+		// the background sweep ran.
 		env.Clock.Advance(api.DefaultCommandGrace - time.Second)
-		time.Sleep(200 * time.Millisecond)
+		svc.ExpireCommandsForTest(ctx)
 		if got := svc.PendingCommands(); got != 1 {
 			t.Fatalf("round %d: retained commands inside the grace period = %d, want 1", i, got)
 		}
@@ -143,7 +146,7 @@ func TestClosingOldGenerationKeepsReplacementCommands(t *testing.T) {
 	// A's command expires; B's stays.
 	env.Clock.Advance(api.DefaultCommandGrace + time.Second)
 	testenv.Eventually(t, "the command of A expired", func() bool { return svc.PendingCommands() == 1 })
-	time.Sleep(200 * time.Millisecond)
+	svc.ExpireCommandsForTest(ctx)
 	if got := svc.PendingCommands(); got != 1 {
 		t.Fatalf("pending commands after the expiry = %d, want 1", got)
 	}
