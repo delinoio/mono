@@ -264,6 +264,12 @@ func (m *readManager) begin(readID, path string) (*readEntry, error) {
 		if e.path != nativePath(path) {
 			return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_ALREADY_EXISTS, "read_id is bound to another path")
 		}
+		// An idle read past its retention time is expired even when no sweep
+		// has run yet, so a late call never resumes it.
+		if now := m.now(); m.retireIdleLocked(readID, e, now) {
+			m.logger.Info("read expired", "read_id", readID)
+			return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "read expired")
+		}
 		e.open++
 		return e, nil
 	}
@@ -574,6 +580,28 @@ func (m *readManager) removeSnapshot(readID string, removal *readRemoval) {
 	}
 }
 
+// retireIdleLocked retires entry e of readID when it is idle past the
+// retention time at now, and reports whether it did. An entry with open calls
+// or a snapshot that is still being prepared never expires. Retiring deletes
+// the entry, queues the snapshot for removal, remembers the expired read_id
+// and removes its marker; the next sweep removes the snapshot file. The
+// caller holds m.mu.
+func (m *readManager) retireIdleLocked(readID string, e *readEntry, now time.Time) bool {
+	if e.open > 0 || now.Sub(e.lastEnd) < m.retention {
+		return false
+	}
+	select {
+	case <-e.ready:
+	default:
+		return false
+	}
+	delete(m.entries, readID)
+	m.pending[readID] = &readRemoval{path: e.snapshot}
+	m.expired[readID] = now
+	m.removeReadIDMarker(readID)
+	return true
+}
+
 // sweep deletes snapshots whose retention time has passed since the later of
 // the last call end and the moment the snapshot became ready, and forgets
 // expired IDs after ExpiredMemory. It never deletes an entry whose snapshot is
@@ -588,19 +616,9 @@ func (m *readManager) sweep(now time.Time) {
 	}
 	var expired []string
 	for id, e := range m.entries {
-		if e.open > 0 || now.Sub(e.lastEnd) < m.retention {
-			continue
+		if m.retireIdleLocked(id, e, now) {
+			expired = append(expired, id)
 		}
-		select {
-		case <-e.ready:
-		default:
-			continue
-		}
-		delete(m.entries, id)
-		m.pending[id] = &readRemoval{path: e.snapshot}
-		m.expired[id] = now
-		m.removeReadIDMarker(id)
-		expired = append(expired, id)
 	}
 	for id, at := range m.expired {
 		if now.Sub(at) >= ExpiredMemory {

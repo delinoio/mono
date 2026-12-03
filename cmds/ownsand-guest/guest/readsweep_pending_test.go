@@ -478,3 +478,99 @@ func TestReadPreparationPreservesExistingDestination(t *testing.T) {
 		t.Fatalf("preexisting destination contains %q, error %v, pending %v", data, err, m.pending)
 	}
 }
+
+// TestReadBeginExpiresIdleReadWithoutSweep checks that begin applies the idle
+// deadline itself, so a read that is idle past its retention time never
+// resumes just because no sweep has run yet.
+func TestReadBeginExpiresIdleReadWithoutSweep(t *testing.T) {
+	t.Parallel()
+	src := filepath.Join(t.TempDir(), "source")
+	if err := os.WriteFile(src, []byte("payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name    string
+		idle    func(retention time.Duration) time.Duration
+		expired bool
+	}{
+		{"just before the deadline", func(r time.Duration) time.Duration { return r - time.Nanosecond }, false},
+		{"at the deadline", func(r time.Duration) time.Duration { return r }, true},
+		{"after the deadline", func(r time.Duration) time.Duration { return r + time.Hour }, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newPendingFixture(t, "read-1")
+			m := f.m
+			f.rm.fail = false
+			entry := m.entries["read-1"]
+			entry.path = nativePath(src)
+			clock := f.end.Add(tc.idle(m.retention))
+			m.now = func() time.Time { return clock }
+
+			e, err := m.begin("read-1", src)
+			if !tc.expired {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if e != entry || e.open != 1 {
+					t.Fatalf("begin did not reuse the snapshot: entry = %p, open = %d", e, e.open)
+				}
+				if !f.exists(t) {
+					t.Fatal("the snapshot of a retried read was removed")
+				}
+				return
+			}
+			if detailOf(err).GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
+				t.Fatalf("begin error = %v, want not_found", err)
+			}
+			if _, ok := m.entries["read-1"]; ok {
+				t.Fatal("the expired entry is still registered")
+			}
+			if _, ok := m.expired["read-1"]; !ok {
+				t.Fatal("the expired read_id is not remembered")
+			}
+			if m.pending["read-1"] == nil {
+				t.Fatal("the snapshot removal is not pending")
+			}
+			// A repeated call stays not_found and does not start a snapshot.
+			if _, err := m.begin("read-1", src); detailOf(err).GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
+				t.Fatalf("second begin error = %v, want not_found", err)
+			}
+			// The next sweep still removes the snapshot file.
+			m.sweep(clock)
+			if f.exists(t) || len(m.pending) != 0 {
+				t.Fatalf("snapshot exists = %v, pending = %v", f.exists(t), m.pending)
+			}
+		})
+	}
+}
+
+// TestReadBeginKeepsActiveAndPreparingReads checks that begin never expires a
+// read with an open call or a snapshot that is still being prepared.
+func TestReadBeginKeepsActiveAndPreparingReads(t *testing.T) {
+	t.Parallel()
+	f := newPendingFixture(t, "read-1")
+	m := f.m
+	src := filepath.Join(t.TempDir(), "source")
+	active := m.entries["read-1"]
+	active.path = nativePath(src)
+	active.open = 1
+	preparing := &readEntry{path: nativePath(src), snapshot: f.snap, ready: make(chan struct{}), lastEnd: f.end}
+	m.entries["read-2"] = preparing
+	clock := f.end.Add(10 * m.retention)
+	m.now = func() time.Time { return clock }
+
+	for id, want := range map[string]*readEntry{"read-1": active, "read-2": preparing} {
+		e, err := m.begin(id, src)
+		if err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		if e != want || e.open != 2 && id == "read-1" || e.open != 1 && id == "read-2" {
+			t.Fatalf("%s: unexpected entry state, open = %d", id, e.open)
+		}
+	}
+	if len(m.expired) != 0 {
+		t.Fatalf("expired = %v, want empty", m.expired)
+	}
+}
