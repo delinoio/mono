@@ -194,7 +194,14 @@ func TestRelayFileGrantCompletion(t *testing.T) {
 			closeFirstStream := func() { f.r.onFrame(f.c, closeFrame(1)) }
 			if tc.closeFirst {
 				closeFirstStream()
-				<-f.r.wake
+				// The close frame is handled synchronously, so its sweep signal is
+				// already buffered; a non-blocking read keeps a missing wake from
+				// hanging until the package timeout.
+				select {
+				case <-f.r.wake:
+				default:
+					t.Fatal("first stream close did not wake the sweeper")
+				}
 			}
 			// Use the same map key to require identity, not just presence.
 			if tc.replace {
