@@ -457,6 +457,9 @@ func (h *logHandler) Enabled(context.Context, slog.Level) bool { return true }
 
 func (h *logHandler) Handle(_ context.Context, r slog.Record) error {
 	var b strings.Builder
+	// The message and every attribute key and value can carry text that the
+	// server or the user supplied (for example a sandbox ID or an error), so
+	// they go through the text escape rule before the color codes are added.
 	level := r.Level.String()
 	if h.color {
 		code := ansiDim
@@ -470,9 +473,9 @@ func (h *logHandler) Handle(_ context.Context, r slog.Record) error {
 		}
 		level = code + level + ansiReset
 	}
-	fmt.Fprintf(&b, "%s %s %s", r.Time.Format("15:04:05.000"), level, r.Message)
+	fmt.Fprintf(&b, "%s %s %s", r.Time.Format("15:04:05.000"), level, safeText(r.Message))
 	write := func(a slog.Attr) bool {
-		fmt.Fprintf(&b, " %s=%v", a.Key, a.Value)
+		fmt.Fprintf(&b, " %s=%s", safeText(a.Key), safeText(a.Value.String()))
 		return true
 	}
 	for _, a := range h.attrs {

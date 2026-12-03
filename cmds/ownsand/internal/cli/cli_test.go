@@ -1369,6 +1369,27 @@ func TestSandboxCreateWaitsAndSendsFlags(t *testing.T) {
 	}
 }
 
+// TestSandboxCreateProgressEscapesServerID checks that the progress line on
+// standard error prints no control byte from a server-supplied sandbox ID, and
+// that --wait=false prints no progress line.
+func TestSandboxCreateProgressEscapesServerID(t *testing.T) {
+	const hostile = "sb\x1b]0;PWNED\x07\x1b[2K\rforged\nerror: fake"
+	args := []string{"--format", "json", "sandbox", "create", "--image", "linux", "--idle-ttl", "30m", "--max-ttl", "7d",
+		"--vcpu", "1", "--memory", "512", "--disk", "5"}
+	r := newRunner(t)
+	r.f.sb = hostile
+	res := r.run(args...)
+	want := `Created sandbox sb\x1b]0;PWNED\x07\x1b[2K\rforged\nerror: fake; waiting until it is ready...` + "\n"
+	if !strings.Contains(res.stderr, want) || strings.ContainsAny(strings.TrimSuffix(res.stderr, "\n"), "\x1b\x07\r\n") {
+		t.Fatalf("stderr %q, want the escaped progress line %q and no control byte", res.stderr, want)
+	}
+	r = newRunner(t)
+	r.f.sb = hostile
+	if res := r.run(append(args, "--wait=false")...); strings.Contains(res.stderr, "Created sandbox") {
+		t.Fatalf("--wait=false printed a progress line: %q", res.stderr)
+	}
+}
+
 func TestFileReadWrite(t *testing.T) {
 	r := newRunner(t)
 	r.stdin = "file contents"
