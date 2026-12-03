@@ -788,6 +788,17 @@
     padding-top: 0;
   }
 
+  /* An inactive panel that `hiddenUntilFound` keeps findable (hidden="until-found")
+     keeps its box, so find-in-page can reveal it and select its tab. The box
+     must not take layout space: without this rule every such panel adds the
+     horizontal padding or a vertical flex share and shrinks the selected
+     panel. This rule comes after the orientation rules so it wins at equal
+     specificity. Ordinary hidden panels are display: none and need no rule. */
+  .dui-tabs-panel[hidden="until-found"] {
+    flex: none;
+    padding: 0;
+  }
+
   /* Tooltip */
   .dui-tooltip {
     box-sizing: border-box;
