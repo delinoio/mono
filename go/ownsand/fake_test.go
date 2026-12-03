@@ -183,6 +183,10 @@ type fakeGrant struct {
 	opID     string
 	digest   []byte
 	replaced bool
+	// expiry is the absolute expiry the control plane keeps for the grant,
+	// including the fixture's clockOffset; a replay reports the remaining
+	// lifetime instead of renewing it.
+	expiry time.Time
 }
 
 type fakeCP struct {
@@ -219,6 +223,9 @@ type fakeCP struct {
 
 	expiresIn   time.Duration
 	clockOffset time.Duration // added to expire_time: a server clock that differs from the caller's
+	// now is the clock of the fake control plane; nil means time.Now. A test
+	// sets it, before the first request, to advance time in a controlled way.
+	now         func() time.Time
 	grants      map[string]*fakeGrant
 	byAuthID    map[string]string
 	authReqs    []*ownsandv1.AuthorizeRelayRequest
@@ -842,7 +849,18 @@ func (f *fakeDataPath) AuthorizeRelay(ctx context.Context, req *connect.Request[
 		cp.grants[id] = g
 		cp.byAuthID[req.Msg.GetAuthorizationId()] = id
 	}
-	exp, offset := cp.expiresIn, cp.clockOffset
+	now := time.Now()
+	if cp.now != nil {
+		now = cp.now()
+	}
+	g := cp.grants[id]
+	if g.expiry.IsZero() {
+		g.expiry = now.Add(cp.expiresIn + cp.clockOffset)
+	}
+	// A replay keeps the first expiry and reports the remaining lifetime
+	// (without the clock offset), floored at zero, as the control plane does.
+	expireTime := g.expiry
+	exp := max(g.expiry.Add(-cp.clockOffset).Sub(now), 0)
 	cp.mu.Unlock()
 	if act.abortAfterGrant {
 		panic(http.ErrAbortHandler)
@@ -850,7 +868,7 @@ func (f *fakeDataPath) AuthorizeRelay(ctx context.Context, req *connect.Request[
 	if act.missingGrantID {
 		id = ""
 	}
-	return connect.NewResponse(&ownsandv1.AuthorizeRelayResponse{GrantId: id, ExpireTime: timestamppb.New(time.Now().Add(exp + offset)), ExpiresIn: durationpb.New(exp), RelayOrigin: act.relayOrigin}), nil
+	return connect.NewResponse(&ownsandv1.AuthorizeRelayResponse{GrantId: id, ExpireTime: timestamppb.New(expireTime), ExpiresIn: durationpb.New(exp), RelayOrigin: act.relayOrigin}), nil
 }
 
 // fakeRelay serves RelayService against the fake agent.
