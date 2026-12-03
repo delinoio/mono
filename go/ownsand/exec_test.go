@@ -2688,3 +2688,63 @@ func TestExecRepeatedUnservedSessionRetirementsHitFailureCap(t *testing.T) {
 		t.Fatalf("transport %v, want peer-to-peer", got)
 	}
 }
+
+func TestFakeGrantReplayKeepsExpiry(t *testing.T) {
+	t.Parallel()
+	cp := newFakeCP(t)
+	base := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
+	var mu sync.Mutex
+	now := base
+	cp.now = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		mu.Lock()
+		defer mu.Unlock()
+		now = now.Add(d)
+	}
+	dp := &fakeDataPath{cp: cp}
+	authorize := func(authID string) *ownsandv1.AuthorizeRelayResponse {
+		t.Helper()
+		resp, err := dp.AuthorizeRelay(context.Background(), connect.NewRequest(&ownsandv1.AuthorizeRelayRequest{
+			AuthorizationId: authID,
+			OperationKind:   ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC,
+			OperationId:     mustID(t),
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.Msg
+	}
+	first := authorize("auth-a")
+	if got := first.GetExpiresIn().AsDuration(); got != cp.expiresIn {
+		t.Fatalf("new grant ExpiresIn = %v, want %v", got, cp.expiresIn)
+	}
+	if got, want := first.GetExpireTime().AsTime(), base.Add(cp.expiresIn); !got.Equal(want) {
+		t.Fatalf("new grant ExpireTime = %v, want %v", got, want)
+	}
+	advance(10 * time.Second)
+	replay := authorize("auth-a")
+	if replay.GetGrantId() != first.GetGrantId() {
+		t.Fatalf("replay GrantId = %q, want %q", replay.GetGrantId(), first.GetGrantId())
+	}
+	if !replay.GetExpireTime().AsTime().Equal(first.GetExpireTime().AsTime()) {
+		t.Fatalf("replay ExpireTime = %v, want the first %v", replay.GetExpireTime().AsTime(), first.GetExpireTime().AsTime())
+	}
+	if got, want := replay.GetExpiresIn().AsDuration(), cp.expiresIn-10*time.Second; got != want {
+		t.Fatalf("replay ExpiresIn = %v, want %v", got, want)
+	}
+	other := authorize("auth-b")
+	if other.GetGrantId() == first.GetGrantId() {
+		t.Fatal("a new authorization must get a new grant")
+	}
+	if got := other.GetExpiresIn().AsDuration(); got != cp.expiresIn {
+		t.Fatalf("new grant after the advance ExpiresIn = %v, want the full %v", got, cp.expiresIn)
+	}
+	advance(time.Hour)
+	if got := authorize("auth-a").GetExpiresIn().AsDuration(); got != 0 {
+		t.Fatalf("expired replay ExpiresIn = %v, want 0", got)
+	}
+}
