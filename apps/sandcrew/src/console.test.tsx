@@ -18,6 +18,7 @@ import {
 } from "@delino/sandcrew-protos/v1/bridge_pb";
 import {
   AgentVendor,
+  PermissionMode,
   Role,
   SessionEndReason,
   SessionState,
@@ -2342,7 +2343,7 @@ describe("chat view", () => {
     expect(await screen.findByText("Turn stopped")).toBeTruthy();
   });
 
-  test("switches between auto-approve and ask in the mode menu, and Esc closes it", async () => {
+  test("switches between auto-approve and ask in the mode menu, selects a model and Esc closes it", async () => {
     const { transport, calls } = recording(
       createMockTransport({ agentStepMs: 5 }),
     );
@@ -2351,15 +2352,30 @@ describe("chat view", () => {
     const dialog = await screen.findByRole("dialog", {
       name: "Mode and model",
     });
-    await choose(
-      within(dialog).getByRole("combobox", { name: "Permissions" }),
-      "Auto-approve",
+    const permissions = () =>
+      within(dialog).getByRole("combobox", { name: "Permissions" });
+    const permissionModes = () =>
+      calls
+        .filter((c) => c.method === "SetSessionMode")
+        .map(
+          (c) =>
+            (c.input as { mode?: { case?: string; value?: unknown } }).mode,
+        );
+    await choose(permissions(), "Auto-approve");
+    await waitFor(() =>
+      expect(permissions().textContent).toContain("Auto-approve"),
     );
-    expect(
-      calls.find((c) => c.method === "SetSessionMode")?.input,
-    ).toMatchObject({
-      mode: { case: "permissionMode", value: 1 },
-    });
+    expect(permissionModes()).toEqual([
+      { case: "permissionMode", value: PermissionMode.AUTO_APPROVE },
+    ]);
+    await choose(permissions(), "Ask before tools run");
+    await waitFor(() =>
+      expect(permissions().textContent).toContain("Ask before tools run"),
+    );
+    expect(permissionModes()).toEqual([
+      { case: "permissionMode", value: PermissionMode.AUTO_APPROVE },
+      { case: "permissionMode", value: PermissionMode.ASK },
+    ]);
     await choose(
       within(dialog).getByRole("combobox", { name: "Model" }),
       "Opus",
@@ -3479,6 +3495,52 @@ describe("settings", () => {
     ).toHaveLength(1);
     expect(document.body.textContent).not.toContain("super-secret");
     expect(storedText()).not.toContain("super-secret");
+  });
+
+  test("rejects an Add name that a listed secret already uses and keeps Replace", async () => {
+    const { transport, calls } = recording(createMockTransport());
+    renderConsole(`/orgs/${ACME}/settings`, { transport });
+    const list = await screen.findByRole("list", { name: "Session secrets" });
+    await within(list).findByText("GITHUB_TOKEN");
+    await click(screen.getByRole("button", { name: "Add secret" }));
+    let dialog = await screen.findByRole("dialog");
+    await type(
+      within(dialog).getByRole("textbox", { name: "Name" }),
+      " GITHUB_TOKEN ",
+    );
+    await type(within(dialog).getByLabelText("Value"), "new-value");
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    expect(
+      await within(dialog).findByText(
+        "This name is already in use. Use Replace on that secret to change its value.",
+      ),
+    ).toBeTruthy();
+    expect(
+      calls.filter((call) => call.method === "SetSessionSecret"),
+    ).toHaveLength(0);
+    // The match is exact and case-sensitive, like the service.
+    await type(
+      within(dialog).getByRole("textbox", { name: "Name" }),
+      "github_token",
+    );
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      calls.filter((call) => call.method === "SetSessionSecret"),
+    ).toHaveLength(1);
+    // Replace still replaces the listed secret.
+    await click(
+      await screen.findByRole("button", {
+        name: "Replace the value of GITHUB_TOKEN",
+      }),
+    );
+    dialog = await screen.findByRole("dialog");
+    await type(within(dialog).getByLabelText("Value"), "replaced");
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      calls.filter((call) => call.method === "SetSessionSecret"),
+    ).toHaveLength(2);
   });
 
   test("tells a browser without Web Push support", async () => {

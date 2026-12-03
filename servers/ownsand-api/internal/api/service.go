@@ -264,6 +264,23 @@ type Timing struct {
 	// PostCommitUnlinkTimeout bounds the immediate billing unlink after an
 	// ownership transfer or deletion. Zero selects the 10-second default.
 	PostCommitUnlinkTimeout time.Duration
+	// DeleteLookupTimeout bounds each sandbox lookup of a delete event on
+	// the control event worker (10 seconds); zero means the default. A
+	// lookup that exceeds it fails with a deadline error and takes the
+	// retry path, so one stalled lookup cannot hold back the other deletes
+	// and events.
+	DeleteLookupTimeout time.Duration
+}
+
+// DefaultDeleteLookupTimeout is the default of Timing.DeleteLookupTimeout.
+const DefaultDeleteLookupTimeout = 10 * time.Second
+
+// deleteLookupTimeout returns the bound of one delete event sandbox lookup.
+func (s *Service) deleteLookupTimeout() time.Duration {
+	if s.Timing.DeleteLookupTimeout > 0 {
+		return s.Timing.DeleteLookupTimeout
+	}
+	return DefaultDeleteLookupTimeout
 }
 
 // DefaultTiming returns the contract values.

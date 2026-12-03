@@ -104,6 +104,23 @@ func cursorExecUnavailable(result *ownsand.ExecResult, err error) bool {
 	return connect.IsWireError(err) || (errors.As(err, &dataPath) && dataPath.OutcomeUnknown)
 }
 
+// pendingSandboxGone reports whether OwnSand confirms that the sandbox of a
+// pending program start ended: a terminal state or a wire not_found. It
+// applies when a billing rejection hides the answer of the attach. A read
+// that fails or times out, an intermediary's HTTP 404 and a live or paused
+// sandbox confirm nothing, so the follower keeps the exec and the claim. One
+// read ends after createTimeout, so an unresponsive OwnSand cannot hold the
+// follower.
+func (e *Engine) pendingSandboxGone(ctx context.Context, client ownsandclient.Client, r *Runner) bool {
+	readCtx, cancel := context.WithTimeout(ctx, e.timing.createTimeout())
+	defer cancel()
+	sb, err := client.GetSandbox(readCtx, r.SandboxID)
+	if err != nil {
+		return rejected(err, connect.CodeNotFound)
+	}
+	return ownsand.IsTerminal(sb.GetState())
+}
+
 // cleanUpCursorStart keeps the failed runner's claim bound until OwnSand
 // confirms that its sandbox ended. A successful delete RPC can return the
 // last live state it observed while the delete is still in progress.

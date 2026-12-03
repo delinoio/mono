@@ -154,6 +154,14 @@ func (c *Client) CreateSandbox(ctx context.Context, p CreateSandboxParams) (*San
 				c.logger.ErrorContext(ctx, "ownsand sandbox response missing resource", "rpc", "CreateSandbox")
 				return nil, errMissingResource("CreateSandbox", "sandbox")
 			}
+			if sb.GetSandboxId() == "" {
+				// A sandbox without an identifier cannot be watched or used, so
+				// a handle for it would fail every later call. Treat it as the
+				// same terminal protocol violation as a missing sandbox, and do
+				// not log the sandbox contents.
+				c.logger.ErrorContext(ctx, "ownsand sandbox response missing sandbox_id", "rpc", "CreateSandbox")
+				return nil, errMissingResource("CreateSandbox", "sandbox_id")
+			}
 			c.logger.DebugContext(ctx, "ownsand sandbox created", "sandbox_id", sb.GetSandboxId())
 			return c.handle(org, sb), nil
 		}

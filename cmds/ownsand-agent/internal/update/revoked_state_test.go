@@ -8,7 +8,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 
@@ -250,7 +249,7 @@ func TestFailedInstallReportsRevokedStateWithTarget(t *testing.T) {
 			if s, target := u.State(); s != tc.want || target != "1.1.0" {
 				t.Fatalf("state %v %q, want %v with the failed target", s, target, tc.want)
 			}
-			names, _ := filepath.Glob(filepath.Join(u.opts.Store.Path(store.UpdateDir), "*"))
+			names := updateEntryNames(t, u.opts.Store)
 			if len(names) != 0 {
 				t.Fatalf("the failed installation left %v", names)
 			}

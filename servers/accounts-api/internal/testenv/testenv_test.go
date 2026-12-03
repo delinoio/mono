@@ -3,10 +3,14 @@
 package testenv
 
 import (
+	"context"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/email"
 )
@@ -82,4 +86,71 @@ func TestPostWebhookStatusReportsTransportErrors(t *testing.T) {
 	if code, err := (&Env{t: t, URL: "://bad"}).PostWebhookStatus(nil, ""); err == nil || code != 0 {
 		t.Fatalf("PostWebhookStatus with invalid URL = %d, %v; want a request construction error", code, err)
 	}
+}
+
+func TestPostWebhookStatusStopsBlockedDeliveries(t *testing.T) {
+	t.Parallel()
+
+	// A handler that answers only when its request context ends, with a long
+	// safety release so a regression fails the assertions instead of hanging.
+	const safetyRelease = 20 * time.Second
+	blocking := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		// Read the body first: the server notices a client disconnect, and
+		// ends the request context, only after the body is consumed.
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case <-r.Context().Done():
+		case <-time.After(safetyRelease):
+		}
+	})
+
+	t.Run("deadline", func(t *testing.T) {
+		t.Parallel()
+
+		srv := httptest.NewServer(blocking)
+		t.Cleanup(srv.Close)
+		env := Env{t: t, URL: srv.URL, webhookTimeout: 100 * time.Millisecond}
+		start := time.Now()
+		if _, err := env.PostWebhookStatus([]byte("{}"), ""); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("PostWebhookStatus error = %v; want a deadline error", err)
+		}
+		if elapsed := time.Since(start); elapsed >= safetyRelease {
+			t.Fatalf("PostWebhookStatus took %v; want it bounded by the delivery timeout", elapsed)
+		}
+	})
+
+	t.Run("teardown", func(t *testing.T) {
+		t.Parallel()
+
+		result := make(chan error, 1)
+		start := time.Now()
+		t.Run("fixture", func(t *testing.T) {
+			// The server cleanup waits for active handlers, as the
+			// fixture's does; it is registered first so it runs last.
+			srv := httptest.NewServer(blocking)
+			t.Cleanup(srv.Close)
+			// The default timeout is far longer than the safety release, so
+			// only the test context can end this delivery.
+			env := Env{t: t, URL: srv.URL}
+			go func() {
+				_, err := env.PostWebhookStatus([]byte("{}"), "")
+				result <- err
+			}()
+			// Let the request reach the handler, then abandon it by
+			// returning so that the cleanup runs with it in flight.
+			time.Sleep(100 * time.Millisecond)
+		})
+		// The subtest returned, so its cleanup, including srv.Close, finished.
+		select {
+		case err := <-result:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("abandoned delivery error = %v; want a canceled error", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("abandoned delivery did not end after teardown")
+		}
+		if elapsed := time.Since(start); elapsed >= safetyRelease {
+			t.Fatalf("teardown took %v; want it to end the delivery", elapsed)
+		}
+	})
 }

@@ -283,11 +283,34 @@ func TestReplaceWithRetryReturnsNonTransientAtOnceAndExhaustion(t *testing.T) {
 	attempts = 0
 	start := time.Now()
 	err = replaceWithRetry(t.Context(), "a", "b", 50*time.Millisecond, func(string, string) error { attempts++; return errTestSharing }, isTestSharing, 5*time.Millisecond)
-	if !errors.Is(err, errTestSharing) || attempts < 2 {
+	// A scheduler stall can use up the whole budget during the first pause, so
+	// the number of attempts is not deterministic; only one is guaranteed.
+	// TestReplaceWithRetryRecoversWithLiveContext covers repeated attempts.
+	if !errors.Is(err, errTestSharing) || attempts < 1 {
 		t.Fatalf("exhausted: err=%v attempts=%d", err, attempts)
 	}
 	if time.Since(start) < 50*time.Millisecond {
 		t.Fatalf("gave up after %v, before the 50ms budget", time.Since(start))
+	}
+}
+
+func TestReplaceWithRetryReturnsLastTransientWhenFirstAttemptUsesBudget(t *testing.T) {
+	t.Parallel()
+	const budget = 20 * time.Millisecond
+	attempts := 0
+	start := time.Now()
+	// The first rename outlasts the budget, so exactly one attempt is
+	// deterministic and the last transient error must be returned.
+	err := replaceWithRetry(t.Context(), "a", "b", budget, func(string, string) error {
+		attempts++
+		time.Sleep(2 * budget)
+		return errTestSharing
+	}, isTestSharing, time.Millisecond)
+	if !errors.Is(err, errTestSharing) || attempts != 1 {
+		t.Fatalf("exhausted by first attempt: err=%v attempts=%d, want the transient error after 1 attempt", err, attempts)
+	}
+	if time.Since(start) < budget {
+		t.Fatalf("gave up after %v, before the %v budget", time.Since(start), budget)
 	}
 }
 

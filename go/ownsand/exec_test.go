@@ -324,17 +324,71 @@ func TestTimelyAuthorizeRelaySuccessStillStartsExec(t *testing.T) {
 
 func checkLines(t *testing.T, res *ExecResult, r *recorder, n int) {
 	t.Helper()
+	if err := verifyLines(res, r, n); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// verifyLines returns the first violated expectation of a completed
+// numbered-lines exec: the exit result, the stdout and stderr bytes, a single
+// started event, and that started precedes every stdout, stderr and
+// output_truncated event (the documented event order). It returns an error
+// instead of failing a test so that TestVerifyLinesStartedOrder can exercise
+// the rejection path.
+func verifyLines(res *ExecResult, r *recorder, n int) error {
 	if res.Kind != ExecResultExited || res.ExitCode == nil || *res.ExitCode != 3 {
-		t.Fatalf("result %+v", res)
+		return fmt.Errorf("result %+v", res)
 	}
 	if got := r.stdout.String(); got != expectedLines(n) {
-		t.Fatalf("stdout %q", got)
+		return fmt.Errorf("stdout %q", got)
 	}
 	if r.stderr.String() != "done\n" {
-		t.Fatalf("stderr %q", r.stderr.String())
+		return fmt.Errorf("stderr %q", r.stderr.String())
 	}
 	if r.count(ExecEventStarted) != 1 {
-		t.Fatalf("%d started events", r.count(ExecEventStarted))
+		return fmt.Errorf("%d started events", r.count(ExecEventStarted))
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	started := false
+	for i, k := range r.kinds {
+		switch k {
+		case ExecEventStarted:
+			started = true
+		case ExecEventStdout, ExecEventStderr, ExecEventOutputTruncated:
+			if !started {
+				return fmt.Errorf("event %d (kind %v) arrived before started; kinds %v", i, k, r.kinds)
+			}
+		}
+	}
+	return nil
+}
+
+func TestVerifyLinesStartedOrder(t *testing.T) {
+	t.Parallel()
+	code := int64(3)
+	res := &ExecResult{Kind: ExecResultExited, ExitCode: &code}
+	build := func(kinds ...ExecEventKind) *recorder {
+		r := &recorder{}
+		r.stdout.WriteString(expectedLines(1))
+		r.stderr.WriteString("done\n")
+		r.kinds = kinds
+		return r
+	}
+	accepted := build(ExecEventStarted, ExecEventStdout, ExecEventStderr)
+	// The count check needs exactly one started event; keep it satisfied in
+	// both recordings so that only the ordering differs.
+	if err := verifyLines(res, accepted, 1); err != nil {
+		t.Fatalf("started before output rejected: %v", err)
+	}
+	for _, kinds := range [][]ExecEventKind{
+		{ExecEventStdout, ExecEventStarted, ExecEventStderr},
+		{ExecEventStderr, ExecEventStarted},
+		{ExecEventOutputTruncated, ExecEventStarted},
+	} {
+		if err := verifyLines(res, build(kinds...), 1); err == nil {
+			t.Fatalf("output before started accepted: %v", kinds)
+		}
 	}
 }
 
@@ -2541,6 +2595,24 @@ func retireInstalledSession(s *Sandbox) func() {
 	}
 }
 
+// retireServedExecSession retires the session that the handle uses after the
+// client handled the started event of the attempt, which marks the attempt
+// as served. A fixed sleep cannot prove that: a completed send does not show
+// that the client received the event. started comes from tapStartedEvent.
+func retireServedExecSession(t *testing.T, s *Sandbox, started <-chan struct{}) func() {
+	sess := s.installedSession()
+	return func() {
+		select {
+		case <-started:
+		case <-time.After(10 * time.Second):
+			t.Error("the client did not receive the started event before the timeout")
+		}
+		if sess != nil {
+			sess.end(&errSessionRetired{})
+		}
+	}
+}
+
 // TestExecQuietSessionRetirementsDoNotHitFailureCap checks that a silent exec
 // outlives more session retirements than the failure cap of 5 allows when the
 // agent served the continuation of every retired session: a retirement is not
@@ -2558,9 +2630,13 @@ func TestExecQuietSessionRetirementsDoNotHitFailureCap(t *testing.T) {
 		e.finish(exitedEvent(3))
 	}
 	s := cp.handle(t, cp.client(t, TransportAuto))
-	retire := retireInstalledSession(s)
 	cp.p2pScript = func(n int) p2pAction {
 		if n <= quietRotations {
+			// Delay the client's handling of the started event, so that a
+			// retirement that only sleeps would end the session before the
+			// client received the event and count an unserved retirement as
+			// a failure.
+			retire := retireServedExecSession(t, s, tapStartedEvent(t, s, 60*time.Millisecond))
 			return p2pAction{afterStarted: retire}
 		}
 		if n == quietRotations+1 {

@@ -528,9 +528,13 @@ func (c *Control) drainDeferredDeletes(ctx context.Context, period *lease.Period
 				break
 			}
 			if err := c.deliverDelete(ctx, conn, e); err != nil {
-				c.S.Logger.WarnContext(ctx, "control_deferred_delete_retry",
-					slog.Int64("event_id", e.ID), slog.String("sandbox_id", e.SandboxID),
-					slog.String("device_id", e.DeviceID), slog.Any("error", err))
+				// A canceled period (lease loss or shutdown) stops the batch
+				// silently; the next iteration returns on ctx.Err().
+				if ctx.Err() == nil {
+					c.S.Logger.WarnContext(ctx, "control_deferred_delete_retry",
+						slog.Int64("event_id", e.ID), slog.String("sandbox_id", e.SandboxID),
+						slog.String("device_id", e.DeviceID), slog.Any("error", err))
+				}
 				retry = append(retry, e)
 			}
 		}
@@ -559,7 +563,12 @@ func (c *Control) deliverDelete(ctx context.Context, conn *hub.Conn, e events.Ev
 	c.mu.Lock()
 	load := c.loadDeleteTarget
 	c.mu.Unlock()
-	sb, err := load(ctx, e.OrganizationID, e.SandboxID)
+	// Each lookup has its own deadline below the period context, so a
+	// stalled lookup returns an error and takes the retry path instead of
+	// blocking the single event worker until the lease ends.
+	lookupCtx, cancel := context.WithTimeout(ctx, c.S.deleteLookupTimeout())
+	sb, err := load(lookupCtx, e.OrganizationID, e.SandboxID)
+	cancel()
 	if err != nil {
 		if connect.CodeOf(err) == connect.CodeNotFound {
 			// The row is gone and the delete is obsolete.
