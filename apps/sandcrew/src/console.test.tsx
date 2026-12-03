@@ -940,6 +940,137 @@ describe("session list", () => {
     }
   });
 
+  test("keeps a held continuation when a matching uncached change arrives", async () => {
+    const base = createMockTransport({ singleRowListPages: true });
+    const client = createClient(SessionService, base);
+    const queryClient = testQueryClient();
+    const held = holdResponse();
+    let continuationStarted = false;
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "ListSessions") {
+          const input = rest[3] as Partial<ListSessionsRequest>;
+          if (input.pageToken) {
+            continuationStarted = true;
+            await held.promise;
+          }
+        }
+        return response;
+      },
+    };
+    const queryKey = createConnectQueryKey({
+      schema: SessionService.method.listSessions,
+      input: { organizationId: ACME },
+      transport,
+      cardinality: "infinite",
+    });
+    const fetchStatus = () =>
+      queryClient.getQueryCache().find({ queryKey, exact: false })?.state
+        .fetchStatus;
+    try {
+      renderConsole(`/orgs/${ACME}/sessions`, { transport, queryClient });
+      const list = await screen.findByRole("list", { name: "Sessions" });
+      await waitFor(() => expect(fetchStatus()).toBe("idle"));
+      expect(within(list).getAllByRole("link")).toHaveLength(1);
+
+      await click(screen.getByRole("button", { name: "Show more" }));
+      await waitFor(() => expect(continuationStarted).toBe(true));
+      // A new session is not in the cached pages, so the list reconciles.
+      await act(async () => {
+        await client.createSession({
+          organizationId: ACME,
+          runnerProfileId: MOCK_IDS.linuxProfile,
+          label: "Held continuation",
+          firstMessage: "hello",
+          vendor: AgentVendor.CLAUDE_CODE,
+        });
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await act(async () => held.resolve());
+      await waitFor(() => expect(fetchStatus()).toBe("idle"));
+      await waitFor(() =>
+        expect(
+          screen.getByRole("list", { name: "Sessions" }).textContent,
+        ).toContain("Held continuation"),
+      );
+      // The continuation page stays: the click was not discarded.
+      expect(
+        within(screen.getByRole("list", { name: "Sessions" })).getAllByRole(
+          "link",
+        ),
+      ).toHaveLength(2);
+    } finally {
+      held.resolve();
+    }
+  });
+
+  test("keeps a held continuation when a replacement watch reconciles the list", async () => {
+    const base = createMockTransport({ singleRowListPages: true });
+    const queryClient = testQueryClient();
+    const held = holdResponse();
+    let continuationStarted = false;
+    let watches = 0;
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "ListSessions") {
+          const input = rest[3] as Partial<ListSessionsRequest>;
+          if (input.pageToken) {
+            continuationStarted = true;
+            await held.promise;
+          }
+        }
+        return response;
+      },
+      async stream(method, ...rest) {
+        if (method.name === "WatchSessions") {
+          watches++;
+          // The first stream fails at once, so a replacement opens later.
+          if (watches === 1)
+            throw new ConnectError("unavailable", Code.Unavailable);
+        }
+        return base.stream(method, ...rest);
+      },
+    };
+    const queryKey = createConnectQueryKey({
+      schema: SessionService.method.listSessions,
+      input: { organizationId: ACME },
+      transport,
+      cardinality: "infinite",
+    });
+    const fetchStatus = () =>
+      queryClient.getQueryCache().find({ queryKey, exact: false })?.state
+        .fetchStatus;
+    try {
+      renderConsole(`/orgs/${ACME}/sessions`, { transport, queryClient });
+      const list = await screen.findByRole("list", { name: "Sessions" });
+      await waitFor(() => expect(fetchStatus()).toBe("idle"));
+      expect(within(list).getAllByRole("link")).toHaveLength(1);
+
+      await click(screen.getByRole("button", { name: "Show more" }));
+      await waitFor(() => expect(continuationStarted).toBe(true));
+      // The replacement stream confirms its subscription while the page loads.
+      await waitFor(() => expect(watches).toBeGreaterThan(1), {
+        timeout: 5_000,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await act(async () => held.resolve());
+      await waitFor(() => expect(fetchStatus()).toBe("idle"));
+      await waitFor(() =>
+        expect(
+          within(screen.getByRole("list", { name: "Sessions" })).getAllByRole(
+            "link",
+          ),
+        ).toHaveLength(2),
+      );
+    } finally {
+      held.resolve();
+    }
+  });
+
   test("reloads the list when its first change stream starts", async () => {
     const { transport, calls } = recording(
       createMockTransport({ agentStepMs: 5 }),
