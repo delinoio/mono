@@ -3378,14 +3378,16 @@ describe("peer-to-peer data path", () => {
       const p = p2pSetup(writeAgent());
       const { h, rtc } = p;
       const { sandbox, channel } = await warmUp(p);
-      let messages = 0;
+      // `channel.sendAttempts` counts every send call; `delivered` counts the
+      // fragments that the fake peer accepted. The channel takes the first
+      // fragment of the frame and refuses the second before delivery, as an
+      // RTCDataChannel does with an OperationError.
+      // The warm-up already sent messages; count from here.
+      const attemptsBefore = channel.sendAttempts;
+      let delivered = 0;
       channel.afterSend = () => {
-        messages++;
-        if (messages === 2) {
-          // The channel took the first message of the frame and fails on the
-          // second, as an RTCDataChannel does with an OperationError.
-          throw new Error("OperationError: send queue is full");
-        }
+        delivered++;
+        channel.sendError = new Error("OperationError: send queue is full");
       };
       const partial = sandbox
         .writeFile("/a", new Uint8Array(40 << 10).fill(7))
@@ -3394,12 +3396,15 @@ describe("peer-to-peer data path", () => {
         .writeFile("/b", new Uint8Array(40 << 10).fill(8))
         .catch((e) => e);
       await h.clock.settle();
-      // Only two messages of the first frame were written; the queued frame
-      // never followed them on the dead byte stream.
-      expect(messages).toBe(2);
+      // Two sends were attempted for the first frame, but only the first
+      // fragment reached the peer; the queued frame never followed on the
+      // dead byte stream.
+      expect(channel.sendAttempts - attemptsBefore).toBe(2);
+      expect(delivered).toBe(1);
       expect(channel.readyState).toBe("closed");
       await h.clock.run(Promise.all([partial, queued]));
-      expect(messages).toBe(2);
+      expect(channel.sendAttempts - attemptsBefore).toBe(2);
+      expect(delivered).toBe(1);
       expect(rtc.frames).toHaveLength(1);
     });
 
