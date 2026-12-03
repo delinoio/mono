@@ -28,7 +28,13 @@ attach)
 		echo "hdiutil: interrupted attach" >&2
 		exit 23
 	fi ;;
-info) cat "$FAKE_INFO_OUT" ;;
+info)
+	# After a successful detach the inventory switches to FAKE_INFO_AFTER, when set.
+	if [ -e "$FAKE_LOG.detached" ] && [ -n "$FAKE_INFO_AFTER" ]; then
+		cat "$FAKE_INFO_AFTER"
+	else
+		cat "$FAKE_INFO_OUT"
+	fi ;;
 detach)
 	if [ -n "$FAKE_DETACH_FAIL_ALWAYS" ]; then
 		echo "hdiutil: device still busy" >&2
@@ -38,7 +44,8 @@ detach)
 		: > "$FAKE_LOG.failed"
 		echo "hdiutil: couldn't unmount: resource busy" >&2
 		exit 1
-	fi ;;
+	fi
+	: > "$FAKE_LOG.detached" ;;
 esac
 `
 
@@ -64,6 +71,7 @@ func TestWithAttachedDiskRealProcesses(t *testing.T) {
 	run := func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		return runHostTool(ctx, filepath.Join(dir, filepath.Base(name)), args...)
 	}
+	disk := stagedDisk(t)
 	for _, tc := range []struct {
 		name         string
 		attachOut    string
@@ -80,7 +88,7 @@ func TestWithAttachedDiskRealProcesses(t *testing.T) {
 				return err
 			},
 			wantErr:      "plutil: conversion failed",
-			wantLogLines: []string{"plutil -convert json -o - -", "hdiutil detach /dev/disk4"},
+			wantLogLines: []string{"plutil -convert json -o - -", "hdiutil info -plist", "hdiutil detach /dev/disk4"},
 		},
 		{
 			name: "build context is canceled after the attach", attachOut: attachPlist,
@@ -90,18 +98,18 @@ func TestWithAttachedDiskRealProcesses(t *testing.T) {
 				return err
 			},
 			wantErr:      "context canceled",
-			wantLogLines: []string{"hdiutil detach /dev/disk4"},
+			wantLogLines: []string{"hdiutil info -plist", "hdiutil detach /dev/disk4"},
 		},
 		{
 			name: "plist without a GUID entity", attachOut: attachPlistNoGUID,
 			use:          func(context.Context, context.CancelFunc) error { return nil },
 			wantErr:      errNoGUIDPartitionTable.Error(),
-			wantLogLines: []string{"hdiutil detach /dev/disk7"},
+			wantLogLines: []string{"hdiutil info -plist", "hdiutil detach /dev/disk7"},
 		},
 		{
 			name: "first detach fails and the forced detach succeeds", attachOut: attachPlist, failDetach: true,
 			use:          func(context.Context, context.CancelFunc) error { return nil },
-			wantLogLines: []string{"hdiutil detach /dev/disk4", "hdiutil detach -force /dev/disk4"},
+			wantLogLines: []string{"hdiutil info -plist", "hdiutil detach /dev/disk4", "hdiutil info -plist", "hdiutil detach -force /dev/disk4"},
 		},
 		{
 			name: "attach reports a device and exits nonzero", attachOut: attachPlist, failAttach: true,
@@ -116,7 +124,7 @@ func TestWithAttachedDiskRealProcesses(t *testing.T) {
 		{
 			name: "happy path", attachOut: attachPlist,
 			use:          func(context.Context, context.CancelFunc) error { return nil },
-			wantLogLines: []string{"hdiutil detach /dev/disk4"},
+			wantLogLines: []string{"hdiutil info -plist", "hdiutil detach /dev/disk4"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -129,10 +137,12 @@ func TestWithAttachedDiskRealProcesses(t *testing.T) {
 			t.Setenv("FAKE_LOG", logPath)
 			t.Setenv("FAKE_ATTACH_OUT", attachPath)
 			infoPath := filepath.Join(work, "info.plist")
-			if err := os.WriteFile(infoPath, []byte(diskInfoPlist("/build/disk.img", "/dev/disk4")), 0o600); err != nil {
+			whole, _ := attachedWholeDisk([]byte(tc.attachOut))
+			if err := os.WriteFile(infoPath, []byte(diskInfoPlist(disk, "/dev/"+whole)), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			t.Setenv("FAKE_INFO_OUT", infoPath)
+			t.Setenv("FAKE_INFO_AFTER", "")
 			attachFail := ""
 			if tc.failAttach {
 				attachFail = "1"
@@ -146,7 +156,7 @@ func TestWithAttachedDiskRealProcesses(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			err := withAttachedDisk(ctx, run, "/build/disk.img", discardLogger(), func(string) error {
+			err := withAttachedDisk(ctx, run, disk, discardLogger(), func(string) error {
 				if tc.failAttach {
 					t.Fatal("use called after a failed attach process")
 				}
@@ -169,7 +179,7 @@ func TestWithAttachedDiskRealProcesses(t *testing.T) {
 				t.Fatal(rerr)
 			}
 			lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
-			const wantAttach = "hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount -plist /build/disk.img"
+			wantAttach := "hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount -plist " + disk
 			if got := lines[0]; got != wantAttach {
 				t.Fatalf("attach log line = %q, want %q", got, wantAttach)
 			}
@@ -202,6 +212,7 @@ func TestMacOSBuildCleanupRealProcesses(t *testing.T) {
 			logPath := filepath.Join(work, "calls.log")
 			attachPath := filepath.Join(work, "attach.plist")
 			infoPath := filepath.Join(work, "info.plist")
+			afterPath := filepath.Join(work, "info-after.plist")
 			if err := os.Mkdir(build, 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -214,7 +225,8 @@ unmount) echo "diskutil: mount still busy" >&2; exit 1 ;;
 esac
 `,
 				attachPath: attachPlist,
-				infoPath:   emptyDiskInventory,
+				infoPath:   diskInfoPlist(disk, "/dev/disk4"),
+				afterPath:  emptyDiskInventory,
 				disk:       "staged disk sentinel",
 			} {
 				if err := os.WriteFile(path, []byte(contents), 0o700); err != nil {
@@ -224,6 +236,7 @@ esac
 			t.Setenv("FAKE_LOG", logPath)
 			t.Setenv("FAKE_ATTACH_OUT", attachPath)
 			t.Setenv("FAKE_INFO_OUT", infoPath)
+			t.Setenv("FAKE_INFO_AFTER", afterPath)
 			t.Setenv("FAKE_ATTACH_FAIL", "")
 			t.Setenv("FAKE_DETACH_FAIL_ONCE", "1")
 			t.Setenv("FAKE_DETACH_FAIL_ALWAYS", "")
@@ -275,7 +288,7 @@ esac
 				}
 			}
 			calls, err := os.ReadFile(logPath)
-			if err != nil || !strings.Contains(string(calls), "hdiutil detach /dev/disk4\nhdiutil detach -force /dev/disk4\n") {
+			if err != nil || !strings.Contains(string(calls), "hdiutil detach /dev/disk4\nhdiutil info -plist\nhdiutil detach -force /dev/disk4\n") {
 				t.Fatalf("host calls = %s, %v, want both detach attempts", calls, err)
 			}
 		})

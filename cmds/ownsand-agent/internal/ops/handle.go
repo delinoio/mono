@@ -615,8 +615,8 @@ func (h *handler) read(ctx context.Context, req *ownsandv1.ReadFileRequest) (Out
 		return Outcome{}, err
 	}
 	defer h.d.releaseFileOp(op)
-	h.d.sb.Touch(req.GetSandboxId())
-	defer h.d.sb.Touch(req.GetSandboxId())
+	h.d.sb.TouchFile(req.GetSandboxId())
+	defer h.d.sb.TouchFile(req.GetSandboxId())
 	h.accepted()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -671,7 +671,7 @@ func (h *handler) write(ctx context.Context, req *ownsandv1.WriteFileRequest) (O
 		return Outcome{}, err
 	}
 	defer h.d.releaseFileOp(op)
-	h.d.sb.Touch(req.GetSandboxId())
+	h.d.sb.TouchFile(req.GetSandboxId())
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	s := guest.Serve(ctx)
@@ -688,7 +688,7 @@ func (h *handler) write(ctx context.Context, req *ownsandv1.WriteFileRequest) (O
 		case *ownsandv1.DataFrame_FileWriteResult:
 			finished := p.FileWriteResult.GetFinished()
 			if finished {
-				h.d.sb.Touch(req.GetSandboxId())
+				h.d.sb.TouchFile(req.GetSandboxId())
 			}
 			if err := h.send(ctx, p.FileWriteResult); err != nil {
 				return Outcome{}, nil

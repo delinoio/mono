@@ -165,3 +165,43 @@ describe("ownsand-sdk lint console calls", () => {
     expect(lint({ "a.test.ts": content }).status).toBe(0);
   });
 });
+
+describe("ownsand-sdk lint module extensions", () => {
+  test.each([".mts", ".cts", ".d.mts", ".d.cts"])(
+    "checks %s sources like .ts sources",
+    (extension) => {
+      const name = `a${extension}`;
+      expect(lint({ [name]: `${header}\nexport const a = 1;\n` }).status).toBe(
+        0,
+      );
+      const missing = lint({ [name]: "export const a = 1;\n" });
+      expect(missing.status).toBe(1);
+      expect(missing.stderr).toBe(
+        `${name}: missing the Apache-2.0 SPDX header\n`,
+      );
+      const logging = lint({ [name]: `${header}\nconsole.log("x");\n` });
+      expect(logging.status).toBe(1);
+      expect(logging.stderr).toBe(
+        `${name}: the SDK must not log through console\n`,
+      );
+      const servers = lint({
+        [name]: `${header}\nimport x from "../../../servers/x";\n`,
+      });
+      expect(servers.status).toBe(1);
+      expect(servers.stderr).toBe(
+        `${name}: the SDK must not import from servers/\n`,
+      );
+    },
+  );
+
+  test.each([".test.mts", ".test.cts"])(
+    "allows console in %s test sources",
+    (extension) => {
+      const result = lint({
+        [`a${extension}`]: `${header}\nconsole.log("x");\n`,
+      });
+      expect(result.status).toBe(0);
+      expect(result.stderr).toBe("");
+    },
+  );
+});

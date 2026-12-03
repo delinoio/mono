@@ -327,3 +327,59 @@ func TestOrganizationNoticeLegacyPayloadConflict(t *testing.T) {
 		t.Fatal("missing skip log for legacy payload conflict")
 	}
 }
+
+// TestOrganizationNoticeValidationFailureKeepsRecipientFailure covers a final
+// organization-status read that fails after an earlier recipient already
+// failed: the attempt is still retried, and the failure record keeps the first
+// recipient failure, the failed recipient count and the read error.
+func TestOrganizationNoticeValidationFailureKeepsRecipientFailure(t *testing.T) {
+	t.Parallel()
+	f, account, _ := organizationNoticeFixture(t)
+	id, key := f.organizationNotice(account, NotifyOrganizationBlocked)
+	admin, owner := f.resendRecipients(account)
+	provider := &notificationProvider{
+		clock: f.clock,
+		responses: map[string][]providerResponse{
+			key + "/" + admin: {{http.StatusServiceUnavailable, `{"name":"internal_server_error"}`}},
+		},
+	}
+	logs := f.useNotificationProvider(provider)
+	lookups := 0
+	f.s.directory = notificationDirectoryFunc(func(ctx context.Context, userID string) (directory.User, error) {
+		user, err := f.dir.User(ctx, userID)
+		lookups++
+		if lookups == 2 {
+			// Break the final read that precedes the second recipient's send.
+			f.execResendSQL("ALTER TABLE organization_links RENAME COLUMN blocked_since TO unavailable_blocked_since")
+		}
+		return user, err
+	})
+	if err := f.s.DeliverNotifications(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	provider.assertKeys(t, key+"/"+admin)
+	if st := f.noticeState(id); st.Sent || st.Abandoned || st.Attempts != 1 || len(st.Recipients) != 0 ||
+		!st.Next.Equal(f.clock.Now().Add(time.Minute)) {
+		t.Fatalf("pending notice after failures = %+v", st)
+	}
+	out := logs.String()
+	if !strings.Contains(out, `"failed_recipients":1`) {
+		t.Fatalf("log lacks the failed recipient count: %s", out)
+	}
+	if !strings.Contains(out, "read organization block period") {
+		t.Fatalf("log lacks the validation read error: %s", out)
+	}
+	if !strings.Contains(out, "email acceptance could not be confirmed") {
+		t.Fatalf("log lacks the first recipient failure: %s", out)
+	}
+	f.execResendSQL("ALTER TABLE organization_links RENAME COLUMN unavailable_blocked_since TO blocked_since")
+	f.s.directory = f.dir
+	f.clock.Advance(time.Minute)
+	if err := f.s.DeliverNotifications(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	provider.assertKeys(t, key+"/"+admin, key+"/"+admin, key+"/"+owner)
+	if st := f.noticeState(id); !st.Sent || st.Attempts != 2 || !slices.Equal(st.Recipients, []string{admin, owner}) {
+		t.Fatalf("notice after recovery = %+v", st)
+	}
+}

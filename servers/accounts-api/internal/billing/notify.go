@@ -196,7 +196,7 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 	if stop, err := s.checkSubscriptionFailure(ctx, n, nil); stop {
 		return err
 	}
-	if stop, err := s.checkOrganizationNotice(ctx, n, nil); stop {
+	if stop, err := s.checkOrganizationNotice(ctx, n, nil, nil, 0); stop {
 		return err
 	}
 	// Sort IDs above the saved boundary first, then wrap to the remaining
@@ -326,7 +326,7 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 			if n.Kind == NotifyCreditExpiry && !recipientExpiry.After(s.timestamp()) {
 				return s.abandonCreditExpiryNotice(ctx, n, "credit_expired")
 			}
-			if stop, err := s.checkOrganizationNotice(ctx, n, lastStarted); stop {
+			if stop, err := s.checkOrganizationNotice(ctx, n, lastStarted, failed, failedRecipients); stop {
 				return err
 			}
 			if stop, err := s.checkTopUpFailure(ctx, n, lastStarted); stop {
@@ -390,7 +390,12 @@ func (s *Service) abandonNotification(ctx context.Context, n notification) error
 // checkOrganizationNotice confirms the block period at the start of a pass
 // and immediately before a send. Recovery can still commit after the final
 // read because the worker holds no lock across the provider call.
-func (s *Service) checkOrganizationNotice(ctx context.Context, n notification, lastStarted *string) (stop bool, err error) {
+//
+// A read failure ends the pass as a failed attempt. When earlier recipients
+// already failed, failed and failedRecipients carry that outcome so the
+// settlement keeps the first recipient failure and the failure count next to
+// the read error.
+func (s *Service) checkOrganizationNotice(ctx context.Context, n notification, lastStarted *string, failed error, failedRecipients int) (stop bool, err error) {
 	if n.Kind != NotifyOrganizationBlocked && n.Kind != NotifyOrganizationSuspended {
 		return false, nil
 	}
@@ -403,7 +408,7 @@ func (s *Service) checkOrganizationNotice(ctx context.Context, n notification, l
 	}
 	if err != nil {
 		return true, s.settle(ctx, func(ctx context.Context) error {
-			return s.finish(ctx, n, err, 0)
+			return s.finish(ctx, n, errors.Join(failed, err), failedRecipients)
 		})
 	}
 	if reason == "" {

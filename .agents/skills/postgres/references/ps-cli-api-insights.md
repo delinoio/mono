@@ -18,20 +18,20 @@ pscale api "<endpoint>" [--method POST] [--field key=value] [--org <org>]
 
 ## Query Patterns Reports
 
+Query Patterns reports need Query Insights enabled for the database. Use the same explicit `<org>`, `<database>` and `<branch>` values in every step. Do not rely on a default organization or on a configured pscale project.
+
 ```bash
-# Create a new report
-pscale api "organizations/{org}/databases/{db}/branches/{branch}/query-patterns" \
-  --method POST --org my-org
+# Generate a CSV report, wait until it is ready, and save it
+pscale branch query-patterns download <database> <branch> --org <org> --output patterns.csv
 
-# Check status (poll while state=pending; download when state=completed; stop when state=failed)
-pscale api "organizations/{org}/databases/{db}/branches/{branch}/query-patterns/{id}"
+# List the reports for the same branch (shows each report ID)
+pscale branch query-patterns list <database> <branch> --org <org>
 
-# Download completed report
-pscale api "organizations/{org}/databases/{db}/branches/{branch}/query-patterns/{id}/download"
-
-# List all reports
-pscale api "organizations/{org}/databases/{db}/branches/{branch}/query-patterns"
+# Show one report. Take <report-id> from the list output
+pscale branch query-patterns show <database> <branch> <report-id> --org <org>
 ```
+
+There is no `create` or `status` subcommand. `download` creates the report and waits for it.
 
 ## Schema Analysis
 

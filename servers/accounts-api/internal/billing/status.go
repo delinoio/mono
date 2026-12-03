@@ -203,6 +203,14 @@ func (s *Service) SyncStatuses(ctx context.Context, tx pgx.Tx, observations *TxO
 	return s.syncStatuses(ctx, tx, observations, accountID, s.timestamp())
 }
 
+// SyncStatusesAt is SyncStatuses at the given time. A caller that records an
+// event in the same transaction, such as a new link, passes the time it
+// recorded for the event, so that a non-payment that starts with that event
+// starts at the recorded time and not at a later clock read.
+func (s *Service) SyncStatusesAt(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID string, now time.Time) error {
+	return s.syncStatuses(ctx, tx, observations, accountID, now)
+}
+
 func (s *Service) syncStatuses(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID string, now time.Time) error {
 	var balance, due int64
 	var deleted bool

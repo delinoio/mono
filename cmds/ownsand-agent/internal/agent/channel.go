@@ -190,8 +190,6 @@ func (a *Agent) runChannel(ctx context.Context) (uptime time.Duration, err error
 	}(paging)
 
 	a.dataPath.ChannelOpened(c)
-	a.setConnected(ctx, true)
-	a.logger.Info("agent channel connected", "generation", c.gen)
 
 	go a.heartbeats(cctx, c, cancel, initialReportAt, initialCapabilities)
 
@@ -209,8 +207,13 @@ func (a *Agent) runChannel(ctx context.Context) (uptime time.Duration, err error
 			return 0, err
 		}
 		// The first response confirms that the control plane accepted the stream.
+		// Report the connection only now: a stream that is pending or fails
+		// before this point keeps the status disconnected and leaves
+		// LastConnected unchanged.
 		if establishedAt.IsZero() {
 			establishedAt = time.Now()
+			a.setConnected(ctx, true)
+			a.logger.Info("agent channel connected", "generation", c.gen)
 		}
 		if env := resp.GetEnvelope(); env != nil {
 			if cfg := env.GetConfiguration(); cfg != nil && paging != nil {

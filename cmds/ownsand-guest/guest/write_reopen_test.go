@@ -278,8 +278,12 @@ func TestWriteFinishRetryReopensStagingFileAfterFailedReopen(t *testing.T) { //n
 		t.Fatalf("target %q %v", got, readErr)
 	}
 	if runtime.GOOS != "windows" {
-		if st, err := os.Stat(f.target); err != nil || st.Mode().Perm() != 0o444 {
-			t.Fatalf("target mode %v %v, want 0444", st.Mode(), err)
+		st, err := os.Stat(f.target)
+		if err != nil {
+			t.Fatalf("stat target: %v", err)
+		}
+		if st.Mode().Perm() != 0o444 {
+			t.Fatalf("target mode %v, want 0444", st.Mode())
 		}
 	}
 	if _, err := os.Stat(tempPath(f.target, f.id)); !errors.Is(err, fs.ErrNotExist) {
