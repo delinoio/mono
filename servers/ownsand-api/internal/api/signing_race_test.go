@@ -504,7 +504,7 @@ func TestOrganizationDeletionWaitsForSigner(t *testing.T) {
 		done <- err
 	}()
 	waitDeletionBlocked(t, env, "DeleteOrganization", done,
-		"FROM snapshots WHERE device_id = $1 ORDER BY snapshot_id FOR UPDATE",
+		"FROM snapshots WHERE device_id = $1 OR snapshot_id = ANY($2::uuid[]) ORDER BY snapshot_id FOR UPDATE",
 		"DELETE FROM organizations WHERE organization_id = $1")
 	env.Clock.Advance(5 * time.Minute)
 	gate.open()
