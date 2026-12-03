@@ -577,7 +577,8 @@ func (h *Handler) membershipEndAfter(ctx context.Context, m api.MembershipEnd) {
 		h.svc.Logger.WarnContext(ctx, "dev_session_member_cleanup_failed", slog.String("organization_id", m.OrganizationID), slog.Any("error", err))
 	}
 	for _, id := range ids {
-		h.e.DeleteSandboxOf(ctx, m.OrganizationID, id)
+		// The membership end is request-scoped; the deletion must outlive it.
+		h.e.DeleteSandboxOf(context.WithoutCancel(ctx), m.OrganizationID, id)
 	}
 	h.e.Kick(m.OrganizationID)
 }

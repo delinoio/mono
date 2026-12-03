@@ -81,7 +81,8 @@ func (p *programs) exec(ctx context.Context, sandboxID string, e ownsand.ExecPar
 		}
 		p.mu.Unlock()
 		if e.OnEvent != nil {
-			if err := e.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: e.ExecID}); err != nil {
+			now := time.Now()
+			if err := e.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: e.ExecID, StartTime: &now}); err != nil {
 				return nil, err
 			}
 		}
@@ -92,12 +93,19 @@ func (p *programs) exec(ctx context.Context, sandboxID string, e ownsand.ExecPar
 	return &ownsand.ExecResult{ExecID: e.ExecID, Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
 }
 
-func (p *programs) attach(ctx context.Context, sandboxID, execID string, _ ownsand.AttachParams) (*ownsand.ExecResult, error) {
+func (p *programs) attach(ctx context.Context, sandboxID, execID string, ap ownsand.AttachParams) (*ownsand.ExecResult, error) {
 	p.mu.Lock()
 	program := p.running[sandboxID]
 	p.mu.Unlock()
 	if program == nil || program.execID != execID {
 		return nil, connect.NewError(connect.CodeNotFound, nil)
+	}
+	if ap.OnEvent != nil {
+		// OwnSand replays the started event of a running exec on attach.
+		now := time.Now()
+		if err := ap.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: execID, StartTime: &now}); err != nil {
+			return nil, err
+		}
 	}
 	select {
 	case <-ctx.Done():
@@ -234,10 +242,71 @@ func wantCode(t *testing.T, what string, err error, want connect.Code) {
 	}
 }
 
+// pollT is the part of *testing.T that the polling helpers use. A test can
+// stand in a recorder to observe the diagnostic of a failed poll.
+type pollT interface {
+	Helper()
+	Fatalf(format string, args ...any)
+	Context() context.Context
+}
+
+const (
+	eventuallyWindow = 15 * time.Second
+	staysWindow      = 700 * time.Millisecond
+	// staysCallGrace is how long one observation call of stays may run past
+	// the window before the call counts as stalled.
+	staysCallGrace = 2 * time.Second
+)
+
+// pollState carries the context of the observation call that is running for
+// a test, so the ghWorld observation helpers are bounded by the polling
+// deadline without changing the signature of the callers of eventually/stays.
+type pollState struct {
+	ctx  context.Context
+	what string
+}
+
+var pollStates sync.Map // pollT -> *pollState
+
+// observeCtx returns the context an RPC observation must use: the polling
+// context while eventually/stays runs the condition, the test context
+// otherwise.
+func observeCtx(t pollT) context.Context {
+	if v, ok := pollStates.Load(t); ok {
+		return v.(*pollState).ctx
+	}
+	return t.Context()
+}
+
+// observeFatal reports a failed RPC observation. Inside a polling helper the
+// message names the fixture condition.
+func observeFatal(t pollT, err error) {
+	t.Helper()
+	if v, ok := pollStates.Load(t); ok {
+		t.Fatalf("observing %s: %v", v.(*pollState).what, err)
+	}
+	t.Fatalf("observation failed: %v", err)
+}
+
+// poll runs cond once with a context that ends at deadline.
+func poll(t pollT, what string, deadline time.Time, cond func() bool) bool {
+	t.Helper()
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
+	defer cancel()
+	pollStates.Store(t, &pollState{ctx: ctx, what: what})
+	defer pollStates.Delete(t)
+	return cond()
+}
+
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for !cond() {
+	eventuallyWithin(t, eventuallyWindow, what, cond)
+}
+
+func eventuallyWithin(t pollT, window time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(window)
+	for !poll(t, what, deadline, cond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
@@ -247,9 +316,14 @@ func eventually(t *testing.T, what string, cond func() bool) {
 
 func stays(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	until := time.Now().Add(700 * time.Millisecond)
+	staysWithin(t, staysWindow, staysCallGrace, what, cond)
+}
+
+func staysWithin(t pollT, window, grace time.Duration, what string, cond func() bool) {
+	t.Helper()
+	until := time.Now().Add(window)
 	for time.Now().Before(until) {
-		if !cond() {
+		if !poll(t, what, until.Add(grace), cond) {
 			t.Fatalf("%s changed", what)
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -329,9 +403,9 @@ func (w *ghWorld) send(t *testing.T, event string, payload any) string {
 
 func (w *ghWorld) requests(t *testing.T) []*sandrunv1.Request {
 	t.Helper()
-	resp, err := w.env.User(w.org.Owner).Work.ListRequests(context.Background(), connect.NewRequest(&sandrunv1.ListRequestsRequest{OrganizationId: w.org.ID, IncludeEnded: true}))
+	resp, err := w.env.User(w.org.Owner).Work.ListRequests(observeCtx(t), connect.NewRequest(&sandrunv1.ListRequestsRequest{OrganizationId: w.org.ID, IncludeEnded: true}))
 	if err != nil {
-		t.Fatal(err)
+		observeFatal(t, err)
 	}
 	return resp.Msg.GetRequests()
 }
@@ -348,18 +422,18 @@ func (w *ghWorld) requestOfJob(t *testing.T, jobID int64) *sandrunv1.Request {
 
 func (w *ghWorld) runners(t *testing.T) []*sandrunv1.Runner {
 	t.Helper()
-	resp, err := w.env.User(w.org.Owner).Work.ListRunners(context.Background(), connect.NewRequest(&sandrunv1.ListRunnersRequest{OrganizationId: w.org.ID, IncludeEnded: true}))
+	resp, err := w.env.User(w.org.Owner).Work.ListRunners(observeCtx(t), connect.NewRequest(&sandrunv1.ListRunnersRequest{OrganizationId: w.org.ID, IncludeEnded: true}))
 	if err != nil {
-		t.Fatal(err)
+		observeFatal(t, err)
 	}
 	return resp.Msg.GetRunners()
 }
 
 func (w *ghWorld) runner(t *testing.T, id string) *sandrunv1.Runner {
 	t.Helper()
-	resp, err := w.env.User(w.org.Owner).Work.GetRunner(context.Background(), connect.NewRequest(&sandrunv1.GetRunnerRequest{OrganizationId: w.org.ID, RunnerId: id}))
+	resp, err := w.env.User(w.org.Owner).Work.GetRunner(observeCtx(t), connect.NewRequest(&sandrunv1.GetRunnerRequest{OrganizationId: w.org.ID, RunnerId: id}))
 	if err != nil {
-		t.Fatal(err)
+		observeFatal(t, err)
 	}
 	return resp.Msg.GetRunner()
 }

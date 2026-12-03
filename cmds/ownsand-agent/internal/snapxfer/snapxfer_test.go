@@ -480,8 +480,9 @@ func storeSnapshot(t *testing.T, content string, partSize int64) (*bucket, []*ow
 }
 
 // TestImportRejectsACorruptDownload checks that a part that is short, longer
-// than its size or different in one byte fails the import, leaves no content
-// and no staging directory, and removes the temporary archive.
+// than its size or different in one byte fails the import during the download
+// of that part, before the extraction starts, leaves no content and no staging
+// directory, and removes the temporary archive.
 func TestImportRejectsACorruptDownload(t *testing.T) {
 	content := strings.Repeat("snapshot-", 2000)
 	cases := []struct {
@@ -496,17 +497,34 @@ func TestImportRejectsACorruptDownload(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			b, parts := storeSnapshot(t, content, 4096)
+			if len(parts) < 2 {
+				t.Fatalf("fixture has %d parts, want at least 2", len(parts))
+			}
 			last := "/snap/" + strconv.Itoa(len(parts))
 			b.mu.Lock()
 			b.objects[last] = tc.mutate(b.objects[last])
 			b.mu.Unlock()
 			tempDir := t.TempDir()
-			tr := &Transfer{HTTP: b.srv.Client(), URLs: b, Logger: quietLogger(), TempDir: tempDir}
+			progress := 0
+			logger := slog.New(recordHandler{
+				Handler: quietLogger().Handler(),
+				handle: func(record slog.Record) {
+					if record.Message == "snapshot import progress" {
+						progress++
+					}
+				},
+			})
+			tr := &Transfer{HTTP: b.srv.Client(), URLs: b, Logger: logger, TempDir: tempDir}
+			extracted := false
+			tr.afterExtract = func() { extracted = true }
 			base := t.TempDir()
 			dst := filepath.Join(base, "content")
 			err := tr.Import(context.Background(), "snap", parts, dst)
 			if err == nil {
 				t.Fatal("corrupt download accepted")
+			}
+			if problem := corruptDownloadStageProblem(err, len(parts), progress, extracted); problem != "" {
+				t.Fatal(problem)
 			}
 			if strings.Contains(err.Error(), "?sig=") || strings.Contains(err.Error(), b.srv.URL) {
 				t.Fatalf("error leaks the signed URL: %v", err)
@@ -519,6 +537,66 @@ func TestImportRejectsACorruptDownload(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestCorruptDownloadStageCheckRejectsAnExtractionFailure is the control of
+// TestImportRejectsACorruptDownload. The last part has the size and SHA-256
+// that the import command names, but it is not a tar archive, so every part
+// downloads and the extraction fails. The stage check must report that
+// failure, so the corrupt-download test cannot pass when the error comes from
+// the extraction.
+func TestCorruptDownloadStageCheckRejectsAnExtractionFailure(t *testing.T) {
+	b, parts := storeSnapshot(t, strings.Repeat("snapshot-", 2000), 4096)
+	last := "/snap/" + strconv.Itoa(len(parts))
+	b.mu.Lock()
+	junk := bytes.Repeat([]byte("x"), len(b.objects[last]))
+	b.objects[last] = junk
+	b.mu.Unlock()
+	sum := sha256.Sum256(junk)
+	parts = slices.Clone(parts)
+	parts[len(parts)-1] = &ownsandv1.SnapshotPart{PartNumber: int32(len(parts)), SizeBytes: int64(len(junk)), Sha256: sum[:]}
+	progress := 0
+	logger := slog.New(recordHandler{
+		Handler: quietLogger().Handler(),
+		handle: func(record slog.Record) {
+			if record.Message == "snapshot import progress" {
+				progress++
+			}
+		},
+	})
+	tr := &Transfer{HTTP: b.srv.Client(), URLs: b, Logger: logger, TempDir: t.TempDir()}
+	extracted := false
+	tr.afterExtract = func() { extracted = true }
+	err := tr.Import(context.Background(), "snap", parts, filepath.Join(t.TempDir(), "content"))
+	if err == nil || !strings.Contains(err.Error(), "extract snapshot") {
+		t.Fatalf("err = %v, want an extraction failure", err)
+	}
+	if problem := corruptDownloadStageProblem(err, len(parts), progress, extracted); problem == "" {
+		t.Fatalf("stage check accepted an extraction failure: %v", err)
+	}
+}
+
+// corruptDownloadStageProblem returns a description of why err does not come
+// from the download of the last of partCount parts, or "" when it does. The
+// download stage wraps its error as "download part N", the extraction stage as
+// "extract snapshot". The import logs one progress record per downloaded part,
+// so a failure in the last part leaves partCount-1 records. extracted tells
+// whether the extraction finished.
+func corruptDownloadStageProblem(err error, partCount, progress int, extracted bool) string {
+	msg := err.Error()
+	if want := "download part " + strconv.Itoa(partCount) + ":"; !strings.Contains(msg, want) {
+		return "error " + strconv.Quote(msg) + " does not name " + strconv.Quote(want)
+	}
+	if strings.Contains(msg, "extract snapshot") {
+		return "error comes from the extraction: " + msg
+	}
+	if extracted {
+		return "extraction finished although a part is corrupt"
+	}
+	if progress != partCount-1 {
+		return "import logged " + strconv.Itoa(progress) + " completed parts, want " + strconv.Itoa(partCount-1)
+	}
+	return ""
 }
 
 // TestImportRejectsATruncatedBody checks a response that promises more bytes

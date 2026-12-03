@@ -270,6 +270,13 @@ func (c *Conn) lock(ctx context.Context, gate chan struct{}) (func(), error) {
 	case gate <- struct{}{}:
 	}
 	unlock := func() { <-gate }
+	// The select above picks at random among ready cases, so the gate can win
+	// when the channel is already closed or the caller context is done. Check
+	// both again and release the gate before any error return.
+	if c.ctx.Err() != nil {
+		unlock()
+		return nil, ErrChannelClosed
+	}
 	if err := ctx.Err(); err != nil {
 		unlock()
 		return nil, err
