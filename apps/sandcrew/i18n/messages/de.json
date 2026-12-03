@@ -327,7 +327,7 @@
   "secrets.deleteConfirm": "Geheimnis löschen",
   "notifications.turnedOn": "Benachrichtigungen sind für diesen Browser aktiviert",
   "notifications.title": "Benachrichtigungen",
-  "notifications.description": "SandCrew benachrichtigt Sie, wenn ein Agent auf Ihre Eingabe wartet oder um Erlaubnis bittet oder wenn eine Sitzung unerwartet endet. Für Sitzungen, die Sie geöffnet haben, erhalten Sie keine Benachrichtigungen.",
+  "notifications.description": "SandCrew benachrichtigt Sie, wenn ein Agent auf Ihre Eingabe wartet oder um Erlaubnis bittet oder wenn eine Sitzung unerwartet endet. Für eine Sitzung, die Sie gerade aktiv ansehen, erhalten Sie keine Benachrichtigungen. Gemeint ist ein Chat, der in einem sichtbaren Browser-Tab geöffnet ist. Ein Chat, der nur in einem Hintergrund-Tab oder verborgenen Tab geöffnet ist, verhindert Benachrichtigungen nicht.",
   "notifications.blocked": "Benachrichtigungen sind für diese Website blockiert. Um sie zu aktivieren, erlauben Sie sie in den Browsereinstellungen.",
   "notifications.turnOn": "Benachrichtigungen in diesem Browser aktivieren",
   "notifications.browsers": "Browser mit Benachrichtigungen",
