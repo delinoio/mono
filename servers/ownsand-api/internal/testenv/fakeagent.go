@@ -68,9 +68,17 @@ type FakeAgent struct {
 	reportSeq uint64
 	sandboxes map[string]*ownsandv1.SandboxStateEntry
 	snapshots map[string]*ownsandv1.SnapshotStateEntry
-	received  []*ownsandv1.AgentEnvelope
-	changed   chan struct{}
-	closeErr  error
+	// sandboxGuestOS records the guest OS of each sandbox that DefaultAnswer
+	// created. A sandbox that SetSandbox seeded has no entry and is Linux.
+	sandboxGuestOS map[string]ownsandv1.GuestOs
+	// snapshotMacosHardwareModel and snapshotHasMemoryState override the
+	// metadata of the snapshots that DefaultAnswer captures (see
+	// SetSnapshotMetadata).
+	snapshotMacosHardwareModel []byte
+	snapshotHasMemoryState     *bool
+	received                   []*ownsandv1.AgentEnvelope
+	changed                    chan struct{}
+	closeErr                   error
 	// openMark is the number of envelopes that the agent had received when
 	// OpenChannel started its stream, and openSeq is the sequence of the
 	// state report that OpenChannel sent first. Together they identify the
@@ -105,7 +113,8 @@ func (e *Env) NewFakeAgent(d *Device) *FakeAgent {
 		HostOS: ownsandv1.HostOs_HOST_OS_LINUX, Arch: ownsandv1.Arch_ARCH_AMD64, Capabilities: DefaultLinuxCapabilities(),
 		AgentVersion: "1.0.0",
 		sandboxes:    map[string]*ownsandv1.SandboxStateEntry{}, snapshots: map[string]*ownsandv1.SnapshotStateEntry{},
-		changed: make(chan struct{}),
+		sandboxGuestOS: map[string]ownsandv1.GuestOs{},
+		changed:        make(chan struct{}),
 	}
 }
 
@@ -618,6 +627,17 @@ func (a *FakeAgent) setSandbox(id string, state ownsandv1.SandboxState, reason o
 	return proto.Clone(e).(*ownsandv1.SandboxStateEntry)
 }
 
+// SetSnapshotMetadata sets the macOS hardware model and the memory-state flag
+// of the snapshots that DefaultAnswer captures from now on. It stores a copy
+// of hardwareModel. Without a call, snapshots report no hardware model and
+// HasMemoryState true.
+func (a *FakeAgent) SetSnapshotMetadata(hardwareModel []byte, hasMemoryState bool) {
+	a.mu.Lock()
+	a.snapshotMacosHardwareModel = append([]byte(nil), hardwareModel...)
+	a.snapshotHasMemoryState = &hasMemoryState
+	a.mu.Unlock()
+}
+
 // ForgetSandbox removes a sandbox record, as after a lost state directory.
 func (a *FakeAgent) ForgetSandbox(id string) {
 	a.mu.Lock()
@@ -675,6 +695,9 @@ func (a *FakeAgent) DefaultAnswer(cmd *ownsandv1.AgentCommand) *ownsandv1.AgentC
 			restorePath = ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_DISK_COLD_BOOT
 		}
 		e := a.setSandbox(c.CreateSandbox.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, 0, restorePath)
+		a.mu.Lock()
+		a.sandboxGuestOS[c.CreateSandbox.GetSandboxId()] = c.CreateSandbox.GetGuestOs()
+		a.mu.Unlock()
 		return &ownsandv1.AgentCommandResult{Result: &ownsandv1.AgentCommandResult_CreateSandbox{CreateSandbox: &ownsandv1.CreateSandboxResult{Sandbox: e}}}
 	case *ownsandv1.AgentCommand_PauseSandbox:
 		e := a.SetSandbox(c.PauseSandbox.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, 0)
@@ -687,9 +710,19 @@ func (a *FakeAgent) DefaultAnswer(cmd *ownsandv1.AgentCommand) *ownsandv1.AgentC
 		return &ownsandv1.AgentCommandResult{Result: &ownsandv1.AgentCommandResult_Sandbox{Sandbox: &ownsandv1.SandboxCommandResult{Sandbox: e}}}
 	case *ownsandv1.AgentCommand_CreateSnapshot:
 		entry := &ownsandv1.SnapshotStateEntry{SnapshotId: c.CreateSnapshot.GetSnapshotId(), SourceSandboxId: c.CreateSnapshot.GetSandboxId(),
-			State: ownsandv1.SnapshotState_SNAPSHOT_STATE_READY, GuestOs: ownsandv1.GuestOs_GUEST_OS_LINUX, HasMemoryState: true, SizeBytes: 3 << 20}
+			State: ownsandv1.SnapshotState_SNAPSHOT_STATE_READY, HasMemoryState: true, SizeBytes: 3 << 20}
 		a.mu.Lock()
-		a.snapshots[entry.SnapshotId] = entry
+		entry.GuestOs = ownsandv1.GuestOs_GUEST_OS_LINUX
+		if os, ok := a.sandboxGuestOS[entry.SourceSandboxId]; ok && os != ownsandv1.GuestOs_GUEST_OS_UNSPECIFIED {
+			entry.GuestOs = os
+		}
+		entry.MacosHardwareModel = append([]byte(nil), a.snapshotMacosHardwareModel...)
+		if a.snapshotHasMemoryState != nil {
+			entry.HasMemoryState = *a.snapshotHasMemoryState
+		}
+		// Store one clone and return another so that a caller that edits the
+		// result does not change the record that later state reports send.
+		a.snapshots[entry.SnapshotId] = proto.Clone(entry).(*ownsandv1.SnapshotStateEntry)
 		a.mu.Unlock()
 		return &ownsandv1.AgentCommandResult{Result: &ownsandv1.AgentCommandResult_CreateSnapshot{CreateSnapshot: &ownsandv1.CreateSnapshotResult{Snapshot: entry}}}
 	case *ownsandv1.AgentCommand_ExportSnapshot:
