@@ -216,6 +216,17 @@ func awaitFixtureLockWorker[T any](t *testing.T, done <-chan T, cancel context.C
 // can tell "the absent state was observed" from "nothing was observed".
 var errFixtureLockNoObservation = errors.New("no completed observation")
 
+// noObservationError wraps errFixtureLockNoObservation. A cancellation also
+// wraps context.Canceled so callers can still tell the observer was canceled;
+// a deadline is deliberately not wrapped, which is what tells a stalled
+// observer from an observer that saw the absent state.
+func noObservationError(ctx context.Context, what string) error {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return fmt.Errorf("%s: %w: %w", what, errFixtureLockNoObservation, ctx.Err())
+	}
+	return fmt.Errorf("%s: %w (%v)", what, errFixtureLockNoObservation, ctx.Err())
+}
+
 // pollFixtureLockWait uses the same deadline for the connection, queries,
 // results and polling. A separate connection can observe a full application pool.
 // It returns an error that wraps errFixtureLockNoObservation when the context
@@ -226,7 +237,7 @@ func pollFixtureLockWait(ctx context.Context, t *testing.T, pool *pgxpool.Pool, 
 	if err != nil {
 		// Connection errors can contain credentials.
 		if ctx.Err() != nil {
-			return fmt.Errorf("connect observer for %s: %w (%v)", expected, errFixtureLockNoObservation, ctx.Err())
+			return noObservationError(ctx, fmt.Sprintf("connect observer for %s", expected))
 		}
 		return fmt.Errorf("connect observer for %s failed", expected)
 	}
@@ -253,7 +264,7 @@ func pollFixtureLockWait(ctx context.Context, t *testing.T, pool *pgxpool.Pool, 
 		}
 	}
 	if completed == 0 {
-		return fmt.Errorf("observe %s: %w (%v)", expected, errFixtureLockNoObservation, ctx.Err())
+		return noObservationError(ctx, fmt.Sprintf("observe %s", expected))
 	}
 	return fmt.Errorf("observe %s after %d completed observations: %w", expected, completed, ctx.Err())
 }

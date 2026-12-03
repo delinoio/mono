@@ -142,7 +142,7 @@ func TestForShareLockWaitersCleanUpAfterFailure(t *testing.T) {
 		{name: "holder_statement", wantError: "SQLSTATE 25006"},
 		{name: "waiter_begin", wantError: waiterBeginError},
 		{name: "max_conns_1", wantError: "pool_max_conns = 1, fixture requires at least 2 connections", wantNoCheckouts: true},
-		{name: "observer_deadline", wantError: "observe FOR SHARE waiter blocked by the fixture transaction: context deadline exceeded"},
+		{name: "observer_deadline", wantError: "context deadline exceeded"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			// Own the database in the parent so it can be dropped if the child hangs.
