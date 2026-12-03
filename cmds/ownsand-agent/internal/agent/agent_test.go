@@ -342,15 +342,40 @@ func TestRemovalFencesInFlightStatusWrite(t *testing.T) {
 			waitClosed(t, written, "the status write to finish")
 		})
 	}
-	t.Cleanup(finishWriter)
+	// The drain hook proves that the removal reached stopStatusWriter while
+	// the writer still holds statusMu, so the wait below is not a guess about
+	// goroutine scheduling.
+	drainEntered := make(chan struct{})
+	a.statusDrainHook = func() { close(drainEntered) }
+	removalStarted := make(chan struct{})
+	removed := make(chan error, 1)
+	removalDone := make(chan struct{})
+	// The cleanup releases the writer first and then joins the removal
+	// goroutine, so no goroutine outlives the test on any exit path.
+	t.Cleanup(func() {
+		finishWriter()
+		select {
+		case <-removalStarted:
+			select {
+			case <-removalDone:
+			case <-time.After(20 * time.Second):
+				t.Error("removal goroutine did not finish")
+			}
+		default:
+		}
+	})
 	go func() {
 		defer close(written)
 		a.writeStatus(t.Context())
 	}()
 	waitClosed(t, entered, "the status write to enter the hook")
 
-	removed := make(chan error, 1)
-	go func() { removed <- a.removeDevice(context.Background()) }()
+	go func() {
+		defer close(removalDone)
+		close(removalStarted)
+		removed <- a.removeDevice(context.Background())
+	}()
+	waitClosed(t, drainEntered, "the removal to reach the status drain")
 	select {
 	case err := <-removed:
 		t.Fatalf("removal finished while a status write was in flight: %v", err)
@@ -2483,11 +2508,18 @@ func TestImportStopsWhenStaleCopyRemovalFails(t *testing.T) {
 	id, _ := uuidv7.NewString()
 	counter := &getCounter{id: id}
 	script := newRemovalScript()
-	env := newUpdateEnv(t, false)
+	// Hold the installer behind a gate so that the update cannot install and
+	// restart before the import result is delivered and checked.
+	env := newUpdateEnv(t, true)
 	f := newImportFixtureWith(t, counter.hook, env.tweak)
+	releaseInstaller := sync.OnceFunc(func() { close(env.unblock) })
+	t.Cleanup(releaseInstaller)
 	staged := f.markedCopy(t, id, script)
 	downloads := counter.n.Load()
 	f.stageUpdate(t)
+	if n := env.installs.Load(); n != 0 {
+		t.Fatalf("installer calls before the import = %d, want 0", n)
+	}
 	if res := f.h.command(staged); res.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_INTERNAL {
 		t.Fatalf("import with a failing removal = %v", res)
 	}
@@ -2497,7 +2529,12 @@ func TestImportStopsWhenStaleCopyRemovalFails(t *testing.T) {
 	if !f.h.agent.Sandboxes.HasSnapshot(id) {
 		t.Fatal("failed removal dropped the manager entry")
 	}
+	// The import released its reservation, so the update installs once the
+	// gate opens.
+	waitClosed(t, env.entered, "the installation after the failed import")
+	releaseInstaller()
 	waitInstalls(t, env, 1)
+	f.h.requireRunResult(ErrRestart)
 }
 
 // TestUpdateDefersToSandboxDuringTransfers checks that a live sandbox still

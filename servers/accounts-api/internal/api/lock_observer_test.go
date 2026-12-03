@@ -86,6 +86,33 @@ func beginDedicatedHolder(t *testing.T, env *testenv.Env) pgx.Tx {
 	return tx
 }
 
+// openDedicatedHolder is beginDedicatedHolder for callers that run outside the
+// test goroutine, such as an HTTP handler, where t.Fatalf and t.Cleanup are not
+// allowed. It returns an error instead, and a release function that rolls the
+// transaction back (a no-op after a commit) and then closes the connection.
+// The caller must call release on every path.
+func openDedicatedHolder(env *testenv.Env) (pgx.Tx, func(), error) {
+	setupCtx, cancel := context.WithTimeout(context.Background(), lockObservationTimeout)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(setupCtx, env.DB.Pool.Config().ConnConfig)
+	if err != nil {
+		return nil, nil, fmt.Errorf("connect lock holder: %w", err)
+	}
+	tx, err := conn.Begin(setupCtx)
+	if err != nil {
+		closeLockObserver(conn)
+		return nil, nil, fmt.Errorf("begin lock holder: %w", err)
+	}
+	release := func() {
+		// A failed observation can already have used all of its time.
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), lockObservationTimeout)
+		defer cancel()
+		_ = tx.Rollback(cleanupCtx)
+		closeLockObserver(conn)
+	}
+	return tx, release, nil
+}
+
 func rollbackLockHolder(t *testing.T, tx pgx.Tx) {
 	t.Helper()
 	// A failed observation can already have used all of its time.

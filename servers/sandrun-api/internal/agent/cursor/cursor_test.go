@@ -67,3 +67,45 @@ func TestAdmissionQueueReportsFailedEntries(t *testing.T) {
 		t.Fatal("a failed entry was not offered again")
 	}
 }
+
+// TestAdmissionQueueCoalescesByIDKeepingNewestObservation checks that an
+// entry queued under an older marker is admitted with the newest observed
+// marker, while an older replay does not regress it.
+func TestAdmissionQueueCoalescesByIDKeepingNewestObservation(t *testing.T) {
+	t.Parallel()
+	q := newAdmissionQueue(4)
+	for _, r := range []PendingRequest{
+		{ID: "turn", CreatedAtMs: 1},
+		{ID: "turn", CreatedAtMs: 3},
+		{ID: "turn", CreatedAtMs: 2},
+		{ID: "other", CreatedAtMs: 5},
+	} {
+		if !q.offer(nil, r) {
+			t.Fatalf("offer(%q, %d) = false", r.ID, r.CreatedAtMs)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	seen := make(chan PendingRequest, 4)
+	go func() {
+		defer close(done)
+		q.run(ctx, func(a pendingAdmission) bool {
+			seen <- a.request
+			return true
+		})
+	}()
+	got := []PendingRequest{<-seen, <-seen}
+	cancel()
+	<-done
+	if got[0] != (PendingRequest{ID: "turn", CreatedAtMs: 3}) || got[1] != (PendingRequest{ID: "other", CreatedAtMs: 5}) {
+		t.Fatalf("admitted = %+v, want turn@3 then other@5", got)
+	}
+	if len(seen) != 0 {
+		t.Fatalf("extra admissions: %d", len(seen))
+	}
+	// After admission the ID is free: a later turn is a new entry.
+	if !q.offer(nil, PendingRequest{ID: "turn", CreatedAtMs: 9}) || len(q.pending) != 1 {
+		t.Fatal("a later observation after admission was not queued")
+	}
+}

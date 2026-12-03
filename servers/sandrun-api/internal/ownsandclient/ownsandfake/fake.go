@@ -78,6 +78,9 @@ type Org struct {
 	CreateResponseError error
 	// GetError, when set, is returned by GetSandbox for existing sandboxes.
 	GetError error
+	// AttachError, when set, is returned by AttachExec before the sandbox is
+	// looked up, as OwnSand's billing enforcement does.
+	AttachError error
 	// DeleteError, when set, is the error of the next DeleteSandbox calls
 	// (for example a transient OwnSand failure).
 	DeleteError error
@@ -89,6 +92,11 @@ type Org struct {
 	// OnFileRead observes the context and parameters before any chunks are
 	// written. It runs without the fake lock.
 	OnFileRead func(context.Context, ownsand.FileReadParams)
+	// OnFileReadDone runs after the last chunk is written and before the read
+	// reports success. It ignores cancellation of the context on purpose, so a
+	// test can delay a successful return past the relay cutoff. It runs
+	// without the fake lock.
+	OnFileReadDone func(context.Context, ownsand.FileReadParams)
 	// OnFileWriteFinish runs before finalizing a file write, without the fake lock.
 	OnFileWriteFinish func(context.Context, ownsand.FileWriteParams) error
 	// StartRunning makes new sandboxes RUNNING at once (the default);
@@ -100,6 +108,9 @@ type Org struct {
 	// requests holds the encoded request of each key: like OwnSand, a key
 	// that comes again with other parameters fails with already_exists.
 	requests map[string][]byte
+	// keyCreatedAt holds when each key was stored. Like OwnSand, a key is
+	// retained for createKeyRetention; the sandbox it created lives on.
+	keyCreatedAt map[string]time.Time
 }
 
 type fakeSandbox struct {
@@ -143,6 +154,21 @@ type fakeWriteCompletion struct {
 
 const writeReplayRetention = 15 * time.Minute
 
+// createKeyRetention is how long OwnSand keeps a create idempotency key for
+// replay and lookup. It is independent of the lifetime of the sandbox.
+const createKeyRetention = 24 * time.Hour
+
+// createKeyID returns the sandbox ID of a retained create key. A key expires
+// once createKeyRetention has elapsed since it was stored. Callers hold the
+// fake lock.
+func (o *Org) createKeyID(key string) (string, bool) {
+	id, ok := o.keys[key]
+	if !ok || !time.Now().Before(o.keyCreatedAt[key].Add(createKeyRetention)) {
+		return "", false
+	}
+	return id, true
+}
+
 // New returns an empty fake.
 func New() *Fake {
 	return &Fake{orgs: map[string]*Org{}, calls: map[string]int{}}
@@ -157,7 +183,7 @@ func (f *Fake) AddOrg(id, apiKey string) *Org {
 		return o
 	}
 	o := &Org{ID: id, APIKey: apiKey, Templates: map[string]ownsandv1.GuestOs{}, StartRunning: true,
-		sandboxes: map[string]*fakeSandbox{}, keys: map[string]string{}, requests: map[string][]byte{}}
+		sandboxes: map[string]*fakeSandbox{}, keys: map[string]string{}, requests: map[string][]byte{}, keyCreatedAt: map[string]time.Time{}}
 	f.orgs[id] = o
 	return o
 }
@@ -373,7 +399,7 @@ func (c *client) CreateSandbox(ctx context.Context, req *ownsandv1.CreateSandbox
 	if err != nil {
 		return nil, err
 	}
-	if id, ok := o.keys[req.GetIdempotencyKey()]; ok {
+	if id, ok := o.createKeyID(req.GetIdempotencyKey()); ok {
 		if !bytes.Equal(o.requests[req.GetIdempotencyKey()], encoded) {
 			return nil, connect.NewWireError(connect.CodeAlreadyExists, errors.New("the idempotency_key was used with other parameters"))
 		}
@@ -408,6 +434,7 @@ func (c *client) CreateSandbox(ctx context.Context, req *ownsandv1.CreateSandbox
 	o.sandboxes[id] = &fakeSandbox{sb: sb, files: map[string][]byte{}, writes: map[string]*fakeWrite{}, reads: map[string]fakeRead{}}
 	o.keys[req.GetIdempotencyKey()] = id
 	o.requests[req.GetIdempotencyKey()] = encoded
+	o.keyCreatedAt[req.GetIdempotencyKey()] = time.Now()
 	if o.CreateResponseError != nil {
 		return nil, o.CreateResponseError
 	}
@@ -420,7 +447,7 @@ func (c *client) GetSandboxByCreateRequest(_ context.Context, req *ownsandv1.Cre
 		return nil, err
 	}
 	defer c.f.mu.Unlock()
-	id, ok := o.keys[req.GetIdempotencyKey()]
+	id, ok := o.createKeyID(req.GetIdempotencyKey())
 	orgID := req.GetOrganizationId()
 	if !ok || (orgID != "" && orgID != o.ID) {
 		return nil, connect.NewWireError(connect.CodeNotFound, errors.New("sandbox create key not found"))
@@ -564,6 +591,13 @@ func (c *client) Exec(ctx context.Context, sandboxID string, p ownsand.ExecParam
 }
 
 func (c *client) AttachExec(ctx context.Context, sandboxID, execID string, p ownsand.AttachParams) (*ownsand.ExecResult, error) {
+	c.f.mu.Lock()
+	if o, err := c.lookupOrg(); err == nil && o.AttachError != nil {
+		c.f.calls["AttachExec"]++
+		c.f.mu.Unlock()
+		return nil, o.AttachError
+	}
+	c.f.mu.Unlock()
 	if err := c.running("AttachExec", sandboxID); err != nil {
 		return nil, err
 	}
@@ -623,6 +657,7 @@ func (c *client) ReadFile(ctx context.Context, sandboxID string, p ownsand.FileR
 		s.reads[p.ReadID] = snap
 	}
 	onRead := org.OnFileRead
+	onReadDone := org.OnFileReadDone
 	c.f.mu.Unlock()
 	// Honor cancellation before any read work, including for empty files and
 	// reads at the end of the file, which never enter the chunk loop below.
@@ -653,6 +688,9 @@ func (c *client) ReadFile(ctx context.Context, sandboxID string, p ownsand.FileR
 			return off, err
 		}
 		off = end
+	}
+	if onReadDone != nil {
+		onReadDone(ctx, p)
 	}
 	return size, nil
 }
