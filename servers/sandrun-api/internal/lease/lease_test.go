@@ -922,6 +922,37 @@ func TestLeaseRunSkipsAcquisitionAfterCancellation(t *testing.T) {
 	}
 }
 
+// waitForHeld waits for the first lease acquisition of the worker whose Run
+// ends by closing done. The wait has its own deadline, independent of the
+// worker context, and it also fails at once when the worker exits first, so a
+// refused or failing acquisition ends the fixture with the failed phase and
+// not with the package timeout. The cleanup of the caller still cancels and
+// joins the worker.
+func waitForHeld(t *testing.T, ctx context.Context, a *Lease, done <-chan struct{}) {
+	t.Helper()
+	startupCtx, cancelStartup := context.WithTimeout(ctx, 5*time.Second)
+	defer cancelStartup()
+	go func() {
+		select {
+		case <-done:
+			cancelStartup()
+		case <-startupCtx.Done():
+		}
+	}()
+	err := a.Wait(startupCtx)
+	select {
+	case <-done:
+		if !a.Held() {
+			t.Fatalf("the worker exited before the first lease acquisition: %v", err)
+		}
+		return
+	default:
+	}
+	if err != nil {
+		t.Fatalf("timed out waiting for the first lease acquisition: %v", err)
+	}
+}
+
 // TestLeaseRenewalExtendsOwnership checks that a renewal before the deadline
 // moves the expiry, so the instance still holds the lease after the first
 // deadline passed.
@@ -932,24 +963,22 @@ func TestLeaseRenewalExtendsOwnership(t *testing.T) {
 	a := &Lease{DB: database, InstanceID: "a", DeadlineNow: clock.Now,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), OnLose: func() { lost.Add(1) },
 		renewEvery: 20 * time.Millisecond, poll: 5 * time.Millisecond}
-	var calls atomic.Int32
-	a.renew = func(ctx context.Context) (bool, error) {
-		calls.Add(1)
-		return a.TryAcquire(ctx)
-	}
+	a.renew = a.TryAcquire
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); a.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
-	if err := a.Wait(ctx); err != nil {
-		t.Fatal(err)
-	}
+	waitForHeld(t, ctx, a, done)
+	_, initialExpiry, _ := a.snapshot()
 
-	// Two more calls start after the clock moves; the first of them has
-	// been applied when the second starts.
+	// A renewal that starts after the clock moves confirms a later expiry.
+	// Wait for that confirmation and not for a count of renewal calls, because
+	// a call that sampled the clock before the move confirms the old expiry.
 	clock.Advance(20 * time.Second)
-	n := calls.Load()
-	eventually(t, "two renewals", func() bool { return calls.Load() >= n+2 })
+	eventually(t, "a confirmed expiry later than the initial one", func() bool {
+		_, expireAt, held := a.snapshot()
+		return held && expireAt.After(initialExpiry)
+	})
 	// Past the first deadline (30 s after the acquisition).
 	clock.Advance(15 * time.Second)
 	time.Sleep(50 * time.Millisecond)
@@ -972,9 +1001,7 @@ func TestLeaseReleaseDrain(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); a.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
-	if err := a.Wait(ctx); err != nil {
-		t.Fatal(err)
-	}
+	waitForHeld(t, ctx, a, done)
 	if held, err := b.TryAcquire(context.Background()); err != nil || held {
 		t.Fatalf("the other instance took a valid lease: %v %v", held, err)
 	}
@@ -1176,9 +1203,7 @@ func TestLeaseReleaseWaitsForRenewalInFlight(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); a.Run(ctx) }()
 	t.Cleanup(func() { releaseWrite(); cancel(); <-done })
-	if err := a.Wait(ctx); err != nil {
-		t.Fatal(err)
-	}
+	waitForHeld(t, ctx, a, done)
 	eventually(t, "the renewal in flight", func() bool { return calls.Load() >= 2 })
 	// Start the shutdown while the server write is still gated, so that the
 	// drain must decide what to do with a renewal call that has not finished.
@@ -1234,9 +1259,7 @@ func TestLeaseReleaseBoundsRenewalInFlight(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); a.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
-	if err := a.Wait(ctx); err != nil {
-		t.Fatal(err)
-	}
+	waitForHeld(t, ctx, a, done)
 	eventually(t, "the renewal in flight", func() bool { return calls.Load() >= 2 })
 	start := time.Now()
 	cancel()
