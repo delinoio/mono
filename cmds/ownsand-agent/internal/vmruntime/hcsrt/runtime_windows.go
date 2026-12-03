@@ -173,6 +173,11 @@ type vm struct {
 	net         *netstack.Network
 	netDone     chan struct{}
 	paused      bool
+	// stateUncertain is set when a pause or resume returned
+	// vmruntime.ErrStateUncertain, so paused may not match the compute system.
+	// reconcileState clears it after it reads the live state. It is guarded by
+	// mu.
+	stateUncertain bool
 	// stopUnconfirmed is set when a stop of the VM could not confirm that the
 	// compute system exited. The handle of that system is closed already, so
 	// the next stop reopens the system by its ID. It is guarded by mu.
@@ -716,6 +721,17 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	if err != nil {
 		return err
 	}
+	live, err := v.reconcileState(sys)
+	if err != nil {
+		return err
+	}
+	if live == hcsStatePaused {
+		// An earlier pause took effect although it reported no result. A new
+		// pause would fail on the paused compute system, and the guest cannot
+		// flush while its vCPUs are stopped.
+		r.logger.Info("VM already paused", "sandbox_id", v.id)
+		return nil
+	}
 	flush := r.flushGuest
 	if r.flushGuestFn != nil {
 		flush = r.flushGuestFn
@@ -727,11 +743,10 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 		return err
 	}
 	if err := sys.pause(); err != nil {
+		v.recordTransitionError(err)
 		return err
 	}
-	v.mu.Lock()
-	v.paused = true
-	v.mu.Unlock()
+	v.recordTransition(true)
 	r.logger.Info("VM paused", "sandbox_id", v.id)
 	return nil
 }
@@ -749,14 +764,83 @@ func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 	if err != nil {
 		return err
 	}
-	if err := sys.resume(); err != nil {
+	live, err := v.reconcileState(sys)
+	if err != nil {
 		return err
 	}
-	v.mu.Lock()
-	v.paused = false
-	v.mu.Unlock()
+	if live == hcsStateRunning {
+		// An earlier resume took effect although it reported no result. A new
+		// resume would fail on the running compute system.
+		r.logger.Info("VM already running", "sandbox_id", v.id)
+		return nil
+	}
+	if err := sys.resume(); err != nil {
+		v.recordTransitionError(err)
+		return err
+	}
+	v.recordTransition(false)
 	r.logger.Info("VM resumed", "sandbox_id", v.id)
 	return nil
+}
+
+// Compute system states that HcsGetComputeSystemProperties reports
+// (SystemState of the HCS schema).
+const (
+	hcsStateRunning = "Running"
+	hcsStatePaused  = "Paused"
+)
+
+// recordTransition records the confirmed outcome of a pause or resume.
+func (v *vm) recordTransition(paused bool) {
+	v.mu.Lock()
+	v.paused, v.stateUncertain = paused, false
+	v.mu.Unlock()
+}
+
+// recordTransitionError remembers that a failed pause or resume may have
+// changed the compute system. A definite rejection leaves the record as it is.
+func (v *vm) recordTransitionError(err error) {
+	if !errors.Is(err, vmruntime.ErrStateUncertain) {
+		return
+	}
+	v.mu.Lock()
+	v.stateUncertain = true
+	v.mu.Unlock()
+}
+
+// reconcileState replaces the paused record with the live state of the
+// compute system while an earlier pause or resume is unconfirmed. It returns
+// the live state it read, or "" when the record is trusted: nothing was
+// unconfirmed, or the HCS reported a state other than Running and Paused,
+// which leaves the VM marked uncertain.
+//
+// A readback that fails returns an error that wraps
+// vmruntime.ErrStateUncertain, so the manager sends the command again. An
+// absent or stopped compute system returns its own error: the VM is gone and
+// the exit watcher ends the sandbox.
+func (v *vm) reconcileState(sys *system) (string, error) {
+	v.mu.Lock()
+	uncertain := v.stateUncertain
+	v.mu.Unlock()
+	if !uncertain {
+		return "", nil
+	}
+	props, err := sys.properties()
+	if err != nil {
+		if isNotFoundOrStopped(err) {
+			return "", err
+		}
+		return "", fmt.Errorf("%w: read the live state of an unconfirmed transition: %w", vmruntime.ErrStateUncertain, err)
+	}
+	switch props.State {
+	case hcsStatePaused:
+		v.recordTransition(true)
+	case hcsStateRunning:
+		v.recordTransition(false)
+	default:
+		return "", nil
+	}
+	return props.State, nil
 }
 
 // Snapshot writes the disk. Snapshots are disk-only in this version: the
@@ -769,6 +853,14 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (vmr
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return vmruntime.SnapshotInfo{}, err
+	}
+	// An unconfirmed pause or resume can leave the paused record stale, and a
+	// stale record would capture a running disk unpaused or resume a source
+	// that was paused before the snapshot.
+	if sys, serr := v.system(); serr == nil {
+		if _, rerr := v.reconcileState(sys); rerr != nil {
+			return vmruntime.SnapshotInfo{SourceStateUncertain: errors.Is(rerr, vmruntime.ErrStateUncertain)}, rerr
+		}
 	}
 	v.mu.Lock()
 	wasPaused := v.paused
@@ -783,9 +875,10 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (vmr
 	// The helper reports PAUSED for any failed resume. A VM whose exit is
 	// already confirmed is not paused, and the manager must not record it as
 	// paused: the exit watcher finalizes the sandbox with its real end reason.
-	if err != nil && info.SourceState == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED && v.exitConfirmed() {
+	if err != nil && (info.SourceState == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED || info.SourceStateUncertain) && v.exitConfirmed() {
 		r.logger.Info("snapshot source exited during the snapshot; not reporting it as paused", "sandbox_id", v.id)
 		info.SourceState = ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED
+		info.SourceStateUncertain = false
 	}
 	return info, err
 }

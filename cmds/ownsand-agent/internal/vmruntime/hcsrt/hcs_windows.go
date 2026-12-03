@@ -12,6 +12,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	"golang.org/x/sys/windows"
 )
 
@@ -55,6 +56,10 @@ const (
 	hrSystemAlreadyStopped    = 0x80370110 // HCS_E_SYSTEM_ALREADY_STOPPED
 	hrVmcomputeNotFound       = 0xc037010e
 	hrVmcomputeAlreadyStopped = 0xc0370110
+	// hrOperationTimeout is HCS_E_OPERATION_TIMEOUT, which
+	// HcsWaitForOperationResult returns when the operation did not finish in
+	// the wait time (HCS HRESULT reference of Microsoft Learn).
+	hrOperationTimeout = 0x80370118 // HCS_E_OPERATION_TIMEOUT
 )
 
 // hcsOperationTimeout bounds one HCS operation.
@@ -66,6 +71,10 @@ type hcsError struct {
 	op     string
 	hr     uint32
 	result string
+	// waited is true when HcsWaitForOperationResult returned the error, so the
+	// HCS accepted the call. An error from the call itself means that the HCS
+	// rejected it and started nothing.
+	waited bool
 }
 
 func (e *hcsError) Error() string {
@@ -95,6 +104,26 @@ func isNotFoundOrStopped(err error) bool {
 		return true
 	}
 	return false
+}
+
+// isOperationTimeout reports that the wait for a submitted HCS operation
+// timed out. The operation may still finish after the wait ended, because
+// closing the operation handle does not cancel it, so its outcome is
+// unconfirmed.
+func isOperationTimeout(err error) bool {
+	var he *hcsError
+	return errors.As(err, &he) && he.waited && he.hr == hrOperationTimeout
+}
+
+// transitionError marks the error of a pause or resume whose wait timed out
+// as vmruntime.ErrStateUncertain. Any other error is a definite outcome of
+// the HCS and stays unchanged. A deadline that ended before the wait is not
+// covered: pause and resume run without a deadline.
+func transitionError(err error) error {
+	if isOperationTimeout(err) {
+		return fmt.Errorf("%w after %w", vmruntime.ErrStateUncertain, err)
+	}
+	return err
 }
 
 func failed(hr uintptr) bool { return int32(uint32(hr)) < 0 }
@@ -151,7 +180,7 @@ func hcsRunWithin(name string, deadline time.Time, call func(op uintptr) uintptr
 	hr, _, _ := procHcsWaitForOperationResult.Call(op, uintptr(timeout/time.Millisecond), uintptr(unsafe.Pointer(&result)))
 	doc := takeString(result)
 	if failed(hr) {
-		return "", &hcsError{op: name, hr: uint32(hr), result: doc}
+		return "", &hcsError{op: name, hr: uint32(hr), result: doc, waited: true}
 	}
 	return doc, nil
 }
@@ -165,9 +194,12 @@ type system struct {
 	cbKey          uintptr
 	terminateFn    func() error
 	// pauseFn and resumeFn replace the HCS pause and resume calls in tests,
-	// so they need no Hyper-V VM. They are nil in production.
+	// so they need no Hyper-V VM; their errors are classified like the errors
+	// of the real calls. They are nil in production.
 	pauseFn  func() error
 	resumeFn func() error
+	// propertiesFn replaces the HCS property query in tests.
+	propertiesFn func() (systemProperties, error)
 }
 
 // Exit callbacks. windows.NewCallback never releases a callback, so one
@@ -301,18 +333,18 @@ func (s *system) start() error {
 
 func (s *system) pause() error {
 	if s.pauseFn != nil {
-		return s.pauseFn()
+		return transitionError(s.pauseFn())
 	}
 	_, err := s.call("HcsPauseComputeSystem", procHcsPauseComputeSystem, "")
-	return err
+	return transitionError(err)
 }
 
 func (s *system) resume() error {
 	if s.resumeFn != nil {
-		return s.resumeFn()
+		return transitionError(s.resumeFn())
 	}
 	_, err := s.call("HcsResumeComputeSystem", procHcsResumeComputeSystem, "")
-	return err
+	return transitionError(err)
 }
 
 // terminate stops s at once; a system that is stopped already is no error.
@@ -331,6 +363,9 @@ func (s *system) terminate() error {
 }
 
 func (s *system) properties() (systemProperties, error) {
+	if s.propertiesFn != nil {
+		return s.propertiesFn()
+	}
 	doc, err := s.call("HcsGetComputeSystemProperties", procHcsGetComputeSystemProperties, "")
 	if err != nil {
 		return systemProperties{}, err

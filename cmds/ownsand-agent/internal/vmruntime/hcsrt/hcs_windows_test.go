@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 )
 
 func TestIsNotFoundOrStopped(t *testing.T) {
@@ -165,6 +167,66 @@ func TestVMWatcherRetriesAfterDisconnect(t *testing.T) {
 			waitForSignal(t, v.watchDone, "exit watcher")
 			if got := queries.Load(); got != 2 {
 				t.Fatalf("status queries = %d, want 2", got)
+			}
+		})
+	}
+}
+
+func TestTransitionErrorMarksOnlyAWaitTimeoutUncertain(t *testing.T) {
+	timeout := &hcsError{op: "HcsPauseComputeSystem", hr: hrOperationTimeout, waited: true}
+	for _, tc := range []struct {
+		name          string
+		err           error
+		wantUncertain bool
+	}{
+		{"wait timeout", timeout, true},
+		{"wrapped wait timeout", fmt.Errorf("wrapped: %w", timeout), true},
+		// The call itself failed, so the HCS started no operation.
+		{"rejected call with the timeout HRESULT", &hcsError{op: "HcsPauseComputeSystem", hr: hrOperationTimeout}, false},
+		// HCS_E_INVALID_STATE of an operation that finished: a definite outcome.
+		{"definite rejection", &hcsError{op: "HcsPauseComputeSystem", hr: 0x80370105, waited: true}, false},
+		{"other error", errors.New("other"), false},
+		{"no error", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := transitionError(tc.err)
+			if uncertain := errors.Is(got, vmruntime.ErrStateUncertain); uncertain != tc.wantUncertain {
+				t.Fatalf("transitionError(%v) = %v, uncertain %v, want %v", tc.err, got, uncertain, tc.wantUncertain)
+			}
+			if tc.err == nil {
+				if got != nil {
+					t.Fatalf("transitionError(nil) = %v", got)
+				}
+				return
+			}
+			var he *hcsError
+			if !errors.As(got, &he) {
+				t.Fatalf("transitionError(%v) = %v, lost the HCS error", tc.err, got)
+			}
+			if !tc.wantUncertain && got != tc.err {
+				t.Fatalf("transitionError(%v) = %v, want the error unchanged", tc.err, got)
+			}
+		})
+	}
+}
+
+func TestSystemPauseResumeClassifyTheCallError(t *testing.T) {
+	timeout := &hcsError{op: "HcsPauseComputeSystem", hr: hrOperationTimeout, waited: true}
+	rejected := &hcsError{op: "HcsPauseComputeSystem", hr: 0x80370105, waited: true}
+	s := newSystem("fake", 0)
+	for name, call := range map[string]func(fn func() error) error{
+		"pause":  func(fn func() error) error { s.pauseFn = fn; return s.pause() },
+		"resume": func(fn func() error) error { s.resumeFn = fn; return s.resume() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := call(func() error { return timeout }); !errors.Is(err, vmruntime.ErrStateUncertain) || !errors.Is(err, error(timeout)) {
+				t.Fatalf("timeout = %v, want ErrStateUncertain that wraps the HCS error", err)
+			}
+			if err := call(func() error { return rejected }); err != error(rejected) {
+				t.Fatalf("rejection = %v, want it unchanged", err)
+			}
+			if err := call(func() error { return nil }); err != nil {
+				t.Fatalf("success = %v", err)
 			}
 		})
 	}
