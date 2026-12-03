@@ -8,6 +8,7 @@ package guestclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"sync"
@@ -87,12 +88,22 @@ func (c *Client) CheckReady(ctx context.Context) (*ownsandv1.CheckReadyResponse,
 	return resp.Msg, nil
 }
 
+// readyAttemptTimeout bounds one CheckReady attempt of WaitReady.
+const readyAttemptTimeout = 2 * time.Second
+
 // WaitReady polls CheckReady until it succeeds or ctx ends.
 func (c *Client) WaitReady(ctx context.Context, interval time.Duration) (*ownsandv1.CheckReadyResponse, error) {
 	var lastErr error
 	for {
-		attempt, cancel := context.WithTimeout(ctx, 2*time.Second)
+		attempt, cancel := context.WithTimeout(ctx, readyAttemptTimeout)
 		resp, err := c.CheckReady(attempt)
+		// Judge the attempt before cancel releases its context. A reply that
+		// completes at or after the attempt deadline is an expired attempt.
+		attemptExpired := attempt.Err() != nil
+		if deadline, ok := attempt.Deadline(); ok && !time.Now().Before(deadline) {
+			// The deadline can pass before the context timer signals it.
+			attemptExpired = true
+		}
 		cancel()
 		if err == nil {
 			if err := ctx.Err(); err != nil {
@@ -102,7 +113,11 @@ func (c *Client) WaitReady(ctx context.Context, interval time.Duration) (*ownsan
 			if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
 				return nil, context.DeadlineExceeded
 			}
-			return resp, nil
+			if !attemptExpired {
+				return resp, nil
+			}
+			// Only the attempt budget ended; retry within the caller budget.
+			err = fmt.Errorf("check guest readiness: attempt exceeded %v: %w", readyAttemptTimeout, context.DeadlineExceeded)
 		}
 		lastErr = err
 		c.transport.CloseIdleConnections()

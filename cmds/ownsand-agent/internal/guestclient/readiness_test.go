@@ -131,3 +131,44 @@ func TestWaitReadyReportsFailedAttemptOnCancellation(t *testing.T) {
 		t.Fatalf("WaitReady returned reply %v and error %v, want caller cancellation and RPC error", reply, err)
 	}
 }
+
+func TestWaitReadyRejectsReplyCompletedAtAttemptDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		extra time.Duration
+	}{
+		{name: "exactly at the attempt deadline"},
+		{name: "after the attempt deadline", extra: time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				client := New(nil)
+				defer client.Close()
+				const interval = 100 * time.Millisecond
+				const version = "test-version"
+				start := time.Now()
+				attempts := 0
+				client.svc = readinessService{check: func(context.Context) (*connect.Response[ownsandv1.CheckReadyResponse], error) {
+					attempts++
+					if attempts == 1 {
+						// A complete reply that ignores the attempt deadline.
+						time.Sleep(readyAttemptTimeout + tc.extra)
+						return connect.NewResponse(&ownsandv1.CheckReadyResponse{HelperVersion: "stale"}), nil
+					}
+					return connect.NewResponse(&ownsandv1.CheckReadyResponse{HelperVersion: version}), nil
+				}}
+
+				ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+				defer cancel()
+				reply, err := client.WaitReady(ctx, interval)
+				if err != nil || reply.GetHelperVersion() != version || attempts != 2 {
+					t.Fatalf("WaitReady returned version %q and error %v after %d attempts, want version %q after 2 attempts",
+						reply.GetHelperVersion(), err, attempts, version)
+				}
+				if want := readyAttemptTimeout + tc.extra + interval; time.Since(start) != want {
+					t.Fatalf("WaitReady took %v, want %v", time.Since(start), want)
+				}
+			})
+		})
+	}
+}
