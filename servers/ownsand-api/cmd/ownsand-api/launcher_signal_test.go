@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -608,17 +609,61 @@ func checkLauncherSignal(t *testing.T, stopSignal syscall.Signal, exitStatus int
 	t.Logf("loopback health check passed, server logged server_shutdown_completed, launcher exited %d", exitStatus)
 }
 
-// processAlive reports whether pid is a live process. A zombie that nobody has
-// reaped yet counts as gone: it holds no pipe and cannot run.
-func processAlive(pid int) bool {
-	if err := syscall.Kill(pid, 0); err != nil {
-		return false
+// processProbe holds the two system probes that processAliveWith uses, so a
+// test can replace them with fakes.
+type processProbe struct {
+	// signal sends sig to pid, like syscall.Kill.
+	signal func(pid int, sig syscall.Signal) error
+	// state returns the output of `ps -o stat= -p pid`.
+	state func(pid int) ([]byte, error)
+}
+
+var systemProcessProbe = processProbe{
+	signal: func(pid int, sig syscall.Signal) error { return syscall.Kill(pid, sig) },
+	state: func(pid int) ([]byte, error) {
+		cmd := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid))
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil && stderr.Len() > 0 {
+			err = fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+		}
+		return out, err
+	},
+}
+
+// processAliveWith reports whether pid is a live process. A zombie that nobody
+// has reaped yet counts as gone: it holds no pipe and cannot run. Only a
+// confirmed exit counts as gone: ESRCH from the signal probe, or ps exiting
+// with status 1 and no output. Any other probe failure returns an error, so a
+// broken probe cannot pass for a process that exited.
+func processAliveWith(probe processProbe, pid int) (bool, error) {
+	if err := probe.signal(pid, 0); err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			return false, nil
+		}
+		return false, fmt.Errorf("signal probe for pid %d: %w", pid, err)
 	}
-	out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	out, err := probe.state(pid)
 	if err != nil {
-		return false
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && len(bytes.TrimSpace(out)) == 0 {
+			return false, nil
+		}
+		return false, fmt.Errorf("ps probe for pid %d: %w", pid, err)
 	}
-	return !strings.HasPrefix(strings.TrimSpace(string(out)), "Z")
+	return !strings.HasPrefix(strings.TrimSpace(string(out)), "Z"), nil
+}
+
+// processAlive is processAliveWith on the system probes. It fails the test
+// when the probes are inconclusive.
+func processAlive(t *testing.T, pid int) bool {
+	t.Helper()
+	alive, err := processAliveWith(systemProcessProbe, pid)
+	if err != nil {
+		t.Fatalf("cannot tell whether pid %d is alive: %v", pid, err)
+	}
+	return alive
 }
 
 // readPIDFile waits for a pid file that a fixture script writes.
@@ -763,13 +808,13 @@ exit 0`,
 			// sets it from another goroutine.
 			leader := p.cmd.Process.Pid
 			deadline := time.Now().Add(10 * time.Second)
-			for processAlive(leader) {
+			for processAlive(t, leader) {
 				if time.Now().After(deadline) {
 					t.Fatal("the fixture leader did not exit")
 				}
 				time.Sleep(20 * time.Millisecond)
 			}
-			if !processAlive(descendant) {
+			if !processAlive(t, descendant) {
 				t.Fatal("the descendant exited with its leader; the fixture does not hold the pipe")
 			}
 
@@ -785,11 +830,56 @@ exit 0`,
 				t.Error("stop returned before the launcher was reaped")
 			}
 			deadline = time.Now().Add(5 * time.Second)
-			for processAlive(descendant) && time.Now().Before(deadline) {
+			for processAlive(t, descendant) && time.Now().Before(deadline) {
 				time.Sleep(20 * time.Millisecond)
 			}
-			if processAlive(descendant) {
+			if processAlive(t, descendant) {
 				t.Errorf("the descendant %d is still running after stop", descendant)
+			}
+		})
+	}
+}
+
+func TestLauncherProcessAliveWithInconclusiveProbe(t *testing.T) {
+	t.Parallel()
+
+	exit1 := exec.Command("sh", "-c", "exit 1").Run()
+	exit2 := exec.Command("sh", "-c", "exit 2").Run()
+	if exit1 == nil || exit2 == nil {
+		t.Fatal("the fixture commands did not fail")
+	}
+	errPS := errors.New("ps: fork failed")
+
+	tests := []struct {
+		name      string
+		signalErr error
+		out       string
+		stateErr  error
+		wantAlive bool
+		wantErr   bool
+	}{
+		{name: "running", out: "S\n", wantAlive: true},
+		{name: "zombie", out: "Z+\n"},
+		{name: "ESRCH", signalErr: syscall.ESRCH},
+		{name: "ps status 1 and no output", stateErr: exit1},
+		{name: "ps status 1 with output", out: "x", stateErr: exit1, wantErr: true},
+		{name: "ps status 2", stateErr: exit2, wantErr: true},
+		{name: "ps cannot start", stateErr: errPS, wantErr: true},
+		{name: "signal EPERM", signalErr: syscall.EPERM, wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			probe := processProbe{
+				signal: func(int, syscall.Signal) error { return tc.signalErr },
+				state:  func(int) ([]byte, error) { return []byte(tc.out), tc.stateErr },
+			}
+			alive, err := processAliveWith(probe, 4242)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("error = %v, want error: %t", err, tc.wantErr)
+			}
+			if alive != tc.wantAlive {
+				t.Fatalf("alive = %t, want %t", alive, tc.wantAlive)
 			}
 		})
 	}
