@@ -310,6 +310,15 @@ func (l *Lease) applyRenewal(epoch uint64, ok bool, reason string, expireAt time
 		defer cancel()
 		l.mu.Unlock()
 		l.Logger.Info("lease_acquired", slog.String("instance_id", l.InstanceID))
+		// A slow logger can return after the confirmed expiry. The expiry
+		// transition waits for transitionMu, so this period is still marked
+		// held, but it must not start work: OnAcquire would start components
+		// that nothing stops until the pending expiry transition runs OnLose.
+		// acquireCtx follows the real-time clock and DeadlineNow can differ
+		// from it, so check both.
+		if acquireCtx.Err() != nil || !l.deadlineNow().Before(expireAt) {
+			return
+		}
 		if l.OnAcquire != nil {
 			l.OnAcquire(acquireCtx)
 		}

@@ -199,9 +199,16 @@ func New(opts Options) (*App, error) {
 	supervisor := &lease.Supervisor{Logger: opts.Logger}
 	l := &lease.Lease{
 		DB: opts.DB, InstanceID: opts.InstanceID, Logger: opts.Logger, DeadlineNow: opts.LeaseDeadlineNow,
-		OnAcquire: func(context.Context) { supervisor.Start() },
-		OnLose:    supervisor.Stop,
-		OnDrain:   supervisor.BeginStop,
+		OnAcquire: func(ctx context.Context) {
+			// The context ends at the confirmed expiry. Workers outlive it, so
+			// do not start them once it has ended.
+			if ctx.Err() != nil {
+				return
+			}
+			supervisor.Start()
+		},
+		OnLose:  supervisor.Stop,
+		OnDrain: supervisor.BeginStop,
 	}
 	daily := &jobs.Daily{Logger: opts.Logger, Now: opts.Now, Interval: opts.DailyJobInterval}
 	authn := &api.Authenticator{Service: svc, Logto: opts.Logto}

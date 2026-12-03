@@ -903,6 +903,77 @@ func TestLeaseAcquireCallbackBoundedByExpiry(t *testing.T) {
 	}
 }
 
+// gateHandler blocks the lease_acquired record until release is closed, as a
+// slow log sink does.
+type gateHandler struct {
+	slog.Handler
+	reached chan struct{}
+	release chan struct{}
+}
+
+func (h gateHandler) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message == "lease_acquired" {
+		close(h.reached)
+		<-h.release
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+// TestLeaseAcquireLogAfterExpiryStartsNoWork checks that a lease_acquired log
+// that returns after the confirmed deadline cannot start work, that the expiry
+// transition still runs OnLose, and that a fresh acquisition still starts work
+// exactly once.
+func TestLeaseAcquireLogAfterExpiryStartsNoWork(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		advance     time.Duration
+		wantAcquire int32
+	}{
+		{name: "deadline passed while logging", advance: 2 * time.Second, wantAcquire: 0},
+		{name: "deadline not passed", advance: 0, wantAcquire: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			clock := newTestClock()
+			h := gateHandler{
+				Handler: slog.NewTextHandler(io.Discard, nil),
+				reached: make(chan struct{}),
+				release: make(chan struct{}),
+			}
+			l, lost := newTestLease()
+			l.Logger = slog.New(h)
+			l.DeadlineNow = clock.Now
+			var acquired atomic.Int32
+			l.OnAcquire = func(context.Context) { acquired.Add(1) }
+			l.init()
+			expireAt := clock.Now().Add(time.Second)
+			applied := make(chan struct{})
+			go func() {
+				defer close(applied)
+				l.applyRenewal(0, true, "", expireAt)
+			}()
+			select {
+			case <-h.reached:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the lease_acquired log did not start")
+			}
+			clock.Advance(tc.advance)
+			close(h.release)
+			<-applied
+			if got := acquired.Load(); got != tc.wantAcquire {
+				t.Fatalf("OnAcquire ran %d times, want %d", got, tc.wantAcquire)
+			}
+			// The expiry transition ends the period and runs OnLose.
+			clock.Advance(2 * time.Second)
+			l.expireIfDue(nil)
+			if l.Held() || lost.Load() != 1 {
+				t.Fatalf("held %v, OnLose ran %d times, want not held and once", l.Held(), lost.Load())
+			}
+		})
+	}
+}
+
 func TestLeaseRunSkipsAcquisitionAfterCancellation(t *testing.T) {
 	t.Parallel()
 	l, _ := newTestLease()
