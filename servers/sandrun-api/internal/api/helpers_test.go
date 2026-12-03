@@ -230,19 +230,38 @@ func observeLockWaiter(ctx context.Context, connectSession func(context.Context)
 	ctx, cancel := context.WithTimeout(ctx, lockWaitTimeout)
 	defer cancel()
 
-	// The holder and waiting RPCs can occupy every connection in the application pool.
+	observer, err := connectLockObserver(ctx, connectSession, wait)
+	if err != nil {
+		return 0, err
+	}
+	defer closeLockObserver(observer)
+	pid, _, err := pollLockWaiter(ctx, observer, wait)
+	return pid, err
+}
+
+// connectLockObserver opens the observer connection. The holder and waiting RPCs can occupy
+// every connection in the application pool, so the observer uses its own session.
+func connectLockObserver(ctx context.Context, connectSession func(context.Context) (*pgx.Conn, error), wait lockWait) (*pgx.Conn, error) {
 	observer, err := connectSession(ctx)
 	if err != nil {
-		return 0, wait.failure(fmt.Errorf("connect observer: %w", err))
+		return nil, wait.failure(fmt.Errorf("connect observer: %w", err))
 	}
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		_ = observer.Close(ctx)
-	}()
+	return observer, nil
+}
 
+func closeLockObserver(observer *pgx.Conn) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_ = observer.Close(ctx)
+}
+
+// pollLockWaiter queries until it finds a matching waiter or ctx ends. It also returns how
+// many queries completed with no matching row, so a caller that expects no match can tell a
+// real negative observation from a deadline that expired before any query finished.
+func pollLockWaiter(ctx context.Context, observer *pgx.Conn, wait lockWait) (uint32, int, error) {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
+	noMatchQueries := 0
 	for {
 		var pid uint32
 		// Each query runs outside a transaction so it sees a fresh activity snapshot.
@@ -253,18 +272,21 @@ func observeLockWaiter(ctx context.Context, connectSession func(context.Context)
 			  AND ($2::int = 0 OR pid = $2)
 			  AND starts_with(query, $3) AND pid <> $4
 			LIMIT 1`, wait.blockerPID, wait.waiterPID, wait.queryPrefix, wait.excludeWaiterPID).Scan(&pid)
+		if errors.Is(err, pgx.ErrNoRows) {
+			noMatchQueries++
+		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return 0, wait.failure(ctxErr)
+			return 0, noMatchQueries, wait.failure(ctxErr)
 		}
 		if err == nil {
-			return pid, nil
+			return pid, noMatchQueries, nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
-			return 0, wait.failure(err)
+			return 0, noMatchQueries, wait.failure(err)
 		}
 		select {
 		case <-ctx.Done():
-			return 0, wait.failure(ctx.Err())
+			return 0, noMatchQueries, wait.failure(ctx.Err())
 		case <-ticker.C:
 		}
 	}
