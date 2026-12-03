@@ -741,12 +741,13 @@ func noticeLines(n notification) []string {
 }
 
 // organizationLines renders the blocked and suspended emails. The
-// organization name comes from the calling service; html/template escapes
-// it in the HTML body.
+// organization name comes from the calling service. It appears literally
+// between plain double quotes, without Go escaping, so quotes and backslashes
+// read as typed; html/template escapes markup characters in the HTML body.
 func organizationLines(n notification) []string {
 	org := fmt.Sprintf("The %s organization", ServiceDisplayName(n.Details[notifyDetailService]))
 	if name := n.Details[notifyDetailOrganizationName]; name != "" {
-		org += fmt.Sprintf(" %q", name)
+		org += ` "` + name + `"`
 	}
 	org += fmt.Sprintf(" (%s)", n.Details[notifyDetailOrganizationID])
 	cause := "the billing account had no active subscription"
