@@ -955,6 +955,107 @@ test("keeps defined filters, zero values and omitted filters working", async () 
   ).toMatchObject({ devSessions: [] });
 });
 
+test("normalizes runner profile list filters and rejects malformed ones", async () => {
+  const transport = createMockTransport();
+  const work = createClient(WorkService, transport);
+  const sessions = createClient(DevSessionService, transport);
+  const request = { organizationId: MOCK_IDS.acme, includeEnded: true };
+  const upper = MOCK_IDS.linuxProfile.toUpperCase();
+  const upperDev = MOCK_IDS.devProfile.toUpperCase();
+  expect(upper).not.toBe(MOCK_IDS.linuxProfile);
+  expect(upperDev).not.toBe(MOCK_IDS.devProfile);
+  const invalid = {
+    code: Code.InvalidArgument,
+    rawMessage: "invalid runner_profile_id: must be a UUID v7",
+  };
+
+  const expectedRequests = await work.listRequests({
+    ...request,
+    runnerProfileId: MOCK_IDS.linuxProfile,
+  });
+  expect(expectedRequests.requests).not.toEqual([]);
+  expect(
+    await work.listRequests({ ...request, runnerProfileId: upper }),
+  ).toEqual(expectedRequests);
+  const expectedRunners = await work.listRunners({
+    ...request,
+    runnerProfileId: MOCK_IDS.linuxProfile,
+  });
+  expect(expectedRunners.runners).not.toEqual([]);
+  expect(
+    await work.listRunners({ ...request, runnerProfileId: upper }),
+  ).toEqual(expectedRunners);
+  const expectedSessions = await sessions.listDevSessions({
+    ...request,
+    runnerProfileId: MOCK_IDS.devProfile,
+  });
+  expect(expectedSessions.devSessions).not.toEqual([]);
+  expect(
+    await sessions.listDevSessions({ ...request, runnerProfileId: upperDev }),
+  ).toEqual(expectedSessions);
+
+  for (const runnerProfileId of ["not-a-uuid", " " + upper]) {
+    await expect(
+      work.listRequests({ ...request, runnerProfileId }),
+    ).rejects.toMatchObject(invalid);
+    await expect(
+      work.listRunners({ ...request, runnerProfileId }),
+    ).rejects.toMatchObject(invalid);
+    await expect(
+      sessions.listDevSessions({ ...request, runnerProfileId }),
+    ).rejects.toMatchObject(invalid);
+  }
+});
+
+test("rejects an explicit empty dev session owner filter", async () => {
+  const sessions = createClient(DevSessionService, createMockTransport());
+  const request = { organizationId: MOCK_IDS.acme, includeEnded: true };
+
+  await expect(
+    sessions.listDevSessions({
+      ...request,
+      owner: { case: "ownerUserId", value: "" },
+    }),
+  ).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+    rawMessage: "invalid owner_user_id: is empty",
+  });
+  await expect(
+    sessions.listDevSessions({
+      ...request,
+      owner: { case: "ownerUserId", value: "mock\0user" },
+    }),
+  ).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+    rawMessage: "invalid owner_user_id: must not contain NUL",
+  });
+
+  const all = await sessions.listDevSessions(request);
+  expect(all.devSessions).not.toEqual([]);
+  expect(
+    await sessions.listDevSessions({
+      ...request,
+      owner: { case: undefined },
+    }),
+  ).toEqual(all);
+  const owner = all.devSessions[0]?.ownerUserId ?? "";
+  const owned = await sessions.listDevSessions({
+    ...request,
+    owner: { case: "ownerUserId", value: owner },
+  });
+  expect(owned.devSessions.length).toBeGreaterThan(0);
+  expect(
+    owned.devSessions.every((session) => session.ownerUserId === owner),
+  ).toBe(true);
+  const caller = await sessions.listDevSessions({
+    ...request,
+    owner: { case: "ownedByCaller", value: true },
+  });
+  expect(
+    caller.devSessions.every((session) => session.ownerUserId === MOCK_USER),
+  ).toBe(true);
+});
+
 test("paginates filtered requests in queue order before ended requests", async () => {
   const work = createClient(WorkService, createMockTransport());
   const request = {

@@ -1022,6 +1022,39 @@ function validateListFilter(
   }
 }
 
+/**
+ * Mirrors the API's runner_profile_id list filter: an empty filter selects
+ * every profile, a valid UUID v7 matches in any hex case and anything else is
+ * rejected before filtering and pagination.
+ */
+function normalizeRunnerProfileFilter(value: string): string {
+  if (value === "") return "";
+  const lowered = value.toLowerCase();
+  if (!isUuidV7(lowered)) {
+    throw new ConnectError(
+      "invalid runner_profile_id: must be a UUID v7",
+      Code.InvalidArgument,
+    );
+  }
+  return lowered;
+}
+
+/** Mirrors the API's owner_user_id filter: an explicit value must be set. */
+function requireOwnerUserIdFilter(value: string): void {
+  if (value === "") {
+    throw new ConnectError(
+      "invalid owner_user_id: is empty",
+      Code.InvalidArgument,
+    );
+  }
+  if (value.includes("\0")) {
+    throw new ConnectError(
+      "invalid owner_user_id: must not contain NUL",
+      Code.InvalidArgument,
+    );
+  }
+}
+
 function requireValidDisplayName(name: string, limit: number): void {
   const error = validateDisplayName(name, limit);
   if (error === undefined) return;
@@ -2427,10 +2460,12 @@ export function createMockTransport(
                   a.requestId.localeCompare(b.requestId),
               )
           : [];
+        const runnerProfileId = normalizeRunnerProfileFilter(
+          req.runnerProfileId,
+        );
         const items = [...active, ...ended].filter(
           (r) =>
-            (req.runnerProfileId === "" ||
-              r.runnerProfileId === req.runnerProfileId) &&
+            (runnerProfileId === "" || r.runnerProfileId === runnerProfileId) &&
             (req.kind === WorkloadKind.UNSPECIFIED || r.kind === req.kind) &&
             (!hasStateFilter || req.states.includes(r.state)),
         );
@@ -2474,10 +2509,12 @@ export function createMockTransport(
       listRunners(req) {
         const { org } = membership(req.organizationId);
         validateListFilter("states", RunnerStateSchema, req.states);
+        const runnerProfileId = normalizeRunnerProfileFilter(
+          req.runnerProfileId,
+        );
         const items = org.runners.filter(
           (r) =>
-            (req.runnerProfileId === "" ||
-              r.runnerProfileId === req.runnerProfileId) &&
+            (runnerProfileId === "" || r.runnerProfileId === runnerProfileId) &&
             (req.states.length > 0
               ? req.states.includes(r.state)
               : req.includeEnded || !TERMINAL_RUNNER_STATES.has(r.state)),
@@ -2776,6 +2813,11 @@ export function createMockTransport(
       listDevSessions(req) {
         const { org } = membership(req.organizationId);
         validateListFilter("states", RequestStateSchema, req.states);
+        if (req.owner.case === "ownerUserId")
+          requireOwnerUserIdFilter(req.owner.value);
+        const runnerProfileId = normalizeRunnerProfileFilter(
+          req.runnerProfileId,
+        );
         const items = org.devSessions.filter(
           (s) =>
             (req.owner.case !== "ownedByCaller" ||
@@ -2783,8 +2825,7 @@ export function createMockTransport(
               s.ownerUserId === userId) &&
             (req.owner.case !== "ownerUserId" ||
               s.ownerUserId === req.owner.value) &&
-            (req.runnerProfileId === "" ||
-              s.runnerProfileId === req.runnerProfileId) &&
+            (runnerProfileId === "" || s.runnerProfileId === runnerProfileId) &&
             (req.states.length > 0
               ? req.states.includes(s.state)
               : req.includeEnded || !TERMINAL_REQUEST_STATES.has(s.state)),
