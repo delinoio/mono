@@ -1800,29 +1800,52 @@ describe("exec helper", () => {
     });
   });
 
-  test("starts no attach when the signal aborts after Reattached", async () => {
-    const abort = new AbortController();
-    let attaches = 0;
+  // Counts attachDevSessionExec calls when the method is entered. An async
+  // generator method would only run its body on the first next(), so a call
+  // whose iterator is never read would go uncounted.
+  function attachCountingCaller(signal?: AbortSignal) {
+    const calls = { attaches: 0 };
     const caller: ExecCaller = {
       async *execDevSession() {},
-      async *attachDevSessionExec() {
-        attaches++;
-        yield create(AttachDevSessionExecResponseSchema, {
-          event: { event: exited(0) },
-        });
+      attachDevSessionExec() {
+        calls.attaches++;
+        return (async function* () {
+          yield create(AttachDevSessionExecResponseSchema, {
+            event: { event: exited(0) },
+          });
+        })();
       },
     };
     const events = execDevSession(
       caller,
-      { ...execInput, signal: abort.signal },
+      { ...execInput, signal },
       { clock: new RecordingClock() },
     );
+    return { calls, events };
+  }
+
+  test("starts no attach when the signal aborts after Reattached", async () => {
+    const abort = new AbortController();
+    const { calls, events } = attachCountingCaller(abort.signal);
     expect((await events.next()).value).toMatchObject({
       kind: ExecEventKind.Reattached,
     });
     abort.abort();
     expect(await events.next()).toEqual({ done: true, value: undefined });
-    expect(attaches).toBe(0);
+    expect(calls.attaches).toBe(0);
+  });
+
+  test("starts an attach when the signal does not abort after Reattached", async () => {
+    const abort = new AbortController();
+    const { calls, events } = attachCountingCaller(abort.signal);
+    expect((await events.next()).value).toMatchObject({
+      kind: ExecEventKind.Reattached,
+    });
+    expect((await events.next()).value).toMatchObject({
+      kind: ExecEventKind.Exited,
+      exitCode: 0n,
+    });
+    expect(calls.attaches).toBe(1);
   });
 
   test.each(["clean", "retryable"])(
