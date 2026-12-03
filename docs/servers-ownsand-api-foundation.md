@@ -46,7 +46,7 @@ Layout, following the `accounts-api` server conventions:
 
 - Business APIs: the public services, `AgentService`, and the relay services `RelayService` and `RelayAgentService` of the [protos contract](protos-ownsand-api-contract.md). `BillingService` is a public service; see [Billing](#billing).
 - Operational endpoint: `GET /healthz` without authentication returns `200` with `{"status":"ok"}` while the process can serve HTTP requests. `GET /metrics` on `METRICS_ADDR` serves the metrics in the Prometheus format on an internal listener; see [Billing metrics](#billing-metrics).
-- Browser access: CORS allows only `https://ownsand.delino.io` in production and the console's loopback development origin locally.
+- Browser access: CORS allows only `https://ownsand.delino.io` in production and the console's loopback development origin locally. Every response, including one for a request without an `Origin` header or from another origin, carries `Vary: Origin` so that caches keep the responses for different origins apart; the server keeps any `Vary` token that a handler sets.
 
 ### Shutdown
 

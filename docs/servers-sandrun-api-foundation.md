@@ -48,7 +48,7 @@ The shared handler error mapper preserves existing Connect errors. It maps a con
 - Business APIs: the public services of the [protos contract](protos-sandrun-api-contract.md).
 - Webhook endpoints: see [Webhooks](#webhooks).
 - Operational endpoints: `GET /healthz` without authentication returns `200` with `{"status":"ok"}` while the process can serve HTTP requests. `GET /metrics` on `METRICS_ADDR` serves the metrics in the Prometheus format; see [Metrics](#metrics).
-- Browser access: CORS allows only `https://sandrun.delino.io` in production and the console's loopback development origin locally.
+- Browser access: CORS allows only `https://sandrun.delino.io` in production and the console's loopback development origin locally. Every response, including one for a request without an `Origin` header or from another origin, carries `Vary: Origin` so that caches keep the responses for different origins apart; the server keeps any `Vary` token that a handler sets.
 
 ### Authentication
 
