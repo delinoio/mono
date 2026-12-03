@@ -62,7 +62,7 @@ func TestOrganizationDeletionEvictsOwnSandClient(t *testing.T) {
 	env := seed.NewReplica(t, testenv.WithLayerOptions(layers.Options{OwnSand: factory}, &wired))
 	newLink := func(t *testing.T, name string) (testenv.Org, string) {
 		t.Helper()
-		org, osOrg := env.NewOrg(name), api.NewID()
+		org, osOrg := env.WithT(t).NewOrg(name), api.NewID()
 		key := "osk_" + strings.Repeat(name[:1], 43)
 		fake.AddOrg(osOrg, key)
 		_, err := env.User(org.Admin).OwnSandLink.SetOwnSandLink(ctx, connect.NewRequest(&sandrunv1.SetOwnSandLinkRequest{

@@ -259,6 +259,19 @@ func start(t testing.TB, database *db.DB, clock *Clock, key secrets.Key, opts []
 	}
 }
 
+// WithT returns a view of e that reports failures of the setup helpers
+// (NewOrg, Join, NewAPIKey, FailProgramExitCommits) on t instead of on the test
+// that created e. Call it with the subtest's t so that a failing setup call
+// fails and stops only that subtest and its siblings still run. The view shares
+// the server, database and shutdown functions with e, and e keeps owning them:
+// the cleanup still runs with the test that created e.
+func (e *Env) WithT(t testing.TB) *Env {
+	t.Helper()
+	view := *e
+	view.T = t
+	return &view
+}
+
 // StopBackground stops the lease loop and waits for it to release the lease.
 // The HTTP server and database stay open.
 func (e *Env) StopBackground() { e.stopBackground() }
