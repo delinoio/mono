@@ -537,6 +537,30 @@ func (s *Service) removeDeviceTx(ctx context.Context, tx pgx.Tx, orgID, deviceID
 	if err := s.endSandboxesTx(ctx, tx, "device_id = $1", []any{deviceID}, endReason, actor); err != nil {
 		return err
 	}
+	// Lock every snapshot row that this removal reads or deletes before it
+	// deletes any row: the snapshots of the device and the snapshots that
+	// have an imported copy on it, in snapshot_id order, in one statement.
+	// Every row-level write below (the deletion of the copy rows of the
+	// device and the deletion of an owned snapshot, whose cascade deletes the
+	// copy rows on other devices) then runs under snapshot row locks that
+	// all removals take in the same global order. Without it, two removals
+	// of devices that hold copies of each other's snapshots deleted their own
+	// copy rows first, and each then waited for a copy row that the other
+	// one held while it deleted the snapshot: a deadlock (SQLSTATE 40P01).
+	// The lock also waits for an export result that holds its row FOR UPDATE
+	// while it moves the snapshot to EXPORTED, so the states read below stay
+	// stable until this transaction ends. Without it, an export that
+	// finishes between the UPDATE and the SELECT below would be deleted as a
+	// local-only snapshot together with its R2 objects.
+	lockRows, err := tx.Query(ctx, `SELECT snapshot_id FROM snapshots WHERE device_id = $1
+		OR snapshot_id IN (SELECT snapshot_id FROM snapshot_copies WHERE device_id = $1) ORDER BY snapshot_id FOR UPDATE`, deviceID)
+	if err != nil {
+		return err
+	}
+	lockRows.Close()
+	if err := lockRows.Err(); err != nil {
+		return err
+	}
 	copyRows, err := tx.Query(ctx, "DELETE FROM snapshot_copies WHERE device_id = $1 RETURNING snapshot_id::text", deviceID)
 	if err != nil {
 		return err
@@ -545,23 +569,6 @@ func (s *Service) removeDeviceTx(ctx context.Context, tx pgx.Tx, orgID, deviceID
 	// (device_id NULL) that no export and no other copy backs is deleted below.
 	heldIDs, err := pgx.CollectRows(copyRows, pgx.RowTo[string])
 	if err != nil {
-		return err
-	}
-	// Lock every snapshot row of the device (and every snapshot that it held
-	// a copy of) before reading any export
-	// state. An export result holds its row FOR UPDATE while it moves the
-	// snapshot to EXPORTED, so the lock waits for an export that is
-	// committing, and the states read below stay stable until this
-	// transaction ends. Without the lock, an export that finishes between
-	// the UPDATE and the SELECT below would be deleted as a local-only
-	// snapshot together with its R2 objects. The rows are locked in ID order
-	// so that two transactions that lock several snapshots cannot deadlock.
-	lockRows, err := tx.Query(ctx, "SELECT snapshot_id FROM snapshots WHERE device_id = $1 OR snapshot_id = ANY($2::uuid[]) ORDER BY snapshot_id FOR UPDATE", deviceID, heldIDs)
-	if err != nil {
-		return err
-	}
-	lockRows.Close()
-	if err := lockRows.Err(); err != nil {
 		return err
 	}
 	// An export that runs on an imported copy of this device cannot finish:
