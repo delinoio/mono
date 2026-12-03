@@ -169,6 +169,12 @@ func countAction(actions []sandrunv1.AuditAction, a sandrunv1.AuditAction) int {
 
 const lockWaitTimeout = 10 * time.Second
 
+// lockHolderPoolCapacity is the application pool size that a fixture needs when one
+// transaction holds a lock while two RPCs wait on it: the holder plus two RPC connections.
+// A smaller pool (for example pool_max_conns=1 or 2 in the test database URL) starves the
+// second waiter before the staged waits are reached.
+const lockHolderPoolCapacity = 3
+
 type heldTx struct {
 	pid    uint32
 	commit func()

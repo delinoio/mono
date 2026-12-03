@@ -116,7 +116,7 @@ func TestCreateInvitationDuringMembershipChange(t *testing.T) {
 		{name: "creation before demotion", createWins: true, demote: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env := testenv.New(t)
+			env := testenv.New(t, testenv.WithPoolCapacityAtLeast(t, lockHolderPoolCapacity))
 			org := env.NewOrg("owner")
 			admin := env.User(org.Admin).Member
 			owner := env.User(org.Owner).Member
