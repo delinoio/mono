@@ -1785,6 +1785,28 @@ func TestGrantLifetimeUsesExpiresInNotCallerClock(t *testing.T) {
 	}
 	res, r := runExec(t, s)
 	checkLines(t, res, r, 4)
+	// The fake accepts renewals, so the output alone cannot show reuse. The
+	// script ends the stream after each output event, so the exec must
+	// continue through AttachExec calls. Those calls reuse the exec's one
+	// grant: the only authorizations are the standalone grant above and the
+	// exec's first grant, and neither replaces another grant.
+	if n := cp.relayCount("AttachExec"); n < 3 {
+		t.Fatalf("AttachExec called %d times, want at least 3 routine continuations", n)
+	}
+	auths := cp.authRequests()
+	if len(auths) != 2 {
+		t.Fatalf("%d AuthorizeRelay requests, want 2 (standalone grant and one exec grant)", len(auths))
+	}
+	for i, a := range auths {
+		if a.ReplacesGrantId != nil {
+			t.Fatalf("AuthorizeRelay request %d replaces grant %q, want a reused grant", i, *a.ReplacesGrantId)
+		}
+	}
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	if len(cp.grants) != 2 {
+		t.Fatalf("fake issued %d grants, want 2", len(cp.grants))
+	}
 }
 
 // TestInvalidFrameFailsItsStream checks that a frame that does not follow
