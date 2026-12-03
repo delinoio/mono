@@ -109,7 +109,15 @@ func (a *Adapter) Start(ctx context.Context, g *work.Guest) (work.StartResult, e
 	if err != nil {
 		return work.StartResult{}, fmt.Errorf("write the JIT configuration file: %w", err)
 	}
+	// Reserve the exec ID durably right before the exec, so a successor can
+	// attach to this exec if the holder stops before it saves the ID. Before
+	// this point a stopped holder leaves no exec, and a retry can start over.
 	execID := api.NewID()
+	if g.ReserveProgramExec != nil {
+		if execID, err = g.ReserveProgramExec(ctx); err != nil {
+			return work.StartResult{}, err
+		}
+	}
 	res, err := g.Exec(ctx, ownsand.ExecParams{ExecID: execID, Command: StartCommand(r.GuestOS), OnEvent: func(ev ownsand.ExecEvent) error {
 		if ev.Kind == ownsand.ExecEventStarted {
 			return errStarted
