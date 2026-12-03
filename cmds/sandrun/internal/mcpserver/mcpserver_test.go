@@ -2123,6 +2123,23 @@ func newTransferRepo(t *testing.T) string {
 	t.Setenv("GIT_CONFIG_PARAMETERS", "")
 
 	repo := t.TempDir()
+	// Variables such as GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE (set by Git
+	// hooks and worktree tools) would redirect setup and the SDK's Git
+	// subprocesses to another repository.
+	listCmd := exec.Command("git", "-C", repo, "rev-parse", "--local-env-vars")
+	listed, err := listCmd.Output()
+	if err != nil {
+		t.Fatalf("git rev-parse --local-env-vars: %v", err)
+	}
+	for _, name := range strings.Fields(string(listed)) {
+		if _, set := os.LookupEnv(name); set {
+			// Register restoration with testing.T before unsetting the variable.
+			t.Setenv(name, "")
+			if err := os.Unsetenv(name); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	run := func(args ...string) {
 		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
 		if out, err := cmd.CombinedOutput(); err != nil {
