@@ -729,6 +729,12 @@ func (e *Engine) followProgram(ctx context.Context, r *Runner) {
 				switch {
 				case pending && cursorExecUnavailable(res, err):
 					retire = true
+				case pending && ownsand.IsBillingError(err) && e.pendingSandboxGone(ctx, client, r):
+					// Billing enforcement rejects the attach before OwnSand
+					// looks at the sandbox, so the attach cannot show that the
+					// sandbox ended during the block. Only a confirmed end
+					// retires the start.
+					retire = true
 				case !pending && isCode(err, connect.CodeNotFound):
 					return
 				case err == nil && res != nil:

@@ -30,17 +30,33 @@ async function runPreflight() {
   }
 }
 
+// Turbo prints help and dry-run plans without starting any task, so these
+// flags need no proxy. Only arguments before "--" are Turbo options.
+function isInspectionRun(turboArgs) {
+  return turboArgs.some(
+    (arg) =>
+      arg === "-h" ||
+      arg === "--help" ||
+      arg === "--dry" ||
+      arg.startsWith("--dry=") ||
+      arg === "--dry-run" ||
+      arg.startsWith("--dry-run="),
+  );
+}
+
 async function main() {
-  const status = await runPreflight();
-  if (status !== 0) return status;
+  const args = process.argv.slice(2);
+  const separator = args.indexOf("--");
+  const turboArgs = separator === -1 ? args : args.slice(0, separator);
+  if (!isInspectionRun(turboArgs)) {
+    const status = await runPreflight();
+    if (status !== 0) return status;
+  }
 
   // Run the installed CLI with Node because shell-free spawn cannot run a
   // node_modules/.bin .cmd shim on Windows.
   const manifest = require.resolve("turbo/package.json");
   const cli = resolve(dirname(manifest), require(manifest).bin.turbo);
-  const args = process.argv.slice(2);
-  const separator = args.indexOf("--");
-  const turboArgs = separator === -1 ? args : args.slice(0, separator);
   const hasConcurrency = turboArgs.some(
     (arg) => arg === "--concurrency" || arg.startsWith("--concurrency="),
   );

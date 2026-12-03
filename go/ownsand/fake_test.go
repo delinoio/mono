@@ -1255,9 +1255,12 @@ type fakeAgent struct {
 	execReqs  []*ownsandv1.ExecRequest
 }
 
+// fakeReadSnapshot is the file content and the request digest recorded for a
+// read_id. The digest binds sandbox, read_id, path and binding_salt; a resume
+// may change only the offset.
 type fakeReadSnapshot struct {
-	path string
-	data []byte
+	digest []byte
+	data   []byte
 }
 
 type fakeWrite struct {
@@ -1453,9 +1456,9 @@ func (a *fakeAgent) serveRead(req *ownsandv1.ReadFileRequest, send func(*ownsand
 			a.mu.Unlock()
 			return connect.NewError(connect.CodeNotFound, errors.New("no such file"))
 		}
-		snap = fakeReadSnapshot{path: path, data: append([]byte(nil), src...)}
+		snap = fakeReadSnapshot{digest: relaybinding.ReadFileDigest(req), data: append([]byte(nil), src...)}
 		a.reads[readID] = snap
-	} else if path != snap.path {
+	} else if !relaybinding.Equal(snap.digest, relaybinding.ReadFileDigest(req)) {
 		a.mu.Unlock()
 		return connect.NewError(connect.CodePermissionDenied, errors.New("request does not match the recorded operation"))
 	}

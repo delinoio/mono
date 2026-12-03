@@ -78,6 +78,9 @@ type Org struct {
 	CreateResponseError error
 	// GetError, when set, is returned by GetSandbox for existing sandboxes.
 	GetError error
+	// AttachError, when set, is returned by AttachExec before the sandbox is
+	// looked up, as OwnSand's billing enforcement does.
+	AttachError error
 	// DeleteError, when set, is the error of the next DeleteSandbox calls
 	// (for example a transient OwnSand failure).
 	DeleteError error
@@ -131,6 +134,9 @@ type fakeWrite struct {
 	bindingSalt []byte
 	ranges      []writeRange // sorted, with overlaps and adjacent ranges merged
 	completion  *fakeWriteCompletion
+	// lastChunkAt is when the write accepted its latest chunk (or was
+	// created). An unfinished write expires writeIdleRetention after it.
+	lastChunkAt time.Time
 }
 
 type writeRange struct {
@@ -149,6 +155,7 @@ type fakeWriteCompletion struct {
 	expiresAt time.Time
 }
 
+// writeReplayRetention is how long a completed write answers a replayed finish.
 const writeReplayRetention = 15 * time.Minute
 
 // createKeyRetention is how long OwnSand keeps a create idempotency key for
@@ -165,6 +172,10 @@ func (o *Org) createKeyID(key string) (string, bool) {
 	}
 	return id, true
 }
+
+// writeIdleRetention is how long an unfinished write survives without an
+// accepted chunk. OwnSand answers not_found after that idle time.
+const writeIdleRetention = 15 * time.Minute
 
 // New returns an empty fake.
 func New() *Fake {
@@ -588,6 +599,13 @@ func (c *client) Exec(ctx context.Context, sandboxID string, p ownsand.ExecParam
 }
 
 func (c *client) AttachExec(ctx context.Context, sandboxID, execID string, p ownsand.AttachParams) (*ownsand.ExecResult, error) {
+	c.f.mu.Lock()
+	if o, err := c.lookupOrg(); err == nil && o.AttachError != nil {
+		c.f.calls["AttachExec"]++
+		c.f.mu.Unlock()
+		return nil, o.AttachError
+	}
+	c.f.mu.Unlock()
 	if err := c.running("AttachExec", sandboxID); err != nil {
 		return nil, err
 	}
@@ -730,7 +748,7 @@ func (w *fileWrite) writeTarget(ctx context.Context, offset int64, length int) (
 	if !exists {
 		return org, s, nil, nil
 	}
-	if fw == nil || (fw.completion != nil && !time.Now().Before(fw.completion.expiresAt)) {
+	if fw == nil || fw.expired(time.Now()) {
 		s.writes[w.p.WriteID] = nil
 		return nil, nil, nil, connect.NewWireError(connect.CodeNotFound, errors.New("write expired"))
 	}
@@ -742,6 +760,15 @@ func (w *fileWrite) writeTarget(ctx context.Context, offset int64, length int) (
 		}
 	}
 	return org, s, fw, nil
+}
+
+// expired reports whether the write is past its completed-write replay window
+// or, when unfinished, past its idle deadline.
+func (fw *fakeWrite) expired(now time.Time) bool {
+	if fw.completion != nil {
+		return !now.Before(fw.completion.expiresAt)
+	}
+	return !now.Before(fw.lastChunkAt.Add(writeIdleRetention))
 }
 
 func (w *fileWrite) send(ctx context.Context, offset int64, data []byte, finish *ownsandv1.WriteFileFinish) (*ownsandv1.WriteFileResponse, error) {
@@ -773,7 +800,7 @@ func (w *fileWrite) send(ctx context.Context, offset int64, data []byte, finish 
 	}
 	defer f.mu.Unlock()
 	if fw == nil {
-		fw = &fakeWrite{path: w.p.Path, bindingSalt: w.p.BindingSalt}
+		fw = &fakeWrite{path: w.p.Path, bindingSalt: w.p.BindingSalt, lastChunkAt: time.Now()}
 		s.writes[w.p.WriteID] = fw
 	}
 	if completed := fw.completion; completed != nil {
@@ -789,6 +816,7 @@ func (w *fileWrite) send(ctx context.Context, offset int64, data []byte, finish 
 	if err := fw.stage(offset, data); err != nil {
 		return nil, err
 	}
+	fw.lastChunkAt = time.Now()
 	res := &ownsandv1.WriteFileResponse{WriteId: w.p.WriteID, Offset: offset, Length: int64(len(data))}
 	if finish != nil {
 		var contents []byte

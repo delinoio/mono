@@ -76,6 +76,14 @@ func (c *Clock) Advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
+// Set moves the clock to at. Tests call it right after New to pin the
+// wall-clock-dependent fixtures, such as 12-month grant expiry, to a fixed date.
+func (c *Clock) Set(at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = at.UTC().Truncate(time.Microsecond)
+}
+
 // SafeBuffer is a goroutine-safe log buffer.
 type SafeBuffer struct {
 	mu  sync.Mutex
@@ -94,18 +102,24 @@ func (b *SafeBuffer) String() string {
 	return b.buf.String()
 }
 
+// defaultWebhookTimeout bounds one webhook delivery so a handler that never
+// answers cannot hold a test or its fixture teardown.
+const defaultWebhookTimeout = 30 * time.Second
+
 // Env is a running accounts-api.
 type Env struct {
-	t         testing.TB
-	DB        *db.DB
-	URL       string
-	Issuer    *authtest.Issuer
-	Directory *directory.Fake // Available when New starts the server.
-	Email     *email.Fake     // Available when the environment uses the fake sender.
-	Paddle    *paddletest.Server
-	Billing   *billing.Service
-	Clock     *Clock
-	Logs      *SafeBuffer
+	t testing.TB
+	// webhookTimeout overrides defaultWebhookTimeout when positive.
+	webhookTimeout time.Duration
+	DB             *db.DB
+	URL            string
+	Issuer         *authtest.Issuer
+	Directory      *directory.Fake // Available when New starts the server.
+	Email          *email.Fake     // Available when the environment uses the fake sender.
+	Paddle         *paddletest.Server
+	Billing        *billing.Service
+	Clock          *Clock
+	Logs           *SafeBuffer
 }
 
 // New starts accounts-api on a fresh database.
@@ -284,8 +298,18 @@ func (e *Env) PostWebhook(body []byte, signature string) int {
 // and returns the HTTP status. Unlike PostWebhook it reports request
 // construction and transport errors to the caller and never touches the test,
 // so a goroutine other than the test goroutine can call it.
+//
+// The delivery has a deadline and uses the test context, which the testing
+// package cancels before the cleanup functions run. An abandoned delivery
+// therefore ends before the server cleanup waits for its handler.
 func (e *Env) PostWebhookStatus(body []byte, signature string) (int, error) {
-	req, err := http.NewRequest(http.MethodPost, e.URL+"/webhooks/paddle", bytes.NewReader(body))
+	timeout := e.webhookTimeout
+	if timeout <= 0 {
+		timeout = defaultWebhookTimeout
+	}
+	ctx, cancel := context.WithTimeout(e.t.Context(), timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.URL+"/webhooks/paddle", bytes.NewReader(body))
 	if err != nil {
 		return 0, err
 	}
