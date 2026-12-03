@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"runtime"
@@ -263,6 +264,55 @@ func TestHeldEndsAtConfirmedExpiry(t *testing.T) {
 // the lease and runs OnLose once, another instance takes the lease, and the
 // late success of the blocked renewal cannot reactivate the lost ownership.
 func TestLeaseExpiresWhileRenewalBlocked(t *testing.T) {
+	if err := runBlockedRenewalScenario(t, "", checkpointTimeout); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// checkpointTimeout bounds the wait for each renewal checkpoint of the
+// blocked-renewal scenario, so a missing checkpoint fails the test and lets
+// Cleanup run before the package timeout.
+const checkpointTimeout = 10 * time.Second
+
+// TestBlockedRenewalScenarioReportsMissingCheckpoint withholds each
+// checkpoint signal of the scenario in turn and checks that the scenario
+// fails with a message naming the missing checkpoint instead of hanging.
+func TestBlockedRenewalScenarioReportsMissingCheckpoint(t *testing.T) {
+	for _, withheld := range []string{"blocked", "third"} {
+		t.Run(withheld, func(t *testing.T) {
+			err := runBlockedRenewalScenario(t, withheld, 200*time.Millisecond)
+			if err == nil {
+				t.Fatalf("scenario passed although the %q checkpoint was withheld", withheld)
+			}
+			if !strings.Contains(err.Error(), `"`+withheld+`" checkpoint`) {
+				t.Fatalf("error %q does not name the %q checkpoint", err, withheld)
+			}
+		})
+	}
+}
+
+// awaitCheckpoint waits for signal until the deadline of timeout. It also
+// stops when the lease worker has exited (workerDone), because no later
+// signal can arrive then. The returned error names the missing checkpoint.
+func awaitCheckpoint(signal, workerDone <-chan struct{}, name string, timeout time.Duration) error {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-signal:
+		return nil
+	case <-workerDone:
+		return fmt.Errorf("the lease worker exited before the %q checkpoint", name)
+	case <-timer.C:
+		return fmt.Errorf("timed out after %s waiting for the %q checkpoint", timeout, name)
+	}
+}
+
+// runBlockedRenewalScenario runs the blocked-renewal scenario. The withheld
+// checkpoint ("blocked", "third" or "" for none) is never signalled, to
+// exercise the checkpoint deadline. It returns an error when a checkpoint is
+// missing; other failures end the test directly.
+func runBlockedRenewalScenario(t *testing.T, withheld string, timeout time.Duration) error {
+	t.Helper()
 	database := dbtest.New(t)
 	clock := newTestClock()
 	var acquired, lost atomic.Int32
@@ -289,11 +339,15 @@ func TestLeaseExpiresWhileRenewalBlocked(t *testing.T) {
 			return held, err
 		case 2:
 			// A renewal that does not return and ignores its context.
-			close(blocked)
+			if withheld != "blocked" {
+				close(blocked)
+			}
 			<-unblock
 			return true, nil
 		case 3:
-			close(third)
+			if withheld != "third" {
+				close(third)
+			}
 			return false, nil
 		default:
 			return false, nil
@@ -328,7 +382,9 @@ func TestLeaseExpiresWhileRenewalBlocked(t *testing.T) {
 	if err := a.Wait(startupCtx); err != nil {
 		t.Fatalf("timed out waiting for local lease ownership: %v", err)
 	}
-	<-blocked
+	if err := awaitCheckpoint(blocked, done, "blocked", timeout); err != nil {
+		return err
+	}
 	if !a.Held() {
 		t.Fatal("the instance does not hold the lease before the expiry")
 	}
@@ -353,7 +409,9 @@ func TestLeaseExpiresWhileRenewalBlocked(t *testing.T) {
 
 	// The blocked renewal now reports success of the lost period.
 	release()
-	<-third
+	if err := awaitCheckpoint(third, done, "third", timeout); err != nil {
+		return err
+	}
 	if a.Held() {
 		t.Fatal("a late result reactivated the lost ownership")
 	}
@@ -363,6 +421,7 @@ func TestLeaseExpiresWhileRenewalBlocked(t *testing.T) {
 	if got := acquired.Load(); got != 1 {
 		t.Fatalf("OnAcquire ran %d times, want 1", got)
 	}
+	return nil
 }
 
 type watchedLease struct {
