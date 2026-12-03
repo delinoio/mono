@@ -2,13 +2,15 @@
 import {
   cpSync,
   existsSync,
+  mkdirSync,
   readFileSync,
   readdirSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { crc32, deflateSync, inflateSync } from "node:zlib";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 // The pinned Tauri CLI 3.0.0-alpha.6 initializes the Android and iOS host
 // projects from its own templates, which carry the Tauri artwork. `tauri icon`
@@ -301,13 +303,52 @@ export function mobileHostExists(platform, tauriDir) {
   );
 }
 
+/** Marker files below `src-tauri/gen/` that record a host whose icons are not installed yet. */
+const PENDING_MARKER_PREFIX = ".delidev-pending-icons-";
+
+// The marker lives next to, not inside, the host project that Tauri creates,
+// and `src-tauri/.gitignore` ignores it. It survives `cargo clean`.
+function pendingMarkerPath(platform, tauriDir) {
+  return join(tauriDir, "gen", `${PENDING_MARKER_PREFIX}${platform}`);
+}
+
+/**
+ * Records that the `platform` host project still needs the tracked icons.
+ * Call it before the stock CLI creates the host, so an init that fails before
+ * or during icon installation stays retryable.
+ */
+export function markIconInstallPending(platform, tauriDir) {
+  const marker = pendingMarkerPath(platform, tauriDir);
+  mkdirSync(dirname(marker), { recursive: true });
+  writeFileSync(marker, "");
+}
+
+/** Clears the marker after the icons are installed and verified. */
+export function clearIconInstallPending(platform, tauriDir) {
+  rmSync(pendingMarkerPath(platform, tauriDir), { force: true });
+}
+
+/** Returns whether an earlier init left the `platform` host without verified icons. */
+export function isIconInstallPending(platform, tauriDir) {
+  return existsSync(pendingMarkerPath(platform, tauriDir));
+}
+
 /**
  * Decides whether `init` installs the tracked icons. A host that `init` just
- * created always gets them. A host that existed before only gets them when
- * `env` sets `DELIDEV_REFRESH_LAUNCHER_ICONS=1`.
+ * created, or one whose earlier init did not finish installing them
+ * (`iconInstallPending`), always gets them. A completed or legacy host (no
+ * marker) only gets them when `env` sets `DELIDEV_REFRESH_LAUNCHER_ICONS=1`.
  */
-export function shouldInstallMobileIcons(hostExisted, env = process.env) {
-  return !hostExisted || env[REFRESH_LAUNCHER_ICONS_ENV] === "1";
+export function shouldInstallMobileIcons(
+  hostExisted,
+  iconInstallPending = false,
+  env = process.env,
+) {
+  return (
+    !hostExisted ||
+    iconInstallPending ||
+    env[REFRESH_LAUNCHER_ICONS_ENV] === "1"
+  );
 }
 
 function missingFiles(directory, files) {
