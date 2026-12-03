@@ -1033,6 +1033,33 @@ test("default local selection still includes worktree edits and untracked paths"
   ]);
 });
 
+test("default local selection handles listings larger than the call argument limit", (t) => {
+  const f = fixture(t);
+  f.write("base.md", "# Base\n");
+  const head = f.commit();
+  // Stage 250000 unsupported entries straight into the index (no worktree
+  // files), so the worktree diff, the staged diff and the index all list them.
+  // `push(...entries)` throws a RangeError on a listing of this size.
+  const empty = execFileSync("git", ["hash-object", "-w", "--stdin"], {
+    cwd: f.cwd,
+    input: "",
+    encoding: "utf8",
+  }).trim();
+  const lines = [];
+  for (let i = 0; i < 250000; i += 1) lines.push(`100644 ${empty}\tb/${i}.txt`);
+  execFileSync("git", ["update-index", "--add", "--index-info"], {
+    cwd: f.cwd,
+    input: `${lines.join("\n")}\n`,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  f.write("kept.md", "# Kept\n");
+  f.write("kept.ts", "const kept = 1;\n");
+  assert.deepEqual(changedFormatFiles(f.cwd, head, head, true), [
+    "kept.md",
+    "kept.ts",
+  ]);
+});
+
 test("explicit comparisons exclude paths that differ from HEAD only in the index", (t) => {
   const f = fixture(t);
   f.write("f.ts", "const value = 1;\n");
