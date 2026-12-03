@@ -973,7 +973,11 @@ func (e *Engine) resolveCreate(ctx context.Context, client ownsandclient.Client,
 	return "", false
 }
 
-func (e *Engine) finishDelete(ctx context.Context, runnerID string) {
+// finishDelete ends a DELETING runner after its sandbox is gone. It returns
+// the error of a failed write: the runner stays DELETING with its end reason.
+// Driver callers ignore it, because the driver repeats the step at its next
+// poll; clean-up callers return it so that the teardown stays retryable.
+func (e *Engine) finishDelete(ctx context.Context, runnerID string) error {
 	var orgID string
 	err := e.svc.InOrganizationDeletionTx(ctx, func(tx pgx.Tx) error {
 		// A late GitHub registration can add cleanup while sandbox deletion
@@ -990,6 +994,10 @@ func (e *Engine) finishDelete(ctx context.Context, runnerID string) {
 	if orgID != "" {
 		e.Kick(orgID)
 	}
+	if err != nil {
+		return fmt.Errorf("end deleted runner %s: %w", runnerID, err)
+	}
+	return nil
 }
 
 // startFailed applies a failure in lifecycle steps 1 to 3: the runner is
