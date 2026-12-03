@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -17,14 +18,33 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
+// writeExecutable writes a script that a test then executes.
+//
+// Executing a file that any process still holds open for writing fails with
+// ETXTBSY ("text file busy"). The write descriptor is close-on-exec, but a
+// fork that races with this write copies the table, including the descriptor,
+// into a child that keeps it until its own exec completes. Parallel tests fork
+// constantly, so the race made exec of a freshly written script fail
+// intermittently. Go's os/exec holds syscall.ForkLock for writing across each
+// fork, so holding it for reading across open, write and close keeps every
+// in-process fork entirely before the open or after the close, and no child
+// inherits the descriptor. This is not a retry and needs no removal: it is the
+// supported way to keep a descriptor out of concurrent children.
+func writeExecutable(t *testing.T, path, content string) {
+	t.Helper()
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	if err := os.WriteFile(path, []byte(content), 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // versionProbeCheck runs Capabilities against a stand-in binary script and
 // returns the firecracker-binary check with the elapsed time.
 func versionProbeCheck(t *testing.T, ctx context.Context, script string) (*ownsandv1.HypervisorCheck, time.Duration) {
 	t.Helper()
 	binary := filepath.Join(t.TempDir(), "firecracker")
-	if err := os.WriteFile(binary, []byte("#!/bin/sh\n"+script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeExecutable(t, binary, "#!/bin/sh\n"+script)
 	r, err := New(Options{Binary: binary, Kernel: "/nonexistent", Rootfs: "/nonexistent", Logger: quiet()})
 	if err != nil {
 		t.Fatal(err)
