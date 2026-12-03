@@ -2688,13 +2688,22 @@ describe("settings", () => {
       await expect(section.getByRole("heading", heading)).toBeVisible();
       const addSecret = section.getByRole("button", action);
       await expect(addSecret).toBeVisible();
-      expect(
-        await browser.evaluate(() => {
-          const header = document.querySelector(".section-header");
-          if (!header) throw new Error("Session secrets header not found");
-          return header.scrollWidth - header.clientWidth;
-        }),
-      ).toBeLessThanOrEqual(0);
+      const overflow = await browser.evaluate(() => {
+        const header = document.querySelector(".section-header");
+        if (!header) throw new Error("Session secrets header not found");
+        return {
+          // Children wider than the header box.
+          inner: header.scrollWidth - header.clientWidth,
+          // The header box itself extending past the viewport.
+          headerRight: header.getBoundingClientRect().right,
+          // Page-level horizontal overflow.
+          page: document.documentElement.scrollWidth - window.innerWidth,
+          viewport: window.innerWidth,
+        };
+      });
+      expect(overflow.inner).toBeLessThanOrEqual(0);
+      expect(overflow.headerRight).toBeLessThanOrEqual(overflow.viewport);
+      expect(overflow.page).toBeLessThanOrEqual(0);
 
       await addSecret.tap();
       await expect(screen.getByRole("dialog", dialog)).toBeVisible();
