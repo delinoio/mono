@@ -69,7 +69,33 @@ export function NavHamburger(props: ComponentProps<typeof BaseNavHamburger>) {
           />
         </button>
         {isScreenOpen && (
-          <div id={screenId}>
+          <div
+            id={screenId}
+            // Rspress NavScreen stops click propagation and only closes when
+            // the pathname or hash changes, so activating the link of the page
+            // that is already open would keep the menu and its body scroll
+            // lock. Capture runs before that stop; modified and non-primary
+            // clicks keep opening a new tab or window and leave the menu open.
+            onClickCapture={(event) => {
+              if (
+                event.defaultPrevented ||
+                event.button !== 0 ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey
+              ) {
+                return;
+              }
+              const link =
+                event.target instanceof Element
+                  ? event.target.closest("a[href]")
+                  : null;
+              if (link && !link.hasAttribute("target")) {
+                closeScreen();
+              }
+            }}
+          >
             <NavScreen
               {...props}
               isScreenOpen={isScreenOpen}

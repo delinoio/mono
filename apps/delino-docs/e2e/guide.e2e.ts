@@ -669,6 +669,100 @@ describe("small navigation screen", () => {
   });
 });
 
+describe("small navigation screen links", () => {
+  const trigger = ".rp-nav-hamburger__sm";
+  const panel = ".rp-nav-screen--open";
+  const guideLink = `${panel} a[href="/guide/introduction"]`;
+
+  async function openScreen(browser: WebFixtures["browser"]): Promise<void> {
+    await expect(browser.locator(trigger)).toBeVisible();
+    await browser.locator(trigger).click();
+    await expect(browser.locator(trigger)).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    await expect(browser.locator(panel)).toBeVisible();
+    await expect(browser.locator(guideLink)).toBeVisible();
+  }
+
+  const bodyOverflow = (browser: WebFixtures["browser"]) => () =>
+    browser.evaluate(() => document.body.style.overflow);
+
+  for (const activation of ["Enter", "click"] as const) {
+    test(`closes the small screen when ${activation} activates the current page link`, async ({
+      app,
+      browser,
+    }) => {
+      await browser.setViewport({ width: 375, height: 800 });
+      await app.open("/guide/introduction");
+      await openScreen(browser);
+      await expect.poll(bodyOverflow(browser)).toBe("hidden");
+
+      if (activation === "Enter") {
+        await browser.locator(guideLink).focus();
+        await browser.keyboard.press("Enter");
+      } else {
+        await browser.locator(guideLink).click();
+      }
+
+      await expect(browser).toHaveURL("/guide/introduction");
+      await expect(browser.locator(trigger)).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+      await expect(browser.locator(panel)).not.toBeVisible();
+      await expect.poll(bodyOverflow(browser)).toBe("");
+    });
+  }
+
+  test("closes the small screen when a link navigates to another page", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 375, height: 800 });
+    await app.open("/guide/getting-started");
+    await openScreen(browser);
+
+    await browser.locator(guideLink).click();
+
+    await expect(browser).toHaveURL("/guide/introduction");
+    await expect(browser.locator(trigger)).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    await expect(browser.locator(panel)).not.toBeVisible();
+    await expect.poll(bodyOverflow(browser)).toBe("");
+  });
+
+  test("keeps the small screen open for a modified click on a link", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 375, height: 800 });
+    await app.open("/guide/introduction");
+    await openScreen(browser);
+
+    // Cancel the default action so the check does not open a new tab; the
+    // capture handler still observes the modified click.
+    await browser.evaluate((selector) => {
+      document.querySelector(selector)?.addEventListener("click", (event) => {
+        event.preventDefault();
+      });
+      return null;
+    }, guideLink);
+    await browser.keyboard.down("Control");
+    await browser.locator(guideLink).click();
+    await browser.keyboard.up("Control");
+
+    await expect(browser.locator(trigger)).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    await expect(browser.locator(panel)).toBeVisible();
+    await expect.poll(bodyOverflow(browser)).toBe("hidden");
+  });
+});
+
 describe("compact navigation focus", () => {
   const smallTrigger = ".rp-nav-hamburger__sm";
   const mediumTrigger = ".rp-nav-hamburger__md";
