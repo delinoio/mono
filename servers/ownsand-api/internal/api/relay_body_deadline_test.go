@@ -155,8 +155,10 @@ func serveRelay(s *testenv.RelayStream, f *ownsandv1.DataFrame) {
 }
 
 // streamOf returns the stream_id that the control plane allocated for grant.
-func streamOf(r *testenv.FakeRelay, grant string) uint64 {
-	return r.WaitFrame("stream open of the grant", func(f *ownsandv1.DataFrame) bool {
+// A missing stream open fails t, so pass the handle of the calling subtest.
+func streamOf(t testing.TB, r *testenv.FakeRelay, grant string) uint64 {
+	t.Helper()
+	return r.WaitFrameT(t, "stream open of the grant", func(f *ownsandv1.DataFrame) bool {
 		return f.GetRelayStreamOpen().GetGrantId() == grant
 	}).GetStreamId()
 }
@@ -188,8 +190,8 @@ func TestRelayBodyDeadline(t *testing.T) {
 			if took > 3*time.Second {
 				t.Fatalf("stalled upload ended after %v, want about the 600 ms request deadline", took)
 			}
-			id := streamOf(r, grant)
-			r.WaitFrame("stream close", func(f *ownsandv1.DataFrame) bool { return f.GetStreamId() == id && f.GetRelayStreamClose() != nil })
+			id := streamOf(t, r, grant)
+			r.WaitFrameT(t, "stream close", func(f *ownsandv1.DataFrame) bool { return f.GetStreamId() == id && f.GetRelayStreamClose() != nil })
 			for _, f := range r.Frames() {
 				if f.GetStreamId() == id && datapath.IsRequestKind(f.GetKind()) {
 					t.Fatalf("the agent received a request frame %v of the stream %d", f.GetKind(), id)
@@ -205,7 +207,7 @@ func TestRelayBodyDeadline(t *testing.T) {
 			if err != nil {
 				t.Fatalf("slow upload: %v", err)
 			}
-			id := streamOf(r, grant)
+			id := streamOf(t, r, grant)
 			if got := countRequestFrames(r, id); got != 1 {
 				t.Fatalf("request frames of stream %d = %d, want 1", id, got)
 			}
@@ -271,11 +273,11 @@ func TestRelayGateLogsStalledUpload(t *testing.T) {
 
 			// Hold the upload open until the relay closes its stream. For
 			// the caller deadline case only the server sets an RPC timer.
-			id := streamOf(relay, grant)
+			id := streamOf(t, relay, grant)
 			if tc.cancel {
 				cancel()
 			}
-			relay.WaitFrame("stream close", func(f *ownsandv1.DataFrame) bool {
+			relay.WaitFrameT(t, "stream close", func(f *ownsandv1.DataFrame) bool {
 				return f.GetStreamId() == id && f.GetRelayStreamClose() != nil
 			})
 			if n := countRequestFrames(relay, id); n != 0 {
@@ -382,7 +384,7 @@ func TestRelayBudgetCoversUpload(t *testing.T) {
 	if took < 900*time.Millisecond || took > 1400*time.Millisecond {
 		t.Fatalf("write ended after %v, want about the 1 s budget counted from the stream allocation", took)
 	}
-	id := streamOf(r, grant)
+	id := streamOf(t, r, grant)
 	r.WaitFrame("stream close", func(f *ownsandv1.DataFrame) bool { return f.GetStreamId() == id && f.GetRelayStreamClose() != nil })
 
 	// The call must have failed because the agent never answered, not because
@@ -479,7 +481,7 @@ func TestRelayGateGrantMismatch(t *testing.T) {
 	if err = drain(t, stream, err); testenv.Code(err) != connect.CodePermissionDenied {
 		t.Fatalf("mismatch: %v", err)
 	}
-	id := streamOf(r, grant.GetGrantId())
+	id := streamOf(t, r, grant.GetGrantId())
 	r.WaitFrame("stream close", func(f *ownsandv1.DataFrame) bool { return f.GetStreamId() == id && f.GetRelayStreamClose() != nil })
 	if n := countRequestFrames(r, id); n != 0 {
 		t.Fatalf("the agent received %d request frames of a mismatching call", n)

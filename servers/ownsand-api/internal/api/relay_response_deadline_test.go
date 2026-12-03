@@ -209,11 +209,11 @@ func TestRelayResponseWriteDeadline(t *testing.T) {
 				t.Fatal("relay handler did not arm the deadline")
 			}
 
-			open := peer.WaitFrame("stream open", func(f *ownsandv1.DataFrame) bool {
+			open := peer.WaitFrameT(t, "stream open", func(f *ownsandv1.DataFrame) bool {
 				return f.GetRelayStreamOpen().GetGrantId() == grant.GetGrantId()
 			})
 			waitForClose := func() {
-				peer.WaitFrame("stream close", func(f *ownsandv1.DataFrame) bool {
+				peer.WaitFrameT(t, "stream close", func(f *ownsandv1.DataFrame) bool {
 					return f.GetStreamId() == open.GetStreamId() && f.GetRelayStreamClose() != nil
 				})
 			}

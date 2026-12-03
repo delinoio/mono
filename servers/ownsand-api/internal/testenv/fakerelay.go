@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"testing"
 	"time"
 
 	"connectrpc.com/connect"
@@ -210,10 +211,22 @@ func (r *FakeRelay) Frames() []*ownsandv1.DataFrame {
 	return append([]*ownsandv1.DataFrame(nil), r.frames...)
 }
 
-// WaitFrame waits up to 10 seconds for a matching frame. If the relay closes,
-// it checks the remaining frame history before reporting the receive error.
+// WaitFrame waits up to 10 seconds for a matching frame and reports a failure
+// on the test handle that NewFakeAgent stored. Only call it from the test that
+// owns that handle: a subtest must call WaitFrameT with its own handle, because
+// FailNow on the parent from a child goroutine aborts the parent test and
+// skips the remaining subtests.
 func (r *FakeRelay) WaitFrame(what string, match func(*ownsandv1.DataFrame) bool) *ownsandv1.DataFrame {
 	t := r.agent.T
+	t.Helper()
+	return r.WaitFrameT(t, what, match)
+}
+
+// WaitFrameT waits up to 10 seconds for a matching frame and reports a missing
+// frame on t, so the failure belongs to the subtest that waits. If the relay
+// closes, it checks the remaining frame history before reporting the receive
+// error.
+func (r *FakeRelay) WaitFrameT(t testing.TB, what string, match func(*ownsandv1.DataFrame) bool) *ownsandv1.DataFrame {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
