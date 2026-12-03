@@ -306,6 +306,7 @@ func TestMutationConfirmation(t *testing.T) {
 
 type billingWriteFailure struct {
 	marker   string
+	short    bool // accept all but the last byte of the marked write, with a nil error
 	accepted bytes.Buffer
 	rejected string
 }
@@ -313,6 +314,9 @@ type billingWriteFailure struct {
 func (w *billingWriteFailure) Write(p []byte) (int, error) {
 	if bytes.Contains(p, []byte(w.marker)) {
 		w.rejected = string(p)
+		if w.short {
+			return len(p) - 1, nil
+		}
 		return 0, errDiskFull
 	}
 	return w.accepted.Write(p)
@@ -369,6 +373,20 @@ func TestBillingStatusUsageTextWriteErrors(t *testing.T) {
 				t.Fatalf("exit = %d, want %d with %q on stderr; got %q", code, ExitError, errDiskFull, stderr)
 			}
 		})
+	}
+}
+
+// TestBillingStatusUsageTableShortWrite checks that a writer that takes fewer
+// bytes than given without an error fails the command and stops the notes
+// that follow the usage table.
+func TestBillingStatusUsageTableShortWrite(t *testing.T) {
+	stdout := &billingWriteFailure{marker: "relay egress", short: true}
+	code, stderr := runOwnerBillingStatus(t, stdout, false, "text")
+	if code != ExitError || !strings.Contains(stderr, io.ErrShortWrite.Error()) {
+		t.Fatalf("exit = %d, want %d with %q on stderr; got %q", code, ExitError, io.ErrShortWrite, stderr)
+	}
+	if got := stdout.accepted.String(); strings.Contains(got, "may not be included yet") {
+		t.Fatalf("the freshness note was written after the short write: %q", got)
 	}
 }
 

@@ -172,6 +172,13 @@ func (s *stickyWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// fail records err as the first error unless one is already held.
+func (s *stickyWriter) fail(err error) {
+	if s.err == nil {
+		s.err = err
+	}
+}
+
 func flatten(prefix string, v any, out *[][2]string) {
 	switch t := v.(type) {
 	case map[string]any:
