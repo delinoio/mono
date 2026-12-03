@@ -1839,12 +1839,28 @@ describe("exec over the relay", () => {
   test("retries a lost renewal response with the same authorization_id and replaces_grant_id", async () => {
     const h = setup();
     const requests: any[] = [];
+    // Models the server: it installs the grant for an authorization id once and
+    // replays that grant for an identical retry, even when the first response
+    // was lost on the way back.
+    const installed = new Map<string, string>();
+    const replacements: { authorizationId: string; grantId: string }[] = [];
+    const results: string[] = [];
     h.api.unary(DataPathService, "AuthorizeRelay", (req, call) => {
       requests.push(req);
+      let grantId = installed.get(req.authorizationId);
+      if (grantId === undefined) {
+        grantId = `grant-${installed.size}`;
+        installed.set(req.authorizationId, grantId);
+        if (req.replacesGrantId !== undefined) {
+          replacements.push({ authorizationId: req.authorizationId, grantId });
+        }
+      }
+      // The renewal is installed before its response is lost.
       if (call.index === 1) {
         throw new LostResponse();
       }
-      return { grantId: `grant-${call.index}`, expiresIn: { seconds: 900n } };
+      results.push(grantId);
+      return { grantId, expiresIn: { seconds: 900n } };
     });
     h.api.stream(RelayService, "Exec", async function* () {
       yield execMsg(ev.accepted());
@@ -1868,6 +1884,18 @@ describe("exec over the relay", () => {
     expect(requests[2].authorizationId).toBe(requests[1].authorizationId);
     expect(requests[2].replacesGrantId).toBe("grant-0");
     expect(requests[1].replacesGrantId).toBe("grant-0");
+    // Exactly one replacement was installed for the renewal authorization id,
+    // and the retry returned that recorded grant.
+    expect(replacements).toEqual([
+      { authorizationId: requests[1].authorizationId, grantId: "grant-1" },
+    ]);
+    expect(results).toEqual(["grant-0", "grant-1"]);
+    // Every later call carries the replacement grant.
+    const attaches = h.api.callsOf("AttachExec");
+    expect(attaches.length).toBeGreaterThan(0);
+    for (const attach of attaches) {
+      expect(attach.headers.get("ownsand-relay-grant-id")).toBe("grant-1");
+    }
   });
 
   test.each([
