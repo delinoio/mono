@@ -1929,7 +1929,9 @@ describe("exec over the relay", () => {
       yield new Disconnect();
     });
     let reachableAt = 40_000;
+    const attemptTimes: number[] = [];
     h.api.unary(DataPathService, "AuthorizeRelay", (_req, call) => {
+      attemptTimes.push(h.clock.now());
       if (call.index > 0 && h.clock.now() < reachableAt) {
         throw ownsandError(Code.Unavailable, "sandbox unreachable");
       }
@@ -1947,6 +1949,12 @@ describe("exec over the relay", () => {
     );
     expect(result.kind).toBe(ExecResultKind.Exited);
     expect(h.clock.now()).toBeGreaterThanOrEqual(40_000);
+    // Recovery needs several back-offs past 30 s: attempts at 33 s and 38 s
+    // still fail and the one at 43 s is the first to succeed.
+    expect(attemptTimes.filter((at) => at > 30_000)).toEqual([
+      33_000, 38_000, 43_000,
+    ]);
+    expect(h.clock.now()).toBe(43_000);
 
     const h2 = setup();
     h2.api.stream(RelayService, "Exec", async function* () {
@@ -1955,8 +1963,10 @@ describe("exec over the relay", () => {
       yield new Disconnect();
     });
     reachableAt = Number.POSITIVE_INFINITY;
+    const denyTimes: number[] = [];
     h2.api.unary(DataPathService, "AuthorizeRelay", (_req, call) => {
       if (call.index > 0) {
+        denyTimes.push(h2.clock.now());
         throw ownsandError(Code.Unavailable, "sandbox unreachable");
       }
       return { grantId: "g", expiresIn: { seconds: 900n } };
@@ -1971,7 +1981,16 @@ describe("exec over the relay", () => {
       .catch((e) => e);
     expect(error).toBeInstanceOf(ConnectError);
     expect(error.code).toBe(Code.Unavailable);
-    expect(h2.clock.now()).toBeLessThanOrEqual(61_000);
+    // Back-off: 500 ms doubling to a 5 s cap. The last attempt is the one
+    // after which less than one more back-off (5 s) fits in the 60 s window,
+    // so the retry stops there and rethrows that attempt's Unavailable error.
+    expect(denyTimes).toEqual([
+      500, 1000, 2000, 4000, 8000, 13_000, 18_000, 23_000, 28_000, 33_000,
+      38_000, 43_000, 48_000, 53_000, 58_000,
+    ]);
+    expect(h2.clock.now()).toBe(58_000);
+    expect(h2.clock.now()).toBeGreaterThanOrEqual(60_000 - 5000);
+    expect(h2.clock.now()).toBeLessThanOrEqual(60_000);
   });
 
   test("ends at once when the credential was revoked", async () => {
