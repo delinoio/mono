@@ -77,6 +77,60 @@ func TestAddOrganizationReturnsCopy(t *testing.T) {
 	}
 }
 
+func TestRemoveMemberOwnerLeaveRule(t *testing.T) {
+	t.Parallel()
+
+	s := New()
+	t.Cleanup(s.Close)
+	ctx := t.Context()
+	members := sandrunv1connect.NewMemberServiceClient(http.DefaultClient, s.URL)
+	orgID := s.AddOrganization("owner-leave").GetOrganizationId()
+
+	s.mu.Lock()
+	s.members[orgID] = append(s.members[orgID], &sandrunv1.Member{
+		OrganizationId: orgID, UserId: "member-2", Role: sandrunv1.Role_ROLE_MEMBER,
+	})
+	s.mu.Unlock()
+
+	remove := func(userID string) error {
+		_, err := members.RemoveMember(ctx, listTestRequest(&sandrunv1.RemoveMemberRequest{OrganizationId: orgID, UserId: userID}))
+		return err
+	}
+	listIDs := func() []string {
+		res, err := members.ListMembers(ctx, listTestRequest(&sandrunv1.ListMembersRequest{OrganizationId: orgID}))
+		if err != nil {
+			t.Fatalf("list members: %v", err)
+		}
+		var ids []string
+		for _, m := range res.Msg.GetMembers() {
+			ids = append(ids, m.GetUserId())
+		}
+		return ids
+	}
+
+	err := remove(DefaultUserID)
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition || err.Error() != "failed_precondition: the owner must transfer ownership before leaving" {
+		t.Fatalf("owner self-removal: got %v, want failed_precondition owner-leave error", err)
+	}
+	if got := listIDs(); !slices.Equal(got, []string{DefaultUserID, "member-2"}) {
+		t.Fatalf("members after rejected owner leave = %v", got)
+	}
+
+	if err := remove("absent"); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatalf("absent target: got %v, want not_found", err)
+	}
+	if got := listIDs(); !slices.Equal(got, []string{DefaultUserID, "member-2"}) {
+		t.Fatalf("members after absent removal = %v", got)
+	}
+
+	if err := remove("member-2"); err != nil {
+		t.Fatalf("remove non-owner member: %v", err)
+	}
+	if got := listIDs(); !slices.Equal(got, []string{DefaultUserID}) {
+		t.Fatalf("members after non-owner removal = %v", got)
+	}
+}
+
 func TestDeleteOrganizationRemovesProfilesAndOwnSandLink(t *testing.T) {
 	t.Parallel()
 

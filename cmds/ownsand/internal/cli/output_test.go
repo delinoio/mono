@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -306,6 +307,7 @@ func TestMutationConfirmation(t *testing.T) {
 
 type billingWriteFailure struct {
 	marker   string
+	short    bool // accept all but the last byte of the marked write, with a nil error
 	accepted bytes.Buffer
 	rejected string
 }
@@ -313,6 +315,9 @@ type billingWriteFailure struct {
 func (w *billingWriteFailure) Write(p []byte) (int, error) {
 	if bytes.Contains(p, []byte(w.marker)) {
 		w.rejected = string(p)
+		if w.short {
+			return len(p) - 1, nil
+		}
 		return 0, errDiskFull
 	}
 	return w.accepted.Write(p)
@@ -369,6 +374,20 @@ func TestBillingStatusUsageTextWriteErrors(t *testing.T) {
 				t.Fatalf("exit = %d, want %d with %q on stderr; got %q", code, ExitError, errDiskFull, stderr)
 			}
 		})
+	}
+}
+
+// TestBillingStatusUsageTableShortWrite checks that a writer that takes fewer
+// bytes than given without an error fails the command and stops the notes
+// that follow the usage table.
+func TestBillingStatusUsageTableShortWrite(t *testing.T) {
+	stdout := &billingWriteFailure{marker: "relay egress", short: true}
+	code, stderr := runOwnerBillingStatus(t, stdout, false, "text")
+	if code != ExitError || !strings.Contains(stderr, io.ErrShortWrite.Error()) {
+		t.Fatalf("exit = %d, want %d with %q on stderr; got %q", code, ExitError, io.ErrShortWrite, stderr)
+	}
+	if got := stdout.accepted.String(); strings.Contains(got, "may not be included yet") {
+		t.Fatalf("the freshness note was written after the short write: %q", got)
 	}
 }
 
@@ -834,5 +853,33 @@ func TestTextOutputEscapesServerStrings(t *testing.T) {
 	assertNoControlBytes(t, res.stdout)
 	if !strings.Contains(res.stdout, `billing account: Ac\x1b[2Jme\nstatus: forged (`) {
 		t.Fatalf("stdout %q", res.stdout)
+	}
+}
+
+// TestLogHandlerEscapesRecordText checks that a --verbose record keeps one
+// line and prints no control byte from its message, keys or values, and that
+// the color codes surround only the level.
+func TestLogHandlerEscapesRecordText(t *testing.T) {
+	const hostile = "a\x1b]0;PWNED\x07\x1b[2K\rforged\nerror: fake"
+	for _, color := range []bool{false, true} {
+		var buf bytes.Buffer
+		l := slog.New(newLogHandler(&buf, color).WithAttrs([]slog.Attr{slog.String("pre"+hostile, hostile)}))
+		l.Error(hostile, hostile+"key", hostile, "id", "0190a2f4-1111-7222-8333-944455556666", "n", 3)
+		out := buf.String()
+		want := 0
+		if color {
+			want = 2 // one color sequence and one reset around the level
+		}
+		if got := strings.Count(out, "\x1b"); got != want {
+			t.Errorf("color=%t: %d ESC bytes in %q, want %d", color, got, out, want)
+		}
+		if strings.Count(out, "\n") != 1 || !strings.HasSuffix(out, "\n") || strings.ContainsAny(out, "\r\x07") {
+			t.Errorf("color=%t: record is not one clean line: %q", color, out)
+		}
+		for _, w := range []string{`\x1b]0;PWNED\x07\x1b[2K\rforged\nerror: fake`, "id=0190a2f4-1111-7222-8333-944455556666", " n=3"} {
+			if !strings.Contains(out, w) {
+				t.Errorf("color=%t: %q misses %q", color, out, w)
+			}
+		}
 	}
 }

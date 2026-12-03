@@ -60,6 +60,15 @@ func run(args []string, stdout, stderr io.Writer) bridge.ExitCode {
 		fmt.Fprint(stderr, usage)
 		return bridge.ExitUsage
 	}
+	// A closed stdout or stderr reader must not kill the bridge: Go raises
+	// SIGPIPE, which ends the process, when a write to fd 1 or 2 hits a closed
+	// pipe. Ignoring it turns those writes into EPIPE errors that the stdout
+	// event writer and the log sinks already tolerate, so bridge.log and
+	// events.jsonl stay active until an explicit shutdown. This runs before
+	// the first stderr write (including the bridge.log open failure message),
+	// which would otherwise kill the process on a closed stderr. syscall.SIGPIPE
+	// exists on Windows too, where the call has no effect.
+	signal.Ignore(syscall.SIGPIPE)
 	flags := flag.NewFlagSet("run", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	stateDir := flags.String("state-dir", "", "the bridge state directory, <workspace>/.sandcrew")
@@ -99,13 +108,6 @@ func run(args []string, stdout, stderr io.Writer) bridge.ExitCode {
 		logger.Error("unsupported release target", "goos", runtime.GOOS, "goarch", runtime.GOARCH)
 	}
 
-	// A closed stdout or stderr reader must not kill the bridge: Go raises
-	// SIGPIPE, which ends the process, when a write to fd 1 or 2 hits a closed
-	// pipe. Ignoring it turns those writes into EPIPE errors that the stdout
-	// event writer and the log sinks already tolerate, so bridge.log and
-	// events.jsonl stay active until an explicit shutdown. syscall.SIGPIPE
-	// exists on Windows too, where the call has no effect.
-	signal.Ignore(syscall.SIGPIPE)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	code := bridge.Run(ctx, bridge.Config{

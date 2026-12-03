@@ -144,6 +144,18 @@ func TestPrintTableAlignsDisplayCells(t *testing.T) {
 				"4   ✈️      member\n",
 		},
 		{
+			// safeText escapes U+200D before the table measures the cell, so the
+			// cell is measured as the emitted escape text: 2+6+2+6+2 = 18 cells.
+			name: "zero-width joiner sequence is escaped before measuring",
+			rows: [][]string{
+				{"1", "AAAAAA", "owner"},
+				{"2", "\U0001F468\u200d\U0001F469\u200d\U0001F467", "member"},
+			},
+			want: "ID  NAME                ROLE\n" +
+				"1   AAAAAA              owner\n" +
+				"2   \U0001F468\\u200d\U0001F469\\u200d\U0001F467  member\n",
+		},
+		{
 			name: "decomposed Hangul",
 			rows: [][]string{
 				{"1", "한국어", "owner"},

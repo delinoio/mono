@@ -57,7 +57,7 @@ func newTestLease() (*Lease, *atomic.Int32) {
 func acquireFor(t *testing.T, l *Lease, expireAt time.Time) {
 	t.Helper()
 	epoch, _, _ := l.snapshot()
-	l.applyRenewal(epoch, true, "", expireAt)
+	l.applyRenewal(context.Background(), epoch, true, "", expireAt)
 	if !l.Held() {
 		t.Fatal("the acquisition did not give the lease")
 	}
@@ -243,7 +243,7 @@ func TestHeldEndsAtConfirmedExpiry(t *testing.T) {
 
 	// The watcher has not run: a renewal result of the same period arrives
 	// after the expiry. It ends the period and does not extend it.
-	l.applyRenewal(epoch, true, "", expireAt.Add(TTL))
+	l.applyRenewal(context.Background(), epoch, true, "", expireAt.Add(TTL))
 	if l.Held() {
 		t.Fatal("a result after the expiry extended the ownership")
 	}
@@ -252,7 +252,7 @@ func TestHeldEndsAtConfirmedExpiry(t *testing.T) {
 	}
 	// The result of the ended period cannot restore it, and a second
 	// expiry check does not run OnLose again.
-	l.applyRenewal(epoch, true, "", clock.Now().Add(TTL))
+	l.applyRenewal(context.Background(), epoch, true, "", clock.Now().Add(TTL))
 	l.expireIfDue(nil)
 	if l.Held() || lost.Load() != 1 {
 		t.Fatalf("held %v, OnLose ran %d times", l.Held(), lost.Load())
@@ -688,7 +688,7 @@ func TestWaitSharesExpiryWhileTransitionIsBlocked(t *testing.T) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
 	}
-	workers.Go(func() { l.applyRenewal(0, true, "", expireAt) })
+	workers.Go(func() { l.applyRenewal(context.Background(), 0, true, "", expireAt) })
 	waitFor(acquireStarted, "OnAcquire")
 	clock.Advance(TTL)
 
@@ -731,7 +731,7 @@ func TestWaitSharesExpiryWhileTransitionIsBlocked(t *testing.T) {
 	finishAcquire()
 	waitFor(cleanupStarted, "OnLose")
 	epoch, _, _ := l.snapshot()
-	workers.Go(func() { l.applyRenewal(epoch, true, "", clock.Now().Add(TTL)) })
+	workers.Go(func() { l.applyRenewal(context.Background(), epoch, true, "", clock.Now().Add(TTL)) })
 	select {
 	case err := <-live:
 		t.Fatalf("Wait during cleanup returned %v", err)
@@ -906,7 +906,7 @@ func TestLeaseAcquireCallbackBoundedByExpiry(t *testing.T) {
 	go func() {
 		defer close(applied)
 		expireAt = time.Now().Add(200 * time.Millisecond)
-		l.applyRenewal(0, true, "", expireAt)
+		l.applyRenewal(context.Background(), 0, true, "", expireAt)
 	}()
 	var startupFailure string
 	select {
@@ -997,7 +997,7 @@ func TestLeaseAcquireLogAfterExpiryStartsNoWork(t *testing.T) {
 			applied := make(chan struct{})
 			go func() {
 				defer close(applied)
-				l.applyRenewal(0, true, "", expireAt)
+				l.applyRenewal(context.Background(), 0, true, "", expireAt)
 			}()
 			select {
 			case <-h.reached:
@@ -1067,6 +1067,84 @@ func waitForHeld(t *testing.T, ctx context.Context, a *Lease, done <-chan struct
 	}
 	if err != nil {
 		t.Fatalf("timed out waiting for the first lease acquisition: %v", err)
+	}
+}
+
+// goroutineBlockedIn reports whether a goroutine is blocked on a mutex inside
+// the function whose stack line contains fn.
+func goroutineBlockedIn(fn string) bool {
+	buf := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			buf = buf[:n]
+			break
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+	for _, g := range strings.Split(string(buf), "\n\n") {
+		header, _, _ := strings.Cut(g, "\n")
+		if strings.Contains(header, "sync.Mutex.Lock") && strings.Contains(g, fn) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestLeaseRunCancelWhileAcquisitionWaitsForTransition checks that a
+// confirmed acquisition that waits for a running transition (such as the
+// OnLose of the previous period) starts no ownership period and runs no
+// OnAcquire when Run is canceled meanwhile, and that the shutdown release
+// still deletes the row that the acquisition wrote.
+func TestLeaseRunCancelWhileAcquisitionWaitsForTransition(t *testing.T) {
+	database := dbtest.New(t)
+	var acquired atomic.Int32
+	l := &Lease{
+		DB:         database,
+		InstanceID: "a",
+		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		OnAcquire:  func(context.Context) { acquired.Add(1) },
+	}
+	l.init()
+	// The acquisition writes the row and confirms it, as a real renewal does.
+	l.renew = l.TryAcquire
+
+	// Stand in for a previous transition whose callback still runs: it holds
+	// transitionMu until the test lets it finish.
+	l.transitionMu.Lock()
+	unlocked := false
+	defer func() {
+		if !unlocked {
+			l.transitionMu.Unlock()
+		}
+	}()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { defer close(done); l.Run(ctx) }()
+
+	eventually(t, "the acquisition to wait for the transition lock", func() bool {
+		return goroutineBlockedIn("(*Lease).applyRenewal(")
+	})
+	cancel()
+	l.transitionMu.Unlock()
+	unlocked = true
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after cancellation")
+	}
+
+	if got := acquired.Load(); got != 0 {
+		t.Fatalf("OnAcquire ran %d times after Run was canceled, want 0", got)
+	}
+	if l.Held() {
+		t.Fatal("the lease is held after Run was canceled")
+	}
+	var rows int
+	if err := database.Pool.QueryRow(context.Background(), "SELECT count(*) FROM instance_leases WHERE lease_name = $1 AND holder = $2", Name, "a").Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("the shutdown release left %d rows, error %v; want 0", rows, err)
 	}
 }
 

@@ -501,3 +501,48 @@ func TestSuspendDueWithoutDueLinksChangesNothing(t *testing.T) {
 		t.Fatalf("%d blocked links, want 3", got)
 	}
 }
+
+// TestStatusIgnoresLowerClockSamples checks that a clock sample below a
+// recorded decision never undoes a suspension or a block for unchanged
+// billing state, while a real recovery still changes the standing.
+func TestStatusIgnoresLowerClockSamples(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.account()
+	f.activate(acct)
+	f.credit(acct, 1000)
+	org := f.link(acct, "Acme")
+	f.wantStatus(org, StatusAllowed, ReasonNone)
+
+	f.clock.Advance(time.Hour)
+	blockedAt := f.s.timestamp()
+	f.deduct(acct, 10*usd)
+	f.wantStatus(org, StatusBlocked, ReasonNonPositiveBalance)
+	f.clock.Set(blockedAt.Add(SuspendAfter))
+	f.s.RunOnce(ctx())
+	suspended := f.wantStatus(org, StatusSuspended, ReasonNonPositiveBalance)
+
+	// A slower instance or a backward clock step reads a time before the
+	// suspension. Neither the status nor the sequence changes.
+	for _, back := range []time.Time{blockedAt.Add(SuspendAfter - time.Second), blockedAt.Add(time.Minute), blockedAt.Add(-time.Hour)} {
+		f.clock.Set(back)
+		if err := f.s.SyncAccount(ctx(), acct); err != nil {
+			t.Fatal(err)
+		}
+		f.s.RunOnce(ctx())
+		st := f.wantStatus(org, StatusSuspended, ReasonNonPositiveBalance)
+		if st.Sequence != suspended.Sequence || !st.SuspendTime.Equal(*suspended.SuspendTime) {
+			t.Fatalf("status at %v = %+v, want unchanged %+v", back, st, suspended)
+		}
+	}
+	if n := len(f.orgEmails()); n != 4 {
+		t.Fatalf("emails after lower clock samples = %v", f.orgEmails())
+	}
+
+	// A real recovery is time independent and still resumes the link.
+	f.credit(acct, 2500)
+	resumed := f.wantStatus(org, StatusAllowed, ReasonNone)
+	if resumed.Sequence <= suspended.Sequence {
+		t.Fatalf("resumed sequence %d, want above %d", resumed.Sequence, suspended.Sequence)
+	}
+}

@@ -83,7 +83,7 @@ A positive `archive_timeout` can force a switch after the configured interval if
 ## RPO/RTO
 - Logical only: RPO = backup interval (hours). RTO = hours.
 - Archive-based PITR: Assess RPO from the measured commit-to-durable-archive delay, including the wait for WAL segment completion and any delay in archive delivery. RTO = hours.
-- Synchronous replication: RPO = 0. RTO = seconds to minutes (failover).
+- Synchronous replication: RPO = 0 only for acknowledged commits whose `synchronous_commit` mode waited for durable standby WAL (`on` or `remote_apply`, with `synchronous_standby_names` configured and a synchronous standby connected), and only when you fail over to a standby that has received that WAL. Commits made with `local`, `remote_write` or `off` can be lost on failover: `local` and `off` do not wait for a standby, and `remote_write` waits only until the standby has written the WAL to the operating system, not flushed it to disk. RTO = seconds to minutes (failover).
 
 ## Operational Rules
 - [Verify physical backup integrity](#verify-a-physical-backup) with `pg_verifybackup` (PG 13+)

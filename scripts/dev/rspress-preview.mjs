@@ -21,8 +21,8 @@
 // read these variables, and portless passes its own `--port` and `--host`
 // flags.
 //
-// The launcher finds the Rspress CLI from the package directory
-// (`@rspress/core` `package.json` `bin.rspress`) and starts it with the
+// The launcher finds the Rspress CLI in the package's own `node_modules`
+// directory (`@rspress/core` `package.json` `bin.rspress`) and starts it with the
 // running Node.js executable, `shell: false` and the inherited standard
 // streams. A `node_modules/.bin` shim is a `.cmd` file on Windows that
 // `shell: false` cannot start, and `env -u PORT` does not exist there either.
@@ -40,7 +40,6 @@
 // cannot find or start the CLI.
 import { spawn } from "node:child_process";
 import { closeSync, openSync, readFileSync, statSync } from "node:fs";
-import { createRequire } from "node:module";
 import { constants } from "node:os";
 import { dirname, resolve } from "node:path";
 import { isWorkspaceCli } from "../ci/workspace-node.mjs";
@@ -92,14 +91,24 @@ export function previewEnvironment(env, platform = process.platform) {
   return { env: result, removed };
 }
 
-// Returns the absolute path of the Rspress CLI file that the package in `cwd`
-// resolves.
+// Returns the absolute path of the Rspress CLI file of the package in `cwd`.
+//
+// The lookup reads only `<cwd>/node_modules/@rspress/core`, the dependency that
+// the package itself installed (a pnpm install makes it a symlink or junction,
+// which the file system follows). It deliberately does not use Node.js module
+// resolution: that search also reads every ancestor `node_modules` directory,
+// the `NODE_PATH` variable and the global folders, so an unrelated
+// `@rspress/core` of another version could start in place of the app's missing
+// dependency.
 export function resolveRspressBin(cwd) {
-  let manifestPath;
+  const manifestPath = resolve(
+    cwd,
+    "node_modules",
+    ...RspressPackage.split("/"),
+    "package.json",
+  );
   try {
-    manifestPath = createRequire(resolve(cwd, "package.json")).resolve(
-      `${RspressPackage}/package.json`,
-    );
+    closeSync(openSync(manifestPath, "r"));
   } catch {
     throw new LaunchFailure(
       FailureReason.CliNotFound,

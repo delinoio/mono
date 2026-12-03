@@ -18,9 +18,7 @@ import (
 func writeFakeFirecracker(t *testing.T, body string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "firecracker")
-	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeExecutable(t, p, "#!/bin/sh\n"+body+"\n")
 	return p
 }
 

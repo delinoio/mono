@@ -12,10 +12,12 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -226,6 +228,8 @@ func TestExecReturnsTokenSourceInterruptionBeforeSend(t *testing.T) {
 func TestWaitAndWatchRecoverAfterTokenSourceInterruption(t *testing.T) {
 	for _, cause := range []error{
 		&net.OpError{Op: "read", Net: "tcp", Err: errors.New("network interrupted")},
+		nestedConnectionError("dial", syscall.ECONNREFUSED),
+		nestedConnectionError("read", syscall.ECONNRESET),
 		context.Canceled,
 		context.DeadlineExceeded,
 	} {
@@ -270,6 +274,16 @@ func TestWaitAndWatchRecoverAfterTokenSourceInterruption(t *testing.T) {
 	}
 }
 
+// nestedConnectionError builds the error shape of an HTTP client that fails on
+// a refused or reset connection: *url.Error -> *net.OpError -> *os.SyscallError.
+func nestedConnectionError(op string, errno syscall.Errno) error {
+	return &url.Error{
+		Op:  "Post",
+		URL: "https://auth.example.test/token",
+		Err: &net.OpError{Op: op, Net: "tcp", Err: os.NewSyscallError(op, errno)},
+	}
+}
+
 type timeoutStubError struct{ timeout bool }
 
 func (e timeoutStubError) Error() string { return "stub timeout" }
@@ -284,10 +298,13 @@ func TestTokenSourceFailureClassification(t *testing.T) {
 		{"canceled", fmt.Errorf("x: %w", context.Canceled), true},
 		{"deadline", fmt.Errorf("x: %w", context.DeadlineExceeded), true},
 		{"net.OpError", &net.OpError{Op: "read", Net: "tcp", Err: errors.New("reset")}, true},
+		{"nested connection refused", nestedConnectionError("dial", syscall.ECONNREFUSED), true},
+		{"nested connection reset", nestedConnectionError("read", syscall.ECONNRESET), true},
 		{"custom timeout", timeoutStubError{timeout: true}, true},
 		{"path error with timeout", &fs.PathError{Op: "read", Path: "token", Err: timeoutStubError{timeout: true}}, true},
 		{"custom non-timeout", timeoutStubError{}, false},
 		{"path error not exist", &fs.PathError{Op: "open", Path: "token", Err: fs.ErrNotExist}, false},
+		{"syscall error without net.OpError", os.NewSyscallError("read", syscall.ECONNRESET), false},
 		{"plain", errors.New("revoked"), false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
