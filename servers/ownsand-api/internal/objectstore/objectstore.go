@@ -316,6 +316,11 @@ func (r *R2) ListPrefix(ctx context.Context, prefix string) ([]Object, error) {
 			if obj.Key == "" {
 				return nil, errors.New("objectstore: listed object has an empty Key")
 			}
+			// Never trust the provider to honor the prefix filter:
+			// DeletePrefix deletes every listed key.
+			if !strings.HasPrefix(obj.Key, prefix) {
+				return nil, errors.New("objectstore: listed object key is outside the requested prefix")
+			}
 			if obj.Size == nil {
 				return nil, errors.New("objectstore: listed object missing Size")
 			}
