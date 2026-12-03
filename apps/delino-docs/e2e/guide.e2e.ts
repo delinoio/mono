@@ -555,27 +555,85 @@ describe("small navigation screen", () => {
     const panel = browser.locator(".rp-nav-screen--open");
     await expect(trigger).toBeVisible();
     await browser.evaluate(() => {
-      const listeners = new Set<EventListenerOrEventListenerObject>();
-      const add = window.addEventListener.bind(window);
-      const remove = window.removeEventListener.bind(window);
-      window.addEventListener = (
-        type: string,
-        listener: EventListenerOrEventListenerObject,
-        options?: boolean | AddEventListenerOptions,
-      ) => {
-        if (type === "resize") listeners.add(listener);
-        add(type, listener, options);
+      // Native removal matches the callback and the effective capture flag, so
+      // the spy keys entries the same way (boolean or options.capture; default false).
+      const isCapture = (options?: boolean | EventListenerOptions) =>
+        typeof options === "boolean" ? options : options?.capture === true;
+      const track = (target: EventTarget) => {
+        const entries = new Map<
+          EventListenerOrEventListenerObject,
+          Set<boolean>
+        >();
+        const add = target.addEventListener.bind(target);
+        const remove = target.removeEventListener.bind(target);
+        target.addEventListener = (
+          type: string,
+          listener: EventListenerOrEventListenerObject | null,
+          options?: boolean | AddEventListenerOptions,
+        ) => {
+          if (type === "resize" && listener) {
+            const captures = entries.get(listener) ?? new Set<boolean>();
+            captures.add(isCapture(options));
+            entries.set(listener, captures);
+          }
+          add(type, listener, options);
+        };
+        target.removeEventListener = (
+          type: string,
+          listener: EventListenerOrEventListenerObject | null,
+          options?: boolean | EventListenerOptions,
+        ) => {
+          if (type === "resize" && listener) {
+            const captures = entries.get(listener);
+            captures?.delete(isCapture(options));
+            if (captures?.size === 0) entries.delete(listener);
+          }
+          remove(type, listener, options);
+        };
+        return () => {
+          let count = 0;
+          for (const captures of entries.values()) count += captures.size;
+          return count;
+        };
       };
-      window.removeEventListener = (
-        type: string,
-        listener: EventListenerOrEventListenerObject,
-        options?: boolean | EventListenerOptions,
-      ) => {
-        if (type === "resize") listeners.delete(listener);
-        remove(type, listener, options);
+
+      // Self-check on a detached target: a removal with the wrong capture flag
+      // must leave the entry tracked, and a matching removal must delete it.
+      const probe = new EventTarget();
+      const probeCount = track(probe);
+      const probeListener = () => {};
+      const expectCount = (expected: number, step: string) => {
+        if (probeCount() !== expected) {
+          throw new Error(
+            `Listener tracker self-check failed at ${step}: expected ${expected}, got ${probeCount()}`,
+          );
+        }
       };
+      probe.addEventListener("resize", probeListener, true);
+      expectCount(1, "register with capture true");
+      probe.removeEventListener("resize", probeListener);
+      expectCount(1, "remove with default capture");
+      probe.removeEventListener("resize", probeListener, false);
+      expectCount(1, "remove with boolean false");
+      probe.removeEventListener("resize", probeListener, { capture: false });
+      expectCount(1, "remove with object capture false");
+      probe.removeEventListener("resize", probeListener, true);
+      expectCount(0, "remove with matching boolean capture");
+      probe.addEventListener("resize", probeListener, { capture: true });
+      expectCount(1, "register with object capture true");
+      probe.removeEventListener("resize", probeListener, { capture: true });
+      expectCount(0, "remove with matching object capture");
+      probe.addEventListener("resize", probeListener);
+      probe.addEventListener("resize", probeListener, true);
+      expectCount(2, "register default and capture entries");
+      probe.removeEventListener("resize", probeListener);
+      expectCount(1, "remove only the default entry");
+      probe.removeEventListener("resize", probeListener, { capture: true });
+      expectCount(0, "remove the remaining capture entry");
+
+      const count = track(window);
       Object.defineProperty(window, "navResizeListenerCount", {
-        get: () => listeners.size,
+        get: count,
       });
       return null;
     });
