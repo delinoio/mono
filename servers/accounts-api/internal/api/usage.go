@@ -277,13 +277,19 @@ func (h *UsageHandler) LinkOrganization(ctx context.Context, req *connect.Reques
 		if err := require(account, PermissionManage); err != nil {
 			return err
 		}
-		created, err = h.link(ctx, tx, audit, service, orgID, accountID, userID, name)
+		var linkTime time.Time
+		created, linkTime, err = h.link(ctx, tx, audit, service, orgID, accountID, userID, name)
 		if err != nil {
 			return err
 		}
 		// The status of a new link, or a suspension of an existing link
-		// that became due, is recorded before the response reads it.
-		if err := h.billing.SyncStatuses(ctx, tx, observations, accountID); err != nil {
+		// that became due, is recorded before the response reads it. A
+		// non-payment that starts with a new link starts at its link time.
+		syncTime := h.timestamp()
+		if created {
+			syncTime = linkTime
+		}
+		if err := h.billing.SyncStatusesAt(ctx, tx, observations, accountID, syncTime); err != nil {
 			return err
 		}
 		st, ok, err := billing.CurrentStatus(ctx, tx, service, orgID)
@@ -311,39 +317,39 @@ func (h *UsageHandler) LinkOrganization(ctx context.Context, req *connect.Reques
 // link creates the link of the organization to the billing account, which
 // tx holds locked, or changes the name of an existing link to it. A link to
 // another billing account is already_exists. The bool reports whether link
-// inserted a new row.
-func (h *UsageHandler) link(ctx context.Context, tx pgx.Tx, audit *auditLog, service, orgID, accountID, userID, name string) (bool, error) {
+// inserted a new row; then the time is the link time of that row.
+func (h *UsageHandler) link(ctx context.Context, tx pgx.Tx, audit *auditLog, service, orgID, accountID, userID, name string) (bool, time.Time, error) {
 	var linkID, linkedAccount, oldName string
 	err := tx.QueryRow(ctx, `SELECT organization_link_id::text, billing_account_id::text, organization_name
 		FROM organization_links WHERE service = $1 AND organization_id = $2 AND unlink_time IS NULL FOR UPDATE`,
 		service, orgID).Scan(&linkID, &linkedAccount, &oldName)
 	switch {
 	case err == nil && linkedAccount != accountID:
-		return false, alreadyExists("the organization is linked to another billing account")
+		return false, time.Time{}, alreadyExists("the organization is linked to another billing account")
 	case err == nil:
 		if oldName == name {
-			return false, nil
+			return false, time.Time{}, nil
 		}
 		now := h.timestamp()
 		if _, err := tx.Exec(ctx, `UPDATE organization_links SET organization_name = $2 WHERE organization_link_id = $1`,
 			linkID, name); err != nil {
-			return false, err
+			return false, time.Time{}, err
 		}
-		return false, h.recordAudit(ctx, tx, audit, now, auditEvent{
+		return false, time.Time{}, h.recordAudit(ctx, tx, audit, now, auditEvent{
 			BillingAccountID: accountID, Kind: AuditOrganizationLinkRenamed, ActorUserID: userID,
 			Details: map[string]string{"service": service, "organization_id": orgID, "old_name": oldName, "new_name": name},
 		})
 	case !errors.Is(err, pgx.ErrNoRows):
-		return false, err
+		return false, time.Time{}, err
 	}
 	if linkID, err = newID(); err != nil {
-		return false, err
+		return false, time.Time{}, err
 	}
 	// The billing account lock is held; take the organization lock after it
 	// (see billing.LockOrganization) so an unattributed report of the
 	// organization either commits before this link is inserted or finds it.
 	if err := billing.LockOrganization(ctx, tx, service, orgID); err != nil {
-		return false, err
+		return false, time.Time{}, err
 	}
 	// Read the clock for the new link after it holds both locks. The locks
 	// order this transaction after a report that committed as unattributed
@@ -362,11 +368,11 @@ func (h *UsageHandler) link(ctx context.Context, tx pgx.Tx, audit *auditLog, ser
 			// A concurrent link of the organization to another billing
 			// account committed first; links to this billing account
 			// serialize on its lock.
-			return false, alreadyExists("the organization is linked to another billing account")
+			return false, time.Time{}, alreadyExists("the organization is linked to another billing account")
 		}
-		return false, err
+		return false, time.Time{}, err
 	}
-	return true, h.recordAudit(ctx, tx, audit, now, auditEvent{
+	return true, now, h.recordAudit(ctx, tx, audit, now, auditEvent{
 		BillingAccountID: accountID, Kind: AuditOrganizationLinked, ActorUserID: userID,
 		Details: map[string]string{"service": service, "organization_id": orgID, "organization_name": name},
 	})
