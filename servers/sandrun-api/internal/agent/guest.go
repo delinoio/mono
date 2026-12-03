@@ -152,6 +152,11 @@ func RunStep(ctx context.Context, g *work.Guest, step, script string, timeout ti
 	if res.TimedOut {
 		return &StepError{Step: step, Code: -1, Msg: "timed out"}
 	}
+	if res.Kind == ownsand.ExecResultExited && res.ExitCode == nil && res.Signal != nil {
+		// A process that a signal ended has no exit code. Report the signal so
+		// that the error says why the step failed.
+		return &StepError{Step: step, Code: -1, Msg: fmt.Sprintf("ended by signal %d", *res.Signal)}
+	}
 	if res.Kind != ownsand.ExecResultExited || res.ExitCode == nil {
 		return &StepError{Step: step, Code: -1, Msg: res.Kind.String()}
 	}

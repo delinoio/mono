@@ -72,6 +72,7 @@ func TestStartProgramRejectsDoubleQuoteOnWindows(t *testing.T) {
 func TestRunStep(t *testing.T) {
 	const step = "install runner"
 	zero, nonzero := int64(0), int64(12)
+	sigKill := int32(9)
 	exitCodes := map[int64]string{nonzero: "installer failed"}
 	transportErr := errors.New("connection lost")
 	timeout := &StepError{Step: step, Code: -1, Msg: "timed out"}
@@ -86,6 +87,9 @@ func TestRunStep(t *testing.T) {
 		{name: "timed out without exit", result: &ownsand.ExecResult{Kind: ownsand.ExecResultFailed, TimedOut: true}, want: timeout},
 		{name: "success", result: &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: &zero}},
 		{name: "mapped exit", result: &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: &nonzero}, want: &StepError{Step: step, Code: nonzero, Msg: "installer failed"}},
+		{name: "ended by signal", result: &ownsand.ExecResult{Kind: ownsand.ExecResultExited, Signal: &sigKill}, want: &StepError{Step: step, Code: -1, Msg: "ended by signal 9"}},
+		{name: "signal on a failed result", result: &ownsand.ExecResult{Kind: ownsand.ExecResultFailed, Signal: &sigKill}, want: &StepError{Step: step, Code: -1, Msg: ownsand.ExecResultFailed.String()}},
+		{name: "exited without code or signal", result: &ownsand.ExecResult{Kind: ownsand.ExecResultExited}, want: &StepError{Step: step, Code: -1, Msg: ownsand.ExecResultExited.String()}},
 		{name: "transport error", execErr: transportErr},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
