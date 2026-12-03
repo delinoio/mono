@@ -2726,6 +2726,27 @@ test("keeps the pressed Toggle stroke at 3:1 on both surfaces in both schemes", 
   }
 });
 
+test("keeps a 3:1 track boundary on the Progress, Meter and Slider tracks in both schemes", () => {
+  for (const selector of [".dui-progress-track", ".dui-slider-track"]) {
+    const track = block(selector);
+    expect(track).toContain("box-sizing: border-box;");
+    expect(track).toContain("border: 1px solid var(--dui-color-border);");
+    expect(track).toContain("background: var(--dui-color-neutral-hover);");
+  }
+
+  for (const scheme of [
+    [block(":root")],
+    [block(":root"), ...darkRule(":root")],
+  ]) {
+    const border = property(scheme, "--dui-color-border");
+    const surface = property(scheme, "--dui-color-surface");
+    const fill = property(scheme, "--dui-color-accent-graphic");
+    const track = property(scheme, "--dui-color-neutral-hover");
+    expect(contrast(border!, surface!)).toBeGreaterThanOrEqual(3);
+    expect(contrast(fill!, track!)).toBeGreaterThanOrEqual(3);
+  }
+});
+
 describe("ToastRegion", () => {
   test("shows a toast with its title, description and action", async () => {
     const toaster = createToaster();
