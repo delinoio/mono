@@ -574,3 +574,95 @@ func TestReserveAfterTimeoutLeavesNoSlotOnEndedSend(t *testing.T) {
 		t.Fatalf("queued envelopes = %d, want 0", n)
 	}
 }
+
+// TestLockRejectsClosedChannelAndReleasesGate checks that a lock request on a
+// closed channel with a live caller context and a free gate fails with
+// ErrChannelClosed even when the gate case wins the select, and that the gate
+// stays available afterwards.
+func TestLockRejectsClosedChannelAndReleasesGate(t *testing.T) {
+	h := New()
+	conn := h.Register(context.Background(), "device", "org")
+	conn.Close(errors.New("closed"))
+	locks := map[string]func(context.Context) (func(), error){
+		"config":  conn.LockConfig,
+		"updates": conn.LockUpdates,
+	}
+	for name, lock := range locks {
+		// The select picks at random among ready cases, so repeat to reach
+		// the gate case with high probability.
+		for range 200 {
+			unlock, err := lock(t.Context())
+			if unlock != nil || !errors.Is(err, ErrChannelClosed) {
+				t.Fatalf("%s lock on a closed channel = %v, %v; want ErrChannelClosed", name, unlock != nil, err)
+			}
+		}
+	}
+	// The gates must be free: a direct send succeeds without blocking.
+	for name, gate := range map[string]chan struct{}{"config": conn.configLock, "updates": conn.updateLock} {
+		select {
+		case gate <- struct{}{}:
+			<-gate
+		default:
+			t.Fatalf("%s gate was not released after the rejected lock", name)
+		}
+	}
+}
+
+// TestLockWaiterResumesOnClosureAfterRelease stages the closure and the
+// release before a waiting caller resumes and expects ErrChannelClosed.
+func TestLockWaiterResumesOnClosureAfterRelease(t *testing.T) {
+	h := New()
+	conn := h.Register(context.Background(), "device", "org")
+	unlock, err := conn.LockConfig(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() {
+		u, err := conn.LockConfig(t.Context())
+		if err == nil {
+			u()
+		}
+		result <- err
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for conn.ConfigLockWaiters() != 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("the waiter did not reach the lock")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	conn.Close(errors.New("closed"))
+	unlock()
+	select {
+	case err := <-result:
+		if !errors.Is(err, ErrChannelClosed) {
+			t.Fatalf("waiter error = %v, want ErrChannelClosed", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the waiter did not return")
+	}
+}
+
+// TestLockLiveChannelStillSerializes checks that a live channel still hands
+// the lock to one holder at a time.
+func TestLockLiveChannelStillSerializes(t *testing.T) {
+	h := New()
+	conn := h.Register(context.Background(), "device", "org")
+	unlock, err := conn.LockUpdates(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if u, err := conn.LockUpdates(ctx); err == nil {
+		u()
+		t.Fatal("second holder acquired the held lock")
+	}
+	unlock()
+	u, err := conn.LockUpdates(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	u()
+}

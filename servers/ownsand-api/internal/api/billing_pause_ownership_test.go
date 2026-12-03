@@ -372,7 +372,15 @@ func TestCallerPauseEnqueueFailureKeepsBillingOwnership(t *testing.T) {
 					cancel()
 				}
 			})
-			if err := f.invokeCallerPause(ctx, id); connect.CodeOf(err) != connect.CodeUnavailable || !faultReached {
+			// The handler is called directly here, so a canceled caller gets
+			// its own cancellation error (the Connect transport maps it to
+			// Canceled); a closed channel is unavailable.
+			err := f.invokeCallerPause(ctx, id)
+			gotWanted := errors.Is(err, context.Canceled)
+			if closeChannel {
+				gotWanted = connect.CodeOf(err) == connect.CodeUnavailable
+			}
+			if !gotWanted || !faultReached {
 				t.Fatalf("PauseSandbox = %v, reached enqueue fault = %v", err, faultReached)
 			}
 			if !pausedByBilling(t, f.env, id) || pendingCallerPause(t, f.env, id) != "" {

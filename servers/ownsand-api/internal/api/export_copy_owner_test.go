@@ -221,7 +221,9 @@ func TestCopyExportFailsOnChannelReplacementAndRetries(t *testing.T) {
 
 // TestRemovingCopyDeviceFailsItsExport checks that removing the device that
 // runs an export on a copy fails the attempt and records a clean-up job for
-// its prefix, so the snapshot is not stuck EXPORTING without an owner.
+// its prefix, so the snapshot is not stuck EXPORTING without an owner. The
+// device is the last holder of a detached snapshot whose export failed, so
+// the removal also deletes the snapshot record.
 func TestRemovingCopyDeviceFailsItsExport(t *testing.T) {
 	t.Parallel()
 	f := newCopyExportFixture(t)
@@ -235,14 +237,14 @@ func TestRemovingCopyDeviceFailsItsExport(t *testing.T) {
 	if _, err := c.Device.RemoveDevice(ctx, connect.NewRequest(&ownsandv1.RemoveDeviceRequest{OrganizationId: f.org.ID, DeviceId: f.devB.ID})); err != nil {
 		t.Fatal(err)
 	}
-	if got := snapshotExportState(t, c, f.org.ID, f.snapID); got != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED {
-		t.Fatalf("export state after removing the owner device = %v, want EXPORT_FAILED", got)
+	if n := snapshotRowCount(t, f.env, f.snapID); n != 0 {
+		t.Fatalf("snapshot rows after removing its last holder = %d, want 0", n)
 	}
 	if _, ok := cleanupJobs(t, f.env)[attemptPrefixOf(f.org.ID, f.snapID, attempt)]; !ok {
 		t.Fatalf("no clean-up job for the attempt %s: %v", attempt, cleanupJobs(t, f.env))
 	}
 	f.wantLog(t, `"reason":"owner_device_removed"`)
-	if got := connect.CodeOf(exportErr(t, f)); got != connect.CodeFailedPrecondition {
-		t.Fatalf("retry code without a holder = %v, want failed precondition", got)
+	if got := connect.CodeOf(exportErr(t, f)); got != connect.CodeNotFound {
+		t.Fatalf("retry code for the deleted snapshot = %v, want not found", got)
 	}
 }

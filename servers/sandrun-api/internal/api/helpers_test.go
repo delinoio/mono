@@ -169,6 +169,12 @@ func countAction(actions []sandrunv1.AuditAction, a sandrunv1.AuditAction) int {
 
 const lockWaitTimeout = 10 * time.Second
 
+// lockHolderPoolCapacity is the application pool size that a fixture needs when one
+// transaction holds a lock while two RPCs wait on it: the holder plus two RPC connections.
+// A smaller pool (for example pool_max_conns=1 or 2 in the test database URL) starves the
+// second waiter before the staged waits are reached.
+const lockHolderPoolCapacity = 3
+
 type heldTx struct {
 	pid    uint32
 	commit func()
@@ -263,15 +269,7 @@ func pollLockWaiter(ctx context.Context, observer *pgx.Conn, wait lockWait) (uin
 	defer ticker.Stop()
 	noMatchQueries := 0
 	for {
-		var pid uint32
-		// Each query runs outside a transaction so it sees a fresh activity snapshot.
-		err := observer.QueryRow(ctx, `
-			SELECT pid FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'
-			  AND $1 = ANY(pg_blocking_pids(pid))
-			  AND ($2::int = 0 OR pid = $2)
-			  AND starts_with(query, $3) AND pid <> $4
-			LIMIT 1`, wait.blockerPID, wait.waiterPID, wait.queryPrefix, wait.excludeWaiterPID).Scan(&pid)
+		pid, err := queryLockWaiter(ctx, observer, wait)
 		if errors.Is(err, pgx.ErrNoRows) {
 			noMatchQueries++
 		}
@@ -290,6 +288,20 @@ func pollLockWaiter(ctx context.Context, observer *pgx.Conn, wait lockWait) (uin
 		case <-ticker.C:
 		}
 	}
+}
+
+// queryLockWaiter runs one observation query. It returns pgx.ErrNoRows when no waiter matches.
+func queryLockWaiter(ctx context.Context, observer *pgx.Conn, wait lockWait) (uint32, error) {
+	var pid uint32
+	// Each query runs outside a transaction so it sees a fresh activity snapshot.
+	err := observer.QueryRow(ctx, `
+		SELECT pid FROM pg_stat_activity
+		WHERE datname = current_database() AND wait_event_type = 'Lock'
+		  AND $1 = ANY(pg_blocking_pids(pid))
+		  AND ($2::int = 0 OR pid = $2)
+		  AND starts_with(query, $3) AND pid <> $4
+		LIMIT 1`, wait.blockerPID, wait.waiterPID, wait.queryPrefix, wait.excludeWaiterPID).Scan(&pid)
+	return pid, err
 }
 
 func (wait lockWait) failure(err error) error {

@@ -405,11 +405,9 @@ func (c *Control) handle(ctx context.Context, e events.Event, channels channelGe
 			return nil
 		}
 		// The clean-up command goes out first; the nil envelope makes the
-		// writer close the channel after it.
-		if _, err := s.sendCommand(ctx, conn, commandInfo{kind: cmdCleanUp, orgID: e.OrganizationID},
-			&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_CleanUp{CleanUp: &ownsandv1.CleanUpCommand{}}}); err == nil {
-			_ = conn.Send(ctx, nil)
-		}
+		// writer close the channel after it. A heartbeat or state report
+		// that saw the removal first has already done this once.
+		s.cleanUpRemovedDevice(ctx, conn)
 	}
 	if s.DataPath != nil {
 		switch e.Kind {

@@ -114,6 +114,46 @@ func (c writeWaitContext) Done() <-chan struct{} {
 	return c.Context.Done()
 }
 
+// expiringContext follows its parent until expire ends it with a chosen error.
+// The parent is set before the context is shared, so it needs no lock.
+type expiringContext struct {
+	context.Context
+	done chan struct{}
+	mu   sync.Mutex
+	err  error
+}
+
+func (c *expiringContext) Done() <-chan struct{} {
+	// Merge the parent's cancellation with the explicit expiry.
+	merged := make(chan struct{})
+	go func() {
+		select {
+		case <-c.Context.Done():
+		case <-c.done:
+		}
+		close(merged)
+	}()
+	return merged
+}
+
+func (c *expiringContext) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err != nil {
+		return c.err
+	}
+	return c.Context.Err()
+}
+
+func (c *expiringContext) expire(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err == nil {
+		c.err = err
+		close(c.done)
+	}
+}
+
 func TestDevSessionFileWriteWaitHonorsContext(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -131,23 +171,29 @@ func TestDevSessionFileWriteWaitHonorsContext(t *testing.T) {
 			w := newWorkWorldWithProvider(t, devsession.Timing{}, provider.Fake, provider)
 			s, sandboxID := w.runningSession(t)
 
+			// The waiter ends only after writes.acquire reached the busy-entry
+			// wait, so a server-side expiry before admission cannot satisfy
+			// this test.
+			waiterReachedWait := make(chan struct{})
+			waiterCtx := &expiringContext{done: make(chan struct{})}
+			reachedWait := sync.OnceFunc(func() {
+				close(waiterReachedWait)
+				if tc.code == connect.CodeCanceled {
+					waiterCtx.expire(context.Canceled)
+				} else {
+					waiterCtx.expire(context.DeadlineExceeded)
+				}
+			})
 			handler := w.env.App.Handler()
 			httpClient, baseURL := startStreamH2C(t, http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 				if req.Header.Get("X-Test-Write-Waiter") == "true" {
 					// End the server context first so the test observes the
 					// handler's RPC response while the client still waits.
-					const waiterLimit = 200 * time.Millisecond
-					if tc.code == connect.CodeCanceled {
-						ctx, cancel := context.WithCancel(req.Context())
-						timer := time.AfterFunc(waiterLimit, cancel)
-						defer timer.Stop()
-						defer cancel()
-						req = req.WithContext(ctx)
-					} else {
-						ctx, cancel := context.WithTimeout(req.Context(), waiterLimit)
-						defer cancel()
-						req = req.WithContext(ctx)
-					}
+					// Keep Connect from wrapping the observer in a deadline
+					// context; the client context still bounds the request.
+					req.Header.Del("Connect-Timeout-Ms")
+					waiterCtx.Context = req.Context()
+					req = req.WithContext(writeWaitContext{Context: waiterCtx, reachedWait: reachedWait})
 				}
 				handler.ServeHTTP(rw, req)
 			}), 1<<16)
@@ -183,6 +229,11 @@ func TestDevSessionFileWriteWaitHonorsContext(t *testing.T) {
 			}
 
 			_, err := write(ctx, 1, "b", tc.final, true)
+			select {
+			case <-waiterReachedWait:
+			default:
+				t.Fatalf("waiter returned %v before the second write reached the busy-entry wait", err)
+			}
 			wantErr := context.Canceled
 			if tc.code == connect.CodeDeadlineExceeded {
 				wantErr = context.DeadlineExceeded
