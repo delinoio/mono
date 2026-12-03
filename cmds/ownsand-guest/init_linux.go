@@ -72,14 +72,8 @@ func runInit(args []string) int {
 	if os.Getenv("HOME") == "" {
 		os.Setenv("HOME", "/root")
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		exe = "/proc/self/exe"
-	}
 	for {
-		cmd := exec.Command(exe, args...)
-		cmd.Env = append(os.Environ(), envInitChild+"=1")
-		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		cmd := initChildCommand(args)
 		if err := cmd.Start(); err != nil {
 			fmt.Fprintf(os.Stderr, "ownsand-guest init: start helper: %v\n", err)
 			time.Sleep(time.Second)
@@ -89,6 +83,25 @@ func runInit(args []string) int {
 		fmt.Fprintln(os.Stderr, "ownsand-guest init: helper exited; restarting")
 		time.Sleep(time.Second)
 	}
+}
+
+// selfExecutable names the running executable image. The kernel resolves it
+// to the image that PID 1 runs, even after the file at its original path was
+// moved, replaced or deleted, so every restart starts the same helper.
+const selfExecutable = "/proc/self/exe"
+
+// initChildCommand builds the command that starts the guest helper child. It
+// launches the helper through selfExecutable and not through the path that
+// os.Executable resolved once, because that path can be stale when the
+// restart loop runs again.
+func initChildCommand(args []string) *exec.Cmd {
+	cmd := exec.Command(selfExecutable, args...)
+	if len(os.Args) > 0 {
+		cmd.Args[0] = os.Args[0]
+	}
+	cmd.Env = append(os.Environ(), envInitChild+"=1")
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	return cmd
 }
 
 // writeResolvConf writes the nameserver entries of the kernel's IP
