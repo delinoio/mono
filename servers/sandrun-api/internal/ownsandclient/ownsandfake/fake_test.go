@@ -222,6 +222,64 @@ func TestReadFileRejectsNegativeOffset(t *testing.T) {
 	}
 }
 
+func TestReadFileCancellationAtEndOfFile(t *testing.T) {
+	t.Parallel()
+	const org, key, path = "org", "key", "/work/fixture.txt"
+	for _, tc := range []struct {
+		name       string
+		data       string
+		offset     int64
+		cancelPre  bool
+		cancelHook bool
+		wantErr    error
+		wantOffset int64
+	}{
+		{name: "canceled empty file", cancelPre: true, wantErr: context.Canceled},
+		{name: "canceled at end of nonempty file", data: "abc", offset: 3, cancelPre: true, wantErr: context.Canceled, wantOffset: 3},
+		{name: "hook cancels at end of file", data: "abc", offset: 3, cancelHook: true, wantErr: context.Canceled, wantOffset: 3},
+		{name: "hook cancels empty file", cancelHook: true, wantErr: context.Canceled},
+		{name: "uncanceled empty file", wantOffset: 0},
+		{name: "uncanceled end of file", data: "abc", offset: 3, wantOffset: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fake := ownsandfake.New()
+			fake.AddOrg(org, key)
+			client, err := fake.New(org, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sb, err := client.CreateSandbox(t.Context(), &ownsandv1.CreateSandboxRequest{IdempotencyKey: "sandbox"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fake.SetFile(org, sb.GetSandboxId(), path, []byte(tc.data))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.cancelPre {
+				cancel()
+			}
+			if tc.cancelHook {
+				fake.Update(org, func(o *ownsandfake.Org) {
+					o.OnFileRead = func(context.Context, ownsand.FileReadParams) { cancel() }
+				})
+			}
+			var buf bytes.Buffer
+			offset, err := client.ReadFile(ctx, sb.GetSandboxId(), ownsand.FileReadParams{
+				ReadID: api.NewID(),
+				Path:   path,
+				Offset: tc.offset,
+			}, &buf)
+			if offset != tc.wantOffset || !errors.Is(err, tc.wantErr) || (tc.wantErr == nil && err != nil) {
+				t.Errorf("ReadFile = (%d, %v), want (%d, %v)", offset, err, tc.wantOffset, tc.wantErr)
+			}
+			if buf.Len() != 0 {
+				t.Errorf("writer received %q, want nothing", buf.String())
+			}
+		})
+	}
+}
+
 func TestActiveWriteBinding(t *testing.T) {
 	t.Parallel()
 
