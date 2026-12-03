@@ -530,6 +530,54 @@ func TestSyncUploadProgress(t *testing.T) {
 		})
 	}
 
+	t.Run("archive and deletion list", func(t *testing.T) {
+		// Track a second file, then change a.txt and delete b.txt in one sync so
+		// the sync uploads an archive plus a temporary .delete list. The list
+		// counts toward the byte totals but emits no Uploading event.
+		if err := os.WriteFile(filepath.Join(dir, "b.txt"), []byte("b"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		params.Progress = nil
+		if _, err := c.Sync(t.Context(), params); err != nil {
+			t.Fatal(err)
+		}
+		recorder.attempts, recorder.acknowledged = 0, nil
+		if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("changed"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(dir, "b.txt")); err != nil {
+			t.Fatal(err)
+		}
+		var got []TransferProgress
+		params.Progress = func(p TransferProgress) { got = append(got, p) }
+		res, err := c.Sync(t.Context(), params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		acks := recorder.acknowledged
+		if recorder.attempts != 1 || len(acks) != 1 {
+			t.Fatalf("archive attempts = %d, acknowledged offsets = %v, want one archive chunk", recorder.attempts, acks)
+		}
+		archiveBytes := acks[0]
+		listBytes := int64(len(pathList([]string{"b.txt"}, false)))
+		total := archiveBytes + listBytes
+		if res.Uploaded != 1 || res.BytesSent != total {
+			t.Fatalf("sync = %+v, archive bytes = %d, list bytes = %d", res, archiveBytes, listBytes)
+		}
+		want := []TransferProgress{
+			{Phase: TransferPreparing},
+			{Phase: TransferUploading, BytesDone: archiveBytes},
+			{Phase: TransferApplying, BytesDone: total, BytesTotal: total},
+			{Phase: TransferDone, BytesDone: total, BytesTotal: total},
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("progress = %+v, want %+v", got, want)
+		}
+		if readGuest(t, ds, "a.txt") != "changed" {
+			t.Fatal("guest a.txt differs from the changed file")
+		}
+	})
+
 	var got []TransferProgress
 	params.Progress = func(p TransferProgress) { got = append(got, p) }
 	writesBefore := srv.Calls(writeProc)
