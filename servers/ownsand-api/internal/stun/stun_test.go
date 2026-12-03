@@ -233,6 +233,12 @@ func TestBindingResponseCarriesSourceAddress(t *testing.T) {
 	if err := resp.Decode(); err != nil {
 		t.Fatal(err)
 	}
+	if !resp.Contains(pionstun.AttrFingerprint) {
+		t.Fatalf("response %v lacks the FINGERPRINT attribute", resp)
+	}
+	if err := pionstun.Fingerprint.Check(resp); err != nil {
+		t.Fatalf("response FINGERPRINT is invalid: %v", err)
+	}
 	var xor pionstun.XORMappedAddress
 	if err := xor.GetFrom(resp); err != nil {
 		t.Fatal(err)
@@ -569,6 +575,12 @@ func TestRespondAcceptsValidAndOmittedFingerprints(t *testing.T) {
 			resp := &pionstun.Message{Raw: raw}
 			if err := resp.Decode(); err != nil {
 				t.Fatal(err)
+			}
+			if !resp.Contains(pionstun.AttrFingerprint) {
+				t.Fatalf("response %v lacks the FINGERPRINT attribute", resp)
+			}
+			if err := pionstun.Fingerprint.Check(resp); err != nil {
+				t.Fatalf("response FINGERPRINT is invalid: %v", err)
 			}
 			var mapped pionstun.XORMappedAddress
 			if err := mapped.GetFrom(resp); err != nil {
