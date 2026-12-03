@@ -48,9 +48,7 @@ describe("an offset above the signed 64-bit range", () => {
   test("rejects a readFileBytes offset above the range before any request", async () => {
     const h = setup();
     await expect(
-      h.client
-        .sandbox(SANDBOX)
-        .readFileBytes("/f", { offset: 2n ** 63n } as never),
+      h.client.sandbox(SANDBOX).readFileBytes("/f", { offset: 2n ** 63n }),
     ).rejects.toBeInstanceOf(OwnSandValidationError);
     expect(h.api.calls).toHaveLength(0);
   });
