@@ -4,6 +4,7 @@ package agent
 
 import (
 	"context"
+	"time"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -19,6 +20,9 @@ type Channel interface {
 	Send(*ownsandv1.AgentEnvelope) bool
 	// Done is closed when the channel closed.
 	Done() <-chan struct{}
+	// ClosedAt is the instant at which the channel closed. It is valid once
+	// Done is closed and the zero time before.
+	ClosedAt() time.Time
 }
 
 // DataPath serves the peer-to-peer sessions and relay streams. Every
