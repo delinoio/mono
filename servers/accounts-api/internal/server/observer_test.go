@@ -357,6 +357,7 @@ func TestClaimRejection(t *testing.T) {
 		{"handler still running", func(o *connObserver) { o.responding = true }, expectationFailedResponse, false},
 		{"other status", func(*connObserver) {}, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n", false},
 		{"body continuation", func(*connObserver) {}, "xxHTTP/1.1 417 Expectation Failed\r\nConnection: close\r\n\r\n", false},
+		{"417 answering an HTTP/1.0 request without Connection close", func(*connObserver) {}, "HTTP/1.0 417 Expectation Failed\r\nContent-Length: 0\r\n\r\n", true},
 		{"417 without Connection close", func(*connObserver) {}, "HTTP/1.1 417 Expectation Failed\r\nContent-Length: 0\r\n\r\n", false},
 		{"Connection close only in the body", func(*connObserver) {}, "HTTP/1.1 417 Expectation Failed\r\nContent-Length: 20\r\n\r\n\r\nConnection: close\r\n", false},
 		{"Connection close is the first header", func(*connObserver) {}, "HTTP/1.1 417 Expectation Failed\r\nConnection: close\r\n\r\n", true},
@@ -1596,6 +1597,55 @@ func TestHandlerResponseBytesAreNeverARejection(t *testing.T) {
 			}
 			if got := countRecords(logs, "http_request_rejected"); got != 0 {
 				t.Errorf("http_request_rejected records = %d, want none: %s", got, logs.String())
+			}
+		})
+	}
+}
+
+// TestObservedHTTP10ExpectationFailedWithoutKeepAlives sends an HTTP/1.0
+// request with an unsupported Expect header to a server with keep-alives
+// disabled. net/http then answers 417 without a Connection header, and the
+// observer must still log the request once. The HTTP/1.1 form, which carries
+// Connection: close, is the control.
+func TestObservedHTTP10ExpectationFailedWithoutKeepAlives(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		version         string
+		wantConnClose   bool
+		wantStatusStart string
+	}{
+		{"HTTP/1.0 has no Connection header", "HTTP/1.0", false, "HTTP/1.0 417 "},
+		{"HTTP/1.1 keeps Connection close", "HTTP/1.1", true, "HTTP/1.1 417 "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			addr, logs := serveObservedWith(t, func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusOK)
+			}, func(srv *http.Server) {
+				srv.SetKeepAlivesEnabled(false)
+			})
+			conn, err := net.Dial("tcp", addr)
+			if err != nil {
+				t.Fatalf("dial: %v", err)
+			}
+			defer conn.Close()
+			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+			request := "GET /bad " + tc.version + "\r\nHost: t\r\nExpect: a-pony\r\n\r\n"
+			if _, err := io.WriteString(conn, request); err != nil {
+				t.Fatalf("write: %v", err)
+			}
+			response := string(readUntilServerClose(t, conn))
+			if !strings.HasPrefix(response, tc.wantStatusStart) {
+				t.Fatalf("response = %q, want it to start with %q", response, tc.wantStatusStart)
+			}
+			if got := strings.Contains(response, "\r\nConnection: close\r\n"); got != tc.wantConnClose {
+				t.Fatalf("response = %q, Connection: close present = %v, want %v", response, got, tc.wantConnClose)
+			}
+			want := []requestRecord{{Path: "/bad", Status: 417, Bytes: 0}}
+			if got := requestRecords(t, logs); !reflect.DeepEqual(got, want) {
+				t.Errorf("records = %+v, want %+v: %s", got, want, logs.String())
+			}
+			if !strings.Contains(logs.String(), `"method":"GET"`) {
+				t.Errorf("record has no method GET: %s", logs.String())
 			}
 		})
 	}

@@ -581,6 +581,9 @@ func (o *connObserver) responseFinished() {
 // after the protocol version, which net/http copies from the request (HTTP/1.0
 // or HTTP/1.1). net/http adds "Connection: close" to the response, which a
 // handler answering 417 itself does not do unless it closes the connection too.
+// For an HTTP/1.0 request, net/http leaves the header out when the server has
+// keep-alives disabled (http.Server.SetKeepAlivesEnabled(false)), because an
+// HTTP/1.0 response closes the connection by default.
 const expectationFailedStatus = " 417 Expectation Failed\r\n"
 
 // isExpectationFailedResponse reports whether p starts the response that
@@ -599,7 +602,13 @@ func isExpectationFailedResponse(p []byte) bool {
 	if end := bytes.Index(headers, []byte("\r\n\r\n")); end >= 0 {
 		headers = headers[:end+2]
 	}
-	return bytes.Contains(headers, []byte("\r\nConnection: close\r\n"))
+	if bytes.Contains(headers, []byte("\r\nConnection: close\r\n")) {
+		return true
+	}
+	// An HTTP/1.0 417 without the header is the same rejection when keep-alives
+	// are disabled. An HTTP/1.1 417 without it is a handler's own response.
+	return p[versionLen-1] == '0'
+
 }
 
 // claimRejection reports the request that this outbound write rejects, if any,
