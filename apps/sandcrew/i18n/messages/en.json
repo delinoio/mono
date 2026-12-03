@@ -330,7 +330,7 @@
   "secrets.deleteConfirm": "Delete secret",
   "notifications.turnedOn": "Notifications are on for this browser",
   "notifications.title": "Notifications",
-  "notifications.description": "SandCrew notifies you when an agent waits for your input, asks for permission, or when a session ends unexpectedly. It does not notify you about a session that you have open.",
+  "notifications.description": "SandCrew notifies you when an agent waits for your input, asks for permission, or when a session ends unexpectedly. It does not notify you about a session that you are actively viewing, which means a chat that is open in a visible browser tab. A chat that is open only in a background or hidden tab does not stop notifications.",
   "notifications.blocked": "Notifications are blocked for this site. Allow them in the browser settings to turn them on.",
   "notifications.turnOn": "Turn on notifications on this browser",
   "notifications.browsers": "Browsers with notifications",

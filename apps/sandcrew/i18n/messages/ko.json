@@ -327,7 +327,7 @@
   "secrets.deleteConfirm": "시크릿 삭제",
   "notifications.turnedOn": "이 브라우저에서 알림이 켜져 있습니다",
   "notifications.title": "알림",
-  "notifications.description": "에이전트가 입력을 기다리거나 권한을 요청할 때, 또는 세션이 예기치 않게 종료될 때 SandCrew가 알림을 보냅니다. 현재 열어 둔 세션에 대해서는 알림을 보내지 않습니다.",
+  "notifications.description": "에이전트가 입력을 기다리거나 권한을 요청할 때, 또는 세션이 예기치 않게 종료될 때 SandCrew가 알림을 보냅니다. 지금 활발히 보고 있는 세션, 즉 브라우저의 보이는 탭에 열려 있는 채팅에 대해서는 알림을 보내지 않습니다. 백그라운드 탭이나 숨겨진 탭에서만 열려 있는 채팅은 알림을 막지 않습니다.",
   "notifications.blocked": "이 사이트의 알림이 차단되어 있습니다. 알림을 켜려면 브라우저 설정에서 허용하세요.",
   "notifications.turnOn": "이 브라우저에서 알림 켜기",
   "notifications.browsers": "알림을 받는 브라우저",

@@ -327,7 +327,7 @@
   "secrets.deleteConfirm": "シークレットを削除",
   "notifications.turnedOn": "このブラウザーの通知はオンです",
   "notifications.title": "通知",
-  "notifications.description": "エージェントが入力待ちになったとき、許可を求めたとき、またはセッションが予期せず終了したときに、SandCrew が通知します。開いているセッションについては通知しません。",
+  "notifications.description": "エージェントが入力待ちになったとき、許可を求めたとき、またはセッションが予期せず終了したときに、SandCrew が通知します。実際に表示しているセッション、つまりブラウザーの表示中のタブで開いているチャットについては通知しません。バックグラウンドのタブや非表示のタブでのみ開いているチャットは、通知を止めません。",
   "notifications.blocked": "このサイトの通知はブロックされています。通知をオンにするには、ブラウザーの設定で許可してください。",
   "notifications.turnOn": "このブラウザーで通知をオンにする",
   "notifications.browsers": "通知がオンのブラウザー",

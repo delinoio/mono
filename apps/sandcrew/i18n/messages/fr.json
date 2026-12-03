@@ -327,7 +327,7 @@
   "secrets.deleteConfirm": "Supprimer le secret",
   "notifications.turnedOn": "Les notifications sont activées dans ce navigateur",
   "notifications.title": "Notifications",
-  "notifications.description": "SandCrew vous avertit lorsqu’un agent attend votre réponse, demande une autorisation ou lorsqu’une session se termine de façon inattendue. Vous ne recevez pas de notification pour une session que vous avez ouverte.",
+  "notifications.description": "SandCrew vous avertit lorsqu’un agent attend votre réponse, demande une autorisation ou lorsqu’une session se termine de façon inattendue. Vous ne recevez pas de notification pour une session que vous consultez activement, c’est-à-dire un chat ouvert dans un onglet visible du navigateur. Un chat ouvert uniquement dans un onglet en arrière-plan ou masqué n’empêche pas les notifications.",
   "notifications.blocked": "Les notifications sont bloquées pour ce site. Autorisez-les dans les paramètres du navigateur pour les activer.",
   "notifications.turnOn": "Activer les notifications dans ce navigateur",
   "notifications.browsers": "Navigateurs avec notifications activées",

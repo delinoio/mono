@@ -327,7 +327,7 @@
   "secrets.deleteConfirm": "删除密钥",
   "notifications.turnedOn": "此浏览器已开启通知",
   "notifications.title": "通知",
-  "notifications.description": "当智能体等待你输入、请求权限，或会话意外结束时，SandCrew 会向你发送通知。对于你当前打开的会话，SandCrew 不会发送通知。",
+  "notifications.description": "当智能体等待你输入、请求权限，或会话意外结束时，SandCrew 会向你发送通知。对于你正在查看的会话（即在可见的浏览器标签页中打开的聊天），SandCrew 不会发送通知。仅在后台标签页或隐藏标签页中打开的聊天不会阻止通知。",
   "notifications.blocked": "此网站的通知已被屏蔽。要开启通知，请在浏览器设置中允许此网站发送通知。",
   "notifications.turnOn": "在此浏览器上开启通知",
   "notifications.browsers": "已开启通知的浏览器",
