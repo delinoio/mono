@@ -376,6 +376,15 @@ func (m *memberService) RemoveMember(_ context.Context, req *connect.Request[san
 	if _, err := m.s.requireOrg(org); err != nil {
 		return nil, err
 	}
+	// sandrun-api denies the leave action to an owner, so the sole seeded owner
+	// cannot remove itself.
+	if req.Msg.GetUserId() == m.s.UserID {
+		for _, x := range m.s.members[org] {
+			if x.GetUserId() == m.s.UserID && x.GetRole() == sandrunv1.Role_ROLE_OWNER {
+				return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the owner must transfer ownership before leaving"))
+			}
+		}
+	}
 	before := len(m.s.members[org])
 	m.s.members[org] = slices.DeleteFunc(m.s.members[org], func(x *sandrunv1.Member) bool { return x.GetUserId() == req.Msg.GetUserId() })
 	if len(m.s.members[org]) == before {
