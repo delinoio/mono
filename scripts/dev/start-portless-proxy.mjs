@@ -195,7 +195,9 @@ function isForeignListenerError(error) {
 }
 
 // Portless accepts HTTP HEAD on its HTTPS listener and marks the response.
-// End the probe at the first response headers or at a fixed deadline.
+// End the probe at the first response headers or at a fixed deadline. A
+// listener that accepted the TCP connection but sent no headers by the
+// deadline still holds the port, so it counts as unrelated, not free.
 function probeListener(port, signal, ca) {
   return new Promise((resolve) => {
     const request = ca ? httpsRequest : httpRequest;
@@ -215,7 +217,18 @@ function probeListener(port, signal, ca) {
             : ListenerKind.Unrelated,
         ),
     );
-    const timer = setTimeout(() => finish(ListenerKind.Free), ProbeTimeoutMs);
+    let connected = false;
+    req.on("socket", (socket) => {
+      if (socket.connecting === false) connected = true;
+      else
+        socket.once("connect", () => {
+          connected = true;
+        });
+    });
+    const timer = setTimeout(
+      () => finish(connected ? ListenerKind.Unrelated : ListenerKind.Free),
+      ProbeTimeoutMs,
+    );
     function finish(kind) {
       clearTimeout(timer);
       resolve(kind);
