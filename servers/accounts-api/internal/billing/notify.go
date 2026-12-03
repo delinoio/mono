@@ -740,8 +740,10 @@ func noticeLines(n notification) []string {
 		}
 	case NotifyLowBalance:
 		return []string{
-			fmt.Sprintf("The credit balance is %s, below the alert threshold of %s.", amount(notifyDetailBalance), amount(notifyDetailThreshold)),
-			"Add credit with a top-up so that your services keep running.",
+			// The email can arrive after the balance changed, so the lines
+			// describe the recorded event and do not claim the current balance.
+			fmt.Sprintf("When your balance was last recorded, it fell to %s, below the alert threshold of %s.", amount(notifyDetailBalance), amount(notifyDetailThreshold)),
+			"Check your current balance and add credit with a top-up if you still need it.",
 		}
 	case NotifyCreditExpiry:
 		return creditExpiryLines(n.Details[notifyDetailExpireTime], amount(notifyDetailAmount))

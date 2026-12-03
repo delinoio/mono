@@ -14,7 +14,7 @@ func TestNoticeMessage(t *testing.T) {
 		BillingAccountName: `<b>Team</b>`,
 		To:                 "owner@example.com",
 		Link:               BillingAccountPath("https://accounts.example.test/", "acct-1"),
-		Lines:              []string{"The credit balance is $5.00, below the alert threshold of $10.00."},
+		Lines:              []string{"When your balance was last recorded, it fell to $5.00, below the alert threshold of $10.00."},
 		IdempotencyKey:     "low_balance/acct-1/1/owner",
 	})
 	if err != nil {
