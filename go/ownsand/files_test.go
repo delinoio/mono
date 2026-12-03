@@ -163,6 +163,9 @@ func TestFakeReadRejectsChangedPath(t *testing.T) {
 
 func TestReadFileResumesWithSameReadID(t *testing.T) {
 	t.Parallel()
+	// A regression that re-requests an already delivered offset keeps getting
+	// accepted streams, so the SDK would restart forever; bound every read.
+	const readTimeout = 20 * time.Second
 	cases := map[string]func(cp *fakeCP){
 		"relay disconnect after a chunk": func(cp *fakeCP) {
 			cp.relayScript = func(_ string, n int) relayAction {
@@ -195,12 +198,21 @@ func TestReadFileResumesWithSameReadID(t *testing.T) {
 			cp.agent.setFile("/f", want)
 			setup(cp)
 			s := cp.handle(t, cp.client(t, TransportRelay))
-			got, err := s.ReadFileBytes(context.Background(), "/f")
+			ctx, cancel := context.WithTimeout(t.Context(), readTimeout)
+			defer cancel()
+			got, err := s.ReadFileBytes(ctx, "/f")
 			if err != nil {
-				t.Fatal(err)
+				offsets := cp.relayReadOffsets()
+				t.Fatalf("read made no progress within %s or failed: %v (%d read calls, first offsets %v)", readTimeout, err, len(offsets), offsets[:min(len(offsets), 15)])
 			}
 			if !bytes.Equal(got, want) {
 				t.Fatal("content differs")
+			}
+			if name == "relay rotation" {
+				wantOffsets := []int64{0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 95}
+				if offsets := cp.relayReadOffsets(); !slices.Equal(offsets, wantOffsets) {
+					t.Fatalf("read offsets = %v, want %v", offsets, wantOffsets)
+				}
 			}
 			cp.agent.mu.Lock()
 			reads := len(cp.agent.reads)
