@@ -466,6 +466,13 @@ func TestUnlinkRetirementSurvivesFinalCommitFailure(t *testing.T) {
 	if got := len(w.runners(t)); got != 3 || w.os.Active(w.osOrg) != 3 {
 		t.Fatalf("dispatch pass left %d stored runners and %d active sandboxes, want 3 and 3 (one replacement)", got, w.os.Active(w.osOrg))
 	}
+	// The replacement starts asynchronously. Unlink retires only idle runners
+	// with a registration in committed steps, so wait until the replacement is
+	// registered and idle. Otherwise the final rollback also rolls back the
+	// deletion of a still-starting replacement and keeps its sandbox active.
+	eventually(t, "the replacement runner registered and idle", func() bool {
+		return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == 3 && len(w.gh.Runners()) == 2
+	})
 	t.Log("The dispatch pass excluded the runner without a registration and started a replacement.")
 
 	if _, err := w.env.DB.Pool.Exec(ctx, "DROP TRIGGER fail_runner_retirement ON runners"); err != nil {
