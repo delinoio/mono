@@ -17,6 +17,9 @@ func TestCompactReplacesInvalidUTF8(t *testing.T) {
 	}{
 		{"valid and spaced", "{ \"a\": 1 }", "{\"a\":1}"},
 		{"invalid byte in a string", "{\"a\": \"x\xffy\"}", "{\"a\":\"x�y\"}"},
+		{"two adjacent invalid bytes", "{\"a\": \"x\xff\xfey\"}", "{\"a\":\"x�y\"}"},
+		{"two invalid runs", "{\"a\": \"x\xffy\xfez\"}", "{\"a\":\"x�y�z\"}"},
+		{"valid multibyte text", "{\"a\": \"héllo 世界 😀\"}", "{\"a\":\"héllo 世界 😀\"}"},
 		{"unparsable input", "{\"a\": \xff", "{\"a\": �"},
 	}
 	for _, tt := range tests {

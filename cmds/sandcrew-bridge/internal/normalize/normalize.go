@@ -666,8 +666,8 @@ func present(raw json.RawMessage) bool {
 }
 
 // compact returns raw as compact JSON text, or raw unchanged when it does
-// not parse (the caller already parsed it). Invalid UTF-8 bytes become
-// U+FFFD, because the protobuf JSON encoder of the event log rejects a
+// not parse (the caller already parsed it). Each contiguous run of invalid
+// UTF-8 bytes becomes one U+FFFD (not one per byte), because the protobuf JSON encoder of the event log rejects a
 // string field that is not valid UTF-8.
 func compact(raw json.RawMessage) string {
 	valid := strings.ToValidUTF8(string(raw), "\uFFFD")
