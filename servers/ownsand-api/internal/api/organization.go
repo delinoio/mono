@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"connectrpc.com/connect"
@@ -16,6 +17,7 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
 )
 
@@ -44,10 +46,12 @@ func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connec
 	// microseconds, so it can differ from now by under one microsecond;
 	// returning it keeps this response equal to Get and ListOrganizations.
 	var created time.Time
+	var inserted bool
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, "INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, $2, $3) RETURNING create_time", orgID, name, now).Scan(&created); err != nil {
 			return err
 		}
+		inserted = true
 		if _, err := tx.Exec(ctx, "INSERT INTO memberships (membership_id, organization_id, user_id, role, join_time) VALUES ($1, $2, $3, $4, $5)",
 			newID(), orgID, p.ID, int16(ownsandv1.Role_ROLE_OWNER), now); err != nil {
 			return err
@@ -63,11 +67,50 @@ func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connec
 		})
 	})
 	if err != nil {
-		return nil, h.internal(ctx, "create organization", err)
+		// COMMIT can fail after PostgreSQL committed, for example when the
+		// connection drops before the reply. The generated organization ID
+		// identifies this request's row, so a retry from the client would
+		// create a duplicate organization. Resolve the outcome by that ID.
+		// The callback only succeeds in the last statement before COMMIT, so
+		// a failure of an earlier statement is a definite rollback.
+		committed, ok := false, false
+		if inserted && db.IsCommitOutcomeUnknown(err) {
+			created, committed, ok = h.resolveOrganizationCreateCommit(ctx, orgID, err)
+		}
+		if !ok || !committed {
+			return nil, h.internal(ctx, "create organization", err)
+		}
 	}
 	return connect.NewResponse(&ownsandv1.CreateOrganizationResponse{
 		Organization: organizationProto(orgID, name, created, ownsandv1.Role_ROLE_OWNER),
 	}), nil
+}
+
+// resolveOrganizationCreateCommit looks up the organization row that a
+// CreateOrganization transaction inserted when its COMMIT outcome is unknown.
+// The lookup ignores request cancellation, because the caller has already
+// lost its connection, and is bounded by Timing.CreateFailTimeout. It returns
+// the stored create_time and committed=true when the row exists. ok is false
+// when the lookup itself failed; committed=false with ok=true means no row
+// is visible, so the caller reports the original error.
+func (s *Service) resolveOrganizationCreateCommit(ctx context.Context, orgID string, commitErr error) (created time.Time, committed, ok bool) {
+	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.createFailTimeout())
+	defer cancel()
+	attrs := []any{slog.String("organization_id", orgID), slog.Any("commit_error", commitErr)}
+	_, err := s.retryTransientDB(dbCtx, "organization_create_commit_lookup_retry", attrs, func(ctx context.Context) error {
+		return s.DB.Pool.QueryRow(ctx, "SELECT create_time FROM organizations WHERE organization_id = $1", orgID).Scan(&created)
+	})
+	switch {
+	case err == nil:
+		s.Logger.WarnContext(ctx, "organization_create_commit_recovered", attrs...)
+		return created, true, true
+	case errors.Is(err, pgx.ErrNoRows):
+		s.Logger.WarnContext(ctx, "organization_create_commit_not_found", attrs...)
+		return time.Time{}, false, true
+	default:
+		s.Logger.ErrorContext(ctx, "organization_create_commit_lookup_failed", append(attrs, slog.Any("error", err))...)
+		return time.Time{}, false, false
+	}
 }
 
 func (h OrganizationHandler) GetOrganization(ctx context.Context, req *connect.Request[ownsandv1.GetOrganizationRequest]) (*connect.Response[ownsandv1.GetOrganizationResponse], error) {

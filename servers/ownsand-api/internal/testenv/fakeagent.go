@@ -106,10 +106,20 @@ func DefaultLinuxCapabilities() *ownsandv1.DeviceCapabilities {
 	}
 }
 
-// NewFakeAgent returns an agent for d that is not connected yet.
+// NewFakeAgent returns an agent for d that is not connected yet. It reports
+// failures on the test handle of e.
 func (e *Env) NewFakeAgent(d *Device) *FakeAgent {
+	return e.NewFakeAgentT(e.T, d)
+}
+
+// NewFakeAgentT returns an agent for d that is not connected yet and that
+// reports every failure, and registers its cleanup, on t. A subtest that
+// builds an agent calls it with its own handle, because a failure that
+// reaches the parent test from a subtest aborts the parent and skips the
+// sibling subtests.
+func (e *Env) NewFakeAgentT(t testing.TB, d *Device) *FakeAgent {
 	return &FakeAgent{
-		T: e.T, Env: e, Device: d,
+		T: t, Env: e, Device: d,
 		HostOS: ownsandv1.HostOs_HOST_OS_LINUX, Arch: ownsandv1.Arch_ARCH_AMD64, Capabilities: DefaultLinuxCapabilities(),
 		AgentVersion: "1.0.0",
 		sandboxes:    map[string]*ownsandv1.SandboxStateEntry{}, snapshots: map[string]*ownsandv1.SnapshotStateEntry{},
@@ -140,7 +150,7 @@ func (a *FakeAgent) Connect() {
 	// OpenChannel waits for the lease only, because tests also use it to
 	// open a channel that the server must refuse before the baseline exists.
 	// Connect expects an admitted channel, so it waits for the baseline too.
-	a.Env.WaitForChannelAdmission()
+	a.Env.WaitForChannelAdmissionT(a.T)
 	h := a.Env.App.Service.Hub
 	// Channels of this device that the hub registers after this point are
 	// candidates for this connection's own channel.
@@ -149,7 +159,7 @@ func (a *FakeAgent) Connect() {
 	a.mu.Lock()
 	from, seq := a.openMark, a.openSeq
 	a.mu.Unlock()
-	a.waitFrom(from, "the acknowledgement of the initial state report", func(e *ownsandv1.AgentEnvelope) bool {
+	a.waitFrom(a.T, from, "the acknowledgement of the initial state report", func(e *ownsandv1.AgentEnvelope) bool {
 		ack := e.GetStateAck().GetStateReport()
 		return ack != nil && ack.GetReportSequence() == seq
 	}, a.Closed())
@@ -235,6 +245,13 @@ const LeaseWaitTimeout = 10 * time.Second
 // with the lease error when it does not within LeaseWaitTimeout.
 func (e *Env) WaitForLease() {
 	e.T.Helper()
+	e.WaitForLeaseT(e.T)
+}
+
+// WaitForLeaseT is WaitForLease that reports the failure on t, which a
+// subtest passes as its own handle.
+func (e *Env) WaitForLeaseT(t testing.TB) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), LeaseWaitTimeout)
 	defer cancel()
 	join, err := WaitLease(ctx, e.App.Lease)
@@ -247,7 +264,7 @@ func (e *Env) WaitForLease() {
 			defer e.leaseWaits.Done()
 			join()
 		}()
-		e.T.Fatalf("instance lease not acquired: waiting up to %s for the instance lease: %v", LeaseWaitTimeout, err)
+		t.Fatalf("instance lease not acquired: waiting up to %s for the instance lease: %v", LeaseWaitTimeout, err)
 	}
 }
 
@@ -260,14 +277,25 @@ func (e *Env) WaitForLease() {
 // LeaseWaitTimeout, like WaitForLease.
 func (e *Env) WaitForChannelAdmission() {
 	e.T.Helper()
-	e.WaitForLease()
+	e.WaitForChannelAdmissionT(e.T)
+}
+
+// WaitForChannelAdmissionT is WaitForChannelAdmission that reports the
+// failure on t, which a subtest passes as its own handle.
+func (e *Env) WaitForChannelAdmissionT(t testing.TB) {
+	t.Helper()
+	e.WaitForLeaseT(t)
 	if e.baselineReady == nil {
 		return
 	}
-	deadline := time.Now().Add(LeaseWaitTimeout)
+	wait := LeaseWaitTimeout
+	if e.admissionWait > 0 {
+		wait = e.admissionWait
+	}
+	deadline := time.Now().Add(wait)
 	for !e.baselineReady() {
 		if time.Now().After(deadline) {
-			e.T.Fatalf("the control event baseline was not established within %s", LeaseWaitTimeout)
+			t.Fatalf("the control event baseline was not established within %s", wait)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -330,7 +358,7 @@ func (a *FakeAgent) OpenChannel() {
 // report. The caller sends the first state report when its fixture is ready.
 func (a *FakeAgent) OpenChannelWithoutStateReport() {
 	a.T.Helper()
-	a.Env.WaitForLease()
+	a.Env.WaitForLeaseT(a.T)
 	cred := a.Env.SessionCredential(a.Device)
 	ctx, cancel := context.WithCancel(context.Background())
 	a.mu.Lock()
@@ -390,16 +418,29 @@ func (a *FakeAgent) publishChannel(next agentStream) {
 func (a *FakeAgent) Close() {
 	ch := a.channel()
 	if ch.cancel != nil {
-		ch.cancel()
-		a.sendMu.Lock()
-		_ = ch.stream.CloseRequest()
-		a.sendMu.Unlock()
-		_ = ch.stream.CloseResponse()
-		select {
-		case <-ch.closed:
-		case <-time.After(5 * time.Second):
-			a.T.Errorf("the fake agent channel did not close")
-		}
+		closeStreamOrdered(a.T, "the fake agent channel", ch.cancel, func() {
+			a.sendMu.Lock()
+			_ = ch.stream.CloseRequest()
+			a.sendMu.Unlock()
+		}, ch.closed, func() { _ = ch.stream.CloseResponse() })
+	}
+}
+
+// closeStreamOrdered ends a client stream of a fake. Connect requires that
+// operations on the response side of a stream do not run concurrently, and
+// the reader goroutine is still inside Receive until the cancellation reaches
+// it. So it cancels, closes the request side, waits (bounded) until the
+// reader ended, and only then calls closeResponse. When the reader does not
+// end in time, it reports the failure and skips closeResponse, so no
+// response operation runs concurrently with the reader.
+func closeStreamOrdered(t testing.TB, what string, cancel context.CancelFunc, closeRequest func(), readerDone <-chan struct{}, closeResponse func()) {
+	cancel()
+	closeRequest()
+	select {
+	case <-readerDone:
+		closeResponse()
+	case <-time.After(5 * time.Second):
+		t.Errorf("%s did not close", what)
 	}
 }
 
@@ -791,14 +832,21 @@ func (a *FakeAgent) Received() []*ownsandv1.AgentEnvelope {
 // returns it.
 func (a *FakeAgent) WaitFor(what string, match func(*ownsandv1.AgentEnvelope) bool) *ownsandv1.AgentEnvelope {
 	a.T.Helper()
-	return a.waitFrom(0, what, match, nil)
+	return a.waitFrom(a.T, 0, what, match, nil)
 }
 
-func (a *FakeAgent) waitFrom(from int, what string, match func(*ownsandv1.AgentEnvelope) bool, abort <-chan struct{}) *ownsandv1.AgentEnvelope {
-	a.T.Helper()
+// WaitForT is WaitFor that reports a missing envelope on t, which a subtest
+// passes as its own handle so that the failure does not abort the parent.
+func (a *FakeAgent) WaitForT(t testing.TB, what string, match func(*ownsandv1.AgentEnvelope) bool) *ownsandv1.AgentEnvelope {
+	t.Helper()
+	return a.waitFrom(t, 0, what, match, nil)
+}
+
+func (a *FakeAgent) waitFrom(t testing.TB, from int, what string, match func(*ownsandv1.AgentEnvelope) bool, abort <-chan struct{}) *ownsandv1.AgentEnvelope {
+	t.Helper()
 	env, err := a.waitForEnvelope(from, what, match, abort)
 	if err != nil {
-		a.T.Fatalf("%v", err)
+		t.Fatalf("%v", err)
 	}
 	return env
 }

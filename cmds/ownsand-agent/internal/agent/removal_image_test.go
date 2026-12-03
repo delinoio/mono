@@ -58,6 +58,11 @@ func TestRemovalWaitsForImageBuild(t *testing.T) {
 			cp.MarkRemoved(id.DeviceID)
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
+			// The notice is persisted before the exclusive enrollment lock is
+			// requested, so the notice alone does not prove that removal is
+			// waiting on the image build. Observe the contended acquisition.
+			busy := make(chan struct{})
+			ctx = store.WithEnrollmentLockBusyObserver(ctx, sync.OnceFunc(func() { close(busy) }))
 			removed := make(chan error, 1)
 			go func() { removed <- a.Run(ctx) }()
 			checkWaiting := func() {
@@ -88,6 +93,7 @@ func TestRemovalWaitsForImageBuild(t *testing.T) {
 				}
 			}
 			checkWaiting()
+			waitForEnrollmentLockBusy(t, busy, removed)
 			if interrupt {
 				cancel()
 				select {

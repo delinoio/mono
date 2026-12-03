@@ -56,7 +56,7 @@ func TestUnaryBodyReadDeadlineOnTheWiredApp(t *testing.T) {
 	t.Run("agent channel stays open", func(t *testing.T) {
 		time.Sleep(3 * deadline)
 		agent.Heartbeat(42)
-		agent.WaitFor("heartbeat ack after three deadlines", func(e *ownsandv1.AgentEnvelope) bool { return e.GetHeartbeatAck().GetSequence() == 42 })
+		agent.WaitForT(t, "heartbeat ack after three deadlines", func(e *ownsandv1.AgentEnvelope) bool { return e.GetHeartbeatAck().GetSequence() == 42 })
 		select {
 		case <-agent.Closed():
 			t.Fatalf("the agent channel ended: %v", agent.CloseErr())
@@ -64,8 +64,8 @@ func TestUnaryBodyReadDeadlineOnTheWiredApp(t *testing.T) {
 		}
 	})
 	t.Run("relay RPCs keep their own deadline", func(t *testing.T) {
-		r := agent.ConnectRelay(serveRelay)
-		r.WaitFrame("supported frame kinds", func(f *ownsandv1.DataFrame) bool { return f.GetSupportedFrameKinds() != nil })
+		r := agent.ConnectRelayT(t, serveRelay)
+		r.WaitFrameT(t, "supported frame kinds", func(f *ownsandv1.DataFrame) bool { return f.GetSupportedFrameKinds() != nil })
 		stop := keepAlive(r)
 		defer stop()
 		// The upload takes twice the unary deadline and stays within the relay
