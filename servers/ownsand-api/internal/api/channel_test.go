@@ -1041,9 +1041,35 @@ func TestHoldWithdrawsQueuedAgentUpdate(t *testing.T) { //nolint:paralleltest //
 
 		setPolicy(t, org, hold)
 		agent.Eventually("a second withdrawal", func() bool { _, w := count(agent); return w == 2 })
-		if !strings.Contains(env.Logs.String(), `"command":"withdraw_agent_update"`) {
-			t.Fatalf("the withdrawal is not in the command logs")
+		// The send log must hold exactly one record for the second
+		// withdrawal's own command ID. The first withdrawal's record or a
+		// command result record must not satisfy this check.
+		var secondID string
+		for _, c := range agent.Commands() {
+			if c.GetWithdrawAgentUpdate() != nil {
+				secondID = c.GetCommandId()
+			}
 		}
+		if secondID == "" {
+			t.Fatalf("the second withdrawal has no command ID")
+		}
+		agent.Eventually("the second withdrawal in the command send logs", func() bool {
+			sent := 0
+			for _, line := range strings.Split(env.Logs.String(), "\n") {
+				var rec struct {
+					Msg       string `json:"msg"`
+					CommandID string `json:"command_id"`
+					Command   string `json:"command"`
+				}
+				if json.Unmarshal([]byte(line), &rec) != nil {
+					continue
+				}
+				if rec.Msg == "agent_command_sent" && rec.CommandID == secondID && rec.Command == "withdraw_agent_update" {
+					sent++
+				}
+			}
+			return sent == 1
+		})
 	})
 
 	t.Run("each entry into hold sends one withdrawal without a target in between", func(t *testing.T) {
