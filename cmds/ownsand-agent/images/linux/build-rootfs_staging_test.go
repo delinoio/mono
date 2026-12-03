@@ -4,12 +4,16 @@ package linux
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 const stubApplets = "STUB_APPLETS=sh\nls\nbusybox\ninit"
@@ -313,5 +317,122 @@ printf 'keep this file\n' > "$STUB_OUTPUT/sentinel"
 		t.Fatalf("sentinel = %q (read error: %v)", data, err)
 	}
 	b.requireOutputDirEntries("rootfs.ext4")
+	b.requireNoScratch()
+}
+
+// stubSlowMkfs stays alive until it gets TERM. It then lingers briefly, records
+// whether the staged image still exists and its PID's last words, and exits.
+// A script that cleans up without reaping it sees "gone" in the record.
+const stubSlowMkfs = `#!/usr/bin/env bash
+set -u
+staged="${!#}"
+trap 'sleep 0.3; if [ -f "$staged" ]; then echo present > "$STUB_RECORD"; else echo gone > "$STUB_RECORD"; fi; exit 0' TERM
+printf '%s' "$$" > "$STUB_PID"
+: > "$STUB_READY"
+while :; do sleep 0.05; done
+`
+
+func TestTerminationDuringFormattingReapsTheFormatterBeforeCleanup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix signals")
+	}
+	b := newRootfsBuild(t)
+	const earlier = "an earlier image"
+	if err := os.WriteFile(b.out, []byte(earlier), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(b.dir, "bin", "mkfs.ext4"), []byte(stubSlowMkfs), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ready := filepath.Join(b.dir, "ready")
+	record := filepath.Join(b.dir, "record")
+	pidFile := filepath.Join(b.dir, "mkfs.pid")
+
+	cmd := exec.Command("bash", b.script, b.out, "8")
+	cmd.Env = append(append(os.Environ(), b.env...), stubApplets,
+		"STUB_READY="+ready, "STUB_RECORD="+record, "STUB_PID="+pidFile)
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	cmd.Stderr = &output
+	// A formatter that outlives the script keeps the output pipe open.
+	cmd.WaitDelay = 5 * time.Second
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	var waitErr error // read only after done closes
+	go func() {
+		waitErr = cmd.Wait()
+		close(done)
+	}()
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		<-done
+		// Stop a formatter that a failing script left running.
+		if text, err := os.ReadFile(pidFile); err == nil {
+			if pid, err := strconv.Atoi(string(text)); err == nil {
+				if proc, err := os.FindProcess(pid); err == nil {
+					_ = proc.Kill()
+				}
+			}
+		}
+	})
+
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the formatter never started\n%s", output.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// Signal only the script, as a supervisor that knows only its PID does.
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the script did not exit after TERM")
+	}
+	var exit *exec.ExitError
+	if !errors.As(waitErr, &exit) || exit.ExitCode() != 143 {
+		t.Fatalf("script exit = %v, want status 143\n%s", waitErr, output.String())
+	}
+	got, readErr := os.ReadFile(record)
+	if readErr != nil {
+		t.Fatalf("the formatter was not reaped before the script exited: %v\n%s", readErr, output.String())
+	}
+	if strings.TrimSpace(string(got)) != "present" {
+		t.Fatalf("formatter saw its staged image %q when it finished, want present: cleanup ran before the formatter stopped", got)
+	}
+	pidText, pidErr := os.ReadFile(pidFile)
+	if pidErr != nil {
+		t.Fatal(pidErr)
+	}
+	pid, convErr := strconv.Atoi(string(pidText))
+	if convErr != nil {
+		t.Fatal(convErr)
+	}
+	if proc, findErr := os.FindProcess(pid); findErr == nil && proc.Signal(syscall.Signal(0)) == nil {
+		t.Fatalf("formatter %d is still running", pid)
+	}
+	data, readErr := os.ReadFile(b.out)
+	if readErr != nil || string(data) != earlier {
+		t.Fatalf("the earlier image = %q (%v), want it unchanged", data, readErr)
+	}
+	entries, dirErr := os.ReadDir(b.dir)
+	if dirErr != nil {
+		t.Fatal(dirErr)
+	}
+	for _, e := range entries {
+		switch e.Name() {
+		case "bin", "guest", "tmp", "rootfs.ext4", "ready", "record", "mkfs.pid":
+		default:
+			t.Fatalf("the interrupted build left %q behind", e.Name())
+		}
+	}
 	b.requireNoScratch()
 }
