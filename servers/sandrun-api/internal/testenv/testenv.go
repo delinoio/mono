@@ -177,6 +177,29 @@ func WithPoolCapacityAtLeast(t testing.TB, capacity int32) Option {
 	}
 }
 
+// WithCommitFault routes the application pool's connections through fault,
+// which can lose the reply of a COMMIT. The application gets its own pool on
+// the same database; Env.DB keeps the unmodified pool for reads.
+func WithCommitFault(t testing.TB, fault *dbtest.CommitFault) Option {
+	t.Helper()
+	return func(o *app.Options) {
+		t.Helper()
+		cfg := o.DB.Pool.Config()
+		fault.Install(cfg)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		pool, err := pgxpool.NewWithConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		if err := pool.Ping(ctx); err != nil {
+			t.Fatal(err)
+		}
+		o.DB = &db.DB{Pool: pool}
+	}
+}
+
 // GenerousLimits returns limits that tests do not hit unless they test them.
 func GenerousLimits(now func() time.Time) api.Limits {
 	return api.Limits{
