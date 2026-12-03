@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/url"
 	"reflect"
 	"slices"
 	"strconv"
@@ -737,15 +738,15 @@ func testLegacyWriterMigrationBackfill(t *testing.T, timezoneKey string) {
 	t.Helper()
 	const requestTimeZone = "Pacific/Kiritimati"
 	ctx := t.Context()
-	databaseURL := dbtest.NewURLAtVersion(t, billingStatusMigration-1)
-	if timezoneKey != "" {
-		databaseURL += "&" + timezoneKey + "=" + requestTimeZone
-	}
+	databaseURL := withSingleTimeZone(t, dbtest.NewURLAtVersion(t, billingStatusMigration-1), timezoneKey, requestTimeZone)
 	d, err := db.Open(ctx, databaseURL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(d.Close)
+	if timezoneKey != "" {
+		requireSessionTimeZone(t, ctx, d, requestTimeZone)
+	}
 	old, linked, legacyOld, legacyNew := "018f0000-0000-7000-8000-0000000000c1", "018f0000-0000-7000-8000-0000000000c2",
 		"018f0000-0000-7000-8000-0000000000c3", "018f0000-0000-7000-8000-0000000000c4"
 	for _, org := range []string{old, linked} {
@@ -809,13 +810,44 @@ func testLegacyWriterMigrationBackfill(t *testing.T, timezoneKey string) {
 	}
 	if timezoneKey != "" {
 		d.Pool.Reset()
-		var got string
-		if err := d.Pool.QueryRow(ctx, "SHOW TimeZone").Scan(&got); err != nil {
-			t.Fatal(err)
+		requireSessionTimeZone(t, ctx, d, requestTimeZone)
+	}
+}
+
+// withSingleTimeZone returns databaseURL with every time zone parameter
+// removed, whatever its spelling, and with exactly one parameter named
+// timezoneKey set to zone. An empty timezoneKey adds none. Without the
+// removal, a base URL that already sets the other spelling makes pgx send
+// both startup parameters in map-iteration order, and the session zone is
+// not deterministic.
+func withSingleTimeZone(t *testing.T, databaseURL, timezoneKey, zone string) string {
+	t.Helper()
+	parsed, err := url.Parse(databaseURL)
+	if err != nil {
+		t.Fatalf("parse test database URL: %v", err)
+	}
+	query := parsed.Query()
+	for key := range query {
+		if strings.EqualFold(key, "timezone") {
+			delete(query, key)
 		}
-		if got != requestTimeZone {
-			t.Errorf("request session time zone = %q, want %q", got, requestTimeZone)
-		}
+	}
+	if timezoneKey != "" {
+		query.Set(timezoneKey, zone)
+	}
+	parsed.RawQuery = query.Encode()
+	return parsed.String()
+}
+
+// requireSessionTimeZone fails the test unless a session of d runs in want.
+func requireSessionTimeZone(t *testing.T, ctx context.Context, d *db.DB, want string) {
+	t.Helper()
+	var got string
+	if err := d.Pool.QueryRow(ctx, "SHOW TimeZone").Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Errorf("request session time zone = %q, want %q", got, want)
 	}
 }
 
