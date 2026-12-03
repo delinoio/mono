@@ -552,7 +552,12 @@ func TestTransferReadReconnectKeepsIdleBudget(t *testing.T) {
 
 func TestReadGuestFileClosesStreamAtLimit(t *testing.T) {
 	var calls atomic.Int32
-	closed := make(chan struct{})
+	// The handler reports the caller context state at the moment it observes
+	// cancellation, so only a stream closed by the SDK while the caller context
+	// is still live satisfies the test; a caller deadline cancellation cannot.
+	type closure struct{ callerErr error }
+	closed := make(chan closure, 1)
+	var callerCtx atomic.Pointer[context.Context]
 	c := transferTestClient(t, "", transferHandlers{read: func(ctx context.Context, _ *connect.Request[sandrunv1.ReadDevSessionFileRequest], stream *connect.ServerStream[sandrunv1.ReadDevSessionFileResponse]) error {
 		if calls.Add(1) != 1 {
 			return connect.NewError(connect.CodeInternal, errors.New("retried an oversized read"))
@@ -564,21 +569,33 @@ func TestReadGuestFileClosesStreamAtLimit(t *testing.T) {
 			return err
 		}
 		<-ctx.Done()
-		close(closed)
+		var callerErr error
+		if cc := callerCtx.Load(); cc != nil {
+			callerErr = (*cc).Err()
+		}
+		closed <- closure{callerErr: callerErr}
 		return ctx.Err()
 	}})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
+	callerCtx.Store(&ctx)
 	var out bytes.Buffer
 	n, err := c.readGuestFile(ctx, &sandrunv1.DevSession{}, "/test", 9, &out, nil)
 	var limitErr *readLimitError
 	if !errors.As(err, &limitErr) || limitErr.observed != 10 || n != 5 || out.String() != "first" || calls.Load() != 1 {
 		t.Fatalf("read %q (%d bytes) in %d requests: %v", out.String(), n, calls.Load(), err)
 	}
+	// The observation deadline is independent of, and shorter than, the RPC
+	// caller deadline above.
+	observe := time.NewTimer(2 * time.Second)
+	defer observe.Stop()
 	select {
-	case <-closed:
-	case <-ctx.Done():
-		t.Fatal("the read stream remained open after exceeding the limit")
+	case got := <-closed:
+		if got.callerErr != nil {
+			t.Fatalf("the handler saw cancellation only after the caller context ended (%v); the SDK did not close the stream", got.callerErr)
+		}
+	case <-observe.C:
+		t.Fatal("the SDK did not close the read stream within the observation deadline after exceeding the limit")
 	}
 }
 
