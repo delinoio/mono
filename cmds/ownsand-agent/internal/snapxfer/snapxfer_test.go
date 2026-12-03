@@ -1051,3 +1051,71 @@ func TestPutSendsAnExactLengthReplayableBody(t *testing.T) {
 		t.Fatalf("storage received %d requests, want 3", got)
 	}
 }
+
+// TestExportAndImportReturnTheContextErrorBeforeCreatingTheTempArchive checks
+// that an already ended context returns its own error, unwrapped, before
+// either method touches the temporary directory, even when it is unavailable.
+func TestExportAndImportReturnTheContextErrorBeforeCreatingTheTempArchive(t *testing.T) {
+	t.Parallel()
+	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	canceled, cancelCanceled := context.WithCancel(context.Background())
+	cancelCanceled()
+	parts := []*ownsandv1.SnapshotPart{{PartNumber: 1, SizeBytes: 1, Sha256: make([]byte, sha256.Size)}}
+	cases := []struct {
+		name string
+		ctx  context.Context
+		want error
+	}{
+		{"canceled", canceled, context.Canceled},
+		{"expired", expired, context.DeadlineExceeded},
+	}
+	for _, tc := range cases {
+		for _, unavailable := range []bool{true, false} {
+			name := tc.name + "/writable"
+			if unavailable {
+				name = tc.name + "/unavailable"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				tempDir := t.TempDir()
+				if unavailable {
+					tempDir = filepath.Join(tempDir, "missing")
+				}
+				urls := &countingURLs{}
+				tr := &Transfer{HTTP: &http.Client{}, URLs: urls, Logger: quietLogger(), TempDir: tempDir}
+				p, size, err := tr.Export(tc.ctx, "snap", t.TempDir(), 1<<20)
+				if err != tc.want || p != nil || size != 0 {
+					t.Fatalf("Export = %v, %d, %v, want nil, 0, %v", p, size, err, tc.want)
+				}
+				content := filepath.Join(t.TempDir(), "content")
+				if err := tr.Import(tc.ctx, "snap", parts, content); err != tc.want {
+					t.Fatalf("Import err = %v, want %v", err, tc.want)
+				}
+				if urls.calls != 0 {
+					t.Fatalf("URL requests = %d, want 0", urls.calls)
+				}
+				if _, err := os.Stat(content); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("content dir stat err = %v, want not exist", err)
+				}
+				if !unavailable {
+					if names := listDir(t, tempDir); len(names) != 0 {
+						t.Fatalf("temp dir = %v, want empty", names)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestImportReturnsTheFilesystemErrorWhenTheTempDirIsUnavailable keeps the
+// active-context case: valid parts and a missing temporary directory fail
+// with the filesystem error.
+func TestImportReturnsTheFilesystemErrorWhenTheTempDirIsUnavailable(t *testing.T) {
+	t.Parallel()
+	parts := []*ownsandv1.SnapshotPart{{PartNumber: 1, SizeBytes: 1, Sha256: make([]byte, sha256.Size)}}
+	tr := &Transfer{HTTP: &http.Client{}, URLs: &countingURLs{}, Logger: quietLogger(), TempDir: filepath.Join(t.TempDir(), "missing")}
+	if err := tr.Import(context.Background(), "snap", parts, filepath.Join(t.TempDir(), "content")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("err = %v, want os.ErrNotExist", err)
+	}
+}
