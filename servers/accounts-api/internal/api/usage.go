@@ -146,6 +146,31 @@ func validateReport(r *accountsv1.UsageReport, now time.Time) (billing.UsageRepo
 	}, nil
 }
 
+// rejectedReport returns the `failed_precondition` error of a report whose
+// deduction would take the balance below the minimum, with a
+// UsageReportRejection detail that names the report index.
+func (h *UsageHandler) rejectedReport(ctx context.Context, index int, r billing.UsageReport, cause error) *connect.Error {
+	h.logger.LogAttrs(ctx, slog.LevelWarn, "billing_usage_report_rejected",
+		slog.Int("report_index", index),
+		slog.String("service", r.Service),
+		slog.String("organization_id", r.OrganizationID),
+		slog.String("meter", r.Meter),
+		slog.Time("window_start", r.WindowStart),
+		slog.Int64("quantity", r.Quantity),
+		slog.Int64("amount_usd_micros", r.Amount),
+		slog.String("reason", accountsv1.UsageReportRejectionReason_USAGE_REPORT_REJECTION_REASON_BALANCE_BELOW_MINIMUM.String()),
+		slog.Any("error", cause))
+	err := connect.NewError(connect.CodeFailedPrecondition,
+		fmt.Errorf("reports[%d]: the balance of the billing account would fall below the minimum balance", index))
+	if detail, derr := connect.NewErrorDetail(&accountsv1.UsageReportRejection{
+		Reason:      accountsv1.UsageReportRejectionReason_USAGE_REPORT_REJECTION_REASON_BALANCE_BELOW_MINIMUM,
+		ReportIndex: int32(index),
+	}); derr == nil {
+		err.AddDetail(detail)
+	}
+	return err
+}
+
 // ReportUsage validates every report before it applies any, then applies
 // them in request order, each in its own transaction, so a retry of a
 // request that failed half-way is safe.
@@ -174,6 +199,9 @@ func (h *UsageHandler) ReportUsage(ctx context.Context, req *connect.Request[acc
 	named := map[string][]string{}
 	for i, r := range reports {
 		res, err := h.billing.ReportUsage(ctx, r)
+		if errors.Is(err, billing.ErrBalanceBelowMinimum) {
+			return nil, h.rejectedReport(ctx, i, r, err)
+		}
 		if err != nil {
 			return nil, h.internal(ctx, "report_usage", err)
 		}
