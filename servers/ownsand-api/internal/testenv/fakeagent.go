@@ -60,8 +60,12 @@ type FakeAgent struct {
 	// sendMu serializes writes to the stream. Lock order: sendMu, then chanMu.
 	sendMu sync.Mutex
 
-	mu        sync.Mutex
-	counter   uint64
+	mu sync.Mutex
+	// counter is the sandbox revision counter that setSandbox increments.
+	counter uint64
+	// reportSeq is the report sequence of this agent process. Every state
+	// report increments it, independent of counter, as the protocol requires.
+	reportSeq uint64
 	sandboxes map[string]*ownsandv1.SandboxStateEntry
 	snapshots map[string]*ownsandv1.SnapshotStateEntry
 	received  []*ownsandv1.AgentEnvelope
@@ -433,7 +437,8 @@ func (a *FakeAgent) HasSnapshot(id string) bool {
 // that the report carries, which the server's acknowledgement repeats.
 func (a *FakeAgent) SendStateReport() uint64 {
 	a.mu.Lock()
-	seq := a.counter
+	a.reportSeq++
+	seq := a.reportSeq
 	report := &ownsandv1.StateReport{ReportSequence: seq, StateEpoch: a.Device.Epoch}
 	for _, e := range a.sandboxes {
 		report.Sandboxes = append(report.Sandboxes, proto.Clone(e).(*ownsandv1.SandboxStateEntry))
