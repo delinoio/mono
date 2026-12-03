@@ -133,8 +133,7 @@ func (c *Conn) sendMeasured(of outFrame, send func(*ownsandv1.DataFrame) error) 
 			}
 			if w != nil && w.acceptance > 0 && result.requestError(w.deadline) == nil {
 				c.mu.Lock()
-				w.stream.acceptance.window = w.acceptance
-				w.stream.acceptance.deadline = c.clk.Elapsed() + w.acceptance
+				w.stream.acceptance.begin(w.acceptance, c.clk.Elapsed())
 				c.mu.Unlock()
 			}
 		}
