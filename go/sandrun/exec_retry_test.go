@@ -792,3 +792,80 @@ func TestExecInitialErrorAfterKeepalive(t *testing.T) {
 		})
 	}
 }
+
+// execStatusBody serves one complete response and runs onClose when the client
+// closes it, which happens after the client has decoded the final status.
+type execStatusBody struct {
+	*bytes.Reader
+	onClose func()
+	closed  bool
+}
+
+func (b *execStatusBody) Close() error {
+	b.closed = true
+	if b.onClose != nil {
+		b.onClose()
+	}
+	return nil
+}
+
+func TestExecInitialStatusKeepsCallerCancellation(t *testing.T) {
+	const execID = "exec"
+	status := []byte(`{"error":{"code":"failed_precondition","message":"dev session is stopped"}}`)
+	for _, tc := range []struct {
+		name   string
+		cancel bool
+	}{
+		{name: "status after caller cancellation", cancel: true},
+		{name: "timely status"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			// The body holds an end-of-stream frame that carries a terminal wire
+			// status. The caller cancels when the client closes the stream, so the
+			// context has ended by the time the exec loop examines the decoded
+			// status, and no event arrived before.
+			header := append([]byte{2}, binary.BigEndian.AppendUint32(nil, uint32(len(status)))...)
+			body := &execStatusBody{Reader: bytes.NewReader(append(header, status...))}
+			if tc.cancel {
+				body.onClose = cancel
+			}
+			requests := 0
+			c, err := New(Options{
+				BaseURL: "http://127.0.0.1:18400",
+				APIKey:  "test-token",
+				HTTPClient: &http.Client{Transport: connectTestTransport(func(req *http.Request) (*http.Response, error) {
+					requests++
+					_ = req.Body.Close()
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+						Body:       body,
+					}, nil
+				})},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := c.Exec(ctx, ExecParams{ExecID: execID, Command: []string{"true"}})
+			if res != nil {
+				t.Fatalf("result = %+v, want nil", res)
+			}
+			if requests != 1 || !body.closed {
+				t.Errorf("RPCs = %d, body closed = %t, want 1, true", requests, body.closed)
+			}
+			if !tc.cancel {
+				var se *ExecStreamError
+				if errors.As(err, &se) || connect.CodeOf(err) != connect.CodeFailedPrecondition {
+					t.Fatalf("error = %#v, want the bare failed_precondition status", err)
+				}
+				return
+			}
+			se := requireExecRetryError(t, err, execID, 0, 0, false)
+			if !errors.Is(se, context.Canceled) {
+				t.Fatalf("error = %v, want wrapped context.Canceled", err)
+			}
+		})
+	}
+}
