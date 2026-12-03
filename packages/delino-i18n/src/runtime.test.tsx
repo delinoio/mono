@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { createI18n } from "./react.tsx";
@@ -429,6 +429,118 @@ describe("createI18n", () => {
     });
     expect(worker).toEqual(["fr"]);
     expect(api!.lang).toBe("fr");
+    await act(async () => root.unmount());
+  });
+
+  function setupDeferred() {
+    const persisted: string[] = [];
+    let releaseKorean: (() => void) | undefined;
+    const i18n = createI18n({
+      registry,
+      source,
+      storageKey: "test.language",
+      load: async (lang) => {
+        if (lang === "ko") {
+          await new Promise<void>((resolve) => {
+            releaseKorean = resolve;
+          });
+          return korean;
+        }
+        return { greeting: "Bonjour {name}" };
+      },
+      persistEffectiveLanguage: async (lang) => {
+        persisted.push(lang);
+      },
+    });
+    return { i18n, persisted, release: () => releaseKorean?.() };
+  }
+
+  it("ignores a pending load of a provider that has unmounted", async () => {
+    const { i18n, persisted, release } = setupDeferred();
+    let apiA: ReturnType<typeof i18n.useI18n> | undefined;
+    let apiB: ReturnType<typeof i18n.useI18n> | undefined;
+    function ProbeA() {
+      apiA = i18n.useI18n();
+      return <p>{apiA.t("greeting", { name: "Ada" })}</p>;
+    }
+    function ProbeB() {
+      apiB = i18n.useI18n();
+      return <p>{apiB.t("greeting", { name: "Ada" })}</p>;
+    }
+    container = document.createElement("div");
+    document.body.append(container);
+    const rootA = createRoot(container);
+    await act(async () => {
+      rootA.render(
+        <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+          <ProbeA />
+        </i18n.I18nProvider>,
+      );
+    });
+    let pendingA: Promise<void> | undefined;
+    await act(async () => {
+      pendingA = apiA!.setLanguage("ko");
+      await Promise.resolve();
+    });
+    await act(async () => rootA.unmount());
+
+    const rootB = createRoot(container);
+    await act(async () => {
+      rootB.render(
+        <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+          <ProbeB />
+        </i18n.I18nProvider>,
+      );
+    });
+    await act(() => apiB!.setLanguage("fr"));
+    expect(persisted).toEqual(["fr"]);
+
+    await act(async () => {
+      release();
+      // The old caller's promise resolves without throwing.
+      await expect(pendingA).resolves.toBeUndefined();
+    });
+    expect(container.textContent).toBe("Bonjour Ada");
+    expect(apiB!.lang).toBe("fr");
+    expect(apiB!.pendingLanguage).toBeNull();
+    expect(document.documentElement.lang).toBe("fr");
+    expect(localStorage.getItem("test.language")).toBe("fr");
+    expect(persisted).toEqual(["fr"]);
+    await act(async () => rootB.unmount());
+  });
+
+  it("still applies a load in Strict Mode", async () => {
+    const { i18n, persisted, release } = setupDeferred();
+    let api: ReturnType<typeof i18n.useI18n> | undefined;
+    function Probe() {
+      api = i18n.useI18n();
+      return <p>{api.t("greeting", { name: "Ada" })}</p>;
+    }
+    container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <StrictMode>
+          <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+            <Probe />
+          </i18n.I18nProvider>
+        </StrictMode>,
+      );
+    });
+    let pending: Promise<void> | undefined;
+    await act(async () => {
+      pending = api!.setLanguage("ko");
+      await Promise.resolve();
+    });
+    await act(async () => {
+      release();
+      await pending;
+    });
+    expect(container.textContent).toBe("안녕하세요 Ada");
+    expect(document.documentElement.lang).toBe("ko");
+    expect(localStorage.getItem("test.language")).toBe("ko");
+    expect(persisted).toEqual(["ko"]);
     await act(async () => root.unmount());
   });
 
