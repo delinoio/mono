@@ -530,7 +530,7 @@ main() {
       # result proves that the replacement did not take over.
       if [[ -n "$sandrun_cancel" ]]; then trap - EXIT; fi
       write_route "$site" "$service" "$upstream" "$port" "$hostnames" "$proxy" "$protocol" "$deployment_id" \
-        "$network" "$snapshots" "$root/env/$service.env" live_deployment "${old[@]}" ||
+        "$network" "$snapshots" "$root/env/$service.env" live_deployment "$new" "$recheck_timeout" "${old[@]}" ||
         route_result=$?
       if [[ -n "$sandrun_cancel" && "$route_result" == 1 ]]; then trap "$sandrun_cancel" EXIT; fi
     else
@@ -1554,11 +1554,17 @@ if digest != "none":
 # Switches the route under the proxy lock. Status 0 confirms the replacement,
 # 1 permits cleanup of a rejected replacement, and 2 retains it for recovery.
 # The caller uses this function in a conditional, so check each operation.
+# Route preparation (adapt, live read and the route and network checks) can
+# take up to a minute, so one more single-attempt readiness check of the
+# replacement runs immediately before the load request. Its failure is a
+# definitive rejection: no load request is sent. `$13` is the replacement
+# container and `$14` the capped timeout in seconds of that check.
 write_route() {
   local site="$1" service="$2" upstream="$3" port="$4" hostnames="$5" proxy="$6" protocol="$7" deployment_id="$8"
   local network="$9" snapshots="${10}" manual_env="${11}"
   local -n outgoing="${12}"
-  shift 12
+  local replacement="${13}" final_timeout="${14}"
+  shift 14
   local route origins="https://${hostnames//,/, https://}"
   # `lb_try_duration` retries a failed connection for 10 seconds, so a request
   # that reaches the old container while it stops is sent to the new one.
@@ -1619,7 +1625,9 @@ write_route() {
     echo "::error::could not read the live Caddy configuration and tag for $service." >&2
   elif outgoing_dial="$(check_proxy_routes "$hostnames" "$upstream:$port" "$protocol" "$candidate" "${snapshot%$'\n'*}")" &&
     { [[ -z "$outgoing_dial" ]] ||
-      outgoing="$(check_network_inventory route "$network" "$service" "$outgoing_dial" "$snapshots" "$manual_env" "$@")"; }; then
+      outgoing="$(check_network_inventory route "$network" "$service" "$outgoing_dial" "$snapshots" "$manual_env" "$@")"; } &&
+    { wait_healthy "$replacement" "$network" "$port" "$final_timeout" once ||
+      { echo "::error::$replacement did not pass the final health check before the route load; no load request was sent for $service." >&2; false; }; }; then
     etag="${snapshot##*$'\n'}"
     # Each successful switch uses a unique alias, which changes the tag and
     # prevents a delayed load from bringing back a removed upstream.
