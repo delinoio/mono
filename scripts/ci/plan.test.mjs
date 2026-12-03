@@ -2084,7 +2084,8 @@ test("planner CLI ignores GIT_* variables set after the suite loaded", (t) => {
 });
 
 // Splits CI.yml into its jobs, keyed by job ID, in file order. A job body is
-// every following line that is empty or indented by at least four spaces.
+// every following line that is empty or indented by at least four spaces. A
+// header may carry trailing whitespace or an inline comment after the colon.
 function workflowJobs(
   workflowText = readFileSync(join(root, ".github/workflows/CI.yml"), "utf8"),
 ) {
@@ -2094,7 +2095,9 @@ function workflowJobs(
   const jobs = new Map();
   for (const match of workflow
     .slice(jobsStart)
-    .matchAll(/^ {2}([a-z][a-z0-9-]*):\n((?:(?: {4}.*)?\n)*)/gm)) {
+    .matchAll(
+      /^ {2}([a-z][a-z0-9-]*):[ \t]*(?:#.*)?\n((?:(?: {4}.*)?\n)*)/gm,
+    )) {
     jobs.set(match[1], match[2]);
   }
   return jobs;
@@ -2116,6 +2119,28 @@ test("CI workflow preserves job order and bodies with LF and CRLF", () => {
   ];
   for (const lineEnding of ["\n", "\r\n"]) {
     assert.deepEqual([...workflowJobs(workflow.join(lineEnding))], expected);
+    // Headers with trailing whitespace or an inline comment keep their body,
+    // and standalone comments inside a body stay part of it.
+    const decorated = [
+      "name: CI",
+      "jobs:",
+      "  z-job: # first job",
+      "    # standalone comment",
+      "    runs-on: ubuntu-latest",
+      "  a-job:  ",
+      "    needs: z-job",
+      "  b-job:\t#tight",
+      "    needs: a-job",
+      "",
+    ];
+    assert.deepEqual(
+      [...workflowJobs(decorated.join(lineEnding))],
+      [
+        ["z-job", "    # standalone comment\n    runs-on: ubuntu-latest\n"],
+        ["a-job", "    needs: z-job\n"],
+        ["b-job", "    needs: a-job\n"],
+      ],
+    );
     assert.throws(() => workflowJobs(`name: CI${lineEnding}`), {
       code: "ERR_ASSERTION",
       message: "CI.yml has no jobs section",
@@ -2156,14 +2181,18 @@ function ciResultTable(jobs) {
 // job. The planner's main-push selection is therefore enforced by ci-result
 // without a workflow edit.
 test("CI workflow aggregates every validation job by the planner output that selects it", () => {
-  const jobs = workflowJobs();
+  assertWorkflowAggregates(undefined, expectedJobOutputs);
+});
+
+function assertWorkflowAggregates(workflowText, outputs) {
+  const jobs = workflowJobs(workflowText);
   const changes = jobs.get("changes");
   const ciResult = jobs.get("ci-result");
   const validationJobs = [...jobs.keys()].filter(
     (id) => id !== "changes" && id !== "ci-result",
   );
   const table = ciResultTable(jobs);
-  assert.deepEqual(table, expectedJobOutputs);
+  assert.deepEqual(table, outputs);
   assert.deepEqual(Object.keys(table).sort(), [...validationJobs].sort());
   const needs = /^ {4}needs:\s*\[([a-z0-9,\s-]+)\]/m.exec(ciResult);
   assert.ok(needs, "ci-result has no needs list");
@@ -2201,6 +2230,47 @@ test("CI workflow aggregates every validation job by the planner output that sel
       ),
       id,
     );
+  }
+}
+
+// Appends a validation job that the planner selects through the `go` output.
+// `header` is the text after the job ID colon. When `wired`, the job also
+// joins the ci-result needs list and job_outputs table.
+function withInjectedJob(header, wired) {
+  let text = readFileSync(join(root, ".github/workflows/CI.yml"), "utf8");
+  if (wired) {
+    const needsEnd = "        workflows,\n      ]";
+    const tableEnd = '            "workflows": "workflows"\n';
+    assert.ok(text.includes(needsEnd) && text.includes(tableEnd));
+    text = text
+      .replace(needsEnd, "        workflows,\n        extra-job,\n      ]")
+      .replace(
+        tableEnd,
+        '            "workflows": "workflows",\n            "extra-job": "go"\n',
+      );
+  }
+  return `${text.trimEnd()}\n  extra-job:${header}\n    needs: changes\n    if: needs.changes.outputs.go == 'true'\n    timeout-minutes: 5\n`;
+}
+
+test("CI aggregate assertions reject an unwired job with any header form", () => {
+  for (const header of ["", " # unwired", "  "]) {
+    assert.throws(
+      () =>
+        assertWorkflowAggregates(withInjectedJob(header, false), {
+          ...expectedJobOutputs,
+        }),
+      { code: "ERR_ASSERTION" },
+      JSON.stringify(header),
+    );
+  }
+});
+
+test("CI aggregate assertions accept a wired job with any header form", () => {
+  for (const header of ["", " # wired", "  "]) {
+    assertWorkflowAggregates(withInjectedJob(header, true), {
+      ...expectedJobOutputs,
+      "extra-job": "go",
+    });
   }
 });
 
