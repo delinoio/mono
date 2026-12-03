@@ -140,6 +140,31 @@ func (s *Service) sendAgentCommand(ctx context.Context, conn *hub.Conn, info com
 	return cmd.CommandId, nil
 }
 
+// cleanUpSentKey marks a channel whose removed device already got the
+// clean-up command.
+type cleanUpSentKey struct{}
+
+// cleanUpRemovedDevice sends the clean-up command to a channel of a removed
+// device and then closes the channel: the nil envelope makes the writer close
+// it after the command. The removal event worker, a heartbeat and a state
+// report all call it, whichever observes the removal first, so the agent
+// starts its local clean-up without a reconnect. The command goes out at most
+// once per channel; a later caller returns without acting because the first
+// caller closes the channel.
+func (s *Service) cleanUpRemovedDevice(ctx context.Context, conn *hub.Conn) {
+	if !conn.ClaimValue(cleanUpSentKey{}) {
+		return
+	}
+	if _, err := s.sendCommand(ctx, conn, commandInfo{kind: cmdCleanUp, orgID: conn.OrganizationID},
+		&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_CleanUp{CleanUp: &ownsandv1.CleanUpCommand{}}}); err != nil {
+		conn.Close(errDeviceRemoved)
+		return
+	}
+	if err := conn.Send(ctx, nil); err != nil {
+		conn.Close(errDeviceRemoved)
+	}
+}
+
 // sendDelete sends a delete command for a sandbox when the device has a
 // live channel.
 func (s *Service) sendDelete(ctx context.Context, conn *hub.Conn, orgID string, d pendingDelete) {
@@ -630,7 +655,7 @@ func (s *Service) handleHeartbeat(ctx context.Context, conn *hub.Conn, hb *ownsa
 		WHERE device_id = $1 RETURNING state`,
 		conn.DeviceID, now, updateState, updateTarget).Scan(&state)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && ownsandv1.DeviceState(state) == ownsandv1.DeviceState_DEVICE_STATE_REMOVED) {
-		conn.Close(errDeviceRemoved)
+		s.cleanUpRemovedDevice(ctx, conn)
 		return nil
 	}
 	if err != nil {
@@ -709,12 +734,13 @@ func (s *Service) handleStateReport(ctx context.Context, conn *hub.Conn, r *owns
 	}
 	if res.removed {
 		// The device was removed before the report took the device lock, so
-		// nothing was applied. Like a heartbeat of a removed device, close the
-		// channel without an acknowledgement; the agent gets the removal
-		// notice at its next Authenticate.
+		// nothing was applied. Like a heartbeat of a removed device, send the
+		// clean-up command, close the channel and send no acknowledgement. An
+		// agent that is offline gets the removal notice at its next
+		// Authenticate.
 		s.Logger.InfoContext(ctx, "agent_state_report_device_removed", slog.String("device_id", conn.DeviceID),
 			slog.Int("sandboxes", len(r.GetSandboxes())), slog.Bool("removed", true))
-		conn.Close(errDeviceRemoved)
+		s.cleanUpRemovedDevice(ctx, conn)
 		return nil
 	}
 	if initial {
