@@ -1906,8 +1906,14 @@ describe("chat view", () => {
       return null;
     });
     await screen.getByRole("button", "Send", { exact: true }).tap();
+    // The draft clears only after the retry succeeds, so wait for that signal
+    // before asserting; starting the mutation alone already hides the failure.
+    await expect(composer).toHaveValue("");
     await expect(failure).toHaveCount(0);
     await expect(transcript.getByText(prompt, { exact: true })).toHaveCount(1);
+    await expect(
+      transcript.getByText(`I read your message: ${prompt}`, { exact: true }),
+    ).toHaveCount(1);
     await app.screenshot("paused-send-after-retry");
   });
 
