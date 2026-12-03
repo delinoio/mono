@@ -343,13 +343,21 @@ func TestCreateSandboxLostReservationCommitReplyFallsBackToReport(t *testing.T) 
 				org.ID, req.GetIdempotencyKey()); err != nil {
 				t.Fatal(err)
 			}
-			fault.release()
-			waitForCreateKeyLock(t, env)
-
-			assertNoCreateCommands(t, agent)
+			// With a replacement, make it the current channel before the recovery
+			// budget starts at fault.release(). Otherwise a loaded host can spend
+			// the whole budget first, and the expiry then closes the still-current
+			// original channel.
 			replacement := env.NewFakeAgent(dev)
 			if replace {
 				replacement.Connect()
+			}
+			fault.release()
+			waitForCreateKeyLock(t, env)
+
+			if replace {
+				assertNoCreateCommands(t, replacement)
+			} else {
+				assertNoCreateCommands(t, agent)
 			}
 			wantCreateError(t, done, connect.CodeInternal)
 			waitConnClosed(t, original)
