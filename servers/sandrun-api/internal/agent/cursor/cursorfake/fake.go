@@ -97,6 +97,8 @@ type Fake struct {
 	auth          []string
 	// failClaimCalls makes release and fail answer 503.
 	failClaimCalls bool
+	// failClaimOnce holds request IDs whose next claim answers 503.
+	failClaimOnce map[string]bool
 }
 
 // New starts a fake for a pool with one service account key.
@@ -193,6 +195,11 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		defer f.mu.Unlock()
 		if f.isClosing() {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "server closing"})
+			return
+		}
+		if f.failClaimOnce[body.ID] {
+			delete(f.failClaimOnce, body.ID)
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
 			return
 		}
 		if _, ok := f.claims[body.ID]; ok {
@@ -432,6 +439,16 @@ func (f *Fake) HoldClaim(id string, resume <-chan struct{}) <-chan struct{} {
 	canceled := make(chan struct{})
 	f.blockedClaim = &blockedClaim{id: id, resume: resume, canceled: canceled}
 	return canceled
+}
+
+// FailClaimOnce makes the next claim of id answer 503, a transient error.
+func (f *Fake) FailClaimOnce(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failClaimOnce == nil {
+		f.failClaimOnce = make(map[string]bool)
+	}
+	f.failClaimOnce[id] = true
 }
 
 // Announce sends a `created` event for a request again (a duplicate).
