@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -2385,9 +2386,14 @@ func TestDeadlineStatusEndsExecAndReadAtOnceOnP2P(t *testing.T) {
 
 // TestDeadlineStatusNearCallerDeadlineIsTheCallerDeadline checks the race
 // rule: a deadline_exceeded status that arrives within the skew of the
-// caller's own deadline is the caller's deadline, so the caller's context
-// error is authoritative. The skew is far larger than the caller's timeout,
-// so the order does not depend on the speed of the machine.
+// caller's own deadline, while the caller's context still reports no error,
+// is the caller's deadline, so the caller's context error is authoritative.
+// The test keeps the caller's context live until the SDK waits for it in the
+// classifier, so a status that arrived after the caller's context ended (the
+// SDK then returns the context error before it looks at the status) fails the
+// test as well: the wait is never reached. It then ends the context and
+// checks the error. The skew is far larger than the caller's deadline
+// distance, so the order does not depend on the speed of the machine.
 func TestDeadlineStatusNearCallerDeadlineIsTheCallerDeadline(t *testing.T) {
 	t.Parallel()
 	for name, tt := range deadlineOperations(t) {
@@ -2395,8 +2401,10 @@ func TestDeadlineStatusNearCallerDeadlineIsTheCallerDeadline(t *testing.T) {
 			cp := newFakeCP(t)
 			cp.agent.run = lineRun(3, 0)
 			cp.agent.setFile("/f", []byte("data"))
+			var statusSent atomic.Bool
 			cp.relayScript = func(method string, _ int) relayAction {
 				if method == tt.method {
+					statusSent.Store(true)
 					return relayAction{err: deadlineStatus()}
 				}
 				return relayAction{}
@@ -2404,9 +2412,42 @@ func TestDeadlineStatusNearCallerDeadlineIsTheCallerDeadline(t *testing.T) {
 			c := cp.client(t, TransportRelay)
 			c.timing.callerDeadlineSkew = 30 * time.Second
 			s := cp.handle(t, c)
-			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-			defer cancel()
-			err := tt.run(ctx, s)
+
+			// The deadline is within the skew, and nothing ends the context
+			// until the test expires it.
+			ctx := &setupDeadlineContext{
+				manualDeadlineCtx: newManualDeadlineCtx(t.Context()),
+				deadline:          time.Now().Add(20 * time.Second),
+				waiting:           make(chan struct{}),
+			}
+			defer ctx.cancel()
+			ctx.armed.Store(true)
+			result := make(chan error, 1)
+			go func() { result <- tt.run(ctx, s) }()
+
+			watchdog := time.NewTimer(10 * time.Second)
+			defer watchdog.Stop()
+			select {
+			case <-ctx.waiting:
+			case err := <-result:
+				t.Fatalf("the operation returned before it waited for the caller's deadline: %v", err)
+			case <-watchdog.C:
+				t.Fatal("the SDK did not wait for the caller's deadline: the status did not arrive while the caller's context was live")
+			}
+			if err := ctx.Err(); err != nil {
+				t.Fatalf("the caller's context ended before the wait was observed: %v", err)
+			}
+			if !statusSent.Load() {
+				t.Fatal("the SDK waited for the caller's deadline before the server status")
+			}
+			ctx.expire()
+
+			var err error
+			select {
+			case err = <-result:
+			case <-time.After(20 * time.Second):
+				t.Fatal("the operation did not return after the caller's context ended")
+			}
 			if !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("want the caller's deadline error, got %v", err)
 			}
