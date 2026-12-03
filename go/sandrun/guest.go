@@ -769,11 +769,21 @@ func guestSep(os sandrunv1.GuestOs) string {
 // guestIsAbs reports whether p is an absolute path of os.
 func guestIsAbs(os sandrunv1.GuestOs, p string) bool {
 	if os == sandrunv1.GuestOs_GUEST_OS_WINDOWS {
-		driveRooted := len(p) >= 3 && isASCIILetter(p[0]) && p[1] == ':' && isWindowsPathSeparator(p[2])
 		unc := len(p) >= 2 && isWindowsPathSeparator(p[0]) && isWindowsPathSeparator(p[1])
-		return driveRooted || unc
+		// The root local device prefix `\??\` is absolute only when a rooted
+		// drive follows (`\??\C:\x`). A bare `\??\x` stays relative.
+		if rest, ok := strings.CutPrefix(p, `\??\`); ok {
+			return isWindowsDriveRooted(rest)
+		}
+		return isWindowsDriveRooted(p) || unc
 	}
 	return strings.HasPrefix(p, "/")
+}
+
+// isWindowsDriveRooted reports whether p starts with a drive letter, a colon
+// and a path separator.
+func isWindowsDriveRooted(p string) bool {
+	return len(p) >= 3 && isASCIILetter(p[0]) && p[1] == ':' && isWindowsPathSeparator(p[2])
 }
 
 func isWindowsPathSeparator(b byte) bool { return b == '\\' || b == '/' }
