@@ -1348,6 +1348,35 @@ func TestOrgUseWritesPrivateSettingsWithoutLeftovers(t *testing.T) {
 	}
 }
 
+// An empty organization ID is a usage error in both credential modes. It must
+// not reach the lookup or rewrite config.json; a nonempty ID still saves.
+func TestOrgUseRejectsEmptyID(t *testing.T) {
+	for _, mode := range []string{"logto", "api-key"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newFixture(t)
+			if mode == "api-key" {
+				f.env[EnvAPIKey] = f.srv.APIKey
+			}
+			path := filepath.Join(f.cfg, configFile)
+			seed := []byte("{\"organization_id\":\"seeded-org\"}\n")
+			if err := os.WriteFile(path, seed, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r := f.run("", "org", "use", "")
+			if r.code != ExitUsage || r.stdout != "" || !strings.Contains(r.stderr, "organization-id") {
+				t.Fatalf("org use \"\" = %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
+			}
+			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, seed) {
+				t.Fatalf("config.json = %q, %v; want unchanged %q", got, err, seed)
+			}
+			f.ok("", "org", "use", f.org)
+			if got, err := os.ReadFile(path); err != nil || !strings.Contains(string(got), f.org) {
+				t.Fatalf("config.json after nonempty use = %q, %v", got, err)
+			}
+		})
+	}
+}
+
 func TestOrgUseAndSettings(t *testing.T) {
 	f := newFixture(t)
 	other := f.srv.AddOrganization("other").GetOrganizationId()
