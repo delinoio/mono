@@ -624,8 +624,17 @@ func (c *client) ReadFile(ctx context.Context, sandboxID string, p ownsand.FileR
 	}
 	onRead := org.OnFileRead
 	c.f.mu.Unlock()
+	// Honor cancellation before any read work, including for empty files and
+	// reads at the end of the file, which never enter the chunk loop below.
+	if err := ctx.Err(); err != nil {
+		return p.Offset, err
+	}
 	if onRead != nil {
 		onRead(ctx, p)
+		// The hook may cancel the context; report it instead of declaring EOF.
+		if err := ctx.Err(); err != nil {
+			return p.Offset, err
+		}
 	}
 	size := int64(len(snap.data))
 	if p.Offset > size {
