@@ -128,6 +128,7 @@ import {
   API_KEY_NAME_LIMIT,
   DisplayNameError,
   ORGANIZATION_NAME_LIMIT,
+  trimDisplayName,
   validateDisplayName,
 } from "../name.ts";
 import { compareQueueOrder, type QueuePosition } from "../queue.ts";
@@ -1373,7 +1374,7 @@ export function createMockTransport(
   return createRouterTransport((router) => {
     router.service(OrganizationService, {
       createOrganization(req) {
-        const name = req.name.trim();
+        const name = trimDisplayName(req.name);
         requireValidDisplayName(name, ORGANIZATION_NAME_LIMIT);
         const id = uuidV7();
         const org = emptyOrg(id, name);
@@ -2008,7 +2009,7 @@ export function createMockTransport(
       createAgentIntegration(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
-        const name = req.name.trim();
+        const name = trimDisplayName(req.name);
         requireValidDisplayName(name, AGENT_INTEGRATION_NAME_LIMIT);
         if (org.integrations.some((i) => i.name === name))
           throw new ConnectError(
@@ -2108,7 +2109,7 @@ export function createMockTransport(
         }
         let name = i.name;
         if (updateName) {
-          name = req.name.trim();
+          name = trimDisplayName(req.name);
           requireValidDisplayName(name, AGENT_INTEGRATION_NAME_LIMIT);
           if (
             org.integrations.some((other) => other !== i && other.name === name)
@@ -2649,7 +2650,7 @@ export function createMockTransport(
     router.service(ApiKeyService, {
       createApiKey(req) {
         const { org } = membership(req.organizationId);
-        const name = req.name.trim();
+        const name = trimDisplayName(req.name);
         requireValidDisplayName(name, API_KEY_NAME_LIMIT);
         if (
           req.expiresAt !== undefined &&

@@ -21,6 +21,7 @@ import { secretFromInput, SECRET_PARAM } from "../invitation.ts";
 import {
   ORGANIZATION_NAME_LIMIT,
   DisplayNameError,
+  trimDisplayName,
   validateDisplayName,
 } from "../name.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
@@ -122,7 +123,7 @@ export function OrganizationsPage() {
           }
         }}
         onSubmit={async (opening) => {
-          const trimmed = name.trim();
+          const trimmed = trimDisplayName(name);
           const error = validateDisplayName(trimmed, ORGANIZATION_NAME_LIMIT);
           if (error !== undefined) {
             setNameError(

@@ -8212,6 +8212,78 @@ describe("display name validation", () => {
     );
   }
 
+  for (const fixture of creates) {
+    test(`${fixture.method} trims U+0085 at the name edges only`, async () => {
+      const { transport, calls } = gatedTransport(fixture.method);
+      renderConsole(fixture.path, { transport });
+      await click(await screen.findByRole("button", { name: fixture.button }));
+      const dialog = await screen.findByRole("dialog");
+      const form = within(dialog);
+      const input = form.getByRole<HTMLInputElement>("textbox", {
+        name: fixture.label,
+      });
+      const submit = form.getByRole("button", { name: fixture.submit });
+      if (fixture.method === "CreateAgentIntegration") {
+        await type(
+          dialog.querySelector<HTMLInputElement>('input[type="password"]')!,
+          "synthetic-agent-key",
+        );
+      }
+
+      await expectControlCharacterError(form, input, submit);
+      expect(calls).toHaveLength(0);
+
+      await type(input, "\u0085 \u0085");
+      await click(submit);
+      expect(input.getAttribute("aria-invalid")).toBe("true");
+      expect(calls).toHaveLength(0);
+
+      await type(input, "\u0085 Edge\u00a0Name \u0085");
+      await click(submit);
+      expect(calls.map(({ input }) => input)).toEqual([
+        expect.objectContaining({ name: "Edge\u00a0Name" }),
+      ]);
+      await act(async () => calls[0].settle());
+      await waitFor(() => expect(dialog.isConnected).toBe(false));
+    });
+  }
+
+  test("integration edits trim U+0085 at the name edges", async () => {
+    const { transport, calls } = gatedTransport("UpdateAgentIntegration");
+    const organizationId = MOCK_IDS.globex;
+    await createClient(
+      AgentIntegrationService,
+      transport,
+    ).createAgentIntegration({
+      organizationId,
+      vendor: AgentVendor.CURSOR,
+      name: "before",
+      settings: { case: "cursor", value: { poolName: "before-pool" } },
+      credentials: {
+        case: "cursorCredentials",
+        value: { serviceAccountApiKey: "synthetic-cursor-key" },
+      },
+    });
+    renderConsole(`/orgs/${organizationId}/integrations`, { transport });
+    await click(await screen.findByRole("button", { name: "Edit" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Edit before" }),
+    );
+    const input = dialog.getByRole<HTMLInputElement>("textbox", {
+      name: "Name",
+    });
+    await type(input, "\u0085 renamed\u0085");
+    await click(dialog.getByRole("button", { name: "Save changes" }));
+    expect(calls.map(({ input }) => input)).toEqual([
+      expect.objectContaining({
+        name: "renamed",
+        updateMask: expect.objectContaining({ paths: ["name"] }),
+      }),
+    ]);
+    await act(async () => calls[0].settle());
+    expect(await screen.findByText("renamed · Cursor")).toBeTruthy();
+  });
+
   test.each(["a", "🧪"])(
     "integration edits apply the trimmed name limit to %s",
     async (character) => {
