@@ -3,6 +3,7 @@
 package bridge
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"slices"
@@ -273,5 +274,67 @@ func TestConfigSnapshotsFollowACPArrivalOrder(t *testing.T) {
 			}
 			h.checkLog()
 		})
+	}
+}
+
+// TestFakeAgentFastOptionStoresOnlyValidValues covers the fixture itself: a
+// rejected fast setter must leave the speed that the next snapshot shows.
+func TestFakeAgentFastOptionStoresOnlyValidValues(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeAgent(t)
+	lines := bufio.NewScanner(f.Stdout())
+	call := func(id int, params map[string]any) (errMessage string, fast any) {
+		t.Helper()
+		request, err := json.Marshal(map[string]any{
+			"jsonrpc": "2.0", "id": id, "method": "session/set_config_option", "params": params,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Stdin().Write(append(request, '\n')); err != nil {
+			t.Fatal(err)
+		}
+		if !lines.Scan() {
+			t.Fatalf("no reply to request %d: %v", id, lines.Err())
+		}
+		var reply struct {
+			Error  *struct{ Message string } `json:"error"`
+			Result struct {
+				ConfigOptions []map[string]any `json:"configOptions"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(lines.Bytes(), &reply); err != nil {
+			t.Fatal(err)
+		}
+		if reply.Error != nil {
+			errMessage = reply.Error.Message
+		}
+		for _, option := range reply.Result.ConfigOptions {
+			if option["id"] == "fast" {
+				fast = option["currentValue"]
+			}
+		}
+		return errMessage, fast
+	}
+	set := func(id int, value any, typ string) (string, any) {
+		return call(id, map[string]any{"configId": "fast", "value": value, "type": typ})
+	}
+
+	if msg, fast := set(1, true, "boolean"); msg != "" || fast != true {
+		t.Fatalf("valid setter: error %q, fast %v, want no error and true", msg, fast)
+	}
+	if msg, _ := set(2, "false", "boolean"); msg != "invalid value" {
+		t.Fatalf("non-boolean value: error %q, want invalid value", msg)
+	}
+	if msg, _ := set(3, false, "select"); msg != "invalid value" {
+		t.Fatalf("wrong type: error %q, want invalid value", msg)
+	}
+	// An unrelated valid setter returns a snapshot that shows the speed.
+	if msg, fast := call(4, map[string]any{"configId": "model", "value": "opus"}); msg != "" || fast != true {
+		t.Fatalf("speed after rejected setters: error %q, fast %v, want true", msg, fast)
+	}
+	if msg, fast := set(5, false, "boolean"); msg != "" || fast != false {
+		t.Fatalf("valid clearing setter: error %q, fast %v, want no error and false", msg, fast)
 	}
 }
