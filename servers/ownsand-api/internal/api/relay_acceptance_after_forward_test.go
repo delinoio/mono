@@ -157,7 +157,7 @@ func startStalledExec(t *testing.T, requestDeadline time.Duration, serve func(s 
 		c.result = acceptanceResult{events: events, err: err, completedAt: time.Now()}
 	}()
 
-	c.streamID = streamOf(c.relay, grant.GetGrantId())
+	c.streamID = streamOf(t, c.relay, grant.GetGrantId())
 	c.enqueued, c.sent = conn.WatchExecSendForTest(c.streamID, c.execID)
 
 	writerEntered := make(chan struct{})
