@@ -3,6 +3,7 @@ import { rejects, throws } from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { describe, test, type WebFixtures } from "@e2e-dev/web";
 import { expect } from "e2e";
+import { pressSearchShortcut } from "./search-shortcut.ts";
 
 // An sRGB color with 0..255 channels and a 0..1 alpha.
 type Rgba = { r: number; g: number; b: number; a: number };
@@ -1017,7 +1018,7 @@ describe("mobile search", () => {
         if (activation === "pointer") {
           await trigger.click();
         } else if (activation === "shortcut") {
-          await browser.keyboard.press("ControlOrMeta+k");
+          await pressSearchShortcut(browser);
         } else {
           for (let step = 0; step < 8; step++) {
             await browser.keyboard.press("Tab");
