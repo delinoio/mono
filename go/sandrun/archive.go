@@ -652,9 +652,37 @@ func verifyLinks(ctx context.Context, dir string) error {
 // whether every step stays inside dir. After an element that does not
 // exist, the rest of the path is checked as text.
 func resolvesInside(dir, rel string) (bool, error) {
+	_, _, inside, err := resolveLocalPath(dir, rel)
+	return inside, err
+}
+
+// resolvesToDirectory reports whether the local path rel resolves inside dir,
+// through the symbolic links of the tree, to an existing directory. It uses
+// the same resolution as resolvesInside, so the same maxLinkHops bound applies
+// and the answer does not depend on the type of the links on the way: the
+// operating system cannot follow every link that this resolution follows
+// (os.Root.Stat stops after eight links, and a Windows file symbolic link
+// cannot be traversed as a directory).
+func resolvesToDirectory(dir, rel string) (bool, error) {
+	cur, missing, inside, err := resolveLocalPath(dir, rel)
+	if err != nil || !inside || missing {
+		return false, err
+	}
+	info, err := os.Lstat(filepath.Join(append([]string{dir}, cur...)...))
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return info.IsDir(), nil
+}
+
+// resolveLocalPath resolves rel as resolvesInside describes. It returns the
+// elements of the resolved path below dir and whether an element of that path
+// does not exist. Both are meaningful only when inside is true.
+func resolveLocalPath(dir, rel string) (cur []string, missing, inside bool, err error) {
 	pending := splitPath(rel)
-	var cur []string
-	missing := false
 	hops := 0
 	for len(pending) > 0 {
 		el := pending[0]
@@ -664,7 +692,7 @@ func resolvesInside(dir, rel string) (bool, error) {
 			continue
 		case "..":
 			if len(cur) == 0 {
-				return false, nil
+				return nil, false, false, nil
 			}
 			cur = cur[:len(cur)-1]
 			continue
@@ -680,20 +708,20 @@ func resolvesInside(dir, rel string) (bool, error) {
 			continue
 		}
 		if err != nil {
-			return false, err
+			return nil, false, false, err
 		}
 		if info.Mode()&fs.ModeSymlink == 0 {
 			continue
 		}
 		if hops++; hops > maxLinkHops {
-			return false, nil
+			return nil, false, false, nil
 		}
 		target, err := os.Readlink(full)
 		if err != nil {
-			return false, err
+			return nil, false, false, err
 		}
 		if target == "" || filepath.IsAbs(target) || filepath.VolumeName(target) != "" || os.IsPathSeparator(target[0]) {
-			return false, nil
+			return nil, false, false, nil
 		}
 		// The target replaces the link, relative to the link's directory.
 		// It is not cleaned: a ".." after a link leaves the link's target,
@@ -701,7 +729,7 @@ func resolvesInside(dir, rel string) (bool, error) {
 		cur = cur[:len(cur)-1]
 		pending = append(splitPath(target), pending...)
 	}
-	return true, nil
+	return cur, missing, true, nil
 }
 
 // splitPath splits a local path at every separator of the local system.

@@ -12,7 +12,9 @@ import (
 
 // Windows creates a file symlink when its target does not exist yet. After
 // extraction and confinement checks, recreate surviving links to directories
-// that were missing when the link was written.
+// that were missing when the link was written. The type of each link follows
+// from its final referent, so the result does not depend on the order of the
+// links or on the length of the chain.
 func (e archiveExtractor) repairDirectorySymlinks(ctx context.Context, root *os.Root, dir string, st *extractStats) error {
 	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -35,10 +37,17 @@ func (e archiveExtractor) repairDirectorySymlinks(ctx context.Context, root *os.
 		if err != nil {
 			return err
 		}
-		// os.Root can follow the reparse data of a file symlink to its
-		// directory target even when normal Windows path traversal cannot.
-		resolved, err := root.Stat(name)
-		if err != nil || !resolved.IsDir() {
+		// Decide the type from the referent that the SDK resolves itself.
+		// os.Root.Stat gives up after eight links and cannot follow a link
+		// that is still a file symbolic link, so it misses forward chains
+		// that verifyLinks accepts. A link that does not resolve to an
+		// existing directory stays a file link; verifyLinks has already
+		// rejected links that leave the destination or exceed maxLinkHops.
+		isDir, err := resolvesToDirectory(dir, name)
+		if err != nil {
+			return err
+		}
+		if !isDir {
 			return nil
 		}
 		target, err := root.Readlink(name)
