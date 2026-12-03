@@ -83,3 +83,28 @@ func TestSessionUpdatePreservesUnknownVariants(t *testing.T) {
 		}
 	})
 }
+
+func TestContentBlockRequiresType(t *testing.T) {
+	t.Parallel()
+	for _, block := range []string{`{"text":"hi"}`, `{"type":null,"text":"hi"}`, `{"type":"","text":"hi"}`, `{}`} {
+		for _, update := range []string{
+			`{"sessionUpdate":"agent_message_chunk","content":` + block + `}`,
+			`{"sessionUpdate":"agent_thought_chunk","content":` + block + `}`,
+			`{"sessionUpdate":"user_message_chunk","content":` + block + `}`,
+			`{"sessionUpdate":"tool_call","toolCallId":"t1","content":[{"type":"content","content":` + block + `}]}`,
+		} {
+			if got, err := SessionUpdate(json.RawMessage(update)); err == nil {
+				t.Fatalf("SessionUpdate(%s) = %v, want error", update, got)
+			}
+		}
+	}
+
+	const image = `{"type":"image","data":"AA==","mimeType":"image/png"}`
+	update, err := SessionUpdate(json.RawMessage(`{"sessionUpdate":"agent_message_chunk","content":` + image + `}`))
+	if err != nil {
+		t.Fatalf("SessionUpdate(image): %v", err)
+	}
+	if got := update.Event.GetAgentMessageChunk().GetContent().GetUnsupported(); got != image {
+		t.Fatalf("unsupported = %q, want %q", got, image)
+	}
+}
