@@ -101,6 +101,8 @@ describe("ownsand-sdk lint server imports", () => {
     'void import("../../../packages/../servers/x", {});',
     'export type Example = import("../../../servers/x").Example;',
     'export type Example = typeof import("../../../servers/x");',
+    'import x = require("../../../servers/x");',
+    'export import x = require("../../../servers/x");',
   ])("rejects %s", (source) => {
     const result = lint({ "a.ts": `${header}\n${source}\n` });
     expect(result.status).toBe(1);
@@ -122,6 +124,8 @@ describe("ownsand-sdk lint server imports", () => {
 
   test.each([
     'import x from "./local";',
+    'import x = require("./local.ts");',
+    "import x = Namespace.member;",
     'import "./local";',
     'void import("./local");',
     'export type Example = import("./local").Example;',
