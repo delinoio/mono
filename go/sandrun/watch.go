@@ -73,8 +73,12 @@ type QueueEvent struct {
 // It checks ctx again after logging a reconnect. If ctx has ended, it
 // returns ctx.Err() and skips the gap callback and reconnect.
 // A callback that has started can finish, and WatchQueue returns its error
-// unchanged.
+// unchanged. An organization ID that is not valid UTF-8 returns an
+// invalid_argument error at once, before any request or gap callback.
 func (c *Client) WatchQueue(ctx context.Context, organizationID string, handle func(QueueEvent) error) error {
+	if err := requireValidUTF8("organization ID", organizationID); err != nil {
+		return err
+	}
 	bo := backoff{min: c.timing.backoffMin, max: c.timing.backoffMax}
 	for attempt := 0; ; attempt++ {
 		healthy, err := c.watchOnce(ctx, organizationID, handle)
