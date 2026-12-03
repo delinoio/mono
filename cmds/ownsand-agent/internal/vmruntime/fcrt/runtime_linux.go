@@ -278,7 +278,32 @@ type vm struct {
 
 func (v *vm) SandboxID() string                         { return v.id }
 func (v *vm) RestorePath() ownsandv1.SandboxRestorePath { return v.restore }
-func (v *vm) Exited() <-chan struct{}                   { return v.exited }
+
+// Exited returns the channel that closes when the firecracker process has
+// exited. It is nil until startProcess publishes the launch, so a reader
+// that overlaps the launch sees a nil channel (which never fires) and not a
+// torn write. Read the field only through this accessor.
+func (v *vm) Exited() <-chan struct{} {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.exited
+}
+
+// live reports whether the VM has a launched process that has not exited.
+// A VM that is registered but whose launch is not yet published has no
+// confirmed process and is not live.
+func (v *vm) live() bool {
+	exited := v.Exited()
+	if exited == nil {
+		return false
+	}
+	select {
+	case <-exited:
+		return false
+	default:
+		return true
+	}
+}
 
 func (v *vm) hasExited() bool {
 	select {
@@ -466,7 +491,7 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 			// A process that exited during the clock RPC left no VM to
 			// return, whatever the RPC reported; the restore itself
 			// succeeded, so the cold boot below must not run.
-			if err := checkGuestExit(v.exited); err != nil {
+			if err := checkGuestExit(v.Exited()); err != nil {
 				cleanup()
 				return nil, err
 			}
@@ -654,7 +679,7 @@ func (r *Runtime) waitGuest(ctx context.Context, v *vm) error {
 		_, err := client.WaitReady(rctx, 100*time.Millisecond)
 		done <- err
 	}()
-	return waitGuestResult(done, v.exited)
+	return waitGuestResult(done, v.Exited())
 }
 
 var errFirecrackerExitedDuringBoot = errors.New("fcrt: firecracker exited during boot")
@@ -1093,9 +1118,7 @@ func (r *Runtime) Running(context.Context) ([]string, error) {
 	seen := map[string]bool{}
 	r.mu.Lock()
 	for id, v := range r.vms {
-		select {
-		case <-v.exited:
-		default:
+		if v.live() {
 			seen[id] = true
 		}
 	}
