@@ -139,12 +139,17 @@ func ContentBlock(raw json.RawMessage) (*sandcrewv1.ContentBlock, error) {
 	// Decode only the discriminator first: a block type of a later ACP
 	// version may reuse a known field name with a different JSON type.
 	var head struct {
-		Type string `json:"type"`
+		Type *string `json:"type"`
 	}
 	if err := json.Unmarshal(raw, &head); err != nil {
 		return nil, fmt.Errorf("content block: %w", err)
 	}
-	switch head.Type {
+	// A missing, null or empty discriminator is malformed, not an unknown
+	// block type, so it must not become a preserved Unsupported block.
+	if head.Type == nil || *head.Type == "" {
+		return nil, errors.New("content block without type")
+	}
+	switch *head.Type {
 	case "text":
 		var block struct {
 			Text *string `json:"text"`
