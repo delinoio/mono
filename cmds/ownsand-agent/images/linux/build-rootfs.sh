@@ -22,7 +22,9 @@ if [ "$#" -lt 1 ]; then
 fi
 out="$1"
 size_mib="${2:-256}"
-repo="$(CDPATH= cd "$(dirname "$0")/../../../.." && pwd)"
+# The marker stops command substitution from stripping the trailing newlines of a checkout name.
+repo="$(CDPATH= cd "$(dirname "$0")/../../../.." && pwd && printf '.')"
+repo="${repo%$'\n.'}"
 arch="${GOARCH:-}"
 if [ -z "$arch" ] && ! arch="$(cd "$repo" && GOOS=linux go env GOARCH)"; then
   echo "could not determine the Linux guest architecture; set GOARCH to amd64 or arm64" >&2

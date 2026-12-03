@@ -28,7 +28,9 @@ case "$arch" in
     ;;
 esac
 here="$(CDPATH= cd "$(dirname "$0")" && pwd)"
-repo="$(cd "$here/../../../.." && pwd)"
+# The marker stops command substitution from stripping the trailing newlines of a checkout name.
+repo="$(cd "$here/../../../.." && pwd && printf '.')"
+repo="${repo%$'\n.'}"
 image="debian:trixie-20261104"
 # Qualify relative paths so a leading dash is part of the directory name.
 case "$out_dir" in
