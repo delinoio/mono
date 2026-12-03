@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package app
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/delinoio/mono/servers/sandrun-api/internal/secrets"
+)
+
+func newTestApp(t *testing.T, ext Extension) (*App, error) {
+	t.Helper()
+	key, err := secrets.GenerateKey("k1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ring, err := secrets.NewKeyring(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return New(Options{Secrets: ring, Extensions: []Extension{ext}})
+}
+
+func TestNewRejectsBadExtensionRoutes(t *testing.T) {
+	t.Parallel()
+	noop := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	tests := []struct {
+		name     string
+		patterns []string
+	}{
+		{"reserved healthz", []string{"GET /healthz"}},
+		{"repeated pattern", []string{"POST /hooks/a", "POST /hooks/a"}},
+		{"conflicting pattern", []string{"/hooks/{id}", "/hooks/{name}"}},
+		{"invalid pattern", []string{"GET"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			a, err := newTestApp(t, func(r *Registry) error {
+				for _, p := range tt.patterns {
+					r.Handle(p, noop)
+				}
+				return nil
+			})
+			if err == nil || a != nil {
+				t.Fatalf("New = %v, %v; want a route assembly error", a, err)
+			}
+			if !strings.Contains(err.Error(), tt.patterns[len(tt.patterns)-1]) {
+				t.Fatalf("error %q does not name the pattern", err)
+			}
+		})
+	}
+}
+
+func TestNewKeepsValidRoutesAndHealthz(t *testing.T) {
+	t.Parallel()
+	a, err := newTestApp(t, func(r *Registry) error {
+		r.Handle("POST /hooks/a", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusAccepted)
+		}))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	a.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/hooks/a", nil))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("extension route = %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	a.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"status":"ok"}` {
+		t.Fatalf("healthz = %d %q", rec.Code, rec.Body.String())
+	}
+}
