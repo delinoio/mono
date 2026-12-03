@@ -1177,7 +1177,7 @@ func TestRenamedProfile(t *testing.T) {
 // redelivered by the redelivery job and then processed once.
 func TestLostDeliveries(t *testing.T) {
 	t.Parallel()
-	w := newGHWorld(t, worldOpts{})
+	w := newGHWorld(t, worldOpts{manualRedelivery: true})
 	w.link(t, 501, "acme")
 	w.createProfile(t, ghProfile("linux", 0))
 	w.gh.SendLost("workflow_job", job("queued", 501, 7, sandRunLinux, ""))
