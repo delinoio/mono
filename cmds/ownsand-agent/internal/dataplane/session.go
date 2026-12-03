@@ -88,6 +88,11 @@ type session struct {
 	// sends between fragments and while waiting for the buffer to drain,
 	// so the bounded session-end flush can take sendMu.
 	stop chan struct{}
+	// done closes when finishEnd has removed the session, so that
+	// DataPlane.Close can wait for a teardown that ChannelLost or Revoke
+	// started on another goroutine. It is nil for a session that no
+	// teardown waits for.
+	done chan struct{}
 
 	sendMu sync.Mutex
 	low    chan struct{}
@@ -201,7 +206,7 @@ func (d *DataPlane) Offer(ctx context.Context, ch agent.Channel, offer *ownsandv
 	sctx, cancel := context.WithCancel(context.Background())
 	s = &session{d: d, id: id, sandboxID: offer.GetSandboxId(), gen: pending.gen, pc: pc,
 		ctx: sctx, cancel: cancel, streams: map[uint64]context.CancelFunc{}, activity: time.Now(),
-		decoder: datapath.NewDecoder(), low: make(chan struct{}, 1), stop: make(chan struct{})}
+		decoder: datapath.NewDecoder(), low: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{})}
 	delete(d.pendingSessions, id)
 	d.sessions[id] = s
 	d.mu.Unlock()
@@ -597,6 +602,20 @@ func (s *session) end(reason ownsandv1.SessionEndReason) {
 	}
 }
 
+// awaitEnd waits until the teardown of an ended session finished or the
+// timer fires. It reports whether the teardown finished.
+func (s *session) awaitEnd(timer <-chan time.Time) bool {
+	if s.done == nil {
+		return true
+	}
+	select {
+	case <-s.done:
+		return true
+	case <-timer:
+		return false
+	}
+}
+
 // beginEnd claims teardown and stops admission and operation sends.
 func (s *session) beginEnd(reason ownsandv1.SessionEndReason) (sessionEnd, bool) {
 	s.mu.Lock()
@@ -631,6 +650,9 @@ func (s *session) beginEndLocked(reason ownsandv1.SessionEndReason) sessionEnd {
 
 // finishEnd tears the ended session down. It runs without s.mu.
 func (s *session) finishEnd(t sessionEnd) {
+	if s.done != nil {
+		defer close(s.done)
+	}
 	reason, open, dc, remainingAtAnswer := t.reason, t.open, t.dc, t.remainingAtAnswer
 	noticeStreams := open
 	if reason == ownsandv1.SessionEndReason_SESSION_END_REASON_IDLE && len(open) == 0 {
