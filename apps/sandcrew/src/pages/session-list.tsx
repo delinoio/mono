@@ -4,7 +4,12 @@ import {
   createInfiniteQueryOptions,
   useTransport,
 } from "@connectrpc/connect-query";
-import { createClient, type Transport } from "@connectrpc/connect";
+import {
+  Code,
+  ConnectError,
+  createClient,
+  type Transport,
+} from "@connectrpc/connect";
 import {
   type ListSessionsResponse,
   type Session,
@@ -72,6 +77,25 @@ export function updateSessionPages(
   return { data: found ? { ...data, pages } : data, found };
 }
 
+/**
+ * Gives the tokens that a fetch has already received. Load more continues the
+ * cached pages, so their tokens count; a refresh starts from the first page
+ * again and learns its tokens afresh.
+ */
+function continuationTokens(context: {
+  client: QueryClient;
+  queryKey: QueryKey;
+  pageParam?: unknown;
+}): Set<string> {
+  const tokens = new Set<string>();
+  if (!context.pageParam) return tokens;
+  const cached = context.client.getQueryData<SessionPages>(context.queryKey);
+  for (const page of cached?.pages ?? []) {
+    if (page.nextPageToken) tokens.add(page.nextPageToken);
+  }
+  return tokens;
+}
+
 function createSessionListOptions(
   transport: Transport,
   organizationId: string,
@@ -105,6 +129,8 @@ function createSessionListOptions(
         refreshAfterCommit: () => void;
         lastPage?: ListSessionsResponse;
         changes: Map<string, Session | undefined>;
+        // Nonempty continuation tokens that this fetch has received.
+        tokens: Set<string>;
       }
     | undefined;
   return {
@@ -135,10 +161,23 @@ function createSessionListOptions(
               });
             },
             changes: new Map(),
+            tokens: continuationTokens(context),
           };
         }
         const pending = snapshot;
         const page = await options.queryFn(context);
+        // Reject a repeated token before Query commits the page: the
+        // continuation would loop over pages that the list already holds. The
+        // tokens belong to one fetch, so a later healthy reload may reuse them.
+        if (page.nextPageToken) {
+          if (pending.tokens.has(page.nextPageToken)) {
+            throw new ConnectError(
+              "the list continuation token repeated",
+              Code.Internal,
+            );
+          }
+          pending.tokens.add(page.nextPageToken);
+        }
         pending.lastPage = page;
         return page;
       },
