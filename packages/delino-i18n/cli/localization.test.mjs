@@ -2722,3 +2722,99 @@ test("reference definitions localize bare and angle-enclosed root-relative desti
     ].join("\n"),
   );
 });
+
+test("a reference-like line that continues a paragraph is prose, not a definition", () => {
+  const source = "Keep this route example.\n[guide]: /guide/introduction\n";
+  assert.equal(localizeLinks(source, "ko", "en"), source);
+  // The prose can change, including its path, because nothing is protected.
+  validateTranslation(
+    source,
+    "이 경로 예시를 유지하세요.\n[guide]: /ko/guide/introduction\n",
+    true,
+  );
+  // A blank line starts a new paragraph, so the same line becomes a definition.
+  const definition =
+    "Keep this route example.\n\n[guide]: /guide/introduction\n";
+  assert.equal(
+    localizeLinks(definition, "ko", "en"),
+    "Keep this route example.\n\n[guide]: /ko/guide/introduction\n",
+  );
+  assert.throws(
+    () =>
+      validateTranslation(
+        source,
+        "이 경로 예시를 유지하세요.\n\n[guide]: /guide/introduction\n",
+        true,
+      ),
+    /Translation changed protected links\./u,
+  );
+  // Lazy continuation lines in a quote and in a list item are prose too.
+  for (const prose of [
+    "> Quoted route.\n[guide]: /guide\n",
+    "- Item route.\n  [guide]: /guide\n",
+    "Setext heading\n[guide]: /guide\n---\n",
+  ])
+    assert.equal(localizeLinks(prose, "ko", "en"), prose, prose);
+});
+
+test("definitions that start a paragraph keep route prefixing and destination protection", () => {
+  const prefixed = (destination) => destination.replace("/guide", "/ko/guide");
+  for (const [name, source] of [
+    ["document start", "[guide]: /guide/a\n"],
+    ["after a blank line", "Text.\n\n[guide]: /guide/a\n"],
+    ["after a heading", "# Heading\n[guide]: /guide/a\n"],
+    ["after a fence", "```\ncode\n```\n[guide]: /guide/a\n"],
+    ["after a thematic break", "Text.\n\n---\n[guide]: /guide/a\n"],
+    ["indented by three spaces", "Text.\n\n   [guide]: /guide/a\n"],
+    ["angle-bracket", "Text.\n\n[guide]: </guide/a b>\n"],
+    ["titled", 'Text.\n\n[guide]: /guide/a "Title"\n'],
+    ["multi-line", "Text.\n\n[guide]:\n  /guide/a\n  'Title'\n"],
+  ]) {
+    assert.equal(localizeLinks(source, "ko", "en"), prefixed(source), name);
+    const changed = source.replace("/guide/a", "/guide/changed");
+    assert.throws(
+      () => validateTranslation(source, changed, true),
+      /Translation changed protected links\./u,
+      name,
+    );
+  }
+});
+
+test("consecutive definitions keep their destinations when prose follows", () => {
+  const source = [
+    "Intro.",
+    "",
+    "[one]: /guide/one",
+    "[two]: </guide/two>",
+    "[three]: /guide/three 'Title'",
+    "Prose route.",
+    "[four]: /guide/four",
+    "",
+  ].join("\n");
+  assert.equal(
+    localizeLinks(source, "ko", "en"),
+    [
+      "Intro.",
+      "",
+      "[one]: /ko/guide/one",
+      "[two]: </ko/guide/two>",
+      "[three]: /ko/guide/three 'Title'",
+      "Prose route.",
+      "[four]: /guide/four",
+      "",
+    ].join("\n"),
+  );
+  for (const label of ["one", "two", "three"])
+    assert.throws(
+      () =>
+        validateTranslation(
+          source,
+          source.replace(`/guide/${label}`, "/guide/changed"),
+          true,
+        ),
+      /Translation changed protected links\./u,
+      label,
+    );
+  // The definition that prose interrupted has no protection.
+  validateTranslation(source, source.replace("/guide/four", "/x"), true);
+});
