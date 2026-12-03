@@ -16,6 +16,8 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/identity"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/testcp"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
 
 // stalledEnrollSetup returns a store and a client whose first Enroll call
@@ -208,4 +210,125 @@ func TestEnrollDeadlineClassification(t *testing.T) {
 			t.Fatal("an unrelated error counted as the enrollment timeout")
 		}
 	})
+}
+
+// lateReplyAgent wraps the AgentService client and answers Enroll with a
+// nominal success after before returns, like a reply that was already in
+// flight when the call's context ended. before sees the call's context.
+type lateReplyAgent struct {
+	ownsandv1connect.AgentServiceClient
+	before func(ctx context.Context)
+}
+
+func (a lateReplyAgent) Enroll(ctx context.Context, _ *connect.Request[ownsandv1.EnrollRequest]) (*connect.Response[ownsandv1.EnrollResponse], error) {
+	a.before(ctx)
+	return connect.NewResponse(&ownsandv1.EnrollResponse{DeviceId: "late-device", OrganizationId: "late-org"}), nil
+}
+
+// requireNothingPersisted checks that a rejected late reply left the pending
+// key, no device ID, no API origin and no removal record.
+func requireNothingPersisted(t *testing.T, st *store.Store) []byte {
+	t.Helper()
+	pubKey := requirePendingKey(t, st)
+	state, err := st.LoadAgent()
+	if errors.Is(err, store.ErrNotFound) {
+		state, err = &store.AgentState{}, nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.APIURL != "" || state.Removal != (store.RemovalRecord{}) {
+		t.Fatalf("agent state persisted by a rejected reply: %+v", state)
+	}
+	return pubKey
+}
+
+// requireRetryEnrolls checks that a retry with the real control plane
+// completes with the pending key.
+func requireRetryEnrolls(t *testing.T, cp *testcp.Server, st *store.Store, client *cpclient.Client, pubKey []byte) {
+	t.Helper()
+	client.Agent = ownsandv1connect.NewAgentServiceClient(client.HTTP, client.APIURL)
+	id, err := Enroll(t.Context(), st, client, testcp.Token, "host", quietLogger())
+	if err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if id.DeviceID == "" {
+		t.Fatalf("retry identity: %+v", id)
+	}
+	keys := cp.EnrollPublicKeys()
+	if len(keys) != 1 || !bytes.Equal(keys[0], pubKey) {
+		t.Fatalf("public keys sent: %x, want once %x", keys, pubKey)
+	}
+}
+
+// TestEnrollRejectsReplyAfterCancellation checks that a success reply that
+// arrives after the caller cancelled completes nothing and ends with the
+// caller's error, and that a retry then enrolls with the pending key.
+func TestEnrollRejectsReplyAfterCancellation(t *testing.T) {
+	cp, st, client := newEnrollFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	client.Agent = lateReplyAgent{client.Agent, func(context.Context) { cancel() }}
+
+	_, err := Enroll(ctx, st, client, testcp.Token, "host", quietLogger())
+	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrEnrollTimeout) {
+		t.Fatalf("enroll error = %v, want a cancellation", err)
+	}
+	pubKey := requireNothingPersisted(t, st)
+	requireRetryEnrolls(t, cp, st, client, pubKey)
+}
+
+// TestEnrollRejectsReplyAfterCallerDeadline checks the same for a caller
+// deadline that is shorter than the enrollment deadline.
+func TestEnrollRejectsReplyAfterCallerDeadline(t *testing.T) {
+	cp, st, client := newEnrollFixture(t)
+	client.AuthTimeout = time.Hour
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	t.Cleanup(cancel)
+	client.Agent = lateReplyAgent{client.Agent, func(ctx context.Context) { <-ctx.Done() }}
+
+	_, err := Enroll(ctx, st, client, testcp.Token, "host", quietLogger())
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrEnrollTimeout) {
+		t.Fatalf("enroll error = %v, want the caller's deadline", err)
+	}
+	pubKey := requireNothingPersisted(t, st)
+	requireRetryEnrolls(t, cp, st, client, pubKey)
+}
+
+// TestEnrollRejectsReplyAfterEnrollmentDeadline checks that a success reply
+// that arrives after the enrollment deadline ended the call completes
+// nothing and ends with ErrEnrollTimeout.
+func TestEnrollRejectsReplyAfterEnrollmentDeadline(t *testing.T) {
+	cp, st, client := newEnrollFixture(t)
+	client.AuthTimeout = 100 * time.Millisecond
+	client.Agent = lateReplyAgent{client.Agent, func(ctx context.Context) { <-ctx.Done() }}
+
+	_, err := Enroll(t.Context(), st, client, testcp.Token, "host", quietLogger())
+	if !errors.Is(err, ErrEnrollTimeout) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("enroll error = %v, want ErrEnrollTimeout and DeadlineExceeded", err)
+	}
+	pubKey := requireNothingPersisted(t, st)
+	requireRetryEnrolls(t, cp, st, client, pubKey)
+}
+
+// TestEnrollOnTimeReplyCompletes is the control: the same fake answering in
+// time completes enrollment.
+func TestEnrollOnTimeReplyCompletes(t *testing.T) {
+	_, st, client := newEnrollFixture(t)
+	client.Agent = lateReplyAgent{client.Agent, func(context.Context) {}}
+
+	id, err := Enroll(t.Context(), st, client, testcp.Token, "host", quietLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id.DeviceID != "late-device" || id.OrganizationID != "late-org" {
+		t.Fatalf("identity: %+v", id)
+	}
+	state, err := st.LoadAgent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.APIURL != client.APIURL {
+		t.Fatalf("APIURL = %q, want %q", state.APIURL, client.APIURL)
+	}
 }

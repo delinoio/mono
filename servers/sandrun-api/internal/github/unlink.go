@@ -77,7 +77,12 @@ func (l *Layer) retireUnlinkRunner(ctx context.Context, conn *pgx.Conn, inst *In
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return api.ErrUnavailable("GitHub runner registration could not be removed; try again")
+			if pe := new(providerRemovalError); errors.As(err, &pe) {
+				return api.ErrUnavailable("GitHub runner registration could not be removed; try again")
+			}
+			// A marker write failure is a database error: the caller applies
+			// the standard database error classification.
+			return err
 		}
 		return nil
 	})

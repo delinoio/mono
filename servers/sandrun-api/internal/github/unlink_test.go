@@ -395,6 +395,41 @@ func TestUnlinkRetiresRegisteredRunnersOnFailure(t *testing.T) {
 	}
 }
 
+// TestUnlinkMarkerWriteFailureIsInternal checks that a database failure while
+// recording the removal marker is not reported as a GitHub failure.
+func TestUnlinkMarkerWriteFailureIsInternal(t *testing.T) {
+	t.Parallel()
+	w, installationID, first, second := unlinkWorld(t, false)
+	ctx := t.Context()
+	// The trigger names this test's runners so tests that share the database
+	// do not hit it.
+	if _, err := w.env.DB.Pool.Exec(ctx, fmt.Sprintf(`
+		CREATE FUNCTION fail_removal_marker() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			RAISE EXCEPTION 'injected removal marker write failure';
+		END;
+		$$;
+		CREATE TRIGGER fail_removal_marker
+			BEFORE UPDATE ON github_runners
+			FOR EACH ROW WHEN (NEW.registration_removed AND NEW.runner_id IN ('%s', '%s')) EXECUTE FUNCTION fail_removal_marker();`, first.GetRunnerId(), second.GetRunnerId())); err != nil {
+		t.Fatal(err)
+	}
+	err := w.unlink(t, installationID)
+	wantCode(t, "unlink with a failing marker write", err, connect.CodeInternal)
+	if err != nil && strings.Contains(err.Error(), "GitHub runner registration could not be removed") {
+		t.Fatalf("database failure reported as a GitHub failure: %v", err)
+	}
+	if w.gh.Calls("delete_runner") != 1 {
+		t.Fatalf("GitHub DELETE calls = %d, want 1", w.gh.Calls("delete_runner"))
+	}
+	if !installationPresent(t, w, installationID) {
+		t.Fatal("failed marker write removed the installation")
+	}
+	if state := w.runner(t, first.GetRunnerId()).GetState(); state != sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK {
+		t.Fatalf("runner state after failed marker write = %v", state)
+	}
+}
+
 func TestUnlinkRetirementSurvivesFinalCommitFailure(t *testing.T) {
 	t.Parallel()
 	w, installationID, first, second := unlinkWorld(t, true)
@@ -431,6 +466,13 @@ func TestUnlinkRetirementSurvivesFinalCommitFailure(t *testing.T) {
 	if got := len(w.runners(t)); got != 3 || w.os.Active(w.osOrg) != 3 {
 		t.Fatalf("dispatch pass left %d stored runners and %d active sandboxes, want 3 and 3 (one replacement)", got, w.os.Active(w.osOrg))
 	}
+	// The replacement starts asynchronously. Unlink retires only idle runners
+	// with a registration in committed steps, so wait until the replacement is
+	// registered and idle. Otherwise the final rollback also rolls back the
+	// deletion of a still-starting replacement and keeps its sandbox active.
+	eventually(t, "the replacement runner registered and idle", func() bool {
+		return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == 3 && len(w.gh.Runners()) == 2
+	})
 	t.Log("The dispatch pass excluded the runner without a registration and started a replacement.")
 
 	if _, err := w.env.DB.Pool.Exec(ctx, "DROP TRIGGER fail_runner_retirement ON runners"); err != nil {
