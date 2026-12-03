@@ -76,6 +76,10 @@ type Config struct {
 	Logger *slog.Logger
 	// maxWait overrides MaxWait in tests.
 	maxWait time.Duration
+	// afterTransferWait runs in awaitTransfer right after the wait ends and
+	// before any other post-wait work. Tests use it to stage the registry
+	// state that the waiter observes when it resumes; production leaves it nil.
+	afterTransferWait func()
 }
 
 // Server is the MCP server.
@@ -1108,6 +1112,9 @@ func (s *Server) awaitTransfer(ctx context.Context, t *transfer, wait time.Durat
 	case <-timer.C:
 	case <-ctx.Done():
 	case <-s.ctx.Done():
+	}
+	if s.cfg.afterTransferWait != nil {
+		s.cfg.afterTransferWait()
 	}
 	if err := s.ctx.Err(); err != nil {
 		return transferResult{}, toolError(err)
