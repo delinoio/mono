@@ -703,3 +703,87 @@ func TestLogtoRejectsInvalidTokenLifetime(t *testing.T) {
 		})
 	}
 }
+
+// TestLogtoRejectsIncompleteJSONBodies covers token and user responses whose
+// body is not exactly one JSON value within the size bound.
+func TestLogtoRejectsIncompleteJSONBodies(t *testing.T) {
+	const tokenJSON = `{"access_token":"tok","expires_in":3600}`
+	const userJSON = `{"primaryEmail":"a@example.com","name":"Ann"}`
+	const noEmailJSON = `{"primaryEmail":null,"name":"Ann"}`
+	type body struct {
+		data     string
+		truncate bool // declare a longer Content-Length, then close early
+	}
+	oversize := func(prefix string) string {
+		return prefix + strings.Repeat(" ", (1<<20)+1)
+	}
+	cases := []struct {
+		name      string
+		token     body
+		user      body
+		wantErr   string // empty means success
+		wantEmail string
+	}{
+		{name: "token trailing whitespace", token: body{data: tokenJSON + " \n\t\r"}, user: body{data: userJSON}, wantEmail: "a@example.com"},
+		{name: "user trailing whitespace", token: body{data: tokenJSON}, user: body{data: userJSON + " \n\t\r"}, wantEmail: "a@example.com"},
+		{name: "user valid without email", token: body{data: tokenJSON}, user: body{data: noEmailJSON}},
+		{name: "token trailing data", token: body{data: tokenJSON + "x"}, user: body{data: userJSON}, wantErr: "logto token response is not valid"},
+		{name: "token trailing second object", token: body{data: tokenJSON + tokenJSON}, user: body{data: userJSON}, wantErr: "logto token response is not valid"},
+		{name: "token truncated body", token: body{data: tokenJSON + " ", truncate: true}, user: body{data: userJSON}, wantErr: "logto token response is not valid"},
+		{name: "token oversized body", token: body{data: oversize(tokenJSON)}, user: body{data: userJSON}, wantErr: "logto token response is not valid"},
+		{name: "user trailing data", token: body{data: tokenJSON}, user: body{data: userJSON + "garbage"}, wantErr: "logto user response is not valid"},
+		{name: "user truncated body", token: body{data: tokenJSON}, user: body{data: userJSON + " ", truncate: true}, wantErr: "logto user response is not valid"},
+		{name: "user oversized body", token: body{data: tokenJSON}, user: body{data: oversize(userJSON)}, wantErr: "logto user response is not valid"},
+	}
+	write := func(w http.ResponseWriter, b body) {
+		w.Header().Set("Content-Type", "application/json")
+		if b.truncate {
+			// Declare more bytes than are sent: the client sees an unexpected EOF
+			// after a complete first JSON value.
+			w.Header().Set("Content-Length", fmt.Sprint(len(b.data)+64))
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, b.data)
+			w.(http.Flusher).Flush()
+			if hj, ok := w.(http.Hijacker); ok {
+				if conn, _, err := hj.Hijack(); err == nil {
+					_ = conn.Close()
+				}
+			}
+			return
+		}
+		_, _ = io.WriteString(w, b.data)
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/oidc/token":
+					write(w, tc.token)
+				case "/api/users/u1":
+					write(w, tc.user)
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+			l := directory.NewLogto(directory.LogtoConfig{
+				Endpoint: srv.URL, ClientID: "m2m", ClientSecret: "s3cret",
+				Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+			})
+			user, err := l.User(context.Background(), "u1")
+			if tc.wantErr != "" {
+				if err == nil || err.Error() != tc.wantErr {
+					t.Fatalf("User() error = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("User() error = %v", err)
+			}
+			if user.PrimaryEmail != tc.wantEmail {
+				t.Fatalf("PrimaryEmail = %q, want %q", user.PrimaryEmail, tc.wantEmail)
+			}
+		})
+	}
+}

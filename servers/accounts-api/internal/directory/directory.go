@@ -67,6 +67,23 @@ const tokenRefreshMargin = time.Minute
 // maxResponseBytes bounds Logto responses.
 const maxResponseBytes = 1 << 20
 
+// decodeSingleJSON reads the whole bounded body and decodes exactly one JSON
+// value from it. It fails when the body errors before EOF (for example a
+// truncated transfer), when it is longer than maxResponseBytes (one extra byte
+// is read to detect this), or when anything other than JSON whitespace follows
+// the value.
+func decodeSingleJSON(r io.Reader, v any) error {
+	data, err := io.ReadAll(io.LimitReader(r, maxResponseBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > maxResponseBytes {
+		return errors.New("response exceeds the size bound")
+	}
+	// json.Unmarshal rejects trailing non-whitespace data.
+	return json.Unmarshal(data, v)
+}
+
 // tokenFetchTimeout bounds one token request. The request is detached from
 // the cancellation of the caller that started it, so this timeout is its only
 // bound.
@@ -210,7 +227,7 @@ func (l *Logto) fetchToken(ctx context.Context) (tokenResponse, error) {
 		return tokenResponse{}, fmt.Errorf("logto token status %d", resp.StatusCode)
 	}
 	var body tokenResponse
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(&body); err != nil || body.AccessToken == "" {
+	if err := decodeSingleJSON(resp.Body, &body); err != nil || body.AccessToken == "" {
 		return tokenResponse{}, errors.New("logto token response is not valid")
 	}
 	// A lifetime that is not positive, or whose time.Duration overflows, would
@@ -276,7 +293,7 @@ func (l *Logto) getUser(ctx context.Context, token, userID string) (User, int, e
 		return User{}, resp.StatusCode, fmt.Errorf("logto user status %d", resp.StatusCode)
 	}
 	var body *userResponse
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(&body); err != nil || body == nil {
+	if err := decodeSingleJSON(resp.Body, &body); err != nil || body == nil {
 		return User{}, resp.StatusCode, errors.New("logto user response is not valid")
 	}
 	var user User
