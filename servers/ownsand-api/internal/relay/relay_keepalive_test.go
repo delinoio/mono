@@ -4,6 +4,9 @@ package relay
 
 import (
 	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,34 +25,102 @@ func requireEchoReply(t *testing.T, frame *ownsandv1.DataFrame) {
 	}
 }
 
-func TestKeepaliveEchoWhileOutboundQueueIsFull(t *testing.T) {
+// fullQueueFixture runs a connection whose writer blocks on its first
+// supported-frame-kinds frame and then captures every sent frame in sent. Its
+// cleanup closes the connection, releases the writer and joins Run with a
+// bound, so a test that fails early leaves no Run or writer goroutine behind,
+// even when the capture channel is full.
+type fullQueueFixture struct {
+	ctx           context.Context
+	c             *Conn
+	clk           *stepClock
+	incoming      chan *ownsandv1.DataFrame
+	sent          chan *ownsandv1.DataFrame
+	writerBlocked chan struct{}
+	done          chan error
+	finished      chan struct{}
+	releaseOnce   sync.Once
+	sends         atomic.Int32 // in-flight send callbacks
+	release       chan struct{}
+}
+
+func newFullQueueFixture(t *testing.T, sentCapacity int) *fullQueueFixture {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	clk := newStepClock()
-	c := NewConnWithClock(ctx, "device", 1, stepLimits, clk)
-	incoming := make(chan *ownsandv1.DataFrame, 5)
-	sent := make(chan *ownsandv1.DataFrame, outboundQueue+3)
-	writerBlocked := make(chan struct{})
-	releaseWriter := make(chan struct{})
-	done := runConn(c, func() (*ownsandv1.DataFrame, error) {
+	f := &fullQueueFixture{
+		ctx:           ctx,
+		c:             NewConnWithClock(ctx, "device", 1, stepLimits, clk),
+		clk:           clk,
+		incoming:      make(chan *ownsandv1.DataFrame, 5),
+		sent:          make(chan *ownsandv1.DataFrame, sentCapacity),
+		writerBlocked: make(chan struct{}),
+		done:          make(chan error, 1),
+		finished:      make(chan struct{}),
+		release:       make(chan struct{}),
+	}
+	c := f.c
+	recv := func() (*ownsandv1.DataFrame, error) {
 		select {
-		case f := <-incoming:
-			return f, nil
+		case fr := <-f.incoming:
+			return fr, nil
 		case <-c.Done():
 			return nil, c.Err()
 		}
-	}, func(f *ownsandv1.DataFrame) error {
-		if f.GetSupportedFrameKinds() != nil {
-			close(writerBlocked)
+	}
+	send := func(fr *ownsandv1.DataFrame) error {
+		f.sends.Add(1)
+		defer f.sends.Add(-1)
+		if fr.GetSupportedFrameKinds() != nil {
+			close(f.writerBlocked)
 			select {
-			case <-releaseWriter:
+			case <-f.release:
 			case <-c.Done():
 				return c.Err()
 			}
 		}
-		sent <- f
-		return nil
+		// A full capture channel must not hold the writer past teardown.
+		select {
+		case f.sent <- fr:
+			return nil
+		case <-c.Done():
+			return c.Err()
+		}
+	}
+	go func() {
+		f.done <- c.Run(recv, send)
+		close(f.finished)
+	}()
+	t.Cleanup(func() {
+		c.Close(errors.New("test done"))
+		f.releaseWriter()
+		select {
+		case <-f.finished:
+		case <-time.After(stepShutdownTimeout):
+			t.Error("keepalive Run did not finish after close")
+		}
+		deadline := time.Now().Add(stepShutdownTimeout)
+		for f.sends.Load() != 0 {
+			if time.Now().After(deadline) {
+				t.Error("keepalive writer did not finish after close")
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
 	})
+	return f
+}
+
+// releaseWriter lets the blocked writer continue. It is safe to call twice.
+func (f *fullQueueFixture) releaseWriter() {
+	f.releaseOnce.Do(func() { close(f.release) })
+}
+
+func TestKeepaliveEchoWhileOutboundQueueIsFull(t *testing.T) {
+	fx := newFullQueueFixture(t, outboundQueue+3)
+	ctx, c, clk, incoming, sent := fx.ctx, fx.c, fx.clk, fx.incoming, fx.sent
+	writerBlocked, done := fx.writerBlocked, fx.done
 	awaitSendEntry(t, writerBlocked, done)
 	closing := openStream(t, c)
 	receiving := openStream(t, c)
@@ -76,7 +147,7 @@ func TestKeepaliveEchoWhileOutboundQueueIsFull(t *testing.T) {
 		t.Fatalf("LastReceive = %v, want %v", got, clk.Now())
 	}
 
-	close(releaseWriter)
+	fx.releaseWriter()
 	sc := &stepConn{sent: sent, done: done}
 	if f := sc.awaitFrame(t); f.GetSupportedFrameKinds() == nil {
 		t.Fatalf("sent %v, want supported frame kinds", f)
@@ -113,4 +184,33 @@ func TestKeepaliveEchoRestartsOutboundIdleInterval(t *testing.T) {
 	sc.expectNoFrame(t, "the echo restarted the outbound idle interval")
 	sc.clk.advance(stepLimits.Keepalive / 2)
 	requireEchoReply(t, sc.awaitFrame(t))
+}
+
+// TestKeepaliveFixtureJoinsRunAfterEarlyFailure covers a test that stops before
+// its regular join while the capture channel is full: the cleanup must still
+// release the writer and join Run.
+func TestKeepaliveFixtureJoinsRunAfterEarlyFailure(t *testing.T) {
+	var fx *fullQueueFixture
+	// The subtest's cleanup runs when it returns, as for a test that failed
+	// early with Run and the writer still running.
+	t.Run("early exit", func(t *testing.T) {
+		fx = newFullQueueFixture(t, 1)
+		awaitSendEntry(t, fx.writerBlocked, fx.done)
+		// Fill the capture channel that nobody reads, so the writer blocks on
+		// its first frame after the release.
+		fx.sent <- echoRequest()
+		fx.releaseWriter()
+		deadline := time.Now().Add(sendEntryWait)
+		for len(fx.sent) < cap(fx.sent) || fx.sends.Load() == 0 {
+			if time.Now().After(deadline) {
+				t.Fatal("the writer did not block on the full capture channel")
+			}
+			time.Sleep(time.Millisecond)
+		}
+	})
+	select {
+	case <-fx.finished:
+	default:
+		t.Fatal("Run was still running after the fixture cleanup")
+	}
 }
