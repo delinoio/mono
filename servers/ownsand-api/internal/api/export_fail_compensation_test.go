@@ -19,7 +19,7 @@ import (
 )
 
 // exportFailFault makes the guarded update that ends an export attempt whose
-// command send failed (EXPORTING to EXPORT_FAILED, matched by its query text)
+// command send failed (EXPORTING to EXPORT_FAILED, matched by its query text in either query protocol)
 // fail with a chosen SQLSTATE for its first calls. It injects the failure in
 // the database itself, so the server code under test has no test seam. The
 // trigger counts the calls in a sequence, which survives the rollback of the
@@ -38,7 +38,10 @@ func newExportFailFault(t *testing.T, env *testenv.Env) *exportFailFault {
 		`CREATE FUNCTION export_fail_raise() RETURNS trigger LANGUAGE plpgsql AS $$
 			DECLARE c text; lim int; n bigint;
 			BEGIN
-				IF position('export_command_id = $2 AND export_state = $4' in current_query()) = 0 THEN
+				-- The guard renders as $2/$4 placeholders in the extended protocol and as
+				-- quoted literals with padded spacing in the simple protocol, where pgx
+				-- interpolates every value, numbers included.
+				IF current_query() !~ 'export_command_id\s*=\s*(\$2|''[^'']*'')\s+AND\s+export_state\s*=\s*(\$4|''2'')' THEN
 					RETURN NEW;
 				END IF;
 				n := nextval('export_fail_calls');

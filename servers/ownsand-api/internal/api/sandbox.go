@@ -443,7 +443,7 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 			machine_lineage, created_by_kind, created_by_id, create_time, create_time_ns_remainder)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)`,
 			sandboxID, orgID, decision.DeviceID, int16(ownsandv1.SandboxState_SANDBOX_STATE_CREATING), base, srcSnapshot, srcTemplate, resolved,
-			sreq.VCPUCount, sreq.MemoryMiB, sreq.DiskGiB, int16(sreq.GuestOS), int16(hostOS), int16(arch), int16(network), labels,
+			sreq.VCPUCount, sreq.MemoryMiB, sreq.DiskGiB, int16(sreq.GuestOS), int16(hostOS), int16(arch), int16(network), string(labels),
 			idle.Milliseconds(), maxTTL.Milliseconds(), idle.Nanoseconds(), maxTTL.Nanoseconds(), idleDeadline, idleRemainder, maxDeadline, maxRemainder,
 			machine, int16(p.Kind), p.ID, createdTime, createdRemainder); err != nil {
 			return err
