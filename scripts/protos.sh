@@ -152,9 +152,21 @@ restore_bindings() {
   return "$status"
 }
 
+# Creates the scratch directory and stores its absolute path in scratch_dir.
+# With a relative TMPDIR, mktemp prints a relative path, and buf() runs from
+# the protos directory, so a relative path would resolve against protos/.
+make_scratch_dir() {
+  local created
+  created="$(mktemp -d)" || return 1
+  # Register the directory for cleanup before resolving it, so a failure
+  # below does not leave it behind.
+  scratch_dir="$created"
+  scratch_dir="$(cd -- "$created" && pwd -P)" || return 1
+}
+
 generate() {
   buf format --write
-  scratch_dir="$(mktemp -d)"
+  make_scratch_dir
   local tmp="$scratch_dir"
   local schemas target
 
@@ -221,7 +233,7 @@ check() {
     echo "protos: schemas are not formatted; run scripts/protos.sh generate" >&2
     exit 1
   fi
-  scratch_dir="$(mktemp -d)"
+  make_scratch_dir
   local tmp="$scratch_dir"
   local schemas target
   stage_bindings "$tmp/go" "Go bindings"
@@ -250,7 +262,7 @@ breaking() {
   fi
   # Extract the base schemas with git archive instead of a buf Git input,
   # because a buf Git input cannot read a linked worktree's `.git` file.
-  scratch_dir="$(mktemp -d)"
+  make_scratch_dir
   local tmp="$scratch_dir"
   git -C "$root" archive --format=tar "$base" -- protos | tar -x -C "$tmp"
   buf breaking --against "$tmp/protos"
