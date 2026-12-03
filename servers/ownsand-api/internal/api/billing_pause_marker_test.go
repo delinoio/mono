@@ -1326,8 +1326,11 @@ func TestSandboxOrderLockQuerySuccessReleasesConnection(t *testing.T) {
 		observeCtx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 		defer cancel()
 		err := observeSandboxOrderBlocked[error](observeCtx, t, database.Pool, sandboxID, holderPID, "absent waiter", nil)
-		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "absent waiter waiting on the ordering lock for sandbox "+sandboxID) {
-			t.Fatalf("observation returned %v, want a deadline for the absent waiter", err)
+		// A deadline without a completed query would also satisfy
+		// DeadlineExceeded, so require a completed no-match observation.
+		if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errFixtureLockNoObservation) ||
+			!strings.Contains(err.Error(), "absent waiter waiting on the ordering lock for sandbox "+sandboxID) {
+			t.Fatalf("observation returned %v, want a deadline after a completed observation for the absent waiter", err)
 		}
 		t.Log(err)
 		// Leave the lock held so cleanup must release it.

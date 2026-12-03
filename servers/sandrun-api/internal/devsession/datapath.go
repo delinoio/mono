@@ -142,6 +142,20 @@ func (h *Handler) claimExecCompletion(key execCompletionKey) bool {
 
 type responseControllerKey struct{}
 
+// rotationDue reports whether the relay reached its StreamLimit cutoff while
+// the request is still active. The check also compares the wall clock with the
+// deadline, because the context timer can fire slightly after the deadline.
+func rotationDue(ctx, streamCtx context.Context) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if errors.Is(streamCtx.Err(), context.DeadlineExceeded) {
+		return true
+	}
+	deadline, ok := streamCtx.Deadline()
+	return ok && !time.Now().Before(deadline)
+}
+
 func (h *Handler) startRelay(ctx context.Context, start time.Time) (context.Context, context.CancelFunc, error) {
 	rotateAt := start.Add(h.timing.StreamLimit)
 	controller, ok := ctx.Value(responseControllerKey{}).(*http.ResponseController)
@@ -217,7 +231,7 @@ func (h *Handler) relayExec(ctx context.Context, sess *session, execID string, o
 		return sendErr
 	}
 	if err != nil {
-		if ctx.Err() == nil && errors.Is(streamCtx.Err(), context.DeadlineExceeded) {
+		if rotationDue(ctx, streamCtx) {
 			log.InfoContext(ctx, "dev_session_exec_stream_rotated", slog.Int64("duration_ms", time.Since(start).Milliseconds()))
 			return nil
 		}
@@ -226,6 +240,13 @@ func (h *Handler) relayExec(ctx context.Context, sess *session, execID string, o
 		}
 		log.WarnContext(ctx, "dev_session_exec_relay_failed", slog.String("code", ownsandclient.Code(err)))
 		return ownsandError(err)
+	}
+	// A successful return can complete after the cutoff, for example while a
+	// synchronous step ran. Close quietly without a terminal event so the
+	// client resumes with the same exec_id and the completion is not claimed.
+	if rotationDue(ctx, streamCtx) {
+		log.InfoContext(ctx, "dev_session_exec_stream_rotated", slog.Int64("duration_ms", time.Since(start).Milliseconds()))
+		return nil
 	}
 	final, result := resultEvent(res)
 	if h.claimExecCompletion(execCompletionKey{organizationID: sess.req.OrganizationID, sessionID: sess.req.ID, execID: execID}) {
@@ -242,6 +263,12 @@ func (h *Handler) relayExec(ctx context.Context, sess *session, execID string, o
 		attrs = append(attrs, slog.String("failure_reason", res.FailureReason.String()))
 	}
 	log.InfoContext(ctx, "dev_session_exec_ended", attrs...)
+	// The logging above is synchronous. Check again before the terminal event;
+	// the completion claim stays, so a resumed attach reports the result
+	// without counting it twice.
+	if rotationDue(ctx, streamCtx) {
+		return nil
+	}
 	return sender.Send(final)
 }
 
@@ -378,7 +405,7 @@ func (h *Handler) ReadDevSessionFile(ctx context.Context, req *connect.Request[s
 		return w.sendErr
 	}
 	if err != nil {
-		if ctx.Err() == nil && errors.Is(streamCtx.Err(), context.DeadlineExceeded) {
+		if rotationDue(ctx, streamCtx) {
 			log.InfoContext(ctx, "dev_session_read_stream_rotated", slog.Int64("bytes", w.bytes), slog.Int64("duration_ms", time.Since(start).Milliseconds()))
 			return nil
 		}
@@ -387,6 +414,10 @@ func (h *Handler) ReadDevSessionFile(ctx context.Context, req *connect.Request[s
 		}
 		log.WarnContext(ctx, "dev_session_read_failed", slog.String("code", ownsandclient.Code(err)), slog.Int64("bytes", w.bytes))
 		return fileTransferError(err)
+	}
+	if rotationDue(ctx, streamCtx) {
+		log.InfoContext(ctx, "dev_session_read_stream_rotated", slog.Int64("bytes", w.bytes), slog.Int64("duration_ms", time.Since(start).Milliseconds()))
+		return nil
 	}
 	log.InfoContext(ctx, "dev_session_file_read", slog.Int64("bytes", w.bytes), slog.Int64("size_bytes", size), slog.Int64("duration_ms", time.Since(start).Milliseconds()))
 	return stream.Send(&sandrunv1.ReadDevSessionFileResponse{Event: &sandrunv1.ReadDevSessionFileResponse_End{End: &sandrunv1.DevSessionFileEnd{SizeBytes: size}}})

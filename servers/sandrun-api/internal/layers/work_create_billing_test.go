@@ -123,8 +123,11 @@ func TestBlockedCreateAfterLostCall(t *testing.T) {
 	})
 	s := w.createSession(t, w.env.User(w.org.Member), profileID)
 	eventually(t, "a lost create call", func() bool { return lost.Load() >= 1 })
-	w.fake.SetCreateHook(nil)
+	// Install the billing rejection before clearing the hook: the fake runs the
+	// hook, then the admission check, so clearing the hook first would let an
+	// asynchronous replay create a sandbox without ever looking one up.
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateAdmissionError = billingBlocked(t) })
+	w.fake.SetCreateHook(nil)
 	eventually(t, "the blocked replay", func() bool { return w.fake.Calls("GetSandboxByCreateRequest") >= 1 })
 	calls := holdsCreateCalls(t, w, "CreateSandbox calls while billing blocks them")
 	lookups := w.fake.Calls("GetSandboxByCreateRequest")

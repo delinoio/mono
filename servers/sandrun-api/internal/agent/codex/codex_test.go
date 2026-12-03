@@ -242,11 +242,17 @@ func TestInstallScript(t *testing.T) {
 		"no node, no downloader": {
 			stubs: map[string]string{"tar": "exit 1"}, hostTools: downloadTools, code: 10,
 		},
-		// The downloaded Node.js comes before Node.js 14 on PATH.
+		// The downloaded Node.js comes before Node.js 14 on PATH. The curl stub writes a marker at its -o path.
+		// The sha256sum and tar stubs pass only when the archive path they receive holds that marker, so the
+		// case fails when the downloader, the checksum step and the extractor use different paths.
+		// The stubs use shell builtins only: the fixture PATH holds just the listed host tools.
 		"node 14, download": {
 			stubs: map[string]string{
-				"node": "echo 14", "npm": npm, "curl": "exit 0", "sha256sum": "echo " + nodeSHA256["linux-x64"],
-				"tar": `mkdir -p "$4/bin" && printf '#!/bin/sh\necho 24\n' > "$4/bin/node" && chmod +x "$4/bin/node"`,
+				"node": "echo 14", "npm": npm,
+				"curl":      `[ "$4" = -o ] || exit 8; printf 'archive-marker\n' > "$5"`,
+				"sha256sum": `read -r marker < "$1" && [ "$marker" = archive-marker ] || exit 7; echo ` + nodeSHA256["linux-x64"],
+				"tar": `[ "$1" = xzf ] || exit 8; read -r marker < "$2" && [ "$marker" = archive-marker ] || exit 7
+mkdir -p "$4/bin" && printf '#!/bin/sh\necho 24\n' > "$4/bin/node" && chmod +x "$4/bin/node"`,
 			},
 			hostTools: []string{"cut", "mktemp", "rm", "mkdir", "mv", "chmod"},
 		},
