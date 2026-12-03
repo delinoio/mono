@@ -402,7 +402,8 @@ func retryRegistrationRemoval(err error) bool {
 	// expired or was revoked after the client checked it, and the client
 	// drops it, so the next attempt uses a new token.
 	status := githubapi.RunnerDeletionStatus(err)
-	return status < 400 || status >= 500 || status == http.StatusUnauthorized || githubapi.IsRateLimited(err)
+	return status < 400 || status >= 500 || status == http.StatusUnauthorized || githubapi.IsRateLimited(err) ||
+		githubapi.IsUnclassifiedForbidden(err)
 }
 
 func (l *Layer) rollbackRegistration(ctx context.Context, inst *Installation, runnerID string, githubRunnerID int64) {
