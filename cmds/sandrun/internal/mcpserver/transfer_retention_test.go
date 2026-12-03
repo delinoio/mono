@@ -218,7 +218,15 @@ func TestTransferStatusRetainsMostRecentCompletions(t *testing.T) {
 
 func TestTransferStatusInFlightSurvivesEviction(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s := New(Config{})
+		// The hook parks the status call right after its wait ends, before
+		// any post-wait work. The registry then evicts the transfer while the
+		// call is parked, so a post-wait registry lookup would miss it.
+		woke := make(chan struct{})
+		resume := make(chan struct{})
+		s := New(Config{afterTransferWait: func() {
+			close(woke)
+			<-resume
+		}})
 		defer s.Close()
 
 		release := make(chan struct{})
@@ -244,26 +252,23 @@ func TestTransferStatusInFlightSurvivesEviction(t *testing.T) {
 		}()
 		synctest.Wait()
 
-		func() {
-			// The status call has acquired first. Hold its result lock so it
-			// cannot read the outcome until after the registry evicts it.
-			first.mu.Lock()
-			defer first.mu.Unlock()
-			close(release)
-			<-first.done
-			for range 64 {
-				newer, err := s.startTransfer("sync", func(context.Context, *transfer) {})
-				if err != nil {
-					t.Fatal(err)
-				}
-				<-newer.done
+		close(release)
+		<-first.done
+		<-woke
+		for range 64 {
+			newer, err := s.startTransfer("sync", func(context.Context, *transfer) {})
+			if err != nil {
+				t.Fatal(err)
 			}
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			if s.transfers[first.id] != nil {
-				t.Fatal("first transfer still registered")
-			}
-		}()
+			<-newer.done
+		}
+		s.mu.Lock()
+		registered := s.transfers[first.id] != nil
+		s.mu.Unlock()
+		if registered {
+			t.Fatal("first transfer still registered")
+		}
+		close(resume)
 
 		got := <-waited
 		if got.err != nil || got.result.Running || got.result.TransferID != first.id ||
