@@ -214,7 +214,7 @@ func (s *Server) Integrations() ([]*sandrunv1.AgentIntegration, []*sandrunv1.Cre
 	for _, i := range s.integration {
 		out = append(out, proto.CloneOf(i))
 	}
-	return out, slices.Clone(s.integrationReqs)
+	return out, cloneMessages(s.integrationReqs)
 }
 
 type orgService struct {
@@ -1173,4 +1173,18 @@ func (a *apiKeyService) RevokeApiKey(_ context.Context, req *connect.Request[san
 		}
 	}
 	return nil, notFound("api key")
+}
+
+// cloneMessages deep-copies every message of a stored history so that callers
+// cannot mutate the fake's state through a returned slice. A nil or empty input
+// keeps its nil or empty form. The caller holds the mutex that guards history.
+func cloneMessages[M proto.Message](history []M) []M {
+	if history == nil {
+		return nil
+	}
+	out := make([]M, len(history))
+	for i, m := range history {
+		out[i] = proto.CloneOf(m)
+	}
+	return out
 }

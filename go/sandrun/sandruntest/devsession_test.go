@@ -1793,3 +1793,50 @@ func receiveExecEvents[T any, P interface {
 	}
 	return events
 }
+
+func TestExecRequestsHistoryIsCloned(t *testing.T) {
+	t.Parallel()
+
+	s := New()
+	t.Cleanup(s.Close)
+	if got := s.ExecRequests(); len(got) != 0 {
+		t.Fatalf("empty exec history = %v, want none", got)
+	}
+	first := &sandrunv1.ExecDevSessionRequest{ExecId: "exec-1", Env: map[string]string{"KEY": "value"}}
+	second := &sandrunv1.ExecDevSessionRequest{ExecId: "exec-2"}
+	s.guest.mu.Lock()
+	s.guest.requests = append(s.guest.requests, proto.CloneOf(first), proto.CloneOf(second))
+	s.guest.mu.Unlock()
+
+	got := s.ExecRequests()
+	got[0].ExecId = "mutated"
+	got[0].Env["KEY"] = "mutated"
+	got[1].ExecId = "mutated"
+	again := s.ExecRequests()
+	if len(again) != 2 || !proto.Equal(again[0], first) || !proto.Equal(again[1], second) {
+		t.Errorf("exec history after mutation = %v, want %v then %v", again, first, second)
+	}
+}
+
+func TestReadRequestsHistoryIsCloned(t *testing.T) {
+	t.Parallel()
+
+	s := New()
+	t.Cleanup(s.Close)
+	if got := s.ReadRequests(); len(got) != 0 {
+		t.Fatalf("empty read history = %v, want none", got)
+	}
+	first := &sandrunv1.ReadDevSessionFileRequest{DevSessionId: "session-1", Path: "a.txt"}
+	second := &sandrunv1.ReadDevSessionFileRequest{DevSessionId: "session-2", Path: "b.txt"}
+	s.guest.mu.Lock()
+	s.guest.reads = append(s.guest.reads, proto.CloneOf(first), proto.CloneOf(second))
+	s.guest.mu.Unlock()
+
+	got := s.ReadRequests()
+	got[0].Path = "mutated"
+	got[1].DevSessionId = "mutated"
+	again := s.ReadRequests()
+	if len(again) != 2 || !proto.Equal(again[0], first) || !proto.Equal(again[1], second) {
+		t.Errorf("read history after mutation = %v, want %v then %v", again, first, second)
+	}
+}

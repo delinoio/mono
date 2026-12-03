@@ -66,7 +66,7 @@ func (s *Server) Sessions() []*sandrunv1.DevSession {
 func (s *Server) ExecRequests() []*sandrunv1.ExecDevSessionRequest {
 	s.guest.mu.Lock()
 	defer s.guest.mu.Unlock()
-	return slices.Clone(s.guest.requests)
+	return cloneMessages(s.guest.requests)
 }
 
 // ReadRequests returns the ReadDevSessionFile requests that the server
@@ -74,7 +74,7 @@ func (s *Server) ExecRequests() []*sandrunv1.ExecDevSessionRequest {
 func (s *Server) ReadRequests() []*sandrunv1.ReadDevSessionFileRequest {
 	s.guest.mu.Lock()
 	defer s.guest.mu.Unlock()
-	return slices.Clone(s.guest.reads)
+	return cloneMessages(s.guest.reads)
 }
 
 type devSessionService struct {
