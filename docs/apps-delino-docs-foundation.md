@@ -63,7 +63,7 @@ The site follows the Rspress rules of the [localization contract](repository-loc
 
 ### Compact navigation
 
-The full menu screen applies at widths up to 768 CSS pixels. The compact popup applies at widths above 768 and up to 1280 CSS pixels. Both compact navigation panels follow their header buttons in keyboard order. The small screen retains the Rspress body scroll lock.
+The full menu screen applies at widths up to 768 CSS pixels. The compact popup applies at widths above 768 and up to 1280 CSS pixels. Both compact navigation panels follow their header buttons in keyboard order. The small screen retains the Rspress body scroll lock. Activating a link in the small screen closes it and releases the lock, including the link of the page that is already open; a click with a modifier key, a non-primary button or a link that opens a new tab leaves it open.
 
 ### Guide sidebar
 
