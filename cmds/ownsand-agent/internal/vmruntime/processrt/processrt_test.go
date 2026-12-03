@@ -60,7 +60,7 @@ func TestParseProcessList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []process{{1, 0, 1}, {4242, 4000, 4242}}
+	want := []process{{pid: 1, ppid: 0, pgid: 1}, {pid: 4242, ppid: 4000, pgid: 4242}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("parseProcessList = %v; want %v", got, want)
 	}

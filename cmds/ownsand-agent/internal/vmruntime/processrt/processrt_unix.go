@@ -62,6 +62,11 @@ func descendantGroups(ctx context.Context, rootPID int, list func(context.Contex
 	}
 	// The helper leads its own process group (procgroup.Set), so rootPID is
 	// also the group of the helper.
+	for _, p := range procs {
+		if p.unreadable && p.pid == rootPID {
+			return nil, fmt.Errorf("process details of helper PID %d are unreadable", rootPID)
+		}
+	}
 	exclude := map[int]bool{0: true, 1: true, rootPID: true}
 	if pgid, err := syscall.Getpgid(os.Getpid()); err == nil {
 		exclude[pgid] = true
@@ -91,6 +96,21 @@ func (v *vm) pendingWorker(ctx context.Context, groups map[int]bool) (process, e
 	for _, p := range procs {
 		if err := ctx.Err(); err != nil {
 			return process{}, err
+		}
+		if p.unreadable {
+			// The listing could not read this process. It matters only when
+			// it belongs to a tracked worker group.
+			pgid, err := syscall.Getpgid(p.pid)
+			if errors.Is(err, syscall.ESRCH) {
+				continue
+			}
+			if err != nil {
+				return p, fmt.Errorf("get process group of unreadable PID %d: %w", p.pid, err)
+			}
+			if groups[pgid] {
+				return p, fmt.Errorf("process details of worker PID %d in group %d are unreadable", p.pid, pgid)
+			}
+			continue
 		}
 		if !groups[p.pgid] {
 			continue
@@ -312,6 +332,9 @@ func parseProcessList(out []byte) ([]process, error) {
 func groupsBelow(procs []process, rootPID int, exclude map[int]bool) []int {
 	children := map[int][]process{}
 	for _, p := range procs {
+		if p.unreadable {
+			continue
+		}
 		children[p.ppid] = append(children[p.ppid], p)
 	}
 	seen := map[int]bool{rootPID: true}
