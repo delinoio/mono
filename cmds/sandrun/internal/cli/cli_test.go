@@ -1835,12 +1835,23 @@ func TestSessionCommands(t *testing.T) {
 	// Sync and download.
 	if _, err := exec.LookPath("git"); err == nil {
 		repo := f.wd
-		cmd := exec.Command("git", "-C", repo, "init", "-q")
+		// Isolate the fixture repository from host Git configuration: a global
+		// core.excludesFile, XDG ignore file or template info/exclude naming
+		// hello.txt would otherwise drop the only file from the sync listing
+		// (git ls-files --exclude-standard). t.Setenv makes the SDK subprocesses
+		// inherit the isolation.
+		t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+		t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+		cmd := exec.Command("git", "-C", repo, "init", "-q", "--template=")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git init: %s", out)
 		}
 		if err := os.WriteFile(filepath.Join(repo, "hello.txt"), []byte("hello"), 0o644); err != nil {
 			t.Fatal(err)
+		}
+		// Force-add so the file is listed even if an ignore rule still names it.
+		if out, err := exec.Command("git", "-C", repo, "add", "-f", "hello.txt").CombinedOutput(); err != nil {
+			t.Fatalf("git add -f: %s", out)
 		}
 		r = f.ok("", "session", "sync", id)
 		if !strings.Contains(r.stdout, "Uploaded 1") {
