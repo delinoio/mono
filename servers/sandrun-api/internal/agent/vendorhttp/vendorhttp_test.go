@@ -654,3 +654,55 @@ func TestClientErrorsAndLogs(t *testing.T) {
 		})
 	}
 }
+
+func TestReadEventsDecodesInvalidUTF8(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{name: "valid multibyte", body: "data: é€😀\n\n", want: "é€😀"},
+		{name: "lone continuation", body: "data: a\x80b\n\n", want: "a�b"},
+		{name: "invalid lead byte", body: "data: \xC0\xC1\xF5\xFF\n\n", want: "����"},
+		{name: "truncated three-byte prefix", body: "data: \xE2\x82x\n\n", want: "�x"},
+		{name: "truncated four-byte prefix", body: "data: \xF0\x9F\x98x\n\n", want: "�x"},
+		{name: "truncated at end of line", body: "data: \xF0\x9F\n\n", want: "�"},
+		{name: "surrogate", body: "data: \xED\xA0\x80\n\n", want: "���"},
+		{name: "overlong three-byte", body: "data: \xE0\x80\x80\n\n", want: "���"},
+		{name: "above max code point", body: "data: \xF4\x90\x80\x80\n\n", want: "����"},
+		{name: "invalid in later data line", body: "data: ok\ndata: \xE2\x82\n\n", want: "ok\n�"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []Event
+			if err := ReadEvents(strings.NewReader(tc.body), func(e Event) error { got = append(got, e); return nil }); err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 || string(got[0].Data) != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	var got []Event
+	body := "\xEF\xBB\xBFevent: a\xE2\x82\nid: i\xFF1\ndata: x\n\n"
+	if err := ReadEvents(strings.NewReader(body), func(e Event) error { got = append(got, e); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Name != "a�" || got[0].ID != "i�1" {
+		t.Fatalf("event and id fields: %+v", got)
+	}
+}
+
+func TestReadEventsPayloadLimitUsesDecodedSize(t *testing.T) {
+	// Each invalid byte is one raw byte but three decoded bytes.
+	const limit = 1 << 20
+	body := "data: " + strings.Repeat("\xFF", limit/3+1) + "\n\n"
+	called := false
+	err := ReadEvents(strings.NewReader(body), func(Event) error { called = true; return nil })
+	if err == nil || err.Error() != fmt.Sprintf("event stream payload exceeds %d bytes", limit) {
+		t.Fatalf("ReadEvents returned %v, want a payload limit error", err)
+	}
+	if called {
+		t.Fatal("event dispatched despite exceeding the decoded limit")
+	}
+}
