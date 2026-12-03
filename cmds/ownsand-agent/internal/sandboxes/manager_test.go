@@ -2201,6 +2201,58 @@ func TestRemoveAllRetriesFailedDeletion(t *testing.T) {
 	}
 }
 
+// TestRemoveAllDropsCompletedDeletionsBeforeRestart checks that a device
+// removal in which one runtime deletion succeeds and another fails removes
+// the completed sandbox's record at once, keeps the failed one, and that an
+// agent restart then neither deletes nor reports the completed sandbox again.
+func TestRemoveAllDropsCompletedDeletionsBeforeRestart(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	a := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	b := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	e.rt.deleteFails = 1
+	if err := e.removeAllAndWipe(ctx); err == nil {
+		t.Fatal("RemoveAll returned nil although a runtime Delete failed")
+	}
+	if e.rt.deleteCalls != 2 {
+		t.Fatalf("Delete calls after the first attempt = %d, want 2", e.rt.deleteCalls)
+	}
+	var kept, done string
+	for _, id := range []string{a, b} {
+		if _, err := os.Stat(e.st.Path(store.SandboxesDir, id+".json")); err == nil {
+			kept = id
+		} else if errors.Is(err, os.ErrNotExist) {
+			done = id
+		} else {
+			t.Fatal(err)
+		}
+	}
+	if kept == "" || done == "" {
+		t.Fatalf("records after a partial removal: kept %q, completed %q; want one of each", kept, done)
+	}
+
+	e.restart()
+	// The restart reconciles only the failed sandbox: its VM outlived the
+	// agent, so reconcile deletes it once. The completed sandbox has no
+	// record and gets no further Delete.
+	if e.rt.deleteCalls != 3 {
+		t.Fatalf("Delete calls after the restart = %d, want 3 (one for the remaining sandbox only)", e.rt.deleteCalls)
+	}
+	if _, ok := e.m.State(done); ok {
+		t.Fatal("completed sandbox is tracked again after the restart")
+	}
+	if s, _ := e.m.State(kept); s != ownsandv1.SandboxState_SANDBOX_STATE_FAILED || endReason(e.m, kept) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE {
+		t.Fatalf("remaining sandbox state after the restart %v %v, want FAILED / LOST_ON_DEVICE", s, endReason(e.m, kept))
+	}
+
+	if err := e.removeAllAndWipe(ctx); err != nil {
+		t.Fatalf("retry returned %v", err)
+	}
+	if e.rt.hasFiles(kept) || e.rt.hasFiles(done) {
+		t.Fatal("runtime files left after the complete removal")
+	}
+}
+
 func TestRemoveAllCancelsCreateAndRetriesFailedDeletion(t *testing.T) {
 	e := newEnv(t)
 	e.rt.block = make(chan struct{})

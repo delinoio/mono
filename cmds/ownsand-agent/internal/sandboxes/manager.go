@@ -2099,6 +2099,15 @@ func (m *Manager) RemoveAll(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("remove sandbox %s: %w", id, err))
 		} else {
 			deleted = append(deleted, id)
+			// Drop the completed sandbox durably now. If a later sandbox
+			// fails, a restart then no longer finds this record and does not
+			// delete the VM again or commit LOST_ON_DEVICE for it. A record
+			// file that cannot be removed stays in recordRemovals, which
+			// Tick retries.
+			m.mu.Lock()
+			delete(m.sandboxes, id)
+			m.removeRecordLocked(id)
+			m.mu.Unlock()
 		}
 		if sb != nil {
 			if execs != nil {
