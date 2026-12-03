@@ -227,6 +227,11 @@ func (c *Client) do(ctx context.Context, r request) (http.Header, error) {
 			return resp.Header, nil
 		}
 		data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+		if err != nil && ctx.Err() != nil {
+			// The caller canceled or timed out while the body was read. Return the
+			// context error, like the transport path above, and drop the partial page.
+			return nil, fmt.Errorf("github %s: %w", r.op, ctx.Err())
+		}
 		if err != nil || len(data) > maxResponseBytes || json.Unmarshal(data, r.out) != nil {
 			c.logger.WarnContext(ctx, "github_api_error", slog.String("op", r.op), slog.Int("status", resp.StatusCode), slog.String("error", "invalid response body"))
 			return nil, fmt.Errorf("github %s: invalid response body", r.op)
