@@ -513,8 +513,12 @@ func (g *guest) readSnapshot(ds *sandrunv1.DevSession, id string, req *sandrunv1
 	orgID, sessionID := ds.GetOrganizationId(), ds.GetDevSessionId()
 	g.mu.Lock()
 	snapshot, ok := g.snapshots[id]
+	afterMiss := g.afterSnapshotMiss
 	g.mu.Unlock()
 	if !ok {
+		if afterMiss != nil {
+			afterMiss(id)
+		}
 		data, err := readSnapshotFile(path)
 
 		// Another request may have bound this ID during the file read.
@@ -775,6 +779,10 @@ type guest struct {
 
 	// afterExecAdmitted is a test hook called without locks before command setup.
 	afterExecAdmitted func()
+	// afterSnapshotMiss is a test hook called without locks after a read finds
+	// no snapshot bound to its read_id and before the post-read recheck. Guard
+	// it with mu. It is nil outside tests.
+	afterSnapshotMiss func(id string)
 }
 
 func newGuest(s *Server) *guest {
