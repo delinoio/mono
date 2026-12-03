@@ -68,20 +68,45 @@ func (c *gatedReceiptClock) Now() time.Time {
 	return wall
 }
 
+// outputFrameWithEncodedSize builds a stdout frame whose encoded size is
+// exactly want bytes. The raw payload size differs from the encoded size by
+// the frame and event overhead, so the helper adjusts the payload until
+// datapath.EncodedSize matches and fails the test if it cannot.
+func outputFrameWithEncodedSize(t *testing.T, s *Stream, want int) *ownsandv1.DataFrame {
+	t.Helper()
+	payload := want
+	for range 4 {
+		f := datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.ExecEvent{
+			Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Data: make([]byte, payload)}},
+		})
+		got := datapath.EncodedSize(f)
+		if got == want {
+			return f
+		}
+		payload += want - got
+	}
+	t.Fatalf("cannot build a frame with encoded size %d", want)
+	return nil
+}
+
 func TestAcceptanceDeadlineUsesReceiptOrder(t *testing.T) {
 	window := testAcceptanceWindow
 	for _, tc := range []struct {
 		name      string
 		noticeAt  time.Duration
 		firstSize int
-		firstAt   time.Duration
-		laterAt   time.Duration
-		expired   bool
+		// firstEncoded, when set, sizes the first frame by its encoded size.
+		firstEncoded int
+		firstAt      time.Duration
+		laterAt      time.Duration
+		expired      bool
 	}{
 		{name: "immediately before deadline", noticeAt: window - time.Nanosecond},
 		{name: "at deadline", noticeAt: window, expired: true},
 		{name: "after deadline", noticeAt: window + time.Nanosecond, expired: true},
 		{name: "extended by active stream", firstSize: LargeFrameBytes, firstAt: 20 * time.Second, noticeAt: 40 * time.Second, laterAt: 55 * time.Second},
+		{name: "encoded size one byte below threshold does not extend", firstEncoded: LargeFrameBytes - 1, firstAt: 20 * time.Second, noticeAt: 40 * time.Second, expired: true},
+		{name: "encoded size at threshold extends", firstEncoded: LargeFrameBytes, firstAt: 20 * time.Second, noticeAt: 40 * time.Second, laterAt: 55 * time.Second},
 		{name: "small frame does not extend", firstSize: 1024, firstAt: 20 * time.Second, noticeAt: 40 * time.Second, expired: true},
 		{name: "large frame cannot reopen expired admission", firstSize: LargeFrameBytes, firstAt: window, noticeAt: window + time.Nanosecond, expired: true},
 		{name: "later large frame cannot rescue late notice", noticeAt: window, laterAt: window + time.Nanosecond, expired: true},
@@ -106,6 +131,13 @@ func TestAcceptanceDeadlineUsesReceiptOrder(t *testing.T) {
 			writeAcceptanceRequest(t, s, func(*ownsandv1.DataFrame) error { return nil })
 			if tc.firstSize > 0 {
 				receive(tc.firstAt, output(tc.firstSize))
+			}
+			if tc.firstEncoded > 0 {
+				f := outputFrameWithEncodedSize(t, filler, tc.firstEncoded)
+				if got := datapath.EncodedSize(f); got != tc.firstEncoded {
+					t.Fatalf("EncodedSize = %d, want %d", got, tc.firstEncoded)
+				}
+				receive(tc.firstAt, f)
 			}
 			notice := acceptedFrame(s)
 			receive(tc.noticeAt, notice)
