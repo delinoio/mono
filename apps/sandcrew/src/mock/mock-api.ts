@@ -270,6 +270,8 @@ interface PendingInput {
 
 interface SessionRecord {
   session: Session;
+  /** Creation order, the tie-break for sessions that share a `createdAt`. */
+  listOrder: number;
   events: TranscriptEvent[];
   acceptedInputs: Map<string, { session: Session; expiresAt: number }>;
   activeTurn?: MockTurn;
@@ -420,6 +422,7 @@ export function createMockTransport(
 
   const pushSubscriptions = new Map<string, PushSubscription>();
   const sessions = new Map<string, SessionRecord>();
+  let nextSessionListOrder = 0;
   const sessionListeners = new Set<
     Listener<{ organizationId: string; response: WatchSessionsResponse }>
   >();
@@ -715,6 +718,7 @@ export function createMockTransport(
       permissionTurns: new Map(),
       pendingInputs: [],
       pendingPrompts: [],
+      listOrder: nextSessionListOrder++,
     };
     sessions.set(record.session.sessionId, record);
     for (const event of events) append(record, event);
@@ -1781,6 +1785,73 @@ export function createMockTransport(
     };
   }
 
+  interface SessionListKey {
+    seconds: bigint;
+    nanos: number;
+    listOrder: number;
+  }
+
+  /** Orders sessions newest first; equal creation times keep creation order. */
+  function compareSessionListKeys(a: SessionListKey, b: SessionListKey) {
+    if (a.seconds !== b.seconds) return a.seconds > b.seconds ? -1 : 1;
+    return b.nanos - a.nanos || a.listOrder - b.listOrder;
+  }
+
+  /** Reads a continuation token; `undefined` means the token is malformed. */
+  function parseSessionPageToken(token: string): SessionListKey | undefined {
+    const match = /^(-?\d+):(\d+):(\d+)$/.exec(token);
+    if (match === null) return undefined;
+    return {
+      seconds: BigInt(match[1]!),
+      nanos: Number(match[2]),
+      listOrder: Number(match[3]),
+    };
+  }
+
+  /**
+   * Pages the session list with a keyset continuation. The token names the
+   * last returned row by `createdAt` and creation order instead of an array
+   * offset, so deleting or adding sessions between page requests neither skips
+   * nor repeats a remaining session, even when the token's own row is gone.
+   */
+  function listSessionPage(
+    rows: readonly SessionRecord[],
+    req: { pageSize: number; pageToken: string },
+  ) {
+    requirePageSize(req.pageSize);
+    const pageSize = Math.min(
+      req.pageSize || 50,
+      options.singleRowListPages ? 1 : 200,
+    );
+    const keyOf = (r: SessionRecord): SessionListKey => ({
+      seconds: r.session.createdAt?.seconds ?? 0n,
+      nanos: r.session.createdAt?.nanos ?? 0,
+      listOrder: r.listOrder,
+    });
+    const ordered = [...rows].sort((a, b) =>
+      compareSessionListKeys(keyOf(a), keyOf(b)),
+    );
+    let remaining = ordered;
+    if (req.pageToken !== "") {
+      const after = parseSessionPageToken(req.pageToken);
+      // A malformed token yields an empty page, as the offset parser did.
+      remaining =
+        after === undefined
+          ? []
+          : ordered.filter((r) => compareSessionListKeys(keyOf(r), after) > 0);
+    }
+    const page = remaining.slice(0, pageSize);
+    const last = page.at(-1);
+    const key = last === undefined ? undefined : keyOf(last);
+    return {
+      rows: page,
+      nextPageToken:
+        key !== undefined && remaining.length > page.length
+          ? `${key.seconds}:${key.nanos}:${key.listOrder}`
+          : "",
+    };
+  }
+
   // ---- RPC handlers -------------------------------------------------------
 
   return createRouterTransport((router) => {
@@ -2190,9 +2261,8 @@ export function createMockTransport(
           );
         }
         const list = [...sessions.values()]
-          .map((r) => r.session)
-          .filter((s) => s.organizationId === req.organizationId)
-          .filter((s) =>
+          .filter((r) => r.session.organizationId === req.organizationId)
+          .filter(({ session: s }) =>
             req.owner.case === "ownedByCaller"
               ? s.ownerUserId === MOCK_USER
               : req.owner.case === "ownerUserId"
@@ -2200,14 +2270,15 @@ export function createMockTransport(
                 : true,
           )
           .filter(
-            (s) => req.vendors.length === 0 || req.vendors.includes(s.vendor),
+            ({ session: s }) =>
+              req.vendors.length === 0 || req.vendors.includes(s.vendor),
           )
           .filter(
-            (s) => req.states.length === 0 || req.states.includes(s.state),
-          )
-          .sort((a, b) => compareTimestamps(b.createdAt, a.createdAt));
-        const { rows, nextPageToken } = listPage(list, req);
-        let snapshot = rows.map(visibleSession);
+            ({ session: s }) =>
+              req.states.length === 0 || req.states.includes(s.state),
+          );
+        const { rows, nextPageToken } = listSessionPage(list, req);
+        let snapshot = rows.map((r) => visibleSession(r.session));
         const fixture = options.sessionRefreshFixture?.();
         if (
           !usedSessionRefreshFixture &&

@@ -935,6 +935,32 @@ describe("session list", () => {
       await screen.findByRole("list", { name: "Sessions" });
       await waitFor(() => expect(fetchStatus()).toBe("idle"));
       expect(screen.queryByRole("link", { name: title })).toBeNull();
+
+      // Following every remaining continuation after the deletion loads each
+      // remaining session once.
+      for (let pages = 0; pages < 20; pages++) {
+        const more = screen.queryByRole("button", { name: "Show more" });
+        if (more === null) break;
+        await click(more);
+        await waitFor(() => expect(fetchStatus()).toBe("idle"));
+      }
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+      const loaded = within(
+        screen.getByRole("list", { name: "Sessions" }),
+      ).getAllByRole("link");
+      const remaining: string[] = [];
+      let token = "";
+      do {
+        const page = await client.listSessions({
+          organizationId: ACME,
+          owner: { case: "ownedByCaller", value: true },
+          pageToken: token,
+        });
+        remaining.push(...page.sessions.map((row) => row.sessionId));
+        token = page.nextPageToken;
+      } while (token !== "");
+      expect(remaining).not.toContain(firstSessionId);
+      expect(loaded).toHaveLength(remaining.length);
     } finally {
       releaseContinuation();
     }
