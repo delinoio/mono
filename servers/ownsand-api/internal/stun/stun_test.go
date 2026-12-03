@@ -414,40 +414,44 @@ func waitForOutcomes(stats func() (int64, int64, int64), want int64, timeout tim
 }
 
 func TestWaitForOutcomes(t *testing.T) {
-	samples := [][3]int64{{10, 5, 4}, {10, 5, 4}, {10, 6, 4}}
-	calls := 0
-	stats := func() (int64, int64, int64) {
-		i := calls
-		if i >= len(samples) {
-			i = len(samples) - 1
+	// Run inside a synctest bubble so the polling sleeps and deadlines use the
+	// virtual clock and the test does not depend on real time.
+	synctest.Test(t, func(t *testing.T) {
+		samples := [][3]int64{{10, 5, 4}, {10, 5, 4}, {10, 6, 4}}
+		calls := 0
+		stats := func() (int64, int64, int64) {
+			i := calls
+			if i >= len(samples) {
+				i = len(samples) - 1
+			}
+			calls++
+			return samples[i][0], samples[i][1], samples[i][2]
 		}
-		calls++
-		return samples[i][0], samples[i][1], samples[i][2]
-	}
-	req, resp, limited := waitForOutcomes(stats, 10, 5*time.Second)
-	if req != 10 || resp != 6 || limited != 4 || calls != 3 {
-		t.Fatalf("got %d/%d/%d after %d calls", req, resp, limited, calls)
-	}
+		req, resp, limited := waitForOutcomes(stats, 10, 5*time.Second)
+		if req != 10 || resp != 6 || limited != 4 || calls != 3 {
+			t.Fatalf("got %d/%d/%d after %d calls", req, resp, limited, calls)
+		}
 
-	samples = [][3]int64{{9, 2, 8}, {10, 2, 8}}
-	calls = 0
-	req, resp, limited = waitForOutcomes(stats, 10, 5*time.Second)
-	if req != 10 || resp != 2 || limited != 8 || calls != 2 {
-		t.Errorf("stale request count: got %d/%d/%d after %d calls, want 10/2/8 after 2 calls", req, resp, limited, calls)
-	}
+		samples = [][3]int64{{9, 2, 8}, {10, 2, 8}}
+		calls = 0
+		req, resp, limited = waitForOutcomes(stats, 10, 5*time.Second)
+		if req != 10 || resp != 2 || limited != 8 || calls != 2 {
+			t.Errorf("stale request count: got %d/%d/%d after %d calls, want 10/2/8 after 2 calls", req, resp, limited, calls)
+		}
 
-	// Missing outcomes return the incomplete sample at the deadline.
-	req, resp, limited = waitForOutcomes(func() (int64, int64, int64) { return 10, 5, 4 }, 10, 30*time.Millisecond)
-	if resp+limited != 9 || req != 10 {
-		t.Fatalf("timeout sample %d/%d/%d", req, resp, limited)
-	}
+		// Missing outcomes return the incomplete sample at the deadline.
+		req, resp, limited = waitForOutcomes(func() (int64, int64, int64) { return 10, 5, 4 }, 10, 30*time.Millisecond)
+		if resp+limited != 9 || req != 10 {
+			t.Fatalf("timeout sample %d/%d/%d", req, resp, limited)
+		}
 
-	timeout := 30 * time.Millisecond
-	start := time.Now()
-	req, resp, limited = waitForOutcomes(func() (int64, int64, int64) { return 9, 2, 8 }, 10, timeout)
-	if elapsed := time.Since(start); req != 9 || resp != 2 || limited != 8 || elapsed < timeout {
-		t.Errorf("stale request timeout: got %d/%d/%d after %s, want 9/2/8 after at least %s", req, resp, limited, elapsed, timeout)
-	}
+		timeout := 30 * time.Millisecond
+		start := time.Now()
+		req, resp, limited = waitForOutcomes(func() (int64, int64, int64) { return 9, 2, 8 }, 10, timeout)
+		if elapsed := time.Since(start); req != 9 || resp != 2 || limited != 8 || elapsed < timeout {
+			t.Errorf("stale request timeout: got %d/%d/%d after %s, want 9/2/8 after at least %s", req, resp, limited, elapsed, timeout)
+		}
+	})
 }
 
 func TestRejectsNonBinding(t *testing.T) {
