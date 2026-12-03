@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -282,11 +283,27 @@ func TestWaitForExportVerificationCancelsPostgresQuery(t *testing.T) {
 	t.Parallel()
 	parent, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	conn, err := connectTestDatabase(parent, dbtest.URL(t))
+	// Use a generated, migrated database so the test takes the shared database
+	// slot budget. The drop runs in t.Cleanup, after this deferred Close.
+	databaseURL := dbtest.NewURL(t)
+	parsedURL, err := url.Parse(databaseURL)
+	if err != nil {
+		t.Fatal("parse the generated test database URL")
+	}
+	generatedName := strings.TrimPrefix(parsedURL.Path, "/")
+	conn, err := connectTestDatabase(parent, databaseURL)
 	if err != nil {
 		t.Fatalf("connect to the test database: %v", err)
 	}
 	defer conn.Close(parent)
+
+	var currentDatabase string
+	if err := conn.QueryRow(parent, "SELECT current_database()").Scan(&currentDatabase); err != nil {
+		t.Fatalf("read the current database: %v", err)
+	}
+	if generatedName == "" || currentDatabase != generatedName {
+		t.Fatalf("connected to database %q, want the generated database %q", currentDatabase, generatedName)
+	}
 
 	err = waitForExportVerification(parent, time.Now().Add(time.Second), func(ctx context.Context) (bool, error) {
 		var verified bool
