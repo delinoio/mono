@@ -2503,3 +2503,62 @@ func TestCursorOrganizationDeletionDatabaseFailure(t *testing.T) {
 		})
 	}
 }
+
+// TestCursorAdmissionStoresNewestObservedMarker: an entry queued behind a
+// held claim is admitted with the newest marker observed for its ID, and a
+// replay of that turn after cancellation makes no second claim call.
+func TestCursorAdmissionStoresNewestObservedMarker(t *testing.T) {
+	t.Parallel()
+	w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	// Keep the claimed request queued so that the user can cancel it.
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("full"))
+	})
+	resume := make(chan struct{})
+	w.cursor.HoldClaim("blocker", resume)
+	w.cursor.AddRequest("blocker", true)
+	eventually(t, "the held Cursor claim", func() bool {
+		_, attempts, _ := w.cursor.WatchCalls()
+		return slices.Contains(attempts, "blocker")
+	})
+
+	older := w.cursor.AddRequest("superseded", true)
+	newer := older.CreatedAtMs + 1000
+	w.cursor.Announce(older.ID, newer)
+	// The watcher handles stream events in order, but nothing reports that it
+	// has queued the newer observation. Give it time before the worker is freed.
+	time.Sleep(200 * time.Millisecond)
+	close(resume)
+
+	req := w.requestBySource(t, older.ID)
+	claim, err := w.l.Agents.Claim(t.Context(), req.GetRequestId())
+	if err != nil || claim.DemandMarker != strconv.FormatInt(newer, 10) {
+		t.Fatalf("stored claim = %+v, error = %v, want marker %d", claim, err, newer)
+	}
+
+	w.cancel(t, req.GetRequestId())
+	eventually(t, "fail at cancel", func() bool {
+		m, ok := w.cursor.Failed(older.ID)
+		return ok && strings.Contains(m, "canceled")
+	})
+	const barrier = "after-replay"
+	w.cursor.Announce(older.ID, newer)
+	w.cursor.Announce(barrier, newer)
+	eventually(t, "claim attempt after the replay", func() bool {
+		_, attempts, _ := w.cursor.WatchCalls()
+		return slices.Contains(attempts, barrier)
+	})
+	if n := w.cursor.ClaimCount(older.ID); n != 1 {
+		t.Fatalf("successful claims for %q = %d, want 1", older.ID, n)
+	}
+	_, attempts, _ := w.cursor.WatchCalls()
+	count := 0
+	for _, id := range attempts {
+		if id == older.ID {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("claim attempts for %q = %d, want 1", older.ID, count)
+	}
+}
