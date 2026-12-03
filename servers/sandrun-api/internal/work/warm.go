@@ -141,3 +141,22 @@ func resetWarmRetry(ctx context.Context, tx pgx.Tx, r *Runner) error {
 		AND warm_create_rejections < $4`, r.ProfileID, r.warmProfileRevision, r.warmLinkRevision, maxWarmCreateRejections)
 	return err
 }
+
+// clearWarmRejections ends the streak of consecutive qualifying CreateSandbox
+// rejections after a definitive no-capacity reply for a warm runner. It leaves
+// warm_failures and warm_retry_after unchanged, so the cooldown schedule still
+// applies. The same profile revision, link revision and not-removing link
+// checks as recordWarmFailure apply, and a stopped profile (at the cap) stays
+// stopped.
+func clearWarmRejections(ctx context.Context, tx pgx.Tx, r *Runner) error {
+	if r.warmProfileRevision == "" || r.RequestID != "" {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `UPDATE runner_profiles SET warm_create_rejections = 0
+		WHERE runner_profile_id = $1 AND warm_revision = $2 AND warm_retry_link_revision = $3
+		AND warm_create_rejections > 0 AND warm_create_rejections < $4
+		AND EXISTS (SELECT 1 FROM ownsand_links
+			WHERE organization_id = $5 AND credential_revision = $3 AND NOT removing)`,
+		r.ProfileID, r.warmProfileRevision, r.warmLinkRevision, maxWarmCreateRejections, r.OrganizationID)
+	return err
+}
