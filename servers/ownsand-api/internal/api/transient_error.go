@@ -18,8 +18,16 @@ import (
 // resource exhaustion. Constraint violations, data and syntax errors and
 // every other server error are permanent: the same statements fail the same
 // way. A cancelled or expired context is not transient here; the caller owns
-// that deadline.
+// that deadline. The exception is a connection attempt that timed out: pgx
+// reports it as a *pgconn.ConnectError whose cause is
+// context.DeadlineExceeded (a per-attempt connect timeout), which is
+// transient. The retry loops check their own context separately, so a retry
+// still stops when the caller's context ends.
 func isTransientDBError(err error) bool {
+	var connectErr *pgconn.ConnectError
+	if errors.As(err, &connectErr) && errors.Is(connectErr, context.DeadlineExceeded) {
+		return true
+	}
 	// context.DeadlineExceeded implements net.Error, so exclude the context
 	// errors before the network check.
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -47,8 +55,7 @@ func isTransientDBError(err error) bool {
 		}
 		return false
 	}
-	var connectErr *pgconn.ConnectError
-	if errors.As(err, &connectErr) {
+	if connectErr != nil {
 		return true
 	}
 	if pgconn.SafeToRetry(err) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
