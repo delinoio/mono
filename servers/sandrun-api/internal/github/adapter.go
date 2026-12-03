@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -147,6 +148,12 @@ func startExecError(res *ownsand.ExecResult, err error) error {
 // errDeletedWhileStarting fails a start whose runner was deleted (for
 // example as a surplus runner) before its registration was recorded.
 var errDeletedWhileStarting = errors.New("the runner was deleted while it started")
+
+// errUnsettledRegistration fails a start retry that cannot confirm the
+// earlier JIT attempt while the profile label changed. The start fails and a
+// later attempt or the terminal cleanup can settle the registration. Until
+// then the row keeps the former label reserved.
+var errUnsettledRegistration = errors.New("the previous GitHub registration of the runner is unsettled and the runner profile label changed")
 
 var errPoolInstallationUnavailable = errors.New("the GitHub installation of the runner pool is not linked or not active")
 
@@ -289,6 +296,7 @@ func (l *Layer) publishRegistrationLabel(ctx context.Context, r *work.Runner, in
 			return err
 		}
 		jitNotAttempted := true
+		unsettled := false
 		if prev != nil && !prev.removed {
 			var state int16
 			if err := tx.QueryRow(ctx, "SELECT state FROM runners WHERE runner_id = $1", r.ID).Scan(&state); err != nil {
@@ -302,6 +310,8 @@ func (l *Layer) publishRegistrationLabel(ctx context.Context, r *work.Runner, in
 				if err != nil {
 					return fmt.Errorf("remove the previous registration: %w", err)
 				}
+				// An empty name lookup cannot prove that no JIT attempt exists.
+				unsettled = !jitNotAttempted
 			}
 		}
 		if err := profile.LockShare(ctx, tx, r.OrganizationID, r.ProfileID); err != nil {
@@ -319,6 +329,12 @@ func (l *Layer) publishRegistrationLabel(ctx context.Context, r *work.Runner, in
 			return errDeletedWhileStarting
 		}
 		label = p.GitHubLabel()
+		if unsettled && !strings.EqualFold(prev.label, label) {
+			// Writing the new label would release the former one while the
+			// first attempt can still hold a registration. Leave the row as it
+			// is so the label claim check keeps the former label reserved.
+			return errUnsettledRegistration
+		}
 		_, err = tx.Exec(ctx, `INSERT INTO github_runners (runner_id, organization_id, github_installation_id, github_label, jit_not_attempted) VALUES ($1, $2, $3, $4, $5)
 			ON CONFLICT (runner_id) DO UPDATE SET github_label = EXCLUDED.github_label, github_runner_id = NULL, registration_removed = false`,
 			r.ID, r.OrganizationID, inst.GitHubID, label, jitNotAttempted)
