@@ -39,7 +39,12 @@ export function requestCancellationFixture(
   const refresh = new Promise<void>((resolve) => {
     releaseRefresh = resolve;
   });
-  const state = { cancellations: [] as string[], refreshCalls: 0 };
+  const state = {
+    cancellations: [] as string[],
+    // -1 records an omitted count, because the page reads this as JSON.
+    expectedStartAttempts: [] as number[],
+    refreshCalls: 0,
+  };
   let transitioned = false;
   let failRefresh = false;
   let firstJobCancellation = true;
@@ -48,6 +53,7 @@ export function requestCancellationFixture(
     router.service(WorkService, {
       async cancelRequest(request) {
         state.cancellations.push(request.requestId);
+        state.expectedStartAttempts.push(request.expectedStartAttempts ?? -1);
         if (
           request.organizationId !== MOCK_IDS.acme ||
           request.requestId !== MOCK_IDS.queuedJob ||
