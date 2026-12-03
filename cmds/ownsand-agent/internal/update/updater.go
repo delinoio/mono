@@ -193,12 +193,19 @@ type Options struct {
 type abandonedArtifact struct {
 	path      string
 	withdrawn bool
+	// startup marks a file that an earlier process left behind. Download
+	// names restart at order 1 in a new process, so the path can later equal
+	// the path of an artifact that this process owns.
+	startup bool
 }
 
 // Updater runs the update flow. It is safe for concurrent use.
 type Updater struct {
 	opts           Options
 	removeArtifact func(string) error
+	// readUpdateDir lists the update directory; tests replace it to inject
+	// listing failures.
+	readUpdateDir func(string) ([]os.DirEntry, error)
 
 	mu             sync.Mutex
 	state          ownsandv1.AgentUpdateState
@@ -216,6 +223,11 @@ type Updater struct {
 	// artifactCleanup holds files that no longer belong to a queued or
 	// admitted update. Each command has a unique, order-scoped path.
 	artifactCleanup []abandonedArtifact
+	// startupScanPending is set when the startup listing of the update
+	// directory failed. The periodic cleanup lists the directory again.
+	startupScanPending bool
+	// installing is the artifact that the admitted installation owns.
+	installing string
 	// issued is the last order handed out by NextOrder; applied is the order
 	// of the newest update or withdrawal command that took effect. Commands
 	// run in their own goroutines, so the order is what lets a late older
@@ -233,8 +245,10 @@ func New(opts Options) (*Updater, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	u := &Updater{opts: opts, removeArtifact: os.Remove, state: ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UP_TO_DATE, wake: make(chan struct{}, 1)}
-	u.removeAbandonedArtifacts()
+	u := &Updater{opts: opts, removeArtifact: os.Remove, readUpdateDir: os.ReadDir, state: ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UP_TO_DATE, wake: make(chan struct{}, 1)}
+	u.mu.Lock()
+	u.removeAbandonedArtifactsLocked()
+	u.mu.Unlock()
 	st, err := opts.Store.LoadAgent()
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, err
@@ -281,36 +295,62 @@ var (
 
 // The queue lives in memory, so a new process cannot install files left by
 // an earlier one. Each state directory belongs to one running agent.
-func (u *Updater) removeAbandonedArtifacts() {
+// A listing failure sets startupScanPending and a removal failure tracks the
+// path as a startup leftover, so the periodic cleanup retries both. The
+// caller holds u.mu, which also covers every download write, so the scan
+// never sees a file that a running command has not published yet.
+func (u *Updater) removeAbandonedArtifactsLocked() {
 	dir := u.opts.Store.Path(store.UpdateDir)
-	entries, err := os.ReadDir(dir)
+	entries, err := u.readUpdateDir(dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			// On Windows, ReadDir also returns ErrNotExist for a regular file.
 			if _, statErr := os.Lstat(dir); errors.Is(statErr, fs.ErrNotExist) {
+				u.startupScanPending = false
 				return
 			}
 		}
+		u.startupScanPending = true
 		u.opts.Logger.Warn("update directory listing failed", "error", err)
 		return
 	}
+	u.startupScanPending = false
 	for _, entry := range entries {
 		name := entry.Name()
 		if !entry.Type().IsRegular() || !(artifactName.MatchString(name) || artifactTempName.MatchString(name)) {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		if u.ownsArtifactLocked(path) {
+			// A new process reuses an earlier name: this file is not abandoned.
 			continue
 		}
 		size := int64(-1)
 		if info, err := entry.Info(); err == nil {
 			size = info.Size()
 		}
-		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+		if err := u.removeArtifact(path); err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
 				u.opts.Logger.Warn("abandoned update artifact removal failed", "name", name, "error", err)
+				u.trackStartupArtifactLocked(path)
 			}
 			continue
 		}
 		u.opts.Logger.Info("abandoned update artifact removed", "name", name, "size_bytes", size)
 	}
+}
+
+// ownsArtifactLocked reports whether path is the queued or the installing
+// artifact of this process. The caller holds u.mu.
+func (u *Updater) ownsArtifactLocked(path string) bool {
+	return path != "" && (path == u.artifact || path == u.installing)
+}
+
+func (u *Updater) trackStartupArtifactLocked(path string) {
+	if slices.ContainsFunc(u.artifactCleanup, func(a abandonedArtifact) bool { return a.path == path }) {
+		return
+	}
+	u.artifactCleanup = append(u.artifactCleanup, abandonedArtifact{path: path, startup: true})
 }
 
 // State returns the update state and the target version for heartbeats.
@@ -709,9 +749,16 @@ func (u *Updater) WithdrawOrdered(order uint64) error {
 // The updater's periodic retry also handles the other abandoned files.
 func (u *Updater) retryArtifactCleanupLocked(withdrawnOnly bool) error {
 	var cleanupErr error
+	if !withdrawnOnly && u.startupScanPending {
+		u.removeAbandonedArtifactsLocked()
+	}
 	u.artifactCleanup = slices.DeleteFunc(u.artifactCleanup, func(artifact abandonedArtifact) bool {
 		if withdrawnOnly && !artifact.withdrawn {
 			return false
+		}
+		if artifact.startup && u.ownsArtifactLocked(artifact.path) {
+			// The path now belongs to this process; drop the stale record.
+			return true
 		}
 		if err := u.removeArtifact(artifact.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			message := "agent update artifact cleanup retry failed"
@@ -913,6 +960,7 @@ func (u *Updater) tryInstall(ctx context.Context) (bool, error) {
 	u.state = ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_INSTALLING
 	target, artifact := u.target, u.artifact
 	u.artifact = ""
+	u.installing = artifact
 	u.mu.Unlock()
 	u.opts.Logger.Info("agent update installing", "target_version", target)
 	if _, err := u.opts.Store.UpdateAgent(func(a *store.AgentState) error {
@@ -937,6 +985,7 @@ func (u *Updater) finishInstall(target, artifact string, installed bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	defer close(u.installDone)
+	u.installing = ""
 	u.cleanupArtifactLocked(artifact)
 	if installed {
 		if u.removing {
