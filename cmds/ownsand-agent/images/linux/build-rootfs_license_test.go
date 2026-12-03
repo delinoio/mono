@@ -29,7 +29,8 @@ done
 license="$tree/` + guestLicenseInImage + `"
 if [ -f "$license" ]; then
   cp -- "$license" "$STUB_MKFS_LICENSE"
-  stat -c %a -- "$license" > "$STUB_MKFS_LICENSE.mode"
+  # GNU stat takes -c; BSD stat (macOS) takes -f and has no -c.
+  { stat -c %a -- "$license" 2>/dev/null || stat -f %Lp -- "$license"; } > "$STUB_MKFS_LICENSE.mode"
 fi
 `
 
