@@ -783,6 +783,14 @@ type guest struct {
 	// no snapshot bound to its read_id and before the post-read recheck. Guard
 	// it with mu. It is nil outside tests.
 	afterSnapshotMiss func(id string)
+
+	// armExecTimeout is a test seam for the request timeout. When it is set,
+	// start calls it instead of time.AfterFunc, after the process started and
+	// with the started command. It must return a stop function for the timer
+	// and may call fire at any time, once or never, to deliver the deadline.
+	// Tests use it to check that the timer arms after the process start and to
+	// deliver the deadline only when the command reached the state under test.
+	armExecTimeout func(cmd *exec.Cmd, timeout time.Duration, fire func()) (stop func() bool)
 }
 
 func newGuest(s *Server) *guest {
@@ -949,7 +957,12 @@ func (g *guest) start(ds *sandrunv1.DevSession, req *sandrunv1.ExecDevSessionReq
 	}
 	stopTimeout := func() bool { return false }
 	if t := req.GetTimeout(); t != nil {
-		stopTimeout = time.AfterFunc(t.AsDuration(), func() { cancel(context.DeadlineExceeded) }).Stop
+		fire := func() { cancel(context.DeadlineExceeded) }
+		if g.armExecTimeout != nil {
+			stopTimeout = g.armExecTimeout(cmd, t.AsDuration(), fire)
+		} else {
+			stopTimeout = time.AfterFunc(t.AsDuration(), fire).Stop
+		}
 	}
 	go func() {
 		defer done()
