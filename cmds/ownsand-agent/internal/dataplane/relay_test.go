@@ -2239,7 +2239,7 @@ func TestRelayStreamCloseCancelsBlockedRequestAccepted(t *testing.T) {
 	f.r.mu.Unlock()
 	probe := newWaitProbeContext(st.ctx)
 	st.ctx = probe
-	d := &acceptNoticeDispatcher{probe: probe, accepted: make(chan struct{})}
+	d := newAcceptNoticeDispatcher(probe)
 	f.r.d.opts.Dispatcher = d
 	req := &ownsandv1.ExecRequest{OrganizationId: orgID, SandboxId: g.sandboxID, ExecId: newID(t), Command: []string{"/bin/sh", "-c", ":"}, BindingSalt: make([]byte, 32)}
 
