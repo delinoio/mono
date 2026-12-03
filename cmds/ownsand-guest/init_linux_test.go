@@ -135,3 +135,59 @@ func TestWriteResolvConf(t *testing.T) {
 		})
 	}
 }
+
+const envInitSupervisorFixture = "OWNSAND_GUEST_TEST_INIT_SUPERVISOR"
+
+// TestInitChildCommandSurvivesExecutableMove runs a copy of the test binary as
+// a fixture supervisor. The supervisor moves its own executable away and then
+// starts the init child twice, like the restart loop of runInit does.
+func TestInitChildCommandSurvivesExecutableMove(t *testing.T) {
+	t.Parallel()
+
+	if dir := os.Getenv(envInitSupervisorFixture); dir != "" {
+		runInitSupervisorFixture(t, dir)
+		return
+	}
+
+	dir := t.TempDir()
+	src, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatalf("read the test binary: %v", err)
+	}
+	copyPath := filepath.Join(dir, "supervisor")
+	if err := os.WriteFile(copyPath, src, 0o755); err != nil {
+		t.Fatalf("write the supervisor copy: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, copyPath, "-test.run=^TestInitChildCommandSurvivesExecutableMove$", "-test.v")
+	cmd.Env = append(os.Environ(), envInitSupervisorFixture+"="+dir)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("supervisor fixture failed: %v\n%s", err, out)
+	}
+	if got := strings.Count(string(out), "init-child-ran"); got != 2 {
+		t.Fatalf("init child ran %d times, want 2\n%s", got, out)
+	}
+}
+
+func runInitSupervisorFixture(t *testing.T, dir string) {
+	if os.Getenv(envInitChild) != "" {
+		// The child of the fixture: report that it ran and exit.
+		os.Stdout.WriteString("init-child-ran\n")
+		return
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatalf("resolve the executable: %v", err)
+	}
+	if err := os.Rename(self, filepath.Join(dir, "moved")); err != nil {
+		t.Fatalf("move the running executable: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		cmd := initChildCommand([]string{"-test.run=^TestInitChildCommandSurvivesExecutableMove$", "-test.v"})
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("start %d after the move: %v", i, err)
+		}
+	}
+}
