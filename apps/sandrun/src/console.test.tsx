@@ -10442,9 +10442,18 @@ describe("settings", () => {
 
   async function openLimitForm(initial: number | null) {
     const organizationId = MOCK_IDS.globex;
-    const { transport, calls, mock } = gatedTransport(
-      "UpdateOrganizationSettings",
-    );
+    const gated = gatedTransport("UpdateOrganizationSettings");
+    const { calls, mock } = gated;
+    const reads = { fail: false };
+    const transport: Transport = {
+      ...gated.transport,
+      async unary(method, ...args) {
+        if (reads.fail && method.name === "GetOrganization") {
+          throw new ConnectError("Request failed", Code.Unavailable);
+        }
+        return gated.transport.unary(method, ...args);
+      },
+    };
     const client = createClient(OrganizationService, mock);
     const setStoredLimit = async (value: number | null) => {
       await client.updateOrganizationSettings({
@@ -10474,6 +10483,10 @@ describe("settings", () => {
       input,
       save,
       calls,
+      reads,
+      cachedLimit: () =>
+        queryClient.getQueryData(queryKey)?.organization?.settings
+          ?.maxDevSessionsPerUser ?? null,
       async settleSave(error?: ConnectError) {
         await act(async () => calls.at(-1)!.settle(error));
         await waitFor(() => expect(queryClient.isMutating()).toBe(0));
@@ -10678,5 +10691,32 @@ describe("settings", () => {
     await refetch(2);
     await waitFor(() => expect(save.disabled).toBe(false));
     expect(input.value).toBe("4");
+  });
+
+  test("keeps a newer cached limit when a delayed save reply arrives", async () => {
+    const { input, save, calls, reads, cachedLimit, refetch, settleSave } =
+      await openLimitForm(5);
+    await type(input, "4");
+    await click(save);
+    expect(calls).toHaveLength(1);
+    await refetch(2);
+    reads.fail = true;
+    await settleSave();
+    expect(cachedLimit()).toBe(2);
+    await waitFor(() => expect(input.value).toBe("2"));
+    expect(save.disabled).toBe(true);
+  });
+
+  test("applies the saved limit when the follow-up read fails", async () => {
+    const { input, save, calls, reads, cachedLimit, settleSave } =
+      await openLimitForm(5);
+    await type(input, "4");
+    await click(save);
+    expect(calls).toHaveLength(1);
+    reads.fail = true;
+    await settleSave();
+    expect(cachedLimit()).toBe(4);
+    expect(input.value).toBe("4");
+    expect(save.disabled).toBe(true);
   });
 });
