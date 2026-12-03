@@ -159,7 +159,7 @@ func TestRelayExecReplacementWithBufferedReply(t *testing.T) {
 					if testenv.Code(got.err) != connect.CodeUnavailable || len(got.events) != 1 || !hasAccepted(got.events) {
 						t.Fatalf("Exec events = %v, error = %v, want only accepted and unavailable", got.events, got.err)
 					}
-				} else if got.err != nil || len(got.events) != 2 || got.events[1].GetExited() == nil {
+				} else if got.err != nil || len(got.events) != 2 || got.events[0].GetAccepted() == nil || got.events[1].GetExited() == nil {
 					t.Fatalf("Exec events = %v, error = %v, want accepted and exited", got.events, got.err)
 				}
 			case <-ctx.Done():
