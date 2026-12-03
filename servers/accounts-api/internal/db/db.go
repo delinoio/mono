@@ -249,9 +249,12 @@ func (d *DB) MigrateTo(ctx context.Context, logger *slog.Logger, version int64) 
 	switch {
 	case errors.As(err, &partial):
 		results = partial.Applied
-	case err != nil && beforeErr == nil:
-		// Not a migration failure, so goose may have committed versions that it
-		// did not report. Read the state again, without the possibly canceled
+	case err != nil && beforeErr == nil && len(results) == 0:
+		// Not a migration failure and goose reported nothing, so it may have
+		// committed versions that it did not report. When goose returns results
+		// together with a plain error (for example a failed session unlock after
+		// a successful run), the results below already name every committed
+		// version, so the diff would log each of them twice. Read the state again, without the possibly canceled
 		// run context, and log each version that appeared during the run.
 		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), committedReadTimeout)
 		after, afterErr := appliedVersions(readCtx, provider)
