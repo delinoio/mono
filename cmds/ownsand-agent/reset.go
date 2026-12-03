@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -34,9 +35,19 @@ func resetState(cfg config.Config) error {
 	if cfg.Runtime != config.RuntimeKindFirecracker {
 		return store.ResetDir(cfg.StateDir)
 	}
-	return store.ResetDirBeforeWipe(cfg.StateDir, func() error {
+	// Address the VM directory under the same resolved root that the wipe
+	// locks and deletes. An absent root needs no resolution: reset returns
+	// before it calls the callback.
+	root, err := store.ResolveStateDir(cfg.StateDir)
+	if errors.Is(err, os.ErrNotExist) {
+		root, err = cfg.StateDir, nil
+	}
+	if err != nil {
+		return fmt.Errorf("resolve state directory: %w", err)
+	}
+	return store.ResetDirBeforeWipe(root, func() error {
 		logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-		if err := fcrt.StopForReset(filepath.Join(cfg.StateDir, store.VMsDir), logger); err != nil {
+		if err := fcrt.StopForReset(filepath.Join(root, store.VMsDir), logger); err != nil {
 			return fmt.Errorf("reset Firecracker VMs: %w. Local data kept. Resolve the failure and run reset again", err)
 		}
 		return nil
