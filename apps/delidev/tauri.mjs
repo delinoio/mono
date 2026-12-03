@@ -2,6 +2,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -9,7 +10,7 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { constants, tmpdir } from "node:os";
-import { extname, join, resolve } from "node:path";
+import { delimiter, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { run } from "@tauri-apps/cli";
 import {
@@ -30,6 +31,7 @@ const forwardedIndex = options.indexOf("--");
 const tauriOptions =
   forwardedIndex === -1 ? options : options.slice(0, forwardedIndex);
 const require = createRequire(import.meta.url);
+const tauriSourceDir = fileURLToPath(new URL("./src-tauri/", import.meta.url));
 
 function requestedBundles(options) {
   let formats;
@@ -262,6 +264,12 @@ function resolveBundleConfig() {
   ) {
     platformName = "macos";
     noticeFormats = ["app", "dmg"];
+  } else if (
+    process.platform === "win32" &&
+    (!target || target.includes("-pc-windows-"))
+  ) {
+    platformName = "windows";
+    noticeFormats = ["msi", "nsis"];
   } else {
     return;
   }
@@ -315,6 +323,12 @@ function shellQuote(value) {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
+// Quote a path for a batch file. Windows paths cannot contain double quotes,
+// and a percent sign starts a variable reference unless it is doubled.
+function batchQuote(value) {
+  return `"${value.replaceAll("%", "%%")}"`;
+}
+
 // Adding a nested object to a CLI patch can replace an earlier null.
 // Clear the corresponding base fields explicitly in that case.
 function preserveClears(base, override, additions) {
@@ -336,10 +350,15 @@ function preserveClears(base, override, additions) {
 async function runPatchedCli(cli, args, options) {
   // The CLI runs hooks in child shells. Own their process group so
   // terminal Ctrl-C and wrapper-only SIGTERM both reach the entire group.
-  const child = spawn(cli, args, { ...options, detached: true });
+  // Windows has no process groups: the child stays attached to the console
+  // and an interruption ends its process tree instead (see process-group.mjs).
+  const windows = process.platform === "win32";
+  const child = spawn(cli, args, { ...options, detached: !windows });
   const { promise: cancellation, resolve: onSignal } = Promise.withResolvers();
-  process.on("SIGINT", onSignal);
-  process.on("SIGTERM", onSignal);
+  const signals = windows
+    ? ["SIGINT", "SIGTERM", "SIGBREAK", "SIGHUP"]
+    : ["SIGINT", "SIGTERM"];
+  for (const signal of signals) process.on(signal, onSignal);
   try {
     let failure;
     child.on("error", (error) => {
@@ -358,8 +377,7 @@ async function runPatchedCli(cli, args, options) {
     const stoppingSignal = interrupted ?? signal;
     return stoppingSignal ? 128 + constants.signals[stoppingSignal] : code;
   } finally {
-    process.off("SIGINT", onSignal);
-    process.off("SIGTERM", onSignal);
+    for (const signal of signals) process.off(signal, onSignal);
   }
 }
 
@@ -377,7 +395,23 @@ async function runNoticeBuild(
 ) {
   // Tauri reads its file mappings before Cargo downloads CEF. Stage the files
   // in a private directory after the download and before Tauri bundles the app.
-  const noticeDir = mkdtempSync(join(tmpdir(), "delidev-cef-"));
+  const windows = platformName === "windows";
+  if (windows && Array.isArray(config?.bundle?.resources)) {
+    // The notices are mapped through the map form of bundle.resources, which
+    // cannot be combined with the list form.
+    if (config.bundle.resources.length > 0) {
+      throw new Error(
+        'Cannot add the CEF notices to the list form of bundle.resources; use the map form {"source": "target"}',
+      );
+    }
+  }
+  // The Windows bundler resolves absolute resource paths against the drive of
+  // its working directory (src-tauri), so stage below src-tauri/target, which
+  // Git ignores, instead of the user's temporary directory that can be on
+  // another drive.
+  const stagingRoot = windows ? join(tauriSourceDir, "target") : tmpdir();
+  if (windows) mkdirSync(stagingRoot, { recursive: true });
+  const noticeDir = mkdtempSync(join(stagingRoot, "delidev-cef-"));
   try {
     const build = config?.build ?? {};
     const key = Object.hasOwn(build, "before-bundle-command")
@@ -385,13 +419,44 @@ async function runNoticeBuild(
       : "beforeBundleCommand";
     const hook = build[key];
     const helper = fileURLToPath(new URL("./cef-notices.mjs", import.meta.url));
-    const stage = `${shellQuote(process.execPath)} ${shellQuote(helper)}`;
     const custom = typeof hook === "string" ? hook : hook?.script;
-    let script = stage;
-    if (custom) {
-      const hookPath = join(noticeDir, "before-bundle.sh");
-      writeFileSync(hookPath, `${stage} && exec sh -c ${shellQuote(custom)}\n`);
-      script = `exec sh ${shellQuote(hookPath)}`;
+    const extraEnv = {};
+    let script;
+    if (windows) {
+      // The CLI runs hooks as `cmd /S /C <script>` and Rust escapes every
+      // double quote in that script, which cmd.exe does not understand. A
+      // quote-free command that names a batch launcher on PATH avoids this.
+      // The launcher runs the Node helper, which then runs the caller's hook.
+      // Remove this when the pinned CLI passes hooks to cmd.exe unescaped.
+      const launcher = "delidev-cef-notices.cmd";
+      writeFileSync(
+        join(noticeDir, launcher),
+        [
+          "@echo off",
+          `@${batchQuote(process.execPath)} ${batchQuote(helper)}`,
+          "@exit /b %ERRORLEVEL%",
+          "",
+        ].join("\r\n"),
+      );
+      // Windows environment variable names are case-insensitive.
+      const pathKey =
+        Object.keys(process.env).find((name) => /^path$/i.test(name)) ?? "PATH";
+      extraEnv[pathKey] = [noticeDir, process.env[pathKey]]
+        .filter(Boolean)
+        .join(delimiter);
+      if (custom) extraEnv.DELIDEV_CEF_CALLER_HOOK = custom;
+      script = launcher;
+    } else {
+      const stage = `${shellQuote(process.execPath)} ${shellQuote(helper)}`;
+      script = stage;
+      if (custom) {
+        const hookPath = join(noticeDir, "before-bundle.sh");
+        writeFileSync(
+          hookPath,
+          `${stage} && exec sh -c ${shellQuote(custom)}\n`,
+        );
+        script = `exec sh ${shellQuote(hookPath)}`;
+      }
     }
     const noticeFiles = (docDir) => ({
       [`${docDir}/LICENSE.txt`]: join(noticeDir, "LICENSE.txt"),
@@ -400,7 +465,17 @@ async function runNoticeBuild(
     const composedHook =
       hook?.cwd === undefined ? script : { script, cwd: hook.cwd };
     const additions = { build: { [key]: composedHook } };
-    if (platformName === "macos") {
+    if (windows) {
+      // MSI and NSIS install bundle.resources below the installation
+      // directory. Map the staged files by their file names; a map target
+      // that names a file is the destination of that file.
+      additions.bundle = {
+        resources: {
+          [join(noticeDir, "LICENSE.txt")]: "licenses/cef/LICENSE.txt",
+          [join(noticeDir, "CREDITS.html")]: "licenses/cef/CREDITS.html",
+        },
+      };
+    } else if (platformName === "macos") {
       // The macOS files map is relative to Contents and is only read during
       // bundling. Leave the caller's bundle.resources list or map intact.
       const macKey = Object.hasOwn(config?.bundle ?? {}, "macos")
@@ -448,7 +523,11 @@ async function runNoticeBuild(
 
     // A CLI subprocess lets us clean up even when Tauri exits during argument parsing.
     const options = {
-      env: { ...process.env, DELIDEV_CEF_NOTICE_DIR: noticeDir },
+      env: {
+        ...process.env,
+        ...extraEnv,
+        DELIDEV_CEF_NOTICE_DIR: noticeDir,
+      },
       stdio: "inherit",
       shell: false,
     };
@@ -465,7 +544,13 @@ async function runNoticeBuild(
       );
     }
   } finally {
-    rmSync(noticeDir, { recursive: true, force: true });
+    // Windows can keep files of a just-terminated process locked for a moment.
+    rmSync(noticeDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
   }
 }
 

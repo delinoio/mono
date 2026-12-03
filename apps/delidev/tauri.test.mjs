@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import {
@@ -114,7 +114,7 @@ exports.run = (args) => {
   writeFileSync(
     join(npmCli, "tauri.js"),
     `const { spawnSync } = require("node:child_process");
-const { copyFileSync, mkdirSync } = require("node:fs");
+const { copyFileSync, existsSync, mkdirSync, readFileSync } = require("node:fs");
 const { dirname, join } = require("node:path");
 const args = process.argv.slice(2);
 const patch = JSON.parse(args[args.lastIndexOf("--config") + 1]);
@@ -135,7 +135,19 @@ if (process.env.DELIDEV_TEST_RUN_HOOK) {
     copyFileSync(source, destination);
   }
 }
-console.log(JSON.stringify({ cli: "stock", args }));
+const result = { cli: "stock", args };
+const launcher = process.env.DELIDEV_CEF_NOTICE_DIR
+  ? join(process.env.DELIDEV_CEF_NOTICE_DIR, "delidev-cef-notices.cmd")
+  : undefined;
+if (launcher && existsSync(launcher)) {
+  // The Windows hook is a batch launcher that the CLI finds through PATH.
+  result.windows = {
+    launcher: readFileSync(launcher, "utf8"),
+    pathHead: process.env.PATH.split(require("node:path").delimiter)[0],
+    callerHook: process.env.DELIDEV_CEF_CALLER_HOOK,
+  };
+}
+console.log(JSON.stringify(result));
 `,
   );
   writeFileSync(
@@ -590,6 +602,302 @@ test(
     assert.deepEqual(readdirSync(staging), []);
   },
 );
+
+const windowsTriple = "x86_64-pc-windows-msvc";
+
+// The patch the wrapper adds is the last --config option.
+function lastConfig(result) {
+  return JSON.parse(result.args[result.args.lastIndexOf("--config") + 1]);
+}
+
+test("selects notice staging for embedded Windows installers", (t) => {
+  const { root, run } = fixture(t, "win32");
+  const stagingRoot = join(root, "src-tauri", "target");
+  for (const args of [
+    ["bundle", "--bundles", "app"],
+    ["bundle", "--config", embedCef, "--bundles"],
+    ["build", "--config", embedCef, "--no-bundle"],
+    ["build", "--config", embedCef, "--target", "x86_64-unknown-linux-gnu"],
+    ["build", "--config", '{"bundle":{"cef":{"embed":false}}}'],
+    ["build", "--config", '{"bundle":{"active":false}}'],
+    ["build", "--config", '{"bundle":{"targets":["app"]}}'],
+    ["build", "--bundles", "msi", "--version"],
+  ]) {
+    assert.deepEqual(run(...args), { cli: "stock", args });
+    assert.equal(existsSync(stagingRoot), false);
+  }
+
+  for (const args of [
+    ["build"], // The base configuration selects every format.
+    ["build", "--bundles", "msi"],
+    ["build", "--bundles=nsis"],
+    ["bundle", "--bundles", "msi,nsis"],
+    ["bundle", "--bundles", "msi", "nsis"],
+    ["bundle", "-bnsis"],
+    ["bundle", "--bundles", "nsis,app"],
+    ["build", "--config", '{"bundle":{"targets":"msi"}}'],
+    ["build", "--config", '{"bundle":{"targets":["nsis"]}}'],
+    ["build", "--target", "aarch64-pc-windows-msvc", "--bundles", "msi"],
+  ]) {
+    const result = run(...args);
+    assert.equal(result.cli, "stock");
+    const patch = lastConfig(result);
+    // One staging pass serves every selected installer format.
+    assert.equal(patch.build.beforeBundleCommand, "delidev-cef-notices.cmd");
+    const sources = Object.keys(patch.bundle.resources);
+    assert.deepEqual(Object.values(patch.bundle.resources), [
+      "licenses/cef/LICENSE.txt",
+      "licenses/cef/CREDITS.html",
+    ]);
+    // Only the target directory is created beside the sources, and the
+    // wrapper removes the staging directory once the CLI exits.
+    for (const source of sources) {
+      assert.equal(dirname(dirname(source)), stagingRoot);
+    }
+    assert.deepEqual(readdirSync(stagingRoot), []);
+    assert.deepEqual(Object.keys(patch.bundle), ["resources"]);
+  }
+});
+
+test("runs Windows notice staging through a quote-free batch launcher", (t) => {
+  const { root, run } = fixture(t, "win32");
+  const result = run("bundle", "--bundles", "nsis");
+  // The CLI escapes double quotes in a hook script for cmd.exe, so the script
+  // names a launcher on PATH instead of quoting the Node and helper paths.
+  const patch = lastConfig(result);
+  assert.doesNotMatch(patch.build.beforeBundleCommand, /["' ]/);
+  const { launcher, pathHead, callerHook } = result.windows;
+  assert.equal(callerHook, undefined);
+  assert.equal(
+    launcher,
+    [
+      "@echo off",
+      `@"${process.execPath}" "${join(root, "cef-notices.mjs")}"`,
+      "@exit /b %ERRORLEVEL%",
+      "",
+    ].join("\r\n"),
+  );
+  assert.equal(dirname(Object.keys(patch.bundle.resources)[0]), pathHead);
+});
+
+test("hands the caller's Windows hook to the notice helper", (t) => {
+  const { root, run } = fixture(t, "win32");
+  for (const hook of [
+    'echo "quoted" && exit 3',
+    { script: "echo caller", cwd: "caller dir" },
+  ]) {
+    const custom = JSON.stringify({ build: { beforeBundleCommand: hook } });
+    const result = run("bundle", "--config", custom, "--bundles", "msi");
+    const script = typeof hook === "string" ? hook : hook.script;
+    assert.equal(result.windows.callerHook, script);
+    const composed = lastConfig(result).build.beforeBundleCommand;
+    // The caller's script never reaches the CLI hook, and its cwd is kept.
+    if (typeof hook === "string") {
+      assert.equal(composed, "delidev-cef-notices.cmd");
+    } else {
+      assert.deepEqual(composed, {
+        script: "delidev-cef-notices.cmd",
+        cwd: hook.cwd,
+      });
+    }
+  }
+  assert.deepEqual(readdirSync(join(root, "src-tauri", "target")), []);
+});
+
+test("keeps caller Windows resource maps and rejects resource lists", (t) => {
+  const { run, invoke } = fixture(t, "win32");
+  const custom = JSON.stringify({
+    bundle: { resources: { "docs/*": "docs/", "extra.txt": "" } },
+  });
+  const result = run("bundle", "--config", custom, "--bundles", "msi");
+  assert.equal(result.args[result.args.indexOf("--config") + 1], custom);
+  // The merge patch only adds the two notices to the caller's map.
+  assert.deepEqual(Object.values(lastConfig(result).bundle.resources), [
+    "licenses/cef/LICENSE.txt",
+    "licenses/cef/CREDITS.html",
+  ]);
+
+  const list = invoke([
+    "bundle",
+    "--config",
+    '{"bundle":{"resources":["docs/*"]}}',
+    "--bundles",
+    "nsis",
+  ]);
+  assert.equal(list.status, 1);
+  assert.match(list.stderr, /list form of bundle\.resources/);
+  assert.doesNotMatch(list.stdout, /"cli"/);
+});
+
+// Run the notice helper the way the Windows launcher does.
+function runWindowsHelper(root, noticeDir, env) {
+  return spawnSync(process.execPath, [join(root, "cef-notices.mjs")], {
+    cwd: root,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      CEF_PATH: undefined,
+      DELIDEV_CEF_CALLER_HOOK: undefined,
+      DELIDEV_CEF_NOTICE_DIR: noticeDir,
+      TAURI_ENV_TARGET_TRIPLE: windowsTriple,
+      ...env,
+    },
+  });
+}
+
+test("stages direct Windows notices byte for byte", (t) => {
+  const { root } = fixture(t, "win32");
+  const distribution = join(root, "direct CEF");
+  const noticeDir = join(root, "notices");
+  mkdirSync(distribution);
+  mkdirSync(noticeDir);
+  writeFileSync(join(distribution, "libcef.dll"), "");
+  const license = Buffer.from("direct license\r\né");
+  const credits = Buffer.from([0x3c, 0x70, 0xff, 0x00, 0x0d, 0x0a]);
+  writeFileSync(join(distribution, "LICENSE.txt"), license);
+  writeFileSync(join(distribution, "CREDITS.html"), credits);
+  const result = runWindowsHelper(root, noticeDir, {
+    CEF_PATH: "../direct CEF",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readFileSync(join(noticeDir, "LICENSE.txt")), license);
+  assert.deepEqual(readFileSync(join(noticeDir, "CREDITS.html")), credits);
+
+  // A distribution without libcef.dll is not a Windows distribution.
+  rmSync(join(distribution, "libcef.dll"));
+  const missing = runWindowsHelper(root, noticeDir, {
+    CEF_PATH: "../direct CEF",
+  });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /for Windows: no libcef\.dll in .*direct CEF/);
+});
+
+test("recovers a cached Windows license for every target arch", (t) => {
+  const { root } = fixture(t, "win32");
+  const localAppData = join(root, "AppData", "Local");
+  const cache = join(localAppData, "tauri-cef", "4.5.6");
+  const noticeDir = join(root, "notices");
+  mkdirSync(noticeDir);
+  const archiveStem = "cef_binary_fixture_windows64_minimal";
+  const member = `${archiveStem}/LICENSE.txt`;
+  mkdirSync(join(root, archiveStem));
+  const license = Buffer.from("archived license\r\n");
+  writeFileSync(join(root, member), license);
+  mkdirSync(cache, { recursive: true });
+  const archive = join(cache, `${archiveStem}.tar.bz2`);
+  execFileSync("tar", ["-cjf", archive, member], { cwd: root });
+  const contents = readFileSync(archive);
+  const credits = Buffer.from("<p>cached credits</p>\n");
+  for (const [triple, directory] of [
+    [windowsTriple, "cef_windows_x86_64"],
+    ["aarch64-pc-windows-msvc", "cef_windows_aarch64"],
+    // download-cef names the 32-bit directory x86.
+    ["i686-pc-windows-msvc", "cef_windows_x86"],
+  ]) {
+    const distribution = join(cache, directory);
+    mkdirSync(distribution);
+    writeFileSync(join(distribution, "libcef.dll"), "");
+    writeFileSync(join(distribution, "CREDITS.html"), credits);
+    writeFileSync(
+      join(distribution, "archive.json"),
+      JSON.stringify({
+        name: `${archiveStem}.tar.bz2`,
+        sha1: createHash("sha1").update(contents).digest("hex"),
+      }),
+    );
+    const env = { LOCALAPPDATA: localAppData, TAURI_ENV_TARGET_TRIPLE: triple };
+    const result = runWindowsHelper(root, noticeDir, env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readFileSync(join(noticeDir, "LICENSE.txt")), license);
+    assert.deepEqual(readFileSync(join(noticeDir, "CREDITS.html")), credits);
+    rmSync(join(noticeDir, "LICENSE.txt"));
+    rmSync(join(noticeDir, "CREDITS.html"));
+  }
+
+  // Every invalid input stops the helper, and so the CLI hook, with a
+  // diagnostic that names the input.
+  const env = { LOCALAPPDATA: localAppData };
+  const distribution = join(cache, "cef_windows_x86_64");
+  writeFileSync(archive, "corrupt");
+  const corrupt = runWindowsHelper(root, noticeDir, env);
+  assert.equal(corrupt.status, 1);
+  assert.match(
+    corrupt.stderr,
+    /CEF archive checksum mismatch.*cef_binary_fixture/,
+  );
+  rmSync(archive);
+  const noArchive = runWindowsHelper(root, noticeDir, env);
+  assert.equal(noArchive.status, 1);
+  assert.match(noArchive.stderr, /ENOENT.*cef_binary_fixture/);
+  writeFileSync(archive, contents);
+  rmSync(join(distribution, "archive.json"));
+  const noMetadata = runWindowsHelper(root, noticeDir, env);
+  assert.equal(noMetadata.status, 1);
+  assert.match(noMetadata.stderr, /ENOENT.*archive\.json/);
+  writeFileSync(
+    join(distribution, "archive.json"),
+    '{"name":"../x","sha1":""}',
+  );
+  const invalid = runWindowsHelper(root, noticeDir, env);
+  assert.equal(invalid.status, 1);
+  assert.match(
+    invalid.stderr,
+    /invalid CEF archive metadata in .*cef_windows_x86_64/,
+  );
+  rmSync(join(distribution, "CREDITS.html"));
+  const noCredits = runWindowsHelper(root, noticeDir, env);
+  assert.equal(noCredits.status, 1);
+  assert.match(noCredits.stderr, /ENOENT.*CREDITS\.html/);
+  assert.equal(existsSync(join(noticeDir, "LICENSE.txt")), false);
+});
+
+test("runs the caller's Windows hook after staging and keeps its status", (t) => {
+  const { root } = fixture(t, "win32");
+  const distribution = join(root, "direct CEF");
+  const noticeDir = join(root, "notices");
+  mkdirSync(distribution);
+  mkdirSync(noticeDir);
+  for (const file of ["libcef.dll", "LICENSE.txt", "CREDITS.html"]) {
+    writeFileSync(join(distribution, file), file);
+  }
+  const env = { CEF_PATH: "../direct CEF" };
+  // The helper runs the hook through the platform shell (cmd.exe on Windows),
+  // so the hook only starts a Node script instead of using shell syntax.
+  const script = join(root, "caller-hook.cjs");
+  writeFileSync(
+    script,
+    `const fs = require("node:fs");
+const [mode, code] = process.argv.slice(2);
+if (mode === "marker") {
+  const notice = process.env.DELIDEV_CEF_NOTICE_DIR;
+  if (!fs.existsSync(notice + "/CREDITS.html")) process.exit(2);
+  fs.writeFileSync("called", fs.realpathSync(process.cwd()));
+} else if (mode === "ran") {
+  fs.writeFileSync("ran", "");
+} else {
+  process.exit(Number(code));
+}
+`,
+  );
+  const hook = (...args) =>
+    runWindowsHelper(root, noticeDir, {
+      ...env,
+      DELIDEV_CEF_CALLER_HOOK: [process.execPath, script, ...args]
+        .map((value) => `"${value}"`)
+        .join(" "),
+    });
+  const ok = hook("marker");
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(readFileSync(join(root, "called"), "utf8"), realpathSync(root));
+  assert.equal(hook("exit", "7").status, 7);
+
+  // The caller's hook does not run when staging fails.
+  rmSync(join(distribution, "CREDITS.html"));
+  const failed = hook("ran");
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /ENOENT.*CREDITS\.html/);
+  assert.equal(existsSync(join(root, "ran")), false);
+});
 
 test(
   "applies platform and CLI bundle overrides before selecting the backport",

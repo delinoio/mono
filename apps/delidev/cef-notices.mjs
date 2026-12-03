@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
 import { copyFile, readFile, realpath, writeFile } from "node:fs/promises";
@@ -9,7 +9,10 @@ import { fileURLToPath } from "node:url";
 
 const {
   CEF_PATH,
+  DELIDEV_CEF_CALLER_HOOK,
   DELIDEV_CEF_NOTICE_DIR,
+  LOCALAPPDATA,
+  SystemRoot,
   TAURI_ENV_TARGET_TRIPLE,
   XDG_CACHE_HOME,
 } = process.env;
@@ -17,6 +20,12 @@ const tauriDir = fileURLToPath(new URL("./src-tauri/", import.meta.url));
 const cargoLock = new URL("../../Cargo.lock", import.meta.url);
 const licenseName = "LICENSE.txt";
 const creditsName = "CREDITS.html";
+const platformLabels = { linux: "Linux", macos: "macOS", windows: "Windows" };
+const platformMarkers = {
+  linux: "libcef.so",
+  macos: "Chromium Embedded Framework.framework",
+  windows: "libcef.dll",
+};
 
 async function resolveDistribution(platform) {
   const lock = await readFile(cargoLock, "utf8");
@@ -28,20 +37,27 @@ async function resolveDistribution(platform) {
   // Match the pinned Tauri CLI resolver. It interprets a relative CEF_PATH
   // from src-tauri and prefers the versioned directory over a direct path.
   const cefVersion = version.split("+")[1] ?? version;
-  const arch = TAURI_ENV_TARGET_TRIPLE.split("-")[0];
-  const cache =
-    platform === "macos"
-      ? join(homedir(), "Library", "Caches")
-      : XDG_CACHE_HOME && isAbsolute(XDG_CACHE_HOME)
+  // download-cef names the 32-bit x86 Windows directory "x86", not "i686".
+  const triple = TAURI_ENV_TARGET_TRIPLE.split("-")[0];
+  const arch = platform === "windows" && triple === "i686" ? "x86" : triple;
+  let cache;
+  if (platform === "macos") {
+    cache = join(homedir(), "Library", "Caches");
+  } else if (platform === "windows") {
+    cache =
+      LOCALAPPDATA && isAbsolute(LOCALAPPDATA)
+        ? LOCALAPPDATA
+        : join(homedir(), "AppData", "Local");
+  } else {
+    cache =
+      XDG_CACHE_HOME && isAbsolute(XDG_CACHE_HOME)
         ? XDG_CACHE_HOME
         : join(homedir(), ".cache");
+  }
   const cefPath = resolve(tauriDir, CEF_PATH ?? join(cache, "tauri-cef"));
   const versioned = join(cefPath, cefVersion, `cef_${platform}_${arch}`);
   const distribution = existsSync(versioned) ? versioned : cefPath;
-  const marker =
-    platform === "macos"
-      ? "Chromium Embedded Framework.framework"
-      : "libcef.so";
+  const marker = platformMarkers[platform];
   if (!existsSync(join(distribution, marker))) {
     throw new Error(`no ${marker} in ${distribution}`);
   }
@@ -66,17 +82,25 @@ async function readArchivedLicense(distribution, platform) {
   if (hash.digest("hex") !== sha1)
     throw new Error(`CEF archive checksum mismatch for ${archive}`);
 
-  const member = join(name.slice(0, -".tar.bz2".length), licenseName);
-  // BSD tar on macOS does not support GNU tar's --occurrence flag.
-  const flags = platform === "macos" ? [] : ["--occurrence=1"];
-  return execFileSync("tar", ["-xOf", archive, ...flags, "--", member]);
+  // Archive members always use "/" separators.
+  const member = `${name.slice(0, -".tar.bz2".length)}/${licenseName}`;
+  // BSD tar on macOS and Windows does not support GNU tar's --occurrence flag.
+  const flags = platform === "linux" ? ["--occurrence=1"] : [];
+  // Use the bsdtar that ships with Windows. A GNU tar earlier in PATH (for
+  // example from Git for Windows) reads "C:" in the archive path as a host.
+  const windowsTar = join(SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+  const tar =
+    platform === "windows" && existsSync(windowsTar) ? windowsTar : "tar";
+  return execFileSync(tar, ["-xOf", archive, ...flags, "--", member]);
 }
 
 const platform = TAURI_ENV_TARGET_TRIPLE?.endsWith("-apple-darwin")
   ? "macos"
   : TAURI_ENV_TARGET_TRIPLE?.includes("-linux-")
     ? "linux"
-    : undefined;
+    : TAURI_ENV_TARGET_TRIPLE?.includes("-pc-windows-")
+      ? "windows"
+      : undefined;
 
 if (platform) {
   try {
@@ -98,8 +122,24 @@ if (platform) {
     }
   } catch (error) {
     console.error(
-      `Cannot bundle the original CEF notices for ${platform === "macos" ? "macOS" : "Linux"}: ${error.message}`,
+      `Cannot bundle the original CEF notices for ${platformLabels[platform]}: ${error.message}`,
     );
     process.exitCode = 1;
+  }
+
+  // The Windows hook cannot carry the caller's own hook in its command line:
+  // the Tauri CLI passes the script through Rust argument quoting, which
+  // cmd.exe does not understand. The wrapper passes that hook here instead,
+  // and it runs after the notices are staged, in the same working directory.
+  // Keep this while the pinned CLI runs hooks through "cmd /S /C".
+  if (process.exitCode !== 1 && DELIDEV_CEF_CALLER_HOOK) {
+    const { error, status } = spawnSync(DELIDEV_CEF_CALLER_HOOK, {
+      shell: true,
+      stdio: "inherit",
+    });
+    if (error) {
+      console.error(`Cannot run the beforeBundleCommand: ${error.message}`);
+    }
+    process.exitCode = status ?? 1;
   }
 }
