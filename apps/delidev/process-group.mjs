@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -59,7 +59,25 @@ function hasLiveProcessGroupMembers(group) {
   return false;
 }
 
+// Windows has no process groups or POSIX signals. "taskkill /T" ends the child
+// and every descendant, including hook shells and their children, at once. It
+// reports an error when the process already exited, which needs no handling.
+function stopWindowsProcessTree(pid) {
+  return new Promise((resolve) => {
+    execFile(
+      "taskkill",
+      ["/PID", String(pid), "/T", "/F"],
+      { windowsHide: true },
+      () => resolve(),
+    );
+  });
+}
+
 export async function stopProcessGroup(group, signal) {
+  if (process.platform === "win32") {
+    await stopWindowsProcessTree(group);
+    return;
+  }
   if (!signalProcessGroup(group, signal)) return;
   const forceAt = performance.now() + 1000;
   while (hasLiveProcessGroupMembers(group)) {
