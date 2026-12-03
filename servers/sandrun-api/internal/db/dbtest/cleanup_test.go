@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/delinoio/mono/servers/internal/dbtesturl"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 )
 
@@ -26,15 +27,7 @@ func TestNewURLDropsDatabaseOnCleanup(t *testing.T) {
 
 func withTestPoolOptions(admin string) string {
 	const options = "pool_max_conns=4&application_name=sandrun-dbtest"
-	_, query, hasQuery := strings.Cut(admin, "?")
-	switch {
-	case !hasQuery:
-		return admin + "?" + options
-	case query == "":
-		return admin + options
-	default:
-		return admin + "&" + options
-	}
+	return dbtesturl.AppendParams(admin, options)
 }
 
 func TestWithTestPoolOptions(t *testing.T) {
@@ -58,6 +51,12 @@ func TestWithTestPoolOptions(t *testing.T) {
 			name:     "empty query",
 			admin:    tcpURL + "?",
 			want:     tcpURL + "?" + options,
+			wantHost: "127.0.0.1",
+		},
+		{
+			name:     "trailing ampersand",
+			admin:    tcpURL + "?sslmode=disable&",
+			want:     tcpURL + "?sslmode=disable&" + options,
 			wantHost: "127.0.0.1",
 		},
 		{
