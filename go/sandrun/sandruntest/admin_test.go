@@ -1134,3 +1134,26 @@ func TestRevokeApiKeyPreservesTimestamp(t *testing.T) {
 		}
 	})
 }
+
+func TestIntegrationsRequestHistoryIsCloned(t *testing.T) {
+	t.Parallel()
+
+	s := New()
+	t.Cleanup(s.Close)
+	if _, reqs := s.Integrations(); len(reqs) != 0 {
+		t.Fatalf("empty request history = %v, want none", reqs)
+	}
+	first := &sandrunv1.CreateAgentIntegrationRequest{OrganizationId: "org-1", Name: "first"}
+	second := &sandrunv1.CreateAgentIntegrationRequest{OrganizationId: "org-1", Name: "second"}
+	s.mu.Lock()
+	s.integrationReqs = append(s.integrationReqs, proto.CloneOf(first), proto.CloneOf(second))
+	s.mu.Unlock()
+
+	_, got := s.Integrations()
+	got[0].Name = "mutated"
+	got[1].OrganizationId = "mutated"
+	_, again := s.Integrations()
+	if len(again) != 2 || !proto.Equal(again[0], first) || !proto.Equal(again[1], second) {
+		t.Errorf("request history after mutation = %v, want %v then %v", again, first, second)
+	}
+}
