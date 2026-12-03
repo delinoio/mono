@@ -26,3 +26,7 @@ func identityOfFile(*os.File) (fileIdentity, error) { return fileIdentity{}, err
 func identityOfPath(string) (fileIdentity, error) { return fileIdentity{}, errors.ErrUnsupported }
 
 func publishWriteFile(*writeEntry, fileIdentity) error { return errors.ErrUnsupported }
+
+// syncDirectoryEntries does nothing on this platform, which has no known
+// directory flush. Implement it with the first guest image for this platform.
+func syncDirectoryEntries(string) error { return nil }
