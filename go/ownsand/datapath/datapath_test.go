@@ -25,25 +25,43 @@ import (
 
 const sandboxID = "0192f4b6-7c3a-7def-8abc-0123456789ab"
 
+// samplePayload pairs a payload with the DataFrameKind it must map to. The
+// expected kinds are written out by hand, independently of PayloadKind, so a
+// swapped mapping fails the fixture instead of passing as a permutation.
+type samplePayload struct {
+	payload proto.Message
+	want    ownsandv1.DataFrameKind
+}
+
+// sampleFrames returns one payload of every kind with its expected kind.
+func sampleFrames() []samplePayload {
+	return []samplePayload{
+		{&ownsandv1.RelayStreamOpen{GrantId: sandboxID, InitialWindowBytes: MinWindowSize}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_STREAM_OPEN},
+		{&ownsandv1.RelayStreamClose{}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_STREAM_CLOSE},
+		{&ownsandv1.RelayWindowUpdate{IncrementBytes: 1024}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_WINDOW_UPDATE},
+		{&ownsandv1.RelayKeepalive{EchoRequested: true}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE},
+		{&ownsandv1.SupportedFrameKinds{Kinds: AllKinds()}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_SUPPORTED_FRAME_KINDS},
+		{&ownsandv1.SessionEnd{Reason: ownsandv1.SessionEndReason_SESSION_END_REASON_IDLE}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_SESSION_END},
+		{&ownsandv1.RequestAccepted{}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_REQUEST_ACCEPTED},
+		{&ownsandv1.ExecRequest{SandboxId: sandboxID, ExecId: sandboxID, Command: []string{"/bin/true"}, Timeout: durationpb.New(time.Second)}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_REQUEST},
+		{&ownsandv1.AttachExecRequest{ExecId: sandboxID, StdoutOffset: 10, StderrOffset: 20}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_ATTACH_REQUEST},
+		{&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Offset: 5, Data: []byte("hi")}}}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_EVENT},
+		{&ownsandv1.ReadFileRequest{ReadId: sandboxID, Path: "/etc/hosts"}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_FILE_READ_REQUEST},
+		{&ownsandv1.FileReadEvent{Event: &ownsandv1.FileReadEvent_Chunk{Chunk: &ownsandv1.FileChunk{Data: []byte("x")}}}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_FILE_READ_EVENT},
+		{&ownsandv1.WriteFileRequest{WriteId: sandboxID, Data: []byte("abc")}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_FILE_WRITE_CHUNK},
+		{&ownsandv1.WriteFileResponse{WriteId: sandboxID, Length: 3}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_FILE_WRITE_RESULT},
+		{&ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_PERMISSION_DENIED}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_ERROR},
+	}
+}
+
 // samplePayloads returns one payload of every kind.
 func samplePayloads() []proto.Message {
-	return []proto.Message{
-		&ownsandv1.RelayStreamOpen{GrantId: sandboxID, InitialWindowBytes: MinWindowSize},
-		&ownsandv1.RelayStreamClose{},
-		&ownsandv1.RelayWindowUpdate{IncrementBytes: 1024},
-		&ownsandv1.RelayKeepalive{EchoRequested: true},
-		&ownsandv1.SupportedFrameKinds{Kinds: AllKinds()},
-		&ownsandv1.SessionEnd{Reason: ownsandv1.SessionEndReason_SESSION_END_REASON_IDLE},
-		&ownsandv1.RequestAccepted{},
-		&ownsandv1.ExecRequest{SandboxId: sandboxID, ExecId: sandboxID, Command: []string{"/bin/true"}, Timeout: durationpb.New(time.Second)},
-		&ownsandv1.AttachExecRequest{ExecId: sandboxID, StdoutOffset: 10, StderrOffset: 20},
-		&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Offset: 5, Data: []byte("hi")}}},
-		&ownsandv1.ReadFileRequest{ReadId: sandboxID, Path: "/etc/hosts"},
-		&ownsandv1.FileReadEvent{Event: &ownsandv1.FileReadEvent_Chunk{Chunk: &ownsandv1.FileChunk{Data: []byte("x")}}},
-		&ownsandv1.WriteFileRequest{WriteId: sandboxID, Data: []byte("abc")},
-		&ownsandv1.WriteFileResponse{WriteId: sandboxID, Length: 3},
-		&ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_PERMISSION_DENIED},
+	samples := sampleFrames()
+	payloads := make([]proto.Message, 0, len(samples))
+	for _, sample := range samples {
+		payloads = append(payloads, sample.payload)
 	}
+	return payloads
 }
 
 func frameFor(t testing.TB, payload proto.Message) *ownsandv1.DataFrame {
@@ -75,10 +93,17 @@ func TestNewFrameCoversEveryKind(t *testing.T) {
 	}
 
 	seen := map[ownsandv1.DataFrameKind]bool{}
-	for _, payload := range samplePayloads() {
+	for _, sample := range sampleFrames() {
+		payload := sample.payload
 		f := frameFor(t, payload)
 		if f.GetKind() == unspecified {
 			t.Fatalf("%T gave no kind", payload)
+		}
+		if f.GetKind() != sample.want {
+			t.Fatalf("%T: kind = %s, want %s", payload, f.GetKind(), sample.want)
+		}
+		if got := PayloadKind(f); got != sample.want {
+			t.Fatalf("%T: PayloadKind = %s, want %s", payload, got, sample.want)
 		}
 		if err := ValidateFrame(f); err != nil {
 			t.Fatalf("%T: %v", payload, err)
