@@ -610,16 +610,20 @@ func (c *Control) sweepOfflineDevices(parent context.Context) {
 		return
 	}
 
-	// An empty array excludes no device. pgx encodes a nil slice as NULL.
-	live := []string{}
-	for _, conn := range s.Hub.All() {
-		live = append(live, conn.DeviceID)
-	}
-	cutoff := s.now().Add(-s.Timing.HeartbeatTimeout)
 	online := int16(ownsandv1.DeviceState_DEVICE_STATE_ONLINE)
 	offline := int16(ownsandv1.DeviceState_DEVICE_STATE_OFFLINE)
 	const eligible = `state = $1 AND (last_seen_time IS NULL OR last_seen_time < $2)
 		AND NOT (device_id::text = ANY($3))`
+	// snapshot reads the live channel set and the staleness cutoff. An empty
+	// array excludes no device; pgx encodes a nil slice as NULL.
+	snapshot := func() ([]string, time.Time) {
+		live := []string{}
+		for _, conn := range s.Hub.All() {
+			live = append(live, conn.DeviceID)
+		}
+		return live, s.now().Add(-s.Timing.HeartbeatTimeout)
+	}
+	live, cutoff := snapshot()
 
 	var updated []string
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
@@ -639,6 +643,14 @@ func (c *Control) sweepOfflineDevices(parent context.Context) {
 		if err != nil || expiry.IsZero() {
 			return err
 		}
+		// Waiting for the locks can take long enough for a device to
+		// reconnect, and the wall clock can step back meanwhile. Read the
+		// live channel set and the cutoff again, so a device whose new
+		// channel registered after the first snapshot is not set offline by
+		// the stale predicate. Registration precedes the reconcile that
+		// refreshes the row, so the channel set covers a reconcile still
+		// waiting on the device lock held here.
+		live, cutoff = snapshot()
 		// Check the database clock after both locks. Keep the lease row
 		// locked until commit so another holder cannot take over mid-write.
 		rows, err = tx.Query(ctx, `UPDATE devices SET state = $4 WHERE `+eligible+`
