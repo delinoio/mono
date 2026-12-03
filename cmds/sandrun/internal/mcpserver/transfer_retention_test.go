@@ -255,3 +255,91 @@ func TestTransferStatusInFlightSurvivesEviction(t *testing.T) {
 		}
 	})
 }
+
+func TestTransferStatusKnownIDCallerContext(t *testing.T) {
+	t.Parallel()
+	for _, code := range []connect.Code{connect.CodeDeadlineExceeded, connect.CodeCanceled} {
+		for _, zeroWait := range []bool{false, true} {
+			name := code.String()
+			if zeroWait {
+				// A zero wait on an already-ended caller context returns the
+				// context error too: the caller has gone.
+				name += "/zero_wait"
+			}
+			t.Run(name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					s := New(Config{maxWait: time.Minute})
+					defer s.Close()
+					release := make(chan struct{})
+					want := &sandrun.DownloadResult{Files: 1, Bytes: 7}
+					tr, err := s.startTransfer("download", func(ctx context.Context, t *transfer) {
+						select {
+						case <-release:
+							t.mu.Lock()
+							t.download = want
+							t.mu.Unlock()
+						case <-ctx.Done():
+						}
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					poll := func(ctx context.Context, wait *int) (transferResult, error) {
+						_, r, err := s.transferStatus(ctx, nil, transferStatusArgs{TransferID: tr.id, WaitSeconds: wait})
+						return r, err
+					}
+					if r, err := poll(t.Context(), new(0)); err != nil || !r.Running {
+						t.Fatalf("poll before caller ends = %+v, %v", r, err)
+					}
+
+					ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+					defer cancel()
+					var wait *int
+					if zeroWait {
+						wait = new(0)
+						if code == connect.CodeCanceled {
+							cancel()
+						} else {
+							time.Sleep(2 * time.Second)
+						}
+					} else {
+						if code == connect.CodeCanceled {
+							time.AfterFunc(time.Second/2, cancel)
+						}
+					}
+					_, err = poll(ctx, wait)
+					if err == nil || !strings.HasPrefix(err.Error(), code.String()+":") {
+						t.Fatalf("transfer_status = %v, want %v", err, code)
+					}
+
+					if r, err := poll(t.Context(), new(0)); err != nil || !r.Running {
+						t.Fatalf("poll after caller ended = %+v, %v", r, err)
+					}
+					close(release)
+					<-tr.done
+					r, err := poll(t.Context(), new(0))
+					if err != nil || r.Running || !reflect.DeepEqual(r.Download, want) {
+						t.Fatalf("poll after release = %+v, %v", r, err)
+					}
+				})
+			})
+		}
+	}
+}
+
+// A regular wait timeout still returns the current snapshot.
+func TestTransferStatusKnownIDWaitTimeoutSnapshot(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := New(Config{maxWait: time.Minute})
+		defer s.Close()
+		tr, err := s.startTransfer("sync", func(ctx context.Context, _ *transfer) { <-ctx.Done() })
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, r, err := s.transferStatus(t.Context(), nil, transferStatusArgs{TransferID: tr.id, WaitSeconds: new(1)})
+		if err != nil || !r.Running || r.Progress == nil {
+			t.Fatalf("status after wait timeout = %+v, %v", r, err)
+		}
+	})
+}
