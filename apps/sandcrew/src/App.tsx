@@ -14,7 +14,11 @@ import {
   useAuth,
 } from "./auth.tsx";
 import { OrgShell, SignedOutTopBar, TopBar } from "./components/shell.tsx";
-import { PageHeader, SignInAction } from "./components/ui.tsx";
+import {
+  PageHeader,
+  SignInAction,
+  SignOutFailureNotice,
+} from "./components/ui.tsx";
 import { AuthMode, type ConsoleConfig } from "./config.ts";
 import { useI18n } from "./i18n.ts";
 import { LogtoCallbackPage, MockCallbackPage } from "./pages/callback.tsx";
@@ -188,6 +192,7 @@ function SignIn({ configured }: { configured: boolean }) {
       <main className="sign-in">
         <h1>SandCrew</h1>
         <p className="muted">{t("auth.intro")}</p>
+        <SignOutFailureNotice />
         {storageUnavailable ? (
           <>
             <p role="alert">{t("auth.storageUnavailable")}</p>

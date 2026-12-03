@@ -182,7 +182,7 @@ func TestCreateSnapshotCommitRecovery(t *testing.T) {
 				testenv.Eventually(t, "replacement report failed snapshot", func() bool {
 					return snapshotStateOf(t, client, org.ID, snapshotID) == failed
 				})
-				sendReportApplied(t, env, retryAgent)
+				sendReportApplied(t, retryAgent)
 			} else if tc.name == "committed" {
 				for _, want := range []string{`"msg":"snapshot_create_commit_failed"`, `"snapshot_id":"` + snapshotID + `"`, `"applied":true`} {
 					if !strings.Contains(logs, want) {

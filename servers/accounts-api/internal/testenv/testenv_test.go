@@ -5,9 +5,11 @@ package testenv
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -153,4 +155,40 @@ func TestPostWebhookStatusStopsBlockedDeliveries(t *testing.T) {
 			t.Fatalf("teardown took %v; want it to end the delivery", elapsed)
 		}
 	})
+}
+
+// failureRecorder is a testing.TB whose Fatal records the message and ends the
+// calling goroutine, like the real Fatal, without failing any real test.
+type failureRecorder struct {
+	testing.TB
+	fatal string
+}
+
+func (r *failureRecorder) Helper() {}
+
+func (r *failureRecorder) Fatal(args ...any) {
+	r.fatal = fmt.Sprint(args...)
+	runtime.Goexit()
+}
+
+func TestInvitationTokenTReportsFailureOnPassedTB(t *testing.T) {
+	t.Parallel()
+
+	// The Env holds the parent test's t. A failure must reach the TB passed to
+	// InvitationTokenT, so the parent test and its sibling subtests keep running.
+	env := Env{t: t, Email: email.NewFake()}
+	recorder := &failureRecorder{TB: t}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		env.InvitationTokenT(recorder, "missing@example.com")
+		t.Error("InvitationTokenT returned instead of failing the passed TB")
+	}()
+	<-done
+	if !strings.Contains(recorder.fatal, "no invitation email to missing@example.com") {
+		t.Fatalf("failure reported on the passed TB = %q, want the missing invitation error", recorder.fatal)
+	}
+	if t.Failed() {
+		t.Fatal("InvitationTokenT failed the Env's TB instead of the passed one")
+	}
 }

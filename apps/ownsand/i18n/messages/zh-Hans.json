@@ -444,7 +444,7 @@
   "snapshots.exportNamed": "导出快照 {id}",
   "snapshots.exportStarted": "导出已开始。",
   "snapshots.makeTemplate": "创建模板",
-  "snapshots.makeTemplateNamed": "从快照 {id} 创建模板",
+  "snapshots.makeTemplateNamed": "创建模板：快照 {id}",
   "snapshots.deleteNamed": "删除快照 {id}",
   "snapshots.showMore": "显示更多快照",
   "snapshots.deleteDialog.title": "要删除快照 {id} 吗？",

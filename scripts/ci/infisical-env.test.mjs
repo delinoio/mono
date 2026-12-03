@@ -18,13 +18,11 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { infisicalHostPrerequisites } from "./fixture-infisical-host.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const helper = join(root, "scripts/ci/infisical-env.sh");
-const realJq = spawnSync("sh", ["-c", "command -v jq"], {
-  encoding: "utf8",
-}).stdout.trim();
-const skip = !realJq && "jq is not installed";
+const { jq: realJq, skip } = infisicalHostPrerequisites();
 
 const requestToken = "request-token-marker";
 const jwt = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJyZXBvIn0.signature-marker";

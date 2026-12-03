@@ -240,8 +240,8 @@ func TestProcessTransitionRollbackUncertainty(t *testing.T) {
 				target := createSandbox(t, rt).(*vm)
 				_, worker, _ := startProgressWorker(t, target)
 				ctx := t.Context()
-				signalHelper := target.helper.signal
-				t.Cleanup(func() { target.helper.signal = signalHelper })
+				signalHelper, signalLeader := target.helper.signal, target.helper.signalLeader
+				t.Cleanup(func() { target.helper.signal, target.helper.signalLeader = signalHelper, signalLeader })
 
 				move, undo, rollbackSignal := rt.Pause, rt.Resume, sigCont
 				if transition == "pause" {
@@ -254,19 +254,28 @@ func TestProcessTransitionRollbackUncertainty(t *testing.T) {
 					}
 					move, undo, rollbackSignal = rt.Resume, rt.Pause, sigStop
 				}
-				target.helper.signal = func(sig syscall.Signal) error {
-					if transition == "resume" && sig == sigCont {
-						// Fail the helper signal after the worker groups have continued.
-						return moveErr
+				// inject fails the configured helper signals and forwards the
+				// others. SIGSTOP goes through the leader-only path on Linux
+				// (see signalHelper), so both paths need the injection.
+				inject := func(send func(syscall.Signal) error) func(syscall.Signal) error {
+					return func(sig syscall.Signal) error {
+						if transition == "resume" && sig == sigCont {
+							// Fail the helper signal after the worker groups have continued.
+							return moveErr
+						}
+						if failRollback && sig == rollbackSignal {
+							return rollbackErr
+						}
+						return send(sig)
 					}
-					if failRollback && sig == rollbackSignal {
-						return rollbackErr
-					}
-					return signalHelper(sig)
+				}
+				target.helper.signal = inject(signalHelper)
+				if signalLeader != nil {
+					target.helper.signalLeader = inject(signalLeader)
 				}
 
 				err := move(ctx, target)
-				target.helper.signal = signalHelper
+				target.helper.signal, target.helper.signalLeader = signalHelper, signalLeader
 				target.observeWorkerStopped = nil
 				if !errors.Is(err, moveErr) || errors.Is(err, rollbackErr) != failRollback ||
 					errors.Is(err, vmruntime.ErrStateUncertain) != failRollback {

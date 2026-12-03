@@ -1,10 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
-import { describe, test } from "@e2e-dev/web";
+import { beforeEach, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
 const tableName = "Usage by service, organization and meter";
 
 describe("billing usage table keyboard scrolling", () => {
+  beforeEach(async ({ browser }) => {
+    // Pin the clock to a mid-month UTC instant and seed the matching month, so
+    // the seeded rows stay in the selected month whenever CI runs.
+    await browser.addInitScript(() => {
+      const now = Date.parse("2026-12-15T12:00:00Z");
+      window.billingUsageMonth = { year: 2026, month: 12 };
+      window.Date = new Proxy(Date, {
+        construct(target, args) {
+          return Reflect.construct(target, args.length === 0 ? [now] : args);
+        },
+        get(target, property, receiver) {
+          return property === "now"
+            ? () => now
+            : Reflect.get(target, property, receiver);
+        },
+      });
+    });
+  });
+
   test("scrolls to Cost and back with the arrow keys at 360 px", async ({
     app,
     browser,

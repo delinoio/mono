@@ -20,9 +20,10 @@ pscale org switch <name>
 ### Service Token (CI/CD)
 
 ```bash
-# Create and configure
-pscale service-token create
-pscale service-token add-access <id> read_branch --database <db>
+# Create and configure (run under `pscale auth login`, not a service token)
+# --ttl is in seconds; this example sets 2592000 seconds (30 days)
+pscale service-token create --name <name> --ttl <seconds> --org <organization>
+pscale service-token add-access <id> read_branch --database <db> --org <organization>
 # Use in CI/CD
 export PLANETSCALE_SERVICE_TOKEN_ID="<id>"
 export PLANETSCALE_SERVICE_TOKEN="<token>"
