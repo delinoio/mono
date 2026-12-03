@@ -16,6 +16,9 @@ import (
 
 func TestSupervisorStartStop(t *testing.T) {
 	s := &Supervisor{Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), restartMin: time.Millisecond}
+	// Stop is idempotent. Registering it first makes a startup assertion
+	// failure cancel and join every started worker.
+	t.Cleanup(s.Stop)
 	var running, runs atomic.Int32
 	s.Add(ComponentFunc{ComponentName: "blocking", RunFunc: func(ctx context.Context) error {
 		runs.Add(1)
