@@ -111,6 +111,16 @@ var syncFile = func(f *os.File) error { return f.Sync() }
 // file when opts.Sync is set, closes it and replaces path with it. On any
 // failure it removes the temporary file, leaves path as it was and returns the
 // first error. On success no temporary file remains.
+//
+// When the removal after a failure itself fails, the temporary file stays
+// behind (on Windows, a reader that holds it open without FILE_SHARE_DELETE
+// causes this). WriteFile then returns an error that wraps both the first
+// error and the cause of the failed removal, so errors.Is and errors.As find
+// each of them, and its message names the failed removal. The message and the
+// wrapped removal error carry the system error only and never the path of the
+// temporary file. A removal that fails because the file is already gone (for
+// example, a Replace hook moved it) is not a failure, and the first error is
+// returned unchanged. WriteFile does not retry the removal.
 func WriteFile(path string, data []byte, opts Options) (err error) {
 	if opts.Perm == 0 {
 		return errors.New("atomicfile: permission mode is required")
@@ -141,7 +151,7 @@ func WriteFile(path string, data []byte, opts Options) (err error) {
 			_ = tmp.Close()
 		}
 		if err != nil {
-			_ = os.Remove(name)
+			err = reportCleanupFailure(err, name)
 		}
 	}()
 	if err := tmp.Chmod(opts.Perm); err != nil && !errors.Is(err, errors.ErrUnsupported) {
@@ -168,6 +178,23 @@ func WriteFile(path string, data []byte, opts Options) (err error) {
 		return opts.Replace(name, path)
 	}
 	return ReplaceObserved(context.Background(), name, path, opts.ReplaceRetryTimeout, opts.ObserveReplace)
+}
+
+// reportCleanupFailure removes the temporary file name after the write failed
+// with cause. It returns cause unchanged when the file is removed or already
+// absent. Otherwise it returns an error that wraps cause and the system error
+// of the failed removal. The *fs.PathError of os.Remove is unwrapped first so
+// that the error does not expose the local path of the temporary file.
+func reportCleanupFailure(cause error, name string) error {
+	rmErr := os.Remove(name)
+	if rmErr == nil || errors.Is(rmErr, fs.ErrNotExist) {
+		return cause
+	}
+	var pathErr *fs.PathError
+	if errors.As(rmErr, &pathErr) {
+		rmErr = pathErr.Err
+	}
+	return fmt.Errorf("%w; atomicfile: the temporary file was not removed: %w", cause, rmErr)
 }
 
 func createTemp(path, dir, tempPath string) (*os.File, error) {
