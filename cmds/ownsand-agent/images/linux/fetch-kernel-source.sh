@@ -16,7 +16,8 @@
 #   checksum mismatch leaves the published path untouched.
 # - A directory at the archive path stays untouched, even if it appears
 #   during the download. The helper reports the conflict and exits nonzero.
-#   It removes its staging directory on exit, including on INT and TERM.
+#   It removes its staging directory on exit, including on INT and TERM, from
+#   the moment it creates the directory.
 #
 # The helper needs no lock: concurrent fills each publish a verified archive
 # with identical content. A lock would not help either, because flock is
@@ -57,9 +58,17 @@ if [ -e "$archive" ]; then
   echo "the cached kernel source $archive does not match its checksum; downloading it again" >&2
 fi
 
-mkdir -p "$cache"
-stage="$(mktemp -d "$archive.download.XXXXXX")"
-trap 'rm -rf -- "$stage"' EXIT
+# Install the cleanup and signal handlers before the stage exists. A signal
+# that arrives while mktemp creates the stage then runs the handlers once mktemp
+# returns, and the EXIT handler removes the stage. $stage is empty until mktemp
+# reports its path, and the EXIT handler skips an empty path.
+stage=""
+cleanup_stage() {
+  if [ -n "$stage" ]; then
+    rm -rf -- "$stage"
+  fi
+}
+trap cleanup_stage EXIT
 cancel_download() {
   trap '' INT TERM
   local pid="${!:-}"
@@ -73,6 +82,9 @@ cancel_download() {
 }
 trap 'cancel_download 130' INT
 trap 'cancel_download 143' TERM
+
+mkdir -p "$cache"
+stage="$(mktemp -d "$archive.download.XXXXXX")"
 tmp="$stage/$archive_name"
 
 # Bash can run the signal traps during wait. The sole background job is
