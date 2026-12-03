@@ -25,6 +25,12 @@ export interface Auth {
   /** The latest sign-in attempt failed before navigation. */
   signInFailed: boolean;
   signOut(): Promise<void>;
+  /**
+   * The latest sign-out attempt failed. The SDK may already have cleared the
+   * local session, so the failure outlives `isAuthenticated`; calling
+   * `signOut` again retries the shared sign-out.
+   */
+  signOutFailed: boolean;
   /** A current access token for the control plane API resource. */
   getAccessToken(): Promise<string | undefined>;
 }
@@ -166,6 +172,7 @@ export const NOT_CONFIGURED: Auth = {
   signIn: async () => {},
   signInFailed: false,
   signOut: async () => {},
+  signOutFailed: false,
   getAccessToken: async () => undefined,
 };
 
@@ -237,6 +244,8 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
     previousError: Error | undefined;
   }>();
   const signingIn = useRef(false);
+  const activeSignOut = useRef<Promise<void> | undefined>(undefined);
+  const [signOutFailed, setSignOutFailed] = useState(false);
   const {
     isAuthenticated,
     isLoading: sdkLoading,
@@ -244,7 +253,7 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
     getAccessToken,
     error: sdkError,
     signIn,
-    signOut,
+    signOutOrThrow,
   } = logto;
   // The SDK records a sign-in failure in its provider before resolving the
   // promise. Compare the error after React applies the provider update. Use
@@ -291,9 +300,23 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
       userId,
       signIn: startSignIn,
       signInFailed,
-      signOut: async () => {
-        await signOut(window.location.origin);
+      signOut: () => {
+        // Keep attempts from overlapping, also for a retry.
+        if (activeSignOut.current) return activeSignOut.current;
+        // The pinned React SDK swallows sign-out errors after it cleared the
+        // local session. Use the patched method until the SDK reports the
+        // operation's failure itself; see patches/@logto__react@4.1.3.patch.
+        activeSignOut.current = signOutOrThrow(window.location.origin)
+          .then(
+            () => setSignOutFailed(false),
+            () => setSignOutFailed(true),
+          )
+          .finally(() => {
+            activeSignOut.current = undefined;
+          });
+        return activeSignOut.current;
       },
+      signOutFailed,
       getAccessToken: async () =>
         (await getAccessToken(API_RESOURCE)) ?? undefined,
     }),
@@ -304,7 +327,8 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
       userId,
       startSignIn,
       signInFailed,
-      signOut,
+      signOutOrThrow,
+      signOutFailed,
       getAccessToken,
     ],
   );
@@ -356,6 +380,7 @@ export function MockAuthProvider({ children }: { children: ReactNode }) {
       signIn,
       signInFailed: false,
       signOut,
+      signOutFailed: false,
       getAccessToken: async () => (signedIn ? "mock-access-token" : undefined),
     }),
     [signedIn, signIn, signOut],

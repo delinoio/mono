@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -183,6 +184,10 @@ type fakeGrant struct {
 	opID     string
 	digest   []byte
 	replaced bool
+	// expiry is the absolute expiry the control plane keeps for the grant,
+	// including the fixture's clockOffset; a replay reports the remaining
+	// lifetime instead of renewing it.
+	expiry time.Time
 }
 
 type fakeCP struct {
@@ -198,12 +203,15 @@ type fakeCP struct {
 	// onGetSandbox observes the sandbox snapshot with cp.mu held.
 	onGetSandbox func(*ownsandv1.Sandbox)
 
-	mu          sync.Mutex
-	orgID       string
-	sandboxID   string
-	state       ownsandv1.SandboxState
-	endReason   ownsandv1.SandboxEndReason
-	revoked     bool
+	mu        sync.Mutex
+	orgID     string
+	sandboxID string
+	state     ownsandv1.SandboxState
+	endReason ownsandv1.SandboxEndReason
+	revoked   bool
+	// emptyDelete makes DeleteSandbox answer success without a sandbox, to
+	// check that a handle closes its data path on such a reply.
+	emptyDelete bool
 	echoToken   bool
 	redirectTo  string
 	created     map[string]*ownsandv1.Sandbox
@@ -219,6 +227,9 @@ type fakeCP struct {
 
 	expiresIn   time.Duration
 	clockOffset time.Duration // added to expire_time: a server clock that differs from the caller's
+	// now is the clock of the fake control plane; nil means time.Now. A test
+	// sets it, before the first request, to advance time in a controlled way.
+	now         func() time.Time
 	grants      map[string]*fakeGrant
 	byAuthID    map[string]string
 	authReqs    []*ownsandv1.AuthorizeRelayRequest
@@ -229,10 +240,10 @@ type fakeCP struct {
 	readOffsets []int64
 
 	relayAttaches []*ownsandv1.AttachExecRequest
-	// heldEnded records when a held (holdOpen or keepalivesOnly) relay
-	// stream ended because the caller cancelled it, and when it began.
-	heldStarts  []time.Time
-	heldEnds    []time.Time
+	// held records every held (holdOpen or keepalivesOnly) relay stream
+	// per stream: when it began and, once the caller cancelled it, when it
+	// ended. Guarded by mu.
+	held        heldRecorder
 	relayScript func(method string, n int) relayAction
 
 	openSessions int
@@ -262,8 +273,10 @@ type fakeCP struct {
 	gateHits chan string
 	// gateCanceled counts held requests whose context ended before the gate
 	// opened (the SDK gave up on them).
-	gateCanceled  int
-	p2pRequests   int
+	gateCanceled int
+	p2pRequests  int
+	// p2pAttaches records every peer-to-peer AttachExec request in order.
+	p2pAttaches   []*ownsandv1.AttachExecRequest
 	p2pWritePaths []string
 	p2pScript     func(n int) p2pAction
 	answerers     []*webrtc.PeerConnection
@@ -643,6 +656,12 @@ func (f *fakeSandboxes) ResumeSandbox(_ context.Context, req *connect.Request[ow
 }
 
 func (f *fakeSandboxes) DeleteSandbox(_ context.Context, req *connect.Request[ownsandv1.DeleteSandboxRequest]) (*connect.Response[ownsandv1.DeleteSandboxResponse], error) {
+	f.cp.mu.Lock()
+	empty := f.cp.emptyDelete
+	f.cp.mu.Unlock()
+	if empty {
+		return connect.NewResponse(&ownsandv1.DeleteSandboxResponse{}), nil
+	}
 	sb, err := f.transition(req.Msg.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
 	if err != nil {
 		return nil, err
@@ -842,7 +861,18 @@ func (f *fakeDataPath) AuthorizeRelay(ctx context.Context, req *connect.Request[
 		cp.grants[id] = g
 		cp.byAuthID[req.Msg.GetAuthorizationId()] = id
 	}
-	exp, offset := cp.expiresIn, cp.clockOffset
+	now := time.Now()
+	if cp.now != nil {
+		now = cp.now()
+	}
+	g := cp.grants[id]
+	if g.expiry.IsZero() {
+		g.expiry = now.Add(cp.expiresIn + cp.clockOffset)
+	}
+	// A replay keeps the first expiry and reports the remaining lifetime
+	// (without the clock offset), floored at zero, as the control plane does.
+	expireTime := g.expiry
+	exp := max(g.expiry.Add(-cp.clockOffset).Sub(now), 0)
 	cp.mu.Unlock()
 	if act.abortAfterGrant {
 		panic(http.ErrAbortHandler)
@@ -850,7 +880,7 @@ func (f *fakeDataPath) AuthorizeRelay(ctx context.Context, req *connect.Request[
 	if act.missingGrantID {
 		id = ""
 	}
-	return connect.NewResponse(&ownsandv1.AuthorizeRelayResponse{GrantId: id, ExpireTime: timestamppb.New(time.Now().Add(exp + offset)), ExpiresIn: durationpb.New(exp), RelayOrigin: act.relayOrigin}), nil
+	return connect.NewResponse(&ownsandv1.AuthorizeRelayResponse{GrantId: id, ExpireTime: timestamppb.New(expireTime), ExpiresIn: durationpb.New(exp), RelayOrigin: act.relayOrigin}), nil
 }
 
 // fakeRelay serves RelayService against the fake agent.
@@ -941,6 +971,59 @@ func (r *relaySender) sendEvent(ev *ownsandv1.ExecEvent) error {
 	return nil
 }
 
+// heldRecord is one held relay stream. ended is false while the stream is
+// still outstanding.
+type heldRecord struct {
+	start time.Time
+	end   time.Time
+	ended bool
+}
+
+// heldRecorder records held relay streams per stream, so overlapping streams
+// that end in a different order, or a stream that has not ended yet, never
+// shift another stream's start or end. It is not safe for concurrent use; the
+// caller guards it (fakeCP holds it under cp.mu).
+type heldRecorder struct {
+	records []heldRecord
+}
+
+// begin records a started stream and returns the id that finish takes.
+func (h *heldRecorder) begin(now time.Time) int {
+	h.records = append(h.records, heldRecord{start: now})
+	return len(h.records) - 1
+}
+
+// finish records the end of the stream that begin returned id for.
+func (h *heldRecorder) finish(id int, now time.Time) {
+	h.records[id].end = now
+	h.records[id].ended = true
+}
+
+// outstanding returns how many started streams have not ended.
+func (h *heldRecorder) outstanding() int {
+	n := 0
+	for _, r := range h.records {
+		if !r.ended {
+			n++
+		}
+	}
+	return n
+}
+
+// durations returns one duration per started stream in start order. An
+// outstanding stream is measured up to now, so it is reported and not dropped.
+func (h *heldRecorder) durations(now time.Time) []time.Duration {
+	var d []time.Duration
+	for _, r := range h.records {
+		end := r.end
+		if !r.ended {
+			end = now
+		}
+		d = append(d, end.Sub(r.start))
+	}
+	return d
+}
+
 // hold serves the pre-acceptance hold actions. It reports whether it held
 // the stream; the caller then returns the result.
 func (f *fakeRelay) hold(ctx context.Context, act relayAction, keepalive func() error) (bool, error) {
@@ -949,7 +1032,7 @@ func (f *fakeRelay) hold(ctx context.Context, act relayAction, keepalive func() 
 	}
 	cp := f.cp
 	cp.mu.Lock()
-	cp.heldStarts = append(cp.heldStarts, time.Now())
+	heldID := cp.held.begin(time.Now())
 	cp.mu.Unlock()
 	select {
 	case cp.heldEntered <- struct{}{}:
@@ -957,7 +1040,7 @@ func (f *fakeRelay) hold(ctx context.Context, act relayAction, keepalive func() 
 	}
 	defer func() {
 		cp.mu.Lock()
-		cp.heldEnds = append(cp.heldEnds, time.Now())
+		cp.held.finish(heldID, time.Now())
 		cp.mu.Unlock()
 	}()
 	if act.holdOpen {
@@ -1230,10 +1313,17 @@ type fakeAgent struct {
 	run       func(cmd []string, e *fakeExec)
 	startTime *timestamppb.Timestamp
 	execChunk int
-	files     map[string][]byte
-	reads     map[string]fakeReadSnapshot
-	writes    map[string]*fakeWrite
-	readChunk int
+	// stdoutFrames counts the stdout events that serveExec has sent.
+	stdoutFrames atomic.Int64
+	// stdoutEnds holds the stdout offset after every stdout event that
+	// serveExec has sent, guarded by mu. A chunk is shorter than execChunk
+	// when the reader catches up with the command output, so these are the
+	// only reliable chunk boundaries.
+	stdoutEnds map[int64]bool
+	files      map[string][]byte
+	reads      map[string]fakeReadSnapshot
+	writes     map[string]*fakeWrite
+	readChunk  int
 
 	// execOutputOffsetBias shifts chunk offsets on the wire without sending
 	// an explicit truncation event. Gap tests use one chunk per exec.
@@ -1355,6 +1445,13 @@ func (a *fakeAgent) totalRuns() int {
 	return n
 }
 
+// isStdoutEnd reports whether serveExec sent a stdout event that ends at off.
+func (a *fakeAgent) isStdoutEnd(off int64) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.stdoutEnds[off]
+}
+
 // startExec runs a new exec_id once; a known exec_id attaches from zero.
 func (a *fakeAgent) startExec(_ *fakeCP, req *ownsandv1.ExecRequest) *fakeExec {
 	a.mu.Lock()
@@ -1404,6 +1501,15 @@ func (a *fakeAgent) serveExec(ctx context.Context, cp *fakeCP, e *fakeExec, outO
 		for _, ev := range pending {
 			if err := send(ev); err != nil {
 				return err
+			}
+			if out := ev.GetStdout(); out != nil {
+				a.stdoutFrames.Add(1)
+				a.mu.Lock()
+				if a.stdoutEnds == nil {
+					a.stdoutEnds = map[int64]bool{}
+				}
+				a.stdoutEnds[out.GetOffset()-a.execOutputOffsetBias+int64(len(out.GetData()))] = true
+				a.mu.Unlock()
 			}
 		}
 		if len(pending) > 0 {
@@ -1685,6 +1791,9 @@ func (s *fakeAgentSession) serve(f *ownsandv1.DataFrame) {
 		}
 	case ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_ATTACH_REQUEST:
 		req := f.GetExecAttachRequest()
+		cp.mu.Lock()
+		cp.p2pAttaches = append(cp.p2pAttaches, proto.Clone(req).(*ownsandv1.AttachExecRequest))
+		cp.mu.Unlock()
 		e := cp.agent.lookup(req.GetExecId())
 		if e == nil {
 			errFrame(connect.NewError(connect.CodeNotFound, errors.New("exec not found")))

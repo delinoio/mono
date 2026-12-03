@@ -4,8 +4,10 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestExecJSONStdoutWriteErrorExitsWithError(t *testing.T) {
@@ -77,4 +79,64 @@ func TestExecTextDataPathFailureStillExits255(t *testing.T) {
 	if res.code != 3 {
 		t.Fatalf("exit3: %+v", res)
 	}
+}
+
+// cancelThenFailWriter cancels the caller context and then fails the write, so
+// that the cancellation is visible when the SDK returns the write error.
+type cancelThenFailWriter struct {
+	cancel context.CancelFunc
+	err    error
+}
+
+func (w *cancelThenFailWriter) Write([]byte) (int, error) {
+	w.cancel()
+	return 0, w.err
+}
+
+// TestExecWriteErrorBeforeConcurrentCancelExitsWithError checks that a failed
+// local write is reported with exit 1 even when the caller cancels at the same
+// time, and that a cancellation without a write failure still exits 130.
+func TestExecWriteErrorBeforeConcurrentCancelExitsWithError(t *testing.T) {
+	t.Parallel()
+	for _, jsonMode := range []bool{false, true} {
+		name := "text"
+		if jsonMode {
+			name = "json"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRunner(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			args := []string{"--no-color"}
+			if jsonMode {
+				args = append(args, "--format", "json")
+			}
+			args = append(args, "sandbox", "exec", r.f.sb, "--", "echo", "hello")
+			var stderr bytes.Buffer
+			code := Run(ctx, Env{
+				Args:   args,
+				Stdin:  strings.NewReader(""),
+				Stdout: &cancelThenFailWriter{cancel: cancel, err: errDiskFull},
+				Stderr: &stderr,
+				LookupEnv: func(k string) (string, bool) {
+					v, ok := r.env[k]
+					return v, ok
+				},
+			})
+			if want := "error: " + errDiskFull.Error() + "\n"; code != ExitError || stderr.String() != want {
+				t.Fatalf("exit %d, stderr %q; want exit %d, stderr %q", code, stderr.String(), ExitError, want)
+			}
+		})
+	}
+
+	t.Run("pure cancellation", func(t *testing.T) {
+		t.Parallel()
+		r := newRunner(t)
+		stdout := newExecSignalWriter("a", nil)
+		res := runExecInterrupted(t, r, stdout, "--no-color", "sandbox", "exec", r.f.sb, "--", "stall-partial")
+		if res.code != ExitInterrupted || res.stderr != execInterruptDiagnostic {
+			t.Fatalf("exit %d, stderr %q; want exit %d, stderr %q", res.code, res.stderr, ExitInterrupted, execInterruptDiagnostic)
+		}
+	})
 }

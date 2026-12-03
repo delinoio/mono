@@ -195,11 +195,22 @@ func WriteFileDigest(req *ownsandv1.WriteFileRequest) []byte {
 // the grant digest with the digest it recorded for the operation.
 func DigestOfFirstRequest(frame *ownsandv1.DataFrame) ([]byte, error) {
 	switch p := frame.GetPayload().(type) {
+	// A typed nil oneof wrapper still matches its case; reading its field
+	// would panic, so each case treats a nil wrapper as carrying no digest.
 	case *ownsandv1.DataFrame_ExecRequest:
+		if p == nil {
+			return nil, ErrNoDigest
+		}
 		return ExecDigest(p.ExecRequest), nil
 	case *ownsandv1.DataFrame_FileReadRequest:
+		if p == nil {
+			return nil, ErrNoDigest
+		}
 		return ReadFileDigest(p.FileReadRequest), nil
 	case *ownsandv1.DataFrame_FileWriteChunk:
+		if p == nil {
+			return nil, ErrNoDigest
+		}
 		if p.FileWriteChunk.GetPath() == "" && len(p.FileWriteChunk.GetBindingSalt()) == 0 {
 			return nil, ErrNoDigest
 		}

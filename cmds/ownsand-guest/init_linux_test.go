@@ -8,10 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestWaitInitHelperReleasesPidfd(t *testing.T) {
@@ -189,5 +192,90 @@ func runInitSupervisorFixture(t *testing.T, dir string) {
 		if err := cmd.Run(); err != nil {
 			t.Fatalf("start %d after the move: %v", i, err)
 		}
+	}
+}
+
+// TestSuperviseHelperReapsOrphansWhileStartFails checks that the restart loop
+// reaps an adopted orphan during the retry delay while every start fails, and
+// that it still reaps a helper that exits and restarts.
+func TestSuperviseHelperReapsOrphansWhileStartFails(t *testing.T) {
+	const subprocess = "OWNSAND_GUEST_TEST_INIT_REAP"
+	if os.Getenv(subprocess) != "1" {
+		// Wait4(-1) must run outside the main test process so it cannot
+		// reap children started by other tests.
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestSuperviseHelperReapsOrphansWhileStartFails$", "-test.v")
+		cmd.Env = append(os.Environ(), subprocess+"=1")
+		out, err := cmd.CombinedOutput()
+		t.Logf("reap subprocess output:\n%s", out)
+		if err != nil {
+			t.Fatalf("reap subprocess: %v", err)
+		}
+		return
+	}
+
+	// Adopt orphans like PID 1 does.
+	if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
+		t.Skipf("PR_SET_CHILD_SUBREAPER is unavailable: %v", err)
+	}
+
+	// spawnOrphan starts a grandchild that outlives its parent, so this
+	// process adopts it, and returns the grandchild's pid.
+	spawnOrphan := func() int {
+		t.Helper()
+		cmd := exec.Command("/bin/sh", "-c", "sleep 0.3 >/dev/null 2>&1 & echo $!")
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("spawn orphan: %v", err)
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+		if err != nil {
+			t.Fatalf("parse orphan pid %q: %v", out, err)
+		}
+		return pid
+	}
+	exists := func(pid int) bool {
+		_, err := os.Stat("/proc/" + strconv.Itoa(pid))
+		return err == nil
+	}
+
+	orphan := spawnOrphan()
+	if !exists(orphan) {
+		t.Fatalf("orphan %d is not running", orphan)
+	}
+	starts := 0
+	superviseHelper(func() (*os.Process, error) {
+		starts++
+		return nil, errors.New("start failed")
+	}, 800*time.Millisecond, func() bool { return starts < 2 })
+	if starts != 2 {
+		t.Fatalf("start called %d times, want 2", starts)
+	}
+	// Wait4 must not find an unreaped child (a zombie would still be one).
+	if exists(orphan) {
+		t.Fatalf("orphan %d was not reaped while the helper start kept failing", orphan)
+	}
+
+	// A helper that exits is still reaped and the loop restarts it, and an
+	// orphan that exits during the restart delay is reaped as well.
+	orphan = spawnOrphan()
+	helperStarts := 0
+	superviseHelper(func() (*os.Process, error) {
+		helperStarts++
+		cmd := exec.Command("/bin/true")
+		if err := cmd.Start(); err != nil {
+			return nil, err
+		}
+		return cmd.Process, nil
+	}, 800*time.Millisecond, func() bool { return helperStarts < 2 })
+	if helperStarts != 2 {
+		t.Fatalf("helper started %d times, want 2", helperStarts)
+	}
+	if exists(orphan) {
+		t.Fatalf("orphan %d was not reaped during the restart delay", orphan)
+	}
+	if _, err := syscall.Wait4(-1, nil, syscall.WNOHANG, nil); !errors.Is(err, syscall.ECHILD) {
+		t.Fatalf("wait after the loop got %v, want ECHILD", err)
 	}
 }

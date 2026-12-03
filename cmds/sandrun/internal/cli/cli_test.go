@@ -1348,6 +1348,35 @@ func TestOrgUseWritesPrivateSettingsWithoutLeftovers(t *testing.T) {
 	}
 }
 
+// An empty organization ID is a usage error in both credential modes. It must
+// not reach the lookup or rewrite config.json; a nonempty ID still saves.
+func TestOrgUseRejectsEmptyID(t *testing.T) {
+	for _, mode := range []string{"logto", "api-key"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newFixture(t)
+			if mode == "api-key" {
+				f.env[EnvAPIKey] = f.srv.APIKey
+			}
+			path := filepath.Join(f.cfg, configFile)
+			seed := []byte("{\"organization_id\":\"seeded-org\"}\n")
+			if err := os.WriteFile(path, seed, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r := f.run("", "org", "use", "")
+			if r.code != ExitUsage || r.stdout != "" || !strings.Contains(r.stderr, "organization-id") {
+				t.Fatalf("org use \"\" = %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
+			}
+			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, seed) {
+				t.Fatalf("config.json = %q, %v; want unchanged %q", got, err, seed)
+			}
+			f.ok("", "org", "use", f.org)
+			if got, err := os.ReadFile(path); err != nil || !strings.Contains(string(got), f.org) {
+				t.Fatalf("config.json after nonempty use = %q, %v", got, err)
+			}
+		})
+	}
+}
+
 func TestOrgUseAndSettings(t *testing.T) {
 	f := newFixture(t)
 	other := f.srv.AddOrganization("other").GetOrganizationId()
@@ -1385,6 +1414,70 @@ func TestOrgUseAndSettings(t *testing.T) {
 	r = f.ok("", "--org", f.org, "--output", "json", "member", "list")
 	if !strings.Contains(r.stdout, f.org) {
 		t.Fatalf("--org not used: %s", r.stdout)
+	}
+}
+
+type organizationGetFixture struct {
+	sandrunv1connect.UnimplementedOrganizationServiceHandler
+	organization *sandrunv1.Organization
+}
+
+func (f organizationGetFixture) GetOrganization(context.Context, *connect.Request[sandrunv1.GetOrganizationRequest]) (*connect.Response[sandrunv1.GetOrganizationResponse], error) {
+	return connect.NewResponse(&sandrunv1.GetOrganizationResponse{Organization: f.organization}), nil
+}
+
+func TestOrgSettingsGetOmittedFields(t *testing.T) {
+	limit := int32(3)
+	for _, tc := range []struct {
+		name       string
+		org        *sandrunv1.Organization
+		wantCode   int
+		wantText   string
+		wantJSON   string
+		wantStderr bool
+	}{
+		{name: "settings omitted", org: &sandrunv1.Organization{OrganizationId: "o"}, wantText: "max_dev_sessions_per_user: none\n", wantJSON: "{}"},
+		{name: "organization omitted", wantCode: ExitError, wantStderr: true},
+		{
+			name:     "limit present",
+			org:      &sandrunv1.Organization{OrganizationId: "o", Settings: &sandrunv1.OrganizationSettings{MaxDevSessionsPerUser: &limit}},
+			wantText: "max_dev_sessions_per_user: 3\n",
+			wantJSON: `{"max_dev_sessions_per_user":3}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			_, handler := sandrunv1connect.NewOrganizationServiceHandler(organizationGetFixture{organization: tc.org})
+			srv := httptest.NewServer(handler)
+			t.Cleanup(srv.Close)
+			f.env[EnvOrganization] = f.org
+			f.env[EnvAPIURL] = srv.URL
+			f.httpClient = srv.Client()
+			for _, format := range []string{"text", "json"} {
+				args := []string{"org-settings", "get"}
+				want := tc.wantText
+				if format == "json" {
+					args = append([]string{"--output", "json"}, args...)
+					want = tc.wantJSON
+					if want != "" {
+						want += "\n"
+					}
+				}
+				r := f.run("", args...)
+				if r.code != tc.wantCode {
+					t.Fatalf("%s: exit = %d, want %d: %s%s", format, r.code, tc.wantCode, r.stdout, r.stderr)
+				}
+				if tc.wantCode != 0 {
+					want = ""
+				}
+				if r.stdout != want {
+					t.Errorf("%s: stdout = %q, want %q", format, r.stdout, want)
+				}
+				if tc.wantStderr && r.stderr == "" {
+					t.Errorf("%s: want an error on stderr", format)
+				}
+			}
+		})
 	}
 }
 
@@ -1742,12 +1835,23 @@ func TestSessionCommands(t *testing.T) {
 	// Sync and download.
 	if _, err := exec.LookPath("git"); err == nil {
 		repo := f.wd
-		cmd := exec.Command("git", "-C", repo, "init", "-q")
+		// Isolate the fixture repository from host Git configuration: a global
+		// core.excludesFile, XDG ignore file or template info/exclude naming
+		// hello.txt would otherwise drop the only file from the sync listing
+		// (git ls-files --exclude-standard). t.Setenv makes the SDK subprocesses
+		// inherit the isolation.
+		t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+		t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+		cmd := exec.Command("git", "-C", repo, "init", "-q", "--template=")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git init: %s", out)
 		}
 		if err := os.WriteFile(filepath.Join(repo, "hello.txt"), []byte("hello"), 0o644); err != nil {
 			t.Fatal(err)
+		}
+		// Force-add so the file is listed even if an ignore rule still names it.
+		if out, err := exec.Command("git", "-C", repo, "add", "-f", "hello.txt").CombinedOutput(); err != nil {
+			t.Fatalf("git add -f: %s", out)
 		}
 		r = f.ok("", "session", "sync", id)
 		if !strings.Contains(r.stdout, "Uploaded 1") {

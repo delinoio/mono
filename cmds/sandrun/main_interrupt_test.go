@@ -216,7 +216,15 @@ func testExecAttachCommand(t *testing.T, output string) {
 	session := res.Msg.GetDevSession().GetDevSessionId()
 
 	sandRunPath := filepath.Join(t.TempDir(), "sandrun")
-	if err := os.Symlink(os.Args[0], sandRunPath); err != nil {
+	// A relative os.Args[0] would become a link target resolved against the
+	// link's own directory and dangle, so link the absolute executable path.
+	executablePath, err := os.Executable()
+	if err != nil {
+		if executablePath, err = filepath.Abs(os.Args[0]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(executablePath, sandRunPath); err != nil {
 		t.Fatal(err)
 	}
 	fallbackURL, fallbackOrg := srv.URL, org

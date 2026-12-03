@@ -336,7 +336,18 @@ func (s *p2pSession) close() {
 	s.end(&errSessionClosedByCaller{})
 }
 
+// errP2PTextMessage is the fixed diagnostic for a text data channel message.
+// It carries no payload contents.
+var errP2PTextMessage = errors.New("received a text data channel message; the byte stream carries binary messages only")
+
 func (s *p2pSession) onMessage(msg webrtc.DataChannelMessage) {
+	// The frame byte stream uses binary messages only. A text message,
+	// including an empty one, is a peer failure and never reaches the
+	// decoder.
+	if msg.IsString {
+		s.end(&errP2PFailed{cause: errP2PTextMessage})
+		return
+	}
 	s.mu.Lock()
 	frames, err := s.dec.Push(msg.Data)
 	s.mu.Unlock()
