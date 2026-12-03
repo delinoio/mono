@@ -176,6 +176,10 @@ func TestLateAuthorizeRelaySuccessIsDiscarded(t *testing.T) {
 			c.timing.recoveryWindow = time.Second
 			c.p2p.settingEngine = loopbackSettingEngine
 			s := cp.handle(t, c)
+			// Release the gate on every exit path so a t.Fatal before the in-line
+			// release cannot leave the Exec goroutine parked in the log handler.
+			release := sync.OnceFunc(func() { close(gate.release) })
+			defer release()
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			done := make(chan error, 1)
@@ -193,7 +197,7 @@ func TestLateAuthorizeRelaySuccessIsDiscarded(t *testing.T) {
 			} else {
 				time.Sleep(c.timing.recoveryWindow + 20*time.Millisecond)
 			}
-			close(gate.release)
+			release()
 			select {
 			case execErr := <-done:
 				if tc.cancelCaller {
@@ -243,6 +247,10 @@ func TestLateAuthorizeRelaySuccessPreservesPreviousGrant(t *testing.T) {
 	priorErr := errors.New("previous retryable failure")
 	rec := newRecovery(c.timing.recoveryWindow)
 	rec.fail(priorErr)
+	// Release the gate on every exit path so a t.Fatal before the in-line
+	// release cannot leave the authorize goroutine parked in the log handler.
+	release := sync.OnceFunc(func() { close(gate.release) })
+	defer release()
 	done := make(chan error, 1)
 	go func() { done <- grant.authorize(context.Background(), rec) }()
 	select {
@@ -260,7 +268,7 @@ func TestLateAuthorizeRelaySuccessPreservesPreviousGrant(t *testing.T) {
 		t.Fatal("attempt timer canceled before the recovery window reached zero")
 	default:
 	}
-	close(gate.release)
+	release()
 	if err := <-done; err != priorErr {
 		t.Fatalf("authorize error = %v, want prior failure %v", err, priorErr)
 	}
@@ -287,6 +295,10 @@ func TestTimelyAuthorizeRelaySuccessStillStartsExec(t *testing.T) {
 	c.timing.recoveryWindow = 5 * time.Second
 	c.logger = slog.New(gate)
 	s := cp.handle(t, c)
+	// Release the gate on every exit path so a t.Fatal before the in-line
+	// release cannot leave the Exec goroutine parked in the log handler.
+	release := sync.OnceFunc(func() { close(gate.release) })
+	defer release()
 	done := make(chan error, 1)
 	go func() {
 		_, err := s.Exec(context.Background(), ExecParams{Command: []string{"run"}})
@@ -297,7 +309,7 @@ func TestTimelyAuthorizeRelaySuccessStillStartsExec(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("AuthorizeRelay success was not logged")
 	}
-	close(gate.release)
+	release()
 	if err := <-done; err != nil {
 		t.Fatalf("timely Exec failed: %v", err)
 	}
