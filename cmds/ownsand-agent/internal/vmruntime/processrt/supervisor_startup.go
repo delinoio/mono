@@ -4,7 +4,11 @@ package processrt
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -13,6 +17,12 @@ import (
 // reply (the helper PID or a startup error). The supervisor only has to start
 // the helper, so a reply that takes longer means it is stuck.
 const supervisorStartTimeout = 10 * time.Second
+
+// supervisorSignalTimeout bounds one signal exchange with the guest
+// supervisor after startup. The supervisor only has to deliver a signal to the
+// helper's group and report the result, so a missing reply means it is stuck.
+// It is a variable only so that the macOS launcher test can shorten it.
+var supervisorSignalTimeout = 5 * time.Second
 
 // supervisorReply is the supervisor's JSON message to the agent. The macOS
 // launcher is its only producer; it is declared here so that the startup
@@ -65,4 +75,67 @@ func reapUnresponsiveSupervisor(closeControl, kill func(), exited <-chan struct{
 		kill()
 		<-exited
 	}
+}
+
+// supervisorChannel carries signals to the guest supervisor and pairs each
+// with the reply that the supervisor writes for it. The channel is a plain
+// byte stream, so a reply that arrives after its exchange gave up would be
+// read as the answer to the next signal. A failed exchange therefore marks the
+// channel broken for good: later signals fail fast instead of risking a stale
+// reply.
+type supervisorChannel struct {
+	// mu keeps each signal paired with its reply when lifecycle calls overlap.
+	mu      sync.Mutex
+	control io.Writer
+	decoder *json.Decoder
+	timeout time.Duration
+	// abandon runs once, when an exchange times out. It must tear down the
+	// supervisor, so that the helper does not outlive a channel that can no
+	// longer signal it and the runtime sees the helper exit.
+	abandon func()
+	broken  bool
+}
+
+func newSupervisorChannel(control io.Writer, replies io.Reader, timeout time.Duration, abandon func()) *supervisorChannel {
+	return &supervisorChannel{control: control, decoder: json.NewDecoder(replies), timeout: timeout, abandon: abandon}
+}
+
+// signal writes sig to the supervisor and waits for its reply, for at most
+// the channel timeout. A timeout returns an error that wraps
+// context.DeadlineExceeded, marks the channel broken and abandons the
+// supervisor. Any other transport failure also breaks the channel and reports
+// errHelperExited, as the helper's supervisor is gone. A reply that carries an
+// error leaves the channel usable.
+func (c *supervisorChannel) signal(sig syscall.Signal) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.broken {
+		return errHelperExited
+	}
+	reply, err := awaitSupervisorReply(context.Background(), c.timeout, func() (supervisorReply, error) {
+		// The write belongs to the bounded exchange: a stuck supervisor could
+		// leave it blocked on a full pipe. An abandoned exchange keeps using
+		// decoder, which is safe because the channel is never used again.
+		if _, err := c.control.Write([]byte{byte(sig)}); err != nil {
+			return supervisorReply{}, err
+		}
+		var reply supervisorReply
+		err := c.decoder.Decode(&reply)
+		return reply, err
+	})
+	if err != nil {
+		c.broken = true
+		if errors.Is(err, context.DeadlineExceeded) {
+			c.abandon()
+			return fmt.Errorf("processrt: signal %d to the guest supervisor: %w", sig, err)
+		}
+		return errHelperExited
+	}
+	if reply.Error != "" {
+		return errors.New(reply.Error)
+	}
+	if reply.Errno != 0 {
+		return reply.Errno
+	}
+	return nil
 }
