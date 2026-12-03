@@ -135,6 +135,20 @@ func TestRelayTerminalFollowsQueuedFrames(t *testing.T) {
 				// yet to return its outcome when revocation arrives.
 				f.r.revoke(g.id)
 			}
+			// The action alone must tear the stream down. Check before the late
+			// frame below, which would otherwise end a stream that revocation
+			// left registered and hide the missing teardown.
+			f.r.mu.Lock()
+			ended, ctxErr := st.ended, st.ctx.Err()
+			registered, grantStreams := f.c.streams[st.id] != nil, len(g.streams)
+			f.r.mu.Unlock()
+			if !ended || !errors.Is(ctxErr, context.Canceled) || registered || grantStreams != 0 {
+				t.Fatalf("after %s: ended=%t ctx=%v registered=%t grantStreams=%d, want ended, canceled, unregistered, none",
+					action, ended, ctxErr, registered, grantStreams)
+			}
+			if n := len(f.c.out); n != 3 {
+				t.Fatalf("after %s the queue holds %d frames, want 3", action, n)
+			}
 			f.r.onFrame(f.c, invalid) // A late invalid frame must not elicit a second terminal.
 			if err := (relaySink{f.r, st}).Send(st.ctx, relayStdout(st.id, "late")); !errors.Is(err, context.Canceled) {
 				t.Fatalf("send after termination returned %v, want context.Canceled", err)
