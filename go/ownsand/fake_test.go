@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -262,8 +263,10 @@ type fakeCP struct {
 	gateHits chan string
 	// gateCanceled counts held requests whose context ended before the gate
 	// opened (the SDK gave up on them).
-	gateCanceled  int
-	p2pRequests   int
+	gateCanceled int
+	p2pRequests  int
+	// p2pAttaches records every peer-to-peer AttachExec request in order.
+	p2pAttaches   []*ownsandv1.AttachExecRequest
 	p2pWritePaths []string
 	p2pScript     func(n int) p2pAction
 	answerers     []*webrtc.PeerConnection
@@ -1230,10 +1233,12 @@ type fakeAgent struct {
 	run       func(cmd []string, e *fakeExec)
 	startTime *timestamppb.Timestamp
 	execChunk int
-	files     map[string][]byte
-	reads     map[string]fakeReadSnapshot
-	writes    map[string]*fakeWrite
-	readChunk int
+	// stdoutFrames counts the stdout events that serveExec has sent.
+	stdoutFrames atomic.Int64
+	files        map[string][]byte
+	reads        map[string]fakeReadSnapshot
+	writes       map[string]*fakeWrite
+	readChunk    int
 
 	// execOutputOffsetBias shifts chunk offsets on the wire without sending
 	// an explicit truncation event. Gap tests use one chunk per exec.
@@ -1404,6 +1409,9 @@ func (a *fakeAgent) serveExec(ctx context.Context, cp *fakeCP, e *fakeExec, outO
 		for _, ev := range pending {
 			if err := send(ev); err != nil {
 				return err
+			}
+			if ev.GetStdout() != nil {
+				a.stdoutFrames.Add(1)
 			}
 		}
 		if len(pending) > 0 {
@@ -1685,6 +1693,9 @@ func (s *fakeAgentSession) serve(f *ownsandv1.DataFrame) {
 		}
 	case ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_ATTACH_REQUEST:
 		req := f.GetExecAttachRequest()
+		cp.mu.Lock()
+		cp.p2pAttaches = append(cp.p2pAttaches, proto.Clone(req).(*ownsandv1.AttachExecRequest))
+		cp.mu.Unlock()
 		e := cp.agent.lookup(req.GetExecId())
 		if e == nil {
 			errFrame(connect.NewError(connect.CodeNotFound, errors.New("exec not found")))

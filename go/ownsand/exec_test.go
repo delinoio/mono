@@ -2068,6 +2068,9 @@ func TestBlockedStreamDoesNotBlockOtherStreams(t *testing.T) {
 	// stream queue holds.
 	cp.agent.execChunk = 4
 	const lines = 100
+	// The stream queue holds 64 frames and the blocked callback holds one
+	// more, so a 66th frame cannot be queued.
+	const overrunFrames = 66
 	cp.agent.run = lineRun(lines, 0)
 	want := []byte("file contents")
 	cp.agent.setFile("/f", want)
@@ -2080,8 +2083,17 @@ func TestBlockedStreamDoesNotBlockOtherStreams(t *testing.T) {
 	res, err := s.Exec(ctx, ExecParams{Command: []string{"run"}, OnEvent: func(ev ExecEvent) error {
 		if ev.Kind == ExecEventStdout {
 			once.Do(func() {
-				// Let the agent fill the exec's queue before the read.
-				time.Sleep(100 * time.Millisecond)
+				// Wait until the agent has sent more frames than the
+				// stream queue holds, so the receiver must fail this
+				// stream while the read waits.
+				deadline := time.Now().Add(10 * time.Second)
+				for cp.agent.stdoutFrames.Load() < overrunFrames && time.Now().Before(deadline) {
+					time.Sleep(time.Millisecond)
+				}
+				if got := cp.agent.stdoutFrames.Load(); got < overrunFrames {
+					readErr = fmt.Errorf("agent sent %d stdout frames, want at least %d to overrun the stream queue", got, overrunFrames)
+					return
+				}
 				rctx, rcancel := context.WithTimeout(ctx, 5*time.Second)
 				defer rcancel()
 				got, err := s.ReadFileBytes(rctx, "/f")
@@ -2105,6 +2117,30 @@ func TestBlockedStreamDoesNotBlockOtherStreams(t *testing.T) {
 	}
 	if cp.openSessionCount() != 1 {
 		t.Fatalf("%d sessions, want 1", cp.openSessionCount())
+	}
+	// The overrun failed the stream, so the exec must have continued on a
+	// new stream from offsets it had already delivered.
+	execs := cp.agent.execRequests()
+	cp.mu.Lock()
+	attaches := append([]*ownsandv1.AttachExecRequest(nil), cp.p2pAttaches...)
+	cp.mu.Unlock()
+	if len(execs) != 1 || len(attaches) == 0 {
+		t.Fatalf("recorded %d Exec and %d AttachExec requests, want 1 and at least 1 (the stream was not overrun)", len(execs), len(attaches))
+	}
+	total := int64(len(expectedLines(lines)))
+	for i, req := range attaches {
+		off := req.GetStdoutOffset()
+		if req.GetExecId() != execs[0].GetExecId() || req.GetStderrOffset() != 0 {
+			t.Fatalf("AttachExec %d: exec ID %q and stderr offset %d, want %q and 0", i+1, req.GetExecId(), req.GetStderrOffset(), execs[0].GetExecId())
+		}
+		// Offsets are whole delivered chunks; the first one is past the
+		// event that blocked the callback.
+		if off%int64(cp.agent.execChunk) != 0 || off <= 0 || off >= total || (i == 0 && off < int64(cp.agent.execChunk)) {
+			t.Fatalf("AttachExec %d: stdout offset %d, want a delivered chunk boundary in (0, %d)", i+1, off, total)
+		}
+		if i > 0 && off < attaches[i-1].GetStdoutOffset() {
+			t.Fatalf("AttachExec %d: stdout offset %d went back from %d", i+1, off, attaches[i-1].GetStdoutOffset())
+		}
 	}
 }
 
