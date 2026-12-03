@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -125,23 +126,65 @@ func TestGetGateWaitsForReleaseAndPassesOtherRequests(t *testing.T) {
 	}
 }
 
-// TestGatedImportFixtureReleasesTheGateOnCleanup checks that a test that
-// ends while a download waits at the gate does not strand the teardown: the
-// cleanup registered by the fixture releases it before the bucket and the
-// agent wait for it.
-func TestGatedImportFixtureReleasesTheGateOnCleanup(t *testing.T) {
+// runGatedSubtestWithBlockedDownload runs a subtest that exits while a
+// download waits at the gate, and returns the gate. The subtest's own t owns
+// the fixture, so its cleanups, and the teardown observations, finish before
+// this function returns.
+func runGatedSubtestWithBlockedDownload(t *testing.T, releaseEarly bool) *getGate {
+	t.Helper()
 	id, _ := uuidv7.NewString()
 	var gate *getGate
+	// The parent releases the gate of a fixture without the early release, so
+	// that a download that still waits cannot outlive the test.
+	t.Cleanup(func() {
+		if gate != nil {
+			gate.Release()
+		}
+	})
 	t.Run("body exits with a blocked download", func(t *testing.T) {
-		g, f := newGatedImportFixture(t, id, nil)
+		newFixture := newGatedImportFixture
+		if !releaseEarly {
+			newFixture = func(t *testing.T, id string, tweak func(*Options)) (*getGate, *importFixture) {
+				return newGatedImportFixtureWith(t, id, tweak, false)
+			}
+		}
+		g, f := newFixture(t, id, nil)
 		gate = g
 		f.h.sendCommand(f.stage(t, id, false))
 		waitClosed(t, gate.started, "the first download")
 		// The subtest ends here without releasing the gate.
 	})
+	return gate
+}
+
+// TestGatedImportFixtureReleasesTheGateOnCleanup checks that a test that
+// ends while a download waits at the gate does not strand the teardown: the
+// cleanup registered by the fixture releases it before the bucket and the
+// agent wait for it. The check observes the gate at the entry of both
+// teardown steps, so a later release cannot hide a wrong order.
+func TestGatedImportFixtureReleasesTheGateOnCleanup(t *testing.T) {
+	gate := runGatedSubtestWithBlockedDownload(t, true)
 	select {
 	case <-gate.release:
 	default:
 		t.Fatal("the fixture cleanup did not release the gate")
+	}
+	seen, held := gate.teardownObservations()
+	if want := []teardownStage{teardownAgent, teardownBucket}; !slices.Equal(seen, want) {
+		t.Fatalf("teardown steps seen = %v, want %v", seen, want)
+	}
+	if len(held) != 0 {
+		t.Fatalf("teardown steps that started while the gate was held = %v, want none", held)
+	}
+}
+
+// TestGatedImportFixtureWithoutEarlyReleaseStartsTeardownHeld is the negative
+// control of the ordering check: a fixture variant without the early release
+// starts both teardown steps while the gate is held.
+func TestGatedImportFixtureWithoutEarlyReleaseStartsTeardownHeld(t *testing.T) {
+	gate := runGatedSubtestWithBlockedDownload(t, false)
+	_, held := gate.teardownObservations()
+	if want := []teardownStage{teardownAgent, teardownBucket}; !slices.Equal(held, want) {
+		t.Fatalf("teardown steps that started while the gate was held = %v, want %v", held, want)
 	}
 }

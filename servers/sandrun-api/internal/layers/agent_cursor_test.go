@@ -749,6 +749,69 @@ func TestCursorRecoversPendingStartAfterLeaseHandoff(t *testing.T) {
 	}
 }
 
+// An untimestamped Started from the initial exec is only an admission
+// acknowledgement of a paused continuation. The runner must stay pending under
+// the reserved exec ID until a timestamped start confirms it.
+func TestCursorUntimestampedInitialStartStaysPending(t *testing.T) {
+	t.Parallel()
+	w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	var attaches atomic.Int32
+	release := make(chan struct{})
+	exit := make(chan struct{})
+	starts := make(chan cursorWorkerStart, 8)
+	w.fake.SetExec(func(ctx context.Context, sandboxID string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
+		code := int64(0)
+		if !strings.Contains(p.Command[len(p.Command)-1], agent.LogFile) {
+			return &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
+		}
+		starts <- cursorWorkerStart{sandboxID, p.ExecID}
+		return nil, p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: p.ExecID})
+	}, func(ctx context.Context, _, execID string, p ownsand.AttachParams) (*ownsand.ExecResult, error) {
+		attaches.Add(1)
+		select {
+		case <-release:
+			now := time.Now()
+			if err := p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: execID, StartTime: &now}); err != nil {
+				return nil, err
+			}
+			select {
+			case <-exit:
+				return &ownsand.ExecResult{ExecID: execID, Kind: ownsand.ExecResultExited, ExitCode: new(int64)}, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		default:
+			return nil, p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: execID})
+		}
+	})
+	w.cursor.AddRequest("untimestamped", true)
+	req := w.requestBySource(t, "untimestamped")
+	start := takeCursorStart(t, starts)
+	eventually(t, "attachments that see no guest start time", func() bool { return attaches.Load() >= 2 })
+	runner := w.runner(t, w.request(t, req.GetRequestId()).GetRunnerId())
+	if runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK {
+		t.Fatalf("runner state = %v, want it to stay pending without a guest start time", runner.GetState())
+	}
+	if pending, saved := w.cursorExecIDs(t, runner.GetRunnerId()); pending != start.execID || saved != "" {
+		t.Fatalf("pending and saved exec IDs = %q and %q, want %q pending only", pending, saved, start.execID)
+	}
+	close(release)
+	w.waitRunner(t, runner.GetRunnerId(), sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)
+	if pending, saved := w.cursorExecIDs(t, runner.GetRunnerId()); pending != "" || saved != start.execID {
+		t.Fatalf("pending and saved exec IDs = %q and %q, want %q saved only", pending, saved, start.execID)
+	}
+	close(exit)
+	ended := w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_ENDED)
+	if ended.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED {
+		t.Fatalf("request outcome = %v", ended)
+	}
+	select {
+	case duplicate := <-starts:
+		t.Fatalf("second worker start = %v", duplicate)
+	default:
+	}
+}
+
 func TestCursorProgramSpawnFailure(t *testing.T) {
 	t.Parallel()
 	for _, scenario := range []struct {
@@ -1106,7 +1169,8 @@ func TestCursorCredentialCleanupFailure(t *testing.T) {
 					return result, nil
 				}
 				if tc.started {
-					return nil, p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: p.ExecID})
+					now := time.Now()
+					return nil, p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: p.ExecID, StartTime: &now})
 				}
 				result.ExitCode = &cleanupCode
 				return result, nil
