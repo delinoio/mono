@@ -515,6 +515,14 @@ func (e *Engine) stepStart(ctx context.Context, client ownsandclient.Client, r *
 		// Another driver or a state change owns the start. Read it again.
 		return e.timing.SandboxPoll
 	}
+	if errors.Is(err, ErrStartDeferred) {
+		// The runner may already hold a job. Keep its sandbox and state: a
+		// delayed webhook settles the runner, and the next pass reads it again.
+		if ctx.Err() == nil {
+			e.svc.Logger.InfoContext(ctx, "runner_start_deferred", slog.String("runner_id", r.ID), slog.Any("error", err))
+		}
+		return e.timing.SandboxPoll
+	}
 	if err != nil {
 		if ctx.Err() == nil {
 			e.svc.Logger.WarnContext(ctx, "runner_start_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
