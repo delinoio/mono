@@ -15,6 +15,47 @@ import (
 
 const testAcceptanceWindow = 30 * time.Second
 
+// takeSendResult reads the confirmation without blocking. sendMeasured
+// publishes the result synchronously, so an empty channel after the send means
+// the producer never confirmed it, and a blocking read would hang until the
+// package watchdog (or deadlock a synctest bubble) instead of naming the cause.
+func takeSendResult(done <-chan writeResult) (writeResult, bool) {
+	select {
+	case r := <-done:
+		return r, true
+	default:
+		return writeResult{}, false
+	}
+}
+
+// mustTakeSendResult fails the test with a targeted message when the
+// confirmation is missing right after the synchronous send.
+func mustTakeSendResult(t *testing.T, done <-chan writeResult) writeResult {
+	t.Helper()
+	r, ok := takeSendResult(done)
+	if !ok {
+		t.Fatal("send returned without publishing a write confirmation")
+	}
+	return r
+}
+
+func TestTakeSendResult(t *testing.T) {
+	t.Parallel()
+	done := make(chan writeResult, 1)
+	if _, ok := takeSendResult(done); ok {
+		t.Fatal("missing confirmation reported as present")
+	}
+	want := writeResult{completedAt: time.Unix(1, 0)}
+	done <- want
+	got, ok := takeSendResult(done)
+	if !ok || !got.completedAt.Equal(want.completedAt) {
+		t.Fatalf("present confirmation = %v, %v; want %v, true", got, ok, want)
+	}
+	if _, ok := takeSendResult(done); ok {
+		t.Fatal("confirmation was not consumed")
+	}
+}
+
 func writeAcceptanceRequest(t *testing.T, s *Stream, send func(*ownsandv1.DataFrame) error) <-chan writeResult {
 	t.Helper()
 	f := datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.ExecRequest{})
@@ -42,7 +83,7 @@ func TestAcceptanceDeadlineStartsAtSendCompletion(t *testing.T) {
 		t.Fatal("acceptance expired before the deadline")
 	}
 	clock.advance(time.Nanosecond)
-	if err := (<-written).requestError(time.Time{}); err != nil {
+	if err := mustTakeSendResult(t, written).requestError(time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	if !s.AcceptanceExpired() {

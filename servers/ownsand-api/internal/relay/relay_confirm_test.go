@@ -248,7 +248,7 @@ func TestSendConfirmedUsesTransportCompletionForTheDeadline(t *testing.T) {
 				if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 					t.Fatalf("context error = %v, want expiry before reading the confirmation", ctx.Err())
 				}
-				result := <-w.done
+				result := mustTakeSendResult(t, w.done)
 				if want := deadline.Add(tt.offset); !result.completedAt.Equal(want) {
 					t.Fatalf("transport completion = %v, want %v", result.completedAt, want)
 				}
