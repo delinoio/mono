@@ -2147,6 +2147,14 @@ const templateSource = {
 test.each([
   { guestOs: GuestOs.LINUX, valid: "/work", next: "/next", invalid: "work" },
   { guestOs: GuestOs.MACOS, valid: "/work", next: "/next", invalid: "work" },
+  // A macOS parent component over the 255 byte file name limit fails
+  // `mkdir -p` after dispatch.
+  {
+    guestOs: GuestOs.MACOS,
+    valid: `/${"a".repeat(255)}/work`,
+    next: "/next",
+    invalid: `/${"a".repeat(256)}/work`,
+  },
   // The final segment leaves no room for the sync file names.
   {
     guestOs: GuestOs.LINUX,

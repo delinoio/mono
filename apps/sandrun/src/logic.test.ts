@@ -29,6 +29,7 @@ import { formatDuration, formatSpan, queueWaitMs } from "./format.ts";
 import {
   emptyProfileForm,
   formFromProfile,
+  MAX_MACOS_WORKSPACE_PARENT_SEGMENT_BYTES,
   MAX_WORKSPACE_FINAL_SEGMENT_BYTES,
   parseProfileDurationDraft,
   parseProfileResourceDraft,
@@ -760,6 +761,69 @@ describe("runner profile form", () => {
       );
     },
   );
+
+  test.each([
+    ["a 255 byte ASCII parent", "/" + "a".repeat(255) + "/work", true],
+    ["a 256 byte ASCII parent", "/" + "a".repeat(256) + "/work", false],
+    ["a 254 byte multi-byte parent", "/" + "é".repeat(127) + "/work", true],
+    ["a 256 byte multi-byte parent", "/" + "é".repeat(128) + "/work", false],
+    [
+      "a long parent below a valid parent",
+      "/home/" + "a".repeat(256) + "/work/project",
+      false,
+    ],
+    [
+      "a 191 byte final component below a 255 byte parent",
+      "/" +
+        "a".repeat(255) +
+        "/" +
+        "a".repeat(MAX_WORKSPACE_FINAL_SEGMENT_BYTES),
+      true,
+    ],
+  ] as const)(
+    "limits each macOS workspace path parent component to 255 UTF-8 bytes: %s",
+    (_name, workspacePath, valid) => {
+      const form = {
+        ...emptyProfileForm(),
+        name: "dev-session",
+        workloadKind: WorkloadKind.DEV_SESSION,
+        guestOs: GuestOs.MACOS,
+        workspacePath,
+      };
+      const errors = withoutGuestOsError(form);
+      if (valid) {
+        expect(errors).toEqual({});
+        return;
+      }
+      expect(errors.workspacePath).toContain(
+        `${MAX_MACOS_WORKSPACE_PARENT_SEGMENT_BYTES} UTF-8 bytes`,
+      );
+    },
+  );
+
+  test("keeps the macOS final component and the long parents of other guest OSes", () => {
+    const form = {
+      ...emptyProfileForm(),
+      name: "dev-session",
+      workloadKind: WorkloadKind.DEV_SESSION,
+      guestOs: GuestOs.MACOS,
+      workspacePath:
+        "/" +
+        "a".repeat(255) +
+        "/" +
+        "a".repeat(MAX_WORKSPACE_FINAL_SEGMENT_BYTES + 1),
+    };
+    expect(withoutGuestOsError(form).workspacePath).toContain(
+      `${MAX_WORKSPACE_FINAL_SEGMENT_BYTES} UTF-8 bytes`,
+    );
+    expect(
+      withoutGuestOsError({
+        ...form,
+        guestOs: GuestOs.WINDOWS,
+        workspacePath: "C:\\" + "a".repeat(300) + "\\work",
+      }),
+    ).toEqual({});
+  });
 
   test("keeps long parent components of a workspace path", () => {
     const form = {
