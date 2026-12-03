@@ -9,6 +9,7 @@ import {
 } from "@delino/accounts-protos/v1/billing_account_pb";
 import {
   ACCOUNT_ID,
+  addBillingAccounts,
   addInvitations,
   createFakeApi,
   INVITATION_TOKEN,
@@ -197,6 +198,92 @@ describe("fake invitation expiry", () => {
     expect((await client.listInvitations(accountRequest)).invitations).toEqual(
       [],
     );
+  });
+});
+
+describe("fake CreateInvitation duplicates", () => {
+  const setup = (nowMs: { value: number }) => {
+    const api = createFakeApi({ invitationNowMs: () => nowMs.value });
+    const client = createClient(BillingAccountService, api.transport);
+    return { api, client, account: api.accounts.get(ACCOUNT_ID)! };
+  };
+  const send = (
+    client: ReturnType<typeof setup>["client"],
+    email: string,
+    billingAccountId = ACCOUNT_ID,
+  ) =>
+    client.createInvitation({
+      billingAccountId,
+      email,
+      role: BillingAccountRole.VIEWER,
+    });
+
+  test("rejects an ASCII case-equivalent pending address without a new row", async () => {
+    const { client, account } = setup({
+      value: Date.parse("2026-11-01T00:00:00Z"),
+    });
+    const first = await send(client, "one@example.test");
+    const rowsBefore = account.invitations.length;
+    for (const email of ["ONE@example.test", "one@example.test"]) {
+      const error = await rejection(send(client, email));
+      expect(error.code).toBe(Code.AlreadyExists);
+    }
+    expect(account.invitations).toHaveLength(rowsBefore);
+    const { invitations } = await client.listInvitations(accountRequest);
+    expect(
+      invitations.filter(
+        ({ email }) => email.toLowerCase() === "one@example.test",
+      ),
+    ).toHaveLength(1);
+    expect(
+      invitations.find(({ email }) => email === "one@example.test")
+        ?.invitationId,
+    ).toBe(first.invitation?.invitationId);
+  });
+
+  test("does not fold non-ASCII case differences", async () => {
+    const { client } = setup({ value: Date.parse("2026-11-01T00:00:00Z") });
+    await send(client, "é@example.test");
+    await send(client, "É@example.test");
+    const { invitations } = await client.listInvitations(accountRequest);
+    expect(invitations.map(({ email }) => email)).toEqual(
+      expect.arrayContaining(["é@example.test", "É@example.test"]),
+    );
+  });
+
+  test("accepts the address again after expiry", async () => {
+    const clock = { value: Date.parse("2026-11-01T00:00:00Z") };
+    const { client } = setup(clock);
+    await send(client, "one@example.test");
+    clock.value += 7 * 24 * 60 * 60 * 1000;
+    const again = await send(client, "ONE@example.test");
+    expect(again.invitation?.email).toBe("ONE@example.test");
+  });
+
+  test("accepts the address again after revocation", async () => {
+    const { client } = setup({ value: Date.parse("2026-11-01T00:00:00Z") });
+    const first = await send(client, "one@example.test");
+    await client.revokeInvitation({
+      ...accountRequest,
+      invitationId: first.invitation!.invitationId,
+    });
+    const again = await send(client, "one@example.test");
+    expect(again.invitation?.invitationId).not.toBe(
+      first.invitation?.invitationId,
+    );
+  });
+
+  test("accepts the address in another account", async () => {
+    const { api, client } = setup({
+      value: Date.parse("2026-11-01T00:00:00Z"),
+    });
+    await send(client, "one@example.test");
+    addBillingAccounts(api, 1);
+    const [otherId] = [...api.accounts.keys()].filter(
+      (id) => id !== ACCOUNT_ID,
+    );
+    const other = await send(client, "one@example.test", otherId);
+    expect(other.invitation?.billingAccountId).toBe(otherId);
   });
 });
 

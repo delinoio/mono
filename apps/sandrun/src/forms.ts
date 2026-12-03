@@ -219,6 +219,39 @@ export function parseProfileResourceDraft(draft: string): number | null {
   return Number(draft);
 }
 
+const DURATION_DRAFT = /^(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/;
+const MAX_DURATION_DRAFT_EXPONENT = 1000;
+
+/**
+ * Converts a native number field draft of a profile duration, in minutes or
+ * hours (`unitMs` milliseconds). The draft is checked as an exact decimal, so
+ * that Number cannot round a genuine fraction of a millisecond to a whole
+ * value. A draft that is not a whole number of milliseconds returns a number
+ * whose millisecond value is fractional, which sends it to the whole
+ * millisecond field error. Other drafts follow Number.
+ */
+export function parseProfileDurationDraft(
+  draft: string,
+  unitMs: number,
+): number | null {
+  if (draft === "") return null;
+  const match = DURATION_DRAFT.exec(draft);
+  const value = Number(draft);
+  if (match === null || !Number.isFinite(value)) return value;
+  const [, whole = "", fraction = "", exponentText = "0"] = match;
+  const exponent = Number(exponentText);
+  if (Math.abs(exponent) > MAX_DURATION_DRAFT_EXPONENT) return value;
+  const scale = fraction.length - exponent;
+  if (scale <= 0) return value;
+  // value * unitMs = digits * unitMs / 10^scale
+  const numerator = BigInt(whole + fraction || "0") * BigInt(unitMs);
+  const divisor = 10n ** BigInt(scale);
+  if (numerator % divisor === 0n) return value;
+  // A half millisecond is far from any whole value for the roundoff
+  // tolerance of normalizedDurationMs.
+  return (Number(numerator / divisor) + 0.5) / unitMs;
+}
+
 function normalizedDurationMs(value: number, unitMs: number): number {
   const ms = value * unitMs;
   const nearest = Math.round(ms);

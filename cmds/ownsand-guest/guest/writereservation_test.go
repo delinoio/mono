@@ -94,14 +94,14 @@ func TestWriteRecoveryCreationIntent(t *testing.T) { //nolint:paralleltest // Re
 
 			h = restart(t, h, nil)
 			if state == "no staging" {
-				if exists(reserve) || exists(record) {
+				if exists(t, reserve) || exists(t, record) {
 					t.Fatal("startup kept the intent or reservation with no staging file")
 				}
 			} else {
 				assertWriteLostAfterRestart(t, h, req)
 				h.clock.Advance(14 * time.Minute)
 				h.srv.Sweep()
-				if !exists(stage) || !exists(record) {
+				if !exists(t, stage) || !exists(t, record) {
 					t.Fatal("sweep removed the staging file or intent before expiry")
 				}
 				h.clock.Advance(2 * time.Minute)
@@ -112,15 +112,15 @@ func TestWriteRecoveryCreationIntent(t *testing.T) { //nolint:paralleltest // Re
 						t.Fatalf("foreign file = %q, %v", got, err)
 					}
 				case "missing anchor":
-					if !exists(stage) {
+					if !exists(t, stage) {
 						t.Fatal("sweep removed a staging file without its ownership proof")
 					}
 				default:
-					if exists(stage) {
+					if exists(t, stage) {
 						t.Fatal("sweep kept the owned staging file after expiry")
 					}
 				}
-				if exists(reserve) || len(recordFiles(t, h)) != 0 {
+				if exists(t, reserve) || len(recordFiles(t, h)) != 0 {
 					t.Fatal("sweep kept the reservation or record")
 				}
 			}
@@ -159,7 +159,7 @@ func TestWriteRecoveryRetiresUnpublishedReservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	h = restart(t, h, nil)
-	if exists(reserve) || len(recordFiles(t, h)) != 0 {
+	if exists(t, reserve) || len(recordFiles(t, h)) != 0 {
 		t.Fatal("startup kept an unpublished reservation")
 	}
 	if got, err := os.ReadFile(entry.tmp); err != nil || string(got) != "foreign" {
@@ -200,7 +200,7 @@ func TestWriteRecoveryLegacyRecordVersions(t *testing.T) {
 		assertWriteLostAfterRestart(t, h, req)
 		h.clock.Advance(OperationRetention)
 		h.srv.Sweep()
-		if exists(stage) || len(recordFiles(t, h)) != 0 {
+		if exists(t, stage) || len(recordFiles(t, h)) != 0 {
 			t.Fatalf("version %d staging file or record remains after expiry", version)
 		}
 	}
@@ -231,7 +231,7 @@ func TestWriteRecoveryFailedRefreshRetainsIntent(t *testing.T) {
 	assertWriteLostAfterRestart(t, h, req)
 	h.clock.Advance(OperationRetention)
 	h.srv.Sweep()
-	if exists(intent.TmpPath) || exists(intent.Reservation.Dir) || exists(record) {
+	if exists(t, intent.TmpPath) || exists(t, intent.Reservation.Dir) || exists(t, record) {
 		t.Fatal("sweep did not clean the write after a failed refresh")
 	}
 }
@@ -246,7 +246,7 @@ func TestWriteRecoveryCreationIntentRetriesStagingCleanup(t *testing.T) { //noli
 	}
 	h.clock.Advance(OperationRetention)
 	h.srv.Sweep()
-	if !exists(intent.TmpPath) || !exists(intent.Reservation.Dir) || len(recordFiles(t, h)) != 1 {
+	if !exists(t, intent.TmpPath) || !exists(t, intent.Reservation.Dir) || len(recordFiles(t, h)) != 1 {
 		t.Fatal("failed cleanup did not retain the staging file and proof")
 	}
 	if _, errd := h.write(req); errd.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND ||
@@ -255,7 +255,7 @@ func TestWriteRecoveryCreationIntentRetriesStagingCleanup(t *testing.T) { //noli
 	}
 	h.srv.writes.removeFile = os.Remove
 	h.srv.Sweep()
-	if exists(intent.TmpPath) || exists(intent.Reservation.Dir) || len(recordFiles(t, h)) != 0 {
+	if exists(t, intent.TmpPath) || exists(t, intent.Reservation.Dir) || len(recordFiles(t, h)) != 0 {
 		t.Fatal("cleanup retry did not remove staging and recovery records")
 	}
 }
@@ -280,7 +280,7 @@ func TestWriteRecoveryDuringReservationAcquisition(t *testing.T) { //nolint:para
 					t.Fatal(err)
 				}
 				if intent.Reservation == nil || !intent.Reservation.Acquiring || intent.Identity != nil ||
-					!exists(intent.Reservation.Dir) {
+					!exists(t, intent.Reservation.Dir) {
 					t.Fatalf("want a durable intent for the new reservation: %+v", intent)
 				}
 				if scenario == "metadata failure" {
@@ -318,10 +318,10 @@ func TestWriteRecoveryDuringReservationAcquisition(t *testing.T) { //nolint:para
 				}
 			}
 			h = restart(t, h, nil)
-			if exists(reservation) != (scenario == "replaced workspace") || !exists(neighbor) {
+			if exists(t, reservation) != (scenario == "replaced workspace") || !exists(t, neighbor) {
 				t.Fatal("recovery did not preserve the ownership boundary")
 			}
-			if exists(intent.TmpPath) || len(recordFiles(t, h)) != 0 {
+			if exists(t, intent.TmpPath) || len(recordFiles(t, h)) != 0 {
 				t.Fatal("recovery kept a staging name or obsolete intent")
 			}
 			if got, err := os.ReadFile(req.GetPath()); err != nil || string(got) != "old" {
@@ -364,7 +364,7 @@ func TestWriteReservationOnDifferentVolume(t *testing.T) { //nolint:paralleltest
 	h = restart(t, h, nil)
 	h.clock.Advance(OperationRetention)
 	h.srv.Sweep()
-	if exists(intent.Reservation.Dir) || exists(intent.TmpPath) || len(recordFiles(t, h)) != 0 {
+	if exists(t, intent.Reservation.Dir) || exists(t, intent.TmpPath) || len(recordFiles(t, h)) != 0 {
 		t.Fatal("recovery did not clean up the alternate volume's staging")
 	}
 	if items, err := os.ReadDir(fallback); err != nil || len(items) != 0 {
@@ -444,7 +444,7 @@ func TestWriteIntentDirectorySyncBeforeStaging(t *testing.T) { //nolint:parallel
 				if err == nil || linked != 0 {
 					t.Fatalf("apply = %v with %d staging links; want a failure before staging", err, linked)
 				}
-				if exists(tempPath(req.GetPath(), req.GetWriteId())) {
+				if exists(t, tempPath(req.GetPath(), req.GetWriteId())) {
 					t.Fatal("staging file exists after failed intent save")
 				}
 				return
