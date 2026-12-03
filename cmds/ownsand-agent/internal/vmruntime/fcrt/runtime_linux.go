@@ -1135,10 +1135,24 @@ func (r *Runtime) Close() error {
 }
 
 // copyDisk copies a disk image, with a reflink where the file system
-// supports it. A copy that is not a reflink runs in chunks and ends at the
-// next chunk boundary once ctx ends. A failed or canceled copy removes its
-// partial destination file.
-func copyDisk(ctx context.Context, src, dst string) (err error) {
+// supports it. A copy that is not a reflink copies the data extents of the
+// source in chunks, keeps its holes sparse and ends at the next chunk
+// boundary once ctx ends. A failed or canceled copy removes its partial
+// destination file.
+func copyDisk(ctx context.Context, src, dst string) error {
+	return copyDiskWith(ctx, src, dst, cloneDisk, nil)
+}
+
+// cloneDisk reflinks in into out. It fails where the file system has no
+// reflink support.
+func cloneDisk(out, in *os.File) error {
+	return unix.IoctlFileClone(int(out.Fd()), int(in.Fd()))
+}
+
+// copyDiskWith is copyDisk with the reflink step and a per-chunk hook
+// injected, so that tests force the chunked path and observe its progress.
+// afterChunk, when set, runs after each chunk is written to the destination.
+func copyDiskWith(ctx context.Context, src, dst string, clone func(out, in *os.File) error, afterChunk func()) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -1156,35 +1170,79 @@ func copyDisk(ctx context.Context, src, dst string) (err error) {
 			os.Remove(dst)
 		}
 	}()
-	if unix.IoctlFileClone(int(out.Fd()), int(in.Fd())) == nil {
+	if clone(out, in) == nil {
 		return out.Close()
 	}
-	if _, err := io.Copy(out, &ctxReader{ctx: ctx, r: in}); err != nil {
+	if err := copyExtents(ctx, out, in, afterChunk); err != nil {
 		out.Close()
 		return err
 	}
 	return out.Close()
 }
 
+// copyExtents copies the data extents of in to the same offsets of out and
+// sets out to the logical size of in, so that holes of in stay holes in out
+// where the file system supports sparse files. A source file system without
+// SEEK_DATA support is copied densely.
+func copyExtents(ctx context.Context, out, in *os.File, afterChunk func()) error {
+	info, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	size := info.Size()
+	buf := make([]byte, diskCopyChunk)
+	var off int64
+	for off < size {
+		data, err := in.Seek(off, unix.SEEK_DATA)
+		if errors.Is(err, unix.ENXIO) {
+			break // only a hole remains
+		}
+		if err != nil {
+			if off != 0 {
+				return err
+			}
+			// No SEEK_DATA support: copy the whole file densely.
+			data = 0
+		}
+		end := size
+		if err == nil {
+			if end, err = in.Seek(data, unix.SEEK_HOLE); err != nil {
+				end = size
+			}
+		}
+		for pos := data; pos < end; {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			chunk := buf
+			if rest := end - pos; rest < int64(len(chunk)) {
+				chunk = chunk[:rest]
+			}
+			n, rerr := in.ReadAt(chunk, pos)
+			if n > 0 {
+				if _, werr := out.WriteAt(chunk[:n], pos); werr != nil {
+					return werr
+				}
+				pos += int64(n)
+				if afterChunk != nil {
+					afterChunk()
+				}
+			}
+			if rerr != nil {
+				if errors.Is(rerr, io.EOF) {
+					end = pos // the source shrank while copying
+					break
+				}
+				return rerr
+			}
+		}
+		off = end
+	}
+	return out.Truncate(size)
+}
+
 // diskCopyChunk bounds the work between two cancellation checks of copyDisk.
 const diskCopyChunk = 4 << 20
-
-// ctxReader reads from r in chunks of at most diskCopyChunk bytes and fails
-// with the context error once ctx ends.
-type ctxReader struct {
-	ctx context.Context
-	r   io.Reader
-}
-
-func (c *ctxReader) Read(p []byte) (int, error) {
-	if err := c.ctx.Err(); err != nil {
-		return 0, err
-	}
-	if len(p) > diskCopyChunk {
-		p = p[:diskCopyChunk]
-	}
-	return c.r.Read(p)
-}
 
 func tool(name string) string {
 	if p, err := exec.LookPath(name); err == nil {
