@@ -330,6 +330,46 @@ func receiveShutdownWriteOpen(t *testing.T, agent *connect.BidiStreamForClient[o
 	}
 }
 
+// shutdownReadinessTimeout is the fixture's readiness deadline for a sandbox
+// to reach the running state; shutdownReadinessInterval is the poll period.
+const (
+	shutdownReadinessTimeout  = 10 * time.Second
+	shutdownReadinessInterval = 10 * time.Millisecond
+)
+
+// errReadinessTimeout reports that a readiness poll did not succeed before its
+// deadline.
+var errReadinessTimeout = errors.New("timed out waiting for readiness")
+
+// pollUntilDeadline calls poll until it returns true or timeout elapses. Every
+// call gets a context bounded by the same deadline, so a stalled call is
+// cancelled when the deadline expires. A call that returns after the deadline
+// counts as a failed poll even when it returns true. The shared
+// testenv.Eventually only checks its deadline between calls, so it cannot bound
+// a stalled call; this helper does not change its behavior for other callers.
+func pollUntilDeadline(parent context.Context, timeout, interval time.Duration, poll func(ctx context.Context) bool) error {
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	for {
+		ok := poll(ctx)
+		if ctx.Err() != nil {
+			if parent.Err() != nil {
+				return parent.Err()
+			}
+			return errReadinessTimeout
+		}
+		if ok {
+			return nil
+		}
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
+}
+
 func authorizeShutdownWrite(t *testing.T, env *testenv.Env) (*testenv.Org, string, *ownsandv1.WriteFileRequest, string) {
 	t.Helper()
 	ctx := t.Context()
@@ -354,12 +394,14 @@ func authorizeShutdownWrite(t *testing.T, env *testenv.Env) (*testenv.Org, strin
 		t.Fatal(err)
 	}
 	sandboxID := created.Msg.GetSandbox().GetSandboxId()
-	testenv.Eventually(t, "sandbox running", func() bool {
-		got, err := org.OwnerClient.Sandbox.GetSandbox(ctx, connect.NewRequest(&ownsandv1.GetSandboxRequest{
+	if err := pollUntilDeadline(ctx, shutdownReadinessTimeout, shutdownReadinessInterval, func(pollCtx context.Context) bool {
+		got, err := org.OwnerClient.Sandbox.GetSandbox(pollCtx, connect.NewRequest(&ownsandv1.GetSandboxRequest{
 			OrganizationId: org.ID, SandboxId: sandboxID,
 		}))
 		return err == nil && got.Msg.GetSandbox().GetState() == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
-	})
+	}); err != nil {
+		t.Fatalf("waiting for sandbox running: %v", err)
+	}
 	writeID, _ := uuidv7.NewString()
 	salt, _ := relaybinding.NewSalt()
 	write := &ownsandv1.WriteFileRequest{
@@ -375,4 +417,42 @@ func authorizeShutdownWrite(t *testing.T, env *testenv.Env) (*testenv.Org, strin
 		t.Fatal(err)
 	}
 	return org, env.SessionCredential(dev), write, grant.Msg.GetGrantId()
+}
+
+func TestPollUntilDeadlineBoundsStalledPoll(t *testing.T) {
+	t.Parallel()
+	start := time.Now()
+	err := pollUntilDeadline(t.Context(), 50*time.Millisecond, time.Millisecond, func(ctx context.Context) bool {
+		<-ctx.Done() // A stalled call returns only when its context expires.
+		return false
+	})
+	if !errors.Is(err, errReadinessTimeout) {
+		t.Fatalf("err = %v, want errReadinessTimeout", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("stalled poll was not bounded: took %s", elapsed)
+	}
+}
+
+func TestPollUntilDeadlineRejectsLateSuccess(t *testing.T) {
+	t.Parallel()
+	err := pollUntilDeadline(t.Context(), 30*time.Millisecond, time.Millisecond, func(ctx context.Context) bool {
+		<-ctx.Done()
+		return true // Completes after the deadline and must not be accepted.
+	})
+	if !errors.Is(err, errReadinessTimeout) {
+		t.Fatalf("err = %v, want errReadinessTimeout", err)
+	}
+}
+
+func TestPollUntilDeadlineAcceptsSuccessBeforeDeadline(t *testing.T) {
+	t.Parallel()
+	calls := 0
+	err := pollUntilDeadline(t.Context(), 5*time.Second, time.Millisecond, func(context.Context) bool {
+		calls++
+		return calls == 3
+	})
+	if err != nil || calls != 3 {
+		t.Fatalf("err = %v, calls = %d, want nil and 3", err, calls)
+	}
 }
