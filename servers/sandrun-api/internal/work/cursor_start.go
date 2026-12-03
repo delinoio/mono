@@ -18,6 +18,15 @@ import (
 
 var errCursorStartUnconfirmed = errors.New("OwnSand has no guest start time for the Cursor exec yet")
 
+// reservesProgramStart reports whether a source starts its runner program
+// under a durable exec ID reservation. Cursor and Devin both launch a worker
+// whose exec may outlive the driver that sent it, so a successor must attach
+// to the original exec instead of launching a second worker. Other sources
+// keep the single in-memory start.
+func reservesProgramStart(source Source) bool {
+	return source == SourceCursor || source == SourceDevin
+}
+
 func (r *Runner) hasUnresolvedCursorStart() bool {
 	return r.pendingProgramExecID != "" || r.legacyCursorStart
 }
