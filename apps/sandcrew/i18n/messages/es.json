@@ -16,7 +16,7 @@
   "enum.endReason.startFailed": "No se pudo iniciar la sesión",
   "enum.endReason.queueExpired": "La sesión esperó demasiado tiempo en la cola",
   "enum.endReason.agentExited": "El agente se cerró",
-  "enum.endReason.deviceLost": "Se perdió la conexión con el dispositivo de la sesión",
+  "enum.endReason.deviceLost": "El dispositivo de la sesión se perdió",
   "enum.endReason.restoreFailed": "No se pudo restaurar el estado guardado",
   "enum.endReason.pausedRetentionExpired": "Venció el plazo de conservación de la sesión en pausa",
   "enum.endReason.bridgeUnsupported": "La sesión usa una versión de puente no compatible",
