@@ -172,7 +172,7 @@ func runFakeAgentExport(t *testing.T, store objectstore.Store, commandID string,
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	a := &FakeAgent{
 		T: t, Env: &Env{opts: app.Options{Objects: store}},
-		ctx: ctx, cancel: cancel, closed: make(chan struct{}), changed: make(chan struct{}),
+		ctx: ctx, cancel: cancel, closed: make(chan struct{}), end: &streamEnd{}, changed: make(chan struct{}),
 		stream: ownsandv1connect.NewAgentServiceClient(server.Client(), server.URL).Channel(ctx),
 	}
 	go a.read()
