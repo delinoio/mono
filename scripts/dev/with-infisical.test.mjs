@@ -96,6 +96,24 @@ const finish = () => {
   process.exitCode = Number(process.env.FAKE_INFISICAL_EXIT ?? "0");
 };
 if (process.env.FAKE_INFISICAL_HOLD_FETCH === "1") {
+  if (process.env.FAKE_INFISICAL_HOLD_PIPE === "1") {
+    // A descendant that ignores the stop signals and keeps stdout open after
+    // the CLI itself exits.
+    const holder = spawn(
+      process.execPath,
+      [
+        "-e",
+        "process.on('SIGINT', () => {}); process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(process.argv[1] + '.holder-ready', ''); setTimeout(() => {}, 30000)",
+        argsFile,
+      ],
+      { stdio: ["ignore", "inherit", "ignore"] },
+    );
+    writeFileSync(argsFile + ".holder", String(holder.pid));
+    holder.unref();
+  }
+  if (process.env.FAKE_INFISICAL_IGNORE_TERM === "1") {
+    process.on("SIGTERM", () => appendFileSync(argsFile + ".signals", "SIGTERM\\n"));
+  }
   const waitForRelease = setInterval(() => {
     if (existsSync(argsFile + ".release")) {
       clearInterval(waitForRelease);
@@ -1197,6 +1215,83 @@ test(
     );
     assert.equal(result.code, 130, result.stderr);
     assert.equal(existsSync(`${f.out}.start`), false);
+  },
+);
+
+test(
+  "a stop signal sent only to the launcher cancels the export",
+  posixOnly,
+  async (t) => {
+    // `signalGroup` is not used: only the launcher receives the signal, as
+    // from `kill <pid>`, so the export gets no terminal signal of its own.
+    for (const [name, env, deadlineMs, terminated] of [
+      ["blocked export", {}, 3_000, false],
+      // The CLI ignores SIGTERM, so the launcher must escalate to SIGKILL.
+      [
+        "export that ignores SIGTERM",
+        { FAKE_INFISICAL_IGNORE_TERM: "1" },
+        9_000,
+        true,
+      ],
+    ]) {
+      await t.test(name, async (t) => {
+        const f = fixture(t, {
+          config: ProjectConfigFile.Yaml,
+          holdFetch: true,
+          env,
+        });
+        const launcher = startLauncher(f, ["--path=/api", ...commandArgs(0)]);
+        await waitFor(
+          () => existsSync(`${f.infisicalArgs}.ready`),
+          "the fetch",
+        );
+        const startTime = performance.now();
+        assert.equal(await launcher.child.kill("SIGTERM"), true);
+        const result = await within(
+          launcher.exited,
+          deadlineMs,
+          "the launcher",
+        );
+        assert.equal(result.code, 143, result.stderr);
+        assert.equal(existsSync(`${f.out}.start`), false);
+        const pid = Number(readFileSync(`${f.infisicalArgs}.pid`, "utf8"));
+        assert.equal(alive(pid), false, "the export process was stopped");
+        assert.deepEqual(
+          records(result.stderr).filter((r) => r.event === "dev_env_signal"),
+          [{ event: "dev_env_signal", signal: "SIGTERM" }],
+        );
+        if (terminated) {
+          assert.ok(performance.now() - startTime >= 4_900, "SIGTERM grace");
+        }
+      });
+    }
+  },
+);
+
+test(
+  "a terminal interrupt ends the launcher while a descendant holds the export pipe",
+  posixOnly,
+  async (t) => {
+    const f = fixture(t, {
+      config: ProjectConfigFile.Yaml,
+      holdFetch: true,
+      env: { FAKE_INFISICAL_HOLD_PIPE: "1" },
+    });
+    const launcher = startLauncher(f, ["--path=/api", ...commandArgs(0)]);
+    await waitFor(() => existsSync(`${f.infisicalArgs}.ready`), "the fetch");
+    // The holder must ignore SIGINT before the group signal arrives.
+    await waitFor(
+      () => existsSync(`${f.infisicalArgs}.holder-ready`),
+      "the pipe holder",
+    );
+    const holder = Number(readFileSync(`${f.infisicalArgs}.holder`, "utf8"));
+    launcher.signalGroup("SIGINT");
+    const result = await within(launcher.exited, 3_000, "the launcher");
+    assert.equal(result.code, 130, result.stderr);
+    assert.equal(existsSync(`${f.out}.start`), false);
+    assert.equal(alive(holder), true, "the fixture still holds stdout");
+    await launcher.reap();
+    await waitFor(() => !alive(holder), "the export pipe holder to stop");
   },
 );
 
