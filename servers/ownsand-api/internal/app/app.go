@@ -112,6 +112,10 @@ type Options struct {
 	// ManualBillingEnforcement leaves passes to the caller, even when a
 	// status change queues a kick (tests).
 	ManualBillingEnforcement bool
+	// ManualBillingLinkPresence leaves billing link presence scans to the
+	// caller, so the scan at worker start cannot race a fixture that stages
+	// its own scan (tests).
+	ManualBillingLinkPresence bool
 	// Metrics provides the meters of the control plane metrics; nil records
 	// none.
 	Metrics metric.MeterProvider
@@ -192,6 +196,7 @@ func New(opts Options) (*App, error) {
 	statuses := billing.NewStatuses(billing.StatusOptions{
 		DB: opts.DB, Logger: opts.Logger, Now: opts.Now, Ownership: l.Ownership, WhileHeld: l.WhileHeld, Client: opts.UsageClient,
 		Metrics: opts.Metrics, Timing: opts.BillingStatusTiming, WriteOwnerUnlinks: opts.WriteOwnerUnlinks,
+		ManualLinkPresence: opts.ManualBillingLinkPresence,
 	})
 	svc.Billing = statuses
 	enforcer := api.NewBillingEnforcer(svc, opts.BillingEnforceInterval)
