@@ -2692,22 +2692,33 @@ export function createMockTransport(
             await waitUnlessAborted(listSnapshotCaptured, ctx.signal);
           }
           if (ctx.signal.aborted) return;
-          usedSessionRefreshFixture = true;
-          removeSession(ownSession(req.organizationId, MOCK_IDS.activeSession));
-          // Give the test a visible marker from the post-registration list.
-          const paused = ownSession(req.organizationId, MOCK_IDS.pausedSession);
-          paused.session = {
-            ...paused.session,
-            label: "Updated before registration",
-          };
-          deleteBeforeRegistration();
-          await release;
-          if (ctx.signal.aborted) return;
-          window.addEventListener(
-            "sandcrew:delete-session-after-watch",
-            () => removeSession(paused),
-            { once: true, signal: ctx.signal },
-          );
+          // Another watcher can pass the first check while this one waits for
+          // the snapshot. Claim the fixture synchronously after the wait so
+          // exactly one watcher applies it; the others continue as normal
+          // watches.
+          if (!usedSessionRefreshFixture) {
+            usedSessionRefreshFixture = true;
+            removeSession(
+              ownSession(req.organizationId, MOCK_IDS.activeSession),
+            );
+            // Give the test a visible marker from the post-registration list.
+            const paused = ownSession(
+              req.organizationId,
+              MOCK_IDS.pausedSession,
+            );
+            paused.session = {
+              ...paused.session,
+              label: "Updated before registration",
+            };
+            deleteBeforeRegistration();
+            await release;
+            if (ctx.signal.aborted) return;
+            window.addEventListener(
+              "sandcrew:delete-session-after-watch",
+              () => removeSession(paused),
+              { once: true, signal: ctx.signal },
+            );
+          }
         }
         const queue = streamQueue<WatchSessionsResponse>(ctx.signal, () =>
           create(WatchSessionsResponseSchema, {
