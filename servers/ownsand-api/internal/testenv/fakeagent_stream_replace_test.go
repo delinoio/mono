@@ -130,7 +130,7 @@ func TestFakeAgentLateResultUsesReplacementStream(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		a.answer(&ownsandv1.AgentCommand{CommandId: "late"})
+		a.answer(&ownsandv1.AgentCommand{CommandId: "late"}, a.commandHook())
 	}()
 
 	// Replace the stream while the command is still pending, and end the old one.
@@ -165,7 +165,7 @@ func TestFakeAgentReplacementRacesWithLateResult(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			a.answer(&ownsandv1.AgentCommand{CommandId: "late"})
+			a.answer(&ownsandv1.AgentCommand{CommandId: "late"}, a.commandHook())
 		}()
 	}
 	wg.Add(1)

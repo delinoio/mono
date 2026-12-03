@@ -455,6 +455,11 @@ func (a *FakeAgent) readChannel(ch agentStream) {
 		env := resp.GetEnvelope()
 		a.mu.Lock()
 		a.received = append(a.received, env)
+		// Capture the hooks in the same critical section that publishes the
+		// envelope, before the changed channel closes: a test that observes
+		// the envelope and then replaces a hook must not change how this
+		// envelope is answered.
+		onCommand, onGrant, onOffer := a.OnCommand, a.OnGrant, a.OnOffer
 		if a.stallAfter != nil && a.stallAfter(env) {
 			a.stallAfter = nil
 			if a.readGate == nil {
@@ -466,13 +471,13 @@ func (a *FakeAgent) readChannel(ch agentStream) {
 		a.mu.Unlock()
 		close(changed)
 		if cmd := env.GetCommand(); cmd != nil {
-			go a.answer(cmd)
+			go a.answer(cmd, onCommand)
 		}
 		if g := env.GetRelayGrant(); g != nil {
-			go a.ackGrant(g)
+			go a.ackGrant(g, onGrant)
 		}
 		if o := env.GetSignaling().GetOffer(); o != nil {
-			go a.answerOffer(o)
+			go a.answerOffer(o, onOffer)
 		}
 		if r := env.GetSessionRevocation(); r != nil && !a.skipsRevocationAck() {
 			go a.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_RevocationAck{RevocationAck: &ownsandv1.RevocationAck{RevocationId: r.GetRevocationId()}}})
@@ -515,11 +520,8 @@ func (a *FakeAgent) SetOnCommand(fn func(a *FakeAgent, cmd *ownsandv1.AgentComma
 	a.mu.Unlock()
 }
 
-func (a *FakeAgent) ackGrant(g *ownsandv1.RelayGrant) {
+func (a *FakeAgent) ackGrant(g *ownsandv1.RelayGrant, hook func(g *ownsandv1.RelayGrant) *ownsandv1.RelayGrantAck) {
 	ack := &ownsandv1.RelayGrantAck{GrantId: g.GetGrantId(), Result: ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_ACCEPTED, ReplacedGrantId: g.GetReplacesGrantId()}
-	a.mu.Lock()
-	hook := a.OnGrant
-	a.mu.Unlock()
 	if hook != nil {
 		ack = hook(g)
 	}
@@ -528,11 +530,8 @@ func (a *FakeAgent) ackGrant(g *ownsandv1.RelayGrant) {
 	}
 }
 
-func (a *FakeAgent) answerOffer(o *ownsandv1.SignalingOffer) {
+func (a *FakeAgent) answerOffer(o *ownsandv1.SignalingOffer, hook func(o *ownsandv1.SignalingOffer) *ownsandv1.SignalingAnswer) {
 	ans := &ownsandv1.SignalingAnswer{SessionId: o.GetSessionId(), Sdp: "v=0 answer"}
-	a.mu.Lock()
-	hook := a.OnOffer
-	a.mu.Unlock()
 	if hook != nil {
 		ans = hook(o)
 	}
@@ -584,11 +583,17 @@ func (a *FakeAgent) SendUpdate(e *ownsandv1.SandboxStateEntry) {
 	a.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_SandboxUpdate{SandboxUpdate: &ownsandv1.SandboxUpdate{Sandbox: e}}})
 }
 
-func (a *FakeAgent) answer(cmd *ownsandv1.AgentCommand) {
-	var res *ownsandv1.AgentCommandResult
+// commandHook returns the current command hook.
+func (a *FakeAgent) commandHook() func(a *FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
 	a.mu.Lock()
-	hook := a.OnCommand
-	a.mu.Unlock()
+	defer a.mu.Unlock()
+	return a.OnCommand
+}
+
+// answer answers cmd with hook, or with DefaultAnswer when hook is nil. The
+// read loop passes the hook that was set when it received cmd.
+func (a *FakeAgent) answer(cmd *ownsandv1.AgentCommand, hook func(a *FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult) {
+	var res *ownsandv1.AgentCommandResult
 	if hook != nil {
 		res = hook(a, cmd)
 	} else {
