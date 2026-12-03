@@ -64,8 +64,8 @@ func TestCORSMatchesBrowserSerializedOrigin(t *testing.T) {
 		vary   string
 	}{
 		{"https://sandrun.delino.io", http.StatusNoContent, "https://sandrun.delino.io", "Origin"},
-		{"https://sandrun.delino.io:8443", http.StatusForbidden, "", ""},
-		{"http://sandrun.delino.io", http.StatusForbidden, "", ""},
+		{"https://sandrun.delino.io:8443", http.StatusForbidden, "", "Origin"},
+		{"http://sandrun.delino.io", http.StatusForbidden, "", "Origin"},
 	} {
 		req := httptest.NewRequest(http.MethodOptions, "/healthz", nil)
 		req.Header.Set("Origin", tc.origin)
@@ -96,4 +96,68 @@ func TestHandleReportsConflictsAsErrors(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("healthz after failed Handle = %d", rec.Code)
 	}
+}
+
+// TestCORSVaryOriginOnEveryResponse checks that the middleware sends
+// Vary: Origin whatever the request Origin is, so a cache never serves a
+// response without CORS headers to a request from an allowed origin, and that
+// it keeps a Vary token that a handler sets.
+func TestCORSVaryOriginOnEveryResponse(t *testing.T) {
+	const allowed = "https://sandrun.delino.io"
+	h := NewHandler(Options{CORSOrigins: []string{allowed}, Mounts: []Mount{{Path: "/x/", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Vary", "Accept-Encoding")
+		w.WriteHeader(http.StatusTeapot)
+	})}}})
+	tests := []struct {
+		name      string
+		method    string
+		origin    string
+		preflight bool
+		wantCode  int
+		wantACAO  string
+	}{
+		{name: "no origin", method: http.MethodGet, wantCode: http.StatusTeapot},
+		{name: "disallowed origin", method: http.MethodGet, origin: "https://evil.example", wantCode: http.StatusTeapot},
+		{name: "disallowed preflight", method: http.MethodOptions, origin: "https://evil.example", preflight: true, wantCode: http.StatusForbidden},
+		{name: "allowed origin", method: http.MethodGet, origin: allowed, wantCode: http.StatusTeapot, wantACAO: allowed},
+		{name: "allowed preflight", method: http.MethodOptions, origin: allowed, preflight: true, wantCode: http.StatusNoContent, wantACAO: allowed},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, "/x/y", nil)
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			if tc.preflight {
+				req.Header.Set("Access-Control-Request-Method", "POST")
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tc.wantCode {
+				t.Errorf("status = %d, want %d", rec.Code, tc.wantCode)
+			}
+			if got := rec.Header().Get("Access-Control-Allow-Origin"); got != tc.wantACAO {
+				t.Errorf("Access-Control-Allow-Origin = %q, want %q", got, tc.wantACAO)
+			}
+			vary := rec.Header().Values("Vary")
+			if n := countToken(vary, "Origin"); n != 1 {
+				t.Errorf("Vary %q has Origin %d times, want once", vary, n)
+			}
+			if tc.wantCode == http.StatusTeapot && countToken(vary, "Accept-Encoding") != 1 {
+				t.Errorf("Vary %q lost the handler's Accept-Encoding token", vary)
+			}
+		})
+	}
+}
+
+func countToken(values []string, token string) int {
+	n := 0
+	for _, v := range values {
+		for part := range strings.SplitSeq(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(part), token) {
+				n++
+			}
+		}
+	}
+	return n
 }

@@ -45,15 +45,24 @@ type Watcher struct {
 	// finished and the notification watch is registered (or unavailable).
 	// Production code leaves it nil.
 	started func()
+	// open is a test hook that replaces os.Open, to inject a failure
+	// between the stat and the open. Production code leaves it nil.
+	open func(string) (*os.File, error)
 }
 
 // New returns a watcher of path and records its current state, so only
 // later changes count.
 func New(path string, interval time.Duration) (*Watcher, error) {
+	return newWatcher(path, interval, nil)
+}
+
+// newWatcher is New with the open hook, which tests use to fail the
+// initial check.
+func newWatcher(path string, interval time.Duration, open func(string) (*os.File, error)) (*Watcher, error) {
 	if interval <= 0 {
 		interval = Interval
 	}
-	w := &Watcher{path: path, interval: interval, debounce: Debounce}
+	w := &Watcher{path: path, interval: interval, debounce: Debounce, open: open}
 	current, err := w.read()
 	if err != nil {
 		return nil, err
@@ -249,7 +258,16 @@ func (w *Watcher) read() (state, error) {
 		return state{}, errors.New("credwatch: the credential path is a directory")
 	}
 	current := state{exists: true}
-	f, err := os.Open(w.path)
+	open := w.open
+	if open == nil {
+		open = os.Open
+	}
+	f, err := open(w.path)
+	if errors.Is(err, os.ErrNotExist) {
+		// The file was deleted between the stat and the open. This is the
+		// absent state, as when the stat reports it.
+		return state{}, nil
+	}
 	if err != nil {
 		return state{}, err
 	}
