@@ -766,3 +766,57 @@ func TestLoadLogtoAudience(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadLogtoM2MClientID(t *testing.T) {
+	const clientID = "m2m-client-id"
+	load := func(value string) (Config, error) {
+		return Load(lookupFrom(map[string]string{EnvLogtoM2MClientID: value}))
+	}
+	accepted := map[string]string{
+		"exact":        clientID,
+		"ASCII padded": " \t" + clientID + "\r\n ",
+	}
+	for name, in := range accepted {
+		t.Run("accepts "+name, func(t *testing.T) {
+			cfg, err := load(in)
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			if cfg.LogtoM2MClientID != clientID {
+				t.Errorf("LogtoM2MClientID = %q, want %q", cfg.LogtoM2MClientID, clientID)
+			}
+		})
+	}
+	for name, in := range map[string]string{"empty": "", "ASCII blank": " \t\r\n\v\f "} {
+		t.Run("requires "+name, func(t *testing.T) {
+			_, err := load(in)
+			want := EnvLogtoM2MClientID + " is required"
+			if err == nil || err.Error() != want {
+				t.Fatalf("Load() error = %v, want %q", err, want)
+			}
+		})
+	}
+	rejected := map[string]string{
+		"U+00A0 after ID":      clientID + " ",
+		"U+00A0 before ID":     " " + clientID,
+		"U+2028 inside":        "m2m client",
+		"ASCII pad and U+00A0": " " + clientID + "  ",
+	}
+	for name, value := range unicodeWhiteSpace {
+		rejected[name+" only"] = value
+	}
+	for name, value := range rejected {
+		t.Run("rejects "+name, func(t *testing.T) {
+			_, err := load(value)
+			if err == nil {
+				t.Fatal("Load() error = nil, want an error")
+			}
+			if !strings.Contains(err.Error(), EnvLogtoM2MClientID) {
+				t.Errorf("error = %q, want it to name %s", err, EnvLogtoM2MClientID)
+			}
+			if strings.Contains(err.Error(), "m2m") {
+				t.Errorf("error = %q, must not contain the value", err)
+			}
+		})
+	}
+}
