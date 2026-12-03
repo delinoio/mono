@@ -407,3 +407,77 @@ func (f *organizationDeletionCommitFault) Read(p []byte) (int, error) {
 	}
 	return 0, io.EOF
 }
+
+// A deletion cancelled after its intent committed and before preparation
+// issues SQL must clear the intent through its own session, even when the
+// ordinary pool has no free connection.
+func TestOrganizationDeletionClearsIntentWhilePoolIsBusy(t *testing.T) {
+	preparing := make(chan struct{})
+	env := testenv.New(t, testenv.WithExtension(func(r *app.Registry) error {
+		r.OnOrganizationDeletion(api.OrganizationDeletionHook{
+			Name: "wait for cancellation",
+			Prepare: func(ctx context.Context, _ api.OrganizationDeletion) (api.OrganizationDeletionSteps, error) {
+				close(preparing)
+				<-ctx.Done()
+				return api.OrganizationDeletionSteps{}, ctx.Err()
+			},
+		})
+		return nil
+	}))
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	org := env.NewOrg("alice")
+	callCtx, cancelCall := context.WithCancel(ctx)
+	defer cancelCall()
+	deleted := make(chan error, 1)
+	go func() {
+		_, err := env.User(org.Owner).Organization.DeleteOrganization(callCtx, connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: org.ID}))
+		deleted <- err
+	}()
+	select {
+	case <-preparing:
+	case err := <-deleted:
+		t.Fatalf("deletion ended before preparation: %v", err)
+	case <-ctx.Done():
+		t.Fatal("deletion did not reach preparation")
+	}
+	// Take every ordinary connection. The deletion uses its own session.
+	var held []*pgxpool.Conn
+	defer func() {
+		for _, c := range held {
+			c.Release()
+		}
+	}()
+	for range env.DB.Pool.Config().MaxConns {
+		c, err := env.DB.Pool.Acquire(ctx)
+		if err != nil {
+			t.Fatalf("hold an ordinary connection: %v", err)
+		}
+		held = append(held, c)
+	}
+	cancelCall()
+	select {
+	case <-deleted:
+	case <-ctx.Done():
+		t.Fatal("cancelled deletion did not return")
+	}
+	for _, c := range held {
+		c.Release()
+	}
+	held = nil
+
+	var marker *string
+	if err := env.DB.Pool.QueryRow(ctx, "SELECT deletion_attempt_id::text FROM organizations WHERE organization_id = $1", org.ID).Scan(&marker); err != nil {
+		t.Fatal(err)
+	}
+	if marker != nil {
+		t.Fatalf("deletion intent after cancellation = %s, want NULL", *marker)
+	}
+	// Ordinary admission resumes: an ownership transfer is refused while an
+	// intent exists.
+	if _, err := env.User(org.Owner).Organization.TransferOwnership(ctx, connect.NewRequest(&sandrunv1.TransferOwnershipRequest{
+		OrganizationId: org.ID, UserId: org.Admin,
+	})); err != nil {
+		t.Fatalf("transfer ownership after the cancelled deletion: %v", err)
+	}
+}

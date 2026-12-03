@@ -61,7 +61,7 @@ func TestReleaseUnconfirmedOrganizationDeletion(t *testing.T) {
 				done := make(chan struct{})
 				go func() {
 					defer close(done)
-					s.releaseOrganizationDeletion(callerCtx, d, deletionIntentCommitUnconfirmed)
+					s.releaseOrganizationDeletion(callerCtx, d, deletionIntentCommitUnconfirmed, nil)
 				}()
 				defer func() { <-done }()
 				waitCtx, cancelWait := context.WithTimeout(ctx, 3*time.Second)
@@ -88,7 +88,7 @@ func TestReleaseUnconfirmedOrganizationDeletion(t *testing.T) {
 				}
 				<-done
 			} else {
-				s.releaseOrganizationDeletion(callerCtx, d, deletionIntentCommitUnconfirmed)
+				s.releaseOrganizationDeletion(callerCtx, d, deletionIntentCommitUnconfirmed, nil)
 			}
 			if logs.Len() != 0 {
 				t.Fatalf("unexpected release warning: %s", logs.String())
