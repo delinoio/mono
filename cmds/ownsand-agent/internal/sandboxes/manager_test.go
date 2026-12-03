@@ -2201,6 +2201,58 @@ func TestRemoveAllRetriesFailedDeletion(t *testing.T) {
 	}
 }
 
+// TestRemoveAllDropsCompletedDeletionsBeforeRestart checks that a device
+// removal in which one runtime deletion succeeds and another fails removes
+// the completed sandbox's record at once, keeps the failed one, and that an
+// agent restart then neither deletes nor reports the completed sandbox again.
+func TestRemoveAllDropsCompletedDeletionsBeforeRestart(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	a := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	b := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	e.rt.deleteFails = 1
+	if err := e.removeAllAndWipe(ctx); err == nil {
+		t.Fatal("RemoveAll returned nil although a runtime Delete failed")
+	}
+	if e.rt.deleteCalls != 2 {
+		t.Fatalf("Delete calls after the first attempt = %d, want 2", e.rt.deleteCalls)
+	}
+	var kept, done string
+	for _, id := range []string{a, b} {
+		if _, err := os.Stat(e.st.Path(store.SandboxesDir, id+".json")); err == nil {
+			kept = id
+		} else if errors.Is(err, os.ErrNotExist) {
+			done = id
+		} else {
+			t.Fatal(err)
+		}
+	}
+	if kept == "" || done == "" {
+		t.Fatalf("records after a partial removal: kept %q, completed %q; want one of each", kept, done)
+	}
+
+	e.restart()
+	// The restart reconciles only the failed sandbox: its VM outlived the
+	// agent, so reconcile deletes it once. The completed sandbox has no
+	// record and gets no further Delete.
+	if e.rt.deleteCalls != 3 {
+		t.Fatalf("Delete calls after the restart = %d, want 3 (one for the remaining sandbox only)", e.rt.deleteCalls)
+	}
+	if _, ok := e.m.State(done); ok {
+		t.Fatal("completed sandbox is tracked again after the restart")
+	}
+	if s, _ := e.m.State(kept); s != ownsandv1.SandboxState_SANDBOX_STATE_FAILED || endReason(e.m, kept) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE {
+		t.Fatalf("remaining sandbox state after the restart %v %v, want FAILED / LOST_ON_DEVICE", s, endReason(e.m, kept))
+	}
+
+	if err := e.removeAllAndWipe(ctx); err != nil {
+		t.Fatalf("retry returned %v", err)
+	}
+	if e.rt.hasFiles(kept) || e.rt.hasFiles(done) {
+		t.Fatal("runtime files left after the complete removal")
+	}
+}
+
 func TestRemoveAllCancelsCreateAndRetriesFailedDeletion(t *testing.T) {
 	e := newEnv(t)
 	e.rt.block = make(chan struct{})
@@ -2350,6 +2402,60 @@ func TestWithRunningRejectsRestartPendingCleanup(t *testing.T) {
 	if calls := e.rt.deleteCallCount(); calls != 2 || e.rt.hasFiles(id) {
 		t.Errorf("Delete calls = %d, files remain = %v, want two calls and no files", calls, e.rt.hasFiles(id))
 	}
+}
+
+// TestTouchFileAfterIdleDeadline checks that a file operation that arrives
+// after the idle deadline elapsed does not renew it, while one before the
+// deadline does, and that a running exec or Touch (exec start/end) still renews.
+func TestTouchFileAfterIdleDeadline(t *testing.T) {
+	ctx := context.Background()
+	t.Run("late file operation does not renew", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.create(time.Hour, 4*time.Hour).GetSandboxId()
+		e.clk.Advance(time.Hour + time.Second)
+		e.m.TouchFile(id)
+		e.m.Tick(ctx, false)
+		e.m.bg.Wait()
+		if state, _ := e.m.State(id); state != ownsandv1.SandboxState_SANDBOX_STATE_DELETED ||
+			endReason(e.m, id) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
+			t.Errorf("state = %v, reason = %v, want DELETED/IDLE_TTL_EXPIRED", state, endReason(e.m, id))
+		}
+	})
+	t.Run("file operation before the deadline renews", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.create(time.Hour, 4*time.Hour).GetSandboxId()
+		e.clk.Advance(59 * time.Minute)
+		e.m.TouchFile(id)
+		e.clk.Advance(2 * time.Minute)
+		e.m.Tick(ctx, false)
+		e.m.bg.Wait()
+		if state, _ := e.m.State(id); state != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+			t.Errorf("state = %v, want RUNNING", state)
+		}
+	})
+	t.Run("running exec keeps the sandbox active", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.create(time.Hour, 4*time.Hour).GetSandboxId()
+		e.ex.running[id] = true
+		e.clk.Advance(time.Hour + time.Second)
+		e.m.TouchFile(id)
+		e.m.Tick(ctx, false)
+		e.m.bg.Wait()
+		if state, _ := e.m.State(id); state != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+			t.Errorf("state = %v, want RUNNING", state)
+		}
+	})
+	t.Run("Touch still renews an elapsed deadline", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.create(time.Hour, 4*time.Hour).GetSandboxId()
+		e.clk.Advance(time.Hour + time.Second)
+		e.m.Touch(id)
+		e.m.Tick(ctx, false)
+		e.m.bg.Wait()
+		if state, _ := e.m.State(id); state != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+			t.Errorf("state = %v, want RUNNING", state)
+		}
+	})
 }
 
 func TestSurvivingVMIsStoppedAtStart(t *testing.T) {

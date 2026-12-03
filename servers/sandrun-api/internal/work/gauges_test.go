@@ -8,7 +8,9 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -50,104 +52,190 @@ func (r *gaugeRows) Scan(dest ...any) error {
 	return nil
 }
 
-func TestSampleWorkGauges(t *testing.T) {
+func TestSampleGauge(t *testing.T) {
 	kind := int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION)
 	normal := int16(sandrunv1.Priority_PRIORITY_NORMAL)
 	high := int16(sandrunv1.Priority_PRIORITY_HIGH)
-	linux := int16(sandrunv1.GuestOs_GUEST_OS_LINUX)
-	windows := int16(sandrunv1.GuestOs_GUEST_OS_WINDOWS)
 	request := [3]string{"DEV_SESSION", "NORMAL", "QUEUED"}
 	oldRequest := [3]string{"DEV_SESSION", "HIGH", "STARTING"}
-	runner := [3]string{"DEV_SESSION", "LINUX", "WARM"}
-	oldRunner := [3]string{"DEV_SESSION", "WINDOWS", "BUSY"}
-	initial := workGaugeSnapshot{
-		requests: gaugeCounts{request: 2, oldRequest: 3},
-		runners:  gaugeCounts{runner: 4, oldRunner: 5},
+	previous := gaugeCounts{request: 2, oldRequest: 3}
+	labels := func(kind, priority, state int16) [3]string {
+		return [3]string{kindLabel(sandrunv1.WorkloadKind(kind)), priorityLabel(sandrunv1.Priority(priority)), reqStateLabel(sandrunv1.RequestState(state))}
 	}
-	wantPartial := workGaugeSnapshot{
-		requests: gaugeCounts{request: 7, oldRequest: 0},
-		runners:  gaugeCounts{runner: 8, oldRunner: 0},
-	}
-	wantEmpty := workGaugeSnapshot{
-		requests: gaugeCounts{request: 0, oldRequest: 0},
-		runners:  gaugeCounts{runner: 0, oldRunner: 0},
-	}
-	requests := []gaugeRow{{kind, normal, int16(reqQueued), 7}, {kind, high, int16(reqQueued), 9}}
-	runners := []gaugeRow{{kind, linux, int16(runWarm), 8}, {kind, windows, int16(runWarm), 9}}
-
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	rows := []gaugeRow{{kind, normal, int16(reqQueued), 7}, {kind, high, int16(reqQueued), 9}}
 	failure := errors.New("grouped query fixture error")
-	for _, statement := range []string{requestGaugeQuery, runnerGaugeQuery} {
-		gauge := "requests"
-		if statement == runnerGaugeQuery {
-			gauge = "runners"
-		}
-		for _, phase := range []string{"query", "scan", "iteration"} {
-			t.Run(gauge+"/"+phase, func(t *testing.T) {
-				var opened []*gaugeRows
-				query := func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
-					found := requests
-					if sql == runnerGaugeQuery {
-						found = runners
-					}
-					rows := &gaugeRows{data: found[:1]}
-					if sql == statement {
-						switch phase {
-						case "query":
-							return nil, failure
-						case "scan":
-							rows.data = found
-							rows.scanErr = failure
-						case "iteration":
-							rows.data = found[1:]
-							rows.iterationErr = failure
-						}
-					}
-					opened = append(opened, rows)
-					return rows, nil
-				}
-				sample := sampleWorkGauges(t.Context(), query, logger, initial)
-				want := wantPartial
-				if statement == requestGaugeQuery {
-					want.requests = nil
-				} else {
-					want.runners = nil
-				}
-				assertGaugeSnapshot(t, sample, want)
-				for _, rows := range opened {
-					if !rows.closed {
-						t.Fatal("sample left rows open")
-					}
-				}
-				current := initial.withSample(sample)
-				if statement == requestGaugeQuery {
-					want.requests = initial.requests
-				} else {
-					want.runners = initial.runners
-				}
-				assertGaugeSnapshot(t, current, want)
 
-				complete := sampleWorkGauges(t.Context(), func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
-					if sql == requestGaugeQuery {
-						return &gaugeRows{data: requests[:1]}, nil
-					}
-					return &gaugeRows{data: runners[:1]}, nil
-				}, logger, current)
-				assertGaugeSnapshot(t, current.withSample(complete), wantPartial)
+	for _, phase := range []string{"query", "scan", "iteration"} {
+		t.Run(phase, func(t *testing.T) {
+			var opened *gaugeRows
+			query := func(context.Context, string, ...any) (pgx.Rows, error) {
+				fixture := &gaugeRows{data: rows[:1]}
+				switch phase {
+				case "query":
+					return nil, failure
+				case "scan":
+					fixture.data = rows
+					fixture.scanErr = failure
+				case "iteration":
+					fixture.data = rows[1:]
+					fixture.iterationErr = failure
+				}
+				opened = fixture
+				return fixture, nil
+			}
+			counts, err := sampleGauge(t.Context(), query, requestGaugeQuery, openRequestStates, previous, labels)
+			if !errors.Is(err, failure) || counts != nil {
+				t.Fatalf("sampleGauge() = %v, %v, want nil counts and the fixture error", counts, err)
+			}
+			if opened != nil && !opened.closed {
+				t.Fatal("sample left rows open")
+			}
+		})
+	}
 
-				empty := sampleWorkGauges(t.Context(), func(context.Context, string, ...any) (pgx.Rows, error) {
-					return &gaugeRows{}, nil
-				}, logger, complete)
-				assertGaugeSnapshot(t, complete.withSample(empty), wantEmpty)
-			})
-		}
+	complete, err := sampleGauge(t.Context(), func(context.Context, string, ...any) (pgx.Rows, error) {
+		return &gaugeRows{data: rows[:1]}, nil
+	}, requestGaugeQuery, openRequestStates, previous, labels)
+	if err != nil || !maps.Equal(complete, gaugeCounts{request: 7, oldRequest: 0}) {
+		t.Fatalf("complete sample = %v, %v", complete, err)
+	}
+	empty, err := sampleGauge(t.Context(), func(context.Context, string, ...any) (pgx.Rows, error) {
+		return &gaugeRows{}, nil
+	}, requestGaugeQuery, openRequestStates, complete, labels)
+	if err != nil || !maps.Equal(empty, gaugeCounts{request: 0, oldRequest: 0}) {
+		t.Fatalf("empty sample = %v, %v", empty, err)
 	}
 }
 
-func assertGaugeSnapshot(t *testing.T, got, want workGaugeSnapshot) {
-	t.Helper()
-	if !maps.Equal(got.requests, want.requests) || (got.requests == nil) != (want.requests == nil) ||
-		!maps.Equal(got.runners, want.runners) || (got.runners == nil) != (want.runners == nil) {
-		t.Fatalf("snapshot = %+v, want %+v", got, want)
+// TestRunGaugeCollectorsIndependentQueries holds one aggregate until its
+// context ends and expects the other aggregate to keep publishing fresh counts.
+func TestRunGaugeCollectorsIndependentQueries(t *testing.T) {
+	kind := int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION)
+	normal := int16(sandrunv1.Priority_PRIORITY_NORMAL)
+	linux := int16(sandrunv1.GuestOs_GUEST_OS_LINUX)
+	request := [3]string{"DEV_SESSION", "NORMAL", "QUEUED"}
+	runner := [3]string{"DEV_SESSION", "LINUX", "WARM"}
+	const interval = 20 * time.Millisecond
+
+	for _, held := range []string{requestGaugeQuery, runnerGaugeQuery} {
+		t.Run(map[string]string{requestGaugeQuery: "requests held", runnerGaugeQuery: "runners held"}[held], func(t *testing.T) {
+			var calls, heldCalls, heldEnded atomic.Int64
+			var fresh atomic.Int64 // sequence number returned to the free aggregate
+			query := func(ctx context.Context, sql string, _ ...any) (pgx.Rows, error) {
+				calls.Add(1)
+				if sql == held {
+					if heldCalls.Add(1) == 1 {
+						// The first query for the held aggregate completes, so a
+						// last complete sample exists.
+						return gaugeFixtureRows(sql, kind, normal, linux, 1), nil
+					}
+					<-ctx.Done()
+					heldEnded.Add(1)
+					return nil, ctx.Err()
+				}
+				return gaugeFixtureRows(sql, kind, normal, linux, fresh.Add(1)+1), nil
+			}
+
+			var published atomic.Pointer[workGaugeSnapshot]
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() {
+				done <- runGaugeCollectors(ctx, query, slog.New(slog.NewTextHandler(io.Discard, nil)), interval, &published)
+			}()
+
+			freeCount := func(s *workGaugeSnapshot) int64 {
+				if held == requestGaugeQuery {
+					return s.runners[runner]
+				}
+				return s.requests[request]
+			}
+			heldCount := func(s *workGaugeSnapshot) int64 {
+				if held == requestGaugeQuery {
+					return s.requests[request]
+				}
+				return s.runners[runner]
+			}
+			var seen int64
+			deadline := time.Now().Add(10 * time.Second)
+			updates := 0
+			for updates < 3 {
+				if time.Now().After(deadline) {
+					t.Fatal("free gauge did not keep updating while the other query was pending")
+				}
+				if s := published.Load(); s != nil && freeCount(s) > seen {
+					seen = freeCount(s)
+					updates++
+				}
+				time.Sleep(time.Millisecond)
+			}
+			// The pending query ended at its own deadline, not at lease loss,
+			// and the delayed gauge kept its last complete counts.
+			if heldEnded.Load() == 0 {
+				t.Fatal("pending query did not end at its own deadline before lease loss")
+			}
+			if got := heldCount(published.Load()); got != 1 {
+				t.Fatalf("delayed gauge = %d, want last complete count 1", got)
+			}
+
+			cancel()
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("runGaugeCollectors() = %v, want context.Canceled", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("collectors did not retire on lease loss")
+			}
+			// All collector goroutines have ended: no query may start afterwards.
+			before := calls.Load()
+			time.Sleep(5 * interval)
+			if calls.Load() != before {
+				t.Fatal("a query started after lease loss")
+			}
+		})
 	}
+}
+
+// TestRunGaugeCollectorsLeaseLossEndsPendingQuery checks that lease loss ends
+// pending queries before their own deadline.
+func TestRunGaugeCollectorsLeaseLossEndsPendingQuery(t *testing.T) {
+	for _, held := range []string{requestGaugeQuery, runnerGaugeQuery} {
+		t.Run(held[:20], func(t *testing.T) {
+			started := make(chan struct{}, 1)
+			query := func(ctx context.Context, sql string, _ ...any) (pgx.Rows, error) {
+				if sql != held {
+					return &gaugeRows{}, nil
+				}
+				select {
+				case started <- struct{}{}:
+				default:
+				}
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			var published atomic.Pointer[workGaugeSnapshot]
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() {
+				done <- runGaugeCollectors(ctx, query, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Hour, &published)
+			}()
+			<-started
+			cancel()
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("runGaugeCollectors() = %v, want context.Canceled", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("pending query outlived lease loss")
+			}
+		})
+	}
+}
+
+func gaugeFixtureRows(sql string, kind, priority, guest int16, count int64) *gaugeRows {
+	if sql == requestGaugeQuery {
+		return &gaugeRows{data: []gaugeRow{{kind, priority, int16(reqQueued), count}}}
+	}
+	return &gaugeRows{data: []gaugeRow{{kind, guest, int16(runWarm), count}}}
 }

@@ -147,12 +147,7 @@ func relaySendInterrupt(ctx context.Context) func() error {
 // returns only after the last stream.Send ended, so the handler never returns
 // while a send still writes to the response.
 func serveRelayConn(ctx context.Context, conn *relay.Conn, stream *connect.BidiStream[ownsandv1.ConnectRequest, ownsandv1.ConnectResponse], now func() time.Time) error {
-	conn.SetSendInterrupt(relaySendInterrupt(ctx))
-	if writer, ok := ctx.Value(agentWireWriterKey{}).(*agentWireWriter); ok {
-		writer.now = now
-		conn.SetWireWriteMeter(writer.meterWrites)
-	}
-	return conn.Run(func() (*ownsandv1.DataFrame, error) {
+	return serveRelayConnWith(ctx, conn, now, func() (*ownsandv1.DataFrame, error) {
 		req, err := stream.Receive()
 		if err != nil {
 			return nil, err
@@ -161,6 +156,19 @@ func serveRelayConn(ctx context.Context, conn *relay.Conn, stream *connect.BidiS
 	}, func(f *ownsandv1.DataFrame) error {
 		return stream.Send(&ownsandv1.ConnectResponse{Frame: f})
 	})
+}
+
+// serveRelayConnWith is serveRelayConn over explicit transport receive and
+// send functions. Production passes the Connect stream's; a test wraps them to
+// observe when each transport send starts and ends relative to Run returning.
+func serveRelayConnWith(ctx context.Context, conn *relay.Conn, now func() time.Time,
+	recv func() (*ownsandv1.DataFrame, error), send func(*ownsandv1.DataFrame) error) error {
+	conn.SetSendInterrupt(relaySendInterrupt(ctx))
+	if writer, ok := ctx.Value(agentWireWriterKey{}).(*agentWireWriter); ok {
+		writer.now = now
+		conn.SetWireWriteMeter(writer.meterWrites)
+	}
+	return conn.Run(recv, send)
 }
 
 // RelayHandler serves RelayService.

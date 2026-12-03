@@ -207,8 +207,11 @@ func New(opts Options) (*App, error) {
 			}
 			supervisor.Start()
 		},
-		OnLose:  supervisor.Stop,
-		OnDrain: supervisor.BeginStop,
+		// Cancel the workers before the lease_lost log, which can block on its
+		// sink; OnLose then waits until they return.
+		OnLoseBegin: func() { supervisor.BeginStop() },
+		OnLose:      supervisor.Stop,
+		OnDrain:     supervisor.BeginStop,
 	}
 	daily := &jobs.Daily{Logger: opts.Logger, Now: opts.Now, Interval: opts.DailyJobInterval}
 	authn := &api.Authenticator{Service: svc, Logto: opts.Logto}

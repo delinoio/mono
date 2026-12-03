@@ -169,6 +169,21 @@ var errUnsettledRegistration = errors.New("the previous GitHub registration of t
 // webhook settles it, and the retry sends no second runner program.
 var errBusyRegistration = fmt.Errorf("%w: GitHub refused to remove the previous registration of the runner because it took a job", work.ErrStartDeferred)
 
+// errSettledWhileStarting defers a start retry whose runner a webhook already
+// moved to BUSY. GitHub bound the job to the runner, so the earlier start
+// reached the guest. The runner is not deleted: the retry stops without a
+// failure log and leaves the runner to the webhooks.
+var errSettledWhileStarting = fmt.Errorf("%w: a webhook already bound the runner to its job", work.ErrStartDeferred)
+
+// startStateError maps a runner state that cannot publish a registration to
+// the error that ends the start retry.
+func startStateError(state sandrunv1.RunnerState) error {
+	if state == sandrunv1.RunnerState_RUNNER_STATE_BUSY {
+		return errSettledWhileStarting
+	}
+	return errDeletedWhileStarting
+}
+
 var errPoolInstallationUnavailable = errors.New("the GitHub installation of the runner pool is not linked or not active")
 
 // startRegistration holds a share lock on the installation until it publishes
@@ -317,7 +332,7 @@ func (l *Layer) publishRegistrationLabel(ctx context.Context, r *work.Runner, in
 				return err
 			}
 			if !canPublishRegistration(sandrunv1.RunnerState(state)) {
-				return errDeletedWhileStarting
+				return startStateError(sandrunv1.RunnerState(state))
 			}
 			if !prev.jitNotAttempted {
 				jitNotAttempted, err = l.deleteStoredRegistration(ctx, current, r.ID, prev)
@@ -347,7 +362,7 @@ func (l *Layer) publishRegistrationLabel(ctx context.Context, r *work.Runner, in
 			return err
 		}
 		if !canPublishRegistration(state) {
-			return errDeletedWhileStarting
+			return startStateError(state)
 		}
 		label = p.GitHubLabel()
 		if unsettled && !strings.EqualFold(prev.label, label) {

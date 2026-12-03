@@ -452,19 +452,25 @@ func TestHeartbeatReportsFreeDiskChanges(t *testing.T) {
 			return samples[i], nil
 		}
 	})
-	next := func(e *ownsandv1.AgentEnvelope) bool {
-		return e.GetHeartbeat() != nil || e.GetCapabilityReport() != nil
-	}
-	env, index := h.wait(0, "initial capability report", next)
+	// A refresh runs after its heartbeat on a worker goroutine, so a slow
+	// probe lets the next heartbeat reach the control plane first. Follow the
+	// heartbeats and the capability reports as two ordered streams instead of
+	// one interleaved sequence.
+	isHeartbeat := func(e *ownsandv1.AgentEnvelope) bool { return e.GetHeartbeat() != nil }
+	isReport := func(e *ownsandv1.AgentEnvelope) bool { return e.GetCapabilityReport() != nil }
+	env, index := h.wait(0, "initial capability report", isReport)
 	if got := env.GetCapabilityReport().GetCapabilities().GetFreeDiskBytes(); got != 10*gib {
 		t.Fatalf("initial report free disk = %d, want %d", got, 10*gib)
 	}
+	reportFrom, heartbeatFrom := index+1, 0
 	for i, want := range []int64{6 * gib, 8 * gib} {
-		env, index = h.wait(index+1, "heartbeat", next)
+		env, index = h.wait(heartbeatFrom, "heartbeat", isHeartbeat)
+		heartbeatFrom = index + 1
 		if got := env.GetHeartbeat().GetSequence(); got != uint64(i+1) {
 			t.Fatalf("heartbeat sequence = %d, want %d", got, i+1)
 		}
-		env, index = h.wait(index+1, "free disk refresh", next)
+		env, index = h.wait(reportFrom, "free disk refresh", isReport)
+		reportFrom = index + 1
 		if got := env.GetCapabilityReport().GetCapabilities().GetFreeDiskBytes(); got != want {
 			t.Fatalf("capability report after heartbeat %d has free disk %d, want %d", i+1, got, want)
 		}
@@ -2477,11 +2483,18 @@ func TestImportStopsWhenStaleCopyRemovalFails(t *testing.T) {
 	id, _ := uuidv7.NewString()
 	counter := &getCounter{id: id}
 	script := newRemovalScript()
-	env := newUpdateEnv(t, false)
+	// Hold the installer behind a gate so that the update cannot install and
+	// restart before the import result is delivered and checked.
+	env := newUpdateEnv(t, true)
 	f := newImportFixtureWith(t, counter.hook, env.tweak)
+	releaseInstaller := sync.OnceFunc(func() { close(env.unblock) })
+	t.Cleanup(releaseInstaller)
 	staged := f.markedCopy(t, id, script)
 	downloads := counter.n.Load()
 	f.stageUpdate(t)
+	if n := env.installs.Load(); n != 0 {
+		t.Fatalf("installer calls before the import = %d, want 0", n)
+	}
 	if res := f.h.command(staged); res.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_INTERNAL {
 		t.Fatalf("import with a failing removal = %v", res)
 	}
@@ -2491,7 +2504,12 @@ func TestImportStopsWhenStaleCopyRemovalFails(t *testing.T) {
 	if !f.h.agent.Sandboxes.HasSnapshot(id) {
 		t.Fatal("failed removal dropped the manager entry")
 	}
+	// The import released its reservation, so the update installs once the
+	// gate opens.
+	waitClosed(t, env.entered, "the installation after the failed import")
+	releaseInstaller()
 	waitInstalls(t, env, 1)
+	f.h.requireRunResult(ErrRestart)
 }
 
 // TestUpdateDefersToSandboxDuringTransfers checks that a live sandbox still

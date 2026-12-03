@@ -437,43 +437,6 @@ func (u *Updater) cleanupArtifactLocked(path string) {
 	}
 }
 
-// recordRunningRevocation saves the verified decision under the command
-// lock before applying it and fetching the artifact.
-func (u *Updater) recordRunningRevocation(order uint64, revoked bool, target string) error {
-	u.mu.Lock()
-	if err := u.commandInvalidationLocked(order); err != nil {
-		u.mu.Unlock()
-		return err
-	}
-	state := ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_DOWNLOADING
-	if revoked {
-		state = ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_REVOKED_PENDING_IDLE
-	}
-	if revoked || u.revokedRunning {
-		if _, err := u.opts.Store.UpdateAgent(func(a *store.AgentState) error {
-			if revoked {
-				a.RunningRevocation = &store.RunningRevocation{Version: u.opts.Running, TargetVersion: target}
-			} else if revocationApplies(a.RunningRevocation, u.opts.Running) {
-				a.RunningRevocation = nil
-			}
-			return nil
-		}); err != nil {
-			// A verified revocation must close the gate even if it cannot
-			// survive a restart. Keep any previous recovery target on failure.
-			if revoked {
-				u.keepRunningRevocationLocked(target)
-			}
-			u.mu.Unlock()
-			return fmt.Errorf("update: save running-version revocation: %w", err)
-		}
-	}
-	u.revokedRunning = revoked
-	u.state, u.target = state, target
-	u.mu.Unlock()
-	u.opts.Logger.Info("agent update state", "update_state", state.String(), "target_version", target)
-	return nil
-}
-
 // keepRunningRevocationLocked closes the create gate without changing a
 // previously recorded recovery target. The caller holds u.mu.
 func (u *Updater) keepRunningRevocationLocked(target string) {
@@ -780,19 +743,26 @@ const (
 // A callback error skips the atomic write in Store.UpdateAgent.
 var errManifestAlreadyAccepted = errors.New("update: release manifest checkpoint already matches")
 
+// acceptManifest persists the verified manifest checkpoint and, while the
+// command is still current, the running-version decision for that manifest in
+// one Store.UpdateAgent write inside one u.mu critical section. A crash or a
+// competing command therefore cannot leave a checkpoint without its decision.
+// A superseded command still advances the checkpoint, but it returns
+// ErrSuperseded without touching the saved decision or the in-memory state.
 func (u *Updater) acceptManifest(checkpoint store.ManifestCheckpoint, order uint64, target string, runningRevoked bool) error {
 	var acceptedSequence uint64
 	var reason manifestRejectReason
 	var writeCheckpoint bool
 
-	// Fence the write against device removal. Command order still governs
-	// revocation and artifact use, but every verified download can advance
-	// the checkpoint.
+	// Fence the write against device removal. Command order governs the
+	// revocation decision and artifact use, but every verified download can
+	// advance the checkpoint.
 	u.mu.Lock()
 	if u.removing {
 		u.mu.Unlock()
 		return ErrRemovalAborted
 	}
+	current := u.commandInvalidationLocked(order) == nil
 	_, err := u.opts.Store.UpdateAgent(func(st *store.AgentState) error {
 		accepted := st.ReleaseManifest
 		if accepted != nil {
@@ -806,39 +776,66 @@ func (u *Updater) acceptManifest(checkpoint store.ManifestCheckpoint, order uint
 			reason = manifestOlderSequence
 			return ErrManifestRollback
 		case checkpoint.Sequence == acceptedSequence:
-			if checkpoint.SHA256 == accepted.SHA256 {
-				return errManifestAlreadyAccepted
+			if checkpoint.SHA256 != accepted.SHA256 {
+				reason = manifestConflictingContent
+				return ErrManifestRollback
 			}
-			reason = manifestConflictingContent
-			return ErrManifestRollback
 		default:
 			st.ReleaseManifest = &checkpoint
 			writeCheckpoint = true
-			return nil
 		}
+		changed := writeCheckpoint
+		if current && (runningRevoked || u.revokedRunning) {
+			if runningRevoked {
+				want := store.RunningRevocation{Version: u.opts.Running, TargetVersion: target}
+				if st.RunningRevocation == nil || *st.RunningRevocation != want {
+					st.RunningRevocation = &want
+					changed = true
+				}
+			} else if revocationApplies(st.RunningRevocation, u.opts.Running) {
+				st.RunningRevocation = nil
+				changed = true
+			}
+		}
+		if !changed {
+			return errManifestAlreadyAccepted
+		}
+		return nil
 	})
-	if err == nil || errors.Is(err, errManifestAlreadyAccepted) {
+	alreadyAccepted := errors.Is(err, errManifestAlreadyAccepted)
+	if err == nil || alreadyAccepted {
 		u.acceptedManifest = checkpoint
-	} else if writeCheckpoint && u.commandInvalidationLocked(order) == nil && runningRevoked {
-		// A current command can still close the create gate for a verified
-		// revocation when the store accepts the sequence but cannot save it.
+		if current {
+			state := ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_DOWNLOADING
+			if runningRevoked {
+				state = ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_REVOKED_PENDING_IDLE
+			}
+			u.revokedRunning = runningRevoked
+			u.state, u.target = state, target
+		}
+	} else if reason == "" && current && runningRevoked {
+		// A verified revocation must close the gate even if it cannot survive
+		// a restart. Keep any previous recovery target on failure.
 		u.keepRunningRevocationLocked(target)
 	}
 	u.mu.Unlock()
 
 	switch {
-	case errors.Is(err, errManifestAlreadyAccepted):
-		return nil
 	case reason != "":
 		u.opts.Logger.Error("release manifest rejected", "manifest_sequence", checkpoint.Sequence,
 			"accepted_sequence", acceptedSequence, "reason", reason)
 		return err
-	case err != nil:
-		return fmt.Errorf("update: store release manifest checkpoint: %w", err)
-	default:
-		u.opts.Logger.Info("release manifest accepted", "manifest_sequence", checkpoint.Sequence)
-		return nil
+	case err != nil && !alreadyAccepted:
+		return fmt.Errorf("update: store release manifest checkpoint and running-version revocation: %w", err)
 	}
+	if writeCheckpoint {
+		u.opts.Logger.Info("release manifest accepted", "manifest_sequence", checkpoint.Sequence)
+	}
+	if !current {
+		return ErrSuperseded
+	}
+	u.opts.Logger.Info("agent update state", "target_version", target, "running_revoked", runningRevoked)
+	return nil
 }
 
 type verifiedDownload struct {
@@ -868,9 +865,6 @@ func (u *Updater) download(ctx context.Context, target string, order uint64) (ve
 	checkpoint := store.ManifestCheckpoint{Sequence: m.Sequence, SHA256: hex.EncodeToString(digest[:])}
 	runningRevoked := m.Revoked(u.opts.Running)
 	if err := u.acceptManifest(checkpoint, order, target, runningRevoked); err != nil {
-		return verifiedDownload{}, err
-	}
-	if err := u.recordRunningRevocation(order, runningRevoked, target); err != nil {
 		return verifiedDownload{}, err
 	}
 	if m.Revoked(target) {

@@ -1040,7 +1040,15 @@ func TestRelayBoundsFramesWithoutCredit(t *testing.T) {
 	t.Parallel()
 	limits := relay.Limits{StreamBuffer: 48 << 20, MaxStreamsPerConn: 64, MaxStreamsPerGrant: 4, Keepalive: time.Second, IdleTimeout: time.Minute,
 		MaxQueuedControlFrames: 4, MaxQueuedControlBytes: 64 << 10}
-	env := testenv.New(t, func(o *app.Options) { o.RelayLimits = &limits })
+	env := testenv.New(t, func(o *app.Options) {
+		o.RelayLimits = &limits
+		// The test environment rotates an accepted stream after 3 s with an OK
+		// status. The caller here reads nothing until the agent connection
+		// closed, which can take longer than that on a loaded machine. The
+		// handler then rotates the stream instead of reporting the closed
+		// connection. Keep the rotation out of this test's time window.
+		o.RelayTiming.Rotation = time.Minute
+	})
 	org, agent, sandboxID := runningSandbox(t, env)
 
 	// An agent that queues frames without credit beyond the limit while the
