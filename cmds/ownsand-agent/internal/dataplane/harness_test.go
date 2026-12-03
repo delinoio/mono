@@ -126,7 +126,7 @@ func newWorld(t *testing.T) *world {
 	t.Cleanup(func() {
 		d.Close()
 		m.Close()
-		rt.Close()
+		closeRuntime(t, rt.Close)
 	})
 	w := &world{t: t, m: m, d: d, sandbox: newID(t)}
 	now := time.Now()
@@ -142,6 +142,23 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	return w
+}
+
+// errorReporter is the part of testing.TB that closeRuntime needs. A fake can
+// implement it, which testing.TB does not allow.
+type errorReporter interface {
+	Helper()
+	Errorf(format string, args ...any)
+}
+
+// closeRuntime closes the process runtime and fails the owning test when the
+// close returns an error. processrt.Runtime.Close joins every guest deletion
+// error, so a guest helper that cannot be deleted must not pass silently.
+func closeRuntime(tb errorReporter, closeFn func() error) {
+	tb.Helper()
+	if err := closeFn(); err != nil {
+		tb.Errorf("close process runtime: %v", err)
+	}
 }
 
 func newID(t *testing.T) string {
