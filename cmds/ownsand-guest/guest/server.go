@@ -122,6 +122,9 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Use the resolved directory from here on: a `..` after a symlink in the
+	// configured path would otherwise name a different directory.
+	cfg.StateDir = lock.dir
 	reads, err := newReadManager(filepath.Join(cfg.StateDir, "reads"), cfg.Now, cfg.Logger)
 	if err != nil {
 		lock.release()

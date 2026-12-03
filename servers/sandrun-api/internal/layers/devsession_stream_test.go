@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -321,4 +322,181 @@ func TestDevSessionFileReadRotation(t *testing.T) {
 	if !stream.Receive() || stream.Msg().GetEnd().GetSizeBytes() != int64(len(data)) || stream.Receive() || stream.Err() != nil {
 		t.Fatalf("resumed read should complete with the original size and OK: %v", stream.Err())
 	}
+}
+
+// TestDevSessionRotationBeforeTerminalEvent delays a successful upstream
+// return past the relay cutoff while the request context and the write grace
+// are still active. The handler must close with OK and no terminal event, and
+// the client resumes with the same IDs.
+func TestDevSessionRotationBeforeTerminalEvent(t *testing.T) {
+	t.Parallel()
+	const relayLimit = 200 * time.Millisecond
+	// Return after the cutoff but well inside the write grace period.
+	const lateReturn = relayLimit + 100*time.Millisecond
+	w := newWorkWorld(t, devsession.Timing{StreamLimit: relayLimit, WriteGracePeriod: 5 * time.Second, KeepaliveInterval: time.Minute})
+	session, sandboxID := w.runningSession(t)
+	httpClient, baseURL := startStreamH2C(t, w.env.App.Handler(), 1<<20)
+	client := sandrunv1connect.NewDevSessionServiceClient(httpClient, baseURL)
+	auth := "Bearer " + testenv.UserTokenPrefix + w.org.Member
+	code := int64(3)
+	var lateExec atomic.Bool
+	w.fake.SetExec(func(ctx context.Context, _ string, _ ownsand.ExecParams) (*ownsand.ExecResult, error) {
+		if lateExec.Load() {
+			// Ignore ctx on purpose: a successful return can arrive after the cutoff.
+			time.Sleep(lateReturn)
+		}
+		return &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
+	}, func(ctx context.Context, _, _ string, _ ownsand.AttachParams) (*ownsand.ExecResult, error) {
+		return &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
+	})
+	wantExited := func(t *testing.T, ev *sandrunv1.DevSessionExecEvent) {
+		t.Helper()
+		if ev.GetExited() == nil || ev.GetExited().GetExitCode() != code {
+			t.Fatalf("event = %v, want exit code %d", ev, code)
+		}
+	}
+
+	t.Run("exec", func(t *testing.T) {
+		execID := api.NewID()
+		req := connect.NewRequest(&sandrunv1.ExecDevSessionRequest{
+			OrganizationId: w.org.ID, DevSessionId: session.GetDevSessionId(), ExecId: execID, Command: []string{"test-command"},
+		})
+		req.Header().Set("Authorization", auth)
+		// Control: a result before the cutoff still ends with the exit event.
+		stream, err := client.ExecDevSession(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stream.Close()
+		if !stream.Receive() {
+			t.Fatalf("missing exit event before the cutoff: %v", stream.Err())
+		}
+		wantExited(t, stream.Msg().GetEvent())
+		if stream.Receive() || stream.Err() != nil {
+			t.Fatalf("control stream should end with OK: %v", stream.Err())
+		}
+
+		lateExec.Store(true)
+		defer lateExec.Store(false)
+		req = connect.NewRequest(&sandrunv1.ExecDevSessionRequest{
+			OrganizationId: w.org.ID, DevSessionId: session.GetDevSessionId(), ExecId: api.NewID(), Command: []string{"test-command"},
+		})
+		req.Header().Set("Authorization", auth)
+		late, err := client.ExecDevSession(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer late.Close()
+		if late.Receive() {
+			t.Fatalf("rotation sent a terminal event: %v", late.Msg())
+		}
+		if err := late.Err(); err != nil {
+			t.Fatalf("rotation should end with OK: %v", err)
+		}
+		// Resume with the same exec_id.
+		attachReq := connect.NewRequest(&sandrunv1.AttachDevSessionExecRequest{
+			OrganizationId: w.org.ID, DevSessionId: session.GetDevSessionId(), ExecId: execID,
+		})
+		attachReq.Header().Set("Authorization", auth)
+		resumed, err := client.AttachDevSessionExec(t.Context(), attachReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resumed.Close()
+		if !resumed.Receive() {
+			t.Fatalf("missing resumed exit event: %v", resumed.Err())
+		}
+		wantExited(t, resumed.Msg().GetEvent())
+	})
+
+	t.Run("attach", func(t *testing.T) {
+		execID := api.NewID()
+		w.fake.SetExec(func(context.Context, string, ownsand.ExecParams) (*ownsand.ExecResult, error) {
+			return &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
+		}, func(ctx context.Context, _, _ string, _ ownsand.AttachParams) (*ownsand.ExecResult, error) {
+			if lateExec.Load() {
+				time.Sleep(lateReturn)
+			}
+			return &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
+		})
+		attach := func() *connect.ServerStreamForClient[sandrunv1.AttachDevSessionExecResponse] {
+			req := connect.NewRequest(&sandrunv1.AttachDevSessionExecRequest{
+				OrganizationId: w.org.ID, DevSessionId: session.GetDevSessionId(), ExecId: execID,
+			})
+			req.Header().Set("Authorization", auth)
+			stream, err := client.AttachDevSessionExec(t.Context(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = stream.Close() })
+			return stream
+		}
+		control := attach()
+		if !control.Receive() {
+			t.Fatalf("missing exit event before the cutoff: %v", control.Err())
+		}
+		wantExited(t, control.Msg().GetEvent())
+		lateExec.Store(true)
+		defer lateExec.Store(false)
+		late := attach()
+		if late.Receive() || late.Err() != nil {
+			t.Fatalf("rotation should end with OK and no terminal event: %v %v", late.Msg(), late.Err())
+		}
+		lateExec.Store(false)
+		resumed := attach()
+		if !resumed.Receive() {
+			t.Fatalf("missing resumed exit event: %v", resumed.Err())
+		}
+		wantExited(t, resumed.Msg().GetEvent())
+	})
+
+	t.Run("read", func(t *testing.T) {
+		path := "late.txt"
+		data := []byte("late file")
+		w.fake.SetFile(w.osOrg, sandboxID, "/home/dev/work/"+path, data)
+		var late atomic.Bool
+		w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+			o.OnFileReadDone = func(context.Context, ownsand.FileReadParams) {
+				if late.Load() {
+					time.Sleep(lateReturn)
+				}
+			}
+		})
+		readID := api.NewID()
+		read := func(offset int64) *connect.ServerStreamForClient[sandrunv1.ReadDevSessionFileResponse] {
+			req := connect.NewRequest(&sandrunv1.ReadDevSessionFileRequest{
+				OrganizationId: w.org.ID, DevSessionId: session.GetDevSessionId(), ReadId: readID, Path: path, Offset: offset,
+			})
+			req.Header().Set("Authorization", auth)
+			stream, err := client.ReadDevSessionFile(t.Context(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = stream.Close() })
+			return stream
+		}
+		// Control: a read that completes before the cutoff ends with the end message.
+		control := read(0)
+		if !control.Receive() || !bytes.Equal(control.Msg().GetChunk().GetData(), data) {
+			t.Fatalf("missing control chunk: %v", control.Err())
+		}
+		if !control.Receive() || control.Msg().GetEnd().GetSizeBytes() != int64(len(data)) || control.Receive() || control.Err() != nil {
+			t.Fatalf("control read should end with the file size: %v", control.Err())
+		}
+
+		late.Store(true)
+		stream := read(0)
+		if !stream.Receive() || !bytes.Equal(stream.Msg().GetChunk().GetData(), data) {
+			t.Fatalf("missing chunk: %v", stream.Err())
+		}
+		if stream.Receive() || stream.Err() != nil {
+			t.Fatalf("rotation should end with OK and no end message: %v %v", stream.Msg(), stream.Err())
+		}
+		late.Store(false)
+		next := int64(len(data))
+		resumed := read(next)
+		if !resumed.Receive() || resumed.Msg().GetEnd().GetSizeBytes() != int64(len(data)) || resumed.Receive() || resumed.Err() != nil {
+			t.Fatalf("resumed read should complete with the file size: %v", resumed.Err())
+		}
+	})
 }

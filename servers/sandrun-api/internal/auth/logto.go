@@ -33,9 +33,20 @@ func NewLogtoValidator(cfg LogtoConfig) *LogtoValidator {
 }
 
 // Validate checks a bearer token and returns the Logto user ID (`sub`).
+// When the caller's own context ends while the validator waits for signing
+// keys, it returns that context error, so the caller can tell a canceled or
+// expired request from a rejected token. A context error from the shared key
+// fetch while the caller's context is still live (its own 10-second timeout)
+// is an ordinary rejection.
 func (v *LogtoValidator) Validate(ctx context.Context, raw string) (string, error) {
 	token, err := v.validator.Validate(ctx, raw)
-	if err != nil || token.MachineToMachine() || !token.HasScope(RequiredScope) {
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+			return "", ctxErr
+		}
+		return "", ErrInvalidToken
+	}
+	if token.MachineToMachine() || !token.HasScope(RequiredScope) {
 		return "", ErrInvalidToken
 	}
 	return token.Subject, nil

@@ -487,11 +487,17 @@ func (f *Fake) Lists() int {
 }
 
 // ScriptPages serves the given pages in order before returning to the
-// normal pending list.
+// normal pending list. It copies each page's Requests, so a later edit of the
+// caller's slices does not change a scripted response. A nil Requests stays
+// nil (JSON null) and an empty non-nil Requests stays empty (JSON []).
 func (f *Fake) ScriptPages(pages ...Page) {
+	cloned := slices.Clone(pages)
+	for i := range cloned {
+		cloned[i].Requests = slices.Clone(cloned[i].Requests)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.pages = slices.Clone(pages)
+	f.pages = cloned
 }
 
 // WatchCalls returns pending-list calls, attempted claim IDs and stream

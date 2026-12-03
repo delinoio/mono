@@ -38,6 +38,10 @@ export function GitHubSetupPage({
   const { navigate, isCurrentVisit } = useRouter();
   const queryClient = useQueryClient();
   const link = useMutation(GitHubService.method.linkGitHubInstallation, {
+    // The variables hold the single-use callback `code` and `state`. Drop the
+    // mutation from the shared cache once nothing observes it instead of
+    // keeping those values for the default five minutes.
+    gcTime: 0,
     onSuccess: (_, { organizationId }) =>
       refreshWorkSource(
         queryClient,

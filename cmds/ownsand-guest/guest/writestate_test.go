@@ -79,9 +79,21 @@ func recordFiles(t *testing.T, h *harness) []string {
 	return names
 }
 
-func exists(path string) bool {
+// exists reports whether path is present. Only a not-exist lookup error means
+// "absent"; any other error (permission, ENOTDIR, I/O) fails the test so a
+// broken lookup cannot be read as a successful cleanup.
+func exists(t testing.TB, path string) bool {
+	t.Helper()
 	_, err := os.Lstat(path)
-	return err == nil
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, fs.ErrNotExist):
+		return false
+	default:
+		t.Fatalf("lstat %s: %v", path, err)
+		return false
+	}
 }
 
 // startPartialWrite writes one non-final chunk to a new target that holds
@@ -126,18 +138,18 @@ func TestWriteRecoveryExpiresStagingFileAfterRestart(t *testing.T) {
 	if _, errd := h2.write(fin); errd.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
 		t.Fatalf("finish of a recovered write: %v", errd)
 	}
-	if !exists(tmp) {
+	if !exists(t, tmp) {
 		t.Fatal("a rejected chunk removed the staging file")
 	}
 
 	h2.clock.Advance(14 * time.Minute)
 	h2.srv.Sweep()
-	if !exists(tmp) {
+	if !exists(t, tmp) {
 		t.Fatal("staging file removed too early after restart")
 	}
 	h2.clock.Advance(2 * time.Minute)
 	h2.srv.Sweep()
-	if exists(tmp) {
+	if exists(t, tmp) {
 		t.Fatal("staging file kept after 15 minutes without a chunk")
 	}
 	if got := recordFiles(t, h2); len(got) != 0 {
@@ -295,17 +307,17 @@ func TestWriteRecoveryTimestampRange(t *testing.T) {
 				t.Errorf("recovered last chunk: got %s, want %s", last, tc.last)
 			}
 			recovered.srv.Sweep()
-			if !exists(staging) || !exists(record) {
+			if !exists(t, staging) || !exists(t, record) {
 				t.Fatal("staging file or record missing 30 seconds after the last chunk")
 			}
 			clock.Advance(OperationRetention - 30*time.Second - time.Nanosecond)
 			recovered.srv.Sweep()
-			if !exists(staging) || !exists(record) {
+			if !exists(t, staging) || !exists(t, record) {
 				t.Fatal("staging file or record missing 1 nanosecond before expiry")
 			}
 			clock.Advance(time.Nanosecond)
 			recovered.srv.Sweep()
-			if exists(staging) || exists(record) {
+			if exists(t, staging) || exists(t, record) {
 				t.Error("staging file or record still present at expiry")
 			}
 			if got, err := os.ReadFile(target); err != nil || string(got) != "old" {
@@ -329,12 +341,12 @@ func TestWriteRecoveryUsesTimeOfLastChunk(t *testing.T) {
 	// 6 minutes after the second chunk, 16 after the first.
 	h2.clock.Advance(6 * time.Minute)
 	h2.srv.Sweep()
-	if !exists(tmp) {
+	if !exists(t, tmp) {
 		t.Fatal("record was not refreshed by the second chunk")
 	}
 	h2.clock.Advance(10 * time.Minute)
 	h2.srv.Sweep()
-	if exists(tmp) {
+	if exists(t, tmp) {
 		t.Fatal("staging file kept after 15 minutes without a chunk")
 	}
 }
@@ -365,12 +377,12 @@ func TestWriteRejectedChunkDoesNotRefreshExpiry(t *testing.T) {
 			// 5 minutes after the rejected chunk is 15 after the accepted one.
 			cur.clock.Advance(4 * time.Minute)
 			cur.srv.Sweep()
-			if !exists(tmp) {
+			if !exists(t, tmp) {
 				t.Fatal("staging file removed too early")
 			}
 			cur.clock.Advance(time.Minute)
 			cur.srv.Sweep()
-			if exists(tmp) {
+			if exists(t, tmp) {
 				t.Fatal("a rejected chunk extended the lifetime of the staging file")
 			}
 		})
@@ -403,12 +415,12 @@ func TestWriteAcceptedChunkRefreshesExpiryBeforeFinish(t *testing.T) {
 			// 6 minutes after the accepted chunk, 16 after the first one.
 			cur.clock.Advance(6 * time.Minute)
 			cur.srv.Sweep()
-			if !exists(tmp) {
+			if !exists(t, tmp) {
 				t.Fatal("an accepted chunk did not refresh the expiry before its failed finish")
 			}
 			cur.clock.Advance(9 * time.Minute)
 			cur.srv.Sweep()
-			if exists(tmp) {
+			if exists(t, tmp) {
 				t.Fatal("staging file kept after 15 minutes without an accepted chunk")
 			}
 		})
@@ -430,12 +442,12 @@ func TestWriteRecoveryClampsFutureLastChunk(t *testing.T) {
 	}
 	h2.clock.Advance(14 * time.Minute)
 	h2.srv.Sweep()
-	if !exists(tmp) {
+	if !exists(t, tmp) {
 		t.Fatal("staging file removed too early")
 	}
 	h2.clock.Advance(2 * time.Minute)
 	h2.srv.Sweep()
-	if exists(tmp) {
+	if exists(t, tmp) {
 		t.Fatal("staging file of a future record never expired")
 	}
 }
@@ -516,7 +528,7 @@ func TestWriteRecoveryPromotesFirstTempRecord(t *testing.T) {
 	canonical, temp := demoteRecordToTemp(t, h, req)
 
 	h2 := restart(t, h, nil)
-	if exists(temp) || !exists(canonical) {
+	if exists(t, temp) || !exists(t, canonical) {
 		t.Fatalf("records after restart: %v", recordFiles(t, h2))
 	}
 	// The write is registered as recovered, like a write with a canonical record.
@@ -525,12 +537,12 @@ func TestWriteRecoveryPromotesFirstTempRecord(t *testing.T) {
 	}
 	h2.clock.Advance(14 * time.Minute)
 	h2.srv.Sweep()
-	if !exists(tmp) {
+	if !exists(t, tmp) {
 		t.Fatal("staging file removed too early after restart")
 	}
 	h2.clock.Advance(2 * time.Minute)
 	h2.srv.Sweep()
-	if exists(tmp) {
+	if exists(t, tmp) {
 		t.Fatal("staging file of a promoted temporary record kept after 15 minutes")
 	}
 	if got := recordFiles(t, h2); len(got) != 0 {
@@ -642,7 +654,7 @@ func TestWriteRecoveryFailedPromotionExpiresStagingFile(t *testing.T) { //nolint
 	}
 	h2.clock.Advance(time.Second)
 	h2.srv.Sweep()
-	if !exists(staging) {
+	if !exists(t, staging) {
 		t.Fatal("staging file disappeared after failed cleanup")
 	}
 	checkRecord()
@@ -653,7 +665,7 @@ func TestWriteRecoveryFailedPromotionExpiresStagingFile(t *testing.T) { //nolint
 		return os.Remove(path)
 	}
 	h2.srv.Sweep()
-	if exists(staging) || len(recordFiles(t, h2)) != 0 {
+	if exists(t, staging) || len(recordFiles(t, h2)) != 0 {
 		t.Fatal("staging file or record survived successful cleanup retry")
 	}
 	if got, err := os.ReadFile(target); err != nil || string(got) != "old" {
@@ -678,7 +690,7 @@ func TestWriteRecoveryFailedPromotionRetriesOnRestart(t *testing.T) { //nolint:p
 	assertWriteLostAfterRestart(t, h3, req)
 	h3.clock.Advance(10 * time.Minute)
 	h3.srv.Sweep()
-	if exists(tempPath(target, req.GetWriteId())) || len(recordFiles(t, h3)) != 0 {
+	if exists(t, tempPath(target, req.GetWriteId())) || len(recordFiles(t, h3)) != 0 {
 		t.Fatal("staging file or promoted record survived expiry")
 	}
 }
@@ -728,7 +740,7 @@ func TestWriteRecoveryCanonicalRecordWinsOverTempRecord(t *testing.T) {
 	}
 
 	h2 := restart(t, h, nil)
-	if exists(temp) {
+	if exists(t, temp) {
 		t.Fatal("stale temporary record kept next to the canonical record")
 	}
 	if got, err := os.ReadFile(canonical); err != nil || !bytes.Equal(got, canonicalData) {
@@ -737,12 +749,12 @@ func TestWriteRecoveryCanonicalRecordWinsOverTempRecord(t *testing.T) {
 	// The stale timestamp is more than 15 minutes old: it would already have
 	// expired the staging file at the first sweep.
 	h2.srv.Sweep()
-	if !exists(tmp) {
+	if !exists(t, tmp) {
 		t.Fatal("staging file expired by the stale temporary record")
 	}
 	h2.clock.Advance(16 * time.Minute)
 	h2.srv.Sweep()
-	if exists(tmp) {
+	if exists(t, tmp) {
 		t.Fatal("staging file of the canonical record kept")
 	}
 }
@@ -779,7 +791,7 @@ func TestWriteRecoveryRetainsUnreadableCanonicalRecord(t *testing.T) { //nolint:
 	if data, err := os.ReadFile(canonical); err != nil || !bytes.Equal(data, valid) {
 		t.Fatal("canonical record was not preserved")
 	}
-	if exists(invalid) {
+	if exists(t, invalid) {
 		t.Fatal("malformed canonical record was not removed")
 	}
 	out := logs.String()
@@ -794,7 +806,7 @@ func TestWriteRecoveryRetainsUnreadableCanonicalRecord(t *testing.T) { //nolint:
 	}
 	h3.clock.Advance(16 * time.Minute)
 	h3.srv.Sweep()
-	if exists(staging) || exists(canonical) {
+	if exists(t, staging) || exists(t, canonical) {
 		t.Fatal("staging file or canonical record survived expiry")
 	}
 }
@@ -884,7 +896,7 @@ func TestWriteRecoveryRemovesInvalidTempRecords(t *testing.T) {
 	h2.clock.Advance(time.Hour)
 	h2.srv.Sweep()
 	// The staging file of the discarded valid record is not tracked and stays.
-	if !exists(tmp) {
+	if !exists(t, tmp) {
 		t.Fatal("staging file removed without a record")
 	}
 }
@@ -1111,7 +1123,7 @@ func TestWriteRecoveryRetriesStaleRecordRemoval(t *testing.T) { //nolint:paralle
 				if files := recordFiles(t, h2); len(files) != 1 || files[0] != filepath.Base(path) {
 					t.Fatalf("records while cleanup pending: %v", files)
 				}
-				if exists(tempPath(req.GetPath(), id)) {
+				if exists(t, tempPath(req.GetPath(), id)) {
 					t.Fatal("same-ID request created a staging file during cleanup")
 				}
 			}
@@ -1179,7 +1191,7 @@ func TestWriteFinishedUploadSurvivesRestartAndExpiry(t *testing.T) {
 			assertWriteNotFound(t, h, req, "write completion is unknown after helper restart")
 			h.clock.Advance(ExpiredMemory)
 			h.srv.Sweep()
-			if exists(h.srv.writes.publicationPath(req.GetWriteId())) {
+			if exists(t, h.srv.writes.publicationPath(req.GetWriteId())) {
 				t.Fatal("publication fence kept after retention and expired memory")
 			}
 			if got, err := os.ReadFile(target); err != nil || string(got) != "later" {
@@ -1197,7 +1209,7 @@ func TestWritePublicationFencePrecedesRename(t *testing.T) { //nolint:parallelte
 	original := publishStaging
 	defer func() { publishStaging = original }()
 	publishStaging = func(e *writeEntry, identity fileIdentity) error {
-		if !exists(h.srv.writes.publicationPath(e.id)) {
+		if !exists(t, h.srv.writes.publicationPath(e.id)) {
 			t.Fatal("publication fence missing before rename")
 		}
 		if err := original(e, identity); err != nil {
@@ -1291,7 +1303,7 @@ func TestWriteFinishedRecordFailureIsRetriedBySweep(t *testing.T) {
 	h.srv.writes.mu.Lock()
 	_, pending = h.srv.writes.entries[req.GetWriteId()]
 	h.srv.writes.mu.Unlock()
-	if !pending || exists(rec) {
+	if !pending || exists(t, rec) {
 		t.Fatal("expected only the publication fence to remain after staging cleanup")
 	}
 }
@@ -1327,7 +1339,7 @@ func TestWriteRecoveryKeepsRecordWhenStagingLookupFails(t *testing.T) { //nolint
 	}
 	h2.clock.Advance(16 * time.Minute)
 	h2.srv.Sweep()
-	if exists(tmp) {
+	if exists(t, tmp) {
 		t.Fatal("staging file kept after the sweep that follows a failed lookup")
 	}
 	if got := recordFiles(t, h2); len(got) != 0 {
@@ -1349,7 +1361,7 @@ func TestWriteCleanupRetriesAfterFailure(t *testing.T) {
 	}
 	h.clock.Advance(16 * time.Minute)
 	h.srv.Sweep()
-	if !exists(tmp) {
+	if !exists(t, tmp) {
 		t.Fatal("staging file vanished although its removal failed")
 	}
 	if got := recordFiles(t, h); len(got) != 1 {
@@ -1369,12 +1381,12 @@ func TestWriteCleanupRetriesAfterFailure(t *testing.T) {
 		return os.Remove(path)
 	}
 	h2.srv.Sweep()
-	if !exists(tmp) || len(recordFiles(t, h2)) != 1 {
+	if !exists(t, tmp) || len(recordFiles(t, h2)) != 1 {
 		t.Fatal("cleanup must wait for a working removal")
 	}
 	fail2 = false
 	h2.srv.Sweep()
-	if exists(tmp) || len(recordFiles(t, h2)) != 0 {
+	if exists(t, tmp) || len(recordFiles(t, h2)) != 0 {
 		t.Fatal("cleanup did not finish after the removal worked")
 	}
 }
@@ -1495,10 +1507,10 @@ func TestWriteRecoveryRetainsUnreadableTempRecord(t *testing.T) { //nolint:paral
 	h2 := restart(t, h, func(c *Config) { c.Logger = slog.New(slog.NewJSONHandler(&logs, nil)) })
 	readWriteRecordFile = read
 
-	if data, err := os.ReadFile(temp); err != nil || !bytes.Equal(data, valid) || exists(canonical) {
+	if data, err := os.ReadFile(temp); err != nil || !bytes.Equal(data, valid) || exists(t, canonical) {
 		t.Fatalf("temporary record not retained untouched: %v", recordFiles(t, h2))
 	}
-	if !exists(staging) {
+	if !exists(t, staging) {
 		t.Fatal("staging file removed")
 	}
 	if _, errd := h2.write(req); errd.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
@@ -1513,12 +1525,12 @@ func TestWriteRecoveryRetainsUnreadableTempRecord(t *testing.T) { //nolint:paral
 	// record keeps its reservation.
 	h2.clock.Advance(16 * time.Minute)
 	h2.srv.Sweep()
-	if !exists(temp) || !exists(staging) {
+	if !exists(t, temp) || !exists(t, staging) {
 		t.Fatal("sweep removed the retained temporary record or its staging file")
 	}
 
 	h3 := restart(t, h2, nil)
-	if exists(temp) || !exists(canonical) {
+	if exists(t, temp) || !exists(t, canonical) {
 		t.Fatalf("record not promoted after the fault ended: %v", recordFiles(t, h3))
 	}
 	if _, errd := h3.write(req); errd.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND || !strings.Contains(errd.GetMessage(), "helper restart") {
@@ -1526,7 +1538,7 @@ func TestWriteRecoveryRetainsUnreadableTempRecord(t *testing.T) { //nolint:paral
 	}
 	h3.clock.Advance(16 * time.Minute)
 	h3.srv.Sweep()
-	if exists(staging) || exists(canonical) {
+	if exists(t, staging) || exists(t, canonical) {
 		t.Fatal("staging file or record survived expiry after promotion")
 	}
 }
@@ -1559,10 +1571,10 @@ func TestWriteRecoveryRemovesReadableInvalidTempRecord(t *testing.T) { //nolint:
 	}
 	restart(t, h, nil)
 	readWriteRecordFile = read
-	if exists(misnamed) || exists(malformed) {
+	if exists(t, misnamed) || exists(t, malformed) {
 		t.Fatal("readable invalid temporary record was not removed")
 	}
-	if !exists(temp) {
+	if !exists(t, temp) {
 		t.Fatal("unreadable temporary record was removed")
 	}
 }

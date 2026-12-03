@@ -1503,6 +1503,15 @@ func TestExecDevSessionTimeoutStartsAfterProcessStart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	client, ds := createExecTestSession(t, ctx, s, t.TempDir())
+	// The seam records whether the child exists when the timer arms. A timer
+	// armed before the start sees no process, whatever the scheduling is.
+	var armed atomic.Int32
+	var processAtArm atomic.Bool
+	s.guest.armExecTimeout = func(cmd *exec.Cmd, timeout time.Duration, fire func()) func() bool {
+		armed.Add(1)
+		processAtArm.Store(cmd.Process != nil && cmd.Process.Pid > 0 && cmd.ProcessState == nil)
+		return time.AfterFunc(timeout, fire).Stop
+	}
 	// The timeout ends before any process start can finish. It must stop
 	// the started command and must not fail the start.
 	stream, err := client.ExecDevSession(ctx, listTestRequest(&sandrunv1.ExecDevSessionRequest{
@@ -1512,6 +1521,9 @@ func TestExecDevSessionTimeoutStartsAfterProcessStart(t *testing.T) {
 	events := receiveExecEvents(t, stream, err)
 	if len(events) != 2 || events[0].GetStarted() == nil || !events[1].GetExited().GetTimedOut() {
 		t.Fatalf("a timeout shorter than the process start should deliver started and a timed-out exit, got %v", events)
+	}
+	if n := armed.Load(); n != 1 || !processAtArm.Load() {
+		t.Fatalf("timeout armed %d times, process existed at arming = %t; want one arming after the process start", n, processAtArm.Load())
 	}
 }
 

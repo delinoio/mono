@@ -305,8 +305,7 @@ func TestExecNoKillWhenCommandEndsBeforeTimeout(t *testing.T) {
 	h.srv.execs.killGrace = 100 * time.Millisecond
 	h.srv.execs.mu.Unlock()
 	pidFile, stopFile := execSurvivorFiles(t)
-	req := execReq(t, "/bin/sh", "-c", `"$@" >/dev/null 2>&1 & echo $! > "$PID_FILE"`,
-		"sh", helperCommand()[0], helperCommand()[1])
+	req := execReq(t, append([]string{"/bin/sh", "-c", `"$@" >/dev/null 2>&1 & echo $! > "$PID_FILE"`, "sh"}, helperCommand()...)...)
 	req.Env = map[string]string{
 		"PID_FILE":        pidFile,
 		helperModeEnv:     "sleep",
@@ -337,9 +336,9 @@ func TestExecNoTimeoutWhenDescendantHoldsPipeAfterExit(t *testing.T) {
 	leaderFile := filepath.Join(filepath.Dir(pidFile), "leader.pid")
 	// The descendant inherits the output pipes. Once Wait reaps the shell, the
 	// guest must continue to drain its output without signaling the descendant.
-	req := execReq(t, "/bin/sh", "-c", `"$@" &
+	req := execReq(t, append([]string{"/bin/sh", "-c", `"$@" &
 printf '%s\n' "$!" > "$PID_FILE"
-printf '%s\n' "$$" > "$LEADER_FILE"`, "sh", helperCommand()[0], helperCommand()[1])
+printf '%s\n' "$$" > "$LEADER_FILE"`, "sh"}, helperCommand()...)...)
 	req.Env = map[string]string{
 		"PID_FILE":        pidFile,
 		"LEADER_FILE":     leaderFile,

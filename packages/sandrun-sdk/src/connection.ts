@@ -234,7 +234,12 @@ export function guardedFetch(
     // the abort reason, then observe the late settlement: swallow a late
     // rejection and cancel the body of a late response.
     // Remove this race only if every supported custom fetch honors its signal.
-    const opening = Promise.resolve().then(() => fetch(input, init));
+    // Recheck the signal in the queued callback: an abort between the entry
+    // check and this microtask must not start a request that nobody awaits.
+    const opening = Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      return fetch(input, init);
+    });
     let onAbort!: () => void;
     const aborted = new Promise<never>((_resolve, reject) => {
       onAbort = () => reject(signal.reason);

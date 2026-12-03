@@ -363,7 +363,11 @@ func (f *fakeAgent) handle(m rpc, promptCancel chan struct{}) {
 		case "fast":
 			value, isBool := params["value"].(bool)
 			ok = isBool && params["type"] == "boolean"
-			f.fast = value
+			// Like the model branch, store only a validated value so a
+			// rejected request leaves the visible speed unchanged.
+			if ok {
+				f.fast = value
+			}
 		default:
 			ok = false
 		}

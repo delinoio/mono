@@ -370,10 +370,20 @@ func TestNotificationDeadlineResumesAfterLastStartedRecipient(t *testing.T) {
 			}
 
 			var lookedUp []string
-			f.s.notificationDeliveryBudget = time.Second
+			// The delivery deadline fires when the lookup of c is reached, not
+			// after a fixed wall-clock time: under CI load a short real budget
+			// could end before an earlier recipient was looked up.
+			defaultDeliveryContext := f.s.notificationDeliveryContext
+			var expireDelivery func()
+			f.s.notificationDeliveryContext = func(parent context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
+				ctx := &manualDeadlineContext{Context: parent, done: make(chan struct{})}
+				expireDelivery = sync.OnceFunc(func() { close(ctx.done) })
+				return ctx, expireDelivery
+			}
 			f.s.directory = notificationDirectoryFunc(func(ctx context.Context, userID string) (directory.User, error) {
 				lookedUp = append(lookedUp, userID)
 				if userID == "c" {
+					expireDelivery()
 					<-ctx.Done()
 				}
 				return directory.User{}, context.DeadlineExceeded
@@ -381,6 +391,9 @@ func TestNotificationDeadlineResumesAfterLastStartedRecipient(t *testing.T) {
 			if err := f.s.deliverWorkerNotifications(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("delivery deadline: %v", err)
 			}
+			// The later controls keep the ordinary context so parent
+			// cancellation still reaches the lookup.
+			f.s.notificationDeliveryContext = defaultDeliveryContext
 			if !slices.Equal(lookedUp, []string{"a", "b", "c"}) {
 				t.Fatalf("first pass looked up %v", lookedUp)
 			}

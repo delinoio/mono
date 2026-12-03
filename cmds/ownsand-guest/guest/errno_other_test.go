@@ -20,6 +20,19 @@ func TestErrnoMappingOnUnix(t *testing.T) {
 	if disk.code != ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED || disk.msg != "write: no space left on the guest disk" {
 		t.Fatalf("ENOSPC: %v %q", disk.code, disk.msg)
 	}
+	for _, wrapped := range []error{
+		&os.PathError{Op: "write", Path: "/secret", Err: syscall.EDQUOT},
+		fmt.Errorf("stage: %w", &os.PathError{Op: "write", Path: "/secret", Err: syscall.EDQUOT}),
+	} {
+		quota := fsError("write", wrapped)
+		if quota.code != ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED || quota.msg != "write: disk quota exceeded on the guest disk" {
+			t.Fatalf("EDQUOT: %v %q", quota.code, quota.msg)
+		}
+	}
+	other := fsError("write", &os.PathError{Op: "write", Path: "/secret", Err: syscall.EIO})
+	if other.code != ownsandv1.ErrorCode_ERROR_CODE_INTERNAL || other.msg != "write: file system error" {
+		t.Fatalf("EIO: %v %q", other.code, other.msg)
+	}
 	cases := []struct {
 		errno  syscall.Errno
 		reason ownsandv1.ExecFailureReason

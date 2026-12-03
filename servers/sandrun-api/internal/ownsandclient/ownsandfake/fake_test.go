@@ -647,3 +647,171 @@ func TestCompletedWriteReplay(t *testing.T) {
 		checkFile("newer")
 	})
 }
+
+func TestCreateKeyRetention(t *testing.T) {
+	const retention = 24 * time.Hour
+	const org, key = "org", "key"
+	newReq := func(vcpu int32) *ownsandv1.CreateSandboxRequest {
+		return &ownsandv1.CreateSandboxRequest{
+			OrganizationId: org,
+			IdempotencyKey: "sandbox",
+			Resources:      &ownsandv1.Resources{VcpuCount: vcpu},
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		elapsed time.Duration
+		expired bool
+	}{
+		{name: "immediately", elapsed: 0},
+		{name: "just before expiry", elapsed: retention - time.Millisecond},
+		{name: "at expiry", elapsed: retention, expired: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				fake := ownsandfake.New()
+				fake.AddOrg(org, key)
+				client, err := fake.New(org, key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				created, err := client.CreateSandbox(ctx, newReq(1))
+				if err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(tc.elapsed)
+
+				// The sandbox outlives its create key.
+				if got, err := client.GetSandbox(ctx, created.GetSandboxId()); err != nil || got.GetSandboxId() != created.GetSandboxId() {
+					t.Fatalf("get by ID = %v, %v, want the created sandbox", got, err)
+				}
+				got, lookupErr := client.GetSandboxByCreateRequest(ctx, newReq(1))
+				replay, replayErr := client.CreateSandbox(ctx, newReq(1))
+				if !tc.expired {
+					if lookupErr != nil || got.GetSandboxId() != created.GetSandboxId() {
+						t.Errorf("lookup = %v, %v, want the created sandbox", got, lookupErr)
+					}
+					if replayErr != nil || replay.GetSandboxId() != created.GetSandboxId() {
+						t.Errorf("replay = %v, %v, want the created sandbox", replay, replayErr)
+					}
+					if _, err := client.CreateSandbox(ctx, newReq(2)); connect.CodeOf(err) != connect.CodeAlreadyExists {
+						t.Errorf("create with changed parameters returned %v, want already_exists", err)
+					}
+					return
+				}
+				if connect.CodeOf(lookupErr) != connect.CodeNotFound {
+					t.Errorf("lookup of expired key returned %v, %v, want not_found", got, lookupErr)
+				}
+				if replayErr != nil || replay.GetSandboxId() == created.GetSandboxId() {
+					t.Errorf("create with expired key = %v, %v, want a new sandbox", replay, replayErr)
+				}
+				// The new sandbox replaced the key mapping.
+				if again, err := client.GetSandboxByCreateRequest(ctx, newReq(1)); err != nil || again.GetSandboxId() != replay.GetSandboxId() {
+					t.Errorf("lookup after key reuse = %v, %v, want the new sandbox", again, err)
+				}
+				// The key restarts its retention and accepts changed parameters once expired again.
+				time.Sleep(retention)
+				changed, err := client.CreateSandbox(ctx, newReq(2))
+				if err != nil || changed.GetSandboxId() == replay.GetSandboxId() {
+					t.Errorf("create with expired key and changed parameters = %v, %v, want a new sandbox", changed, err)
+				}
+			})
+		})
+	}
+}
+
+func TestUnfinishedWriteIdleExpiry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		const org, key, path = "org", "key", "/work/fixture.txt"
+		const idle = 15 * time.Minute
+		fake := ownsandfake.New()
+		fake.AddOrg(org, key)
+		client, err := fake.New(org, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sb, err := client.CreateSandbox(ctx, &ownsandv1.CreateSandboxRequest{IdempotencyKey: "sandbox"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sandboxID := sb.GetSandboxId()
+		fake.SetFile(org, sandboxID, path, []byte("existing"))
+		open := func(id string) ownsandclient.FileWrite {
+			t.Helper()
+			w, err := client.OpenFileWrite(sandboxID, ownsand.FileWriteParams{WriteID: id, Path: path})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return w
+		}
+		wantExpired := func(err error) {
+			t.Helper()
+			var wireErr *connect.Error
+			if !errors.As(err, &wireErr) || wireErr.Code() != connect.CodeNotFound || wireErr.Message() != "write expired" {
+				t.Fatalf("error = %v, want not_found write expired", err)
+			}
+		}
+		checkFile := func(want string) {
+			t.Helper()
+			got, ok := fake.File(org, sandboxID, path)
+			if !ok || string(got) != want {
+				t.Fatalf("file = %q (exists %t), want %q", got, ok, want)
+			}
+		}
+
+		// A continuation just before the idle deadline succeeds.
+		id := api.NewID()
+		w := open(id)
+		if _, err := w.WriteChunk(ctx, 0, []byte("ab")); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(idle - time.Millisecond)
+		if _, err := w.WriteChunk(ctx, 2, []byte("cd")); err != nil {
+			t.Fatalf("chunk before the deadline: %v", err)
+		}
+		// The accepted chunk extended the deadline.
+		time.Sleep(idle - time.Millisecond)
+		// A rejected chunk (conflicting bytes) does not extend it.
+		if _, err := w.WriteChunk(ctx, 0, []byte("zz")); err == nil {
+			t.Fatal("conflicting chunk was accepted")
+		}
+		time.Sleep(time.Millisecond)
+		_, err = w.Finish(ctx, 4, nil, 4, 0o600)
+		wantExpired(err)
+		checkFile("existing")
+		// Offset-zero reuse of the expired ID stays expired.
+		_, err = open(id).WriteChunk(ctx, 0, []byte("new"))
+		wantExpired(err)
+		checkFile("existing")
+
+		// A chunk exactly at the deadline is expired.
+		id = api.NewID()
+		w = open(id)
+		if _, err := w.WriteChunk(ctx, 0, []byte("ab")); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(idle)
+		_, err = w.Finish(ctx, 2, nil, 2, 0o600)
+		wantExpired(err)
+		checkFile("existing")
+
+		// A write that keeps receiving chunks finishes, and the completed
+		// replay window is separate from the idle window.
+		id = api.NewID()
+		w = open(id)
+		if _, err := w.WriteChunk(ctx, 0, []byte("ab")); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(idle - time.Millisecond)
+		if _, err := w.Finish(ctx, 2, []byte("cd"), 4, 0o600); err != nil {
+			t.Fatalf("finish before the deadline: %v", err)
+		}
+		checkFile("abcd")
+		time.Sleep(idle - time.Millisecond)
+		if _, err := w.Finish(ctx, 2, []byte("cd"), 4, 0o600); err != nil {
+			t.Fatalf("replay inside the replay window: %v", err)
+		}
+	})
+}
