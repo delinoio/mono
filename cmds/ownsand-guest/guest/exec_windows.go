@@ -144,26 +144,47 @@ func kill(p *os.Process) {
 // is false; taskkill ends the tree at once.
 func processGroupAlive(*os.Process) bool { return false }
 
-// processExited reports whether cmd.Wait already reaped the direct child,
-// which happens before Wait drains the output pipes that a descendant may
-// still hold. The shared timeout code uses it so that a command whose direct
-// child ended before the deadline is not timed out while the pipes drain.
+// processExited reports whether the direct child has ended, which happens
+// before cmd.Wait drains the output pipes that a descendant may still hold.
+// The shared timeout code uses it so that a command whose direct child ended
+// before the deadline is not timed out, and its exit code is not reported
+// with timed_out set, while Wait finishes.
 //
-// It reads the state of the os.Process handle with signal 0, the way the
-// POSIX build does. On Windows, os.Process.Signal returns
-// syscall.EWINDOWS for any signal except Kill while the process handle is
-// open (the child runs, or it ended and nobody waited yet). After
-// os.Process.Wait it returns syscall.EINVAL, because Wait releases the
-// handle, and os.ErrProcessDone when the process was marked done another
-// way. This depends on that behavior of the Go standard library, which is
-// not documented as an API; TestProcessExited pins the outcomes. Replace
-// the probe with a SYNCHRONIZE handle that the exec code opens right after
-// cmd.Start (WaitForSingleObject with a zero timeout) when a Go release
-// changes these results, or when the standard library documents a public
-// way to ask whether a process was waited.
+// The child can have ended while os.Process still holds an open handle: from
+// the moment the process object becomes signaled until Wait releases the
+// handle. The handle is the only way to tell that apart from a running
+// child, because os.Process.Signal returns syscall.EWINDOWS for any signal
+// except Kill in both states. So processExited borrows the handle through
+// os.Process.WithHandle, which guarantees that the handle refers to this
+// process (no PID reuse) until the callback returns, and polls it with
+// WaitForSingleObject and a zero timeout. Once Wait released the handle,
+// WithHandle returns an error and the process has ended.
+//
+// os.ErrNoHandle means that this os.Process has no handle, which does not
+// happen for a process that cmd.Start created on Windows. The fallback reads
+// the state with signal 0: it returns os.ErrProcessDone or syscall.EINVAL
+// after Wait. That fallback cannot see a child that ended but is not yet
+// waited for, so it is the previous behavior and not a goal.
+// TestProcessExited pins all of these outcomes.
 func processExited(p *os.Process) bool {
-	err := p.Signal(syscall.Signal(0))
-	return errors.Is(err, os.ErrProcessDone) || errors.Is(err, syscall.EINVAL)
+	exited := false
+	err := p.WithHandle(func(handle uintptr) {
+		// An unreadable state counts as running: the timeout then ends the
+		// command as it did before this probe existed.
+		event, waitErr := windows.WaitForSingleObject(windows.Handle(handle), 0)
+		exited = waitErr == nil && event == windows.WAIT_OBJECT_0
+	})
+	switch {
+	case err == nil:
+		return exited
+	case errors.Is(err, os.ErrNoHandle):
+		sigErr := p.Signal(syscall.Signal(0))
+		return errors.Is(sigErr, os.ErrProcessDone) || errors.Is(sigErr, syscall.EINVAL)
+	default:
+		// os.ErrProcessDone, or the unexported error that Wait leaves: Wait
+		// or Release already released the handle.
+		return true
+	}
 }
 
 // exitStatus keeps the full 32-bit exit code; Windows has no signals.
