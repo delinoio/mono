@@ -452,7 +452,10 @@ func checkArchiveNameCollision(root *os.Root, entry archiveFileName, names []arc
 
 		regularPair := entry.modeType == 0 && previous.modeType == 0
 		symlinkPair := entry.modeType == fs.ModeSymlink && previous.modeType == fs.ModeSymlink
-		mixedPair := entry.modeType != previous.modeType && entry.local != previous.local
+		// A regular file and a symbolic link share one local path when the host
+		// maps different archive spellings (for example x\y and x/y on Windows)
+		// to it. Only the archive spelling decides whether this is a replacement.
+		mixedPair := entry.modeType != previous.modeType
 		if (regularPair || symlinkPair || mixedPair) && normalizedArchiveName(entry.archive) != normalizedArchiveName(previous.archive) {
 			return -1, &archiveNameCollision{earlier: previous.archive, later: entry.archive}
 		}
