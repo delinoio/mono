@@ -13,7 +13,9 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -885,16 +887,15 @@ func TestFakeExecCloseStopsGroup(t *testing.T) {
 	defer cancel()
 
 	// Redirect the child's descriptors so closing the exec stream cannot
-	// affect whether the child survives. Bound its lifetime on failure.
+	// affect whether the child survives. The child records its PID, then
+	// sleeps far longer than the test deadline, so only the group stop can end
+	// it before the deadline; the 30 s bound only cleans up after a failure.
 	const command = `
 sh -c '
-	: > ready
+	echo $$ > child.pid.tmp
+	mv child.pid.tmp child.pid
 	i=0
-	while [ "$i" -lt 200 ]; do
-		if [ -e release ]; then
-			: > survived
-			exit
-		fi
+	while [ "$i" -lt 1200 ]; do
 		i=$((i + 1))
 		sleep 0.025
 	done
@@ -909,13 +910,19 @@ wait
 		})
 		done <- err
 	}()
-	workspace := ds.GetWorkspacePath()
-	ready := filepath.Join(workspace, "ready")
+	pidFile := filepath.Join(ds.GetWorkspacePath(), "child.pid")
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
-	for {
-		_, err := os.Stat(ready)
+	var pid int
+	for pid == 0 {
+		raw, err := os.ReadFile(pidFile)
 		if err == nil {
+			// The child publishes the file with an atomic rename, so a
+			// parse failure is a setup failure and not a partial write.
+			pid, err = strconv.Atoi(strings.TrimSpace(string(raw)))
+			if err != nil || pid <= 0 {
+				t.Fatalf("child PID file = %q, want a positive process ID", raw)
+			}
 			break
 		}
 		if !errors.Is(err, os.ErrNotExist) {
@@ -923,13 +930,16 @@ wait
 		}
 		select {
 		case err := <-done:
-			t.Fatalf("exec finished before the child was ready: %v", err)
+			t.Fatalf("exec finished before the child recorded its PID: %v", err)
 		case <-ctx.Done():
-			t.Fatal("child did not become ready")
+			t.Fatal("child did not record its PID")
 		case <-tick.C:
 		}
 	}
-
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
 	closed := make(chan struct{})
 	go func() {
 		srv.Close()
@@ -940,9 +950,6 @@ wait
 	case <-ctx.Done():
 		t.Fatal("server did not close")
 	}
-	if err := os.WriteFile(filepath.Join(workspace, "release"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	select {
 	case err := <-done:
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -951,13 +958,20 @@ wait
 	case <-ctx.Done():
 		t.Fatal("exec did not finish after Close")
 	}
-	select {
-	case <-time.After(500 * time.Millisecond):
-	case <-ctx.Done():
-		t.Fatal("deadline expired while checking for the survival marker")
-	}
-	if _, err := os.Stat(filepath.Join(workspace, "survived")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("survival marker after Close: stat returned %v, want not exist", err)
+	// Observe the descendant's exit through its PID instead of waiting a
+	// fixed time for a marker that a leaked process might never write.
+	for {
+		if err := proc.Signal(syscall.Signal(0)); err != nil {
+			if !errors.Is(err, os.ErrProcessDone) && !errors.Is(err, syscall.ESRCH) {
+				t.Fatalf("probing child process %d: %v", pid, err)
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("child process %d still running after Close", pid)
+		case <-tick.C:
+		}
 	}
 }
 

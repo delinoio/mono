@@ -313,15 +313,68 @@ func (h *harness) loggedLines() (stdoutLogged, logLines []string) {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	for _, line := range strings.SplitAfter(h.stdout.String(), "\n") {
-		if line == "" || strings.Contains(line, `"credentialUpdate"`) {
-			continue
-		}
-		stdoutLogged = append(stdoutLogged, line)
-	}
+	stdoutLogged = loggedStdoutLines(h.t, h.stdout.String())
 	logLines = strings.SplitAfter(string(data), "\n")
 	logLines = slices.DeleteFunc(logLines, func(s string) bool { return s == "" })
 	return stdoutLogged, logLines
+}
+
+// loggedStdoutLines returns the stdout lines that the bridge also writes to
+// the event log: every line except the ones that carry a credential_update
+// event. It decodes each line and checks the event's oneof case, so a line
+// whose text only contains the string "credentialUpdate" stays in the result.
+func loggedStdoutLines(t testing.TB, stdout string) []string {
+	t.Helper()
+	var out []string
+	for _, line := range strings.SplitAfter(stdout, "\n") {
+		if line == "" {
+			continue
+		}
+		event, err := eventlog.Decode([]byte(line))
+		if err != nil {
+			t.Fatalf("stdout line does not parse: %v: %s", err, line)
+		}
+		if event.GetCredentialUpdate() != nil {
+			continue
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+func TestLoggedStdoutLines(t *testing.T) {
+	t.Parallel()
+
+	const (
+		transcript = `{"sequence":"1","agentMessageChunk":{"content":{"text":"credentialUpdate"}}}` + "\n"
+		credential = `{"sequence":"2","credentialUpdate":{"kind":"VENDOR_CREDENTIAL_KIND_UNSPECIFIED","revision":"3"}}` + "\n"
+		plain      = `{"sequence":"3","agentMessageChunk":{"content":{"text":"hello"}}}` + "\n"
+	)
+	tests := []struct {
+		name   string
+		stdout string
+		want   []string
+	}{
+		{"transcript text with the literal is kept", transcript, []string{transcript}},
+		{"credential update is excluded", credential, nil},
+		{"only the credential update is dropped", transcript + credential + plain, []string{transcript, plain}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := loggedStdoutLines(t, tt.stdout)
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("loggedStdoutLines = %q, want %q", got, tt.want)
+			}
+		})
+	}
+
+	// A real mismatch between stdout and the log is still visible: the
+	// filtered stdout differs from a log that lacks the transcript line.
+	got := loggedStdoutLines(t, transcript+credential+plain)
+	if slices.Equal(got, []string{plain}) {
+		t.Fatal("the transcript line was dropped from the compared stdout")
+	}
 }
 
 func inboxFiles(t *testing.T, stateDir string) []string {
