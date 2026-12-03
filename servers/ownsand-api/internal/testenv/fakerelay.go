@@ -103,15 +103,11 @@ func (r *FakeRelay) SendFrame(f *ownsandv1.DataFrame) {
 // Close closes the connection.
 func (r *FakeRelay) Close() {
 	r.ResumeReads()
-	r.cancel()
-	r.sendMu.Lock()
-	_ = r.stream.CloseRequest()
-	r.sendMu.Unlock()
-	_ = r.stream.CloseResponse()
-	select {
-	case <-r.closed:
-	case <-time.After(5 * time.Second):
-	}
+	closeStreamOrdered(r.agent.T, "the fake relay connection", r.cancel, func() {
+		r.sendMu.Lock()
+		_ = r.stream.CloseRequest()
+		r.sendMu.Unlock()
+	}, r.closed, func() { _ = r.stream.CloseResponse() })
 }
 
 // Closed is closed when the connection ends.

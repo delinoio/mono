@@ -93,6 +93,9 @@ type fakeRuntime struct {
 	// deleteFails is the number of Delete calls that fail before one works.
 	deleteFails int
 	deleteCalls int
+	// onDelete, when set, runs at the start of every Delete, outside the
+	// fake's lock, like time that passes while a VM stop is blocked.
+	onDelete func()
 	// deleteStarted and deleteBlock, when set, make Delete signal that the
 	// stop started and wait until deleteBlock is closed, like a VM stop that
 	// is still running.
@@ -242,6 +245,9 @@ func (r *fakeRuntime) Snapshot(ctx context.Context, vm vmruntime.VM, dir string)
 		capture)
 }
 func (r *fakeRuntime) Delete(_ context.Context, id string) error {
+	if r.onDelete != nil {
+		r.onDelete()
+	}
 	r.mu.Lock()
 	r.deleteCalls++
 	if r.deleteBlock != nil {
@@ -2076,6 +2082,43 @@ func TestRestartRemovesRuntimeFilesOfLostSandboxes(t *testing.T) {
 		if _, ok := e.m.State(id); ok {
 			t.Fatalf("terminal record of %s kept after the acknowledgement", id)
 		}
+	}
+}
+
+// TestRestartClassifiesWithTimeAfterCleanup checks that startup
+// reconciliation reads the clock for each record after its cleanup. The
+// first Delete moves the clock past the TTL of one record, so that record
+// ends with its TTL reason and not LOST_ON_DEVICE, in the saved record and in
+// the state report. A record whose TTL has not passed stays LOST_ON_DEVICE.
+func TestRestartClassifiesWithTimeAfterCleanup(t *testing.T) {
+	e := newEnv(t)
+	lost := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	expiring := e.create(5*time.Minute, 2*time.Hour).GetSandboxId()
+	// The agent restarts: the VMs ended with the agent process. No time has
+	// passed yet, so no TTL has passed when reconcile starts.
+	e.rt = newFakeRuntime(t)
+	e.rt.files[lost] = true
+	e.rt.files[expiring] = true
+	var once sync.Once
+	e.rt.onDelete = func() { once.Do(func() { e.clk.Advance(10 * time.Minute) }) }
+	e.restart()
+	if s, _ := e.m.State(lost); s != ownsandv1.SandboxState_SANDBOX_STATE_FAILED || endReason(e.m, lost) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE {
+		t.Fatalf("unexpired sandbox %v %v, want FAILED / LOST_ON_DEVICE", s, endReason(e.m, lost))
+	}
+	if s, _ := e.m.State(expiring); s != ownsandv1.SandboxState_SANDBOX_STATE_DELETED || endReason(e.m, expiring) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
+		t.Fatalf("sandbox whose TTL passed during cleanup %v %v, want DELETED / IDLE_TTL_EXPIRED", s, endReason(e.m, expiring))
+	}
+	if rec := persistedRecord(t, e.st, expiring); rec.State != ownsandv1.SandboxState_SANDBOX_STATE_DELETED || rec.EndReason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
+		t.Fatalf("saved record %v / %v, want DELETED / IDLE_TTL_EXPIRED", rec.State, rec.EndReason)
+	}
+	var reported *ownsandv1.SandboxStateEntry
+	for _, entry := range e.m.StateReport(1, nil).GetSandboxes() {
+		if entry.GetSandboxId() == expiring {
+			reported = entry
+		}
+	}
+	if reported == nil || reported.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED || reported.GetEndReason() != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
+		t.Fatalf("state report entry %v, want DELETED / IDLE_TTL_EXPIRED", reported)
 	}
 }
 
