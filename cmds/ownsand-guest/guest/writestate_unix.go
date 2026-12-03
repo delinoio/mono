@@ -32,6 +32,16 @@ func identityOfInfo(info fs.FileInfo) (fileIdentity, error) {
 	return fileIdentity{Device: uint64(st.Dev), Index: uint64(st.Ino)}, nil //nolint:unconvert // the field types differ between Unix systems
 }
 
+// isAbsentError reports whether err shows that the looked-up path does not
+// exist. On Unix a lookup below a path element that is a regular file fails
+// with ENOTDIR, which errors.Is does not map to fs.ErrNotExist. A record
+// whose staging or reservation path lies below such an element can never be
+// reached again, so cleanup treats it as absent and retires the record.
+// Transient errors (EIO and similar) are not absence.
+func isAbsentError(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
 // identityOfFile returns the identity of an open file.
 func identityOfFile(f *os.File) (fileIdentity, error) {
 	info, err := f.Stat()

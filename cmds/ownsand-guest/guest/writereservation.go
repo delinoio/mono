@@ -166,7 +166,7 @@ func identifyWriteReservation(workspace *os.Root, name string) (fileIdentity, er
 
 func checkWriteIdentity(path string, identity fileIdentity) (bool, error) {
 	current, err := identityOfPath(path)
-	if errors.Is(err, fs.ErrNotExist) {
+	if isAbsentError(err) {
 		return false, nil
 	}
 	return err == nil && current == identity, err
@@ -229,7 +229,7 @@ func (e *writeEntry) removeReservation() error {
 	}
 	// Preserve a reservation that contains any entries we did not verify.
 	items, err := os.ReadDir(r.Dir)
-	if errors.Is(err, fs.ErrNotExist) {
+	if isAbsentError(err) {
 		return nil
 	}
 	if err != nil {
