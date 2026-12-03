@@ -806,6 +806,12 @@ func (op *writeOp) send(ctx context.Context, req *ownsandv1.WriteFileRequest) (*
 }
 
 func (op *writeOp) p2pAttempt(ctx context.Context, sess *p2pSession, req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteFileResponse, error) {
+	// Record the attempt deadline on the monotonic clock before the attempt
+	// context starts its timer, as relayAttempt does. The cancellation cause
+	// is set by a timer callback that can still be pending when the SDK
+	// handles the result frame at or after the deadline, so the
+	// acknowledgement is also compared with this deadline.
+	attemptDeadline := time.Now().Add(op.s.c.timing.writeAttemptDeadline)
 	actx, cancel := op.s.c.timing.writeAttemptContext(ctx)
 	defer cancel()
 	attemptErr := func(err error) error {
@@ -830,6 +836,13 @@ func (op *writeOp) p2pAttempt(ctx context.Context, sess *p2pSession, req *ownsan
 		}
 		switch f.GetKind() {
 		case ownsandv1.DataFrameKind_DATA_FRAME_KIND_FILE_WRITE_RESULT:
+			// An acknowledgement handled at or after the attempt deadline is
+			// late: report the attempt deadline so send resends the identical
+			// request, which the agent answers from its recorded write. The
+			// caller's context stays authoritative.
+			if ctx.Err() == nil && (errors.Is(context.Cause(actx), errAttemptDeadline) || !time.Now().Before(attemptDeadline)) {
+				return nil, errAttemptDeadline
+			}
 			return f.GetFileWriteResult(), nil
 		case ownsandv1.DataFrameKind_DATA_FRAME_KIND_ERROR:
 			return nil, errorFromDetail(f.GetError())
