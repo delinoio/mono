@@ -5,13 +5,12 @@ package processrt
 import (
 	"context"
 	"fmt"
-	"os/exec"
 )
 
 func listProcesses(ctx context.Context) ([]process, error) {
 	ctx, cancel := context.WithTimeout(ctx, psTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "ps", "-A", "-o", "pid=,ppid=,pgid=").Output()
+	out, err := runPS(ctx, "-A", "-o", "pid=,ppid=,pgid=")
 	if err != nil {
 		return nil, fmt.Errorf("ps: %w", err)
 	}
