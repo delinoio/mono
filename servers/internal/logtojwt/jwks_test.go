@@ -432,6 +432,65 @@ func TestJWKSRefreshShape(t *testing.T) {
 	}
 }
 
+func TestJWKSResponseSizeCap(t *testing.T) {
+	t.Parallel()
+	key := newEdKey(t, "key")
+	unknown := newEdKey(t, "unknown")
+	// Trailing whitespace keeps the padded body valid JSON, so only the size
+	// check can reject it.
+	padded := func(size int) []byte {
+		body := encodeKeys(t, unknown.Public())
+		return append(body, bytes.Repeat([]byte(" "), size-len(body))...)
+	}
+	for _, tc := range []struct {
+		name     string
+		body     []byte
+		wantLoad bool
+	}{
+		{"exact limit", padded(maxJWKSBytes), true},
+		{"limit plus one", padded(maxJWKSBytes + 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCacheFixture(t, key.Public())
+			v := NewValidator(f.config)
+			raw := signToken(t, jose.EdDSA, key, "at+jwt", testClaims(f.now))
+			miss := signToken(t, jose.EdDSA, unknown, "at+jwt", testClaims(f.now))
+			validateOK(t, v, t.Context(), raw)
+			f.advance(minRefresh)
+			f.serve(http.StatusOK, tc.body)
+			if tc.wantLoad {
+				validateOK(t, v, t.Context(), miss)
+				if _, loaded := refreshTimes(v); loaded != f.config.Now() {
+					t.Fatalf("loaded at %v, want %v", loaded, f.config.Now())
+				}
+				return
+			}
+			wantLoaded := f.now
+			assertReason(t, waitFor(t, validateAsync(v, t.Context(), miss)), RejectUnknownKey, nil)
+			validateOK(t, v, t.Context(), raw)
+			if attempted, loaded := refreshTimes(v); attempted != f.config.Now() || loaded != wantLoaded {
+				t.Fatalf("attempted at %v, loaded at %v; want %v and %v", attempted, loaded, f.config.Now(), wantLoaded)
+			}
+			// The cooldown still applies after the rejected response.
+			f.serveKeys(t, unknown.Public())
+			assertReason(t, waitFor(t, validateAsync(v, t.Context(), miss)), RejectUnknownKey, errUnknownKeyID)
+			assertRequests(t, f, 2)
+		})
+	}
+}
+
+func TestJWKSOversizedErrorOmitsBody(t *testing.T) {
+	t.Parallel()
+	f := newCacheFixture(t)
+	secret := "secret-jwks-marker"
+	f.serve(http.StatusOK, append([]byte(secret), bytes.Repeat([]byte("x"), maxJWKSBytes)...))
+	v := NewValidator(f.config)
+	_, err := v.fetch(t.Context())
+	if !errors.Is(err, errJWKSTooLarge) || strings.Contains(err.Error(), secret) {
+		t.Fatalf("fetch error = %v, want fixed size error without body", err)
+	}
+}
+
 func refreshTimes(v *Validator) (attempted, loaded time.Time) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
