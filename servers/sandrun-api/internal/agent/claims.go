@@ -466,6 +466,22 @@ func (h *Hub) callAdmission(ctx context.Context, p pendingAdmission, claim func(
 		if err != nil {
 			return err
 		}
+		if p.renewal {
+			// Order the renewal with an end of its request on any replica.
+			// The admit check read the request without a lock. Holding the
+			// share lock until this transaction commits makes a concurrent
+			// end (a cancellation, for example) wait, so its claim release
+			// runs after the renewal settles and releases the renewed claim.
+			// A request that ended first stops the renewal before the vendor
+			// call, and the marker is cleared because no call was made.
+			cur, err := h.engine.LockRequestShare(ctx, tx, p.claim.RequestID)
+			if err != nil && connect.CodeOf(err) != connect.CodeNotFound {
+				return err
+			}
+			if err != nil || work.RequestTerminal(cur.State) {
+				return deletePendingAdmission(ctx, tx, p.claim.RequestID)
+			}
+		}
 		if err := claim(ctx, p.integration, p.claim.WorkerID); err != nil {
 			if errors.Is(err, ErrClaimTaken) {
 				// A conflict can be the provider's response to an earlier
