@@ -4,6 +4,7 @@ package api_test
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"sync"
 	"testing"
@@ -135,6 +136,9 @@ func TestListInvitationsExpiryBoundary(t *testing.T) {
 
 // TestListInvitationsPaginationExcludesNonPending checks the page order and
 // the exclusion of accepted, revoked and expired invitations across pages.
+// Excluded and pending invitations alternate in ID order, so every page
+// boundary lies next to an excluded row and the continuation query must filter
+// on its own.
 func TestListInvitationsPaginationExcludesNonPending(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -142,34 +146,57 @@ func TestListInvitationsPaginationExcludesNonPending(t *testing.T) {
 	ctx := context.Background()
 	now := env.Clock.Now()
 	var ids []string
-	for range 5 {
+	for range 7 {
 		ids = append(ids, insertInvitations(t, env, org.ID, 1, now.Add(time.Hour), 0)...)
 	}
 	sort.Strings(ids)
-	// Mark one invitation of each excluded kind: accepted, revoked, expired.
-	for _, q := range []string{
-		"UPDATE invitations SET accept_time = $2, accepted_by = 'carol' WHERE invitation_id = $1",
-		"UPDATE invitations SET revoke_time = $2 WHERE invitation_id = $1",
-		"UPDATE invitations SET expire_time = $2 WHERE invitation_id = $1",
-	} {
-		id := ids[0]
-		ids = ids[1:]
+	// In ID order: pending, accepted, pending, revoked, pending, expired,
+	// pending.
+	excluded := map[int]string{
+		1: "UPDATE invitations SET accept_time = $2, accepted_by = 'carol' WHERE invitation_id = $1",
+		3: "UPDATE invitations SET revoke_time = $2 WHERE invitation_id = $1",
+		5: "UPDATE invitations SET expire_time = $2 WHERE invitation_id = $1",
+	}
+	var want []string
+	for i, id := range ids {
+		q, ok := excluded[i]
+		if !ok {
+			want = append(want, id)
+			continue
+		}
 		if _, err := env.DB.Pool.Exec(ctx, q, id, now); err != nil {
 			t.Fatal(err)
 		}
 	}
-	want := ids
+	const pageSize = 2
+	if len(want) != 4 {
+		t.Fatalf("fixture has %d pending invitations, want 4", len(want))
+	}
 
 	var got []string
 	token := ""
 	for pages := 0; ; pages++ {
-		if pages > 3 {
+		if pages >= len(want) {
 			t.Fatal("pagination does not terminate")
 		}
-		page := listInvitations(t, org.OwnerClient, org.ID, token, 1)
-		for _, inv := range page.GetInvitations() {
+		page := listInvitations(t, org.OwnerClient, org.ID, token, pageSize)
+		items := page.GetInvitations()
+		if len(items) > pageSize {
+			t.Fatalf("page %d has %d invitations, want at most %d", pages, len(items), pageSize)
+		}
+		if pages == 0 {
+			// More pending invitations follow, so the first page is full and
+			// carries a continuation token.
+			if len(items) != pageSize {
+				t.Fatalf("first page has %d invitations, want exactly %d", len(items), pageSize)
+			}
+			if page.GetNextPageToken() == "" {
+				t.Fatal("first page has no next_page_token although pending invitations remain")
+			}
+		}
+		for _, inv := range items {
 			if inv.GetState() != ownsandv1.InvitationState_INVITATION_STATE_PENDING {
-				t.Fatalf("invitation %s has state %v", inv.GetInvitationId(), inv.GetState())
+				t.Fatalf("page %d lists invitation %s with state %v", pages, inv.GetInvitationId(), inv.GetState())
 			}
 			got = append(got, inv.GetInvitationId())
 		}
@@ -178,7 +205,7 @@ func TestListInvitationsPaginationExcludesNonPending(t *testing.T) {
 			break
 		}
 	}
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+	if !slices.Equal(got, want) {
 		t.Fatalf("listed %v, want %v", got, want)
 	}
 }
