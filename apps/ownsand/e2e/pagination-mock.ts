@@ -419,7 +419,7 @@ export function createMockTransport(): Transport {
     (outcome) => sessionStorage.getItem(SANDBOX_DELETE_FIXTURE) === outcome,
   );
   if (deleteOutcome !== undefined) {
-    return sandboxDeleteTransport(createBaseMock(), deleteOutcome);
+    return sandboxDeleteTransport(createBaseMock, deleteOutcome);
   }
   if (sessionStorage.getItem("ownsand-e2e-agent-policy") === "true") {
     const transport = createBaseMock();
