@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package api_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"connectrpc.com/connect"
+
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
+)
+
+// memberChangeRPCs are the cross-member RPCs that authorize on the caller's
+// membership: an admin changes the role of, or removes, another member.
+var memberChangeRPCs = []struct {
+	name string
+	call func(ctx context.Context, c *testenv.Clients, orgID, target string) error
+}{
+	{"UpdateMemberRole", func(ctx context.Context, c *testenv.Clients, orgID, target string) error {
+		_, err := c.Member.UpdateMemberRole(ctx, connect.NewRequest(&ownsandv1.UpdateMemberRoleRequest{
+			OrganizationId: orgID, UserId: target, Role: ownsandv1.Role_ROLE_ADMIN,
+		}))
+		return err
+	}},
+	{"RemoveMember", func(ctx context.Context, c *testenv.Clients, orgID, target string) error {
+		_, err := c.Member.RemoveMember(ctx, connect.NewRequest(&ownsandv1.RemoveMemberRequest{
+			OrganizationId: orgID, UserId: target,
+		}))
+		return err
+	}},
+}
+
+func membershipRole(t *testing.T, env *testenv.Env, orgID, userID string) (role int, found bool) {
+	t.Helper()
+	var n int
+	if err := env.DB.Pool.QueryRow(t.Context(), "SELECT count(*), COALESCE(max(role), 0) FROM memberships WHERE organization_id = $1 AND user_id = $2", orgID, userID).Scan(&n, &role); err != nil {
+		t.Fatal(err)
+	}
+	return role, n == 1
+}
+
+// TestMemberChangeRechecksCallerBeforeWrite makes the caller lose
+// ActionManageMembers after the RPC's first (unlocked) authorization and
+// before its final write. The RPC must wait for the caller's membership row,
+// reject the change with the errors of authorize and leave no record behind.
+func TestMemberChangeRechecksCallerBeforeWrite(t *testing.T) {
+	t.Parallel()
+	for _, rpc := range memberChangeRPCs {
+		for _, change := range []struct {
+			name       string
+			write      string
+			rejectCode connect.Code
+			message    string
+		}{
+			{"removal", "DELETE FROM memberships WHERE organization_id = $1 AND user_id = $2", connect.CodeNotFound, "organization not found"},
+			{"demotion", "UPDATE memberships SET role = 3 WHERE organization_id = $1 AND user_id = $2", connect.CodePermissionDenied, "the caller's role does not allow this action"},
+		} {
+			t.Run(rpc.name+"/"+change.name, func(t *testing.T) {
+				env := testenv.New(t)
+				org := env.NewOrg("alice")
+				ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+				defer cancel()
+				memberRole, _ := membershipRole(t, env, org.ID, org.Member)
+				memberships := orgRecordCounts(t, env, org.ID, "memberships")
+				invitations := orgRecordCounts(t, env, org.ID, "invitations")
+
+				// An uncommitted change of the caller's membership: the
+				// RPC's first authorization still reads the old role.
+				holder := beginFixtureLock(t, env.DB.Pool)
+				if _, err := holder.Exec(ctx, "SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR UPDATE", org.ID, org.Admin); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := holder.Exec(ctx, change.write, org.ID, org.Admin); err != nil {
+					t.Fatal(err)
+				}
+
+				admin := env.User(org.Admin)
+				result := startFixtureLockWorker(t, rpc.name, func(ctx context.Context) error {
+					return rpc.call(ctx, admin, org.ID, org.Member)
+				})
+				waitForBlockedFixtureQuery(t, env, "SELECT role FROM memberships%FOR SHARE", holder.Conn().PgConn().PID())
+				finishFixtureLock(t, "commit", holder.Commit)
+				var rpcErr *connect.Error
+				if err := <-result; !errors.As(err, &rpcErr) || rpcErr.Code() != change.rejectCode || rpcErr.Message() != change.message {
+					t.Fatalf("%s = %v, want %s: %s", rpc.name, err, change.rejectCode, change.message)
+				}
+
+				got, found := membershipRole(t, env, org.ID, org.Member)
+				if !found || got != memberRole {
+					t.Fatalf("target membership after the rejected %s: found = %v, role = %d, want found with role %d", rpc.name, found, got, memberRole)
+				}
+				// The only membership change is the holder's own write.
+				wantMemberships := memberships
+				if change.name == "removal" {
+					wantMemberships[0]--
+				}
+				if after := orgRecordCounts(t, env, org.ID, "memberships"); after != wantMemberships {
+					t.Fatalf("membership, audit and control event counts = %v, want %v", after, wantMemberships)
+				}
+				if after := orgRecordCounts(t, env, org.ID, "invitations"); after != invitations {
+					t.Fatalf("invitation, audit and control event counts changed from %v to %v", invitations, after)
+				}
+			})
+		}
+	}
+}
+
+// TestMemberChangeHoldsCallerLockThroughCommit pauses each RPC at its audit
+// insert, after every row lock. A demotion of the caller by the owner must
+// wait for the RPC to commit instead of committing in between, and the RPC
+// commits with the role that it authorized.
+func TestMemberChangeHoldsCallerLockThroughCommit(t *testing.T) {
+	t.Parallel()
+	for _, rpc := range memberChangeRPCs {
+		t.Run(rpc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			org := env.NewOrg("alice")
+			ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+			defer cancel()
+
+			pause := beginFixtureLock(t, env.DB.Pool)
+			if _, err := pause.Exec(ctx, "LOCK TABLE audit_events IN SHARE MODE"); err != nil {
+				t.Fatal(err)
+			}
+			admin := env.User(org.Admin)
+			changed := startFixtureLockWorker(t, rpc.name, func(ctx context.Context) error {
+				return rpc.call(ctx, admin, org.ID, org.Member)
+			})
+			rpcPID := waitForBlockedFixtureQuery(t, env, "INSERT INTO audit_events%", pause.Conn().PgConn().PID())
+
+			demoted := startFixtureLockWorker(t, "demote the caller", func(ctx context.Context) error {
+				_, err := org.OwnerClient.Member.UpdateMemberRole(ctx, connect.NewRequest(&ownsandv1.UpdateMemberRoleRequest{
+					OrganizationId: org.ID, UserId: org.Admin, Role: ownsandv1.Role_ROLE_MEMBER,
+				}))
+				return err
+			})
+			waitForBlockedFixtureQuery(t, env, "SELECT membership_id::text, role FROM memberships%FOR UPDATE", rpcPID)
+			if role, _ := membershipRole(t, env, org.ID, org.Admin); role != int(ownsandv1.Role_ROLE_ADMIN) {
+				t.Fatalf("caller role before the RPC commits = %d, want ROLE_ADMIN", role)
+			}
+
+			finishFixtureLock(t, "commit", pause.Commit)
+			if err := <-changed; err != nil {
+				t.Fatalf("%s: %v", rpc.name, err)
+			}
+			if err := <-demoted; err != nil {
+				t.Fatalf("demote the caller: %v", err)
+			}
+			if role, _ := membershipRole(t, env, org.ID, org.Admin); role != int(ownsandv1.Role_ROLE_MEMBER) {
+				t.Fatalf("caller role after both commit = %d, want ROLE_MEMBER", role)
+			}
+		})
+	}
+}
+
+// TestMemberChangeMutualAdmins runs two admins who change each other's
+// membership at the same time, in both directions. Both lock the same two
+// rows, so the lock order must not depend on which admin is the caller:
+// a deadlock would fail one RPC with an internal error.
+func TestMemberChangeMutualAdmins(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	org := env.NewOrg("alice")
+	other := "alice-admin-2"
+	env.Join(org.ID, org.OwnerClient, other, ownsandv1.Role_ROLE_ADMIN)
+	first, second := env.User(org.Admin), env.User(other)
+
+	const rounds = 15
+	for i := 0; i < rounds; i++ {
+		start := make(chan struct{})
+		run := func(c *testenv.Clients, target string) <-chan error {
+			done := make(chan error, 1)
+			go func() {
+				<-start
+				done <- memberChangeRPCs[0].call(t.Context(), c, org.ID, target)
+			}()
+			return done
+		}
+		a, b := run(first, other), run(second, org.Admin)
+		close(start)
+		for _, done := range []<-chan error{a, b} {
+			if err := <-done; err != nil {
+				t.Fatalf("round %d: mutual UpdateMemberRole = %v, want success", i, err)
+			}
+		}
+	}
+}

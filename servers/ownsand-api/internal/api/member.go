@@ -388,22 +388,65 @@ func (h MemberHandler) ListMembers(ctx context.Context, req *connect.Request[own
 	return connect.NewResponse(resp), nil
 }
 
-// lockMembershipForChange locks the organization before its membership and
+// lockMembershipForChange locks the organization before its memberships and
 // invitations, in the same order as organization deletion.
-func lockMembershipForChange(ctx context.Context, tx pgx.Tx, orgID, userID string) (string, ownsandv1.Role, error) {
+//
+// callerID is the user who changes the membership of userID, or empty when
+// the caller needs no membership recheck (a user who changes their own
+// membership, or a credential without a membership). The caller's row is
+// locked FOR SHARE and the target's FOR UPDATE, and the one with the smaller
+// user ID is locked first. Two concurrent changes in which each caller
+// changes the other's membership therefore lock the rows in the same order
+// and cannot deadlock, while changes by the same caller still run
+// concurrently. The caller's role is read again under that lock and held
+// through commit, so a demotion or removal of the caller that commits first
+// rejects this change, and one that arrives later waits for it.
+func lockMembershipForChange(ctx context.Context, tx pgx.Tx, orgID, callerID, userID string) (membershipID string, role ownsandv1.Role, err error) {
 	if err := lockOrganizationShare(ctx, tx, orgID); err != nil {
 		if connect.CodeOf(err) == connect.CodeNotFound {
 			return "", 0, errNotFound("member")
 		}
 		return "", 0, err
 	}
-	var id string
-	var role int16
-	err := tx.QueryRow(ctx, "SELECT membership_id::text, role FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR UPDATE", orgID, userID).Scan(&id, &role)
+	lockCaller := callerID != "" && callerID != userID
+	callerFirst := lockCaller && callerID < userID
+	if callerFirst {
+		if err := lockCallerMembership(ctx, tx, orgID, callerID); err != nil {
+			return "", 0, err
+		}
+	}
+	var r int16
+	err = tx.QueryRow(ctx, "SELECT membership_id::text, role FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR UPDATE", orgID, userID).Scan(&membershipID, &r)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", 0, errNotFound("member")
 	}
-	return id, ownsandv1.Role(role), err
+	if err != nil {
+		return "", 0, err
+	}
+	if lockCaller && !callerFirst {
+		if err := lockCallerMembership(ctx, tx, orgID, callerID); err != nil {
+			return "", 0, err
+		}
+	}
+	return membershipID, ownsandv1.Role(r), nil
+}
+
+// lockCallerMembership reads the caller's role under FOR SHARE and requires
+// that it still allows ActionManageMembers, with the errors of authorize: the
+// organization is not found when the caller's membership ended.
+func lockCallerMembership(ctx context.Context, tx pgx.Tx, orgID, callerID string) error {
+	var r int16
+	err := tx.QueryRow(ctx, "SELECT role FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR SHARE", orgID, callerID).Scan(&r)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errNotFound("organization")
+	}
+	if err != nil {
+		return err
+	}
+	if !authz.RoleAllowed(ownsandv1.Role(r), authz.ActionManageMembers) {
+		return errPermission("the caller's role does not allow this action")
+	}
+	return nil
 }
 
 // The caller holds the creator's membership lock. Revoke before writing the
@@ -446,6 +489,15 @@ func (h MemberHandler) revokeInvitationsByCreatorTx(ctx context.Context, tx pgx.
 	return len(ids), nil
 }
 
+// memberManagerID returns the user ID whose membership authorizes a member
+// management RPC, or empty for a credential without a membership.
+func memberManagerID(p auth.Principal) string {
+	if p.IsUser() {
+		return p.ID
+	}
+	return ""
+}
+
 type invitationRevocationReason string
 
 const (
@@ -483,7 +535,7 @@ func (h MemberHandler) UpdateMemberRole(ctx context.Context, req *connect.Reques
 		if role != ownsandv1.Role_ROLE_ADMIN && role != ownsandv1.Role_ROLE_MEMBER {
 			return errInvalidf("invalid role: must be ROLE_ADMIN or ROLE_MEMBER; use TransferOwnership for the owner")
 		}
-		membershipID, current, err := lockMembershipForChange(ctx, tx, orgID, target)
+		membershipID, current, err := lockMembershipForChange(ctx, tx, orgID, memberManagerID(p), target)
 		if err != nil {
 			return err
 		}
@@ -548,7 +600,14 @@ func (h MemberHandler) RemoveMember(ctx context.Context, req *connect.Request[ow
 		if err := validate.NoNUL("user_id", target); err != nil {
 			return errInvalid(err)
 		}
-		membershipID, role, err := lockMembershipForChange(ctx, tx, orgID, target)
+		// A self-removal needs no recheck of the caller: ActionLeave allows
+		// every role but the owner, and the target lock covers the caller's
+		// own row.
+		callerID := ""
+		if action == authz.ActionManageMembers {
+			callerID = memberManagerID(p)
+		}
+		membershipID, role, err := lockMembershipForChange(ctx, tx, orgID, callerID, target)
 		if err != nil {
 			return err
 		}
