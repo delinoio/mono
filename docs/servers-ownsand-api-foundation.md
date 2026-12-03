@@ -79,7 +79,7 @@ The server authorizes every RPC that takes an `organization_id` as follows. For 
 
 Three public RPCs take no `organization_id`. They accept only a Logto access token (`user` principal) and need no membership; an `api_key` or `device` credential on them fails with `permission_denied`:
 
-- `CreateOrganization` creates the organization and the caller's `owner` membership in one transaction.
+- `CreateOrganization` creates the organization and the caller's `owner` membership in one transaction. Its response carries the stored `create_time` (microsecond precision), so it equals what `GetOrganization` and `ListOrganizations` return.
 - `ListOrganizations` returns only the organizations in which the caller has a membership.
 - `AcceptInvitation` takes the organization from the validated invitation, not from the request. An expired, revoked or used invitation fails with `not_found` and the same message. When the caller already has a membership in the organization, the call fails with `already_exists` and the invitation stays unused. The caller's Logto token is valid in this case, so the server does not use `unauthenticated`.
 
