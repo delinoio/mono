@@ -98,6 +98,53 @@ func TestFromEnv(t *testing.T) {
 	}
 }
 
+func TestFromEnvPathSettingsKeepWhitespace(t *testing.T) {
+	t.Parallel()
+	settings := []struct {
+		name string
+		env  string
+		got  func(Config) string
+	}{
+		{"GuestBinary", EnvGuestBinary, func(c Config) string { return c.GuestBinary }},
+		{"FirecrackerBinary", EnvFirecrackerBinary, func(c Config) string { return c.FirecrackerBinary }},
+		{"LinuxKernel", EnvLinuxKernel, func(c Config) string { return c.LinuxKernel }},
+		{"LinuxRootfs", EnvLinuxRootfs, func(c Config) string { return c.LinuxRootfs }},
+	}
+	values := []struct {
+		name  string
+		value string
+		set   bool
+		want  string
+	}{
+		{"unset", "", false, ""},
+		{"empty", "", true, ""},
+		{"whitespace only", " \t\n", true, ""},
+		{"ordinary", "/opt/agent/bin", true, "/opt/agent/bin"},
+		{"interior space", "/opt/my agent/bin", true, "/opt/my agent/bin"},
+		{"leading space", " /opt/agent/bin", true, " /opt/agent/bin"},
+		{"trailing space", "/opt/agent/bin ", true, "/opt/agent/bin "},
+		{"surrounding spaces", " /opt/agent/bin ", true, " /opt/agent/bin "},
+	}
+	for _, s := range settings {
+		for _, v := range values {
+			t.Run(s.name+"/"+v.name, func(t *testing.T) {
+				t.Parallel()
+				m := map[string]string{}
+				if v.set {
+					m[s.env] = v.value
+				}
+				cfg, err := FromEnv(env(m))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := s.got(cfg); got != v.want {
+					t.Errorf("%s = %q, want %q", s.name, got, v.want)
+				}
+			})
+		}
+	}
+}
+
 func TestFromEnvStateDir(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
