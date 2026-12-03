@@ -384,6 +384,24 @@ func TestDigestOfFirstRequest(t *testing.T) {
 	}
 }
 
+func TestDigestOfFirstRequestTypedNilWrapper(t *testing.T) {
+	cases := map[string]*ownsandv1.DataFrame{
+		"exec":       {Payload: (*ownsandv1.DataFrame_ExecRequest)(nil)},
+		"read":       {Payload: (*ownsandv1.DataFrame_FileReadRequest)(nil)},
+		"write":      {Payload: (*ownsandv1.DataFrame_FileWriteChunk)(nil)},
+		"nil frame":  nil,
+		"no payload": {},
+	}
+	for name, frame := range cases {
+		t.Run(name, func(t *testing.T) {
+			got, err := DigestOfFirstRequest(frame)
+			if got != nil || !errors.Is(err, ErrNoDigest) {
+				t.Fatalf("got %x, %v; want nil, ErrNoDigest", got, err)
+			}
+		})
+	}
+}
+
 func TestNewSaltAndEqual(t *testing.T) {
 	a, err := NewSalt()
 	if err != nil || len(a) != SaltSize {
