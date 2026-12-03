@@ -144,19 +144,23 @@ func TestTransferStatusRetainsMostRecentCompletions(t *testing.T) {
 	failure := connect.NewError(connect.CodeFailedPrecondition, context.Canceled)
 	for i := range limit + 1 {
 		// The first failure can be evicted and the second can still be polled.
-		var want outcome
-		switch {
-		case i < 2:
-			want = outcome{result: transferResult{Kind: "download"}, err: "failed_precondition: context canceled"}
-		case i%2 == 0:
-			want = outcome{result: transferResult{Kind: "sync", Sync: &sandrun.SyncResult{Uploaded: i}}}
-		default:
-			want = outcome{result: transferResult{Kind: "download", Download: &sandrun.DownloadResult{Files: i}}}
+		// Build the expected payload and the stored payload separately, so a
+		// change to the stored result cannot also change the expectation.
+		newOutcome := func() outcome {
+			switch {
+			case i < 2:
+				return outcome{result: transferResult{Kind: "download"}, err: "failed_precondition: context canceled"}
+			case i%2 == 0:
+				return outcome{result: transferResult{Kind: "sync", Sync: &sandrun.SyncResult{Uploaded: i}}}
+			default:
+				return outcome{result: transferResult{Kind: "download", Download: &sandrun.DownloadResult{Files: i}}}
+			}
 		}
-		expected := want.result
-		failed := want.err != ""
-		entry, err := s.startTransfer(expected.Kind, func(_ context.Context, t *transfer) {
-			t.sync, t.download = expected.Sync, expected.Download
+		want := newOutcome()
+		stored := newOutcome()
+		failed := stored.err != ""
+		entry, err := s.startTransfer(stored.result.Kind, func(_ context.Context, t *transfer) {
+			t.sync, t.download = stored.result.Sync, stored.result.Download
 			if failed {
 				t.err = failure
 			}
@@ -205,9 +209,9 @@ func TestTransferStatusInFlightSurvivesEviction(t *testing.T) {
 		defer s.Close()
 
 		release := make(chan struct{})
-		want := &sandrun.DownloadResult{Files: 1, Bytes: 7}
+		stored := &sandrun.DownloadResult{Files: 1, Bytes: 7}
 		first, err := s.startTransfer("download", func(ctx context.Context, t *transfer) {
-			t.download = want
+			t.download = stored
 			select {
 			case <-release:
 			case <-ctx.Done():
@@ -250,7 +254,7 @@ func TestTransferStatusInFlightSurvivesEviction(t *testing.T) {
 
 		got := <-waited
 		if got.err != nil || got.result.Running || got.result.TransferID != first.id ||
-			!reflect.DeepEqual(got.result.Download, want) {
+			!reflect.DeepEqual(got.result.Download, &sandrun.DownloadResult{Files: 1, Bytes: 7}) {
 			t.Fatalf("in-flight status after eviction: %+v, %v", got.result, got.err)
 		}
 	})
