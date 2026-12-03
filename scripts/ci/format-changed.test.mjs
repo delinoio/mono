@@ -2366,6 +2366,84 @@ for (const {
   );
 }
 
+// A parent directory replaced by a symlink is reported with a diagnostic that
+// matches where the link points: a target inside the checkout names the
+// symbolic-link parent, and a target outside the repository keeps the
+// outside-repository wording (control). Neither strict mode writes through the
+// link or touches the index.
+for (const { name, pattern, forbidden, linkTarget } of [
+  {
+    name: "inside the checkout",
+    pattern:
+      /parent directory (?:of a\/b\.ts )?is a symbolic link to another path inside/u,
+    forbidden: /outside the repository/u,
+    linkTarget: (f) => {
+      f.write("alias-target/b.ts", outsideSource);
+      return { target: join(f.cwd, "alias-target"), file: "alias-target/b.ts" };
+    },
+  },
+  {
+    name: "outside the repository (control)",
+    pattern:
+      /parent directory (?:of a\/b\.ts )?resolves outside the repository/u,
+    forbidden: /symbolic link to another path inside/u,
+    linkTarget: (f, t) => {
+      const outside = outsideDirectory(t);
+      return { target: outside, file: join(outside, "b.ts"), absolute: true };
+    },
+  },
+]) {
+  test(
+    `strict CLI modes name a symlinked parent that resolves ${name}`,
+    { skip: process.platform === "win32" },
+    (t) => {
+      const f = fixture(t);
+      f.write("a/b.ts", "const value = 1;\n");
+      const head = f.commit();
+      f.write("a/b.ts", "const value = 2;\n");
+      f.git("add", "a/b.ts");
+      const { target, file, absolute } = linkTarget(f, t);
+      rmSync(join(f.cwd, "a"), { recursive: true });
+      symlinkSync(target, join(f.cwd, "a"));
+      const targetPath = absolute ? file : join(f.cwd, file);
+      const targetBytes = readFileSync(targetPath, "utf8");
+      const index = f.git("ls-files", "--stage");
+      const script = join(root, "scripts/ci/format-changed.mjs");
+      for (const args of [
+        ["--staged", "--write"],
+        ["--base", f.base, "--head", head],
+      ]) {
+        const result = spawnSync(process.execPath, [script, ...args], {
+          cwd: f.cwd,
+          env: f.env,
+          encoding: "utf8",
+        });
+        const output = `${args.join(" ")}: ${result.stdout}${result.stderr}`;
+        assert.equal(result.status, 2, output);
+        assert.match(result.stderr, /ci_format_error/u, output);
+        assert.match(result.stderr, /a\/b\.ts/u, output);
+        assert.match(result.stderr, pattern, output);
+        assert.doesNotMatch(result.stderr, forbidden, output);
+        assert.equal(readFileSync(targetPath, "utf8"), targetBytes, output);
+        assert.equal(f.git("ls-files", "--stage"), index, output);
+      }
+    },
+  );
+}
+
+test(
+  "assertInsideRepository reports a symlinked parent that resolves inside the checkout",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const f = fixture(t);
+    f.write("alias-target/b.ts", "const value = 1;\n");
+    symlinkSync(join(f.cwd, "alias-target"), join(f.cwd, "a"));
+    assert.throws(() => assertInsideRepository(f.cwd, "a/b.ts"), {
+      code: "ESYMLINKPARENT",
+    });
+  },
+);
+
 // A symlinked `start` argument is accepted because `git rev-parse
 // --show-toplevel` returns the resolved root, so the selectors never hand the
 // check a root with a symlink. The ancestor tolerance of the check itself is
