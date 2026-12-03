@@ -259,6 +259,11 @@ func (a *app) orgUse(ctx context.Context, name string, args []string) error {
 	if err != nil {
 		return err
 	}
+	// Reject an empty ID before any lookup or settings write: saving it would
+	// clear the selected organization while reporting success.
+	if rest[0] == "" {
+		return usageErr("organization-id must not be empty")
+	}
 	// With Logto tokens, check that the organization exists for the user.
 	// A personal API key cannot read organizations.
 	if a.getenv(EnvAPIKey) == "" {
