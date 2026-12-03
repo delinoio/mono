@@ -756,14 +756,43 @@ func TestLateRejectionFixtureDeadline(t *testing.T) {
 	})
 }
 
+// followUpTimeout bounds each synchronous follow-up call. A follow-up that
+// wrongly carries the gated token is held by the fake API; the bound turns that
+// hang into a local error before the fixture cleanup releases the gate.
+const followUpTimeout = 5 * time.Second
+
+// reportUsageWithin makes one usage call under its own timeout that is
+// cancelled after the call.
+func reportUsageWithin(t *testing.T, client accountsv1connect.UsageServiceClient, timeout time.Duration) error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
+	defer cancel()
+	_, err := client.ReportUsage(ctx, connect.NewRequest(&accountsv1.ReportUsageRequest{}))
+	return err
+}
+
+func TestUsageClientFollowUpOnTheGatedTokenFailsWithinTheBound(t *testing.T) {
+	f := newLateRejectionFixture(t)
+	// The cache still holds token-1, so this follow-up reaches the gate and is
+	// held until its own timeout ends it.
+	start := time.Now()
+	err := reportUsageWithin(t, f.client, 50*time.Millisecond)
+	if err == nil || connect.CodeOf(err) != connect.CodeDeadlineExceeded {
+		t.Fatalf("follow-up on the gated token: %v, want a deadline error", err)
+	}
+	if elapsed := time.Since(start); elapsed > followUpTimeout {
+		t.Fatalf("follow-up on the gated token took %v, want less than %v", elapsed, followUpTimeout)
+	}
+	// Cleanup closes the gate; the held calls must not block fixture shutdown.
+}
+
 func TestUsageClientLateRejectionKeepsTheReplacementToken(t *testing.T) {
 	f := newLateRejectionFixture(t)
-	ctx := context.Background()
 	if err := f.rejectOne(t); connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Fatalf("first rejection: %v", err)
 	}
 	// A later call gets and caches the replacement token.
-	if _, err := f.client.ReportUsage(ctx, connect.NewRequest(&accountsv1.ReportUsageRequest{})); err != nil {
+	if err := reportUsageWithin(t, f.client, followUpTimeout); err != nil {
 		t.Fatalf("call with the replacement: %v", err)
 	}
 	if got := f.h.lastHeader(); got != "Bearer token-2" || f.ts.calls.Load() != 2 {
@@ -775,7 +804,7 @@ func TestUsageClientLateRejectionKeepsTheReplacementToken(t *testing.T) {
 	if err := f.rejectOne(t); connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Fatalf("late rejection: %v", err)
 	}
-	if _, err := f.client.ReportUsage(ctx, connect.NewRequest(&accountsv1.ReportUsageRequest{})); err != nil {
+	if err := reportUsageWithin(t, f.client, followUpTimeout); err != nil {
 		t.Fatalf("call after the late rejection: %v", err)
 	}
 	if got := f.h.lastHeader(); got != "Bearer token-2" || f.ts.calls.Load() != 2 {
