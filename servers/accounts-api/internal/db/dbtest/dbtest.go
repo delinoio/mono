@@ -37,6 +37,14 @@ func NewURL(t testing.TB) string {
 	return fixture.NewURL(t)
 }
 
+// NewNumericCollationURL is like NewURL for a database whose default collation
+// sorts digit runs numerically, so a text ORDER BY on an ID column diverges
+// from the byte order of a uuid. It needs a Postgres server built with ICU.
+func NewNumericCollationURL(t testing.TB) string {
+	t.Helper()
+	return fixture.NewURLWithCreateOptions(t, dbfixture.NumericCollationCreateOptions)
+}
+
 // NewURLAtVersion is like NewURL but applies only the migrations up to and
 // including version, so an upgrade test can insert data in the old schema and
 // then apply the later migrations with db.Migrate.
@@ -66,6 +74,18 @@ func migrate(ctx context.Context, child string, maxVersion int64) error {
 		return fmt.Errorf("migrate test database: %w", err)
 	}
 	return nil
+}
+
+// NewNumericCollation returns an open pool on a fresh, migrated database with
+// the default collation of NewNumericCollationURL.
+func NewNumericCollation(t testing.TB) *db.DB {
+	t.Helper()
+	d, err := db.Open(context.Background(), NewNumericCollationURL(t))
+	if err != nil {
+		t.Fatalf("open test database: %v", err)
+	}
+	t.Cleanup(d.Close)
+	return d
 }
 
 // New returns an open pool on a fresh, migrated database.
