@@ -861,24 +861,39 @@ test("runs the caller's Windows hook after staging and keeps its status", (t) =>
     writeFileSync(join(distribution, file), file);
   }
   const env = { CEF_PATH: "../direct CEF" };
-  const hook = (script) =>
+  // The helper runs the hook through the platform shell (cmd.exe on Windows),
+  // so the hook only starts a Node script instead of using shell syntax.
+  const script = join(root, "caller-hook.cjs");
+  writeFileSync(
+    script,
+    `const fs = require("node:fs");
+const [mode, code] = process.argv.slice(2);
+if (mode === "marker") {
+  const notice = process.env.DELIDEV_CEF_NOTICE_DIR;
+  if (!fs.existsSync(notice + "/CREDITS.html")) process.exit(2);
+  fs.writeFileSync("called", fs.realpathSync(process.cwd()));
+} else if (mode === "ran") {
+  fs.writeFileSync("ran", "");
+} else {
+  process.exit(Number(code));
+}
+`,
+  );
+  const hook = (...args) =>
     runWindowsHelper(root, noticeDir, {
       ...env,
-      DELIDEV_CEF_CALLER_HOOK: script,
+      DELIDEV_CEF_CALLER_HOOK: [process.execPath, script, ...args]
+        .map((value) => `"${value}"`)
+        .join(" "),
     });
-  const ok = hook(
-    `test -f "$DELIDEV_CEF_NOTICE_DIR/CREDITS.html" && pwd > called`,
-  );
+  const ok = hook("marker");
   assert.equal(ok.status, 0, ok.stderr);
-  assert.equal(
-    readFileSync(join(root, "called"), "utf8").trim(),
-    realpathSync(root),
-  );
-  assert.equal(hook("exit 7").status, 7);
+  assert.equal(readFileSync(join(root, "called"), "utf8"), realpathSync(root));
+  assert.equal(hook("exit", "7").status, 7);
 
   // The caller's hook does not run when staging fails.
   rmSync(join(distribution, "CREDITS.html"));
-  const failed = hook("touch ran");
+  const failed = hook("ran");
   assert.equal(failed.status, 1);
   assert.match(failed.stderr, /ENOENT.*CREDITS\.html/);
   assert.equal(existsSync(join(root, "ran")), false);
