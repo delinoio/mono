@@ -4,6 +4,7 @@ package api_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -162,33 +163,66 @@ func overlapCheckoutWebhooks(t *testing.T, env *testenv.Env, first, second []byt
 	if _, err := holder.Exec(ctx(), `SELECT pg_advisory_xact_lock(32411)`); err != nil {
 		t.Fatal(err)
 	}
-	deliver := func(body []byte) <-chan int {
-		done := make(chan int, 1)
+	deliver := func(body []byte) <-chan webhookResult {
+		done := make(chan webhookResult, 1)
 		go func() {
+			// Report through the channel: FailNow is not allowed off the test goroutine.
 			sig := paddle.SignatureHeaderValue(testenv.PaddleWebhookSecret, env.Clock.Now(), body)
-			done <- env.PostWebhook(body, sig)
+			code, err := env.PostWebhookStatus(body, sig)
+			done <- webhookResult{code: code, err: err}
 		}()
 		return done
+	}
+	// waitForWaiters polls like waitForLockWaiterCount but also fails from the
+	// test goroutine as soon as a delivery reports a transport error.
+	waitForWaiters := func(lockName, query string, deliveries ...<-chan webhookResult) {
+		t.Helper()
+		observation := fmt.Sprintf("observe %s waiters (expected 1)", lockName)
+		err := observeLockWaiters(env.DB.Pool, lockObservationTimeout, observation, query, func(waiting int) (bool, error) {
+			for _, done := range deliveries {
+				select {
+				case res := <-done:
+					if res.err != nil {
+						return false, fmt.Errorf("webhook delivery failed: %w", res.err)
+					}
+					return false, fmt.Errorf("webhook delivery finished with status %d before the lock waiter appeared", res.code)
+				default:
+				}
+			}
+			return waiting == 1, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	firstDone := deliver(first)
 	const waitingAt = `SELECT count(*) FROM pg_stat_activity
 		WHERE datname = current_database() AND wait_event = 'advisory' AND query LIKE `
-	waitForLockWaiterCount(t, env.DB.Pool, "webhook commit gate", 1, waitingAt+`'UPDATE paddle_events%'`)
+	waitForWaiters("webhook commit gate", waitingAt+`'UPDATE paddle_events%'`, firstDone)
 	secondDone := deliver(second)
-	waitForLockWaiterCount(t, env.DB.Pool, "Paddle subscription lock", 1, waitingAt+`'%paddle_subscription:%'`)
+	waitForWaiters("Paddle subscription lock", waitingAt+`'%paddle_subscription:%'`, firstDone, secondDone)
 	if err := holder.Commit(ctx()); err != nil {
 		t.Fatal(err)
 	}
-	for _, done := range []<-chan int{firstDone, secondDone} {
+	for _, done := range []<-chan webhookResult{firstDone, secondDone} {
 		select {
-		case code := <-done:
-			if code != http.StatusOK {
-				t.Fatalf("overlapping webhook status = %d; want 200", code)
+		case res := <-done:
+			if res.err != nil {
+				t.Fatalf("overlapping webhook delivery: %v", res.err)
+			}
+			if res.code != http.StatusOK {
+				t.Fatalf("overlapping webhook status = %d; want 200", res.code)
 			}
 		case <-time.After(lockObservationTimeout):
 			t.Fatal("overlapping webhook did not complete after releasing the commit gate")
 		}
 	}
+}
+
+// webhookResult is the outcome of one webhook delivery made off the test goroutine.
+type webhookResult struct {
+	code int
+	err  error
 }
 
 func TestCheckoutCancellationKeepsDifferentPendingCheckout(t *testing.T) {
