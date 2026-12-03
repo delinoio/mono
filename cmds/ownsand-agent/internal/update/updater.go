@@ -34,6 +34,24 @@ const MaxArtifactBytes = 512 << 20
 
 const artifactRetryDelay = time.Second
 
+// Per-request time limits. Each limit covers the whole request: connecting,
+// response headers and reading the body. A stalled server therefore cannot
+// hold an update command open until the channel context ends.
+const (
+	// manifestRequestTimeout bounds one manifest or signature request.
+	manifestRequestTimeout = 30 * time.Second
+	// artifactRequestTimeout bounds one artifact request. It is sized for
+	// MaxArtifactBytes on a slow link (512 MiB in 30 minutes is about 2.4 Mbit/s).
+	artifactRequestTimeout = 30 * time.Minute
+)
+
+// manifestTimeout and artifactTimeout are variables only so that tests can
+// shorten them. Production code never changes them.
+var (
+	manifestTimeout = manifestRequestTimeout
+	artifactTimeout = artifactRequestTimeout
+)
+
 // ErrInstalling rejects creates and snapshot transfers once the installation
 // started.
 var ErrInstalling = errors.New("update: an agent update is installing")
@@ -471,7 +489,13 @@ func (e downloadStatusError) Error() string {
 	return fmt.Sprintf("update: download returned HTTP %d", e)
 }
 
-func (u *Updater) fetch(ctx context.Context, url string, limit int64) ([]byte, error) {
+// fetch downloads url within timeout. The deadline derives from ctx, so
+// cancelling ctx still interrupts the request at once. A deadline error is a
+// net.Error with Timeout() true (the HTTP client wraps it in *url.Error), which
+// transientArtifactError treats as retryable; ctx.Err() stays nil in that case.
+func (u *Updater) fetch(ctx context.Context, url string, limit int64, timeout time.Duration) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -512,7 +536,7 @@ func transientArtifactError(err error) bool {
 }
 
 func (u *Updater) fetchArtifact(ctx context.Context, url, target string, order uint64) ([]byte, error) {
-	data, err := u.fetch(ctx, url, MaxArtifactBytes)
+	data, err := u.fetch(ctx, url, MaxArtifactBytes, artifactTimeout)
 	if err == nil || !transientArtifactError(err) {
 		return data, err
 	}
@@ -537,7 +561,7 @@ func (u *Updater) fetchArtifact(ctx context.Context, url, target string, order u
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return u.fetch(ctx, url, MaxArtifactBytes)
+	return u.fetch(ctx, url, MaxArtifactBytes, artifactTimeout)
 }
 
 // Handle runs an update command up to the verified download. The
@@ -823,11 +847,11 @@ type verifiedDownload struct {
 }
 
 func (u *Updater) download(ctx context.Context, target string, order uint64) (verifiedDownload, error) {
-	manifest, err := u.fetch(ctx, u.opts.ManifestURL, maxManifestBytes)
+	manifest, err := u.fetch(ctx, u.opts.ManifestURL, maxManifestBytes, manifestTimeout)
 	if err != nil {
 		return verifiedDownload{}, fmt.Errorf("update: download manifest: %w", err)
 	}
-	sigText, err := u.fetch(ctx, u.opts.ManifestURL+".sig", 4096)
+	sigText, err := u.fetch(ctx, u.opts.ManifestURL+".sig", 4096, manifestTimeout)
 	if err != nil {
 		return verifiedDownload{}, fmt.Errorf("update: download manifest signature: %w", err)
 	}
