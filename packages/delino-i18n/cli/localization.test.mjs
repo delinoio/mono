@@ -227,6 +227,58 @@ test("translate reports zero work for current targets without provider access", 
   assert.match(failure.message, /fr: obsolete translation messages\/obsolete/u);
 });
 
+test("translate rejects an empty target language before any work", async (t) => {
+  const { root } = await project(t);
+  const home = await temporary(t);
+  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+  const translate = (...args) =>
+    spawnSync(
+      process.execPath,
+      [
+        "--import",
+        'data:text/javascript,globalThis.fetch=()=>{throw new Error("Provider unavailable")}',
+        cli,
+        "translate",
+        ...args,
+      ],
+      { cwd: root, encoding: "utf8", env: { HOME: home, USERPROFILE: home } },
+    );
+  const expectUnknown = () => {
+    const result = translate("");
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.deepEqual(JSON.parse(result.stderr), {
+      event: "localization_failed",
+      message: "Unknown target language.",
+    });
+  };
+
+  // Current catalogs: an empty target must not report "up to date".
+  expectUnknown();
+  const registryPath = join(root, "i18n/locales.json");
+  const registry = JSON.parse(await readFile(registryPath, "utf8"));
+  registry.locales.push({ lang: "fr", label: "French" });
+  await writeJson(registryPath, registry);
+  // Pending catalogs: an empty target must not select every locale.
+  expectUnknown();
+  await assert.rejects(stat(join(home, ".config")), { code: "ENOENT" });
+
+  const before = await readFile(join(root, "i18n/state.json"), "utf8");
+  for (const lang of ["", null])
+    await assert.rejects(
+      generate(
+        await loadProject(root),
+        () => assert.fail("must not call inference"),
+        lang,
+      ),
+      { message: "Unknown target language." },
+    );
+  assert.equal(await readFile(join(root, "i18n/state.json"), "utf8"), before);
+  await assert.rejects(stat(join(root, "i18n/messages/fr.json")), {
+    code: "ENOENT",
+  });
+});
+
 test("argument-free commands reject stray arguments before credentials or network", async (t) => {
   const { root } = await project(t);
   const home = await temporary(t);
