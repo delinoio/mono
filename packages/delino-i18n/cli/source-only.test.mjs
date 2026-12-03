@@ -500,3 +500,28 @@ test("angle-enclosed reference definitions localize with their query, fragment a
     /Unknown document route in examples\.md: \/missing\?tab=one#start/u,
   );
 });
+
+test("a reference-like paragraph continuation is not checked as a document route", async (t) => {
+  const { root } = await fixture(t);
+  await writeFile(join(root, "docs/en/guide.md"), "# Guide\n");
+  const sourcePath = join(root, "docs/en/examples.md");
+  await writeFile(
+    sourcePath,
+    "# Examples\n\nKeep this example.\n[missing]: /missing\n\n[guide]: /guide\n",
+  );
+  await generate(await loadProject(root), async (_locale, input) => input);
+  assert.equal(
+    await readFile(join(root, "docs/ko/examples.md"), "utf8"),
+    "# Examples\n\nKeep this example.\n[missing]: /missing\n\n[guide]: /ko/guide\n",
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+
+  await writeFile(
+    sourcePath,
+    "# Examples\n\nKeep this example.\n\n[missing]: /missing\n",
+  );
+  await assert.rejects(
+    loadProject(root),
+    /Unknown document route in examples\.md: \/missing/u,
+  );
+});
