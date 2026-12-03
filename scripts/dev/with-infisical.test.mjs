@@ -211,9 +211,12 @@ function fixture(
     teardowns,
     infisicalArgs: join(root, "infisical-args.json"),
     env: {
-      // Only the fake CLI directory and Node.js: a real `infisical` on the
-      // host PATH must not be found.
-      PATH: [bin, dirname(process.execPath)].join(delimiter),
+      // Only the fake CLI directory (plus Node.js for the fake CLI's
+      // `#!/usr/bin/env node` shebang): a real `infisical` on the host PATH,
+      // including one installed beside Node.js, must not be found. Without a
+      // fake CLI the directory of Node.js stays off PATH, because the launcher
+      // starts the dev command through an absolute `process.execPath`.
+      PATH: cli ? [bin, dirname(process.execPath)].join(delimiter) : bin,
       HOME: root,
       FAKE_INFISICAL_ARGS: join(root, "infisical-args.json"),
       FAKE_INFISICAL_HOLD_FETCH: holdFetch ? "1" : "0",
