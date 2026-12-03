@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -111,38 +112,55 @@ func TestActivityBodyReadResetsIdle(t *testing.T) {
 	}
 }
 
-// TestStallContextByteBeforeExpiryResetsIdle runs the real stall detector with
-// a scaled stall timeout. The bytes arrive for twice the stall timeout, which
-// a detector that does not reset on a byte would cancel, and the stream is
-// cancelled with errStall only after the bytes stop. Every bound is generous,
-// so a slow or coarse-timer host passes.
+// TestStallContextByteBeforeExpiryResetsIdle runs the real stall detector
+// under virtual time. Bytes arrive for twice the stall timeout, which a
+// detector that does not reset on a byte would cancel. After the last byte the
+// stream must stay live through the whole idle interval, up to the first
+// detector check that is eligible to cancel, and be cancelled with errStall
+// exactly at that check. Virtual time makes both bounds exact, with no real
+// sleeps.
 func TestStallContextByteBeforeExpiryResetsIdle(t *testing.T) {
 	t.Parallel()
-	c := &Client{timing: testTiming()}
-	c.timing.streamStall = 600 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		c := &Client{timing: testTiming()}
+		c.timing.streamStall = 600 * time.Millisecond
+		tick := c.timing.streamStall / 20 // mirrors stallContext's check period
 
-	actx, _, stop := c.stallContext(context.Background(), nil, 0)
-	defer stop()
-	a, ok := actx.Value(activityKey{}).(*activity)
-	if !ok {
-		t.Fatal("stall context carries no activity")
-	}
-
-	deadline := time.Now().Add(2 * c.timing.streamStall)
-	for time.Now().Before(deadline) {
-		a.touch()
-		if err := context.Cause(actx); err != nil {
-			t.Fatalf("stream cancelled with %v while bytes still arrive", err)
+		start := time.Now()
+		actx, _, stop := c.stallContext(context.Background(), nil, 0)
+		defer stop()
+		a, ok := actx.Value(activityKey{}).(*activity)
+		if !ok {
+			t.Fatal("stall context carries no activity")
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
 
-	select {
-	case <-actx.Done():
-	case <-time.After(30 * time.Second):
-		t.Fatal("stream not cancelled after the bytes stopped")
-	}
-	if cause := context.Cause(actx); !errors.Is(cause, errStall) {
-		t.Fatalf("cause = %v, want errStall", cause)
-	}
+		var last time.Time
+		for time.Since(start) < 2*c.timing.streamStall {
+			a.touch()
+			last = time.Now()
+			time.Sleep(10 * time.Millisecond)
+			synctest.Wait()
+			if err := context.Cause(actx); err != nil {
+				t.Fatalf("stream cancelled with %v while bytes still arrive", err)
+			}
+		}
+
+		// The detector checks at start + k*tick and cancels at the first check
+		// whose idle time reaches the stall timeout.
+		firstEligible := start.Add((last.Add(c.timing.streamStall).Sub(start) + tick - 1) / tick * tick)
+
+		// One nanosecond before that check, the stream is still live.
+		time.Sleep(time.Until(firstEligible) - time.Nanosecond)
+		synctest.Wait()
+		if err := context.Cause(actx); err != nil {
+			t.Fatalf("stream cancelled with %v before the first eligible check", err)
+		}
+
+		// At that check, the stream is cancelled with errStall.
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		if cause := context.Cause(actx); !errors.Is(cause, errStall) {
+			t.Fatalf("cause = %v, want errStall at the first eligible check", cause)
+		}
+	})
 }
