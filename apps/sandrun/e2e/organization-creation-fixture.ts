@@ -11,6 +11,8 @@ import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
 export const ORGANIZATION_CREATION_FIXTURE =
   "sandrun-e2e-organization-creation";
 
+export const CREATED_ORGANIZATION_PAGE_TOKEN = "created-organization";
+
 export enum OrganizationCreationMode {
   HoldList = "hold-list",
   HoldCreate = "hold-create",
@@ -76,19 +78,30 @@ export function organizationCreationFixture(
         }
       },
       async listOrganizations(request, { signal }) {
+        if (mode !== OrganizationCreationMode.HoldList || !state.createdId) {
+          // Not generating continuations: forward the caller's token unchanged.
+          return organizations.listOrganizations(request, { signal });
+        }
+        if (
+          request.pageToken !== "" &&
+          request.pageToken !== CREATED_ORGANIZATION_PAGE_TOKEN
+        ) {
+          throw new ConnectError(
+            "Unexpected organization page token",
+            Code.InvalidArgument,
+          );
+        }
         const response = await organizations.listOrganizations(
           { ...request, pageToken: "" },
           { signal },
         );
-        if (mode !== OrganizationCreationMode.HoldList || !state.createdId)
-          return response;
 
         if (!request.pageToken) {
           return {
             organizations: response.organizations.filter(
               (organization) => organization.organizationId !== state.createdId,
             ),
-            nextPageToken: "created-organization",
+            nextPageToken: CREATED_ORGANIZATION_PAGE_TOKEN,
           };
         }
         state.continuationPending = true;

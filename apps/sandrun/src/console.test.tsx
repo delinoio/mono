@@ -111,6 +111,7 @@ import {
   memberRemovalFixture,
 } from "../e2e/member-removal-fixture.ts";
 import {
+  CREATED_ORGANIZATION_PAGE_TOKEN,
   organizationCreationFixture,
   OrganizationCreationMode,
 } from "../e2e/organization-creation-fixture.ts";
@@ -645,6 +646,73 @@ describe("organizations", () => {
     await settle(80);
     expect(window.location.pathname).toMatch(/^\/orgs\/[0-9a-f-]+$/);
     expect(await screen.findByText("Set up SandRun")).toBeTruthy();
+  });
+
+  test("created organization fixture accepts only its exact continuation token", async () => {
+    const fixture = organizationCreationFixture(
+      createMockTransport(),
+      OrganizationCreationMode.HoldList,
+    );
+    const client = createClient(OrganizationService, fixture.transport);
+    const { organization } = await client.createOrganization({
+      name: "Exact token org",
+    });
+    const createdId = organization!.organizationId;
+
+    for (const pageToken of ["wrong-token", "1"]) {
+      await expect(
+        client.listOrganizations({ pageToken }),
+      ).rejects.toMatchObject({ code: Code.InvalidArgument });
+      expect(fixture.state.continuationPending).toBe(false);
+    }
+
+    const first = await client.listOrganizations({ pageToken: "" });
+    expect(first.nextPageToken).toBe(CREATED_ORGANIZATION_PAGE_TOKEN);
+    expect(
+      first.organizations.map(({ organizationId }) => organizationId),
+    ).not.toContain(createdId);
+
+    const continuation = client.listOrganizations({
+      pageToken: CREATED_ORGANIZATION_PAGE_TOKEN,
+    });
+    await waitFor(() => expect(fixture.state.continuationPending).toBe(true));
+    fixture.releaseContinuation();
+    const second = await continuation;
+    expect(
+      second.organizations.map(({ organizationId }) => organizationId),
+    ).toEqual([createdId]);
+  });
+
+  test("created organization fixture forwards the token when it holds nothing", async () => {
+    const listed: string[] = [];
+    const base = createMockTransport();
+    const recording: Transport = {
+      ...base,
+      unary(method, signal, timeoutMs, header, input, contextValues) {
+        if (method.name === "ListOrganizations") {
+          listed.push((input as { pageToken: string }).pageToken);
+        }
+        return base.unary(
+          method,
+          signal,
+          timeoutMs,
+          header,
+          input,
+          contextValues,
+        );
+      },
+    };
+    const fixture = organizationCreationFixture(
+      recording,
+      OrganizationCreationMode.HoldList,
+    );
+    const client = createClient(OrganizationService, fixture.transport);
+    // No organization is created yet, so the fixture is a passthrough: the
+    // base mock sees the original token and applies its own validation.
+    await expect(
+      client.listOrganizations({ pageToken: "any-token" }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+    expect(listed).toEqual(["any-token"]);
   });
 
   test("opens the created organization while the list continuation waits", async () => {
