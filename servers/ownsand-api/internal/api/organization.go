@@ -227,7 +227,15 @@ func lockOrganizationShare(ctx context.Context, tx pgx.Tx, orgID string) error {
 // expired. Deleting the records in the same transaction stops every signed
 // URL issuance for the organization. It returns the removed device IDs.
 func (s *Service) deleteOrganizationTx(ctx context.Context, tx pgx.Tx, orgID string, actor auth.Principal) ([]string, error) {
-	rows, err := tx.Query(ctx, "SELECT device_id::text FROM devices WHERE organization_id = $1 AND state <> $2",
+	// Lock every device row before the first removal locks any snapshot
+	// row, in device_id order. An import result holds its importing device
+	// row FOR SHARE while it waits for the parent snapshot row, and the
+	// removal of the snapshot's device holds that snapshot row FOR UPDATE
+	// until this transaction ends: removing the source device first would
+	// then wait for the importer's device row while the import waits for the
+	// snapshot, a deadlock (40P01). With every device row locked first, an
+	// import either finished before this lock or finds its device removed.
+	rows, err := tx.Query(ctx, "SELECT device_id::text FROM devices WHERE organization_id = $1 AND state <> $2 ORDER BY device_id FOR UPDATE",
 		orgID, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED))
 	if err != nil {
 		return nil, err
