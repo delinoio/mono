@@ -4,6 +4,8 @@ package api_test
 
 import (
 	"context"
+	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -90,9 +92,24 @@ func TestStalledWriterAbortedBeforeOfflineUpdate(t *testing.T) {
 	dev, agent := setupAgent(t, env, org, nil)
 
 	release := closeSaturatedChannelUnderLock(t, env, dev, agent, drainExpiry)
-	testenv.Eventually(t, "the blocked write was aborted while the device row is locked", func() bool {
+	testenv.Eventually(t, "the writer was found stalled", func() bool {
 		return strings.Contains(env.Logs.String(), "agent_channel_writer_stalled")
 	})
+	// The stalled log is written before the abort is requested, so it does
+	// not prove the abort. The agent that reads again observes the reset of
+	// its stream only after the transport write was aborted: the handler
+	// cannot return while the device row is locked, so nothing else ends
+	// the stream. A delayed abort leaves the stream open until the lock is
+	// released, and this wait then fails.
+	agent.ResumeReads()
+	select {
+	case <-agent.Closed():
+	case <-time.After(5 * time.Second):
+		t.Fatalf("the blocked write was not aborted while the device row is locked:\n%s", env.Logs.String())
+	}
+	if err := agent.CloseErr(); err == nil || errors.Is(err, io.EOF) {
+		t.Fatalf("the agent stream ended with %v, want a stream reset by the abort", err)
+	}
 	waitForLockWaiter(t, env, "FROM devices WHERE device_id", "FOR UPDATE")
 	// The offline write is still waiting for the lock: the device is ONLINE
 	// and the handler has not finished.
