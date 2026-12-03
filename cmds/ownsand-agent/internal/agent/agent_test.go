@@ -2483,11 +2483,18 @@ func TestImportStopsWhenStaleCopyRemovalFails(t *testing.T) {
 	id, _ := uuidv7.NewString()
 	counter := &getCounter{id: id}
 	script := newRemovalScript()
-	env := newUpdateEnv(t, false)
+	// Hold the installer behind a gate so that the update cannot install and
+	// restart before the import result is delivered and checked.
+	env := newUpdateEnv(t, true)
 	f := newImportFixtureWith(t, counter.hook, env.tweak)
+	releaseInstaller := sync.OnceFunc(func() { close(env.unblock) })
+	t.Cleanup(releaseInstaller)
 	staged := f.markedCopy(t, id, script)
 	downloads := counter.n.Load()
 	f.stageUpdate(t)
+	if n := env.installs.Load(); n != 0 {
+		t.Fatalf("installer calls before the import = %d, want 0", n)
+	}
 	if res := f.h.command(staged); res.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_INTERNAL {
 		t.Fatalf("import with a failing removal = %v", res)
 	}
@@ -2497,7 +2504,12 @@ func TestImportStopsWhenStaleCopyRemovalFails(t *testing.T) {
 	if !f.h.agent.Sandboxes.HasSnapshot(id) {
 		t.Fatal("failed removal dropped the manager entry")
 	}
+	// The import released its reservation, so the update installs once the
+	// gate opens.
+	waitClosed(t, env.entered, "the installation after the failed import")
+	releaseInstaller()
 	waitInstalls(t, env, 1)
+	f.h.requireRunResult(ErrRestart)
 }
 
 // TestUpdateDefersToSandboxDuringTransfers checks that a live sandbox still

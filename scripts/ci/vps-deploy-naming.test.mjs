@@ -20,6 +20,7 @@ import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { deadlineSkipReason } from "./fixture-deadline.mjs";
+import { pythonSkipReason } from "./fixture-python.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const vpsDeploy = join(root, "scripts/ci/vps-deploy.sh");
@@ -39,9 +40,8 @@ const hasFlock = spawnSync("sh", ["-c", "command -v flock"]).status === 0;
 function skipReason() {
   if (process.platform === "win32") return "the deploy scripts run on Linux";
   if (!hasFlock) return "flock is not installed";
-  if (spawnSync("sh", ["-c", "command -v python3"]).status !== 0) {
-    return "python3 is not installed";
-  }
+  const python = pythonSkipReason();
+  if (python) return python;
   if (bashVersion[0] < 4 || (bashVersion[0] === 4 && bashVersion[1] < 4)) {
     return `the deploy scripts need Bash 4.4 or newer, found ${bashVersion.join(".")}`;
   }

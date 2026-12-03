@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package testenv
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"sync/atomic"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgproto3"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
+)
+
+// SessionCommitFault drops the response to one COMMIT on a dedicated session
+// (db.ConnectSession). PostgreSQL still executes the COMMIT. The client sees
+// EOF and pgx closes the session, like a network failure after the server
+// committed. Ordinary pool connections are not affected.
+type SessionCommitFault struct {
+	// Nth is the 1-based COMMIT on one dedicated session whose response is
+	// dropped.
+	Nth int
+	// AfterStatement, when set, replaces Nth: the first COMMIT that follows a
+	// message containing this text is dropped. Use it when a layer's hooks add
+	// transactions to the session and make the COMMIT count unstable.
+	AfterStatement string
+	// FailLaterSessions makes every session opened after the drop fail, so a
+	// follow-up read on a fresh session cannot confirm the outcome.
+	FailLaterSessions bool
+	// Acknowledged counts dropped responses to a COMMIT that PostgreSQL
+	// completed.
+	Acknowledged atomic.Int32
+
+	dropped atomic.Bool
+}
+
+// WithSessionCommitFault installs the fault on the dedicated sessions of the
+// environment's database.
+func WithSessionCommitFault(t testing.TB, f *SessionCommitFault) Option {
+	commit, err := (&pgproto3.Query{String: "commit"}).Encode(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(o *app.Options) {
+		cfg := o.DB.Pool.Config()
+		ordinaryFrontend := cfg.ConnConfig.BuildFrontend
+		cfg.BeforeConnect = func(_ context.Context, conn *pgx.ConnConfig) error {
+			// ConnectSession bypasses the pool hook, so only dedicated
+			// sessions receive the fault.
+			conn.BuildFrontend = ordinaryFrontend
+			return nil
+		}
+		cfg.ConnConfig.BuildFrontend = func(r io.Reader, w io.Writer) *pgproto3.Frontend {
+			fault := &sessionCommitFaultConn{reader: r, writer: w, commit: commit, spec: f, broken: f.FailLaterSessions && f.dropped.Load()}
+			return pgproto3.NewFrontend(fault, fault)
+		}
+		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		o.DB = &db.DB{Pool: pool}
+	}
+}
+
+type sessionCommitFaultConn struct {
+	reader       io.Reader
+	writer       io.Writer
+	commit       []byte
+	spec         *SessionCommitFault
+	broken       bool
+	commits      int
+	armed        bool
+	dropResponse bool
+}
+
+func (c *sessionCommitFaultConn) Write(p []byte) (int, error) {
+	if c.broken {
+		return 0, io.ErrClosedPipe
+	}
+	n, err := c.writer.Write(p)
+	if err != nil {
+		return n, err
+	}
+	if c.spec.AfterStatement != "" && bytes.Contains(p, []byte(c.spec.AfterStatement)) {
+		c.armed = true
+	}
+	if bytes.Equal(p, c.commit) {
+		c.commits++
+		if c.spec.AfterStatement != "" {
+			c.dropResponse = c.armed && !c.spec.dropped.Load()
+		} else {
+			c.dropResponse = c.commits == c.spec.Nth
+		}
+	}
+	return n, err
+}
+
+func (c *sessionCommitFaultConn) Read(p []byte) (int, error) {
+	if c.broken {
+		return 0, io.ErrClosedPipe
+	}
+	if !c.dropResponse {
+		return c.reader.Read(p)
+	}
+	msg, err := pgproto3.NewFrontend(c.reader, io.Discard).Receive()
+	if err != nil {
+		return 0, err
+	}
+	if complete, ok := msg.(*pgproto3.CommandComplete); ok && string(complete.CommandTag) == "COMMIT" {
+		c.spec.Acknowledged.Add(1)
+		c.spec.dropped.Store(true)
+	}
+	return 0, io.EOF
+}

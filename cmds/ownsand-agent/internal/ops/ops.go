@@ -55,6 +55,9 @@ type Sandboxes interface {
 	Guest(sandboxID string) (*guestclient.Client, bool)
 	// Touch records sandbox activity, which restarts the idle clock.
 	Touch(sandboxID string)
+	// TouchFile records file operation activity. Unlike Touch, it does not
+	// renew an idle deadline that already elapsed while no exec is running.
+	TouchFile(sandboxID string)
 	// WithRunning calls fn only when the sandbox is RUNNING, has a VM, and
 	// is not ending. It reports whether it called fn. The sandbox cannot
 	// start to end until fn returns, so an end that starts later sees what fn

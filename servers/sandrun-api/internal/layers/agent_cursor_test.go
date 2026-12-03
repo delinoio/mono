@@ -749,6 +749,154 @@ func TestCursorRecoversPendingStartAfterLeaseHandoff(t *testing.T) {
 	}
 }
 
+// OwnSand rejects an attach with a billing error before it reads the sandbox,
+// so a sandbox that ended during the block looks the same as a live one. The
+// follower of a pending start retires the start only when a status read
+// confirms the end.
+func TestCursorBillingBlockedPendingStart(t *testing.T) {
+	t.Parallel()
+	type outcome int
+	const (
+		keep outcome = iota
+		retire
+	)
+	for _, tc := range []struct {
+		name     string
+		state    sandrunv1.RunnerState
+		arrange  func(w *cursorWorld, sandboxID string)
+		want     outcome
+		attempts int // start attempts to preload, to reach the limit
+	}{
+		{"cold live", sandrunv1.RunnerState_RUNNER_STATE_PREPARING, func(w *cursorWorld, id string) {
+			w.fake.SetSandboxState(w.osOrg, id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+		}, keep, 0},
+		{"warm live", sandrunv1.RunnerState_RUNNER_STATE_WARM, func(w *cursorWorld, id string) {
+			w.fake.SetSandboxState(w.osOrg, id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+		}, keep, 0},
+		{"cold transient status error", sandrunv1.RunnerState_RUNNER_STATE_PREPARING, func(w *cursorWorld, _ string) {
+			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+				o.GetError = connect.NewWireError(connect.CodeUnavailable, errors.New("injected status failure"))
+			})
+		}, keep, 0},
+		{"cold proxy not found", sandrunv1.RunnerState_RUNNER_STATE_PREPARING, func(w *cursorWorld, _ string) {
+			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+				// An error without the wire marker is an intermediary's HTTP 404.
+				o.GetError = connect.NewError(connect.CodeNotFound, errors.New("proxy 404"))
+			})
+		}, keep, 0},
+		{"cold terminal", sandrunv1.RunnerState_RUNNER_STATE_PREPARING, func(w *cursorWorld, id string) {
+			w.fake.EndSandbox(w.osOrg, id, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE, ownsandv1.SandboxState_SANDBOX_STATE_FAILED)
+		}, retire, 0},
+		{"warm terminal", sandrunv1.RunnerState_RUNNER_STATE_WARM, func(w *cursorWorld, id string) {
+			w.fake.EndSandbox(w.osOrg, id, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE, ownsandv1.SandboxState_SANDBOX_STATE_FAILED)
+		}, retire, 0},
+		{"cold wire not found", sandrunv1.RunnerState_RUNNER_STATE_PREPARING, func(w *cursorWorld, _ string) {
+			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+				o.GetError = connect.NewWireError(connect.CodeNotFound, errors.New("sandbox not found"))
+			})
+		}, retire, 0},
+		{"cold terminal at the attempt limit", sandrunv1.RunnerState_RUNNER_STATE_PREPARING, func(w *cursorWorld, id string) {
+			w.fake.EndSandbox(w.osOrg, id, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE, ownsandv1.SandboxState_SANDBOX_STATE_FAILED)
+		}, retire, work.MaxStartAttempts},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+			if tc.state == sandrunv1.RunnerState_RUNNER_STATE_WARM {
+				enableWarmProfiles(t, w.workWorld, w.profileID)
+				eventually(t, "an unbound warm runner", func() bool {
+					var count int
+					err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM runners WHERE runner_profile_id = $1 AND state = $2 AND request_id IS NULL",
+						w.profileID, tc.state).Scan(&count)
+					return err == nil && count == 1
+				})
+			}
+			starts := recordCursorStarts(t, w, func(ctx context.Context, _, _ string, _ ownsand.AttachParams) (*ownsand.ExecResult, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			})
+			restore := failCursorStartCommits(t, w)
+			w.cursor.AddRequest("blocked", true)
+			req := w.requestBySource(t, "blocked")
+			start := takeCursorStart(t, starts)
+			runner := w.stopAtPendingStart(t, req, start, tc.state)
+			restore()
+			if tc.attempts > 0 {
+				if _, err := w.env.DB.Pool.Exec(t.Context(), "UPDATE requests SET start_attempts = $2 WHERE request_id = $1", req.GetRequestId(), tc.attempts); err != nil {
+					t.Fatal(err)
+				}
+			}
+			queued := w.request(t, req.GetRequestId()).GetQueuedAt().AsTime()
+			writes := w.fake.Calls("WriteFile")
+			tc.arrange(w, start.sandboxID)
+			attaches := w.fake.Calls("AttachExec")
+			blocked := billingBlocked(t)
+			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.AttachError = blocked })
+			w.startSuccessor(t)
+
+			if tc.want == keep {
+				// The follower keeps attaching to the same exec.
+				eventually(t, "repeated blocked attaches", func() bool { return w.fake.Calls("AttachExec") >= attaches+3 })
+				if got := w.runner(t, runner.GetRunnerId()); got.GetState() != tc.state || got.GetOwnsandSandboxId() != start.sandboxID {
+					t.Fatalf("runner while billing blocked = %v", got)
+				}
+				if pending, saved := w.cursorExecIDs(t, runner.GetRunnerId()); pending != start.execID || saved != "" {
+					t.Fatalf("pending and saved exec IDs = %q and %q, want %q pending only", pending, saved, start.execID)
+				}
+				if tc.state == sandrunv1.RunnerState_RUNNER_STATE_PREPARING {
+					current := w.request(t, req.GetRequestId())
+					if current.GetState() != sandrunv1.RequestState_REQUEST_STATE_STARTING || current.GetRunnerId() != runner.GetRunnerId() || current.GetStartAttempts() != 1 {
+						t.Fatalf("request while billing blocked = %v", current)
+					}
+					if claim, err := w.l.Agents.Claim(t.Context(), req.GetRequestId()); err != nil || claim.State != agent.ClaimHeld {
+						t.Fatalf("claim while billing blocked = %v, %v", claim, err)
+					}
+				}
+				if w.fake.Calls("WriteFile") != writes {
+					t.Fatal("credential written while the original sandbox could be live")
+				}
+				select {
+				case duplicate := <-starts:
+					t.Fatalf("second worker start = %v", duplicate)
+				default:
+				}
+				return
+			}
+
+			w.waitRunner(t, runner.GetRunnerId(), sandrunv1.RunnerState_RUNNER_STATE_FAILED)
+			// The injected status error only models the confirmation; clear it
+			// so the replacement sandbox is not read as lost.
+			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.GetError, o.AttachError = nil, nil })
+			if tc.state == sandrunv1.RunnerState_RUNNER_STATE_WARM {
+				return
+			}
+			if tc.attempts > 0 {
+				ended := w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_FAILED)
+				if ended.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_START_FAILED {
+					t.Fatalf("request at the attempt limit = %v", ended)
+				}
+				eventually(t, "the claim release", func() bool {
+					claim, err := w.l.Agents.Claim(t.Context(), req.GetRequestId())
+					return err == nil && claim.State == agent.ClaimReleased
+				})
+				return
+			}
+			replacement := takeCursorStart(t, starts)
+			if replacement.sandboxID == start.sandboxID || replacement.execID == start.execID {
+				t.Fatalf("replacement = %v, original = %v", replacement, start)
+			}
+			current := w.request(t, req.GetRequestId())
+			if current.GetRunnerId() == runner.GetRunnerId() || current.GetStartAttempts() != 2 || !current.GetQueuedAt().AsTime().Equal(queued) {
+				t.Fatalf("request after cleanup = %v, queued at %v before", current, queued)
+			}
+			for _, sb := range w.fake.Sandboxes(w.osOrg) {
+				if sb.GetSandboxId() == start.sandboxID && !ownsand.IsTerminal(sb.GetState()) {
+					t.Fatalf("original sandbox is still %s", sb.GetState())
+				}
+			}
+		})
+	}
+}
+
 // An untimestamped Started from the initial exec is only an admission
 // acknowledgement of a paused continuation. The runner must stay pending under
 // the reserved exec ID until a timestamped start confirms it.
@@ -2501,5 +2649,64 @@ func TestCursorOrganizationDeletionDatabaseFailure(t *testing.T) {
 			w.cursor.AddRequest("bc-after-db-error", true)
 			w.requestBySource(t, "bc-after-db-error")
 		})
+	}
+}
+
+// TestCursorAdmissionStoresNewestObservedMarker: an entry queued behind a
+// held claim is admitted with the newest marker observed for its ID, and a
+// replay of that turn after cancellation makes no second claim call.
+func TestCursorAdmissionStoresNewestObservedMarker(t *testing.T) {
+	t.Parallel()
+	w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	// Keep the claimed request queued so that the user can cancel it.
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("full"))
+	})
+	resume := make(chan struct{})
+	w.cursor.HoldClaim("blocker", resume)
+	w.cursor.AddRequest("blocker", true)
+	eventually(t, "the held Cursor claim", func() bool {
+		_, attempts, _ := w.cursor.WatchCalls()
+		return slices.Contains(attempts, "blocker")
+	})
+
+	older := w.cursor.AddRequest("superseded", true)
+	newer := older.CreatedAtMs + 1000
+	w.cursor.Announce(older.ID, newer)
+	// The watcher handles stream events in order, but nothing reports that it
+	// has queued the newer observation. Give it time before the worker is freed.
+	time.Sleep(200 * time.Millisecond)
+	close(resume)
+
+	req := w.requestBySource(t, older.ID)
+	claim, err := w.l.Agents.Claim(t.Context(), req.GetRequestId())
+	if err != nil || claim.DemandMarker != strconv.FormatInt(newer, 10) {
+		t.Fatalf("stored claim = %+v, error = %v, want marker %d", claim, err, newer)
+	}
+
+	w.cancel(t, req.GetRequestId())
+	eventually(t, "fail at cancel", func() bool {
+		m, ok := w.cursor.Failed(older.ID)
+		return ok && strings.Contains(m, "canceled")
+	})
+	const barrier = "after-replay"
+	w.cursor.Announce(older.ID, newer)
+	w.cursor.Announce(barrier, newer)
+	eventually(t, "claim attempt after the replay", func() bool {
+		_, attempts, _ := w.cursor.WatchCalls()
+		return slices.Contains(attempts, barrier)
+	})
+	if n := w.cursor.ClaimCount(older.ID); n != 1 {
+		t.Fatalf("successful claims for %q = %d, want 1", older.ID, n)
+	}
+	_, attempts, _ := w.cursor.WatchCalls()
+	count := 0
+	for _, id := range attempts {
+		if id == older.ID {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("claim attempts for %q = %d, want 1", older.ID, count)
 	}
 }
