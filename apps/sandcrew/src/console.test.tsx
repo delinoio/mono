@@ -2531,6 +2531,124 @@ describe("chat view", () => {
     },
   );
 
+  test.each([{ refetchBeforeReply: true }, { refetchBeforeReply: false }])(
+    "keeps a session refetched while an action waits only when $refetchBeforeReply",
+    async ({ refetchBeforeReply }) => {
+      const base = createMockTransport();
+      const reply = holdResponse();
+      const reconnect = holdResponse();
+      const target = {
+        organizationId: ACME,
+        sessionId: MOCK_IDS.pausedSession,
+      };
+      const { session: paused } = await createClient(
+        SessionService,
+        base,
+      ).getSession(target);
+      const ended: Session = {
+        ...paused!,
+        state: SessionState.ENDED,
+        endReason: SessionEndReason.AGENT_EXITED,
+      };
+      const resumed: Session = {
+        ...paused!,
+        state: SessionState.RESUME_QUEUED,
+        resumeWaitExpired: false,
+        scheduledDeletionTime: undefined,
+      };
+      let reads = 0;
+      const fixture = createRouterTransport((router) =>
+        router.service(SessionService, {
+          async getSession() {
+            // The first read is the chat load; later ones follow a reconnect.
+            return { session: ++reads === 1 ? paused : ended };
+          },
+          async resumeSession() {
+            await reply.promise;
+            return { session: resumed };
+          },
+          async *watchSession(_request, { signal }) {
+            // Emit only caughtUp, as a reconnect does: the stream replays
+            // transcript events but not session changes.
+            await reconnect.promise;
+            if (signal.aborted) return;
+            yield create(WatchSessionResponseSchema, {
+              event: { case: "caughtUp", value: {} },
+            });
+            if (!signal.aborted) {
+              await new Promise<void>((resolve) =>
+                signal.addEventListener("abort", () => resolve(), {
+                  once: true,
+                }),
+              );
+            }
+          },
+        }),
+      );
+      const queryClient = testQueryClient();
+      const transport: Transport = {
+        unary(method, ...args) {
+          return method.name === "ResumeSession" || method.name === "GetSession"
+            ? fixture.unary(method, ...args)
+            : base.unary(method, ...args);
+        },
+        stream(method, ...args) {
+          return method.name === "WatchSession"
+            ? fixture.stream(method, ...args)
+            : base.stream(method, ...args);
+        },
+      };
+      const key = createConnectQueryKey({
+        schema: SessionService.method.getSession,
+        input: target,
+        transport,
+        cardinality: "finite",
+      });
+      const state = () =>
+        queryClient.getQueryData<GetSessionResponse>(key)?.session?.state;
+      const settled = () =>
+        waitFor(() =>
+          expect(queryClient.getQueryState(key)?.fetchStatus).toBe("idle"),
+        );
+
+      try {
+        renderConsole(`/orgs/${ACME}/sessions/${target.sessionId}`, {
+          transport,
+          queryClient,
+        });
+        await click(
+          await screen.findByRole("button", { name: "Resume again" }),
+        );
+        await settled();
+        if (refetchBeforeReply) {
+          await act(async () => reconnect.resolve());
+          await screen.findByRole("region", { name: "Session ended" });
+          await settled();
+          expect(reads).toBe(2);
+        }
+        await act(async () => reply.resolve());
+        if (refetchBeforeReply) {
+          // The stale reply keeps the newer snapshot and asks for a fresh read.
+          await waitFor(() => expect(reads).toBe(3));
+          await settled();
+          expect(state()).toBe(SessionState.ENDED);
+          expect(
+            screen.getByRole("region", { name: "Session ended" }),
+          ).toBeTruthy();
+          expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+        } else {
+          // Nothing wrote to the cache meanwhile: the reply applies at once.
+          await waitFor(() => expect(state()).toBe(SessionState.RESUME_QUEUED));
+          await screen.findByText(/resume waits in the SandRun queue/);
+          expect(reads).toBe(1);
+        }
+      } finally {
+        reply.resolve();
+        reconnect.resolve();
+      }
+    },
+  );
+
   test("shows the device-offline banner", async () => {
     renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.disconnectedSession}`);
     expect(
