@@ -314,9 +314,26 @@ func TestSessionStreamLimitKeepsIdleRule(t *testing.T) {
 	_, disp, c, s := limitedSession(t, w, SessionLimits{MaxStreamsPerSession: 1}, Timing{SessionIdle: time.Hour})
 	c.send(datapath.MustNewFrame(1, w.sandbox, w.execReq("/bin/sh", "-c", ":")))
 	waitFor(t, "one open stream", func() bool { return len(disp.startedStreams()) == 1 })
+	// The rejection frame reaches the peer before the send path records its
+	// activity, so wait for that update; otherwise it can land after the
+	// backdate below and make the session look recently active.
+	touched := make(chan struct{}, 1)
+	s.mu.Lock()
+	s.sendTouchHook = func() {
+		select {
+		case touched <- struct{}{}:
+		default:
+		}
+	}
+	s.mu.Unlock()
 	c.send(datapath.MustNewFrame(2, w.sandbox, w.execReq("/bin/sh", "-c", ":")))
 	requireStreamRejectedOnce(t, c, 2, w.sandbox)
 	requireStreamNeverDispatched(t, disp, 2)
+	select {
+	case <-touched:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the rejection send never recorded its activity")
+	}
 
 	// The admitted request keeps the quiet session open.
 	s.setActivity(time.Now().Add(-2 * time.Hour))
