@@ -2797,6 +2797,12 @@ const count = fs.existsSync(state) ? Number(fs.readFileSync(state, "utf8")) : 0;
 fs.writeFileSync(state, String(count + 1));
 const list = responses[key] ?? [{ stdout: "" }];
 const response = list[Math.min(count, list.length - 1)];
+if (response.ignoreTerm) {
+  // Ignore SIGTERM (the handler also keeps the process alive) and record the
+  // PID so a test can check that the process was killed.
+  process.on("SIGTERM", () => {});
+  fs.writeFileSync(dir + "/ignore-term.pid", String(process.pid));
+}
 if (response.sleep) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, response.sleep * 1000);
 }
@@ -2837,6 +2843,8 @@ function runProvider(
 unset SECONDS
 SECONDS=0
 timeout() {
+  # The provider forces the stop with --signal=KILL; log the seconds only.
+  if [[ "$1" == --signal=KILL ]]; then shift; fi
   printf 'timeout %s\n' "$1" >> "$STUB_DIR/calls.log"
   shift
   "$@"
@@ -2862,7 +2870,11 @@ sleep() {
       ...env,
     },
   });
-  return { ...result, calls: readFileSync(join(dir, "calls.log"), "utf8") };
+  return {
+    ...result,
+    dir,
+    calls: readFileSync(join(dir, "calls.log"), "utf8"),
+  };
 }
 
 const pagesStage = (name, status, environment = "production") => ({
@@ -3250,6 +3262,30 @@ test(
     assert.equal(result.status, 1, result.stdout + result.stderr);
     assert.match(result.stdout, /did not finish within 1 seconds/);
     assert.ok(Date.now() - started < 4000, "the slow read was not cut off");
+  },
+);
+
+test(
+  "provider kills a status read that ignores SIGTERM at the deadline",
+  { skip: skipWait || process.platform === "win32" },
+  (t) => {
+    const started = Date.now();
+    const result = runProvider(t, ["wait-pages", "site", "pages-1"], {
+      responses: {
+        curl: [
+          { sleep: 20, ignoreTerm: true, ...pagesStage("deploy", "success") },
+        ],
+      },
+      env: { DEPLOY_POLL_TIMEOUT: "1" },
+    });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stdout, /did not finish within 1 seconds/);
+    assert.ok(Date.now() - started < 5000, "the status read held the poll");
+    // The stub writes the PID of the TERM-ignoring process; none may remain.
+    const pidFile = join(result.dir, "ignore-term.pid");
+    assert.ok(existsSync(pidFile), "the TERM-ignoring stub did not run");
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
   },
 );
 

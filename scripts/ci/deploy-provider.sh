@@ -77,9 +77,13 @@ poll() {
   if [[ "$timeout" =~ ^[0-9]+$ ]]; then
     timeout=$((10#$timeout))
   fi
+  # --signal=KILL: a status process that ignores SIGTERM (for example a hung
+  # curl) would keep the command substitution's pipe open and hold the poll
+  # past the deadline. GNU timeout runs the command in its own process group
+  # and signals the whole group.
   local value="" errors=0 deadline=$((SECONDS + timeout)) verdict remaining
   while (( (remaining = deadline - SECONDS) > 0 )); do
-    if ! value="$("$timeout_command" "$remaining" bash "$0" "$read_command" "$name" "$id")" || (( SECONDS >= deadline )); then
+    if ! value="$("$timeout_command" --signal=KILL "$remaining" bash "$0" "$read_command" "$name" "$id")" || (( SECONDS >= deadline )); then
       (( SECONDS < deadline )) || break
       if (( ++errors >= max_errors )); then
         echo "::error::Could not read the status of $label $max_errors times in a row."
