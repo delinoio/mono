@@ -236,6 +236,11 @@ type execOp struct {
 
 	rec   *recovery
 	grant *relayGrant
+
+	// lastTransport is the transport of the most recent attempt. A synthetic
+	// sandbox-ended result reports it, not the shared handle route, which
+	// another operation can change while this one waits.
+	lastTransport ownsandv1.DataPathTransport
 }
 
 // attempt is the outcome of one stream.
@@ -266,7 +271,7 @@ func (op *execOp) dpErr(err error, unknown bool) error {
 }
 
 func (op *execOp) sandboxEnded(e *ErrSandboxEnded) *ExecResult {
-	return &ExecResult{ExecID: op.execID, Kind: ExecResultSandboxEnded, EndReason: e.Reason, Incomplete: op.incomplete, Transport: op.s.dp.current()}
+	return &ExecResult{ExecID: op.execID, Kind: ExecResultSandboxEnded, EndReason: e.Reason, Incomplete: op.incomplete, Transport: op.lastTransport}
 }
 
 func (op *execOp) run(ctx context.Context) (*ExecResult, error) {
@@ -285,8 +290,10 @@ func (op *execOp) run(ctx context.Context) (*ExecResult, error) {
 		var handleDone <-chan struct{}
 		if sess != nil {
 			handleDone = s.dp.done
+			op.lastTransport = ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_PEER_TO_PEER
 			at = op.p2pAttempt(ctx, sess)
 		} else {
+			op.lastTransport = ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_RELAY
 			at = op.relayAttempt(ctx)
 		}
 		priorExecAttempt := execAttempted
