@@ -234,7 +234,7 @@ func (m *writeManager) loadRecords() error {
 		if rec.Identity == nil {
 			// The helper had not published any staging name.
 			e.recordOnly = true
-		} else if _, err := lstatStaging(rec.TmpPath); errors.Is(err, fs.ErrNotExist) {
+		} else if _, err := lstatStaging(rec.TmpPath); isAbsentError(err) {
 			e.recordOnly = true
 		} else if err != nil {
 			// A transient error does not show that staging is gone.
@@ -423,7 +423,7 @@ func (m *writeManager) removeStaging(e *writeEntry) error {
 	if e.identity != nil {
 		current, err := identityOfPath(e.tmp)
 		switch {
-		case errors.Is(err, fs.ErrNotExist):
+		case isAbsentError(err):
 			return nil
 		case err != nil:
 			return err

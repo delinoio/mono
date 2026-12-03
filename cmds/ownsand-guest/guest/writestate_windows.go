@@ -5,6 +5,8 @@
 package guest
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"syscall"
 )
@@ -33,6 +35,10 @@ func identityOfHandle(h syscall.Handle) (fileIdentity, error) {
 		Index:  uint64(info.FileIndexHigh)<<32 | uint64(info.FileIndexLow),
 	}, nil
 }
+
+// isAbsentError reports whether err shows that the looked-up path does not
+// exist. The Windows mapping of missing paths is unchanged.
+func isAbsentError(err error) bool { return errors.Is(err, fs.ErrNotExist) }
 
 // identityOfFile returns the identity of an open file.
 func identityOfFile(f *os.File) (fileIdentity, error) {

@@ -6,6 +6,7 @@ package guest
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 )
 
@@ -16,6 +17,9 @@ type fileIdentity struct {
 	Device uint64 `json:"device"`
 	Index  uint64 `json:"index"`
 }
+
+// isAbsentError reports whether err shows that the looked-up path does not exist.
+func isAbsentError(err error) bool { return errors.Is(err, fs.ErrNotExist) }
 
 func identityOfFile(*os.File) (fileIdentity, error) { return fileIdentity{}, errors.ErrUnsupported }
 
