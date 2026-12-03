@@ -389,6 +389,18 @@ func TestSessionCapacityAnswerChecksMessage(t *testing.T) {
 	}
 }
 
+// countPeerConnections replaces the constructor of dp with a spy that
+// delegates to the real one and counts its calls. Install it after the
+// sessions that must exist, so the count covers only the offer under test.
+func countPeerConnections(dp *DataPlane) *atomic.Int32 {
+	var calls atomic.Int32
+	dp.newPeerConnection = func(stun []string) (*webrtc.PeerConnection, error) {
+		calls.Add(1)
+		return dp.createPeerConnection(stun)
+	}
+	return &calls
+}
+
 // An offer beyond the session limit gets a resource_exhausted answer without
 // an SDP body and leaves no session; the sessions that exist stay open and
 // the slot of an ended session is free again.
@@ -396,11 +408,15 @@ func TestOfferSessionLimit(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	dp, _, c, s := limitedSession(t, w, SessionLimits{MaxSessions: 1}, Timing{})
+	constructed := countPeerConnections(dp)
 	ch := newChannel(1)
 	_, sdp := newCaller(t, DataChannelLabel)
 	id := newID(t)
 	a := dp.Offer(context.Background(), ch, &ownsandv1.SignalingOffer{SessionId: id, SandboxId: w.sandbox, ExpiresIn: durationpb.New(time.Hour), Sdp: sdp})
 	requireSessionCapacityAnswer(t, a, id)
+	if n := constructed.Load(); n != 0 {
+		t.Fatalf("a rejected offer constructed %d peer connections, want none", n)
+	}
 	if n := dp.sessionCount(); n != 1 {
 		t.Fatalf("%d sessions, want 1", n)
 	}
@@ -418,6 +434,9 @@ func TestOfferSessionLimit(t *testing.T) {
 	waitFor(t, "the session slot to free", func() bool { return dp.sessionCount() == 0 })
 	c2, sdp2 := newCaller(t, DataChannelLabel)
 	c2.accept(dp.Offer(context.Background(), ch, &ownsandv1.SignalingOffer{SessionId: newID(t), SandboxId: w.sandbox, ExpiresIn: durationpb.New(time.Hour), Sdp: sdp2}))
+	if n := constructed.Load(); n != 1 {
+		t.Fatalf("a valid offer constructed %d peer connections, want 1", n)
+	}
 }
 
 // A session whose offer still gathers candidates counts against the limit,
@@ -446,11 +465,15 @@ func TestOfferSessionLimitCountsSessionsInSetup(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("first offer did not wait for gathering")
 	}
+	constructed := countPeerConnections(dp)
 
 	_, sdp := newCaller(t, DataChannelLabel)
 	id := newID(t)
 	a := dp.Offer(context.Background(), ch, &ownsandv1.SignalingOffer{SessionId: id, SandboxId: w.sandbox, ExpiresIn: durationpb.New(time.Hour), Sdp: sdp})
 	requireSessionCapacityAnswer(t, a, id)
+	if n := constructed.Load(); n != 0 {
+		t.Fatalf("a rejected offer constructed %d peer connections, want none", n)
+	}
 	if n := dp.sessionCount(); n != 1 {
 		t.Fatalf("%d sessions, want only the one in setup", n)
 	}
