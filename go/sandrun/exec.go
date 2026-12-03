@@ -326,6 +326,12 @@ func (o *execOp) run(ctx context.Context) (*ExecResult, error) {
 			return nil, o.streamErr(a.eventErr, false)
 		}
 		if o.start != nil {
+			// A status decoded after the caller stopped waiting is not a timely
+			// answer to the initial request. Report the caller's cancellation with
+			// the exec ID so the caller can attach, instead of the bare status.
+			if ctx.Err() != nil {
+				return nil, o.streamErr(ctx.Err(), false)
+			}
 			if a.err != nil && !a.received {
 				var credentialErr *streamCredentialError
 				if errors.As(a.err, &credentialErr) {
