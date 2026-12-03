@@ -289,7 +289,7 @@ func TestMacOSPlacementUsesUnreportedModelWhenNoneQualifies(t *testing.T) {
 	org := env.NewOrg("alice")
 	devA, agentA := macAgent(t, env, org, macModelA)
 	snapID := exportedMacSnapshot(t, org, devA.ID)
-	devUnknown, _ := macAgent(t, env, org)
+	devUnknown, agentUnknown := macAgent(t, env, org)
 	agentA.Close() // the only device that reports the model goes offline
 	testenv.Eventually(t, "snapshot device offline", func() bool { return env.App.Service.Hub.Live(devA.ID) == nil })
 
@@ -299,5 +299,13 @@ func TestMacOSPlacementUsesUnreportedModelWhenNoneQualifies(t *testing.T) {
 	}
 	if sb.GetDeviceId() != devUnknown.ID {
 		t.Fatalf("create ran on %q, want the unreporting Mac %q", sb.GetDeviceId(), devUnknown.ID)
+	}
+	// Placement alone does not prove the fallback works: the chosen Mac must
+	// also import the snapshot and create the sandbox. waitState is bounded and
+	// fails the test when the import or create fails.
+	waitState(t, org.OwnerClient, org.ID, sb.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	defer deleteSandboxAndWait(t, org, sb.GetSandboxId())
+	if got := commandKinds(agentUnknown); len(got) != 2 || got[0] != "import" || got[1] != "create" {
+		t.Fatalf("commands on the unreporting Mac = %v, want [import create]", got)
 	}
 }
