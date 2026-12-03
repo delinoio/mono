@@ -85,8 +85,11 @@ func TestParseRejectsReservedUnixSuffix(t *testing.T) {
 // that name must fail at parse, before any lock or probe, and leave the first
 // listener serving.
 func TestListenUnixSidecarNameCannotBeAnAddress(t *testing.T) {
+	// Bind through a relative name: an absolute t.TempDir() path exceeds the
+	// 104-byte sockaddr_un limit on macOS. dir stays for the path-leak check.
 	dir := t.TempDir()
-	path := dir + "/g.sock"
+	t.Chdir(dir)
+	path := "g.sock"
 	first, err := Listen("unix://" + path)
 	if err != nil {
 		t.Fatal(err)
