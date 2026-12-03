@@ -183,7 +183,7 @@ func TestWindowsStagingProtectsISO(t *testing.T) {
 				}
 			}
 			iso := tc.path(t, staging, inside, backup)
-			err := protectWindowsStagingInputs(staging, iso, "")
+			err := protectWindowsStagingInputs(filepath.Join(dir, images.WindowsDir), staging, iso, "")
 			if !tc.rejected {
 				if err != nil {
 					t.Fatalf("protectWindowsStagingInputs(%q) = %v, want nil", iso, err)
@@ -337,6 +337,84 @@ func TestMacOSReplacedImageProtectsIPSW(t *testing.T) {
 			}
 			if got, err := os.ReadFile(ipsw); err != nil || string(got) != contents {
 				t.Errorf("read the selected IPSW %q = %q, %v", ipsw, got, err)
+			}
+		})
+	}
+}
+
+// Publication removes the installed Windows image and its backup, so an
+// explicit --iso inside either one must stop the build before staging changes.
+func TestWindowsReplacedImageProtectsISO(t *testing.T) {
+	const contents = "operator ISO"
+	const stale = "stale staging marker"
+	for _, tc := range []struct {
+		name string
+		// path returns the --iso path from the installed image directory,
+		// its backup directory and a directory outside both.
+		path func(t *testing.T, installed, backup, outside string) string
+		// conflict names the replaced directory that the error must report;
+		// nil means that the ISO stays usable.
+		conflict func(installed, backup string) string
+	}{
+		{name: "ISO inside the installed image", path: func(_ *testing.T, installed, _, _ string) string {
+			return filepath.Join(installed, "windows.iso")
+		}, conflict: func(installed, _ string) string { return installed }},
+		{name: "ISO inside the backup image", path: func(_ *testing.T, _, backup, _ string) string {
+			return filepath.Join(backup, "windows.iso")
+		}, conflict: func(_, backup string) string { return backup }},
+		{name: "link to the installed ISO", path: func(t *testing.T, installed, _, outside string) string {
+			return stageTestLink(t, filepath.Join(installed, "windows.iso"), filepath.Join(outside, "alias.iso"))
+		}, conflict: func(installed, _ string) string { return installed }},
+		{name: "link to the backup ISO", path: func(t *testing.T, _, backup, outside string) string {
+			return stageTestLink(t, filepath.Join(backup, "windows.iso"), filepath.Join(outside, "alias.iso"))
+		}, conflict: func(_, backup string) string { return backup }},
+		{name: "ISO in a separate directory", path: func(_ *testing.T, _, _, outside string) string {
+			return filepath.Join(outside, "windows.iso")
+		}},
+		{name: "link to a separate directory", path: func(t *testing.T, _, _, outside string) string {
+			return stageTestLink(t, filepath.Join(outside, "windows.iso"), filepath.Join(outside, "alias.iso"))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, images.WindowsDir)
+			backup := images.OldDir(dir)
+			outside := filepath.Join(root, "outside")
+			staging := images.BuildDir(dir)
+			files := map[string]string{
+				filepath.Join(dir, "windows.iso"):     contents,
+				filepath.Join(dir, "disk.vhdx"):       "installed disk",
+				filepath.Join(backup, "windows.iso"):  contents,
+				filepath.Join(outside, "windows.iso"): contents,
+				filepath.Join(staging, "marker"):      stale,
+			}
+			for file, data := range files {
+				if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(file, []byte(data), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			iso := tc.path(t, dir, backup, outside)
+			err := protectWindowsStagingInputs(dir, staging, iso, "")
+			if tc.conflict == nil {
+				if err != nil {
+					t.Fatalf("protectWindowsStagingInputs(%q) = %v, want nil", iso, err)
+				}
+				return
+			}
+			want := tc.conflict(dir, backup)
+			if err == nil || !strings.Contains(err.Error(), "--iso") ||
+				!strings.Contains(err.Error(), strconv.Quote(iso)) ||
+				!strings.Contains(err.Error(), strconv.Quote(want)) ||
+				!strings.Contains(err.Error(), "move the input outside it, update the path, and retry") {
+				t.Fatalf("protectWindowsStagingInputs(%q) = %v, want the replaced-path error naming %q", iso, err, want)
+			}
+			for file, expected := range files {
+				if got, err := os.ReadFile(file); err != nil || string(got) != expected {
+					t.Errorf("read %q = %q, %v", file, got, err)
+				}
 			}
 		})
 	}
