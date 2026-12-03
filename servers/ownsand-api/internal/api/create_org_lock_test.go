@@ -49,6 +49,110 @@ type createRPC struct {
 	childLock      func(f *createOrgLockFixture) (sql string, args []any)
 	childWaitQuery string
 	call           func(context.Context, *createOrgLockFixture) error
+	// postCommitAgentStep is true for the RPCs that send a command to the
+	// agent after their transaction commits. Only those can return
+	// unavailable once the deletion closed the agent channel although their
+	// row committed. CreateTemplate is a single transaction, so an
+	// unavailable result of it is never evidence of a commit.
+	postCommitAgentStep bool
+	// auditedAction is the audit action that the RPC writes in the same
+	// transaction as its row, or UNSPECIFIED when it writes none. Audit events
+	// have no foreign key to the organization and survive its deletion, so a
+	// new event is durable evidence of a commit.
+	auditedAction ownsandv1.AuditAction
+}
+
+// createOutcome is the serial order of a create RPC and the organization deletion.
+type createOutcome int
+
+const (
+	// createOutcomeCommittedFirst: the RPC committed before the deletion.
+	createOutcomeCommittedFirst createOutcome = iota + 1
+	// createOutcomeDeletedFirst: the deletion won and the RPC wrote nothing.
+	createOutcomeDeletedFirst
+)
+
+// classifyCreateOutcome orders one RPC result against the deletion. newAudits
+// is the number of audit events of the RPC's audited action that were written
+// since the fixture was built; it is the commit evidence that does not depend
+// on the RPC status. The error is non-nil for a status that no serial order
+// explains.
+func classifyCreateOutcome(rpc createRPC, rpcErr error, newAudits int) (createOutcome, error) {
+	committed := rpc.auditedAction != ownsandv1.AuditAction_AUDIT_ACTION_UNSPECIFIED && newAudits > 0
+	switch code := testenv.Code(rpcErr); {
+	case rpcErr == nil:
+		return createOutcomeCommittedFirst, nil
+	case code == connect.CodeUnavailable && rpc.postCommitAgentStep:
+		return createOutcomeCommittedFirst, nil
+	case code == connect.CodeUnavailable:
+		return 0, fmt.Errorf("%s returned unavailable but has no step after its commit: %w", rpc.name, rpcErr)
+	case code == connect.CodeNotFound && committed:
+		// The placement committed and the reload after the commit found the
+		// row already deleted.
+		return createOutcomeCommittedFirst, nil
+	case code == connect.CodeNotFound:
+		return createOutcomeDeletedFirst, nil
+	default:
+		return 0, fmt.Errorf("%s: %w", rpc.name, rpcErr)
+	}
+}
+
+// countCreateAudits counts the audit events of the RPC's audited action of an
+// organization, also after the deletion of the organization.
+func countCreateAudits(t *testing.T, env *testenv.Env, rpc createRPC, orgID string) int {
+	t.Helper()
+	if rpc.auditedAction == ownsandv1.AuditAction_AUDIT_ACTION_UNSPECIFIED {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
+	var n int
+	if err := env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE organization_id = $1 AND action = $2",
+		orgID, int16(rpc.auditedAction)).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// TestClassifyCreateOutcome covers the controlled results that the serial
+// order checks of the organization deletion tests used to accept or reject by
+// status alone.
+func TestClassifyCreateOutcome(t *testing.T) {
+	t.Parallel()
+	byName := map[string]createRPC{}
+	for _, rpc := range createRPCs {
+		byName[rpc.name] = rpc
+	}
+	unavailable := connect.NewError(connect.CodeUnavailable, errors.New("agent channel closed"))
+	notFound := connect.NewError(connect.CodeNotFound, errors.New("gone"))
+	internal := connect.NewError(connect.CodeInternal, errors.New("deadlock"))
+	for _, tc := range []struct {
+		name    string
+		rpc     string
+		err     error
+		audits  int
+		want    createOutcome
+		wantErr bool
+	}{
+		{name: "sandbox success", rpc: "CreateSandbox", want: createOutcomeCommittedFirst},
+		{name: "sandbox unavailable after commit", rpc: "CreateSandbox", err: unavailable, audits: 1, want: createOutcomeCommittedFirst},
+		{name: "sandbox not found after audited commit", rpc: "CreateSandbox", err: notFound, audits: 1, want: createOutcomeCommittedFirst},
+		{name: "sandbox not found without audit", rpc: "CreateSandbox", err: notFound, want: createOutcomeDeletedFirst},
+		{name: "sandbox internal", rpc: "CreateSandbox", err: internal, wantErr: true},
+		{name: "snapshot unavailable after commit", rpc: "CreateSnapshot", err: unavailable, want: createOutcomeCommittedFirst},
+		{name: "snapshot not found", rpc: "CreateSnapshot", err: notFound, want: createOutcomeDeletedFirst},
+		{name: "template success", rpc: "CreateTemplate", want: createOutcomeCommittedFirst},
+		{name: "template unavailable", rpc: "CreateTemplate", err: unavailable, wantErr: true},
+		{name: "template not found", rpc: "CreateTemplate", err: notFound, want: createOutcomeDeletedFirst},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := classifyCreateOutcome(byName[tc.rpc], tc.err, tc.audits)
+			if (err != nil) != tc.wantErr || got != tc.want {
+				t.Fatalf("classifyCreateOutcome = %v, %v; want %v, error %v", got, err, tc.want, tc.wantErr)
+			}
+		})
+	}
 }
 
 const placementDeviceLock = "SELECT 1 FROM devices WHERE organization_id = $1 AND state <> $2 ORDER BY device_id FOR UPDATE"
@@ -64,6 +168,8 @@ var createRPCs = []createRPC{
 			_, err := f.org.OwnerClient.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(f.org.ID)))
 			return err
 		},
+		postCommitAgentStep: true,
+		auditedAction:       ownsandv1.AuditAction_AUDIT_ACTION_SANDBOX_CREATED,
 	},
 	{
 		name: "CreateSnapshot",
@@ -77,6 +183,7 @@ var createRPCs = []createRPC{
 				connect.NewRequest(&ownsandv1.CreateSnapshotRequest{OrganizationId: f.org.ID, SandboxId: f.sandboxID}))
 			return err
 		},
+		postCommitAgentStep: true,
 	},
 	{
 		name: "CreateTemplate",
@@ -107,6 +214,7 @@ func TestCreateRPCCommitsBeforeOrganizationDeletion(t *testing.T) {
 			env := testenv.New(t)
 			f := newCreateOrgLockFixture(t, env)
 
+			auditsBefore := countCreateAudits(t, env, rpc, f.org.ID)
 			sql, args := rpc.childLock(f)
 			holder := holdFixtureLock(t, env.DB.Pool, sql, args...)
 
@@ -130,11 +238,18 @@ func TestCreateRPCCommitsBeforeOrganizationDeletion(t *testing.T) {
 			if deleteErr != nil {
 				t.Fatalf("deletion: %v", deleteErr)
 			}
-			// The RPC committed first (or, for the commands that it sends
-			// after its commit, failed once the deletion closed the agent
-			// channel). It never reports not_found here: its lock came first.
-			if code := testenv.Code(rpcErr); rpcErr != nil && code != connect.CodeUnavailable {
-				t.Fatalf("%s: %v", rpc.name, rpcErr)
+			// The RPC committed first. It may report unavailable when it sends
+			// a command after its commit and the deletion closed the agent
+			// channel, or not_found when the deletion removed its row before
+			// the reload after the commit; the audit event then proves the
+			// commit. A not_found without that evidence is a deletion that
+			// came first, which the RPC's lock order excludes.
+			outcome, err := classifyCreateOutcome(rpc, rpcErr, countCreateAudits(t, env, rpc, f.org.ID)-auditsBefore)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if outcome != createOutcomeCommittedFirst {
+				t.Fatalf("%s: %v: the deletion came first although the RPC locked the organization first", rpc.name, rpcErr)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
 			defer cancel()
@@ -247,6 +362,7 @@ func TestConcurrentCreateRPCAndOrganizationDeletion(t *testing.T) {
 			var committedFirst, deletedFirst int
 			for i := 0; i < 8; i++ {
 				f := newCreateOrgLockFixture(t, env)
+				auditsBefore := countCreateAudits(t, env, rpc, f.org.ID)
 				var rpcErr, deleteErr error
 				start := make(chan struct{})
 				var wg sync.WaitGroup
@@ -273,13 +389,15 @@ func TestConcurrentCreateRPCAndOrganizationDeletion(t *testing.T) {
 				if deleteErr != nil {
 					t.Fatalf("iteration %d: deletion: %v", i, deleteErr)
 				}
-				switch code := testenv.Code(rpcErr); {
-				case rpcErr == nil || code == connect.CodeUnavailable:
+				outcome, err := classifyCreateOutcome(rpc, rpcErr, countCreateAudits(t, env, rpc, f.org.ID)-auditsBefore)
+				if err != nil {
+					t.Fatalf("iteration %d: %v", i, err)
+				}
+				switch outcome {
+				case createOutcomeCommittedFirst:
 					committedFirst++
-				case code == connect.CodeNotFound:
+				case createOutcomeDeletedFirst:
 					deletedFirst++
-				default:
-					t.Fatalf("iteration %d: %s = %v", i, rpc.name, rpcErr)
 				}
 				var rows int
 				if err := env.DB.Pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM sandboxes WHERE organization_id = $1) + (SELECT count(*) FROM snapshots WHERE organization_id = $1) + (SELECT count(*) FROM templates WHERE organization_id = $1)", f.org.ID).Scan(&rows); err != nil {
