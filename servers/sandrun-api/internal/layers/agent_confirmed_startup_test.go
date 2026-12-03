@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -16,6 +17,8 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/devin"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/devin/devinfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
+	"github.com/jackc/pgx/v5"
 )
 
 // lookupGate holds one vendor lookup at a barrier until the test releases it.
@@ -193,4 +196,56 @@ func TestCodexPollKeepsConfirmationWhenLaterLookupFails(t *testing.T) {
 
 	w.l.Agents.Poll(t.Context())
 	assertConfirmedBeforeStalledLookup(t, w.agentWorld, firstReq.GetRequestId(), secondReq.GetRequestId())
+}
+
+// TestDevinPollChecksStartupWhileEndedClaimReleaseIsBlocked: a vendor release
+// of an ended claim that does not return must not delay the startup check of
+// another STARTING request past the poll round.
+func TestDevinPollChecksStartupWhileEndedClaimReleaseIsBlocked(t *testing.T) {
+	t.Parallel()
+	fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+	const ended, starting = "ses-ended", "ses-starting"
+	gate := newLookupGate()
+	proxy := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/"+ended+"/release") {
+			gate.hold(r.Context())
+		}
+		fake.Server.Config.Handler.ServeHTTP(rw, r)
+	}))
+	t.Cleanup(proxy.Close)
+	timing := fastAgentTiming()
+	timing.PollInterval = time.Hour // The test runs each poll explicitly.
+	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
+		layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: proxy.URL, ReleaseGrace: time.Minute}})
+	eventually(t, "the Devin watch", func() bool { return fake.Streams() == 1 })
+
+	fake.AddSession(ended, true)
+	endedReq := w.requestBySource(t, ended)
+	fake.AddSession(starting, true)
+	startingReq := w.requestBySource(t, starting)
+	for _, r := range []string{endedReq.GetRequestId(), startingReq.GetRequestId()} {
+		started := w.waitRequest(t, r, sandrunv1.RequestState_REQUEST_STATE_STARTING)
+		w.waitRunner(t, started.GetRunnerId(), sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)
+	}
+	// The cancellation commits without its release step, so only the poller
+	// releases the claim. A silent change lets only the poll find the start.
+	ctx := context.Background()
+	err := w.env.DB.InTx(ctx, func(tx pgx.Tx) error {
+		_, err := w.l.Engine.EndRequestTx(ctx, tx, endedReq.GetRequestId(), work.RequestEnd{State: sandrunv1.RequestState_REQUEST_STATE_CANCELED,
+			Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.SetSessionStatusSilently(starting, "running")
+
+	wait := pollHeldAtGate(t, w.agentWorld, gate)
+	// The release is blocked in the vendor, yet the startup check ran.
+	w.waitRequest(t, startingReq.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+	if n := fake.Releases(ended); n != 0 {
+		t.Fatalf("ended claim releases = %d while the vendor call is held, want 0", n)
+	}
+	wait()
+	eventually(t, "the ended claim release after the vendor call returns", func() bool { return fake.Releases(ended) == 1 })
 }
