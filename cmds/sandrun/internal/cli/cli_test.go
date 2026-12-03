@@ -1388,6 +1388,70 @@ func TestOrgUseAndSettings(t *testing.T) {
 	}
 }
 
+type organizationGetFixture struct {
+	sandrunv1connect.UnimplementedOrganizationServiceHandler
+	organization *sandrunv1.Organization
+}
+
+func (f organizationGetFixture) GetOrganization(context.Context, *connect.Request[sandrunv1.GetOrganizationRequest]) (*connect.Response[sandrunv1.GetOrganizationResponse], error) {
+	return connect.NewResponse(&sandrunv1.GetOrganizationResponse{Organization: f.organization}), nil
+}
+
+func TestOrgSettingsGetOmittedFields(t *testing.T) {
+	limit := int32(3)
+	for _, tc := range []struct {
+		name       string
+		org        *sandrunv1.Organization
+		wantCode   int
+		wantText   string
+		wantJSON   string
+		wantStderr bool
+	}{
+		{name: "settings omitted", org: &sandrunv1.Organization{OrganizationId: "o"}, wantText: "max_dev_sessions_per_user: none\n", wantJSON: "{}"},
+		{name: "organization omitted", wantCode: ExitError, wantStderr: true},
+		{
+			name:     "limit present",
+			org:      &sandrunv1.Organization{OrganizationId: "o", Settings: &sandrunv1.OrganizationSettings{MaxDevSessionsPerUser: &limit}},
+			wantText: "max_dev_sessions_per_user: 3\n",
+			wantJSON: `{"max_dev_sessions_per_user":3}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			_, handler := sandrunv1connect.NewOrganizationServiceHandler(organizationGetFixture{organization: tc.org})
+			srv := httptest.NewServer(handler)
+			t.Cleanup(srv.Close)
+			f.env[EnvOrganization] = f.org
+			f.env[EnvAPIURL] = srv.URL
+			f.httpClient = srv.Client()
+			for _, format := range []string{"text", "json"} {
+				args := []string{"org-settings", "get"}
+				want := tc.wantText
+				if format == "json" {
+					args = append([]string{"--output", "json"}, args...)
+					want = tc.wantJSON
+					if want != "" {
+						want += "\n"
+					}
+				}
+				r := f.run("", args...)
+				if r.code != tc.wantCode {
+					t.Fatalf("%s: exit = %d, want %d: %s%s", format, r.code, tc.wantCode, r.stdout, r.stderr)
+				}
+				if tc.wantCode != 0 {
+					want = ""
+				}
+				if r.stdout != want {
+					t.Errorf("%s: stdout = %q, want %q", format, r.stdout, want)
+				}
+				if tc.wantStderr && r.stderr == "" {
+					t.Errorf("%s: want an error on stderr", format)
+				}
+			}
+		})
+	}
+}
+
 func TestStatus(t *testing.T) {
 	const (
 		active  = sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE
