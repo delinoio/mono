@@ -244,6 +244,18 @@ func (e *Engine) LockRequest(ctx context.Context, tx pgx.Tx, id string) (*Reques
 	return r, err
 }
 
+// LockRequestShare loads a request by its ID and holds a shared row lock
+// until the caller's transaction ends. A concurrent end of the request takes
+// the exclusive lock, so it waits for the transaction; once the end has
+// committed, this read sees the terminal state.
+func (e *Engine) LockRequestShare(ctx context.Context, tx pgx.Tx, id string) (*Request, error) {
+	r, err := scanRequest(tx.QueryRow(ctx, "SELECT "+requestColumns+" FROM requests WHERE request_id = $1 FOR SHARE", id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, api.ErrNotFound("request")
+	}
+	return r, err
+}
+
 // GetRunner loads a runner of the organization (not_found otherwise).
 func (e *Engine) GetRunner(ctx context.Context, q db.Querier, orgID, id string) (*Runner, error) {
 	r, err := scanRunner(q.QueryRow(ctx, "SELECT "+runnerColumns+" FROM runners WHERE organization_id = $1 AND runner_id = $2", orgID, id))
