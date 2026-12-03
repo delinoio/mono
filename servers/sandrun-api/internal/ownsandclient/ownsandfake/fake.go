@@ -89,6 +89,11 @@ type Org struct {
 	// OnFileRead observes the context and parameters before any chunks are
 	// written. It runs without the fake lock.
 	OnFileRead func(context.Context, ownsand.FileReadParams)
+	// OnFileReadDone runs after the last chunk is written and before the read
+	// reports success. It ignores cancellation of the context on purpose, so a
+	// test can delay a successful return past the relay cutoff. It runs
+	// without the fake lock.
+	OnFileReadDone func(context.Context, ownsand.FileReadParams)
 	// OnFileWriteFinish runs before finalizing a file write, without the fake lock.
 	OnFileWriteFinish func(context.Context, ownsand.FileWriteParams) error
 	// StartRunning makes new sandboxes RUNNING at once (the default);
@@ -623,6 +628,7 @@ func (c *client) ReadFile(ctx context.Context, sandboxID string, p ownsand.FileR
 		s.reads[p.ReadID] = snap
 	}
 	onRead := org.OnFileRead
+	onReadDone := org.OnFileReadDone
 	c.f.mu.Unlock()
 	// Honor cancellation before any read work, including for empty files and
 	// reads at the end of the file, which never enter the chunk loop below.
@@ -653,6 +659,9 @@ func (c *client) ReadFile(ctx context.Context, sandboxID string, p ownsand.FileR
 			return off, err
 		}
 		off = end
+	}
+	if onReadDone != nil {
+		onReadDone(ctx, p)
 	}
 	return size, nil
 }
