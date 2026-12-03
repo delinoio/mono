@@ -85,6 +85,7 @@ func assertHelpersStopped(t *testing.T, stopped <-chan struct{}) {
 }
 
 func TestServeReadErrorReleasesResources(t *testing.T) {
+	const waitTimeout = 5 * time.Second
 	sentinel := errors.New("socket fault")
 	pc := newCleanupPacketConn(sentinel)
 	s, stopped := newCleanupServer()
@@ -92,7 +93,19 @@ func TestServeReadErrorReleasesResources(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	err := s.Serve(ctx, pc)
+	// Run Serve in a goroutine so a regression that blocks it fails within the
+	// fixture deadline instead of hanging until the package timeout. The deadline
+	// path cancels the parent context so the fake resources are released.
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(ctx, pc) }()
+	var err error
+	select {
+	case err = <-done:
+	case <-time.After(waitTimeout):
+		cancel()
+		pc.releaseRead()
+		t.Fatal("Serve did not return after the read error")
+	}
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("Serve returned %v, want read error %v", err, sentinel)
 	}
