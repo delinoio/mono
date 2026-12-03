@@ -265,13 +265,27 @@ func TestAttachReadWrite(t *testing.T) {
 }
 
 func TestLabels(t *testing.T) {
+	// The accepted and rejected sizes are literals, not the production
+	// constants, so narrowing MaxLabelKeySize or MaxLabelValueSize fails here.
+	const (
+		acceptedKeyBytes   = 63
+		acceptedValueBytes = 255
+	)
+	acceptedKey := strings.Repeat("k", acceptedKeyBytes)
+	acceptedValue := strings.Repeat("v", acceptedValueBytes)
+	if err := Labels(map[string]string{acceptedKey: ""}); err != nil {
+		t.Fatalf("63-byte key rejected: %v", err)
+	}
+	if err := Labels(map[string]string{"k": acceptedValue}); err != nil {
+		t.Fatalf("255-byte value rejected: %v", err)
+	}
 	const acceptedLabelCount = 32
 	labels := map[string]string{}
 	for i := 0; i < acceptedLabelCount; i++ {
-		labels[strings.Repeat("k", 1+i)] = strings.Repeat("v", MaxLabelValueSize)
+		labels[strings.Repeat("k", 1+i)] = acceptedValue
 	}
-	labels[strings.Repeat("k", MaxLabelKeySize)] = ""
-	delete(labels, strings.Repeat("k", 1))
+	labels[acceptedKey] = ""
+	delete(labels, "k")
 	if err := Labels(labels); err != nil {
 		t.Fatalf("limits rejected: %v", err)
 	}
