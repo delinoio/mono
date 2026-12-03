@@ -10,10 +10,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/delinoio/mono/go/ownsand/datapath"
 )
 
 const largeFIFOReadPath = "/tmp/large-fifo-source"
@@ -139,5 +142,48 @@ func TestFileReadFIFOLargeDownloadWithDrainingReader(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatalf("the command did not end after the FIFO reached EOF: %v", ctx.Err())
+	}
+}
+
+func TestFileReadFIFOLargeDownloadUsesBoundedChunks(t *testing.T) {
+	r := newRunner(t)
+	want := largeFIFOReadSource(r)
+	fifo := makeFIFO(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan result, 1)
+	go func() {
+		done <- r.runCtx(ctx, "file", "read", "--to", fifo, r.f.sb, largeFIFOReadPath)
+	}()
+
+	reader, err := openTestFIFOReader(ctx, fifo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	fd := int(reader.Fd())
+	if err := unix.SetNonblock(fd, true); err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(testFIFOReader{ctx: ctx, fd: fd})
+	if err != nil {
+		t.Fatalf("drain FIFO through EOF: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("FIFO contents differ: got %d bytes, want %d", len(got), len(want))
+	}
+	if res := <-done; res.code != 0 {
+		t.Fatalf("read --to FIFO: %+v", res)
+	}
+
+	r.f.mu.Lock()
+	chunks := append([]fakeReadChunk(nil), r.f.readChunks[largeFIFOReadPath]...)
+	r.f.mu.Unlock()
+	wantChunks := []fakeReadChunk{
+		{offset: 0, size: datapath.MaxFileChunkSize},
+		{offset: datapath.MaxFileChunkSize, size: len(want) - datapath.MaxFileChunkSize},
+	}
+	if !slices.Equal(chunks, wantChunks) {
+		t.Fatalf("chunk sequence = %+v, want %+v", chunks, wantChunks)
 	}
 }

@@ -14,7 +14,10 @@ import { delimiter, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { run } from "@tauri-apps/cli";
 import {
+  clearIconInstallPending,
   flattenGeneratedIosIcons,
+  isIconInstallPending,
+  markIconInstallPending,
   mobileHostExists,
   REFRESH_LAUNCHER_ICONS_ENV,
   shouldInstallMobileIcons,
@@ -71,16 +74,27 @@ function requestedOutput(options) {
 // The pinned CLI's mobile init leaves the Tauri template artwork in the
 // generated projects, and its `icon` command writes an iOS marketing icon with
 // an alpha channel that Apple rejects. Apply the tracked DeliDev icons after a
-// successful init of a newly created host (or any host with
-// DELIDEV_REFRESH_LAUNCHER_ICONS=1), and make the marketing icon opaque after
+// successful init of a newly created host, of a host whose earlier init did not
+// finish installing them (a pending marker, set before the CLI creates the host
+// and cleared after the verified install), or of any host with
+// DELIDEV_REFRESH_LAUNCHER_ICONS=1, and make the marketing icon opaque after
 // `icon`.
 // Remove this when the pinned CLI does both itself.
-function afterTauriCommand(mobileHostExisted) {
-  if (
-    tauriOptions.some(
-      (option) => option === "--help" || /^-[dv]*h$/.test(option),
-    )
-  ) {
+function isHelpRequest() {
+  return tauriOptions.some(
+    (option) => option === "--help" || /^-[dv]*h$/.test(option),
+  );
+}
+
+function isMobileInit() {
+  return (
+    (command === "android" || command === "ios") &&
+    tauriOptions.find((option) => !option.startsWith("-")) === "init"
+  );
+}
+
+function afterTauriCommand(mobileHostExisted, iconInstallPending) {
+  if (isHelpRequest()) {
     return;
   }
   const tauriDir = fileURLToPath(new URL("./src-tauri/", import.meta.url));
@@ -89,8 +103,11 @@ function afterTauriCommand(mobileHostExisted) {
     (command === "android" || command === "ios") &&
     mobileCommand === "init"
   ) {
-    if (shouldInstallMobileIcons(mobileHostExisted)) {
+    if (shouldInstallMobileIcons(mobileHostExisted, iconInstallPending)) {
       const copied = syncMobileIcons(command, tauriDir);
+      // Only a verified install clears the marker; a failure above keeps the
+      // init retryable.
+      clearIconInstallPending(command, tauriDir);
       console.error(`Applied ${copied} DeliDev ${command} icon files`);
     } else {
       // Keep launcher customizations of a host that init did not create.
@@ -562,6 +579,14 @@ const mobileHostExisted =
     fileURLToPath(new URL("./src-tauri/", import.meta.url)),
   );
 
+// Whether an earlier init of this platform left its host without verified icons.
+const mobileIconInstallPending =
+  (command === "android" || command === "ios") &&
+  isIconInstallPending(
+    command,
+    fileURLToPath(new URL("./src-tauri/", import.meta.url)),
+  );
+
 try {
   const resolved = resolveBundleConfig();
   const cli = resolved?.usePatchedCli ? await linuxCefCli() : undefined;
@@ -570,8 +595,13 @@ try {
   } else if (cli) {
     process.exitCode = await runPatchedCli(cli, args, { stdio: "inherit" });
   } else {
+    if (isMobileInit() && !isHelpRequest() && !mobileHostExisted) {
+      // Record the pending install before the stock CLI creates the host, so a
+      // failed init or icon install leaves a retryable state.
+      markIconInstallPending(command, tauriSourceDir);
+    }
     await run(args, "pnpm tauri");
-    afterTauriCommand(mobileHostExisted);
+    afterTauriCommand(mobileHostExisted, mobileIconInstallPending);
   }
 } catch (error) {
   if (error instanceof CliBuildCancelled) {
