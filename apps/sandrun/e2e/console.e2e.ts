@@ -4049,6 +4049,14 @@ describe("request cancellation", () => {
       MOCK_IDS.queuedJob,
       MOCK_IDS.queuedJob,
     ]);
+    // The first confirmation targeted attempt 0; after the requeue to attempt
+    // 1 the fresh confirmation must carry the new count.
+    expect(
+      await browser.evaluate(
+        () =>
+          window.sandrunRequestCancellationFixture!.state.expectedStartAttempts,
+      ),
+    ).toEqual([0, 1]);
   });
 
   test("refreshes the list after a late rejection and preserves the next confirmation", async ({
