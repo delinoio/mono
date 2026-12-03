@@ -102,7 +102,7 @@ func (l *Log) writeAt(b *Buffer, off int64, p []byte) {
 	case off < end:
 		p = p[end-off:]
 	case off > end:
-		*b = Buffer{capacity: b.capacity, start: off, end: off}
+		b.SkipTo(off)
 	}
 	b.Write(p)
 	l.notifyLocked()
@@ -140,8 +140,29 @@ func (l *Log) Apply(ev *ownsandv1.ExecEvent, now time.Time) {
 		l.writeAt(l.stdout, e.Stdout.GetOffset(), e.Stdout.GetData())
 	case *ownsandv1.ExecEvent_Stderr:
 		l.writeAt(l.stderr, e.Stderr.GetOffset(), e.Stderr.GetData())
+	case *ownsandv1.ExecEvent_OutputTruncated:
+		l.skipTo(e.OutputTruncated.GetStdoutOffset(), e.OutputTruncated.GetStderrOffset())
 	case *ownsandv1.ExecEvent_Exited, *ownsandv1.ExecEvent_Failed, *ownsandv1.ExecEvent_SandboxEnded:
 		l.Finish(ev, now)
+	}
+}
+
+// skipTo records the gap that an output_truncated event of the guest
+// reports: the guest no longer has the bytes before the given offsets. The
+// offsets only move forward, so a repeated or older marker changes nothing.
+// A cursor that is before the gap then receives its own output_truncated
+// event even when no later chunk arrives.
+func (l *Log) skipTo(stdoutOff, stderrOff int64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.final != nil {
+		return
+	}
+	stdoutEnd, stderrEnd := l.stdout.End(), l.stderr.End()
+	l.stdout.SkipTo(stdoutOff)
+	l.stderr.SkipTo(stderrOff)
+	if l.stdout.End() != stdoutEnd || l.stderr.End() != stderrEnd {
+		l.notifyLocked()
 	}
 }
 
@@ -227,10 +248,16 @@ func (c *Cursor) TryNext() (*ownsandv1.ExecEvent, <-chan struct{}) {
 				}}, nil
 			}
 		case phaseOutput:
-			// A consumer that fell behind the kept output skips to the
-			// oldest kept byte; the chunk offsets show the gap.
-			c.stdoutOff = max(c.stdoutOff, l.stdout.Start())
-			c.stderrOff = max(c.stderrOff, l.stderr.Start())
+			// A consumer that fell behind the kept output, or that a gap
+			// reported by the guest overtook, skips to the oldest kept
+			// byte and learns about the gap from an output_truncated event.
+			if c.stdoutOff < l.stdout.Start() || c.stderrOff < l.stderr.Start() {
+				c.stdoutOff = max(c.stdoutOff, l.stdout.Start())
+				c.stderrOff = max(c.stderrOff, l.stderr.Start())
+				return &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_OutputTruncated{
+					OutputTruncated: &ownsandv1.ExecOutputTruncated{StdoutOffset: c.stdoutOff, StderrOffset: c.stderrOff},
+				}}, nil
+			}
 			order := [2]bool{c.preferErr, !c.preferErr}
 			for _, isErr := range order {
 				buf, off := l.stdout, &c.stdoutOff
