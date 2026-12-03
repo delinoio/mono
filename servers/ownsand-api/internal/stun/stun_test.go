@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -310,6 +311,37 @@ func (c *fakePacketConn) SetDeadline(time.Time) error      { return nil }
 func (c *fakePacketConn) SetReadDeadline(time.Time) error  { return nil }
 func (c *fakePacketConn) SetWriteDeadline(time.Time) error { return nil }
 
+// A Serve stand-in that blocks in ReadFrom until the connection is closed
+// explicitly must produce a reported shutdown failure inside a synctest
+// bubble, not a deadlock panic, and the timeout path must release the read.
+func TestWaitForServeShutdownReleasesStuckConnection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pc := newFakePacketConn()
+		done := make(chan error, 1)
+		go func() {
+			_, _, err := pc.ReadFrom(make([]byte, 1))
+			if errors.Is(err, net.ErrClosed) {
+				err = nil
+			}
+			done <- err
+		}()
+		synctest.Wait()
+
+		err := waitForServeShutdown(pc, done, 5*time.Second)
+		if err == nil || !strings.Contains(err.Error(), "did not stop") {
+			t.Fatalf("shutdown error = %v, want a did-not-stop failure", err)
+		}
+		select {
+		case <-pc.closed:
+		default:
+			t.Fatal("connection was not closed on shutdown timeout")
+		}
+		if err := <-done; err != nil {
+			t.Fatalf("released read error = %v", err)
+		}
+	})
+}
+
 func TestServeRejectsInvalidDatagramLengths(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		pc := newFakePacketConn()
@@ -319,7 +351,9 @@ func TestServeRejectsInvalidDatagramLengths(t *testing.T) {
 		go func() { done <- s.Serve(ctx, pc) }()
 		defer func() {
 			cancel()
-			if err := <-done; err != nil {
+			// Bound the wait in fake time: if Serve stops closing pc on
+			// cancellation, report a failure instead of a bubble deadlock.
+			if err := waitForServeShutdown(pc, done, 5*time.Second); err != nil {
 				t.Error(err)
 			}
 		}()
