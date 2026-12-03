@@ -326,57 +326,61 @@ func TestTransferWriteDeadline(t *testing.T) {
 		{name: "caller cancellation during backoff", caller: context.Canceled, backoff: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var calls atomic.Int32
-			started := make(chan struct{})
-			c := transferTestClient(t, "", transferHandlers{write: func(ctx context.Context, _ *connect.Request[sandrunv1.WriteDevSessionFileRequest]) (*connect.Response[sandrunv1.WriteDevSessionFileResponse], error) {
-				if calls.Add(1) == 1 {
-					close(started)
-				}
+			// Fake time keeps connection setup and scheduling out of the budgets,
+			// so only the handler waits, backoff and caller deadlines count.
+			synctest.Test(t, func(t *testing.T) {
+				var calls atomic.Int32
+				started := make(chan struct{})
+				c := synctestTransferClient(t, transferHandlers{write: func(ctx context.Context, _ *connect.Request[sandrunv1.WriteDevSessionFileRequest]) (*connect.Response[sandrunv1.WriteDevSessionFileResponse], error) {
+					if calls.Add(1) == 1 {
+						close(started)
+					}
+					if tc.backoff {
+						return nil, connect.NewError(connect.CodeUnavailable, errors.New("temporarily unavailable"))
+					}
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}})
+				c.timing.retryBudget = 200 * time.Millisecond
 				if tc.backoff {
-					return nil, connect.NewError(connect.CodeUnavailable, errors.New("temporarily unavailable"))
+					c.timing.backoffMin = 5 * time.Second
+					c.timing.backoffMax = 5 * time.Second
 				}
-				<-ctx.Done()
-				return nil, ctx.Err()
-			}})
-			c.timing.retryBudget = 200 * time.Millisecond
-			if tc.backoff {
-				c.timing.backoffMin = 5 * time.Second
-				c.timing.backoffMax = 5 * time.Second
-			}
-			guard, stop := context.WithTimeout(t.Context(), 4*time.Second)
-			defer stop()
-			ctx := guard
-			if tc.caller != nil {
-				c.timing.retryBudget = 3 * time.Second
-				if tc.caller == context.DeadlineExceeded {
-					var cancel context.CancelFunc
-					ctx, cancel = context.WithTimeout(ctx, 300*time.Millisecond)
-					defer cancel()
-				} else {
-					var cancel context.CancelFunc
-					ctx, cancel = context.WithCancel(ctx)
-					defer cancel()
-					go func() {
-						select {
-						case <-started:
-							if tc.backoff {
-								_ = sleep(guard, 100*time.Millisecond)
+				guard, stop := context.WithTimeout(t.Context(), 4*time.Second)
+				defer stop()
+				ctx := guard
+				if tc.caller != nil {
+					c.timing.retryBudget = 3 * time.Second
+					if tc.caller == context.DeadlineExceeded {
+						var cancel context.CancelFunc
+						ctx, cancel = context.WithTimeout(ctx, 300*time.Millisecond)
+						defer cancel()
+					} else {
+						var cancel context.CancelFunc
+						ctx, cancel = context.WithCancel(ctx)
+						defer cancel()
+						go func() {
+							select {
+							case <-started:
+								if tc.backoff {
+									_ = sleep(guard, 100*time.Millisecond)
+								}
+								cancel()
+							case <-guard.Done():
 							}
-							cancel()
-						case <-guard.Done():
-						}
-					}()
+						}()
+					}
 				}
-			}
-			n, err := c.writeGuestFile(ctx, &sandrunv1.DevSession{}, "/test", 0o600, strings.NewReader("content"), nil)
-			if tc.caller == nil {
-				requireTransferDeadline(t, ctx, err)
-			} else if err != tc.caller {
-				t.Errorf("error = %v, want caller's %v", err, tc.caller)
-			}
-			if n != 0 || calls.Load() != 1 {
-				t.Errorf("wrote %d bytes in %d requests, want 0 bytes and 1 request", n, calls.Load())
-			}
+				n, err := c.writeGuestFile(ctx, &sandrunv1.DevSession{}, "/test", 0o600, strings.NewReader("content"), nil)
+				if tc.caller == nil {
+					requireTransferDeadline(t, ctx, err)
+				} else if err != tc.caller {
+					t.Errorf("error = %v, want caller's %v", err, tc.caller)
+				}
+				if n != 0 || calls.Load() != 1 {
+					t.Errorf("wrote %d bytes in %d requests, want 0 bytes and 1 request", n, calls.Load())
+				}
+			})
 		})
 	}
 }
@@ -517,37 +521,40 @@ func TestTransferReadProgressRenewsIdleBudget(t *testing.T) {
 }
 
 func TestTransferReadReconnectKeepsIdleBudget(t *testing.T) {
-	var calls atomic.Int32
-	var readID atomic.Pointer[string]
-	c := transferTestClient(t, "", transferHandlers{read: func(ctx context.Context, req *connect.Request[sandrunv1.ReadDevSessionFileRequest], stream *connect.ServerStream[sandrunv1.ReadDevSessionFileResponse]) error {
-		if calls.Add(1) == 1 {
-			id := req.Msg.GetReadId()
-			readID.Store(&id)
-			if err := transferTestChunk(stream, 0, "a"); err != nil {
-				return err
+	// Fake time keeps connection setup and scheduling out of the idle budget.
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		var readID atomic.Pointer[string]
+		c := synctestTransferClient(t, transferHandlers{read: func(ctx context.Context, req *connect.Request[sandrunv1.ReadDevSessionFileRequest], stream *connect.ServerStream[sandrunv1.ReadDevSessionFileResponse]) error {
+			if calls.Add(1) == 1 {
+				id := req.Msg.GetReadId()
+				readID.Store(&id)
+				if err := transferTestChunk(stream, 0, "a"); err != nil {
+					return err
+				}
+				if err := sleep(ctx, 350*time.Millisecond); err != nil {
+					return err
+				}
+				return connect.NewError(connect.CodeUnavailable, errors.New("temporarily unavailable"))
+			}
+			if req.Msg.GetReadId() != *readID.Load() || req.Msg.GetOffset() != 1 {
+				return connect.NewError(connect.CodeInternal, errors.New("unexpected read continuation"))
 			}
 			if err := sleep(ctx, 350*time.Millisecond); err != nil {
 				return err
 			}
-			return connect.NewError(connect.CodeUnavailable, errors.New("temporarily unavailable"))
+			return transferTestEnd(stream, 1)
+		}})
+		c.timing.retryBudget = 600 * time.Millisecond
+		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+		defer cancel()
+		var out bytes.Buffer
+		n, err := c.readGuestFile(ctx, &sandrunv1.DevSession{}, "/test", 9, &out, nil)
+		requireTransferDeadline(t, ctx, err)
+		if n != 1 || out.String() != "a" || calls.Load() != 2 {
+			t.Fatalf("read %q (%d bytes) in %d requests", out.String(), n, calls.Load())
 		}
-		if req.Msg.GetReadId() != *readID.Load() || req.Msg.GetOffset() != 1 {
-			return connect.NewError(connect.CodeInternal, errors.New("unexpected read continuation"))
-		}
-		if err := sleep(ctx, 350*time.Millisecond); err != nil {
-			return err
-		}
-		return transferTestEnd(stream, 1)
-	}})
-	c.timing.retryBudget = 600 * time.Millisecond
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
-	defer cancel()
-	var out bytes.Buffer
-	n, err := c.readGuestFile(ctx, &sandrunv1.DevSession{}, "/test", 9, &out, nil)
-	requireTransferDeadline(t, ctx, err)
-	if n != 1 || out.String() != "a" || calls.Load() != 2 {
-		t.Fatalf("read %q (%d bytes) in %d requests", out.String(), n, calls.Load())
-	}
+	})
 }
 
 func TestReadGuestFileClosesStreamAtLimit(t *testing.T) {
