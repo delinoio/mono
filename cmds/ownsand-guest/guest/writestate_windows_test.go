@@ -58,7 +58,7 @@ func TestWriteRecoveryRecordHandleBlocksPromotionAndCleanup(t *testing.T) {
 
 		h2.clock.Advance(15 * time.Minute)
 		h2.srv.Sweep()
-		if exists(staging) || !exists(temp) {
+		if exists(t, staging) || !exists(t, temp) {
 			t.Fatal("expiry should remove the staging file and retain the locked record")
 		}
 	}()
@@ -92,12 +92,12 @@ func TestWriteRecoveryCreationIntentWithHeldStagingHandle(t *testing.T) { //noli
 		}()
 		h.clock.Advance(OperationRetention)
 		h.srv.Sweep()
-		if !exists(intent.TmpPath) || !exists(intent.Reservation.file()) || len(recordFiles(t, h)) != 1 {
+		if !exists(t, intent.TmpPath) || !exists(t, intent.Reservation.file()) || len(recordFiles(t, h)) != 1 {
 			t.Fatal("a handle without delete sharing must leave the staging file and its proof in place")
 		}
 	}()
 	h.srv.Sweep()
-	if exists(intent.TmpPath) || exists(intent.Reservation.Dir) || len(recordFiles(t, h)) != 0 {
+	if exists(t, intent.TmpPath) || exists(t, intent.Reservation.Dir) || len(recordFiles(t, h)) != 0 {
 		t.Fatal("cleanup retry did not remove staging and its proof after the handle closed")
 	}
 	if got, err := os.ReadFile(req.GetPath()); err != nil || string(got) != "old" {
