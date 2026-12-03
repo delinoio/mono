@@ -56,9 +56,13 @@ type SyncParams struct {
 
 // SyncResult is the result of a sync.
 type SyncResult struct {
-	// Uploaded counts the new, changed and retried files, Deleted the files that
-	// the sync removed from the guest, and Skipped the unchanged files and
-	// the submodules and nested repositories that sync does not enter.
+	// Uploaded counts the new, changed and retried files, and Skipped the
+	// unchanged files and the submodules and nested repositories that sync does
+	// not enter. Deleted counts the manifest deletions that the sync processed:
+	// the tracked paths that are missing locally and the files that a recovery
+	// removes. It includes a path that is already absent from the guest, for
+	// example on a retry after an earlier attempt removed it but failed to
+	// publish the manifest.
 	Uploaded int `json:"uploaded"`
 	Deleted  int `json:"deleted"`
 	Skipped  int `json:"skipped"`
