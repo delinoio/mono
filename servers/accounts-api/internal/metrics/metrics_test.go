@@ -583,3 +583,46 @@ func TestNilMetricsRecordNothing(t *testing.T) {
 	m.StatusChange("a")
 	m.LinkedOrganizations("a", 1)
 }
+
+// acceptedListener signals each connection that Accept returns.
+type acceptedListener struct {
+	net.Listener
+	accepted chan struct{}
+}
+
+func (l acceptedListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err == nil {
+		l.accepted <- struct{}{}
+	}
+	return conn, err
+}
+
+func TestServeClosesPreRequestConnectionsOnShutdown(t *testing.T) {
+	t.Parallel()
+	listener := acceptedListener{Listener: listenLoopback(t), accepted: make(chan struct{}, 1)}
+	cancel, await := serveListener(t, listener, http.NotFoundHandler())
+
+	// The client never sends a byte, so the connection stays in StateNew.
+	conn, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	select {
+	case <-listener.accepted:
+	case <-time.After(serveStopTimeout):
+		t.Fatal("server did not accept the connection")
+	}
+	// Let the server record the connection state before shutdown starts.
+	time.Sleep(50 * time.Millisecond)
+
+	start := time.Now()
+	cancel()
+	if err := await(); err != nil {
+		t.Fatalf("Serve = %v, want nil", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("Serve took %v with a pre-request connection, want well under the drain timeout", elapsed)
+	}
+}
