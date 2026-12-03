@@ -949,8 +949,30 @@ func TestListDeliveries(t *testing.T) {
 	if list[0].ID < list[1].ID {
 		t.Fatal("not newest first")
 	}
-	if err := c.Redeliver(context.Background(), list[0].ID); err != nil {
+	requested := list[0]
+	if err := c.Redeliver(context.Background(), requested.ID); err != nil {
 		t.Fatal(err)
+	}
+	// The fake answers 202 and sends the redelivery in a goroutine after the
+	// response. Wait for that attempt to be recorded, so it cannot outlive the
+	// test and the cleanup that closes the server.
+	redelivered := func() bool {
+		for _, d := range f.Deliveries() {
+			if d.Redelivery && d.GUID == requested.GUID {
+				if d.StatusCode != http.StatusNotFound {
+					t.Fatalf("redelivery of %s answered %d, want 404 from the /nowhere target", d.GUID, d.StatusCode)
+				}
+				return true
+			}
+		}
+		return false
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for !redelivered() {
+		if time.Now().After(deadline) {
+			t.Fatalf("no completed redelivery of delivery %d (%s) within 10s", requested.ID, requested.GUID)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 	if err := c.Redeliver(context.Background(), 1); githubapi.StatusOf(err) != 404 {
 		t.Fatalf("unknown delivery: %v", err)
