@@ -373,11 +373,14 @@ func (s *Service) SuspendDue(ctx context.Context, f SuspendFilter) error {
 	var after *string
 	processed, batches := 0, 0
 	for {
+		// ORDER BY must name the uuid column of the table: an unqualified
+		// billing_account_id resolves to the ::text output column, which sorts
+		// by the database collation while the cursor compares uuid values.
 		rows, err := s.db.Pool.Query(ctx, `SELECT billing_account_id::text FROM organization_links
 			WHERE unlink_time IS NULL AND billing_status = 'blocked' AND suspend_time <= $1
 				AND ($2 = '' OR service = $2) AND (cardinality($3::uuid[]) = 0 OR billing_account_id = ANY($3::uuid[]))
 				AND ($4::uuid IS NULL OR billing_account_id > $4::uuid)
-			GROUP BY billing_account_id ORDER BY billing_account_id LIMIT $5`,
+			GROUP BY billing_account_id ORDER BY organization_links.billing_account_id LIMIT $5`,
 			now, f.Service, nonNilIDs(f.BillingAccountIDs), after, statusRefreshBatchSize)
 		if err != nil {
 			return err
