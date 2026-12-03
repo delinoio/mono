@@ -128,6 +128,7 @@ func (p *programs) all() [][]string {
 }
 
 type ghWorld struct {
+	manualRedelivery  bool
 	labelClaimTimeout time.Duration
 	surplusAckTimeout time.Duration
 	env               *testenv.Env
@@ -152,12 +153,17 @@ type worldOpts struct {
 	// windowsGuests lets saved WINDOWS profiles route work (a fake OwnSand
 	// stands in for the Windows OUTBOUND support that production lacks).
 	windowsGuests bool
+	// manualRedelivery turns off the redelivery lease component (a negative
+	// RedeliveryInterval), so the scan that runs when the instance gets
+	// the lease cannot redeliver staged deliveries and the test starts the
+	// only scan itself with RedeliverOnce. Other lease components keep running.
+	manualRedelivery bool
 }
 
 func newGHWorld(t *testing.T, o worldOpts, extra ...testenv.Option) *ghWorld {
 	t.Helper()
 	w := &ghWorld{os: ownsandfake.New(), l: &layers.Layers{}, progs: &programs{running: map[string]*runningProgram{}}, reader: sdkmetric.NewManualReader(),
-		ghLogs: &testenv.SafeBuffer{}, labelClaimTimeout: o.labelClaimTimeout, surplusAckTimeout: o.surplusAckTimeout}
+		ghLogs: &testenv.SafeBuffer{}, manualRedelivery: o.manualRedelivery, labelClaimTimeout: o.labelClaimTimeout, surplusAckTimeout: o.surplusAckTimeout}
 	// The fake GitHub and the client use the clock of the control plane,
 	// which exists only after testenv.New.
 	var clock atomic.Pointer[testenv.Clock]
@@ -210,10 +216,14 @@ func newGHWorld(t *testing.T, o worldOpts, extra ...testenv.Option) *ghWorld {
 }
 
 func (w *ghWorld) githubOptions(now func() time.Time) github.Options {
+	interval := time.Hour
+	if w.manualRedelivery {
+		interval = -1
+	}
 	return github.Options{
 		Client:        githubapi.New(w.gh.Config(), nil, slog.New(slog.NewJSONHandler(w.ghLogs, nil)), now),
 		WebhookSecret: w.gh.WebhookSecret,
-		Timing:        github.Timing{SurplusInterval: 50 * time.Millisecond, RedeliveryInterval: time.Hour, RedeliveryWindow: 24 * time.Hour, PrepareTimeout: time.Minute, RegistrationGiveUp: time.Minute, LabelClaimTimeout: w.labelClaimTimeout, SurplusAckTimeout: w.surplusAckTimeout},
+		Timing:        github.Timing{SurplusInterval: 50 * time.Millisecond, RedeliveryInterval: interval, RedeliveryWindow: 24 * time.Hour, PrepareTimeout: time.Minute, RegistrationGiveUp: time.Minute, LabelClaimTimeout: w.labelClaimTimeout, SurplusAckTimeout: w.surplusAckTimeout},
 	}
 }
 

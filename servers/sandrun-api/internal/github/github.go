@@ -47,6 +47,10 @@ type Timing struct {
 	// SurplusInterval is the interval between passes over pending surplus checks.
 	SurplusInterval time.Duration
 	// RedeliveryInterval is the interval of the redelivery job (5 minutes).
+	// A negative value turns the job off: the lease component then runs
+	// no scan, not even the one at the start of the lease, and only
+	// RedeliverOnce scans. Tests use it to run the scan explicitly.
+	// Production never sets it.
 	RedeliveryInterval time.Duration
 	// RedeliveryWindow is how far back the job looks (24 hours).
 	RedeliveryWindow time.Duration
