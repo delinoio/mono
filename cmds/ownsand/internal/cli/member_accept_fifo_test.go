@@ -92,28 +92,45 @@ func TestMemberAcceptFIFOEndsOnCancel(t *testing.T) {
 }
 
 func TestMemberAcceptFIFOReadsFirstLine(t *testing.T) {
-	r := newRunner(t)
-	fifo := makeFIFO(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	done := make(chan result, 1)
-	go func() {
-		done <- r.runCtx(ctx, "--no-color", "member", "accept", "--secret-file", fifo)
-	}()
-	writer := openTestFIFOWriter(t, fifo)
-	defer writer.Close()
-	if _, err := writer.WriteString(" osi_from_stdin \nignored second line\n"); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case res := <-done:
-		if res.code != ExitOK {
-			t.Fatalf("member accept from FIFO: %+v", res)
-		}
-	case <-ctx.Done():
-		t.Fatal("member accept did not return after receiving the first line")
-	}
-	if calls := r.f.callNames(); !slices.Equal(calls, []string{"AcceptInvitation"}) {
-		t.Errorf("want one AcceptInvitation request, got %v", calls)
+	for _, tc := range []struct {
+		name string
+		data string
+	}{
+		// A reader that waited for a second line or for EOF would block on
+		// this fixture, because the writer stays open until the command
+		// returns.
+		{name: "single line", data: " osi_from_stdin \n"},
+		{name: "ignored second line", data: " osi_from_stdin \nignored second line\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRunner(t)
+			fifo := makeFIFO(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			done := make(chan result, 1)
+			go func() {
+				done <- r.runCtx(ctx, "--no-color", "member", "accept", "--secret-file", fifo)
+			}()
+			// Keep the writer open, with no EOF, until the test ends: the
+			// deferred Close runs after the command has returned.
+			writer := openTestFIFOWriter(t, fifo)
+			defer writer.Close()
+			if _, err := writer.WriteString(tc.data); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case res := <-done:
+				if res.code != ExitOK {
+					t.Fatalf("member accept from FIFO: %+v", res)
+				}
+			case <-ctx.Done():
+				t.Fatal("member accept did not return after receiving the first line")
+			}
+			// The fake relay rejects any secret other than the trimmed
+			// first line, so one accepted call proves the parsed value.
+			if calls := r.f.callNames(); !slices.Equal(calls, []string{"AcceptInvitation"}) {
+				t.Errorf("want one AcceptInvitation request, got %v", calls)
+			}
+		})
 	}
 }
