@@ -1640,17 +1640,40 @@ export function createMockTransport(
           if (key.userId === m.userId) revokePersonalKey(org, key);
         }
         for (const r of org.requests) {
-          if (
-            r.kind === WorkloadKind.DEV_SESSION &&
-            r.state === RequestState.QUEUED &&
-            r.ownerUserId === m.userId
-          )
+          if (r.kind !== WorkloadKind.DEV_SESSION || r.ownerUserId !== m.userId)
+            continue;
+          if (r.state === RequestState.QUEUED) {
             endRequest(
               org,
               r,
               RequestState.CANCELED,
               RequestEndReason.MEMBER_REMOVED,
             );
+          } else if (
+            r.state === RequestState.STARTING ||
+            r.state === RequestState.RUNNING
+          ) {
+            // The control plane deletes the sandbox of a started session, so
+            // the session ends and its open runner is deleted with it.
+            const session = org.devSessions.find(
+              (s) => s.devSessionId === r.requestId,
+            );
+            const runnerId = r.runnerId || session?.runnerId;
+            const runner = runnerId
+              ? org.runners.find(
+                  (x) =>
+                    x.runnerId === runnerId && OPEN_RUNNER_STATES.has(x.state),
+                )
+              : undefined;
+            endRequest(
+              org,
+              r,
+              RequestState.ENDED,
+              RequestEndReason.MEMBER_REMOVED,
+            );
+            if (runner !== undefined)
+              endRunner(org, runner, RunnerEndReason.DELETED_BY_USER);
+          }
         }
         audit(
           org,
