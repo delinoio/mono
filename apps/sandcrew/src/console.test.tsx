@@ -97,6 +97,7 @@ function auth(signedIn = true): Auth {
     userId: signedIn ? MOCK_USER : undefined,
     signIn: async () => {},
     signInFailed: false,
+    signOutFailed: false,
     signOut: async () => {},
     getAccessToken: async () => "token",
   };

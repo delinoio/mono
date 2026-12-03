@@ -141,6 +141,29 @@ export function SignInAction({ variant }: { variant?: ButtonVariant }) {
   );
 }
 
+/**
+ * The notice of a failed shared sign-out with its retry. It does not depend
+ * on `isAuthenticated`: the SDK clears the local session before the failure.
+ */
+export function SignOutFailureNotice() {
+  const auth = useAuth();
+  const { t } = useI18n();
+  if (!auth.signOutFailed) return null;
+  return (
+    <div className="notice notice-error" role="alert">
+      <p>{t("auth.sharedSignOutFailed")}</p>
+      <Button
+        type="button"
+        variant={ButtonVariant.Secondary}
+        pendingAnnouncement={t("common.loading")}
+        onClick={() => auth.signOut()}
+      >
+        {t("auth.retrySignOut")}
+      </Button>
+    </div>
+  );
+}
+
 /** A failed request with the recovery action for its error. */
 export function ErrorNotice({
   title,
