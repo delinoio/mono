@@ -3,9 +3,7 @@
 package api_test
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -14,30 +12,21 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
-// appliedReports counts the agent_state_report log lines of deviceID.
-func appliedReports(env *testenv.Env, deviceID string) int {
-	n := 0
-	for _, line := range bytes.Split([]byte(env.Logs.String()), []byte("\n")) {
-		if !bytes.Contains(line, []byte(`"agent_state_report"`)) {
-			continue
-		}
-		var rec struct {
-			DeviceID string `json:"device_id"`
-		}
-		if json.Unmarshal(line, &rec) == nil && rec.DeviceID == deviceID {
-			n++
-		}
-	}
-	return n
-}
-
-// sendReportApplied sends a state report of agent and waits until the
-// server logged one more applied report of the device.
-func sendReportApplied(t *testing.T, env *testenv.Env, agent *testenv.FakeAgent) {
+// sendReportApplied sends a state report of agent and waits until the server
+// acknowledged that report, which it does after it applied the report. Wait
+// for the acknowledgement of this report's sequence: a count of applied-report
+// log lines can be satisfied by an earlier report that the server still has
+// in flight (such as the initial report of a channel opened with
+// OpenChannel), and the report that this call sent can then still be
+// unapplied. A report applied late omits a snapshot that the test created
+// after this call returned, and fails it.
+func sendReportApplied(t *testing.T, agent *testenv.FakeAgent) {
 	t.Helper()
-	before := appliedReports(env, agent.Device.ID)
-	agent.SendStateReport()
-	testenv.Eventually(t, "state report applied", func() bool { return appliedReports(env, agent.Device.ID) > before })
+	seq := agent.SendStateReport()
+	agent.WaitFor("state report acknowledgement", func(e *ownsandv1.AgentEnvelope) bool {
+		ack := e.GetStateAck().GetStateReport()
+		return ack != nil && ack.GetReportSequence() == seq
+	})
 }
 
 func getSnapshotErr(c *testenv.Clients, orgID, snapshotID string) (*ownsandv1.Snapshot, error) {
@@ -83,7 +72,7 @@ func TestStateReportOmittingCreatingSnapshotKeepsFailedRecord(t *testing.T) {
 	}
 
 	for i := 1; i <= 3; i++ {
-		sendReportApplied(t, env, agent)
+		sendReportApplied(t, agent)
 		got, err := getSnapshotErr(c, org.ID, snapID)
 		if err != nil {
 			t.Fatalf("GetSnapshot after omitting report %d: %v", i, err)
@@ -132,8 +121,8 @@ func TestStateReportKeepsFailedCreateRecord(t *testing.T) {
 	})
 
 	agent.ResumeReads()
-	sendReportApplied(t, env, agent)
-	sendReportApplied(t, env, agent)
+	sendReportApplied(t, agent)
+	sendReportApplied(t, agent)
 	got, err := getSnapshotErr(c, org.ID, snapID)
 	if err != nil {
 		t.Fatalf("GetSnapshot after the reports: %v", err)
@@ -165,7 +154,7 @@ func TestStateReportOmittingReadySnapshot(t *testing.T) {
 
 	agent.ForgetSnapshot(plainID)
 	agent.ForgetSnapshot(exportedID)
-	sendReportApplied(t, env, agent)
+	sendReportApplied(t, agent)
 
 	if _, err := getSnapshotErr(c, org.ID, plainID); testenv.Code(err) != connect.CodeNotFound {
 		t.Fatalf("GetSnapshot of the omitted unexported snapshot: err = %v, want not_found", err)
