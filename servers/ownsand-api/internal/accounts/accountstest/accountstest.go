@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -241,11 +242,13 @@ func (authCheck) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect
 }
 
 // AddAccount adds a billing account in good standing (ALLOWED) with the
-// given member roles and a balance of $10.
+// given member roles and a balance of $10. The fake copies members, so later
+// edits to the caller's map do not change the account and one map can seed
+// several accounts.
 func (f *Server) AddAccount(id, name string, members map[string]accountsv1.BillingAccountRole) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.accounts[id] = &account{id: id, name: name, createTime: f.now().Truncate(time.Microsecond), members: members, balance: 10_000_000,
+	f.accounts[id] = &account{id: id, name: name, createTime: f.now().Truncate(time.Microsecond), members: maps.Clone(members), balance: 10_000_000,
 		status: accountsv1.BillingStatus_BILLING_STATUS_ALLOWED, reason: accountsv1.BillingStatusReason_BILLING_STATUS_REASON_NONE}
 }
 
