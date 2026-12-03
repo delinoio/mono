@@ -201,7 +201,7 @@ func New(t testing.TB, opts ...Option) *Env {
 // NewReplica starts another instance against this environment's database.
 func (e *Env) NewReplica(t testing.TB, opts ...Option) *Env {
 	t.Helper()
-	database, err := db.Open(context.Background(), e.DB.Pool.Config().ConnString())
+	database, err := dbtest.OpenWithin(t.Context(), e.DB.Pool.Config().ConnString(), dbtest.OpenTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}
