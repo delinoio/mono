@@ -686,16 +686,23 @@ func (c *Control) runCleanup(ctx context.Context) {
 // RunCleanupOnce processes the due clean-up jobs once.
 func (c *Control) RunCleanupOnce(ctx context.Context) {
 	s := c.S
+	// failedJobIDs holds jobs whose settlement transaction failed during this
+	// pass. They stay retryable in the database (the transaction rolled back),
+	// but the selection skips them so one persistently failing job cannot block
+	// the other due jobs. The next pass starts with an empty set and retries them.
+	// Non-nil so pgx sends an empty array; a nil slice becomes SQL NULL and the filter matches nothing.
+	failedJobIDs := []string{}
 	for {
 		done := true
-		var completedJobID string
+		var completedJobID, attemptedJobID string
 		err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
+			attemptedJobID = ""
 			var id, prefix string
 			var firstDone bool
 			var finalAfter time.Time
 			var attempts int
 			err := tx.QueryRow(ctx, `SELECT job_id::text, prefix, first_sweep_done, final_sweep_after, attempts FROM r2_cleanup_jobs
-				WHERE next_attempt_time <= $1 ORDER BY next_attempt_time LIMIT 1 FOR UPDATE SKIP LOCKED`, s.now()).
+				WHERE next_attempt_time <= $1 AND NOT (job_id::text = ANY($2::text[])) ORDER BY next_attempt_time LIMIT 1 FOR UPDATE SKIP LOCKED`, s.now(), failedJobIDs).
 				Scan(&id, &prefix, &firstDone, &finalAfter, &attempts)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
@@ -704,6 +711,7 @@ func (c *Control) RunCleanupOnce(ctx context.Context) {
 				return err
 			}
 			done = false
+			attemptedJobID = id
 			if err := s.Objects.DeletePrefix(ctx, prefix); err != nil {
 				attempts++
 				backoff := time.Duration(1<<min(attempts, 12)) * time.Second
@@ -730,9 +738,15 @@ func (c *Control) RunCleanupOnce(ctx context.Context) {
 		})
 		if err != nil {
 			if ctx.Err() == nil {
-				s.Logger.Warn("r2_cleanup_job_failed", slog.Any("error", err))
+				s.Logger.Warn("r2_cleanup_job_failed", slog.String("job_id", attemptedJobID), slog.Any("error", err))
 			}
-			return
+			if ctx.Err() != nil || attemptedJobID == "" {
+				// Shutting down, or the failure is not tied to one job (for
+				// example the selection query or the connection failed).
+				return
+			}
+			failedJobIDs = append(failedJobIDs, attemptedJobID)
+			continue
 		}
 		if completedJobID != "" {
 			s.Logger.Info("r2_cleanup_completed", slog.String("job_id", completedJobID))
