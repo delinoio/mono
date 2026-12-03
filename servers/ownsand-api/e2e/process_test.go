@@ -5,6 +5,7 @@ package e2e
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -490,5 +492,139 @@ func TestDefaultLinuxGuestRuntime(t *testing.T) {
 		if got != tc.want || (tc.reason == "") != (reason == "") || !strings.Contains(reason, tc.reason) {
 			t.Errorf("defaultLinuxGuestRuntime(%q, %q, %q) = (%v, %q), want (%v, containing %q)", tc.goos, tc.kernel, tc.rootfs, got, reason, tc.want, tc.reason)
 		}
+	}
+}
+
+// recordingReporter records the failures that stopProcess reports.
+type recordingReporter struct {
+	mu       sync.Mutex
+	failures []string
+}
+
+func (r *recordingReporter) Helper() {}
+
+func (r *recordingReporter) Errorf(format string, args ...any) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.failures = append(r.failures, fmt.Sprintf(format, args...))
+}
+
+func (r *recordingReporter) recorded() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.failures...)
+}
+
+// stuckProcessStopper returns a stopper with short waits and signal and kill
+// functions that only record their calls, so the tests need no POSIX signal.
+func stuckProcessStopper(killErr error, calls *[]string) processStopper {
+	return processStopper{
+		signal: func(*proc) error {
+			*calls = append(*calls, "signal")
+			return nil
+		},
+		kill: func(*proc) error {
+			*calls = append(*calls, "kill")
+			return killErr
+		},
+		gracePeriod: 20 * time.Millisecond,
+		killWait:    20 * time.Millisecond,
+	}
+}
+
+func TestStopProcessReportsBoundedFailureAndRunsLaterCleanups(t *testing.T) {
+	t.Parallel()
+	p := &proc{name: "stuck-child", done: make(chan struct{})} // done never closes
+	var calls []string
+	stopper := stuckProcessStopper(errors.New("access denied"), &calls)
+	reporter := &recordingReporter{}
+	laterCleanupRan := false
+	t.Run("owner", func(t *testing.T) {
+		// Cleanups run last-in first-out: the later cleanup is registered
+		// first, like a resource that startProcessFor's cleanup must not block.
+		t.Cleanup(func() { laterCleanupRan = true })
+		t.Cleanup(func() { stopper.stopProcess(reporter, p) })
+	})
+	if !laterCleanupRan {
+		t.Error("the cleanup registered before the process cleanup did not run")
+	}
+	if got, want := strings.Join(calls, ","), "signal,kill"; got != want {
+		t.Errorf("calls = %q, want %q", got, want)
+	}
+	failures := reporter.recorded()
+	if len(failures) != 1 {
+		t.Fatalf("failures = %q, want exactly one", failures)
+	}
+	for _, want := range []string{"stuck-child", "did not exit", "access denied"} {
+		if !strings.Contains(failures[0], want) {
+			t.Errorf("failure %q does not contain %q", failures[0], want)
+		}
+	}
+}
+
+func TestStopProcessOmitsExpectedKillError(t *testing.T) {
+	t.Parallel()
+	p := &proc{name: "stuck-child", done: make(chan struct{})}
+	var calls []string
+	reporter := &recordingReporter{}
+	stuckProcessStopper(os.ErrProcessDone, &calls).stopProcess(reporter, p)
+	failures := reporter.recorded()
+	if len(failures) != 1 || !strings.Contains(failures[0], "stuck-child") {
+		t.Fatalf("failures = %q, want one naming the process", failures)
+	}
+	if strings.Contains(failures[0], "kill failed") {
+		t.Errorf("failure %q reports an expected kill error", failures[0])
+	}
+}
+
+func TestStopProcessAcceptsCompletionAfterEscalation(t *testing.T) {
+	t.Parallel()
+	p := &proc{name: "slow-child", done: make(chan struct{})}
+	var calls []string
+	stopper := stuckProcessStopper(nil, &calls)
+	stopper.killWait = 5 * time.Second
+	kill := stopper.kill
+	// The process completes only after the kill, as a draining process does.
+	stopper.kill = func(p *proc) error {
+		err := kill(p)
+		go func() {
+			time.Sleep(20 * time.Millisecond)
+			close(p.done)
+		}()
+		return err
+	}
+	reporter := &recordingReporter{}
+	stopper.stopProcess(reporter, p)
+	if failures := reporter.recorded(); len(failures) != 0 {
+		t.Errorf("failures = %q, want none", failures)
+	}
+	if got, want := strings.Join(calls, ","), "signal,kill"; got != want {
+		t.Errorf("calls = %q, want %q", got, want)
+	}
+}
+
+func TestStopProcessSkipsKillWhenGracefulStopCompletes(t *testing.T) {
+	t.Parallel()
+	p := &proc{name: "polite-child", done: make(chan struct{})}
+	var calls []string
+	stopper := stuckProcessStopper(nil, &calls)
+	stopper.gracePeriod = 5 * time.Second
+	signal := stopper.signal
+	stopper.signal = func(p *proc) error {
+		err := signal(p)
+		// The process exited but its log scanners are still draining.
+		go func() {
+			time.Sleep(20 * time.Millisecond)
+			close(p.done)
+		}()
+		return err
+	}
+	reporter := &recordingReporter{}
+	stopper.stopProcess(reporter, p)
+	if failures := reporter.recorded(); len(failures) != 0 {
+		t.Errorf("failures = %q, want none", failures)
+	}
+	if got, want := strings.Join(calls, ","), "signal"; got != want {
+		t.Errorf("calls = %q, want %q", got, want)
 	}
 }

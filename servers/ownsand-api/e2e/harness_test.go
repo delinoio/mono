@@ -421,15 +421,89 @@ type proc struct {
 	waitErr error // Read only after done closes.
 }
 
+// processExitTimeout bounds each wait for a child process to exit: the wait
+// after a graceful stop request and the wait after a kill.
+const processExitTimeout = 15 * time.Second
+
+// waitProcessDone reports whether p completed within timeout. A process
+// completes after it exited and its log writers are closed and drained.
+func waitProcessDone(p *proc, timeout time.Duration) bool {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-p.done:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
+// killedProcessFailure describes a killed process that did not complete. An
+// os.ErrProcessDone kill error is expected when the process already exited
+// and only its log writers are still draining, so the message omits it.
+func killedProcessFailure(p *proc, timeout time.Duration, killErr error) string {
+	msg := fmt.Sprintf("the killed process %s did not exit within %s", p.name, timeout)
+	if killErr != nil && !errors.Is(killErr, os.ErrProcessDone) {
+		msg += fmt.Sprintf(" (kill failed: %v)", killErr)
+	}
+	return msg
+}
+
 // killProcess kills a child process that startProcess started and waits for
 // it to exit, as a crash does: the process gets no chance to shut down.
 func killProcess(t *testing.T, p *proc) {
 	t.Helper()
-	_ = p.cmd.Process.Kill()
-	select {
-	case <-p.done:
-	case <-time.After(15 * time.Second):
-		t.Fatalf("the killed process %s did not exit", p.name)
+	killErr := p.cmd.Process.Kill()
+	if !waitProcessDone(p, processExitTimeout) {
+		t.Fatal(killedProcessFailure(p, processExitTimeout, killErr))
+	}
+}
+
+// cleanupReporter is the part of testing.T that stopProcess reports failures
+// through.
+type cleanupReporter interface {
+	Helper()
+	Errorf(format string, args ...any)
+}
+
+// processStopper stops a child process at the end of a test. The signal and
+// kill functions and the wait durations are fields so that tests can use a
+// stand-in process without POSIX signals.
+type processStopper struct {
+	// signal asks the process to shut down gracefully.
+	signal func(*proc) error
+	// kill ends the process without a chance to shut down.
+	kill func(*proc) error
+	// gracePeriod is how long stopProcess waits after signal before it kills.
+	gracePeriod time.Duration
+	// killWait is how long stopProcess waits for completion after kill.
+	killWait time.Duration
+}
+
+// osProcessStopper is the stopper for real child processes.
+func osProcessStopper() processStopper {
+	return processStopper{
+		signal: func(p *proc) error { return p.cmd.Process.Signal(syscall.SIGTERM) },
+		kill:   func(p *proc) error { return p.cmd.Process.Kill() },
+
+		gracePeriod: processExitTimeout,
+		killWait:    processExitTimeout,
+	}
+}
+
+// stopProcess asks p to shut down, escalates to a kill after the grace period
+// and waits for completion. When p still has not completed, it reports a
+// bounded failure and returns, so later cleanup callbacks run.
+func (s processStopper) stopProcess(r cleanupReporter, p *proc) {
+	r.Helper()
+	// An error here is expected when the process already exited.
+	_ = s.signal(p)
+	if waitProcessDone(p, s.gracePeriod) {
+		return
+	}
+	killErr := s.kill(p)
+	if !waitProcessDone(p, s.killWait) {
+		r.Errorf("%s", killedProcessFailure(p, s.killWait, killErr))
 	}
 }
 
@@ -484,13 +558,7 @@ func startProcessFor(t, owner *testing.T, logs *logSink, name string, env []stri
 			killProcess(owner, p)
 			return
 		}
-		_ = p.cmd.Process.Signal(syscall.SIGTERM)
-		select {
-		case <-p.done:
-		case <-time.After(15 * time.Second):
-			_ = p.cmd.Process.Kill()
-			<-p.done
-		}
+		osProcessStopper().stopProcess(owner, p)
 	})
 	return p
 }
