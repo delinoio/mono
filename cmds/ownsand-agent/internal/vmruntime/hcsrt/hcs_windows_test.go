@@ -199,9 +199,15 @@ func TestTransitionErrorMarksOnlyAWaitTimeoutUncertain(t *testing.T) {
 				}
 				return
 			}
-			var he *hcsError
-			if !errors.As(got, &he) {
-				t.Fatalf("transitionError(%v) = %v, lost the HCS error", tc.err, got)
+			// Only an input that carries an hcsError must still expose it; a
+			// plain error has none to lose and is returned as is.
+			var inputHCS, gotHCS *hcsError
+			if errors.As(tc.err, &inputHCS) {
+				if !errors.As(got, &gotHCS) || gotHCS != inputHCS {
+					t.Fatalf("transitionError(%v) = %v, lost the HCS error", tc.err, got)
+				}
+			} else if got != tc.err {
+				t.Fatalf("transitionError(%v) = %v, want the non-HCS error unchanged", tc.err, got)
 			}
 			if !tc.wantUncertain && got != tc.err {
 				t.Fatalf("transitionError(%v) = %v, want the error unchanged", tc.err, got)
