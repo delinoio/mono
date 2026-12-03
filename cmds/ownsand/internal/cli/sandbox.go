@@ -146,7 +146,7 @@ func (a *app) sandboxCreate(ctx context.Context, name string, args []string) err
 	}
 	info := sb.Info()
 	if *wait {
-		fmt.Fprintf(a.env.Stderr, "Created sandbox %s; waiting until it is ready...\n", sb.ID())
+		fmt.Fprintf(a.env.Stderr, "Created sandbox %s; waiting until it is ready...\n", safeText(sb.ID()))
 		if info, err = sb.WaitStable(ctx); err != nil {
 			return err
 		}
