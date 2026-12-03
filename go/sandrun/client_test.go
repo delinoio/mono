@@ -664,7 +664,11 @@ func TestWaitDevSession(t *testing.T) {
 	prof := srv.AddDevSessionProfile(org, "linux", sandrunv1.GuestOs_GUEST_OS_LINUX, t.TempDir())
 	srv.NewSessionState = sandrunv1.RequestState_REQUEST_STATE_QUEUED
 	srv.PromoteAfterGets = 3
-	ctx := context.Background()
+	// Bound every create and wait so a regression in fake promotion or wait
+	// state acceptance fails with the last observed state instead of polling
+	// until the package test timeout.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
 	res, err := c.DevSessions().CreateDevSession(ctx, connect.NewRequest(&sandrunv1.CreateDevSessionRequest{OrganizationId: org, RunnerProfileId: prof.GetRunnerProfileId()}))
 	if err != nil {
 		t.Fatal(err)
@@ -672,7 +676,7 @@ func TestWaitDevSession(t *testing.T) {
 	id := res.Msg.GetDevSession().GetDevSessionId()
 	ds, err := c.WaitDevSession(ctx, WaitDevSessionParams{OrganizationID: org, DevSessionID: id})
 	if err != nil || ds.GetState() != sandrunv1.RequestState_REQUEST_STATE_RUNNING {
-		t.Fatalf("wait = %v %v", ds.GetState(), err)
+		t.Fatalf("wait = %v %v (last state before expiry)", ds.GetState(), err)
 	}
 
 	// A terminal session ends the wait.

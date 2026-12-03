@@ -23,6 +23,21 @@ export interface GitHubCallback {
 
 const MAX_INT64 = 2n ** 63n - 1n;
 
+/**
+ * The longest `code` and `state` the API accepts, in UTF-8 bytes. They
+ * mirror `maxCodeLength` and `maxStateLength` in the SandRun API GitHub
+ * service; the API rejects a longer value, so the console treats it as an
+ * invalid address instead of sending requests that cannot succeed.
+ */
+export const MAX_CALLBACK_CODE_BYTES = 512;
+export const MAX_CALLBACK_STATE_BYTES = 128;
+
+const utf8 = new TextEncoder();
+
+function utf8Length(value: string): number {
+  return utf8.encode(value).length;
+}
+
 /** Parses the callback query; undefined when a value is missing or invalid. */
 export function parseGitHubCallback(
   search: string,
@@ -31,7 +46,13 @@ export function parseGitHubCallback(
   const id = params.get(GitHubCallbackParam.InstallationId) ?? "";
   const code = params.get(GitHubCallbackParam.Code) ?? "";
   const state = params.get(GitHubCallbackParam.State) ?? "";
-  if (!/^[1-9][0-9]{0,18}$/.test(id) || code === "" || state === "") {
+  if (
+    !/^[1-9][0-9]{0,18}$/.test(id) ||
+    code === "" ||
+    state === "" ||
+    utf8Length(code) > MAX_CALLBACK_CODE_BYTES ||
+    utf8Length(state) > MAX_CALLBACK_STATE_BYTES
+  ) {
     return undefined;
   }
   const githubInstallationId = BigInt(id);
