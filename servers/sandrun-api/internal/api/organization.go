@@ -174,9 +174,10 @@ func (h OrganizationHandler) DeleteOrganization(ctx context.Context, req *connec
 	}
 	attempt := &organizationDeletionAttempt{OrganizationDeletion: d, conn: conn, request: ctx}
 	committed := false
+	releaseStatus := deletionIntentCommitted
 	defer func() {
 		if !committed {
-			h.releaseOrganizationDeletion(ctx, d, deletionIntentCommitted, conn)
+			h.releaseOrganizationDeletion(ctx, d, releaseStatus, conn)
 		}
 	}()
 	deletionCtx := context.WithValue(ctx, organizationDeletionContextKey{}, attempt)
@@ -214,6 +215,23 @@ func (h OrganizationHandler) DeleteOrganization(ctx context.Context, req *connec
 		return err
 	})
 	if err != nil {
+		// The error can be a lost COMMIT reply for a transaction that
+		// PostgreSQL committed. Read the outcome on a fresh session before
+		// choosing between the abort and post-commit hooks.
+		switch outcome := h.confirmOrganizationDeletionOutcome(ctx, d); outcome {
+		case organizationDeletionOutcomeCommitted:
+			h.Logger.WarnContext(ctx, "organization_deletion_commit_reply_lost", slog.String("organization_id", d.OrganizationID), slog.Any("error", err))
+			committed = true
+			h.organizationDeletionAfterCommit(ctx, d, prepared)
+			return connect.NewResponse(&sandrunv1.DeleteOrganizationResponse{}), nil
+		case organizationDeletionOutcomeUnconfirmed:
+			// The deletion may have committed, so the abort hooks could undo
+			// the cleanup of a deleted organization. Skip them and release the
+			// intent with the lock-waiting path. A retry finds the organization
+			// gone or restarts cleanup, which the hooks support.
+			releaseStatus = deletionIntentCommitUnconfirmed
+			return nil, h.Internal(ctx, "delete organization", err)
+		}
 		organizationDeletionAbort(cleanupCtx, prepared)
 		return nil, h.Internal(ctx, "delete organization", err)
 	}
