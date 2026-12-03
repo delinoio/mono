@@ -232,11 +232,7 @@ func openP2PSession(ctx context.Context, c *Client, org, sandboxID string) (*p2p
 		default:
 		}
 	})
-	pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
-		if st == webrtc.PeerConnectionStateFailed || st == webrtc.PeerConnectionStateClosed {
-			s.end(&errP2PFailed{cause: fmt.Errorf("peer connection %s", st)})
-		}
-	})
+	pc.OnConnectionStateChange(s.onConnectionState)
 
 	offer, err := pc.CreateOffer(nil)
 	if err != nil {
@@ -308,6 +304,14 @@ func openP2PSession(ctx context.Context, c *Client, org, sandboxID string) (*p2p
 		return nil, err
 	}
 	return nil, expired(context.Cause(sctx))
+}
+
+// onConnectionState ends the session as a channel failure when the peer
+// connection fails or closes. Other states leave the session running.
+func (s *p2pSession) onConnectionState(st webrtc.PeerConnectionState) {
+	if st == webrtc.PeerConnectionStateFailed || st == webrtc.PeerConnectionStateClosed {
+		s.end(&errP2PFailed{cause: fmt.Errorf("peer connection %s", st)})
+	}
 }
 
 // end ends the session once with err and closes the peer connection.
