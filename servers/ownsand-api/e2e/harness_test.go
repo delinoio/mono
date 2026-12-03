@@ -392,8 +392,16 @@ func (l *logSink) findAgentChannelEvent(name, deviceID string, want agentChannel
 func (l *logSink) waitForAgentChannelEvent(ctx context.Context, name, deviceID string, want agentChannelEvent, position int) (int, error) {
 	ticker := time.NewTicker(logWaitInterval)
 	defer ticker.Stop()
-	for ctx.Err() == nil {
-		if next, found := l.findAgentChannelEvent(name, deviceID, want, position); found {
+	for {
+		if err := pollPhaseContextErr(ctx); err != nil {
+			return 0, fmt.Errorf("waiting for process %s to log %s for device %s from log position %d: %w", name, want, deviceID, position, err)
+		}
+		next, found := l.findAgentChannelEvent(name, deviceID, want, position)
+		// The scan can outlast the context, so check again before reporting a match.
+		if err := pollPhaseContextErr(ctx); err != nil {
+			return 0, fmt.Errorf("waiting for process %s to log %s for device %s from log position %d: %w", name, want, deviceID, position, err)
+		}
+		if found {
 			return next, nil
 		}
 		select {
@@ -401,7 +409,6 @@ func (l *logSink) waitForAgentChannelEvent(ctx context.Context, name, deviceID s
 		case <-ticker.C:
 		}
 	}
-	return 0, fmt.Errorf("waiting for process %s to log %s for device %s from log position %d: %w", name, want, deviceID, position, ctx.Err())
 }
 
 // proc is a child process that startProcess started.
@@ -1039,7 +1046,7 @@ func (l *logSink) waitForAgentLimits(ctx context.Context, agent *proc, deviceID 
 			return notReady(errProcessExited)
 		default:
 		}
-		if err := ctx.Err(); err != nil {
+		if err := pollPhaseContextErr(ctx); err != nil {
 			return notReady(err)
 		}
 		if matched {
