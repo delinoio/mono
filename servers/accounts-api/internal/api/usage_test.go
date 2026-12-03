@@ -254,7 +254,20 @@ func TestZeroAmountReportExpiringGrantQueuesLowBalance(t *testing.T) {
 		t.Fatalf("%d low-balance notifications before the expiry", n)
 	}
 
-	env.Clock.Advance(time.Hour + (billing.GrantExpireTime(env.Clock.Now()).Sub(env.Clock.Now())))
+	// Advance from the stored expiry. Recomputing it with GrantExpireTime from
+	// the current clock can land before the stored value around month-end and
+	// leap-day boundaries, because AddDate normalizes the date.
+	var expires time.Time
+	if err := env.DB.Pool.QueryRow(ctx(), `SELECT expire_time FROM credit_grants
+		WHERE billing_account_id = $1 AND source = 'subscription_credit'`, f.AccountID).Scan(&expires); err != nil {
+		t.Fatal(err)
+	}
+	if d := expires.Add(time.Hour).Sub(env.Clock.Now()); d > 0 {
+		env.Clock.Advance(d)
+	}
+	if !env.Clock.Now().After(expires) {
+		t.Fatalf("clock %v is not after the stored expiry %v", env.Clock.Now(), expires)
+	}
 	w := window(env.Clock.Now()).Add(-billing.WindowLength)
 	reportUsage(t, env.Service(), report(org, meterEgress, w, 1, 0))
 
