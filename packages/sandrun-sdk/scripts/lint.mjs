@@ -20,13 +20,17 @@ const serversRoot = fileURLToPath(
 );
 const spdxHeader = /^\/\/ SPDX-License-Identifier: Apache-2\.0\r?\n/;
 const failures = [];
+// NodeNext compiles .ts, .mts and .cts sources (a .d.ts, .d.mts or .d.cts
+// declaration file matches too), so the same rules cover every extension.
+const sourceFile = /\.[mc]?ts$/;
+const testFile = /\.test\.[mc]?ts$/;
 
 function walk(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) {
       walk(path);
-    } else if (entry.name.endsWith(".ts")) {
+    } else if (sourceFile.test(entry.name)) {
       check(path);
     }
   }
@@ -39,11 +43,11 @@ function check(path) {
     failures.push(`${name}: missing the Apache-2.0 SPDX header`);
   }
   const file = ts.createSourceFile(name, source, ts.ScriptTarget.Latest);
-  if (!name.endsWith(".test.ts") && callsConsole(file)) {
+  if (!testFile.test(name) && callsConsole(file)) {
     failures.push(`${name}: the SDK must not log through console`);
   }
   const [firstComponent] = name.split(sep, 1);
-  const runtime = !name.endsWith(".test.ts") && firstComponent !== "testing";
+  const runtime = !testFile.test(name) && firstComponent !== "testing";
   const specifiers = moduleSpecifiers(file);
   if (
     runtime &&
