@@ -101,6 +101,23 @@ func TestUncovered(t *testing.T) {
 			t.Fatalf("uncovered = %q, want %q", got, want)
 		}
 	})
+
+	t.Run("profiles sharing a pool key keep separate pools", func(t *testing.T) {
+		// Both requests use the installation pool key "inst-a" but belong to
+		// different GitHub profiles. The WAITING runner of "pg2" covers only the
+		// request of "pg2", even though the request of "pg" is older; grouping
+		// by pool key alone would cover the older request instead.
+		first := req("pg-req", gh, "pg", "inst-a", 1)
+		second := req("pg2-req", gh, "pg2", "inst-a", 2)
+		queued := []*Request{first, second}
+		runners := []*Runner{
+			{ID: "r1", Kind: gh, ProfileID: "pg2", PoolKey: "inst-a", State: runWaiting},
+		}
+		const want = "pg-req"
+		if got := ids(e.uncovered(queued, runners)); got != want {
+			t.Fatalf("uncovered = %q, want %q", got, want)
+		}
+	})
 }
 
 // TestUncoveredBoundRunnerSkipsPool checks that a queued request already

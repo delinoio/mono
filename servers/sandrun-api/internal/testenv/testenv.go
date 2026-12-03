@@ -177,6 +177,29 @@ func WithPoolCapacityAtLeast(t testing.TB, capacity int32) Option {
 	}
 }
 
+// WithCommitFault routes the application pool's connections through fault,
+// which can lose the reply of a COMMIT. The application gets its own pool on
+// the same database; Env.DB keeps the unmodified pool for reads.
+func WithCommitFault(t testing.TB, fault *dbtest.CommitFault) Option {
+	t.Helper()
+	return func(o *app.Options) {
+		t.Helper()
+		cfg := o.DB.Pool.Config()
+		fault.Install(cfg)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		pool, err := pgxpool.NewWithConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		if err := pool.Ping(ctx); err != nil {
+			t.Fatal(err)
+		}
+		o.DB = &db.DB{Pool: pool}
+	}
+}
+
 // GenerousLimits returns limits that tests do not hit unless they test them.
 func GenerousLimits(now func() time.Time) api.Limits {
 	return api.Limits{
@@ -201,7 +224,7 @@ func New(t testing.TB, opts ...Option) *Env {
 // NewReplica starts another instance against this environment's database.
 func (e *Env) NewReplica(t testing.TB, opts ...Option) *Env {
 	t.Helper()
-	database, err := db.Open(context.Background(), e.DB.Pool.Config().ConnString())
+	database, err := dbtest.OpenWithin(t.Context(), e.DB.Pool.Config().ConnString(), dbtest.OpenTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,25 +388,55 @@ type Org struct {
 	Owner, Admin, Member string
 }
 
+// fixtureRPCTimeout bounds each fixture helper (NewOrg, Join, NewAPIKey and
+// their Context variants). The Env clients have no HTTP timeout, so without
+// the bound a stalled control plane would block the test until the package
+// test deadline and skip its deferred cleanup.
+var fixtureRPCTimeout = 30 * time.Second
+
+// fixtureContext derives the helper context from parent and applies
+// fixtureRPCTimeout. A shorter deadline on parent stays effective.
+func fixtureContext(parent context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(parent, fixtureRPCTimeout)
+}
+
 // NewOrg creates an organization owned by owner and adds the users
-// owner+"-admin" and owner+"-member" through invitations.
+// owner+"-admin" and owner+"-member" through invitations. It is bounded by the
+// test context and fixtureRPCTimeout; use NewOrgContext to pass a budget.
 func (e *Env) NewOrg(owner string) Org {
 	e.T.Helper()
-	ctx := context.Background()
+	return e.NewOrgContext(e.T.Context(), owner)
+}
+
+// NewOrgContext is NewOrg with a caller context. A failure or an expired
+// context fails the test through Fatalf.
+func (e *Env) NewOrgContext(parent context.Context, owner string) Org {
+	e.T.Helper()
+	ctx, cancel := fixtureContext(parent)
+	defer cancel()
 	resp, err := e.User(owner).Organization.CreateOrganization(ctx, connect.NewRequest(&sandrunv1.CreateOrganizationRequest{Name: owner + " org"}))
 	if err != nil {
 		e.T.Fatalf("create organization: %v", err)
 	}
 	org := Org{ID: resp.Msg.GetOrganization().GetOrganizationId(), Owner: owner, Admin: owner + "-admin", Member: owner + "-member"}
-	e.Join(org.ID, owner, org.Admin, sandrunv1.Role_ROLE_ADMIN)
-	e.Join(org.ID, owner, org.Member, sandrunv1.Role_ROLE_MEMBER)
+	e.JoinContext(ctx, org.ID, owner, org.Admin, sandrunv1.Role_ROLE_ADMIN)
+	e.JoinContext(ctx, org.ID, owner, org.Member, sandrunv1.Role_ROLE_MEMBER)
 	return org
 }
 
-// Join makes user a member with role through an invitation of inviter.
+// Join makes user a member with role through an invitation of inviter. It is
+// bounded by the test context and fixtureRPCTimeout; use JoinContext to pass a
+// budget.
 func (e *Env) Join(orgID, inviter, user string, role sandrunv1.Role) {
 	e.T.Helper()
-	ctx := context.Background()
+	e.JoinContext(e.T.Context(), orgID, inviter, user, role)
+}
+
+// JoinContext is Join with a caller context.
+func (e *Env) JoinContext(parent context.Context, orgID, inviter, user string, role sandrunv1.Role) {
+	e.T.Helper()
+	ctx, cancel := fixtureContext(parent)
+	defer cancel()
 	inv, err := e.User(inviter).Member.CreateInvitation(ctx, connect.NewRequest(&sandrunv1.CreateInvitationRequest{OrganizationId: orgID, Role: role}))
 	if err != nil {
 		e.T.Fatalf("create invitation: %v", err)
@@ -394,9 +447,19 @@ func (e *Env) Join(orgID, inviter, user string, role sandrunv1.Role) {
 }
 
 // NewAPIKey creates a personal API key of user and returns its ID and secret.
+// It is bounded by the test context and fixtureRPCTimeout; use
+// NewAPIKeyContext to pass a budget.
 func (e *Env) NewAPIKey(orgID, user string) (string, string) {
 	e.T.Helper()
-	resp, err := e.User(user).APIKey.CreateApiKey(context.Background(), connect.NewRequest(&sandrunv1.CreateApiKeyRequest{OrganizationId: orgID, Name: "agent"}))
+	return e.NewAPIKeyContext(e.T.Context(), orgID, user)
+}
+
+// NewAPIKeyContext is NewAPIKey with a caller context.
+func (e *Env) NewAPIKeyContext(parent context.Context, orgID, user string) (string, string) {
+	e.T.Helper()
+	ctx, cancel := fixtureContext(parent)
+	defer cancel()
+	resp, err := e.User(user).APIKey.CreateApiKey(ctx, connect.NewRequest(&sandrunv1.CreateApiKeyRequest{OrganizationId: orgID, Name: "agent"}))
 	if err != nil {
 		e.T.Fatalf("create api key: %v", err)
 	}

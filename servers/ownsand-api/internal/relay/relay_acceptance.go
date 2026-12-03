@@ -12,7 +12,9 @@ import (
 // The writer starts the window, and the reader updates it in receive order
 // so a later large frame cannot change the decision for an earlier notice.
 type streamAcceptance struct {
-	window   time.Duration
+	window time.Duration
+	// start is the connection time at which the writer opened the window.
+	start    time.Duration
 	deadline time.Duration
 	resolved bool
 }
@@ -21,10 +23,23 @@ func (a streamAcceptance) expired(now time.Duration) bool {
 	return a.window > 0 && !a.resolved && now >= a.deadline
 }
 
+// begin opens the window at now. The caller holds Conn.mu.
+func (a *streamAcceptance) begin(window, now time.Duration) {
+	a.window = window
+	a.start = now
+	a.deadline = now + window
+}
+
+// extend moves the deadline to receivedAt plus the window. The reader samples
+// receivedAt before it takes Conn.mu, so the writer can open a newer window
+// in between. A receipt from before the window started says nothing about
+// activity inside it and must not shorten it, and an extension never lowers
+// the deadline.
 func (a *streamAcceptance) extend(receivedAt time.Duration) {
-	if a.window > 0 && !a.resolved && receivedAt < a.deadline {
-		a.deadline = receivedAt + a.window
+	if a.window <= 0 || a.resolved || receivedAt < a.start || receivedAt >= a.deadline {
+		return
 	}
+	a.deadline = max(a.deadline, receivedAt+a.window)
 }
 
 func (c *Conn) recordStreamReceipt(f *ownsandv1.DataFrame, size int, receivedAt time.Duration, receivedWall int64) *Stream {
