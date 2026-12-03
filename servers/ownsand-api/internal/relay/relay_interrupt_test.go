@@ -95,12 +95,21 @@ func TestRunBoundsWaitWhenInterruptFails(t *testing.T) {
 	c := NewConn(context.Background(), "device", 1, limits)
 	send, entered := blockedSend(t)
 	t.Cleanup(func() { c.Close(ErrConnClosed) })
-	c.SetSendInterrupt(func() error { return errors.New("interrupt not supported") })
+	var interrupts atomic.Int32
+	c.SetSendInterrupt(func() error {
+		interrupts.Add(1)
+		return errors.New("interrupt not supported")
+	})
 	done := runConn(c, blockingRecv(c), send)
 	awaitSendEntry(t, entered, done)
 	c.Close(ErrReplaced)
 	// The send stays blocked, so Run falls back to the bounded wait.
 	if err := waitRun(t, done, time.Second); !errors.Is(err, ErrReplaced) {
 		t.Fatalf("Run = %v, want %v", err, ErrReplaced)
+	}
+	// The wait is bounded only because the interrupt failed: Run must have
+	// tried it exactly once before it gave up on the blocked send.
+	if n := interrupts.Load(); n != 1 {
+		t.Fatalf("interrupt ran %d times, want once", n)
 	}
 }
