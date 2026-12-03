@@ -630,6 +630,150 @@ test.each(["watchSession", "watchSessions"] as const)(
   },
 );
 
+test("watchSession rotation deadline covers a replay that is still running", async () => {
+  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const fixture = createSessionFixture(undefined, {
+      watchKeepaliveMs: keepaliveMs,
+      watchRotationMs: rotationMs,
+    });
+    const { stream, context, pendingAbortListeners } = openWatch(
+      "watchSession",
+      0n,
+      fixture,
+    );
+    const stored = (await fixture.client.listSessionEvents(session)).events;
+    expect(stored.length).toBeGreaterThan(1);
+    expect((await stream.next()).value?.event.case).toBe("transcriptEvent");
+
+    // The client stays slow in the middle of the replay until the deadline.
+    await rs.advanceTimersByTimeAsync(rotationMs);
+    await expect(stream.next()).resolves.toMatchObject({ done: true });
+    expect(rs.getTimerCount()).toBe(0);
+    expect(pendingAbortListeners()).toBe(0);
+    context.abort();
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("watchSession rotation deadline stops before caughtUp", async () => {
+  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const fixture = createSessionFixture(undefined, {
+      watchKeepaliveMs: keepaliveMs,
+      watchRotationMs: rotationMs,
+    });
+    const { stream, context } = openWatch("watchSession", 0n, fixture);
+    const stored = (await fixture.client.listSessionEvents(session)).events;
+    for (let index = 0; index < stored.length; index++) {
+      expect((await stream.next()).value?.event.case).toBe("transcriptEvent");
+    }
+
+    // Only caughtUp is left; the deadline passes before it is read.
+    await rs.advanceTimersByTimeAsync(rotationMs);
+    await expect(stream.next()).resolves.toMatchObject({ done: true });
+    expect(rs.getTimerCount()).toBe(0);
+    context.abort();
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("watchSession keeps replay, caughtUp and live order before the deadline", async () => {
+  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const fixture = createSessionFixture(undefined, {
+      watchKeepaliveMs: keepaliveMs,
+      watchRotationMs: rotationMs,
+    });
+    const { stream, client, context } = openWatch("watchSession", 0n, fixture);
+    const stored = (await client.listSessionEvents(session)).events;
+    const cases: (string | undefined)[] = [];
+    for (let index = 0; index <= stored.length; index++) {
+      cases.push((await stream.next()).value?.event.case);
+    }
+    expect(cases).toEqual([...stored.map(() => "transcriptEvent"), "caughtUp"]);
+    await client.setSessionMode({
+      ...session,
+      mode: { case: "permissionMode", value: PermissionMode.ASK },
+    });
+    expect((await stream.next()).value?.event.case).toBe("transcriptEvent");
+    expect((await stream.next()).value?.event.case).toBe("session");
+    context.abort();
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test.each(["watchSession", "watchSessions"] as const)(
+  "%s drops frames after the rotation deadline and drains earlier ones in order",
+  async (method) => {
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const fixture = createSessionFixture(undefined, {
+        watchKeepaliveMs: keepaliveMs,
+        watchRotationMs: rotationMs,
+      });
+      const { stream, client, context, pendingAbortListeners } = openWatch(
+        method,
+        await tailSequence(fixture.client),
+        fixture,
+      );
+      await stream.next(); // caughtUp for watchSession, keepalive otherwise.
+
+      // Frames queued before the deadline, while the client does not read.
+      await client.setSessionMode({
+        ...session,
+        mode: { case: "permissionMode", value: PermissionMode.ASK },
+      });
+      await rs.advanceTimersByTimeAsync(rotationMs);
+      // Frames after the deadline must not reach the old stream.
+      await client.setSessionMode({
+        ...session,
+        mode: { case: "permissionMode", value: PermissionMode.AUTO_APPROVE },
+      });
+
+      const cases: (string | undefined)[] = [];
+      for (;;) {
+        const result = await stream.next();
+        if (result.done) break;
+        cases.push(result.value.event?.case);
+        expect(cases.length).toBeLessThan(10);
+      }
+      expect(cases).toEqual(
+        method === "watchSession"
+          ? ["transcriptEvent", "session"]
+          : ["session"],
+      );
+      expect(rs.getTimerCount()).toBe(0);
+      expect(pendingAbortListeners()).toBe(0);
+      context.abort();
+    } finally {
+      rs.useRealTimers();
+    }
+  },
+);
+
+test("watchSessions rotation deadline starts at watch entry, before the first read", async () => {
+  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const fixture = createSessionFixture(undefined, {
+      watchKeepaliveMs: keepaliveMs,
+      watchRotationMs: rotationMs,
+    });
+    const { stream, context } = openWatch("watchSessions", 0n, fixture);
+    // The first keepalive is yielded, then the client stalls past the deadline.
+    expect((await stream.next()).value?.event.case).toBe("keepalive");
+    await rs.advanceTimersByTimeAsync(rotationMs);
+    await expect(stream.next()).resolves.toMatchObject({ done: true });
+    expect(rs.getTimerCount()).toBe(0);
+    context.abort();
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
 test("watchSession stops replaying after its session is deleted", async () => {
   const fixture = createSessionFixture();
   const replayed = await fixture.client.listSessionEvents(session);
