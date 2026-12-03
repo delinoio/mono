@@ -833,7 +833,9 @@ describe("exec over the relay", () => {
       yield execMsg(ev.started());
       yield execMsg(ev.exited(0));
     });
+    let attachAnsweredNotFound = 0;
     h.api.stream(RelayService, "AttachExec", async function* () {
+      attachAnsweredNotFound += 1;
       throw new ConnectError("unknown exec", Code.NotFound);
     });
     const result = await h.clock.run(
@@ -843,10 +845,20 @@ describe("exec over the relay", () => {
         .wait(),
     );
     expect(result.kind).toBe(ExecResultKind.Exited);
-    const execs = h.api.callsOf("Exec").map((c) => c.request as any);
-    expect(execs).toHaveLength(2);
-    expect(execs[1]).toEqual(execs[0]);
-    const attach = h.api.callsOf("AttachExec")[0]!.request as any;
+    // Other relay calls (authorization, state lookups) are filtered out
+    // explicitly; the Exec/AttachExec order is the contract under test.
+    const sequence = h.api.calls.filter(
+      (c) => c.method === "Exec" || c.method === "AttachExec",
+    );
+    expect(sequence.map((c) => c.method)).toEqual([
+      "Exec",
+      "AttachExec",
+      "Exec",
+    ]);
+    expect(attachAnsweredNotFound).toBe(1);
+    const [firstExec, attachCall, secondExec] = sequence;
+    expect(secondExec!.request).toEqual(firstExec!.request);
+    const attach = attachCall!.request as any;
     expect(attach.stdoutOffset).toBe(0n);
     expect(attach.stderrOffset).toBe(0n);
   });
