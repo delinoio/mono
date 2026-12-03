@@ -1119,6 +1119,22 @@ func (e *Engine) retryStartRequestTx(ctx context.Context, tx pgx.Tx, runnerID st
 		ended, _, err := e.endRequestTx(ctx, tx, req.ID, RequestEnd{State: reqFailed, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_START_FAILED})
 		return ended, err
 	}
+	// Profile deletion ends queued requests and skips runners bound to a
+	// STARTING request. Share-lock the profile row (deletion holds it FOR
+	// UPDATE) so either deletion commits first and this settlement sees it,
+	// or this settlement requeues first and deletion then ends the queued
+	// request. The organization lock is not taken: this transaction already
+	// holds request and runner locks, and the organization lock must come first.
+	var locked int
+	err := tx.QueryRow(ctx, "SELECT 1 FROM runner_profiles WHERE organization_id = $1 AND runner_profile_id = $2 FOR SHARE",
+		req.OrganizationID, req.ProfileID).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		ended, _, err := e.endRequestTx(ctx, tx, req.ID, RequestEnd{State: reqCanceled, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_PROFILE_DELETED})
+		return ended, err
+	}
+	if err != nil {
+		return nil, err
+	}
 	return nil, e.requeueTx(ctx, tx, req.ID)
 }
 
