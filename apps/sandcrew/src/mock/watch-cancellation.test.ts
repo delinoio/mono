@@ -334,6 +334,71 @@ test.each(["snapshot-first", "watch-first"])(
   },
 );
 
+test.each(["snapshot-first", "watch-first"])(
+  "only one concurrent watchSessions claims the %s fixture",
+  async (name) => {
+    const fixture = createSessionFixture(undefined, {
+      sessionRefreshFixture: () => name,
+    });
+    const first = openWatch("watchSessions", 0n, fixture);
+    const second = openWatch("watchSessions", 0n, fixture);
+    const pendingFirst = first.stream.next();
+    const pendingSecond = second.stream.next();
+    const list = fixture.client.listSessions(organization);
+    // Let both handlers reach their snapshot waits before releasing them.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    window.dispatchEvent(
+      new Event(
+        name === "watch-first"
+          ? "sandcrew:release-session-snapshot"
+          : releaseWatchEvent,
+      ),
+    );
+    await list;
+    // The second watcher used to throw NotFound after the first claimed the
+    // fixture and removed the active session.
+    await expect(pendingFirst).resolves.toMatchObject({
+      done: false,
+      value: { event: { case: "keepalive" } },
+    });
+    await expect(pendingSecond).resolves.toMatchObject({
+      done: false,
+      value: { event: { case: "keepalive" } },
+    });
+    first.context.abort();
+    second.context.abort();
+  },
+);
+
+test("an aborted watchSessions leaves the fixture to the next watcher", async () => {
+  const fixture = createSessionFixture(undefined, {
+    sessionRefreshFixture: () => "watch-first",
+  });
+  const aborted = openWatch("watchSessions", 0n, fixture);
+  const survivor = openWatch("watchSessions", 0n, fixture);
+  const pendingAborted = aborted.stream.next();
+  const pendingSurvivor = survivor.stream.next();
+  // Both handlers wait for the list snapshot; abort one before it exists.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  aborted.context.abort();
+  await expect(pendingAborted).resolves.toMatchObject({ done: true });
+  const list = fixture.client.listSessions(organization);
+  // Let the list handler register its release wait before releasing it.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  window.dispatchEvent(new Event("sandcrew:release-session-snapshot"));
+  await list;
+  await expect(pendingSurvivor).resolves.toMatchObject({
+    done: false,
+    value: { event: { case: "keepalive" } },
+  });
+  // The survivor claimed the fixture, so the active session is gone.
+  const { sessions } = await fixture.client.listSessions(organization);
+  expect(
+    sessions.some((item) => item.sessionId === MOCK_IDS.activeSession),
+  ).toBe(false);
+  survivor.context.abort();
+});
+
 const agentStepMs = 400;
 const startupRequest = {
   ...organization,
