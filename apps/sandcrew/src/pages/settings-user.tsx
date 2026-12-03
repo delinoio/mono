@@ -191,6 +191,16 @@ function SessionSecretsSection() {
                   ? ("secrets.error.valueTooLarge" as const)
                   : undefined,
           };
+          // Add must not overwrite a listed secret: the service creates or
+          // replaces by exact, case-sensitive name, so Replace is the only
+          // path that changes an existing value.
+          if (
+            editing === null &&
+            !nextErrors.name &&
+            secrets.data?.some((s) => s.name === trimmedName)
+          ) {
+            nextErrors.name = "secrets.error.nameExists";
+          }
           setErrors(nextErrors);
           if (nextErrors.name || nextErrors.value) return;
           await set.mutateAsync({ organizationId, name: trimmedName, value });
