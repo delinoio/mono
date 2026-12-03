@@ -552,7 +552,7 @@ func (h *Hub) releasePendingAdmission(ctx context.Context, p *pendingAdmission) 
 			return err
 		}
 		if !p.settled {
-			p.settled = h.releaseUnusedClaim(ctx, *p)
+			p.settled = h.releaseUnusedClaim(integration.WithQuerier(ctx, tx), *p)
 		}
 		if !p.settled {
 			return nil

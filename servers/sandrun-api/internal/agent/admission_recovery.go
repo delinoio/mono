@@ -103,7 +103,10 @@ func (h *Hub) recoverAdmission(ctx context.Context, key vendorRequestKey) error 
 		if err != nil {
 			return err
 		}
-		owner, err := observer.ObserveAdmission(ctx, p.integration, c)
+		// The transaction holds a pool connection; credential reads of the vendor
+		// call must use it, not a second connection.
+		txCtx := integration.WithQuerier(ctx, tx)
+		owner, err := observer.ObserveAdmission(txCtx, p.integration, c)
 		if err != nil || owner == AdmissionUnknown {
 			return err
 		}
@@ -126,7 +129,7 @@ func (h *Hub) recoverAdmission(ctx context.Context, key vendorRequestKey) error 
 		}
 		// No request can use the recovered claim. Keep the marker until
 		// release completes so deletion cannot remove the credential.
-		if h.releaseUnusedClaim(ctx, p) {
+		if h.releaseUnusedClaim(txCtx, p) {
 			return deletePendingAdmission(ctx, tx, c.RequestID)
 		}
 		return nil

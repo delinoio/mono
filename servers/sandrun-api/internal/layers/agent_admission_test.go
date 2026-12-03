@@ -426,6 +426,55 @@ func TestDevinAdmissionRecoversLegacyMarker(t *testing.T) {
 	t.Log("A vendor lookup failure kept the legacy marker. An exact lookup then resolved it without releasing the foreign claim.")
 }
 
+// TestDevinAdmissionRecoveryWithOneConnectionPool proves that recovery reads
+// the vendor credential through its own transaction. With pool_max_conns=1 a
+// second pool acquisition would wait until the context ends.
+func TestDevinAdmissionRecoveryWithOneConnectionPool(t *testing.T) {
+	t.Parallel()
+	const sid = "ses-one-connection-admission"
+	fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+	timing := fastAgentTiming()
+	timing.PollInterval = time.Hour
+	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
+		layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: fake.Server.URL}})
+	eventually(t, "the original Devin stream", func() bool { return fake.Streams() == 1 })
+	fake.AddSession(sid, false)
+	fake.ClaimElsewhere(sid)
+	_, err := w.env.DB.Pool.Exec(t.Context(), `INSERT INTO pending_agent_claims
+		(request_id, organization_id, agent_integration_id, vendor, vendor_request_id)
+		SELECT $1, organization_id, agent_integration_id, $2, $3
+		FROM runner_profiles WHERE runner_profile_id = $4`, api.NewID(), int16(sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN), sid, w.profileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.env.Stop()
+
+	onePool := func(opts *app.Options) {
+		cfg := opts.DB.Pool.Config()
+		cfg.MaxConns = 1
+		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		opts.DB = &db.DB{Pool: pool}
+	}
+	var next layers.Layers
+	replica := w.env.NewReplica(t, onePool, testenv.WithLayerOptions(layers.Options{
+		OwnSand: w.fake, AgentTiming: timing, Devin: devin.Options{BaseURL: fake.Server.URL},
+	}, &next))
+	// The bounded wait fails instead of hanging when recovery blocks on a
+	// second connection.
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	next.Agents.Poll(ctx)
+	assertNoPendingAdmission(t, replica, w.org.ID)
+	if phase, acceptor := fake.State(sid); phase != "claimed" || acceptor != "someone-else" || fake.ReleaseAttempts(sid) != 0 {
+		t.Fatalf("after recovery of a foreign claim: phase %s, acceptor %q, release attempts %d", phase, acceptor, fake.ReleaseAttempts(sid))
+	}
+	t.Log("A replica with a one-connection pool resolved the foreign marker without a second pool connection.")
+}
+
 func pendingAdmissions(t *testing.T, env *testenv.Env, orgID string) int {
 	t.Helper()
 	var count int
