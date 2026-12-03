@@ -78,6 +78,9 @@ type Org struct {
 	CreateResponseError error
 	// GetError, when set, is returned by GetSandbox for existing sandboxes.
 	GetError error
+	// AttachError, when set, is returned by AttachExec before the sandbox is
+	// looked up, as OwnSand's billing enforcement does.
+	AttachError error
 	// DeleteError, when set, is the error of the next DeleteSandbox calls
 	// (for example a transient OwnSand failure).
 	DeleteError error
@@ -588,6 +591,13 @@ func (c *client) Exec(ctx context.Context, sandboxID string, p ownsand.ExecParam
 }
 
 func (c *client) AttachExec(ctx context.Context, sandboxID, execID string, p ownsand.AttachParams) (*ownsand.ExecResult, error) {
+	c.f.mu.Lock()
+	if o, err := c.lookupOrg(); err == nil && o.AttachError != nil {
+		c.f.calls["AttachExec"]++
+		c.f.mu.Unlock()
+		return nil, o.AttachError
+	}
+	c.f.mu.Unlock()
 	if err := c.running("AttachExec", sandboxID); err != nil {
 		return nil, err
 	}
