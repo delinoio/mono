@@ -30,7 +30,9 @@
 # together, and after the route switch the script deletes every snapshot of
 # the service that neither `<service>.current` nor `<service>.previous` names.
 # Without the seventh argument, the script uses the env file
-# `env/<service>.env` that a maintainer keeps by hand.
+# `env/<service>.env` that a maintainer keeps by hand. The one exception is the
+# Accounts API drain on a clean host: it needs no env file when the service has
+# no `state/<service>.current` record and no container.
 #
 # A lock file `state/<service>.lock` (`flock`) serializes deployments and
 # rollbacks of one service: a second run waits until the first one ends.
@@ -287,12 +289,24 @@ main() {
   local snapshots="$root/env/$service"
   local site="$root/caddy/sites/$service.caddy"
   local state="$root/state/$service"
+  # Set when an Accounts API drain runs on a clean host without an env file.
+  local clean_host_drain=""
 
   if [[ -n "$env_ref" ]]; then
     env_file="$snapshots/${env_ref#sha256:}.env"
     if ! command -v sha256sum > /dev/null || ! command -v base64 > /dev/null; then
       fail "vps-deploy.sh needs sha256sum and base64 (GNU coreutils) for the env snapshot."
     fi
+  elif [[ "$service" == accounts-api && "${VPS_ACCOUNTS_CAP_CUTOVER:-}" == drain &&
+    ! -e "$env_file" && ! -L "$env_file" && ! -e "$state.current" && ! -L "$state.current" ]]; then
+    # A clean host has no env file and no deployment record. The Accounts API
+    # drain starts no container, so it never reads the env file, and a
+    # database with no verified deployment history is the case that the drain
+    # procedure covers. Defer the decision until the locked container
+    # inventory shows that nothing runs: a host with a container needs the
+    # env file like any other deployment, and the check after the inventory
+    # fails for it.
+    clean_host_drain=1
   else
     if [[ ! -f "$env_file" ]]; then
       fail "$env_file does not exist. Create it with the service configuration before the first deployment, or deploy with an env snapshot."
@@ -381,6 +395,9 @@ main() {
     elif (( sandrun_kind_status != 0 )); then
       fail "SandRun target $image has no verified OwnSand removal capability; the route was not changed."
     fi
+  fi
+  if [[ -n "$clean_host_drain" ]] && (( ${#old[@]} > 0 )); then
+    fail "$env_file does not exist, but $service has containers. Create it with the service configuration, or run the drain with an env snapshot."
   fi
   local previous_serving="the previous container keeps serving"
   if [[ "$service" == accounts-api ]]; then

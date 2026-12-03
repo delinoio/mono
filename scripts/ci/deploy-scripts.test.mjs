@@ -4897,6 +4897,140 @@ test(
 );
 
 test(
+  "Accounts cap drain on a clean host needs no env file and starts nothing",
+  { skip: skipVps },
+  (t) => {
+    const setup = setupVps(t, accountsArgs, {
+      envFile: null,
+      stubs: accountsCapDate,
+    });
+    const env = { STUB_CAP_MONTH: "2026-12" };
+    const envPath = join(setup.deployRoot, "env/accounts-api.env");
+
+    // Without the drain, a missing env file still stops the deployment.
+    const beforeDrain = executeVps(setup, accountsArgs, {
+      ...env,
+      VPS_ACCOUNTS_CAP_SAFE_MONTH: "2026-12",
+    });
+    assert.equal(beforeDrain.status, 1, beforeDrain.stderr);
+    assert.match(beforeDrain.stderr, /accounts-api\.env does not exist/);
+    assert.equal(beforeDrain.read(accountsCapState), undefined);
+
+    const drained = executeVps(setup, accountsArgs, {
+      ...env,
+      VPS_ACCOUNTS_CAP_CUTOVER: "drain",
+    });
+    assert.equal(drained.status, 0, drained.stdout + drained.stderr);
+    assert.equal(drained.read(accountsCapState), "drained 2026-12\n");
+    assert.ok(
+      !drained.calls.some((call) =>
+        /^docker (run|create|start|stop|rm) /.test(call),
+      ),
+      drained.calls.join("\n"),
+    );
+    assert.equal(drained.read("caddy/sites/accounts-api.caddy"), undefined);
+    assert.equal(drained.read("state/accounts-api.current"), undefined);
+    assert.equal(existsSync(envPath), false);
+
+    // The drain does not replace the env file that a deployment needs.
+    const noEnvFile = executeVps(setup, accountsArgs, {
+      ...env,
+      VPS_ACCOUNTS_CAP_SAFE_MONTH: "2026-12",
+    });
+    assert.equal(noEnvFile.status, 1, noEnvFile.stderr);
+    assert.match(noEnvFile.stderr, /accounts-api\.env does not exist/);
+    assert.equal(noEnvFile.read(accountsCapState), "drained 2026-12\n");
+
+    writeFileSync(envPath, "LOG_LEVEL=info\n");
+    const tooEarly = executeVps(setup, accountsArgs, env);
+    assert.equal(tooEarly.status, 1, tooEarly.stderr);
+    assert.match(tooEarly.stderr, /wait for a new UTC month/);
+    const activated = executeVps(setup, accountsArgs, {
+      ...env,
+      VPS_ACCOUNTS_CAP_SAFE_MONTH: "2026-12",
+    });
+    assert.equal(activated.status, 0, activated.stdout + activated.stderr);
+    assert.equal(activated.read(accountsCapState), "active\n");
+    assert.equal(activated.read("state/accounts-api.current"), `${vpsImage}\n`);
+  },
+);
+
+test(
+  "Accounts cap drain without an env file still fails for an existing host",
+  { skip: skipVps },
+  (t) => {
+    const drain = {
+      STUB_CAP_MONTH: "2026-12",
+      VPS_ACCOUNTS_CAP_CUTOVER: "drain",
+    };
+    const envMissing = /accounts-api\.env does not exist/;
+
+    // A container needs the env file, so the drain stops before it removes
+    // anything.
+    const running = runVps(t, accountsArgs, {
+      envFile: null,
+      old: ["old1"],
+      stubs: accountsCapDate,
+      env: drain,
+    });
+    assert.equal(running.status, 1, running.stderr);
+    assert.match(running.stderr, envMissing);
+    assert.ok(
+      !running.calls.some((call) => /^docker (run|stop|rm) /.test(call)),
+    );
+    assert.equal(running.read(accountsCapState), undefined);
+
+    // A deployment record shows that the host is not clean.
+    const recorded = runVps(t, accountsArgs, {
+      envFile: null,
+      state: `${vpsImage}\n`,
+      stubs: accountsCapDate,
+      env: drain,
+    });
+    assert.equal(recorded.status, 1, recorded.stderr);
+    assert.match(recorded.stderr, envMissing);
+    assert.equal(recorded.read(accountsCapState), undefined);
+
+    // Other services keep requiring the env file for every invocation.
+    const other = runVps(t, httpArgs, {
+      envFile: null,
+      stubs: accountsCapDate,
+      env: drain,
+    });
+    assert.equal(other.status, 1, other.stderr);
+    assert.match(other.stderr, /api\.env does not exist/);
+
+    // A drain with an env snapshot validates the snapshot, even on a clean
+    // host: a missing snapshot and a corrupt one both fail.
+    const hex = "ab".repeat(32);
+    const missingSnapshot = runVps(t, [...accountsArgs, `sha256:${hex}`], {
+      envFile: null,
+      stubs: accountsCapDate,
+      env: drain,
+    });
+    assert.equal(missingSnapshot.status, 1, missingSnapshot.stderr);
+    assert.match(missingSnapshot.stderr, /snapshot/);
+    assert.equal(missingSnapshot.read(accountsCapState), undefined);
+
+    const corruptSnapshot = runVps(t, [...accountsArgs, `sha256:${hex}`], {
+      envFile: null,
+      stubs: accountsCapDate,
+      env: drain,
+      prepare(deployRoot) {
+        mkdirSync(join(deployRoot, "env/accounts-api"), { recursive: true });
+        writeFileSync(
+          join(deployRoot, `env/accounts-api/${hex}.env`),
+          "LOG_LEVEL=info\n",
+        );
+      },
+    });
+    assert.equal(corruptSnapshot.status, 1, corruptSnapshot.stderr);
+    assert.match(corruptSnapshot.stderr, /snapshot/);
+    assert.equal(corruptSnapshot.read(accountsCapState), undefined);
+  },
+);
+
+test(
   "Accounts deploys and rolls back verified compatible images with the normal route order",
   { skip: skipVps },
   (t) => {
