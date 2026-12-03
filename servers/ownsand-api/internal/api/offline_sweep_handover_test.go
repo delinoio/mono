@@ -248,6 +248,48 @@ func TestOfflineSweepChecksDatabaseExpiryAtWrite(t *testing.T) {
 	t.Log("GetDevice stayed ONLINE after the shared lease row expired and the local period remained current")
 }
 
+// TestOfflineSweepSkipsDeviceReconnectedAfterSnapshot stages a reconnect and a
+// backward clock step between the sweep snapshot and the lease lock. The
+// device row stays stale for the first snapshot and after the step back, so
+// only the live channel set read after both locks protects it.
+func TestOfflineSweepSkipsDeviceReconnectedAfterSnapshot(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	env.WaitForLease()
+	org := env.NewOrg("alice")
+	now := env.Clock.Now()
+	online := ownsandv1.DeviceState_DEVICE_STATE_ONLINE
+	running := ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
+	id := seedSweepDevice(t, env, org, online, &now)
+	sb := seedSweepSandbox(t, env, org, id, running, nil)
+
+	tx := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM instance_leases WHERE lease_name = $1 FOR UPDATE", lease.Name)
+	env.Clock.StepWall(2 * time.Hour)
+	// The sweep holds the device row lock and waits for the lease row.
+	pid := waitForBlockedFixtureQuery(t, env, "%FROM instance_leases%FOR SHARE%", tx.Conn().PgConn().PID())
+	// The reconnect registers its channel after the snapshot; its reconcile
+	// would wait for the device row the sweep holds.
+	conn := env.App.Service.Hub.Register(t.Context(), id, org.ID)
+	if conn == nil {
+		t.Fatal("the reconnect did not register a channel")
+	}
+	// The cutoff stays later than last_seen_time after the step back.
+	env.Clock.StepWall(-time.Hour)
+	finishFixtureLock(t, "commit", tx.Commit)
+	waitForSweepTransactionEnd(t, env, pid)
+
+	if got := deviceState(t, org, id); got != online {
+		t.Errorf("device state after the sweep = %s, want ONLINE", got)
+	}
+	if got := getSandbox(t, org.OwnerClient, org.ID, sb).GetState(); got != running {
+		t.Errorf("sandbox state after the sweep = %s, want RUNNING", got)
+	}
+	if strings.Contains(env.Logs.String(), `"msg":"offline_sweep_failed"`) || len(deviceOfflineLogs(t, env, id)) != 0 {
+		t.Error("the sweep logged a failure or a device transition for the reconnected device")
+	}
+	t.Log("GetDevice and GetSandbox confirmed the reconnected device stayed ONLINE after the sweep held its row lock")
+}
+
 func TestOfflineSweepLogsCommitFailure(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
