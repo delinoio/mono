@@ -1200,11 +1200,17 @@ proxy_admin() {
 
 # With two configs, check the candidate route and compare the targets outside
 # this deployment's hostnames. With one, verify the active route after a lost
-# load. The two-config form prints the live upstream for the incoming
-# hostnames, if present. `hostnames` lists the primary host name first.
+# load. Both forms require the route of this deployment to select `dial` with
+# the upstream `protocol` (`h2c` or `http`), and the two-config form compares
+# the dial and the effective protocol of every other hostname. The two-config
+# form prints the live upstream for the incoming hostnames, if present.
+# `hostnames` lists the primary host name first.
 check_proxy_routes() {
-  local hostnames="$1" dial="$2"
-  shift 2
+  local hostnames="$1" dial="$2" protocol="$3"
+  shift 3
+  # The deployment argument names plain HTTP `http1`; Caddy's effective
+  # protocol for it is `http`.
+  if [[ "$protocol" == http1 ]]; then protocol=http; fi
   # JSON cannot contain a literal NUL. Pass the configs on stdin so they do
   # not count against the OS command argument size limit.
   printf '%s\0' "$@" | python3 -c '
@@ -1222,7 +1228,26 @@ def site_routes(config):
         routes.extend(server_routes)
     return routes
 
-def upstream_dial(site):
+def upstream_protocol(proxy):
+    # An omitted transport and an explicit HTTP transport without h2c select
+    # the same protocol. Reject every other shape, so that an unknown
+    # transport cannot hide a protocol change.
+    transport = proxy.get("transport", {"protocol": "http"})
+    if (
+        not isinstance(transport, dict)
+        or transport.get("protocol") != "http"
+        or transport.keys() - {"protocol", "versions"}
+    ):
+        raise ValueError("unrecognized upstream transport")
+    versions = transport.get("versions", [])
+    if not isinstance(versions, list) or any(
+        version not in ("1.1", "2", "h2c") for version in versions
+    ):
+        raise ValueError("unrecognized upstream transport")
+    # For plaintext upstreams, Caddy uses HTTP/1.1 unless h2c is enabled.
+    return "h2c" if "h2c" in versions else "http"
+
+def single_upstream(site):
     [subroute] = site["handle"]
     [route] = subroute["routes"]
     [proxy] = route["handle"]
@@ -1237,7 +1262,16 @@ def upstream_dial(site):
         or not dial
     ):
         raise ValueError("expected a single reverse-proxy upstream")
-    return dial
+    return proxy, dial
+
+def upstream_dial(site):
+    # The live route of this service can carry a transport that the previous
+    # deployment wrote, and this load replaces it, so only its dial matters.
+    return single_upstream(site)[1]
+
+def upstream_target(site):
+    proxy, dial = single_upstream(site)
+    return dial, upstream_protocol(proxy)
 
 def route_hosts(site):
     # Caddy keeps the address order of a site in its host matcher.
@@ -1271,8 +1305,9 @@ def previously_owned(routes, primary):
 
 def other_targets(routes, hostnames, excluded):
     # Map each hostname outside `excluded` (the hostnames of this invocation plus
-    # the previously owned ones) to its upstream. Reject other shapes because
-    # they can overlap a managed hostname. Also count the routes that serve
+    # the previously owned ones) to its upstream dial and effective protocol.
+    # Reject other shapes because they can overlap a managed hostname. Also
+    # count the routes that serve
     # one of `hostnames`: more than one means that another route serves one
     # of them.
     targets = {}
@@ -1283,7 +1318,7 @@ def other_targets(routes, hostnames, excluded):
         if not hostnames.isdisjoint(hosts):
             own_dials.append(upstream_dial(site))
         others = [host for host in hosts if host not in excluded]
-        dial = upstream_dial(site) if others else None
+        dial = upstream_target(site) if others else None
         for host in hosts:
             if host in seen:
                 raise ValueError(f"duplicate route for {host!r}")
@@ -1295,18 +1330,19 @@ def other_targets(routes, hostnames, excluded):
 hostname_list = sys.argv[1].split(",")
 hostnames = set(hostname_list)
 dial = sys.argv[2]
+protocol = sys.argv[3]
 listed = ", ".join(hostname_list)
 candidate, *active = sys.stdin.read().removesuffix("\0").split("\0")
 try:
     routes = site_routes(json.loads(candidate))
     [site] = [route for route in routes if route.get("match") == [{"host": hostname_list}]]
-    serves = upstream_dial(site) == dial
+    serves = upstream_target(site) == (dial, protocol)
 except (KeyError, TypeError, ValueError, AttributeError):
     serves = False
 
 if not serves:
     if active:
-        print(f"::error::the adapted Caddy configuration does not select {dial} for {listed}.", file=sys.stderr)
+        print(f"::error::the adapted Caddy configuration does not select {dial} ({protocol}) for {listed}.", file=sys.stderr)
     sys.exit(1)
 if not active:
     sys.exit(0)
@@ -1342,7 +1378,7 @@ if active_dials:
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*:[0-9]{1,5}", active_dials[0]):
         sys.exit("::error::the live Caddy route has an unsupported upstream address.")
     print(active_dials[0])
-' "$hostnames" "$dial"
+' "$hostnames" "$dial" "$protocol"
 }
 
 # Check a replacement alias or resolve the live route using the Docker network.
@@ -1581,7 +1617,7 @@ write_route() {
   elif ! snapshot="$(proxy_admin "$proxy" no --fail --write-out '\n%header{etag}')" ||
     [[ "$snapshot" != *$'\n'* || ! "${snapshot##*$'\n'}" =~ $etag_pattern ]]; then
     echo "::error::could not read the live Caddy configuration and tag for $service." >&2
-  elif outgoing_dial="$(check_proxy_routes "$hostnames" "$upstream:$port" "$candidate" "${snapshot%$'\n'*}")" &&
+  elif outgoing_dial="$(check_proxy_routes "$hostnames" "$upstream:$port" "$protocol" "$candidate" "${snapshot%$'\n'*}")" &&
     { [[ -z "$outgoing_dial" ]] ||
       outgoing="$(check_network_inventory route "$network" "$service" "$outgoing_dial" "$snapshots" "$manual_env" "$@")"; }; then
     etag="${snapshot##*$'\n'}"
@@ -1601,7 +1637,7 @@ write_route() {
         ;;
       *)
         if ! active="$(proxy_admin "$proxy" no --fail)" ||
-          ! check_proxy_routes "$hostnames" "$upstream:$port" "$active"; then
+          ! check_proxy_routes "$hostnames" "$upstream:$port" "$protocol" "$active"; then
           # The previous upstream could still be visible before the POST applies.
           # Preserve both deployments until a later conditional switch succeeds.
           return 2
