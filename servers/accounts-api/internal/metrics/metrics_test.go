@@ -147,6 +147,7 @@ func TestServeAndShutdown(t *testing.T) {
 	// The SDK reads resource settings directly from the process environment.
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
 	t.Setenv("OTEL_SERVICE_NAME", "")
+	t.Setenv("OTEL_GO_X_CARDINALITY_LIMIT", "")
 
 	tel, err := telemetry.New(context.Background(), telemetry.Options{
 		ServiceName: "accounts-api",
@@ -372,6 +373,7 @@ func TestServeRetriesTemporaryAcceptError(t *testing.T) {
 func TestServeDrainsActiveScrape(t *testing.T) {
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
 	t.Setenv("OTEL_SERVICE_NAME", "")
+	t.Setenv("OTEL_GO_X_CARDINALITY_LIMIT", "")
 	tel, err := telemetry.New(t.Context(), telemetry.Options{
 		ServiceName: "accounts-api",
 		Stdout:      io.Discard,
