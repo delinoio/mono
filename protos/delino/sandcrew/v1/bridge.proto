@@ -402,10 +402,17 @@ message BridgeError {
 // The agent process ended.
 message AgentExited {
   oneof result {
+    // The exit code as a signed 32-bit value. A code above 2147483647, for
+    // example the Windows exit code 0xC0000005, wraps to a negative number
+    // here. Read `exit_code_unsigned` first.
     int32 exit_code = 1;
     // The name of the signal that ended the process.
     string signal = 2;
   }
+  // The full unsigned exit code of the process. Set together with
+  // `exit_code` and not set with `signal`. Absent in events from a bridge
+  // that predates this field: read `exit_code` then.
+  optional uint32 exit_code_unsigned = 3;
 }
 
 // A credential file changed in the guest. Carries no credential content.
