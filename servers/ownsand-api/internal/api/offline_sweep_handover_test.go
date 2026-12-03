@@ -184,9 +184,14 @@ func TestOfflineSweepDuringLeaseLossWhileDeviceRowHeld(t *testing.T) {
 				// renewal attempt acquires a distinct period.
 				ctx, cancel := context.WithTimeout(context.Background(), lease.RenewInterval+5*time.Second)
 				defer cancel()
-				if err := holder.App.Lease.Wait(ctx); err != nil {
+				join, err := testenv.WaitLease(ctx, holder.App.Lease)
+				if err != nil {
+					// The wait goroutine can sit behind a paused admission;
+					// the fixture cleanup releases it, so do not join here.
+					t.Cleanup(join)
 					t.Fatal(err)
 				}
+				join()
 			}
 			var current *lease.Period
 			if !holder.App.Lease.WhileHeld(func(p *lease.Period) { current = p }) || current == nil || current == oldPeriod {

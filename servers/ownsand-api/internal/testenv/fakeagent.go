@@ -222,8 +222,19 @@ const LeaseWaitTimeout = 10 * time.Second
 // with the lease error when it does not within LeaseWaitTimeout.
 func (e *Env) WaitForLease() {
 	e.T.Helper()
-	if err := waitForLease(e.App.Lease, LeaseWaitTimeout); err != nil {
-		e.T.Fatalf("instance lease not acquired: %v", err)
+	ctx, cancel := context.WithTimeout(context.Background(), LeaseWaitTimeout)
+	defer cancel()
+	join, err := WaitLease(ctx, e.App.Lease)
+	if err != nil {
+		// A wait that timed out can leave its goroutine blocked behind a
+		// paused admission. Join it when the test cleans up, after the gate
+		// released.
+		e.leaseWaits.Add(1)
+		go func() {
+			defer e.leaseWaits.Done()
+			join()
+		}()
+		e.T.Fatalf("instance lease not acquired: waiting up to %s for the instance lease: %v", LeaseWaitTimeout, err)
 	}
 }
 
@@ -250,14 +261,45 @@ func (e *Env) WaitForChannelAdmission() {
 }
 
 // waitForLease waits for l to be held for at most timeout. A timeout is
-// reported as a wrapped context.DeadlineExceeded that names the wait.
+// reported as a wrapped context.DeadlineExceeded that names the wait. It
+// joins the wait goroutine before it returns, so use WaitLease when the
+// lease can be blocked behind a paused admission.
 func waitForLease(l *lease.Lease, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	if err := l.Wait(ctx); err != nil {
+	join, err := WaitLease(ctx, l)
+	if err != nil {
+		join()
 		return fmt.Errorf("waiting up to %s for the instance lease: %w", timeout, err)
 	}
 	return nil
+}
+
+// WaitLease waits until l is held or ctx ends, and returns the lease error.
+// Lease.Wait takes the ownership lock first, and a paused channel admission
+// (see GateChannelAdmission) holds that lock, so a direct Lease.Wait call
+// cannot observe ctx while the gate is armed. WaitLease runs Lease.Wait in a
+// goroutine and returns when ctx ends even if that goroutine is still
+// blocked.
+//
+// The returned join func is never nil and is safe to call more than once. It
+// blocks until the goroutine ended. After a ctx error, call it only once the
+// blocking condition ended (for example after AdmissionGate.Release),
+// because the goroutine cannot end before.
+func WaitLease(ctx context.Context, l *lease.Lease) (join func(), err error) {
+	result := make(chan error, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		result <- l.Wait(ctx)
+	}()
+	join = func() { <-done }
+	select {
+	case err := <-result:
+		return join, err
+	case <-ctx.Done():
+		return join, ctx.Err()
+	}
 }
 
 // OpenChannel does what Connect does, but does not wait until the server

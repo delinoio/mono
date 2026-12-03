@@ -135,6 +135,10 @@ type Env struct {
 	// Service.BaselineReady, which GateChannelAdmission replaces with a
 	// wrapper that can pause the caller.
 	baselineReady func() bool
+	// leaseWaits tracks the lease wait goroutines that WaitForLease left
+	// running after a timeout. leaseWaitsCleanup registers their join once.
+	leaseWaits        sync.WaitGroup
+	leaseWaitsCleanup sync.Once
 }
 
 // Option changes the app options before New wires the app.
@@ -223,6 +227,10 @@ func newEnv(t testing.TB, clock *Clock, skipPeriodicRevocationSweep bool, opts .
 // environment's database and replaces App and Server with it.
 func (e *Env) start() {
 	e.T.Helper()
+	// Register the join before any other cleanup of this environment, so it
+	// runs after them. A gate that GateChannelAdmission installed later
+	// releases first, which lets a stalled lease wait goroutine end.
+	e.leaseWaitsCleanup.Do(func() { e.T.Cleanup(e.leaseWaits.Wait) })
 	a, err := app.New(e.opts)
 	if err != nil {
 		e.T.Fatalf("wire app: %v", err)
