@@ -1985,12 +1985,15 @@ func TestSyncStopsBeforeApplyOnPendingUpdateError(t *testing.T) {
 				// Let the deletion list write succeed, then reject the pending list write.
 				srv.Fail(writeProc, nil, denied)
 			}
-			if tc.name == "write denied" {
-				params.Progress = func(p TransferProgress) {
-					if p.Phase == TransferUploading {
-						// The archive fits in one chunk. The pending update list is the next write.
-						srv.Fail(writeProc, denied)
-					}
+			uploading := false
+			params.Progress = func(p TransferProgress) {
+				if p.Phase != TransferUploading {
+					return
+				}
+				uploading = true
+				if tc.name == "write denied" {
+					// The archive fits in one chunk. The pending update list is the next write.
+					srv.Fail(writeProc, denied)
 				}
 			}
 			srv.BeforeExec = func(req *sandrunv1.ExecDevSessionRequest) {
@@ -2006,6 +2009,17 @@ func TestSyncStopsBeforeApplyOnPendingUpdateError(t *testing.T) {
 			res, err := c.sync(t.Context(), params, 512)
 			if res != nil || connect.CodeOf(err) != tc.code || !strings.Contains(err.Error(), "pending update") {
 				t.Fatalf("sync with pending update error = %+v, %v", res, err)
+			}
+			if tc.name == "oversized union" {
+				// The exact-size list (511 bytes plus the terminator) fits the 512-byte
+				// limit, so the read accepts it and sync reaches the archive upload.
+				// Only the union with the changed path is rejected, at write time.
+				if !uploading {
+					t.Error("sync rejected the exact-size pending list before the upload")
+				}
+				if !strings.Contains(err.Error(), "sync pending updates exceed the size limit of 512 bytes") {
+					t.Errorf("oversized union returned: %v", err)
+				}
 			}
 			if tc.name == "oversized list" && !strings.Contains(err.Error(), "sync pending updates exceed the size limit of 512 bytes") {
 				t.Errorf("oversized guest pending list returned: %v", err)
@@ -2052,6 +2066,37 @@ func TestSyncStopsBeforeApplyOnPendingUpdateError(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSyncAcceptsExactSizePendingListWithoutGrowth(t *testing.T) {
+	needPOSIX(t)
+	c, srv, org := newTestClient(t, "")
+	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	ws := ds.GetWorkspacePath()
+	dir := newRepo(t, map[string]string{"a.txt": "alpha"}, nil, "")
+	params := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
+	if _, err := c.Sync(t.Context(), params); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("bravo"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The list holds exactly 512 bytes and already names the changed path, so
+	// the union does not grow and sync must not rewrite or reject it.
+	// Split the second path into segments below the 255-byte file name limit.
+	other := strings.Join([]string{strings.Repeat("x", 100), strings.Repeat("y", 100), strings.Repeat("z", 100), strings.Repeat("w", 100), strings.Repeat("v", 101)}, "/")
+	list := pathList([]string{"a.txt", other}, false)
+	if len(list) != 512 {
+		t.Fatalf("pending list size = %d, want 512", len(list))
+	}
+	if err := os.WriteFile(ws+pendingUpdatesSuffix, list, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.sync(t.Context(), params, 512)
+	if err != nil || res.Uploaded != 1 || readGuest(t, ds, "a.txt") != "bravo" {
+		t.Fatalf("sync with exact-size pending list = %+v, %v", res, err)
+	}
+	checkPendingUpdates(t, ws)
 }
 
 func TestSyncWarnsWhenPendingUpdatesCannotBeRemoved(t *testing.T) {
