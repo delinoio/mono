@@ -307,6 +307,27 @@ func TestLabels(t *testing.T) {
 	}
 }
 
+func TestLabelsUTF8(t *testing.T) {
+	for _, ok := range []map[string]string{
+		{"k\u00e9\u4e16": "v\U0001F600"},
+		{"k\ufffd": "v\ufffd"},
+	} {
+		if err := Labels(ok); err != nil {
+			t.Errorf("Labels(%q) = %v, want nil", ok, err)
+		}
+	}
+	for name, bad := range map[string]map[string]string{
+		"key":   {"k\xffsecret": "v"},
+		"value": {"k": "v\xc3secret"},
+	} {
+		err := Labels(bad)
+		wantInvalid(t, "invalid UTF-8 "+name, err, "labels")
+		if err != nil && strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s: error contains the label: %v", name, err)
+		}
+	}
+}
+
 func TestNoNUL(t *testing.T) {
 	for _, ok := range []string{"", "host", "h\u00e9\u4e16", "a\x01b", "a\x7fb", "a\tb\n", "a\ufffdb"} {
 		if err := NoNUL("name", ok); err != nil {
