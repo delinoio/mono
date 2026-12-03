@@ -47,6 +47,11 @@ require_elf_architecture() {
 }
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/ownsand-rootfs.XXXXXX")"
+# A relative TMPDIR makes mktemp print a relative path. The Go build below runs
+# in the checkout, so resolve the scratch directory to an absolute path first;
+# otherwise the helper would be written relative to the checkout and /sbin/init
+# would dangle.
+work="$(CDPATH= cd -P -- "$work" && pwd -P)"
 # Keep staging beside the output so publication stays on one file system.
 stage=""
 trap 'rm -rf -- "$work"; if [ -n "$stage" ]; then rm -rf -- "$stage"; fi' EXIT
@@ -83,7 +88,9 @@ if [ -n "${GUEST_BINARY:-}" ]; then
   require_elf_architecture "$guest_description" "guest helper" "$GUEST_BINARY"
   chmod 0755 "$rootfs/sbin/ownsand-guest"
 else
-  (cd "$repo" && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -buildvcs=false -o "$rootfs/sbin/ownsand-guest" ./cmds/ownsand-guest)
+  # Go also reads TMPDIR for its own work directory and runs in the checkout,
+  # so give it the absolute scratch directory instead of a relative TMPDIR.
+  (cd "$repo" && TMPDIR="$work" CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -buildvcs=false -o "$rootfs/sbin/ownsand-guest" ./cmds/ownsand-guest)
 fi
 ln -s ownsand-guest "$rootfs/sbin/init"
 # Capture the applet list in an assignment: a failing command substitution in
