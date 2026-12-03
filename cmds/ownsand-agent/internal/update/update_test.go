@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -72,7 +73,9 @@ func (f *fakeInstaller) Install(string) error { f.installed.Add(1); return f.err
 
 func newUpdater(t *testing.T, r *release, running string, busy *atomic.Bool, keys ...ed25519.PublicKey) (*Updater, *fakeInstaller, *atomic.Int32) {
 	t.Helper()
-	st, err := store.Open(t.TempDir())
+	// The parent directory holds a literal '[' so that every assertion on the
+	// update directory is proven to inspect it literally, not as a glob pattern.
+	st, err := store.Open(filepath.Join(t.TempDir(), "a[b"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,6 +93,21 @@ func newUpdater(t *testing.T, r *release, running string, busy *atomic.Bool, key
 		t.Fatal(err)
 	}
 	return u, inst, restarts
+}
+
+// updateEntryNames lists the names in the update directory without treating
+// the store path as a glob pattern, and fails the test when it cannot read it.
+func updateEntryNames(t *testing.T, st *store.Store) []string {
+	t.Helper()
+	entries, err := os.ReadDir(st.Path(store.UpdateDir))
+	if err != nil {
+		t.Fatalf("inspect the update directory: %v", err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
 }
 
 func update(u *Updater, target string, recovery bool) error {
@@ -1020,7 +1038,7 @@ func TestWithdrawDuringDownloadNeverInstalls(t *testing.T) {
 	if s, target := u.State(); s != ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UP_TO_DATE || target != "" {
 		t.Fatalf("state %v %q", s, target)
 	}
-	if files, _ := filepath.Glob(filepath.Join(u.opts.Store.Path(store.UpdateDir), "*")); len(files) != 0 {
+	if files := updateEntryNames(t, u.opts.Store); len(files) != 0 {
 		t.Fatalf("discarded download left files: %v", files)
 	}
 	if ok, err := u.TryInstall(); ok || err != nil || inst.installed.Load() != 0 || restarts.Load() != 0 {
@@ -1205,10 +1223,7 @@ func TestFailedInstallRemovesTheArtifact(t *testing.T) {
 	r := newRelease(t, nil)
 	u, inst, _ := newUpdater(t, r, "1.0.0", &atomic.Bool{})
 	inst.err = errors.New("read-only executable directory")
-	files := func() []string {
-		names, _ := filepath.Glob(filepath.Join(u.opts.Store.Path(store.UpdateDir), "*"))
-		return names
-	}
+	files := func() []string { return updateEntryNames(t, u.opts.Store) }
 	for i := 0; i < 3; i++ {
 		busy := &atomic.Bool{}
 		busy.Store(true)
@@ -1665,5 +1680,27 @@ func TestWithdrawRacesWithInstallFailure(t *testing.T) {
 		}) {
 			return
 		}
+	}
+}
+
+// TestUpdateEntryNamesSeesLeftoversUnderBracketedParent checks that the
+// fixture inspection reports leftover files when the store lives under a
+// directory whose name contains a literal '['. A glob over that path would
+// fail to match and report an empty directory.
+func TestUpdateEntryNamesSeesLeftoversUnderBracketedParent(t *testing.T) {
+	r := newRelease(t, nil)
+	u, _, _ := newUpdater(t, r, "1.0.0", &atomic.Bool{})
+	dir := u.opts.Store.Path(store.UpdateDir)
+	if !strings.Contains(dir, "[") {
+		t.Fatalf("update directory %q has no literal '['", dir)
+	}
+	if got := updateEntryNames(t, u.opts.Store); len(got) != 0 {
+		t.Fatalf("fresh update directory has entries: %v", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "leftover"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := updateEntryNames(t, u.opts.Store); !slices.Equal(got, []string{"leftover"}) {
+		t.Fatalf("entries = %v, want [leftover]", got)
 	}
 }
