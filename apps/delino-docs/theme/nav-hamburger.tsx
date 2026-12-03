@@ -117,6 +117,10 @@ function MediumNav({ label }: { label: string }) {
   const disclosure = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+  // Whether the popup was open when the current touch began. A touch tap
+  // emulates mouseenter before click, so by the click the hover handler has
+  // already opened the popup and `open` no longer says what the tap saw.
+  const openAtTouchStart = useRef<boolean | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -193,7 +197,18 @@ function MediumNav({ label }: { label: string }) {
         aria-expanded={open}
         aria-controls={popupId}
         className="rp-nav-hamburger rp-nav-hamburger__md"
+        onPointerDown={(event) => {
+          openAtTouchStart.current =
+            event.pointerType === "touch" ? open : null;
+        }}
         onClick={(event) => {
+          const wasOpenAtTouchStart = openAtTouchStart.current;
+          openAtTouchStart.current = null;
+          if (wasOpenAtTouchStart !== null) {
+            // A touch tap toggles from the state the tap started in.
+            setOpen(!wasOpenAtTouchStart);
+            return;
+          }
           // A mouse click can follow hover opening. Keyboard activation toggles.
           setOpen(event.detail === 0 ? !open : true);
         }}

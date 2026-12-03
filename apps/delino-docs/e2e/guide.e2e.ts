@@ -1055,6 +1055,66 @@ describe("compact navigation focus", () => {
     await expect(trigger).toBeFocused();
   });
 
+  test("toggles the medium navigation with touch taps", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 900, height: 800 });
+    await app.open("/");
+
+    const trigger = browser.locator(mediumTrigger);
+    const popup = browser.locator(".docs-nav-popover > .rp-hover-group");
+    await expect(trigger).toBeVisible();
+
+    // The harness `tap()` sends mouse events, so replay the event order of a
+    // Chromium touch tap: a touch pointerdown, then the emulated mouseover for
+    // hover and a click whose detail is 1.
+    const touchTap = () =>
+      browser.evaluate((selector) => {
+        const button = document.querySelector(selector);
+        if (!button) throw new Error(`Missing ${selector}`);
+        button.dispatchEvent(
+          new PointerEvent("pointerdown", {
+            bubbles: true,
+            pointerType: "touch",
+          }),
+        );
+        button.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        button.dispatchEvent(
+          new MouseEvent("click", { bubbles: true, detail: 1 }),
+        );
+        return null;
+      }, mediumTrigger);
+
+    // The first tap opens the popup. Its emulated hover must not undo it.
+    await touchTap();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await expect(popup).not.toHaveAttribute("inert", "");
+
+    // The second tap closes it and makes its links inert.
+    await touchTap();
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(popup).toHaveAttribute("inert", "");
+
+    // A third tap reopens it, so the toggle does not latch.
+    await touchTap();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  });
+
+  test("keeps the medium navigation open after hover and a mouse click", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 900, height: 800 });
+    await app.open("/");
+
+    const trigger = browser.locator(mediumTrigger);
+    await trigger.hover();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await trigger.click();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  });
+
   test("skips the compact navigation buttons at 1281px", async ({
     app,
     browser,
