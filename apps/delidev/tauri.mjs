@@ -26,6 +26,9 @@ import { CliBuildCancelled, linuxCefCli } from "./tauri-debian-cli.mjs";
 const args = process.argv.slice(2);
 const commandIndex = args.findIndex((arg) => !arg.startsWith("-"));
 const command = args[commandIndex];
+// Root flags before the command word (for example `--help build`) are handled
+// by the stock CLI before it dispatches the subcommand.
+const leadingOptions = commandIndex === -1 ? args : args.slice(0, commandIndex);
 const options = args.slice(commandIndex + 1);
 const forwardedIndex = options.indexOf("--");
 const tauriOptions =
@@ -237,7 +240,7 @@ function resolveConfig(platformName) {
 function resolveBundleConfig() {
   if (
     (command !== "build" && command !== "bundle") ||
-    tauriOptions.some(
+    [...leadingOptions, ...tauriOptions].some(
       (option) =>
         option === "--help" ||
         /^-[dv]*h$/.test(option) ||
