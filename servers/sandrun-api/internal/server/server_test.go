@@ -77,3 +77,23 @@ func TestCORSMatchesBrowserSerializedOrigin(t *testing.T) {
 		}
 	}
 }
+
+func TestHandleReportsConflictsAsErrors(t *testing.T) {
+	t.Parallel()
+	noop := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	mux := NewMux()
+	if err := Handle(mux, "GET /healthz", noop); err == nil {
+		t.Fatal("reserved route accepted")
+	}
+	if err := Handle(mux, "POST /x", noop); err != nil {
+		t.Fatal(err)
+	}
+	if err := Handle(mux, "POST /x", noop); err == nil {
+		t.Fatal("repeated route accepted")
+	}
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("healthz after failed Handle = %d", rec.Code)
+	}
+}
