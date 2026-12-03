@@ -3035,3 +3035,133 @@ test("consecutive definitions keep their destinations when prose follows", () =>
   // The definition that prose interrupted has no protection.
   validateTranslation(source, source.replace("/guide/four", "/x"), true);
 });
+
+async function lockProject(t) {
+  const root = await temporary(t);
+  await writeJson(join(root, "i18n/locales.json"), {
+    sourceLang: "en",
+    locales: [
+      { lang: "en", label: "English" },
+      { lang: "ko", label: "Korean" },
+      { lang: "ja", label: "Japanese" },
+    ],
+  });
+  await writeJson(join(root, "i18n/messages/en.json"), { greeting: "Hello" });
+  return root;
+}
+
+// Runs `second` with temporary-directory variables that differ from the
+// first generation, so a lock below the temporary directory cannot exclude it.
+async function withOtherTemporaryRoot(t, second) {
+  const other = await temporary(t);
+  const names = ["TMPDIR", "TMP", "TEMP"];
+  const saved = names.map((name) => [name, process.env[name]]);
+  for (const name of names) process.env[name] = other;
+  try {
+    return await second();
+  } finally {
+    for (const [name, value] of saved)
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  }
+}
+
+// A translator that blocks until `release` is called, then returns or throws.
+function pausedTranslator(failure) {
+  let reached;
+  let release;
+  const entered = new Promise((resolve) => (reached = resolve));
+  const gate = new Promise((resolve) => (release = resolve));
+  return {
+    entered,
+    release,
+    translate: async (_locale, input) => {
+      reached();
+      await gate;
+      if (failure) throw new Error("translator failed");
+      return Object.fromEntries(
+        Object.entries(input).map(([key, value]) => [key, `T ${value}`]),
+      );
+    },
+  };
+}
+
+async function rejectedWhileLocked(t, root, lock) {
+  let calls = 0;
+  await withOtherTemporaryRoot(t, async () => {
+    await assert.rejects(
+      generate(
+        await loadProject(root),
+        async () => {
+          calls++;
+          return {};
+        },
+        "ja",
+      ),
+      (error) =>
+        /already running for this app/u.test(error.message) &&
+        error.message.includes(lock),
+    );
+  });
+  assert.equal(calls, 0);
+}
+
+async function generateJapanese(t, root) {
+  return withOtherTemporaryRoot(t, async () =>
+    generate(await loadProject(root), async (_locale, input) => input, "ja"),
+  );
+}
+
+for (const failure of [false, true]) {
+  test(`generation locks the app directory across temporary roots (${failure ? "failing" : "successful"} first run)`, async (t) => {
+    const root = await lockProject(t);
+    const lock = join(root, "i18n/.translation.lock");
+    const first = pausedTranslator(failure);
+    const running = generate(await loadProject(root), first.translate, "ko");
+    // Settle the promise now so a late rejection is never unhandled.
+    const outcome = running.then(
+      (value) => ({ value }),
+      (error) => ({ error }),
+    );
+    await first.entered;
+    assert.equal((await stat(lock)).isDirectory(), true);
+    await rejectedWhileLocked(t, root, lock);
+
+    first.release();
+    const result = await outcome;
+    // The lock is released on success and on a thrown failure.
+    await assert.rejects(stat(lock), { code: "ENOENT" });
+    if (failure) {
+      assert.match(result.error.message, /translator failed/u);
+      assert.equal(await generateJapanese(t, root), 1);
+      const state = JSON.parse(
+        await readFile(join(root, "i18n/state.json"), "utf8"),
+      );
+      assert.deepEqual(Object.keys(state), ["ja"]);
+      return;
+    }
+    assert.equal(result.value, 1);
+    assert.equal(await generateJapanese(t, root), 1);
+    const state = JSON.parse(
+      await readFile(join(root, "i18n/state.json"), "utf8"),
+    );
+    assert.deepEqual(Object.keys(state).sort(), ["ja", "ko"]);
+    assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+  });
+}
+
+test("a generation in one app does not block another app", async (t) => {
+  const root = await lockProject(t);
+  const other = await lockProject(t);
+  const first = pausedTranslator(false);
+  const running = generate(await loadProject(root), first.translate, "ko");
+  await first.entered;
+  assert.equal(
+    await withOtherTemporaryRoot(t, async () =>
+      generate(await loadProject(other), async (_l, input) => input, "ja"),
+    ),
+    1,
+  );
+  first.release();
+  assert.equal(await running, 1);
+});

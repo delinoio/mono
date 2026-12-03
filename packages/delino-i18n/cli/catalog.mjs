@@ -12,7 +12,6 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { tmpdir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import yaml from "js-yaml";
 import {
@@ -944,11 +943,10 @@ export async function generate(
   lang,
   concurrency = DEFAULT_CONCURRENCY,
 ) {
-  // A per-checkout lock protects catalogs and state while other apps translate.
-  const lockKey = sha256(
-    normalizeLineEndings(await realpath(project.root)).trim(),
-  );
-  const lock = join(tmpdir(), `delino-translation-${lockKey}.lock`);
+  // A lock inside the app protects catalogs and state while other apps translate.
+  // It lives next to the files it guards, so processes with different TMPDIR,
+  // TMP or TEMP values still exclude each other.
+  const lock = join(await realpath(project.root), "i18n/.translation.lock");
   try {
     await mkdir(lock);
   } catch (error) {
