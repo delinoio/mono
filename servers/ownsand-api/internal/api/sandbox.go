@@ -115,8 +115,10 @@ func hashCreateSandbox(m *ownsandv1.CreateSandboxRequest) (createRequestHashes, 
 func (s *Service) lookupIdempotent(ctx context.Context, q db.Querier, orgID, key string, hashes createRequestHashes, now time.Time) (*sandboxRow, error) {
 	var stored []byte
 	var sandboxID string
-	err := q.QueryRow(ctx, "SELECT request_sha256, sandbox_id::text FROM sandbox_create_keys WHERE organization_id = $1 AND idempotency_key = $2 AND expire_time > $3",
-		orgID, key, now).Scan(&stored, &sandboxID)
+	cutoff, cutoffRemainder := db.SplitTimestamp(now)
+	err := q.QueryRow(ctx, `SELECT request_sha256, sandbox_id::text FROM sandbox_create_keys
+		WHERE organization_id = $1 AND idempotency_key = $2 AND (expire_time, expire_time_ns_remainder) > ($3, $4)`,
+		orgID, key, cutoff, cutoffRemainder).Scan(&stored, &sandboxID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -448,11 +450,14 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 			machine, int16(p.Kind), p.ID, createdTime, createdRemainder); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `INSERT INTO sandbox_create_keys (organization_id, idempotency_key, request_sha256, sandbox_id, expire_time)
-			VALUES ($1, $2, $3, $4, $5) ON CONFLICT (organization_id, idempotency_key) DO UPDATE
-			SET request_sha256 = EXCLUDED.request_sha256, sandbox_id = EXCLUDED.sandbox_id, expire_time = EXCLUDED.expire_time
-			WHERE sandbox_create_keys.expire_time <= $6`,
-			orgID, m.GetIdempotencyKey(), hashes.canonical, sandboxID, createdAt.Add(idempotencyLifetime), keyCutoff)
+		expireTime, expireRemainder := db.SplitTimestamp(createdAt.Add(idempotencyLifetime))
+		replaceCutoff, replaceCutoffRemainder := db.SplitTimestamp(keyCutoff)
+		tag, err := tx.Exec(ctx, `INSERT INTO sandbox_create_keys (organization_id, idempotency_key, request_sha256, sandbox_id, expire_time, expire_time_ns_remainder)
+			VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (organization_id, idempotency_key) DO UPDATE
+			SET request_sha256 = EXCLUDED.request_sha256, sandbox_id = EXCLUDED.sandbox_id, expire_time = EXCLUDED.expire_time,
+				expire_time_ns_remainder = EXCLUDED.expire_time_ns_remainder
+			WHERE (sandbox_create_keys.expire_time, sandbox_create_keys.expire_time_ns_remainder) <= ($7, $8)`,
+			orgID, m.GetIdempotencyKey(), hashes.canonical, sandboxID, expireTime, expireRemainder, replaceCutoff, replaceCutoffRemainder)
 		if err != nil {
 			return err
 		}
@@ -728,7 +733,11 @@ func (s *Service) finishSnapshotImport(ctx context.Context, conn *hub.Conn, info
 		&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_CreateSandbox{CreateSandbox: cmd}})
 	if err != nil && !errors.Is(err, errCreateReservationStale) && !errors.Is(err, hub.ErrChannelClosed) {
 		s.Logger.WarnContext(ctx, "agent_command_send_failed", slog.String("sandbox_id", info.sandboxID), slog.Any("error", err))
-		if errors.Is(err, context.DeadlineExceeded) {
+		// Only the expiry of the import flow context is an import timeout.
+		// The create admission bounds its own database work with
+		// Timing.CreateFailTimeout, so its deadline can pass while ctx is
+		// still live; that is an unsent create like any other send error.
+		if errors.Is(err, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			if conn.Context().Err() == nil {
 				s.failImportTimeout(ctx, conn, info)
 			}

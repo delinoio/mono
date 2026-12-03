@@ -460,6 +460,10 @@ func operatorMessage(req *work.Request) string {
 		return "SandRun could not start a worker for this session."
 	case sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER:
 		return "A SandRun admin canceled the worker request of this session."
+	case sandrunv1.RequestEndReason_REQUEST_END_REASON_PROFILE_DELETED:
+		return "The SandRun runner profile of this outpost was deleted."
+	case sandrunv1.RequestEndReason_REQUEST_END_REASON_INTEGRATION_REMOVED:
+		return "The SandRun organization no longer has an OwnSand device pool, so the OwnSand link of this outpost was removed."
 	}
 	return "SandRun stopped serving this session."
 }

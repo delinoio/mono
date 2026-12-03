@@ -4,8 +4,10 @@ package api_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -118,12 +120,51 @@ func requireAbandonedSessionRevoked(t *testing.T, env *testenv.Env, agent *teste
 // requireAbandonedSessionRevoked uses to wait for the repeated acknowledgement.
 const repeatedAckCheckpointSequence = 9001
 
+// abandonCauses returns the cause of every data_path_session_abandoned log
+// line that the server wrote for the session.
+func abandonCauses(t *testing.T, env *testenv.Env, sessionID string) []string {
+	t.Helper()
+	var causes []string
+	for line := range strings.SplitSeq(env.Logs.String(), "\n") {
+		if !strings.Contains(line, `"msg":"data_path_session_abandoned"`) {
+			continue
+		}
+		var entry struct {
+			SessionID string `json:"session_id"`
+			Cause     string `json:"cause"`
+		}
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("parse abandon log %q: %v", line, err)
+		}
+		if entry.SessionID == sessionID {
+			causes = append(causes, entry.Cause)
+		}
+	}
+	return causes
+}
+
+// requireAbandonCause checks that the server abandoned the session once and
+// for the given cause. The revocation alone cannot tell the causes apart: the
+// request cancellation and the signaling timeout send the same one.
+func requireAbandonCause(t *testing.T, env *testenv.Env, sessionID, want string) {
+	t.Helper()
+	// The server writes the log line before it sends the revocation, so it is
+	// there once the agent has received the revocation.
+	if got := abandonCauses(t, env, sessionID); len(got) != 1 || got[0] != want {
+		t.Fatalf("abandon causes of session %s = %v, want [%s]", sessionID, got, want)
+	}
+}
+
 // A caller that cancels OpenSession after the offer reached the agent gets
 // the session revoked on the originating channel, although the request
 // context is canceled.
+//
+// The signaling wait is far longer than the test, so the server cannot time
+// out before the cancellation. The server's abandon log names the cause, which
+// proves that the cancellation and not a timeout produced the revocation.
 func TestOpenSessionCancelRevokesSession(t *testing.T) {
 	t.Parallel()
-	env := testenv.New(t)
+	env := testenv.New(t, shortSignaling(10*time.Minute))
 	org, agent, sandboxID := runningSandbox(t, env)
 	agent.SetAckRevocations(false)
 	silentAgent(agent)
@@ -140,6 +181,7 @@ func TestOpenSessionCancelRevokesSession(t *testing.T) {
 		t.Fatalf("OpenSession error: %v, want canceled", err)
 	}
 	requireAbandonedSessionRevoked(t, env, agent, offer.GetSessionId())
+	requireAbandonCause(t, env, offer.GetSessionId(), "request_canceled")
 	if got := len(revocationsOf(agent, offer.GetSessionId())); got != 1 {
 		t.Fatalf("revocations of the session = %d, want 1", got)
 	}
@@ -289,6 +331,7 @@ func TestOpenSessionSignalingTimeoutRevokesSession(t *testing.T) {
 	}
 	offer := agent.WaitFor("offer", isOffer).GetSignaling().GetOffer()
 	requireAbandonedSessionRevoked(t, env, agent, offer.GetSessionId())
+	requireAbandonCause(t, env, offer.GetSessionId(), "signaling_timeout")
 }
 
 func TestOpenSessionAnswerWhileCommandResultIsBlocked(t *testing.T) {
@@ -500,6 +543,12 @@ func TestOpenSessionAnswerDeadline(t *testing.T) {
 					return
 				}
 				requireAbandonedSessionRevoked(t, env, agent, sessionID)
+				if tc.cancel {
+					requireAbandonCause(t, env, sessionID, "request_canceled")
+				}
+				if tc.late {
+					requireAbandonCause(t, env, sessionID, "signaling_timeout")
+				}
 				return
 			}
 			if got.err != nil || got.resp.Msg.GetSessionId() != sessionID || got.resp.Msg.GetSdpAnswer() != "v=0" {

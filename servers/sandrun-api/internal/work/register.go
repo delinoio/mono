@@ -72,7 +72,13 @@ func Register(r *app.Registry, links *link.Links, profiles *profile.Profiles, m 
 		Name: "work",
 		Prepare: func(ctx context.Context, orgID, profileID string) error {
 			return e.cleanUpRunners(ctx, orgID, DeleteCleanUp, func(r *Runner) bool {
-				return r.ProfileID == profileID && r.State != runBusy && (r.RequestID == "" || r.State == runWaiting)
+				if r.ProfileID != profileID {
+					return false
+				}
+				// A runner that an earlier attempt moved to DELETING stays
+				// in scope, bound or not, so a retry resumes its sandbox
+				// deletion after a nonterminal OwnSand response.
+				return r.State == runDeleting || (r.State != runBusy && (r.RequestID == "" || r.State == runWaiting))
 			})
 		},
 		InTx: e.deleteProfileWorkTx,
@@ -291,7 +297,11 @@ func (e *Engine) cleanUpRunners(ctx context.Context, orgID string, cause DeleteC
 		if err := api.CheckTeardown(ctx); err != nil {
 			return err
 		}
-		e.finishDelete(ctx, r.ID)
+		if err := e.finishDelete(ctx, r.ID); err != nil {
+			// The runner stays DELETING with its end reason. The caller keeps
+			// the link or profile, and a retry finishes it.
+			errs = append(errs, err)
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -315,8 +325,9 @@ func (e *Engine) endOpenTx(ctx context.Context, tx pgx.Tx, orgID, profileID stri
 	if err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(ctx, "UPDATE runners SET state = $2, end_reason = $3, end_time = $4, update_time = $4 WHERE organization_id = $1 AND state = ANY($5)",
-		orgID, int16(runDeleted), int16(sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP), e.svc.NowUTC(), openRunnerStates); err != nil {
+	// A runner that is already DELETING keeps the end reason of its deletion.
+	if _, err := tx.Exec(ctx, "UPDATE runners SET end_reason = CASE WHEN state = $6 THEN end_reason ELSE $3 END, state = $2, end_time = $4, update_time = $4 WHERE organization_id = $1 AND state = ANY($5)",
+		orgID, int16(runDeleted), int16(sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP), e.svc.NowUTC(), openRunnerStates, int16(runDeleting)); err != nil {
 		return nil, err
 	}
 	return append(out, rest...), nil

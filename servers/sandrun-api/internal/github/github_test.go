@@ -1113,6 +1113,17 @@ func TestWarmRunnerReclaim(t *testing.T) {
 	// GitHub gave the warm runner a job meanwhile: it stays.
 	w.gh.SetBusy("sandrun-"+warm.GetRunnerId(), true)
 	w.send(t, "workflow_job", job("queued", 501, 1, []string{"sandrun-big"}, ""))
+	// Wait until GitHub refused the removal of this runner, so the checks
+	// below observe a refused reclaim and not the state before the job ran.
+	eventually(t, "GitHub runner removal refused for "+warm.GetRunnerId(), func() bool {
+		for line := range strings.Lines(w.env.Logs.String()) {
+			if strings.Contains(line, `"msg":"github_runner_removal_refused"`) &&
+				strings.Contains(line, `"runner_id":"`+warm.GetRunnerId()+`"`) {
+				return true
+			}
+		}
+		return false
+	})
 	stays(t, "the busy warm runner", func() bool {
 		return w.runner(t, warm.GetRunnerId()).GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
 	})

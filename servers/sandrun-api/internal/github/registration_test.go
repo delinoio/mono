@@ -380,6 +380,8 @@ func TestRateLimitedRegistrationCleanup(t *testing.T) {
 		message string
 		retry   bool
 		giveUp  bool
+		// truncated announces a longer 403 body than the fake sends.
+		truncated bool
 	}{
 		{name: "primary limit", status: http.StatusForbidden, headers: http.Header{"X-Ratelimit-Remaining": {"0"}}, retry: true},
 		{name: "secondary limit header", status: http.StatusForbidden, headers: http.Header{"Retry-After": {"60"}}, retry: true},
@@ -390,6 +392,8 @@ func TestRateLimitedRegistrationCleanup(t *testing.T) {
 		{name: "forbidden", status: http.StatusForbidden, headers: http.Header{"X-Ratelimit-Remaining": {"1"}, "Retry-After": {"invalid"}}},
 		{name: "forbidden body", status: http.StatusForbidden, headers: http.Header{"X-Ratelimit-Remaining": {"1"}},
 			message: "Resource not accessible by integration"},
+		{name: "forbidden unreadable body", status: http.StatusForbidden, headers: http.Header{"X-Ratelimit-Remaining": {"1"}},
+			truncated: true, retry: true},
 		{name: "not found", status: http.StatusNotFound},
 		{name: "busy", status: http.StatusUnprocessableEntity},
 		{name: "give up", status: http.StatusForbidden, headers: http.Header{"X-Ratelimit-Remaining": {"0"}}, retry: true, giveUp: true},
@@ -413,6 +417,7 @@ func TestRateLimitedRegistrationCleanup(t *testing.T) {
 				w.gh.FailDelete = tc.status
 				w.gh.DeleteErrorHeaders = tc.headers
 				w.gh.DeleteErrorMessage = tc.message
+				w.gh.DeleteTruncateBody = tc.truncated
 			})
 			// Prevent a warm replacement from obscuring sandbox counts.
 			w.os.Update(w.osOrg, func(o *ownsandfake.Org) {
@@ -436,7 +441,7 @@ func TestRateLimitedRegistrationCleanup(t *testing.T) {
 				if tc.giveUp {
 					w.env.Clock.Advance(2 * time.Minute)
 				} else {
-					w.gh.Update(func() { w.gh.FailDelete = 0 })
+					w.gh.Update(func() { w.gh.FailDelete, w.gh.DeleteTruncateBody = 0, false })
 				}
 			}
 

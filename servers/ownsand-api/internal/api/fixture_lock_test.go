@@ -129,7 +129,10 @@ const (
 	organizationShareLock  = "SELECT 1 FROM organizations WHERE organization_id = $1 FOR KEY SHARE"
 	deviceRemovalLock      = "SELECT d.state FROM devices d WHERE%FOR UPDATE OF d"
 	deviceRemovalUpdate    = "UPDATE devices SET state = $3, remove_time = $4, tombstone_expire_time = $5%"
-	deviceSnapshotLock     = "SELECT snapshot_id FROM snapshots WHERE device_id = $1 ORDER BY snapshot_id FOR UPDATE"
+	// organizationDeviceLock is the statement of an organization deletion
+	// that locks every device row of the organization before any removal.
+	organizationDeviceLock = "SELECT device_id::text FROM devices WHERE organization_id = $1%FOR UPDATE"
+	deviceSnapshotLock     = "SELECT snapshot_id FROM snapshots WHERE device_id = $1 OR snapshot_id = ANY($2::uuid[]) ORDER BY snapshot_id FOR UPDATE"
 	snapshotDeletionLock   = "SELECT % FROM snapshots WHERE organization_id = $1 AND snapshot_id = $2 FOR UPDATE"
 	reportDeviceLock       = "SELECT state, capabilities FROM devices WHERE device_id = $1 FOR UPDATE"
 )

@@ -2191,3 +2191,46 @@ func TestCloseRemovesSandboxWhoseHelperExited(t *testing.T) {
 		t.Fatalf("%d sandboxes tracked after Close; want none", tracked)
 	}
 }
+
+// writeHelper writes a placeholder guest helper named ownsand-guest in dir
+// with the given mode and returns its path.
+func writeHelper(t *testing.T, dir string, mode os.FileMode) string {
+	t.Helper()
+	p := filepath.Join(dir, "ownsand-guest")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0o600); err != nil {
+		t.Fatalf("write helper: %v", err)
+	}
+	if err := os.Chmod(p, mode); err != nil {
+		t.Fatalf("chmod helper: %v", err)
+	}
+	return p
+}
+
+func TestFindGuestBinaryFromSiblingExecutableWins(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv changes PATH.
+	binDir, pathDir := t.TempDir(), t.TempDir()
+	sibling := writeHelper(t, binDir, 0o755)
+	writeHelper(t, pathDir, 0o755)
+	t.Setenv("PATH", pathDir)
+	if got := findGuestBinaryFrom(filepath.Join(binDir, "agent")); got != sibling {
+		t.Fatalf("findGuestBinaryFrom = %q, want sibling %q", got, sibling)
+	}
+}
+
+func TestFindGuestBinaryFromNonExecutableSiblingFallsThroughToPath(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv changes PATH.
+	binDir, pathDir := t.TempDir(), t.TempDir()
+	writeHelper(t, binDir, 0o644)
+	onPath := writeHelper(t, pathDir, 0o755)
+	t.Setenv("PATH", pathDir)
+	if got := findGuestBinaryFrom(filepath.Join(binDir, "agent")); got != onPath {
+		t.Fatalf("findGuestBinaryFrom = %q, want PATH helper %q", got, onPath)
+	}
+}
+
+func TestFindGuestBinaryFromNoExecutableCandidate(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv changes PATH.
+	binDir, pathDir := t.TempDir(), t.TempDir()
+	writeHelper(t, binDir, 0o644)
+	t.Setenv("PATH", pathDir)
+	if got := findGuestBinaryFrom(filepath.Join(binDir, "agent")); got != "" {
+		t.Fatalf("findGuestBinaryFrom = %q, want empty", got)
+	}
+}

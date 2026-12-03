@@ -195,9 +195,29 @@ type Guest struct {
 	// SandboxMaxTTL is the stored creation-time TTL for an agent session
 	// at Start, or zero if it could not be read.
 	SandboxMaxTTL time.Duration
-	// ProgramExecID is the reserved program exec ID for a Cursor start.
+	// ProgramExecID is the reserved program exec ID of a Cursor or Devin
+	// start, which the engine reserves before Start.
 	ProgramExecID string
+	// ReserveProgramExec is set for an adapter that reserves the exec ID
+	// itself right before it sends the exec (GITHUB_JOB). It stores the ID
+	// durably and returns it, or fails with ErrProgramStartNotReserved when
+	// this driver does not own the start anymore.
+	ReserveProgramExec func(ctx context.Context) (string, error)
 }
+
+// ErrProgramStartNotReserved reports that Guest.ReserveProgramExec lost the
+// start to another driver or a state change. Start returns it unwrapped
+// (errors.Is) and the engine retries without failing the runner.
+var ErrProgramStartNotReserved = errors.New("the program start reservation is not held")
+
+// ErrStartDeferred reports that Start cannot continue yet and that failing
+// the runner would be wrong: the runner may already hold a job (GITHUB_JOB:
+// GitHub refused to remove the stored registration of a retried start
+// because the runner took a job). Start returns it (errors.Is) before it
+// sends an exec. The engine keeps the sandbox and the runner state, waits for
+// the sandbox poll interval and calls Start again, unless a webhook settles
+// the runner first.
+var ErrStartDeferred = errors.New("the runner start is deferred")
 
 // Exec runs one command in the guest and waits for its result.
 func (g *Guest) Exec(ctx context.Context, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
