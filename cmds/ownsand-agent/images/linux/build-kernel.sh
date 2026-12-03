@@ -71,7 +71,9 @@ sha256="020d45510c539972e6f14c5c71566878d3b7ef56fb082b3e09134f2ebaade562"
 image="debian:trixie-20261104"
 
 here="$(CDPATH= cd "$(dirname "$0")" && pwd)"
-repo="$(cd "$here/../../../.." && pwd)"
+# The marker stops command substitution from stripping the trailing newlines of a checkout name.
+repo="$(cd "$here/../../../.." && pwd && printf '.')"
+repo="${repo%$'\n.'}"
 cache="${OWNSAND_KERNEL_CACHE:-$HOME/.cache/ownsand-kernel}"
 # Qualify relative paths so a leading dash is part of the directory name.
 case "$cache" in

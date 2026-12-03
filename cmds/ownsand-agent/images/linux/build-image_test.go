@@ -107,6 +107,13 @@ func newImageBuild(t *testing.T) *imageBuild {
 // directory itself.
 func newImageBuildIn(t *testing.T, name string) *imageBuild {
 	t.Helper()
+	return newImageBuildAt(t, name, "repo")
+}
+
+// newImageBuildAt is newImageBuildIn with the name of the fake checkout
+// directory chosen by the caller.
+func newImageBuildAt(t *testing.T, name, checkout string) *imageBuild {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the image build runs on Linux and macOS hosts")
 	}
@@ -132,7 +139,7 @@ func newImageBuildIn(t *testing.T, name string) *imageBuild {
 			t.Fatal(err)
 		}
 	}
-	scripts := filepath.Join(root, "repo", "cmds", "ownsand-agent", "images", "linux")
+	scripts := filepath.Join(root, checkout, "cmds", "ownsand-agent", "images", "linux")
 	if err := os.MkdirAll(scripts, 0o755); err != nil {
 		t.Fatal(err)
 	}
