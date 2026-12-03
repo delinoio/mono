@@ -5,6 +5,7 @@
 package sysinfo
 
 import (
+	"math"
 	"runtime"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -39,9 +40,20 @@ func Platform() string {
 	return runtime.GOOS + "-" + runtime.GOARCH
 }
 
-// LogicalCPUs returns the number of logical CPUs.
+// LogicalCPUs returns the number of logical CPUs of the host. On Windows it
+// counts every processor group, because runtime.NumCPU only sees the group
+// of the agent process.
 func LogicalCPUs() int32 {
-	return int32(runtime.NumCPU())
+	return hostLogicalCPUs()
+}
+
+// clampCPUCount converts a CPU count to int32, using fallback when the count
+// is zero (the probe failed) and saturating at math.MaxInt32.
+func clampCPUCount(count uint32, fallback int) int32 {
+	if count == 0 {
+		count = uint32(max(fallback, 1))
+	}
+	return int32(min(count, math.MaxInt32))
 }
 
 // MemoryMiB returns the physical memory in MiB, or 0 when unknown.
