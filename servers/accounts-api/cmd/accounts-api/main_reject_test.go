@@ -92,14 +92,7 @@ func startRejectLogServerWithShutdown(t *testing.T, headerTimeout, idleTimeout t
 		defer close(done)
 		done <- serve(ctx, noStop, srv, listener, logger, time.Second)
 	}()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			t.Error("serve did not return during cleanup")
-		}
-	})
+	t.Cleanup(func() { stopServe(t, cancel, done, listener) })
 	return listener.Addr().String(), logs, cancel, done
 }
 
@@ -612,10 +605,7 @@ func TestNewServerHijackedConnectionIsNeverLogged(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- serve(ctx, noStop, srv, listener, logger, time.Second) }()
-	t.Cleanup(func() {
-		cancel()
-		<-done
-	})
+	t.Cleanup(func() { stopServe(t, cancel, done, listener) })
 
 	conn := dialRaw(t, listener.Addr().String())
 	if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: test\r\n\r\n"); err != nil {
