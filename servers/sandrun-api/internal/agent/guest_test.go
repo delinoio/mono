@@ -69,6 +69,51 @@ func TestStartProgramRejectsDoubleQuoteOnWindows(t *testing.T) {
 	}
 }
 
+// startTimeExecClient reports a start with an optional guest start time.
+type startTimeExecClient struct {
+	ownsandclient.Client
+	startTime *time.Time
+	execID    string
+}
+
+func (c *startTimeExecClient) Exec(_ context.Context, _ string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
+	c.execID = p.ExecID
+	return nil, p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, StartTime: c.startTime})
+}
+
+func TestStartProgramReservedExecNeedsGuestStartTime(t *testing.T) {
+	const reservedID = "reserved-exec"
+	started := time.Unix(1700000000, 0)
+	for _, tt := range []struct {
+		name      string
+		reserved  string
+		startTime *time.Time
+		wantErr   bool
+	}{
+		{name: "reserved exec without start time stays unconfirmed", reserved: reservedID, wantErr: true},
+		{name: "reserved exec with start time is confirmed", reserved: reservedID, startTime: &started},
+		{name: "unreserved exec without start time is confirmed", reserved: ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client := &startTimeExecClient{startTime: tt.startTime}
+			guest := &work.Guest{Client: client, ProgramExecID: tt.reserved, Runner: &work.Runner{GuestOS: linux}}
+			result, err := StartProgram(t.Context(), guest, Program{Args: []string{"agent", "start"}})
+			if tt.wantErr {
+				if !errors.Is(err, work.ErrStartUnconfirmed) || result.ProgramExecID != "" {
+					t.Fatalf("StartProgram = (%+v, %v); want empty result and ErrStartUnconfirmed", result, err)
+				}
+				return
+			}
+			if err != nil || result.ProgramExecID == "" || result.ProgramExecID != client.execID {
+				t.Fatalf("StartProgram = (%+v, %v), exec ID %q; want a confirmed start of the sent exec", result, err, client.execID)
+			}
+			if tt.reserved != "" && result.ProgramExecID != tt.reserved {
+				t.Fatalf("ProgramExecID = %q, want reserved %q", result.ProgramExecID, tt.reserved)
+			}
+		})
+	}
+}
+
 func TestRunStep(t *testing.T) {
 	const step = "install runner"
 	zero, nonzero := int64(0), int64(12)

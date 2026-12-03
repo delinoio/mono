@@ -1593,7 +1593,7 @@ func TestWithdrawDuringInstallLogsTheObservedTarget(t *testing.T) {
 	r := newRelease(t, nil)
 	u, _, _ := newUpdater(t, r, "1.0.0", &atomic.Bool{})
 	var logs strings.Builder
-	u.opts.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	u.opts.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
 	if err := update(u, "1.1.0", false); err != nil {
 		t.Fatal(err)
 	}
@@ -1608,8 +1608,27 @@ func TestWithdrawDuringInstallLogsTheObservedTarget(t *testing.T) {
 	if installed, err := inst.awaitResult(t); !installed || err != nil {
 		t.Fatalf("TryInstall: installed=%t, err=%v", installed, err)
 	}
-	if !strings.Contains(logs.String(), "agent update withdrawal too late") || !strings.Contains(logs.String(), "target_version=1.1.0") {
-		t.Fatalf("late withdrawal log does not carry the target:\n%s", logs.String())
+	// Decode the records so that the target must be on the withdrawal record
+	// itself: the earlier "agent update installing" record also carries
+	// target_version=1.1.0 and must not satisfy the assertion.
+	var withdrawals []map[string]any
+	for line := range strings.SplitSeq(strings.TrimSpace(logs.String()), "\n") {
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatalf("decode log record %q: %v", line, err)
+		}
+		if record["msg"] == "agent update withdrawal too late" {
+			withdrawals = append(withdrawals, record)
+		}
+	}
+	if len(withdrawals) != 1 {
+		t.Fatalf("late withdrawal records = %d, want 1:\n%s", len(withdrawals), logs.String())
+	}
+	if got := withdrawals[0]["target_version"]; got != "1.1.0" {
+		t.Fatalf("late withdrawal target_version = %v, want 1.1.0", got)
+	}
+	if got := withdrawals[0]["reason"]; got != "installing" {
+		t.Fatalf("late withdrawal reason = %v, want installing", got)
 	}
 }
 
