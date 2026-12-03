@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"testing"
 	"time"
 
@@ -218,11 +217,11 @@ func TestCreateRPCCommitsBeforeOrganizationDeletion(t *testing.T) {
 			sql, args := rpc.childLock(f)
 			holder := holdFixtureLock(t, env.DB.Pool, sql, args...)
 
-			rpcDone := startFixtureLockWorker(t, rpc.name, func(ctx context.Context) error {
+			rpcDone, cancelRPC := startCancelableFixtureLockWorker(t, rpc.name, func(ctx context.Context) error {
 				return rpc.call(ctx, f)
 			})
 			createPID := waitForBlockedFixtureQuery(t, env, rpc.childWaitQuery, holder.Conn().PgConn().PID())
-			deleteDone := startFixtureLockWorker(t, "DeleteOrganization", func(ctx context.Context) error {
+			deleteDone, cancelDelete := startCancelableFixtureLockWorker(t, "DeleteOrganization", func(ctx context.Context) error {
 				_, err := f.org.OwnerClient.Organization.DeleteOrganization(ctx,
 					connect.NewRequest(&ownsandv1.DeleteOrganizationRequest{OrganizationId: f.org.ID}))
 				return err
@@ -231,8 +230,8 @@ func TestCreateRPCCommitsBeforeOrganizationDeletion(t *testing.T) {
 			waitForBlockedFixtureQuery(t, env, organizationUpdateLock, createPID)
 			finishFixtureLock(t, "roll back", holder.Rollback)
 
-			rpcErr := <-rpcDone
-			deleteErr := <-deleteDone
+			rpcErr := awaitFixtureLockWorker(t, rpcDone, cancelRPC, rpc.name+" after the lock release")
+			deleteErr := awaitFixtureLockWorker(t, deleteDone, cancelDelete, "DeleteOrganization after the lock release")
 			requireNoDeadlock(t, rpc.name, rpcErr)
 			requireNoDeadlock(t, "deletion", deleteErr)
 			if deleteErr != nil {
@@ -279,8 +278,9 @@ func TestCreateRPCAfterOrganizationDeletionCommits(t *testing.T) {
 			// Delete the organization in a transaction that the test
 			// commits later: the real handler cannot be paused midway.
 			holder := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE", f.org.ID)
-			rpcDone := make(chan error, 1)
-			go func() { rpcDone <- rpc.call(ctx, f) }()
+			rpcDone, cancelRPC := startCancelableFixtureLockWorker(t, rpc.name, func(ctx context.Context) error {
+				return rpc.call(ctx, f)
+			})
 			waitForLockWaiter(t, env, "FROM organizations WHERE organization_id", "FOR KEY SHARE")
 
 			// Lock the child rows like the deletion, which would deadlock
@@ -308,7 +308,7 @@ func TestCreateRPCAfterOrganizationDeletionCommits(t *testing.T) {
 			if err := holder.Commit(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if err := <-rpcDone; testenv.Code(err) != connect.CodeNotFound {
+			if err := awaitFixtureLockWorker(t, rpcDone, cancelRPC, rpc.name+" after the deletion commit"); testenv.Code(err) != connect.CodeNotFound {
 				t.Fatalf("%s after the deletion: %v", rpc.name, err)
 			}
 		})
@@ -333,8 +333,9 @@ func TestCreateRPCWhenOrganizationDeletionCommitsBeforeBillingCheck(t *testing.T
 			// reads organization_billing, and it runs after the membership
 			// read of the authorization.
 			holder := holdFixtureLock(t, env.DB.Pool, "LOCK TABLE organization_billing IN ACCESS EXCLUSIVE MODE")
-			rpcDone := make(chan error, 1)
-			go func() { rpcDone <- rpc.call(ctx, f) }()
+			rpcDone, cancelRPC := startCancelableFixtureLockWorker(t, rpc.name, func(ctx context.Context) error {
+				return rpc.call(ctx, f)
+			})
 			waitForLockWaiter(t, env, "FROM organization_billing", "WHERE organization_id")
 
 			if _, err := holder.Exec(ctx, "DELETE FROM organizations WHERE organization_id = $1", f.org.ID); err != nil {
@@ -343,7 +344,7 @@ func TestCreateRPCWhenOrganizationDeletionCommitsBeforeBillingCheck(t *testing.T
 			if err := holder.Commit(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if err := <-rpcDone; testenv.Code(err) != connect.CodeNotFound {
+			if err := awaitFixtureLockWorker(t, rpcDone, cancelRPC, rpc.name+" after the deletion commit"); testenv.Code(err) != connect.CodeNotFound {
 				t.Fatalf("%s after the deletion committed before its billing check: %v, want not_found", rpc.name, err)
 			}
 		})
@@ -363,26 +364,23 @@ func TestConcurrentCreateRPCAndOrganizationDeletion(t *testing.T) {
 			for i := 0; i < 8; i++ {
 				f := newCreateOrgLockFixture(t, env)
 				auditsBefore := countCreateAudits(t, env, rpc, f.org.ID)
-				var rpcErr, deleteErr error
 				start := make(chan struct{})
-				var wg sync.WaitGroup
-				wg.Add(2)
-				go func() {
-					defer wg.Done()
+				rpcDone, cancelRPC := startCancelableFixtureLockWorker(t, rpc.name, func(ctx context.Context) error {
 					<-start
-					rpcErr = rpc.call(ctx, f)
-				}()
-				go func() {
-					defer wg.Done()
+					return rpc.call(ctx, f)
+				})
+				deleteDone, cancelDelete := startCancelableFixtureLockWorker(t, "DeleteOrganization", func(ctx context.Context) error {
 					<-start
 					// The growing delay moves the deletion across the
 					// RPC's transaction, so both orders and the overlap occur.
 					time.Sleep(time.Duration(i%8) * 300 * time.Microsecond)
-					_, deleteErr = f.org.OwnerClient.Organization.DeleteOrganization(ctx,
+					_, err := f.org.OwnerClient.Organization.DeleteOrganization(ctx,
 						connect.NewRequest(&ownsandv1.DeleteOrganizationRequest{OrganizationId: f.org.ID}))
-				}()
+					return err
+				})
 				close(start)
-				wg.Wait()
+				rpcErr := awaitFixtureLockWorker(t, rpcDone, cancelRPC, fmt.Sprintf("iteration %d: %s", i, rpc.name))
+				deleteErr := awaitFixtureLockWorker(t, deleteDone, cancelDelete, fmt.Sprintf("iteration %d: DeleteOrganization", i))
 
 				requireNoDeadlock(t, rpc.name, rpcErr)
 				requireNoDeadlock(t, "deletion", deleteErr)
