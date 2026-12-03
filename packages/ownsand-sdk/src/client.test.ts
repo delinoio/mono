@@ -1091,6 +1091,60 @@ describe("createSandbox", () => {
   });
 
   test.each([
+    [
+      "an unspecified base image",
+      { baseImage: BaseImage.UNSPECIFIED },
+      "source.base_image",
+      "source.base_image must not be unspecified",
+    ],
+    [
+      "an unknown base image",
+      { baseImage: 9999 },
+      "source.base_image",
+      "source.base_image is unknown",
+    ],
+    [
+      "an empty snapshot ID",
+      { snapshotId: "" },
+      "source.snapshot_id",
+      "source.snapshot_id is required",
+    ],
+    [
+      "a snapshot ID that is not a UUID v7",
+      { snapshotId: "not-a-uuid" },
+      "source.snapshot_id",
+      "source.snapshot_id must be a canonical UUID v7",
+    ],
+    [
+      "a snapshot ID of another UUID version",
+      { snapshotId: "0192f4b6-7c3a-4def-8abc-0123456789ac" },
+      "source.snapshot_id",
+      "source.snapshot_id must be a canonical UUID v7",
+    ],
+    [
+      "an empty template ID",
+      { templateId: "" },
+      "source.template_id",
+      "source.template_id is required",
+    ],
+    [
+      "a template ID that is not a UUID v7",
+      { templateId: "not-a-uuid" },
+      "source.template_id",
+      "source.template_id must be a canonical UUID v7",
+    ],
+  ])("rejects %s before the request", async (_name, source, field, message) => {
+    const h = setup();
+    const failure = h.client.createSandbox({
+      ...validCreate,
+      source,
+    } as never);
+    await expect(failure).rejects.toBeInstanceOf(OwnSandValidationError);
+    await expect(failure).rejects.toMatchObject({ field, message });
+    expect(h.api.calls).toHaveLength(0);
+  });
+
+  test.each([
     [{ baseImage }, { case: "baseImage", value: baseImage }],
     [{ snapshotId }, { case: "snapshotId", value: snapshotId }],
     [{ templateId }, { case: "templateId", value: templateId }],

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -73,21 +74,171 @@ func TestObserverKeepsObservingWhenOnlyTheCloseFlagIsSet(t *testing.T) {
 	}
 }
 
+// headReadTimeout bounds how long a gated handler waits for the request bytes
+// that the connection has to read. It only expires when a test is already
+// failing or when a control withholds the bytes on purpose.
+const headReadTimeout = 5 * time.Second
+
+// readCounter counts the bytes that net/http reads from the accepted sockets.
+// It sits below ObserveListener, so it sees what the kernel handed to the
+// server and not what the observer or the HTTP parser consumed. A client write
+// does not prove that the server read those bytes: the close of the first
+// response can race the read of the second head.
+type readCounter struct {
+	mu      sync.Mutex
+	n       int
+	changed chan struct{}
+}
+
+func newReadCounter() *readCounter {
+	return &readCounter{changed: make(chan struct{})}
+}
+
+func (c *readCounter) add(n int) {
+	c.mu.Lock()
+	c.n += n
+	close(c.changed)
+	c.changed = make(chan struct{})
+	c.mu.Unlock()
+}
+
+// await blocks until the connections have read at least want bytes and reports
+// whether they did before timeout.
+func (c *readCounter) await(want int, timeout time.Duration) bool {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for {
+		c.mu.Lock()
+		reached, changed := c.n >= want, c.changed
+		c.mu.Unlock()
+		if reached {
+			return true
+		}
+		select {
+		case <-changed:
+		case <-timer.C:
+			return false
+		}
+	}
+}
+
+// wrap counts the reads of every connection that listener accepts.
+func (c *readCounter) wrap(listener net.Listener) net.Listener {
+	return countingListener{Listener: listener, counter: c}
+}
+
+type countingListener struct {
+	net.Listener
+	counter *readCounter
+}
+
+func (l countingListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return countingConn{Conn: conn, counter: l.counter}, nil
+}
+
+type countingConn struct {
+	net.Conn
+	counter *readCounter
+}
+
+func (c countingConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		c.counter.add(n)
+	}
+	return n, err
+}
+
+// headGate holds the response of the first request until the connection has
+// read every byte of the pipelined requests, so that the server cannot close
+// the connection before it has seen the second head.
+type headGate struct {
+	counter *readCounter
+	want    int
+	timeout time.Duration
+	// missed is set when the bytes did not arrive before the timeout. The
+	// handler goroutine cannot fail the test, so the test checks it after the
+	// response.
+	mu     sync.Mutex
+	missed bool
+}
+
+func newHeadGate(want int, timeout time.Duration) *headGate {
+	return &headGate{counter: newReadCounter(), want: want, timeout: timeout}
+}
+
+// hold blocks the calling handler until the connection read the whole request.
+func (g *headGate) hold() {
+	if !g.counter.await(g.want, g.timeout) {
+		g.mu.Lock()
+		g.missed = true
+		g.mu.Unlock()
+	}
+}
+
+func (g *headGate) wasMissed() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.missed
+}
+
+// requireReleasedAfterRead fails the test when the gate released a handler
+// before the connection read both heads.
+func (g *headGate) requireReleasedAfterRead(t *testing.T) {
+	t.Helper()
+	if g.wasMissed() {
+		t.Fatalf("the first response was released before the connection read all %d request bytes", g.want)
+	}
+}
+
+// TestHeadGateReportsAWithheldSecondHead is the negative control of the
+// closing tests below: when the client withholds the second head, the gate
+// must report that the connection never read it instead of passing silently.
+func TestHeadGateReportsAWithheldSecondHead(t *testing.T) {
+	const (
+		first  = "GET /a HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n"
+		second = "GET /b HTTP/1.1\r\nHost: t\r\nExpect: a-pony\r\n\r\n"
+	)
+	// The wait is short because the missing bytes never arrive.
+	gate := newHeadGate(len(first)+len(second), 100*time.Millisecond)
+	addr, _ := serveObservedOn(t, func(w http.ResponseWriter, r *http.Request) {
+		gate.hold()
+		w.WriteHeader(http.StatusOK)
+	}, nil, gate.counter.wrap)
+	conn := dialObserved(t, addr)
+	if _, err := io.WriteString(conn, first); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	_ = readUntilServerClose(t, conn)
+	if !gate.wasMissed() {
+		t.Fatal("the gate released the first response without the second head")
+	}
+}
+
 // TestObserverLogsNoRejectionBehindARealClose pipelines a request with an
 // unsupported Expect header behind a request that really closes the
 // connection. net/http reads nothing after the close, so the second request
-// is never answered and must produce no record of its own.
+// is never answered and must produce no record of its own. The first handler
+// waits until the connection has read both heads, so the close cannot win a
+// race against the read of the second head.
 func TestObserverLogsNoRejectionBehindARealClose(t *testing.T) {
-	addr, logs := serveObserved(t, func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})
-	conn := dialObserved(t, addr)
 	const request = "GET /a HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n" +
 		"GET /b HTTP/1.1\r\nHost: t\r\nExpect: a-pony\r\n\r\n"
+	gate := newHeadGate(len(request), headReadTimeout)
+	addr, logs := serveObservedOn(t, func(w http.ResponseWriter, r *http.Request) {
+		gate.hold()
+		w.WriteHeader(http.StatusOK)
+	}, nil, gate.counter.wrap)
+	conn := dialObserved(t, addr)
 	if _, err := io.WriteString(conn, request); err != nil {
 		t.Fatalf("write: %v", err)
 	}
 	response := string(readUntilServerClose(t, conn))
+	gate.requireReleasedAfterRead(t)
 	if !strings.Contains(response, "HTTP/1.1 200 ") || strings.Contains(response, " 417 ") {
 		t.Fatalf("response = %q, want only a 200", response)
 	}

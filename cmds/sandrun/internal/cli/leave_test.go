@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/cmds/internal/credstore"
+	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 )
 
@@ -20,7 +21,12 @@ import (
 // rejects a used one, like Logto with refresh token rotation.
 func TestMemberLeaveRefreshesOnce(t *testing.T) {
 	f := newFixture(t)
-	jwt := "e30." + base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"`+f.srv.UserID+`"}`)) + ".sig"
+	// The seeded owner cannot leave, so the caller is a plain member.
+	const memberID = "member-2"
+	if !f.srv.AddMember(f.org, memberID, sandrunv1.Role_ROLE_MEMBER) {
+		t.Fatal("AddMember: unknown organization")
+	}
+	jwt := "e30." + base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"`+memberID+`"}`)) + ".sig"
 	f.srv.AccessToken = jwt
 	var mu sync.Mutex
 	valid, refreshes := "refresh-1", 0

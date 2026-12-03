@@ -98,6 +98,10 @@ func (t *Transfer) Export(ctx context.Context, snapshotID, contentDir string, pa
 	if partSize <= 0 {
 		return nil, 0, errors.New("snapxfer: part size must be positive")
 	}
+	// An ended context returns its own error before any temporary I/O.
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
 	tmp, err := os.CreateTemp(t.TempDir, ".export-"+snapshotID+"-*.tar")
 	if err != nil {
 		return nil, 0, err
@@ -210,6 +214,10 @@ func (t *Transfer) Import(ctx context.Context, snapshotID string, parts []*ownsa
 		if p.GetPartNumber() != int32(i+1) || p.GetSizeBytes() < 0 || len(p.GetSha256()) != sha256.Size {
 			return errors.New("snapxfer: import parts must be numbered from 1 with a size and a SHA-256")
 		}
+	}
+	// An ended context returns its own error before any temporary I/O.
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	tmp, err := os.CreateTemp(t.TempDir, ".import-"+snapshotID+"-*.tar")
 	if err != nil {

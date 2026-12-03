@@ -1245,7 +1245,19 @@ export function createMockTransport(
     kind: VendorCredentialKind,
     value: Uint8Array,
   ) => {
-    if (!VENDOR_CREDENTIAL_KINDS[vendor].includes(kind)) {
+    // An unspecified or unknown vendor has no entry; reject it as an invalid
+    // argument instead of dereferencing `undefined` (which Connect reports as
+    // Internal).
+    const acceptedKinds = Object.hasOwn(VENDOR_CREDENTIAL_KINDS, vendor)
+      ? VENDOR_CREDENTIAL_KINDS[vendor]
+      : undefined;
+    if (acceptedKinds === undefined) {
+      throw new ConnectError(
+        "vendor is unspecified or unknown",
+        Code.InvalidArgument,
+      );
+    }
+    if (!acceptedKinds.includes(kind)) {
       throw new ConnectError(
         "credential kind is not accepted for the vendor",
         Code.InvalidArgument,
@@ -2009,6 +2021,17 @@ export function createMockTransport(
       async setVendorCredential(req) {
         await respond();
         const org = orgFor(req.organizationId);
+        // Only USER and ORGANIZATION name a stored credential scope; any other
+        // value would save a row that no list filter returns.
+        if (
+          req.scope !== CredentialScope.USER &&
+          req.scope !== CredentialScope.ORGANIZATION
+        ) {
+          throw new ConnectError(
+            "scope is unspecified or unknown",
+            Code.InvalidArgument,
+          );
+        }
         if (req.scope === CredentialScope.ORGANIZATION) requireManager(org);
         if (req.value.byteLength === 0) {
           throw new ConnectError("value is empty", Code.InvalidArgument);
@@ -2486,11 +2509,13 @@ export function createMockTransport(
               Code.FailedPrecondition,
             );
           }
+          // Before startup attaches the agent, validate against the catalog
+          // that the hello event will publish.
+          const modeCatalog =
+            record.session.agent ?? mockAgentOptions(record.session.vendor);
           if (
             req.mode.case === "modeId" &&
-            !(record.session.agent?.availableModes ?? []).some(
-              (m) => m.modeId === req.mode.value,
-            )
+            !modeCatalog.availableModes.some((m) => m.modeId === req.mode.value)
           ) {
             throw new ConnectError("unknown mode", Code.InvalidArgument);
           }
@@ -2542,7 +2567,11 @@ export function createMockTransport(
               Code.FailedPrecondition,
             );
           }
-          const current = record.session.agent?.configOptions ?? [];
+          // Before startup attaches the agent, validate against the catalog
+          // that the hello event will publish.
+          const current = (
+            record.session.agent ?? mockAgentOptions(record.session.vendor)
+          ).configOptions;
           const option = current.find(
             (o) => o.configOptionId === req.configOptionId,
           );
