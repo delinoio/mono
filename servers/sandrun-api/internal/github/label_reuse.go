@@ -140,10 +140,17 @@ func (l *Layer) retireForLabelClaim(ctx context.Context, p *profile.Profile, run
 		// A terminated runner can have an unsettled registration after cleanup
 		// gives up or a JIT response is lost. The start lock makes a lookup by
 		// name safe: no start can publish a JIT configuration while we check.
-		if _, err := l.deleteStoredRegistration(ctx, current, runnerID, reg); errors.Is(err, githubapi.ErrRunnerRefused) {
+		deleted, err := l.deleteStoredRegistration(ctx, current, runnerID, reg)
+		if errors.Is(err, githubapi.ErrRunnerRefused) {
 			return nil
 		} else if err != nil {
 			return err
+		}
+		// An empty name lookup can miss a JIT attempt whose response was lost.
+		// Keep the reservation unless GitHub confirmed the deletion or the row
+		// proves that no JIT attempt exists.
+		if !deleted && !(reg.githubRunnerID == 0 && reg.jitNotAttempted) {
+			return nil
 		}
 		_, err = tx.Exec(ctx, "UPDATE github_runners SET registration_removed = true WHERE runner_id = $1", runnerID)
 		return err
