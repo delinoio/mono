@@ -5,6 +5,7 @@ package ownsand
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -18,6 +19,73 @@ import (
 )
 
 const recoveryLookupFailure = "first relay failure before acceptance"
+
+// recoveryLookupOutcome is the result of one Exec or AttachExec call.
+type recoveryLookupOutcome struct {
+	result *ExecResult
+	err    error
+}
+
+// awaitRecoveryLookupEntry waits until the lookup entered GetSandbox. When the
+// operation outcome is also ready, select picks between the two ready cases at
+// random, so a ready outcome is judged by the entry evidence: if the lookup
+// entry was already published, the outcome is returned for the later checks.
+// An outcome with no lookup entry is a genuine early end and is an error.
+func awaitRecoveryLookupEntry(entered <-chan struct{}, done <-chan recoveryLookupOutcome, timeout time.Duration) (*recoveryLookupOutcome, error) {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-entered:
+		return nil, nil
+	case got := <-done:
+		select {
+		case <-entered:
+			return &got, nil
+		default:
+		}
+		return nil, fmt.Errorf("operation ended before GetSandbox: %+v", got)
+	case <-timer.C:
+		return nil, errors.New("GetSandbox did not start")
+	}
+}
+
+func TestAwaitRecoveryLookupEntryKeepsObservedEntry(t *testing.T) {
+	t.Parallel()
+	// Stage both signals before the observer runs so both select cases are
+	// ready. Repeat to cover the pseudo-random case choice.
+	for range 200 {
+		entered, done := make(chan struct{}, 1), make(chan recoveryLookupOutcome, 1)
+		want := recoveryLookupOutcome{err: errors.New("operation outcome")}
+		entered <- struct{}{}
+		done <- want
+		early, err := awaitRecoveryLookupEntry(entered, done, time.Second)
+		if err != nil {
+			t.Fatalf("observed lookup entry was rejected: %v", err)
+		}
+		// Whichever case select took, the outcome is retained or still queued.
+		if early == nil {
+			select {
+			case got := <-done:
+				early = &got
+			default:
+				t.Fatal("operation outcome was lost")
+			}
+		}
+		if early.err != want.err {
+			t.Fatalf("outcome = %+v, want %+v", early, want)
+		}
+	}
+}
+
+func TestAwaitRecoveryLookupEntryRejectsResultBeforeLookup(t *testing.T) {
+	t.Parallel()
+	entered, done := make(chan struct{}, 1), make(chan recoveryLookupOutcome, 1)
+	done <- recoveryLookupOutcome{err: errors.New("operation outcome")}
+	early, err := awaitRecoveryLookupEntry(entered, done, time.Second)
+	if err == nil || early != nil {
+		t.Fatalf("result before lookup = (%+v, %v), want an error", early, err)
+	}
+}
 
 func scriptRecoveryLookup(cp *fakeCP, attach, authFailure bool) {
 	cp.authScript = func(n int, _ *ownsandv1.AuthorizeRelayRequest) authAction {
@@ -89,32 +157,29 @@ func TestExecRecoveryLookupCancellation(t *testing.T) {
 				ctx = deadlineCtx
 			}
 			id := mustID(t)
-			type outcome struct {
-				result *ExecResult
-				err    error
-			}
-			done := make(chan outcome, 1)
+			done := make(chan recoveryLookupOutcome, 1)
 			go func() {
 				if tc.attach {
 					result, err := s.AttachExec(ctx, id, AttachParams{})
-					done <- outcome{result, err}
+					done <- recoveryLookupOutcome{result, err}
 					return
 				}
 				result, err := s.Exec(ctx, ExecParams{Command: []string{"run"}})
-				done <- outcome{result, err}
+				done <- recoveryLookupOutcome{result, err}
 			}()
-			select {
-			case <-entered:
-			case got := <-done:
-				t.Fatalf("operation ended before GetSandbox: %+v", got)
-			case <-time.After(3 * time.Second):
-				t.Fatal("GetSandbox did not start")
+			early, err := awaitRecoveryLookupEntry(entered, done, 3*time.Second)
+			if err != nil {
+				t.Fatal(err)
 			}
 			if tc.callerError == context.Canceled {
 				cancel()
 			}
 			limit := time.NewTimer(window + time.Second)
 			defer limit.Stop()
+			if early != nil {
+				// The operation already ended after the lookup entered.
+				done <- *early
+			}
 			select {
 			case got := <-done:
 				if got.result != nil {
