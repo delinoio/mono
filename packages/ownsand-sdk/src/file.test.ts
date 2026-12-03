@@ -153,6 +153,42 @@ describe("file read", () => {
     );
   });
 
+  test("readFileBytes reads from an inline offset to the end of the file", async () => {
+    const h = setup();
+    h.api.stream(RelayService, "ReadFile", function* () {
+      yield file.accepted();
+      yield file.chunk(2, "cde");
+      yield file.end(5);
+    });
+    const bytes = await h.clock.run(
+      h.client.sandbox(SANDBOX).readFileBytes("/data", { offset: 2n }),
+    );
+    expect(text(bytes)).toBe("cde");
+    expect((h.api.callsOf("ReadFile")[0]!.request as any).offset).toBe(2n);
+  });
+
+  test("readFileBytes without an offset requests the whole file from offset 0", async () => {
+    const h = setup();
+    h.api.stream(RelayService, "ReadFile", function* () {
+      yield file.accepted();
+      yield file.chunk(0, "abcde");
+      yield file.end(5);
+    });
+    const bytes = await h.clock.run(
+      h.client.sandbox(SANDBOX).readFileBytes("/data"),
+    );
+    expect(text(bytes)).toBe("abcde");
+    expect((h.api.callsOf("ReadFile")[0]!.request as any).offset).toBe(0n);
+  });
+
+  test("readFileBytes rejects a negative offset before any request", async () => {
+    const h = setup();
+    await expect(
+      h.client.sandbox(SANDBOX).readFileBytes("/data", { offset: -1n }),
+    ).rejects.toBeInstanceOf(OwnSandValidationError);
+    expect(h.api.calls).toHaveLength(0);
+  });
+
   test("rejects with DataLoss and does not retry when the end event reports a different size", async () => {
     const h = setup();
     h.api.stream(RelayService, "ReadFile", function* () {
