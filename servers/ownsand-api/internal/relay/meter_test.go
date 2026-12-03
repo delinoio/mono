@@ -102,11 +102,17 @@ func TestSendMeteredReportsWireBytes(t *testing.T) {
 		if err := s.SendMetered(context.Background(), f, sink.report); err != nil {
 			t.Fatal(err)
 		}
+		// A report only counts when the writer wrote the metered frame: a
+		// report with the right byte count but no write of f must fail.
+		waitWrote(t, wrote, f, time.Second)
 		want := 7 + int64(proto.Size(f))
 		if !withMeter {
 			want = int64(proto.Size(&ownsandv1.ConnectResponse{Frame: f})) + envelopePrefix
 		}
 		reports := sink.waitReports(t, 1, time.Second)
+		if len(reports) != 1 {
+			t.Fatalf("transport meter %v: report has %d samples, want exactly 1", withMeter, len(reports))
+		}
 		if reports[0].Bytes != want {
 			t.Fatalf("transport meter %v: metered %d bytes, want %d", withMeter, reports[0].Bytes, want)
 		}
