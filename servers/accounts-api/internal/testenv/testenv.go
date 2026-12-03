@@ -342,9 +342,18 @@ func (e *Env) User(userID, primaryEmail, name string) accountsv1connect.BillingA
 // newest invitation fails the test.
 func (e *Env) InvitationToken(addr string) string {
 	e.t.Helper()
+	return e.InvitationTokenT(e.t, addr)
+}
+
+// InvitationTokenT behaves like InvitationToken but reports a failure on t. A
+// subtest passes its own t so a missing or malformed invitation fails that
+// subtest and its sibling subtests still run, instead of ending the parent
+// test through the Env's testing.TB.
+func (e *Env) InvitationTokenT(t testing.TB, addr string) string {
+	t.Helper()
 	token, err := newestInvitationToken(e.Email.Messages(), addr)
 	if err != nil {
-		e.t.Fatal(err)
+		t.Fatal(err)
 	}
 	return token
 }
