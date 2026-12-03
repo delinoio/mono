@@ -146,7 +146,7 @@ func (a *app) sandboxCreate(ctx context.Context, name string, args []string) err
 	}
 	info := sb.Info()
 	if *wait {
-		fmt.Fprintf(a.env.Stderr, "Created sandbox %s; waiting until it is ready...\n", sb.ID())
+		fmt.Fprintf(a.env.Stderr, "Created sandbox %s; waiting until it is ready...\n", safeText(sb.ID()))
 		if info, err = sb.WaitStable(ctx); err != nil {
 			return err
 		}
@@ -392,6 +392,14 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 		if validate.IsValidationError(err) {
 			return usageErr("%v", err)
 		}
+		var lw *localWriteError
+		if errors.As(err, &lw) {
+			// A local write failure uses the ordinary CLI error status. Check
+			// it before the interruption: a caller cancellation that races
+			// with the failed write must not hide the write error, and the
+			// output writer is known to be failing, so do not flush to it.
+			return lw.err
+		}
 		if ctx.Err() != nil {
 			if jsonMode {
 				// Write the held-back bytes of an incomplete character as
@@ -402,11 +410,6 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 				}
 			}
 			return &exitError{code: ExitInterrupted, msg: "interrupted; the command keeps running in the sandbox"}
-		}
-		var lw *localWriteError
-		if errors.As(err, &lw) {
-			// A local write failure uses the ordinary CLI error status.
-			return lw.err
 		}
 		var dp *ownsand.DataPathError
 		if !errors.As(err, &dp) {

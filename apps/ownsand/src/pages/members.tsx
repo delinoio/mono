@@ -64,7 +64,7 @@ function displayName(m: Member): string {
 export function MembersPage() {
   const { organizationId, role } = useOrg();
   const { userId } = useAuth();
-  const { signInError, reportActionError } = useActionSignInNotice();
+  const { signInError, startAction } = useActionSignInNotice();
   const i18n = useI18n();
   const { t, lang } = i18n;
   const { navigate } = useRouter();
@@ -230,15 +230,17 @@ export function MembersPage() {
                               })
                             )
                               return;
+                            const action = startAction();
                             try {
                               await updateRole.mutateAsync({
                                 organizationId,
                                 userId: m.userId,
                                 role: Number(v) as Role,
                               });
+                              action.reportSuccess();
                               toast.success(t("members.roleChanged"));
                             } catch (error) {
-                              reportActionError(error);
+                              action.reportActionError(error);
                             }
                           }}
                         >

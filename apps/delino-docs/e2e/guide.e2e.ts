@@ -3,6 +3,7 @@ import { rejects, throws } from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { describe, test, type WebFixtures } from "@e2e-dev/web";
 import { expect } from "e2e";
+import { pressSearchShortcut } from "./search-shortcut.ts";
 
 // An sRGB color with 0..255 channels and a 0..1 alpha.
 type Rgba = { r: number; g: number; b: number; a: number };
@@ -487,6 +488,81 @@ describe("languages", () => {
     await expect(
       browser.locator(".rp-home-hero__action.rp-button--alt"),
     ).toHaveAttribute("href", "https://delino.io/ko/");
+  });
+
+  // The raw query contains an encoded `?`, `#` and `%` and a URL value with
+  // `//`. A literal `%` is left out because the Rspress router throws on it
+  // when it navigates, outside the language menu. Switching language rewrites
+  // only the pathname, so the query must reach the destination byte for byte.
+  const rawQuery = "?q=a%3Fb%23c&next=https%3A%2F%2Fx.test%2F%2Fa&p=100%25";
+
+  for (const { width, label } of [
+    { width: 375, label: "small" },
+    { width: 1024, label: "medium" },
+    { width: 1440, label: "desktop" },
+  ]) {
+    test(`keeps the raw query when switching language in the ${label} layout`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const errors: string[] = [];
+      await browser.setViewport({ width, height: 900 });
+      await app.open(`/ko/guide/introduction${rawQuery}`);
+      await browser.evaluate(() => {
+        window.addEventListener("error", (event) => {
+          (window as unknown as { __langErrors: string[] }).__langErrors ??= [];
+          (window as unknown as { __langErrors: string[] }).__langErrors.push(
+            event.message,
+          );
+        });
+        return null;
+      });
+
+      const languages = screen.getByRole("button", "한국어 · 언어", {
+        exact: true,
+      });
+      const english = screen.getByRole("link", "English", { exact: true });
+      if (width < 1281) {
+        await screen.getByRole("button", "탐색 메뉴", { exact: true }).click();
+      }
+      await languages.click();
+      await expect(english).toBeVisible();
+      await expect(english).toHaveAttribute(
+        "href",
+        `/guide/introduction${rawQuery}`,
+      );
+      await english.click();
+
+      await expect(browser.locator("html")).toHaveAttribute("lang", "en");
+      expect(
+        await browser.evaluate(
+          () => window.location.pathname + window.location.search,
+        ),
+      ).toBe(`/guide/introduction${rawQuery}`);
+      errors.push(
+        ...(await browser.evaluate(
+          () =>
+            (window as unknown as { __langErrors?: string[] }).__langErrors ??
+            [],
+        )),
+      );
+      expect(errors).toEqual([]);
+    });
+  }
+
+  test("drops the query and falls back to the target locale home on a missing page", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1440, height: 900 });
+    await app.open(`/ko/this-route-does-not-exist${rawQuery}`);
+
+    await screen.getByRole("button", "한국어 · 언어", { exact: true }).click();
+    await expect(
+      screen.getByRole("link", "English", { exact: true }),
+    ).toHaveAttribute("href", "/");
   });
 });
 
@@ -1111,7 +1187,7 @@ describe("mobile search", () => {
         if (activation === "pointer") {
           await trigger.click();
         } else if (activation === "shortcut") {
-          await browser.keyboard.press("ControlOrMeta+k");
+          await pressSearchShortcut(browser);
         } else {
           for (let step = 0; step < 8; step++) {
             await browser.keyboard.press("Tab");
@@ -1805,39 +1881,55 @@ describe("brand colors", () => {
     fixtures: WebFixtures,
     screenshotLabel: string,
   ) => {
-    const { stops, wordmarkBackgroundLowest } = await fixtures.browser.evaluate(
-      (selector) => {
+    const { stops, renderedStops, opacity, wordmarkBackgroundLowest } =
+      await fixtures.browser.evaluate((selector) => {
         const element = document.querySelector(selector);
         if (!element) {
           throw new Error("The hero wordmark is missing");
         }
         const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
         const stops = kit.stops(getComputedStyle(element).backgroundImage);
+        // The rendered alpha of a gradient stop also depends on the element's
+        // own opacity and on the opacity of every ancestor, because each of
+        // them composites the whole subtree.
+        let opacity = 1;
+        for (
+          let node: Element | null = element;
+          node;
+          node = node.parentElement
+        ) {
+          opacity *= Number(getComputedStyle(node).opacity);
+        }
+        const renderedStops = stops.map((stop) => ({
+          ...stop,
+          a: stop.a * opacity,
+        }));
         const background = kit.resolve("--rp-c-bg");
         if (background.a !== 1) {
           throw new Error("The hero wordmark needs an opaque --rp-c-bg");
         }
         return {
           stops,
+          renderedStops,
+          opacity,
           wordmarkBackgroundLowest: Math.min(
-            ...stops.map((stop) =>
+            ...renderedStops.map((stop) =>
               kit.ratio(kit.over(stop, background), background),
             ),
           ),
         };
-      },
-      wordmarkSelector,
-    );
+      }, wordmarkSelector);
 
     return {
       stops,
+      opacity,
       wordmarkBackgroundLowest,
       wordmarkGlowLowest: await readHeroBackdrop(
         fixtures,
         screenshotLabel,
         wordmarkSelector,
         { visibility: "hidden" },
-        stops,
+        renderedStops,
       ),
     };
   };
@@ -2214,6 +2306,48 @@ describe("brand colors", () => {
         );
       }
       await expect(browser.locator(wordmarkSelector)).toBeVisible();
+    });
+
+    test(`detects a near-transparent hero wordmark with unchanged stops in ${mode} mode`, async ({
+      app,
+      browser,
+    }) => {
+      await app.open("/");
+      await expect(browser.locator(wordmarkSelector)).toBeVisible();
+      await browser.evaluate(installColorKit());
+      await browser.evaluate((dark) => {
+        document.documentElement.classList.toggle("rp-dark", dark);
+        return true;
+      }, mode === "dark");
+
+      const control = await readWordmarkContrast(
+        { app, browser },
+        `wordmark-${mode}-opacity-control`,
+      );
+      expect(control.opacity).toBe(1);
+      expect(control.wordmarkBackgroundLowest).toBeGreaterThanOrEqual(3);
+      expect(control.wordmarkGlowLowest).toBeGreaterThanOrEqual(3);
+
+      // Only the opacity changes: the gradient stops stay the stock stops, so
+      // the contrast check must account for the rendered opacity by itself.
+      await browser.evaluate((selector) => {
+        const wordmark = document.querySelector<HTMLElement>(selector);
+        if (!wordmark) {
+          throw new Error("The hero wordmark is missing");
+        }
+        wordmark.style.setProperty("opacity", "0.01", "important");
+        return true;
+      }, wordmarkSelector);
+
+      await app.screenshot(`wordmark-${mode}-low-opacity`);
+      const faded = await readWordmarkContrast(
+        { app, browser },
+        `wordmark-${mode}-low-opacity-backing`,
+      );
+      expect(faded.opacity).toBeCloseTo(0.01, 5);
+      expect(faded.stops).toEqual(control.stops);
+      expect(faded.wordmarkBackgroundLowest).toBeLessThan(3);
+      expect(faded.wordmarkGlowLowest).toBeLessThan(3);
     });
 
     test(`accounts for translucent hero gradient stops in ${mode} mode`, async ({
