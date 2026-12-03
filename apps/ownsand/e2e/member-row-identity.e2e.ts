@@ -635,3 +635,127 @@ describe("member row layout", () => {
     });
   }
 });
+
+const unnamedActionTest = test.extend<{
+  storage(key: string): Promise<unknown>;
+}>({
+  storage: async ({ browser }, use) => {
+    await use((key) =>
+      browser.evaluate(
+        (name) => JSON.parse(sessionStorage.getItem(name) ?? "null"),
+        key,
+      ),
+    );
+  },
+});
+
+describe("unnamed member alias actions", () => {
+  unnamedActionTest(
+    "changes the unnamed member's role through the stored ID",
+    async ({ app, screen, storage }) => {
+      await app.open("/member-row-identity.html?owner&collisions");
+      const members = screen.getByRole("list", "Members");
+      const selector = members.getByRole("combobox", "Role of user-unnamed", {
+        exact: true,
+      });
+      await expect(selector).toHaveText("Member");
+      await selector.tap();
+      await screen.getByRole("option", "Admin").tap();
+      await expect(selector).toHaveText("Admin");
+      expect(await storage("ownsand-e2e-role-updates")).toMatchObject([
+        { userId: "user-unnamed" },
+      ]);
+    },
+  );
+
+  unnamedActionTest(
+    "removes the unnamed member through the stored ID",
+    async ({ app, screen, storage }) => {
+      await app.open("/member-row-identity.html?owner&collisions");
+      const members = screen.getByRole("list", "Members");
+      await members
+        .getByRole("button", "Remove user-unnamed", { exact: true })
+        .tap();
+      await screen
+        .getByRole("alertdialog", "Remove user-unnamed?", { exact: true })
+        .getByRole("button", "Remove member")
+        .tap();
+      await expect(members.getByText("user-unnamed")).toHaveCount(0);
+      await expect(
+        members.getByText(FIRST_ALEX, { exact: true }),
+      ).toBeVisible();
+      expect(await storage("ownsand-e2e-leave-requests")).toEqual([
+        { organizationId: ACME, userId: "user-unnamed" },
+      ]);
+    },
+  );
+
+  unnamedActionTest(
+    "transfers ownership to the unnamed member and makes the former owner an admin",
+    async ({ app, screen, storage }) => {
+      await app.open("/member-row-identity.html?owner&collisions&transfer");
+      await screen.getByRole("combobox", "New owner").tap();
+      await screen.getByRole("option", "user-unnamed", { exact: true }).tap();
+      await screen.getByRole("button", "Transfer", { exact: true }).tap();
+      const dialog = screen.getByRole(
+        "alertdialog",
+        "Make user-unnamed the owner?",
+        { exact: true },
+      );
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole("button", "Transfer ownership").tap();
+      await expect(dialog).toHaveCount(0);
+      expect(await storage("ownsand-e2e-transfer-request")).toEqual({
+        organizationId: ACME,
+        userId: "user-unnamed",
+      });
+      await screen.getByRole("link", "Members").tap();
+      const members = screen.getByRole("list", "Members");
+      const former = members
+        .getByRole("listitem")
+        .filter({ hasText: "Mina Kim" });
+      await expect(former.getByText("Admin", { exact: true })).toBeVisible();
+      const unnamed = members
+        .getByRole("listitem")
+        .filter({ hasText: "user-unnamed" });
+      await expect(unnamed.getByText("Owner", { exact: true })).toBeVisible();
+    },
+  );
+
+  unnamedActionTest(
+    "still removes an Alex alias through the stored ID",
+    async ({ app, screen, storage }) => {
+      await app.open("/member-row-identity.html?owner&collisions");
+      const members = screen.getByRole("list", "Members");
+      await members.getByRole("button", removeAlex(FIRST_ALEX)).tap();
+      await screen
+        .getByRole("alertdialog", `${removeAlex(FIRST_ALEX)}?`)
+        .getByRole("button", "Remove member")
+        .tap();
+      await expect(members.getByText(FIRST_ALEX)).toHaveCount(0);
+      await expect(members.getByText("user-unnamed")).toBeVisible();
+      expect(await storage("ownsand-e2e-leave-requests")).toEqual([
+        { organizationId: ACME, userId: FIRST_ALEX },
+      ]);
+    },
+  );
+
+  unnamedActionTest(
+    "removes a named member without aliases in the plain fixture",
+    async ({ app, screen, storage }) => {
+      await app.open("/member-row-identity.html?owner");
+      const members = screen.getByRole("list", "Members");
+      await members
+        .getByRole("button", "Remove user-member-ada", { exact: true })
+        .tap();
+      await screen
+        .getByRole("alertdialog", "Remove user-member-ada?", { exact: true })
+        .getByRole("button", "Remove member")
+        .tap();
+      await expect(members.getByText("user-member-ada")).toHaveCount(0);
+      expect(await storage("ownsand-e2e-leave-requests")).toEqual([
+        { organizationId: ACME, userId: "user-member-ada" },
+      ]);
+    },
+  );
+});
