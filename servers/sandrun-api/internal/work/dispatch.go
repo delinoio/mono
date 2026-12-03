@@ -436,6 +436,11 @@ func (e *Engine) uncovered(queued []*Request, runners []*Runner) []*Request {
 		if a == nil || a.BindsAtDispatch() {
 			continue
 		}
+		// A request that a bound runner already covers must not also
+		// spend a waiting runner of the pool.
+		if covered[req.ID] {
+			continue
+		}
 		key := req.ProfileID + "\x00" + req.PoolKey
 		if pools[key] > 0 {
 			pools[key]--
