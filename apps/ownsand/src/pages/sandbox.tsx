@@ -87,7 +87,7 @@ function sourceText(
 /** Route `sandbox`: one sandbox with pause, resume, snapshot and delete. */
 export function SandboxPage({ sandboxId }: { sandboxId: string }) {
   const { organizationId } = useOrg();
-  const { signInError, reportActionError } = useActionSignInNotice();
+  const { signInError, startAction } = useActionSignInNotice();
   const i18n = useI18n();
   const { t, lang } = i18n;
   const queryClient = useQueryClient();
@@ -156,7 +156,14 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
   }, [polledState, queryClient]);
 
   if (query.isPending) return <Loading label={t("sandbox.loading")} />;
-  if (query.data === undefined || showsFullError(query))
+  const showError = query.data === undefined || showsFullError(query);
+  // Full error recovery never preserves an open dialog: clear it during render
+  // so a successful Retry does not reopen the Delete confirmation. A transient
+  // refresh error with cached data is not a full error and keeps it.
+  if (showError && confirmDelete) {
+    setConfirmDelete(false);
+  }
+  if (showError)
     return (
       <ErrorNotice error={query.error} onRetry={() => void query.refetch()} />
     );
@@ -167,10 +174,13 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
     run: () => Promise<T>,
     notify: (response: T) => void,
   ) => {
+    const action = startAction();
     try {
-      notify(await run());
+      const response = await run();
+      action.reportSuccess();
+      notify(response);
     } catch (error) {
-      reportActionError(error);
+      action.reportActionError(error);
     }
   };
   async function confirmDeleteSandbox() {

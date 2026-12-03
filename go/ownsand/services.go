@@ -382,8 +382,10 @@ func (s *BillingService) LinkAccount(ctx context.Context, req *ownsandv1.LinkBil
 	return unary(ctx, s.c, s.c.billing.LinkBillingAccount, req)
 }
 
-// UnlinkAccount removes the billing account link; the organization becomes
-// blocked at once. Organization owner only.
+// UnlinkAccount removes the billing account link. The organization then has
+// no link and is BLOCKED (ACCOUNT_REQUIRED) during the 3-day grace period,
+// or SUSPENDED when its non-payment start is 3 days old or more; an earlier
+// non-payment start is retained. Organization owner only.
 func (s *BillingService) UnlinkAccount(ctx context.Context, req *ownsandv1.UnlinkBillingAccountRequest) (*ownsandv1.UnlinkBillingAccountResponse, error) {
 	return unary(ctx, s.c, s.c.billing.UnlinkBillingAccount, req)
 }
