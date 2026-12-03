@@ -97,7 +97,26 @@ func requireAbandonedSessionRevoked(t *testing.T, env *testenv.Env, agent *teste
 	ackRevocation(agent, rev.GetRevocationId())
 	testenv.Eventually(t, "revocation acknowledged", func() bool { return env.App.Plane.PendingRevocations() == 0 })
 	ackRevocation(agent, rev.GetRevocationId())
+	// The server handles the messages of one channel in order, so the reply to
+	// a later heartbeat proves that it processed the repeated acknowledgement
+	// without dropping the channel.
+	syncAgentChannel(agent, repeatedAckCheckpointSequence)
+	select {
+	case <-agent.Closed():
+		t.Fatalf("agent channel closed while the server processed a repeated acknowledgement: %v", agent.CloseErr())
+	default:
+	}
+	if n := env.App.Plane.PendingRevocations(); n != 0 {
+		t.Fatalf("pending revocations after the repeated acknowledgement = %d, want 0", n)
+	}
+	if n := env.App.Plane.OpenSessionCount(); n != 0 {
+		t.Fatalf("tracked sessions after the repeated acknowledgement = %d, want 0", n)
+	}
 }
+
+// repeatedAckCheckpointSequence is the heartbeat sequence that
+// requireAbandonedSessionRevoked uses to wait for the repeated acknowledgement.
+const repeatedAckCheckpointSequence = 9001
 
 // A caller that cancels OpenSession after the offer reached the agent gets
 // the session revoked on the originating channel, although the request
