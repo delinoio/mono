@@ -186,6 +186,9 @@ func (r *Runtime) restoreMacOS(ctx context.Context, v *vm, spec vmruntime.Spec) 
 	if err != nil {
 		return err
 	}
+	if err := checkRestoreMachineID(id, images.MacOSMachineID); err != nil {
+		return err
+	}
 	if !r.reserveMachineID(v, id) {
 		return fmt.Errorf("vzrt: a running VM uses the machine identifier of snapshot %s", spec.Snapshot.SnapshotID)
 	}

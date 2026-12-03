@@ -109,3 +109,25 @@ func TestCanceledRestoreKeepsVMWhenStopIsUnconfirmed(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckRestoreMachineID(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		id      []byte
+		wantErr bool
+	}{
+		{name: "nil", id: nil, wantErr: true},
+		{name: "empty", id: []byte{}, wantErr: true},
+		{name: "valid", id: []byte("machine-id")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkRestoreMachineID(tc.id, "machine-id")
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("checkRestoreMachineID error = %v, want error: %v", err, tc.wantErr)
+			}
+			if err != nil && !strings.Contains(err.Error(), "machine-id") {
+				t.Fatalf("error %q does not name the file", err)
+			}
+		})
+	}
+}
