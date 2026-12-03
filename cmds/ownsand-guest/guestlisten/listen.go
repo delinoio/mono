@@ -61,6 +61,13 @@ var ErrAddressOccupied = errors.New("guestlisten: unix socket path is occupied b
 // earlier listener keeps accepting connections. The message omits the path.
 var ErrAddressInUse = errors.New("guestlisten: unix socket path is served by a live listener")
 
+// ErrAddressReserved reports a unix listener path whose final element ends in
+// the reserved sidecar suffix ".lock". The listener keeps the start lock of
+// every unix path in the sidecar "<path>.lock" and never deletes it, so such a
+// path could collide with the sidecar of another listener. The message omits
+// the path.
+var ErrAddressReserved = errors.New("guestlisten: unix socket path ends in the reserved .lock suffix")
+
 // ErrProbeFailed reports that the listener could not tell whether the socket
 // file at its unix path is stale. It leaves the file in place. The message
 // omits the path.
@@ -106,11 +113,33 @@ func Parse(spec string) (Spec, error) {
 		if err != nil || address.Addr().Zone() != "" || !address.Addr().Unmap().IsLoopback() {
 			return Spec{}, errors.New("guestlisten: TCP test listener requires a loopback IP address and a numeric port")
 		}
-	case SchemeUnix, SchemeHvsock:
+	case SchemeUnix:
+		if hasReservedUnixSuffix(rest) {
+			return Spec{}, ErrAddressReserved
+		}
+	case SchemeHvsock:
 	default:
 		return Spec{}, fmt.Errorf("guestlisten: unknown scheme %q", scheme)
 	}
 	return s, nil
+}
+
+// hasReservedUnixSuffix reports whether the final path element of a unix
+// listener address ends in the sidecar suffix. The comparison ignores ASCII
+// letter case, because the file systems of macOS and Windows hosts fold case
+// and would map "g.LOCK" to the sidecar of "g". A Linux abstract address
+// (leading "@") has no filesystem entry and no sidecar, so it is never
+// reserved.
+func hasReservedUnixSuffix(address string) bool {
+	if runtime.GOOS == "linux" && strings.HasPrefix(address, "@") {
+		return false
+	}
+	// Both separators count on every platform: the Windows build uses
+	// backslashes, and a backslash is an ordinary character elsewhere, so
+	// the check errs towards rejecting.
+	element := address[strings.LastIndexAny(address, `/\`)+1:]
+	return len(element) >= len(unixLockSuffix) &&
+		strings.EqualFold(element[len(element)-len(unixLockSuffix):], unixLockSuffix)
 }
 
 // Listen opens the listener that spec names.

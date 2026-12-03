@@ -50,6 +50,65 @@ func TestParse(t *testing.T) {
 	}
 }
 
+func TestParseRejectsReservedUnixSuffix(t *testing.T) {
+	for _, spec := range []string{
+		"unix:///run/g.sock.lock",
+		"unix:///run/g.lock",
+		"unix://g.lock",
+		"unix://.lock",
+		"unix:///run/g.sock.LOCK",
+		`unix://C:\run\g.lock`,
+	} {
+		if got, err := Parse(spec); got != (Spec{}) || !errors.Is(err, ErrAddressReserved) {
+			t.Errorf("Parse(%q) = %+v, %v, want ErrAddressReserved", spec, got, err)
+		}
+		if _, err := Listen(spec); !errors.Is(err, ErrAddressReserved) {
+			t.Errorf("Listen(%q) error = %v, want ErrAddressReserved", spec, err)
+		}
+	}
+	if err := ErrAddressReserved; strings.Contains(err.Error(), "/") {
+		t.Errorf("error %q contains a path", err)
+	}
+	for _, spec := range []string{"unix:///run/g.lock/sock", "unix:///run/g.locked", "unix:///run/lock", "unix:///run/g.sock"} {
+		if _, err := Parse(spec); err != nil {
+			t.Errorf("Parse(%q) = %v, want success", spec, err)
+		}
+	}
+	if runtime.GOOS == "linux" {
+		if _, err := Parse("unix://@g.sock.lock"); err != nil {
+			t.Errorf("abstract address with .lock suffix: %v", err)
+		}
+	}
+}
+
+// A listener on "g.sock" leaves the sidecar "g.sock.lock". A second start at
+// that name must fail at parse, before any lock or probe, and leave the first
+// listener serving.
+func TestListenUnixSidecarNameCannotBeAnAddress(t *testing.T) {
+	// Bind through a relative name: an absolute t.TempDir() path exceeds the
+	// 104-byte sockaddr_un limit on macOS. dir stays for the path-leak check.
+	dir := t.TempDir()
+	t.Chdir(dir)
+	path := "g.sock"
+	first, err := Listen("unix://" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	_, err = Listen("unix://" + path + unixLockSuffix)
+	if !errors.Is(err, ErrAddressReserved) {
+		t.Fatalf("second listen error = %v, want ErrAddressReserved", err)
+	}
+	if strings.Contains(err.Error(), dir) {
+		t.Fatalf("error %q contains the path", err)
+	}
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatalf("first listener stopped serving: %v", err)
+	}
+	_ = conn.Close()
+}
+
 func TestParseRejectsInvalidTCPAddress(t *testing.T) {
 	t.Parallel()
 
