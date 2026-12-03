@@ -337,6 +337,41 @@ func TestCLIOutputWrite(t *testing.T) {
 	}
 }
 
+func TestCLIVersionIgnoresInvalidConfig(t *testing.T) {
+	clearAgentEnv(t)
+	t.Setenv("OWNSAND_AGENT_LOG_LEVEL", "info+1")
+	for _, tc := range []struct {
+		name       string
+		args       []string
+		wantCode   int
+		wantStdout string
+		wantStderr string
+	}{
+		{"version", []string{"version"}, exitOK, version.Version + "\n", ""},
+		{"version bogus flag", []string{"version", "--bogus"}, exitUsage, "", "flag provided but not defined"},
+		{"status", []string{"status"}, exitUsage, "", "ownsand-agent: "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if code := run(tc.args, nil, &stdout, &stderr); code != tc.wantCode {
+				t.Fatalf("exit code = %d, stderr = %q; want %d", code, stderr.String(), tc.wantCode)
+			}
+			if stdout.String() != tc.wantStdout {
+				t.Errorf("stdout = %q; want %q", stdout.String(), tc.wantStdout)
+			}
+			if tc.wantStderr == "" && stderr.Len() != 0 {
+				t.Errorf("stderr = %q; want empty", stderr.String())
+			}
+			if !strings.Contains(stderr.String(), tc.wantStderr) {
+				t.Errorf("stderr = %q; want it to contain %q", stderr.String(), tc.wantStderr)
+			}
+			if tc.name == "status" && !strings.Contains(stderr.String(), "OWNSAND_AGENT_LOG_LEVEL") {
+				t.Errorf("stderr = %q; want the configuration error", stderr.String())
+			}
+		})
+	}
+}
+
 type cliOutputErrorWriter struct {
 	output bytes.Buffer
 	accept int
