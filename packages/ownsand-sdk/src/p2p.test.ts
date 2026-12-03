@@ -3815,30 +3815,37 @@ describe("peer-to-peer data path", () => {
     );
 
     test("a Canceled error from OpenSession after the close still ends with the closed error", async () => {
-      const { h, rtc } = p2pSetup(exiting, {
-        ignoreSignalingAbort: "OpenSession",
-      });
-      let delivered = 0;
-      h.api.unary(DataPathService, "OpenSession", async () => {
-        await h.clock.sleep(5_000);
-        delivered++;
-        throw new ConnectError("canceled", Code.Canceled);
-      });
-      const sandbox = h.client.sandbox(SANDBOX);
+      // Deliver the scripted error through the context seam so that the
+      // Connect client cannot replace it with the setup signal's reason.
+      const { h, rtc, ctx, entered, response, deliveredErrors } =
+        lateOpenSessionSetup();
+      const sandbox = new Sandbox(
+        ctx,
+        h.client.snapshots,
+        rtc.RTCPeerConnection,
+        undefined,
+        undefined,
+      );
+      const scriptedError = new ConnectError(
+        "scripted transport cancellation",
+        Code.Canceled,
+      );
       const pending = sandbox.run({ command: ["a"] }).catch((e) => e);
-      await h.clock.advance(1_000);
+      await h.clock.run(entered.promise);
       // OpenSession is in flight and has not delivered its outcome yet.
-      expect(h.api.callsOf("OpenSession")).toHaveLength(1);
-      expect(delivered).toBe(0);
+      expect(deliveredErrors).toHaveLength(0);
       sandbox.close();
-      expect(delivered).toBe(0);
       expect(await h.clock.run(pending, 0)).toBeInstanceOf(
         OwnSandHandleClosedError,
       );
       expect(rtc.channels[0]!.readyState).toBe("closed");
-      expect(delivered).toBe(0);
-      await h.clock.advance(5_000);
-      expect(delivered).toBe(1);
+      expect(deliveredErrors).toHaveLength(0);
+
+      response.resolve(scriptedError);
+      await h.clock.settle();
+      // The scripted error reached the peer setup boundary.
+      expect(deliveredErrors).toHaveLength(1);
+      expect(deliveredErrors[0]).toBe(scriptedError);
       expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
       expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
       expect(rtc.channels[0]!.readyState).toBe("closed");
@@ -3846,8 +3853,10 @@ describe("peer-to-peer data path", () => {
       await expect(
         h.clock.run(sandbox.run({ command: ["b"] })),
       ).rejects.toBeInstanceOf(OwnSandHandleClosedError);
+      // No extra setup attempt: one ICE lookup and one (seam) OpenSession.
       expect(h.api.callsOf("GetIceServers")).toHaveLength(1);
-      expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+      expect(h.api.callsOf("OpenSession")).toHaveLength(0);
+      expect(deliveredErrors).toHaveLength(1);
     });
 
     describe("from the transport selection logger", () => {
