@@ -383,10 +383,19 @@ func (m *Metering) SampleStorage(ctx context.Context) (bool, error) {
 	var counts map[counterKey]int64
 	var moved []counterKey
 	sampled := false
+	sealedWindow := false
 	err := m.db.InTx(ctx, func(tx pgx.Tx) error {
 		sealedBefore, err := lockSealStateShared(ctx, tx)
 		if err != nil {
 			return err
+		}
+		// A seal that committed after the window was computed (a delayed
+		// sample) closed this window. A sample taken now would add its
+		// quantity to the oldest open window, which another sample of that
+		// window also fills, so the storage would count twice there.
+		if window.Before(sealedBefore) {
+			sealedWindow = true
+			return nil
 		}
 		tag, err := tx.Exec(ctx, "INSERT INTO usage_storage_samples (window_start, sample_time) VALUES ($1, $2) ON CONFLICT (window_start) DO NOTHING", window, now)
 		if err != nil {
@@ -407,6 +416,10 @@ func (m *Metering) SampleStorage(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	m.sampled.Store(window.Unix())
+	if sealedWindow {
+		m.logger.Warn("billing_storage_sample_skipped", slog.Time("window_start", window), slog.String("cause", "the window was sealed before the sample took the seal lock"))
+		return false, nil
+	}
 	if !sampled {
 		return false, nil
 	}

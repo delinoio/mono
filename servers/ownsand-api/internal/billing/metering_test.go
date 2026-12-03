@@ -1128,6 +1128,78 @@ func TestSampleStorage(t *testing.T) {
 	}
 }
 
+func TestSampleStorageSkipsWindowSealedBeforeSeal(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, t0.Add(30*time.Second))
+	insertSnapshot(t, f.db, org1, "0190f3a4-0000-7000-8000-0000000000a1", ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED, gib)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+
+	// Hold the seal state so the delayed sampler has computed its window
+	// (t0) but waits for the seal lock, as a sampler delayed before its
+	// transaction does.
+	holder, err := f.db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Rollback(t.Context()) }()
+	if _, err := holder.Exec(ctx, "SELECT sealed_before FROM usage_seal_state WHERE singleton FOR UPDATE"); err != nil {
+		t.Fatal(err)
+	}
+	delayed := f.metering(nil)
+	type sampleResult struct {
+		applied bool
+		err     error
+	}
+	result := make(chan sampleResult, 1)
+	go func() {
+		applied, err := delayed.SampleStorage(ctx)
+		result <- sampleResult{applied, err}
+	}()
+	holderPID := holder.Conn().PgConn().PID()
+	eventually(t, "the delayed sampler waits for the seal lock", func() bool {
+		var waiting int
+		if err := f.db.Pool.QueryRow(ctx, `
+			SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database()
+				AND query LIKE '%FROM usage_seal_state%FOR SHARE%'
+				AND $1 = ANY(pg_blocking_pids(pid))
+		`, holderPID).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		return waiting == 1
+	})
+	// Another instance seals window t0 while the sample waits.
+	if _, err := holder.Exec(ctx, "UPDATE usage_seal_state SET sealed_before = $1 WHERE singleton", t0.Add(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := holder.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r := <-result
+	if r.err != nil || r.applied {
+		t.Fatalf("delayed sample of the sealed window: applied=%v err=%v, want skipped", r.applied, r.err)
+	}
+	var samples int
+	if err := f.db.Pool.QueryRow(ctx, "SELECT count(*) FROM usage_storage_samples").Scan(&samples); err != nil {
+		t.Fatal(err)
+	}
+	if samples != 0 {
+		t.Fatalf("sample rows after the skip = %d, want 0", samples)
+	}
+	// The next window then holds exactly one quantity.
+	f.clock.Set(t0.Add(5*time.Minute + 30*time.Second))
+	if ok, err := f.metering(nil).SampleStorage(ctx); err != nil || !ok {
+		t.Fatalf("sample of the next window: %v %v", ok, err)
+	}
+	if got := f.counter(t, org1, r2, t0.Add(5*time.Minute)); got != gib*300 {
+		t.Fatalf("next window byte-seconds = %d, want %d", got, gib*300)
+	}
+	if got := f.counter(t, org1, r2, t0); got != 0 {
+		t.Fatalf("sealed window byte-seconds = %d, want 0", got)
+	}
+}
+
 func TestSampleStorageConcurrentWithRepeatableReadDefault(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, t0.Add(30*time.Second))
