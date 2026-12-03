@@ -2643,6 +2643,24 @@ func retireInstalledSession(s *Sandbox) func() {
 	}
 }
 
+// retireServedExecSession retires the session that the handle uses after the
+// client handled the started event of the attempt, which marks the attempt
+// as served. A fixed sleep cannot prove that: a completed send does not show
+// that the client received the event. started comes from tapStartedEvent.
+func retireServedExecSession(t *testing.T, s *Sandbox, started <-chan struct{}) func() {
+	sess := s.installedSession()
+	return func() {
+		select {
+		case <-started:
+		case <-time.After(10 * time.Second):
+			t.Error("the client did not receive the started event before the timeout")
+		}
+		if sess != nil {
+			sess.end(&errSessionRetired{})
+		}
+	}
+}
+
 // TestExecQuietSessionRetirementsDoNotHitFailureCap checks that a silent exec
 // outlives more session retirements than the failure cap of 5 allows when the
 // agent served the continuation of every retired session: a retirement is not
@@ -2660,9 +2678,13 @@ func TestExecQuietSessionRetirementsDoNotHitFailureCap(t *testing.T) {
 		e.finish(exitedEvent(3))
 	}
 	s := cp.handle(t, cp.client(t, TransportAuto))
-	retire := retireInstalledSession(s)
 	cp.p2pScript = func(n int) p2pAction {
 		if n <= quietRotations {
+			// Delay the client's handling of the started event, so that a
+			// retirement that only sleeps would end the session before the
+			// client received the event and count an unserved retirement as
+			// a failure.
+			retire := retireServedExecSession(t, s, tapStartedEvent(t, s, 60*time.Millisecond))
 			return p2pAction{afterStarted: retire}
 		}
 		if n == quietRotations+1 {
