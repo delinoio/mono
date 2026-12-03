@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -159,7 +160,8 @@ var idleFailures = []idleEnd{
 		}
 	}},
 	{"peer connection failure", true, func(_ *testing.T, _ *fakeCP, sess *p2pSession) {
-		sess.end(&errP2PFailed{cause: errors.New("peer connection failed")})
+		// Drive the production connection-state callback, not sess.end.
+		sess.onConnectionState(webrtc.PeerConnectionStateFailed)
 	}},
 	{"invalid byte stream", true, func(_ *testing.T, _ *fakeCP, sess *p2pSession) {
 		// A length varint that never ends is a malformed stream.
@@ -399,6 +401,52 @@ func TestCloseAfterIdleFailureStillBlocksSetup(t *testing.T) {
 			}
 			if n := len(cp.authRequests()) + cp.relayCount("Exec"); n != 0 {
 				t.Fatalf("%d relay requests after the close, want 0", n)
+			}
+		})
+	}
+}
+
+// TestConnectionStateCallbackClassifiesPeerConnectionStates checks that the
+// peer connection callback ends a session with a channel failure only for the
+// Failed and Closed states.
+func TestConnectionStateCallbackClassifiesPeerConnectionStates(t *testing.T) {
+	t.Parallel()
+	for _, st := range []webrtc.PeerConnectionState{
+		webrtc.PeerConnectionStateNew,
+		webrtc.PeerConnectionStateConnecting,
+		webrtc.PeerConnectionStateConnected,
+		webrtc.PeerConnectionStateDisconnected,
+	} {
+		t.Run("keeps running on "+st.String(), func(t *testing.T) {
+			cp := newFakeCP(t)
+			s := cp.handle(t, cp.client(t, TransportAuto))
+			sess := openIdleSession(t, cp, s)
+			sess.onConnectionState(st)
+			if sess.isDone() {
+				t.Fatalf("state %s ended the session", st)
+			}
+		})
+	}
+	for _, st := range []webrtc.PeerConnectionState{
+		webrtc.PeerConnectionStateFailed,
+		webrtc.PeerConnectionStateClosed,
+	} {
+		t.Run("fails on "+st.String(), func(t *testing.T) {
+			cp := newFakeCP(t)
+			s := cp.handle(t, cp.client(t, TransportAuto))
+			sess := openIdleSession(t, cp, s)
+			sess.onConnectionState(st)
+			select {
+			case <-sess.done:
+			case <-time.After(10 * time.Second):
+				t.Fatalf("state %s did not end the session", st)
+			}
+			var failed *errP2PFailed
+			if !errors.As(sess.endErr, &failed) {
+				t.Fatalf("end error %T %v, want *errP2PFailed", sess.endErr, sess.endErr)
+			}
+			if want := "peer connection " + st.String(); !strings.Contains(sess.endErr.Error(), want) {
+				t.Fatalf("end error %q does not mention %q", sess.endErr, want)
 			}
 		})
 	}
