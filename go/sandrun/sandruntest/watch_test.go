@@ -150,6 +150,8 @@ func TestWatchQueueSendsUnscopedEventToOneWatch(t *testing.T) {
 
 	s := New()
 	t.Cleanup(s.Close)
+	// Each watch ends after the snapshot marker and one queued event, so both
+	// streams stay open until each has received one unscoped event.
 	s.WatchEventLimit = 2
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	t.Cleanup(cancel)
@@ -161,12 +163,8 @@ func TestWatchQueueSendsUnscopedEventToOneWatch(t *testing.T) {
 		err   error
 	}
 	results := make(chan receipt, 2)
-	var cancels [2]context.CancelFunc
 	for i, name := range []string{"first", "second"} {
-		watchCtx, cancelWatch := context.WithCancel(ctx)
-		cancels[i] = cancelWatch
-		t.Cleanup(cancelWatch)
-		watch := openQueueWatch(t, watchCtx, client, s.AddOrganization(name).GetOrganizationId())
+		watch := openQueueWatch(t, ctx, client, s.AddOrganization(name).GetOrganizationId())
 		go func() {
 			result := receipt{index: i}
 			if watch.Receive() {
@@ -178,16 +176,36 @@ func TestWatchQueueSendsUnscopedEventToOneWatch(t *testing.T) {
 		}()
 	}
 
-	keepalive := queueKeepalive(0)
-	s.SendQueueEvent(keepalive)
-	first := <-results
-	if !proto.Equal(first.event, keepalive) || first.extra || first.err != nil {
-		t.Fatalf("watch %d got %v (extra message: %t, error: %v), want a keepalive and successful end", first.index, first.event, first.extra, first.err)
+	// Distinct markers let the test tell a duplicated delivery from two
+	// separate deliveries. A fake that sends an event to both watches ends
+	// both streams with the first marker and leaves the second undelivered.
+	markers := []*sandrunv1.WatchQueueResponse{queueKeepalive(0), queueKeepalive(1)}
+	for _, marker := range markers {
+		s.SendQueueEvent(marker)
 	}
-	cancels[1-first.index]()
-	second := <-results
-	if second.event != nil || connect.CodeOf(second.err) != connect.CodeCanceled {
-		t.Fatalf("watch %d got %v (error: %v), want only cancellation", second.index, second.event, second.err)
+
+	received := make([]*sandrunv1.WatchQueueResponse, 0, 2)
+	for range 2 {
+		select {
+		case result := <-results:
+			if result.event == nil || result.extra || result.err != nil {
+				t.Fatalf("watch %d got %v (extra message: %t, error: %v), want one keepalive and successful end", result.index, result.event, result.extra, result.err)
+			}
+			received = append(received, result.event)
+		case <-ctx.Done():
+			t.Fatalf("setup error: %d of 2 watches received an unscoped event before the deadline", len(received))
+		}
+	}
+	for i, marker := range markers {
+		count := 0
+		for _, got := range received {
+			if proto.Equal(got, marker) {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("marker %d was received by %d watches, want exactly one; received %v", i, count, received)
+		}
 	}
 }
 
