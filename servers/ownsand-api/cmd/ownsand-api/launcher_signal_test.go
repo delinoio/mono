@@ -47,7 +47,38 @@ const (
 	// launcherTrackInterval is how often the fixture records the launcher's
 	// descendants for the teardown.
 	launcherTrackInterval = 250 * time.Millisecond
+	// launcherProbeTimeout bounds one pgrep or ps probe. The probes normally
+	// return in milliseconds; a stalled probe must not hang the fixture.
+	launcherProbeTimeout = 3 * time.Second
+	// launcherProbeWaitDelay is how long after a timed-out probe is killed that
+	// its output pipes are force-closed, because a child of the probe (for
+	// example a sleeping shim) can keep them open.
+	launcherProbeWaitDelay = 200 * time.Millisecond
+	// launcherScanBudget bounds one whole recursive descendant scan, including
+	// the identity lookups. stop spends at most this long on its snapshot
+	// before the drain wait, and the kill step spends at most this long on its
+	// identity lookups, so the teardown stays within
+	// 2*launcherScanBudget + launcherDrainTimeout + launcherKillTimeout.
+	launcherScanBudget = 10 * time.Second
 )
+
+// runProbe runs a system probe with a deadline of launcherProbeTimeout, or
+// the earlier deadline of ctx. A stalled probe is killed and returns an error
+// that wraps the context error.
+func runProbe(ctx context.Context, stderr *bytes.Buffer, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, launcherProbeTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = launcherProbeWaitDelay
+	if stderr != nil {
+		cmd.Stderr = stderr
+	}
+	out, err := cmd.Output()
+	if err != nil && ctx.Err() != nil {
+		err = fmt.Errorf("%s probe timed out or was canceled: %w: %w", name, ctx.Err(), err)
+	}
+	return out, err
+}
 
 // lockedBuffer collects the launcher output from two pipes.
 type lockedBuffer struct {
@@ -98,12 +129,11 @@ type procIdentity struct {
 
 // lookupProcIdentity reads the current identity of pid through ps, which
 // works on Linux and macOS. It returns false without an error when the
-// process does not exist, and an error when the probe itself failed.
-func lookupProcIdentity(pid int) (procIdentity, bool, error) {
-	cmd := exec.Command("ps", "-o", "pgid=,lstart=", "-p", strconv.Itoa(pid))
+// process does not exist, and an error when the probe itself failed or timed
+// out.
+func lookupProcIdentity(ctx context.Context, pid int) (procIdentity, bool, error) {
 	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	out, err := runProbe(ctx, &stderr, "ps", "-o", "pgid=,lstart=", "-p", strconv.Itoa(pid))
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && len(bytes.TrimSpace(out)) == 0 && stderr.Len() == 0 {
@@ -158,9 +188,13 @@ func signalTargets(recorded []procIdentity, lookup func(pid int) (procIdentity, 
 // pgrep -P. The launcher runs the build and the server detached, in their own
 // process groups, so a SIGKILL of the launcher group does not reach them; the
 // test finds them through their parents instead. It is best effort: without
-// pgrep it returns nothing.
-func descendantPIDs(pid int) []int {
-	out, err := exec.Command("pgrep", "-P", strconv.Itoa(pid)).Output()
+// pgrep, or when a probe times out or ctx ends, it returns what it found so
+// far.
+func descendantPIDs(ctx context.Context, pid int) []int {
+	if ctx.Err() != nil {
+		return nil
+	}
+	out, err := runProbe(ctx, nil, "pgrep", "-P", strconv.Itoa(pid))
 	if err != nil {
 		return nil
 	}
@@ -171,7 +205,7 @@ func descendantPIDs(pid int) []int {
 			continue
 		}
 		pids = append(pids, child)
-		pids = append(pids, descendantPIDs(child)...)
+		pids = append(pids, descendantPIDs(ctx, child)...)
 	}
 	return pids
 }
@@ -180,9 +214,11 @@ func descendantPIDs(pid int) []int {
 // launcher to the recorded set. A descendant that exits before its identity is
 // read is not recorded: there is nothing left to kill.
 func (p *launcherProc) recordDescendants() {
+	ctx, cancel := context.WithTimeout(context.Background(), launcherScanBudget)
+	defer cancel()
 	var ids []procIdentity
-	for _, pid := range descendantPIDs(p.cmd.Process.Pid) {
-		if id, ok, err := lookupProcIdentity(pid); err == nil && ok {
+	for _, pid := range descendantPIDs(ctx, p.cmd.Process.Pid) {
+		if id, ok, err := lookupProcIdentity(ctx, pid); err == nil && ok {
 			ids = append(ids, id)
 		}
 	}
@@ -304,7 +340,12 @@ func (p *launcherProc) killTree() {
 		reaped = true
 	default:
 	}
-	pids, pgids, errs := signalTargets(recorded, lookupProcIdentity, p.cmd.Process.Pid, reaped)
+	// The identity lookups share one budget, so a stalled ps delays the kill by
+	// at most launcherScanBudget; the launcher group is still killed.
+	ctx, cancel := context.WithTimeout(context.Background(), launcherScanBudget)
+	defer cancel()
+	lookup := func(pid int) (procIdentity, bool, error) { return lookupProcIdentity(ctx, pid) }
+	pids, pgids, errs := signalTargets(recorded, lookup, p.cmd.Process.Pid, reaped)
 	for _, err := range errs {
 		p.t.Logf("teardown skipped a process: %v", err)
 	}
@@ -714,10 +755,8 @@ type processProbe struct {
 var systemProcessProbe = processProbe{
 	signal: func(pid int, sig syscall.Signal) error { return syscall.Kill(pid, sig) },
 	state: func(pid int) ([]byte, error) {
-		cmd := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid))
 		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		out, err := cmd.Output()
+		out, err := runProbe(context.Background(), &stderr, "ps", "-o", "stat=", "-p", strconv.Itoa(pid))
 		if err != nil && stderr.Len() > 0 {
 			err = fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
 		}
@@ -1071,14 +1110,14 @@ func TestLauncherLookupProcIdentity(t *testing.T) {
 	if _, err := exec.LookPath("ps"); err != nil {
 		t.Skipf("ps is not on the path: %v", err)
 	}
-	id, ok, err := lookupProcIdentity(os.Getpid())
+	id, ok, err := lookupProcIdentity(context.Background(), os.Getpid())
 	if err != nil || !ok {
 		t.Fatalf("lookup of the test process: ok=%t err=%v", ok, err)
 	}
 	if id.pid != os.Getpid() || id.start == "" {
 		t.Fatalf("identity = %+v", id)
 	}
-	again, _, _ := lookupProcIdentity(os.Getpid())
+	again, _, _ := lookupProcIdentity(context.Background(), os.Getpid())
 	if again != id {
 		t.Fatalf("identity changed between lookups: %+v != %+v", id, again)
 	}
@@ -1088,7 +1127,7 @@ func TestLauncherLookupProcIdentity(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := lookupProcIdentity(cmd.Process.Pid); err != nil || ok {
+	if _, ok, err := lookupProcIdentity(context.Background(), cmd.Process.Pid); err != nil || ok {
 		t.Fatalf("lookup of a reaped pid: ok=%t err=%v, want false and no error", ok, err)
 	}
 }
@@ -1118,4 +1157,89 @@ func TestLauncherTeardownNormalReaping(t *testing.T) {
 	if len(p.seen) != 0 {
 		t.Fatalf("recorded descendants of a childless launcher: %v", p.seen)
 	}
+}
+
+// stallProbeTools puts a pgrep and a ps shim that never return first on PATH.
+// The shim execs sleep, so killing the probe kills the stall too.
+func stallProbeTools(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	for _, name := range []string{"pgrep", "ps"} {
+		script := "#!/bin/sh\nexec sleep 60\n"
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil { //nolint:gosec // The shim must be executable.
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// TestLauncherStalledProbesAreBounded checks that a pgrep or ps that never
+// returns fails or ends the fixture step within the probe deadline instead of
+// hanging it, and that the teardown still reaps the launcher.
+//
+// Not parallel: t.Setenv replaces PATH for the whole process, and a parallel
+// test must not see the stalled shims.
+func TestLauncherStalledProbesAreBounded(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv, see the comment above.
+	stallProbeTools(t)
+	// A stalled probe is killed at launcherProbeTimeout; allow scheduling slack.
+	bound := launcherProbeTimeout + launcherProbeWaitDelay + 2*time.Second
+
+	t.Run("descendantPIDs", func(t *testing.T) {
+		start := time.Now()
+		pids := descendantPIDs(context.Background(), os.Getpid())
+		if elapsed := time.Since(start); elapsed > bound {
+			t.Fatalf("descendantPIDs took %s, want at most %s", elapsed, bound)
+		}
+		if len(pids) != 0 {
+			t.Fatalf("descendantPIDs = %v, want none from a stalled probe", pids)
+		}
+	})
+
+	t.Run("descendantPIDs honors an earlier context deadline", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		_ = descendantPIDs(ctx, os.Getpid())
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Fatalf("descendantPIDs took %s, want the 300ms context deadline", elapsed)
+		}
+	})
+
+	t.Run("lookupProcIdentity", func(t *testing.T) {
+		start := time.Now()
+		_, ok, err := lookupProcIdentity(context.Background(), os.Getpid())
+		if elapsed := time.Since(start); elapsed > bound {
+			t.Fatalf("lookupProcIdentity took %s, want at most %s", elapsed, bound)
+		}
+		if ok || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("lookupProcIdentity ok=%t err=%v, want a deadline error", ok, err)
+		}
+	})
+
+	t.Run("processAliveWith reports an error", func(t *testing.T) {
+		start := time.Now()
+		_, err := processAliveWith(systemProcessProbe, os.Getpid())
+		if elapsed := time.Since(start); elapsed > bound {
+			t.Fatalf("processAliveWith took %s, want at most %s", elapsed, bound)
+		}
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("processAliveWith err = %v, want a deadline error, not an alive or gone answer", err)
+		}
+	})
+
+	t.Run("stop reaps the launcher", func(t *testing.T) {
+		p := newLauncherProc(t, exec.Command("sh", "-c", "exec sleep 60"))
+		start := time.Now()
+		p.stop()
+		// stop scans once and looks up identities once, each within the scan
+		// budget; the launcher itself ends on SIGTERM.
+		if elapsed, limit := time.Since(start), 2*launcherScanBudget; elapsed > limit {
+			t.Fatalf("stop took %s, want at most %s", elapsed, limit)
+		}
+		select {
+		case <-p.done:
+		default:
+			t.Fatal("stop returned before the launcher was reaped")
+		}
+	})
 }
