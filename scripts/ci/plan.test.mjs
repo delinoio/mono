@@ -1032,6 +1032,7 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
     "cmds/ownsand-agent/images/linux/fetch-kernel.sh",
     "cmds/ownsand-agent/images/linux/build-kernel.sh",
     "cmds/ownsand-agent/images/linux/build-image.sh",
+    "cmds/ownsand-agent/images/linux/.gitattributes",
     "cmds/ownsand-agent/package.json",
     "go/example/testdata/case.golden",
     "cmds/example/internal/testdata/input.json",
@@ -1067,6 +1068,7 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
   f.write("cmds/ownsand-agent/images/linux/kernel.config");
   f.write("cmds/ownsand-agent/images/other/build-rootfs.sh");
   f.write("cmds/ownsand-agent/images/other/fetch-kernel-source.sh");
+  f.write("cmds/ownsand-agent/images/other/.gitattributes");
   f.write(".github/workflows/deploy.yml");
   f.write("docs/testdata/example.json");
   f.write("go/example/mytestdata/example.json");
@@ -1119,6 +1121,52 @@ for (const script of [
     assert.equal(selected.workflows, false);
     assert.equal(selected.fixtures, false);
     assert.equal(selected.format, false);
+  });
+}
+
+for (const operation of ["edit", "delete"]) {
+  test(`the image line-ending attributes select only the Go checks on ${operation}`, (t) => {
+    const path = "cmds/ownsand-agent/images/linux/.gitattributes";
+    const f = fixture(t);
+    f.write(path, "* text eol=lf\n");
+    const base = f.commit();
+    if (operation === "delete") {
+      f.git("rm", "--quiet", path);
+    } else {
+      f.write(path, "* text eol=crlf\n");
+    }
+    const head = f.commit();
+    const selected = plan(f.cwd, base, head);
+    assert.equal(selected.go, true);
+    assert.equal(selected.workspace, false);
+    assert.equal(selected.rust, false);
+    assert.equal(selected.e2e, false);
+    assert.equal(selected.workflows, false);
+    assert.equal(selected.fixtures, false);
+    assert.equal(selected.format, false);
+    const logged = [];
+    t.mock.method(console, "log", (line) => logged.push(line));
+    for (const [event, ref] of [
+      ["pull_request", "refs/pull/1/merge"],
+      ["workflow_dispatch", MAIN_REF],
+    ]) {
+      const output = join(f.cwd, `output-${event}`);
+      main(
+        {
+          CI_BASE: base,
+          CI_HEAD: head,
+          GITHUB_OUTPUT: output,
+          GITHUB_STEP_SUMMARY: join(f.cwd, "summary"),
+          GITHUB_EVENT_NAME: event,
+          GITHUB_REF: ref,
+        },
+        f.cwd,
+      );
+      const outputs = readFileSync(output, "utf8").split("\n");
+      assert.ok(outputs.includes("go=true"), event);
+      assert.ok(outputs.includes("goPlatforms=true"), event);
+      assert.ok(outputs.includes("workspace=false"), event);
+    }
   });
 }
 

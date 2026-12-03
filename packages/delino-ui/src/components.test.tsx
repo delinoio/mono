@@ -2604,14 +2604,73 @@ function darkRule(selector: string): string[] {
   );
 }
 
+// Reads one opaque `#rrggbb` custom property from the given rule bodies, the
+// last body winning. It returns undefined only when no body declares the
+// property. A declaration whose whole value is not an opaque 6-digit hex (for
+// example an 8-digit or zero-alpha value) throws, so that a scoped override the
+// helper cannot read never falls through to the root token via `??`.
 function property(declarations: string[], name: string): string | undefined {
-  const pattern = new RegExp(`(?:^|[ ;])${name}: (#[0-9a-fA-F]{6})`);
+  const pattern = new RegExp(`(?:^|[ ;{])${name}: ([^;}]*)`);
   for (const text of [...declarations].reverse()) {
-    const value = pattern.exec(text)?.[1];
-    if (value) return value;
+    const value = pattern.exec(text)?.[1]?.trim();
+    if (value === undefined) continue;
+    if (!/^#[0-9a-fA-F]{6}$/.test(value)) {
+      throw new Error(
+        `${name} must be an opaque 6-digit hex value, received "${value}"`,
+      );
+    }
+    return value;
   }
   return undefined;
 }
+
+describe("stylesheet hex token helper", () => {
+  test("reads an opaque placeholder token and meets 4.5:1", () => {
+    const dark = [
+      ":root { --dui-color-text-muted: #b0b8c1; --dui-color-surface: #1e1e24; }",
+    ];
+    const muted = property(dark, "--dui-color-text-muted");
+    expect(muted).toBe("#b0b8c1");
+    expect(
+      contrast(muted!, property(dark, "--dui-color-surface")!),
+    ).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test("rejects a zero-alpha placeholder token instead of dropping its alpha", () => {
+    const dark = [":root { --dui-color-text-muted: #b0b8c100; }"];
+    expect(() => property(dark, "--dui-color-text-muted")).toThrow(
+      /opaque 6-digit hex/,
+    );
+  });
+
+  test("rejects a transparent scoped override instead of using the root token", () => {
+    const root = ["--dui-color-focus-ring: #4593fc;"];
+    const toast = ["--dui-color-focus-ring: #3182f600;"];
+    expect(
+      () =>
+        property(toast, "--dui-color-focus-ring") ??
+        property(root, "--dui-color-focus-ring"),
+    ).toThrow(/opaque 6-digit hex/);
+  });
+
+  test("uses an opaque scoped override over the root token", () => {
+    const root = ["--dui-color-focus-ring: #4593fc;"];
+    const toast = ["--dui-color-focus-ring: #3182f6;"];
+    expect(
+      property(toast, "--dui-color-focus-ring") ??
+        property(root, "--dui-color-focus-ring"),
+    ).toBe("#3182f6");
+  });
+
+  test("falls back to the root token when the scoped rule has no override", () => {
+    const root = ["--dui-color-focus-ring: #4593fc;"];
+    const toast = ["color: red;"];
+    expect(
+      property(toast, "--dui-color-focus-ring") ??
+        property(root, "--dui-color-focus-ring"),
+    ).toBe("#4593fc");
+  });
+});
 
 function luminance(hex: string): number {
   const channels = [1, 3, 5].map((index) => {

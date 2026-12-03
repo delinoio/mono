@@ -2164,15 +2164,19 @@ func TestHandlerExpectationFailedIsNotClaimedAsARejection(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			addr, logs := serveObserved(t, func(w http.ResponseWriter, r *http.Request) {
+			// A closing handler responds only after the connection read both
+			// heads, so that its close cannot race the read of the second head.
+			gate := newHeadGate(len(tc.request), headReadTimeout)
+			addr, logs := serveObservedOn(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/teapot" {
 					return
 				}
 				if tc.handlerClose {
+					gate.hold()
 					w.Header().Set("Connection", "close")
 				}
 				w.WriteHeader(http.StatusExpectationFailed)
-			})
+			}, nil, gate.counter.wrap)
 			conn, err := net.Dial("tcp", addr)
 			if err != nil {
 				t.Fatalf("dial: %v", err)
@@ -2185,6 +2189,7 @@ func TestHandlerExpectationFailedIsNotClaimedAsARejection(t *testing.T) {
 			// net/http closes the connection after a 417 with Connection: close, and
 			// after its own 417, so the read ends at EOF.
 			response := readUntilServerClose(t, conn)
+			gate.requireReleasedAfterRead(t)
 			if got := bytes.Count(response, []byte("HTTP/1.1 417 Expectation Failed\r\n")); got != tc.statuses {
 				t.Errorf("417 status lines = %d, want %d: %q", got, tc.statuses, response)
 			}

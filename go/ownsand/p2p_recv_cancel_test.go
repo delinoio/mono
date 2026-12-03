@@ -288,6 +288,59 @@ func TestStreamRecvDrainsQueuedFramesForActiveContext(t *testing.T) {
 	}
 }
 
+// TestStreamRecvDrainsFrameQueuedAfterInitialPoll checks that a caller whose
+// context stays active receives a frame that arrives after the initial queue
+// check, and then the terminal error, when the stream fails or the session
+// ends in the same step. The Done hook runs when recvNext enters its blocking
+// select, so the frame and the terminal state are both ready there and only
+// the drain inside the failed and session-done branches can deliver the frame
+// before the error. select picks a ready case at random, so the test repeats.
+func TestStreamRecvDrainsFrameQueuedAfterInitialPoll(t *testing.T) {
+	t.Parallel()
+	failErr := &errInvalidFrame{cause: errors.New("invalid response")}
+	endErr := &errSessionEnded{}
+	closedErr := &errP2PFailed{cause: errors.New("channel closed")}
+	tests := []struct {
+		name      string
+		streamErr error
+		endErr    error
+		wantErr   error
+	}{
+		{name: "failed stream", streamErr: failErr, wantErr: failErr},
+		{name: "ended session", endErr: endErr, wantErr: endErr},
+		{name: "failed stream and closed channel", streamErr: failErr, endErr: closedErr, wantErr: failErr},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for i := range 200 {
+				s, st, _ := newDispatchSession(t)
+				want := datapath.MustNewFrame(st.id, "", &ownsandv1.ErrorDetail{Message: "late"})
+				fired := false
+				gated := &recvTestContext{Context: t.Context(), beforeDone: func() {
+					if fired {
+						return
+					}
+					fired = true
+					st.ch <- want
+					if tt.streamErr != nil {
+						st.fail(tt.streamErr)
+					}
+					if tt.endErr != nil {
+						s.end(tt.endErr)
+					}
+				}}
+				f, err := st.recv(gated)
+				if err != nil || f != want {
+					t.Fatalf("iteration %d: recv = (%v, %v), want the queued frame", i, f, err)
+				}
+				if f, err := st.recv(gated); f != nil || err != tt.wantErr {
+					t.Fatalf("iteration %d: recv after drain = (%v, %v), want (nil, %v)", i, f, err, tt.wantErr)
+				}
+			}
+		})
+	}
+}
+
 // TestStreamRecvCancelStopsDrainingRefilledQueue checks that a consumer that
 // reads a queue which a producer keeps full stops at the next receive after
 // its context is canceled, instead of reading on while frames are available.

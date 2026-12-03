@@ -133,7 +133,8 @@ func ExecFieldsSize(req *ownsandv1.ExecRequest) int {
 
 // ExecRequest checks an exec request before it is framed (SDK, control
 // plane) and again after it is decoded (agent): the IDs, a non-empty command
-// whose first element is not empty, the 256 KiB limit of the encoded
+// whose first element is not empty, valid UTF-8 in every command element, env
+// key and value and in working_directory, the 256 KiB limit of the encoded
 // command, env and working_directory, a non-negative valid timeout and a
 // 32-byte binding salt. exec_id must be lowercase (see ExecID). It does not
 // check the admission window of exec_id; the agent does that with
@@ -150,6 +151,25 @@ func ExecRequest(req *ownsandv1.ExecRequest) error {
 	}
 	if len(req.GetCommand()) == 0 || req.GetCommand()[0] == "" {
 		return fail("command", "needs a program as its first element")
+	}
+	// Protobuf strings must be valid UTF-8, so marshaling invalid text would
+	// fail later, after transport selection. The messages name the field and
+	// the rule only: command, env and working_directory can carry secrets.
+	for _, arg := range req.GetCommand() {
+		if !utf8.ValidString(arg) {
+			return fail("command", "every element must be valid UTF-8")
+		}
+	}
+	for key, value := range req.GetEnv() {
+		if !utf8.ValidString(key) {
+			return fail("env", "every key must be valid UTF-8")
+		}
+		if !utf8.ValidString(value) {
+			return fail("env", "every value must be valid UTF-8")
+		}
+	}
+	if !utf8.ValidString(req.GetWorkingDirectory()) {
+		return fail("working_directory", "must be valid UTF-8")
 	}
 	if size := ExecFieldsSize(req); size > MaxExecFieldsSize {
 		return fail("command", "command, env and working_directory encode to %d bytes, more than %d", size, MaxExecFieldsSize)

@@ -582,8 +582,8 @@ type AccountClosure struct {
 // CloseAccount runs the billing part of DeleteBillingAccount in tx, which
 // holds the billing account lock. It returns failed_precondition if a
 // top-up awaits payment confirmation. It cancels the Paddle subscription
-// at once (or cancels the unpaid first checkout transaction), forfeits
-// remaining credit with EXPIRY entries, fails queued automatic top-ups
+// at once (or cancels the unpaid first checkout transaction), expires due
+// credit, forfeits the remaining usable credit with EXPIRY entries, fails queued automatic top-ups
 // and turns automatic top-up off. A failed or unconfirmed cancellation
 // leaves the billing account unchanged and returns unavailable (or
 // failed_precondition when Paddle rejects the cancellation). The caller
@@ -628,6 +628,13 @@ func (s *Service) CloseAccount(ctx context.Context, tx pgx.Tx, observations *TxO
 			WHERE billing_account_id = $1`, accountID, now); err != nil {
 			return AccountClosure{}, err
 		}
+	}
+	// Credit that is already due is expired, not forfeited: it writes its
+	// EXPIRY entry and billing_credit_expired log, and it stays out of the
+	// forfeited amount that the closure reports. Rolling back the
+	// transaction rolls back these entries and drops the queued logs.
+	if err := s.expireDue(ctx, tx, observations, acct, now); err != nil {
+		return AccountClosure{}, err
 	}
 	rows, err := tx.Query(ctx, `SELECT credit_grant_id::text, remaining_usd_micros FROM credit_grants
 		WHERE billing_account_id = $1 AND remaining_usd_micros > 0 ORDER BY expire_time, credit_grant_id FOR UPDATE`, accountID)

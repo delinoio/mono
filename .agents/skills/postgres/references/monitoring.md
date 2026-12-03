@@ -29,7 +29,10 @@ SELECT state, count(*) FROM pg_stat_activity GROUP BY state;
 
 -- Dead tuples (vacuum candidates)
 SELECT relname, n_dead_tup, last_autovacuum FROM pg_stat_user_tables ORDER BY n_dead_tup DESC;
--- last_autovacuum = <null> means autovacuum has not run on this table
+-- last_autovacuum = <null> means no autovacuum timestamp is recorded in the available statistics.
+-- Autovacuum may still have run earlier: a relation-specific reset
+-- (pg_stat_reset_single_table_counters) clears this entry. The database-level
+-- stats_reset in pg_stat_database cannot identify which relation was reset.
 ```
 
 Blocking: use `pg_blocking_pids(pid)` with `pg_stat_activity` to find blocked and blocking sessions.
