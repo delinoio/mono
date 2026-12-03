@@ -54,6 +54,9 @@ exec "$OWNSAND_TEST_REAL_GUEST" "$@"
 				"OWNSAND_TEST_GUEST_PROBE="+stage,
 			)
 			enrollProcessRuntimeAgent(t, bin, cp, env)
+			// Register before the agent and guest cleanups so that it runs
+			// after they have stopped the processes.
+			socketDirCleanup := registerProcessRuntimeSocketDirCleanup(t)
 			agent := startProcessRuntimeAgent(t, bin, env)
 			agent.waitForReport(t, cp, 0)
 			id, _ := uuidv7.NewString()
@@ -85,7 +88,7 @@ exec "$OWNSAND_TEST_REAL_GUEST" "$@"
 			if len(info) == 0 {
 				t.Fatalf("fixture guest did not record its launch\n%s", agent.logs.String())
 			}
-			socketDir := processRuntimeSocketDir(t, sandbox)
+			socketDir := socketDirCleanup.track(t, sandbox)
 			cwd, err := filepath.EvalSymlinks(filepath.Join(sandbox, "root"))
 			if err != nil {
 				t.Fatal(err)
