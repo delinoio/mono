@@ -367,9 +367,16 @@ func TestLedgerConcurrentDeductions(t *testing.T) {
 	f := newFixture(t)
 	acct := f.account()
 	f.grant(acct, LedgerManualTopUp, 10*usd)
+	// At least two deductions must be open together; the pool limits how many
+	// can wait for the account lock at once, and the others wait for a
+	// pooled connection.
+	const deductions = 20
+	f.requirePoolCapacity(2)
+	overlapping := min(deductions, int(f.db.Pool.Config().MaxConns))
+	release := f.holdLockOnDedicatedConn(`SELECT 1 FROM billing_accounts WHERE billing_account_id = $1 FOR UPDATE`, acct)
 	var wg sync.WaitGroup
-	errs := make(chan error, 20)
-	for range 20 {
+	errs := make(chan error, deductions)
+	for range deductions {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -379,6 +386,8 @@ func TestLedgerConcurrentDeductions(t *testing.T) {
 			})
 		}()
 	}
+	f.waitForLockWaiters(overlapping)
+	release()
 	wg.Wait()
 	close(errs)
 	for err := range errs {
