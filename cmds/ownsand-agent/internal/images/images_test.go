@@ -122,6 +122,47 @@ func TestInstallRejectsInvalidStaging(t *testing.T) {
 	}
 }
 
+func TestInstallRejectsSymlinkedRequiredEntries(t *testing.T) {
+	for _, tt := range []struct {
+		guestOS ownsandv1.GuestOs
+		files   []string
+		linked  string
+	}{
+		{macOS, macOSFiles, images.MacOSHardwareModel},
+		{windows, []string{images.WindowsDisk}, images.WindowsDisk},
+	} {
+		t.Run(tt.guestOS.String(), func(t *testing.T) {
+			dir, err := images.Dir(t.TempDir(), tt.guestOS)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stage := images.BuildDir(dir)
+			writeImageFiles(t, dir, "previous", tt.guestOS, tt.files)
+			writeImageFiles(t, stage, "next", tt.guestOS, tt.files)
+			// The staged entry points into the current generation, which Install
+			// would move away.
+			staged := filepath.Join(stage, tt.linked)
+			if err := os.Remove(staged); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(dir, tt.linked), staged); err != nil {
+				t.Skipf("cannot create a symlink on this system: %v", err)
+			}
+			if images.Complete(stage, tt.guestOS) {
+				t.Fatalf("staged image with linked %s is complete", tt.linked)
+			}
+			err = images.Install(t.Context(), dir, tt.guestOS)
+			if err == nil || !strings.Contains(err.Error(), tt.linked+" is not a regular file") {
+				t.Fatalf("Install = %v, want an error about linked %s", err, tt.linked)
+			}
+			assertImageFiles(t, dir, "previous", tt.guestOS, tt.files)
+			if !images.Complete(dir, tt.guestOS) {
+				t.Fatal("the current generation is no longer complete")
+			}
+		})
+	}
+}
+
 func TestInstallRejectsIncompleteStagingWithoutACanonicalImage(t *testing.T) {
 	for _, tt := range []struct {
 		guestOS ownsandv1.GuestOs

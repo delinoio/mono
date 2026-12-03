@@ -177,7 +177,10 @@ func validateComplete(dir string, guestOS ownsandv1.GuestOs) error {
 	default:
 		return fmt.Errorf("%s declares guest OS %v, which has no locally built image", MetadataFile, guestOS)
 	}
-	info, err := os.Stat(filepath.Join(dir, name))
+	// Lstat, not Stat: a symlink (for example one into the previous
+	// generation) must not count as a complete required file, because Install
+	// would publish it and the link would dangle after the swap.
+	info, err := os.Lstat(filepath.Join(dir, name))
 	if err != nil {
 		return err
 	}
