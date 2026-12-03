@@ -395,6 +395,57 @@ describe("watchedRelayStream caller abort while an event is held", () => {
   });
 });
 
+describe("watchedRelayStream pause point of timely acceptance", () => {
+  test("a delay before the consumer processes accepted does not consume budget", async () => {
+    const { clock, ctx } = setup();
+    const window = new RecoveryWindow(clock);
+    window.fail();
+    // Leave 1,500 ms of the 60,000 ms window before the agent accepts.
+    await clock.advance(Timing.recoveryWindowMs - 1_500);
+    const interrupt = Promise.withResolvers<void>();
+    const stream = watchedRelayStream(
+      ctx,
+      "g",
+      undefined,
+      async function* () {
+        yield "accepted";
+        await interrupt.promise;
+        throw new Error("connection lost");
+      },
+      { window, isAccepted: (v) => v === "accepted" },
+    );
+    await expect(stream.next()).resolves.toMatchObject({ value: "accepted" });
+    // Scheduling delay between the reader's check and the consumer's handler.
+    await clock.advance(600);
+    window.pause();
+    expect(window.remainingMs()).toBe(1_500);
+    // The interrupted continuation resumes the same window: the 1,000 ms
+    // back-off fits the saved budget.
+    interrupt.resolve();
+    await expect(stream.next()).rejects.toThrow("connection lost");
+    window.fail();
+    expect(window.remainingMs()).toBe(1_500);
+    expect(window.remainingMs()).toBeGreaterThanOrEqual(1_000);
+  });
+
+  test("acceptance at the cutoff still ends with AcceptanceDeadlineError", async () => {
+    const { clock, ctx } = setup();
+    const window = new RecoveryWindow(clock);
+    window.fail();
+    await clock.advance(Timing.recoveryWindowMs);
+    const stream = watchedRelayStream(
+      ctx,
+      "g",
+      undefined,
+      async function* () {
+        yield "accepted";
+      },
+      { window, isAccepted: (v) => v === "accepted" },
+    );
+    await expect(stream.next()).rejects.toBeInstanceOf(AcceptanceDeadlineError);
+  });
+});
+
 describe("watchedRelayStream caller cancellation before a delivered frame", () => {
   test.each([
     { name: "a normal relay stream", bound: false },
