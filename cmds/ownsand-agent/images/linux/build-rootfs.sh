@@ -143,7 +143,34 @@ stage="$(mktemp -d "${out_dir}.ownsand-rootfs-stage.XXXXXX")"
 staged="$stage/$out_name"
 : > "$staged"
 truncate -s "${size_mib}M" "$staged"
-"$mkfs" -q -F -L ownsand-root -d "$rootfs" -E root_owner=0:0 "$staged"
+# Run the formatter as a job and wait for it, so a signal sent only to this
+# script is forwarded to it. The script then reaps the formatter before the
+# EXIT trap removes the scratch tree and the stage the formatter still uses,
+# exits with the conventional 128+signal status and publishes nothing. The
+# traps cover only this phase: elsewhere a signal keeps its default action.
+mkfs_pid=""
+terminate_formatter() {
+  local status="$1"
+  trap '' HUP INT TERM
+  if [ -n "$mkfs_pid" ]; then
+    kill -TERM "$mkfs_pid" 2>/dev/null || true
+    wait "$mkfs_pid" 2>/dev/null || true
+    mkfs_pid=""
+  fi
+  exit "$status"
+}
+trap 'terminate_formatter 129' HUP
+trap 'terminate_formatter 130' INT
+trap 'terminate_formatter 143' TERM
+"$mkfs" -q -F -L ownsand-root -d "$rootfs" -E root_owner=0:0 "$staged" &
+mkfs_pid=$!
+mkfs_status=0
+wait "$mkfs_pid" || mkfs_status=$?
+mkfs_pid=""
+trap - HUP INT TERM
+if [ "$mkfs_status" -ne 0 ]; then
+  exit "$mkfs_status"
+fi
 # Let mv append the basename, so a directory at the final filename fails.
 if ! mv -f -- "$staged" "$out_dir"; then
   echo "could not publish rootfs image: $out" >&2
