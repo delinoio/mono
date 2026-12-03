@@ -197,13 +197,37 @@ func TestReportUsageValidation(t *testing.T) {
 	}
 	_, err = c.ReportUsage(ctx(), connect.NewRequest(&accountsv1.ReportUsageRequest{Reports: many}))
 	wantCode(t, err, connect.CodeInvalidArgument)
-	// A window that ends within 1 minute after the server time and an old
-	// window are accepted; 500 reports are accepted.
-	current := window(now.Add(time.Minute))
-	if current.Add(billing.WindowLength).After(now.Add(time.Minute)) {
-		current = current.Add(-billing.WindowLength)
+	// The server accepts a window that ends at most 1 minute after its own
+	// time. Pin the test clock relative to a 5-minute boundary so the check
+	// does not depend on the wall time at which the test starts: boundary is
+	// the first aligned window end more than 1 minute ahead of the clock.
+	setClock := func(target time.Time) {
+		// Now reads the clock and advances it by a millisecond.
+		read := env.Clock.Now()
+		env.Clock.Advance(target.Sub(read) - time.Millisecond)
 	}
-	reportUsage(t, c, report(org, meterEgress, current, 1, 0), report(org, meterEgress, time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC), 1, 0))
+	boundary := window(env.Clock.Now().Add(time.Minute + 10*time.Second)).Add(billing.WindowLength)
+	endingAtBoundary := report(org, meterEgress, boundary.Add(-billing.WindowLength), 1, 0)
+	// One second before the limit the window that ends at the boundary is
+	// still too far ahead.
+	setClock(boundary.Add(-time.Minute - time.Second))
+	_, err = c.ReportUsage(ctx(), connect.NewRequest(&accountsv1.ReportUsageRequest{Reports: []*accountsv1.UsageReport{endingAtBoundary}}))
+	wantCode(t, err, connect.CodeInvalidArgument)
+	if !strings.Contains(err.Error(), "reports[0]") {
+		t.Fatalf("error %v does not name the index", err)
+	}
+	// At the limit the window that ends at the boundary is accepted, and the
+	// next aligned window, which ends 5 minutes later, is rejected.
+	setClock(boundary.Add(-time.Minute))
+	nextAligned := report(org, meterEgress, boundary, 1, 0)
+	_, err = c.ReportUsage(ctx(), connect.NewRequest(&accountsv1.ReportUsageRequest{Reports: []*accountsv1.UsageReport{nextAligned}}))
+	wantCode(t, err, connect.CodeInvalidArgument)
+	if !strings.Contains(err.Error(), "reports[0]") {
+		t.Fatalf("error %v does not name the index", err)
+	}
+	setClock(boundary.Add(-time.Minute))
+	// An old window is accepted together with it; 500 reports are accepted.
+	reportUsage(t, c, endingAtBoundary, report(org, meterEgress, time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC), 1, 0))
 	reportUsage(t, c, many[:500]...)
 }
 
