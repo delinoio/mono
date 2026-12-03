@@ -22,8 +22,43 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 )
+
+// ErrTempPathBusy is returned by WriteFile when another WriteFile call in the
+// same process currently owns Options.TempPath.
+var ErrTempPathBusy = errors.New("atomicfile: temporary path is in use by another write")
+
+// tempOwners holds the fixed temporary paths that a running WriteFile owns.
+// It protects only against overlapping writers in one process. A staged file
+// left by an interrupted process has no owner here, so the next writer still
+// reuses it.
+var (
+	tempOwnersMu sync.Mutex
+	tempOwners   = map[string]struct{}{}
+)
+
+// acquireTempPath claims tempPath for the caller and returns the function that
+// releases it. It fails at once, without touching the file, when another
+// WriteFile owns the path.
+func acquireTempPath(tempPath string) (release func(), err error) {
+	key := filepath.Clean(tempPath)
+	if abs, absErr := filepath.Abs(key); absErr == nil {
+		key = abs
+	}
+	tempOwnersMu.Lock()
+	defer tempOwnersMu.Unlock()
+	if _, busy := tempOwners[key]; busy {
+		return nil, fmt.Errorf("%w: %s", ErrTempPathBusy, tempPath)
+	}
+	tempOwners[key] = struct{}{}
+	return func() {
+		tempOwnersMu.Lock()
+		delete(tempOwners, key)
+		tempOwnersMu.Unlock()
+	}, nil
+}
 
 // Options controls WriteFile.
 type Options struct {
@@ -73,6 +108,20 @@ func WriteFile(path string, data []byte, opts Options) (err error) {
 		return errors.New("atomicfile: permission mode is required")
 	}
 	dir := filepath.Dir(path)
+	if err := checkTempPath(path, dir, opts.TempPath); err != nil {
+		return err
+	}
+	if opts.TempPath != "" {
+		// Own the fixed name until the write has finished or failed, so an
+		// overlapping writer cannot share the staging inode: after the owner
+		// renames it over path, a shared descriptor would write into the
+		// published file. A contender fails here and touches nothing.
+		release, err := acquireTempPath(opts.TempPath)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	tmp, err := createTemp(path, dir, opts.TempPath)
 	if err != nil {
 		return err
@@ -117,10 +166,17 @@ func createTemp(path, dir, tempPath string) (*os.File, error) {
 	if tempPath == "" {
 		return os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
 	}
-	if filepath.Clean(filepath.Dir(tempPath)) != filepath.Clean(dir) || filepath.Clean(tempPath) == filepath.Clean(path) {
-		return nil, fmt.Errorf("atomicfile: temporary path must be a different file in the directory of the destination")
-	}
 	return os.OpenFile(tempPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+}
+
+func checkTempPath(path, dir, tempPath string) error {
+	if tempPath == "" {
+		return nil
+	}
+	if filepath.Clean(filepath.Dir(tempPath)) != filepath.Clean(dir) || filepath.Clean(tempPath) == filepath.Clean(path) {
+		return fmt.Errorf("atomicfile: temporary path must be a different file in the directory of the destination")
+	}
+	return nil
 }
 
 // Replace renames src over dst. On Linux and macOS it renames once. On
