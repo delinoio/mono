@@ -10,7 +10,7 @@ import {
 import { SandboxState } from "@delino/ownsand-protos/v1/common_pb";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
 import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
-import { MOCK_IDS } from "../src/mock/mock-api.ts";
+import { MOCK_IDS, type MockTransportOptions } from "../src/mock/mock-api.ts";
 
 export const SANDBOX_DELETE_FIXTURE = "ownsand-e2e-sandbox-delete";
 
@@ -38,16 +38,24 @@ declare global {
 }
 
 export function sandboxDeleteTransport(
-  base: Transport,
+  createBase: (options: MockTransportOptions) => Transport,
   outcome: SandboxDeleteOutcome,
 ): Transport {
+  let pending = false;
+  // The base mock projects DELETING for the pending sandbox before it filters
+  // and pages ListSandboxes, as the control plane does.
+  const base = createBase({
+    sandboxDisplayState: (sandbox) =>
+      pending && sandbox.sandboxId === MOCK_IDS.runningSandbox
+        ? SandboxState.DELETING
+        : undefined,
+  });
   const sandboxClient = createClient(SandboxService, base);
   const deviceClient = createClient(DeviceService, base);
   const ids = {
     organizationId: MOCK_IDS.acme,
     sandboxId: MOCK_IDS.runningSandbox,
   };
-  let pending = false;
   let pollAction: PollAction = "hold";
   let deletes = 0;
   let detailReadsAfterDelete = 0;
@@ -111,15 +119,7 @@ export function sandboxDeleteTransport(
       ) {
         await settle();
       }
-      const response = await sandboxClient.listSandboxes(request);
-      if (pending) {
-        for (const sandbox of response.sandboxes) {
-          if (sandbox.sandboxId === ids.sandboxId) {
-            sandbox.state = SandboxState.DELETING;
-          }
-        }
-      }
-      return response;
+      return sandboxClient.listSandboxes(request);
     });
     // The sandbox detail page reads its device with GetDevice, the device
     // list page with ListDevices; both report the device allocation.
