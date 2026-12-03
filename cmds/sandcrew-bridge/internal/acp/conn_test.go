@@ -794,6 +794,61 @@ func TestConcurrentTransportFailuresKeepFirstError(t *testing.T) {
 	})
 }
 
+func TestTransportFailureOrder(t *testing.T) {
+	t.Parallel()
+
+	readErr := errors.New("adapter output failed")
+	writeErr := errors.New("adapter input failed")
+	for _, tc := range []struct {
+		name         string
+		firstIsRead  bool
+		first, other error
+	}{
+		{name: "read failure first", firstIsRead: true, first: readErr, other: writeErr},
+		{name: "write failure first", firstIsRead: false, first: writeErr, other: readErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				reader, adapterOut := io.Pipe()
+				adapterIn, writer := io.Pipe()
+				defer adapterOut.Close()
+				defer adapterIn.Close()
+				conn := NewConn(reader, writer, &recordingHandler{})
+				defer conn.Close()
+
+				pending := make(chan error, 1)
+				go func() { pending <- conn.Call(t.Context(), "session/prompt", nil, nil) }()
+				synctest.Wait()
+
+				fail := func(isRead bool, err error) {
+					if isRead {
+						adapterOut.CloseWithError(err)
+					} else {
+						adapterIn.CloseWithError(err)
+					}
+				}
+				// Fail one pipe and wait until the connection has settled on
+				// that error before the other pipe fails.
+				fail(tc.firstIsRead, tc.first)
+				<-conn.Done()
+				synctest.Wait()
+				if err := conn.Err(); !errors.Is(err, tc.first) {
+					t.Fatalf("terminal error after first failure = %v, want %v", err, tc.first)
+				}
+				fail(!tc.firstIsRead, tc.other)
+				synctest.Wait()
+				if err := conn.Err(); !errors.Is(err, tc.first) || errors.Is(err, tc.other) {
+					t.Fatalf("terminal error after second failure = %v, want %v", err, tc.first)
+				}
+				if err := <-pending; !errors.Is(err, ErrClosed) {
+					t.Fatalf("pending call returned %v, want ErrClosed", err)
+				}
+			})
+		})
+	}
+}
+
 func TestConnRejectsEnvelopesMixingMethodAndOutcome(t *testing.T) {
 	t.Parallel()
 	const exchangeTimeout = 5 * time.Second
