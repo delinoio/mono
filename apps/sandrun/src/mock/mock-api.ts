@@ -2018,6 +2018,16 @@ export function createMockTransport(
           );
         if (req.vendor === AgentVendor.UNSPECIFIED)
           throw new ConnectError("vendor is required", Code.InvalidArgument);
+        // Mirror the production service: settings must be present and match
+        // the vendor (an explicit empty Claude Code member is valid).
+        if (
+          req.settings.case === undefined ||
+          req.settings.case !== VENDOR_SETTINGS_CASE[req.vendor]
+        )
+          throw new ConnectError(
+            `invalid settings: must be the settings of ${AgentVendor[req.vendor]}`,
+            Code.InvalidArgument,
+          );
         const id = uuidV7();
         const integration = create(AgentIntegrationSchema, {
           agentIntegrationId: id,

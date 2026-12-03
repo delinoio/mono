@@ -3811,6 +3811,7 @@ test.each([0x1f, 0x7f, 0x85, 0x9f])(
         ...organization,
         name,
         vendor: AgentVendor.CLAUDE_CODE,
+        settings: { case: "claudeCode", value: {} },
         credentials: {
           case: "claudeCodeCredentials",
           value: { environmentKey: "synthetic-agent-key" },
@@ -3861,6 +3862,7 @@ test("an agent integration name conflict preserves the integration list and audi
       organizationId,
       vendor: AgentVendor.CLAUDE_CODE,
       name: "codex-prod",
+      settings: { case: "claudeCode", value: {} },
     }),
   ).rejects.toMatchObject(conflict);
 
@@ -3869,6 +3871,86 @@ test("an agent integration name conflict preserves the integration list and audi
     listBefore,
   );
   expect(await audit.listAuditEvents({ organizationId })).toEqual(auditBefore);
+});
+
+test.each([
+  {
+    title: "absent settings",
+    vendor: AgentVendor.CLAUDE_CODE,
+    settings: undefined,
+    message: "invalid settings: must be the settings of CLAUDE_CODE",
+  },
+  {
+    title: "settings of another vendor",
+    vendor: AgentVendor.CURSOR,
+    settings: { case: "devin" as const, value: { outpostName: "pool" } },
+    message: "invalid settings: must be the settings of CURSOR",
+  },
+])(
+  "creating an integration with $title preserves the integration list and audit history",
+  async ({ vendor, settings, message }) => {
+    const transport = createMockTransport();
+    const integrations = createClient(AgentIntegrationService, transport);
+    const audit = createClient(AuditService, transport);
+    const organizationId = MOCK_IDS.acme;
+    const listBefore = structuredClone(
+      await integrations.listAgentIntegrations({ organizationId }),
+    );
+    const auditBefore = structuredClone(
+      await audit.listAuditEvents({ organizationId }),
+    );
+
+    await expect(
+      integrations.createAgentIntegration({
+        organizationId,
+        vendor,
+        name: "settings-mismatch",
+        settings,
+        credentials: {
+          case: "cursorCredentials",
+          value: { serviceAccountApiKey: "synthetic-cursor-key" },
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: message,
+    });
+    expect(
+      await integrations.listAgentIntegrations({ organizationId }),
+    ).toEqual(listBefore);
+    expect(await audit.listAuditEvents({ organizationId })).toEqual(
+      auditBefore,
+    );
+  },
+);
+
+test("creating an integration with explicit empty Claude Code settings succeeds with one audit event", async () => {
+  const transport = createMockTransport();
+  const integrations = createClient(AgentIntegrationService, transport);
+  const audit = createClient(AuditService, transport);
+  const organizationId = MOCK_IDS.acme;
+  const auditBefore = await audit.listAuditEvents({ organizationId });
+
+  const { integration } = await integrations.createAgentIntegration({
+    organizationId,
+    vendor: AgentVendor.CLAUDE_CODE,
+    name: "claude-empty-settings",
+    settings: { case: "claudeCode", value: {} },
+    credentials: {
+      case: "claudeCodeCredentials",
+      value: { environmentKey: "synthetic-claude-key" },
+    },
+  });
+
+  expect(integration?.settings.case).toBe("claudeCode");
+  const after = await audit.listAuditEvents({ organizationId });
+  const created = after.events.filter(
+    (e) => e.action === AuditAction.AGENT_INTEGRATION_CREATED,
+  );
+  const createdBefore = auditBefore.events.filter(
+    (e) => e.action === AuditAction.AGENT_INTEGRATION_CREATED,
+  );
+  expect(created.length).toBe(createdBefore.length + 1);
 });
 
 test("creating an integration without credentials preserves the integration list and audit history", async () => {
@@ -3888,6 +3970,7 @@ test("creating an integration without credentials preserves the integration list
       organizationId,
       vendor: AgentVendor.CLAUDE_CODE,
       name: "claude-without-credentials",
+      settings: { case: "claudeCode", value: {} },
     }),
   ).rejects.toMatchObject({
     code: Code.InvalidArgument,
@@ -4249,6 +4332,7 @@ test.each(concreteIntegrationMasks)(
         organizationId,
         vendor,
         name: "mask-fixture",
+        settings,
         credentials,
       });
       if (integration === undefined) throw new Error("Expected an integration");
