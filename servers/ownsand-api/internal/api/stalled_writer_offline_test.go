@@ -19,32 +19,38 @@ import (
 
 // holdDeviceLock takes the row lock of a device in a separate transaction,
 // the lock that the offline write of a closing channel waits for. The
-// returned function releases it.
+// transaction runs on a dedicated connection, so the lock holder does not
+// use a connection of the application pool: with a small pool the holder
+// and the blocked offline write would otherwise leave no connection for the
+// RPCs of the test. The returned function releases the lock.
 func holdDeviceLock(t *testing.T, env *testenv.Env, deviceID string) (release func()) {
 	t.Helper()
-	ctx := context.Background()
-	holder, err := env.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	holder := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", deviceID)
 	released := false
-	release = func() {
-		if !released {
-			released = true
-			_ = holder.Rollback(ctx)
+	return func() {
+		t.Helper()
+		if released {
+			return
 		}
+		released = true
+		// The rollback uses a bounded context that outlives the test
+		// context, which is canceled before cleanup runs.
+		finishFixtureLock(t, "roll back", holder.Rollback)
 	}
-	t.Cleanup(release)
-	if _, err := holder.Exec(ctx, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", deviceID); err != nil {
-		t.Fatal(err)
-	}
-	return release
 }
 
+// deviceState reads the device state with a bounded context. A readback that
+// waits for an application pool connection or a lock fails with a timeout
+// diagnostic instead of blocking until the package timeout.
 func deviceState(t *testing.T, org *testenv.Org, deviceID string) ownsandv1.DeviceState {
 	t.Helper()
-	d, err := org.OwnerClient.Device.GetDevice(context.Background(), connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: deviceID}))
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
+	d, err := org.OwnerClient.Device.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: deviceID}))
 	if err != nil {
+		if ctx.Err() != nil {
+			t.Fatalf("device state readback did not finish within %s (the application pool may have no free connection or the device row stays locked): %v", fixtureLockTimeout, err)
+		}
 		t.Fatal(err)
 	}
 	return d.Msg.GetDevice().GetState()
