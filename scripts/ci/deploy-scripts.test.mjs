@@ -4278,6 +4278,15 @@ if [[ "$1" == --host ]]; then
   [[ "$2" == "${systemDockerHost}" && -z "\${DOCKER_CONTEXT:-}" ]] || exit 2
   shift 2
 fi
+if [[ "$1" == run && "$2" == --rm && "$*" == *" caddy validate "* ]]; then
+  # The replacement image's startup validation of the Caddyfile.
+  if [[ -n "\${STUB_CADDY_VALIDATE_FAIL:-}" ]]; then
+    echo "Error: loading tls app module: loading certificates: open /etc/caddy/missing.pem: no such file or directory" >&2
+    exit 1
+  fi
+  echo "Valid configuration" >&2
+  exit 0
+fi
 if [[ "$1" == run && "$2" == --rm ]]; then
   set -- exec caddy-id caddy adapt
 fi
@@ -9263,6 +9272,14 @@ case "$1" in
     ;;
   rm) rm "$STUB_DIR/container" ;;
   run)
+    if [[ "$2" == --rm && "$*" == *" caddy validate "* ]]; then
+      if [[ -n "\${STUB_VALIDATE_FAIL:-}" ]]; then
+        echo "Error: loading tls app module: loading certificates: open /etc/caddy/missing.pem: no such file or directory" >&2
+        exit 1
+      fi
+      echo "Valid configuration" >&2
+      exit 0
+    fi
     if [[ "$2" == --rm ]]; then
       printf '{}\\n'
       exit 0
@@ -9380,6 +9397,8 @@ const caddyPull = `${systemDocker} pull ${caddyImage}`;
 const caddyAdapt = `${systemDocker} exec caddy-id caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile`;
 const caddyReplacementAdapt = (root = "/srv/delino") =>
   `${systemDocker} run --rm --network none --volume ${root}/caddy:/etc/caddy:ro ${caddyImage} caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile`;
+const caddyReplacementValidate = (root = "/srv/delino") =>
+  `${systemDocker} run --rm --network none --volume ${root}/caddy:/etc/caddy:ro --tmpfs /data --tmpfs /config ${caddyImage} caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`;
 const caddyAdminOptions =
   "curl --disable --silent --show-error --noproxy * --max-time 20";
 const caddyAdminUrl = "http://127.0.0.1:2019/config/";
@@ -9523,6 +9542,7 @@ test(
         if (settings) {
           assert.deepEqual(setup.calls(), [
             ...checkCalls,
+            caddyReplacementValidate(setup.deployRoot),
             caddyRemove,
             caddyRun.replace("/srv/delino", setup.deployRoot),
             caddyState,
@@ -9564,6 +9584,35 @@ test(
       caddyRead,
     ]);
     assert.equal(activeDial(setup.dir), "api-old:8080");
+  },
+);
+
+test(
+  "start-caddy keeps the live proxy when a Caddyfile adapts but fails startup validation",
+  { skip: skipVps },
+  (t) => {
+    const setup = setupVps(t, httpArgs);
+    const api = executeVps(setup, httpArgs);
+    assert.equal(api.status, 0, api.stderr);
+    const liveFile = join(setup.dir, "active-caddy.json");
+    const active = readFileSync(liveFile, "utf8");
+    const result = reloadCaddyUnderLock(setup, {
+      STUB_CADDY_SETTINGS: `${oldCaddyImage}|true|local`,
+      STUB_CADDY_VALIDATE_FAIL: "1",
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /missing\.pem: no such file/);
+    assert.match(result.stderr, /replacement Caddy image cannot start/);
+    // The adapted routes match the live ones, yet nothing removes the proxy.
+    assert.deepEqual(setup.calls(), [
+      caddyList,
+      caddyInspect,
+      caddyImageInspect,
+      caddyReplacementAdapt(setup.deployRoot),
+      caddyRead,
+      caddyReplacementValidate(setup.deployRoot),
+    ]);
+    assert.equal(readFileSync(liveFile, "utf8"), active);
   },
 );
 
@@ -9888,7 +9937,9 @@ test(
           caddyList,
           caddyInspect,
           caddyImageInspect,
-          ...(running === "true" ? [caddyReplacementAdapt(), caddyRead] : []),
+          ...(running === "true"
+            ? [caddyReplacementAdapt(), caddyRead, caddyReplacementValidate()]
+            : []),
           caddyRemove,
           caddyRun,
           caddyState,
@@ -9897,6 +9948,79 @@ test(
         running,
       );
     }
+  },
+);
+
+test(
+  "start-caddy keeps a running container when the replacement image cannot validate the Caddyfile",
+  caddyReloadFixture,
+  (t) => {
+    for (const [settings, logDriver, label] of [
+      [`caddy:2.10.0@sha256:${"a".repeat(64)} true`, "local", "another image"],
+      [`${caddyImage} true`, "json-file", "another log driver"],
+    ]) {
+      const result = runCaddy(t, {
+        inspect: settings,
+        logDriver,
+        env: { STUB_VALIDATE_FAIL: "1" },
+      });
+      assert.equal(result.status, 1, label);
+      // The Caddy diagnostic reaches standard error with the guidance.
+      assert.match(result.stderr, /missing\.pem: no such file/, label);
+      assert.match(
+        result.stderr,
+        /replacement Caddy image cannot start with the provisioning Caddyfile.*unchanged/,
+        label,
+      );
+      // The check ends before the removal, so the old container keeps serving.
+      assert.deepEqual(
+        result.calls,
+        [
+          caddyList,
+          caddyInspect,
+          caddyImageInspect,
+          caddyReplacementAdapt(),
+          caddyRead,
+          caddyReplacementValidate(),
+        ],
+        label,
+      );
+      assert.ok(
+        !result.calls.some(
+          (call) => / rm /.test(call) || / run --detach /.test(call),
+        ),
+        label,
+      );
+      assert.equal(result.container, `${settings} ${logDriver}`, label);
+    }
+  },
+);
+
+test(
+  "start-caddy validates with the replacement image, scratch storage and no network",
+  caddyReloadFixture,
+  (t) => {
+    const result = runCaddy(t, {
+      inspect: `caddy:2.10.0@sha256:${"a".repeat(64)} true`,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const validate = result.calls.find((call) =>
+      call.includes(" caddy validate "),
+    );
+    assert.equal(validate, caddyReplacementValidate());
+    assert.match(validate, / run --rm --network none /);
+    assert.ok(validate.includes("--volume /srv/delino/caddy:/etc/caddy:ro"));
+    // The live certificate and state volumes stay out of the check.
+    assert.ok(validate.includes("--tmpfs /data --tmpfs /config"));
+    assert.ok(!validate.includes("caddy-data"));
+    assert.ok(!validate.includes("caddy-config"));
+    // Validation runs before the removal, which runs before the new container.
+    assert.ok(
+      result.calls.indexOf(validate) < result.calls.indexOf(caddyRemove),
+    );
+    assert.ok(
+      result.calls.indexOf(caddyRemove) < result.calls.indexOf(caddyRun),
+    );
   },
 );
 
@@ -9916,7 +10040,9 @@ test(
         caddyList,
         caddyInspect,
         caddyImageInspect,
-        ...(running === "true" ? [caddyReplacementAdapt(), caddyRead] : []),
+        ...(running === "true"
+          ? [caddyReplacementAdapt(), caddyRead, caddyReplacementValidate()]
+          : []),
         caddyRemove,
         caddyRun,
         caddyState,
@@ -9948,7 +10074,14 @@ test(
           ...(inspect ? [caddyInspect] : []),
           caddyImageInspect,
           caddyPull,
-          ...(inspect ? [caddyReplacementAdapt(), caddyRead, caddyRemove] : []),
+          ...(inspect
+            ? [
+                caddyReplacementAdapt(),
+                caddyRead,
+                caddyReplacementValidate(),
+                caddyRemove,
+              ]
+            : []),
           caddyRun,
           caddyState,
           caddyProbe,
