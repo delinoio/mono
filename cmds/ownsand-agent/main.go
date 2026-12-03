@@ -154,6 +154,11 @@ func runWithConfigErrorHandler(args []string, stdin io.Reader, stdout, stderr io
 		cmd, rest = "run", rest[1:]
 	}
 	cfg, cfgErr := config.FromEnv(os.LookupEnv)
+	if cmd == "version" {
+		// version only prints the embedded build version and reads no
+		// configuration, so an invalid runtime environment must not block it.
+		cfgErr = nil
+	}
 	if cfgErr != nil && cmd != "run" {
 		fmt.Fprintln(stderr, "ownsand-agent:", cfgErr)
 		return exitUsage

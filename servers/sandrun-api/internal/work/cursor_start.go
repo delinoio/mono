@@ -16,7 +16,12 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 )
 
-var errCursorStartUnconfirmed = errors.New("OwnSand has no guest start time for the Cursor exec yet")
+// ErrStartUnconfirmed reports that OwnSand acknowledged a reserved program
+// exec without a guest start time, as a paused attach does for an admitted
+// exec before the guest starts it. The exec may still start, so the engine
+// keeps the reservation pending and the pending follower attaches to the same
+// exec ID instead of launching a second program.
+var ErrStartUnconfirmed = errors.New("OwnSand has no guest start time for the reserved exec yet")
 
 // reservesProgramStart reports whether a source starts its runner program
 // under a durable exec ID reservation. Cursor, Devin and GitHub launch a
@@ -79,10 +84,11 @@ func (e *Engine) reserveCursorStart(ctx context.Context, g *Guest) bool {
 	return true
 }
 
-// A data path failure or an expired start deadline can leave the exec alive.
+// A data path failure, an expired start deadline or an unconfirmed start can
+// leave the exec alive.
 func cursorStartUncertain(err error) bool {
 	var dataPath *ownsand.DataPathError
-	return errors.As(err, &dataPath) || errors.Is(err, context.DeadlineExceeded)
+	return errors.As(err, &dataPath) || errors.Is(err, ErrStartUnconfirmed) || errors.Is(err, context.DeadlineExceeded)
 }
 
 func cursorExecUnavailable(result *ownsand.ExecResult, err error) bool {
