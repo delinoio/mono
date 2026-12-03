@@ -807,7 +807,7 @@ For PlanetScale, choose the direct primary endpoint on port `5432` for the sessi
 
 ### CORS origin format
 
-When the server reads an unset, empty or ASCII-whitespace-only `CORS_ORIGINS` value, it uses the default console origin. An explicit list replaces the default, and the server ignores empty entries. If no entries remain after trimming, the server stops before opening a listener and reports `CORS_ORIGINS must list at least one origin`. This includes a list of only commas and spaces or a value of only U+00A0.
+When the server reads an unset, empty or ASCII-whitespace-only `CORS_ORIGINS` value, it uses the default console origin. An explicit list replaces the default, and the server ignores empty entries. If no entries remain after trimming, the server stops before opening a listener and reports `CORS_ORIGINS must list at least one origin`. This includes a list of only commas and ASCII white space. The server trims only ASCII white space around each entry. An entry that contains other Unicode white space, such as U+00A0, is not trimmed, so the server stops before opening a listener and reports `CORS_ORIGINS must list origins such as https://sandrun.delino.io` without the value.
 
 The server stores each `CORS_ORIGINS` entry in the form that browsers use in the `Origin` header. It lowercases host names, writes IPv4 addresses in dotted decimal and writes IPv6 addresses in compressed form within brackets. It removes the default port for the scheme and keeps other ports. For example, `HTTPS://SandRun.Delino.io:443` matches `https://sandrun.delino.io`, and `http://127.1:3000` matches `http://127.0.0.1:3000`. Use Punycode for internationalized host names.
 

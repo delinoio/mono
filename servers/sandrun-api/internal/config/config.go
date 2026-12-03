@@ -217,7 +217,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	get := func(name string) string {
 		value, _ := lookup(name)
-		return strings.Trim(value, "\t\n\v\f\r ")
+		return strings.Trim(value, asciiWhitespace)
 	}
 
 	if v := get(EnvAddr); v != "" {
@@ -487,10 +487,16 @@ func asciiLower(value string) string {
 	return b.String()
 }
 
+// asciiWhitespace lists the white space that configuration values may be padded with.
+const asciiWhitespace = "\t\n\v\f\r "
+
+// splitList splits a comma-separated list and trims ASCII white space only,
+// matching the whole-value trim in Load. Other Unicode white space such as
+// U+00A0 stays in the entry, so origin validation rejects it.
 func splitList(v string) []string {
 	var out []string
 	for _, item := range strings.Split(v, ",") {
-		if item = strings.TrimSpace(item); item != "" {
+		if item = strings.Trim(item, asciiWhitespace); item != "" {
 			out = append(out, item)
 		}
 	}
