@@ -5685,7 +5685,7 @@ test(
             result.stdout + result.stderr,
           );
           assert.equal(
-            result.calls.includes("docker stop --time 30 old1"),
+            result.calls.includes("docker stop --time 60 old1"),
             matches,
           );
           assert.equal(
@@ -5713,7 +5713,14 @@ test(
       env: { STUB_START_FAIL: "ownsand-api-*" },
     });
     assert.equal(failed.status, 1, failed.stdout);
-    assert.ok(failed.calls.includes("docker stop --time 30 old1"));
+    assert.ok(failed.calls.includes("docker stop --time 60 old1"));
+    const replacementStops = failed.calls.filter((call) =>
+      /^docker stop --time \d+ ownsand-api-/.test(call),
+    );
+    assert.deepEqual(
+      replacementStops.map((call) => call.split(" ")[3]),
+      ["60"],
+    );
     assert.ok(failed.calls.includes("docker start old1"));
     assert.ok(!failed.calls.some(isProxyLoad));
     assert.equal(failed.read(ownsandSite), ownsandRoute);
@@ -5727,6 +5734,58 @@ test(
       rollback.read("state/ownsand-api.previous"),
       `${olderImage}\n`,
     );
+  },
+);
+
+test(
+  "vps deploy gives OwnSand outgoing containers a 60-second default stop timeout and validates overrides",
+  { skip: skipVps },
+  (t) => {
+    const defaultRun = runVps(t, ownsandArgs, { old: ["old1"] });
+    assert.equal(defaultRun.status, 0, defaultRun.stdout + defaultRun.stderr);
+    assert.ok(defaultRun.calls.includes("docker stop --time 60 old1"));
+    assert.ok(!defaultRun.calls.some((call) => call.includes("--time 30")));
+
+    for (const [timeout, expected] of [
+      ["60", 60],
+      ["0075", 75],
+      ["9223372036", 9223372036],
+    ]) {
+      const result = runVps(t, ownsandArgs, {
+        old: ["old1"],
+        env: { VPS_STOP_TIMEOUT: timeout },
+      });
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      assert.ok(
+        result.calls.includes(`docker stop --time ${expected} old1`),
+        timeout,
+      );
+    }
+  },
+);
+
+test(
+  "vps deploy rejects invalid OwnSand stop timeouts before any change",
+  { skip: skipVps },
+  (t) => {
+    for (const timeout of ["", "30", "59", "-1", "60s", " 60", "9223372037"]) {
+      const result = runVps(t, ownsandArgs, {
+        old: ["old1"],
+        route: ownsandRoute,
+        state: `${olderImage}\n`,
+        previous: `${vpsImage}\n`,
+        env: { VPS_STOP_TIMEOUT: timeout },
+      });
+      assert.equal(result.status, 1, JSON.stringify(timeout));
+      assert.match(
+        result.stderr,
+        /VPS_STOP_TIMEOUT for ownsand-api must be a whole number of seconds from 60 to 9223372036/,
+      );
+      assert.deepEqual(result.calls, [""]);
+      assert.equal(result.read("state/ownsand-api.lock"), undefined);
+      assert.equal(result.read(ownsandSite), ownsandRoute);
+      assert.equal(result.read(ownsandCurrent), `${olderImage}\n`);
+    }
   },
 );
 
