@@ -410,18 +410,38 @@ func TestRelayResponseAcquiredAfterCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := make(chan *http.Response, 1)
+	// The result carries both the response and the error to the test goroutine,
+	// so the goroutine never calls t.Errorf and a failure names its checkpoint.
+	type roundTripResult struct {
+		resp *http.Response
+		err  error
+	}
+	result := make(chan roundTripResult, 1)
 	go func() {
 		resp, err := transport.RoundTrip(req)
-		if err != nil {
-			t.Errorf("round trip: %v", err)
-		}
-		result <- resp
+		result <- roundTripResult{resp: resp, err: err}
 	}()
-	<-started
+	deadline := time.NewTimer(10 * time.Second)
+	defer deadline.Stop()
+	select {
+	case <-started:
+	case early := <-result:
+		t.Fatalf("round trip returned before the stub started: response=%v err=%v", early.resp, early.err)
+	case <-deadline.C:
+		t.Fatal("timed out waiting for the stub round trip to start")
+	}
 	cancel()
 	releaseTransport()
-	resp := <-result
+	var resp *http.Response
+	select {
+	case got := <-result:
+		if got.err != nil {
+			t.Fatalf("round trip after release: %v", got.err)
+		}
+		resp = got.resp
+	case <-deadline.C:
+		t.Fatal("timed out waiting for the round trip result after releasing the stub")
+	}
 	if resp == nil {
 		t.Fatal("transport did not return a response")
 	}
