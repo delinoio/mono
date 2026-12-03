@@ -4490,6 +4490,55 @@ describe("GitHub setup callback", () => {
   );
 });
 
+describe("GitHub setup callback size limits", () => {
+  test.each([
+    ["a code over 512 bytes", { code: "a".repeat(513), state: "s" }],
+    ["a multibyte code over 512 bytes", { code: "é".repeat(257), state: "s" }],
+    ["a state over 128 bytes", { code: "c", state: "a".repeat(129) }],
+    ["a multibyte state over 128 bytes", { code: "c", state: "€".repeat(43) }],
+  ] as const)(
+    "rejects %s without organization or link requests",
+    async (_name, values) => {
+      const { transport, listRequests, linkRequests } = await organizationPages(
+        {
+          firstRole: Role.OWNER,
+          lastRole: Role.ADMIN,
+        },
+      );
+      const query = new URLSearchParams({
+        installation_id: "51000001",
+        ...values,
+      });
+      renderConsole(`/github/setup?${query}`, { transport });
+
+      const alert = await within(screen.getByRole("main")).findByRole("alert");
+      expect(alert.textContent).toContain("has no GitHub installation details");
+      expect(window.location.search).toBe("");
+      expect(
+        screen.queryByRole("combobox", { name: "SandRun organization" }),
+      ).toBeNull();
+      expect(listRequests).toHaveLength(0);
+      expect(linkRequests).toHaveLength(0);
+    },
+  );
+
+  test("accepts values exactly at the limits and links the one eligible organization", async () => {
+    const { transport, linkRequests } = await organizationPages({
+      firstRole: Role.OWNER,
+      lastRole: Role.MEMBER,
+    });
+    const query = new URLSearchParams({
+      installation_id: "51000001",
+      code: "é".repeat(256),
+      state: "€".repeat(42) + "aa",
+    });
+    renderConsole(`/github/setup?${query}`, { transport });
+
+    await waitFor(() => expect(linkRequests).toHaveLength(1));
+    expect(linkRequests[0]?.code).toBe("é".repeat(256));
+  });
+});
+
 describe("runner profiles", () => {
   test("clears all work list variants only for the organization and transport that deleted the profile", async () => {
     const transport = createMockTransport();
