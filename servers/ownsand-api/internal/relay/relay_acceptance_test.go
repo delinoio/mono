@@ -4,6 +4,8 @@ package relay
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -130,6 +132,49 @@ func outputFrameWithEncodedSize(t *testing.T, s *Stream, want int) *ownsandv1.Da
 	return nil
 }
 
+// fatalfer is the part of testing.TB that requireQueuedNotice needs. A fake
+// implementation lets a control test observe the failure without failing.
+type fatalfer interface {
+	Helper()
+	Fatalf(format string, args ...any)
+}
+
+// requireQueuedNotice observes the frame that dispatch already queued on s.
+// It reads with an already-canceled context: Stream.Next returns a queued frame
+// before it consults the context, and returns the context error when the queue
+// is empty. A missing notice therefore fails locally instead of blocking until
+// the package timeout.
+func requireQueuedNotice(t fatalfer, s *Stream, want *ownsandv1.DataFrame) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	got, err := s.Next(ctx, nil)
+	if err != nil || got != want {
+		t.Fatalf("Next = %v, %v, want the queued acceptance notice (the notice was never queued)", got, err)
+	}
+}
+
+type recordingFatalfer struct {
+	messages []string
+}
+
+func (*recordingFatalfer) Helper() {}
+
+func (r *recordingFatalfer) Fatalf(format string, args ...any) {
+	r.messages = append(r.messages, fmt.Sprintf(format, args...))
+}
+
+func TestAcceptanceDeadlineMissingNoticeFailsLocally(t *testing.T) {
+	t.Parallel()
+	c := NewConnWithClock(context.Background(), "device", 1, testLimits, newStepClock())
+	s := openStream(t, c)
+	rec := &recordingFatalfer{}
+	requireQueuedNotice(rec, s, acceptedFrame(s))
+	if len(rec.messages) != 1 || !strings.Contains(rec.messages[0], "never queued") {
+		t.Fatalf("diagnostics = %q, want one missing-notice diagnostic", rec.messages)
+	}
+}
+
 func TestAcceptanceDeadlineUsesReceiptOrder(t *testing.T) {
 	window := testAcceptanceWindow
 	for _, tc := range []struct {
@@ -186,10 +231,7 @@ func TestAcceptanceDeadlineUsesReceiptOrder(t *testing.T) {
 				receive(tc.laterAt, output(LargeFrameBytes))
 			}
 			clock.advance(time.Minute)
-			got, err := s.Next(ctx, nil)
-			if err != nil || got != notice {
-				t.Fatalf("Next = %v, %v, want the queued notice", got, err)
-			}
+			requireQueuedNotice(t, s, notice)
 			if got := s.AcceptanceExpired(); got != tc.expired {
 				t.Errorf("AcceptanceExpired = %v, want %v", got, tc.expired)
 			}
