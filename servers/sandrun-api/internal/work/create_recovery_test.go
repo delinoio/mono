@@ -5,7 +5,9 @@ package work
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -30,10 +32,14 @@ func TestCreateReplayCutoff(t *testing.T) {
 
 type sandboxPageClient struct {
 	ownsandclient.Client
-	list func(string) (*ownsandv1.ListSandboxesResponse, error)
+	list    func(string) (*ownsandv1.ListSandboxesResponse, error)
+	ctxList func(context.Context, string) (*ownsandv1.ListSandboxesResponse, error)
 }
 
-func (c sandboxPageClient) ListSandboxPage(_ context.Context, token string) (*ownsandv1.ListSandboxesResponse, error) {
+func (c sandboxPageClient) ListSandboxPage(ctx context.Context, token string) (*ownsandv1.ListSandboxesResponse, error) {
+	if c.ctxList != nil {
+		return c.ctxList(ctx, token)
+	}
 	return c.list(token)
 }
 
@@ -126,5 +132,84 @@ func TestCreateBillingBackoff(t *testing.T) {
 		if got := e.createBillingWait(&Runner{createBillingRetryAfter: tc.retryAfter}); got != tc.want {
 			t.Errorf("%s: wait = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// TestFindCreatedSandboxPageBudget checks that the RPC budget applies to each
+// page and not to the whole listing.
+func TestFindCreatedSandboxPageBudget(t *testing.T) {
+	t.Parallel()
+	r := &Runner{ID: "runner", OrganizationID: "org", ProfileID: "profile"}
+	req := &ownsandv1.CreateSandboxRequest{Source: &ownsandv1.SandboxSource{
+		Source: &ownsandv1.SandboxSource_BaseImage{BaseImage: ownsandv1.BaseImage_BASE_IMAGE_LINUX},
+	}}
+	match := &ownsandv1.Sandbox{
+		SandboxId: "original", DeviceId: "device", Source: req.GetSource(),
+		State: ownsandv1.SandboxState_SANDBOX_STATE_UNREACHABLE,
+		Labels: map[string]string{
+			ownsandclient.LabelRunnerID: r.ID, ownsandclient.LabelOrganizationID: r.OrganizationID,
+			ownsandclient.LabelRunnerProfileID: r.ProfileID,
+		},
+	}
+	other := &ownsandv1.Sandbox{SandboxId: "other"}
+	const (
+		budget  = 10 * time.Second
+		perPage = 4 * time.Second
+		pages   = 6 // 24 seconds in total, above the budget
+	)
+	// slowClient serves pages that each take perPage unless the page's
+	// context ends first. stallAt names a page that never answers.
+	newClient := func(last *ownsandv1.Sandbox, stallAt int) sandboxPageClient {
+		return sandboxPageClient{ctxList: func(ctx context.Context, token string) (*ownsandv1.ListSandboxesResponse, error) {
+			n := 0
+			if token != "" {
+				n, _ = strconv.Atoi(token)
+			}
+			delay := perPage
+			if n == stallAt {
+				delay = time.Hour
+			}
+			select {
+			case <-time.After(delay):
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			resp := &ownsandv1.ListSandboxesResponse{Sandboxes: []*ownsandv1.Sandbox{other}}
+			if n == pages-1 {
+				resp.Sandboxes = []*ownsandv1.Sandbox{last}
+			} else {
+				resp.NextPageToken = strconv.Itoa(n + 1)
+			}
+			return resp, nil
+		}}
+	}
+	for _, tc := range []struct {
+		name           string
+		last           *ownsandv1.Sandbox
+		stallAt        int
+		wantID         string
+		wantUnresolved bool
+	}{
+		{name: "match on the last page", last: match, stallAt: -1, wantID: "original"},
+		{name: "complete absence", last: other, stallAt: -1},
+		{name: "stalled page", last: match, stallAt: 3, wantUnresolved: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				e := &Engine{svc: &api.Service{Now: time.Now}, timing: Timing{CreateTimeout: budget}}
+				start := time.Now()
+				got, err := e.findCreatedSandbox(t.Context(), newClient(tc.last, tc.stallAt), r, req)
+				if got.GetSandboxId() != tc.wantID || (err != nil) != tc.wantUnresolved {
+					t.Fatalf("sandbox ID = %q, error = %v, want %q, unresolved = %t", got.GetSandboxId(), err, tc.wantID, tc.wantUnresolved)
+				}
+				if tc.wantUnresolved && !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("error = %v, want the page deadline", err)
+				}
+				if !tc.wantUnresolved && time.Since(start) <= budget {
+					t.Fatalf("listing took %v, the test must exceed the %v budget", time.Since(start), budget)
+				}
+			})
+		})
 	}
 }
