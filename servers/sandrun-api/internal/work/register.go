@@ -72,7 +72,13 @@ func Register(r *app.Registry, links *link.Links, profiles *profile.Profiles, m 
 		Name: "work",
 		Prepare: func(ctx context.Context, orgID, profileID string) error {
 			return e.cleanUpRunners(ctx, orgID, DeleteCleanUp, func(r *Runner) bool {
-				return r.ProfileID == profileID && r.State != runBusy && (r.RequestID == "" || r.State == runWaiting)
+				if r.ProfileID != profileID {
+					return false
+				}
+				// A runner that an earlier attempt moved to DELETING stays
+				// in scope, bound or not, so a retry resumes its sandbox
+				// deletion after a nonterminal OwnSand response.
+				return r.State == runDeleting || (r.State != runBusy && (r.RequestID == "" || r.State == runWaiting))
 			})
 		},
 		InTx: e.deleteProfileWorkTx,
