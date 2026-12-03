@@ -47,7 +47,7 @@
         "installMode": "copy"
       },
       "files": {
-        "AGENTS.md": "516b1545ebadbde7b94c173151ea998395031727010d28f5674f5e1c75fccb9f",
+        "AGENTS.md": "6c3178e962bd07acbe5949ceb5af12f8068571f28bb08a80b6bff5b599bb01dd",
         "NOTICE": "695327eeb9dddf8e0a618a8e7d359d376f0393dfcfef1d55c38599f891267446",
         "README.md": "24435818be3ea2ec57a565ea4de58171f3e58293a7908b1bb42a53f7960ef954",
         "SKILL.md": "e38e0eaa609316b10423a9a138ed95e35099accd3f735585295c8a8f165c28a3",
@@ -56,9 +56,9 @@
         "rules/architecture-avoid-boolean-props.md": "8f89d24be5712f29bcc2016e00f46675d6d590bdac45192e253b477dbe52f2d7",
         "rules/architecture-compound-components.md": "286d6c6ea67670a4f870c74673ea6c462afc4813cdf56d5ea5847fabdb1861c3",
         "rules/patterns-children-over-render-props.md": "7c45a0d21b3c4126a32cba916ee31adeae195386ad1dbbe6634aedb7457aa0ad",
-        "rules/patterns-explicit-variants.md": "8c19e596e61807549d01ce8c6954c6358199f97a8511c0c02c625ec0efda8c0e",
+        "rules/patterns-explicit-variants.md": "a1b6703409976657158af784a6b157047feb3714eede6e0999c9b03a753cd2d5",
         "rules/react19-no-forwardref.md": "881830adb7534c4b2d70db426556646ad9837f5478f744f35641f635ada22227",
-        "rules/state-context-interface.md": "0548bd0d3315f17f318ce6e7d6789d276e9a367746033d5912ea8e499b1957c2",
+        "rules/state-context-interface.md": "81977511436b3baa5e039391fd24b75f7ae526264fde91a29b6528170b8d8515",
         "rules/state-decouple-implementation.md": "78b083888f4dcd4cf7a520c9b556b53a5a99bf21285539bf4df59424c0aedd2d",
         "rules/state-lift-state.md": "8c94d648eb1cfe3741f1c559c4a25da822f34d6320f613904655b571b424c7d9"
       }
@@ -73,7 +73,7 @@
         "installMode": "copy"
       },
       "files": {
-        "AGENTS.md": "1aec05db23bb9808ea5ec619e912feaa8fb36fb7935e29097d45693a8e529cca",
+        "AGENTS.md": "00e1003d832d0f9b02486e7532bee5dc3401e4e0fcf4a164330f9ba967b6e3ea",
         "NOTICE": "9c36e263d0dca62d704612f037ff0b0cffc80cc395604f2eaf900191699e90cc",
         "README.md": "8aa4334c069a339557b24b9f4ef6ed067a0eb976350bd91c605f5679867e6432",
         "SKILL.md": "7096e1427625a85e48855a8a6c70b9d5177b9575e91f762c62f72c9fc0deb674",
@@ -143,7 +143,7 @@
         "rules/server-auth-actions.md": "a2ca8aa102839251c7971ec784560fab943c20b36fe6f80365d4110c13260c23",
         "rules/server-cache-lru.md": "d41d05656c11f21f48bbd36ac164971b222147d4567172759931aa5f8d998d68",
         "rules/server-cache-react.md": "375e4f5ebd7c71b935246b21834a9acd41914b265264ad58529c5577a957d7fd",
-        "rules/server-dedup-props.md": "0600c427c94fc0f2ae0dceed93bbc8a3183a7becd05c21d725afc9b881b5b0d4",
+        "rules/server-dedup-props.md": "489e62d240050a802149a274324e39fba2e215a7b35068709a04ebbaf7532f86",
         "rules/server-hoist-static-io.md": "68215302ab92584fc55dbc9cefb1455afc168f11be19b794554947bced9c121e",
         "rules/server-no-shared-module-state.md": "4d869bf1cd2f1632e5ca4c0e64b1cf0e71c5f5a0f940bc8a22174d205e735ed7",
         "rules/server-parallel-fetching.md": "8c5d4447f40ec0ea6d6c733b4c88fbff185a1a3550930c08a80a1fe98267a04c",
