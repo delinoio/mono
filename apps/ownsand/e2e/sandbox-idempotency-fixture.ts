@@ -103,6 +103,7 @@ async function exportedSnapshotRestoreFixture(
   holderOffline = false,
 ) {
   const transport = createMockTransport({
+    exportedSnapshotIds: [MOCK_IDS.snapshot],
     devicePlacement: holderOffline
       ? {
           [MOCK_IDS.buildBox]: { state: DeviceState.OFFLINE },
@@ -111,11 +112,6 @@ async function exportedSnapshotRestoreFixture(
       : undefined,
   });
   const sandboxes = createClient(SandboxService, transport);
-  const snapshots = createClient(SnapshotService, transport);
-  await snapshots.exportSnapshot({
-    organizationId,
-    snapshotId: MOCK_IDS.snapshot,
-  });
 
   return {
     async restore(
