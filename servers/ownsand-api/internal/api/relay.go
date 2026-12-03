@@ -82,6 +82,12 @@ func (h RelayAgentHandler) Connect(ctx context.Context, stream *connect.BidiStre
 	})
 	if err != nil {
 		conn.Close(err)
+		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+			// The request ended before registration; the registry kept the
+			// existing connection.
+			log.InfoContext(context.WithoutCancel(ctx), "relay_connection_canceled_before_registration", slog.String("cause", fmt.Sprint(err)))
+			return connect.NewError(connect.CodeCanceled, err)
+		}
 		log.WarnContext(ctx, "relay_connection_rejected_stale_channel")
 		return errUnavailable("the agent channel of this device is no longer current")
 	}

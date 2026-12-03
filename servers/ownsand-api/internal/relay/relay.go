@@ -1094,10 +1094,17 @@ func NewRegistry() *Registry {
 // is bound to is still the device's current channel; it runs under the
 // registry lock, so a stale channel cannot replace a newer connection between
 // the caller's channel lookup and the swap. When it returns false, Register
-// changes nothing and returns ErrStaleChannel. current must not call back
+// changes nothing and returns ErrStaleChannel. When c's context is already
+// canceled, Register also changes nothing and returns the context error, so a
+// dead replacement never evicts a live connection that can still serve (Get
+// ignores connections with a canceled context). current must not call back
 // into the registry. A nil current accepts every connection.
 func (r *Registry) Register(c *Conn, current func() bool) error {
 	r.mu.Lock()
+	if err := c.ctx.Err(); err != nil {
+		r.mu.Unlock()
+		return err
+	}
 	if current != nil && !current() {
 		r.mu.Unlock()
 		return ErrStaleChannel
