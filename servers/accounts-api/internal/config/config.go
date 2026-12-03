@@ -243,6 +243,12 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, err
 	}
 	if value := lookupNonEmpty(lookup, EnvLogtoAudience); value != "" {
+		// The audience is compared with the `aud` claim exactly. Unicode white
+		// space such as U+00A0 would silently become part of the expected
+		// audience, so it is rejected; the message omits the value.
+		if strings.ContainsFunc(value, unicode.IsSpace) {
+			return Config{}, fmt.Errorf("%s must not contain white space", EnvLogtoAudience)
+		}
 		cfg.LogtoAudience = value
 	}
 	if cfg.LogtoManagementEndpoint, err = required(EnvLogtoManagementEndpoint); err != nil {
