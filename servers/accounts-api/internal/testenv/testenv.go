@@ -76,6 +76,14 @@ func (c *Clock) Advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
+// Set moves the clock to at. Tests call it right after New to pin the
+// wall-clock-dependent fixtures, such as 12-month grant expiry, to a fixed date.
+func (c *Clock) Set(at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = at.UTC().Truncate(time.Microsecond)
+}
+
 // SafeBuffer is a goroutine-safe log buffer.
 type SafeBuffer struct {
 	mu  sync.Mutex
