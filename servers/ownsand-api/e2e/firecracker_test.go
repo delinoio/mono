@@ -4,10 +4,23 @@ package e2e
 
 import (
 	"os"
+	"runtime"
 	"testing"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
+
+// firecrackerRuntimeSkip returns the skip reason of a Firecracker lifecycle
+// run, or "" when the host can run it. Firecracker needs Linux and KVM: on
+// another host the agent rejects the Firecracker runtime at startup, after the
+// binaries are built and the test database is created, so the test must skip
+// before it creates a stack even when every opt-in variable is set.
+func firecrackerRuntimeSkip(goos string) string {
+	if goos != "linux" {
+		return "the Firecracker runtime needs a Linux host with KVM (" + goos + " host)"
+	}
+	return ""
+}
 
 // TestLifecycleFirecracker runs the Go SDK lifecycle with the agent's
 // Firecracker runtime and network NONE when the opt-in variables of the
@@ -18,6 +31,9 @@ import (
 func TestLifecycleFirecracker(t *testing.T) {
 	t.Parallel()
 	requireE2E(t)
+	if reason := firecrackerRuntimeSkip(runtime.GOOS); reason != "" {
+		t.Skip(reason)
+	}
 	binary, kernel, rootfs := os.Getenv("OWNSAND_FC_TEST_BINARY"), os.Getenv("OWNSAND_FC_TEST_KERNEL"), os.Getenv("OWNSAND_FC_TEST_ROOTFS")
 	if binary == "" || kernel == "" || rootfs == "" {
 		t.Skip("OWNSAND_FC_TEST_BINARY, OWNSAND_FC_TEST_KERNEL and OWNSAND_FC_TEST_ROOTFS are not set; skipping the Firecracker lifecycle")
