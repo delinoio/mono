@@ -13,7 +13,10 @@ option go_package = "github.com/delinoio/mono/protos/delino/ownsand/v1;ownsandv1
 // SandboxService manages the sandbox lifecycle. Exec and file operations use
 // the data path (DataPathService and RelayService).
 service SandboxService {
-  // Create a sandbox. Returns the sandbox in CREATING without waiting.
+  // Create a sandbox. Normally returns the sandbox in CREATING without
+  // waiting. A valid replay of the same idempotency key, or a create whose
+  // reservation reconciliation ended before dispatch, returns the same
+  // sandbox in its current state, such as RUNNING, PAUSED, FAILED or DELETED.
   rpc CreateSandbox(CreateSandboxRequest) returns (CreateSandboxResponse);
   // Read one sandbox.
   rpc GetSandbox(GetSandboxRequest) returns (GetSandboxResponse);
