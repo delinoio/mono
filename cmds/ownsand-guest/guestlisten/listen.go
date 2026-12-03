@@ -182,15 +182,18 @@ func Listen(spec string) (net.Listener, error) {
 //
 // Workaround for the standard library: UnixListener.Close never unlinks a
 // path that starts with "@", because Go reads such a path as a Linux abstract
-// address. Only Linux does. On other platforms a relative address "@name"
-// binds a literal socket file, and Close would leave it behind. For that case
-// only, the returned listener removes the socket file that this listener
-// bound. Remove this wrapper when the standard library unlinks a literal "@"
-// path on platforms without abstract addresses. Every other address keeps the
-// listener of the standard library and its own unlink.
+// address. On macOS a relative address "@name" binds a literal socket file,
+// and Close would leave it behind. For that case only, the returned listener
+// removes the socket file that this listener bound. The wrapper does not apply
+// on Windows: the Go syscall package encodes a leading "@" as an abstract
+// (null-prefixed) address there too, so the bind creates no file named
+// "@name", and removing such a name could delete an unrelated entry. Remove
+// this wrapper when the standard library unlinks a literal "@" path on macOS.
+// Every other address keeps the listener of the standard library and its own
+// unlink.
 func unlinkingListener(l net.Listener, address, goos string) net.Listener {
 	unixListener, ok := l.(*net.UnixListener)
-	if !ok || goos == "linux" || !strings.HasPrefix(address, "@") {
+	if !ok || goos != "darwin" || !strings.HasPrefix(address, "@") {
 		return l
 	}
 	// Record the identity of the bound entry, so that Close removes only
@@ -203,8 +206,7 @@ func unlinkingListener(l net.Listener, address, goos string) net.Listener {
 }
 
 // literalAtListener is a unix listener on a socket file whose relative path
-// starts with "@" on a platform without abstract addresses (see
-// unlinkingListener). It embeds the listener of the standard library, whose
+// starts with "@" on macOS (see unlinkingListener). It embeds the listener of the standard library, whose
 // Close skips the unlink for such a path.
 type literalAtListener struct {
 	*net.UnixListener

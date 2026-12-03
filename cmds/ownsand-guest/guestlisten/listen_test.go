@@ -646,6 +646,7 @@ func TestUnlinkingListenerLeavesOtherListenersAlone(t *testing.T) {
 		goos    string
 	}{
 		{"linux abstract", l, "@name", "linux"},
+		{"windows abstract", l, "@name", "windows"},
 		{"absolute path", l, "/tmp/g.sock", "darwin"},
 		{"relative path", l, "g.sock", "darwin"},
 		{"not a unix listener", tcp, "@name", "darwin"},
@@ -656,12 +657,12 @@ func TestUnlinkingListenerLeavesOtherListenersAlone(t *testing.T) {
 	}
 }
 
-// TestListenUnixAtPathRemovedOnClose binds the relative path "@name" on a
-// platform where it is a literal file name and checks that Close removes the
-// file. On Linux the same address is abstract and has no file.
+// TestListenUnixAtPathRemovedOnClose binds the relative path "@name" on macOS,
+// where it is a literal file name, and checks that Close removes the file.
+// Linux and Windows bind the same address as an abstract address with no file.
 func TestListenUnixAtPathRemovedOnClose(t *testing.T) {
-	if runtime.GOOS == "linux" {
-		t.Skip("a leading @ is an abstract address on Linux")
+	if runtime.GOOS != "darwin" {
+		t.Skip("only macOS binds a literal file for a leading @; Linux and Windows bind an abstract address")
 	}
 	// A short relative path: a unix socket path under a deep TMPDIR can
 	// exceed the sockaddr_un limit (104 bytes on macOS).
