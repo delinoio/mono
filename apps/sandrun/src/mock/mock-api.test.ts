@@ -2459,6 +2459,46 @@ test("capacity follows the OwnSand organization after relinking", async () => {
   expect((await work.getCapacity(organization)).devices).toEqual([]);
 });
 
+test("capacity and link checks treat an uppercase OwnSand organization ID as the lowercase one", async () => {
+  const transport = createMockTransport();
+  const work = createClient(WorkService, transport);
+  const links = createClient(OwnSandLinkService, transport);
+  const organization = { organizationId: MOCK_IDS.acme };
+  const upper = MOCK_IDS.ownsandAcme.toUpperCase();
+  const { devices: control } = await work.getCapacity(organization);
+  expect(control.length).toBeGreaterThan(0);
+
+  await links.removeOwnSandLink(organization);
+  const { link } = await links.setOwnSandLink({
+    ...organization,
+    ownsandOrganizationId: upper,
+    ownsandApiKey: "osk_fixture",
+  });
+  expect(link?.ownsandOrganizationId).toBe(MOCK_IDS.ownsandAcme);
+  // Removing the link cleans up runners, so compare the selected devices only.
+  expect(
+    (await work.getCapacity(organization)).devices.map(
+      ({ ownsandDeviceId }) => ownsandDeviceId,
+    ),
+  ).toEqual(control.map(({ ownsandDeviceId }) => ownsandDeviceId));
+
+  // Re-linking the same organization in the other case replaces the key.
+  await links.setOwnSandLink({
+    ...organization,
+    ownsandOrganizationId: MOCK_IDS.ownsandAcme,
+    ownsandApiKey: "osk_rotated",
+  });
+
+  // Another SandRun organization cannot link it in either case.
+  await expect(
+    links.setOwnSandLink({
+      organizationId: MOCK_IDS.globex,
+      ownsandOrganizationId: upper,
+      ownsandApiKey: "osk_fixture",
+    }),
+  ).rejects.toMatchObject({ code: Code.AlreadyExists });
+});
+
 test("OwnSand link audit targets follow key rotation, unlink, and relink", async () => {
   const transport = createMockTransport();
   const links = createClient(OwnSandLinkService, transport);
