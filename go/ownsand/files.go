@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
@@ -844,6 +845,12 @@ func (op *writeOp) relayAttempt(ctx context.Context, req *ownsandv1.WriteFileReq
 		return nil, true, rec.deadlineErr()
 	}
 	defer op.grant.streamEnded()
+	// Record the attempt deadline on the monotonic clock before the attempt
+	// context starts its timer, so the deadline is never later than the
+	// timer's. The cancellation cause is set by a timer callback that can
+	// still be pending when the SDK handles a reply at or after the
+	// deadline, so the acknowledgement is also compared with this deadline.
+	attemptDeadline := time.Now().Add(t.writeAttemptDeadline)
 	actx, cancel := t.writeAttemptContext(ctx)
 	defer cancel()
 	res, err := c.relayFor(op.grant).WriteFile(actx, relayRequest(op.grant, proto.Clone(req).(*ownsandv1.WriteFileRequest)))
@@ -857,8 +864,11 @@ func (op *writeOp) relayAttempt(ctx context.Context, req *ownsandv1.WriteFileReq
 	// response was already in flight when the deadline fired). Such a late
 	// acknowledgement must not confirm the chunk: report the attempt
 	// deadline so send retries the identical request, which the agent
-	// answers from its recorded write.
-	if errors.Is(context.Cause(actx), errAttemptDeadline) && ctx.Err() == nil {
+	// answers from its recorded write. A reply handled at the deadline or
+	// later is late even when the timer callback has not set the cause yet.
+	// The caller's context stays authoritative: send returns its error, and
+	// an earlier caller deadline is never reported as the attempt deadline.
+	if ctx.Err() == nil && (errors.Is(context.Cause(actx), errAttemptDeadline) || !time.Now().Before(attemptDeadline)) {
 		return nil, false, errAttemptDeadline
 	}
 	return res.Msg, false, nil

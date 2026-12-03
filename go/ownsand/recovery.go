@@ -40,6 +40,9 @@ type timing struct {
 	// It is nil in production, which bounds the attempt with
 	// writeAttemptDeadline and errAttemptDeadline as its cause. A test sets
 	// it to end the attempt at a chosen moment instead of by wall-clock time.
+	// A relay attempt still compares the acknowledgement with the monotonic
+	// deadline writeAttemptDeadline from the start of the attempt, whatever
+	// context the seam returns.
 	attemptContext func(parent context.Context) (context.Context, context.CancelFunc)
 	// backoffMin and backoffMax bound the retry back-off.
 	backoffMin time.Duration
