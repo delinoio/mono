@@ -62,6 +62,9 @@ func (a *Agent) removeDevice(ctx context.Context) (err error) {
 		return err
 	}
 	if installDone != nil {
+		if a.installerDrainHook != nil {
+			a.installerDrainHook()
+		}
 		select {
 		case <-installDone:
 		case <-ctx.Done():

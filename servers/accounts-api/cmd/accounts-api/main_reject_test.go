@@ -125,21 +125,70 @@ func TestRejectedDurationMS(t *testing.T) {
 // startRejectLogServer serves newServer's production construction on a
 // loopback listener with the header read and idle timeouts shrunk, so the tests
 // can observe both timeouts.
-func startRejectLogServer(t *testing.T, headerTimeout, idleTimeout time.Duration) (string, *syncBuffer) {
+func startRejectLogServer(t *testing.T, headerTimeout, idleTimeout time.Duration) (string, *syncBuffer, <-chan struct{}) {
 	t.Helper()
-	addr, logs, _, _ := startRejectLogServerWithShutdown(t, headerTimeout, idleTimeout, nil)
-	return addr, logs
+	addr, logs, _, _, terminal := startRejectLogServerTerminal(t, headerTimeout, idleTimeout, nil)
+	return addr, logs, terminal
+}
+
+// terminalWaitLimit bounds the wait for the terminal ConnState callback of a
+// connection. A healthy server reports it within milliseconds.
+const terminalWaitLimit = 5 * time.Second
+
+// watchConnTerminal wraps srv.ConnState so that the returned channel receives
+// one value each time the production hook has finished handling the terminal
+// state of a connection: http.StateClosed, or http.StateHijacked for a
+// connection that a handler took over (a hijacked connection never reaches
+// StateClosed). The silent header read timeout is logged from that hook, and
+// the client can see the connection close before the hook ran, so a test that
+// counts or rules out records waits on the channel instead of sleeping. Call it
+// before any other wrapper of srv.ConnState, so the signal follows the
+// production hook.
+func watchConnTerminal(srv *http.Server) <-chan struct{} {
+	terminal := make(chan struct{}, 16)
+	productionConnState := srv.ConnState
+	srv.ConnState = func(conn net.Conn, state http.ConnState) {
+		productionConnState(conn, state)
+		if state == http.StateClosed || state == http.StateHijacked {
+			select {
+			case terminal <- struct{}{}:
+			default:
+			}
+		}
+	}
+	return terminal
+}
+
+// waitConnTerminal fails the test unless the terminal ConnState callback of a
+// connection finished within terminalWaitLimit.
+func waitConnTerminal(t *testing.T, terminal <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-terminal:
+	case <-time.After(terminalWaitLimit):
+		t.Fatalf("server did not finish the terminal ConnState callback (StateClosed or StateHijacked) within %v", terminalWaitLimit)
+	}
 }
 
 // startRejectLogServerWithShutdown lets the test configure the server and wrap
 // its listener before serving. It returns the shutdown trigger and serve result.
 func startRejectLogServerWithShutdown(t *testing.T, headerTimeout, idleTimeout time.Duration, configure func(*http.Server, net.Listener) net.Listener) (string, *syncBuffer, context.CancelFunc, <-chan error) {
 	t.Helper()
+	addr, logs, cancel, done, _ := startRejectLogServerTerminal(t, headerTimeout, idleTimeout, configure)
+	return addr, logs, cancel, done
+}
+
+// startRejectLogServerTerminal is startRejectLogServerWithShutdown and also
+// returns the channel of watchConnTerminal. The configure hook sees the server
+// with that wrapper already installed.
+func startRejectLogServerTerminal(t *testing.T, headerTimeout, idleTimeout time.Duration, configure func(*http.Server, net.Listener) net.Listener) (string, *syncBuffer, context.CancelFunc, <-chan error, <-chan struct{}) {
+	t.Helper()
 	logs := &syncBuffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, nil))
 	srv := newServer(server.NewHandler(logger), logger)
 	srv.ReadHeaderTimeout = headerTimeout
 	srv.IdleTimeout = idleTimeout
+	terminal := watchConnTerminal(srv)
 
 	listener := newTestListener(t)
 	if configure != nil {
@@ -152,7 +201,7 @@ func startRejectLogServerWithShutdown(t *testing.T, headerTimeout, idleTimeout t
 		done <- serve(ctx, noStop, srv, listener, logger, time.Second)
 	}()
 	t.Cleanup(func() { stopServe(t, cancel, done, listener) })
-	return listener.Addr().String(), logs, cancel, done
+	return listener.Addr().String(), logs, cancel, done, terminal
 }
 
 func TestNewServerLogsRequestsRejectedBeforeTheHandler(t *testing.T) {
@@ -216,6 +265,7 @@ func TestNewServerLogsHeaderReadTimeout(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			addr, logs, observed := startReadDeadlineServer(t, headerTimeout, readTimeout)
+			terminal := observed.terminal
 			conn := dialRaw(t, addr)
 			if tc.send != "" {
 				if _, err := io.WriteString(conn, tc.send); err != nil {
@@ -228,7 +278,7 @@ func TestNewServerLogsHeaderReadTimeout(t *testing.T) {
 				t.Errorf("response = %q, want none: net/http closes without a response", response)
 			}
 
-			records := waitForRejectedRecords(t, logs, 1)
+			records := waitForRejectedRecords(t, logs, terminal)
 			if len(records) != 1 {
 				t.Fatalf("got %d http_request_rejected records, want exactly 1: %s", len(records), logs.String())
 			}
@@ -273,7 +323,7 @@ func TestNewServerLogsTheOutcomeOfAHeaderReadTimeout(t *testing.T) {
 		{"nothing sent", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			addr, logs := startRejectLogServer(t, headerTimeout, time.Minute)
+			addr, logs, terminal := startRejectLogServer(t, headerTimeout, time.Minute)
 			conn := dialRaw(t, addr)
 			if tc.send != "" {
 				if _, err := io.WriteString(conn, tc.send); err != nil {
@@ -281,7 +331,7 @@ func TestNewServerLogsTheOutcomeOfAHeaderReadTimeout(t *testing.T) {
 				}
 			}
 			_, response := expectClosedWithin(t, conn, 5*time.Second)
-			records := waitForRejectedRecords(t, logs, 1)
+			records := waitForRejectedRecords(t, logs, terminal)
 			if len(records) != 1 {
 				t.Fatalf("got %d http_request_rejected records, want exactly 1: %s", len(records), logs.String())
 			}
@@ -310,7 +360,7 @@ func TestNewServerLogsTheOutcomeOfAHeaderReadTimeout(t *testing.T) {
 // same stall after an answered request on the same connection.
 func TestNewServerLogsTheBadRequestAfterAHeaderTimeoutOnAKeepAliveConnection(t *testing.T) {
 	const headerTimeout = 200 * time.Millisecond
-	addr, logs := startRejectLogServer(t, headerTimeout, time.Minute)
+	addr, logs, terminal := startRejectLogServer(t, headerTimeout, time.Minute)
 	conn := dialRaw(t, addr)
 	reader := bufio.NewReader(conn)
 	if _, err := io.WriteString(conn, "GET /healthz HTTP/1.1\r\nHost: test\r\n\r\n"); err != nil {
@@ -326,7 +376,7 @@ func TestNewServerLogsTheBadRequestAfterAHeaderTimeoutOnAKeepAliveConnection(t *
 	if err != nil || string(rest) != netHTTPBadRequest {
 		t.Fatalf("read = %q, %v; want the net/http 400", rest, err)
 	}
-	records := waitForRejectedRecords(t, logs, 1)
+	records := waitForRejectedRecords(t, logs, terminal)
 	if len(records) != 1 {
 		t.Fatalf("got %d http_request_rejected records, want exactly 1: %s", len(records), logs.String())
 	}
@@ -444,18 +494,14 @@ func (c *shutdownHeaderConn) Read(p []byte) (int, error) {
 	return c.Conn.Read(p)
 }
 
-// waitForRejectedRecords returns the http_request_rejected records once at
-// least want of them are logged, or after a short wait. A silent header read
+// waitForRejectedRecords returns the http_request_rejected records once the
+// terminal ConnState callback of the connection finished. A silent header read
 // timeout is logged when the close hook runs, which can be a moment after the
-// client sees the connection close.
-func waitForRejectedRecords(t *testing.T, logs *syncBuffer, want int) []map[string]any {
+// client sees the connection close. After the hook returned, the connection
+// cannot log another record, so the result is complete without a timing grace.
+func waitForRejectedRecords(t *testing.T, logs *syncBuffer, terminal <-chan struct{}) []map[string]any {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for len(rejectedRecords(t, logs)) < want && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	// Give an unexpected second record the chance to appear.
-	time.Sleep(30 * time.Millisecond)
+	waitConnTerminal(t, terminal)
 	return rejectedRecords(t, logs)
 }
 
@@ -506,7 +552,6 @@ func TestNewServerIdleKeepAliveTimeoutIsNotLogged(t *testing.T) {
 	if elapsed := closedAt.Sub(idleAt); elapsed < idleTimeout/2 {
 		t.Fatalf("server closed the idle connection after %v, want at least %v", elapsed, idleTimeout/2)
 	}
-	time.Sleep(50 * time.Millisecond)
 	if records := rejectedRecords(t, logs); len(records) != 0 {
 		t.Errorf("records = %v, want none for an idle keep-alive close", records)
 	}
@@ -517,7 +562,7 @@ func TestNewServerIdleKeepAliveTimeoutIsNotLogged(t *testing.T) {
 
 func TestNewServerLogsPartialHeadTimeoutAfterKeepAliveRequest(t *testing.T) {
 	const headerTimeout = 200 * time.Millisecond
-	addr, logs := startRejectLogServer(t, headerTimeout, time.Minute)
+	addr, logs, terminal := startRejectLogServer(t, headerTimeout, time.Minute)
 	conn := dialRaw(t, addr)
 	reader := bufio.NewReader(conn)
 	if _, err := io.WriteString(conn, "GET /healthz HTTP/1.1\r\nHost: test\r\n\r\n"); err != nil {
@@ -532,7 +577,7 @@ func TestNewServerLogsPartialHeadTimeoutAfterKeepAliveRequest(t *testing.T) {
 	if rest, err := io.ReadAll(reader); err != nil || len(rest) != 0 {
 		t.Fatalf("read = %q, %v; want a silent close", rest, err)
 	}
-	records := waitForRejectedRecords(t, logs, 1)
+	records := waitForRejectedRecords(t, logs, terminal)
 	if len(records) != 1 {
 		t.Fatalf("got %d http_request_rejected records, want exactly 1: %s", len(records), logs.String())
 	}
@@ -549,7 +594,7 @@ func TestNewServerLogsPartialHeadTimeoutAfterKeepAliveRequest(t *testing.T) {
 // response), not since that late byte.
 func TestNewServerPartialHeadBufferedWithAnAnsweredRequestKeepsItsStart(t *testing.T) {
 	const headerTimeout = 1500 * time.Millisecond
-	addr, logs := startRejectLogServer(t, headerTimeout, time.Minute)
+	addr, logs, terminal := startRejectLogServer(t, headerTimeout, time.Minute)
 	conn := dialRaw(t, addr)
 	reader := bufio.NewReader(conn)
 	if _, err := io.WriteString(conn, "GET /healthz HTTP/1.1\r\nHost: test\r\n\r\nGET /healthz HTTP/1.1\r\nHost: te"); err != nil {
@@ -565,7 +610,7 @@ func TestNewServerPartialHeadBufferedWithAnAnsweredRequestKeepsItsStart(t *testi
 	if rest, err := io.ReadAll(reader); err != nil || len(rest) != 0 {
 		t.Fatalf("read = %q, %v; want a silent close", rest, err)
 	}
-	records := waitForRejectedRecords(t, logs, 1)
+	records := waitForRejectedRecords(t, logs, terminal)
 	if len(records) != 1 {
 		t.Fatalf("got %d http_request_rejected records, want exactly 1: %s", len(records), logs.String())
 	}
@@ -651,13 +696,13 @@ func TestNewServerOversizedHeadAfterBodyLogsRejectionOnce(t *testing.T) {
 // TestNewServerStalledBodyIsNotAHeaderReadTimeout checks that the read timeout
 // of a request body, which is not a header timeout, is not logged as one.
 func TestNewServerStalledBodyIsNotAHeaderReadTimeout(t *testing.T) {
-	addr, logs := startShortTimeoutServer(t, 300*time.Millisecond)
+	addr, logs, terminal := startShortTimeoutServer(t, 300*time.Millisecond)
 	conn := dialRaw(t, addr)
 	if _, err := io.WriteString(conn, "POST /healthz HTTP/1.1\r\nHost: test\r\nContent-Length: 100\r\n\r\n"); err != nil {
 		t.Fatalf("write: %v", err)
 	}
 	expectClosedWithin(t, conn, 5*time.Second)
-	time.Sleep(50 * time.Millisecond)
+	waitConnTerminal(t, terminal)
 	if records := rejectedRecords(t, logs); len(records) != 0 {
 		t.Errorf("records = %v, want none for a stalled request body", records)
 	}
@@ -685,6 +730,7 @@ func TestNewServerHijackedConnectionIsNeverLogged(t *testing.T) {
 		hijacked <- err
 	})
 	srv := newServer(handler, logger)
+	terminal := watchConnTerminal(srv)
 	listener := newTestListener(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -704,7 +750,8 @@ func TestNewServerHijackedConnectionIsNeverLogged(t *testing.T) {
 		t.Fatal("handler did not finish")
 	}
 	readUntilClosed(t, conn)
-	time.Sleep(50 * time.Millisecond)
+	// A hijacked connection reports StateHijacked, never StateClosed.
+	waitConnTerminal(t, terminal)
 	if records := rejectedRecords(t, logs); len(records) != 0 {
 		t.Errorf("records = %v, want none for a hijacked connection", records)
 	}

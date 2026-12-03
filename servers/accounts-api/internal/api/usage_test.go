@@ -5,6 +5,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -197,13 +198,37 @@ func TestReportUsageValidation(t *testing.T) {
 	}
 	_, err = c.ReportUsage(ctx(), connect.NewRequest(&accountsv1.ReportUsageRequest{Reports: many}))
 	wantCode(t, err, connect.CodeInvalidArgument)
-	// A window that ends within 1 minute after the server time and an old
-	// window are accepted; 500 reports are accepted.
-	current := window(now.Add(time.Minute))
-	if current.Add(billing.WindowLength).After(now.Add(time.Minute)) {
-		current = current.Add(-billing.WindowLength)
+	// The server accepts a window that ends at most 1 minute after its own
+	// time. Pin the test clock relative to a 5-minute boundary so the check
+	// does not depend on the wall time at which the test starts: boundary is
+	// the first aligned window end more than 1 minute ahead of the clock.
+	setClock := func(target time.Time) {
+		// Now reads the clock and advances it by a millisecond.
+		read := env.Clock.Now()
+		env.Clock.Advance(target.Sub(read) - time.Millisecond)
 	}
-	reportUsage(t, c, report(org, meterEgress, current, 1, 0), report(org, meterEgress, time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC), 1, 0))
+	boundary := window(env.Clock.Now().Add(time.Minute + 10*time.Second)).Add(billing.WindowLength)
+	endingAtBoundary := report(org, meterEgress, boundary.Add(-billing.WindowLength), 1, 0)
+	// One second before the limit the window that ends at the boundary is
+	// still too far ahead.
+	setClock(boundary.Add(-time.Minute - time.Second))
+	_, err = c.ReportUsage(ctx(), connect.NewRequest(&accountsv1.ReportUsageRequest{Reports: []*accountsv1.UsageReport{endingAtBoundary}}))
+	wantCode(t, err, connect.CodeInvalidArgument)
+	if !strings.Contains(err.Error(), "reports[0]") {
+		t.Fatalf("error %v does not name the index", err)
+	}
+	// At the limit the window that ends at the boundary is accepted, and the
+	// next aligned window, which ends 5 minutes later, is rejected.
+	setClock(boundary.Add(-time.Minute))
+	nextAligned := report(org, meterEgress, boundary, 1, 0)
+	_, err = c.ReportUsage(ctx(), connect.NewRequest(&accountsv1.ReportUsageRequest{Reports: []*accountsv1.UsageReport{nextAligned}}))
+	wantCode(t, err, connect.CodeInvalidArgument)
+	if !strings.Contains(err.Error(), "reports[0]") {
+		t.Fatalf("error %v does not name the index", err)
+	}
+	setClock(boundary.Add(-time.Minute))
+	// An old window is accepted together with it; 500 reports are accepted.
+	reportUsage(t, c, endingAtBoundary, report(org, meterEgress, time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC), 1, 0))
 	reportUsage(t, c, many[:500]...)
 }
 
@@ -230,7 +255,20 @@ func TestZeroAmountReportExpiringGrantQueuesLowBalance(t *testing.T) {
 		t.Fatalf("%d low-balance notifications before the expiry", n)
 	}
 
-	env.Clock.Advance(time.Hour + (billing.GrantExpireTime(env.Clock.Now()).Sub(env.Clock.Now())))
+	// Advance from the stored expiry. Recomputing it with GrantExpireTime from
+	// the current clock can land before the stored value around month-end and
+	// leap-day boundaries, because AddDate normalizes the date.
+	var expires time.Time
+	if err := env.DB.Pool.QueryRow(ctx(), `SELECT expire_time FROM credit_grants
+		WHERE billing_account_id = $1 AND source = 'subscription_credit'`, f.AccountID).Scan(&expires); err != nil {
+		t.Fatal(err)
+	}
+	if d := expires.Add(time.Hour).Sub(env.Clock.Now()); d > 0 {
+		env.Clock.Advance(d)
+	}
+	if !env.Clock.Now().After(expires) {
+		t.Fatalf("clock %v is not after the stored expiry %v", env.Clock.Now(), expires)
+	}
 	w := window(env.Clock.Now()).Add(-billing.WindowLength)
 	reportUsage(t, env.Service(), report(org, meterEgress, w, 1, 0))
 
@@ -1147,6 +1185,76 @@ func TestLinkOrganizationRoles(t *testing.T) {
 	}
 }
 
+// TestLinkOrganizationFirstNonpaymentStartsAtLinkTime links an organization to
+// an account that has no good standing and no recorded non-payment. The
+// test clock advances on every read, so a status sync that samples the clock
+// again after the link insert would start the block after the link time.
+func TestLinkOrganizationFirstNonpaymentStartsAtLinkTime(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	owner := newPerson(env, "owner")
+	accountID := createAccount(t, owner, "Empty").GetBillingAccountId()
+	org := newOrg(t)
+
+	resp := link(t, env, accountID, org, owner.ID, "Org")
+
+	var linkTime time.Time
+	var nonpayment *time.Time
+	if err := env.DB.Pool.QueryRow(ctx(), `SELECT l.link_time, a.nonpayment_since
+		FROM organization_links l JOIN billing_accounts a USING (billing_account_id)
+		WHERE l.service = $1 AND l.organization_id = $2`, "ownsand", org).Scan(&linkTime, &nonpayment); err != nil {
+		t.Fatal(err)
+	}
+	if nonpayment == nil || !nonpayment.Equal(linkTime) {
+		t.Errorf("nonpayment_since = %v, want link time %v", nonpayment, linkTime)
+	}
+	st := resp.GetStatus()
+	if st.GetStatus() != blocked {
+		t.Fatalf("status = %v, want blocked", st.GetStatus())
+	}
+	if got := st.GetBlockedSince().AsTime(); !got.Equal(linkTime) {
+		t.Errorf("blocked_since = %v, want link time %v", got, linkTime)
+	}
+	suspend := linkTime.Add(billing.SuspendAfter)
+	if got := st.GetSuspendTime().AsTime(); !got.Equal(suspend) {
+		t.Errorf("suspend_time = %v, want %v", got, suspend)
+	}
+	var key, suspendDetail string
+	if err := env.DB.Pool.QueryRow(ctx(), `SELECT dedup_key, details->>'suspend_time' FROM billing_notifications
+		WHERE billing_account_id = $1 AND kind = $2`, accountID, string(billing.NotifyOrganizationBlocked)).Scan(&key, &suspendDetail); err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("/%d", linkTime.UnixMicro()); !strings.HasSuffix(key, want) {
+		t.Errorf("notice key %q does not end in %q", key, want)
+	}
+	if want := suspend.UTC().Format(time.RFC3339Nano); suspendDetail != want {
+		t.Errorf("notice suspend_time = %q, want %q", suspendDetail, want)
+	}
+
+	// The suspension boundary: one microsecond before it the link is still
+	// blocked, at it the link is suspended. The next clock read returns
+	// the time that the clock holds after the advance.
+	syncAt := func(at time.Time) billing.OrganizationStatus {
+		t.Helper()
+		peek := env.Clock.Now() // the clock now holds peek plus one millisecond
+		env.Clock.Advance(at.Sub(peek) - time.Millisecond)
+		if err := env.Billing.SyncAccount(ctx(), accountID); err != nil {
+			t.Fatal(err)
+		}
+		cur, ok, err := billing.CurrentStatus(ctx(), env.DB.Pool, "ownsand", org)
+		if err != nil || !ok {
+			t.Fatalf("CurrentStatus = %v, %v", ok, err)
+		}
+		return cur
+	}
+	if cur := syncAt(suspend.Add(-time.Microsecond)); cur.Status != billing.StatusBlocked {
+		t.Errorf("status one microsecond before the boundary = %v, want blocked", cur.Status)
+	}
+	if cur := syncAt(suspend); cur.Status != billing.StatusSuspended {
+		t.Errorf("status at the boundary = %v, want suspended", cur.Status)
+	}
+}
+
 type organizationLinkLog struct {
 	Message          string `json:"msg"`
 	Level            string `json:"level"`
@@ -1570,22 +1678,55 @@ func sameMonthWindows(env *testenv.Env) (w, earlier time.Time) {
 	}
 }
 
+// usageRow is one row of ListUsageSummary or one meter of
+// GetOrganizationBilling, with every field a client sees. Service and
+// Organization are zero for a meter usage.
+type usageRow struct {
+	Service      accountsv1.ServiceId
+	Organization string
+	Meter        accountsv1.Meter
+	Quantity     int64
+	Amount       int64
+}
+
+// usagePage is one ListUsageSummary response as received.
+type usagePage struct {
+	Rows  []usageRow
+	Total int64
+	Token string
+}
+
+// usageRowKey is the ordering key of ListUsageSummary: the service, the
+// organization ID and the meter key, each compared bytewise (COLLATE "C").
+func usageRowKey(r usageRow) [3]string {
+	key, _, _ := billing.MeterKey(r.Meter)
+	return [3]string{accountsv1.ServiceId_name[int32(r.Service)], r.Organization, key}
+}
+
+// sortedUsageRows returns rows in the order of ListUsageSummary, so a test
+// states its expected rows in any order and still pins the contract order.
+func sortedUsageRows(rows ...usageRow) []usageRow {
+	out := slices.Clone(rows)
+	slices.SortFunc(out, func(a, b usageRow) int {
+		ka, kb := usageRowKey(a), usageRowKey(b)
+		return slices.Compare(ka[:], kb[:])
+	})
+	return out
+}
+
 // monthlyUsage reads the usage views of a linked organization and billing
-// account for the month of w: the meter usages of GetOrganizationBilling as
-// "meter=quantity/amount", the rows of ListUsageSummary (read page by page
-// with 2 rows per page) as "organization suffix/meter=quantity/amount" and
-// the total amount of the summary.
-func monthlyUsage(t *testing.T, env *testenv.Env, f fixture, org string, w time.Time) (meters, rows map[string]string, total int64) {
+// account for the month of w: the meter usages of GetOrganizationBilling in
+// response order and the pages of ListUsageSummary (read with 2 rows per page)
+// exactly as received, with each page's rows in order, total and token.
+func monthlyUsage(t *testing.T, env *testenv.Env, f fixture, org string, w time.Time) (meters []usageRow, pages []usagePage) {
 	t.Helper()
 	resp, err := env.Service().GetOrganizationBilling(ctx(), connect.NewRequest(&accountsv1.GetOrganizationBillingRequest{Service: ownsand, OrganizationId: org}))
 	if err != nil {
 		t.Fatalf("GetOrganizationBilling: %v", err)
 	}
-	meters = map[string]string{}
 	for _, mu := range resp.Msg.GetMeterUsages() {
-		meters[mu.GetMeter().String()] = fmt.Sprintf("%d/%d", mu.GetQuantity(), mu.GetAmountUsdMicros())
+		meters = append(meters, usageRow{Meter: mu.GetMeter(), Quantity: mu.GetQuantity(), Amount: mu.GetAmountUsdMicros()})
 	}
-	rows = map[string]string{}
 	token := ""
 	const pageLimit = 2 // The saturation fixtures have three or four rows, two per page.
 	for pageNumber := 1; pageNumber <= pageLimit; pageNumber++ {
@@ -1596,19 +1737,52 @@ func monthlyUsage(t *testing.T, env *testenv.Env, f fixture, org string, w time.
 		}
 		nextToken := page.Msg.GetNextPageToken()
 		checkUsagePageToken(t, "ListUsageSummary", pageNumber, pageLimit, token, nextToken)
-		if pageNumber > 1 && page.Msg.GetTotalAmountUsdMicros() != total {
-			t.Fatalf("total changed between pages: %d then %d", total, page.Msg.GetTotalAmountUsdMicros())
-		}
-		total = page.Msg.GetTotalAmountUsdMicros()
+		got := usagePage{Total: page.Msg.GetTotalAmountUsdMicros(), Token: nextToken}
 		for _, r := range page.Msg.GetRows() {
-			id := r.GetOrganizationId()
-			rows[fmt.Sprintf("%s/%s", id[len(id)-4:], r.GetMeter())] = fmt.Sprintf("%d/%d", r.GetQuantity(), r.GetAmountUsdMicros())
+			got.Rows = append(got.Rows, usageRow{Service: r.GetService(), Organization: r.GetOrganizationId(), Meter: r.GetMeter(), Quantity: r.GetQuantity(), Amount: r.GetAmountUsdMicros()})
 		}
+		pages = append(pages, got)
 		if token = nextToken; token == "" {
 			break
 		}
 	}
-	return meters, rows, total
+	return meters, pages
+}
+
+// checkUsagePages compares the pages of ListUsageSummary with the expected
+// rows in contract order, split into pages of the given lengths. Every page
+// carries wantTotal; every page but the last continues and the last ends the
+// listing with an empty token.
+func checkUsagePages(t *testing.T, pages []usagePage, wantRows []usageRow, wantTotal int64, wantLens ...int) {
+	t.Helper()
+	wantRows = sortedUsageRows(wantRows...)
+	if len(pages) != len(wantLens) {
+		t.Fatalf("ListUsageSummary returned %d pages, want %d: %+v", len(pages), len(wantLens), pages)
+	}
+	rest := wantRows
+	for i, page := range pages {
+		last := i == len(pages)-1
+		if len(rest) < wantLens[i] {
+			t.Fatalf("test bug: page lengths %v exceed the %d expected rows", wantLens, len(wantRows))
+		}
+		wantPage := rest[:wantLens[i]]
+		rest = rest[wantLens[i]:]
+		if !slices.Equal(page.Rows, wantPage) {
+			t.Errorf("ListUsageSummary page %d rows = %+v, want %+v", i+1, page.Rows, wantPage)
+		}
+		if page.Total != wantTotal {
+			t.Errorf("ListUsageSummary page %d total_amount_usd_micros = %d, want %d", i+1, page.Total, wantTotal)
+		}
+		if last && page.Token != "" {
+			t.Errorf("ListUsageSummary last page %d continues with token %q", i+1, page.Token)
+		}
+		if !last && page.Token == "" {
+			t.Errorf("ListUsageSummary page %d has no continuation token", i+1)
+		}
+	}
+	if len(rest) != 0 {
+		t.Errorf("ListUsageSummary omitted rows %+v", rest)
+	}
 }
 
 func storedSum(t *testing.T, env *testenv.Env, column, org string, meter accountsv1.Meter) string {
@@ -1648,31 +1822,25 @@ func TestUsageQuantitySumSaturates(t *testing.T) {
 		report(org2, meterClassB, w, 7, 70),
 	)
 
-	meters, rows, total := monthlyUsage(t, env, f, org1, w)
-	wantMeters := map[string]string{
-		"METER_OWNSAND_RELAY_EGRESS": fmt.Sprintf("%d/30", int64(math.MaxInt64)), // saturated
-		"METER_OWNSAND_R2_STORAGE":   fmt.Sprintf("%d/70", int64(math.MaxInt64)), // exactly the maximum
-		"METER_OWNSAND_CLASS_A_RPC":  "10/110",
-		"METER_OWNSAND_CLASS_B_RPC":  "0/0",
+	maxInt := int64(math.MaxInt64)
+	meters, pages := monthlyUsage(t, env, f, org1, w)
+	// GetOrganizationBilling lists every meter of the service in Meter order.
+	wantMeters := []usageRow{
+		{Meter: meterEgress, Quantity: maxInt, Amount: 30},  // saturated
+		{Meter: meterStorage, Quantity: maxInt, Amount: 70}, // exactly the maximum
+		{Meter: meterClassA, Quantity: 10, Amount: 110},
+		{Meter: meterClassB},
 	}
-	for meter, want := range wantMeters {
-		if meters[meter] != want {
-			t.Errorf("GetOrganizationBilling %s = %q, want %q", meter, meters[meter], want)
-		}
+	if !slices.Equal(meters, wantMeters) {
+		t.Errorf("GetOrganizationBilling meter usages = %+v, want %+v", meters, wantMeters)
 	}
-	suffix := func(org string) string { return org[len(org)-4:] }
-	wantRows := map[string]string{
-		suffix(org1) + "/METER_OWNSAND_RELAY_EGRESS": fmt.Sprintf("%d/30", int64(math.MaxInt64)),
-		suffix(org1) + "/METER_OWNSAND_R2_STORAGE":   fmt.Sprintf("%d/70", int64(math.MaxInt64)),
-		suffix(org1) + "/METER_OWNSAND_CLASS_A_RPC":  "10/110",
-		suffix(org2) + "/METER_OWNSAND_CLASS_B_RPC":  "7/70",
-	}
-	if fmt.Sprint(rows) != fmt.Sprint(wantRows) {
-		t.Errorf("ListUsageSummary rows = %v, want %v", rows, wantRows)
-	}
-	if total != 10+20+30+40+50+60+70 {
-		t.Errorf("total_amount_usd_micros = %d, want 280", total)
-	}
+	// Four rows over two organizations: two pages of two rows each.
+	checkUsagePages(t, pages, []usageRow{
+		{Service: ownsand, Organization: org1, Meter: meterEgress, Quantity: maxInt, Amount: 30},
+		{Service: ownsand, Organization: org1, Meter: meterStorage, Quantity: maxInt, Amount: 70},
+		{Service: ownsand, Organization: org1, Meter: meterClassA, Quantity: 10, Amount: 110},
+		{Service: ownsand, Organization: org2, Meter: meterClassB, Quantity: 7, Amount: 70},
+	}, 10+20+30+40+50+60+70, 2, 2)
 
 	// The stored rows keep the exact quantities.
 	if got := storedSum(t, env, "quantity", org1, meterEgress); got != "9223372036854775809" {
@@ -1716,32 +1884,150 @@ func TestUsageAmountSumSaturates(t *testing.T) {
 	insert(meterClassA, w, 9, 10)
 	insert(meterClassA, earlier, 1, 20)
 
-	meters, rows, total := monthlyUsage(t, env, f, org, w)
+	meters, pages := monthlyUsage(t, env, f, org, w)
 	maxInt := int64(math.MaxInt64)
-	wantMeters := map[string]string{
-		"METER_OWNSAND_RELAY_EGRESS": fmt.Sprintf("3/%d", maxInt), // saturated
-		"METER_OWNSAND_R2_STORAGE":   fmt.Sprintf("7/%d", maxInt), // exactly the maximum
-		"METER_OWNSAND_CLASS_A_RPC":  "10/30",
-		"METER_OWNSAND_CLASS_B_RPC":  "0/0",
+	wantMeters := []usageRow{
+		{Meter: meterEgress, Quantity: 3, Amount: maxInt},  // saturated
+		{Meter: meterStorage, Quantity: 7, Amount: maxInt}, // exactly the maximum
+		{Meter: meterClassA, Quantity: 10, Amount: 30},
+		{Meter: meterClassB},
 	}
-	for meter, want := range wantMeters {
-		if meters[meter] != want {
-			t.Errorf("GetOrganizationBilling %s = %q, want %q", meter, meters[meter], want)
-		}
+	if !slices.Equal(meters, wantMeters) {
+		t.Errorf("GetOrganizationBilling meter usages = %+v, want %+v", meters, wantMeters)
 	}
-	suffix := org[len(org)-4:]
-	wantRows := map[string]string{
-		suffix + "/METER_OWNSAND_RELAY_EGRESS": wantMeters["METER_OWNSAND_RELAY_EGRESS"],
-		suffix + "/METER_OWNSAND_R2_STORAGE":   wantMeters["METER_OWNSAND_R2_STORAGE"],
-		suffix + "/METER_OWNSAND_CLASS_A_RPC":  wantMeters["METER_OWNSAND_CLASS_A_RPC"],
-	}
-	if fmt.Sprint(rows) != fmt.Sprint(wantRows) {
-		t.Errorf("ListUsageSummary rows = %v, want %v", rows, wantRows)
-	}
-	if total != maxInt {
-		t.Errorf("total_amount_usd_micros = %d, want the saturated %d", total, maxInt)
-	}
+	// Three rows of one organization: pages of two rows and one row. The
+	// total saturates like the sums.
+	checkUsagePages(t, pages, []usageRow{
+		{Service: ownsand, Organization: org, Meter: meterEgress, Quantity: 3, Amount: maxInt},
+		{Service: ownsand, Organization: org, Meter: meterStorage, Quantity: 7, Amount: maxInt},
+		{Service: ownsand, Organization: org, Meter: meterClassA, Quantity: 10, Amount: 30},
+	}, maxInt, 2, 1)
 	if got := storedSum(t, env, "amount_usd_micros", org, meterEgress); got != "18446744073709551614" {
 		t.Errorf("stored egress amount sum = %s, want 18446744073709551614", got)
+	}
+}
+
+// setBalance writes the balance of a billing account directly: the ledger
+// rejects a balance below the minimum, so the fixture of a balance at the
+// boundary cannot come from reports.
+func setBalance(t *testing.T, env *testenv.Env, accountID string, balance int64) {
+	t.Helper()
+	if _, err := env.DB.Pool.Exec(ctx(), `UPDATE billing_accounts SET balance_usd_micros = $2 WHERE billing_account_id = $1`, accountID, balance); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func storedBalance(t *testing.T, env *testenv.Env, accountID string) int64 {
+	t.Helper()
+	var balance int64
+	if err := env.DB.Pool.QueryRow(ctx(), `SELECT balance_usd_micros FROM billing_accounts WHERE billing_account_id = $1`, accountID).Scan(&balance); err != nil {
+		t.Fatal(err)
+	}
+	return balance
+}
+
+func ledgerEntryCount(t *testing.T, env *testenv.Env, accountID string) int {
+	t.Helper()
+	var n int
+	if err := env.DB.Pool.QueryRow(ctx(), `SELECT count(*) FROM ledger_entries WHERE billing_account_id = $1`, accountID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// TestReportUsageBalanceLowerBound covers the lower bound of the balance: a
+// report whose exact result is math.MinInt64 succeeds, one micro-USD below
+// fails with failed_precondition and the report index, the rejection is
+// atomic, earlier reports of the request stay applied, and the original
+// report is deducted exactly once after credit raises the balance.
+func TestReportUsageBalanceLowerBound(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	f := newFixture(t, env)
+	subscribe(t, env, f)
+	org := newOrg(t)
+	link(t, env, f.AccountID, org, f.Owner.ID, "Acme")
+	env.Clock.Advance(15 * time.Minute)
+	w := window(env.Clock.Now()).Add(-billing.WindowLength)
+	at := func(i int) time.Time { return w.Add(-time.Duration(i) * billing.WindowLength) }
+
+	// The exact result math.MinInt64 is a valid balance.
+	setBalance(t, env, f.AccountID, math.MinInt64+7)
+	exact := reportUsage(t, env.Service(), report(org, meterEgress, at(0), 1, 7))
+	if exact.GetResults()[0].GetDuplicate() || exact.GetResults()[0].GetLedgerEntryId() == "" {
+		t.Fatalf("exact lower bound result = %v", exact.GetResults()[0])
+	}
+	if b := storedBalance(t, env, f.AccountID); b != math.MinInt64 {
+		t.Fatalf("balance %d after the exact lower bound, want %d", b, int64(math.MinInt64))
+	}
+
+	// One micro-USD below the lower bound is rejected, after an earlier
+	// report of the same request that fits.
+	setBalance(t, env, f.AccountID, math.MinInt64+6)
+	before := usageReportCount(t, env)
+	entriesBefore := ledgerEntryCount(t, env, f.AccountID)
+	fits := report(org, meterEgress, at(1), 2, 1)
+	rejected := report(org, meterEgress, at(2), 3, 7)
+	_, err := env.Service().ReportUsage(ctx(), connect.NewRequest(&accountsv1.ReportUsageRequest{
+		Reports: []*accountsv1.UsageReport{fits, rejected},
+	}))
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("ReportUsage below the lower bound = %v, want failed_precondition", err)
+	}
+	var ce *connect.Error
+	if !errors.As(err, &ce) || len(ce.Details()) != 1 {
+		t.Fatalf("error details = %v, want one detail", err)
+	}
+	msg, err := ce.Details()[0].Value()
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail, ok := msg.(*accountsv1.UsageReportRejection)
+	if !ok || detail.GetReportIndex() != 1 ||
+		detail.GetReason() != accountsv1.UsageReportRejectionReason_USAGE_REPORT_REJECTION_REASON_BALANCE_BELOW_MINIMUM {
+		t.Fatalf("detail = %v, want balance_below_minimum at index 1", msg)
+	}
+	// The rejected report left no row and no entry; the earlier report stays.
+	if n := usageReportCount(t, env); n != before+1 {
+		t.Fatalf("usage_reports rows = %d, want %d (only the earlier report)", n, before+1)
+	}
+	if n := ledgerEntryCount(t, env, f.AccountID); n != entriesBefore+1 {
+		t.Fatalf("ledger entries = %d, want %d", n, entriesBefore+1)
+	}
+	if b := storedBalance(t, env, f.AccountID); b != math.MinInt64+5 {
+		t.Fatalf("balance %d, want %d (only the earlier report deducted)", b, int64(math.MinInt64)+5)
+	}
+	if !strings.Contains(env.Logs.String(), `"msg":"billing_usage_report_rejected"`) {
+		t.Error("no billing_usage_report_rejected record")
+	}
+
+	// The same request fails again at the same index; the earlier report is
+	// a duplicate and deducts nothing again.
+	_, err = env.Service().ReportUsage(ctx(), connect.NewRequest(&accountsv1.ReportUsageRequest{
+		Reports: []*accountsv1.UsageReport{fits, rejected},
+	}))
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("repeated ReportUsage = %v, want failed_precondition", err)
+	}
+	if b := storedBalance(t, env, f.AccountID); b != math.MinInt64+5 {
+		t.Fatalf("balance %d after the repeat, want %d", b, int64(math.MinInt64)+5)
+	}
+
+	// Credit raises the balance: the retry with the original key succeeds,
+	// the earlier report is a duplicate, and the rejected one deducts once.
+	setBalance(t, env, f.AccountID, 10)
+	retry := reportUsage(t, env.Service(), fits, rejected).GetResults()
+	if !retry[0].GetDuplicate() || retry[1].GetDuplicate() || retry[1].GetLedgerEntryId() == "" {
+		t.Fatalf("retry results = %v", retry)
+	}
+	if b := storedBalance(t, env, f.AccountID); b != 3 {
+		t.Fatalf("balance %d after the retry, want 3", b)
+	}
+	again := reportUsage(t, env.Service(), rejected).GetResults()[0]
+	if !again.GetDuplicate() || again.GetLedgerEntryId() != retry[1].GetLedgerEntryId() {
+		t.Fatalf("second retry result = %v", again)
+	}
+	if b := storedBalance(t, env, f.AccountID); b != 3 {
+		t.Fatalf("balance %d after the second retry, want 3 (deducted once)", b)
 	}
 }

@@ -342,15 +342,40 @@ func TestRemovalFencesInFlightStatusWrite(t *testing.T) {
 			waitClosed(t, written, "the status write to finish")
 		})
 	}
-	t.Cleanup(finishWriter)
+	// The drain hook proves that the removal reached stopStatusWriter while
+	// the writer still holds statusMu, so the wait below is not a guess about
+	// goroutine scheduling.
+	drainEntered := make(chan struct{})
+	a.statusDrainHook = func() { close(drainEntered) }
+	removalStarted := make(chan struct{})
+	removed := make(chan error, 1)
+	removalDone := make(chan struct{})
+	// The cleanup releases the writer first and then joins the removal
+	// goroutine, so no goroutine outlives the test on any exit path.
+	t.Cleanup(func() {
+		finishWriter()
+		select {
+		case <-removalStarted:
+			select {
+			case <-removalDone:
+			case <-time.After(20 * time.Second):
+				t.Error("removal goroutine did not finish")
+			}
+		default:
+		}
+	})
 	go func() {
 		defer close(written)
 		a.writeStatus(t.Context())
 	}()
 	waitClosed(t, entered, "the status write to enter the hook")
 
-	removed := make(chan error, 1)
-	go func() { removed <- a.removeDevice(context.Background()) }()
+	go func() {
+		defer close(removalDone)
+		close(removalStarted)
+		removed <- a.removeDevice(context.Background())
+	}()
+	waitClosed(t, drainEntered, "the removal to reach the status drain")
 	select {
 	case err := <-removed:
 		t.Fatalf("removal finished while a status write was in flight: %v", err)
@@ -1442,6 +1467,7 @@ type getGate struct {
 	mu       sync.Mutex
 	gets     int
 	started  chan struct{}
+	holding  chan struct{}
 	earlyGET chan struct{}
 	release  chan struct{}
 	once     sync.Once
@@ -1454,6 +1480,7 @@ func newGetGate(id string) *getGate {
 	return &getGate{
 		id:       id,
 		started:  make(chan struct{}),
+		holding:  make(chan struct{}),
 		earlyGET: make(chan struct{}),
 		release:  make(chan struct{}),
 	}
@@ -1533,12 +1560,23 @@ func (g *getGate) hook(r *http.Request) int {
 	g.mu.Unlock()
 	if first {
 		close(g.started)
-		select {
-		case <-g.release:
-		case <-r.Context().Done():
-		}
+		g.hold(r.Context())
 	}
 	return 0
+}
+
+// hold is the wait of the first matching download. It closes holding on the
+// way into the wait and returns only after the gate is released or ctx ends,
+// so a closed holding channel proves the request is parked here and cannot
+// have returned: started alone only proves that the hook was entered. A select
+// cannot signal after it commits, so holding closes just before it; the
+// request cannot leave hold without that select returning.
+func (g *getGate) hold(ctx context.Context) {
+	close(g.holding)
+	select {
+	case <-g.release:
+	case <-ctx.Done():
+	}
 }
 
 func (g *getGate) count() int {

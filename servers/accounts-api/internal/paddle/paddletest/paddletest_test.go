@@ -4,6 +4,7 @@ package paddletest
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
@@ -598,4 +600,134 @@ func TestChargeRouteMatching(t *testing.T) {
 	if got := len(fake.Charges()); got != 1 {
 		t.Errorf("recorded %d charges after a GET, want 1", got)
 	}
+}
+
+func TestRequestBodyValidation(t *testing.T) {
+	t.Parallel()
+	const validBody = `{"collection_mode":"manual","custom_data":{"k":"v"}}`
+	readFailure := errors.New("connection reset")
+
+	t.Run("malformed JSON creates nothing", func(t *testing.T) {
+		t.Parallel()
+		for _, body := range []string{`{"collection_mode":`, `not json`, `[1,2]`, `{"a":1} trailing`} {
+			fake := New(t)
+			assertRuleResponse(t, fake, http.MethodPost, "/transactions", body, http.StatusBadRequest, failureBody(CodeInvalidRequest))
+			assertNoTransaction(t, fake)
+		}
+	})
+
+	t.Run("read error creates nothing even when the bytes read are valid JSON", func(t *testing.T) {
+		t.Parallel()
+		fake := New(t)
+		body := io.MultiReader(strings.NewReader(validBody), iotest.ErrReader(readFailure))
+		request := httptest.NewRequest(http.MethodPost, "/transactions", body)
+		request.Header.Set("Authorization", "Bearer "+APIKey)
+		request.Header.Set("Paddle-Version", "1")
+		recorder := httptest.NewRecorder()
+		fake.serve(recorder, request)
+		if recorder.Code != http.StatusBadRequest || recorder.Body.String() != failureBody(CodeInvalidRequest) {
+			t.Fatalf("read error answered status %d and body %q, want %d and %q",
+				recorder.Code, recorder.Body.String(), http.StatusBadRequest, failureBody(CodeInvalidRequest))
+		}
+		assertNoTransaction(t, fake)
+	})
+
+	t.Run("valid JSON creates the draft", func(t *testing.T) {
+		t.Parallel()
+		fake := New(t)
+		txn := transactionResponse(t, fake, http.MethodPost, "/transactions", validBody, http.StatusCreated)
+		stored, ok := fake.Transaction(txn.ID)
+		if !ok || stored.CollectionMode != "manual" || stored.CustomData["k"] != "v" {
+			t.Fatalf("stored transaction = %+v, found %v, want the draft from the request body", stored, ok)
+		}
+		if want := fake.NewID("txn"); want != "txn_00000000000000000000000002" {
+			t.Fatalf("next ID = %q, want the second ID after one creation", want)
+		}
+	})
+
+	t.Run("empty body still works", func(t *testing.T) {
+		t.Parallel()
+		fake := New(t)
+		transactionResponse(t, fake, http.MethodPost, "/transactions", "", http.StatusCreated)
+	})
+
+	t.Run("failure rules and overrides win over the body check", func(t *testing.T) {
+		t.Parallel()
+		fake := New(t)
+		fake.Fail("POST /transactions", &Failure{Status: http.StatusServiceUnavailable, Code: "explicit_failure"})
+		assertRuleResponse(t, fake, http.MethodPost, "/transactions", "{", http.StatusServiceUnavailable, failureBody("explicit_failure"))
+		fake.Fail("POST /transactions", nil)
+		fake.Respond("POST /transactions", http.StatusAccepted, `{"rule":"response"}`)
+		assertRuleResponse(t, fake, http.MethodPost, "/transactions", "{", http.StatusAccepted, `{"rule":"response"}`)
+		fake.Respond("POST /transactions", 0, "")
+		assertRuleResponse(t, fake, http.MethodPost, "/transactions", "{", http.StatusBadRequest, failureBody(CodeInvalidRequest))
+		assertNoTransaction(t, fake)
+	})
+}
+
+// assertNoTransaction checks that no request created a transaction and that
+// no request consumed an ID: the next ID is the first one.
+func assertNoTransaction(t *testing.T, fake *Server) {
+	t.Helper()
+	fake.mu.Lock()
+	count := len(fake.transactions)
+	fake.mu.Unlock()
+	if count != 0 {
+		t.Errorf("fake stored %d transactions, want 0", count)
+	}
+	if got, want := fake.NewID("txn"), "txn_00000000000000000000000001"; got != want {
+		t.Errorf("next ID = %q, want %q because no ID was allocated", got, want)
+	}
+}
+
+func TestFailureRulesAreSnapshots(t *testing.T) {
+	t.Parallel()
+	fake := New(t)
+	fake.SetSubscription(paddle.Subscription{ID: "sub_demo", Status: paddle.SubscriptionStatusActive})
+	shared := &Failure{Status: http.StatusServiceUnavailable, Code: "registered"}
+	fake.Fail("POST /transactions", shared)
+	fake.FailCharges(shared)
+
+	// Editing the caller's value must change neither rule.
+	shared.Status = http.StatusTeapot
+	shared.Code = "edited"
+	shared.Hang = true
+	shared.Truncate = true
+
+	const chargePath = "/subscriptions/sub_demo/charge"
+	assertRuleResponse(t, fake, http.MethodPost, "/transactions", "{}", http.StatusServiceUnavailable, failureBody("registered"))
+	assertRuleResponse(t, fake, http.MethodPost, chargePath, "{}", http.StatusServiceUnavailable, failureBody("registered"))
+
+	// Replacing one rule leaves the other in place.
+	fake.Fail("POST /transactions", &Failure{Status: http.StatusBadGateway, Code: "replaced"})
+	assertRuleResponse(t, fake, http.MethodPost, "/transactions", "{}", http.StatusBadGateway, failureBody("replaced"))
+	assertRuleResponse(t, fake, http.MethodPost, chargePath, "{}", http.StatusServiceUnavailable, failureBody("registered"))
+
+	// Removal still works.
+	fake.Fail("POST /transactions", nil)
+	fake.FailCharges(nil)
+	transactionResponse(t, fake, http.MethodPost, "/transactions", "{}", http.StatusCreated)
+	if status, body := sendRequest(t, fake, http.MethodPost, chargePath, "{}"); status != http.StatusOK {
+		t.Errorf("charge after removal returned status %d and body %q, want %d", status, body, http.StatusOK)
+	}
+}
+
+func TestFailureEditDuringRequestsHasNoRace(t *testing.T) {
+	t.Parallel()
+	fake := New(t)
+	shared := &Failure{Status: http.StatusServiceUnavailable, Code: "registered"}
+	fake.Fail("POST /transactions", shared)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 50 {
+			shared.Status = http.StatusTeapot + i
+		}
+	}()
+	for range 50 {
+		if status, _ := sendRequest(t, fake, http.MethodPost, "/transactions", "{}"); status != http.StatusServiceUnavailable {
+			t.Errorf("status = %d, want %d", status, http.StatusServiceUnavailable)
+		}
+	}
+	<-done
 }

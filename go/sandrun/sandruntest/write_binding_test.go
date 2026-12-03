@@ -270,9 +270,11 @@ func TestFakeWriteBinding(t *testing.T) {
 				name: "conflicting overlap leaves data intact",
 				steps: []chunk{
 					{data: "AB"},
+					// The retry suffix differs from the rejected one so a fake that
+					// retains the rejected "C" at offset 2 conflicts with "D".
 					{offset: 1, data: "XC", fail: true},
-					{offset: 1, data: "BC"},
-					{offset: 3, final: true, file: "ABC"},
+					{offset: 1, data: "BD"},
+					{offset: 3, final: true, file: "ABD"},
 				},
 			},
 			{
@@ -300,8 +302,10 @@ func TestFakeWriteBinding(t *testing.T) {
 					{offset: 8, data: "IJK"},
 					{offset: 1, data: "BCDEFGHX", fail: true},
 					{offset: 11, final: true, fail: true},
-					{offset: 1, data: "BCDEFGHI"},
-					{offset: 11, final: true, file: "ABCDEFGHIJK"},
+					// The retry changes every uncovered gap byte (offsets 2, 3, 6 and
+					// 7) so retained bytes from the rejected chunk would conflict.
+					{offset: 1, data: "BZYEFWVI"},
+					{offset: 11, final: true, file: "ABZYEFWVIJK"},
 				},
 			},
 			{

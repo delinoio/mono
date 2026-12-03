@@ -192,3 +192,49 @@ describe("sandrun-sdk lint console calls", () => {
     expect(lint(header + source, "imports.test.ts")).toEqual(success);
   });
 });
+
+describe("sandrun-sdk lint module extensions", () => {
+  test.each([".mts", ".cts", ".d.mts", ".d.cts"])(
+    "checks %s sources like .ts sources",
+    (extension) => {
+      const name = `imports${extension}`;
+      expect(lint(header + "export const a = 1;\n", name)).toEqual(success);
+      expect(lint("export const a = 1;\n", name)).toEqual({
+        status: 1,
+        stdout: "",
+        stderr: `${name}: missing the Apache-2.0 SPDX header\n`,
+      });
+      expect(lint(header + 'console.log("x");\n', name)).toEqual({
+        status: 1,
+        stdout: "",
+        stderr: `${name}: the SDK must not log through console\n`,
+      });
+      expect(lint(nodeSource, name)).toEqual({
+        status: 1,
+        stdout: "",
+        stderr: `${name}: ${nodeDiagnostic}\n`,
+      });
+      expect(lint(header + 'import "../../../servers/fake";\n', name)).toEqual({
+        status: 1,
+        stdout: "",
+        stderr: `${name}: ${serverDiagnostic}\n`,
+      });
+    },
+  );
+
+  test.each([
+    "adapter.test.mts",
+    "adapter.test.cts",
+    join("testing", "helper.mts"),
+    join("testing", "helper.cts"),
+  ])("allows Node.js dependencies in %s", (name) => {
+    expect(lint(nodeSource, name)).toEqual(success);
+  });
+
+  test.each(["adapter.test.mts", "adapter.test.cts"])(
+    "allows console calls in %s",
+    (name) => {
+      expect(lint(header + 'console.log("x");\n', name)).toEqual(success);
+    },
+  );
+});

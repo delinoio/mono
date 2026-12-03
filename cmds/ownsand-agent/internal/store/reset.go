@@ -133,9 +133,32 @@ func ResetDirContext(ctx context.Context, dir string) error {
 	return resetDirContext(ctx, dir, nil)
 }
 
+// ResolveStateDir returns the physical state root that Open, PrepareDir and
+// reset use for dir. A missing root resolves to its would-be path. Callers
+// that address paths inside the state directory, such as the Firecracker VM
+// directory, must use this root so they match what reset deletes. On Windows
+// it returns dir unchanged.
+func ResolveStateDir(dir string) (string, error) {
+	if dir == "" {
+		return "", errors.New("store: state directory is required")
+	}
+	return resolveStateDir(dir)
+}
+
 func resetDirContext(ctx context.Context, dir string, beforeWipe func() error) error {
 	if dir == "" {
 		return errors.New("store: state directory is required")
+	}
+	// Resolve the root once, like Open does, so validation, the lock,
+	// enumeration and deletion all address the directory that the enrolled
+	// agent uses. Lexical cleaning of ".." beside a symlinked parent can
+	// otherwise select a different directory and lock file.
+	dir, err := ResolveStateDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("store: resolve state directory: %w", err)
 	}
 	closeRoot, err := prepareResetDir(dir)
 	if errors.Is(err, os.ErrNotExist) {

@@ -112,6 +112,43 @@ func TestActivityBodyReadResetsIdle(t *testing.T) {
 	}
 }
 
+// eofWithDataReader returns its whole payload together with io.EOF in one
+// Read call, the case that io.Reader permits and strings.Reader never
+// produces.
+type eofWithDataReader struct{ data []byte }
+
+func (r *eofWithDataReader) Read(p []byte) (int, error) {
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	if len(r.data) == 0 {
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+// TestActivityBodyReadResetsIdleOnFinalByteWithEOF guards that a byte
+// returned together with io.EOF still counts as activity, and that Read
+// passes the byte count and the error through unchanged.
+func TestActivityBodyReadResetsIdleOnFinalByteWithEOF(t *testing.T) {
+	t.Parallel()
+	var f fakeElapsed
+	a := newFakeActivity(&f)
+	body := &activityBody{ReadCloser: io.NopCloser(&eofWithDataReader{data: []byte("z")}), a: a}
+
+	f.advance(45 * time.Second)
+	if got := a.idle(); got != 45*time.Second {
+		t.Fatalf("idle = %v, want 45s", got)
+	}
+	buf := make([]byte, 4)
+	n, err := body.Read(buf)
+	if n != 1 || err != io.EOF { //nolint:errorlint // The pass-through must return io.EOF itself, not a wrapper.
+		t.Fatalf("Read = %d, %v, want 1, io.EOF", n, err)
+	}
+	if got := a.idle(); got != 0 {
+		t.Fatalf("idle after a final byte with EOF = %v, want 0", got)
+	}
+}
+
 // TestStallContextByteBeforeExpiryResetsIdle runs the real stall detector
 // under virtual time. Bytes arrive for twice the stall timeout, which a
 // detector that does not reset on a byte would cancel. After the last byte the
@@ -127,7 +164,7 @@ func TestStallContextByteBeforeExpiryResetsIdle(t *testing.T) {
 		tick := c.timing.streamStall / 20 // mirrors stallContext's check period
 
 		start := time.Now()
-		actx, _, stop := c.stallContext(context.Background(), nil, 0)
+		actx, _, stop := c.stallContext(context.Background(), nil, time.Time{})
 		defer stop()
 		a, ok := actx.Value(activityKey{}).(*activity)
 		if !ok {

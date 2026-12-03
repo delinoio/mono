@@ -7,7 +7,6 @@ package dataplane
 import (
 	"context"
 	"errors"
-	"sync"
 	"testing"
 	"time"
 
@@ -39,22 +38,21 @@ func TestRelayStreamEndRechecksAdmissionAfterQueueWake(t *testing.T) {
 				t.Run(notice, func(t *testing.T) {
 					f, g, st := blockedSendFixture(t)
 					probe := newWaitProbeContext(st.ctx)
-					resume := make(chan struct{})
-					probe.resume = resume
-					unpause := sync.OnceFunc(func() { close(resume) })
-					t.Cleanup(unpause)
+					probe.pause()
 					st.ctx = probe
 					var returned <-chan struct{}
 					var sendResult chan error
 					if notice == "acceptance" {
-						d := &acceptNoticeDispatcher{probe: probe, accepted: make(chan struct{})}
+						d := newAcceptNoticeDispatcher(probe)
 						f.r.d.opts.Dispatcher = d
+						registerRelayTeardown(t, f, []*waitProbeContext{probe}, []*rstream{st}, d.finished)
 						req := &ownsandv1.ExecRequest{OrganizationId: orgID, SandboxId: g.sandboxID, ExecId: newID(t), Command: []string{"/bin/sh", "-c", ":"}}
 						f.r.onFrame(f.c, datapath.MustNewFrame(st.id, g.sandboxID, req))
 						returned = d.accepted
 					} else {
 						done := make(chan struct{})
 						sendResult = make(chan error, 1)
+						registerRelayTeardown(t, f, []*waitProbeContext{probe}, nil, done)
 						probe.arm()
 						go func() {
 							defer close(done)
@@ -68,8 +66,12 @@ func TestRelayStreamEndRechecksAdmissionAfterQueueWake(t *testing.T) {
 					case <-time.After(5 * time.Second):
 						t.Fatal("sender did not reach the full queue")
 					}
-					// Pause before the wait selects a case. Make both capacity
-					// and cancellation ready before the sender can continue.
+					// Pause before the wait selects a case. Hide the cancellation
+					// from Done, so the sender can wake only through the queue
+					// space and must find the stream end with its admission
+					// recheck. Make capacity free and end the stream before the
+					// sender continues.
+					probe.hideCancellation()
 					<-f.c.out
 					f.r.outboundDequeued(f.c)
 					if inbound.frame == nil {
@@ -85,11 +87,21 @@ func TestRelayStreamEndRechecksAdmissionAfterQueueWake(t *testing.T) {
 					} else {
 						f.r.onFrame(f.c, inbound.frame)
 					}
-					unpause()
+					probe.release()
 					select {
 					case <-returned:
 					case <-time.After(5 * time.Second):
 						t.Fatal("sender did not return after stream end")
+					}
+					if notice == "acceptance" {
+						// The callback return alone does not show that the
+						// relay worker ended: wait for the dispatcher to
+						// return and for the worker to end the stream.
+						select {
+						case <-f.r.d.opts.Dispatcher.(*acceptNoticeDispatcher).finished:
+						case <-time.After(5 * time.Second):
+							t.Fatal("dispatcher did not return after stream end")
+						}
 					}
 					if sendResult != nil {
 						if err := <-sendResult; !errors.Is(err, context.Canceled) {
@@ -265,7 +277,10 @@ func TestRelayFullQueueTerminationReleasesWaitingSenders(t *testing.T) {
 				probe := newWaitProbeContext(stream.ctx)
 				stream.ctx = probe
 				probe.arm()
+				joined := make(chan struct{})
+				registerRelayTeardown(t, f, []*waitProbeContext{probe}, nil, joined)
 				go func() {
+					defer close(joined)
 					results <- (relaySink{f.r, stream}).Send(stream.ctx,
 						datapath.MustNewFrame(stream.id, g.sandboxID, &ownsandv1.RequestAccepted{}))
 				}()

@@ -24,9 +24,10 @@ func startHelper(_ context.Context, cmd *exec.Cmd, logger *slog.Logger) (helperP
 		return helperProcess{}, nil, err
 	}
 	process := cmd.Process
-	lifecycle := helperLifecycle{send: func(sig syscall.Signal) error {
-		return procgroup.Signal(process, sig)
-	}}
+	lifecycle := helperLifecycle{
+		send:       func(sig syscall.Signal) error { return procgroup.Signal(process, sig) },
+		sendLeader: func(sig syscall.Signal) error { return process.Signal(sig) },
+	}
 	observe := func() error {
 		var info unix.Siginfo
 		return unix.Waitid(unix.P_PID, process.Pid, &info, unix.WEXITED|unix.WNOWAIT, nil)
@@ -34,7 +35,7 @@ func startHelper(_ context.Context, cmd *exec.Cmd, logger *slog.Logger) (helperP
 	wait := func() {
 		lifecycle.reap(observe, func() { _ = cmd.Wait() }, logger.With("pid", process.Pid))
 	}
-	return helperProcess{pid: process.Pid, signal: lifecycle.signal}, wait, nil
+	return helperProcess{pid: process.Pid, signal: lifecycle.signal, signalLeader: lifecycle.signalLeader}, wait, nil
 }
 
 // helperLifecycle keeps the child PID reserved through every admitted group
@@ -44,6 +45,8 @@ type helperLifecycle struct {
 	mu        sync.Mutex
 	signalErr error
 	send      func(syscall.Signal) error
+	// sendLeader signals only the helper process, not its group.
+	sendLeader func(syscall.Signal) error
 }
 
 func (l *helperLifecycle) signal(sig syscall.Signal) error {
@@ -53,6 +56,17 @@ func (l *helperLifecycle) signal(sig syscall.Signal) error {
 		return l.signalErr
 	}
 	return l.send(sig)
+}
+
+// signalLeader signals only the helper process, under the same PID
+// reservation as signal.
+func (l *helperLifecycle) signalLeader(sig syscall.Signal) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.signalErr != nil {
+		return l.signalErr
+	}
+	return l.sendLeader(sig)
 }
 
 func (l *helperLifecycle) closeSignals(err error) {

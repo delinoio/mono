@@ -44,6 +44,22 @@ var errAttachDeviceMissing = errors.New("imagebuild: the attach output of the gu
 
 var errDiskDetachUnconfirmed = errors.New("imagebuild: guest disk detach remains unconfirmed")
 
+// errStagedImageAbsent reports a complete attachment inventory that does not
+// list the staged image, so no device of it remains to detach.
+var errStagedImageAbsent = errors.New("attached disk inventory does not list the staged image")
+
+// attachmentCheck is the result of an ownership check before a detach command.
+type attachmentCheck int
+
+const (
+	// attachmentConfirmed means the inventory associates the staged image with the expected device.
+	attachmentConfirmed attachmentCheck = iota
+	// attachmentAbsent means a complete inventory shows that the staged image is no longer attached.
+	attachmentAbsent
+	// attachmentUnconfirmed means the inventory failed, is ambiguous or names another device.
+	attachmentUnconfirmed
+)
+
 // hostRunner runs a host tool and returns its captured standard output, even on failure.
 type hostRunner func(ctx context.Context, name string, args ...string) ([]byte, error)
 
@@ -234,7 +250,7 @@ func findStagedDiskAttachment(run hostRunner, disk string) (string, error) {
 		}
 	}
 	if stagedImage == nil {
-		return "", errors.New("attached disk inventory does not list the staged image")
+		return "", errStagedImageAbsent
 	}
 	if whole == "" {
 		return "", errors.New("attached disk inventory names no whole-disk device for the staged image")
@@ -243,6 +259,25 @@ func findStagedDiskAttachment(run hostRunner, disk string) (string, error) {
 		return "", errors.New("attached disk inventory also associates the staged device with another image")
 	}
 	return whole, nil
+}
+
+// checkStagedAttachment runs a fresh bounded inventory lookup and compares the
+// result with the device that the attach reported. A diagnostic accompanies
+// attachmentUnconfirmed.
+func checkStagedAttachment(run hostRunner, disk, whole string, logger *slog.Logger) (attachmentCheck, error) {
+	current, err := findStagedDiskAttachment(run, disk)
+	switch {
+	case errors.Is(err, errStagedImageAbsent):
+		return attachmentAbsent, nil
+	case err != nil:
+		logger.Warn("verify the attached guest disk failed", "device", whole, "error", err)
+		return attachmentUnconfirmed, err
+	case current != whole:
+		err = fmt.Errorf("attached disk inventory associates the staged image with %s, not %s", current, whole)
+		logger.Warn("verify the attached guest disk failed", "device", whole, "error", err)
+		return attachmentUnconfirmed, err
+	}
+	return attachmentConfirmed, nil
 }
 
 // withAttachedDisk attaches the raw disk image without mounting it, calls use
@@ -257,7 +292,7 @@ func withAttachedDisk(ctx context.Context, run hostRunner, disk string, logger *
 		if whole := interruptedAttachDevice(out); whole != "" {
 			verify := func() bool { return verifyDiskAttachment(run, disk, whole, logger) }
 			if verify() {
-				if detachErr := detachDisk(run, whole, logger, verify); detachErr != nil {
+				if detachErr := detachDisk(run, whole, logger, nil, boolCheck(verify)); detachErr != nil {
 					err = errors.Join(err, detachErr)
 				}
 			}
@@ -277,13 +312,17 @@ func withAttachedDisk(ctx context.Context, run hostRunner, disk string, logger *
 			}
 			return err == nil && current == recovered
 		}
-		if detachErr := detachDisk(run, recovered, logger, verify); detachErr != nil {
+		if detachErr := detachDisk(run, recovered, logger, nil, boolCheck(verify)); detachErr != nil {
 			return errors.Join(errAttachDeviceMissing, detachErr)
 		}
 		return errAttachDeviceMissing
 	}
 	defer func() {
-		if detachErr := detachDisk(run, whole, logger, nil); detachErr != nil {
+		// Another process can reuse the device name after the attach, so each
+		// detach attempt first confirms that the device still belongs to the
+		// staged image.
+		verify := func() (attachmentCheck, error) { return checkStagedAttachment(run, disk, whole, logger) }
+		if detachErr := detachDisk(run, whole, logger, verify, verify); detachErr != nil {
 			err = errors.Join(err, detachErr)
 		}
 	}()
@@ -318,11 +357,24 @@ func withMountedDataVolume(ctx context.Context, run hostRunner, data, mnt string
 	return use()
 }
 
+// boolCheck adapts a check that only reports whether the device is confirmed.
+func boolCheck(verify func() bool) func() (attachmentCheck, error) {
+	return func() (attachmentCheck, error) {
+		if verify() {
+			return attachmentConfirmed, nil
+		}
+		return attachmentUnconfirmed, errors.New("attachment ownership is unconfirmed")
+	}
+}
+
 // detachDisk detaches the whole-disk device, and forces the detach when the
 // first attempt fails. Each attempt runs on a fresh bounded context that the
 // build context cannot cancel. When cleanup relies on inventory, the caller
-// verifies ownership first and verifyBeforeForce checks it again before forcing.
-func detachDisk(run hostRunner, whole string, logger *slog.Logger, verifyBeforeForce func() bool) error {
+// passes verifyBeforeDetach and verifyBeforeForce, which run immediately before
+// the normal and the forced command. A nil check permits the command. A check
+// that finds the image absent skips the command and ends the cleanup without
+// error; an unconfirmed check skips it and returns errDiskDetachUnconfirmed.
+func detachDisk(run hostRunner, whole string, logger *slog.Logger, verifyBeforeDetach, verifyBeforeForce func() (attachmentCheck, error)) error {
 	dev := "/dev/" + whole
 	attempt := func(args ...string) error {
 		ctx, cancel := context.WithTimeout(context.Background(), detachTimeout)
@@ -330,12 +382,27 @@ func detachDisk(run hostRunner, whole string, logger *slog.Logger, verifyBeforeF
 		_, err := run(ctx, hdiutilPath, args...)
 		return err
 	}
+	if verifyBeforeDetach != nil {
+		switch state, cause := verifyBeforeDetach(); state {
+		case attachmentAbsent:
+			logger.Info("the guest disk is no longer attached; skipping detach", "device", dev)
+			return nil
+		case attachmentUnconfirmed:
+			return fmt.Errorf("%w for %s: %w", errDiskDetachUnconfirmed, dev, cause)
+		}
+	}
 	detachErr := attempt("detach", dev)
 	if detachErr == nil {
 		return nil
 	}
-	if verifyBeforeForce != nil && !verifyBeforeForce() {
-		return fmt.Errorf("%w for %s: %w", errDiskDetachUnconfirmed, dev, detachErr)
+	if verifyBeforeForce != nil {
+		switch state, cause := verifyBeforeForce(); state {
+		case attachmentAbsent:
+			logger.Info("the guest disk is no longer attached; skipping forced detach", "device", dev, "error", detachErr)
+			return nil
+		case attachmentUnconfirmed:
+			return fmt.Errorf("%w for %s: %w: %w", errDiskDetachUnconfirmed, dev, detachErr, cause)
+		}
 	}
 	logger.Warn("detach the guest disk failed; forcing", "device", dev, "error", detachErr)
 	if forceErr := attempt("detach", "-force", dev); forceErr != nil {

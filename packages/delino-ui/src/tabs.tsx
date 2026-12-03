@@ -8,15 +8,29 @@ import {
 import type * as React from "react";
 import { mergeClassName } from "./class-name.ts";
 
-export type TabsProps = React.ComponentProps<typeof TabsRoot>;
+/**
+ * Props of `Tabs`. The type parameters are the UI SDK ones: `Value` is the tab
+ * value type of `value`, `defaultValue` and `onValueChange`, and `Controller`
+ * is the controller type.
+ */
+export type TabsProps<
+  Value extends string = string,
+  Controller = unknown,
+> = React.ComponentProps<typeof TabsRoot<Value, Controller>>;
 
 /**
  * Sections of content with one shown at a time, built from UI SDK `Tabs`.
  * Give each `TabsTab` and its `TabsPanel` the same `value`.
  */
-export function Tabs({ className, ...props }: TabsProps) {
+export function Tabs<Value extends string = string, Controller = unknown>({
+  className,
+  ...props
+}: TabsProps<Value, Controller>) {
   return (
-    <TabsRoot className={mergeClassName("dui-tabs", className)} {...props} />
+    <TabsRoot<Value, Controller>
+      className={mergeClassName("dui-tabs", className)}
+      {...props}
+    />
   );
 }
 
