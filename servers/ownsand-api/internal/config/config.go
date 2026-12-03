@@ -569,8 +569,10 @@ func validateR2Endpoint(value string) error {
 // WebRTC accepts and that names a host. A hostless or otherwise malformed URL
 // would be published to agents and make their peer connection setup fail.
 func validSTUNURL(u string) bool {
-	// Pion can treat a slash in an opaque STUN URL as part of the host.
-	if !strings.HasPrefix(u, "stun:") || strings.ContainsRune(u, '/') {
+	// Pion can treat a slash in an opaque STUN URL as part of the host. It also
+	// drops a fragment and ignores an empty query, so a URL with a '?' or '#'
+	// would pass parsing while the original string is still advertised to agents.
+	if !strings.HasPrefix(u, "stun:") || strings.ContainsAny(u, "/?#") {
 		return false
 	}
 	uri, err := pionstun.ParseURI(u)
