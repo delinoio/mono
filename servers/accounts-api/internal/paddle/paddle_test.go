@@ -270,8 +270,21 @@ func TestClientOneTimeCharge(t *testing.T) {
 		t.Fatalf("charge body = %+v", charge.Body)
 	}
 	items, _ := charge.Body["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("items = %#v, want exactly one item", charge.Body["items"])
+	}
 	item, _ := items[0].(map[string]any)
+	if quantity, present := item["quantity"]; !present {
+		t.Errorf("items[0].quantity = <missing>, want 1")
+	} else if got, ok := quantity.(float64); !ok || got != 1 {
+		t.Errorf("items[0].quantity = %#v (%T), want 1", quantity, quantity)
+	}
 	price, _ := item["price"].(map[string]any)
+	if productID, present := price["product_id"]; !present {
+		t.Errorf("items[0].price.product_id = <missing>, want %q", "pro_topup")
+	} else if got, ok := productID.(string); !ok || got != "pro_topup" {
+		t.Errorf("items[0].price.product_id = %#v (%T), want %q", productID, productID, "pro_topup")
+	}
 	unitPrice, _ := price["unit_price"].(map[string]any)
 	for _, field := range []struct {
 		object map[string]any
