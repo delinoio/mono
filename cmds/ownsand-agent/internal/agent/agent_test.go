@@ -452,19 +452,25 @@ func TestHeartbeatReportsFreeDiskChanges(t *testing.T) {
 			return samples[i], nil
 		}
 	})
-	next := func(e *ownsandv1.AgentEnvelope) bool {
-		return e.GetHeartbeat() != nil || e.GetCapabilityReport() != nil
-	}
-	env, index := h.wait(0, "initial capability report", next)
+	// A refresh runs after its heartbeat on a worker goroutine, so a slow
+	// probe lets the next heartbeat reach the control plane first. Follow the
+	// heartbeats and the capability reports as two ordered streams instead of
+	// one interleaved sequence.
+	isHeartbeat := func(e *ownsandv1.AgentEnvelope) bool { return e.GetHeartbeat() != nil }
+	isReport := func(e *ownsandv1.AgentEnvelope) bool { return e.GetCapabilityReport() != nil }
+	env, index := h.wait(0, "initial capability report", isReport)
 	if got := env.GetCapabilityReport().GetCapabilities().GetFreeDiskBytes(); got != 10*gib {
 		t.Fatalf("initial report free disk = %d, want %d", got, 10*gib)
 	}
+	reportFrom, heartbeatFrom := index+1, 0
 	for i, want := range []int64{6 * gib, 8 * gib} {
-		env, index = h.wait(index+1, "heartbeat", next)
+		env, index = h.wait(heartbeatFrom, "heartbeat", isHeartbeat)
+		heartbeatFrom = index + 1
 		if got := env.GetHeartbeat().GetSequence(); got != uint64(i+1) {
 			t.Fatalf("heartbeat sequence = %d, want %d", got, i+1)
 		}
-		env, index = h.wait(index+1, "free disk refresh", next)
+		env, index = h.wait(reportFrom, "free disk refresh", isReport)
+		reportFrom = index + 1
 		if got := env.GetCapabilityReport().GetCapabilities().GetFreeDiskBytes(); got != want {
 			t.Fatalf("capability report after heartbeat %d has free disk %d, want %d", i+1, got, want)
 		}
