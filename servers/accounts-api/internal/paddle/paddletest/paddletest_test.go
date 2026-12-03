@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -488,4 +489,113 @@ func TestSubscriptionSnapshotIsolation(t *testing.T) {
 			t.Errorf("billing period = %#v, want unchanged", got.CurrentBillingPeriod)
 		}
 	})
+}
+
+// cleanupRecorder lets a test run the cleanup of a fake while the test is
+// still running.
+type cleanupRecorder struct {
+	testing.TB
+	cleanups []func()
+}
+
+func (c *cleanupRecorder) Cleanup(f func()) { c.cleanups = append(c.cleanups, f) }
+
+func (c *cleanupRecorder) runCleanups() {
+	for _, f := range slices.Backward(c.cleanups) {
+		f()
+	}
+}
+
+func TestShutdownReleasesHangRules(t *testing.T) {
+	const path = "/subscriptions/sub_hang/charge"
+	recorder := &cleanupRecorder{TB: t}
+	fake := newServer(recorder, time.Now)
+	t.Cleanup(recorder.runCleanups) // Runs the cleanup again if the test fails early; it is idempotent.
+	fake.SetSubscription(paddle.Subscription{ID: "sub_hang", Status: paddle.SubscriptionStatusActive})
+	fake.FailCharges(&Failure{Hang: true})
+
+	// The caller context stays live for the whole test, so only the shutdown
+	// of the fake can release the handler.
+	clientDone := make(chan error, 1)
+	go func() {
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, fake.URL+path, strings.NewReader("{}"))
+		if err != nil {
+			clientDone <- err
+			return
+		}
+		request.Header.Set("Authorization", "Bearer "+APIKey)
+		request.Header.Set("Paddle-Version", "1")
+		response, err := http.DefaultClient.Do(request)
+		if err == nil {
+			response.Body.Close()
+		}
+		clientDone <- err
+	}()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for len(fake.Charges()) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("hanging request never reached the fake")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	select {
+	case err := <-clientDone:
+		t.Fatalf("hanging request finished before shutdown with error %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	closed := make(chan struct{})
+	go func() {
+		recorder.runCleanups()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("cleanup did not return while a hanging request was active")
+	}
+	if t.Context().Err() != nil {
+		t.Fatal("test context ended before the assertion")
+	}
+	select {
+	case <-clientDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("hanging client did not return after shutdown")
+	}
+}
+
+func TestChargeRouteMatching(t *testing.T) {
+	const chargeFailureCode = "charge_failure"
+	fake := New(t)
+	fake.SetSubscription(paddle.Subscription{ID: "sub_demo", Status: paddle.SubscriptionStatusActive})
+	fake.FailCharges(&Failure{Status: http.StatusTooManyRequests, Code: chargeFailureCode})
+
+	assertRuleResponse(t, fake, http.MethodPost, "/subscriptions/sub_demo/charge", "{}", http.StatusTooManyRequests, failureBody(chargeFailureCode))
+	if got := len(fake.Charges()); got != 1 {
+		t.Fatalf("recorded %d charges after a real charge, want 1", got)
+	}
+
+	for _, path := range []string{
+		"/subscriptions/sub_demo/other/charge",
+		"/subscriptions/x/y/charge",
+		"/transactions/x/charge",
+		"/foo/bar/charge",
+		"/subscriptions//charge",
+		"/charge",
+	} {
+		status, body := sendRequest(t, fake, http.MethodPost, path, "{}")
+		if status != http.StatusNotFound {
+			t.Errorf("POST %s returned status %d and body %q, want %d without the charge failure", path, status, body, http.StatusNotFound)
+		}
+	}
+	if got := len(fake.Charges()); got != 1 {
+		t.Errorf("recorded %d charges after unrelated routes, want 1", got)
+	}
+	if status, _ := sendRequest(t, fake, http.MethodGet, "/subscriptions/sub_demo/charge", ""); status != http.StatusNotFound {
+		t.Errorf("GET charge route returned status %d, want %d", status, http.StatusNotFound)
+	}
+	if got := len(fake.Charges()); got != 1 {
+		t.Errorf("recorded %d charges after a GET, want 1", got)
+	}
 }
