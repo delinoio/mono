@@ -131,7 +131,14 @@ func hcsRun(name string, call func(op uintptr) uintptr) (string, error) {
 	return hcsRunWithin(name, time.Time{}, call)
 }
 
+// hcsRunWithin is hcsRun with a caller deadline. A zero deadline keeps the
+// default hcsOperationTimeout. A deadline that has passed starts no native
+// call and returns context.DeadlineExceeded; otherwise the wait ends at the
+// deadline or at hcsOperationTimeout, whichever is first.
 func hcsRunWithin(name string, deadline time.Time, call func(op uintptr) uintptr) (string, error) {
+	if !deadline.IsZero() && !time.Now().Before(deadline) {
+		return "", context.DeadlineExceeded
+	}
 	op, _, e := procHcsCreateOperation.Call(0, 0)
 	if op == 0 {
 		return "", fmt.Errorf("hcsrt: HcsCreateOperation: %w", e)
@@ -165,9 +172,10 @@ type system struct {
 	cbKey          uintptr
 	terminateFn    func() error
 	// pauseFn and resumeFn replace the HCS pause and resume calls in tests,
-	// so they need no Hyper-V VM. They are nil in production.
-	pauseFn  func() error
-	resumeFn func() error
+	// so they need no Hyper-V VM. They receive the deadline that pause and
+	// resume pass to the native wait. They are nil in production.
+	pauseFn  func(deadline time.Time) error
+	resumeFn func(deadline time.Time) error
 }
 
 // Exit callbacks. windows.NewCallback never releases a callback, so one
@@ -284,11 +292,16 @@ func openSystem(id string) (*system, error) {
 
 // call runs an HCS operation on s with an optional options document.
 func (s *system) call(name string, proc *windows.LazyProc, options string) (string, error) {
+	return s.callWithin(name, proc, options, time.Time{})
+}
+
+// callWithin is call with a wait deadline; see hcsRunWithin.
+func (s *system) callWithin(name string, proc *windows.LazyProc, options string, deadline time.Time) (string, error) {
 	opts, err := utf16(options)
 	if err != nil {
 		return "", err
 	}
-	return hcsRun(name, func(op uintptr) uintptr {
+	return hcsRunWithin(name, deadline, func(op uintptr) uintptr {
 		hr, _, _ := proc.Call(s.handle, op, uintptr(unsafe.Pointer(opts)))
 		return hr
 	})
@@ -299,19 +312,24 @@ func (s *system) start() error {
 	return err
 }
 
-func (s *system) pause() error {
+// pause stops the vCPUs. A non-zero deadline bounds the native wait, so a
+// caller with a time budget (a rollback, for example) is not held for the
+// default hcsOperationTimeout. The compute system state is unknown after a
+// wait that ended at the deadline: HCS can still complete the operation.
+func (s *system) pause(deadline time.Time) error {
 	if s.pauseFn != nil {
-		return s.pauseFn()
+		return s.pauseFn(deadline)
 	}
-	_, err := s.call("HcsPauseComputeSystem", procHcsPauseComputeSystem, "")
+	_, err := s.callWithin("HcsPauseComputeSystem", procHcsPauseComputeSystem, "", deadline)
 	return err
 }
 
-func (s *system) resume() error {
+// resume continues the vCPUs. deadline bounds the native wait as in pause.
+func (s *system) resume(deadline time.Time) error {
 	if s.resumeFn != nil {
-		return s.resumeFn()
+		return s.resumeFn(deadline)
 	}
-	_, err := s.call("HcsResumeComputeSystem", procHcsResumeComputeSystem, "")
+	_, err := s.callWithin("HcsResumeComputeSystem", procHcsResumeComputeSystem, "", deadline)
 	return err
 }
 
