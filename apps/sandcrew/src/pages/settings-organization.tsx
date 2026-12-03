@@ -26,7 +26,7 @@ import { useOrg } from "../components/shell.tsx";
 import { ErrorNotice, PageHeader, QueryBoundary } from "../components/ui.tsx";
 import { sandrunProfilesUrl } from "../config.ts";
 import { durationMs, labels, profileSummary } from "../format.ts";
-import { type MessageKey, useI18n } from "../i18n.ts";
+import { type MessageKey, useI18n, useLatestTranslate } from "../i18n.ts";
 import { useRunnerProfiles } from "../queries.ts";
 
 const MINUTE_MS = 60_000;
@@ -252,6 +252,7 @@ export function OrganizationSettingsPage() {
 function SettingsForm({ settings }: { settings: OrganizationSettings }) {
   const { organizationId } = useOrg();
   const { t, lang } = useI18n();
+  const latestT = useLatestTranslate();
   const queryClient = useQueryClient();
   const profiles = useRunnerProfiles(organizationId);
   const pauseDelayInput = useRef<NumberInputDraft>(null);
@@ -349,7 +350,7 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
         settings: { organizationId, ...change.settings },
         updateMask: create(FieldMaskSchema, { paths: change.paths }),
       });
-      toast.success(t("orgSettings.saved"));
+      toast.success(latestT("orgSettings.saved"));
     } catch {
       // The form shows the mutation error and keeps the edits.
     }

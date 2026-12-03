@@ -2,10 +2,12 @@
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
+import { waitForDialogExit } from "./dialog-exit.ts";
 
 describe("Dev Sessions after a runner profile rename", () => {
   test("shows the new profile name when the cached list is revisited", async ({
     app,
+    browser,
     screen,
   }) => {
     await app.open("/");
@@ -34,6 +36,8 @@ describe("Dev Sessions after a runner profile rename", () => {
     await dialog.getByLabel("Workspace path").fill("/work");
     await dialog.getByRole("button", "Save changes").tap();
     await expect(dialog).toBeHidden();
+    // Taps that land while the dialog exit transition runs are swallowed.
+    await waitForDialogExit(browser);
 
     await screen.getByRole("link", "Dev sessions").tap();
     await expect(

@@ -1538,9 +1538,10 @@ function createMockTransportFor(
         return { organizations: page, nextPageToken };
       },
       deleteOrganization(req) {
-        const { role } = membership(req.organizationId);
+        const { org, role } = membership(req.organizationId);
         requireOwner(role);
-        orgs.delete(req.organizationId);
+        // Delete by the stored canonical key, not the caller's spelling.
+        orgs.delete(org.organization.organizationId);
         return {};
       },
       transferOwnership(req) {

@@ -833,7 +833,9 @@ describe("exec over the relay", () => {
       yield execMsg(ev.started());
       yield execMsg(ev.exited(0));
     });
+    let attachAnsweredNotFound = 0;
     h.api.stream(RelayService, "AttachExec", async function* () {
+      attachAnsweredNotFound += 1;
       throw new ConnectError("unknown exec", Code.NotFound);
     });
     const result = await h.clock.run(
@@ -843,10 +845,20 @@ describe("exec over the relay", () => {
         .wait(),
     );
     expect(result.kind).toBe(ExecResultKind.Exited);
-    const execs = h.api.callsOf("Exec").map((c) => c.request as any);
-    expect(execs).toHaveLength(2);
-    expect(execs[1]).toEqual(execs[0]);
-    const attach = h.api.callsOf("AttachExec")[0]!.request as any;
+    // Other relay calls (authorization, state lookups) are filtered out
+    // explicitly; the Exec/AttachExec order is the contract under test.
+    const sequence = h.api.calls.filter(
+      (c) => c.method === "Exec" || c.method === "AttachExec",
+    );
+    expect(sequence.map((c) => c.method)).toEqual([
+      "Exec",
+      "AttachExec",
+      "Exec",
+    ]);
+    expect(attachAnsweredNotFound).toBe(1);
+    const [firstExec, attachCall, secondExec] = sequence;
+    expect(secondExec!.request).toEqual(firstExec!.request);
+    const attach = attachCall!.request as any;
     expect(attach.stdoutOffset).toBe(0n);
     expect(attach.stderrOffset).toBe(0n);
   });
@@ -1839,12 +1851,28 @@ describe("exec over the relay", () => {
   test("retries a lost renewal response with the same authorization_id and replaces_grant_id", async () => {
     const h = setup();
     const requests: any[] = [];
+    // Models the server: it installs the grant for an authorization id once and
+    // replays that grant for an identical retry, even when the first response
+    // was lost on the way back.
+    const installed = new Map<string, string>();
+    const replacements: { authorizationId: string; grantId: string }[] = [];
+    const results: string[] = [];
     h.api.unary(DataPathService, "AuthorizeRelay", (req, call) => {
       requests.push(req);
+      let grantId = installed.get(req.authorizationId);
+      if (grantId === undefined) {
+        grantId = `grant-${installed.size}`;
+        installed.set(req.authorizationId, grantId);
+        if (req.replacesGrantId !== undefined) {
+          replacements.push({ authorizationId: req.authorizationId, grantId });
+        }
+      }
+      // The renewal is installed before its response is lost.
       if (call.index === 1) {
         throw new LostResponse();
       }
-      return { grantId: `grant-${call.index}`, expiresIn: { seconds: 900n } };
+      results.push(grantId);
+      return { grantId, expiresIn: { seconds: 900n } };
     });
     h.api.stream(RelayService, "Exec", async function* () {
       yield execMsg(ev.accepted());
@@ -1868,6 +1896,18 @@ describe("exec over the relay", () => {
     expect(requests[2].authorizationId).toBe(requests[1].authorizationId);
     expect(requests[2].replacesGrantId).toBe("grant-0");
     expect(requests[1].replacesGrantId).toBe("grant-0");
+    // Exactly one replacement was installed for the renewal authorization id,
+    // and the retry returned that recorded grant.
+    expect(replacements).toEqual([
+      { authorizationId: requests[1].authorizationId, grantId: "grant-1" },
+    ]);
+    expect(results).toEqual(["grant-0", "grant-1"]);
+    // Every later call carries the replacement grant.
+    const attaches = h.api.callsOf("AttachExec");
+    expect(attaches.length).toBeGreaterThan(0);
+    for (const attach of attaches) {
+      expect(attach.headers.get("ownsand-relay-grant-id")).toBe("grant-1");
+    }
   });
 
   test.each([
@@ -1929,7 +1969,9 @@ describe("exec over the relay", () => {
       yield new Disconnect();
     });
     let reachableAt = 40_000;
+    const attemptTimes: number[] = [];
     h.api.unary(DataPathService, "AuthorizeRelay", (_req, call) => {
+      attemptTimes.push(h.clock.now());
       if (call.index > 0 && h.clock.now() < reachableAt) {
         throw ownsandError(Code.Unavailable, "sandbox unreachable");
       }
@@ -1947,6 +1989,12 @@ describe("exec over the relay", () => {
     );
     expect(result.kind).toBe(ExecResultKind.Exited);
     expect(h.clock.now()).toBeGreaterThanOrEqual(40_000);
+    // Recovery needs several back-offs past 30 s: attempts at 33 s and 38 s
+    // still fail and the one at 43 s is the first to succeed.
+    expect(attemptTimes.filter((at) => at > 30_000)).toEqual([
+      33_000, 38_000, 43_000,
+    ]);
+    expect(h.clock.now()).toBe(43_000);
 
     const h2 = setup();
     h2.api.stream(RelayService, "Exec", async function* () {
@@ -1955,8 +2003,10 @@ describe("exec over the relay", () => {
       yield new Disconnect();
     });
     reachableAt = Number.POSITIVE_INFINITY;
+    const denyTimes: number[] = [];
     h2.api.unary(DataPathService, "AuthorizeRelay", (_req, call) => {
       if (call.index > 0) {
+        denyTimes.push(h2.clock.now());
         throw ownsandError(Code.Unavailable, "sandbox unreachable");
       }
       return { grantId: "g", expiresIn: { seconds: 900n } };
@@ -1971,7 +2021,16 @@ describe("exec over the relay", () => {
       .catch((e) => e);
     expect(error).toBeInstanceOf(ConnectError);
     expect(error.code).toBe(Code.Unavailable);
-    expect(h2.clock.now()).toBeLessThanOrEqual(61_000);
+    // Back-off: 500 ms doubling to a 5 s cap. The last attempt is the one
+    // after which less than one more back-off (5 s) fits in the 60 s window,
+    // so the retry stops there and rethrows that attempt's Unavailable error.
+    expect(denyTimes).toEqual([
+      500, 1000, 2000, 4000, 8000, 13_000, 18_000, 23_000, 28_000, 33_000,
+      38_000, 43_000, 48_000, 53_000, 58_000,
+    ]);
+    expect(h2.clock.now()).toBe(58_000);
+    expect(h2.clock.now()).toBeGreaterThanOrEqual(60_000 - 5000);
+    expect(h2.clock.now()).toBeLessThanOrEqual(60_000);
   });
 
   test("ends at once when the credential was revoked", async () => {

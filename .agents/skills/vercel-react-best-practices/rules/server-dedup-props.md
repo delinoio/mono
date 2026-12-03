@@ -58,7 +58,8 @@ Deduplication works recursively. Impact varies by data type:
 
 ```tsx
 // string[] - duplicates everything
-usernames={['a','b']} sorted={usernames.toSorted()} // sends 4 strings
+const usernames = ['a', 'b']
+const element = <ClientList usernames={usernames} sorted={usernames.toSorted()} /> // sends 4 strings
 
 // object[] - the two arrays share the same two objects
 function UserList() {
@@ -77,12 +78,12 @@ function UserList() {
 
 ```tsx
 // ❌ Bad
-<C users={users} active={users.filter(u => u.active)} />
-<C product={product} productName={product.name} />
+<C users={users} active={users.filter(u => u.active)} />;
+<C product={product} productName={product.name} />;
 
 // ✅ Good
-<C users={users} />
-<C product={product} />
+<C users={users} />;
+<C product={product} />;
 // Do filtering/destructuring in client
 ```
 

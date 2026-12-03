@@ -552,14 +552,14 @@ func (op *execOp) relayAttempt(ctx context.Context) attempt {
 		return at
 	}
 	at.sentExec = isExec
-	budget := op.rec.streamBudget()
-	if budget < 0 {
+	cutoff, expired := op.rec.streamCutoff()
+	if expired {
 		// The recovery window ended while the grant was renewed: start no
 		// continuation.
 		at.err = op.rec.deadlineErr()
 		return at
 	}
-	actx, disarm, stop := c.stallContext(ctx, op.rec, budget)
+	actx, disarm, stop := c.stallContext(ctx, op.rec, cutoff)
 	defer stop()
 	defer op.grant.streamEnded()
 	var stream serverStream

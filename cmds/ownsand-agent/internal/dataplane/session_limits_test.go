@@ -314,9 +314,26 @@ func TestSessionStreamLimitKeepsIdleRule(t *testing.T) {
 	_, disp, c, s := limitedSession(t, w, SessionLimits{MaxStreamsPerSession: 1}, Timing{SessionIdle: time.Hour})
 	c.send(datapath.MustNewFrame(1, w.sandbox, w.execReq("/bin/sh", "-c", ":")))
 	waitFor(t, "one open stream", func() bool { return len(disp.startedStreams()) == 1 })
+	// The rejection frame reaches the peer before the send path records its
+	// activity, so wait for that update; otherwise it can land after the
+	// backdate below and make the session look recently active.
+	touched := make(chan struct{}, 1)
+	s.mu.Lock()
+	s.sendTouchHook = func() {
+		select {
+		case touched <- struct{}{}:
+		default:
+		}
+	}
+	s.mu.Unlock()
 	c.send(datapath.MustNewFrame(2, w.sandbox, w.execReq("/bin/sh", "-c", ":")))
 	requireStreamRejectedOnce(t, c, 2, w.sandbox)
 	requireStreamNeverDispatched(t, disp, 2)
+	select {
+	case <-touched:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the rejection send never recorded its activity")
+	}
 
 	// The admitted request keeps the quiet session open.
 	s.setActivity(time.Now().Add(-2 * time.Hour))
@@ -337,14 +354,68 @@ func TestSessionStreamLimitKeepsIdleRule(t *testing.T) {
 	c.waitClosed()
 }
 
-func requireSessionCapacityAnswer(t *testing.T, a *ownsandv1.SignalingAnswer, id string) {
-	t.Helper()
+// sessionCapacityAnswerError reports why a is not the session-capacity answer
+// for session id: an error answer without an SDP body, with the
+// resource_exhausted code and the exact session-capacity message.
+func sessionCapacityAnswerError(a *ownsandv1.SignalingAnswer, id string) error {
 	if a.GetSessionId() != id || a.GetSdp() != "" {
-		t.Fatalf("answer %v, want an error answer for session %s without an SDP body", a, id)
+		return fmt.Errorf("answer %v, want an error answer for session %s without an SDP body", a, id)
 	}
 	if got := a.GetError().GetCode(); got != ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED {
-		t.Fatalf("answer error code %v, want resource_exhausted", got)
+		return fmt.Errorf("answer error code %v, want resource_exhausted", got)
 	}
+	if got := a.GetError().GetMessage(); got != "agent peer-to-peer session capacity reached" {
+		return fmt.Errorf("answer message %q, want the session capacity message", got)
+	}
+	return nil
+}
+
+func requireSessionCapacityAnswer(t *testing.T, a *ownsandv1.SignalingAnswer, id string) {
+	t.Helper()
+	if err := sessionCapacityAnswerError(a, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The session-capacity check must reject an answer whose message is empty or
+// is another capacity message, so a missing message assertion cannot pass.
+func TestSessionCapacityAnswerChecksMessage(t *testing.T) {
+	t.Parallel()
+	const id = "session-1"
+	answer := func(message string) *ownsandv1.SignalingAnswer {
+		return answerError(id, ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, message)
+	}
+	for _, tt := range []struct {
+		name    string
+		answer  *ownsandv1.SignalingAnswer
+		wantErr bool
+	}{
+		{"exact session capacity message", answer("agent peer-to-peer session capacity reached"), false},
+		{"empty message", answer(""), true},
+		{"stream capacity message", answer("agent peer-to-peer stream capacity reached"), true},
+		{"other session", answerError("session-2", ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "agent peer-to-peer session capacity reached"), true},
+		{"other code", answerError(id, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "agent peer-to-peer session capacity reached"), true},
+		{"SDP body", &ownsandv1.SignalingAnswer{SessionId: id, Sdp: "v=0"}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if err := sessionCapacityAnswerError(tt.answer, id); (err != nil) != tt.wantErr {
+				t.Fatalf("error %v, want error %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// countPeerConnections replaces the constructor of dp with a spy that
+// delegates to the real one and counts its calls. Install it after the
+// sessions that must exist, so the count covers only the offer under test.
+func countPeerConnections(dp *DataPlane) *atomic.Int32 {
+	var calls atomic.Int32
+	dp.newPeerConnection = func(stun []string) (*webrtc.PeerConnection, error) {
+		calls.Add(1)
+		return dp.createPeerConnection(stun)
+	}
+	return &calls
 }
 
 // An offer beyond the session limit gets a resource_exhausted answer without
@@ -354,11 +425,15 @@ func TestOfferSessionLimit(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	dp, _, c, s := limitedSession(t, w, SessionLimits{MaxSessions: 1}, Timing{})
+	constructed := countPeerConnections(dp)
 	ch := newChannel(1)
 	_, sdp := newCaller(t, DataChannelLabel)
 	id := newID(t)
 	a := dp.Offer(context.Background(), ch, &ownsandv1.SignalingOffer{SessionId: id, SandboxId: w.sandbox, ExpiresIn: durationpb.New(time.Hour), Sdp: sdp})
 	requireSessionCapacityAnswer(t, a, id)
+	if n := constructed.Load(); n != 0 {
+		t.Fatalf("a rejected offer constructed %d peer connections, want none", n)
+	}
 	if n := dp.sessionCount(); n != 1 {
 		t.Fatalf("%d sessions, want 1", n)
 	}
@@ -376,6 +451,9 @@ func TestOfferSessionLimit(t *testing.T) {
 	waitFor(t, "the session slot to free", func() bool { return dp.sessionCount() == 0 })
 	c2, sdp2 := newCaller(t, DataChannelLabel)
 	c2.accept(dp.Offer(context.Background(), ch, &ownsandv1.SignalingOffer{SessionId: newID(t), SandboxId: w.sandbox, ExpiresIn: durationpb.New(time.Hour), Sdp: sdp2}))
+	if n := constructed.Load(); n != 1 {
+		t.Fatalf("a valid offer constructed %d peer connections, want 1", n)
+	}
 }
 
 // A session whose offer still gathers candidates counts against the limit,
@@ -404,11 +482,15 @@ func TestOfferSessionLimitCountsSessionsInSetup(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("first offer did not wait for gathering")
 	}
+	constructed := countPeerConnections(dp)
 
 	_, sdp := newCaller(t, DataChannelLabel)
 	id := newID(t)
 	a := dp.Offer(context.Background(), ch, &ownsandv1.SignalingOffer{SessionId: id, SandboxId: w.sandbox, ExpiresIn: durationpb.New(time.Hour), Sdp: sdp})
 	requireSessionCapacityAnswer(t, a, id)
+	if n := constructed.Load(); n != 0 {
+		t.Fatalf("a rejected offer constructed %d peer connections, want none", n)
+	}
 	if n := dp.sessionCount(); n != 1 {
 		t.Fatalf("%d sessions, want only the one in setup", n)
 	}

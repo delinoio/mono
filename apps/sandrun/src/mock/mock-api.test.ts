@@ -955,6 +955,107 @@ test("keeps defined filters, zero values and omitted filters working", async () 
   ).toMatchObject({ devSessions: [] });
 });
 
+test("normalizes runner profile list filters and rejects malformed ones", async () => {
+  const transport = createMockTransport();
+  const work = createClient(WorkService, transport);
+  const sessions = createClient(DevSessionService, transport);
+  const request = { organizationId: MOCK_IDS.acme, includeEnded: true };
+  const upper = MOCK_IDS.linuxProfile.toUpperCase();
+  const upperDev = MOCK_IDS.devProfile.toUpperCase();
+  expect(upper).not.toBe(MOCK_IDS.linuxProfile);
+  expect(upperDev).not.toBe(MOCK_IDS.devProfile);
+  const invalid = {
+    code: Code.InvalidArgument,
+    rawMessage: "invalid runner_profile_id: must be a UUID v7",
+  };
+
+  const expectedRequests = await work.listRequests({
+    ...request,
+    runnerProfileId: MOCK_IDS.linuxProfile,
+  });
+  expect(expectedRequests.requests).not.toEqual([]);
+  expect(
+    await work.listRequests({ ...request, runnerProfileId: upper }),
+  ).toEqual(expectedRequests);
+  const expectedRunners = await work.listRunners({
+    ...request,
+    runnerProfileId: MOCK_IDS.linuxProfile,
+  });
+  expect(expectedRunners.runners).not.toEqual([]);
+  expect(
+    await work.listRunners({ ...request, runnerProfileId: upper }),
+  ).toEqual(expectedRunners);
+  const expectedSessions = await sessions.listDevSessions({
+    ...request,
+    runnerProfileId: MOCK_IDS.devProfile,
+  });
+  expect(expectedSessions.devSessions).not.toEqual([]);
+  expect(
+    await sessions.listDevSessions({ ...request, runnerProfileId: upperDev }),
+  ).toEqual(expectedSessions);
+
+  for (const runnerProfileId of ["not-a-uuid", " " + upper]) {
+    await expect(
+      work.listRequests({ ...request, runnerProfileId }),
+    ).rejects.toMatchObject(invalid);
+    await expect(
+      work.listRunners({ ...request, runnerProfileId }),
+    ).rejects.toMatchObject(invalid);
+    await expect(
+      sessions.listDevSessions({ ...request, runnerProfileId }),
+    ).rejects.toMatchObject(invalid);
+  }
+});
+
+test("rejects an explicit empty dev session owner filter", async () => {
+  const sessions = createClient(DevSessionService, createMockTransport());
+  const request = { organizationId: MOCK_IDS.acme, includeEnded: true };
+
+  await expect(
+    sessions.listDevSessions({
+      ...request,
+      owner: { case: "ownerUserId", value: "" },
+    }),
+  ).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+    rawMessage: "invalid owner_user_id: is empty",
+  });
+  await expect(
+    sessions.listDevSessions({
+      ...request,
+      owner: { case: "ownerUserId", value: "mock\0user" },
+    }),
+  ).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+    rawMessage: "invalid owner_user_id: must not contain NUL",
+  });
+
+  const all = await sessions.listDevSessions(request);
+  expect(all.devSessions).not.toEqual([]);
+  expect(
+    await sessions.listDevSessions({
+      ...request,
+      owner: { case: undefined },
+    }),
+  ).toEqual(all);
+  const owner = all.devSessions[0]?.ownerUserId ?? "";
+  const owned = await sessions.listDevSessions({
+    ...request,
+    owner: { case: "ownerUserId", value: owner },
+  });
+  expect(owned.devSessions.length).toBeGreaterThan(0);
+  expect(
+    owned.devSessions.every((session) => session.ownerUserId === owner),
+  ).toBe(true);
+  const caller = await sessions.listDevSessions({
+    ...request,
+    owner: { case: "ownedByCaller", value: true },
+  });
+  expect(
+    caller.devSessions.every((session) => session.ownerUserId === MOCK_USER),
+  ).toBe(true);
+});
+
 test("paginates filtered requests in queue order before ended requests", async () => {
   const work = createClient(WorkService, createMockTransport());
   const request = {
@@ -2435,8 +2536,8 @@ test.each<{ paths: string[]; source?: RunnerProfile["source"] }>([
 
 test.each([
   {
-    label: "one nanosecond in the future",
-    expiresAt: { ...apiKeyClockTimestamp, nanos: 250_000_001 },
+    label: "one microsecond in the future",
+    expiresAt: { ...apiKeyClockTimestamp, nanos: 250_001_000 },
   },
   {
     label: "later in the same second",
@@ -2468,9 +2569,34 @@ test.each([
   }
 });
 
+test("truncates an API key expiry to whole microseconds before storing it", async () => {
+  const clock = rs.spyOn(Date, "now").mockReturnValue(apiKeyClock);
+  try {
+    const apiKeys = createClient(ApiKeyService, createMockTransport());
+    const organizationId = MOCK_IDS.acme;
+    const name = "truncated fixture key";
+    const { apiKey } = await apiKeys.createApiKey({
+      organizationId,
+      name,
+      expiresAt: { ...apiKeyClockTimestamp, nanos: 250_001_001 },
+    });
+    expect(apiKey?.expiresAt?.seconds).toBe(apiKeyClockTimestamp.seconds);
+    expect(apiKey?.expiresAt?.nanos).toBe(250_001_000);
+
+    const listed = await apiKeys.listApiKeys({ organizationId });
+    expect(
+      listed.apiKeys.find((key) => key.name === name)?.expiresAt?.nanos,
+    ).toBe(250_001_000);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 test.each([
   { label: "at the current time", nanos: 250_000_000 },
   { label: "one nanosecond in the past", nanos: 249_999_999 },
+  { label: "one nanosecond in the future", nanos: 250_000_001 },
+  { label: "999 nanoseconds in the future", nanos: 250_000_999 },
 ])(
   "rejects an API key expiry $label without creating it",
   async ({ nanos }) => {
@@ -3786,6 +3912,7 @@ test.each([0x1f, 0x7f, 0x85, 0x9f])(
         ...organization,
         name,
         vendor: AgentVendor.CLAUDE_CODE,
+        settings: { case: "claudeCode", value: {} },
         credentials: {
           case: "claudeCodeCredentials",
           value: { environmentKey: "synthetic-agent-key" },
@@ -3836,6 +3963,7 @@ test("an agent integration name conflict preserves the integration list and audi
       organizationId,
       vendor: AgentVendor.CLAUDE_CODE,
       name: "codex-prod",
+      settings: { case: "claudeCode", value: {} },
     }),
   ).rejects.toMatchObject(conflict);
 
@@ -3844,6 +3972,86 @@ test("an agent integration name conflict preserves the integration list and audi
     listBefore,
   );
   expect(await audit.listAuditEvents({ organizationId })).toEqual(auditBefore);
+});
+
+test.each([
+  {
+    title: "absent settings",
+    vendor: AgentVendor.CLAUDE_CODE,
+    settings: undefined,
+    message: "invalid settings: must be the settings of CLAUDE_CODE",
+  },
+  {
+    title: "settings of another vendor",
+    vendor: AgentVendor.CURSOR,
+    settings: { case: "devin" as const, value: { outpostName: "pool" } },
+    message: "invalid settings: must be the settings of CURSOR",
+  },
+])(
+  "creating an integration with $title preserves the integration list and audit history",
+  async ({ vendor, settings, message }) => {
+    const transport = createMockTransport();
+    const integrations = createClient(AgentIntegrationService, transport);
+    const audit = createClient(AuditService, transport);
+    const organizationId = MOCK_IDS.acme;
+    const listBefore = structuredClone(
+      await integrations.listAgentIntegrations({ organizationId }),
+    );
+    const auditBefore = structuredClone(
+      await audit.listAuditEvents({ organizationId }),
+    );
+
+    await expect(
+      integrations.createAgentIntegration({
+        organizationId,
+        vendor,
+        name: "settings-mismatch",
+        settings,
+        credentials: {
+          case: "cursorCredentials",
+          value: { serviceAccountApiKey: "synthetic-cursor-key" },
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: message,
+    });
+    expect(
+      await integrations.listAgentIntegrations({ organizationId }),
+    ).toEqual(listBefore);
+    expect(await audit.listAuditEvents({ organizationId })).toEqual(
+      auditBefore,
+    );
+  },
+);
+
+test("creating an integration with explicit empty Claude Code settings succeeds with one audit event", async () => {
+  const transport = createMockTransport();
+  const integrations = createClient(AgentIntegrationService, transport);
+  const audit = createClient(AuditService, transport);
+  const organizationId = MOCK_IDS.acme;
+  const auditBefore = await audit.listAuditEvents({ organizationId });
+
+  const { integration } = await integrations.createAgentIntegration({
+    organizationId,
+    vendor: AgentVendor.CLAUDE_CODE,
+    name: "claude-empty-settings",
+    settings: { case: "claudeCode", value: {} },
+    credentials: {
+      case: "claudeCodeCredentials",
+      value: { environmentKey: "synthetic-claude-key" },
+    },
+  });
+
+  expect(integration?.settings.case).toBe("claudeCode");
+  const after = await audit.listAuditEvents({ organizationId });
+  const created = after.events.filter(
+    (e) => e.action === AuditAction.AGENT_INTEGRATION_CREATED,
+  );
+  const createdBefore = auditBefore.events.filter(
+    (e) => e.action === AuditAction.AGENT_INTEGRATION_CREATED,
+  );
+  expect(created.length).toBe(createdBefore.length + 1);
 });
 
 test("creating an integration without credentials preserves the integration list and audit history", async () => {
@@ -3863,6 +4071,7 @@ test("creating an integration without credentials preserves the integration list
       organizationId,
       vendor: AgentVendor.CLAUDE_CODE,
       name: "claude-without-credentials",
+      settings: { case: "claudeCode", value: {} },
     }),
   ).rejects.toMatchObject({
     code: Code.InvalidArgument,
@@ -4224,6 +4433,7 @@ test.each(concreteIntegrationMasks)(
         organizationId,
         vendor,
         name: "mask-fixture",
+        settings,
         credentials,
       });
       if (integration === undefined) throw new Error("Expected an integration");

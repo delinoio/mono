@@ -30,6 +30,7 @@ import {
   emptyProfileForm,
   formFromProfile,
   MAX_WORKSPACE_FINAL_SEGMENT_BYTES,
+  parseProfileDurationDraft,
   parseProfileResourceDraft,
   type ProfileFormValues,
   localizeProfileErrors,
@@ -368,6 +369,47 @@ describe("runner profile form", () => {
     ["1e-400", NaN],
   ])("parses the exact whole resource draft %j", (draft, expected) => {
     expect(parseProfileResourceDraft(draft)).toBe(expected);
+  });
+
+  test.each([
+    ["", 60_000, null],
+    ["1", 60_000, 1],
+    ["1.001", 60_000, 1.001],
+    ["1001e-3", 60_000, 1.001],
+    ["0.001", 3_600_000, 0.001],
+    ["-1.5", 60_000, -1.5],
+    ["1e400", 60_000, Infinity],
+  ])(
+    "keeps the whole millisecond duration draft %j",
+    (draft, unitMs, expected) => {
+      expect(parseProfileDurationDraft(draft, unitMs)).toBe(expected);
+    },
+  );
+
+  test.each([
+    ["1.0010000000000001", 60_000],
+    ["1.00000000000000000001", 60_000],
+    ["1.0000000000000001", 3_600_000],
+    ["0.0000166", 60_000],
+    ["1001000000000000001e-18", 60_000],
+  ])("marks the fractional millisecond duration draft %j", (draft, unitMs) => {
+    const value = parseProfileDurationDraft(draft, unitMs)!;
+    expect(Number.isInteger(value * unitMs)).toBe(false);
+    expect(
+      profileErrors(
+        {
+          ...emptyProfileForm(),
+          name: "linux-build",
+          maxTtlHours: 100,
+          idleTtlMinutes: unitMs === 60_000 ? value : 1,
+          ...(unitMs === 3_600_000 && { maxTtlHours: value }),
+        },
+        undefined,
+      ),
+    ).toMatchObject({
+      [unitMs === 60_000 ? "idleTtlMinutes" : "maxTtlHours"]:
+        "Enter a duration in whole milliseconds.",
+    });
   });
 
   test.each([
@@ -1260,6 +1302,29 @@ describe("GitHub callback", () => {
         "?installation_id=9223372036854775808&code=c&state=s",
       ),
     ).toBeUndefined();
+  });
+
+  test.each([
+    ["ASCII code", "code", "a", 512],
+    ["multibyte code", "code", "é", 512],
+    ["ASCII state", "state", "a", 128],
+    ["multibyte state", "state", "€", 128],
+  ] as const)("limits the %s by UTF-8 bytes", (_name, param, char, limit) => {
+    const bytes = new TextEncoder().encode(char).length;
+    const atLimit =
+      char.repeat(Math.floor(limit / bytes)) + "a".repeat(limit % bytes);
+    expect(new TextEncoder().encode(atLimit).length).toBe(limit);
+    // One more character crosses the limit, even when its character count is
+    // far below the byte limit.
+    const overLimit = atLimit + char;
+    const query = (value: string) =>
+      new URLSearchParams({
+        installation_id: "42",
+        code: param === "code" ? value : "c",
+        state: param === "state" ? value : "s",
+      }).toString();
+    expect(parseGitHubCallback(query(atLimit))).toBeDefined();
+    expect(parseGitHubCallback(query(overLimit))).toBeUndefined();
   });
 
   test("removes the query from the address bar", () => {

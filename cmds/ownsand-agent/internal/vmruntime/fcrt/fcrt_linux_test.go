@@ -541,9 +541,7 @@ func TestGrowDiskRunsNoFilesystemTool(t *testing.T) {
 	marker := filepath.Join(bin, "tool.ran")
 	for _, name := range []string{"e2fsck", "resize2fs", "tune2fs", "debugfs", "mkfs.ext4"} {
 		body := "#!/bin/sh\ntouch '" + marker + "'\nexit 0\n"
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		writeExecutable(t, filepath.Join(bin, name), body)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	img := filepath.Join(t.TempDir(), "disk.ext4")
@@ -606,9 +604,7 @@ while [ ! -f launch.json ]; do
 done
 `
 	binary := filepath.Join(toolsDir, "firecracker")
-	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeExecutable(t, binary, script)
 	for _, tc := range []struct {
 		name   string
 		binary string

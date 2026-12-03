@@ -224,20 +224,30 @@ func recoveryDeadlineError(last error) error {
 	return fmt.Errorf("%w: last failure: %w", errRecoveryDeadline, last)
 }
 
-// streamBudget returns the time that a relay stream attempt may wait for the
-// agent to accept it. It returns zero when the attempt is not part of a
-// recovery, so only the byte-idle limit applies. When the window has ended,
-// it returns a negative duration.
-func (r *recovery) streamBudget() time.Duration {
-	if !r.inRecovery() {
-		return 0
+// streamCutoff returns the absolute instant at which the recovery window
+// ends, for a relay stream attempt that may wait for the agent to accept it.
+// The caller arms its timer from this instant when it starts the attempt, so
+// time spent before the timer exists (for example a grant renewal) shortens
+// the wait and never extends the attempt past the window. It returns a zero
+// cutoff when the attempt is not part of a recovery, so only the byte-idle
+// limit applies. It reports expired when the window has ended, and no
+// attempt may start then.
+func (r *recovery) streamCutoff() (cutoff time.Time, expired bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.active {
+		return time.Time{}, false
 	}
-	left := r.remaining()
-	if left == 0 {
-		// An exhausted budget must not read as "no budget".
-		return -1
+	now := time.Now()
+	used := r.used
+	if !r.paused {
+		used += now.Sub(r.running)
 	}
-	return left
+	left := r.window - used
+	if left <= 0 {
+		return time.Time{}, true
+	}
+	return now.Add(left), false
 }
 
 // backoff waits before the next attempt: at least minDelay, with an
