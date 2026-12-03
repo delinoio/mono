@@ -179,7 +179,12 @@ func (w *ReceiveWindow) Release(freed int64) (int64, error) {
 	return freed, nil
 }
 
-// Outstanding returns the credit that the sender still holds.
+// Outstanding returns the receiver-local allowance: the bytes that the
+// receiver is still willing to accept. Release adds freed bytes at once, even
+// while the matching window update is queued or in transit, and Receive
+// subtracts a payload only when it arrives. The value can therefore differ
+// from the sender's SendWindow.Available() while window updates or payloads
+// are in flight.
 func (w *ReceiveWindow) Outstanding() int64 {
 	w.mu.Lock()
 	defer w.mu.Unlock()
