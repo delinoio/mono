@@ -124,6 +124,21 @@ backup_bindings() {
   done < "$out.existing"
 }
 
+# Refuse to publish when a staged binding path of the target $1 already exists
+# as something other than a regular file, such as a directory. The listing of
+# existing bindings only contains regular files, so the backup would skip it,
+# and cp would copy into a directory instead of replacing it, which bypasses
+# the rollback. It runs for all targets before the first deletion.
+reject_non_file_targets() {
+  local out="$1" file
+  while IFS= read -r file; do
+    if [[ -d "$protos_dir/$file" ]] || { [[ -e "$protos_dir/$file" || -L "$protos_dir/$file" ]] && [[ ! -f "$protos_dir/$file" ]]; }; then
+      echo "protos: refusing to replace non-file at protos/${file#./}; remove it and rerun scripts/protos.sh generate" >&2
+      return 1
+    fi
+  done < "$out.staged"
+}
+
 # Replace the existing bindings of the target $1 with its staged bindings.
 # Return nonzero on the first failed write so the caller can roll back.
 replace_bindings() {
@@ -185,6 +200,9 @@ generate() {
   # has already reported the original write error on stderr.
   local backup="$tmp/backup" targets=("go") published=()
   targets+=("${ts_targets[@]}")
+  for schemas in "${targets[@]}"; do
+    reject_non_file_targets "$tmp/$schemas" || exit 1
+  done
   mkdir -p "$backup"
   for schemas in "${targets[@]}"; do
     if ! backup_bindings "$tmp/$schemas" "$backup"; then
