@@ -179,7 +179,14 @@ func (h *Handler) ListRequests(ctx context.Context, req *connect.Request[sandrun
 			LIMIT $5 OFFSET $6`
 		args = append(args, offset)
 	}
-	rows, err := s.DB.Pool.Query(ctx, query, args...)
+	// Select and decorate in one snapshot: a retention delete between the two
+	// reads must not return a request without its details.
+	tx, err := s.DB.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, s.Internal(ctx, "list requests", err)
+	}
+	defer tx.Rollback(ctx)
+	rows, err := tx.Query(ctx, query, args...)
 	if err != nil {
 		return nil, s.Internal(ctx, "list requests", err)
 	}
@@ -197,7 +204,8 @@ func (h *Handler) ListRequests(ctx context.Context, req *connect.Request[sandrun
 	if err := rows.Err(); err != nil {
 		return nil, s.Internal(ctx, "list requests", err)
 	}
-	h.e.decorateBestEffort(ctx, c.OrganizationID, resp.Requests...)
+	rows.Close()
+	h.e.decorateBestEffort(ctx, tx, c.OrganizationID, resp.Requests...)
 	if len(resp.Requests) == int(limit) {
 		if useQueueToken {
 			resp.NextPageToken = queueToken(last)
@@ -218,12 +226,18 @@ func (h *Handler) GetRequest(ctx context.Context, req *connect.Request[sandrunv1
 	if err != nil {
 		return nil, err
 	}
-	r, err := h.e.GetRequest(ctx, s.DB.Pool, c.OrganizationID, id)
+	// Read and decorate in one snapshot (see ListRequests).
+	tx, err := s.DB.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, s.Internal(ctx, "get request", err)
+	}
+	defer tx.Rollback(ctx)
+	r, err := h.e.GetRequest(ctx, tx, c.OrganizationID, id)
 	if err != nil {
 		return nil, s.Internal(ctx, "get request", err)
 	}
 	out := r.Proto()
-	h.e.decorateBestEffort(ctx, c.OrganizationID, out)
+	h.e.decorateBestEffort(ctx, tx, c.OrganizationID, out)
 	return connect.NewResponse(&sandrunv1.GetRequestResponse{Request: out}), nil
 }
 
@@ -271,7 +285,7 @@ func (h *Handler) CancelRequest(ctx context.Context, req *connect.Request[sandru
 	}
 	e.releaseClaim(context.WithoutCancel(ctx), out)
 	msg := out.Proto()
-	e.decorateBestEffort(ctx, out.OrganizationID, msg)
+	e.decorateBestEffort(ctx, s.DB.Pool, out.OrganizationID, msg)
 	return connect.NewResponse(&sandrunv1.CancelRequestResponse{Request: msg}), nil
 }
 
@@ -739,7 +753,7 @@ func (h *Handler) readWatchBatch(ctx context.Context, orgID, membershipID, check
 	if err := tx.Commit(ctx); err != nil {
 		return watchBatch{}, err
 	}
-	if err := h.e.decorate(ctx, orgID, reqs...); err != nil {
+	if err := h.e.decorate(ctx, s.DB.Pool, orgID, reqs...); err != nil {
 		return watchBatch{}, err
 	}
 	slices.SortFunc(batch.rows, func(a, b watchRow) int { return cmp.Compare(a.seq, b.seq) })
