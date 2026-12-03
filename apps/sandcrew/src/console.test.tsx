@@ -2987,6 +2987,104 @@ describe("chat view", () => {
     expect(within(list).queryByText("Fix the flaky upload test")).toBeNull();
   });
 
+  describe("a delete whose reply is held after the session is gone", () => {
+    // The mock removes the session, then holds the reply. A metadata read in
+    // between reports not_found and unmounts the chat view.
+    async function startHeldDelete() {
+      const base = createMockTransport({ agentStepMs: 5 });
+      let release: () => void = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let removed: () => void = () => {};
+      const removedOnServer = new Promise<void>((resolve) => {
+        removed = resolve;
+      });
+      const { transport, calls } = recording({
+        ...base,
+        async unary(method, ...rest) {
+          if (method.name !== "DeleteSession") {
+            return base.unary(method, ...rest);
+          }
+          const response = await base.unary(method, ...rest);
+          removed();
+          await held;
+          return response;
+        },
+      });
+      const queryClient = testQueryClient();
+      renderConsole(chatPath, { queryClient, transport });
+      const sessionKey = createConnectQueryKey({
+        schema: SessionService.method.getSession,
+        input: { organizationId: ACME, sessionId: MOCK_IDS.activeSession },
+        transport,
+        cardinality: "finite",
+      });
+      await click(
+        await screen.findByRole("button", { name: "Delete session" }),
+      );
+      const dialog = await screen.findByRole("alertdialog");
+      await click(
+        within(dialog).getByRole("button", { name: "Delete session" }),
+      );
+      await removedOnServer;
+      return { calls, queryClient, sessionKey, release };
+    }
+
+    async function failMetadataRead(
+      queryClient: QueryClient,
+      sessionKey: ReturnType<typeof createConnectQueryKey>,
+    ) {
+      await act(async () => {
+        await queryClient.invalidateQueries({ queryKey: sessionKey });
+      });
+      expect(
+        await screen.findByText(
+          "It was not found, or you no longer have access to it. (not_found)",
+        ),
+      ).toBeTruthy();
+    }
+
+    test("opens the session list after the chat view unmounted", async () => {
+      const { calls, queryClient, sessionKey, release } =
+        await startHeldDelete();
+      await failMetadataRead(queryClient, sessionKey);
+      expect(window.location.pathname).toBe(chatPath);
+      await act(async () => release());
+      await waitFor(() =>
+        expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions`),
+      );
+      expect(calls.filter((c) => c.method === "DeleteSession")).toHaveLength(1);
+    });
+
+    test("keeps the route when the confirmation was dismissed", async () => {
+      const { queryClient, sessionKey, release } = await startHeldDelete();
+      const dialog = screen.getByRole("alertdialog");
+      await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      await act(async () => release());
+      await settle();
+      await failMetadataRead(queryClient, sessionKey);
+      await settle();
+      expect(window.location.pathname).toBe(chatPath);
+    });
+
+    test("keeps the other route when the user left and came back", async () => {
+      const { queryClient, sessionKey, release } = await startHeldDelete();
+      await failMetadataRead(queryClient, sessionKey);
+      await click(screen.getByRole("link", { name: "Settings" }));
+      expect(window.location.pathname).toBe(`/orgs/${ACME}/settings`);
+      await act(async () => {
+        window.history.back();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(window.location.pathname).toBe(chatPath);
+      await act(async () => release());
+      await settle();
+      expect(window.location.pathname).toBe(chatPath);
+    });
+  });
+
   test("shows a not-found notice for a deleted session", async () => {
     renderConsole(
       `/orgs/${ACME}/sessions/0194c200-0000-7000-8000-0000000000ff`,
