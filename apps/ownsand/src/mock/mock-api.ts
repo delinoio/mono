@@ -290,6 +290,26 @@ function requireResources(resources: Resources | undefined): void {
   }
 }
 
+/**
+ * Mirrors `validate.NetworkMode` in `go/ownsand/validate`: when a network
+ * message is present, its mode must be NETWORK_MODE_OUTBOUND or
+ * NETWORK_MODE_NONE. An omitted network message defaults to outbound.
+ */
+function requireNetworkMode(network: { mode: NetworkMode } | undefined): void {
+  if (network === undefined) {
+    return;
+  }
+  if (
+    network.mode !== NetworkMode.OUTBOUND &&
+    network.mode !== NetworkMode.NONE
+  ) {
+    throw new ConnectError(
+      "invalid network.mode: must be NETWORK_MODE_OUTBOUND or NETWORK_MODE_NONE",
+      Code.InvalidArgument,
+    );
+  }
+}
+
 function ttlNanos(
   ttl: Duration | undefined,
   field: "idle_ttl" | "max_ttl" | "ttl",
@@ -2063,6 +2083,9 @@ function createMockTransportFor(
             Code.InvalidArgument,
           );
         }
+        // The real API validates the network mode after the TTLs and before the
+        // replay lookup and placement.
+        requireNetworkMode(req.network);
         // Map entries serialize in insertion order, so sort labels first to make
         // the comparison independent of label order (the real API hashes a
         // deterministic encoding).
