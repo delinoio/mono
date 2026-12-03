@@ -21,10 +21,15 @@ func TestNewSocketDirectoryModeUnderUmask(t *testing.T) {
 	// Not parallel: the umask is process-wide.
 	for _, mask := range []int{0o077, 0o277, 0o177} {
 		t.Run(fmt.Sprintf("umask%04o", mask), func(t *testing.T) {
-			old := syscall.Umask(mask)
-			t.Cleanup(func() { syscall.Umask(old) })
+			// Create the parent before the mask changes: under a mask such as
+			// 0277 the parent itself would get mode 0500 and newSocket could
+			// not create its directory in it, which hides the code under test.
 			// A short TMPDIR keeps the socket path below the macOS limit.
 			t.Setenv("TMPDIR", shortTempDir(t))
+			old := syscall.Umask(mask)
+			// Registered right after the change, so that the restore runs on
+			// every failure path and before the cleanups above it.
+			t.Cleanup(func() { syscall.Umask(old) })
 
 			address, dir, err := newSocket("")
 			if err != nil {
