@@ -539,8 +539,17 @@ func endFromAgent(f *ownsandv1.DataFrame) (error, bool) {
 // its queue reaches the frame limit.
 func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time.Time, request *ownsandv1.DataFrame, ev streamEvents) (err error) {
 	sendClose := true
+	// rotated is set when the handler ends the call with an OK status
+	// without a final event: at the rotation time, at the queue limit, or
+	// at the credit deadline. No terminal event reached the caller then, so
+	// a caller that canceled while the handler closed the stream must not
+	// see an OK call, which the billing meter would count.
+	rotated := false
 	defer func() {
 		c.stream.Close(sendClose)
+		if rotated && err == nil {
+			err = ctx.Err()
+		}
 		// Replacement can occur after Next, during a send or credit return.
 		if c.stream.Replaced() {
 			err = c.responseError(ctx, err)
@@ -585,6 +594,7 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 		if nerr != nil {
 			if queueLimit {
 				if accepted {
+					rotated = true
 					return nil // the caller can resume from its last delivered offsets
 				}
 				return errUnavailable(relayQueueLimitMessage)
@@ -603,6 +613,7 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 		// frame received at or after the deadline is not forwarded; the caller
 		// resumes from its last delivered offsets.
 		if accepted && !now.Before(rotateAt) {
+			rotated = true
 			return nil // rotation: OK status without a final event
 		}
 		if !accepted && c.stream.AcceptanceExpired() {
@@ -659,6 +670,7 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 			return nil // the caller already received the final event
 		}
 		if creditCtx.Err() != nil {
+			rotated = true
 			return ctx.Err() // preserve caller cancellation or return OK at rotation
 		}
 	}

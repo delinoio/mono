@@ -507,3 +507,103 @@ func TestRotationInFutureWithQueuedTerminalReply(t *testing.T) {
 		})
 	}
 }
+
+// cleanupCancelContext ends with context.Canceled at the cancelAt-th Err call
+// after arm, and counts the Err calls after arm. The handler calls Err from one
+// goroutine only after the accepted event, because the request upload ended by
+// then, so the count is stable for one fixture. The last call of a rotation is
+// the check that follows the stream close in the deferred cleanup, which no
+// earlier check of the handler covers.
+type cleanupCancelContext struct {
+	context.Context
+	armed    atomic.Bool
+	calls    atomic.Int64
+	cancelAt int64 // 0 never cancels
+}
+
+func (c *cleanupCancelContext) Err() error {
+	if c.armed.Load() {
+		if n := c.calls.Add(1); c.cancelAt > 0 && n >= c.cancelAt {
+			return context.Canceled
+		}
+	}
+	return c.Context.Err()
+}
+
+// TestRotationCanceledDuringCleanup checks that a caller that cancels after
+// the last response check and before the handler returns, while it closes the
+// stream, does not get an OK rotation. The OK status would count as one billed
+// Class A call, but a stream that the caller cancels is not billed. The
+// uncanceled control rotates with OK and sets the check count at which the
+// canceled run cancels.
+func TestRotationCanceledDuringCleanup(t *testing.T) {
+	t.Parallel()
+	run := func(t *testing.T, cancelAt int64) (*cleanupCancelContext, *rotationHarness, error) {
+		h := newRotationHarness(t, pastRotation, nil)
+		h.feed(&ownsandv1.RequestAccepted{})
+		ctx := &cleanupCancelContext{Context: context.Background(), cancelAt: cancelAt}
+		err := h.serve(ctx, func() {
+			h.feed(stdout("after"))
+			ctx.armed.Store(true)
+		})
+		h.waitClose()
+		return ctx, h, err
+	}
+	control, h, err := run(t, 0)
+	if err != nil {
+		t.Fatalf("control: serveStream = %v, want nil (rotation)", err)
+	}
+	if got := h.logCode(); got != "ok" {
+		t.Errorf("control: logged code = %q, want ok", got)
+	}
+	checks := control.calls.Load()
+	// After the accepted event the handler checks the context twice (before it
+	// decides to rotate, in responseError of the receive and of the loop
+	// top); the cleanup check is the third. A handler without the cleanup check
+	// makes two and the canceled run below would cancel at an earlier check.
+	if checks != 3 {
+		t.Fatalf("control: %d context checks after the accepted event, want 3 including the cleanup check", checks)
+	}
+	_, h, err = run(t, checks) // cancels at the cleanup check only
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("serveStream = %v, want context.Canceled", err)
+	}
+	if got := h.logCode(); got != "canceled" {
+		t.Errorf("logged code = %q, want canceled", got)
+	}
+	if got := h.eventKinds(); len(got) != 1 || got[0] != "accepted" {
+		t.Errorf("events = %v, want only the accepted event", got)
+	}
+	if h.call.frames != 0 || h.call.bytes != 0 {
+		t.Errorf("forwarded %d frames and %d bytes, want none", h.call.frames, h.call.bytes)
+	}
+}
+
+// TestTerminalEventStaysOKWhenCanceledDuringCleanup checks that a call that
+// delivered its terminal event keeps its OK status when the caller cancels
+// right after the handler ends. The cleanup check applies to rotation returns
+// only.
+func TestTerminalEventStaysOKWhenCanceledDuringCleanup(t *testing.T) {
+	t.Parallel()
+	timing := pastRotation
+	timing.Rotation = 2 * time.Hour // the harness sets Started one hour in the past
+	h := newRotationHarness(t, timing, nil)
+	h.feed(&ownsandv1.RequestAccepted{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	exited := &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Exited{Exited: &ownsandv1.ExecExited{
+		Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0},
+	}}}
+	err := h.serve(ctx, func() { h.feed(exited) })
+	cancel() // after the handler returned: the delivered final event stays OK
+	if err != nil {
+		t.Fatalf("serveStream = %v, want nil", err)
+	}
+	if got := h.logCode(); got != "ok" {
+		t.Errorf("logged code = %q, want ok", got)
+	}
+	if got := h.eventKinds(); !slices.Equal(got, []string{"accepted", "exited"}) {
+		t.Errorf("events = %v, want accepted and exited", got)
+	}
+	h.waitClose()
+}
