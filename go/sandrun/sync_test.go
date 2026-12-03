@@ -394,7 +394,7 @@ func TestSyncFileSelectionAndIncrementalChanges(t *testing.T) {
 			t.Fatalf("%s left behind", leftover)
 		}
 	}
-	matches, _ := filepath.Glob(ds.GetWorkspacePath() + ".sandrun-sync-*")
+	matches := artifactsBeside(t, ds.GetWorkspacePath(), ".sandrun-sync-")
 	if len(matches) != 0 {
 		t.Fatalf("temporary files left: %v", matches)
 	}
@@ -1872,6 +1872,36 @@ func TestSyncRetriesDeletionAfterManifestWriteFailure(t *testing.T) {
 	}
 }
 
+// artifactsIn lists the entries of the literal directory dir whose names start
+// with prefix, as paths under dir. Unlike filepath.Glob it never reads
+// metacharacters of dir (a temporary parent such as "work[1]") as a pattern,
+// and it fails the test on a read error other than a missing directory.
+func artifactsIn(t testing.TB, dir, prefix string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatalf("list %q: %v", dir, err)
+	}
+	var matches []string
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), prefix) {
+			matches = append(matches, filepath.Join(dir, entry.Name()))
+		}
+	}
+	return matches
+}
+
+// artifactsBeside lists the siblings of path whose names are the base name of
+// path followed by suffixPrefix and anything else, such as the temporary files
+// that a sync leaves next to a workspace.
+func artifactsBeside(t testing.TB, path, suffixPrefix string) []string {
+	t.Helper()
+	return artifactsIn(t, filepath.Dir(path), filepath.Base(path)+suffixPrefix)
+}
+
 func checkPendingUpdates(t *testing.T, ws string, paths ...string) {
 	t.Helper()
 	got, err := os.ReadFile(ws + pendingUpdatesSuffix)
@@ -2305,14 +2335,14 @@ func testSyncRetryFileToDirectory(t *testing.T, guestOS sandrunv1.GuestOs, forme
 					t.Fatalf("expected lock removal, stat returned %v", err)
 				}
 				checkPendingUpdates(t, ws, wantPending...)
-				matches, err := filepath.Glob(ws + ".sandrun-sync-*")
+				matches := artifactsBeside(t, ws, ".sandrun-sync-")
 				// A failed apply keeps the created-file record of the new files
 				// next to the pending list. Scenarios check it where they expect it.
 				matches = slices.DeleteFunc(matches, func(name string) bool {
 					return name == ws+pendingUpdatesSuffix || name == ws+createdFilesSuffix
 				})
-				if err != nil || len(matches) != 0 {
-					t.Fatalf("temporary files left: %v, glob error: %v", matches, err)
+				if len(matches) != 0 {
+					t.Fatalf("temporary files left: %v", matches)
 				}
 			}
 			if _, err := sync(); err != nil {
@@ -2512,7 +2542,7 @@ func TestSyncReplacesDirectoryWithFile(t *testing.T) {
 		if res.Uploaded != 1 || res.Deleted != 2 || readGuest(t, ds, "a") != "now a file" {
 			t.Fatalf("sync = %+v", res)
 		}
-		if matches, _ := filepath.Glob(ds.GetWorkspacePath() + ".sandrun-sync-*"); len(matches) != 0 {
+		if matches := artifactsBeside(t, ds.GetWorkspacePath(), ".sandrun-sync-"); len(matches) != 0 {
 			t.Fatalf("temporary files left: %v", matches)
 		}
 	}
@@ -3052,8 +3082,8 @@ func TestSyncCleanupAfterCallerCancellation(t *testing.T) {
 					t.Errorf("stat after cleanup of %q = %v, want not exist", path, err)
 				}
 			}
-			if paths, err := filepath.Glob(workspace + ".sandrun-sync-*"); err != nil || len(paths) != 0 {
-				t.Errorf("temporary sync files after cleanup = %v, %v", paths, err)
+			if paths := artifactsBeside(t, workspace, ".sandrun-sync-"); len(paths) != 0 {
+				t.Errorf("temporary sync files after cleanup = %v", paths)
 			}
 			c.devSessions = sandrunv1connect.NewDevSessionServiceClient(http.DefaultClient, srv.URL,
 				connect.WithInterceptors(&authInterceptor{client: c}))
@@ -3790,10 +3820,10 @@ func TestDownloadFileAndDirectory(t *testing.T) {
 	if target, err := os.Readlink(filepath.Join(local, "result/current")); err != nil || target != "bin/app" {
 		t.Fatalf("downloaded link %q %v", target, err)
 	}
-	if matches, _ := filepath.Glob(ws + ".sandrun-download-*"); len(matches) != 0 {
+	if matches := artifactsBeside(t, ws, ".sandrun-download-"); len(matches) != 0 {
 		t.Fatalf("guest archive left: %v", matches)
 	}
-	if matches, _ := filepath.Glob(filepath.Join(local, ".sandrun-download-*")); len(matches) != 0 {
+	if matches := artifactsIn(t, local, ".sandrun-download-"); len(matches) != 0 {
 		t.Fatalf("local temporary files left: %v", matches)
 	}
 
@@ -3826,9 +3856,9 @@ func TestDownloadFileAndDirectory(t *testing.T) {
 				phases = append(phases, p.Phase)
 				if p.Phase == TransferDownloading && staged == "" {
 					// Remove the staged file after it receives data and before installation.
-					dirs, err := filepath.Glob(filepath.Join(parent, ".sandrun-download-*"))
-					if err != nil || len(dirs) != 1 {
-						t.Fatalf("staging directories = %v, %v", dirs, err)
+					dirs := artifactsIn(t, parent, ".sandrun-download-")
+					if len(dirs) != 1 {
+						t.Fatalf("staging directories = %v", dirs)
 					}
 					staged = filepath.Join(dirs[0], "result")
 					if err := os.Remove(staged); err != nil {
@@ -3935,8 +3965,8 @@ exit 7
 			if _, err := os.Stat(dest); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("failed download destination stat = %v", err)
 			}
-			if matches, err := filepath.Glob(ws + ".sandrun-download-*"); err != nil || len(matches) != 0 {
-				t.Fatalf("remaining guest archives = %v, %v", matches, err)
+			if matches := artifactsBeside(t, ws, ".sandrun-download-"); len(matches) != 0 {
+				t.Fatalf("remaining guest archives = %v", matches)
 			}
 		})
 	}
@@ -4072,9 +4102,14 @@ func TestDownloadBackupCleanup(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dest, oldDir, "old.txt"), []byte("old"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			var backups []string
+			// The cleanup lists the backup directories itself, so it restores their
+			// permissions even when the test fails before it records them.
 			t.Cleanup(func() {
-				for _, path := range append(backups, dest) {
+				paths := []string{dest}
+				for _, dir := range artifactsIn(t, parent, ".sandrun-old-") {
+					paths = append(paths, filepath.Join(dir, "previous"))
+				}
+				for _, path := range paths {
 					err := os.Chmod(filepath.Join(path, oldDir), 0o755)
 					if err != nil && !errors.Is(err, os.ErrNotExist) {
 						t.Error(err)
@@ -4093,11 +4128,8 @@ func TestDownloadBackupCleanup(t *testing.T) {
 					}
 				},
 			})
-			backupDirs, globErr := filepath.Glob(filepath.Join(parent, ".sandrun-old-*"))
-			if globErr != nil {
-				t.Fatal(globErr)
-			}
-			for _, dir := range backupDirs {
+			var backups []string
+			for _, dir := range artifactsIn(t, parent, ".sandrun-old-") {
 				backups = append(backups, filepath.Join(dir, "previous"))
 			}
 			if err != nil || res == nil || res.LocalPath != dest || !res.Directory ||
@@ -5023,5 +5055,47 @@ func TestPlanSyncBoundaryOfSkippedDirectory(t *testing.T) {
 	}
 	if _, _, err := candidateManifest(&localList{}, plan.kept, int64(len(body))-1); connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("size check: %v", err)
+	}
+}
+
+// TestArtifactsInLiteralDirectory checks that the artifact listing finds
+// leftovers under a parent whose name holds glob metacharacters, where a
+// filepath.Glob pattern built from the same path matches nothing.
+func TestArtifactsInLiteralDirectory(t *testing.T) {
+	t.Parallel()
+	parent := filepath.Join(t.TempDir(), "work[1]")
+	if err := os.Mkdir(parent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ws := filepath.Join(parent, "ws")
+	leftovers := []string{
+		ws + ".sandrun-sync-pending",
+		filepath.Join(parent, ".sandrun-download-abc"),
+		filepath.Join(parent, ".sandrun-old-xyz"),
+	}
+	for _, path := range append([]string{ws + ".other"}, leftovers...) {
+		if err := os.Mkdir(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if globbed, err := filepath.Glob(ws + ".sandrun-sync-*"); err != nil || len(globbed) != 0 {
+		t.Fatalf("glob with a bracketed parent = %v, %v, want no match", globbed, err)
+	}
+	for _, tc := range []struct {
+		name string
+		got  []string
+		want string
+	}{
+		{name: "beside", got: artifactsBeside(t, ws, ".sandrun-sync-"), want: leftovers[0]},
+		{name: "download", got: artifactsIn(t, parent, ".sandrun-download-"), want: leftovers[1]},
+		{name: "old", got: artifactsIn(t, parent, ".sandrun-old-"), want: leftovers[2]},
+	} {
+		if !slices.Equal(tc.got, []string{tc.want}) {
+			t.Errorf("%s artifacts = %v, want [%s]", tc.name, tc.got, tc.want)
+		}
+	}
+	if got := artifactsIn(t, filepath.Join(parent, "missing"), "x"); len(got) != 0 {
+		t.Errorf("artifacts in a missing directory = %v", got)
 	}
 }
