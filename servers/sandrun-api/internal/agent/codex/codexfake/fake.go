@@ -178,16 +178,59 @@ type Delivery struct {
 	ExtraSignatures []string
 }
 
-// ActionRequired returns the body of an agent.session.action_required
-// event with the environment_connection action.
-func ActionRequired(sessionID string) []byte {
-	return []byte(fmt.Sprintf(`{"id":"evt_%s","object":"event","created_at":1750287018,"type":"agent.session.action_required","data":{"id":%q,"required_action":{"type":"environment_connection"}}}`,
-		sessionID, sessionID))
+// eventBody is the JSON shape of a fake session event.
+type eventBody struct {
+	ID        string    `json:"id"`
+	Object    string    `json:"object"`
+	CreatedAt int64     `json:"created_at"`
+	Type      string    `json:"type"`
+	Data      eventData `json:"data"`
 }
 
-// Event returns the body of another session event.
+type eventData struct {
+	ID             string          `json:"id"`
+	RequiredAction *requiredAction `json:"required_action,omitempty"`
+}
+
+type requiredAction struct {
+	Type string `json:"type"`
+}
+
+func marshalEvent(e eventBody) []byte {
+	body, err := json.Marshal(e)
+	if err != nil {
+		// The struct holds only strings and integers, so Marshal cannot fail.
+		panic(fmt.Sprintf("codexfake: marshal event: %v", err))
+	}
+	return body
+}
+
+// ActionRequired returns the body of an agent.session.action_required
+// event with the environment_connection action. The body is valid JSON for
+// any session ID.
+func ActionRequired(sessionID string) []byte {
+	return marshalEvent(eventBody{
+		ID:        "evt_" + sessionID,
+		Object:    "event",
+		CreatedAt: 1750287018,
+		Type:      "agent.session.action_required",
+		Data: eventData{
+			ID:             sessionID,
+			RequiredAction: &requiredAction{Type: "environment_connection"},
+		},
+	})
+}
+
+// Event returns the body of another session event. The body is valid JSON
+// for any type and session ID.
 func Event(typ, sessionID string) []byte {
-	return []byte(fmt.Sprintf(`{"id":"evt_x","object":"event","created_at":1750287018,"type":%q,"data":{"id":%q}}`, typ, sessionID))
+	return marshalEvent(eventBody{
+		ID:        "evt_x",
+		Object:    "event",
+		CreatedAt: 1750287018,
+		Type:      typ,
+		Data:      eventData{ID: sessionID},
+	})
 }
 
 // Send posts a delivery and returns the HTTP status. It fails the test with
