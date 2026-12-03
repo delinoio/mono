@@ -1825,6 +1825,67 @@ func TestCursorWatchResumesAfterAdmissionOverflow(t *testing.T) {
 	}
 }
 
+// TestCursorWatchOffersFailedEntryAgainDuringOverflow checks that an entry
+// whose admission failed is not bypassed by later overflowing lists.
+func TestCursorWatchOffersFailedEntryAgainDuringOverflow(t *testing.T) {
+	t.Parallel()
+	w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	resume := make(chan struct{})
+	w.cursor.HoldClaim("blocked", resume)
+	w.cursor.AddRequest("blocked", true)
+	eventually(t, "the blocked Cursor claim", func() bool {
+		_, attempts, _ := w.cursor.WatchCalls()
+		return len(attempts) > 0
+	})
+	early := w.cursor.AddRequest("early", false)
+	missed := w.cursor.AddRequest("missed", false)
+	w.cursor.FailClaimOnce(early.ID)
+
+	// The first page fills the queue behind the blocked claim; the second
+	// page overflows it, so every entry of the first page is bypassed later.
+	prefix := []cursorfake.Request{early}
+	for i := 0; i < 99; i++ {
+		prefix = append(prefix, cursorfake.Request{ID: "stale-" + strconv.Itoa(i)})
+	}
+	w.cursor.ScriptPages(
+		cursorfake.Page{Requests: prefix, NextPageToken: "later"},
+		cursorfake.Page{Requests: []cursorfake.Request{missed}, StreamCursor: "overflow"},
+	)
+	w.cursor.DropStreams()
+	eventually(t, "the stream after the full queue", func() bool {
+		_, _, cursors := w.cursor.WatchCalls()
+		return slices.Contains(cursors, "overflow") && w.cursor.Streams() == 1
+	})
+	close(resume)
+	eventually(t, "the failed claim attempt", func() bool {
+		return slices.Contains(claimAttempts(w.cursor), early.ID) && strings.Contains(w.env.Logs.String(), "agent_admit_failed")
+	})
+
+	// A later list overflows again with the same prefix.
+	w.cursor.ScriptPages(
+		cursorfake.Page{Requests: prefix, NextPageToken: "later"},
+		cursorfake.Page{Requests: []cursorfake.Request{missed}, StreamCursor: "recovered"},
+	)
+	w.cursor.DropStreams()
+	eventually(t, "the second admission attempt of the failed entry", func() bool {
+		return w.cursor.ClaimCount(early.ID) == 1
+	})
+	n := 0
+	for _, id := range claimAttempts(w.cursor) {
+		if id == early.ID {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Fatalf("claim attempts of %q = %d, want 2", early.ID, n)
+	}
+}
+
+func claimAttempts(f *cursorfake.Fake) []string {
+	_, attempts, _ := f.WatchCalls()
+	return attempts
+}
+
 // cursorDeletionHold pauses the first organization-deletion check for a
 // pending vendor claim. The agent hook runs this check after it stopped the
 // organization's watchers, so a test can observe the stopped state while the

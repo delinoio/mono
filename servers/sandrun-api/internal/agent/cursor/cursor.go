@@ -136,7 +136,7 @@ func (v *Vendor) Watch(ctx context.Context, w *agent.Watch) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		admissions.run(ctx, func(a pendingAdmission) { v.admit(ctx, w, a.client, a.request) })
+		admissions.run(ctx, func(a pendingAdmission) bool { return v.admit(ctx, w, a.client, a.request) })
 	}()
 
 	var offeredPrefix map[demandKey]struct{}
@@ -152,6 +152,11 @@ func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch, admissions *a
 		return err
 	}
 	pool := w.In.PoolName
+	// An entry whose admission failed is no longer bypassed: this list
+	// offers it again, even when the queue overflows again.
+	for key := range admissions.takeFailed() {
+		delete(*offeredPrefix, key)
+	}
 	cursor := ""
 	token := ""
 	usedTokens := make(map[string]struct{})
@@ -243,8 +248,11 @@ func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch, admissions *a
 	return err
 }
 
-// admit claims one pending request.
-func (v *Vendor) admit(ctx context.Context, w *agent.Watch, c *vendorhttp.Client, r PendingRequest) {
+// admit claims one pending request. It reports false when the admission
+// failed with a retryable error, so that the watcher offers the entry again.
+// A definite Cursor answer (any 4xx except 408 and 429, such as 404 for an
+// entry that left the queue) is final and keeps the entry bypassed.
+func (v *Vendor) admit(ctx context.Context, w *agent.Watch, c *vendorhttp.Client, r PendingRequest) bool {
 	err := w.Admit(ctx, agent.Demand{
 		VendorRequestID: r.ID, Marker: strconv.FormatInt(r.CreatedAtMs, 10), Scope: w.In.PoolName,
 		Claim: func(ctx context.Context, in integration.Integration, workerID string) error {
@@ -268,6 +276,16 @@ func (v *Vendor) admit(ctx context.Context, w *agent.Watch, c *vendorhttp.Client
 	if err != nil && ctx.Err() == nil {
 		w.Logger.WarnContext(ctx, "agent_admit_failed", slog.String("vendor_request_id", r.ID), slog.Any("error", err))
 	}
+	return err == nil || !retryableAdmitError(err)
+}
+
+// retryableAdmitError reports whether a later offer of the entry can succeed.
+func retryableAdmitError(err error) bool {
+	switch st := vendorhttp.Status(err); {
+	case st == 0, st >= 500, st == http.StatusRequestTimeout, st == http.StatusTooManyRequests:
+		return true
+	}
+	return false
 }
 
 // ObserveAdmission uses Cursor's session token endpoint to check the exact

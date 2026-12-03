@@ -29,13 +29,27 @@ type admissionQueue struct {
 	pending chan pendingAdmission
 	mu      sync.Mutex
 	active  map[demandKey]struct{}
+	// failed holds entries whose last admission returned an error. The
+	// watcher drops them from its bypass set so that a continued overflow
+	// offers them again instead of skipping them forever.
+	failed map[demandKey]struct{}
 }
 
 func newAdmissionQueue(size int) *admissionQueue {
 	return &admissionQueue{
 		pending: make(chan pendingAdmission, size),
 		active:  make(map[demandKey]struct{}),
+		failed:  make(map[demandKey]struct{}),
 	}
+}
+
+// takeFailed returns and clears the entries whose admission failed.
+func (q *admissionQueue) takeFailed() map[demandKey]struct{} {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	failed := q.failed
+	q.failed = make(map[demandKey]struct{})
+	return failed
 }
 
 // offer returns false when the queue is full. A later list can offer the
@@ -57,7 +71,9 @@ func (q *admissionQueue) offer(client *vendorhttp.Client, request PendingRequest
 	}
 }
 
-func (q *admissionQueue) run(ctx context.Context, admit func(pendingAdmission)) {
+// run admits queued entries one by one. admit reports whether the admission
+// succeeded; a failed entry is recorded for takeFailed.
+func (q *admissionQueue) run(ctx context.Context, admit func(pendingAdmission) bool) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -66,9 +82,15 @@ func (q *admissionQueue) run(ctx context.Context, admit func(pendingAdmission)) 
 			if ctx.Err() != nil {
 				return
 			}
-			admit(a)
+			ok := admit(a)
+			key := a.request.key()
 			q.mu.Lock()
-			delete(q.active, a.request.key())
+			if ok {
+				delete(q.failed, key)
+			} else {
+				q.failed[key] = struct{}{}
+			}
+			delete(q.active, key)
 			q.mu.Unlock()
 		}
 	}
