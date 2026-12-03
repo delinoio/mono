@@ -1570,22 +1570,55 @@ func sameMonthWindows(env *testenv.Env) (w, earlier time.Time) {
 	}
 }
 
+// usageRow is one row of ListUsageSummary or one meter of
+// GetOrganizationBilling, with every field a client sees. Service and
+// Organization are zero for a meter usage.
+type usageRow struct {
+	Service      accountsv1.ServiceId
+	Organization string
+	Meter        accountsv1.Meter
+	Quantity     int64
+	Amount       int64
+}
+
+// usagePage is one ListUsageSummary response as received.
+type usagePage struct {
+	Rows  []usageRow
+	Total int64
+	Token string
+}
+
+// usageRowKey is the ordering key of ListUsageSummary: the service, the
+// organization ID and the meter key, each compared bytewise (COLLATE "C").
+func usageRowKey(r usageRow) [3]string {
+	key, _, _ := billing.MeterKey(r.Meter)
+	return [3]string{accountsv1.ServiceId_name[int32(r.Service)], r.Organization, key}
+}
+
+// sortedUsageRows returns rows in the order of ListUsageSummary, so a test
+// states its expected rows in any order and still pins the contract order.
+func sortedUsageRows(rows ...usageRow) []usageRow {
+	out := slices.Clone(rows)
+	slices.SortFunc(out, func(a, b usageRow) int {
+		ka, kb := usageRowKey(a), usageRowKey(b)
+		return slices.Compare(ka[:], kb[:])
+	})
+	return out
+}
+
 // monthlyUsage reads the usage views of a linked organization and billing
-// account for the month of w: the meter usages of GetOrganizationBilling as
-// "meter=quantity/amount", the rows of ListUsageSummary (read page by page
-// with 2 rows per page) as "organization suffix/meter=quantity/amount" and
-// the total amount of the summary.
-func monthlyUsage(t *testing.T, env *testenv.Env, f fixture, org string, w time.Time) (meters, rows map[string]string, total int64) {
+// account for the month of w: the meter usages of GetOrganizationBilling in
+// response order and the pages of ListUsageSummary (read with 2 rows per page)
+// exactly as received, with each page's rows in order, total and token.
+func monthlyUsage(t *testing.T, env *testenv.Env, f fixture, org string, w time.Time) (meters []usageRow, pages []usagePage) {
 	t.Helper()
 	resp, err := env.Service().GetOrganizationBilling(ctx(), connect.NewRequest(&accountsv1.GetOrganizationBillingRequest{Service: ownsand, OrganizationId: org}))
 	if err != nil {
 		t.Fatalf("GetOrganizationBilling: %v", err)
 	}
-	meters = map[string]string{}
 	for _, mu := range resp.Msg.GetMeterUsages() {
-		meters[mu.GetMeter().String()] = fmt.Sprintf("%d/%d", mu.GetQuantity(), mu.GetAmountUsdMicros())
+		meters = append(meters, usageRow{Meter: mu.GetMeter(), Quantity: mu.GetQuantity(), Amount: mu.GetAmountUsdMicros()})
 	}
-	rows = map[string]string{}
 	token := ""
 	const pageLimit = 2 // The saturation fixtures have three or four rows, two per page.
 	for pageNumber := 1; pageNumber <= pageLimit; pageNumber++ {
@@ -1596,19 +1629,52 @@ func monthlyUsage(t *testing.T, env *testenv.Env, f fixture, org string, w time.
 		}
 		nextToken := page.Msg.GetNextPageToken()
 		checkUsagePageToken(t, "ListUsageSummary", pageNumber, pageLimit, token, nextToken)
-		if pageNumber > 1 && page.Msg.GetTotalAmountUsdMicros() != total {
-			t.Fatalf("total changed between pages: %d then %d", total, page.Msg.GetTotalAmountUsdMicros())
-		}
-		total = page.Msg.GetTotalAmountUsdMicros()
+		got := usagePage{Total: page.Msg.GetTotalAmountUsdMicros(), Token: nextToken}
 		for _, r := range page.Msg.GetRows() {
-			id := r.GetOrganizationId()
-			rows[fmt.Sprintf("%s/%s", id[len(id)-4:], r.GetMeter())] = fmt.Sprintf("%d/%d", r.GetQuantity(), r.GetAmountUsdMicros())
+			got.Rows = append(got.Rows, usageRow{Service: r.GetService(), Organization: r.GetOrganizationId(), Meter: r.GetMeter(), Quantity: r.GetQuantity(), Amount: r.GetAmountUsdMicros()})
 		}
+		pages = append(pages, got)
 		if token = nextToken; token == "" {
 			break
 		}
 	}
-	return meters, rows, total
+	return meters, pages
+}
+
+// checkUsagePages compares the pages of ListUsageSummary with the expected
+// rows in contract order, split into pages of the given lengths. Every page
+// carries wantTotal; every page but the last continues and the last ends the
+// listing with an empty token.
+func checkUsagePages(t *testing.T, pages []usagePage, wantRows []usageRow, wantTotal int64, wantLens ...int) {
+	t.Helper()
+	wantRows = sortedUsageRows(wantRows...)
+	if len(pages) != len(wantLens) {
+		t.Fatalf("ListUsageSummary returned %d pages, want %d: %+v", len(pages), len(wantLens), pages)
+	}
+	rest := wantRows
+	for i, page := range pages {
+		last := i == len(pages)-1
+		if len(rest) < wantLens[i] {
+			t.Fatalf("test bug: page lengths %v exceed the %d expected rows", wantLens, len(wantRows))
+		}
+		wantPage := rest[:wantLens[i]]
+		rest = rest[wantLens[i]:]
+		if !slices.Equal(page.Rows, wantPage) {
+			t.Errorf("ListUsageSummary page %d rows = %+v, want %+v", i+1, page.Rows, wantPage)
+		}
+		if page.Total != wantTotal {
+			t.Errorf("ListUsageSummary page %d total_amount_usd_micros = %d, want %d", i+1, page.Total, wantTotal)
+		}
+		if last && page.Token != "" {
+			t.Errorf("ListUsageSummary last page %d continues with token %q", i+1, page.Token)
+		}
+		if !last && page.Token == "" {
+			t.Errorf("ListUsageSummary page %d has no continuation token", i+1)
+		}
+	}
+	if len(rest) != 0 {
+		t.Errorf("ListUsageSummary omitted rows %+v", rest)
+	}
 }
 
 func storedSum(t *testing.T, env *testenv.Env, column, org string, meter accountsv1.Meter) string {
@@ -1648,31 +1714,25 @@ func TestUsageQuantitySumSaturates(t *testing.T) {
 		report(org2, meterClassB, w, 7, 70),
 	)
 
-	meters, rows, total := monthlyUsage(t, env, f, org1, w)
-	wantMeters := map[string]string{
-		"METER_OWNSAND_RELAY_EGRESS": fmt.Sprintf("%d/30", int64(math.MaxInt64)), // saturated
-		"METER_OWNSAND_R2_STORAGE":   fmt.Sprintf("%d/70", int64(math.MaxInt64)), // exactly the maximum
-		"METER_OWNSAND_CLASS_A_RPC":  "10/110",
-		"METER_OWNSAND_CLASS_B_RPC":  "0/0",
+	maxInt := int64(math.MaxInt64)
+	meters, pages := monthlyUsage(t, env, f, org1, w)
+	// GetOrganizationBilling lists every meter of the service in Meter order.
+	wantMeters := []usageRow{
+		{Meter: meterEgress, Quantity: maxInt, Amount: 30},  // saturated
+		{Meter: meterStorage, Quantity: maxInt, Amount: 70}, // exactly the maximum
+		{Meter: meterClassA, Quantity: 10, Amount: 110},
+		{Meter: meterClassB},
 	}
-	for meter, want := range wantMeters {
-		if meters[meter] != want {
-			t.Errorf("GetOrganizationBilling %s = %q, want %q", meter, meters[meter], want)
-		}
+	if !slices.Equal(meters, wantMeters) {
+		t.Errorf("GetOrganizationBilling meter usages = %+v, want %+v", meters, wantMeters)
 	}
-	suffix := func(org string) string { return org[len(org)-4:] }
-	wantRows := map[string]string{
-		suffix(org1) + "/METER_OWNSAND_RELAY_EGRESS": fmt.Sprintf("%d/30", int64(math.MaxInt64)),
-		suffix(org1) + "/METER_OWNSAND_R2_STORAGE":   fmt.Sprintf("%d/70", int64(math.MaxInt64)),
-		suffix(org1) + "/METER_OWNSAND_CLASS_A_RPC":  "10/110",
-		suffix(org2) + "/METER_OWNSAND_CLASS_B_RPC":  "7/70",
-	}
-	if fmt.Sprint(rows) != fmt.Sprint(wantRows) {
-		t.Errorf("ListUsageSummary rows = %v, want %v", rows, wantRows)
-	}
-	if total != 10+20+30+40+50+60+70 {
-		t.Errorf("total_amount_usd_micros = %d, want 280", total)
-	}
+	// Four rows over two organizations: two pages of two rows each.
+	checkUsagePages(t, pages, []usageRow{
+		{Service: ownsand, Organization: org1, Meter: meterEgress, Quantity: maxInt, Amount: 30},
+		{Service: ownsand, Organization: org1, Meter: meterStorage, Quantity: maxInt, Amount: 70},
+		{Service: ownsand, Organization: org1, Meter: meterClassA, Quantity: 10, Amount: 110},
+		{Service: ownsand, Organization: org2, Meter: meterClassB, Quantity: 7, Amount: 70},
+	}, 10+20+30+40+50+60+70, 2, 2)
 
 	// The stored rows keep the exact quantities.
 	if got := storedSum(t, env, "quantity", org1, meterEgress); got != "9223372036854775809" {
@@ -1716,31 +1776,24 @@ func TestUsageAmountSumSaturates(t *testing.T) {
 	insert(meterClassA, w, 9, 10)
 	insert(meterClassA, earlier, 1, 20)
 
-	meters, rows, total := monthlyUsage(t, env, f, org, w)
+	meters, pages := monthlyUsage(t, env, f, org, w)
 	maxInt := int64(math.MaxInt64)
-	wantMeters := map[string]string{
-		"METER_OWNSAND_RELAY_EGRESS": fmt.Sprintf("3/%d", maxInt), // saturated
-		"METER_OWNSAND_R2_STORAGE":   fmt.Sprintf("7/%d", maxInt), // exactly the maximum
-		"METER_OWNSAND_CLASS_A_RPC":  "10/30",
-		"METER_OWNSAND_CLASS_B_RPC":  "0/0",
+	wantMeters := []usageRow{
+		{Meter: meterEgress, Quantity: 3, Amount: maxInt},  // saturated
+		{Meter: meterStorage, Quantity: 7, Amount: maxInt}, // exactly the maximum
+		{Meter: meterClassA, Quantity: 10, Amount: 30},
+		{Meter: meterClassB},
 	}
-	for meter, want := range wantMeters {
-		if meters[meter] != want {
-			t.Errorf("GetOrganizationBilling %s = %q, want %q", meter, meters[meter], want)
-		}
+	if !slices.Equal(meters, wantMeters) {
+		t.Errorf("GetOrganizationBilling meter usages = %+v, want %+v", meters, wantMeters)
 	}
-	suffix := org[len(org)-4:]
-	wantRows := map[string]string{
-		suffix + "/METER_OWNSAND_RELAY_EGRESS": wantMeters["METER_OWNSAND_RELAY_EGRESS"],
-		suffix + "/METER_OWNSAND_R2_STORAGE":   wantMeters["METER_OWNSAND_R2_STORAGE"],
-		suffix + "/METER_OWNSAND_CLASS_A_RPC":  wantMeters["METER_OWNSAND_CLASS_A_RPC"],
-	}
-	if fmt.Sprint(rows) != fmt.Sprint(wantRows) {
-		t.Errorf("ListUsageSummary rows = %v, want %v", rows, wantRows)
-	}
-	if total != maxInt {
-		t.Errorf("total_amount_usd_micros = %d, want the saturated %d", total, maxInt)
-	}
+	// Three rows of one organization: pages of two rows and one row. The
+	// total saturates like the sums.
+	checkUsagePages(t, pages, []usageRow{
+		{Service: ownsand, Organization: org, Meter: meterEgress, Quantity: 3, Amount: maxInt},
+		{Service: ownsand, Organization: org, Meter: meterStorage, Quantity: 7, Amount: maxInt},
+		{Service: ownsand, Organization: org, Meter: meterClassA, Quantity: 10, Amount: 30},
+	}, maxInt, 2, 1)
 	if got := storedSum(t, env, "amount_usd_micros", org, meterEgress); got != "18446744073709551614" {
 		t.Errorf("stored egress amount sum = %s, want 18446744073709551614", got)
 	}
