@@ -369,17 +369,51 @@ func TestTokenSourceWaiterDeadlineEndsWhileRefreshIsPending(t *testing.T) {
 	active := tokenAsync(src, context.Background())
 	awaitEntry(t, ts.entered, active, "the active caller's request")
 
-	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
-	defer cancel()
+	// The deadline is controlled by the test: a wall-clock timeout could expire
+	// before the waiter joins the flight on a slow scheduler, and Token then
+	// returns before it registers as a waiter.
+	ctx := newManualDeadlineContext(t.Context())
 	waiter := tokenAsync(src, ctx)
 	waitForFlightWaiters(t, src, 2)
+	ctx.expire()
 	if r := receive(t, waiter, "the waiter with a deadline"); r.token != "" || r.err != context.DeadlineExceeded {
 		t.Fatalf("expired waiter = %+v", r)
+	}
+	if got := ts.calls.Load(); got != 1 {
+		t.Fatalf("token requests while the refresh is held = %d, want 1", got)
 	}
 
 	ts.release()
 	if r := receive(t, active, "the active caller"); r.err != nil || r.token != "token-1" {
 		t.Fatalf("active caller = %+v", r)
+	}
+	if got := ts.calls.Load(); got != 1 {
+		t.Fatalf("token requests = %d, want 1", got)
+	}
+}
+
+// manualDeadlineContext reports context.DeadlineExceeded only after expire is
+// called, so a test decides when a deadline ends without a wall-clock timer.
+type manualDeadlineContext struct {
+	context.Context
+	done chan struct{}
+	once sync.Once
+}
+
+func newManualDeadlineContext(parent context.Context) *manualDeadlineContext {
+	return &manualDeadlineContext{Context: parent, done: make(chan struct{})}
+}
+
+func (c *manualDeadlineContext) expire() { c.once.Do(func() { close(c.done) }) }
+
+func (c *manualDeadlineContext) Done() <-chan struct{} { return c.done }
+
+func (c *manualDeadlineContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
 	}
 }
 
