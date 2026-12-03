@@ -350,17 +350,28 @@ describe("billing settings language changes", () => {
       await expect(form.getByRole("textbox", label)).toHaveValue(value);
       await expect(form.getByText(message, { exact: true })).toBeVisible();
     }
-    const errorAssociations = await browser.evaluate(() =>
-      [...document.querySelectorAll("input[aria-invalid=true]")].map((input) =>
-        (input.getAttribute("aria-describedby") ?? "")
-          .split(" ")
-          .map((id) => document.getElementById(id)?.textContent ?? null),
-      ),
-    );
-    for (const { message } of invalidFields) {
-      expect(
-        errorAssociations.some((messages) => messages.includes(message)),
-      ).toBe(true);
+    // Resolve each invalid textbox by its own label and read only the elements
+    // that its own aria-describedby references. A page-wide search would stay
+    // green when two fields swapped their error references.
+    for (const { label, message } of invalidFields) {
+      const field = await browser.evaluate((label) => {
+        const control = [...document.querySelectorAll("label")].find(
+          (candidate) => candidate.textContent?.trim() === label,
+        )?.control;
+        return control === null || control === undefined
+          ? null
+          : {
+              invalid: control.getAttribute("aria-invalid"),
+              descriptions: (control.getAttribute("aria-describedby") ?? "")
+                .split(/\s+/)
+                .filter((id) => id !== "")
+                .map((id) => document.getElementById(id)?.textContent ?? null),
+            };
+      }, label);
+      expect(field, `textbox labelled "${label}"`).not.toBeNull();
+      expect(field?.invalid, `${label} aria-invalid`).toBe("true");
+      // A field may also reference its help text, so only require the message.
+      expect(field?.descriptions, `${label} descriptions`).toContain(message);
     }
     expect(
       await browser.evaluate(() => window.alertSettingsFixture.saveCalls()),
