@@ -445,14 +445,15 @@ func validSlug(v string) bool {
 
 // parseOrigin accepts an http or https origin without path (a trailing "/"
 // is removed), query, fragment or user info.
-// The public origin also requires a hostname without Unicode whitespace.
+// Every origin setting requires a hostname without Unicode whitespace, also
+// when the whitespace is percent-encoded.
 func parseOrigin(name, value, example string) (string, error) {
 	u, err := url.Parse(value)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" ||
 		u.ForceQuery || u.Fragment != "" || u.User != nil || strings.Contains(value, "#") {
 		return "", fmt.Errorf("%s must be an origin such as %s", name, example)
 	}
-	if name == EnvPublicOrigin && strings.ContainsFunc(u.Hostname(), unicode.IsSpace) {
+	if strings.ContainsFunc(u.Hostname(), unicode.IsSpace) {
 		return "", fmt.Errorf("%s must not contain whitespace in the hostname", name)
 	}
 	if err := validateURLPort(name, u); err != nil {

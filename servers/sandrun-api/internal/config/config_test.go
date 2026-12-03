@@ -300,6 +300,8 @@ func TestInvalid(t *testing.T) {
 		{EnvOwnSandAPIOrigin, "https://example.test:65536", EnvOwnSandAPIOrigin},
 		{EnvPublicOrigin, "https://sand\u00a0run.example", EnvPublicOrigin},
 		{EnvPublicOrigin, "https://sand%C2%A0run.example", EnvPublicOrigin},
+		{EnvOwnSandAPIOrigin, "https://github\u00a0.example.test", EnvOwnSandAPIOrigin},
+		{EnvOwnSandAPIOrigin, "https://github%C2%A0.example.test", EnvOwnSandAPIOrigin},
 		{EnvPublicOrigin, "https://sandrun.example?", EnvPublicOrigin},
 		{EnvPublicOrigin, "https://u@sandrun.example", EnvPublicOrigin},
 		{EnvPublicOrigin, "http://:18400/", EnvPublicOrigin},

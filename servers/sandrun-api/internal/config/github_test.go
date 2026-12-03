@@ -94,6 +94,12 @@ func TestGitHubAppInvalid(t *testing.T) {
 		{EnvGitHubWebOrigin, "ftp://github.com", EnvGitHubWebOrigin},
 		{EnvGitHubWebOrigin, "https://:443", EnvGitHubWebOrigin},
 		{EnvGitHubWebOrigin, "http://[::1]:65536", EnvGitHubWebOrigin},
+		{EnvGitHubAPIOrigin, "https://github\u00a0.example.test", EnvGitHubAPIOrigin},
+		{EnvGitHubAPIOrigin, "https://github%C2%A0.example.test", EnvGitHubAPIOrigin},
+		{EnvGitHubAPIOrigin, "https://github .example.test", EnvGitHubAPIOrigin},
+		{EnvGitHubWebOrigin, "https://github\u00a0.example.test", EnvGitHubWebOrigin},
+		{EnvGitHubWebOrigin, "https://github%C2%A0.example.test", EnvGitHubWebOrigin},
+		{EnvGitHubWebOrigin, "https://github .example.test", EnvGitHubWebOrigin},
 	} {
 		env := gitHubEnv(t, keyPEM)
 		env[tc.name] = tc.value
