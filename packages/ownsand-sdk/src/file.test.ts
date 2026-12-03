@@ -1236,6 +1236,58 @@ describe("file write", () => {
       expect([...remoteBuffer.bytes]).toEqual([8, 9]);
     });
 
+    test("an iterable of byte pieces keeps views, buffers and array buffers", async () => {
+      const view = Uint8Array.from([0, 1, 2, 3, 4]).subarray(1, 4);
+      const remote = await upload([
+        view,
+        Buffer.from([5, 6]),
+        Uint8Array.from([7]).buffer,
+      ] as any);
+      expect([...remote.bytes]).toEqual([1, 2, 3, 5, 6, 7]);
+    });
+
+    test("a plain number array is not uploaded as zero bytes", async () => {
+      const h = setup();
+      const source = [65, 66] as unknown as WriteSource;
+      await expect(
+        h.clock.run(h.client.sandbox(SANDBOX).writeFile("/f", source)),
+      ).rejects.toBeInstanceOf(TypeError);
+      expect(h.api.callsOf("WriteFile")).toHaveLength(0);
+    });
+
+    test("an async iterable that yields a number rejects and is returned", async () => {
+      const h = setup();
+      let returned = 0;
+      const source = {
+        [Symbol.asyncIterator]() {
+          return {
+            next: async () => ({ done: false, value: 65 }),
+            return: async () => {
+              returned += 1;
+              return { done: true, value: undefined };
+            },
+          };
+        },
+      } as unknown as WriteSource;
+      await expect(
+        h.clock.run(h.client.sandbox(SANDBOX).writeFile("/f", source)),
+      ).rejects.toBeInstanceOf(TypeError);
+      expect(h.api.callsOf("WriteFile")).toHaveLength(0);
+      expect(returned).toBe(1);
+    });
+
+    test("a string or another typed array piece is rejected", async () => {
+      for (const piece of ["ab", new Uint16Array([1, 2]), null]) {
+        const h = setup();
+        await expect(
+          h.clock.run(
+            h.client.sandbox(SANDBOX).writeFile("/f", [piece] as any),
+          ),
+        ).rejects.toBeInstanceOf(TypeError);
+        expect(h.api.callsOf("WriteFile")).toHaveLength(0);
+      }
+    });
+
     test("an object that only fakes the type tag is not read as a binary source", async () => {
       const h = setup();
       const fake = { [Symbol.toStringTag]: "Uint8Array", length: 2 };
