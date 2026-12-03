@@ -2133,9 +2133,11 @@ func TestBlockedStreamDoesNotBlockOtherStreams(t *testing.T) {
 		if req.GetExecId() != execs[0].GetExecId() || req.GetStderrOffset() != 0 {
 			t.Fatalf("AttachExec %d: exec ID %q and stderr offset %d, want %q and 0", i+1, req.GetExecId(), req.GetStderrOffset(), execs[0].GetExecId())
 		}
-		// Offsets are whole delivered chunks; the first one is past the
-		// event that blocked the callback.
-		if off%int64(cp.agent.execChunk) != 0 || off <= 0 || off >= total || (i == 0 && off < int64(cp.agent.execChunk)) {
+		// Offsets are the ends of delivered chunks; the first one is past the
+		// event that blocked the callback. A chunk is shorter than execChunk
+		// when the stream caught up with the command output, so the chunk
+		// size does not give the boundaries: use the events the agent sent.
+		if !cp.agent.isStdoutEnd(off) || off <= 0 || off >= total || (i == 0 && off < int64(cp.agent.execChunk)) {
 			t.Fatalf("AttachExec %d: stdout offset %d, want a delivered chunk boundary in (0, %d)", i+1, off, total)
 		}
 		if i > 0 && off < attaches[i-1].GetStdoutOffset() {
