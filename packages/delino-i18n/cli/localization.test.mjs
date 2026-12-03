@@ -1642,6 +1642,49 @@ test("inline code spans stay within Markdown blocks", () => {
   );
 });
 
+test("link with title containing one backtick followed by a real code span", () => {
+  const source = 'See [a](/shared "has ` tick") and `code` here.';
+  assert.equal(
+    localizeLinks(source, "ko", "en"),
+    'See [a](/ko/shared "has ` tick") and `code` here.',
+  );
+  validateTranslation(source, source.replace("See", "Voir"), true);
+  assert.throws(
+    () =>
+      validateTranslation(source, source.replace("/shared", "/other"), true),
+    /protected links/u,
+  );
+  assert.throws(
+    () =>
+      validateTranslation(source, source.replace("`code`", "`other`"), true),
+    /protected code spans/u,
+  );
+  // A backtick in an angle destination or a parenthesized title is not a span.
+  const destination = "See [a](</a`b> 'x`y') and `code` here.";
+  assert.equal(
+    localizeLinks(destination, "ko", "en"),
+    "See [a](</ko/a`b> 'x`y') and `code` here.",
+  );
+  assert.throws(
+    () =>
+      validateTranslation(
+        destination,
+        destination.replace("`code`", "`z`"),
+        true,
+      ),
+    /protected code spans/u,
+  );
+  // Code spans in link text keep precedence, and bracket text in a real span
+  // does not form a link.
+  const control = 'Run `[a](/shared "x`)` then [b](/shared) done.';
+  assert.equal(
+    localizeLinks(control, "ko", "en"),
+    'Run `[a](/shared "x`)` then [b](/ko/shared) done.',
+  );
+  const text = 'A [x `y](/shared "t`") z';
+  assert.equal(localizeLinks(text, "ko", "en"), text);
+});
+
 test("Markdown frontmatter preserves sequence and mapping shapes", () => {
   const source = `---
 features:
