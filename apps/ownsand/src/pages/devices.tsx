@@ -203,7 +203,7 @@ interface DeviceLimitsDraft {
  */
 export function DevicePage({ deviceId }: { deviceId: string }) {
   const { organizationId, role } = useOrg();
-  const { signInError, reportActionError } = useActionSignInNotice();
+  const { signInError, startAction } = useActionSignInNotice();
   const i18n = useI18n();
   const { t, lang, rich } = i18n;
   const { navigate } = useRouter();
@@ -324,12 +324,14 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
     }
     setFieldError(null);
     saving.current = true;
+    const action = startAction();
     try {
       await update.mutateAsync({
         organizationId,
         deviceId,
         limits: input.limits,
       });
+      action.reportSuccess();
       // The cache holds the confirmed or refreshed limits. Drop the submitted
       // edits. An edit that differs from what was submitted stays.
       setDraft((current) => ({
@@ -343,7 +345,7 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
       toast.success(t("device.limitsSaved"));
     } catch (error) {
       // The draft stays as the user left it and the form is usable again.
-      reportActionError(error);
+      action.reportActionError(error);
     } finally {
       saving.current = false;
     }

@@ -61,6 +61,11 @@ type fakeServer struct {
 	legacyLimitsAPI bool
 	deviceLimits    *ownsandv1.DeviceLimits
 	creat           []*ownsandv1.CreateSandboxRequest
+	// getSandboxIDs are the sandbox IDs of the GetSandbox requests, in order.
+	getSandboxIDs []string
+	// listOrgPageSizes are the page sizes of the ListOrganizations requests,
+	// in order.
+	listOrgPageSizes []int32
 	// writeModes are the modes of the relay WriteFile finish requests, in
 	// order; writes counts every relay WriteFile request.
 	writeModes []uint32
@@ -138,7 +143,10 @@ type fakeOrg struct {
 	f *fakeServer
 }
 
-func (h *fakeOrg) ListOrganizations(context.Context, *connect.Request[ownsandv1.ListOrganizationsRequest]) (*connect.Response[ownsandv1.ListOrganizationsResponse], error) {
+func (h *fakeOrg) ListOrganizations(_ context.Context, r *connect.Request[ownsandv1.ListOrganizationsRequest]) (*connect.Response[ownsandv1.ListOrganizationsResponse], error) {
+	h.f.mu.Lock()
+	h.f.listOrgPageSizes = append(h.f.listOrgPageSizes, r.Msg.GetPageSize())
+	h.f.mu.Unlock()
 	return connect.NewResponse(&ownsandv1.ListOrganizationsResponse{Organizations: []*ownsandv1.Organization{{OrganizationId: h.f.org, Name: "acme", CallerRole: ownsandv1.Role_ROLE_OWNER}}}), nil
 }
 
@@ -248,6 +256,9 @@ func (h *fakeSandbox) CreateSandbox(_ context.Context, r *connect.Request[ownsan
 }
 
 func (h *fakeSandbox) GetSandbox(_ context.Context, r *connect.Request[ownsandv1.GetSandboxRequest]) (*connect.Response[ownsandv1.GetSandboxResponse], error) {
+	h.f.mu.Lock()
+	h.f.getSandboxIDs = append(h.f.getSandboxIDs, r.Msg.GetSandboxId())
+	h.f.mu.Unlock()
 	return connect.NewResponse(&ownsandv1.GetSandboxResponse{Sandbox: &ownsandv1.Sandbox{SandboxId: r.Msg.GetSandboxId(), OrganizationId: r.Msg.GetOrganizationId(), State: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, CreateTime: timestamppb.Now(), Labels: h.f.labels}}), nil
 }
 

@@ -153,7 +153,7 @@ function MetadataView({ session }: { session: Session }) {
 
 function OwnerChat({ session }: { session: Session }) {
   const { organizationId } = useOrg();
-  const { navigate } = useRouter();
+  const { navigate, isCurrentVisit } = useRouter();
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const { sessionId } = session;
@@ -292,8 +292,14 @@ function OwnerChat({ session }: { session: Session }) {
         description={t("chat.deleteDescription")}
         confirmLabel={t("chat.delete")}
         onConfirm={async (opening) => {
+          // Capture the route visit at submission. A metadata read that
+          // reports not_found unmounts this chat while the delete is still
+          // pending, which ends the dialog opening; the visit still tells
+          // whether the user stayed on this chat. Dismissal or leaving the
+          // chat keeps the current route.
+          const stillHere = isCurrentVisit;
           await remove.mutateAsync({ organizationId, sessionId });
-          if (opening.isCurrent()) {
+          if (!opening.wasDismissed() && stillHere()) {
             navigate(orgPath(RouteId.SessionList, organizationId), {
               replace: true,
             });

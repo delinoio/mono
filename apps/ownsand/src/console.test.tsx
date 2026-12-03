@@ -1560,16 +1560,29 @@ describe("devices", () => {
     expect(await screen.findByText("10 of 24 (16 × 1.5)")).toBeTruthy();
   });
 
-  test("the device page shows the effective vCPU limit for admins", async () => {
-    renderConsole(`/orgs/${MOCK_IDS.acme}/devices/${MOCK_IDS.buildBox}`);
-    const effective = await screen.findByRole("status", {
-      name: "Effective vCPU limit",
-    });
-    await settle();
-    expect(effective.textContent).toContain("24");
-    expect(screen.getByRole("button", { name: "Save limits" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Remove device" })).toBeTruthy();
-  });
+  test.each([
+    ["an admin", "user-admin-jun"],
+    ["an owner", MOCK_USER],
+  ])(
+    "the device page shows the effective vCPU limit for %s",
+    async (_label, userId) => {
+      // The same user must sit in the auth context and the mock transport so
+      // the role the page sees is the role under test, not the seeded owner.
+      renderConsole(`/orgs/${MOCK_IDS.acme}/devices/${MOCK_IDS.buildBox}`, {
+        userId,
+        transport: createMockTransport({ userId }),
+      });
+      const effective = await screen.findByRole("status", {
+        name: "Effective vCPU limit",
+      });
+      await settle();
+      expect(effective.textContent).toContain("24");
+      expect(screen.getByRole("button", { name: "Save limits" })).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: "Remove device" }),
+      ).toBeTruthy();
+    },
+  );
 
   test("shows an effective vCPU limit above the int32 range exactly", async () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/devices/${MOCK_IDS.buildBox}`);

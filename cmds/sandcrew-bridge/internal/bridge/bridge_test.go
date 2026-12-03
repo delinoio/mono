@@ -1074,6 +1074,38 @@ func TestPlanUpdatesRejectMalformedEntries(t *testing.T) {
 	h.checkLog()
 }
 
+func TestChunkUpdatesRejectMissingContentType(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.run()
+	idle := h.waitIdle()
+	h.agent.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"text": "no type"}})
+	h.agent.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": nil, "text": "null type"}})
+	h.agent.update(map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "", "text": "empty type"}})
+	h.agent.update(map[string]any{
+		"sessionUpdate": "tool_call",
+		"toolCallId":    "t1",
+		"content":       []any{map[string]any{"type": "content", "content": map[string]any{"type": "", "text": "nested"}}},
+	})
+	h.agent.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "image", "data": "AA==", "mimeType": "image/png"}})
+	last := h.waitFor(idle+1, "image control", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetAgentMessageChunk().GetContent().GetUnsupported() != ""
+	})
+
+	events := h.events()[idle+1 : last+1]
+	wantKinds := []string{"bridge_error", "bridge_error", "bridge_error", "bridge_error", "agent_message_chunk"}
+	if got := kinds(events); !slices.Equal(got, wantKinds) {
+		t.Fatalf("chunk update events %v, want %v", got, wantKinds)
+	}
+	for _, event := range events[:4] {
+		if got := event.GetBridgeError().GetKind(); got != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR {
+			t.Fatalf("bridge error kind %s, want ACP_PROTOCOL_ERROR", got)
+		}
+	}
+	h.checkLog()
+}
+
 func TestConfigOptionUpdatesPreserveOptionsWhenMalformed(t *testing.T) {
 	t.Parallel()
 

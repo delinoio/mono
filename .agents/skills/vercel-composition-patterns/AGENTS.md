@@ -546,7 +546,7 @@ function ChannelProvider({ channelId, children }: Props) {
     <Composer.Input />
     <Composer.Submit />
   </Composer.Frame>
-</ForwardMessageProvider>
+</ForwardMessageProvider>;
 
 // Works with ChannelProvider (global synced state)
 <ChannelProvider channelId="abc">
@@ -554,7 +554,7 @@ function ChannelProvider({ channelId, children }: Props) {
     <Composer.Input />
     <Composer.Submit />
   </Composer.Frame>
-</ChannelProvider>
+</ChannelProvider>;
 ```
 
 **Custom UI outside the component can access state and actions:**
@@ -783,13 +783,13 @@ itself.
 
 ```tsx
 // Immediately clear what this renders
-<ThreadComposer channelId="abc" />
+<ThreadComposer channelId="abc" />;
 
 // Or
-<EditMessageComposer messageId="xyz" />
+<EditMessageComposer messageId="xyz" />;
 
 // Or
-<ForwardMessageComposer messageId="123" />
+<ForwardMessageComposer messageId="123" />;
 ```
 
 Each implementation is unique, explicit and self-contained. Yet they can each

@@ -33,9 +33,12 @@ import (
 const runSandRunMain = "SANDRUN_TEST_RUN_MAIN"
 
 const (
-	acknowledgeInterrupt      = "acknowledge-interrupt"
-	consumeSecondInterrupt    = "consume-second-interrupt"
-	interruptAcknowledgmentFD = 3
+	acknowledgeInterrupt   = "acknowledge-interrupt"
+	consumeSecondInterrupt = "consume-second-interrupt"
+	// acknowledgeIgnoredInterrupt runs the CLI with the SIGINT disposition the
+	// parent inherited as ignored, without normalising it first.
+	acknowledgeIgnoredInterrupt = "acknowledge-ignored-interrupt"
+	interruptAcknowledgmentFD   = 3
 )
 
 func TestMain(m *testing.M) {
@@ -43,8 +46,12 @@ func TestMain(m *testing.M) {
 	switch mode {
 	case "1":
 		main()
-	case acknowledgeInterrupt, consumeSecondInterrupt:
-		if signal.Ignored(os.Interrupt) {
+	case acknowledgeInterrupt, consumeSecondInterrupt, acknowledgeIgnoredInterrupt:
+		if mode == acknowledgeIgnoredInterrupt && !signal.Ignored(os.Interrupt) {
+			fmt.Fprintln(os.Stderr, "SIGINT must be inherited as ignored")
+			os.Exit(1)
+		}
+		if mode != acknowledgeIgnoredInterrupt && signal.Ignored(os.Interrupt) {
 			// Go restores an inherited ignore when notification stops. Catch
 			// SIGINT and re-exec so the kernel resets it to the default.
 			signal.Notify(make(chan os.Signal, 1), os.Interrupt)
@@ -216,7 +223,15 @@ func testExecAttachCommand(t *testing.T, output string) {
 	session := res.Msg.GetDevSession().GetDevSessionId()
 
 	sandRunPath := filepath.Join(t.TempDir(), "sandrun")
-	if err := os.Symlink(os.Args[0], sandRunPath); err != nil {
+	// A relative os.Args[0] would become a link target resolved against the
+	// link's own directory and dangle, so link the absolute executable path.
+	executablePath, err := os.Executable()
+	if err != nil {
+		if executablePath, err = filepath.Abs(os.Args[0]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(executablePath, sandRunPath); err != nil {
 		t.Fatal(err)
 	}
 	fallbackURL, fallbackOrg := srv.URL, org
