@@ -448,6 +448,31 @@ test("root dev exits before Turbo when the proxy preflight fails", (t) => {
   assert.match(result.stderr, /portless_proxy_start_failed/);
 });
 
+test("root dev skips the proxy preflight for Turbo inspection flags", (t) => {
+  for (const flag of ["--dry=json", "--dry-run", "--dry", "--help", "-h"]) {
+    const { dir } = fixture(t, recordTurboArgs);
+    const result = run(dir, { script: launcher, proxyStatus: 3, args: [flag] });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.calls, [], flag);
+    const [runCommand, task, option, ...remaining] = JSON.parse(result.stdout);
+    assert.deepEqual([runCommand, task], ["run", "dev"]);
+    assert.match(option, /^--concurrency=\d+$/);
+    assert.deepEqual(remaining, [flag]);
+  }
+});
+
+test("root dev still runs the preflight for inspection flags after --", (t) => {
+  const { dir, appDir } = fixture(t);
+  const result = run(dir, {
+    script: launcher,
+    proxyStatus: 3,
+    args: ["--", "--help"],
+  });
+  assert.equal(result.status, 3, result.stderr);
+  assert.deepEqual(result.calls, startOnly(appDir));
+  assert.match(result.stderr, /portless_proxy_start_failed/);
+});
+
 test("root dev starts Turbo without a proxy when PORTLESS=0", (t) => {
   const { dir, appDir, siblingDir } = fixture(t);
   const result = run(dir, {

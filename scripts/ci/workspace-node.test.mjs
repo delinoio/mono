@@ -104,7 +104,8 @@ test("the formatter enters its CLI at the workspace minimum and pinned versions"
 test("root dev reaches Turbo at the workspace minimum", () => {
   const result = runWithVersion("24.8.0", [rootDev, "--dry=json"]);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stderr, /portless_proxy_preflight_disabled/);
+  // A dry run skips the proxy preflight, so no preflight record is logged.
+  assert.doesNotMatch(result.stderr, /portless_proxy/);
   const graph = JSON.parse(result.stdout);
   assert.ok(graph.tasks.some((task) => task.task === "dev"));
 });
