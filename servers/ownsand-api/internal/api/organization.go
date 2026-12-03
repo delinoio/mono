@@ -40,8 +40,12 @@ func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connec
 	orgID := newID()
 	now := h.now()
 	setRPCOrganization(ctx, orgID)
+	// created is the create_time the database stored. The column keeps
+	// microseconds, so it can differ from now by under one microsecond;
+	// returning it keeps this response equal to Get and ListOrganizations.
+	var created time.Time
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, $2, $3)", orgID, name, now); err != nil {
+		if err := tx.QueryRow(ctx, "INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, $2, $3) RETURNING create_time", orgID, name, now).Scan(&created); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, "INSERT INTO memberships (membership_id, organization_id, user_id, role, join_time) VALUES ($1, $2, $3, $4, $5)",
@@ -62,7 +66,7 @@ func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connec
 		return nil, h.internal(ctx, "create organization", err)
 	}
 	return connect.NewResponse(&ownsandv1.CreateOrganizationResponse{
-		Organization: organizationProto(orgID, name, now, ownsandv1.Role_ROLE_OWNER),
+		Organization: organizationProto(orgID, name, created, ownsandv1.Role_ROLE_OWNER),
 	}), nil
 }
 
