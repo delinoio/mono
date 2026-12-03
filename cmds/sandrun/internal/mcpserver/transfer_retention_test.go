@@ -66,8 +66,16 @@ func TestTransferStatusMissingIDCallerContext(t *testing.T) {
 				}})
 				defer s.Close()
 				defer close(release)
-				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				const callerTimeout = time.Second
+				ctx, cancel := context.WithTimeout(t.Context(), callerTimeout)
 				defer cancel()
+				// The fake clock makes elapsed time exact: a deadline return must
+				// take the caller's full timeout, and a cancellation none of it.
+				wantElapsed := callerTimeout
+				if code == connect.CodeCanceled {
+					wantElapsed = 0
+				}
+				begin := time.Now()
 				returned := make(chan error, 1)
 				go func() {
 					_, _, err := s.transferStatus(ctx, nil, transferStatusArgs{TransferID: "missing", WaitSeconds: new(0)})
@@ -81,6 +89,11 @@ func TestTransferStatusMissingIDCallerContext(t *testing.T) {
 				case err := <-returned:
 					if err == nil || !strings.HasPrefix(err.Error(), code.String()+":") {
 						t.Errorf("transfer_status = %v, want %v", err, code)
+					}
+					// Setup is still blocked here, so only the caller context can
+					// have ended the call; an earlier tool timer would shorten this.
+					if elapsed := time.Since(begin); elapsed != wantElapsed {
+						t.Errorf("transfer_status returned after %v, want %v", elapsed, wantElapsed)
 					}
 				case <-time.After(2 * time.Second):
 					t.Fatal("transfer_status did not return while client setup was blocked")
