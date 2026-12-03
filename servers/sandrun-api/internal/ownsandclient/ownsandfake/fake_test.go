@@ -647,3 +647,76 @@ func TestCompletedWriteReplay(t *testing.T) {
 		checkFile("newer")
 	})
 }
+
+func TestCreateKeyRetention(t *testing.T) {
+	const retention = 24 * time.Hour
+	const org, key = "org", "key"
+	newReq := func(vcpu int32) *ownsandv1.CreateSandboxRequest {
+		return &ownsandv1.CreateSandboxRequest{
+			OrganizationId: org,
+			IdempotencyKey: "sandbox",
+			Resources:      &ownsandv1.Resources{VcpuCount: vcpu},
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		elapsed time.Duration
+		expired bool
+	}{
+		{name: "immediately", elapsed: 0},
+		{name: "just before expiry", elapsed: retention - time.Millisecond},
+		{name: "at expiry", elapsed: retention, expired: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				fake := ownsandfake.New()
+				fake.AddOrg(org, key)
+				client, err := fake.New(org, key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				created, err := client.CreateSandbox(ctx, newReq(1))
+				if err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(tc.elapsed)
+
+				// The sandbox outlives its create key.
+				if got, err := client.GetSandbox(ctx, created.GetSandboxId()); err != nil || got.GetSandboxId() != created.GetSandboxId() {
+					t.Fatalf("get by ID = %v, %v, want the created sandbox", got, err)
+				}
+				got, lookupErr := client.GetSandboxByCreateRequest(ctx, newReq(1))
+				replay, replayErr := client.CreateSandbox(ctx, newReq(1))
+				if !tc.expired {
+					if lookupErr != nil || got.GetSandboxId() != created.GetSandboxId() {
+						t.Errorf("lookup = %v, %v, want the created sandbox", got, lookupErr)
+					}
+					if replayErr != nil || replay.GetSandboxId() != created.GetSandboxId() {
+						t.Errorf("replay = %v, %v, want the created sandbox", replay, replayErr)
+					}
+					if _, err := client.CreateSandbox(ctx, newReq(2)); connect.CodeOf(err) != connect.CodeAlreadyExists {
+						t.Errorf("create with changed parameters returned %v, want already_exists", err)
+					}
+					return
+				}
+				if connect.CodeOf(lookupErr) != connect.CodeNotFound {
+					t.Errorf("lookup of expired key returned %v, %v, want not_found", got, lookupErr)
+				}
+				if replayErr != nil || replay.GetSandboxId() == created.GetSandboxId() {
+					t.Errorf("create with expired key = %v, %v, want a new sandbox", replay, replayErr)
+				}
+				// The new sandbox replaced the key mapping.
+				if again, err := client.GetSandboxByCreateRequest(ctx, newReq(1)); err != nil || again.GetSandboxId() != replay.GetSandboxId() {
+					t.Errorf("lookup after key reuse = %v, %v, want the new sandbox", again, err)
+				}
+				// The key restarts its retention and accepts changed parameters once expired again.
+				time.Sleep(retention)
+				changed, err := client.CreateSandbox(ctx, newReq(2))
+				if err != nil || changed.GetSandboxId() == replay.GetSandboxId() {
+					t.Errorf("create with expired key and changed parameters = %v, %v, want a new sandbox", changed, err)
+				}
+			})
+		})
+	}
+}
