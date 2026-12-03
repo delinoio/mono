@@ -36,6 +36,9 @@ func cors(origins []string, next http.Handler) http.Handler {
 	exposeHeaders := strings.Join(corsExposedHeaders, ", ")
 	maxAge := strconv.Itoa(int(corsMaxAge / time.Second))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The response depends on Origin for every request, so caches must key on it
+		// even when this request gets no CORS headers. Add keeps handler Vary tokens.
+		w.Header().Add("Vary", "Origin")
 		origin := r.Header.Get("Origin")
 		preflight := r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != ""
 		if origin == "" || !slices.Contains(origins, origin) {
@@ -47,7 +50,6 @@ func cors(origins []string, next http.Handler) http.Handler {
 			return
 		}
 		h := w.Header()
-		h.Add("Vary", "Origin")
 		h.Set("Access-Control-Allow-Origin", origin)
 		h.Set("Access-Control-Expose-Headers", exposeHeaders)
 		if preflight {

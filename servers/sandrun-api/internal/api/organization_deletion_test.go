@@ -504,6 +504,13 @@ func TestOrganizationDeletionClearsIntentWhilePoolIsBusy(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("deletion did not reach preparation")
 	}
+	// Observe the intent through a connection outside the pool, so the
+	// check does not need a pooled connection while the pool is held.
+	observer, err := env.DB.ConnectSession(ctx)
+	if err != nil {
+		t.Fatalf("open an observer connection: %v", err)
+	}
+	defer func() { _ = observer.Close(context.WithoutCancel(ctx)) }()
 	// Take every ordinary connection. The deletion uses its own session.
 	var held []*pgxpool.Conn
 	defer func() {
@@ -519,6 +526,26 @@ func TestOrganizationDeletionClearsIntentWhilePoolIsBusy(t *testing.T) {
 		held = append(held, c)
 	}
 	cancelCall()
+	// The client call returns when its context is cancelled, before the
+	// server handler runs its deferred release. Wait for the intent to
+	// clear while every pooled connection is still held. Releasing them
+	// first would let a release that falls back to the pool pass. The wait
+	// ends before the 5 second timeout of that fallback, so a release
+	// that needs the pool fails the test.
+	var marker *string
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if err := observer.QueryRow(ctx, "SELECT deletion_attempt_id::text FROM organizations WHERE organization_id = $1", org.ID).Scan(&marker); err != nil {
+			t.Fatal(err)
+		}
+		if marker == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("deletion intent while every pooled connection is held = %s, want NULL", *marker)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	select {
 	case <-deleted:
 	case <-ctx.Done():
@@ -529,13 +556,6 @@ func TestOrganizationDeletionClearsIntentWhilePoolIsBusy(t *testing.T) {
 	}
 	held = nil
 
-	var marker *string
-	if err := env.DB.Pool.QueryRow(ctx, "SELECT deletion_attempt_id::text FROM organizations WHERE organization_id = $1", org.ID).Scan(&marker); err != nil {
-		t.Fatal(err)
-	}
-	if marker != nil {
-		t.Fatalf("deletion intent after cancellation = %s, want NULL", *marker)
-	}
 	// Ordinary admission resumes: an ownership transfer is refused while an
 	// intent exists.
 	if _, err := env.User(org.Owner).Organization.TransferOwnership(ctx, connect.NewRequest(&sandrunv1.TransferOwnershipRequest{
