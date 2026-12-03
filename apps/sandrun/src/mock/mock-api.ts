@@ -1690,6 +1690,12 @@ export function createMockTransport(
             "ownsand_organization_id and ownsand_api_key are required",
             Code.InvalidArgument,
           );
+        // The control plane stores the canonical lowercase form of a valid
+        // UUID v7. Other values pass through so non-UUID fixture IDs still work.
+        const lowered = req.ownsandOrganizationId.toLowerCase();
+        const ownsandOrganizationId = isUuidV7(lowered)
+          ? lowered
+          : req.ownsandOrganizationId;
         if (!req.ownsandApiKey.startsWith("osk_"))
           throw new ConnectError(
             "OwnSand rejected the API key",
@@ -1698,7 +1704,7 @@ export function createMockTransport(
         requireExpectedOwnSandLink(req.expectedOwnsandLinkId, org.link);
         if (
           org.link !== undefined &&
-          org.link.ownsandOrganizationId !== req.ownsandOrganizationId
+          org.link.ownsandOrganizationId !== ownsandOrganizationId
         )
           throw new ConnectError(
             "remove the link before you link another OwnSand organization",
@@ -1707,7 +1713,7 @@ export function createMockTransport(
         for (const other of orgs.values()) {
           if (
             other !== org &&
-            other.link?.ownsandOrganizationId === req.ownsandOrganizationId
+            other.link?.ownsandOrganizationId === ownsandOrganizationId
           )
             throw new ConnectError(
               "another SandRun organization links this OwnSand organization",
@@ -1716,7 +1722,7 @@ export function createMockTransport(
         }
         org.link = create(OwnSandLinkSchema, {
           organizationId: req.organizationId,
-          ownsandOrganizationId: req.ownsandOrganizationId,
+          ownsandOrganizationId,
           state: OwnSandLinkState.ACTIVE,
           credentialSet: true,
           credentialSetAt: ts(),
