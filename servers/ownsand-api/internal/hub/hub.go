@@ -152,12 +152,9 @@ func (c *Conn) send(ctx context.Context, publish func() error) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-timer.C:
-			if err := c.sendError(ctx); err != nil {
+			if err := c.reserveAfterTimeout(ctx); err != nil {
 				return err
 			}
-			// Close keeps the first cause, so an earlier close reason wins.
-			c.Close(ErrQueueFull)
-			return ErrQueueFull
 		}
 	}
 
@@ -166,6 +163,26 @@ func (c *Conn) send(ctx context.Context, publish func() error) error {
 		return err
 	}
 	return nil
+}
+
+// reserveAfterTimeout decides a send whose queue-full wait ended. Go picks
+// at random among ready select cases, so the writer may have freed a slot at
+// the same moment the timer fired. It returns nil after one non-blocking
+// reservation of that slot. Otherwise it returns the closed or canceled error
+// without taking a slot, or closes the channel with ErrQueueFull and returns
+// that error when the queue is still full.
+func (c *Conn) reserveAfterTimeout(ctx context.Context) error {
+	if err := c.sendError(ctx); err != nil {
+		return err
+	}
+	select {
+	case c.occupied <- struct{}{}:
+		return nil
+	default:
+	}
+	// Close keeps the first cause, so an earlier close reason wins.
+	c.Close(ErrQueueFull)
+	return ErrQueueFull
 }
 
 func (c *Conn) sendError(ctx context.Context) error {
