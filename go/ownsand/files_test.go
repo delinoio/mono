@@ -2601,13 +2601,19 @@ func TestFileWriteQueuedCalls(t *testing.T) {
 				}
 				return err
 			}
+			// A real timeout could fire before the queued call reaches the
+			// busy slot. The deadline cases expire a manual context after the
+			// slot is observed, so the queued call always waits first.
 			var ctx context.Context
+			expire := func() {}
 			if tc.want == context.DeadlineExceeded {
-				ctx, cancel = context.WithTimeout(t.Context(), time.Second)
+				manual := newManualDeadlineCtx(t.Context())
+				ctx, expire = manual, manual.expire
+				defer manual.cancel()
 			} else {
 				ctx, cancel = context.WithCancel(t.Context())
+				defer cancel()
 			}
-			defer cancel()
 			waiting := make(chan bool, 1)
 			ctx = setupWaitContext{Context: ctx, observeSlot: sync.OnceFunc(func() { waiting <- len(fw.busy) == 1 })}
 			queuedDone := make(chan error, 1)
@@ -2623,6 +2629,8 @@ func TestFileWriteQueuedCalls(t *testing.T) {
 			if tc.want != nil {
 				if tc.want == context.Canceled {
 					cancel()
+				} else {
+					expire()
 				}
 				select {
 				case err := <-queuedDone:
