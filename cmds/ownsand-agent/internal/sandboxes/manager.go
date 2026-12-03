@@ -564,15 +564,34 @@ func (m *Manager) Guest(id string) (*guestclient.Client, bool) {
 }
 
 // Touch moves the idle deadline of a running sandbox with a VM to now plus
-// its idle TTL.
+// its idle TTL. Exec start, exec end and resume use it.
 func (m *Manager) Touch(id string) {
+	m.touch(id, false)
+}
+
+// TouchFile is Touch for a file operation. A file operation that reaches
+// the sandbox after its idle deadline elapsed does not renew the deadline
+// unless an exec is running, so the next Tick ends the sandbox with
+// IDLE_TTL_EXPIRED, as it does when no file operation happens. Activity before
+// the deadline renews it as usual.
+func (m *Manager) TouchFile(id string) {
+	m.touch(id, true)
+}
+
+func (m *Manager) touch(id string, keepElapsed bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	sb, ok := m.sandboxes[id]
 	if !ok || sb.vm == nil || sb.snapshotPausedVM != nil || sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
 		return
 	}
-	sb.rec.IdleDeadline = m.now().Add(sb.rec.IdleTTL)
+	now := m.now()
+	if keepElapsed && !now.Before(sb.rec.IdleDeadline) && (m.execs == nil || !m.execs.HasRunningExec(sb.rec.SandboxID)) {
+		// A running exec keeps the sandbox active, so only a deadline
+		// without one stays elapsed for the next Tick.
+		return
+	}
+	sb.rec.IdleDeadline = now.Add(sb.rec.IdleTTL)
 	sb.idleDirty = true
 }
 
