@@ -73,6 +73,38 @@ func TestExecRequest(t *testing.T) {
 	}
 }
 
+func TestExecRequestUTF8(t *testing.T) {
+	const bad = "secret\xff\xfe"
+	cases := []struct {
+		name   string
+		change func(*ownsandv1.ExecRequest)
+		field  string
+	}{
+		{"first command element", func(r *ownsandv1.ExecRequest) { r.Command[0] = bad }, "command"},
+		{"later command element", func(r *ownsandv1.ExecRequest) { r.Command = append(r.Command, "ok", bad) }, "command"},
+		{"env key", func(r *ownsandv1.ExecRequest) { r.Env = map[string]string{bad: "v"} }, "env"},
+		{"env value", func(r *ownsandv1.ExecRequest) { r.Env = map[string]string{"K": bad} }, "env"},
+		{"working directory", func(r *ownsandv1.ExecRequest) { r.WorkingDirectory = "/" + bad }, "working_directory"},
+	}
+	for _, tc := range cases {
+		r := validExec()
+		tc.change(r)
+		err := ExecRequest(r)
+		wantInvalid(t, tc.name, err, tc.field)
+		if err != nil && (strings.Contains(err.Error(), "secret") || !strings.Contains(err.Error(), "UTF-8")) {
+			t.Errorf("%s: error %q must name the rule and never the value", tc.name, err)
+		}
+	}
+	// Valid multibyte text, including a literal U+FFFD, is accepted.
+	r := validExec()
+	r.Command = []string{"/bin/echo", "héllo 世界 \U0001F600 \uFFFD"}
+	r.Env = map[string]string{"KÉY": "välue \uFFFD"}
+	r.WorkingDirectory = "/tmp/世界"
+	if err := ExecRequest(r); err != nil {
+		t.Fatalf("valid Unicode rejected: %v", err)
+	}
+}
+
 func TestExecRequestSizeLimit(t *testing.T) {
 	// The documented budget for command, env and working_directory is 256 KiB.
 	// Fixtures are sized with proto.Size on a message that carries only the

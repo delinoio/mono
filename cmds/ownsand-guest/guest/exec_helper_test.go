@@ -4,6 +4,7 @@ package guest
 
 import (
 	"context"
+	"flag"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,7 +23,19 @@ const (
 	helperStopFileEnv = "OWNSAND_GUEST_TEST_HELPER_STOP_FILE"
 	helperLifetimeEnv = "OWNSAND_GUEST_TEST_HELPER_LIFETIME"
 	helperLifetime    = 60 * time.Second
+	// helperChildMarker is a positional test-binary argument, placed after
+	// "--", that only helper children receive. The environment is not a safe
+	// switch because a runner can export the helper variables to every test
+	// process, which would make an ordinary run execute the dispatcher and exit.
+	helperChildMarker = "ownsand-guest-test-helper-child"
 )
+
+// isHelperChild reports whether this test process was started as a helper
+// child, as opposed to inheriting helper variables from its runner.
+func isHelperChild() bool {
+	args := flag.Args()
+	return len(args) == 1 && args[0] == helperChildMarker
+}
 
 // TestHelperProcess runs in a separate test process. The "exit" mode exits
 // immediately. The "sleep" mode waits for a stop request or its deadline.
@@ -30,6 +43,9 @@ const (
 // and exits after recording the child's PID for liveness checks.
 func TestHelperProcess(t *testing.T) {
 	t.Parallel()
+	if !isHelperChild() {
+		return
+	}
 	mode := os.Getenv(helperModeEnv)
 	if mode == "" {
 		return
@@ -90,7 +106,13 @@ func helperExecReq(t *testing.T, mode, pidFile string, timeout time.Duration) *o
 }
 
 func helperCommand() []string {
-	return []string{os.Args[0], "-test.run=^TestHelperProcess$"}
+	return helperCommandFor(os.Args[0], "TestHelperProcess")
+}
+
+// helperCommandFor returns the command line that starts program as a helper
+// child that runs the named test.
+func helperCommandFor(program, test string) []string {
+	return []string{program, "-test.run=^" + test + "$", "--", helperChildMarker}
 }
 
 func waitForExecHelperStop(stopFile string, lifetime time.Duration) error {
@@ -176,5 +198,24 @@ func TestExecHelpersIgnoreRunnerEnvironment(t *testing.T) {
 	}
 	if _, err := os.Stat(stopFile + ".ack"); !os.IsNotExist(err) {
 		t.Fatalf("expected no acknowledgment of the inherited stop file, stat error: %v", err)
+	}
+}
+
+// TestHelperProcessIgnoresInheritedMode checks that a runner that exports a
+// helper mode to every test process does not make an ordinary test run exit
+// through the helper dispatcher.
+func TestHelperProcessIgnoresInheritedMode(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"bogus", "exit", "spawn"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperProcess$")
+			cmd.Env = append(os.Environ(), helperModeEnv+"="+mode)
+			if output, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("ordinary run with inherited mode %q failed: %v\n%s", mode, err, output)
+			}
+		})
 	}
 }

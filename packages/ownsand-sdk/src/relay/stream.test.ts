@@ -26,7 +26,17 @@ function setup() {
 const count = (signal: AbortSignal) =>
   getEventListeners(signal, "abort").length;
 
+// Documented SDK-side write attempt deadline (5 minutes 30 seconds). Kept as a
+// literal so the expectations do not follow Timing.writeAttemptDeadlineMs.
+const DOCUMENTED_WRITE_ATTEMPT_DEADLINE_MS = 330_000;
+
 describe("relayCallWithDeadline caller signal listeners", () => {
+  test("uses the documented write attempt deadline", () => {
+    expect(Timing.writeAttemptDeadlineMs).toBe(
+      DOCUMENTED_WRITE_ATTEMPT_DEADLINE_MS,
+    );
+  });
+
   test.each([
     { elapsed: 329_999, canceled: false },
     { elapsed: 330_000, canceled: false },
@@ -72,7 +82,7 @@ describe("relayCallWithDeadline caller signal listeners", () => {
       if (canceled) {
         await expect(result).rejects.toBe(reason);
         expect(attemptSignal?.reason).toBe(reason);
-      } else if (elapsed >= Timing.writeAttemptDeadlineMs) {
+      } else if (elapsed >= DOCUMENTED_WRITE_ATTEMPT_DEADLINE_MS) {
         await expect(result).rejects.toBeInstanceOf(AttemptDeadlineError);
         expect(attemptSignal?.reason).toBeInstanceOf(AttemptDeadlineError);
       } else {

@@ -405,6 +405,13 @@ func (c *Conn) dispatch(line []byte, sequence Sequence) {
 		return
 	}
 	hasID := len(m.ID) > 0 && string(m.ID) != "null"
+	if m.Method != "" && hasID && !validRequestID(m.ID) {
+		// JSON-RPC allows only string and number IDs. Reject the message
+		// without running a handler so the reply cannot echo an object,
+		// array or boolean ID.
+		c.handler.HandleMalformed(fmt.Errorf("acp: request id has invalid type %s", jsonTypeName(m.ID)))
+		return
+	}
 	if m.Method != "" && (len(m.Result) > 0 || len(m.Error) > 0) {
 		// A request or notification must not carry a response outcome. Reject
 		// the envelope without running any handler. When its ID names an
@@ -427,6 +434,30 @@ func (c *Conn) dispatch(line []byte, sequence Sequence) {
 		c.resolve(m, sequence, nil)
 	default:
 		c.handler.HandleMalformed(errors.New("acp: message without method or id"))
+	}
+}
+
+// validRequestID reports whether a present, non-null raw ID is a JSON string or
+// number.
+func validRequestID(id json.RawMessage) bool {
+	switch first := bytes.TrimSpace(id)[0]; {
+	case first == '"', first == '-', first >= '0' && first <= '9':
+		return true
+	}
+	return false
+}
+
+// jsonTypeName names the JSON type of a raw value for diagnostics.
+func jsonTypeName(raw json.RawMessage) string {
+	switch bytes.TrimSpace(raw)[0] {
+	case '{':
+		return "object"
+	case '[':
+		return "array"
+	case 't', 'f':
+		return "boolean"
+	default:
+		return "unknown"
 	}
 }
 

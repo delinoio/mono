@@ -16,7 +16,7 @@
   "enum.endReason.startFailed": "会话未能启动",
   "enum.endReason.queueExpired": "会话排队超时",
   "enum.endReason.agentExited": "智能体已退出",
-  "enum.endReason.deviceLost": "会话所在设备已失联",
+  "enum.endReason.deviceLost": "会话所在设备已丢失",
   "enum.endReason.restoreFailed": "无法恢复已保存的状态",
   "enum.endReason.pausedRetentionExpired": "已暂停会话的保留期限已到",
   "enum.endReason.bridgeUnsupported": "会话使用了不受支持的桥接组件版本",

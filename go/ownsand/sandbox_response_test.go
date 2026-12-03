@@ -183,7 +183,12 @@ func TestMissingResourceResponses(t *testing.T) {
 	}
 	for name, call := range calls {
 		t.Run(name+"/without resource", func(t *testing.T) {
-			cp, c, s := startResourceControlPlane(t, true)
+			cp, c, s := startResourceControlPlane(t, false)
+			// Seed the handle with a populated record, then switch the fake to
+			// replies without the resource. Info of a handle that never held a
+			// record is nil, so only a retained record passes the check below.
+			seeded := seedRecord(t, s)
+			cp.empty = true
 			_, err := call(t, c, s)
 			if err == nil {
 				t.Fatalf("%s accepted a response without its resource", name)
@@ -197,8 +202,8 @@ func TestMissingResourceResponses(t *testing.T) {
 			if name == "CreateSandbox" && cp.createCalls.Load() != 1 {
 				t.Fatalf("CreateSandbox retried a malformed response %d times", cp.createCalls.Load())
 			}
-			if name != "Snapshot" && name != "CreateSandbox" && s.Info().GetState() != ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED {
-				t.Fatalf("%s replaced the handle record: %v", name, s.Info())
+			if info := s.Info(); !proto.Equal(info, seeded) {
+				t.Fatalf("%s changed the handle record: %v, want %v", name, info, seeded)
 			}
 		})
 		t.Run(name+"/with resource", func(t *testing.T) {
@@ -212,6 +217,58 @@ func TestMissingResourceResponses(t *testing.T) {
 			}
 		})
 	}
+}
+
+// seedRecord fills the handle's record with a successful Get and returns a
+// copy of it. The record is populated, so a later check can tell a retained
+// record from a cleared or never-set one.
+func seedRecord(t *testing.T, s *Sandbox) *ownsandv1.Sandbox {
+	t.Helper()
+	if _, err := s.Get(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	seeded := s.Info()
+	if seeded.GetSandboxId() == "" || seeded.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED || len(seeded.GetLabels()) == 0 {
+		t.Fatalf("seeded record is not populated: %v", seeded)
+	}
+	return seeded
+}
+
+// TestDeleteWithoutSandboxClosesThePeerSession checks that a Delete whose
+// successful reply has no sandbox returns the missing-sandbox error and still
+// closes the installed peer-to-peer session, before any test cleanup runs.
+func TestDeleteWithoutSandboxClosesThePeerSession(t *testing.T) {
+	t.Parallel()
+	cp := newFakeCP(t)
+	cp.agent.run = lineRun(3, 0)
+	s := cp.handle(t, cp.client(t, TransportAuto))
+	res, r := runExec(t, s)
+	checkLines(t, res, r, 3)
+	if s.installedSession() == nil {
+		t.Fatal("no session installed before Delete")
+	}
+	seeded := s.Info()
+
+	cp.mu.Lock()
+	cp.emptyDelete = true
+	cp.mu.Unlock()
+	_, err := s.Delete(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "response carried no sandbox") {
+		t.Fatalf("Delete error = %v, want the missing-sandbox error", err)
+	}
+	if kind, _ := classify(context.Background(), err); kind != failTerminal {
+		t.Fatalf("Delete error is not terminal: %v", err)
+	}
+	if s.installedSession() != nil {
+		t.Fatal("the peer session stayed installed after a Delete with an empty reply")
+	}
+	waitFor(t, "the session peer to see the close", func() bool { return answererClosed(cp, 0) })
+	if info := s.Info(); !proto.Equal(info, seeded) {
+		t.Fatalf("Delete changed the handle record: %v, want %v", info, seeded)
+	}
+	// The closed handle rejects a later peer-to-peer operation.
+	_, err = s.Exec(context.Background(), ExecParams{Command: []string{"run"}})
+	requireHandleClosed(t, err)
 }
 
 // TestWaitStableStopsOnMissingResource checks that a missing sandbox in a
