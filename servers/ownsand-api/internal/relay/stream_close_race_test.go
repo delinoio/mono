@@ -50,11 +50,29 @@ func raceWaitForToken(t *testing.T, reached <-chan struct{}) {
 
 func startQueueTestWorker(t *testing.T, name string, work func(context.Context)) (reached, done <-chan struct{}) {
 	t.Helper()
+	return startQueueTestWorkerGated(t, name, work, nil)
+}
+
+// startQueueTestWorkerGated is startQueueTestWorker with a completion gate: the
+// worker does not finish after its queue operation returns until the fixture
+// cleanup releases the gate. The cleanup cancels the worker, calls
+// afterCancel while the gate still holds, then releases the gate and joins the
+// worker. Only the join step releases the gate, so a cleanup that stops at
+// cancellation leaves done open for the caller to detect. A nil afterCancel
+// means an ungated worker that finishes on its own.
+func startQueueTestWorkerGated(t *testing.T, name string, work func(context.Context), afterCancel func(done <-chan struct{})) (reached, done <-chan struct{}) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	probe := &doneProbeContext{Context: ctx, reached: make(chan struct{})}
 	finished := make(chan struct{})
+	gated := afterCancel != nil
+	release := make(chan struct{})
 	t.Cleanup(func() {
 		cancel()
+		if gated {
+			afterCancel(finished)
+			close(release)
+		}
 		if !waitForRelayTestWorker(finished, relayWorkerCleanupTimeout) {
 			t.Errorf("%s worker was still running at the cleanup deadline", name)
 		}
@@ -62,6 +80,9 @@ func startQueueTestWorker(t *testing.T, name string, work func(context.Context))
 	go func() {
 		defer close(finished)
 		work(probe)
+		if gated {
+			<-release
+		}
 	}()
 	return probe.reached, finished
 }
@@ -230,24 +251,50 @@ func TestFullQueueCloseFixtureJoinsQueueWorkers(t *testing.T) {
 
 			var done <-chan struct{}
 			errCh := make(chan error, 1)
+			// The worker returns from its queue operation after the
+			// cancellation but stays gated until the cleanup joins it, so
+			// done must still be open when the cleanup calls this check.
+			var heldAtCancel atomic.Bool
+			afterCancel := func(done <-chan struct{}) {
+				// SendMetered reports its cancellation before the gate; waiting
+				// for it proves the queue operation returned and only the gate
+				// holds the worker.
+				if name == "SendMetered" {
+					select {
+					case err := <-errCh:
+						errCh <- err
+					case <-time.After(5 * time.Second):
+						t.Error("SendMetered did not return after cancellation")
+					}
+				}
+				select {
+				case <-done:
+				default:
+					heldAtCancel.Store(true)
+				}
+			}
 			if !t.Run("exit with a full queue", func(t *testing.T) {
 				var reached <-chan struct{}
 				if name == "SendMetered" {
-					reached, done = startQueueTestWorker(t, name, func(ctx context.Context) {
+					reached, done = startQueueTestWorkerGated(t, name, func(ctx context.Context) {
 						errCh <- s.SendMetered(ctx, raceKeepalive(), nil)
-					})
+					}, afterCancel)
 				} else {
 					fc := raceCreditFrame(s)
 					if err := s.recv.Receive(datapath.FrameCost(fc)); err != nil {
 						t.Fatal(err)
 					}
-					reached, done = startQueueTestWorker(t, name, func(ctx context.Context) {
+					reached, done = startQueueTestWorkerGated(t, name, func(ctx context.Context) {
 						s.Consumed(ctx, fc)
-					})
+					}, afterCancel)
 				}
 				raceWaitForToken(t, reached)
 			}) {
 				return
+			}
+
+			if !heldAtCancel.Load() {
+				t.Fatal("the worker finished before the fixture cleanup released its gate")
 			}
 
 			select {
