@@ -4876,62 +4876,85 @@ describe("a failed refetch of loaded data", () => {
     expect(notice.isConnected).toBe(false);
   });
 
+  // Each entry names content that exists only while its own query holds data,
+  // so a leftover match after `not_found` means stale data stayed on screen.
+  // The locators are scoped to the main region: the navigation and the page
+  // chrome also contain words such as "Sandbox" and "Billing" and would match
+  // whether or not the query's content was replaced.
+  const roleName =
+    (role: "button" | "link", name: string) =>
+    (main: ReturnType<typeof within>) =>
+      main.queryAllByRole(role, { name });
+  // The snapshot and member rows sit in a named list; other parts of those
+  // pages (for example the snapshot templates) come from other queries.
+  const inList =
+    (listName: string, text: string) => (main: ReturnType<typeof within>) => {
+      const list = main.queryByRole("list", { name: listName });
+      return list ? within(list).queryAllByText(text) : [];
+    };
   const pages = [
     {
       name: "sandboxes",
       path: "sandboxes",
       method: "ListSandboxes",
-      text: shortIdText(MOCK_IDS.runningSandbox),
+      locate: (main: ReturnType<typeof within>) =>
+        main.queryAllByText(shortIdText(MOCK_IDS.runningSandbox)),
     },
     {
       name: "sandbox",
       path: `sandboxes/${MOCK_IDS.runningSandbox}`,
       method: "GetSandbox",
-      text: "Sandbox",
+      // The sandbox ID in the page header and the running sandbox's action.
+      locate: (main: ReturnType<typeof within>) => [
+        ...main.queryAllByText(shortIdText(MOCK_IDS.runningSandbox)),
+        ...main.queryAllByRole("button", { name: "Pause" }),
+      ],
     },
     {
       name: "snapshots",
       path: "snapshots",
       method: "ListSnapshots",
-      listName: "Snapshots",
-      text: shortIdText(MOCK_IDS.snapshot),
+      locate: inList("Snapshots", shortIdText(MOCK_IDS.snapshot)),
     },
     {
       name: "devices",
       path: "devices",
       method: "ListDevices",
-      text: "build-box",
+      locate: roleName("link", "build-box-1"),
     },
     {
       name: "device",
       path: `devices/${MOCK_IDS.buildBox}`,
       method: "GetDevice",
-      text: "Save limits",
+      locate: roleName("button", "Save limits"),
     },
     {
       name: "members",
       path: "members",
       method: "ListMembers",
-      listName: "Members",
-      text: "Jun Park",
+      locate: inList("Members", "Jun Park"),
     },
     {
       name: "enrollment tokens",
       path: "enrollment-tokens",
       method: "ListEnrollmentTokens",
-      text: "Create token",
+      // The seeded token row; the page's "Create token" button lives outside
+      // the query boundary and stays on screen.
+      locate: (main: ReturnType<typeof within>) =>
+        main.queryAllByText(/ose_91c2/),
     },
     {
       name: "settings",
       path: "settings",
       method: "GetAgentVersionPolicy",
-      text: "Agent version policy",
+      locate: roleName("button", "Save policy"),
     },
     {
       name: "billing section",
       path: "settings",
       method: "GetBillingStatus",
-      text: "Billing",
+      // Shown only for the owner of a linked billing account.
+      locate: roleName("button", "Unlink billing account"),
     },
   ];
 
@@ -4943,13 +4966,8 @@ describe("a failed refetch of loaded data", () => {
         transport,
         queryClient,
       });
-      const queryPageContent = () => {
-        if (!page.listName) {
-          return screen.queryAllByText(page.text, { exact: false });
-        }
-        const list = screen.queryByRole("list", { name: page.listName });
-        return list ? within(list).queryAllByText(page.text) : [];
-      };
+      const queryPageContent = () =>
+        page.locate(within(screen.getByRole("main")));
       await waitFor(() => expect(queryPageContent().length).toBeGreaterThan(0));
       await settle(60);
 
@@ -4975,9 +4993,7 @@ describe("a failed refetch of loaded data", () => {
         ).length,
       ).toBeGreaterThan(0);
       expect(screen.queryByText(REFRESH_NOTICE)).toBeNull();
-      if (page.listName) {
-        expect(queryPageContent()).toHaveLength(0);
-      }
+      expect(queryPageContent()).toHaveLength(0);
     });
   }
 
