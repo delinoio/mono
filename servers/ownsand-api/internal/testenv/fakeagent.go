@@ -360,9 +360,14 @@ func (a *FakeAgent) channel() agentStream {
 }
 
 // publishChannel makes next the current channel of the agent.
+// The error of the previous channel does not describe next, so it is cleared
+// in the same step. Lock order: mu, then chanMu.
 func (a *FakeAgent) publishChannel(next agentStream) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.chanMu.Lock()
 	defer a.chanMu.Unlock()
+	a.closeErr = nil
 	a.ctx, a.cancel, a.stream, a.closed = next.ctx, next.cancel, next.stream, next.closed
 }
 
@@ -494,8 +499,13 @@ func (a *FakeAgent) readChannel(ch agentStream) {
 		}
 		resp, err := ch.stream.Receive()
 		if err != nil {
+			// Record the error only while ch is still the current channel.
+			// A read loop of a replaced channel can end after the reopen,
+			// and its error must not appear as the error of the replacement.
 			a.mu.Lock()
-			a.closeErr = err
+			if a.channel().closed == ch.closed {
+				a.closeErr = err
+			}
 			a.mu.Unlock()
 			return
 		}
