@@ -596,8 +596,9 @@ func testDeleteBillingAccountCancelsPendingCheckout(t *testing.T, reconcile bool
 			{Status: http.StatusNotFound, Code: "unknown"},
 		} {
 			env.Paddle.Fail("GET "+path, &failure)
+			logOffset := len(env.Logs.String())
 			wantCode(t, del(), connect.CodeUnavailable)
-			wantCancellationLookupLog(t, env, "get_checkout_transaction", f.AccountID, "paddle_transaction_id", txnID)
+			wantCancellationLookupLog(t, env, logOffset, "get_checkout_transaction", f.AccountID, "paddle_transaction_id", txnID)
 			wantIntact(t)
 		}
 		env.Paddle.Fail("GET "+path, nil)
@@ -644,8 +645,9 @@ func testDeleteBillingAccountCancelsPendingCheckout(t *testing.T, reconcile bool
 				defer env.Paddle.Fail(patch, nil)
 
 				before := len(env.Paddle.Requests())
+				logOffset := len(env.Logs.String())
 				wantCode(t, del(), connect.CodeUnavailable)
-				wantCancellationLookupLog(t, env, "cancel_checkout_transaction", f.AccountID, "paddle_transaction_id", txnID)
+				wantCancellationLookupLog(t, env, logOffset, "cancel_checkout_transaction", f.AccountID, "paddle_transaction_id", txnID)
 				wantIntact(t)
 				if txn, _ := env.Paddle.Transaction(txnID); txn.Status != paddle.TransactionStatusDraft {
 					t.Fatalf("Paddle transaction after the failed deletion = %s, want draft", txn.Status)
@@ -700,18 +702,84 @@ func testDeleteBillingAccountCancelsPendingCheckout(t *testing.T, reconcile bool
 	}
 }
 
-func wantCancellationLookupLog(t *testing.T, env *testenv.Env, operation, accountID, paddleIDField, paddleID string) {
+// wantCancellationLookupLog requires a billing_paddle_call_failed warning that was written after
+// offset (a len(env.Logs.String()) value recorded before the request) with the exact operation,
+// billing account and Paddle identifier, so a record from an earlier case cannot satisfy this one.
+func wantCancellationLookupLog(t *testing.T, env *testenv.Env, offset int, operation, accountID, paddleIDField, paddleID string) {
 	t.Helper()
-	want := fmt.Sprintf(`"msg":"billing_paddle_call_failed","operation":%q,"billing_account_id":%q,%q:%q`, operation, accountID, paddleIDField, paddleID)
-	for line := range strings.SplitSeq(env.Logs.String(), "\n") {
-		if strings.Contains(line, want) {
-			if strings.Contains(line, "fake failure") || strings.Contains(line, paddletest.APIKey) {
-				t.Fatal("lookup failure log includes Paddle response detail or credentials")
-			}
-			return
+	logs := env.Logs.String()
+	if offset < 0 || offset > len(logs) {
+		t.Fatalf("log offset %d is outside the %d bytes written so far", offset, len(logs))
+	}
+	if err := checkCancellationLookupLog(logs[offset:], operation, accountID, paddleIDField, paddleID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// checkCancellationLookupLog parses every JSON log line in logs and succeeds when one is the
+// expected warning without Paddle response detail or credentials.
+func checkCancellationLookupLog(logs, operation, accountID, paddleIDField, paddleID string) error {
+	found := false
+	for line := range strings.SplitSeq(logs, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			continue
+		}
+		if record["msg"] != "billing_paddle_call_failed" || record["operation"] != operation ||
+			record["billing_account_id"] != accountID || record[paddleIDField] != paddleID {
+			continue
+		}
+		if strings.Contains(line, "fake failure") || strings.Contains(line, paddletest.APIKey) {
+			return fmt.Errorf("lookup failure log for %s includes Paddle response detail or credentials", operation)
+		}
+		found = true
+	}
+	if !found {
+		return fmt.Errorf("no new Paddle failure log for %s", operation)
+	}
+	return nil
+}
+
+func TestCheckCancellationLookupLogOnlyAcceptsValidRecords(t *testing.T) {
+	t.Parallel()
+	record := func(extra string) string {
+		return `{"level":"WARN","msg":"billing_paddle_call_failed","operation":"get_subscription","billing_account_id":"acct","paddle_subscription_id":"sub"` + extra + "}\n"
+	}
+	valid := record("")
+	check := func(logs string) error {
+		return checkCancellationLookupLog(logs, "get_subscription", "acct", "paddle_subscription_id", "sub")
+	}
+	if err := check(valid); err != nil {
+		t.Fatalf("valid record rejected: %v", err)
+	}
+	// A case examines only the output after the offset recorded before its request.
+	earlier := valid
+	since := func(logs string) string { return logs[len(earlier):] }
+	if err := check(since(earlier)); err == nil {
+		t.Fatal("a previous record satisfied a case with no new warning")
+	}
+	for name, logs := range map[string]string{
+		"wrong operation": strings.Replace(valid, "get_subscription", "other", 1),
+		"wrong account":   strings.Replace(valid, `"acct"`, `"other"`, 1),
+		"wrong paddle id": strings.Replace(valid, `"sub"`, `"other"`, 1),
+		"not JSON":        "billing_paddle_call_failed get_subscription acct sub\n",
+	} {
+		if err := check(since(earlier + logs)); err == nil {
+			t.Fatalf("%s: a previous record satisfied an invalid new warning", name)
 		}
 	}
-	t.Fatalf("no Paddle failure log for %s", operation)
+	if err := check(since(earlier + valid)); err != nil {
+		t.Fatalf("new valid record rejected: %v", err)
+	}
+	if err := check(record(`,"detail":"fake failure"`)); err == nil {
+		t.Fatal("record with response detail accepted")
+	}
+	if err := check(record(`,"key":"` + paddletest.APIKey + `"`)); err == nil {
+		t.Fatal("record with the API key accepted")
+	}
 }
 
 func wantBillingAccountClosedLogs(t *testing.T, env *testenv.Env, accountID string, wantCount int, subscriptionID string, forfeited int64) {
@@ -939,8 +1007,9 @@ func TestDeleteBillingAccountRetryAfterRollback(t *testing.T) {
 	}
 
 	env.Paddle.Fail("GET /subscriptions/", &paddletest.Failure{Status: http.StatusBadRequest, Code: "bad_request"})
+	logOffset := len(env.Logs.String())
 	wantCode(t, del(), connect.CodeUnavailable)
-	wantCancellationLookupLog(t, env, "get_subscription", f.AccountID, "paddle_subscription_id", subID)
+	wantCancellationLookupLog(t, env, logOffset, "get_subscription", f.AccountID, "paddle_subscription_id", subID)
 	wantIntact(t)
 	env.Paddle.Fail("GET /subscriptions/", nil)
 
