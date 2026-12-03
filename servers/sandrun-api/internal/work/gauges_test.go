@@ -158,9 +158,12 @@ func TestRunGaugeCollectorsIndependentQueries(t *testing.T) {
 			var seen int64
 			deadline := time.Now().Add(10 * time.Second)
 			updates := 0
-			for updates < 3 {
+			// The free aggregate publishes at acquisition and on every tick, so a
+			// third update can land at the same instant as the held query's own
+			// deadline. Wait for both instead of racing the deadline timer.
+			for updates < 3 || heldEnded.Load() == 0 {
 				if time.Now().After(deadline) {
-					t.Fatal("free gauge did not keep updating while the other query was pending")
+					t.Fatalf("free gauge updates = %d, held queries ended = %d; want 3 updates and an ended held query", updates, heldEnded.Load())
 				}
 				if s := published.Load(); s != nil && freeCount(s) > seen {
 					seen = freeCount(s)
