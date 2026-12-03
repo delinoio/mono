@@ -28,6 +28,14 @@ func newSocket(string) (address, dir string, err error) {
 	if err != nil {
 		return "", "", fmt.Errorf("processrt: create guest helper socket directory: %w", err)
 	}
+	// MkdirTemp applies the process umask to its 0700 mode: a mask such as
+	// 0277 or 0177 would remove the owner's search or write access, and the
+	// helper could neither create nor reach its socket. Set the mode
+	// explicitly.
+	if err := os.Chmod(dir, 0o700); err != nil {
+		_ = os.Remove(dir)
+		return "", "", fmt.Errorf("processrt: set guest helper socket directory mode: %w", err)
+	}
 	// A relative TMPDIR would make the address resolve against the working
 	// directory of the caller, while the helper starts in the sandbox root.
 	abs, err := filepath.Abs(dir)
