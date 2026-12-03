@@ -391,7 +391,7 @@ func TestCloseAfterIdleFailureStillBlocksSetup(t *testing.T) {
 			if err := s.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.Exec(context.Background(), ExecParams{Command: []string{"run"}}); !errors.Is(err, errHandleClosed) {
+			if _, err := s.Exec(context.Background(), ExecParams{Command: []string{"run"}}); err != errHandleClosed {
 				t.Fatalf("exec after the close: %v, want errHandleClosed", err)
 			}
 			if cp.iceCallCount() != 1 || cp.openSessionCount() != 1 {
