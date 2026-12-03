@@ -188,7 +188,7 @@
   "chat.unknownUpdate": "Actualización del agente: {update}",
   "chat.unknownUpdateName": "desconocida",
   "chat.originalUpdate": "Actualización original",
-  "sessions.description": "Sesiones de agentes de la organización. Puedes leer el chat de tus propias sesiones; las de otros miembros solo muestran su estado.",
+  "sessions.description": "Sesiones de agentes de la organización. Las sesiones de otros miembros muestran sus metadatos (etiqueta, agente, fechas y estado); solo el propietario puede leer el chat.",
   "sessions.filter": "Sesiones que se muestran",
   "sessions.mine": "Mis sesiones",
   "sessions.all": "Todas las sesiones",
