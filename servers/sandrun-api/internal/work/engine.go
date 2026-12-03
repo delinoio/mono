@@ -200,7 +200,7 @@ func priorityLabel(p sandrunv1.Priority) string    { return label(p, "PRIORITY_"
 
 // decorate runs the RequestDecorator of each kind on the API form of
 // requests of one organization.
-func (e *Engine) decorate(ctx context.Context, orgID string, reqs ...*sandrunv1.Request) error {
+func (e *Engine) decorate(ctx context.Context, q db.Querier, orgID string, reqs ...*sandrunv1.Request) error {
 	byKind := map[sandrunv1.WorkloadKind][]*sandrunv1.Request{}
 	for _, r := range reqs {
 		byKind[r.GetKind()] = append(byKind[r.GetKind()], r)
@@ -211,7 +211,7 @@ func (e *Engine) decorate(ctx context.Context, orgID string, reqs ...*sandrunv1.
 		if !ok {
 			continue
 		}
-		if err := d.DecorateRequests(ctx, e.svc.DB.Pool, orgID, list); err != nil {
+		if err := d.DecorateRequests(ctx, q, orgID, list); err != nil {
 			decorateErr = errors.Join(decorateErr, fmt.Errorf("decorate %s requests: %w", kindLabel(kind), err))
 		}
 	}
@@ -219,8 +219,8 @@ func (e *Engine) decorate(ctx context.Context, orgID string, reqs ...*sandrunv1.
 }
 
 // decorateBestEffort preserves the base request response for unary RPCs.
-func (e *Engine) decorateBestEffort(ctx context.Context, orgID string, reqs ...*sandrunv1.Request) {
-	if err := e.decorate(ctx, orgID, reqs...); err != nil && ctx.Err() == nil {
+func (e *Engine) decorateBestEffort(ctx context.Context, q db.Querier, orgID string, reqs ...*sandrunv1.Request) {
+	if err := e.decorate(ctx, q, orgID, reqs...); err != nil && ctx.Err() == nil {
 		e.svc.Logger.WarnContext(ctx, "request_decorate_failed", slog.String("organization_id", orgID), slog.Any("error", err))
 	}
 }

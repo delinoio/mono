@@ -3169,3 +3169,121 @@ func expectQueueWatchState(t *testing.T, event *sandrunv1.WatchQueueResponse, id
 	}
 	t.Fatalf("expected state %v or %v for %s, got %v", requestState, runnerState, id, event)
 }
+
+// seedRetainedGitHubRequest inserts an ended GITHUB_JOB request that the daily
+// ended-request retention deletes, with its github_jobs row.
+func seedRetainedGitHubRequest(t *testing.T, env *testenv.Env, orgID string) (string, *sandrunv1.GitHubJob) {
+	t.Helper()
+	wantJob := &sandrunv1.GitHubJob{
+		GithubInstallationId: 123, GithubJobId: 456, GithubWorkflowRunId: 789,
+		RepositoryFullName: "example/project", JobName: "test",
+	}
+	var requestID string
+	err := env.DB.Pool.QueryRow(t.Context(), `WITH ended AS (
+		INSERT INTO requests (request_id, organization_id, runner_profile_id, kind, source, source_key,
+			state, priority, queue_time, queue_deadline, end_time, create_time, update_time)
+		VALUES ($11::uuid, $1, gen_random_uuid(), $2, $3, $4::bigint::text,
+			$5, $6, now() - interval '40 days', now() - interval '40 days', now() - interval '31 days',
+			now() - interval '40 days', now() - interval '31 days')
+		RETURNING request_id
+	)
+	INSERT INTO github_jobs (request_id, organization_id, github_installation_id, github_job_id,
+		github_workflow_run_id, repository_full_name, job_name)
+	SELECT request_id, $1, $7, $4, $8, $9, $10 FROM ended
+	RETURNING request_id::text`, orgID, int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB),
+		int16(work.SourceGitHub), wantJob.GetGithubJobId(), int16(watchRequestEnd),
+		int16(sandrunv1.Priority_PRIORITY_NORMAL), wantJob.GetGithubInstallationId(),
+		wantJob.GetGithubWorkflowRunId(), wantJob.GetRepositoryFullName(), wantJob.GetJobName(), api.NewID()).Scan(&requestID)
+	if err != nil {
+		t.Fatalf("seed GitHub request: %v", err)
+	}
+	return requestID, wantJob
+}
+
+// TestRequestReadsDecorateInOneSnapshot pauses ListRequests and GetRequest
+// between selecting the request rows and decorating them with the github_jobs
+// row, runs the ended-request retention delete in that gap and resumes. The
+// response must still carry the GitHub job, because both reads use one
+// snapshot; a read after the retention reports the request as gone.
+func TestRequestReadsDecorateInOneSnapshot(t *testing.T) {
+	t.Parallel()
+	for _, rpc := range []string{"ListRequests", "GetRequest"} {
+		t.Run(rpc, func(t *testing.T) {
+			t.Parallel()
+			w := newWorkWorld(t, devsession.Timing{})
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			requestID, wantJob := seedRetainedGitHubRequest(t, w.env, w.org.ID)
+			read := func(ctx context.Context) (*sandrunv1.Request, error) {
+				c := w.env.User(w.org.Member).Work
+				if rpc == "GetRequest" {
+					resp, err := c.GetRequest(ctx, connect.NewRequest(&sandrunv1.GetRequestRequest{OrganizationId: w.org.ID, RequestId: requestID}))
+					if err != nil {
+						return nil, err
+					}
+					return resp.Msg.GetRequest(), nil
+				}
+				resp, err := c.ListRequests(ctx, connect.NewRequest(&sandrunv1.ListRequestsRequest{OrganizationId: w.org.ID, IncludeEnded: true}))
+				if err != nil {
+					return nil, err
+				}
+				if len(resp.Msg.GetRequests()) != 1 {
+					return nil, fmt.Errorf("listed %d requests, want 1", len(resp.Msg.GetRequests()))
+				}
+				return resp.Msg.GetRequests()[0], nil
+			}
+
+			// The writer holds an exclusive lock on github_jobs, so a read
+			// blocks at its decoration query after it selected the request.
+			writer := beginQueueWatchWriter(t, ctx, w.env)
+			if _, err := writer.Exec(ctx, "LOCK TABLE github_jobs IN ACCESS EXCLUSIVE MODE"); err != nil {
+				t.Fatal(err)
+			}
+			type result struct {
+				req *sandrunv1.Request
+				err error
+			}
+			done := make(chan result, 1)
+			go func() {
+				req, err := read(ctx)
+				done <- result{req, err}
+			}()
+			eventually(t, "read blocked on the github_jobs lock", func() bool {
+				var waiting int
+				err := w.env.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+					WHERE wait_event_type = 'Lock' AND query LIKE '%FROM github_jobs%'`).Scan(&waiting)
+				return err == nil && waiting > 0
+			})
+			// Retention deletes the request and, by cascade, its job.
+			tag, err := writer.Exec(ctx, `DELETE FROM requests
+				WHERE end_time < now() - interval '30 days'
+				  AND NOT EXISTS (SELECT 1 FROM agent_claims
+					WHERE agent_claims.request_id = requests.request_id AND agent_claims.state = 1)`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tag.RowsAffected() != 1 {
+				t.Fatalf("retention deleted %d requests, want 1", tag.RowsAffected())
+			}
+			if err := writer.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			res := <-done
+			if res.err != nil {
+				t.Fatalf("%s across the retention: %v", rpc, res.err)
+			}
+			if res.req.GetRequestId() != requestID || !proto.Equal(res.req.GetGithubJob(), wantJob) {
+				t.Fatalf("%s across the retention returned %v, want request %s with job %v", rpc, res.req, requestID, wantJob)
+			}
+
+			// A read after the retention does not see the request at all.
+			if rpc == "GetRequest" {
+				if _, err := read(ctx); connect.CodeOf(err) != connect.CodeNotFound {
+					t.Fatalf("GetRequest after the retention = %v, want not_found", err)
+				}
+			} else if resp, err := w.env.User(w.org.Member).Work.ListRequests(ctx, connect.NewRequest(&sandrunv1.ListRequestsRequest{OrganizationId: w.org.ID, IncludeEnded: true})); err != nil || len(resp.Msg.GetRequests()) != 0 {
+				t.Fatalf("ListRequests after the retention = %v, %v, want no requests", resp, err)
+			}
+		})
+	}
+}
