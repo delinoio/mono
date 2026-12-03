@@ -1130,3 +1130,60 @@ func TestListDeliveriesPagination(t *testing.T) {
 		t.Errorf("foreign origin received %d requests", calls)
 	}
 }
+
+// blockingBodyTransport answers 200 at once and then serves a partial JSON
+// body that blocks until the request context ends, like a stalled response.
+type blockingBodyTransport struct{}
+
+func (blockingBodyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{},
+		Body:       &blockingBody{ctx: req.Context(), data: []byte(`{"id":1,"account":{"login":"ac`)},
+		Request:    req,
+	}, nil
+}
+
+type blockingBody struct {
+	ctx  context.Context
+	data []byte
+}
+
+func (b *blockingBody) Read(p []byte) (int, error) {
+	if len(b.data) > 0 {
+		n := copy(p, b.data)
+		b.data = b.data[n:]
+		return n, nil
+	}
+	<-b.ctx.Done()
+	return 0, b.ctx.Err()
+}
+
+func (*blockingBody) Close() error { return nil }
+
+func TestResponseBodyReadReturnsContextError(t *testing.T) {
+	_, f, _ := newClient(t)
+	c := githubapi.New(f.Config(), &http.Client{Transport: blockingBodyTransport{}}, slog.New(slog.DiscardHandler), nil)
+	t.Run("canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(20*time.Millisecond, cancel)
+		state, err := c.InstallationState(ctx, 1)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("error = %v, want context.Canceled", err)
+		}
+		if state != (githubapi.InstallationState{}) {
+			t.Fatalf("partial page returned: %+v", state)
+		}
+	})
+	t.Run("deadline", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer cancel()
+		state, err := c.InstallationState(ctx, 1)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("error = %v, want context.DeadlineExceeded", err)
+		}
+		if state != (githubapi.InstallationState{}) {
+			t.Fatalf("partial page returned: %+v", state)
+		}
+	})
+}
