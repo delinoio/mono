@@ -2001,10 +2001,10 @@ describe("chat view", () => {
     browser,
     screen,
   }) => {
-    await signInAndOpen(
-      { app, screen },
-      `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
-    );
+    const sessionPath = `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`;
+    await signInAndOpen({ app, screen }, sessionPath);
+    await expect(browser).toHaveURL(sessionPath);
+    await expect(screen.getByRole("button", "Delete session")).toBeVisible();
     await screen.getByRole("button", "Delete session").tap();
     await screen
       .getByRole("alertdialog")
@@ -2015,6 +2015,21 @@ describe("chat view", () => {
     await expect(screen.getByRole("list", "Sessions")).not.toContainText(
       "Fix the flaky upload test",
     );
+
+    // The mock API lives in the page, so a full page load would seed the
+    // session again. Navigate inside the running console instead.
+    await browser.evaluate((path) => {
+      window.history.pushState(null, "", path);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      return null;
+    }, sessionPath);
+    await expect(browser).toHaveURL(sessionPath);
+    // The deleted session's own URL must now resolve to the not-found state.
+    await expect(
+      screen.getByText(
+        "It was not found, or you no longer have access to it. (not_found)",
+      ),
+    ).toBeVisible();
   });
 
   for (const phase of ["queued", "starting", "resuming"] as const) {
