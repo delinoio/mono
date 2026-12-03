@@ -884,7 +884,9 @@ func (l *Layer) installationEvent(ctx context.Context, tx pgx.Tx, body []byte, o
 	}
 	o.after = append(o.after, func(ctx context.Context) {
 		for _, id := range deleted {
-			l.engine.DeleteSandboxOf(ctx, org, id)
+			// The installation webhook is request-scoped; the deletion must
+			// outlive it.
+			l.engine.DeleteSandboxOf(context.WithoutCancel(ctx), org, id)
 		}
 		l.svc.WorkChanged(org)
 	})

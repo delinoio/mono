@@ -1342,7 +1342,10 @@ func (e *Engine) DeleteRunnerTx(ctx context.Context, tx pgx.Tx, orgID, runnerID 
 // FinishDeletion runs after the commit of DeleteRunnerTx: it releases a
 // vendor claim, deletes the sandbox at once (the driver of the lease holder
 // retries a failed deletion) and returns the runner as it is then. It
-// accepts nil.
+// accepts nil. Its callers are request or hook paths that must finish the
+// deletion after the caller's context ends (the DeleteRunner RPC, the dev
+// session deletion and the clean-up hooks), so the deletion runs detached
+// from ctx's cancellation. The per-call delete deadline still applies.
 func (e *Engine) FinishDeletion(ctx context.Context, d *Deletion) *Runner {
 	if d == nil {
 		return nil
@@ -1352,7 +1355,7 @@ func (e *Engine) FinishDeletion(ctx context.Context, d *Deletion) *Runner {
 	}
 	e.kickRunner(d.runner.ID)
 	e.Kick(d.runner.OrganizationID)
-	e.deleteSandboxNow(ctx, d.runner)
+	e.deleteSandboxNow(context.WithoutCancel(ctx), d.runner)
 	r, err := e.GetRunner(ctx, e.svc.DB.Pool, d.runner.OrganizationID, d.runner.ID)
 	if err != nil {
 		return d.runner
@@ -1362,6 +1365,12 @@ func (e *Engine) FinishDeletion(ctx context.Context, d *Deletion) *Runner {
 
 // DeleteSandboxOf deletes the sandbox of a DELETING runner at once and ends
 // the runner; the driver of the lease holder retries a failed deletion.
+// The deletion runs under ctx: a lease-scoped caller (the surplus check, the
+// warm reclamation) passes its worker context, so cancelling the lease stops
+// the registration removal and the sandbox deletion promptly and the runner
+// stays DELETING for a successor driver. A caller that must outlive its
+// request passes context.WithoutCancel(ctx). The per-call delete deadline
+// applies in both cases.
 func (e *Engine) DeleteSandboxOf(ctx context.Context, orgID, runnerID string) {
 	r, err := e.GetRunner(ctx, e.svc.DB.Pool, orgID, runnerID)
 	if err != nil || r.State != runDeleting {
@@ -1374,7 +1383,7 @@ func (e *Engine) deleteSandboxNow(ctx context.Context, r *Runner) {
 	if r.State != runDeleting {
 		return
 	}
-	if err := e.removeRegistration(context.WithoutCancel(ctx), r); err != nil {
+	if err := e.removeRegistration(ctx, r); err != nil {
 		// The driver of the lease holder repeats the deletion.
 		return
 	}
@@ -1382,7 +1391,7 @@ func (e *Engine) deleteSandboxNow(ctx context.Context, r *Runner) {
 	if err != nil {
 		return
 	}
-	if e.removeSandbox(context.WithoutCancel(ctx), client, lk.CredentialRevision, r) {
+	if e.removeSandbox(ctx, client, lk.CredentialRevision, r) {
 		e.finishDelete(ctx, r.ID)
 	}
 }
