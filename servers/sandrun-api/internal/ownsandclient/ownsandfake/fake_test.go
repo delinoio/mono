@@ -720,3 +720,98 @@ func TestCreateKeyRetention(t *testing.T) {
 		})
 	}
 }
+
+func TestUnfinishedWriteIdleExpiry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		const org, key, path = "org", "key", "/work/fixture.txt"
+		const idle = 15 * time.Minute
+		fake := ownsandfake.New()
+		fake.AddOrg(org, key)
+		client, err := fake.New(org, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sb, err := client.CreateSandbox(ctx, &ownsandv1.CreateSandboxRequest{IdempotencyKey: "sandbox"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sandboxID := sb.GetSandboxId()
+		fake.SetFile(org, sandboxID, path, []byte("existing"))
+		open := func(id string) ownsandclient.FileWrite {
+			t.Helper()
+			w, err := client.OpenFileWrite(sandboxID, ownsand.FileWriteParams{WriteID: id, Path: path})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return w
+		}
+		wantExpired := func(err error) {
+			t.Helper()
+			var wireErr *connect.Error
+			if !errors.As(err, &wireErr) || wireErr.Code() != connect.CodeNotFound || wireErr.Message() != "write expired" {
+				t.Fatalf("error = %v, want not_found write expired", err)
+			}
+		}
+		checkFile := func(want string) {
+			t.Helper()
+			got, ok := fake.File(org, sandboxID, path)
+			if !ok || string(got) != want {
+				t.Fatalf("file = %q (exists %t), want %q", got, ok, want)
+			}
+		}
+
+		// A continuation just before the idle deadline succeeds.
+		id := api.NewID()
+		w := open(id)
+		if _, err := w.WriteChunk(ctx, 0, []byte("ab")); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(idle - time.Millisecond)
+		if _, err := w.WriteChunk(ctx, 2, []byte("cd")); err != nil {
+			t.Fatalf("chunk before the deadline: %v", err)
+		}
+		// The accepted chunk extended the deadline.
+		time.Sleep(idle - time.Millisecond)
+		// A rejected chunk (conflicting bytes) does not extend it.
+		if _, err := w.WriteChunk(ctx, 0, []byte("zz")); err == nil {
+			t.Fatal("conflicting chunk was accepted")
+		}
+		time.Sleep(time.Millisecond)
+		_, err = w.Finish(ctx, 4, nil, 4, 0o600)
+		wantExpired(err)
+		checkFile("existing")
+		// Offset-zero reuse of the expired ID stays expired.
+		_, err = open(id).WriteChunk(ctx, 0, []byte("new"))
+		wantExpired(err)
+		checkFile("existing")
+
+		// A chunk exactly at the deadline is expired.
+		id = api.NewID()
+		w = open(id)
+		if _, err := w.WriteChunk(ctx, 0, []byte("ab")); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(idle)
+		_, err = w.Finish(ctx, 2, nil, 2, 0o600)
+		wantExpired(err)
+		checkFile("existing")
+
+		// A write that keeps receiving chunks finishes, and the completed
+		// replay window is separate from the idle window.
+		id = api.NewID()
+		w = open(id)
+		if _, err := w.WriteChunk(ctx, 0, []byte("ab")); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(idle - time.Millisecond)
+		if _, err := w.Finish(ctx, 2, []byte("cd"), 4, 0o600); err != nil {
+			t.Fatalf("finish before the deadline: %v", err)
+		}
+		checkFile("abcd")
+		time.Sleep(idle - time.Millisecond)
+		if _, err := w.Finish(ctx, 2, []byte("cd"), 4, 0o600); err != nil {
+			t.Fatalf("replay inside the replay window: %v", err)
+		}
+	})
+}
