@@ -4275,10 +4275,12 @@ describe("GitHub setup callback", () => {
       const historyLength = window.history.length;
 
       completeLink();
+      // The link mutation leaves the cache once its page unmounts, so the
+      // success refresh is the signal that the response arrived.
       await waitFor(() => {
-        expect(queryClient.getMutationCache().getAll()[0]?.state.status).toBe(
-          "success",
-        );
+        expect(
+          queryClient.getQueryState(installations.queryKey)?.isInvalidated,
+        ).toBe(true);
       });
 
       expect(window.location.pathname).toBe(currentPath);
@@ -4380,21 +4382,70 @@ describe("GitHub setup callback", () => {
 
   test("checks the address before the router renders a navigation", async () => {
     const { transport, completeLink, linkRequest } = holdLinkRequest();
-    const queryClient = renderConsole(callbackPath, { transport });
+    renderConsole(callbackPath, { transport });
     await submitToGlobex();
     expect(linkRequest).toHaveBeenCalledTimes(1);
     // Change the browser entry before the router receives its popstate event.
     window.history.pushState({ entry: "organizations" }, "", "/");
     completeLink();
-    await waitFor(() => {
-      expect(queryClient.getMutationCache().getAll()[0]?.state.status).toBe(
-        "success",
-      );
+    // The link mutation leaves the cache once its page unmounts, so let the
+    // response and its success handler run before checking the address.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
     });
 
     expect(window.location.pathname).toBe("/");
     expect(window.history.state).toEqual({ entry: "organizations" });
   });
+
+  test.each([
+    { outcome: "success", error: undefined },
+    {
+      outcome: "failure",
+      error: new ConnectError("State expired", Code.FailedPrecondition),
+    },
+    { outcome: "abandoned visit", error: undefined },
+  ])(
+    "keeps no callback values in the mutation cache after $outcome",
+    async ({ outcome, error }) => {
+      const { transport, completeLink, linkRequest } = holdLinkRequest();
+      const queryClient = renderConsole(callbackPath, { transport });
+      const callbackValues = ["gh_code", "mock-state", "51000001"];
+      const retained = () =>
+        queryClient
+          .getMutationCache()
+          .getAll()
+          .filter((mutation) =>
+            callbackValues.some((value) =>
+              JSON.stringify(mutation.state.variables, (_, v: unknown) =>
+                typeof v === "bigint" ? v.toString() : v,
+              ).includes(value),
+            ),
+          );
+      await submitToGlobex();
+      expect(linkRequest).toHaveBeenCalledTimes(1);
+
+      const settle = async () => {
+        completeLink(error);
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        });
+      };
+      if (outcome !== "abandoned visit") await settle();
+      // Leaving the setup page, or its automatic navigation after a
+      // success, ends the visit. A pending request keeps its variables until
+      // the response arrives, so an abandoned visit settles afterwards.
+      cleanup();
+      if (outcome === "abandoned visit") await settle();
+      // With `gcTime: 0` the cache drops the unobserved mutation on a timer.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(retained()).toHaveLength(0);
+      expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+    },
+  );
 
   test("keeps setup open and shows restart instructions after a failure", async () => {
     const { transport, completeLink, linkRequest } = holdLinkRequest();
