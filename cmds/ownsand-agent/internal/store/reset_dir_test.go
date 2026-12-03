@@ -239,7 +239,10 @@ func TestResetDirReportsFailedDeletionAndContinues(t *testing.T) {
 	orig := removeAll
 	t.Cleanup(func() { removeAll = orig })
 	removeAll = func(path string) error {
-		if path == stuck {
+		// Reset deletes under the resolved state root, which can differ
+		// from t.TempDir() (for example /var is a symlink on macOS), so
+		// match the entry by name.
+		if filepath.Base(path) == filepath.Base(stuck) {
 			return errors.New("stuck entry")
 		}
 		return orig(path)

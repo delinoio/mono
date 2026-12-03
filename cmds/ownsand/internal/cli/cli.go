@@ -367,6 +367,9 @@ func (a *app) applyGlobals(f Format) {
 	}
 }
 
+// optionTerminator is the standalone argument that ends flag parsing.
+const optionTerminator = "--"
+
 // rootFlagSetName names the flag set of the global flags before the command.
 const rootFlagSetName = "ownsand"
 
@@ -403,6 +406,13 @@ func (a *app) run(ctx context.Context, args []string) error {
 	subs, ok := commandTable[group]
 	if !ok {
 		return usageErr("unknown command %q", group)
+	}
+	if !terminated && len(rest) > 1 && rest[1] == optionTerminator {
+		// parseUntil stops after the group, so a "--" between the group and
+		// its subcommand is still unparsed. It ends flag parsing like a root
+		// terminator does: consume it and select the subcommand after it.
+		a.rootFlagsTerminated = true
+		rest = append([]string{group}, rest[2:]...)
 	}
 	if len(rest) < 2 {
 		return usageErr("ownsand %s needs a subcommand: %s", group, strings.Join(subNames(subs), ", "))

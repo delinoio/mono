@@ -121,3 +121,106 @@ func TestSupervisorWithLease(t *testing.T) {
 		t.Fatal("component still runs after the release")
 	}
 }
+
+// lostGateHandler blocks the lease_lost record until release is closed, as a
+// slow diagnostics sink does.
+type lostGateHandler struct {
+	slog.Handler
+	reached chan struct{}
+	release chan struct{}
+}
+
+func (h lostGateHandler) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message == "lease_lost" {
+		h.reached <- struct{}{}
+		<-h.release
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+// TestLeaseLossCancelsComponentsBeforeLostLog checks that the components
+// are canceled before the synchronous lease_lost log, once per ownership
+// period, while OnLose still waits for them and the next acquisition starts
+// them again.
+func TestLeaseLossCancelsComponentsBeforeLostLog(t *testing.T) {
+	t.Parallel()
+	clock := newTestClock()
+	h := lostGateHandler{
+		Handler: slog.NewTextHandler(io.Discard, nil),
+		reached: make(chan struct{}, 1),
+		release: make(chan struct{}),
+	}
+	logger := slog.New(h)
+	s := &Supervisor{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	started := make(chan context.Context, 2)
+	s.Add(ComponentFunc{ComponentName: "c", RunFunc: func(ctx context.Context) error {
+		started <- ctx
+		<-ctx.Done()
+		return nil
+	}})
+	var begins, loses atomic.Int32
+	l := &Lease{
+		InstanceID: "test", Logger: logger, DeadlineNow: clock.Now,
+		OnAcquire:   func(context.Context) { s.Start() },
+		OnLoseBegin: func() { begins.Add(1); s.BeginStop() },
+		OnLose:      func() { s.Stop(); loses.Add(1) },
+	}
+	l.init()
+	for period := int32(1); period <= 2; period++ {
+		epoch, _, _ := l.snapshot()
+		l.applyRenewal(context.Background(), epoch, true, "", clock.Now().Add(time.Second))
+		var ctx context.Context
+		select {
+		case ctx = <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("period %d: the component did not start", period)
+		}
+		clock.Advance(2 * time.Second)
+		done := make(chan struct{})
+		go func() { defer close(done); l.expireIfDue(nil) }()
+		select {
+		case <-h.reached:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("period %d: the lease_lost log did not start", period)
+		}
+		// The log sink is blocked: the components must already be canceled.
+		select {
+		case <-ctx.Done():
+		case <-time.After(5 * time.Second):
+			t.Fatalf("period %d: the component runs while the lease_lost log is blocked", period)
+		}
+		if loses.Load() != period-1 {
+			t.Fatalf("period %d: OnLose ran before the log returned", period)
+		}
+		h.release <- struct{}{}
+		<-done
+		if begins.Load() != period || loses.Load() != period {
+			t.Fatalf("period %d: OnLoseBegin ran %d times and OnLose %d times, want %d each", period, begins.Load(), loses.Load(), period)
+		}
+		// A second expiry check of the lost period does nothing.
+		l.expireIfDue(nil)
+		if begins.Load() != period {
+			t.Fatalf("period %d: OnLoseBegin ran again for the same period", period)
+		}
+	}
+}
+
+// TestLeaseLossDuringDrainSkipsLoseBegin checks that a period that ends while
+// draining leaves the cancelation to OnDrain.
+func TestLeaseLossDuringDrainSkipsLoseBegin(t *testing.T) {
+	t.Parallel()
+	l, lost := newTestLease()
+	var begins atomic.Int32
+	l.OnLoseBegin = func() { begins.Add(1) }
+	l.init()
+	acquireFor(t, l, time.Now().Add(time.Minute))
+	l.mu.Lock()
+	l.draining = true
+	l.mu.Unlock()
+	if !l.lose(reasonReleased) {
+		t.Fatal("the loss did not run")
+	}
+	if begins.Load() != 0 || lost.Load() != 0 {
+		t.Fatalf("OnLoseBegin ran %d times and OnLose %d times during a drain, want none", begins.Load(), lost.Load())
+	}
+}

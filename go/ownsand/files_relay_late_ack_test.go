@@ -4,6 +4,7 @@ package ownsand
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -106,9 +107,25 @@ func TestWriteFileRelayLateAckAfterCallerCancel(t *testing.T) {
 		}
 		cancel()
 	}()
-	err := s.WriteFileBytes(ctx, "/w", []byte("ab"), WriteOptions{Mode: 0o644})
-	if err == nil || ctx.Err() == nil {
-		t.Fatalf("got %v with caller error %v, want a caller cancellation error", err, ctx.Err())
+	var progressCalls atomic.Int32
+	err := s.WriteFileBytes(ctx, "/w", []byte("ab"), WriteOptions{
+		Mode:       0o644,
+		OnProgress: func(int64) { progressCalls.Add(1) },
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want the caller's context.Canceled", err)
+	}
+	// The interceptor counts the held reply right after it sees the
+	// cancellation, so it can lag the return of the caller by a moment.
+	deadline := time.Now().Add(5 * time.Second)
+	for lt.held.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if got := lt.held.Load(); got != 1 {
+		t.Fatalf("held %d successful replies until the caller cancelled, want 1", got)
+	}
+	if n := progressCalls.Load(); n != 0 {
+		t.Fatalf("OnProgress called %d times, want 0 for a cancelled write", n)
 	}
 	if n := len(cp.agent.writeRequests()); n != 1 {
 		t.Fatalf("got %d write requests, want 1 (no retry after the caller cancelled)", n)

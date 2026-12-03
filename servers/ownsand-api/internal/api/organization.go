@@ -176,6 +176,7 @@ func (h OrganizationHandler) DeleteOrganization(ctx context.Context, req *connec
 		return nil, err
 	}
 	var removedDevices []string
+	var exportFailures []snapshotExportOutcome
 	var unlink billing.Change
 	var unlinkPending bool
 	// The audit event ID identifies this attempt's commit, so a lost COMMIT
@@ -195,7 +196,7 @@ func (h OrganizationHandler) DeleteOrganization(ctx context.Context, req *connec
 		if unlink, unlinkPending, err = h.removeBillingLinkTx(ctx, tx, orgID, billing.SourceDelete); err != nil {
 			return err
 		}
-		if removedDevices, err = h.deleteOrganizationTx(ctx, tx, orgID, p, auditID); err != nil {
+		if removedDevices, exportFailures, err = h.deleteOrganizationTx(ctx, tx, orgID, p, auditID); err != nil {
 			return err
 		}
 		prepared = true
@@ -205,6 +206,11 @@ func (h OrganizationHandler) DeleteOrganization(ctx context.Context, req *connec
 		if !prepared || !h.organizationMutationCommitted(ctx, "delete organization", orgID, auditID, err) {
 			return nil, h.internal(ctx, "delete organization", err)
 		}
+	}
+	// The export failures are logged only after the commit, like the other
+	// export terminal logs.
+	for _, failure := range exportFailures {
+		failure.log(ctx, h.Logger)
 	}
 	for _, deviceID := range removedDevices {
 		h.afterDeviceRemoved(ctx, deviceID)
@@ -277,8 +283,10 @@ func lockOrganizationShare(ctx context.Context, tx pgx.Tx, orgID string) error {
 // organization prefix, which deletes its exported snapshots, retries until
 // it succeeds and sweeps the prefix once more after every signed upload URL
 // expired. Deleting the records in the same transaction stops every signed
-// URL issuance for the organization. It returns the removed device IDs.
-func (s *Service) deleteOrganizationTx(ctx context.Context, tx pgx.Tx, orgID string, actor auth.Principal, auditID string) ([]string, error) {
+// URL issuance for the organization. It returns the removed device IDs and
+// the outcomes of the exports that the device removals failed; the caller
+// logs them after the transaction commits.
+func (s *Service) deleteOrganizationTx(ctx context.Context, tx pgx.Tx, orgID string, actor auth.Principal, auditID string) ([]string, []snapshotExportOutcome, error) {
 	// Lock every device row before the first removal locks any snapshot
 	// row, in device_id order. An import result holds its importing device
 	// row FOR SHARE while it waits for the parent snapshot row, and the
@@ -290,36 +298,39 @@ func (s *Service) deleteOrganizationTx(ctx context.Context, tx pgx.Tx, orgID str
 	rows, err := tx.Query(ctx, "SELECT device_id::text FROM devices WHERE organization_id = $1 AND state <> $2 ORDER BY device_id FOR UPDATE",
 		orgID, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	devices, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	var failures []snapshotExportOutcome
 	for _, deviceID := range devices {
-		if err := s.removeDeviceTx(ctx, tx, orgID, deviceID, actor, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_ORGANIZATION_DELETED, false); err != nil {
-			return nil, err
+		removal, err := s.removeDeviceTx(ctx, tx, orgID, deviceID, actor, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_ORGANIZATION_DELETED, false)
+		if err != nil {
+			return nil, nil, err
 		}
+		failures = append(failures, removal...)
 	}
 	// Sandboxes on devices that were already removed are terminal; any
 	// other non-terminal sandbox (none is expected) ends here too.
 	if err := s.endSandboxesTx(ctx, tx, "organization_id = $1", []any{orgID}, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_ORGANIZATION_DELETED, actor); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := s.writeAudit(ctx, tx, auditEvent{
 		ID: auditID, OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_ORGANIZATION_DELETED, Actor: actor,
 		TargetKind: ownsandv1.AuditTargetKind_AUDIT_TARGET_KIND_ORGANIZATION, TargetID: orgID,
 	}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := events.Write(ctx, tx, events.Event{Kind: events.KindOrganizationDeleted, OrganizationID: orgID}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// The foreign keys delete memberships, invitations, API keys, enrollment
 	// tokens, sandboxes, snapshots, templates, idempotency keys and the
 	// agent version policy with the organization.
 	if _, err := tx.Exec(ctx, "DELETE FROM organizations WHERE organization_id = $1", orgID); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// The job is recorded after the cascade: the DELETE waits for every
 	// signing transaction that holds a snapshot row of the organization
@@ -327,9 +338,9 @@ func (s *Service) deleteOrganizationTx(ctx context.Context, tx pgx.Tx, orgID str
 	// computed after the last URL that can exist for the prefix was signed
 	// and is never earlier than its expiry.
 	if err := s.startCleanupJobTx(ctx, tx, orgID, organizationKeyPrefix+orgID+"/"); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return devices, nil
+	return devices, failures, nil
 }
 
 // startCleanupJobTx records an R2 clean-up job for prefix.

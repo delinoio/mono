@@ -11,6 +11,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
 
+	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 )
 
@@ -162,4 +163,58 @@ func (s *Service) InOrganizationDeletionTx(ctx context.Context, fn func(pgx.Tx) 
 		return db.InTxWithContexts(ctx, ctx, a.conn.Begin, fn)
 	}
 	return s.DB.InTx(ctx, fn)
+}
+
+type organizationDeletionOutcome uint8
+
+const (
+	// organizationDeletionOutcomeRolledBack means the organization row still
+	// exists, so the final transaction did not commit.
+	organizationDeletionOutcomeRolledBack organizationDeletionOutcome = iota
+	// organizationDeletionOutcomeCommitted means the row is gone and the
+	// ORGANIZATION_DELETED audit event exists.
+	organizationDeletionOutcomeCommitted
+	// organizationDeletionOutcomeUnconfirmed means the read failed or its
+	// evidence is inconsistent.
+	organizationDeletionOutcomeUnconfirmed
+)
+
+// confirmOrganizationDeletionOutcome resolves a failed final transaction on a
+// separate session, because the dedicated deletion session may be closed and a
+// lost COMMIT reply leaves its result unknown. The organization row is read
+// first. A present row proves a rollback, because the same transaction deletes
+// it. An absent row counts as committed only with the ORGANIZATION_DELETED
+// audit event, which the same transaction writes and which outlives the row.
+func (s *Service) confirmOrganizationDeletionOutcome(ctx context.Context, d OrganizationDeletion) organizationDeletionOutcome {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	conn, err := s.DB.ConnectSession(ctx)
+	if err != nil {
+		s.logOrganizationDeletionOutcomeUnconfirmed(ctx, d, err)
+		return organizationDeletionOutcomeUnconfirmed
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	var present bool
+	if err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM organizations WHERE organization_id = $1)", d.OrganizationID).Scan(&present); err != nil {
+		s.logOrganizationDeletionOutcomeUnconfirmed(ctx, d, err)
+		return organizationDeletionOutcomeUnconfirmed
+	}
+	if present {
+		return organizationDeletionOutcomeRolledBack
+	}
+	var audited bool
+	if err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM audit_events WHERE organization_id = $1 AND action = $2)",
+		d.OrganizationID, int16(sandrunv1.AuditAction_AUDIT_ACTION_ORGANIZATION_DELETED)).Scan(&audited); err != nil {
+		s.logOrganizationDeletionOutcomeUnconfirmed(ctx, d, err)
+		return organizationDeletionOutcomeUnconfirmed
+	}
+	if !audited {
+		s.logOrganizationDeletionOutcomeUnconfirmed(ctx, d, errors.New("organization row absent without deletion audit event"))
+		return organizationDeletionOutcomeUnconfirmed
+	}
+	return organizationDeletionOutcomeCommitted
+}
+
+func (s *Service) logOrganizationDeletionOutcomeUnconfirmed(ctx context.Context, d OrganizationDeletion, err error) {
+	s.Logger.WarnContext(ctx, "organization_deletion_outcome_unconfirmed", slog.String("organization_id", d.OrganizationID), slog.Any("error", err))
 }

@@ -196,6 +196,9 @@ func (r *Runtime) Capabilities(context.Context) vmruntime.Capabilities {
 type helperProcess struct {
 	pid    int
 	signal func(syscall.Signal) error
+	// signalLeader signals only the helper process and not its group. It is
+	// nil where a group-wide stop cannot block the helper; see signalHelper.
+	signalLeader func(syscall.Signal) error
 }
 
 type vm struct {
@@ -267,6 +270,18 @@ func (v *vm) signalHelper(sig syscall.Signal) error {
 	if v.helper.signal == nil {
 		return nil
 	}
+	if sig == sigStop && v.helper.signalLeader != nil {
+		// A group-wide SIGSTOP can deadlock the helper on Linux. Go starts a
+		// child with clone(CLONE_VFORK): the starting thread sleeps
+		// uninterruptibly until the child calls execve. The child is still in
+		// the helper's group until then, so the group stop stops it before the
+		// execve, and the starting thread never stops or returns. Neither side
+		// can make progress until a SIGCONT, so the helper is never observed
+		// stopped. Stop only the helper process here: the child keeps running
+		// to its execve, the starting thread returns, and the helper then
+		// stops. waitHelperStopped stops the rest of the group afterwards.
+		return v.helper.signalLeader(sig)
+	}
 	return v.helper.signal(sig)
 }
 
@@ -301,7 +316,12 @@ func (v *vm) waitHelperStopped(ctx context.Context) error {
 	}
 	stopped, observeErr := pollProcessStopped(waitCtx, v.helper.pid, v.exited, observe)
 	if stopped {
-		return nil
+		if v.helper.signalLeader == nil || v.hasExited() {
+			return nil
+		}
+		// The helper is stopped, so no child can be mid-clone any more. Stop
+		// the remaining members of its group, which signalHelper skipped.
+		return ignoreExited(v.helper.signal(sigStop))
 	}
 	deadline, _ := waitCtx.Deadline()
 	callerErr := ctx.Err()

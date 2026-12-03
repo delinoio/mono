@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -110,16 +111,31 @@ func requireWriteEntry(t *testing.T, m *writeManager, id string) *writeEntry {
 	return e
 }
 
-func failStagingClose(t *testing.T) func() {
+// failStagingClose makes every staging file close report EIO after the real
+// close. The callback can run on a server worker goroutine, where t.Fatalf
+// would end the worker without a result, so it records a real close failure
+// instead. The returned restore func reinstates the original close, is safe to
+// call more than once, and returns the recorded failure for the test goroutine
+// to assert.
+func failStagingClose(t *testing.T) func() error {
 	t.Helper()
+	var mu sync.Mutex
+	var closeErr error
 	closeFile := closeStagingFile
 	closeStagingFile = func(file *os.File) error {
 		if err := closeFile(file); err != nil {
-			t.Fatalf("close staging file before injecting EIO: %v", err)
+			mu.Lock()
+			closeErr = errors.Join(closeErr, err)
+			mu.Unlock()
 		}
 		return syscall.EIO
 	}
-	return func() { closeStagingFile = closeFile }
+	return func() error {
+		closeStagingFile = closeFile
+		mu.Lock()
+		defer mu.Unlock()
+		return closeErr
+	}
 }
 
 func wantOpError(t *testing.T, err error, code ownsandv1.ErrorCode, msg string) {
@@ -139,6 +155,9 @@ func (f *reopenFixture) stageAndFailClose(t *testing.T) {
 	defer restoreClose()
 
 	_, err := f.m.apply(f.finish)
+	if closeErr := restoreClose(); closeErr != nil {
+		t.Fatalf("close staging file before injecting EIO: %v", closeErr)
+	}
 	wantOpError(t, err, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "write: file system error")
 	if e := f.entry(t); e.file != nil || e.finished || e.gone {
 		t.Fatalf("entry after failed close: file set %v, finished %v, gone %v", e.file != nil, e.finished, e.gone)
@@ -166,7 +185,14 @@ func TestWriteCloseClosesModeFile(t *testing.T) { //nolint:paralleltest // See t
 	}
 	restoreClose := failStagingClose(t)
 	defer restoreClose()
-	_, err := h.srv.applyWrite(context.Background(), finish)
+	// A bounded context makes a hung worker fail by deadline instead of blocking
+	// the test until the package timeout.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err := h.srv.applyWrite(ctx, finish)
+	if closeErr := restoreClose(); closeErr != nil {
+		t.Fatalf("close staging file before injecting EIO: %v", closeErr)
+	}
 	wantOpError(t, err, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "write: file system error")
 	entry := requireWriteEntry(t, h.srv.writes, chunk.GetWriteId())
 	modeFile := entry.modeFile
@@ -278,8 +304,12 @@ func TestWriteFinishRetryReopensStagingFileAfterFailedReopen(t *testing.T) { //n
 		t.Fatalf("target %q %v", got, readErr)
 	}
 	if runtime.GOOS != "windows" {
-		if st, err := os.Stat(f.target); err != nil || st.Mode().Perm() != 0o444 {
-			t.Fatalf("target mode %v %v, want 0444", st.Mode(), err)
+		st, err := os.Stat(f.target)
+		if err != nil {
+			t.Fatalf("stat target: %v", err)
+		}
+		if st.Mode().Perm() != 0o444 {
+			t.Fatalf("target mode %v, want 0444", st.Mode())
 		}
 	}
 	if _, err := os.Stat(tempPath(f.target, f.id)); !errors.Is(err, fs.ErrNotExist) {
@@ -437,7 +467,7 @@ func TestWriteRetiresWriteWhenStagingFileIsGone(t *testing.T) { //nolint:paralle
 		_, err := f.m.apply(req)
 		wantOpError(t, err, ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write expired")
 	}
-	if hadRecord && !exists(f.m.recordPath(f.id)) {
+	if hadRecord && !exists(t, f.m.recordPath(f.id)) {
 		t.Fatal("record is gone before the sweep")
 	}
 	f.m.sweep(f.clock.Now())
@@ -445,10 +475,10 @@ func TestWriteRetiresWriteWhenStagingFileIsGone(t *testing.T) { //nolint:paralle
 	_, registered := f.m.entries[f.id]
 	_, expired := f.m.expired[f.id]
 	f.m.mu.Unlock()
-	if !registered || expired || !exists(f.m.publicationPath(f.id)) {
+	if !registered || expired || !exists(t, f.m.publicationPath(f.id)) {
 		t.Fatalf("expected the publication fence to hold the expired ID after the sweep")
 	}
-	if exists(f.m.recordPath(f.id)) {
+	if exists(t, f.m.recordPath(f.id)) {
 		t.Fatal("record left after the sweep")
 	}
 	_, err = f.m.apply(f.finish)
@@ -550,12 +580,12 @@ func (f *reopenFixture) checkRejectedReplacement(t *testing.T) {
 	wantOpError(t, err, ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write expired")
 
 	record := f.m.recordPath(f.id)
-	if !exists(record) {
+	if !exists(t, record) {
 		t.Fatal("write record is gone before the sweep")
 	}
 	f.m.sweep(f.clock.Now())
 	checkReplacement(t, tmp)
-	if exists(record) {
+	if exists(t, record) {
 		t.Fatal("write record left after the sweep")
 	}
 	_, err = f.m.apply(f.finish)

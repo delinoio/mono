@@ -75,6 +75,20 @@ type UsageServiceClient interface {
 	// failure after validation can leave some reports applied; the retry of the
 	// whole request is safe.
 	//
+	// Balance lower bound: balances are signed 64-bit micro-USD values. An
+	// attributed report whose exact result would be below -2^63
+	// (math.MinInt64) micro-USD fails the request with `failed_precondition`
+	// and a UsageReportRejection error detail that names the zero-based index
+	// of that report; an exact result of -2^63 succeeds. The rejected report
+	// is atomic: it leaves no stored report, no ledger entry and no balance
+	// change. Reports before it in the request stay applied and return
+	// duplicate set to true on a retry; reports after it are not applied. The
+	// sender keeps the rejected report in its durable outbox with its original
+	// key, quantity and amount, acknowledges the reports before it, resends
+	// the reports after it without the rejected one, and retries the rejected
+	// report later with bounded back-off. Once credit raises the balance far
+	// enough, the original report is accepted and deducted exactly once.
+	//
 	// Attribution: a report is charged to the billing account whose link to
 	// the organization overlapped the window [window_start, window_start + 5
 	// minutes); when several links overlapped, the nonempty link with the
@@ -218,6 +232,20 @@ type UsageServiceHandler interface {
 	// fails the request with `invalid_argument` that names its index. A
 	// failure after validation can leave some reports applied; the retry of the
 	// whole request is safe.
+	//
+	// Balance lower bound: balances are signed 64-bit micro-USD values. An
+	// attributed report whose exact result would be below -2^63
+	// (math.MinInt64) micro-USD fails the request with `failed_precondition`
+	// and a UsageReportRejection error detail that names the zero-based index
+	// of that report; an exact result of -2^63 succeeds. The rejected report
+	// is atomic: it leaves no stored report, no ledger entry and no balance
+	// change. Reports before it in the request stay applied and return
+	// duplicate set to true on a retry; reports after it are not applied. The
+	// sender keeps the rejected report in its durable outbox with its original
+	// key, quantity and amount, acknowledges the reports before it, resends
+	// the reports after it without the rejected one, and retries the rejected
+	// report later with bounded back-off. Once credit raises the balance far
+	// enough, the original report is accepted and deducted exactly once.
 	//
 	// Attribution: a report is charged to the billing account whose link to
 	// the organization overlapped the window [window_start, window_start + 5

@@ -28,6 +28,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"embed"
 	"errors"
 	"fmt"
@@ -36,6 +37,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -88,6 +90,10 @@ type DB struct {
 	// endpoint, used when direct is nil. ConnectSession connections outlive
 	// the pool handshake tracking and belong to their caller.
 	session *pgx.ConnConfig
+	// wrapMigrationConnector, when set, wraps the connector of the migration
+	// connections. Tests use it to inject driver failures; it is nil in
+	// production.
+	wrapMigrationConnector func(driver.Connector) driver.Connector
 }
 
 // Open connects to Postgres and checks the connection. Session advisory locks
@@ -379,7 +385,11 @@ func (d *DB) migrate(ctx context.Context, logger *slog.Logger, maxVersion int64,
 	// time zone does not change the sessions that serve requests. They use
 	// the session endpoint, because goose holds a session advisory lock.
 	connConfig := migrationConnConfig(d.sessionConfig())
-	sqlDB := stdlib.OpenDB(*connConfig)
+	connector := driver.Connector(stdlib.GetConnector(*connConfig))
+	if d.wrapMigrationConnector != nil {
+		connector = d.wrapMigrationConnector(connector)
+	}
+	sqlDB := sql.OpenDB(connector)
 	defer func() { _ = sqlDB.Close() }()
 
 	locker, err := lock.NewPostgresSessionLocker(lock.WithLockID(migrationLockID))
@@ -397,31 +407,31 @@ func (d *DB) migrate(ctx context.Context, logger *slog.Logger, maxVersion int64,
 		}
 		locker = watchTransactionLocker{SessionLocker: locker, store: store, logger: logger, quiesced: quiesced}
 	}
+	// Goose reads the final schema version after the last commit and drops
+	// every result when that read fails. Its structured log records each
+	// commit as it happens, so observe those records instead of the results.
+	applied := &appliedMigrationRecorder{}
 	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, Migrations(),
+		goose.WithVerbose(true),
+		goose.WithSlog(slog.New(applied)),
 		goose.WithSessionLocker(locker),
 		goose.WithDisableGlobalRegistry(true),
 	)
 	if err != nil {
 		return fmt.Errorf("load migrations: %w", err)
 	}
-	var results []*goose.MigrationResult
 	if maxVersion == 0 {
-		results, err = provider.Up(ctx)
+		_, err = provider.Up(ctx)
 	} else {
-		results, err = provider.UpTo(ctx, maxVersion)
+		_, err = provider.UpTo(ctx, maxVersion)
 	}
-	var partial *goose.PartialError
-	if errors.As(err, &partial) {
-		results = partial.Applied
-	}
-	for _, r := range results {
-		if r.Error != nil {
-			continue
-		}
+	// Log every migration that this run committed, including those that Goose
+	// did not return because a later step failed.
+	for _, m := range applied.committed() {
 		logger.Info("db_migration_applied",
-			slog.Int64("version", r.Source.Version),
-			slog.String("name", r.Source.Path),
-			slog.Int64("duration_ms", r.Duration.Milliseconds()))
+			slog.Int64("version", m.version),
+			slog.String("name", m.name),
+			slog.Int64("duration_ms", m.duration.Milliseconds()))
 	}
 	if err != nil {
 		return fmt.Errorf("apply migrations: %w", err)
@@ -441,6 +451,62 @@ func (d *DB) migrate(ctx context.Context, logger *slog.Logger, maxVersion int64,
 		}
 	}
 	return nil
+}
+
+// committedMigration is a migration that Goose committed during one run.
+type committedMigration struct {
+	version  int64
+	name     string
+	duration time.Duration
+}
+
+// appliedMigrationRecorder is a slog.Handler that collects the "migration
+// completed" records of Goose, which it emits right after each commit. It
+// drops every other record.
+type appliedMigrationRecorder struct {
+	mu   sync.Mutex
+	list []committedMigration
+}
+
+func (r *appliedMigrationRecorder) Enabled(context.Context, slog.Level) bool { return true }
+
+func (r *appliedMigrationRecorder) Handle(_ context.Context, rec slog.Record) error {
+	if rec.Message != "migration completed" {
+		return nil
+	}
+	var m committedMigration
+	var up, ok bool
+	rec.Attrs(func(a slog.Attr) bool {
+		switch a.Key {
+		case "version":
+			m.version, ok = a.Value.Int64(), true
+		case "source":
+			m.name = a.Value.String()
+		case "duration_seconds":
+			m.duration = time.Duration(a.Value.Float64() * float64(time.Second))
+		case "direction":
+			up = a.Value.String() == "up"
+		}
+		return true
+	})
+	if !ok || !up {
+		return nil
+	}
+	r.mu.Lock()
+	r.list = append(r.list, m)
+	r.mu.Unlock()
+	return nil
+}
+
+// WithAttrs and WithGroup return the recorder itself: Goose passes no
+// handler-level attributes.
+func (r *appliedMigrationRecorder) WithAttrs([]slog.Attr) slog.Handler { return r }
+func (r *appliedMigrationRecorder) WithGroup(string) slog.Handler      { return r }
+
+func (r *appliedMigrationRecorder) committed() []committedMigration {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]committedMigration(nil), r.list...)
 }
 
 type watchTransactionLocker struct {

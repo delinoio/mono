@@ -352,7 +352,7 @@ func TestAcceptanceReceiptBeforeWindowStartKeepsDeadline(t *testing.T) {
 			if tc.receiptAt > 40*time.Second {
 				clock.advance(tc.receiptAt - clock.Elapsed())
 			}
-			c.recordStreamReceipt(large, datapath.EncodedSize(large), tc.receiptAt, 0)
+			c.recordStreamReceipt(large, datapath.EncodedSize(large), tc.receiptAt, 0, true)
 			c.mu.Lock()
 			got := s.acceptance.deadline
 			c.mu.Unlock()
@@ -361,11 +361,82 @@ func TestAcceptanceReceiptBeforeWindowStartKeepsDeadline(t *testing.T) {
 			}
 			// An acceptance inside the original window is on time.
 			notice := acceptedFrame(s)
-			c.recordStreamReceipt(notice, datapath.EncodedSize(notice), 40*time.Second+window-time.Nanosecond, 0)
+			c.recordStreamReceipt(notice, datapath.EncodedSize(notice), 40*time.Second+window-time.Nanosecond, 0, true)
 			clock.advance(time.Minute)
 			if s.AcceptanceExpired() {
 				t.Fatal("an acceptance inside the window was judged expired")
 			}
+		})
+	}
+}
+
+// TestAcceptanceLargeFrameExtensionSurvivesSourceClose covers a source stream
+// that closes between the receipt timestamp and the receipt bookkeeping. The
+// frame arrived while the stream was open, so it still extends the windows of
+// the other streams. A frame that arrives after the close changes nothing.
+func TestAcceptanceLargeFrameExtensionSurvivesSourceClose(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		closeBeforeRx bool
+		expired       bool
+	}{
+		{name: "closed after receipt", expired: false},
+		{name: "closed before receipt", closeBeforeRx: true, expired: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				clock := &gatedReceiptClock{
+					stepClock: newStepClock(),
+					observed:  make(chan struct{}),
+					release:   make(chan struct{}),
+				}
+				limits := testLimits
+				limits.Keepalive = time.Minute
+				limits.IdleTimeout = 2 * time.Minute
+				c := NewConnWithClock(t.Context(), "device", 1, limits, clock)
+				waiting := openStream(t, c)
+				source := openStream(t, c)
+				large := datapath.MustNewFrame(source.ID, source.SandboxID, &ownsandv1.ExecEvent{
+					Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Data: make([]byte, LargeFrameBytes)}},
+				})
+				writeAcceptanceRequest(t, waiting, func(*ownsandv1.DataFrame) error { return nil })
+				clock.advance(20 * time.Second)
+				wantWall := clock.stepClock.Now()
+				if tc.closeBeforeRx {
+					source.Close(false)
+				} else {
+					clock.armed.Store(true)
+				}
+				dispatched := make(chan error, 1)
+				go func() { dispatched <- c.dispatch(large) }()
+				if !tc.closeBeforeRx {
+					<-clock.observed
+					// The reader sampled the receipt; close the stream before
+					// it runs the stream bookkeeping.
+					source.Close(false)
+					close(clock.release)
+				}
+				if err := <-dispatched; err != nil {
+					t.Fatal(err)
+				}
+				// 45s is after the original 30s deadline and before the
+				// extended 50s deadline.
+				clock.advance(45*time.Second - clock.Elapsed())
+				notice := acceptedFrame(waiting)
+				if err := c.dispatch(notice); err != nil {
+					t.Fatal(err)
+				}
+				clock.advance(time.Minute)
+				requireQueuedNotice(t, waiting, notice)
+				if got := waiting.AcceptanceExpired(); got != tc.expired {
+					t.Errorf("AcceptanceExpired = %t, want %t", got, tc.expired)
+				}
+				gotWall := c.LastLargeReceive()
+				if tc.closeBeforeRx == !gotWall.IsZero() || (!tc.closeBeforeRx && !gotWall.Equal(wantWall)) {
+					t.Errorf("LastLargeReceive = %v (closeBeforeRx=%t, want receipt wall time %v when open)", gotWall, tc.closeBeforeRx, wantWall)
+				}
+			})
 		})
 	}
 }

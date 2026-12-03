@@ -27,6 +27,7 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db/dbtest"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/janitor"
 )
 
 const (
@@ -73,6 +74,10 @@ type fakeAccounts struct {
 	unattributed map[string]bool
 	statuses     []*accountsv1.OrganizationBillingStatus
 	badResults   bool
+	// belowMinimum holds the keys that the fake rejects like accounts-api
+	// does for a balance at its lower bound. Reports before such a report in
+	// the request stay stored, like in accounts-api.
+	belowMinimum map[reportKey]bool
 	// beforeRequest, when set before the first request, runs at the start of
 	// every ReportUsage call, before the fake takes its lock and counts the
 	// request. A test uses it to hold an RPC in flight.
@@ -103,12 +108,22 @@ func (f *fakeAccounts) ReportUsage(_ context.Context, req *connect.Request[accou
 		}
 	}
 	resp := &accountsv1.ReportUsageResponse{Statuses: f.statuses}
-	for _, r := range req.Msg.GetReports() {
+	for i, r := range req.Msg.GetReports() {
 		ws := r.GetWindowStart().AsTime()
 		if r.GetService() != accountsv1.ServiceId_SERVICE_ID_OWNSAND || ws.Unix()%300 != 0 || ws.Nanosecond() != 0 || r.GetQuantity() <= 0 || r.GetAmountUsdMicros() < 0 {
 			f.t.Errorf("invalid report %v", r)
 		}
 		k := reportKey{r.GetOrganizationId(), r.GetMeter(), ws}
+		if _, stored := f.reports[k]; !stored && f.belowMinimum[k] {
+			rejected := connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("reports[%d]: the balance would fall below the minimum", i))
+			if detail, derr := connect.NewErrorDetail(&accountsv1.UsageReportRejection{
+				Reason:      accountsv1.UsageReportRejectionReason_USAGE_REPORT_REJECTION_REASON_BALANCE_BELOW_MINIMUM,
+				ReportIndex: int32(i),
+			}); derr == nil {
+				rejected.AddDetail(detail)
+			}
+			return nil, rejected
+		}
 		res := &accountsv1.UsageReportResult{Service: r.GetService(), OrganizationId: r.GetOrganizationId(), Meter: r.GetMeter(), WindowStart: r.GetWindowStart()}
 		if prev, ok := f.reports[k]; ok {
 			if prev.GetQuantity() != r.GetQuantity() || prev.GetAmountUsdMicros() != r.GetAmountUsdMicros() {
@@ -142,6 +157,17 @@ func (f *fakeAccounts) count() (requests, reports int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.requests, len(f.reports)
+}
+
+// setBelowMinimum makes the fake reject (or accept again) a report key
+// because the balance would fall below its minimum.
+func (f *fakeAccounts) setBelowMinimum(org string, meter accountsv1.Meter, window time.Time, rejected bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.belowMinimum == nil {
+		f.belowMinimum = map[reportKey]bool{}
+	}
+	f.belowMinimum[reportKey{org, meter, window}] = rejected
 }
 
 func (f *fakeAccounts) setFailing(err error) {
@@ -468,6 +494,85 @@ func TestReportSurvivesOutageAndRestart(t *testing.T) {
 	}
 	if s, _ := f.outbox(t, org1, classB, t0); !s.reported {
 		t.Fatalf("duplicate not accepted: %+v", s)
+	}
+}
+
+// TestReportDefersOnlyTheRowBelowTheMinimumBalance covers a ReportUsage
+// request that accounts-api rejects at one index because the balance would
+// fall below its minimum: the rows before it are acknowledged, only the
+// rejected row is deferred with its original values, the rows after it are
+// sent again without it, the row survives a restart and the retention
+// cleanup, and it is acknowledged once accounts-api accepts it.
+func TestReportDefersOnlyTheRowBelowTheMinimumBalance(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, t0.Add(30*time.Minute))
+	accounts, client := newFakeAccounts(t)
+	ctx := context.Background()
+	f.seedOutbox(t, org1, classA, t0, 4)
+	meter := accountsv1.Meter_METER_OWNSAND_CLASS_A_RPC
+	window := func(i int) time.Time { return t0.Add(time.Duration(i) * 5 * time.Minute) }
+	accounts.setBelowMinimum(org1, meter, window(2), true)
+
+	m := f.metering(client)
+	if err := m.Report(ctx); err != nil {
+		t.Fatalf("report with a rejected row: %v", err)
+	}
+	for i, wantReported := range []bool{true, true, false, true} {
+		s, ok := f.outbox(t, org1, classA, window(i))
+		if !ok || s.reported != wantReported || s.quantity != 1 || s.amount != 1 {
+			t.Fatalf("row %d after the rejection: %+v (found %t), want reported %t with its original values", i, s, ok, wantReported)
+		}
+		if got := accounts.report(org1, meter, window(i)) != nil; got != (i != 2) {
+			t.Fatalf("accounts-api stored row %d = %t", i, got)
+		}
+		if i == 2 && (s.attempts != 1 || !s.next.After(f.clock.Now())) {
+			t.Fatalf("rejected row is not deferred: %+v", s)
+		}
+		if i != 2 && s.attempts != 1 {
+			t.Fatalf("row %d attempts = %d, want 1", i, s.attempts)
+		}
+	}
+	// The reporter sent the rows after the rejected one in a second request.
+	if requests, _ := accounts.count(); requests != 2 {
+		t.Fatalf("requests = %d, want 2", requests)
+	}
+	if !strings.Contains(f.logText(), `"msg":"billing_usage_report_rejected"`) {
+		t.Error("missing rejected report log")
+	}
+
+	// A restart and the retention cleanup keep the unreported row; the
+	// deferred row is not sent before its back-off ends.
+	janitor.RunOnce(ctx, f.db, f.logger, f.clock.Now().Add(100*24*time.Hour), nil)
+	if s, ok := f.outbox(t, org1, classA, window(2)); !ok || s.reported || s.quantity != 1 || s.amount != 1 {
+		t.Fatalf("rejected row after the cleanup: %+v (found %t)", s, ok)
+	}
+	m2 := f.metering(client)
+	if err := m2.Report(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if requests, _ := accounts.count(); requests != 2 {
+		t.Fatalf("requests = %d after the restart, want 2 (not due yet)", requests)
+	}
+
+	// Another rejection after the back-off doubles the delay; accounts-api
+	// accepts the row once credit restored headroom.
+	f.clock.Advance(time.Second)
+	if err := m2.Report(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := f.outbox(t, org1, classA, window(2)); s.reported || s.attempts != 2 {
+		t.Fatalf("rejected row after the second rejection: %+v", s)
+	}
+	accounts.setBelowMinimum(org1, meter, window(2), false)
+	f.clock.Advance(time.Hour)
+	if err := m2.Report(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := f.outbox(t, org1, classA, window(2)); !s.reported || s.attempts != 3 || s.quantity != 1 || s.amount != 1 {
+		t.Fatalf("rejected row after accounts-api accepted it: %+v", s)
+	}
+	if r := accounts.report(org1, meter, window(2)); r == nil || r.GetQuantity() != 1 || r.GetAmountUsdMicros() != 1 {
+		t.Fatalf("accounts-api report = %v", r)
 	}
 }
 
