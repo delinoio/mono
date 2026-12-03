@@ -58,7 +58,12 @@ func TestSampleGauge(t *testing.T) {
 	high := int16(sandrunv1.Priority_PRIORITY_HIGH)
 	request := [3]string{"DEV_SESSION", "NORMAL", "QUEUED"}
 	oldRequest := [3]string{"DEV_SESSION", "HIGH", "STARTING"}
-	previous := gaugeCounts{request: 2, oldRequest: 3}
+	// Expectations are built by functions so that no expected map is shared with
+	// a sample or with a published earlier generation.
+	wantPrevious := func() gaugeCounts { return gaugeCounts{request: 2, oldRequest: 3} }
+	wantComplete := func() gaugeCounts { return gaugeCounts{request: 7, oldRequest: 0} }
+	wantEmpty := func() gaugeCounts { return gaugeCounts{request: 0, oldRequest: 0} }
+	previous := wantPrevious()
 	labels := func(kind, priority, state int16) [3]string {
 		return [3]string{kindLabel(sandrunv1.WorkloadKind(kind)), priorityLabel(sandrunv1.Priority(priority)), reqStateLabel(sandrunv1.RequestState(state))}
 	}
@@ -90,20 +95,30 @@ func TestSampleGauge(t *testing.T) {
 			if opened != nil && !opened.closed {
 				t.Fatal("sample left rows open")
 			}
+			if !maps.Equal(previous, wantPrevious()) {
+				t.Fatalf("failed sample changed the previous generation: %v", previous)
+			}
 		})
 	}
 
 	complete, err := sampleGauge(t.Context(), func(context.Context, string, ...any) (pgx.Rows, error) {
 		return &gaugeRows{data: rows[:1]}, nil
 	}, requestGaugeQuery, openRequestStates, previous, labels)
-	if err != nil || !maps.Equal(complete, gaugeCounts{request: 7, oldRequest: 0}) {
+	if err != nil || !maps.Equal(complete, wantComplete()) {
 		t.Fatalf("complete sample = %v, %v", complete, err)
+	}
+	if !maps.Equal(previous, wantPrevious()) {
+		t.Fatalf("complete sample changed the previous generation: %v", previous)
 	}
 	empty, err := sampleGauge(t.Context(), func(context.Context, string, ...any) (pgx.Rows, error) {
 		return &gaugeRows{}, nil
 	}, requestGaugeQuery, openRequestStates, complete, labels)
-	if err != nil || !maps.Equal(empty, gaugeCounts{request: 0, oldRequest: 0}) {
+	if err != nil || !maps.Equal(empty, wantEmpty()) {
 		t.Fatalf("empty sample = %v, %v", empty, err)
+	}
+	// Earlier generations stay published and must not change.
+	if !maps.Equal(previous, wantPrevious()) || !maps.Equal(complete, wantComplete()) {
+		t.Fatalf("empty sample changed an earlier generation: previous = %v, complete = %v", previous, complete)
 	}
 }
 
