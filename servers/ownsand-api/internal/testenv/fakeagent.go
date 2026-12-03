@@ -47,7 +47,7 @@ type FakeAgent struct {
 	// OnOffer answers a signaling offer; nil answers with a fixed SDP.
 	OnOffer func(o *ownsandv1.SignalingOffer) *ownsandv1.SignalingAnswer
 
-	// chanMu guards ctx, cancel, stream and closed, which OpenChannel
+	// chanMu guards ctx, cancel, stream, closed and end, which OpenChannel
 	// replaces when the agent reconnects while a late command result, Send,
 	// Close or Closed call from an earlier stream is still running. Readers
 	// take one consistent snapshot with channel; OpenChannel publishes a
@@ -57,6 +57,7 @@ type FakeAgent struct {
 	cancel context.CancelFunc
 	stream *connect.BidiStreamForClient[ownsandv1.ChannelRequest, ownsandv1.ChannelResponse]
 	closed chan struct{}
+	end    *streamEnd
 	// sendMu serializes writes to the stream. Lock order: sendMu, then chanMu.
 	sendMu sync.Mutex
 
@@ -78,7 +79,6 @@ type FakeAgent struct {
 	snapshotHasMemoryState     *bool
 	received                   []*ownsandv1.AgentEnvelope
 	changed                    chan struct{}
-	closeErr                   error
 	// openMark is the number of envelopes that the agent had received when
 	// OpenChannel started its stream, and openSeq is the sequence of the
 	// state report that OpenChannel sent first. Together they identify the
@@ -340,11 +340,7 @@ func (a *FakeAgent) OpenChannelWithoutStateReport() {
 	// Build the replacement locally and publish it as one unit, so a late
 	// Send or Close sees the old channel or the new one, never a mix. The
 	// read loop gets its own snapshot and keeps using it for its lifetime.
-	next := agentStream{
-		ctx: ctx, cancel: cancel,
-		stream: a.Env.Clients(cred).Agent.Channel(ctx),
-		closed: make(chan struct{}),
-	}
+	next := newAgentStream(ctx, cancel, a.Env.Clients(cred).Agent.Channel(ctx))
 	a.publishChannel(next)
 	go a.readChannel(next)
 	a.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: &ownsandv1.CapabilityReport{
@@ -359,25 +355,35 @@ type agentStream struct {
 	cancel context.CancelFunc
 	stream *connect.BidiStreamForClient[ownsandv1.ChannelRequest, ownsandv1.ChannelResponse]
 	closed chan struct{}
+	// end holds the terminal receive error of this stream only, so a stream
+	// that a replacement superseded cannot change what the replacement reports.
+	end *streamEnd
+}
+
+// streamEnd is the terminal state of one stream. The read loop of the stream
+// sets err once before it closes the closed channel of the stream, and readers
+// look at err only after they observed that channel closed.
+type streamEnd struct {
+	err error
+}
+
+// newAgentStream returns an open stream snapshot with its own terminal state.
+func newAgentStream(ctx context.Context, cancel context.CancelFunc, stream *connect.BidiStreamForClient[ownsandv1.ChannelRequest, ownsandv1.ChannelResponse]) agentStream {
+	return agentStream{ctx: ctx, cancel: cancel, stream: stream, closed: make(chan struct{}), end: &streamEnd{}}
 }
 
 // channel returns the current stream of the agent as one snapshot.
 func (a *FakeAgent) channel() agentStream {
 	a.chanMu.RLock()
 	defer a.chanMu.RUnlock()
-	return agentStream{ctx: a.ctx, cancel: a.cancel, stream: a.stream, closed: a.closed}
+	return agentStream{ctx: a.ctx, cancel: a.cancel, stream: a.stream, closed: a.closed, end: a.end}
 }
 
 // publishChannel makes next the current channel of the agent.
-// The error of the previous channel does not describe next, so it is cleared
-// in the same step. Lock order: mu, then chanMu.
 func (a *FakeAgent) publishChannel(next agentStream) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.chanMu.Lock()
 	defer a.chanMu.Unlock()
-	a.closeErr = nil
-	a.ctx, a.cancel, a.stream, a.closed = next.ctx, next.cancel, next.stream, next.closed
+	a.ctx, a.cancel, a.stream, a.closed, a.end = next.ctx, next.cancel, next.stream, next.closed, next.end
 }
 
 // Close closes the current channel.
@@ -400,12 +406,21 @@ func (a *FakeAgent) Close() {
 // Closed is closed when the server ends the channel.
 func (a *FakeAgent) Closed() <-chan struct{} { return a.channel().closed }
 
-// CloseErr returns the error that ended the channel, or nil while the channel
-// is open or when it ended without an error. Read it after Closed is closed.
+// CloseErr returns the raw receive error that ended the current channel
+// (io.EOF for a clean end), or nil while the current channel is open. The
+// error belongs to the current stream: the end of an earlier stream that a
+// replacement superseded does not change it. Read it after Closed is closed.
 func (a *FakeAgent) CloseErr() error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.closeErr
+	ch := a.channel()
+	if ch.closed == nil || ch.end == nil {
+		return nil
+	}
+	select {
+	case <-ch.closed:
+		return ch.end.err
+	default:
+		return nil
+	}
 }
 
 // Send sends one envelope.
@@ -508,14 +523,8 @@ func (a *FakeAgent) readChannel(ch agentStream) {
 		}
 		resp, err := ch.stream.Receive()
 		if err != nil {
-			// Record the error only while ch is still the current channel.
-			// A read loop of a replaced channel can end after the reopen,
-			// and its error must not appear as the error of the replacement.
-			a.mu.Lock()
-			if a.channel().closed == ch.closed {
-				a.closeErr = err
-			}
-			a.mu.Unlock()
+			// Publish the error before the deferred close of ch.closed.
+			ch.end.err = err
 			return
 		}
 		env := resp.GetEnvelope()

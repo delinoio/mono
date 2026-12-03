@@ -131,7 +131,7 @@ func TestFakeAgentCommandUsesHookSetAtReceipt(t *testing.T) {
 	t.Cleanup(a.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	t.Cleanup(cancel)
-	next := agentStream{ctx: ctx, cancel: cancel, stream: client.Channel(ctx), closed: make(chan struct{})}
+	next := newAgentStream(ctx, cancel, client.Channel(ctx))
 	if err := next.stream.Send(&ownsandv1.ChannelRequest{Envelope: &ownsandv1.AgentEnvelope{
 		Message: &ownsandv1.AgentEnvelope_Heartbeat{Heartbeat: &ownsandv1.Heartbeat{Sequence: 1}},
 	}}); err != nil {
