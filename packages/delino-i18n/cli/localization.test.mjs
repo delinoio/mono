@@ -2002,6 +2002,112 @@ test("login retry reuses the registration saved before a failed exchange", async
   });
 });
 
+// Loopback fixture for the active-profile rules of login. The fetcher answers
+// the token exchange with the scope the test sets in `grant.scope`.
+const IDENTITY_ONLY = "openid profile";
+const PLAN_USAGE = "chatgpt.tokens.use.direct";
+
+function loginFixture(directory, grant) {
+  return new ChatGPT({
+    directory,
+    fetcher: async () =>
+      Response.json({
+        access_token: `access-${grant.name}`,
+        refresh_token: "refresh",
+        id_token: "signed",
+        token_type: "Bearer",
+        expires_in: 3600,
+        scope: grant.scope,
+      }),
+    verify: async () => ({ sub: `subject-${grant.name}` }),
+  });
+}
+
+const loginOptions = (issued) => ({
+  browser: (link) => sendLoginCallback(link, issued),
+  callbackTimeoutMs: 1000,
+});
+
+test("identity-only login --new keeps the authorized active profile and a later login activates it", async (t) => {
+  const directory = await temporary(t);
+  const grant = { name: "old", scope: PLAN_USAGE };
+  let oldId;
+  await loginFixture(directory, grant).run(async (auth) => {
+    await auth.login(undefined, loginOptions("issued-old"));
+    oldId = auth.state.active;
+  });
+
+  grant.name = "new";
+  grant.scope = IDENTITY_ONLY;
+  let newId;
+  await loginFixture(directory, grant).run(async (auth) => {
+    await assert.rejects(
+      auth.login("--new", loginOptions("issued-new")),
+      /Signed in, but ChatGPT plan usage was not granted\. Run i18n:login and enable it\./u,
+    );
+    newId = Object.keys(auth.state.profiles).find((key) => key !== oldId);
+    assert.ok(newId);
+    assert.equal(auth.state.active, oldId);
+  });
+
+  // A separate instance reloads the persisted state.
+  const reloaded = loginFixture(directory, grant);
+  await reloaded.run(async (auth) => {
+    assert.equal(auth.state.active, oldId);
+    assert.deepEqual(auth.state.profiles[newId].scopes, ["openid", "profile"]);
+    assert.equal(await auth.accessToken(), "access-old");
+  });
+
+  grant.scope = PLAN_USAGE;
+  await reloaded.run(async (auth) => {
+    await auth.login(newId, loginOptions("issued-new"));
+    assert.equal(auth.state.active, newId);
+    assert.equal(await auth.accessToken(), "access-new");
+  });
+});
+
+test("fully authorized login --new becomes active", async (t) => {
+  const directory = await temporary(t);
+  const grant = { name: "old", scope: PLAN_USAGE };
+  let oldId;
+  await loginFixture(directory, grant).run(async (auth) => {
+    await auth.login(undefined, loginOptions("issued-old"));
+    oldId = auth.state.active;
+  });
+  grant.name = "new";
+  await loginFixture(directory, grant).run(async (auth) => {
+    await auth.login("--new", loginOptions("issued-new"));
+    assert.notEqual(auth.state.active, oldId);
+    assert.equal(await auth.accessToken(), "access-new");
+  });
+});
+
+test("identity-only login without a usable active profile becomes active", async (t) => {
+  const directory = await temporary(t);
+  const grant = { name: "first", scope: IDENTITY_ONLY };
+  let firstId;
+  await loginFixture(directory, grant).run(async (auth) => {
+    await assert.rejects(
+      auth.login(undefined, loginOptions("issued-first")),
+      /plan usage was not granted/u,
+    );
+    firstId = auth.state.active;
+    assert.ok(firstId);
+    // The next plain login retries the same identity-only profile.
+    await assert.rejects(
+      auth.login(undefined, loginOptions("issued-first")),
+      /plan usage was not granted/u,
+    );
+    assert.equal(auth.state.active, firstId);
+    // An identity-only login --new does not displace an unusable active profile.
+    await assert.rejects(
+      auth.login("--new", loginOptions("issued-second")),
+      /plan usage was not granted/u,
+    );
+    assert.notEqual(auth.state.active, firstId);
+  });
+});
+
 test("login with multiple pending registrations requires a profile choice", async (t) => {
   const client = new ChatGPT({
     directory: await temporary(t),
