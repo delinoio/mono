@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -55,11 +56,69 @@ func assertRejectedRecord(t *testing.T, record map[string]any, reason server.Rej
 	if record["level"] != "INFO" || record["reason"] != string(reason) || record["status"] != float64(status) {
 		t.Errorf("record = %v, want an INFO http_request_rejected with reason %q and status %d", record, reason, status)
 	}
-	if duration, ok := record["duration_ms"].(float64); !ok || duration < 0 {
-		t.Errorf("duration_ms = %v, want a non-negative number", record["duration_ms"])
+	if _, err := rejectedDurationMS(record); err != nil {
+		t.Errorf("%v", err)
 	}
 	if got, want := slices.Sorted(maps.Keys(record)), []string{"duration_ms", "level", "msg", "reason", "status", "time"}; !slices.Equal(got, want) {
 		t.Errorf("record keys = %v, want %v: %v", got, want, record)
+	}
+}
+
+// rejectedDurationMS returns the duration_ms of a http_request_rejected record,
+// or an error when the field is missing, null, not a number or negative, so a
+// malformed record is reported instead of panicking on a type assertion.
+func rejectedDurationMS(record map[string]any) (float64, error) {
+	raw, present := record["duration_ms"]
+	if !present {
+		return 0, errors.New("duration_ms is missing, want a non-negative number")
+	}
+	duration, ok := raw.(float64)
+	if !ok {
+		return 0, fmt.Errorf("duration_ms = %v (%T), want a non-negative number", raw, raw)
+	}
+	if duration < 0 {
+		return 0, fmt.Errorf("duration_ms = %v, want a non-negative number", duration)
+	}
+	return duration, nil
+}
+
+// requireRejectedDurationAtLeast stops the calling test with the original
+// fixture error when the record has no valid duration_ms, and otherwise checks
+// that the duration is at least the given fraction of the timeout.
+func requireRejectedDurationAtLeast(t *testing.T, record map[string]any, timeout time.Duration, fraction float64) {
+	t.Helper()
+	duration, err := rejectedDurationMS(record)
+	if err != nil {
+		t.Fatalf("%v: %v", err, record)
+	}
+	if duration < float64(timeout.Milliseconds())*fraction {
+		t.Errorf("duration_ms = %v, want about the %v timeout", duration, timeout)
+	}
+}
+
+func TestRejectedDurationMS(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		record  map[string]any
+		want    float64
+		wantErr bool
+	}{
+		{name: "valid", record: map[string]any{"duration_ms": float64(42)}, want: 42},
+		{name: "zero", record: map[string]any{"duration_ms": float64(0)}, want: 0},
+		{name: "missing", record: map[string]any{}, wantErr: true},
+		{name: "null", record: map[string]any{"duration_ms": nil}, wantErr: true},
+		{name: "string", record: map[string]any{"duration_ms": "42"}, wantErr: true},
+		{name: "negative", record: map[string]any{"duration_ms": float64(-1)}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := rejectedDurationMS(tt.record)
+			if (err != nil) != tt.wantErr || got != tt.want {
+				t.Fatalf("rejectedDurationMS(%v) = %v, %v; want %v, error=%v", tt.record, got, err, tt.want, tt.wantErr)
+			}
+		})
 	}
 }
 
@@ -174,9 +233,7 @@ func TestNewServerLogsHeaderReadTimeout(t *testing.T) {
 				t.Fatalf("got %d http_request_rejected records, want exactly 1: %s", len(records), logs.String())
 			}
 			assertRejectedRecord(t, records[0], server.RejectionHeaderReadTimeout, 0)
-			if duration := records[0]["duration_ms"].(float64); duration < float64(headerTimeout.Milliseconds())*0.5 {
-				t.Errorf("duration_ms = %v, want about the %v timeout", duration, headerTimeout)
-			}
+			requireRejectedDurationAtLeast(t, records[0], headerTimeout, 0.5)
 			if records := requestRecords(t, logs); len(records) != 0 {
 				t.Errorf("http_request records = %v, want none", records)
 			}
@@ -241,9 +298,7 @@ func TestNewServerLogsTheOutcomeOfAHeaderReadTimeout(t *testing.T) {
 			}
 			// The request starts with its first byte, or with the connection when
 			// nothing was sent, so the record measures about the timeout.
-			if duration := records[0]["duration_ms"].(float64); duration < float64(headerTimeout.Milliseconds())*0.5 {
-				t.Errorf("duration_ms = %v, want about the %v timeout", duration, headerTimeout)
-			}
+			requireRejectedDurationAtLeast(t, records[0], headerTimeout, 0.5)
 			if records := requestRecords(t, logs); len(records) != 0 {
 				t.Errorf("http_request records = %v, want none", records)
 			}
@@ -516,9 +571,7 @@ func TestNewServerPartialHeadBufferedWithAnAnsweredRequestKeepsItsStart(t *testi
 	}
 	assertRejectedRecord(t, records[0], server.RejectionHeaderReadTimeout, 0)
 	// The late bytes arrived about a third of the timeout before the close.
-	if duration := records[0]["duration_ms"].(float64); duration < float64(headerTimeout.Milliseconds())*0.9 {
-		t.Errorf("duration_ms = %v, want about the %v timeout", duration, headerTimeout)
-	}
+	requireRejectedDurationAtLeast(t, records[0], headerTimeout, 0.9)
 }
 
 func TestNewServerNormalRequestLogsNoRejection(t *testing.T) {
