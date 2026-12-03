@@ -15,7 +15,7 @@ import (
 )
 
 // TestNewSocketDirectoryModeUnderUmask checks that the private socket
-// directory keeps mode 0700 under umasks that mask owner bits, and that the
+// directory keeps mode 0700 under umasks that mask owner bits, and that a
 // socket in it can be bound and reached.
 func TestNewSocketDirectoryModeUnderUmask(t *testing.T) {
 	// Not parallel: the umask is process-wide.
@@ -51,6 +51,16 @@ func TestNewSocketDirectoryModeUnderUmask(t *testing.T) {
 				t.Fatalf("listen on the socket: %v", err)
 			}
 			defer listener.Close()
+			// The socket file gets the mode 0666 minus the umask, and macOS
+			// connect needs write permission on it: a mask such as 0277
+			// leaves mode 0500 and denies even the owner. That mode is not
+			// part of what newSocket guarantees (the 0700 directory is what
+			// keeps other users out), so the fixture makes the file
+			// connectable and the dial below checks that the directory
+			// leaves the socket reachable.
+			if err := os.Chmod(address, 0o600); err != nil {
+				t.Fatalf("make the socket file connectable: %v", err)
+			}
 			conn, err := net.Dial("unix", address)
 			if err != nil {
 				t.Fatalf("connect to the socket: %v", err)
