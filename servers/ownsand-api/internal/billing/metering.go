@@ -575,7 +575,32 @@ func (m *Metering) Report(ctx context.Context) error {
 	}
 }
 
+// reportBatch sends rows. A report that accounts-api rejects because the
+// balance would fall below its minimum is deferred alone (see rejectedIndex);
+// the rows after it are sent again in a new request without it, so one
+// account at its lower bound does not hold back the other accounts.
 func (m *Metering) reportBatch(ctx context.Context, rows []outboxRow) error {
+	for len(rows) > 0 {
+		rejected, err := m.sendBatch(ctx, rows)
+		if err != nil {
+			return err
+		}
+		if rejected < 0 {
+			return nil
+		}
+		rows = rows[rejected+1:]
+		if len(rows) > 0 && !m.held() {
+			m.logger.Info("billing_usage_report_lease_lost", slog.Int("skipped_due_rows", len(rows)))
+			return nil
+		}
+	}
+	return nil
+}
+
+// sendBatch makes one ReportUsage request for rows. It returns the index of
+// a row that accounts-api rejected for the balance lower bound, after it
+// acknowledged the rows before that index and deferred that row, or -1.
+func (m *Metering) sendBatch(ctx context.Context, rows []outboxRow) (int, error) {
 	req := &accountsv1.ReportUsageRequest{Reports: make([]*accountsv1.UsageReport, len(rows))}
 	for i, r := range rows {
 		req.Reports[i] = &accountsv1.UsageReport{
@@ -589,35 +614,23 @@ func (m *Metering) reportBatch(ctx context.Context, rows []outboxRow) error {
 	}
 	if err != nil {
 		if ctx.Err() != nil {
-			return err
+			return -1, err
+		}
+		if index, ok := rejectedIndex(err, len(rows)); ok {
+			return index, m.deferRejected(ctx, rows, index, err)
 		}
 		m.recordFailure(ctx, rows, err)
-		return err
+		return -1, err
 	}
 	now := m.now()
-	orgs, meters, windows := rowKeys(rows)
-	// Return the request position with the stored attempt. A previous
-	// holder's response can arrive after another holder has updated some rows.
-	updated, err := m.db.Pool.Query(ctx, `UPDATE usage_outbox o SET report_time = $4, attempts = o.attempts + 1
-		FROM unnest($1::uuid[], $2::smallint[], $3::timestamptz[]) WITH ORDINALITY AS t(org, meter, w, report_number)
-		WHERE o.organization_id = t.org AND o.meter = t.meter AND o.window_start = t.w AND o.report_time IS NULL
-		RETURNING t.report_number, o.attempts`,
-		orgs, meters, windows, now)
-	type acknowledgement struct {
-		ReportNumber int
-		Attempt      int
-	}
-	var acknowledged []acknowledgement
-	if err == nil {
-		acknowledged, err = pgx.CollectRows(updated, pgx.RowToStructByPos[acknowledgement])
-	}
+	acknowledged, err := m.markReported(ctx, rows, now)
 	if err != nil {
 		// accounts-api accepted the reports; the next attempt is a duplicate
 		// that deducts nothing again.
 		m.logger.Warn("billing_usage_report_mark_failed", slog.Int("reports", len(rows)), slog.Any("error", err))
 		// The accepted statuses can still be applied in separate transactions.
 		m.statuses.ApplyReportStatuses(ctx, resp.Msg.GetStatuses())
-		return err
+		return -1, err
 	}
 	for _, ack := range acknowledged {
 		i := ack.ReportNumber - 1
@@ -635,6 +648,77 @@ func (m *Metering) reportBatch(ctx context.Context, rows []outboxRow) error {
 			slog.String("result", result), slog.String("billing_account_id", res.GetBillingAccountId()), slog.Int("attempt", ack.Attempt))
 	}
 	m.statuses.ApplyReportStatuses(ctx, resp.Msg.GetStatuses())
+	_ = m.RefreshMetrics(ctx)
+	return -1, nil
+}
+
+// acknowledgement is the position of an acknowledged row in the request
+// (starting at 1) with the attempt number that the outbox stored for it.
+type acknowledgement struct {
+	ReportNumber int
+	Attempt      int
+}
+
+// markReported marks the unreported rows as reported at now. It returns the
+// request position with the stored attempt: a previous holder's response can
+// arrive after another holder has updated some rows.
+func (m *Metering) markReported(ctx context.Context, rows []outboxRow, now time.Time) ([]acknowledgement, error) {
+	orgs, meters, windows := rowKeys(rows)
+	updated, err := m.db.Pool.Query(ctx, `UPDATE usage_outbox o SET report_time = $4, attempts = o.attempts + 1
+		FROM unnest($1::uuid[], $2::smallint[], $3::timestamptz[]) WITH ORDINALITY AS t(org, meter, w, report_number)
+		WHERE o.organization_id = t.org AND o.meter = t.meter AND o.window_start = t.w AND o.report_time IS NULL
+		RETURNING t.report_number, o.attempts`,
+		orgs, meters, windows, now)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(updated, pgx.RowToStructByPos[acknowledgement])
+}
+
+// rejectedIndex returns the zero-based index of the report that accounts-api
+// rejected with failed_precondition and a UsageReportRejection detail
+// (the deduction would take the balance of the billing account below its
+// minimum). accounts-api applied the reports before that index and none
+// after it, and the rejected report left no trace, so only that report needs
+// a later retry. ok is false for every other error, and for an index outside
+// the request.
+func rejectedIndex(err error, reports int) (int, bool) {
+	var connectErr *connect.Error
+	if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeFailedPrecondition {
+		return 0, false
+	}
+	for _, detail := range connectErr.Details() {
+		value, derr := detail.Value()
+		if derr != nil {
+			continue
+		}
+		if rejection, ok := value.(*accountsv1.UsageReportRejection); ok {
+			index := int(rejection.GetReportIndex())
+			return index, index >= 0 && index < reports
+		}
+	}
+	return 0, false
+}
+
+// deferRejected handles a report that accounts-api rejected for the balance
+// lower bound: it acknowledges the rows before it, which accounts-api
+// committed, and records a failure with the bounded back-off only for the
+// rejected row. The row keeps its key, quantity and amount and is never
+// deleted unreported, so it is sent again after the back-off, and accounts-api
+// accepts it once credit restores headroom.
+func (m *Metering) deferRejected(ctx context.Context, rows []outboxRow, index int, cause error) error {
+	if index > 0 {
+		if _, err := m.markReported(ctx, rows[:index], m.now()); err != nil {
+			// The next attempt returns those reports as duplicates.
+			m.logger.Warn("billing_usage_report_mark_failed", slog.Int("reports", index), slog.Any("error", err))
+			return err
+		}
+	}
+	r := rows[index]
+	m.logger.Warn("billing_usage_report_rejected", slog.String("organization_id", r.org), slog.String("meter", MeterID(r.meter)),
+		slog.Time("window_start", r.windowStart), slog.Int64("quantity", r.quantity), slog.Int64("amount_usd_micros", r.amount),
+		slog.Int("report_index", index), slog.Int("acknowledged_before", index))
+	m.recordFailure(ctx, rows[index:index+1], cause)
 	_ = m.RefreshMetrics(ctx)
 	return nil
 }
