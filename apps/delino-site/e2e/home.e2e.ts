@@ -1027,11 +1027,51 @@ describe("medium popup in short viewports", () => {
     expect(before.scrollable).toBe(true);
     expect(before.popupBottom).toBeLessThanOrEqual(before.viewportHeight);
 
-    await browser.evaluate((selector) => {
-      const box = document.querySelector(selector) as HTMLElement;
-      box.scrollTop = box.scrollHeight;
-      return null;
+    // The last locale starts below the fold of the popup.
+    expect(before.lastVisible).toBe(false);
+
+    // Scroll with real wheel input over the popup, as a visitor would. A
+    // programmatic scrollTop assignment also works when the popup has
+    // `overflow-y: hidden`, so it cannot prove that the popup scrolls.
+    const pointer = await browser.evaluate((selector) => {
+      const rect = document.querySelector(selector)!.getBoundingClientRect();
+      return {
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+        scrollY: window.scrollY,
+      };
     }, popup);
+    await browser.mouse.move(pointer.x, pointer.y);
+    await browser.mouse.wheel(0, 400);
+
+    await expect
+      .poll(async () => {
+        const state = await browser.evaluate(
+          (selectors) => {
+            const box = document.querySelector(selectors.popup) as HTMLElement;
+            const links = document.querySelectorAll(selectors.choices);
+            const last = links[links.length - 1] as HTMLElement;
+            const popupRect = box.getBoundingClientRect();
+            const lastRect = last.getBoundingClientRect();
+            return {
+              popupScrolled: box.scrollTop > 0,
+              lastVisible:
+                lastRect.top >= popupRect.top &&
+                lastRect.bottom <= popupRect.bottom + 0.5 &&
+                lastRect.bottom <= window.innerHeight,
+              scrollY: window.scrollY,
+            };
+          },
+          { popup, choices },
+        );
+        return state;
+      })
+      .toEqual({
+        popupScrolled: true,
+        lastVisible: true,
+        scrollY: pointer.scrollY,
+      });
+
     const after = await browser.evaluate(measure, { popup, choices });
     expect(after.lastLang).toBe("pt-BR");
     expect(after.lastVisible).toBe(true);
