@@ -22,6 +22,8 @@ import (
 	"github.com/delinoio/mono/go/ownsand/relaybinding"
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/stun"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
@@ -41,6 +43,14 @@ func usageOf(t *testing.T, env *testenv.Env, orgID string) map[ownsandv1.Billing
 	if err := env.App.FlushUsage(ctx); err != nil {
 		t.Fatal(err)
 	}
+	return persistedUsage(t, env, orgID)
+}
+
+// persistedUsage returns the usage already written to usage_counters without
+// flushing the in-memory counts first.
+func persistedUsage(t *testing.T, env *testenv.Env, orgID string) map[ownsandv1.BillingMeter]int64 {
+	t.Helper()
+	ctx := context.Background()
 	rows, err := env.DB.Pool.Query(ctx, "SELECT meter, sum(quantity)::bigint FROM usage_counters WHERE organization_id = $1 GROUP BY meter", orgID)
 	if err != nil {
 		t.Fatal(err)
@@ -101,6 +111,18 @@ func expectUsage(t *testing.T, env *testenv.Env, orgID string, want map[ownsandv
 	for _, m := range []ownsandv1.BillingMeter{meterRelay, meterR2, meterClassA, meterClassB} {
 		if got[m] != want[m] {
 			t.Fatalf("usage of %s: %v = %d, want %d (all: %v)", orgID, m, got[m], want[m], got)
+		}
+	}
+}
+
+// expectPersistedUsage is expectUsage without the flush: it compares only the
+// counts that are already persisted.
+func expectPersistedUsage(t *testing.T, env *testenv.Env, orgID string, want map[ownsandv1.BillingMeter]int64) {
+	t.Helper()
+	got := persistedUsage(t, env, orgID)
+	for _, m := range []ownsandv1.BillingMeter{meterRelay, meterR2, meterClassA, meterClassB} {
+		if got[m] != want[m] {
+			t.Fatalf("persisted usage of %s: %v = %d, want %d (all: %v)", orgID, m, got[m], want[m], got)
 		}
 	}
 }
@@ -367,7 +389,11 @@ func TestRelayEgressMetering(t *testing.T) {
 // after the final flush adds nothing to the counter rows.
 func TestFinalUsageFlushClosesRecorder(t *testing.T) {
 	t.Parallel()
-	env := testenv.New(t)
+	// Park the periodic writer so that only FlushUsageFinal can persist the
+	// pending counts, and read them back without any further flush.
+	env := testenv.New(t, func(o *app.Options) {
+		o.BillingTiming = &billing.Timing{Flush: time.Hour, Tick: time.Hour, Report: time.Hour, BackoffMin: time.Second, BackoffMax: time.Minute}
+	})
 	ctx := context.Background()
 	org := env.NewOrg("alice")
 	if _, err := org.OwnerClient.Organization.GetOrganization(ctx, connect.NewRequest(&ownsandv1.GetOrganizationRequest{OrganizationId: org.ID})); err != nil {
@@ -380,11 +406,11 @@ func TestFinalUsageFlushClosesRecorder(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[ownsandv1.BillingMeter]int64{meterClassA: 3, meterClassB: 1}
-	expectUsage(t, env, org.ID, want)
+	expectPersistedUsage(t, env, org.ID, want)
 
 	// A count that arrives after the final flush is dropped, not kept.
 	if _, err := org.OwnerClient.Organization.GetOrganization(ctx, connect.NewRequest(&ownsandv1.GetOrganizationRequest{OrganizationId: org.ID})); err != nil {
 		t.Fatal(err)
 	}
-	expectUsage(t, env, org.ID, want)
+	expectPersistedUsage(t, env, org.ID, want)
 }
