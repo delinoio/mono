@@ -221,6 +221,22 @@ func (c *Conn) SetValue(key, value any) {
 	c.values[key] = value
 }
 
+// ClaimValue stores a true marker under key and reports whether this call
+// stored it. It returns false when an earlier call already claimed key, so
+// that exactly one caller performs a once-per-channel action.
+func (c *Conn) ClaimValue(key any) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.values == nil {
+		c.values = map[any]any{}
+	}
+	if _, ok := c.values[key]; ok {
+		return false
+	}
+	c.values[key] = true
+	return true
+}
+
 // LockUpdates takes the per-channel update lock and returns its release
 // function. The channel handler and the control event processor both decide
 // on updates for the same channel. Without one lock, a decision that read an
