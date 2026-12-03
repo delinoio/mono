@@ -198,12 +198,15 @@ type fakeCP struct {
 	// onGetSandbox observes the sandbox snapshot with cp.mu held.
 	onGetSandbox func(*ownsandv1.Sandbox)
 
-	mu          sync.Mutex
-	orgID       string
-	sandboxID   string
-	state       ownsandv1.SandboxState
-	endReason   ownsandv1.SandboxEndReason
-	revoked     bool
+	mu        sync.Mutex
+	orgID     string
+	sandboxID string
+	state     ownsandv1.SandboxState
+	endReason ownsandv1.SandboxEndReason
+	revoked   bool
+	// emptyDelete makes DeleteSandbox answer success without a sandbox, to
+	// check that a handle closes its data path on such a reply.
+	emptyDelete bool
 	echoToken   bool
 	redirectTo  string
 	created     map[string]*ownsandv1.Sandbox
@@ -643,6 +646,12 @@ func (f *fakeSandboxes) ResumeSandbox(_ context.Context, req *connect.Request[ow
 }
 
 func (f *fakeSandboxes) DeleteSandbox(_ context.Context, req *connect.Request[ownsandv1.DeleteSandboxRequest]) (*connect.Response[ownsandv1.DeleteSandboxResponse], error) {
+	f.cp.mu.Lock()
+	empty := f.cp.emptyDelete
+	f.cp.mu.Unlock()
+	if empty {
+		return connect.NewResponse(&ownsandv1.DeleteSandboxResponse{}), nil
+	}
 	sb, err := f.transition(req.Msg.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
 	if err != nil {
 		return nil, err
