@@ -2509,11 +2509,13 @@ export function createMockTransport(
               Code.FailedPrecondition,
             );
           }
+          // Before startup attaches the agent, validate against the catalog
+          // that the hello event will publish.
+          const modeCatalog =
+            record.session.agent ?? mockAgentOptions(record.session.vendor);
           if (
             req.mode.case === "modeId" &&
-            !(record.session.agent?.availableModes ?? []).some(
-              (m) => m.modeId === req.mode.value,
-            )
+            !modeCatalog.availableModes.some((m) => m.modeId === req.mode.value)
           ) {
             throw new ConnectError("unknown mode", Code.InvalidArgument);
           }
@@ -2565,7 +2567,11 @@ export function createMockTransport(
               Code.FailedPrecondition,
             );
           }
-          const current = record.session.agent?.configOptions ?? [];
+          // Before startup attaches the agent, validate against the catalog
+          // that the hello event will publish.
+          const current = (
+            record.session.agent ?? mockAgentOptions(record.session.vendor)
+          ).configOptions;
           const option = current.find(
             (o) => o.configOptionId === req.configOptionId,
           );
