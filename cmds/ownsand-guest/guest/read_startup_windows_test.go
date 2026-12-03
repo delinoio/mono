@@ -20,7 +20,13 @@ func TestReadStartupHeldSnapshotLogsNoPath(t *testing.T) {
 	const stateMarker = "private-state"
 	const snapshotMarker = "snapshots-private-old"
 	const fileMarker = "private-held-file"
-	state := filepath.Join(t.TempDir(), stateMarker)
+	// The server uses the symlink- and 8.3-resolved state directory, so build
+	// the expected paths from the resolved temp directory too.
+	tempDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(tempDir, stateMarker)
 	root := filepath.Join(state, "reads")
 	old := filepath.Join(root, snapshotMarker)
 	heldPath := filepath.Join(old, fileMarker)

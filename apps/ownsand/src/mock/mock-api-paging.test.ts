@@ -10,9 +10,17 @@ import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
 import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
 import { uuidV7 } from "../uuid.ts";
-import { createMockTransport, MOCK_IDS } from "./mock-api.ts";
+import {
+  createMockTransport,
+  createMockTransportFactory,
+  MOCK_IDS,
+  MOCK_USER,
+} from "./mock-api.ts";
 
 const organizationId = MOCK_IDS.acme;
+
+/** A seeded user that belongs to Contoso only, so it is not an Acme member. */
+const NONMEMBER = "user-owner-ray";
 
 /** The page token that the control plane builds: base64url("v1:" + last ID). */
 const tokenOf = (id: string) =>
@@ -258,10 +266,21 @@ describe("mock sandbox list paging", () => {
   });
 
   test("still checks the membership of the organization", async () => {
-    const client = createClient(SandboxService, createMockTransport());
+    const factory = createMockTransportFactory();
+    // Positive control: the member of Acme lists the seeded live sandboxes.
+    const member = createClient(SandboxService, factory(MOCK_USER));
+    expect(
+      (await member.listSandboxes({ organizationId })).sandboxes,
+    ).toHaveLength(3);
+    // The organization exists, but this caller is not one of its members.
+    const nonmember = createClient(SandboxService, factory(NONMEMBER));
+    expect(await codeOf(nonmember.listSandboxes({ organizationId }))).toBe(
+      Code.NotFound,
+    );
+    // An unknown organization is also not found.
     expect(
       await codeOf(
-        client.listSandboxes({
+        member.listSandboxes({
           organizationId: "0193a000-0000-7000-8000-0000000000f0",
         }),
       ),
@@ -354,10 +373,21 @@ describe("mock snapshot list filters and paging", () => {
   });
 
   test("still checks the membership of the organization", async () => {
-    const client = createClient(SnapshotService, createMockTransport());
+    const factory = createMockTransportFactory();
+    // Positive control: the member of Acme lists the seeded snapshot.
+    const member = createClient(SnapshotService, factory(MOCK_USER));
+    expect(
+      (await member.listSnapshots({ organizationId })).snapshots,
+    ).toHaveLength(1);
+    // The organization exists, but this caller is not one of its members.
+    const nonmember = createClient(SnapshotService, factory(NONMEMBER));
+    expect(await codeOf(nonmember.listSnapshots({ organizationId }))).toBe(
+      Code.NotFound,
+    );
+    // An unknown organization is also not found.
     expect(
       await codeOf(
-        client.listSnapshots({
+        member.listSnapshots({
           organizationId: "0193a000-0000-7000-8000-0000000000f0",
         }),
       ),

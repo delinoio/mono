@@ -131,6 +131,14 @@ type DataPlane struct {
 	// with the session ID and the recorded receipt time of each answer it
 	// accepts. It is nil in production.
 	afterSignalingReceipt atomic.Pointer[func(sessionID string, receivedAt time.Time)]
+	// afterOpenSession is a test hook that OpenSession calls with the session
+	// ID as its last step, after every cleanup of an abandoned session. It is
+	// nil in production.
+	afterOpenSession atomic.Pointer[func(sessionID string)]
+	// duringAbandon is a test hook that the abandon cleanup of OpenSession
+	// calls before it sends the revocation, with the cleanup context and the
+	// session. It is nil in production.
+	duringAbandon atomic.Pointer[func(ctx context.Context, s *session)]
 
 	mu          sync.Mutex
 	sessions    map[string]*session
@@ -570,6 +578,9 @@ func (h DataPathHandler) OpenSession(ctx context.Context, req *connect.Request[o
 	h.mu.Lock()
 	h.sessions[sess.id] = sess
 	h.mu.Unlock()
+	if hook := h.afterOpenSession.Load(); hook != nil {
+		defer (*hook)(sess.id)
+	}
 	fail := func(err error) (*connect.Response[ownsandv1.OpenSessionResponse], error) {
 		h.mu.Lock()
 		delete(h.sessions, sess.id)
@@ -595,6 +606,9 @@ func (h DataPathHandler) OpenSession(ctx context.Context, req *connect.Request[o
 			defer cancel()
 			h.S.Logger.WarnContext(rctx, "data_path_session_abandoned", slog.String("session_id", sess.id), slog.String("sandbox_id", sb.ID),
 				slog.String("device_id", sess.deviceID), slog.String("cause", cause))
+			if hook := h.duringAbandon.Load(); hook != nil {
+				(*hook)(rctx, sess)
+			}
 			h.sweepRevocations(rctx, h.S.Now(), false)
 			h.sendRevocation(rctx, sess.deviceID, sess.gen, revocationTargetSession, sess.expireAt, &ownsandv1.SessionRevocation{Target: &ownsandv1.SessionRevocation_SessionId{SessionId: sess.id}})
 		}

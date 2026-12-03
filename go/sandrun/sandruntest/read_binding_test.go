@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -271,6 +272,41 @@ func TestFakeReadBinding(t *testing.T) {
 		var results [2]readResult
 		var requests sync.WaitGroup
 		start := make(chan struct{})
+
+		// Stage both handlers at the initial snapshot miss, before either binds,
+		// so the post-read recheck decides the winner. Deleting the recheck then
+		// binds the ID twice and the fixture fails.
+		var staged sync.WaitGroup
+		staged.Add(len(sessions))
+		release := make(chan struct{})
+		var missCount atomic.Int32
+		s.guest.mu.Lock()
+		s.guest.afterSnapshotMiss = func(missID string) {
+			if missID != id {
+				return
+			}
+			missCount.Add(1)
+			staged.Done()
+			select {
+			case <-release:
+			case <-time.After(timeout):
+			}
+		}
+		s.guest.mu.Unlock()
+		t.Cleanup(func() {
+			s.guest.mu.Lock()
+			s.guest.afterSnapshotMiss = nil
+			s.guest.mu.Unlock()
+		})
+		go func() {
+			bothStaged := make(chan struct{})
+			go func() { staged.Wait(); close(bothStaged) }()
+			select {
+			case <-bothStaged:
+			case <-time.After(timeout):
+			}
+			close(release)
+		}()
 		for i, session := range sessions {
 			requests.Go(func() {
 				<-start
@@ -279,6 +315,9 @@ func TestFakeReadBinding(t *testing.T) {
 		}
 		close(start)
 		requests.Wait()
+		if got := missCount.Load(); got != int32(len(sessions)) {
+			t.Fatalf("%d reads reached the initial snapshot miss, want %d", got, len(sessions))
+		}
 
 		// Until the minimum Go version includes the fix for golang/go#80127,
 		// select the expected string directly to avoid an ARM64 stack slot overlap.
