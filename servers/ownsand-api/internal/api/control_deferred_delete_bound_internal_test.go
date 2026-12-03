@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package api
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"sync"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+
+	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
+)
+
+// deferredDeleteFixture registers two reconciled devices that each hold one
+// deferred sandbox delete event and returns the generation of the cursor.
+func deferredDeleteFixture(t *testing.T, h *cursorHarness) (stalled, healthy *hub.Conn, gen uint64) {
+	t.Helper()
+	h.acquire(0, nil)
+	h.c.S.Timing.DeleteLookupTimeout = 50 * time.Millisecond
+	stalled = h.c.S.Hub.Register(context.Background(), "dev-stalled", "org-1")
+	healthy = h.c.S.Hub.Register(context.Background(), "dev-healthy", "org-1")
+	stalled.SetReconciled()
+	healthy.SetReconciled()
+	h.c.mu.Lock()
+	defer h.c.mu.Unlock()
+	h.c.deferredDeletes = map[*hub.Conn][]events.Event{
+		stalled: {{ID: 1, Kind: events.KindSandboxDeleteRequested, OrganizationID: "org-1", DeviceID: "dev-stalled", SandboxID: "sb-stalled"}},
+		healthy: {{ID: 2, Kind: events.KindSandboxDeleteRequested, OrganizationID: "org-1", DeviceID: "dev-healthy", SandboxID: "sb-healthy"}},
+	}
+	return stalled, healthy, h.c.cursorGen
+}
+
+func TestDrainDeferredDeletesBoundsStalledLookup(t *testing.T) {
+	t.Parallel()
+	h := newCursorHarness(t, 0)
+	stalled, _, gen := deferredDeleteFixture(t, h)
+
+	var mu sync.Mutex
+	recovered := false
+	lookups := map[string]int{}
+	h.c.loadDeleteTarget = func(ctx context.Context, _, sandboxID string) (*sandboxRow, error) {
+		mu.Lock()
+		lookups[sandboxID]++
+		ok := recovered
+		mu.Unlock()
+		if sandboxID == "sb-stalled" && !ok {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return &sandboxRow{}, nil
+	}
+
+	start := time.Now()
+	h.c.drainDeferredDeletes(context.Background(), nil, gen)
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("drain took %s, want it bounded by the lookup timeout", elapsed)
+	}
+	mu.Lock()
+	if lookups["sb-healthy"] != 1 || lookups["sb-stalled"] != 1 {
+		t.Fatalf("lookups = %v, want one per sandbox (the other delete advanced)", lookups)
+	}
+	mu.Unlock()
+	h.c.mu.Lock()
+	pending := h.c.deferredDeletes[stalled]
+	_, healthyPending := h.c.deferredDeletes[h.c.S.Hub.Get("dev-healthy")]
+	h.c.mu.Unlock()
+	if len(pending) != 1 || pending[0].ID != 1 {
+		t.Fatalf("stalled device pending = %v, want event 1 kept on its channel", pending)
+	}
+	if healthyPending {
+		t.Fatal("the healthy device's delete stayed pending")
+	}
+
+	mu.Lock()
+	recovered = true
+	mu.Unlock()
+	h.c.drainDeferredDeletes(context.Background(), nil, gen)
+	h.c.mu.Lock()
+	left := len(h.c.deferredDeletes)
+	h.c.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("deferredDeletes has %d entries after recovery, want 0", left)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if lookups["sb-stalled"] != 2 {
+		t.Fatalf("stalled lookups = %d, want 2 (retried after recovery)", lookups["sb-stalled"])
+	}
+}
+
+func TestDrainDeferredDeletesNotFoundDropsDelete(t *testing.T) {
+	t.Parallel()
+	h := newCursorHarness(t, 0)
+	stalled, _, gen := deferredDeleteFixture(t, h)
+	h.c.loadDeleteTarget = func(context.Context, string, string) (*sandboxRow, error) {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
+	}
+	h.c.drainDeferredDeletes(context.Background(), nil, gen)
+	h.c.mu.Lock()
+	defer h.c.mu.Unlock()
+	if _, ok := h.c.deferredDeletes[stalled]; ok || len(h.c.deferredDeletes) != 0 {
+		t.Fatalf("deferredDeletes = %v, want the obsolete deletes dropped", h.c.deferredDeletes)
+	}
+}
+
+func TestDrainDeferredDeletesLeaseLossStopsSilently(t *testing.T) {
+	t.Parallel()
+	h := newCursorHarness(t, 0)
+	_, _, gen := deferredDeleteFixture(t, h)
+	var logs bytes.Buffer
+	h.c.S.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	ctx, cancel := context.WithCancel(context.Background())
+	lookups := 0
+	h.c.loadDeleteTarget = func(ctx context.Context, _, _ string) (*sandboxRow, error) {
+		lookups++
+		cancel() // lease loss while the lookup runs
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	h.c.drainDeferredDeletes(ctx, nil, gen)
+	if lookups != 1 {
+		t.Fatalf("lookups = %d, want 1 (the batch stops after the lease loss)", lookups)
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("lease loss logged: %s", logs.String())
+	}
+}
