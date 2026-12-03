@@ -44,7 +44,7 @@ import { enumText, type MessageKey } from "../text.ts";
 /** Route `snapshots`: snapshots, their export, and templates. */
 export function SnapshotsPage() {
   const { organizationId } = useOrg();
-  const { signInError, reportActionError } = useActionSignInNotice();
+  const { signInError, startAction } = useActionSignInNotice();
   const i18n = useI18n();
   const { t, lang } = i18n;
   const queryClient = useQueryClient();
@@ -207,14 +207,16 @@ export function SnapshotsPage() {
                           })}
                           pendingAnnouncement={t("common.loading")}
                           onClick={async () => {
+                            const action = startAction();
                             try {
                               await exportSnapshot.mutateAsync({
                                 organizationId,
                                 snapshotId: s.snapshotId,
                               });
+                              action.reportSuccess();
                               toast.success(t("snapshots.exportStarted"));
                             } catch (error) {
-                              reportActionError(error);
+                              action.reportActionError(error);
                             }
                           }}
                         >
