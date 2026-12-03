@@ -138,6 +138,11 @@ type Hub struct {
 	// watchers stopped.
 	stopped map[string]int
 	syncNow chan struct{}
+
+	// releaseRoundDone is the done channel of the latest release round of
+	// ended claims; it is guarded by releaseRoundMu. See startReleaseRound.
+	releaseRoundMu   sync.Mutex
+	releaseRoundDone chan struct{}
 }
 
 // Register registers the AGENT_SESSION adapter with the engine, the
