@@ -227,3 +227,24 @@ func TestGuestCommandsAndPathsResolve(t *testing.T) {
 		})
 	}
 }
+
+// TestWindowsProbeScriptReadsHiddenEntries checks the form of the Windows
+// probe script on every host. Get-Item reports a file with the Hidden or
+// System attribute as not found unless it has -Force, so the size reads
+// must use it. The Windows tests run the script against a hidden file.
+func TestWindowsProbeScriptReadsHiddenEntries(t *testing.T) {
+	script := windowsScripts[opProbe]
+	var reads int
+	for _, line := range strings.Split(script, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") || !strings.Contains(line, "Get-Item") {
+			continue
+		}
+		reads++
+		if !strings.Contains(line, "Get-Item -LiteralPath") || !strings.Contains(line, " -Force)") {
+			t.Errorf("probe Get-Item call without -Force: %q", strings.TrimSpace(line))
+		}
+	}
+	if reads != 2 {
+		t.Errorf("probe script has %d Get-Item calls, want the archive size and the file size", reads)
+	}
+}

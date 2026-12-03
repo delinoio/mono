@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -665,5 +666,138 @@ func TestWindowsGuestInspect(t *testing.T) {
 	}
 	if got := strings.Split(strings.TrimSuffix(string(body), "\n"), "\n"); !slices.Equal(got, want) {
 		t.Fatalf("inspect results:\n got %q\nwant %q", got, want)
+	}
+}
+
+// setWindowsHidden marks path with the Hidden file attribute.
+func setWindowsHidden(t *testing.T, path string) {
+	t.Helper()
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attrs, err := windows.GetFileAttributes(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetFileAttributes(name, attrs|windows.FILE_ATTRIBUTE_HIDDEN); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestWindowsGuestProbeHiddenFile runs the production probe command against
+// files and directories with and without the Hidden attribute. The hidden
+// entries must report the same result as the visible ones.
+func TestWindowsGuestProbeHiddenFile(t *testing.T) {
+	root := t.TempDir()
+	write := func(name string) string {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.WriteFile(path, []byte("hello"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	mkdir := func(name string) string {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.Mkdir(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "inner.txt"), []byte("inner"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	visibleFile := write("visible.txt")
+	hiddenFile := write("hidden.txt")
+	setWindowsHidden(t, hiddenFile)
+	visibleDir := mkdir("visible-dir")
+	hiddenDir := mkdir("hidden-dir")
+	setWindowsHidden(t, hiddenDir)
+
+	probe := func(t *testing.T, path string) (string, int) {
+		t.Helper()
+		args, err := guestCommand(sandrunv1.GuestOs_GUEST_OS_WINDOWS, opProbe)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
+		cmd.Env = append(os.Environ(), guestEnvPath+"="+path,
+			guestEnvDLArchive+"="+filepath.Join(t.TempDir(), "probe.tar"))
+		var stdout bytes.Buffer
+		cmd.Stdout = &stdout
+		err = cmd.Run()
+		var exit *exec.ExitError
+		switch {
+		case err == nil:
+			return strings.TrimSpace(stdout.String()), 0
+		case errors.As(err, &exit):
+			return strings.TrimSpace(stdout.String()), exit.ExitCode()
+		default:
+			t.Fatal(err)
+			return "", 0
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		path string
+		want string
+		code int
+	}{
+		{name: "visible file", path: visibleFile, want: "file 5"},
+		{name: "hidden file", path: hiddenFile, want: "file 5"},
+		{name: "missing file", path: filepath.Join(root, "missing.txt"), code: exitNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, code := probe(t, tc.path)
+			if code != tc.code || out != tc.want {
+				t.Fatalf("probe = %q exit %d, want %q exit %d", out, code, tc.want, tc.code)
+			}
+		})
+	}
+	// The archive size depends on the tar.exe version, so a directory only
+	// has to report the `dir` kind with a numeric size.
+	for _, tc := range []struct{ name, path string }{
+		{name: "visible directory", path: visibleDir},
+		{name: "hidden directory", path: hiddenDir},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, code := probe(t, tc.path)
+			kind, size, _ := strings.Cut(out, " ")
+			if n, err := strconv.ParseInt(size, 10, 64); code != 0 || kind != "dir" || err != nil || n <= 0 {
+				t.Fatalf("probe = %q exit %d, want a dir kind with a positive size", out, code)
+			}
+		})
+	}
+}
+
+// TestWindowsGuestDownloadHiddenFile downloads a hidden regular file and a
+// visible one through the production probe and checks both arrive with the
+// same bytes.
+func TestWindowsGuestDownloadHiddenFile(t *testing.T) {
+	c, srv, org := newTestClient(t, "")
+	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_WINDOWS)
+	ws := ds.GetWorkspacePath()
+	for _, name := range []string{"visible.txt", "hidden.txt"} {
+		if err := os.WriteFile(filepath.Join(ws, name), []byte("payload "+name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setWindowsHidden(t, filepath.Join(ws, "hidden.txt"))
+	for _, name := range []string{"visible.txt", "hidden.txt"} {
+		t.Run(name, func(t *testing.T) {
+			dest := filepath.Join(t.TempDir(), "download.txt")
+			res, err := c.Download(t.Context(), DownloadParams{
+				OrganizationID: org, DevSessionID: ds.GetDevSessionId(), GuestPath: name, LocalPath: dest,
+			})
+			if err != nil || res == nil || res.Directory || res.Files != 1 {
+				t.Fatalf("download = %+v, %v", res, err)
+			}
+			if got, err := os.ReadFile(dest); err != nil || string(got) != "payload "+name {
+				t.Fatalf("downloaded bytes = %q, %v", got, err)
+			}
+		})
 	}
 }
