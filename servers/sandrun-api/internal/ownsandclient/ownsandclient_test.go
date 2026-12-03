@@ -179,6 +179,68 @@ func TestInstrumentedListDevicesCountsPageResults(t *testing.T) {
 	}
 }
 
+func TestInstrumentedTemplateGuestOSCountsAlternateClientLookup(t *testing.T) {
+	const templateID = "target-template"
+	tests := []struct {
+		name          string
+		revoke        bool
+		wantGuest     ownsandv1.GuestOs
+		wantError     connect.Code
+		invalidations int
+		counts        map[string]int64
+	}{
+		{name: "success", wantGuest: ownsandv1.GuestOs_GUEST_OS_LINUX, counts: map[string]int64{"ListTemplates/ok": 1}},
+		{name: "template missing", wantError: connect.CodeNotFound, counts: map[string]int64{"ListTemplates/not_found": 1}},
+		{
+			name: "key rejected", revoke: true, wantError: connect.CodeUnauthenticated, invalidations: 1,
+			counts: map[string]int64{"ListTemplates/unauthenticated": 1},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			reader := sdkmetric.NewManualReader()
+			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+			t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+			m, err := metrics.New(provider)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fake := ownsandfake.New()
+			key := "osk_" + strings.Repeat("a", 43)
+			fake.AddOrg("org-1", key)
+			if test.wantError != connect.CodeNotFound {
+				fake.SetTemplate("org-1", templateID, ownsandv1.GuestOs_GUEST_OS_LINUX)
+			}
+			inner, _ := fake.New("org-1", key)
+			if test.revoke {
+				fake.RevokeKey("org-1")
+			}
+			var logs bytes.Buffer
+			invalidations := 0
+			client := &ownsandclient.Instrumented{
+				Inner: inner, Metrics: m, Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
+				OrganizationID: "sandrun-org", OnUnauthenticated: func() { invalidations++ },
+			}
+			guest, err := client.TemplateGuestOS(t.Context(), templateID)
+			if guest != test.wantGuest || (err == nil) != (test.wantError == 0) ||
+				(err != nil && connect.CodeOf(err) != test.wantError) {
+				t.Fatalf("lookup = (%s, %v), want guest %s and error code %d", guest, err, test.wantGuest, test.wantError)
+			}
+			if got := ownsandCallCounts(t, reader); !maps.Equal(got, test.counts) {
+				t.Fatalf("metrics = %v, want %v", got, test.counts)
+			}
+			if invalidations != test.invalidations {
+				t.Fatalf("invalidations = %d, want %d", invalidations, test.invalidations)
+			}
+			log := logs.String()
+			if strings.Count(log, "\n") != 1 || !strings.Contains(log, `"rpc":"ListTemplates","code":"`+ownsandclient.Code(err)+`"`) ||
+				strings.Contains(log, key) {
+				t.Fatalf("lookup log: %s", log)
+			}
+		})
+	}
+}
+
 func ownsandCallCounts(t *testing.T, reader *sdkmetric.ManualReader) map[string]int64 {
 	t.Helper()
 	var rm metricdata.ResourceMetrics

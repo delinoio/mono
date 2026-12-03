@@ -5,7 +5,9 @@ package db
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -23,8 +25,40 @@ func CommitRejected(err error) bool {
 		!strings.HasPrefix(pgErr.Code, "08") && pgErr.Code != "40003"
 }
 
+// commitSettleTimeout bounds how long a commit with an unknown outcome waits
+// for PostgreSQL to report the final status of its transaction.
+const commitSettleTimeout = 5 * time.Second
+
+// commitSettlePoll is the interval between status checks while the server
+// still reports the transaction as in progress.
+const commitSettlePoll = 50 * time.Millisecond
+
+// xidStatus is the transaction status that pg_xact_status/txid_status returns.
+type xidStatus string
+
+const (
+	xidCommitted xidStatus = "committed"
+	xidAborted   xidStatus = "aborted"
+)
+
+// xidStatusFunc reports the status of a transaction ID over a connection that
+// is independent of the transaction. It returns "" when the server no longer
+// knows the transaction.
+type xidStatusFunc func(ctx context.Context, xid int64) (xidStatus, error)
+
 // AfterCommit queues fn to run after the outer transaction commits. Callbacks
-// run in registration order and are discarded on rollback or a commit error.
+// run in registration order, exactly once, and are discarded on rollback or a
+// rejected commit.
+//
+// When COMMIT fails with an uncertain outcome (for example, the connection
+// broke before the reply arrived), InTx asks PostgreSQL for the status of the
+// transaction on a fresh connection. It runs the callbacks if the transaction
+// committed and discards them if it aborted. When the status stays unknown, it
+// discards them and logs "commit_outcome_unknown". The caller still receives
+// the commit error in every uncertain case. Transactions that InTxWithContexts
+// starts have no settlement connection, so an uncertain outcome there is
+// always unknown.
+//
 // tx must come from InTx, InTxWithContexts, or one of their savepoints.
 func AfterCommit(tx pgx.Tx, fn func()) {
 	t := tx.(*commitTx)
@@ -35,6 +69,9 @@ type commitTx struct {
 	pgx.Tx
 	parent      *commitTx
 	afterCommit []func()
+	// status settles an uncertain COMMIT of the outer transaction; it is nil
+	// when no independent connection is available.
+	status xidStatusFunc
 }
 
 func (t *commitTx) Begin(ctx context.Context) (pgx.Tx, error) {
@@ -48,7 +85,27 @@ func (t *commitTx) Begin(ctx context.Context) (pgx.Tx, error) {
 func (t *commitTx) Commit(ctx context.Context) error {
 	callbacks := t.afterCommit
 	t.afterCommit = nil
+	// Only the outer transaction's COMMIT can leave an unknown outcome that
+	// matters: a savepoint release shares the fate of the outer transaction.
+	var xid int64
+	if t.parent == nil && t.status != nil && len(callbacks) > 0 {
+		// Taking the ID inside the transaction lets a fresh connection ask for
+		// its final status when the COMMIT reply is lost.
+		if err := t.Tx.QueryRow(ctx, "SELECT txid_current()").Scan(&xid); err != nil {
+			xid = 0
+		}
+	}
 	if err := t.Tx.Commit(ctx); err != nil {
+		if len(callbacks) > 0 && t.parent == nil && !CommitRejected(err) {
+			if xid == 0 {
+				slog.LogAttrs(context.WithoutCancel(ctx), slog.LevelWarn, "commit_outcome_unknown",
+					slog.String("reason", "no settlement connection or transaction ID"), slog.String("error", err.Error()))
+			} else if t.settle(ctx, xid) == xidCommitted {
+				for _, fn := range callbacks {
+					fn()
+				}
+			}
+		}
 		return err
 	}
 	if t.parent != nil {
@@ -61,7 +118,62 @@ func (t *commitTx) Commit(ctx context.Context) error {
 	return nil
 }
 
+// settle returns the final status of transaction xid after an uncertain
+// COMMIT, or "" when it stays unknown within commitSettleTimeout. The wait
+// ignores cancellation of ctx because a canceled context is a common cause of
+// the uncertainty.
+func (t *commitTx) settle(ctx context.Context, xid int64) xidStatus {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitSettleTimeout)
+	defer cancel()
+	var lastErr error
+	for {
+		status, err := t.status(ctx, xid)
+		switch {
+		case err == nil && (status == xidCommitted || status == xidAborted):
+			slog.LogAttrs(ctx, slog.LevelInfo, "commit_outcome_settled", slog.Int64("xid", xid), slog.String("status", string(status)))
+			return status
+		case err != nil:
+			lastErr = err
+		default:
+			// "in progress" (the backend may still be finishing the COMMIT) or
+			// an XID that the server no longer tracks.
+			lastErr = nil
+			if status == "" {
+				slog.LogAttrs(ctx, slog.LevelWarn, "commit_outcome_unknown", slog.Int64("xid", xid), slog.String("reason", "transaction status unavailable"))
+				return ""
+			}
+		}
+		select {
+		case <-ctx.Done():
+			attrs := []slog.Attr{slog.Int64("xid", xid), slog.String("reason", "timed out waiting for the transaction status")}
+			if lastErr != nil {
+				attrs = append(attrs, slog.String("error", lastErr.Error()))
+			}
+			slog.LogAttrs(context.WithoutCancel(ctx), slog.LevelWarn, "commit_outcome_unknown", attrs...)
+			return ""
+		case <-time.After(commitSettlePoll):
+		}
+	}
+}
+
 func (t *commitTx) Rollback(ctx context.Context) error {
 	t.afterCommit = nil
 	return t.Tx.Rollback(ctx)
+}
+
+// poolXIDStatus returns an xidStatusFunc that asks pool, which is
+// independent of the failed transaction's connection.
+func poolXIDStatus(pool interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}) xidStatusFunc {
+	return func(ctx context.Context, xid int64) (xidStatus, error) {
+		var status *string
+		if err := pool.QueryRow(ctx, "SELECT txid_status($1)", xid).Scan(&status); err != nil {
+			return "", err
+		}
+		if status == nil {
+			return "", nil
+		}
+		return xidStatus(*status), nil
+	}
 }

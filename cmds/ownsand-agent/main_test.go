@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -332,6 +333,41 @@ func TestCLIOutputWrite(t *testing.T) {
 						t.Errorf("stderr = %q; want %q", got, want)
 					}
 				})
+			}
+		})
+	}
+}
+
+func TestCLIVersionIgnoresInvalidConfig(t *testing.T) {
+	clearAgentEnv(t)
+	t.Setenv("OWNSAND_AGENT_LOG_LEVEL", "info+1")
+	for _, tc := range []struct {
+		name       string
+		args       []string
+		wantCode   int
+		wantStdout string
+		wantStderr string
+	}{
+		{"version", []string{"version"}, exitOK, version.Version + "\n", ""},
+		{"version bogus flag", []string{"version", "--bogus"}, exitUsage, "", "flag provided but not defined"},
+		{"status", []string{"status"}, exitUsage, "", "ownsand-agent: "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if code := run(tc.args, nil, &stdout, &stderr); code != tc.wantCode {
+				t.Fatalf("exit code = %d, stderr = %q; want %d", code, stderr.String(), tc.wantCode)
+			}
+			if stdout.String() != tc.wantStdout {
+				t.Errorf("stdout = %q; want %q", stdout.String(), tc.wantStdout)
+			}
+			if tc.wantStderr == "" && stderr.Len() != 0 {
+				t.Errorf("stderr = %q; want empty", stderr.String())
+			}
+			if !strings.Contains(stderr.String(), tc.wantStderr) {
+				t.Errorf("stderr = %q; want it to contain %q", stderr.String(), tc.wantStderr)
+			}
+			if tc.name == "status" && !strings.Contains(stderr.String(), "OWNSAND_AGENT_LOG_LEVEL") {
+				t.Errorf("stderr = %q; want the configuration error", stderr.String())
 			}
 		})
 	}
@@ -1178,6 +1214,44 @@ func TestStatusUnreadableSnapshotDirectory(t *testing.T) {
 	}
 	if !strings.Contains(errb.String(), "ownsand-agent: read snapshots:") {
 		t.Fatalf("stderr = %q, want a read snapshots diagnostic", errb.String())
+	}
+}
+
+// TestReadOnlyCommandOperands covers the flags-only commands: a stray operand
+// before flags, after flags or after `--` is a usage error before the handler
+// runs, and a final `--` stays valid.
+func TestReadOnlyCommandOperands(t *testing.T) {
+	clearAgentEnv(t)
+	for _, cmd := range [][]string{{"status"}, {"service", "print"}, {"version"}} {
+		name := strings.Join(cmd, " ")
+		for _, tc := range []struct {
+			name  string
+			args  []string
+			first string
+		}{
+			{"leading operand", []string{"stray", "--no-color"}, "stray"},
+			{"trailing operand", []string{"--no-color", "extra", "another"}, "extra"},
+			{"operand after terminator", []string{"--", "extra"}, "extra"},
+		} {
+			t.Run(name+"/"+tc.name, func(t *testing.T) {
+				t.Setenv(config.EnvStateDir, filepath.Join(t.TempDir(), "state"))
+				var stdout, stderr bytes.Buffer
+				args := append(append([]string{}, cmd...), tc.args...)
+				want := fmt.Sprintf("ownsand-agent: %s: unexpected argument %q\n", name, tc.first)
+				if code := run(args, nil, &stdout, &stderr); code != exitUsage || stdout.Len() != 0 || stderr.String() != want {
+					t.Errorf("run(%v) = %d, stdout = %q, stderr = %q; want exit %d, empty stdout, stderr = %q", args, code, stdout.String(), stderr.String(), exitUsage, want)
+				}
+			})
+		}
+		t.Run(name+"/final terminator", func(t *testing.T) {
+			t.Setenv(config.EnvStateDir, filepath.Join(t.TempDir(), "state"))
+			var stdout, stderr bytes.Buffer
+			args := append(append([]string{}, cmd...), "--no-color", "--")
+			code := run(args, nil, &stdout, &stderr)
+			if code == exitUsage || strings.Contains(stderr.String(), "unexpected argument") {
+				t.Errorf("run(%v) = %d, stderr = %q; want the command to run", args, code, stderr.String())
+			}
+		})
 	}
 }
 

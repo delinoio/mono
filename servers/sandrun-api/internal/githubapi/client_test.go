@@ -730,6 +730,63 @@ func TestDeleteRunnerSecondaryRateLimitBody(t *testing.T) {
 	}
 }
 
+func TestDeleteRunnerUnreadableForbiddenBody(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// stall holds the body open until the HTTP deadline instead of cutting it short.
+		stall bool
+	}{
+		{name: "stalled body", stall: true},
+		{name: "truncated body"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := githubfake.New(nil)
+			t.Cleanup(fake.Server.Close)
+			fake.AddInstallation(1, "acme", "Organization")
+			release := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodDelete {
+					fake.Server.Config.Handler.ServeHTTP(w, r)
+					return
+				}
+				w.Header().Set("X-RateLimit-Remaining", "10")
+				w.Header().Set("Content-Length", "1024")
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = fmt.Fprint(w, `{"message":"`)
+				if tc.stall {
+					w.(http.Flusher).Flush()
+					select {
+					case <-r.Context().Done():
+					case <-release:
+					}
+				}
+			}))
+			t.Cleanup(server.Close)
+			t.Cleanup(func() { close(release) })
+			cfg := fake.Config()
+			cfg.APIOrigin = server.URL
+			// The HTTP deadline is shorter than the test context, which stays active.
+			httpClient := &http.Client{Timeout: 300 * time.Millisecond}
+			c := githubapi.New(cfg, httpClient, slog.New(slog.DiscardHandler), nil)
+			ctx := t.Context()
+			err := c.DeleteRunner(ctx, 1, "acme", 42)
+			if ctx.Err() != nil {
+				t.Fatal("the parent context ended; the test needs an active parent")
+			}
+			if got := githubapi.RunnerDeletionStatus(err); got != http.StatusForbidden {
+				t.Fatalf("runner deletion status = %d (%v), want 403", got, err)
+			}
+			if githubapi.IsRateLimited(err) {
+				t.Error("an unreadable body must not be reported as a rate limit")
+			}
+			if !githubapi.IsUnclassifiedForbidden(err) {
+				t.Error("an unreadable 403 body was not marked as unclassified")
+			}
+		})
+	}
+}
+
 func TestFakeDeleteRunnerOrganization(t *testing.T) {
 	c, f, _ := newClient(t)
 	const ownerID, otherID = 1, 2
@@ -1129,4 +1186,61 @@ func TestListDeliveriesPagination(t *testing.T) {
 	if calls := foreignCalls.Load(); calls != 0 {
 		t.Errorf("foreign origin received %d requests", calls)
 	}
+}
+
+// blockingBodyTransport answers 200 at once and then serves a partial JSON
+// body that blocks until the request context ends, like a stalled response.
+type blockingBodyTransport struct{}
+
+func (blockingBodyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{},
+		Body:       &blockingBody{ctx: req.Context(), data: []byte(`{"id":1,"account":{"login":"ac`)},
+		Request:    req,
+	}, nil
+}
+
+type blockingBody struct {
+	ctx  context.Context
+	data []byte
+}
+
+func (b *blockingBody) Read(p []byte) (int, error) {
+	if len(b.data) > 0 {
+		n := copy(p, b.data)
+		b.data = b.data[n:]
+		return n, nil
+	}
+	<-b.ctx.Done()
+	return 0, b.ctx.Err()
+}
+
+func (*blockingBody) Close() error { return nil }
+
+func TestResponseBodyReadReturnsContextError(t *testing.T) {
+	_, f, _ := newClient(t)
+	c := githubapi.New(f.Config(), &http.Client{Transport: blockingBodyTransport{}}, slog.New(slog.DiscardHandler), nil)
+	t.Run("canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(20*time.Millisecond, cancel)
+		state, err := c.InstallationState(ctx, 1)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("error = %v, want context.Canceled", err)
+		}
+		if state != (githubapi.InstallationState{}) {
+			t.Fatalf("partial page returned: %+v", state)
+		}
+	})
+	t.Run("deadline", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer cancel()
+		state, err := c.InstallationState(ctx, 1)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("error = %v, want context.DeadlineExceeded", err)
+		}
+		if state != (githubapi.InstallationState{}) {
+			t.Fatalf("partial page returned: %+v", state)
+		}
+	})
 }

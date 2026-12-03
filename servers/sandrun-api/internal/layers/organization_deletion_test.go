@@ -21,8 +21,6 @@ import (
 
 func TestOrganizationDeletionRecoversInterruptedLinkClaim(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-	defer cancel()
 	// The core-only instance holds the lease to keep background work from
 	// driving the fixture runners during the two deletion RPCs.
 	seed := testenv.New(t)
@@ -43,18 +41,18 @@ func TestOrganizationDeletionRecoversInterruptedLinkClaim(t *testing.T) {
 	profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
 	queued := w.createSession(t, first.User(org.Member), profileID)
 	seed.NewAPIKey(org.ID, org.Member)
-	client, _, err := firstLayers.Links.Client(ctx, org.ID)
+	client, _, err := firstLayers.Links.Client(t.Context(), org.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	pool := seed.DB.Pool
 	for range 2 {
 		runnerID := api.NewID()
-		sb, err := client.CreateSandbox(ctx, &ownsandv1.CreateSandboxRequest{IdempotencyKey: runnerID})
+		sb, err := client.CreateSandbox(t.Context(), &ownsandv1.CreateSandboxRequest{IdempotencyKey: runnerID})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := pool.Exec(ctx, `INSERT INTO runners (runner_id, organization_id, runner_profile_id, kind, guest_os, state,
+		if _, err := pool.Exec(t.Context(), `INSERT INTO runners (runner_id, organization_id, runner_profile_id, kind, guest_os, state,
 			idempotency_key, create_request, ownsand_sandbox_id, create_time, update_time)
 			VALUES ($1, $2, $3, $4, $5, $6, $1, '', $7, now(), now())`,
 			runnerID, org.ID, profileID, int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION), int16(sandrunv1.GuestOs_GUEST_OS_LINUX),
@@ -62,6 +60,12 @@ func TestOrganizationDeletionRecoversInterruptedLinkClaim(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+
+	// Start the scenario budget only now: waiting for the shared database slot
+	// and building the fixture must not consume the time bound of the
+	// deletion and retry assertions below.
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
 
 	var calls atomic.Int32
 	entered := make(chan int32, 4)

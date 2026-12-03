@@ -2006,6 +2006,64 @@ type cutConn struct {
 	net.Conn
 }
 
+// gatedCommand is the shell prologue of a command that cutFirstAfterStart
+// controls: it records its start in "$1", then blocks until the fixture creates
+// the gate file "$2" after it cut the connection. The loop gives up after about
+// ten seconds so that a failed fixture cannot hang the test.
+const gatedCommand = `echo run >> "$1"; i=0; while [ ! -e "$2" ] && [ "$i" -lt 500 ]; do sleep 0.02; i=$((i+1)); done; `
+
+// cutFirstAfterStart closes the first guest connection after the command wrote
+// its start marker to count and before the command may finish: the command
+// waits for the gate file, which this goroutine creates only after the cut, so
+// a late poll cannot let the command complete before the cut. The returned
+// function waits for the goroutine and reports a failed cut through t; the
+// gate is created on every path so that the command never waits for its own
+// timeout. It returns the gate path to pass to the command.
+func cutFirstAfterStart(t *testing.T, count string, first func() *cutConn) (gate string, wait func()) {
+	t.Helper()
+	gate = filepath.Join(t.TempDir(), "gate")
+	problems := make(chan string, 3)
+	started := func() bool {
+		data, err := os.ReadFile(count)
+		return err == nil && strings.Count(string(data), "\n") >= 1
+	}
+	go func() {
+		defer close(problems)
+		defer func() {
+			if err := os.WriteFile(gate, nil, 0o600); err != nil {
+				problems <- fmt.Sprintf("create the gate file: %v", err)
+			}
+		}()
+		deadline := time.Now().Add(10 * time.Second)
+		for !started() && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if !started() {
+			problems <- "the command did not start before the deadline"
+			return
+		}
+		cutPollHook()
+		conn := first()
+		if conn == nil {
+			problems <- "no first connection to cut"
+			return
+		}
+		if err := conn.Close(); err != nil {
+			problems <- fmt.Sprintf("cut the first connection: %v", err)
+		}
+	}()
+	return gate, func() {
+		t.Helper()
+		for msg := range problems {
+			t.Error(msg)
+		}
+	}
+}
+
+// cutPollHook runs between the start marker and the cut. It is a no-op and
+// exists so that a scratch run can delay the cut to prove the gate.
+func cutPollHook() {}
+
 // readCount returns the number of lines that commands appended to path.
 func readCount(t *testing.T, path string) int {
 	t.Helper()
@@ -2095,20 +2153,14 @@ func TestExecAttachesAfterTheStartWasDelivered(t *testing.T) {
 		}}
 	}})
 	count := filepath.Join(t.TempDir(), "run count")
-	req := e.execReq("/bin/sh", "-c", `echo run >> "$1"; echo before; sleep 2; echo after`, "sh", count)
-	go func() {
-		// Cut the connection of the start request after the command started.
-		deadline := time.Now().Add(10 * time.Second)
-		for readCount(t, count) < 1 && time.Now().Before(deadline) {
-			time.Sleep(10 * time.Millisecond)
-		}
+	gate, waitCut := cutFirstAfterStart(t, count, func() *cutConn {
 		mu.Lock()
 		defer mu.Unlock()
-		if first != nil {
-			first.Close()
-		}
-	}()
+		return first
+	})
+	req := e.execReq("/bin/sh", "-c", gatedCommand+`echo before; sleep 2; echo after`, "sh", count, gate)
 	out, frames, _ := e.handle(req, nil)
+	waitCut()
 	if !out.Finished {
 		t.Fatalf("outcome %+v", out)
 	}
@@ -2166,19 +2218,14 @@ func TestExecDoesNotRestartWhenTheHelperHasNoRecord(t *testing.T) {
 		}}
 	}})
 	count := filepath.Join(t.TempDir(), "run count")
-	req := e.execReq("/bin/sh", "-c", `echo run >> "$1"; sleep 5`, "sh", count)
-	go func() {
-		deadline := time.Now().Add(10 * time.Second)
-		for readCount(t, count) < 1 && time.Now().Before(deadline) {
-			time.Sleep(10 * time.Millisecond)
-		}
+	gate, waitCut := cutFirstAfterStart(t, count, func() *cutConn {
 		mu.Lock()
 		defer mu.Unlock()
-		if first != nil {
-			first.Close()
-		}
-	}()
+		return first
+	})
+	req := e.execReq("/bin/sh", "-c", gatedCommand+`sleep 5`, "sh", count, gate)
 	out, frames, _ := e.handle(req, nil)
+	waitCut()
 	if !out.Finished {
 		t.Fatalf("outcome %+v", out)
 	}

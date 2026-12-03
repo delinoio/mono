@@ -125,6 +125,26 @@ func Enroll(ctx context.Context, st *store.Store, cp *cpclient.Client, token, na
 		logger.Error("enrollment failed", "code", connect.CodeOf(err).String())
 		return nil, fmt.Errorf("agent: enroll: %w", err)
 	}
+	// A reply that arrives after the caller's cancellation or the enrollment
+	// deadline is late: the caller already gave up or the call already timed
+	// out, so complete nothing. The pending key stays and a retry enrolls
+	// with it, as for a transport error. The client can return a nominal
+	// reply even after its context ended, because the response may already
+	// be in flight when the context ends.
+	if ctx.Err() != nil {
+		logger.Error("enrollment reply arrived after the caller's context ended", "error", ctx.Err())
+		return nil, fmt.Errorf("agent: enroll: %w", ctx.Err())
+	}
+	if rctx.Err() != nil {
+		if callerDeadlineFirst(ctx, rctx) {
+			// The caller's own deadline ended the call; its timer can fire
+			// just before ctx reports it. Report it as the caller's error.
+			logger.Error("enrollment reply arrived after the caller's deadline")
+			return nil, fmt.Errorf("agent: enroll: %w", context.DeadlineExceeded)
+		}
+		logger.Error("enrollment reply arrived after the enrollment deadline", "timeout", cp.EnrollTimeout().String())
+		return nil, fmt.Errorf("agent: enroll: no answer within %s: %w: %w", cp.EnrollTimeout(), ErrEnrollTimeout, context.DeadlineExceeded)
+	}
 	deviceID := resp.Msg.GetDeviceId()
 	if deviceID == "" {
 		logger.Error("enrollment response missing device ID")

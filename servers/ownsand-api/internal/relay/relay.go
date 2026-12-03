@@ -703,6 +703,9 @@ type Stream struct {
 	closed        bool
 	agentEnded    bool
 	cancelWrite   context.CancelFunc
+	// closedCh is closed when the stream closes (markClosedLocked), so a wait
+	// that does not use cancelWrite can observe the close.
+	closedCh chan struct{}
 	// Started is when the stream_id was allocated.
 	Started time.Time
 }
@@ -751,7 +754,7 @@ func (c *Conn) Open(ctx context.Context, grantID, sandboxID string) (*Stream, er
 		return nil, ErrTooManyStreams
 	}
 	c.next++
-	s := &Stream{ID: c.next, GrantID: grantID, SandboxID: sandboxID, conn: c, recv: recv, send: send, notify: make(chan struct{}), Started: time.Now()}
+	s := &Stream{ID: c.next, GrantID: grantID, SandboxID: sandboxID, conn: c, recv: recv, send: send, notify: make(chan struct{}), closedCh: make(chan struct{}), Started: time.Now()}
 	c.streams[s.ID] = s
 	c.perGrant[grantID]++
 	c.mu.Unlock()
@@ -1077,6 +1080,9 @@ func (s *Stream) closeWith(final *ownsandv1.DataFrame) {
 }
 
 func (s *Stream) markClosedLocked() {
+	if !s.closed {
+		close(s.closedCh)
+	}
 	s.closed = true
 	s.queue = nil
 	s.queuedFrames, s.controlFrames, s.controlBytes = 0, 0, 0

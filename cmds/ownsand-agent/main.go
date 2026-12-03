@@ -154,6 +154,11 @@ func runWithConfigErrorHandler(args []string, stdin io.Reader, stdout, stderr io
 		cmd, rest = "run", rest[1:]
 	}
 	cfg, cfgErr := config.FromEnv(os.LookupEnv)
+	if cmd == "version" {
+		// version only prints the embedded build version and reads no
+		// configuration, so an invalid runtime environment must not block it.
+		cfgErr = nil
+	}
 	if cfgErr != nil && cmd != "run" {
 		fmt.Fprintln(stderr, "ownsand-agent:", cfgErr)
 		return exitUsage
@@ -209,7 +214,9 @@ func runWithConfigErrorHandler(args []string, stdin io.Reader, stdout, stderr io
 		}
 		return exitUsage
 	}
-	if (cmd == "reset" || cmd == "image build") && fs.NArg() > 0 {
+	// These commands take flags only. Go's flag package stops at the first
+	// operand, so a stray operand would silently hide the flags after it.
+	if flagsOnlyCommand(cmd) && fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "ownsand-agent: %s: unexpected argument %q\n", cmd, fs.Arg(0))
 		return exitUsage
 	}
@@ -643,4 +650,13 @@ func servicePrint(stateDir string, stdout, stderr io.Writer) int {
 		return exitError
 	}
 	return exitOK
+}
+
+// flagsOnlyCommand reports whether the command accepts flags and no operands.
+func flagsOnlyCommand(cmd string) bool {
+	switch cmd {
+	case "reset", "image build", "status", "service print", "version":
+		return true
+	}
+	return false
 }

@@ -16,15 +16,26 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 )
 
-var errCursorStartUnconfirmed = errors.New("OwnSand has no guest start time for the Cursor exec yet")
+// ErrStartUnconfirmed reports that OwnSand acknowledged a reserved program
+// exec without a guest start time, as a paused attach does for an admitted
+// exec before the guest starts it. The exec may still start, so the engine
+// keeps the reservation pending and the pending follower attaches to the same
+// exec ID instead of launching a second program.
+var ErrStartUnconfirmed = errors.New("OwnSand has no guest start time for the reserved exec yet")
 
 // reservesProgramStart reports whether a source starts its runner program
-// under a durable exec ID reservation. Cursor and Devin both launch a worker
-// whose exec may outlive the driver that sent it, so a successor must attach
-// to the original exec instead of launching a second worker. Other sources
-// keep the single in-memory start.
+// under a durable exec ID reservation. Cursor, Devin and GitHub launch a
+// program whose exec may outlive the driver that sent it, so a successor must
+// attach to the original exec instead of launching a second program. Other
+// sources keep the single in-memory start.
 func reservesProgramStart(source Source) bool {
-	return source == SourceCursor || source == SourceDevin
+	return source == SourceCursor || source == SourceDevin || source == SourceGitHub
+}
+
+// reservesRunnerStart applies reservesProgramStart to a runner's request.
+// A GitHub runner reserves its exec through Guest.ReserveProgramExec instead.
+func reservesRunnerStart(req *Request) bool {
+	return req != nil && reservesProgramStart(req.Source)
 }
 
 func (r *Runner) hasUnresolvedCursorStart() bool {
@@ -37,24 +48,30 @@ func sameCursorStart(current, observed *Runner) bool {
 	return current.pendingProgramExecID == observed.pendingProgramExecID &&
 		current.legacyCursorStart == observed.legacyCursorStart &&
 		(!current.hasUnresolvedCursorStart() ||
-			(current.RequestID == observed.RequestID && current.SandboxID == observed.SandboxID))
+			// A warm GitHub runner reserved its exec without a request, and
+			// the in-progress webhook binds the job request later. The
+			// reservation stays valid for that same runner and sandbox.
+			((observed.RequestID == "" || current.RequestID == observed.RequestID) && current.SandboxID == observed.SandboxID))
 }
 
-// reserveCursorStart lets only the driver that commits the reservation write
-// the credential and send the initial exec. A lost write response leaves any
+// reserveCursorStart (also used for GitHub) lets only the driver that commits
+// the reservation write the credential and send the initial exec. A lost write response leaves any
 // committed reservation for the next reconciliation to recover by attaching.
 func (e *Engine) reserveCursorStart(ctx context.Context, g *Guest) bool {
 	r := g.Runner
 	execID := api.NewID()
+	// A runner with a request needs that request to be STARTING for it. A warm
+	// GitHub runner has none yet (the webhook binds it after the start), so
+	// its reservation requires the runner to still have no request.
 	tag, err := e.svc.DB.Pool.Exec(ctx, `
 		UPDATE runners SET pending_program_exec_id = $2
-		WHERE runner_id = $1 AND request_id = $3 AND ownsand_sandbox_id = $4
+		WHERE runner_id = $1 AND request_id IS NOT DISTINCT FROM $3::uuid AND ownsand_sandbox_id = $4
 			AND state IN ($5, $6) AND program_exec_id IS NULL
 			AND pending_program_exec_id IS NULL AND NOT legacy_cursor_start
-			AND EXISTS (
+			AND ($3::uuid IS NULL OR EXISTS (
 				SELECT FROM requests WHERE request_id = $3 AND runner_id = $1 AND state = $7
-			)`,
-		r.ID, execID, r.RequestID, r.SandboxID, int16(runPrep), int16(runWarm), int16(reqStarting))
+			))`,
+		r.ID, execID, nullable(r.RequestID), r.SandboxID, int16(runPrep), int16(runWarm), int16(reqStarting))
 	if err != nil {
 		e.svc.Logger.WarnContext(ctx, "cursor_start_reservation_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
 		return false
@@ -67,10 +84,11 @@ func (e *Engine) reserveCursorStart(ctx context.Context, g *Guest) bool {
 	return true
 }
 
-// A data path failure or an expired start deadline can leave the exec alive.
+// A data path failure, an expired start deadline or an unconfirmed start can
+// leave the exec alive.
 func cursorStartUncertain(err error) bool {
 	var dataPath *ownsand.DataPathError
-	return errors.As(err, &dataPath) || errors.Is(err, context.DeadlineExceeded)
+	return errors.As(err, &dataPath) || errors.Is(err, ErrStartUnconfirmed) || errors.Is(err, context.DeadlineExceeded)
 }
 
 func cursorExecUnavailable(result *ownsand.ExecResult, err error) bool {
