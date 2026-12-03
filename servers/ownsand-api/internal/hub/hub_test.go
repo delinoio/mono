@@ -510,3 +510,67 @@ func TestConfigLockWaitersCountsBlockedSenders(t *testing.T) {
 		t.Fatalf("waiters after both released = %d, want 0", got)
 	}
 }
+
+// TestReserveAfterTimeoutTakesFreedSlot checks that the decision after the
+// queue-full wait takes a slot that the writer freed at the deadline and
+// keeps the channel open.
+func TestReserveAfterTimeoutTakesFreedSlot(t *testing.T) {
+	h := New()
+	conn := h.Register(context.Background(), "device", "org")
+	for i := 0; i < outboundQueue-1; i++ {
+		if err := conn.Send(context.Background(), ack(uint64(i))); err != nil {
+			t.Fatalf("send %d: %v", i, err)
+		}
+	}
+	if err := conn.reserveAfterTimeout(context.Background()); err != nil {
+		t.Fatalf("reserve with one free slot = %v, want nil", err)
+	}
+	if got := len(conn.occupied); got != outboundQueue {
+		t.Fatalf("occupied slots = %d, want %d", got, outboundQueue)
+	}
+	select {
+	case <-conn.Done():
+		t.Fatal("a reserved slot closed the channel")
+	default:
+	}
+}
+
+// TestReserveAfterTimeoutClosesFullQueue checks that the decision closes the
+// channel with ErrQueueFull when no slot is free.
+func TestReserveAfterTimeoutClosesFullQueue(t *testing.T) {
+	h := New()
+	conn := h.Register(context.Background(), "device", "org")
+	for i := 0; i < outboundQueue; i++ {
+		if err := conn.Send(context.Background(), ack(uint64(i))); err != nil {
+			t.Fatalf("send %d: %v", i, err)
+		}
+	}
+	if err := conn.reserveAfterTimeout(context.Background()); !errors.Is(err, ErrQueueFull) {
+		t.Fatalf("reserve on a full queue = %v, want ErrQueueFull", err)
+	}
+	if cause := context.Cause(conn.Context()); !errors.Is(cause, ErrQueueFull) {
+		t.Fatalf("close cause = %v, want ErrQueueFull", cause)
+	}
+}
+
+// TestReserveAfterTimeoutLeavesNoSlotOnEndedSend checks that a closed channel
+// or an ended caller context wins over a free slot and takes no slot.
+func TestReserveAfterTimeoutLeavesNoSlotOnEndedSend(t *testing.T) {
+	h := New()
+	conn := h.Register(context.Background(), "device", "org")
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := conn.reserveAfterTimeout(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("reserve with a canceled context = %v, want context.Canceled", err)
+	}
+	conn.Close(errors.New("test close"))
+	if err := conn.reserveAfterTimeout(context.Background()); !errors.Is(err, ErrChannelClosed) {
+		t.Fatalf("reserve on a closed channel = %v, want ErrChannelClosed", err)
+	}
+	if got := len(conn.occupied); got != 0 {
+		t.Fatalf("occupied slots = %d, want 0", got)
+	}
+	if n := conn.PendingOutbound(); n != 0 {
+		t.Fatalf("queued envelopes = %d, want 0", n)
+	}
+}
