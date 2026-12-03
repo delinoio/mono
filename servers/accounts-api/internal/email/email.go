@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -158,11 +159,13 @@ var errSendFailed = errors.New("email delivery failed")
 // *url.Error, and an http.Client.Timeout expiry also satisfies
 // errors.Is(err, context.DeadlineExceeded). Only a done send context means
 // that the caller canceled the send; a client timeout with a live context is a
-// network failure. A context that ends just after a genuine network failure
-// is reported as canceled.
+// network failure, including a timeout while reading the response body. A
+// context that ends just after a genuine network failure is reported as
+// canceled.
 func errorKind(ctx context.Context, err error) string {
 	var rateLimit *resend.RateLimitError
-	var netErr *url.Error
+	var urlErr *url.Error
+	var netErr net.Error
 	switch {
 	case errors.As(err, &rateLimit):
 		// A received 429 is a provider answer, even when the context ended
@@ -170,7 +173,14 @@ func errorKind(ctx context.Context, err error) string {
 		return "rate_limited"
 	case ctx.Err() != nil:
 		return "canceled"
-	case errors.As(err, &netErr):
+	case errors.As(err, &urlErr):
+		return "network"
+	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()):
+		// The resend client returns a body read or decode error without
+		// wrapping it in *url.Error. An http.Client.Timeout that expires while
+		// the client reads the response body is such an error. The send
+		// context is live here, so this is a network failure, not a
+		// cancellation.
 		return "network"
 	default:
 		// A rejected request or a provider failure; Resend returns its
