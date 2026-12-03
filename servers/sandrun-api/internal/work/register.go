@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
@@ -107,7 +108,10 @@ func Register(r *app.Registry, links *link.Links, profiles *profile.Profiles, m 
 					}
 					var err error
 					ended, err = e.endOpenTx(ctx, tx, d.OrganizationID, "", RequestEnd{State: reqCanceled, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER})
-					return err
+					if err != nil {
+						return err
+					}
+					return e.checkNoPendingCleanupTx(ctx, tx, d.OrganizationID)
 				},
 				AfterCommit: func(ctx context.Context) {
 					e.releaseClaims(ctx, ended)
@@ -189,6 +193,38 @@ func (e *Engine) cleanUpOrganizationRunners(ctx context.Context, orgID string, c
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// checkNoPendingCleanupTx fails the final organization-deletion transaction
+// when a runner of the organization still has cleanup work. A late JIT result
+// can commit the cleanup mark and the GitHub registration ID after
+// cleanUpOrganizationRunners listed the terminal runners, and the cascade of
+// the organization would delete the runner and registration rows that the
+// reconciler needs to retry the removal. The registration transaction holds
+// the runner row until it commits, so locking the rows here waits for it and
+// reads the committed mark; a later registration transaction waits for this
+// one and then fails on the deleted runner. The error is retryable and keeps
+// the organization and its cleanup records; a retry runs the cleanup again.
+func (e *Engine) checkNoPendingCleanupTx(ctx context.Context, tx pgx.Tx, orgID string) error {
+	rows, err := tx.Query(ctx, "SELECT sandbox_cleanup FROM runners WHERE organization_id = $1 ORDER BY runner_id FOR UPDATE", orgID)
+	if err != nil {
+		return err
+	}
+	marks, err := pgx.CollectRows(rows, pgx.RowTo[bool])
+	if err != nil {
+		return err
+	}
+	pending := 0
+	for _, mark := range marks {
+		if mark {
+			pending++
+		}
+	}
+	if pending > 0 {
+		e.svc.Logger.WarnContext(ctx, "organization_deletion_runner_cleanup_pending", slog.String("organization_id", orgID), slog.Int("runners", pending))
+		return api.ErrUnavailable("a runner still has cleanup work pending; retry the organization deletion later")
+	}
+	return nil
 }
 
 // cleanUpRunners marks matching open runners DELETING (CLEAN_UP) and
