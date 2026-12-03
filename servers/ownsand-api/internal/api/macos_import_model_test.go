@@ -38,13 +38,7 @@ func macAgent(t *testing.T, env *testenv.Env, org *testenv.Org, models ...[]byte
 		MacosGuestsSupported: true,
 		MacosHardwareModels:  models,
 	}
-	agent.SetOnCommand(func(fa *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
-		res := fa.DefaultAnswer(cmd)
-		if snap := res.GetCreateSnapshot().GetSnapshot(); snap != nil {
-			snap.GuestOs, snap.MacosHardwareModel, snap.HasMemoryState = ownsandv1.GuestOs_GUEST_OS_MACOS, macModelA, false
-		}
-		return res
-	})
+	agent.SetSnapshotMetadata(macModelA, false)
 	agent.Connect()
 	return dev, agent
 }
