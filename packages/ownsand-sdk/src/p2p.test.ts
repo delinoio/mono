@@ -1558,7 +1558,9 @@ describe("peer-to-peer data path", () => {
 
     test("an abort while GetIceServers is pending ends with the abort reason and keeps peer-to-peer", async () => {
       const { h, rtc } = p2pSetup(() => {});
+      const iceSignals: AbortSignal[] = [];
       h.api.unary(DataPathService, "GetIceServers", async (_req, call) => {
+        iceSignals.push(call.signal);
         await h.clock.sleep(5_000);
         if (call.signal.aborted) {
           // A transport reports the abort as Canceled, which must not move the
@@ -1576,13 +1578,62 @@ describe("peer-to-peer data path", () => {
         .catch((e) => e);
       await h.clock.advance(1_000);
       expect(h.api.callsOf("GetIceServers")).toHaveLength(1);
+      expect(iceSignals).toHaveLength(1);
+      expect(iceSignals[0]!.aborted).toBe(false);
       controller.abort(reason);
       const error = await h.clock.run(pending);
       expect(error).toBe(reason);
+      // The caller abort must reach the in-flight RPC, not only the waiter.
+      expect(iceSignals[0]!.aborted).toBe(true);
       expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
       expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
       expect(h.api.callsOf("OpenSession")).toHaveLength(0);
       expect(rtc.connections).toHaveLength(0);
+    });
+
+    test("a delivered GetIceServers Canceled keeps the exact abort reason", async () => {
+      const { h, rtc, ctx: baseCtx } = lateOpenSessionSetup();
+      const entered = Promise.withResolvers<void>();
+      const response = Promise.withResolvers<ConnectError>();
+      const signals: (AbortSignal | undefined)[] = [];
+      const deliveredErrors: ConnectError[] = [];
+      const ctx: OperationContext = {
+        ...baseCtx,
+        dataPath: {
+          ...baseCtx.dataPath,
+          // Keep the RPC pending across abort and deliver the scripted Canceled
+          // directly, as a transport that reports the abort would.
+          async getIceServers(_request, options) {
+            signals.push(options?.signal);
+            entered.resolve();
+            const error = await response.promise;
+            deliveredErrors.push(error);
+            throw error;
+          },
+        },
+      };
+      const controller = new AbortController();
+      const reason = new Error("caller cancelled");
+      const scriptedError = new ConnectError(
+        "scripted transport cancellation",
+        Code.Canceled,
+      );
+      const pending = PeerSession.open(
+        ctx,
+        rtc.RTCPeerConnection,
+        controller.signal,
+      ).catch((error: unknown) => error);
+      await h.clock.run(entered.promise);
+      controller.abort(reason);
+      expect(await h.clock.run(pending, 0)).toBe(reason);
+      expect(signals[0]?.aborted).toBe(true);
+
+      response.resolve(scriptedError);
+      await h.clock.settle();
+      expect(deliveredErrors).toEqual([scriptedError]);
+      expect(rtc.connections).toHaveLength(0);
+      expect(h.api.callsOf("OpenSession")).toHaveLength(0);
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
     });
   });
 
