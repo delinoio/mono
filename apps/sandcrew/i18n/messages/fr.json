@@ -188,7 +188,7 @@
   "chat.unknownUpdate": "Mise à jour de l’agent : {update}",
   "chat.unknownUpdateName": "inconnue",
   "chat.originalUpdate": "Mise à jour d’origine",
-  "sessions.description": "Sessions des agents de l’organisation. Vous pouvez lire les conversations de vos propres sessions. Seul l’état des sessions des autres membres est visible.",
+  "sessions.description": "Sessions des agents de l’organisation. Les sessions des autres membres affichent leurs métadonnées (libellé, agent, dates et état) ; seul le propriétaire peut lire la conversation.",
   "sessions.filter": "Sessions à afficher",
   "sessions.mine": "Mes sessions",
   "sessions.all": "Toutes les sessions",

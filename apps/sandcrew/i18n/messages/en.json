@@ -191,7 +191,7 @@
   "chat.unknownUpdate": "Agent update: {update}",
   "chat.unknownUpdateName": "unknown",
   "chat.originalUpdate": "Original update",
-  "sessions.description": "Agent sessions of the organization. You read the chat of your own sessions; other members' sessions show only their state.",
+  "sessions.description": "Agent sessions of the organization. Sessions of other members show their metadata (label, agent, dates and state); only the owner reads the chat.",
   "sessions.filter": "Sessions to show",
   "sessions.mine": "My sessions",
   "sessions.all": "All sessions",

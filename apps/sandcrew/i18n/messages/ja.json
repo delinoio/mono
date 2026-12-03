@@ -188,7 +188,7 @@
   "chat.unknownUpdate": "エージェントの更新：{update}",
   "chat.unknownUpdateName": "不明",
   "chat.originalUpdate": "元の更新内容",
-  "sessions.description": "組織のエージェントセッションです。自分のセッションではチャットを閲覧できますが、他のメンバーのセッションでは状態のみ表示されます。",
+  "sessions.description": "組織のエージェントセッションです。他のメンバーのセッションではメタデータ（ラベル、エージェント、日付、状態）が表示され、チャットを閲覧できるのは所有者のみです。",
   "sessions.filter": "表示するセッション",
   "sessions.mine": "自分のセッション",
   "sessions.all": "すべてのセッション",
