@@ -66,7 +66,9 @@ if [[ "$subcommand" == "breaking" ]]; then
   fi
   against="$(cd -- "$2" 2>/dev/null && pwd -P)" ||
     comparison_fixture_error "--against is not a directory"
-  scratch="$(cd -- "$TMPDIR" && pwd -P)"
+  # FAKE_GO_SCRATCH is the absolute scratch root when TMPDIR is relative,
+  # because this fake runs from the protos directory.
+  scratch="$(cd -- "\${FAKE_GO_SCRATCH:-$TMPDIR}" && pwd -P)"
   if [[ "$against" != "$scratch/"*/protos || ! -f "$against/buf.yaml" ]]; then
     comparison_fixture_error "--against must point to the extracted protos tree under TMPDIR"
   fi
@@ -137,19 +139,27 @@ function commitFixture(repo, env, message) {
 // Creates a committed repository with the real script, the bindings that the
 // fake go generates, a fake protoc-gen-es per TypeScript target and the fake
 // go in a bin directory. `scratch` is the TMPDIR of every script run.
-function fixture(t, scratchName) {
+// With `relativeScratch`, TMPDIR is the relative path `scratch-tmp` and the
+// scratch root is that directory under the repository root, where the script
+// runs.
+function fixture(t, scratchName, relativeScratch = false) {
   const dir = mkdtempSync(join(tmpdir(), "protos-scratch-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const repo = join(dir, "repo");
   const bin = join(dir, "bin");
-  const scratch = join(dir, scratchName);
-  mkdirSync(scratch);
+  const scratch = relativeScratch
+    ? join(repo, scratchName)
+    : join(dir, scratchName);
   const env = isolateGitEnvironment({ ...process.env });
   env.PATH = `${bin}${delimiter}${env.PATH}`;
-  env.TMPDIR = scratch;
+  env.TMPDIR = relativeScratch ? scratchName : scratch;
+  if (relativeScratch) {
+    env.FAKE_GO_SCRATCH = scratch;
+  }
   delete env.FAKE_GO_FAIL;
 
   mkdirSync(repo);
+  mkdirSync(scratch, { recursive: true });
   execFileSync("git", ["init", "--quiet", repo], { env });
   mkdirSync(join(repo, "scripts"));
   copyFileSync(protosScript, join(repo, "scripts", "protos.sh"));
@@ -171,8 +181,8 @@ function fixture(t, scratchName) {
   return { dir, repo, scratch, env, baseSha };
 }
 
-function breakingFixture(t, scratchName) {
-  const f = fixture(t, scratchName);
+function breakingFixture(t, scratchName, relativeScratch = false) {
+  const f = fixture(t, scratchName, relativeScratch);
   f.env.FAKE_GO_BASE_SCHEMA = join(f.dir, "expected-base.proto");
   write(f.env.FAKE_GO_BASE_SCHEMA, baseSchema);
   write(join(f.repo, "protos", schemaPath), headSchema);
@@ -291,3 +301,73 @@ for (const scratchName of scratchNames) {
     },
   );
 }
+
+// A relative TMPDIR makes mktemp print a relative path. The script resolves it
+// to an absolute path, so the generator and comparison use the directory that
+// the script created and nothing is left under protos/ or the scratch root.
+const relativeScratchName = "scratch-tmp";
+
+function assertNoProtosLeftovers(f) {
+  const status = execFileSync(
+    "git",
+    ["status", "--porcelain", "--", "protos"],
+    {
+      cwd: f.repo,
+      env: f.env,
+      encoding: "utf8",
+    },
+  );
+  assert.equal(status, "");
+}
+
+test(
+  "generate resolves a relative TMPDIR and leaves nothing behind",
+  { skip },
+  (t) => {
+    const f = fixture(t, relativeScratchName, true);
+    assertRun(f, ["generate"], {}, { status: 0, stderr: /^$/ });
+    assertNoProtosLeftovers(f);
+  },
+);
+
+test("generate keeps the exit status with a relative TMPDIR", { skip }, (t) => {
+  const f = fixture(t, relativeScratchName, true);
+  assertRun(
+    f,
+    ["generate"],
+    { FAKE_GO_FAIL: "generate" },
+    { status: generateFailureStatus, stderr: /fake go: generate failure/ },
+  );
+  assertNoProtosLeftovers(f);
+});
+
+test(
+  "check resolves a relative TMPDIR and leaves nothing behind",
+  { skip },
+  (t) => {
+    const f = fixture(t, relativeScratchName, true);
+    assertRun(f, ["check"], {}, { status: 0, stderr: /^$/ });
+    assertNoProtosLeftovers(f);
+  },
+);
+
+test(
+  "breaking resolves a relative TMPDIR and leaves nothing behind",
+  { skip },
+  (t) => {
+    const f = breakingFixture(t, relativeScratchName, true);
+    assertRun(f, ["breaking", f.baseSha], {}, { status: 0, stderr: /^$/ });
+    assertNoProtosLeftovers(f);
+  },
+);
+
+test("breaking keeps the exit status with a relative TMPDIR", { skip }, (t) => {
+  const f = breakingFixture(t, relativeScratchName, true);
+  assertRun(
+    f,
+    ["breaking", f.baseSha],
+    { FAKE_GO_FAIL: "breaking" },
+    { status: breakingFailureStatus, stderr: /fake go: breaking failure/ },
+  );
+  assertNoProtosLeftovers(f);
+});
