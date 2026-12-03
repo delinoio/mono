@@ -15,15 +15,25 @@ run_build_worker() {
     set +m
   fi
   "$@" <&0 &
+  build_worker_pid=$!
   # Bash handles trapped signals immediately while waiting for a background job.
-  wait "$!" || status=$?
+  wait "$build_worker_pid" || status=$?
+  build_worker_pid=
   set +m
   build_worker_kind=
   return "$status"
 }
 
+# PID of the running worker job, empty when none runs. Bash 3.2 (macOS) aborts
+# on `$!` under `set -u` while the shell has not started any background job,
+# even as `${!:-}`, and the cleanup handlers run before the first job whenever
+# a failure comes early. The variable is initialised here, when the wrappers
+# source this file, and run_build_worker sets and clears it. Keep it until no
+# supported Bash needs the workaround.
+build_worker_pid=
+
 stop_build_worker() {
-  local pid="${!:-}"
+  local pid="$build_worker_pid"
   if [ -z "$build_worker_kind" ] || [ -z "$pid" ]; then
     return 0
   fi
