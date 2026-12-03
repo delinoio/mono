@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"os"
 	"regexp"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -20,7 +21,30 @@ import (
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // mcpTransport returns the transport of sandrun mcp; tests replace it.
-var mcpTransport = func(Env) mcp.Transport { return &mcp.StdioTransport{} }
+//
+// It speaks over env.Stdin and env.Stdout instead of mcp.StdioTransport,
+// which writes to descriptor 1. Go raises SIGPIPE when a write to descriptor
+// 1 or 2 fails with EPIPE, which would kill the process before the deferred
+// transfer cancellation and cleanup run. On unix, env.Stdout is a duplicate
+// above descriptor 2, so a disconnected reader makes the write return an
+// error that ends the server normally.
+var mcpTransport = func(env Env) mcp.Transport {
+	var reader io.ReadCloser
+	if f, ok := env.Stdin.(*os.File); ok {
+		// Closing the file unblocks the read loop at shutdown, like the SDK's
+		// stdio transport does.
+		reader = f
+	} else {
+		reader = io.NopCloser(env.Stdin)
+	}
+	// env.Stdout is owned by the caller, which closes it after cli.Run.
+	return &mcp.IOTransport{Reader: reader, Writer: nopWriteCloser{env.Stdout}}
+}
+
+// nopWriteCloser leaves the underlying writer open on Close.
+type nopWriteCloser struct{ io.Writer }
+
+func (nopWriteCloser) Close() error { return nil }
 
 // mcp serves the MCP server on standard input and output. Standard output
 // carries only MCP messages; logs go to standard error.

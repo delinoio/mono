@@ -697,6 +697,29 @@ test("ends the departing member's queued dev session and publishes one update", 
   }
 });
 
+test("cancels a queued request only when the expected start attempts match", async () => {
+  const work = createClient(WorkService, createMockTransport());
+  const organizationId = MOCK_IDS.acme;
+  const requestId = MOCK_IDS.queuedJob;
+  const { request } = await work.getRequest({ organizationId, requestId });
+  const attempts = request!.startAttempts;
+  await expect(
+    work.cancelRequest({
+      organizationId,
+      requestId,
+      expectedStartAttempts: attempts + 1,
+    }),
+  ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+  const after = await work.getRequest({ organizationId, requestId });
+  expect(after.request!.state).toBe(RequestState.QUEUED);
+  const canceled = await work.cancelRequest({
+    organizationId,
+    requestId,
+    expectedStartAttempts: attempts,
+  });
+  expect(canceled.request!.state).toBe(RequestState.CANCELED);
+});
+
 test("delivers queue updates to a watcher opened with a mixed-case organization ID", async () => {
   const transport = createMockTransport();
   const work = createClient(WorkService, transport);

@@ -51,7 +51,14 @@ import { create, isMessage } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useLayoutEffect } from "react";
-import { beforeEach, describe, expect, rs, test } from "@rstest/core";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import {
   act,
   cleanup,
@@ -76,7 +83,7 @@ import {
 } from "./mock/mock-api.ts";
 import { TranscriptView } from "./pages/session-chat.tsx";
 import { UserSettingsPage } from "./pages/settings-user.tsx";
-import { RouterProvider } from "./router.tsx";
+import { RouterProvider, useRouter } from "./router.tsx";
 import {
   readSelectedOrganization,
   writeSelectedOrganization,
@@ -4698,5 +4705,106 @@ describe("page visibility subscription", () => {
       expect.any(Function),
     );
     removed.mockRestore();
+  });
+});
+
+describe("notification click routing in the router", () => {
+  const SETTINGS = `/orgs/${ACME}/settings`;
+  const CHAT = `/orgs/${ACME}/sessions/s1`;
+  let container: EventTarget;
+  let original: PropertyDescriptor | undefined;
+
+  beforeEach(() => {
+    original = Object.getOwnPropertyDescriptor(navigator, "serviceWorker");
+    container = new EventTarget();
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: container,
+    });
+  });
+
+  afterEach(() => {
+    if (original) {
+      Object.defineProperty(navigator, "serviceWorker", original);
+    } else {
+      Reflect.deleteProperty(navigator, "serviceWorker");
+    }
+  });
+
+  function Probe() {
+    const { route } = useRouter();
+    return <p data-testid="route">{route.id}</p>;
+  }
+
+  /** Delivers an open-chat message and returns the worker's end of the port. */
+  function deliver(url: string) {
+    const channel = new MessageChannel();
+    const events: unknown[] = [];
+    channel.port1.onmessage = (event) => events.push(event.data);
+    const event = new MessageEvent("message", {
+      data: { type: "open-chat", url },
+      ports: [channel.port2],
+    });
+    act(() => {
+      container.dispatchEvent(event);
+    });
+    return { port: channel.port1, events };
+  }
+
+  const tick = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+  test("answers ready without navigating and navigates only on commit", async () => {
+    window.history.replaceState(null, "", SETTINGS);
+    render(
+      <RouterProvider>
+        <Probe />
+      </RouterProvider>,
+    );
+    const before = window.history.length;
+    const { port, events } = deliver(CHAT);
+    await tick();
+    expect(events).toEqual([{ ready: true }]);
+    expect(window.location.pathname).toBe(SETTINGS);
+    expect(window.history.length).toBe(before);
+    port.postMessage({ commit: true });
+    await tick();
+    expect(window.location.pathname).toBe(CHAT);
+    expect(window.history.length).toBe(before + 1);
+  });
+
+  test("a stale tab whose port the worker closed keeps its route and history", async () => {
+    window.history.replaceState(null, "", SETTINGS);
+    render(
+      <RouterProvider>
+        <Probe />
+      </RouterProvider>,
+    );
+    const before = window.history.length;
+    const { port } = deliver(CHAT);
+    // The worker timed out or chose another destination and closed its port.
+    port.close();
+    await tick();
+    expect(window.location.pathname).toBe(SETTINGS);
+    expect(window.history.length).toBe(before);
+    expect(screen.getByTestId("route").textContent).toBe("SETTINGS_USER");
+  });
+
+  test("a committed tab that already shows the chat adds no history entry", async () => {
+    window.history.replaceState(null, "", CHAT);
+    render(
+      <RouterProvider>
+        <Probe />
+      </RouterProvider>,
+    );
+    const before = window.history.length;
+    const { port } = deliver(CHAT);
+    await tick();
+    port.postMessage({ commit: true });
+    await tick();
+    expect(window.location.pathname).toBe(CHAT);
+    expect(window.history.length).toBe(before);
   });
 });

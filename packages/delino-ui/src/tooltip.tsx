@@ -30,16 +30,16 @@ export function TooltipTrigger(props: TooltipTriggerProps) {
   return <TooltipTriggerPart {...props} />;
 }
 
-export type TooltipContentProps = React.ComponentProps<
-  typeof TooltipContentPart
+export type TooltipContentProps<Payload = unknown> = React.ComponentProps<
+  typeof TooltipContentPart<Payload>
 >;
 
 /** The hint text. It opens 8px from the trigger by default. */
-export function TooltipContent({
+export function TooltipContent<Payload = unknown>({
   className,
   sideOffset = 8,
   ...props
-}: TooltipContentProps) {
+}: TooltipContentProps<Payload>) {
   return (
     <TooltipContentPart
       className={mergeClassName("dui-tooltip", className)}

@@ -171,7 +171,10 @@ function BillingAccountBody() {
           role: t(labels.role(role)),
         })}
       />
-      <Tabs value={tab} onValueChange={(value) => setTab(value as BillingTab)}>
+      <Tabs
+        value={tab}
+        onValueChange={(value) => setTab(value ?? BillingTab.Overview)}
+      >
         <TabsList aria-label={t("billingAccount.sections")}>
           {visible.map((item) => (
             <TabsTab key={item.id} value={item.id}>

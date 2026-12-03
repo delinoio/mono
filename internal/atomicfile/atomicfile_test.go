@@ -425,3 +425,60 @@ func TestWriteFileTempPathReusesStagedFileOfInterruptedProcess(t *testing.T) {
 		t.Fatalf("staging file left behind: %v", err)
 	}
 }
+
+func TestReplaceWithRetryReturnsContextErrorWhenBudgetEndsWithContext(t *testing.T) {
+	t.Parallel()
+	const budget = 20 * time.Millisecond
+	cases := []struct {
+		name string
+		// ctxFor returns a context that has ended by the time the first
+		// rename returns, and the cancel function to release it.
+		ctxFor func() (context.Context, context.CancelFunc)
+		want   error
+	}{
+		{"canceled", func() (context.Context, context.CancelFunc) {
+			return context.WithCancel(context.Background())
+		}, context.Canceled},
+		{"deadline", func() (context.Context, context.CancelFunc) {
+			return context.WithTimeout(context.Background(), budget/2)
+		}, context.DeadlineExceeded},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			// Repeat so both select orders (timer first, ctx first) occur.
+			for i := range 20 {
+				ctx, cancel := tc.ctxFor()
+				attempts := 0
+				err := replaceWithRetry(ctx, "a", "b", budget, func(string, string) error {
+					attempts++
+					// The rename outlasts the budget and the context ends.
+					if tc.want == context.Canceled {
+						cancel()
+					}
+					time.Sleep(2 * budget)
+					return errTestSharing
+				}, isTestSharing, time.Millisecond)
+				cancel()
+				if !errors.Is(err, tc.want) || errors.Is(err, errTestSharing) {
+					t.Fatalf("run %d: err = %v, want %v", i, err, tc.want)
+				}
+				if attempts != 1 {
+					t.Fatalf("run %d: attempts = %d, want 1", i, attempts)
+				}
+			}
+		})
+	}
+}
+
+func TestReplaceWithRetryKeepsTransientErrorWhenContextIsLiveAtExhaustion(t *testing.T) {
+	t.Parallel()
+	attempts := 0
+	err := replaceWithRetry(t.Context(), "a", "b", 5*time.Millisecond, func(string, string) error {
+		attempts++
+		return errTestSharing
+	}, isTestSharing, time.Millisecond)
+	if !errors.Is(err, errTestSharing) || attempts < 1 {
+		t.Fatalf("err = %v attempts = %d, want the transient error", err, attempts)
+	}
+}
