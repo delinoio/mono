@@ -363,6 +363,9 @@ func TestReportUsageReplaySuspendsMoreThanOneBatchOfAccounts(t *testing.T) {
 	if len(first.GetStatuses()) != n {
 		t.Fatalf("first report returned %d statuses, want %d", len(first.GetStatuses()), n)
 	}
+	if len(first.GetResults()) != n {
+		t.Fatalf("first report returned %d results, want %d", len(first.GetResults()), n)
+	}
 	for _, res := range first.GetResults() {
 		if res.GetDuplicate() || res.GetUnattributed() {
 			t.Fatalf("first result = %v", res)
@@ -376,6 +379,9 @@ func TestReportUsageReplaySuspendsMoreThanOneBatchOfAccounts(t *testing.T) {
 
 	env.Clock.Advance(billing.SuspendAfter)
 	again := reportUsage(t, env.Service(), reports...)
+	if len(again.GetResults()) != n {
+		t.Fatalf("replay returned %d results, want %d", len(again.GetResults()), n)
+	}
 	for i, res := range again.GetResults() {
 		if !res.GetDuplicate() || res.GetLedgerEntryId() != first.GetResults()[i].GetLedgerEntryId() {
 			t.Fatalf("replayed result %d = %v, want the first result as duplicate", i, res)
