@@ -928,15 +928,24 @@ export const numbered = (n: number) => String(n).padStart(4, "0");
 /**
  * Adds billing accounts that the signed-in user (`api.userId` when called)
  * owns, named `Account 0001` and so on, after the seeded account. They hold
- * no members, invitations or linked organizations beyond that owner.
+ * no members, invitations or linked organizations beyond that owner. Each
+ * holds its own copy of the seeded ledger, keyed to its own account id.
  */
 export function addBillingAccounts(api: FakeApi, count: number) {
   for (let n = 1; n <= count; n++) {
     const id = `0193a1b2-0001-7000-8000-${String(n).padStart(12, "0")}`;
+    const seeded = seedAccount();
     api.accounts.set(id, {
-      ...seedAccount(),
+      ...seeded,
       id,
       name: `Account ${numbered(n)}`,
+      // Re-key the copied ledger so that it names this account and shares no
+      // entry id with the seeded account or another generated account.
+      ledger: seeded.ledger.map((entry) => ({
+        ...entry,
+        billingAccountId: id,
+        ledgerEntryId: `${id}-${entry.ledgerEntryId.slice(-2)}`,
+      })),
       members: [
         {
           billingAccountId: id,
