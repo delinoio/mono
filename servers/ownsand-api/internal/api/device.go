@@ -510,9 +510,13 @@ func (h DeviceHandler) RemoveDevice(ctx context.Context, req *connect.Request[ow
 
 // removeDeviceTx marks the device removed and keeps its tombstone for one
 // year, invalidates its session credentials, ends its non-terminal
-// sandboxes with endReason, deletes the records of snapshots that exist
-// only on the device (and their templates) and keeps exported snapshots
-// without a local copy.
+// sandboxes with endReason and settles every snapshot that the device
+// holds. A snapshot stays (without a local copy on the device) while an
+// export holds it in R2 or another device holds a registered imported copy
+// of it; the record of a snapshot that no export and no other device holds
+// is deleted together with its templates. This covers the snapshots that the
+// device owns and the detached snapshots (device_id NULL) whose last holder
+// the device was.
 func (s *Service) removeDeviceTx(ctx context.Context, tx pgx.Tx, orgID, deviceID string, actor auth.Principal, endReason ownsandv1.SandboxEndReason, auditDevice bool) error {
 	now := s.now()
 	// The state guard keeps the first removal's tombstone timestamps and
@@ -533,10 +537,18 @@ func (s *Service) removeDeviceTx(ctx context.Context, tx pgx.Tx, orgID, deviceID
 	if err := s.endSandboxesTx(ctx, tx, "device_id = $1", []any{deviceID}, endReason, actor); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, "DELETE FROM snapshot_copies WHERE device_id = $1", deviceID); err != nil {
+	copyRows, err := tx.Query(ctx, "DELETE FROM snapshot_copies WHERE device_id = $1 RETURNING snapshot_id::text", deviceID)
+	if err != nil {
 		return err
 	}
-	// Lock every snapshot row of the device before reading any export
+	// The snapshots that the device held an imported copy of. A detached one
+	// (device_id NULL) that no export and no other copy backs is deleted below.
+	heldIDs, err := pgx.CollectRows(copyRows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	// Lock every snapshot row of the device (and every snapshot that it held
+	// a copy of) before reading any export
 	// state. An export result holds its row FOR UPDATE while it moves the
 	// snapshot to EXPORTED, so the lock waits for an export that is
 	// committing, and the states read below stay stable until this
@@ -544,7 +556,7 @@ func (s *Service) removeDeviceTx(ctx context.Context, tx pgx.Tx, orgID, deviceID
 	// the UPDATE and the SELECT below would be deleted as a local-only
 	// snapshot together with its R2 objects. The rows are locked in ID order
 	// so that two transactions that lock several snapshots cannot deadlock.
-	lockRows, err := tx.Query(ctx, "SELECT snapshot_id FROM snapshots WHERE device_id = $1 ORDER BY snapshot_id FOR UPDATE", deviceID)
+	lockRows, err := tx.Query(ctx, "SELECT snapshot_id FROM snapshots WHERE device_id = $1 OR snapshot_id = ANY($2::uuid[]) ORDER BY snapshot_id FOR UPDATE", deviceID, heldIDs)
 	if err != nil {
 		return err
 	}
@@ -556,10 +568,13 @@ func (s *Service) removeDeviceTx(ctx context.Context, tx pgx.Tx, orgID, deviceID
 	// its channel ends with the device. The snapshot stays on its other
 	// holders, so the attempt fails (with a clean-up job for its prefix) and
 	// an explicit retry picks another holder. The original's exports are not
-	// listed here: their rows were locked above and are deleted below. The
-	// rows are locked in ID order like the ones above.
+	// listed here when they are deleted below, but they are when an imported
+	// copy keeps the snapshot: nothing else finishes or cancels that export.
+	// The rows are locked in ID order like the ones above.
 	exportRows, err := tx.Query(ctx, `SELECT snapshot_id::text, COALESCE(export_command_id::text, '') FROM snapshots
-		WHERE export_device_id = $1 AND export_state = $2 AND device_id IS DISTINCT FROM $1 ORDER BY snapshot_id FOR UPDATE`,
+		WHERE export_device_id = $1 AND export_state = $2
+		AND (device_id IS DISTINCT FROM $1 OR EXISTS (SELECT 1 FROM snapshot_copies c WHERE c.snapshot_id = snapshots.snapshot_id))
+		ORDER BY snapshot_id FOR UPDATE`,
 		deviceID, int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING))
 	if err != nil {
 		return err
@@ -579,11 +594,22 @@ func (s *Service) removeDeviceTx(ctx context.Context, tx pgx.Tx, orgID, deviceID
 		}
 		failure.log(ctx, s.Logger)
 	}
+	// An exported snapshot stays without a local copy. A snapshot that is not
+	// exported stays, detached, only while another device holds a registered
+	// copy of it (the export attempt of an EXPORT_FAILED snapshot cleared its
+	// parts, so the copy is its only source). The copy rows of the removed
+	// device are already deleted, so every copy that remains is usable.
 	exported := int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED)
-	if _, err := tx.Exec(ctx, "UPDATE snapshots SET device_id = NULL WHERE device_id = $1 AND export_state = $2", deviceID, exported); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE snapshots SET device_id = NULL WHERE device_id = $1 AND (export_state = $2
+		OR EXISTS (SELECT 1 FROM snapshot_copies c WHERE c.snapshot_id = snapshots.snapshot_id))`, deviceID, exported); err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, "SELECT snapshot_id::text FROM snapshots WHERE device_id = $1 AND export_state <> $2", deviceID, exported)
+	// What is left to delete: the device's own snapshots without an export or
+	// another copy, and detached snapshots whose last copy was on the device.
+	rows, err := tx.Query(ctx, `SELECT snapshot_id::text FROM snapshots
+		WHERE export_state <> $2 AND (device_id = $1 OR (device_id IS NULL AND snapshot_id = ANY($3::uuid[])))
+		AND NOT EXISTS (SELECT 1 FROM snapshot_copies c WHERE c.snapshot_id = snapshots.snapshot_id)
+		ORDER BY snapshot_id`, deviceID, exported, heldIDs)
 	if err != nil {
 		return err
 	}

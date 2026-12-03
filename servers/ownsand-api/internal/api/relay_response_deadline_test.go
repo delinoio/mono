@@ -346,6 +346,29 @@ func TestRelayResponseWriteDeadline(t *testing.T) {
 				}
 			}
 			waitForClose()
+			// The close frame that waitForClose matched is not necessarily the
+			// last one the relay sends. Open a barrier stream on the same
+			// connection: its open frame enters the relay writer's FIFO queue
+			// behind every frame queued before it, so once the peer has
+			// received that frame, a duplicate close that was already queued
+			// is in peer.Frames(). An echo cannot serve as this barrier,
+			// because the writer answers echo requests ahead of queued frames.
+			g := env.App.Plane.Grants.Get(grant.GetGrantId())
+			if g == nil {
+				t.Fatal("the grant is gone")
+			}
+			conn := env.App.Plane.Relays.Get(g.DeviceID, g.ChannelGen)
+			if conn == nil {
+				t.Fatal("the relay connection is gone")
+			}
+			barrier, err := conn.Open(budget, "barrier-grant", sandboxID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			peer.WaitFrameT(t, "barrier stream open", func(f *ownsandv1.DataFrame) bool {
+				return f.GetRelayStreamOpen() != nil && f.GetStreamId() == barrier.ID
+			})
+			barrier.Close(false)
 			closes := 0
 			for _, f := range peer.Frames() {
 				if f.GetStreamId() == open.GetStreamId() && f.GetRelayStreamClose() != nil {

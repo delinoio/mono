@@ -710,56 +710,118 @@ func TestFlushFinalRetriesTheLostBatchOnce(t *testing.T) {
 	}
 }
 
-// TestFlushLostCommitsWithConcurrentAdds: usage recorded from many goroutines
-// while commit responses are lost reaches the counter exactly once.
+// TestFlushLostCommitsWithConcurrentAdds: usage that writers record while a
+// commit response is lost reaches the counter exactly once. The schedule is
+// gated by channels, so exactly one response is lost while the writers still
+// have adds pending, and the retry is not armed:
+//
+//  1. The writers add the first part and wait at a checkpoint.
+//  2. One flush loses its commit response: it fails, the batch stays pending
+//     although the database holds it, and lost == 1.
+//  3. The writers add the second part, while flushes that lose nothing run
+//     at the same time. The first of them retries the lost batch, finds its
+//     receipt and acknowledges it without counting it again.
+//  4. At the next checkpoint a flush persists the second part, so the counter
+//     shows both parts, and lost is still 1.
+//  5. The writers add the rest and a last flush writes the exact total.
 func TestFlushLostCommitsWithConcurrentAdds(t *testing.T) {
 	t.Parallel()
 	f := newProxiedFixture(t, t0.Add(time.Minute))
 	m := f.meteringViaProxy()
 	ctx := f.ctx
 	const writers, adds = 8, 200
-	var wg sync.WaitGroup
-	stop := make(chan struct{})
+	const first, second = 50, 100 // the rest of the adds is the third part
+	var phase1, phase2, phase3 sync.WaitGroup
+	gate2, gate3 := make(chan struct{}), make(chan struct{})
+	for range writers {
+		phase1.Add(1)
+		phase2.Add(1)
+		phase3.Add(1)
+		go func() {
+			add := func(n int) {
+				for range n {
+					m.Add(org1, classA, t0.Add(time.Minute), 1)
+					time.Sleep(50 * time.Microsecond)
+				}
+			}
+			add(first)
+			phase1.Done()
+			<-gate2
+			add(second)
+			phase2.Done()
+			<-gate3
+			add(adds - first - second)
+			phase3.Done()
+		}()
+	}
+
+	phase1.Wait()
+	f.proxy.loseNext(1)
+	if err := m.Flush(ctx); err == nil {
+		t.Fatal("flush succeeded although its commit response was lost")
+	}
+	f.proxy.loseNext(0)
+	if got := f.proxy.lost.Load(); got != 1 {
+		t.Fatalf("lost commits = %d, want 1 before the writers continue", got)
+	}
+	if m.Pending() == 0 {
+		t.Fatal("the batch with the lost response is not pending")
+	}
+	if got := f.counter(t, org1, classA, t0); got != writers*first {
+		t.Fatalf("counter after the lost response = %d, want %d (the commit succeeded)", got, writers*first)
+	}
+
+	close(gate2)
 	flushed := make(chan struct{})
+	stop := make(chan struct{})
+	var flushErr error
 	go func() {
 		defer close(flushed)
 		for {
+			// The retry is not armed: it must succeed, also while writers add.
+			if err := m.Flush(ctx); err != nil {
+				flushErr = err
+				return
+			}
 			select {
 			case <-stop:
 				return
 			default:
 			}
-			// Every other flush loses its commit response.
-			f.proxy.loseNext(1)
-			_ = m.Flush(ctx)
 			time.Sleep(time.Millisecond)
 		}
 	}()
-	for range writers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for range adds {
-				m.Add(org1, classA, t0.Add(time.Minute), 1)
-				time.Sleep(50 * time.Microsecond)
-			}
-		}()
-	}
-	wg.Wait()
+	phase2.Wait()
 	close(stop)
 	<-flushed
-	f.proxy.loseNext(0)
-	// Drain: a flush after the last loss applies or acknowledges what is left.
-	for range 3 {
-		if err := m.Flush(ctx); err != nil {
-			t.Fatal(err)
-		}
+	if flushErr != nil {
+		t.Fatalf("retry of the lost batch failed: %v", flushErr)
+	}
+	// The writers are at the checkpoint: a flush persists what they added
+	// after the loss, and the lost batch is counted once.
+	if err := m.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.proxy.lost.Load(); got != 1 {
+		t.Fatalf("lost commits = %d, want 1 in the live phase", got)
+	}
+	if m.Pending() != 0 {
+		t.Fatalf("pending = %d after the retry and a live flush", m.Pending())
+	}
+	if got := f.counter(t, org1, classA, t0); got != writers*(first+second) {
+		t.Fatalf("counter = %d, want %d (the lost batch once, then the counts added after the loss)", got, writers*(first+second))
+	}
+
+	close(gate3)
+	phase3.Wait()
+	if err := m.Flush(ctx); err != nil {
+		t.Fatal(err)
 	}
 	if got := f.counter(t, org1, classA, t0); got != writers*adds {
 		t.Fatalf("counter = %d, want %d (lost commit responses: %d)", got, writers*adds, f.proxy.lost.Load())
 	}
-	if f.proxy.lost.Load() == 0 {
-		t.Fatal("no commit response was lost; the test did not exercise the retry")
+	if got := f.proxy.lost.Load(); got != 1 {
+		t.Fatalf("lost commits = %d, want 1", got)
 	}
 }
 

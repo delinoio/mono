@@ -356,7 +356,6 @@ func (m *Manager) reconcile(ctx context.Context) error {
 		}
 		cleaned[id] = true
 	}
-	now := m.now()
 	for _, sb := range m.sandboxes {
 		if !sb.rec.Live() {
 			continue
@@ -371,7 +370,9 @@ func (m *Manager) reconcile(ctx context.Context) error {
 			}
 			cleaned[id] = true
 		}
-		reason := sb.rec.endReasonAt(now)
+		// Read the clock per record, after its cleanup: an earlier
+		// record's blocked Delete can let this record's TTL pass.
+		reason := sb.rec.endReasonAt(m.now())
 		switch {
 		case reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED:
 		case sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_DELETING:

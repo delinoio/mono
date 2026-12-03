@@ -19,17 +19,19 @@ var (
 )
 
 // macAgent enrolls and connects an Apple silicon Mac whose capability report
-// lists the given macOS hardware models. Its snapshots carry macModelA.
+// lists the given macOS hardware models. Its snapshots carry macModelA. The
+// agent reports every setup failure on t, so a subtest that calls macAgent with
+// its own handle fails alone and does not abort the parent or its siblings.
 func macAgent(t *testing.T, env *testenv.Env, org *testenv.Org, models ...[]byte) (*testenv.Device, *testenv.FakeAgent) {
 	t.Helper()
-	dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_MACOS, ownsandv1.Arch_ARCH_ARM64)
+	dev := env.EnrollDeviceT(t, org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_MACOS, ownsandv1.Arch_ARCH_ARM64)
 	if _, err := org.OwnerClient.Device.UpdateDeviceLimits(context.Background(), connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{
 		OrganizationId: org.ID, DeviceId: dev.ID,
 		Limits: &ownsandv1.DeviceLimits{VcpuCount: 16, MemoryMib: 65536, DiskGib: 400, VcpuOvercommitPercent: 100},
 	})); err != nil {
 		t.Fatal(err)
 	}
-	agent := env.NewFakeAgent(dev)
+	agent := env.NewFakeAgentT(t, dev)
 	agent.HostOS, agent.Arch = ownsandv1.HostOs_HOST_OS_MACOS, ownsandv1.Arch_ARCH_ARM64
 	agent.Capabilities = &ownsandv1.DeviceCapabilities{
 		LogicalCpuCount: 8, MemoryMib: 65536, FreeDiskBytes: 500 << 30,
