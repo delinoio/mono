@@ -833,8 +833,8 @@ func TestDeviceRemovalFencesDispatchedCreate(t *testing.T) {
 			case <-time.After(10 * time.Second):
 				t.Fatal("agent did not reach removal confirmation")
 			}
-			if state, err := st.LoadAgent(); err != nil || !state.Removal.CleanupDone {
-				t.Fatalf("clean-up was not recorded before confirmation: %+v, %v", state, err)
+			if state := loadAgentState(t, st, "clean-up recorded before confirmation"); !state.Removal.CleanupDone {
+				t.Fatalf("clean-up was not recorded before confirmation: %+v", state.Removal)
 			}
 
 			resumeCreate()
@@ -961,6 +961,68 @@ func (r *failFirstDeleteRuntime) Delete(ctx context.Context, id string) error {
 	return r.Runtime.Delete(ctx, id)
 }
 
+// fatalfer is the part of testing.TB that loadAgentState reports through, so
+// a test can observe the failure message.
+type fatalfer interface {
+	Helper()
+	Fatalf(format string, args ...any)
+}
+
+// loadAgentState loads agent.json and fails the test with the load error and
+// the given description when the record is unreadable, so a caller never
+// dereferences the nil state that store.LoadAgent returns with an error.
+func loadAgentState(t fatalfer, st *store.Store, what string) *store.AgentState {
+	t.Helper()
+	state, err := st.LoadAgent()
+	if err != nil {
+		t.Fatalf("%s: load agent state: %v", what, err)
+		return nil
+	}
+	return state
+}
+
+// failureRecorder captures a Fatalf call without ending the test; it panics
+// with a sentinel so that the code after Fatalf does not run, as FailNow does.
+type failureRecorder struct{ msg string }
+
+type recordedFatal struct{}
+
+func (*failureRecorder) Helper() {}
+
+func (r *failureRecorder) Fatalf(format string, args ...any) {
+	r.msg = fmt.Sprintf(format, args...)
+	panic(recordedFatal{})
+}
+
+// TestLoadAgentStateReportsLoadError checks that an unreadable agent.json is
+// reported with the load error instead of a nil-state dereference, and that
+// a valid record is returned unchanged.
+func TestLoadAgentStateReportsLoadError(t *testing.T) {
+	t.Parallel()
+	cp := testcp.New(t)
+	st, _ := enrollDevice(t, cp)
+	if state := loadAgentState(t, st, "valid record"); state == nil {
+		t.Fatal("valid record: nil state")
+	}
+	if err := os.WriteFile(st.Path(store.AgentFile), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := &failureRecorder{}
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				if _, ok := r.(recordedFatal); !ok {
+					t.Fatalf("loadAgentState panicked with %v, want a reported load error", r)
+				}
+			}
+		}()
+		loadAgentState(rec, st, "unreadable record")
+	}()
+	if !strings.Contains(rec.msg, "unreadable record: load agent state:") || !strings.Contains(rec.msg, "invalid character") {
+		t.Fatalf("failure message %q does not name the load error", rec.msg)
+	}
+}
+
 // TestRemovalRetriesFailedSandboxDeletion checks that a runtime deletion
 // that fails during the device removal keeps the clean-up pending, with the
 // sandbox record on disk and no removal confirmation, and that the retry of
@@ -1000,8 +1062,8 @@ func TestRemovalRetriesFailedSandboxDeletion(t *testing.T) {
 	if cp.Confirms() != 0 {
 		t.Fatal("removal confirmed although the clean-up failed")
 	}
-	if state, err := st.LoadAgent(); err != nil || !state.Removal.NoticeReceived || state.Removal.CleanupDone {
-		t.Fatalf("removal state after the failed clean-up: %+v, %v", state.Removal, err)
+	if state := loadAgentState(t, st, "removal state after the failed clean-up"); !state.Removal.NoticeReceived || state.Removal.CleanupDone {
+		t.Fatalf("removal state after the failed clean-up: %+v", state.Removal)
 	}
 	if _, err := os.Stat(st.Path(store.SandboxesDir, sandboxID+".json")); err != nil {
 		t.Fatalf("sandbox record after the failed clean-up: %v", err)
@@ -3405,8 +3467,8 @@ func testRemovalRetriesRetainedFailedCreate(t *testing.T, runtimeForStore func(*
 	case <-ctx.Done():
 		t.Fatal("first removal did not return")
 	}
-	if state, err := st.LoadAgent(); err != nil || !state.Removal.NoticeReceived || state.Removal.CleanupDone {
-		t.Fatalf("state after the failed stop: %+v, %v", state, err)
+	if state := loadAgentState(t, st, "state after the failed stop"); !state.Removal.NoticeReceived || state.Removal.CleanupDone {
+		t.Fatalf("state after the failed stop: %+v", state.Removal)
 	}
 	if running, err := rt.Running(ctx); err != nil || len(running) != 1 || running[0] != sandboxID {
 		t.Fatalf("VMs after the failed stop = %v, %v, want the retained VM", running, err)
@@ -3426,8 +3488,8 @@ func testRemovalRetriesRetainedFailedCreate(t *testing.T, runtimeForStore func(*
 	case <-ctx.Done():
 		t.Fatal("removal retry did not reach confirmation")
 	}
-	if state, err := st.LoadAgent(); err != nil || !state.Removal.CleanupDone {
-		t.Fatalf("state at confirmation: %+v, %v", state, err)
+	if state := loadAgentState(t, st, "state at confirmation"); !state.Removal.CleanupDone {
+		t.Fatalf("state at confirmation: %+v", state.Removal)
 	}
 	if running, err := rt.Running(ctx); err != nil || len(running) != 0 || rt.calls() != 2 {
 		t.Fatalf("VMs at confirmation = %v, %v, Delete calls = %d", running, err, rt.calls())
