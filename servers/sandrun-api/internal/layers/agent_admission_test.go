@@ -426,6 +426,55 @@ func TestDevinAdmissionRecoversLegacyMarker(t *testing.T) {
 	t.Log("A vendor lookup failure kept the legacy marker. An exact lookup then resolved it without releasing the foreign claim.")
 }
 
+// TestOrganizationDeletionPendingClaimKeepsUnrelatedRunner proves that an
+// organization deletion that the pending claim rule refuses does not start
+// any irreversible clean-up. The work layer deletes runners in its Prepare
+// step. Without the precheck phase, it deleted the sandbox of an unrelated
+// dev session before the agent layer refused the deletion.
+func TestOrganizationDeletionPendingClaimKeepsUnrelatedRunner(t *testing.T) {
+	t.Parallel()
+	const sid = "ses-pending-precheck"
+	fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+	timing := fastAgentTiming()
+	// Keep the poller from recovering the marker that the test inserts.
+	timing.PollInterval = time.Hour
+	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
+		layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: fake.Server.URL}})
+	eventually(t, "the Devin stream", func() bool { return fake.Streams() == 1 })
+
+	devProfileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
+	session := w.createSession(t, w.env.User(w.org.Admin), devProfileID)
+	session = w.waitState(t, session.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+	if active := w.fake.Active(w.osOrg); active != 1 {
+		t.Fatalf("active sandboxes before deletion = %d, want 1", active)
+	}
+
+	_, err := w.env.DB.Pool.Exec(t.Context(), `INSERT INTO pending_agent_claims
+		(request_id, organization_id, agent_integration_id, vendor, vendor_request_id)
+		SELECT $1, organization_id, agent_integration_id, $2, $3
+		FROM runner_profiles WHERE runner_profile_id = $4`, api.NewID(), int16(sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN), sid, w.profileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := deleteSandRunOrg(t.Context(), w.env, w.org); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("deletion with a pending claim = %v, want failed_precondition", err)
+	}
+	if active := w.fake.Active(w.osOrg); active != 1 {
+		t.Fatalf("active sandboxes after the refused deletion = %d, want the unrelated sandbox intact", active)
+	}
+	if got := w.session(t, session.GetDevSessionId()); got.GetState() != sandrunv1.RequestState_REQUEST_STATE_RUNNING {
+		t.Fatalf("dev session state after the refused deletion = %s, want RUNNING", got.GetState())
+	}
+
+	if _, err := w.env.DB.Pool.Exec(t.Context(), "DELETE FROM pending_agent_claims WHERE organization_id = $1", w.org.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := deleteSandRunOrg(t.Context(), w.env, w.org); err != nil {
+		t.Fatalf("deletion without a pending claim: %v", err)
+	}
+	t.Log("A pending claim refused the deletion before any runner clean-up. After the claim settled, the deletion removed the organization.")
+}
+
 // TestDevinAdmissionRecoveryWithOneConnectionPool proves that recovery reads
 // the vendor credential through its own transaction. With pool_max_conns=1 a
 // second pool acquisition would wait until the context ends.
