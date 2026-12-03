@@ -185,8 +185,13 @@ func (s *Server) findSessionLocked(org, id string) *devSessionRecord {
 
 // cancelQueuedSessionLocked ends a dev session that the caller verified is queued.
 func cancelQueuedSessionLocked(ds *sandrunv1.DevSession) {
+	endQueuedSessionLocked(ds, sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER)
+}
+
+// endQueuedSessionLocked cancels a queued dev session with the given end reason.
+func endQueuedSessionLocked(ds *sandrunv1.DevSession, reason sandrunv1.RequestEndReason) {
 	ds.State = sandrunv1.RequestState_REQUEST_STATE_CANCELED
-	ds.EndReason = sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER
+	ds.EndReason = reason
 	ds.EndedAt = timestamppb.Now()
 }
 
