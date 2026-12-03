@@ -534,6 +534,24 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 	// Only a CREATING runner without a sandbox can disappear without a
 	// terminal state when OwnSand rejects CreateSandbox for capacity.
 	removable := map[string]*sandrunv1.Runner{}
+	// send writes one application event. Once the rotation deadline passed it
+	// refuses to start another write and returns errWatchQueueRotation, so a
+	// batch that spans the deadline stops between events. A write that is
+	// already in progress finishes, or ends at the HTTP write deadline.
+	send := func(msg *sandrunv1.WatchQueueResponse) error {
+		if errors.Is(context.Cause(ctx), errWatchQueueRotation) {
+			return errWatchQueueRotation
+		}
+		return stream.Send(msg)
+	}
+	// finish maps a rotation stop to OK so Connect writes the final status and
+	// the client reconnects; every other error keeps its status.
+	finish := func(err error) error {
+		if errors.Is(err, errWatchQueueRotation) {
+			return nil
+		}
+		return err
+	}
 	emit := func(batch watchBatch) error {
 		for _, row := range batch.rows {
 			if run := row.msg.GetRunner(); run != nil {
@@ -543,7 +561,7 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 					delete(removable, run.GetRunnerId())
 				}
 			}
-			if err := stream.Send(row.msg); err != nil {
+			if err := send(row.msg); err != nil {
 				return err
 			}
 		}
@@ -553,7 +571,7 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 			gone := proto.Clone(removable[id]).(*sandrunv1.Runner)
 			gone.State, gone.EndReason, gone.EndedAt = runDeleted, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP, api.Timestamp(s.NowUTC())
 			delete(removable, id)
-			if err := stream.Send(&sandrunv1.WatchQueueResponse{Event: &sandrunv1.WatchQueueResponse_Runner{Runner: gone}}); err != nil {
+			if err := send(&sandrunv1.WatchQueueResponse{Event: &sandrunv1.WatchQueueResponse_Runner{Runner: gone}}); err != nil {
 				return err
 			}
 		}
@@ -570,10 +588,10 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 		return s.Internal(ctx, "watch queue", err)
 	}
 	if err := emit(batch); err != nil {
-		return err
+		return finish(err)
 	}
-	if err := stream.Send(&sandrunv1.WatchQueueResponse{Event: &sandrunv1.WatchQueueResponse_SnapshotComplete{SnapshotComplete: &sandrunv1.WatchQueueSnapshotComplete{}}}); err != nil {
-		return err
+	if err := send(&sandrunv1.WatchQueueResponse{Event: &sandrunv1.WatchQueueResponse_SnapshotComplete{SnapshotComplete: &sandrunv1.WatchQueueSnapshotComplete{}}}); err != nil {
+		return finish(err)
 	}
 	checkpoint := batch.snapshot
 	ticker := time.NewTicker(h.watch.Poll)
@@ -629,8 +647,8 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 				startRead()
 			}
 		case <-keepalive.C:
-			if err := stream.Send(&sandrunv1.WatchQueueResponse{Event: &sandrunv1.WatchQueueResponse_Keepalive{Keepalive: &sandrunv1.WatchQueueKeepalive{}}}); err != nil {
-				return err
+			if err := send(&sandrunv1.WatchQueueResponse{Event: &sandrunv1.WatchQueueResponse_Keepalive{Keepalive: &sandrunv1.WatchQueueKeepalive{}}}); err != nil {
+				return finish(err)
 			}
 			keepalive.Reset(h.watch.Keepalive)
 		case result := <-results:
@@ -645,7 +663,7 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 				return s.Internal(ctx, "watch queue", result.err)
 			}
 			if err := emit(result.batch); err != nil {
-				return err
+				return finish(err)
 			}
 			checkpoint = result.batch.snapshot
 			if len(result.batch.rows) > 0 || len(result.batch.removed) > 0 {
