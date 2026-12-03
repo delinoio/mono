@@ -115,7 +115,7 @@ async function checkMarkdownDiscovery(outDir: string) {
     assert.match(hintTag, /\sstyle="[^"]*\bclip-path:inset\(50%\)/);
     const bundleFiles = [`${bundleDir}llms.txt`, `${bundleDir}llms-full.txt`];
     assert.deepEqual(
-      hint.match(/\/[^\s,]+\.(?:md|txt)\b/g)?.sort(),
+      extractHintPaths(hint),
       [pageMarkdown, ...bundleFiles].map((file) => `/${file}`).sort(),
     );
     assert.match(
@@ -129,6 +129,20 @@ async function checkMarkdownDiscovery(outDir: string) {
       );
     }
   }
+}
+
+/**
+ * Returns every whole whitespace or comma delimited token of a discovery hint
+ * that starts with `/`. Tokens are never reduced to a prefix, so `/x.md/extra`
+ * is reported as `/x.md/extra` and fails the comparison against the expected
+ * files. Trailing sentence punctuation is not part of a token.
+ */
+export function extractHintPaths(hint: string): string[] {
+  return hint
+    .split(/[\s,]+/)
+    .map((token) => token.replace(/[.;:]+$/, ""))
+    .filter((token) => token.startsWith("/"))
+    .sort();
 }
 
 describe("production Markdown discovery", () => {
@@ -150,5 +164,27 @@ describe("production Markdown discovery", () => {
     } finally {
       await rm(outDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("discovery hint path extraction", () => {
+  const expected = ["/ko/index.md", "/ko/llms-full.txt", "/ko/llms.txt"];
+
+  test("accepts a hint that lists exactly the expected files", () => {
+    assert.deepEqual(
+      extractHintPaths(
+        "For AI agents: read /ko/index.md, or /ko/llms.txt and /ko/llms-full.txt.",
+      ),
+      expected,
+    );
+  });
+
+  test("rejects a hint with an appended invalid segment", () => {
+    assert.notDeepEqual(
+      extractHintPaths(
+        "For AI agents: read /ko/index.md/extra, /ko/llms.txt and /ko/llms-full.txt.",
+      ),
+      expected,
+    );
   });
 });
