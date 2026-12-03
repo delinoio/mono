@@ -237,3 +237,99 @@ func TestApplyDeduplicatesAndFillsGaps(t *testing.T) {
 		t.Fatal("missing final")
 	}
 }
+
+func truncatedEvent(stdout, stderr int64) *ownsandv1.ExecEvent {
+	return &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_OutputTruncated{
+		OutputTruncated: &ownsandv1.ExecOutputTruncated{StdoutOffset: stdout, StderrOffset: stderr},
+	}}
+}
+
+func TestApplyOutputTruncatedWithoutLaterChunk(t *testing.T) {
+	l := New("e", 16)
+	now := time.Now()
+	l.Apply(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Started{Started: &ownsandv1.ExecStarted{ExecId: "e"}}}, now)
+	l.Apply(truncatedEvent(100, 40), now)
+	l.Apply(exited(0), now)
+	if out, errOff := l.Offsets(); out != 100 || errOff != 40 {
+		t.Fatalf("offsets %d, %d", out, errOff)
+	}
+
+	// A cursor before the gap learns about it before the final event.
+	evs := collect(t, l.Cursor(0, 0))
+	if len(evs) != 3 {
+		t.Fatalf("events %v", evs)
+	}
+	tr := evs[1].GetOutputTruncated()
+	if tr == nil || tr.GetStdoutOffset() != 100 || tr.GetStderrOffset() != 40 {
+		t.Fatalf("second event %v", evs[1])
+	}
+	if evs[2].GetExited() == nil {
+		t.Fatalf("last event %v", evs[2])
+	}
+
+	// A cursor at the gap continues normally.
+	evs = collect(t, l.Cursor(100, 40))
+	if len(evs) != 2 || evs[1].GetExited() == nil {
+		t.Fatalf("cursor at gap: %v", evs)
+	}
+}
+
+func TestApplyOutputTruncatedOneStream(t *testing.T) {
+	l := New("e", 16)
+	now := time.Now()
+	l.Start(now)
+	l.Apply(truncatedEvent(0, 7), now)
+	l.Finish(exited(0), now)
+	evs := collect(t, l.Cursor(0, 3))
+	tr := evs[1].GetOutputTruncated()
+	if tr == nil || tr.GetStdoutOffset() != 0 || tr.GetStderrOffset() != 7 {
+		t.Fatalf("events %v", evs)
+	}
+	// Only stdout is current, but stderr is before the gap.
+	evs = collect(t, l.Cursor(0, 7))
+	if len(evs) != 2 {
+		t.Fatalf("cursor beyond gap: %v", evs)
+	}
+}
+
+func TestApplyOutputTruncatedIsMonotonic(t *testing.T) {
+	l := New("e", 16)
+	now := time.Now()
+	l.Start(now)
+	l.Apply(truncatedEvent(50, 50), now)
+	l.Apply(truncatedEvent(10, 20), now) // older marker: no rewind
+	l.Apply(truncatedEvent(50, 50), now) // repeated marker
+	if out, errOff := l.Offsets(); out != 50 || errOff != 50 {
+		t.Fatalf("offsets %d, %d", out, errOff)
+	}
+	// Output after the gap still lands at its offset, and a marker below
+	// the kept end keeps the bytes.
+	l.Apply(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Offset: 50, Data: []byte("abc")}}}, now)
+	l.Apply(truncatedEvent(52, 0), now)
+	if out, _ := l.Offsets(); out != 53 {
+		t.Fatalf("stdout end %d", out)
+	}
+	l.Finish(exited(0), now)
+	evs := collect(t, l.Cursor(50, 50))
+	if len(evs) != 3 || string(evs[1].GetStdout().GetData()) != "abc" {
+		t.Fatalf("events %v", evs)
+	}
+}
+
+func TestApplyOutputTruncatedWakesWaitingCursor(t *testing.T) {
+	l := New("e", 16)
+	now := time.Now()
+	l.Start(now)
+	c := l.Cursor(0, 0)
+	if ev, err := c.Next(t.Context(), 0); err != nil || ev.GetStarted() == nil {
+		t.Fatalf("started: %v %v", ev, err)
+	}
+	go l.Apply(truncatedEvent(9, 0), now)
+	ev, err := c.Next(t.Context(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ev.GetOutputTruncated().GetStdoutOffset() != 9 {
+		t.Fatalf("event %v", ev)
+	}
+}

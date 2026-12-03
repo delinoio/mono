@@ -51,6 +51,17 @@ func (b *Buffer) Write(p []byte) {
 	}
 }
 
+// SkipTo records that the bytes before off are no longer available. When off
+// is beyond End, the kept bytes are dropped and the buffer restarts empty at
+// off. An offset at or before End changes nothing, so the offsets only move
+// forward.
+func (b *Buffer) SkipTo(off int64) {
+	if off <= b.end {
+		return
+	}
+	*b = Buffer{capacity: b.capacity, start: off, end: off}
+}
+
 // Start returns the offset of the oldest kept byte.
 func (b *Buffer) Start() int64 { return b.start }
 
