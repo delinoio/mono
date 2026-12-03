@@ -39,7 +39,9 @@ type Server struct {
 	// Limiter budgets response bytes per source IP.
 	Limiter *ratelimit.Limiter
 
-	requests, responses, limited, invalid atomic.Int64
+	// sendFailed counts responses whose write to the socket failed. Such a
+	// request is counted in requests but not in responses.
+	requests, responses, limited, invalid, sendFailed atomic.Int64
 
 	// statsStopped, when set, is called when the stats logger exits (tests).
 	statsStopped func()
@@ -220,9 +222,15 @@ func (s *Server) Serve(ctx context.Context, pc net.PacketConn) error {
 			s.limited.Add(1)
 			continue
 		}
-		if _, err := pc.WriteTo(resp, src); err == nil {
-			s.responses.Add(1)
+		if _, err := pc.WriteTo(resp, src); err != nil {
+			// Keep serving: one failed write must not stop the listener. The
+			// error is logged at debug level only, because a failing socket
+			// can fail on every request; stun_stats reports the count.
+			s.sendFailed.Add(1)
+			s.Logger.Debug("stun_send_failed", slog.String("error", err.Error()))
+			continue
 		}
+		s.responses.Add(1)
 	}
 }
 
@@ -238,9 +246,9 @@ func (s *Server) logStats(ctx context.Context) {
 			return
 		case <-t.C:
 		}
-		req, resp, lim, inv := s.requests.Swap(0), s.responses.Swap(0), s.limited.Swap(0), s.invalid.Swap(0)
-		if req != 0 || resp != 0 || lim != 0 || inv != 0 {
-			s.Logger.Info("stun_stats", slog.Int64("requests", req), slog.Int64("responses", resp), slog.Int64("rate_limited", lim), slog.Int64("invalid", inv))
+		req, resp, lim, inv, fail := s.requests.Swap(0), s.responses.Swap(0), s.limited.Swap(0), s.invalid.Swap(0), s.sendFailed.Swap(0)
+		if req != 0 || resp != 0 || lim != 0 || inv != 0 || fail != 0 {
+			s.Logger.Info("stun_stats", slog.Int64("requests", req), slog.Int64("responses", resp), slog.Int64("rate_limited", lim), slog.Int64("invalid", inv), slog.Int64("send_failed", fail))
 		}
 	}
 }

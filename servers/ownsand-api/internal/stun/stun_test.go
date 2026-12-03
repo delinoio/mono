@@ -39,6 +39,7 @@ func TestLogStatsEmitsNonemptySamples(t *testing.T) {
 			Responses   int64  `json:"responses"`
 			RateLimited int64  `json:"rate_limited"`
 			Invalid     int64  `json:"invalid"`
+			SendFailed  int64  `json:"send_failed"`
 		}
 		checkSample := func(want sample) {
 			t.Helper()
@@ -69,11 +70,14 @@ func TestLogStatsEmitsNonemptySamples(t *testing.T) {
 		checkSample(sample{RateLimited: 1})
 		s.invalid.Add(1)
 		checkSample(sample{Invalid: 1})
+		s.sendFailed.Add(1)
+		checkSample(sample{SendFailed: 1})
 		s.requests.Add(9)
 		s.responses.Add(4)
 		s.limited.Add(3)
 		s.invalid.Add(2)
-		checkSample(sample{Requests: 9, Responses: 4, RateLimited: 3, Invalid: 2})
+		s.sendFailed.Add(5)
+		checkSample(sample{Requests: 9, Responses: 4, RateLimited: 3, Invalid: 2, SendFailed: 5})
 		checkSample(sample{})
 	})
 }
@@ -262,6 +266,8 @@ type fakePacketConn struct {
 
 	mu     sync.Mutex
 	writes []net.Addr
+	// failWrites is the number of upcoming WriteTo calls that fail.
+	failWrites int
 }
 
 type fakeDatagram struct {
@@ -289,6 +295,10 @@ func (c *fakePacketConn) ReadFrom(p []byte) (int, net.Addr, error) {
 func (c *fakePacketConn) WriteTo(p []byte, addr net.Addr) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.failWrites > 0 {
+		c.failWrites--
+		return 0, errors.New("write failed")
+	}
 	c.writes = append(c.writes, addr)
 	return len(p), nil
 }
@@ -436,6 +446,31 @@ func TestRateLimitPerSource(t *testing.T) {
 	}
 	if int64(toFirst) != resp || toSecond != 1 {
 		t.Fatalf("responses addressed to %v: %d, to %v: %d; want %d and 1", first, toFirst, second, toSecond, resp)
+	}
+}
+
+func TestServeCountsSendFailuresAndKeepsAnswering(t *testing.T) {
+	pc := newFakePacketConn()
+	pc.failWrites = 1
+	s := New(slog.New(slog.NewJSONHandler(io.Discard, nil)), 2048, 8192)
+	startTestServer(t, s, pc)
+
+	first := &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 4000}
+	second := &net.UDPAddr{IP: net.IPv4(192, 0, 2, 2), Port: 4000}
+	pc.enqueue(pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest).Raw, first)
+	pc.enqueue(pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest).Raw, second)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for s.responses.Load() < 1 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	req, resp, limited := s.Stats()
+	if req != 2 || resp != 1 || limited != 0 || s.sendFailed.Load() != 1 || s.invalid.Load() != 0 {
+		t.Fatalf("requests %d, responses %d, rate limited %d, send failed %d, invalid %d; want 2, 1, 0, 1, 0",
+			req, resp, limited, s.sendFailed.Load(), s.invalid.Load())
+	}
+	if got := pc.writtenTo(); len(got) != 1 || got[0].String() != second.String() {
+		t.Fatalf("responses written to %v, want only %v", got, second)
 	}
 }
 
