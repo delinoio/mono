@@ -12,9 +12,12 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"unicode/utf8"
 
+	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/vendorhttp"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
 )
 
 func TestWatchQueueRotationDeadline(t *testing.T) {
@@ -170,5 +173,29 @@ func TestWatchHTTPResponseHeaderTimeout(t *testing.T) {
 				t.Fatalf("stream after the header budget: event %q, error %v", received, err)
 			}
 		})
+	}
+}
+
+func TestOperatorMessageNamesReleaseReasons(t *testing.T) {
+	t.Parallel()
+	reasons := []sandrunv1.RequestEndReason{
+		sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT,
+		sandrunv1.RequestEndReason_REQUEST_END_REASON_NO_ELIGIBLE_DEVICE,
+		sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_START_FAILED,
+		sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER,
+		sandrunv1.RequestEndReason_REQUEST_END_REASON_PROFILE_DELETED,
+		sandrunv1.RequestEndReason_REQUEST_END_REASON_INTEGRATION_REMOVED,
+	}
+	fallback := operatorMessage(&work.Request{EndReason: sandrunv1.RequestEndReason_REQUEST_END_REASON_UNSPECIFIED})
+	seen := map[string]sandrunv1.RequestEndReason{fallback: sandrunv1.RequestEndReason_REQUEST_END_REASON_UNSPECIFIED}
+	for _, r := range reasons {
+		msg := operatorMessage(&work.Request{EndReason: r})
+		if n := utf8.RuneCountInString(msg); n < 1 || n > 500 {
+			t.Errorf("%v: message length %d outside 1..500", r, n)
+		}
+		if prev, dup := seen[msg]; dup {
+			t.Errorf("%v: message %q duplicates the message of %v", r, msg, prev)
+		}
+		seen[msg] = r
 	}
 }
