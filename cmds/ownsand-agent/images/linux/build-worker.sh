@@ -21,6 +21,10 @@ pending_signal_status=0
 # recorded, and when a timed out removal left a recorded container in place.
 build_container_unresolved=false
 build_container_removal_stalled=false
+# PID of the running worker job, or empty when none runs. The stop handler reads
+# this variable, not `$!`: under `set -u`, Bash 3.2 (macOS /bin/bash) treats
+# `${!:-}` as an unbound variable while no background job exists yet.
+build_worker_pid=
 
 # The wrappers trap HUP, INT and TERM with this handler.
 handle_build_signal() {
@@ -53,6 +57,7 @@ run_docker_request() {
   set -m
   "$@" < /dev/null &
   pid="$!"
+  build_worker_pid="$pid"
   while kill -0 "$pid" 2>/dev/null; do
     if [ "$ticks" -le 0 ]; then
       kill -KILL %+ 2>/dev/null || true
@@ -68,6 +73,7 @@ run_docker_request() {
     wait "$pid" 2>/dev/null || status=$?
   fi
   set +m
+  build_worker_pid=
   build_worker_kind=
   signal_deferred=false
   return "$status"
@@ -86,14 +92,16 @@ run_build_worker() {
   fi
   "$@" <&0 &
   # Bash handles trapped signals immediately while waiting for a background job.
-  wait "$!" || status=$?
+  build_worker_pid="$!"
+  wait "$build_worker_pid" || status=$?
   set +m
+  build_worker_pid=
   build_worker_kind=
   return "$status"
 }
 
 stop_build_worker() {
-  local pid="${!:-}"
+  local pid="$build_worker_pid"
   if [ -z "$build_worker_kind" ] || [ -z "$pid" ]; then
     return 0
   fi
