@@ -728,7 +728,11 @@ func (s *Service) finishSnapshotImport(ctx context.Context, conn *hub.Conn, info
 		&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_CreateSandbox{CreateSandbox: cmd}})
 	if err != nil && !errors.Is(err, errCreateReservationStale) && !errors.Is(err, hub.ErrChannelClosed) {
 		s.Logger.WarnContext(ctx, "agent_command_send_failed", slog.String("sandbox_id", info.sandboxID), slog.Any("error", err))
-		if errors.Is(err, context.DeadlineExceeded) {
+		// Only the expiry of the import flow context is an import timeout.
+		// The create admission bounds its own database work with
+		// Timing.CreateFailTimeout, so its deadline can pass while ctx is
+		// still live; that is an unsent create like any other send error.
+		if errors.Is(err, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			if conn.Context().Err() == nil {
 				s.failImportTimeout(ctx, conn, info)
 			}
