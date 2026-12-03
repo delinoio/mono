@@ -596,12 +596,16 @@ func TestRequestURLsReplyHonorsEndedContext(t *testing.T) {
 	}
 }
 
-func TestRequestURLsGrantAndRejectionRemoveWaiter(t *testing.T) {
-	part := &ownsandv1.SignedPartUrl{PartNumber: 1, Url: "https://example.test/part"}
-	for _, reject := range []bool{false, true} {
-		a, queue := newURLRequestAgent()
-		go func() {
-			env := <-queue
+// startURLResponder answers the first signed URL request on queue with a
+// grant, or a rejection when reject is set. It also stops when stop closes, so
+// it never outlives a RequestURLs call that fails before it enqueues anything.
+// The returned channel closes when the responder goroutine exits.
+func startURLResponder(a *Agent, queue <-chan *ownsandv1.AgentEnvelope, stop <-chan struct{}, reject bool, part *ownsandv1.SignedPartUrl) <-chan struct{} {
+	exited := make(chan struct{})
+	go func() {
+		defer close(exited)
+		select {
+		case env := <-queue:
 			req := env.GetSignedUrlRequest()
 			g := &ownsandv1.SignedUrlGrant{RequestId: req.GetRequestId()}
 			if reject {
@@ -610,8 +614,21 @@ func TestRequestURLsGrantAndRejectionRemoveWaiter(t *testing.T) {
 				g.PartUrls = []*ownsandv1.SignedPartUrl{part}
 			}
 			a.deliverURLs(g)
-		}()
+		case <-stop:
+		}
+	}()
+	return exited
+}
+
+func TestRequestURLsGrantAndRejectionRemoveWaiter(t *testing.T) {
+	part := &ownsandv1.SignedPartUrl{PartNumber: 1, Url: "https://example.test/part"}
+	for _, reject := range []bool{false, true} {
+		a, queue := newURLRequestAgent()
+		stop := make(chan struct{})
+		exited := startURLResponder(a, queue, stop, reject, part)
 		urls, err := a.RequestURLs(context.Background(), "snap", ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_DOWNLOAD, []int32{1})
+		close(stop)
+		waitClosed(t, exited, "the URL responder to exit")
 		if reject {
 			if urls != nil || err == nil || err.Error() != "agent: signed URL request rejected: no" {
 				t.Errorf("urls = %v, err = %v, want nil URLs and the rejection diagnostic", urls, err)
@@ -622,6 +639,26 @@ func TestRequestURLsGrantAndRejectionRemoveWaiter(t *testing.T) {
 		if n := a.waiterCount(); n != 0 {
 			t.Errorf("reject=%v: %d URL waiters left behind", reject, n)
 		}
+	}
+}
+
+func TestRequestURLsFailureBeforeEnqueueStopsResponder(t *testing.T) {
+	a, queue := newURLRequestAgent()
+	stop := make(chan struct{})
+	exited := startURLResponder(a, queue, stop, false, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	urls, err := a.RequestURLs(ctx, "snap", ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_DOWNLOAD, []int32{1})
+	if urls != nil || err == nil {
+		t.Errorf("urls = %v, err = %v, want nil URLs and a context error", urls, err)
+	}
+	if n := len(queue); n != 0 {
+		t.Errorf("%d requests queued by a canceled call", n)
+	}
+	close(stop)
+	waitClosed(t, exited, "the URL responder to exit")
+	if n := a.waiterCount(); n != 0 {
+		t.Errorf("%d URL waiters left behind", n)
 	}
 }
 
