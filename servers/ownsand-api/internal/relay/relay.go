@@ -852,6 +852,12 @@ func (s *Stream) enqueueFrame(ctx context.Context, of outFrame) error {
 		err = ctx.Err()
 		if err == nil {
 			// The token guarantees room, see Conn.enqueueFrame.
+			// Test probe only: sample and publish the enqueue time before
+			// the frame becomes visible to the writer, so the observation
+			// is ordered before any send observation of the same frame.
+			if probe := c.execSend.Load(); probe.matches(of.frame) {
+				recordExecSendTime(probe.enqueued, time.Now())
+			}
 			c.out <- of
 		}
 	}
@@ -860,9 +866,6 @@ func (s *Stream) enqueueFrame(ctx context.Context, of outFrame) error {
 	if err != nil {
 		<-c.slots
 		return err
-	}
-	if probe := c.execSend.Load(); probe.matches(of.frame) {
-		recordExecSendTime(probe.enqueued, time.Now())
 	}
 	return nil
 }
