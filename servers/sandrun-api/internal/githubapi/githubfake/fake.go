@@ -220,6 +220,22 @@ func (f *Fake) ForgetRunner(id int64) {
 	f.Update(func() { delete(f.runners, id) })
 }
 
+// AddRunner registers a runner of an installation outside the REST API, as
+// a generate-jitconfig call whose response the client lost would have.
+func (f *Fake) AddRunner(installationID int64, name string, labels ...string) {
+	f.Update(func() {
+		inst := f.installations[installationID]
+		f.nextRunner++
+		f.runners[f.nextRunner] = &Runner{
+			Runner:    githubapi.Runner{ID: f.nextRunner, Name: name, RunnerGroupID: 7, Status: "offline", Ephemeral: true},
+			Org:       inst.Account.Login,
+			Labels:    append([]string{"self-hosted"}, labels...),
+			JIT:       "jit-" + randomHex(16),
+			accountID: inst.Account.ID,
+		}
+	})
+}
+
 // SetBusy marks a runner busy (it took a job), so a removal gets 422.
 func (f *Fake) SetBusy(name string, busy bool) {
 	f.Update(func() {

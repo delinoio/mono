@@ -331,3 +331,88 @@ func labelClaimRows(t *testing.T, w *ghWorld) (string, int) {
 	}
 	return names, audits
 }
+
+// failedUnsettledWorld returns a world whose only runner failed after an
+// uncertain JIT attempt: GitHub answered 503 and no runner ID was stored.
+func failedUnsettledWorld(t *testing.T) (*ghWorld, string) {
+	t.Helper()
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	ctx := t.Context()
+	w.link(t, 501, "acme")
+	profileID := w.createProfile(t, ghProfile("linux", 0))
+	w.gh.Update(func() { w.gh.FailJIT = http.StatusServiceUnavailable })
+	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
+	w.l.Engine.Pass(ctx, w.org.ID)
+	done := make(chan error, 1)
+	go func() { done <- w.l.Engine.RunReconciler(ctx) }()
+	t.Cleanup(func() { <-done })
+	eventually(t, "runner start to fail after the GitHub 503", func() bool {
+		return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_FAILED)) == 1
+	})
+	renameGitHubProfile(t, w, profileID)
+	return w, w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_FAILED)[0].GetRunnerId()
+}
+
+// TestGitHubLabelReuseKeepsUnresolvedRegistration covers a failed runner
+// whose JIT response was lost. An empty lookup by name does not prove that
+// GitHub holds no registration, so the reservation keeps blocking reuse.
+func TestGitHubLabelReuseKeepsUnresolvedRegistration(t *testing.T) {
+	t.Parallel()
+	for _, update := range []bool{false, true} {
+		name := "create"
+		if update {
+			name = "rename"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, runnerID := failedUnsettledWorld(t)
+			var destination string
+			if update {
+				destination = w.createProfile(t, ghProfile("destination", 0))
+			}
+			profilesBefore, auditsBefore := labelClaimRows(t, w)
+			_, err := claimLinuxLabel(t, w, destination)
+			wantCode(t, "reuse with an unconfirmed JIT attempt", err, connect.CodeFailedPrecondition)
+			if profilesAfter, auditsAfter := labelClaimRows(t, w); profilesAfter != profilesBefore || auditsAfter != auditsBefore {
+				t.Fatalf("failed claim changed profiles %q -> %q or audit events %d -> %d", profilesBefore, profilesAfter, auditsBefore, auditsAfter)
+			}
+			var removed bool
+			if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT registration_removed FROM github_runners WHERE runner_id = $1", runnerID).Scan(&removed); err != nil {
+				t.Fatal(err)
+			}
+			if removed {
+				t.Fatal("the unresolved registration was marked removed")
+			}
+		})
+	}
+}
+
+// TestGitHubLabelReuseClearsProvenRegistration covers the two ways a failed
+// runner's reservation can clear: GitHub confirms the deletion after a lookup
+// finds the registration, or the row proves that no JIT attempt exists.
+func TestGitHubLabelReuseClearsProvenRegistration(t *testing.T) {
+	t.Parallel()
+	t.Run("lookup finds the registration", func(t *testing.T) {
+		t.Parallel()
+		w, runnerID := failedUnsettledWorld(t)
+		w.gh.Update(func() { w.gh.FailJIT = 0 })
+		// The lost response did register the runner at GitHub.
+		w.gh.AddRunner(501, "sandrun-"+runnerID, reusedGitHubLabel)
+		if _, err := claimLinuxLabel(t, w, ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, exists := w.gh.RunnerByName("sandrun-" + runnerID); exists {
+			t.Fatal("the found registration survived the label claim")
+		}
+	})
+	t.Run("no JIT attempt exists", func(t *testing.T) {
+		t.Parallel()
+		w, runnerID := failedUnsettledWorld(t)
+		if _, err := w.env.DB.Pool.Exec(t.Context(), "UPDATE github_runners SET jit_not_attempted = true WHERE runner_id = $1", runnerID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := claimLinuxLabel(t, w, ""); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
