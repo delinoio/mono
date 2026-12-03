@@ -119,7 +119,9 @@ func TestRemoveDeviceAfterOrganizationDeletion(t *testing.T) {
 		return deleteOrganizationWithContext(ctx, org)
 	})
 	deletionPID := waitForBlockedFixtureQuery(t, env, deviceRemovalUpdate, holder.Conn().PgConn().PID())
-	// A later clock makes an overwrite of the tombstone visible.
+	// The deletion stamped the tombstone with this clock. A later clock makes
+	// an overwrite of the tombstone visible.
+	deletionClock := env.Clock.Now()
 	env.Clock.Advance(time.Minute)
 	removed := startFixtureLockWorker(t, "RemoveDevice", func(ctx context.Context) error {
 		return removeDeviceWithContext(ctx, org, dev.ID)
@@ -138,8 +140,13 @@ func TestRemoveDeviceAfterOrganizationDeletion(t *testing.T) {
 	if r.removeAudits != 0 || r.removeEvents != 1 {
 		t.Fatalf("removal records = %+v, want no device removal audit event and the deletion's control event", r)
 	}
-	if want := env.Clock.Now().Add(-time.Minute); !r.removeTime.Equal(want) {
-		t.Fatalf("remove_time = %v, want the deletion's %v", r.removeTime, want)
+	if !r.removeTime.Equal(deletionClock) {
+		t.Fatalf("remove_time = %v, want the deletion's %v", r.removeTime, deletionClock)
+	}
+	// tombstoneLifetime is unexported in package api, so the test repeats its
+	// 365-day value.
+	if want := deletionClock.Add(365 * 24 * time.Hour); !r.tombstoneExpireTime.Equal(want) {
+		t.Fatalf("tombstone_expire_time = %v, want the deletion's %v", r.tombstoneExpireTime, want)
 	}
 }
 
