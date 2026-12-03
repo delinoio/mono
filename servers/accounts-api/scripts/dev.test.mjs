@@ -165,11 +165,13 @@ function startLauncher(t, { port = 0, env = {}, pathPrefix } = {}) {
   childEnv.METRICS_ADDR = "";
   delete childEnv.CORS_ORIGINS;
   delete childEnv.WEB_ORIGIN;
-  // The optional Logto Management resource and usage client allow list are
-  // validated at startup too, so an invalid inherited value would stop the
-  // default fixture. Tests that need either set it through `env`.
+  // The optional Logto Management resource, usage client allow list and direct
+  // database URL are validated or parsed at startup too (the direct URL before
+  // RUN_MIGRATIONS is consulted), so an invalid inherited value would stop the
+  // default fixture. Tests that need any of them set it through `env`.
   delete childEnv.LOGTO_MANAGEMENT_RESOURCE;
   delete childEnv.USAGE_SERVICE_CLIENTS;
+  delete childEnv.DIRECT_DATABASE_URL;
   // Keep the fixture independent of the host's telemetry configuration.
   for (const name of Object.keys(childEnv)) {
     if (name.startsWith("OTEL_")) delete childEnv[name];
@@ -470,6 +472,7 @@ console.log(JSON.stringify({
   event: "env",
   resource: read("LOGTO_MANAGEMENT_RESOURCE"),
   clients: read("USAGE_SERVICE_CLIENTS"),
+  directDatabaseUrl: read("DIRECT_DATABASE_URL"),
 }));
 `;
   return fakeGo(
@@ -488,6 +491,7 @@ test(
     const inherited = {
       LOGTO_MANAGEMENT_RESOURCE: "not-a-url",
       USAGE_SERVICE_CLIENTS: "garbage",
+      DIRECT_DATABASE_URL: "not a url",
     };
     for (const [name, value] of Object.entries(inherited)) {
       const previous = process.env[name];
@@ -505,6 +509,7 @@ test(
       event: "env",
       resource: null,
       clients: null,
+      directDatabaseUrl: null,
     });
 
     // The real server must start although the parent holds invalid values.
@@ -521,6 +526,7 @@ test(
       env: {
         LOGTO_MANAGEMENT_RESOURCE: "https://management.example/api",
         USAGE_SERVICE_CLIENTS: "client-a",
+        DIRECT_DATABASE_URL: "postgres://direct@127.0.0.1:1/accounts",
       },
       pathPrefix: fakeGoBuildingOptionalSettingsPrinter(t),
     });
@@ -529,6 +535,7 @@ test(
       event: "env",
       resource: "https://management.example/api",
       clients: "client-a",
+      directDatabaseUrl: "postgres://direct@127.0.0.1:1/accounts",
     });
   },
 );
