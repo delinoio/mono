@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/delinoio/mono/go/ownsand/datapath"
@@ -173,17 +174,38 @@ func TestKeepaliveEchoWhileOutboundQueueIsFull(t *testing.T) {
 }
 
 func TestKeepaliveEchoRestartsOutboundIdleInterval(t *testing.T) {
-	sc := runStepConn(t, stepLimits)
-	sc.awaitFrame(t)
-	sc.clk.advance(stepLimits.Keepalive * 3 / 4)
-	sc.deliver(t, echoRequest())
-	requireEchoReply(t, sc.awaitFrame(t))
-	awaitStepValue(t, "lastSend", &sc.c.lastSend, int64(sc.clk.Elapsed()))
+	// The bubble makes the writer's progress observable: synctest.Wait returns
+	// only when the writer has stored lastSend for the frame it sent and is
+	// blocked again, so no store can land after the clock moves.
+	synctest.Test(t, func(t *testing.T) {
+		sc := runStepConn(t, stepLimits)
+		if f := sc.awaitFrame(t); f.GetSupportedFrameKinds() == nil {
+			t.Fatalf("sent %v, want supported frame kinds", f)
+		}
+		synctest.Wait()
+		// The setup frame went out at monotonic time zero. The echo below is
+		// sent at a later time, so its lastSend value differs from this one.
+		setupSend := int64(sc.clk.Elapsed())
+		if got := sc.c.lastSend.Load(); got != setupSend {
+			t.Fatalf("lastSend after the setup send = %d, want %d", got, setupSend)
+		}
 
-	sc.clk.advance(stepLimits.Keepalive / 2)
-	sc.expectNoFrame(t, "the echo restarted the outbound idle interval")
-	sc.clk.advance(stepLimits.Keepalive / 2)
-	requireEchoReply(t, sc.awaitFrame(t))
+		sc.clk.advance(stepLimits.Keepalive * 3 / 4)
+		sc.deliver(t, echoRequest())
+		requireEchoReply(t, sc.awaitFrame(t))
+		echoSend := int64(sc.clk.Elapsed())
+		if echoSend == setupSend {
+			t.Fatal("the echo send time equals the setup send time")
+		}
+		// Observe the echo's own store before the quiet interval starts.
+		awaitStepValue(t, "lastSend", &sc.c.lastSend, echoSend)
+		synctest.Wait()
+
+		sc.clk.advance(stepLimits.Keepalive / 2)
+		sc.expectNoFrame(t, "the echo restarted the outbound idle interval")
+		sc.clk.advance(stepLimits.Keepalive / 2)
+		requireEchoReply(t, sc.awaitFrame(t))
+	})
 }
 
 // TestKeepaliveFixtureJoinsRunAfterEarlyFailure covers a test that stops before
