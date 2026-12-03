@@ -26,7 +26,12 @@ import {
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { useVendorCredentials } from "../queries.ts";
 import { useOrg } from "./shell.tsx";
-import { ConfirmDialog, FormDialog, QueryBoundary } from "./ui.tsx";
+import {
+  ConfirmDialog,
+  FormDialog,
+  QueryBoundary,
+  showsFullError,
+} from "./ui.tsx";
 
 /** The largest Codex auth.json that the control plane accepts. */
 export const MAX_AUTH_JSON_BYTES = 64 * 1024;
@@ -92,6 +97,12 @@ export function VendorCredentialSection({ scope }: { scope: CredentialScope }) {
   const [editing, setEditing] = useState<AgentVendor>();
   const [deleting, setDeleting] = useState<VendorCredential>();
   const organizationScope = scope === CredentialScope.ORGANIZATION;
+  // QueryBoundary replaces the list with a full error notice in this state.
+  // The confirmation must not stay open over that notice or delete a row the
+  // list no longer shows. Clearing the target also stops a later successful
+  // refetch from reopening the dialog: the user clicks Delete again.
+  const listUnavailable = showsFullError(credentials);
+  if (listUnavailable && deleting !== undefined) setDeleting(undefined);
 
   return (
     <>
@@ -184,7 +195,7 @@ export function VendorCredentialSection({ scope }: { scope: CredentialScope }) {
         onSaved={refresh}
       />
       <ConfirmDialog
-        open={deleting !== undefined}
+        open={deleting !== undefined && !listUnavailable}
         onOpenChange={(open) => !open && setDeleting(undefined)}
         title={t("credentials.deleteTitle", {
           vendor: deleting === undefined ? "" : vendorName(deleting.vendor, t),
@@ -195,12 +206,16 @@ export function VendorCredentialSection({ scope }: { scope: CredentialScope }) {
             : t("credentials.deleteUserDescription")
         }
         confirmLabel={t("credentials.deleteConfirm")}
-        onConfirm={() =>
-          remove.mutateAsync({
+        onConfirm={async () => {
+          if (deleting === undefined || showsFullError(credentials)) {
+            setDeleting(undefined);
+            return;
+          }
+          await remove.mutateAsync({
             organizationId,
-            vendorCredentialId: deleting!.vendorCredentialId,
-          })
-        }
+            vendorCredentialId: deleting.vendorCredentialId,
+          });
+        }}
       />
     </>
   );

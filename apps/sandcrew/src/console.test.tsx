@@ -2708,6 +2708,117 @@ describe("chat view", () => {
   });
 });
 
+describe("settings: credential deletion while the list fails", () => {
+  const surfaces = [
+    {
+      name: "organization settings for an owner",
+      path: `/orgs/${ACME}/settings/organization`,
+      deleteLabel: "Delete the Claude Code credential",
+    },
+    {
+      name: "personal settings for a member",
+      path: `/orgs/${MOCK_IDS.northwind}/settings`,
+      deleteLabel: "Delete the OpenAI Codex credential",
+    },
+  ];
+
+  /** A transport whose credential list fails on demand with a code. */
+  function failingList() {
+    const { transport: recorded, calls } = recording(
+      createMockTransport({ agentStepMs: 5 }),
+    );
+    const state: { code: Code | undefined } = { code: undefined };
+    const transport: Transport = {
+      ...recorded,
+      async unary(method, ...rest) {
+        if (method.name === "ListVendorCredentials" && state.code != null) {
+          calls.push({ method: "ListVendorCredentials(failed)", input: {} });
+          throw new ConnectError("list failed", state.code);
+        }
+        return recorded.unary(method, ...rest);
+      },
+    };
+    return { transport, calls, state, queryClient: testQueryClient() };
+  }
+
+  const deletes = (calls: { method: string }[]) =>
+    calls.filter((c) => c.method === "DeleteVendorCredential");
+
+  describe.each(surfaces)("$name", ({ path, deleteLabel }) => {
+    test("closes the confirmation on PermissionDenied and needs a fresh click after recovery", async () => {
+      const { transport, calls, state, queryClient } = failingList();
+      renderConsole(path, { transport, queryClient });
+      await click(await screen.findByRole("button", { name: deleteLabel }));
+      expect(await screen.findByRole("alertdialog")).toBeTruthy();
+
+      state.code = Code.PermissionDenied;
+      await act(async () => {
+        await invalidateServices(queryClient, CredentialService);
+      });
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(
+        await screen.findByRole("button", { name: "Try again" }),
+      ).toBeTruthy();
+
+      // A successful refetch shows the list but does not reopen the dialog.
+      state.code = undefined;
+      await click(screen.getByRole("button", { name: "Try again" }));
+      await screen.findByRole("button", { name: deleteLabel });
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(deletes(calls)).toHaveLength(0);
+
+      // A fresh click opens the ordinary confirmation, which deletes.
+      await click(screen.getByRole("button", { name: deleteLabel }));
+      const dialog = await screen.findByRole("alertdialog");
+      await click(
+        within(dialog).getByRole("button", { name: "Delete credential" }),
+      );
+      await waitFor(() => expect(deletes(calls)).toHaveLength(1));
+    });
+
+    // These codes also make the shell leave the page (sign-in or the
+    // organization list), so no retry button exists to assert on.
+    test.each([Code.Unauthenticated, Code.NotFound] as const)(
+      "closes the confirmation and sends no delete when the list fails with code %s",
+      async (code) => {
+        const { transport, calls, state, queryClient } = failingList();
+        renderConsole(path, { transport, queryClient });
+        await click(await screen.findByRole("button", { name: deleteLabel }));
+        expect(await screen.findByRole("alertdialog")).toBeTruthy();
+
+        state.code = code;
+        await act(async () => {
+          await invalidateServices(queryClient, CredentialService);
+        });
+        await settle();
+        await waitFor(() =>
+          expect(screen.queryByRole("alertdialog")).toBeNull(),
+        );
+        expect(deletes(calls)).toHaveLength(0);
+      },
+    );
+
+    test("keeps the confirmation usable after a transient Unavailable error with cached data", async () => {
+      const { transport, calls, state, queryClient } = failingList();
+      renderConsole(path, { transport, queryClient });
+      await click(await screen.findByRole("button", { name: deleteLabel }));
+      await screen.findByRole("alertdialog");
+
+      state.code = Code.Unavailable;
+      await act(async () => {
+        await invalidateServices(queryClient, CredentialService);
+      });
+      await settle();
+      const dialog = screen.getByRole("alertdialog");
+      state.code = undefined;
+      await click(
+        within(dialog).getByRole("button", { name: "Delete credential" }),
+      );
+      await waitFor(() => expect(deletes(calls)).toHaveLength(1));
+    });
+  });
+});
+
 describe("settings", () => {
   test("saves a vendor credential without showing or storing its value", async () => {
     const { transport, calls } = recording(
