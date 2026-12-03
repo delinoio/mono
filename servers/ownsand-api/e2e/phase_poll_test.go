@@ -376,3 +376,65 @@ func TestPollPhaseRejectsSuccessAtTheDeadlineBeforeTheContextTimerRuns(t *testin
 		}
 	})
 }
+
+func TestWaitForSandboxStateStartsNoReadAfterTheDeadline(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx := deadlineWithoutTimer{t.Context(), time.Now().Add(time.Millisecond)}
+		time.Sleep(time.Millisecond)
+		reads := 0
+		_, err := waitForSandboxState(ctx, "RUNNING", func(context.Context) (*ownsandv1.Sandbox, error) {
+			reads++
+			return &ownsandv1.Sandbox{State: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING}, nil
+		}, func(*ownsandv1.Sandbox) bool { return true })
+		if !errors.Is(err, context.DeadlineExceeded) || reads != 0 {
+			t.Fatalf("wait = %v after %d reads, want a deadline error without a read", err, reads)
+		}
+	})
+}
+
+func TestWaitForSandboxStateRejectsMatchAtTheDeadlineBeforeTheContextTimerRuns(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx := deadlineWithoutTimer{t.Context(), time.Now().Add(time.Millisecond)}
+		info, err := waitForSandboxState(ctx, "RUNNING", func(context.Context) (*ownsandv1.Sandbox, error) {
+			time.Sleep(time.Millisecond)
+			return &ownsandv1.Sandbox{State: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING}, nil
+		}, func(i *ownsandv1.Sandbox) bool { return i.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING })
+		if !errors.Is(err, context.DeadlineExceeded) || info != nil {
+			t.Fatalf("wait = %v, %v, want a deadline error", info, err)
+		}
+	})
+}
+
+func TestWaitForSandboxStateAcceptsTimelyMatchAndKeepsLastReadErrorOnFailure(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		reads := 0
+		running := func(i *ownsandv1.Sandbox) bool { return i.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING }
+		info, err := waitForSandboxState(ctx, "RUNNING", func(context.Context) (*ownsandv1.Sandbox, error) {
+			reads++
+			switch reads {
+			case 1:
+				return nil, errors.New("transient")
+			case 2:
+				return &ownsandv1.Sandbox{State: ownsandv1.SandboxState_SANDBOX_STATE_UNREACHABLE}, nil
+			}
+			return &ownsandv1.Sandbox{State: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING}, nil
+		}, running)
+		if err != nil || !running(info) || reads != 3 {
+			t.Fatalf("wait = %v, %v after %d reads, want RUNNING after 3", info, err, reads)
+		}
+
+		short, cancelShort := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancelShort()
+		_, err = waitForSandboxState(short, "RUNNING", func(context.Context) (*ownsandv1.Sandbox, error) {
+			return nil, errors.New("read broke")
+		}, running)
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "read broke") || !strings.Contains(err.Error(), "RUNNING") {
+			t.Fatalf("wait error = %v, want the deadline, the target and the last read error", err)
+		}
+	})
+}
