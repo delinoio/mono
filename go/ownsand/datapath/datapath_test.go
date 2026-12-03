@@ -188,14 +188,22 @@ func TestConsumesCredit(t *testing.T) {
 	}
 }
 
+// protocolChunk is the largest file chunk the protocol contract allows (1 MiB).
+// It is a literal, independent of MaxFileChunkSize, so that shrinking
+// MaxFileChunkSize makes the tests below fail instead of shrinking their payload.
+const protocolChunk = 1 << 20
+
 // maxChunkFrame returns a frame with the largest file chunk.
 func maxChunkFrame() *ownsandv1.DataFrame {
 	return MustNewFrame(7, sandboxID, &ownsandv1.FileReadEvent{Event: &ownsandv1.FileReadEvent_Chunk{
-		Chunk: &ownsandv1.FileChunk{Offset: 1 << 40, Data: bytes.Repeat([]byte{0xab}, MaxFileChunkSize)},
+		Chunk: &ownsandv1.FileChunk{Offset: 1 << 40, Data: bytes.Repeat([]byte{0xab}, protocolChunk)},
 	}})
 }
 
 func TestMaxFileChunkFitsInFrame(t *testing.T) {
+	if MaxFileChunkSize < protocolChunk {
+		t.Fatalf("MaxFileChunkSize = %d, want at least %d", MaxFileChunkSize, protocolChunk)
+	}
 	f := maxChunkFrame()
 	if err := CheckFrameSize(f); err != nil {
 		t.Fatal(err)
@@ -203,13 +211,20 @@ func TestMaxFileChunkFitsInFrame(t *testing.T) {
 	write := MustNewFrame(7, sandboxID, &ownsandv1.WriteFileRequest{
 		OrganizationId: sandboxID, SandboxId: sandboxID, WriteId: sandboxID,
 		Path: "/" + strings.Repeat("p", 4096), BindingSalt: make([]byte, 32), Offset: 1 << 40,
-		Data:   bytes.Repeat([]byte{1}, MaxFileChunkSize),
+		Data:   bytes.Repeat([]byte{1}, protocolChunk),
 		Finish: &ownsandv1.WriteFileFinish{SizeBytes: 1 << 40, Mode: 0o644},
 	})
 	if err := CheckFrameSize(write); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := MarshalFrame(write); err != nil {
+	encoded, err := MarshalFrame(write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(encoded) > MaxFrameSize {
+		t.Fatalf("encoded write frame is %d bytes, MaxFrameSize is %d", len(encoded), MaxFrameSize)
+	}
+	if _, err := EncodeMessages(write); err != nil {
 		t.Fatal(err)
 	}
 }

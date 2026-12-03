@@ -219,6 +219,11 @@ func TestAttachReadWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantInvalid(t, "first without path", WriteFileRequest(later, true), "path")
+	exact := proto.Clone(first).(*ownsandv1.WriteFileRequest)
+	exact.Data = make([]byte, 1<<20)
+	if err := WriteFileRequest(exact, true); err != nil {
+		t.Fatalf("chunk of exactly 1 MiB: %v", err)
+	}
 	big := proto.Clone(first).(*ownsandv1.WriteFileRequest)
 	big.Data = make([]byte, 1<<20+1)
 	wantInvalid(t, "chunk over 1 MiB", WriteFileRequest(big, true), "data")
