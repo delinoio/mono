@@ -297,8 +297,9 @@ func TestInstallScript(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell test")
 	}
-	run := func(claudeVersion string, git bool) int {
+	run := func(claudeVersion string, git bool) (int, int) {
 		home := t.TempDir()
+		marker := filepath.Join(home, "curl-calls")
 		bin := filepath.Join(home, ".local", "bin")
 		if err := os.MkdirAll(bin, 0o755); err != nil {
 			t.Fatal(err)
@@ -314,8 +315,10 @@ func TestInstallScript(t *testing.T) {
 		if git {
 			stub("git", "exit 0")
 		}
-		// The installer download fails: no network access in tests.
-		stub("curl", "exit 22")
+		// The installer download fails: no network access in tests. The stub
+		// records each call, so a test can tell a failed download (exit 12)
+		// from another failure that also exits 12, such as mktemp.
+		stub("curl", "echo called >> '"+marker+"'\nexit 22")
 		// Only the tools that the script needs, so a git or curl of the
 		// test host is not found.
 		tools := filepath.Join(home, "tools")
@@ -323,31 +326,46 @@ func TestInstallScript(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, name := range []string{"sed", "sort", "head", "mktemp", "rm", "bash"} {
-			if p, err := exec.LookPath(name); err == nil {
-				_ = os.Symlink(p, filepath.Join(tools, name))
+			p, err := exec.LookPath(name)
+			if err != nil {
+				t.Fatalf("install script test setup: required tool %q is missing: %v", name, err)
+			}
+			if err := os.Symlink(p, filepath.Join(tools, name)); err != nil {
+				t.Fatalf("install script test setup: link %q: %v", name, err)
 			}
 		}
 		cmd := exec.Command("/bin/sh", "-c", InstallScript(sandrunv1.GuestOs_GUEST_OS_LINUX))
 		cmd.Env = []string{"HOME=" + home, "PATH=" + tools}
 		_ = cmd.Run()
-		return cmd.ProcessState.ExitCode()
+		calls := 0
+		if data, err := os.ReadFile(marker); err == nil {
+			calls = strings.Count(string(data), "called")
+		} else if !os.IsNotExist(err) {
+			t.Fatalf("read curl marker: %v", err)
+		}
+		return cmd.ProcessState.ExitCode(), calls
 	}
 	for _, tc := range []struct {
 		version string
 		git     bool
 		code    int
+		curl    int
 	}{
-		{"2.1.224", true, 0},
-		{"2.1.330", true, 0},
-		{"2.10.0", true, 0},
-		{"3.0.0", true, 0},
-		{"2.1.223", true, 12},
-		{"2.0.999", true, 12},
-		{"", true, 12},
-		{"2.1.330", false, 14},
+		{"2.1.224", true, 0, 0},
+		{"2.1.330", true, 0, 0},
+		{"2.10.0", true, 0, 0},
+		{"3.0.0", true, 0, 0},
+		{"2.1.223", true, 12, 1},
+		{"2.0.999", true, 12, 1},
+		{"", true, 12, 1},
+		{"2.1.330", false, 14, 0},
 	} {
-		if code := run(tc.version, tc.git); code != tc.code {
+		code, curl := run(tc.version, tc.git)
+		if code != tc.code {
 			t.Errorf("claude %q git %v: exit %d, want %d", tc.version, tc.git, code, tc.code)
+		}
+		if curl != tc.curl {
+			t.Errorf("claude %q git %v: curl called %d times, want %d", tc.version, tc.git, curl, tc.curl)
 		}
 	}
 	if s := InstallScript(sandrunv1.GuestOs_GUEST_OS_WINDOWS); !strings.Contains(s, "exit 15") {
