@@ -2762,6 +2762,69 @@ describe("ToastRegion", () => {
     expect(button).toContain("overflow-wrap: anywhere");
   });
 
+  // happy-dom computes no layout, so this checks the stylesheet source. The
+  // region and each toast stay within the viewport minus the 16px edge offsets,
+  // the safe areas and the keyboard inset. A toast scrolls inside itself, and an
+  // expanded stack scrolls in the region, so tall text and controls stay
+  // reachable in a short viewport.
+  describe("short viewports", () => {
+    const bound = "var(--dui-toast-max-block)";
+
+    test("bounds the block size by the edge offsets, safe areas and keyboard", () => {
+      const region = block(".dui-toast-region");
+      const declarations = region.match(/--dui-toast-max-block:[^;]+;/g) ?? [];
+      // A `100vh` fallback first, then the `100dvh` value.
+      expect(declarations).toHaveLength(2);
+      expect(declarations[0]).toContain("100vh");
+      expect(declarations[1]).toContain("100dvh");
+      for (const declaration of declarations) {
+        expect(declaration).toContain("32px");
+        expect(declaration).toContain("env(safe-area-inset-top, 0px)");
+        expect(declaration).toContain("env(safe-area-inset-bottom, 0px)");
+        expect(declaration).toContain("var(--keyboard-inset, 0px)");
+      }
+      expect(region).toContain(`max-height: ${bound}`);
+    });
+
+    test("scrolls a toast taller than the bound inside itself", () => {
+      const toastRule = block(".dui-toast");
+      expect(toastRule).toContain(`max-height: ${bound}`);
+      expect(toastRule).toContain("overflow-y: auto");
+      expect(toastRule).toContain("overflow-x: hidden");
+      expect(block(".dui-toast:not([data-front], [data-expanded])")).toContain(
+        "overflow: hidden",
+      );
+    });
+
+    test("scrolls an expanded stack in the region and keeps its shadow room", () => {
+      const region = block(".dui-toast-region[data-expanded]");
+      expect(region).toContain("overflow-y: auto");
+      expect(region).toContain("height: var(--dui-toast-stack-block)");
+      expect(region).toContain("box-sizing: content-box");
+      expect(region).toContain("padding: var(--dui-toast-bleed)");
+      expect(region).toContain("scroll-padding: var(--dui-toast-bleed)");
+      // The list keeps the full stack height inside the flex column region.
+      const list = block(
+        '.dui-toast-region[data-expanded] [data-slot="toast-list"]',
+      );
+      expect(list).toContain("flex: none");
+      expect(list).toContain("height: var(--dui-toast-stack-block)");
+      // The margins cancel the padding for each placement and alignment.
+      expect(region).toContain(
+        "margin-bottom: calc(-1 * var(--dui-toast-bleed))",
+      );
+      expect(
+        block('.dui-toast-region[data-expanded][data-side="top"]'),
+      ).toContain("margin-top: calc(-1 * var(--dui-toast-bleed))");
+      expect(
+        block('.dui-toast-region[data-expanded][data-align="start"]'),
+      ).toContain("margin-inline-start: calc(-1 * var(--dui-toast-bleed))");
+      expect(
+        block('.dui-toast-region[data-expanded][data-align="end"]'),
+      ).toContain("margin-inline-end: calc(-1 * var(--dui-toast-bleed))");
+    });
+  });
+
   // happy-dom computes no layout, so this checks the stylesheet source: the
   // toast hides overflow, so an unbroken token in the title or description
   // (for example an email address) must break inside the text column, and the

@@ -816,6 +816,17 @@
   /* Toast. The newest toast sits in front of the stack. */
   /* Reset the browser's top-layer popover insets and auto margins. */
   .dui-toast-region {
+    /* The block size left between the 16px edge offsets, the safe areas and
+       the on-screen keyboard. The region and the toasts never grow past it;
+       the `100vh` declaration is the fallback for browsers without `dvh`. */
+    --dui-toast-max-block: calc(
+      100vh - 32px - env(safe-area-inset-top, 0px) -
+        env(safe-area-inset-bottom, 0px) - var(--keyboard-inset, 0px)
+    );
+    --dui-toast-max-block: calc(
+      100dvh - 32px - env(safe-area-inset-top, 0px) -
+        env(safe-area-inset-bottom, 0px) - var(--keyboard-inset, 0px)
+    );
     position: fixed;
     inset: auto;
     bottom: calc(
@@ -839,6 +850,7 @@
       )
     );
     height: var(--toast-front-height);
+    max-height: var(--dui-toast-max-block);
     margin: 0;
     padding: 0;
     border: 0;
@@ -868,8 +880,38 @@
     margin-inline-start: auto;
   }
 
+  /* An expanded stack taller than the bound scrolls in the region. The list
+     keeps the full stack height, so every toast stays inside the scrollable
+     area for both placements. */
   .dui-toast-region[data-expanded] {
-    height: calc(var(--toast-stack-height) + (var(--toast-count) - 1) * 8px);
+    --dui-toast-stack-block: calc(
+      var(--toast-stack-height) + (var(--toast-count) - 1) * 8px
+    );
+    height: var(--dui-toast-stack-block);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    /* A scroll container clips the toast shadows (0 8px 24px). The padding
+       gives them room, and the margins below cancel it, so the toasts keep
+       their place. The scroll padding keeps a focused control clear of the
+       viewport edge. */
+    --dui-toast-bleed: 32px;
+    box-sizing: content-box;
+    padding: var(--dui-toast-bleed);
+    margin-bottom: calc(-1 * var(--dui-toast-bleed));
+    scroll-padding: var(--dui-toast-bleed);
+  }
+
+  .dui-toast-region[data-expanded][data-side="top"] {
+    margin-top: calc(-1 * var(--dui-toast-bleed));
+    margin-bottom: 0;
+  }
+
+  .dui-toast-region[data-expanded][data-align="start"] {
+    margin-inline-start: calc(-1 * var(--dui-toast-bleed));
+  }
+
+  .dui-toast-region[data-expanded][data-align="end"] {
+    margin-inline-end: calc(-1 * var(--dui-toast-bleed));
   }
 
   .dui-toast-region [data-slot="toast-list"] {
@@ -878,6 +920,13 @@
     margin: 0;
     padding: 0;
     list-style: none;
+  }
+
+  /* The region is a flex column, so `flex: none` stops the list from shrinking
+     to the bounded region height. */
+  .dui-toast-region[data-expanded] [data-slot="toast-list"] {
+    flex: none;
+    height: var(--dui-toast-stack-block);
   }
 
   .dui-toast {
@@ -892,7 +941,12 @@
     gap: 12px;
     box-sizing: border-box;
     height: var(--toast-height);
-    overflow: hidden;
+    /* A toast taller than the bound scrolls inside itself, so its text and
+       controls stay reachable. */
+    max-height: var(--dui-toast-max-block);
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 14px 16px;
     border-radius: 16px;
     background: var(--dui-color-text);
@@ -930,6 +984,7 @@
 
   .dui-toast:not([data-front], [data-expanded]) {
     height: var(--toast-front-height);
+    overflow: hidden;
   }
 
   .dui-toast[data-expanded] {
