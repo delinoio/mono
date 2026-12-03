@@ -111,7 +111,12 @@ func (e *Engine) ensureDriver(runnerID string) bool {
 // ends. Every state change is a compare-and-set, so an RPC that deletes the
 // runner meanwhile wins and the driver follows the new state.
 func (e *Engine) drive(ctx context.Context, runnerID string, kick chan struct{}) {
-	// followCtx ends the program follower when the driver returns.
+	// followCtx ends the program follower when the driver returns. The
+	// deferred Wait runs after stopFollow, so the driver (and therefore Run
+	// and the lease release that waits for it) returns only after the
+	// follower has left AttachExec.
+	var followers sync.WaitGroup
+	defer followers.Wait()
 	followCtx, stopFollow := context.WithCancel(ctx)
 	defer stopFollow()
 	following := false
@@ -183,7 +188,7 @@ func (e *Engine) drive(ctx context.Context, runnerID string, kick chan struct{})
 			case r.pendingProgramExecID != "":
 				if !following {
 					following = true
-					go e.followProgram(followCtx, r)
+					followers.Go(func() { e.followProgram(followCtx, r) })
 				}
 			case r.State == runPrep:
 				next = e.stepPreparing(ctx, client, r)
@@ -201,7 +206,7 @@ func (e *Engine) drive(ctx context.Context, runnerID string, kick chan struct{})
 		case runWaiting, runBusy:
 			if r.ProgramExecID != "" && !following {
 				following = true
-				go e.followProgram(followCtx, r)
+				followers.Go(func() { e.followProgram(followCtx, r) })
 			}
 			e.checkSandbox(ctx, client, r)
 		case runDeleting:
