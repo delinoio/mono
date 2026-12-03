@@ -33,10 +33,9 @@ func TestSendWriteRequestTerminalBeforeCredit(t *testing.T) {
 		if err := c.dispatch(terminal); err != nil {
 			t.Fatal(err)
 		}
-		credit := datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.RelayWindowUpdate{IncrementBytes: 8 << 20})
-		if err := c.dispatch(credit); err != nil {
-			t.Fatal(err)
-		}
+		// No credit has been granted yet: the terminal frame alone must
+		// release the blocked write, so a send that missed the cancellation
+		// wake cannot be rescued by a later credit.
 		synctest.Wait()
 		select {
 		case err := <-done:
@@ -52,6 +51,19 @@ func TestSendWriteRequestTerminalBeforeCredit(t *testing.T) {
 		select {
 		case f := <-c.out:
 			t.Fatalf("the relay queued %s after the terminal frame", f.frame.GetKind())
+		default:
+		}
+		credit := datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.RelayWindowUpdate{IncrementBytes: 8 << 20})
+		if err := c.dispatch(credit); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if completed != 1 {
+			t.Fatalf("completions = %d after late credit, want 1", completed)
+		}
+		select {
+		case f := <-c.out:
+			t.Fatalf("the relay queued %s after the late credit", f.frame.GetKind())
 		default:
 		}
 		f, err := s.Next(t.Context(), nil)
