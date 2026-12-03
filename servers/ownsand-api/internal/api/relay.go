@@ -493,11 +493,14 @@ func (p *DataPlane) sendRequest(ctx context.Context, c *relayCall, f *ownsandv1.
 		err = c.stream.SendWriteRequest(rctx, f, onWritten, onDone)
 	}
 	if err != nil {
-		if errors.Is(err, relay.ErrConnClosed) {
-			return errUnavailable("the relay connection closed")
-		}
+		// The caller leaving first takes precedence over a connection
+		// failure that is ready when the confirmation wait resumes. A
+		// connection failure with a live caller is still unavailable.
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if errors.Is(err, relay.ErrConnClosed) {
+			return errUnavailable("the relay connection closed")
 		}
 		if errors.Is(err, relay.ErrStreamClosed) {
 			// The stream ended (the agent ended it, or the RPC closed it)
@@ -558,7 +561,7 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 			select {
 			case err := <-uploadDone:
 				if err != nil {
-					return err
+					return c.responseError(ctx, err)
 				}
 				uploadDone = nil
 			default:
@@ -618,7 +621,7 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 				// Publish acceptance only after forwarding succeeded.
 				if uploadDone != nil {
 					if err := <-uploadDone; err != nil {
-						return err
+						return c.responseError(ctx, err)
 					}
 					uploadDone = nil
 				}
