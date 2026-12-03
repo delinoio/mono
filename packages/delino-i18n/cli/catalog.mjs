@@ -987,8 +987,9 @@ export async function generate(
 }
 
 async function generateProject(project, translate, lang, concurrency) {
+  // Only an omitted target selects every locale; null and "" are unknown languages.
   if (
-    lang &&
+    lang !== undefined &&
     !project.locales.some(
       (locale) => locale.lang === lang && lang !== project.sourceLang,
     )
@@ -999,7 +1000,8 @@ async function generateProject(project, translate, lang, concurrency) {
   let count = 0;
   for (const locale of project.locales.filter(
     (locale) =>
-      locale.lang !== project.sourceLang && (!lang || locale.lang === lang),
+      locale.lang !== project.sourceLang &&
+      (lang === undefined || locale.lang === lang),
   )) {
     const needed = pending
       .filter((item) => item.locale.lang === locale.lang)
