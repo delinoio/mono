@@ -3,6 +3,7 @@ import { getEventListeners } from "node:events";
 import { Code } from "@connectrpc/connect";
 import { describe, expect, test } from "@rstest/core";
 import { ActivityRegistry } from "../connection.ts";
+import { RelayStreamCompletedError } from "../errors.ts";
 import { VirtualClock } from "../testing/virtual-clock.ts";
 import { type OperationContext, Timing } from "./context.ts";
 import { RecoveryWindow } from "./recovery.ts";
@@ -181,6 +182,7 @@ describe("watchedRelayStream acceptance deadline", () => {
   const frames = ["accepted", "keepalive", "data", "terminal"];
   test.each([
     { frame: "accepted", elapsed: 59_999, canceled: false },
+    { frame: "terminal", elapsed: 59_999, canceled: false },
     ...frames.flatMap((frame) => [
       { frame, elapsed: 60_000, canceled: false },
       { frame, elapsed: 60_001, canceled: false },
@@ -215,6 +217,8 @@ describe("watchedRelayStream acceptance deadline", () => {
           window,
           isAccepted: (value) => value === "accepted",
         },
+        undefined,
+        (value) => value === "terminal",
       );
       const first = stream.next();
       now = elapsed;
@@ -230,6 +234,14 @@ describe("watchedRelayStream acceptance deadline", () => {
         expect(error).toBeInstanceOf(AcceptanceDeadlineError);
         expect(error).toMatchObject({ code: Code.Unavailable });
         expect(callSignal?.reason).toBe(error);
+      } else if (frame === "terminal") {
+        // A terminal frame inside the deadline reaches the consumer. Returning
+        // right after it completes the stream instead of abandoning it.
+        await expect(first).resolves.toMatchObject({ value: "terminal" });
+        await expect(stream.return(undefined)).resolves.toMatchObject({
+          done: true,
+        });
+        expect(callSignal?.reason).toBeInstanceOf(RelayStreamCompletedError);
       } else {
         await expect(first).resolves.toMatchObject({ value: "accepted" });
         now = Timing.recoveryWindowMs + 1;
