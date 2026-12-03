@@ -1431,6 +1431,17 @@ func (c *boundedConn) SetReadDeadline(t time.Time) error {
 	return c.Conn.SetReadDeadline(t)
 }
 
+// CloseWrite forwards the half-close that net/http sends after it writes an
+// error response, so the test connection ends like a production one: the peer
+// reads EOF and not a reset. A wrapped connection without a write half, such as
+// readerConn, has nothing to close.
+func (c *boundedConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return nil
+}
+
 func (c *boundedConn) Read(p []byte) (int, error) {
 	if len(c.held) > 0 {
 		n := copy(p, c.held)
@@ -1484,6 +1495,60 @@ type readerConn struct {
 
 func (c readerConn) Read(p []byte) (int, error) {
 	return c.reader.Read(p)
+}
+
+func TestBoundedConnCloseWrite(t *testing.T) {
+	t.Run("forwards the half-close to a TCP connection", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen: %v", err)
+		}
+		defer ln.Close()
+		accepted := make(chan net.Conn, 1)
+		go func() {
+			conn, err := ln.Accept()
+			if err != nil {
+				close(accepted)
+				return
+			}
+			accepted <- conn
+		}()
+		client, err := net.Dial("tcp", ln.Addr().String())
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer client.Close()
+		serverSide, ok := <-accepted
+		if !ok {
+			t.Fatal("accept failed")
+		}
+		defer serverSide.Close()
+		deadline := time.Now().Add(5 * time.Second)
+		_ = client.SetDeadline(deadline)
+		_ = serverSide.SetDeadline(deadline)
+
+		conn := &boundedConn{Conn: serverSide, owner: &readBoundaries{}}
+		if err := conn.CloseWrite(); err != nil {
+			t.Fatalf("CloseWrite: %v", err)
+		}
+		if n, err := client.Read(make([]byte, 1)); n != 0 || err != io.EOF {
+			t.Errorf("client read after CloseWrite = %d, %v; want EOF", n, err)
+		}
+		// The read direction stays open after the half-close.
+		if _, err := io.WriteString(client, "x"); err != nil {
+			t.Fatalf("client write: %v", err)
+		}
+		got := make([]byte, 1)
+		if _, err := io.ReadFull(conn, got); err != nil || string(got) != "x" {
+			t.Errorf("server read %q, %v; want %q after CloseWrite", got, err, "x")
+		}
+	})
+	t.Run("is a no-op without a write half", func(t *testing.T) {
+		conn := &boundedConn{Conn: readerConn{reader: strings.NewReader("")}, owner: &readBoundaries{}}
+		if err := conn.CloseWrite(); err != nil {
+			t.Fatalf("CloseWrite: %v", err)
+		}
+	})
 }
 
 func TestShortPrebufferReadBoundary(t *testing.T) {
@@ -2545,12 +2610,15 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 			t.Fatalf("status = %d, want 431", got)
 		}
 		// The server closes the connection after the 431: reading to the end
-		// returns before the deadline instead of waiting for another response.
+		// returns EOF before the deadline. A timeout means the connection
+		// stayed open and a reset means the server closed it without the
+		// half-close; both fail.
 		if _, err := io.ReadAll(reader); err != nil {
 			var netErr net.Error
 			if errors.As(err, &netErr) && netErr.Timeout() {
 				t.Fatalf("the connection stayed open after the 431")
 			}
+			t.Fatalf("read to the end after the 431: %v, want EOF", err)
 		}
 		waitFor(logs, "http_request_rejected", 1)
 		records := rejectedRecords(t, logs)
