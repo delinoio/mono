@@ -250,7 +250,8 @@ func TestFinishMacOSImageAfterCancelDuringDiskCleanup(t *testing.T) {
 						cancel()
 					}
 				}
-				f := &fakeHdiutil{attachOut: attachPlist}
+				disk := stagedDisk(t)
+				f := &fakeHdiutil{attachOut: attachPlist, disk: disk}
 				var order []string
 				run := func(toolCtx context.Context, name string, args ...string) ([]byte, error) {
 					if name == hdiutilPath {
@@ -278,7 +279,7 @@ func TestFinishMacOSImageAfterCancelDuringDiskCleanup(t *testing.T) {
 					return nil, nil
 				}
 				// Provisioning itself succeeds; only the cleanup crosses the end of the build.
-				err := withAttachedDisk(ctx, run, "/build/disk.img", discardLogger(), func(string) error {
+				err := withAttachedDisk(ctx, run, disk, discardLogger(), func(string) error {
 					return withMountedDataVolume(ctx, run, data, mnt, func() error { return nil })
 				})
 				if tc.unmountErr == nil && err != nil {
