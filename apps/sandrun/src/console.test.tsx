@@ -1421,57 +1421,79 @@ describe("organization member pagination", () => {
     expect(transfer).not.toHaveBeenCalled();
   });
 
-  test("shares loaded pages and retries a failed continuation from either view", async () => {
-    let releaseContinuation!: () => void;
-    const beforeContinuation = new Promise<void>((resolve) => {
-      releaseContinuation = resolve;
-    });
-    const { transport, lists } = await rosterFixture({
-      failToken: "p2",
-      beforeContinuation,
-    });
-    renderConsole(`/orgs/${MOCK_IDS.acme}/members`, { transport });
-    expect(
-      await screen.findByText("Loading more members", {}, waitForRoster),
-    ).toBeTruthy();
-    expect(memberRows()).toHaveLength(200);
-    releaseContinuation();
+  test.each(["members", "settings"])(
+    "shares loaded pages and retries a failed continuation from %s",
+    async (retryView) => {
+      let releaseContinuation!: () => void;
+      const beforeContinuation = new Promise<void>((resolve) => {
+        releaseContinuation = resolve;
+      });
+      const { transport, lists } = await rosterFixture({
+        failToken: "p2",
+        beforeContinuation,
+      });
+      renderConsole(`/orgs/${MOCK_IDS.acme}/members`, { transport });
+      expect(
+        await screen.findByText("Loading more members", {}, waitForRoster),
+      ).toBeTruthy();
+      expect(memberRows()).toHaveLength(200);
+      releaseContinuation();
 
-    expect(
-      await screen.findByText(
-        "Some members are not shown yet.",
-        {},
-        waitForRoster,
-      ),
-    ).toBeTruthy();
-    expect(memberRows()).toHaveLength(200);
-    await click(screen.getByRole("link", { name: "Settings" }));
-    expect(
-      await screen.findByText(
-        "Some members are not shown yet.",
-        {},
-        waitForRoster,
-      ),
-    ).toBeTruthy();
-    await openOwnerPicker();
-    expect(
-      await screen.findByRole("option", { name: "Ada Park (mock-user-ada)" }),
-    ).toBeTruthy();
-    expect(screen.queryByRole("option", { name: laterMemberId })).toBeNull();
-    await act(async () => {
-      fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
-    });
+      expect(
+        await screen.findByText(
+          "Some members are not shown yet.",
+          {},
+          waitForRoster,
+        ),
+      ).toBeTruthy();
+      expect(memberRows()).toHaveLength(200);
+      await click(screen.getByRole("link", { name: "Settings" }));
+      expect(
+        await screen.findByText(
+          "Some members are not shown yet.",
+          {},
+          waitForRoster,
+        ),
+      ).toBeTruthy();
+      await openOwnerPicker();
+      expect(
+        await screen.findByRole("option", { name: "Ada Park (mock-user-ada)" }),
+      ).toBeTruthy();
+      expect(screen.queryByRole("option", { name: laterMemberId })).toBeNull();
+      await act(async () => {
+        fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+      });
 
-    await click(screen.getByRole("button", { name: "Try again" }));
-    await waitFor(() =>
-      expect(screen.queryByText("Some members are not shown yet.")).toBeNull(),
-    );
-    await openOwnerPicker();
-    expect(
-      await screen.findAllByRole("option", { name: laterMemberId }),
-    ).toHaveLength(1);
-    expect(tokens(lists)).toEqual(["", "p2", "p2"]);
-  });
+      if (retryView === "members") {
+        await click(screen.getByRole("link", { name: "Members" }));
+        expect(
+          await screen.findByText(
+            "Some members are not shown yet.",
+            {},
+            waitForRoster,
+          ),
+        ).toBeTruthy();
+        expect(memberRows()).toHaveLength(200);
+      }
+      await click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() =>
+        expect(
+          screen.queryByText("Some members are not shown yet."),
+        ).toBeNull(),
+      );
+      if (retryView === "members") {
+        expect(
+          await screen.findByText(laterMemberId, {}, waitForRoster),
+        ).toBeTruthy();
+      } else {
+        await openOwnerPicker();
+        expect(
+          await screen.findAllByRole("option", { name: laterMemberId }),
+        ).toHaveLength(1);
+      }
+      expect(tokens(lists)).toEqual(["", "p2", "p2"]);
+    },
+  );
 
   test.each(["members", "settings"])(
     "retries a first-page error in %s",
