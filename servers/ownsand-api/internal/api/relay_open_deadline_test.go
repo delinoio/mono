@@ -50,13 +50,18 @@ func (tt timeoutTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return tt.base.RoundTrip(r)
 }
 
-// admissionCall authorizes a ReadFile call and runs it with the server-side
-// deadline timeout (none when zero). ctx is the client context, which has no
-// deadline of its own. It returns the grant ID and the error of the call.
-func admissionCall(ctx context.Context, t *testing.T, env *testenv.Env, org *testenv.Org, sandboxID string, timeout time.Duration) (string, error) {
+// admissionCall authorizes a ReadFile call, waits grantSetupDelay to model a
+// slow grant setup, and runs the call with the server-side deadline timeout
+// (none when zero). ctx is the client context, which has no deadline of its
+// own. The returned duration covers the call alone: the stopwatch starts after
+// the grant is ready.
+func admissionCall(ctx context.Context, t *testing.T, env *testenv.Env, org *testenv.Org, sandboxID string, timeout, grantSetupDelay time.Duration) (time.Duration, error) {
 	t.Helper()
 	grant := authorizeReadFile(t, org, sandboxID)
-	return grant.id, callReadFile(ctx, t, env, org, grant, timeout)
+	time.Sleep(grantSetupDelay)
+	start := time.Now()
+	err := callReadFile(ctx, t, env, org, grant, timeout)
+	return time.Since(start), err
 }
 
 type readGrant struct {
@@ -138,9 +143,7 @@ func TestRelayAdmissionDeviceConnectionWait(t *testing.T) { //nolint:paralleltes
 
 	t.Run("deadline", func(t *testing.T) {
 		before := countRPCCode(env, readFileProcedure, connect.CodeDeadlineExceeded)
-		start := time.Now()
-		_, err := admissionCall(context.Background(), t, env, org, sandboxID, 150*time.Millisecond)
-		took := time.Since(start)
+		took, err := admissionCall(context.Background(), t, env, org, sandboxID, 150*time.Millisecond, 0)
 		if testenv.Code(err) != connect.CodeDeadlineExceeded {
 			t.Fatalf("deadline during the connection wait: %v after %v, want deadline_exceeded", err, took)
 		}
@@ -148,6 +151,14 @@ func TestRelayAdmissionDeviceConnectionWait(t *testing.T) { //nolint:paralleltes
 			t.Fatalf("the call ended after %v, want about the 150 ms server deadline, before the %v connection wait", took, connWait)
 		}
 		waitRPCCode(t, env, readFileProcedure, connect.CodeDeadlineExceeded, before, time.Now().Add(10*time.Second))
+	})
+	t.Run("deadline with slow grant setup", func(t *testing.T) {
+		// A grant setup longer than the connection wait must not change the
+		// measured call: the stopwatch starts after the grant is ready.
+		took, err := admissionCall(context.Background(), t, env, org, sandboxID, 150*time.Millisecond, 2*connWait)
+		if testenv.Code(err) != connect.CodeDeadlineExceeded || took >= connWait {
+			t.Fatalf("deadline after a slow grant setup: %v after %v, want deadline_exceeded before the %v connection wait", err, took, connWait)
+		}
 	})
 	t.Run("cancel", func(t *testing.T) {
 		before := countRPCCode(env, readFileProcedure, connect.CodeCanceled)
@@ -177,10 +188,8 @@ func TestRelayAdmissionDeviceConnectionWait(t *testing.T) { //nolint:paralleltes
 		t.Log("the client returned and the server recorded canceled before the connection wait expired")
 	})
 	t.Run("connection wait expires", func(t *testing.T) {
-		start := time.Now()
 		// The server deadline is far beyond the connection wait.
-		_, err := admissionCall(context.Background(), t, env, org, sandboxID, time.Minute)
-		took := time.Since(start)
+		took, err := admissionCall(context.Background(), t, env, org, sandboxID, time.Minute, 0)
 		if testenv.Code(err) != connect.CodeUnavailable {
 			t.Fatalf("expired connection wait: %v after %v, want unavailable", err, took)
 		}
@@ -188,8 +197,14 @@ func TestRelayAdmissionDeviceConnectionWait(t *testing.T) { //nolint:paralleltes
 			t.Fatalf("the call ended after %v, want about the %v connection wait", took, connWait)
 		}
 	})
+	t.Run("connection wait expires with slow grant setup", func(t *testing.T) {
+		took, err := admissionCall(context.Background(), t, env, org, sandboxID, time.Minute, 2*connWait)
+		if testenv.Code(err) != connect.CodeUnavailable || took < connWait/2 || took > connWait*3/2+time.Second {
+			t.Fatalf("expired connection wait after a slow grant setup: %v after %v, want unavailable after about %v", err, took, connWait)
+		}
+	})
 	t.Run("no deadline", func(t *testing.T) {
-		_, err := admissionCall(context.Background(), t, env, org, sandboxID, 0)
+		_, err := admissionCall(context.Background(), t, env, org, sandboxID, 0, 0)
 		if testenv.Code(err) != connect.CodeUnavailable {
 			t.Fatalf("expired connection wait without a deadline: %v, want unavailable", err)
 		}

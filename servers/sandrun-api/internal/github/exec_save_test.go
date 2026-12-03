@@ -87,6 +87,43 @@ func TestRunnerExecIDSaveRetry(t *testing.T) {
 			t.Log("PostgreSQL rejected the first save. The same runner saved and attached to the original ID, and GitHub completed the request after sandbox cleanup.")
 		})
 	}
+	t.Run("successor after holder stopped", func(t *testing.T) {
+		s := newExecSaveScenario(t)
+		s.blockSave(t)
+		s.progress(t)
+		s.release()
+		eventually(t, "PostgreSQL rejecting the exec ID save of the first holder", func() bool {
+			return strings.Contains(s.env.Logs.String(), "injected exec ID save block")
+		})
+		// The reservation is the only durable record of the exec ID.
+		if id, pending := s.storedID(t), s.pendingID(t); id != "" || pending != s.execID {
+			t.Fatalf("stored exec ID = %q, reserved exec ID = %q, want empty and %s", id, pending, s.execID)
+		}
+		s.env.Stop()
+		s.unblockSave(t)
+		l := &layers.Layers{}
+		opts := layers.Options{OwnSand: s.os, GitHub: s.githubOptions(s.env.Clock.Now)}
+		s.env = s.env.NewReplica(t, testenv.WithLayerOptions(opts, l))
+		s.l = l
+		s.gh.Target, s.gh.TargetClient = s.env.Server.URL+"/webhooks/github", s.env.Server.Client()
+		s.assertAttached(t, s.execID)
+		eventually(t, "the successor saved the original exec ID", func() bool {
+			return s.storedID(t) == s.execID && s.pendingID(t) == "" &&
+				s.runner(t, s.runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_BUSY
+		})
+		s.assertOneLaunch(t)
+		s.progs.exit(s.sandboxID)
+		eventually(t, "deleted after the original exec exits", func() bool {
+			return s.runner(t, s.runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+		})
+		if r := s.runner(t, s.runnerID); r.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_WORK_DONE || s.os.Active(s.osOrg) != 0 {
+			t.Fatal("the original exec exit did not retire the sandbox")
+		}
+		if s.launches.Load() != 1 || s.gh.Calls("generate_jitconfig") != 1 {
+			t.Fatalf("runner program launches = %d, registrations = %d, want 1 and 1", s.launches.Load(), s.gh.Calls("generate_jitconfig"))
+		}
+		t.Log("The first holder stopped after the BUSY webhook while the ID save was blocked. The successor attached to the reserved exec, and the sandbox ended after the exit with one launch.")
+	})
 }
 
 func TestRunnerExecIDSaveGuards(t *testing.T) {
@@ -238,6 +275,42 @@ func (s *execSaveScenario) storedID(t *testing.T) string {
 	t.Helper()
 	var id string
 	if err := s.env.DB.Pool.QueryRow(t.Context(), "SELECT COALESCE(program_exec_id::text, '') FROM runners WHERE runner_id = $1", s.runnerID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func (s *execSaveScenario) blockSave(t *testing.T) {
+	t.Helper()
+	if _, err := s.env.DB.Pool.Exec(t.Context(), fmt.Sprintf(`
+		CREATE TABLE exec_save_block (blocked boolean NOT NULL);
+		INSERT INTO exec_save_block VALUES (true);
+		CREATE FUNCTION block_exec_save() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF (SELECT blocked FROM exec_save_block) THEN
+				RAISE EXCEPTION 'injected exec ID save block' USING ERRCODE = '40001';
+			END IF;
+			RETURN NULL;
+		END;
+		$$;
+		CREATE CONSTRAINT TRIGGER block_exec_save AFTER UPDATE ON runners DEFERRABLE INITIALLY DEFERRED
+		FOR EACH ROW WHEN (NEW.runner_id = '%s' AND NEW.program_exec_id = '%s' AND OLD.program_exec_id IS DISTINCT FROM NEW.program_exec_id)
+		EXECUTE FUNCTION block_exec_save();`, s.runnerID, s.execID)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (s *execSaveScenario) unblockSave(t *testing.T) {
+	t.Helper()
+	if _, err := s.env.DB.Pool.Exec(t.Context(), "UPDATE exec_save_block SET blocked = false"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (s *execSaveScenario) pendingID(t *testing.T) string {
+	t.Helper()
+	var id string
+	if err := s.env.DB.Pool.QueryRow(t.Context(), "SELECT COALESCE(pending_program_exec_id::text, '') FROM runners WHERE runner_id = $1", s.runnerID).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	return id

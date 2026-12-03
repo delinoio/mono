@@ -231,7 +231,13 @@ func TestWarmCreateRejectionStreakResets(t *testing.T) {
 				attempts = 3
 			}
 			for n := 1; n <= attempts; n++ {
-				eventually(t, "the create call runs", func() bool { return int(calls.Load()) == n })
+				// A no-capacity reply leaves the cooldown unchanged, so once the
+				// clock has moved on, the dispatcher can issue the next create
+				// call before this loop polls. Wait for at least n calls: an
+				// exact match misses n when the count has already moved past it.
+				// A rejection still starts a cooldown, so it cannot be skipped
+				// past the next Advance.
+				eventually(t, "the create call runs", func() bool { return int(calls.Load()) >= n })
 				if tc.replies[n-1] == nil {
 					break
 				}

@@ -92,9 +92,21 @@ func checkUnobservedLock(parent context.Context, connectSession func(context.Con
 	}
 	defer closeLockObserver(observer)
 
+	// The first query on a new session plans and sends its statement, which can take longer than
+	// the polling window on a loaded runner. Give it the same bound as the connection, so the
+	// window below only limits how long later queries keep looking.
+	firstCtx, cancelFirst := context.WithTimeout(parent, lockWaitTimeout)
+	defer cancelFirst()
+	switch pid, err := queryLockWaiter(firstCtx, observer, wait); {
+	case err == nil:
+		return wait.failure(fmt.Errorf("observed unexpected waiter PID %d", pid))
+	case !errors.Is(err, pgx.ErrNoRows):
+		return wait.failure(fmt.Errorf("first observation query: %w", err))
+	}
+
 	pollCtx, cancelPoll := context.WithTimeout(parent, 100*time.Millisecond)
 	defer cancelPoll()
-	pid, noMatchQueries, err := pollLockWaiter(pollCtx, observer, wait)
+	pid, _, err := pollLockWaiter(pollCtx, observer, wait)
 	switch {
 	case pid != 0:
 		return wait.failure(fmt.Errorf("observed unexpected waiter PID %d", pid))
@@ -103,8 +115,6 @@ func checkUnobservedLock(parent context.Context, connectSession func(context.Con
 			err = errors.New("observer stopped without a deadline")
 		}
 		return err
-	case noMatchQueries == 0:
-		return wait.failure(fmt.Errorf("no query completed before the deadline: %w", err))
 	}
 	return nil
 }
