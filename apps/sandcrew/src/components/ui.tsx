@@ -363,24 +363,49 @@ export function StateBadge({
   return <Badge variant={tone}>{text}</Badge>;
 }
 
-export type DialogOpening = { isCurrent(): boolean };
+export type DialogOpening = {
+  /** False after a dismissal, a controlled close or an unmount. */
+  isCurrent(): boolean;
+  /**
+   * True after the user or the parent closed the dialog. An unmount of the
+   * dialog's owner is not a dismissal: a confirmed request still runs, and
+   * its follow-up may continue when the route visit still matches.
+   */
+  wasDismissed(): boolean;
+};
 
 function useDialogOpening(open: boolean) {
   const opening = useRef(0);
+  const dismissals = useRef(0);
+  const unmounting = useRef(false);
   const end = () => {
     opening.current += 1;
+    dismissals.current += 1;
   };
+  // Declared before the open effect: React runs cleanups in declaration
+  // order, so the flag is set when the open cleanup runs during an unmount.
+  useLayoutEffect(() => {
+    unmounting.current = false;
+    return () => {
+      unmounting.current = true;
+    };
+  }, []);
   useLayoutEffect(() => {
     // Invalidate the opening during a controlled close or unmount.
     return () => {
       opening.current += 1;
+      if (!unmounting.current) dismissals.current += 1;
     };
   }, [open]);
 
   return {
     begin(): DialogOpening {
       const startedIn = opening.current;
-      return { isCurrent: () => opening.current === startedIn };
+      const dismissedIn = dismissals.current;
+      return {
+        isCurrent: () => opening.current === startedIn,
+        wasDismissed: () => dismissals.current !== dismissedIn,
+      };
     },
     end,
   };
