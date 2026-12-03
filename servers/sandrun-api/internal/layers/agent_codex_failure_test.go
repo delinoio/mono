@@ -125,7 +125,7 @@ func TestCodexSessionFailedReleasesComputeAfterAcknowledgment(t *testing.T) {
 			})
 
 			ctx := t.Context()
-			observer, err := pgx.Connect(ctx, w.env.DB.Pool.Config().ConnString())
+			observer, err := w.env.DB.ConnectSession(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
