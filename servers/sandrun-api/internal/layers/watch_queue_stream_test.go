@@ -434,7 +434,7 @@ func TestWatchQueueEndsWithMembership(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.rejoin {
-				env.Join(org.ID, org.Owner, org.Member, sandrunv1.Role_ROLE_MEMBER)
+				env.JoinContext(ctx, org.ID, org.Owner, org.Member, sandrunv1.Role_ROLE_MEMBER)
 			}
 			requestID := seedQueueWatchRow(t, env, org.ID, false)
 			runnerID := seedQueueWatchRow(t, env, org.ID, true)
