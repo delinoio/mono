@@ -36,6 +36,10 @@ func TestResolvePath(t *testing.T) {
 		{"Windows single backslash", windows, workspace, `\results.txt`, `C:\work\\results.txt`},
 		{"Windows drive with forward slash", windows, workspace, "D:/results/output.txt", "D:/results/output.txt"},
 		{"Windows drive with backslash", windows, workspace, `d:\results/output.txt`, `d:\results/output.txt`},
+		{"Windows root local device", windows, workspace, `\??\C:\docs\readme.txt`, `\??\C:\docs\readme.txt`},
+		{"Windows root local device forward drive separator", windows, workspace, `\??\C:/docs/readme.txt`, `\??\C:/docs/readme.txt`},
+		{"Windows question marks without device prefix", windows, workspace, `??\C:\docs.txt`, `C:\work\??\C:\docs.txt`},
+		{"macOS root local device is relative", macOS, "/work", `\??\C:\docs\readme.txt`, `/work/\??\C:\docs\readme.txt`},
 		{"Windows empty", windows, workspace, "", workspace},
 		{"Linux absolute", linux, "/work", "/var/results.txt", "/var/results.txt"},
 		{"Linux relative", linux, "/work", "results.txt", "/work/results.txt"},
@@ -50,7 +54,7 @@ func TestResolvePath(t *testing.T) {
 		})
 	}
 
-	for _, path := range []string{"//buildhost/share/\xff", "//buildhost/share/\x00"} {
+	for _, path := range []string{"//buildhost/share/\xff", "//buildhost/share/\x00", "\\??\\C:\\\xff", "\\??\\C:\\\x00"} {
 		if _, err := resolvePath(windows, workspace, path); connect.CodeOf(err) != connect.CodeInvalidArgument {
 			t.Errorf("resolvePath(%q) returned %v, want invalid_argument", path, err)
 		}
