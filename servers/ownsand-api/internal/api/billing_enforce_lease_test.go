@@ -12,6 +12,7 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/lease"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
 func TestBillingEnforcementDropsQueuedPauseAfterLeaseReacquisition(t *testing.T) {
@@ -20,7 +21,7 @@ func TestBillingEnforcementDropsQueuedPauseAfterLeaseReacquisition(t *testing.T)
 		name, lock, waiter    string
 		reconnectBeforeUnlock bool
 	}{
-		{"ordering lock", "SELECT pg_advisory_xact_lock(" + sandboxOrderLockTestKey + ")", "%pg_advisory_lock(%ownsand.sandbox-order:%", true},
+		{"ordering lock", "SELECT pg_advisory_xact_lock(" + sandboxOrderLockTestKey + ")", "", true},
 		{"sandbox row", "SELECT 1 FROM sandboxes WHERE sandbox_id = $1 FOR UPDATE", "%sandboxes%", false},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
@@ -37,8 +38,18 @@ func TestBillingEnforcementDropsQueuedPauseAfterLeaseReacquisition(t *testing.T)
 				enforcer.Run(ctx)
 				return struct{}{}
 			})
+			contended := f.env.App.Service.OrderLockContentionForTest()
 			enforcer.Kick()
-			waitForBlockedFixtureQuery(t, f.env, scenario.waiter, lock.Conn().PgConn().PID())
+			if scenario.waiter == "" {
+				// The ordering lock is polled with pg_try_advisory_lock, so
+				// PostgreSQL shows no waiting backend: wait for the
+				// enforcer's attempt that found the lock held.
+				testenv.Eventually(t, "the enforcer finds the ordering lock held", func() bool {
+					return f.env.App.Service.OrderLockContentionForTest() > contended
+				})
+			} else {
+				waitForBlockedFixtureQuery(t, f.env, scenario.waiter, lock.Conn().PgConn().PID())
+			}
 			var original, current *lease.Period
 			f.env.App.Lease.WhileHeld(func(p *lease.Period) { original = p })
 			if original == nil {
