@@ -144,6 +144,9 @@ func TestVsockLoopback(t *testing.T) {
 			}
 
 			done := make(chan vsockReceived, 1)
+			// firstRead reports that the receiver has read the first chunk, so
+			// the sender can write the next one only after that acknowledgment.
+			firstRead := make(chan struct{})
 			go func() {
 				c, err := l.Accept()
 				if err != nil {
@@ -156,7 +159,15 @@ func TestVsockLoopback(t *testing.T) {
 					return
 				}
 				buf := make([]byte, len(want))
-				n, err := io.ReadFull(c, buf)
+				first := len(tc.chunks[0])
+				n, err := io.ReadFull(c, buf[:first])
+				if err != nil {
+					done <- vsockReceived{data: buf[:n], err: fmt.Errorf("read first chunk, %d of %d bytes (%q): %w", n, first, buf[:n], err)}
+					return
+				}
+				close(firstRead)
+				m, err := io.ReadFull(c, buf[first:])
+				n += m
 				if err != nil {
 					err = fmt.Errorf("read %d of %d bytes (%q): %w", n, len(want), buf[:n], err)
 				}
@@ -164,8 +175,16 @@ func TestVsockLoopback(t *testing.T) {
 			}()
 			for j, chunk := range tc.chunks {
 				if j > 0 {
-					// Let the first chunk reach the reader on its own.
-					time.Sleep(10 * time.Millisecond)
+					// Write the next chunk only after the receiver has read
+					// and acknowledged the previous one, so the split is
+					// observed regardless of reader scheduling.
+					select {
+					case <-firstRead:
+					case got := <-done:
+						t.Fatalf("receiver finished before the first chunk was acknowledged: %v", got.err)
+					case <-time.After(5 * time.Second):
+						t.Fatal("timeout waiting for the receiver to acknowledge the first chunk")
+					}
 				}
 				if err := writeAll(fd, []byte(chunk)); err != nil {
 					t.Fatalf("write %q: %v", chunk, err)
