@@ -554,6 +554,13 @@ function* explicitRegularFile(cwd, name, unavailable) {
   );
 }
 
+// Appends every entry with a loop. `names.push(...entries)` passes each entry
+// as a call argument, and a listing with roughly 200000 entries (reachable
+// within `GitMaxBuffer`) throws a RangeError.
+function appendAll(target, entries) {
+  for (const entry of entries) target.push(entry);
+}
+
 function* changedFormatSelection(
   cwd,
   base,
@@ -582,10 +589,11 @@ function* changedFormatSelection(
       ["diff", "--name-only", "--no-renames", "-z", head, "--"],
       ["diff", "--cached", "--name-only", "--no-renames", "-z", head, "--"],
     ]) {
-      names.push(...gitPaths(cwd, extra));
+      appendAll(names, gitPaths(cwd, extra));
     }
-    names.push(
-      ...gitPaths(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]),
+    appendAll(
+      names,
+      gitPaths(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]),
     );
   }
   // The checkout may be a PR merge commit. Select paths from the planner range,
