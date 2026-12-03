@@ -61,7 +61,7 @@ func TestGetGateEndsWhenTheRequestIsCanceled(t *testing.T) {
 	defer cancel()
 	errc := make(chan error, 1)
 	go func() { errc <- getWithContext(ctx, url+firstPath) }()
-	waitClosed(t, gate.started, "the gated download")
+	waitClosed(t, gate.holding, "the gated download to wait at the gate")
 	select {
 	case <-done:
 		t.Fatal("the hook ended before the request was canceled or the gate released")
@@ -95,7 +95,7 @@ func TestGetGateWaitsForReleaseAndPassesOtherRequests(t *testing.T) {
 	url, firstHookDone := gatedBucket(t, gate, firstPath)
 	firstResult := make(chan error, 1)
 	go func() { firstResult <- getWithContext(t.Context(), url+firstPath) }()
-	waitClosed(t, gate.started, "the gated download")
+	waitClosed(t, gate.holding, "the gated download to wait at the gate")
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -151,7 +151,7 @@ func runGatedSubtestWithBlockedDownload(t *testing.T, releaseEarly bool) *getGat
 		g, f := newFixture(t, id, nil)
 		gate = g
 		f.h.sendCommand(f.stage(t, id, false))
-		waitClosed(t, gate.started, "the first download")
+		waitClosed(t, gate.holding, "the first download to wait at the gate")
 		// The subtest ends here without releasing the gate.
 	})
 	return gate
