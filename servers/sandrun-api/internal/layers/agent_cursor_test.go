@@ -2098,117 +2098,54 @@ func claimAttempts(f *cursorfake.Fake) []string {
 	return attempts
 }
 
-// cursorDeletionHold pauses the first organization-deletion check for a
-// pending vendor claim. The agent hook runs this check after it stopped the
-// organization's watchers, so a test can observe the stopped state while the
-// deletion is still in progress.
-type cursorDeletionHold struct {
-	reached chan struct{}
-	resume  chan struct{}
-	once    sync.Once
-}
-
-func newCursorDeletionHold() *cursorDeletionHold {
-	return &cursorDeletionHold{reached: make(chan struct{}), resume: make(chan struct{})}
-}
-
-func (g *cursorDeletionHold) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
-	if !strings.Contains(q.SQL, "SELECT EXISTS (SELECT 1 FROM pending_agent_claims WHERE organization_id = $1)") {
-		return ctx
-	}
-	g.once.Do(func() {
-		close(g.reached)
-		select {
-		case <-g.resume:
-		case <-ctx.Done():
-		}
-	})
-	return ctx
-}
-
-func (*cursorDeletionHold) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
-// TestCursorWatchStopCancelsAdmission deletes an organization while one Cursor
-// claim call is in flight and one request waits behind it. The deletion has
-// to cancel the claim call and the stream, and must not start the queued
-// claim.
-//
-// The canceled claim leaves its pending marker until the poller asks Cursor
-// who owns the claim, so the first deletion attempt can fail with a
-// precondition error. The agent hook then resumes the organization's
-// watchers by design: the stream reopens and admission continues. The test
-// therefore holds the deletion after the watchers stopped and checks the
-// stopped state there. Sampling the fake after DeleteOrganization returns
-// would race with that restart.
-func TestCursorWatchStopCancelsAdmission(t *testing.T) {
+// TestCursorDeletionRefusedWhileClaimInFlight deletes an organization while
+// one Cursor claim call is in flight and one request waits behind it. The
+// in-flight claim has a pending marker, so the agent layer's precheck refuses
+// the deletion before any hook's Prepare runs. The refusal must leave the
+// claim call, the stream and the queued request untouched: the vendor
+// watchers are stopped only by a deletion that passed the precheck. After the
+// claim settles, the deletion completes.
+func TestCursorDeletionRefusedWhileClaimInFlight(t *testing.T) {
 	t.Parallel()
-	hold := newCursorDeletionHold()
-	releaseHold := sync.OnceFunc(func() { close(hold.resume) })
-	t.Cleanup(releaseHold)
 	fake := cursorfake.New(t, cursorKey, "sandrun-pool")
-	canceled := fake.HoldClaim("blocked", make(chan struct{}))
+	resume := make(chan struct{})
+	releaseClaim := sync.OnceFunc(func() { close(resume) })
+	t.Cleanup(releaseClaim)
+	canceled := fake.HoldClaim("blocked", resume)
 	fake.AddRequest("blocked", false)
 	fake.AddRequest("queued", false)
-	w := startCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, agent.Timing{}, fake, func(o *app.Options) {
-		cfg := o.DB.Pool.Config()
-		cfg.ConnConfig.Tracer = hold
-		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(pool.Close)
-		o.DB = &db.DB{Pool: pool}
-	})
+	w := startCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, agent.Timing{}, fake)
 	eventually(t, "the Cursor stream and blocked claim", func() bool {
 		_, attempts, _ := fake.WatchCalls()
 		return fake.Streams() == 1 && len(attempts) > 0
 	})
-	deleted := make(chan error, 1)
-	go func() { deleted <- deleteSandRunOrg(t.Context(), w.env, w.org) }()
-	select {
-	case <-hold.reached:
-	case err := <-deleted:
-		t.Fatalf("DeleteOrganization returned before the pending claim check: %v", err)
-	case <-time.After(15 * time.Second):
-		t.Fatal("timed out waiting for DeleteOrganization to reach the pending claim check")
+
+	err := deleteSandRunOrg(t.Context(), w.env, w.org)
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("DeleteOrganization with a claim in flight = %v, want failed_precondition", err)
 	}
-	// The watchers are stopped and held stopped until the deletion ends.
-	eventually(t, "cancellation of the claim and stream", func() bool {
+	// The refusal happened before the watchers were stopped.
+	stays(t, "the claim call, the stream and the claim attempts after the refused deletion", func() bool {
 		select {
 		case <-canceled:
-			return fake.Streams() == 0
-		default:
 			return false
+		default:
 		}
-	})
-	stays(t, "the claim attempts while the watchers are stopped", func() bool {
 		_, attempts, _ := fake.WatchCalls()
-		return slices.Equal(attempts, []string{"blocked"})
+		return fake.Streams() == 1 && slices.Equal(attempts, []string{"blocked"})
 	})
-	w.assertNoRequestsOrClaims(t)
-	releaseHold()
 
-	var err error
-	select {
-	case err = <-deleted:
-	case <-time.After(15 * time.Second):
-		t.Fatal("timed out waiting for DeleteOrganization")
-	}
-	if err != nil && connect.CodeOf(err) != connect.CodeFailedPrecondition {
-		t.Fatal(err)
-	}
-	if err != nil {
-		// The organization stays and its watchers resume, so a retry can
-		// meet a new in-flight admission. The error says to try again.
-		eventually(t, "organization deletion after claim recovery", func() bool {
-			err := deleteSandRunOrg(t.Context(), w.env, w.org)
-			if err != nil && connect.CodeOf(err) != connect.CodeFailedPrecondition {
-				t.Fatal(err)
-			}
-			return err == nil
-		})
-	}
-	t.Log("DeleteOrganization canceled the claim and stream, started no queued claim while the watchers were stopped, and completed")
+	releaseClaim()
+	// The claim settles, so the deletion can pass the precheck. A retry can
+	// still meet a claim that a watcher admitted in the meantime.
+	eventually(t, "organization deletion after the claim settled", func() bool {
+		err := deleteSandRunOrg(t.Context(), w.env, w.org)
+		if err != nil && connect.CodeOf(err) != connect.CodeFailedPrecondition {
+			t.Fatal(err)
+		}
+		return err == nil
+	})
+	t.Log("DeleteOrganization was refused while a claim was in flight, left the claim call and stream running, and completed after the claim settled.")
 }
 
 // TestCursorWatchReconnect: after the stream drops, SandRun reconnects with

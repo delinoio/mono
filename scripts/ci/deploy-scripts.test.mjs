@@ -4204,7 +4204,9 @@ const sandrunArgs = ["sandrun-api", ...httpArgs.slice(1)];
 //                 so that a test can send a signal while the call runs. A
 //                 blocked create records its name in `created-replacement`.
 //   STUB_BLOCK_IGNORES_TERM makes the blocked command ignore TERM for four seconds.
-//   STUB_STATUS_DELAY delays the replacement's status inspection.
+//   STUB_STATUS_ADVANCE_CS and STUB_ADDRESS_ADVANCE_CS advance the fixture
+//                 clock (see `clock` of `runVps`) by that many centiseconds
+//                 when the replacement's status or address inspection runs.
 //   STUB_ADDRESS overrides the replacement's inspected address.
 // `stubs` adds stub commands (name -> shell body) that shadow system tools, and
 // `prepare(deployRoot)` changes the scratch state before the run.
@@ -4434,7 +4436,7 @@ case "$1" in
           fi
         done ;;
       *State.Status*)
-        if [[ -n "\${STUB_STATUS_DELAY:-}" ]]; then sleep "$STUB_STATUS_DELAY"; fi
+        if [[ -n "\${STUB_STATUS_ADVANCE_CS:-}" ]]; then advance-clock "$STUB_STATUS_ADVANCE_CS"; fi
         echo "\${STUB_STATUS:-running}" ;;
       *Config.Image*)
         [[ " \${STUB_INSPECT_IMAGE_FAIL:-} " != *" \$4 "* ]] || exit 1
@@ -4447,7 +4449,9 @@ case "$1" in
         else
           echo "$image"
         fi ;;
-      *) echo "\${STUB_ADDRESS:-172.18.0.5}" ;;
+      *)
+        if [[ -n "\${STUB_ADDRESS_ADVANCE_CS:-}" ]]; then advance-clock "$STUB_ADDRESS_ADVANCE_CS"; fi
+        echo "\${STUB_ADDRESS:-172.18.0.5}" ;;
     esac ;;
   run|create)
     if [[ "\${STUB_REQUIRE_CAP_ACTIVE:-0}" == 1 ]]; then
@@ -4611,6 +4615,18 @@ esac`,
     "curl",
     '[[ "${STUB_HEALTHY:-1}" == 1 ]] || exit 7; printf "%s" "${STUB_HTTP_CODE:-200}"',
   );
+  // Advances the fixture clock by the given number of centiseconds. It needs
+  // the `clock` option of `runVps`.
+  const advance = join(bin, "advance-clock");
+  writeFileSync(
+    advance,
+    `#!/usr/bin/env bash
+IFS=' ' read -r uptime _ < "$STUB_DIR/clock" || exit 1
+cs=$((10#\${uptime%.*} * 100 + 10#\${uptime#*.} + $1))
+printf '%d.%02d 0.00\\n' "$((cs / 100))" "$((cs % 100))" > "$STUB_DIR/clock"
+`,
+  );
+  chmodSync(advance, 0o755);
   for (const [name, body] of Object.entries(stubs)) {
     shellStub(bin, name, body);
   }
@@ -4643,16 +4659,39 @@ esac`,
 
 // `payload` is an env file that the run receives the way deploy-targets.sh
 // sends it: as the base64 assignment of `vps_env_payload` before the script.
+// `clock` (centiseconds) replaces the script's /proc/uptime read with a
+// fixture clock file that starts at that value. Only `advance-clock` calls in
+// the stubs move it, so a test controls the health deadline without sleeping.
 function runVps(
   t,
   args = httpArgs,
-  { env = {}, watchdog, payload, ...options } = {},
+  { env = {}, watchdog, payload, clock, ...options } = {},
 ) {
   const setup = setupVps(t, args, options);
-  return executeVps(setup, args, env, watchdog, payload);
+  let script = readFileSync(vpsDeploy, "utf8");
+  if (clock !== undefined) {
+    const read = "IFS=' ' read -r uptime _ < /proc/uptime";
+    assert.equal(script.split(read).length, 2, "one /proc/uptime read");
+    script = script.replace(
+      read,
+      `IFS=' ' read -r uptime _ < "$STUB_DIR/clock"`,
+    );
+    writeFileSync(
+      join(setup.dir, "clock"),
+      `${Math.floor(clock / 100)}.${String(clock % 100).padStart(2, "0")} 0.00\n`,
+    );
+  }
+  return executeVps(setup, args, env, watchdog, payload, script);
 }
 
-function executeVps(setup, args, env, watchdog, payload) {
+function executeVps(
+  setup,
+  args,
+  env,
+  watchdog,
+  payload,
+  script = readFileSync(vpsDeploy, "utf8"),
+) {
   writeFileSync(join(setup.dir, "calls.log"), "");
   const start = performance.now();
   const prefix =
@@ -4661,7 +4700,7 @@ function executeVps(setup, args, env, watchdog, payload) {
       : `vps_env_payload='${Buffer.from(payload).toString("base64")}'\n`;
   const result = spawnSync("bash", ["-s", "--", ...args], {
     encoding: "utf8",
-    input: prefix + readFileSync(vpsDeploy, "utf8"),
+    input: prefix + script,
     env: setup.spawnEnv(env),
     timeout: watchdog,
     killSignal: "SIGKILL",
@@ -4672,6 +4711,7 @@ function executeVps(setup, args, env, watchdog, payload) {
     read: setup.read,
     calls: setup.calls(),
     deployRoot: setup.deployRoot,
+    dir: setup.dir,
   };
 }
 
@@ -7365,31 +7405,19 @@ test(
   "vps deploy shares the deadline across a slow inspection and probe",
   { skip: skipVps },
   (t) => {
+    // A fixture clock replaces /proc/uptime, and the timeout stub passes the
+    // command through without sleeping, so the logged budgets are exact.
     const result = runVps(t, undefined, {
-      env: { VPS_HEALTH_TIMEOUT: "1", STUB_STATUS_DELAY: "0.6" },
-      stubs: { curl: "sleep 0.6; printf 204" },
-      watchdog: 2600,
-    });
-    assert.equal(result.status, 1, result.stderr);
-    assert.match(
-      result.stderr,
-      /did not pass the health check within 1 seconds/,
-    );
-    assert.ok(result.calls.some((call) => call.startsWith("curl")));
-    assert.ok(!result.calls.some((call) => call.startsWith("docker exec")));
-  },
-);
-
-test(
-  "vps deploy rejects a 2xx response observed after the deadline",
-  { skip: skipVps },
-  (t) => {
-    const result = runVps(t, undefined, {
-      env: { VPS_HEALTH_TIMEOUT: "1" },
+      clock: 500000,
+      env: {
+        VPS_HEALTH_TIMEOUT: "1",
+        STUB_STATUS_ADVANCE_CS: "60",
+        STUB_ADDRESS_ADVANCE_CS: "5",
+      },
       stubs: {
-        // Simulate the command returning before its timer is handled.
         timeout: 'shift 2; exec "$@"',
-        curl: "sleep 1.2; printf 200",
+        // Finishes at the deadline: the 2xx must not count.
+        curl: 'advance-clock 35; : > "$STUB_DIR/curl-completed"; printf 204',
       },
       watchdog: 2600,
     });
@@ -7398,7 +7426,71 @@ test(
       result.stderr,
       /did not pass the health check within 1 seconds/,
     );
+    const budgets = result.calls
+      .map((call) =>
+        call.match(/^timeout --signal=KILL ([0-9.]+s) (docker inspect|curl)/),
+      )
+      .filter(Boolean)
+      .map((match) => `${match[2]} ${match[1]}`);
+    assert.deepEqual(budgets, [
+      "docker inspect 1.00s",
+      "docker inspect 0.40s",
+      "curl 0.35s",
+    ]);
+    assert.ok(existsSync(join(result.dir, "curl-completed")));
+    assert.ok(result.elapsedMs < 2000, `took ${result.elapsedMs} ms`);
     assert.ok(!result.calls.some((call) => call.startsWith("docker exec")));
+  },
+);
+
+test(
+  "vps deploy accepts a 2xx response only before the deadline",
+  { skip: skipVps },
+  (t) => {
+    // The health budget is 100 centiseconds and curl finishes after `cs`.
+    for (const [cs, accepted] of [
+      [99, true],
+      [100, false],
+      [101, false],
+    ]) {
+      const label = `curl finishing after ${cs} cs`;
+      const result = runVps(t, undefined, {
+        clock: 500000,
+        env: { VPS_HEALTH_TIMEOUT: "1" },
+        stubs: {
+          // Simulate the command returning before its timer is handled.
+          timeout: 'shift 2; exec "$@"',
+          curl: `advance-clock ${cs}; : > "$STUB_DIR/curl-completed"; printf 200`,
+        },
+        watchdog: 2600,
+      });
+      assert.ok(
+        existsSync(join(result.dir, "curl-completed")),
+        `${label}: curl did not complete`,
+      );
+      assert.ok(
+        result.calls.some((call) => call.startsWith("curl")),
+        label,
+      );
+      assert.equal(
+        result.status,
+        accepted ? 0 : 1,
+        `${label} ${result.stdout}${result.stderr}`,
+      );
+      if (accepted) {
+        assert.match(result.stdout, /passed the health check/, label);
+        continue;
+      }
+      assert.match(
+        result.stderr,
+        /did not pass the health check within 1 seconds/,
+        label,
+      );
+      assert.ok(
+        !result.calls.some((call) => call.startsWith("docker exec")),
+        label,
+      );
+    }
   },
 );
 

@@ -96,6 +96,13 @@ func lockAccount(ctx context.Context, tx pgx.Tx, accountID string) (*accountStat
 	return acct, nil
 }
 
+// ErrBalanceBelowMinimum reports that an entry would take the balance below
+// math.MinInt64 micro-USD. The balance can reach math.MinInt64 exactly. A
+// transaction that returns it rolls back, so the entry is not written and
+// the balance is unchanged; credit that raises the balance makes the same
+// entry acceptable.
+var ErrBalanceBelowMinimum = errors.New("the balance would fall below the minimum balance")
+
 // entry is a ledger entry to write.
 type entry struct {
 	Kind                LedgerKind
@@ -111,7 +118,10 @@ type entry struct {
 
 // writeEntry appends e to the ledger and stores the new balance.
 func writeEntry(ctx context.Context, tx pgx.Tx, acct *accountState, e entry, at time.Time) (string, error) {
-	if (e.Amount > 0 && acct.Balance > math.MaxInt64-e.Amount) || (e.Amount < 0 && acct.Balance < math.MinInt64-e.Amount) {
+	if e.Amount < 0 && acct.Balance < math.MinInt64-e.Amount {
+		return "", fmt.Errorf("balance of billing account %s: %w", acct.ID, ErrBalanceBelowMinimum)
+	}
+	if e.Amount > 0 && acct.Balance > math.MaxInt64-e.Amount {
 		return "", fmt.Errorf("balance of billing account %s overflows", acct.ID)
 	}
 	id, err := newID()

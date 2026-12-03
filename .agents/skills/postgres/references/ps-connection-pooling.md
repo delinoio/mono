@@ -74,6 +74,8 @@ The classic poisoning case: maintenance sets `default_transaction_read_only = on
 
 For each command, enter your database password when `psql` prompts you.
 
+`sslnegotiation=direct` needs a `psql`/libpq client of PostgreSQL 17 or newer. An older client fails with `invalid connection option "sslnegotiation"` before it connects. Use a PostgreSQL 17 or newer client. Keep `sslmode=verify-full` and `sslrootcert=system`.
+
 ```bash
 # Local PgBouncer (same credentials, port 6432)
 psql -W 'host=xxx.horizon.psdb.cloud port=6432 user=postgres.xxx dbname=mydb sslnegotiation=direct sslmode=verify-full sslrootcert=system'

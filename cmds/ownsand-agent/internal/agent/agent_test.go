@@ -1467,6 +1467,7 @@ type getGate struct {
 	mu       sync.Mutex
 	gets     int
 	started  chan struct{}
+	holding  chan struct{}
 	earlyGET chan struct{}
 	release  chan struct{}
 	once     sync.Once
@@ -1479,6 +1480,7 @@ func newGetGate(id string) *getGate {
 	return &getGate{
 		id:       id,
 		started:  make(chan struct{}),
+		holding:  make(chan struct{}),
 		earlyGET: make(chan struct{}),
 		release:  make(chan struct{}),
 	}
@@ -1558,12 +1560,23 @@ func (g *getGate) hook(r *http.Request) int {
 	g.mu.Unlock()
 	if first {
 		close(g.started)
-		select {
-		case <-g.release:
-		case <-r.Context().Done():
-		}
+		g.hold(r.Context())
 	}
 	return 0
+}
+
+// hold is the wait of the first matching download. It closes holding on the
+// way into the wait and returns only after the gate is released or ctx ends,
+// so a closed holding channel proves the request is parked here and cannot
+// have returned: started alone only proves that the hook was entered. A select
+// cannot signal after it commits, so holding closes just before it; the
+// request cannot leave hold without that select returning.
+func (g *getGate) hold(ctx context.Context) {
+	close(g.holding)
+	select {
+	case <-g.release:
+	case <-ctx.Done():
+	}
 }
 
 func (g *getGate) count() int {

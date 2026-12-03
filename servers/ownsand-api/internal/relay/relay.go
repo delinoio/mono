@@ -595,23 +595,34 @@ func (c *Conn) Run(recv func() (*ownsandv1.DataFrame, error), send func(*ownsand
 func (c *Conn) dispatch(f *ownsandv1.DataFrame) error {
 	// Sample the monotonic clock and publish the pending receipt together.
 	// A timer can fire before sizing or stream bookkeeping finishes.
+	//
+	// Record in the same critical section whether the source stream is open,
+	// so a close that races with the bookkeeping cannot erase the receipt of
+	// a large frame that arrived while the stream was open. The lock order is
+	// c.mu, then receiptMu, as in AcceptanceExpired.
+	c.mu.Lock()
 	c.receiptMu.Lock()
+	openAtReceipt := false
+	if s := c.streams[f.GetStreamId()]; s != nil {
+		openAtReceipt = !s.isClosed()
+	}
 	elapsed := c.clk.Elapsed()
 	c.pendingReceipt = f.GetStreamId() != 0
 	c.receiptElapsed = elapsed
 	c.receiptMu.Unlock()
+	c.mu.Unlock()
 	c.lastRecv.Store(int64(elapsed))
 	wall := c.clk.Now().UnixNano()
 	c.lastRecvWall.Store(wall)
 
-	err := c.dispatchFrame(f, elapsed, wall)
+	err := c.dispatchFrame(f, elapsed, wall, openAtReceipt)
 	c.receiptMu.Lock()
 	c.pendingReceipt = false
 	c.receiptMu.Unlock()
 	return err
 }
 
-func (c *Conn) dispatchFrame(f *ownsandv1.DataFrame, receivedAt time.Duration, receivedWall int64) error {
+func (c *Conn) dispatchFrame(f *ownsandv1.DataFrame, receivedAt time.Duration, receivedWall int64, openAtReceipt bool) error {
 	size := datapath.EncodedSize(f)
 	if size > datapath.MaxFrameSize {
 		return errMalformedFrame
@@ -642,7 +653,7 @@ func (c *Conn) dispatchFrame(f *ownsandv1.DataFrame, receivedAt time.Duration, r
 		// Unknown kinds on stream 0 are ignored.
 		return nil
 	}
-	s := c.recordStreamReceipt(f, size, receivedAt, receivedWall)
+	s := c.recordStreamReceipt(f, size, receivedAt, receivedWall, openAtReceipt)
 	if s == nil {
 		// A late frame of a closed stream is dropped.
 		return nil
