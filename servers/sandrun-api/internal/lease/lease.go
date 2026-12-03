@@ -274,13 +274,17 @@ func (l *Lease) expireIfDue(request <-chan struct{}) {
 // result from an earlier period (the instance lost or released the lease
 // while the call was in flight) is dropped, so a late success cannot
 // reactivate it, and a result that arrives after the expiry does not extend
-// it. A fresh acquisition starts a new period.
-func (l *Lease) applyRenewal(epoch uint64, ok bool, reason string, expireAt time.Time) {
+// it. A fresh acquisition starts a new period. ctx is the context of the
+// caller that confirmed the renewal. The call can wait on transitionMu while
+// an earlier transition runs its callback, so applyRenewal checks ctx again
+// under the lock: a canceled caller (Run is shutting down) starts no period
+// and runs no OnAcquire, and Release then deletes the row.
+func (l *Lease) applyRenewal(ctx context.Context, epoch uint64, ok bool, reason string, expireAt time.Time) {
 	l.init()
 	l.transitionMu.Lock()
 	defer l.transitionMu.Unlock()
 	l.mu.Lock()
-	if l.epoch != epoch {
+	if ctx.Err() != nil || l.epoch != epoch {
 		l.mu.Unlock()
 		return
 	}
@@ -412,7 +416,7 @@ func (l *Lease) confirmRenewal(ctx, callCtx context.Context, renew func(context.
 		l.Logger.Warn("lease_renew_failed", slog.Any("error", err))
 		return
 	}
-	l.applyRenewal(epoch, ok, reasonNotHolder, start.Add(TTL))
+	l.applyRenewal(ctx, epoch, ok, reasonNotHolder, start.Add(TTL))
 }
 
 // Run keeps the lease while ctx is active. On shutdown it starts draining
