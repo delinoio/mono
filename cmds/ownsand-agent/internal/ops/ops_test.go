@@ -1977,6 +1977,66 @@ func TestExecContextCanceledWhenForwardingEnds(t *testing.T) {
 	})
 }
 
+// refusingSandboxes models a sandbox whose record is RUNNING but that the
+// manager refuses to admit (for example a retained snapshot-paused VM after a
+// failed resume) while refuse is set. Its guest stays reachable, so a request
+// that skips the admission check would reach the guest.
+type refusingSandboxes struct {
+	*sandboxes.Manager
+	refuse atomic.Bool
+}
+
+func (r *refusingSandboxes) WithRunning(id string, fn func()) bool {
+	if r.refuse.Load() {
+		return false
+	}
+	return r.Manager.WithRunning(id, fn)
+}
+
+// hasFileEvent reports whether a frame carries guest file data.
+func hasFileEvent(frames []*ownsandv1.DataFrame) bool {
+	for _, f := range frames {
+		if f.GetFileReadEvent() != nil || f.GetFileWriteResult() != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// TestFileOpsRefusedWhileSandboxNotAdmitted checks that read and write return
+// the state error at once while the manager does not admit the sandbox, and
+// work again after it does.
+func TestFileOpsRefusedWhileSandboxNotAdmitted(t *testing.T) {
+	var gate *refusingSandboxes
+	e := newEnvWith(t, envOptions{wrap: func(m *sandboxes.Manager) ops.Sandboxes {
+		gate = &refusingSandboxes{Manager: m}
+		return gate
+	}})
+	target := filepath.Join(t.TempDir(), "f.txt")
+	if err := os.WriteFile(target, []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gate.refuse.Store(true)
+	r := e.readReq(target)
+	if out, frames, accepted := e.handle(r, nil); out.Error.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION || accepted || hasFileEvent(frames) {
+		t.Fatalf("read while refused: %+v %v %v", out, frames, accepted)
+	}
+	w := &ownsandv1.WriteFileRequest{OrganizationId: orgID, SandboxId: e.sandbox, WriteId: newID(t), Path: filepath.Join(filepath.Dir(target), "w.txt"), BindingSalt: salt(), Data: []byte("x"), Finish: &ownsandv1.WriteFileFinish{SizeBytes: 1, Mode: 0o644}}
+	if out, frames, accepted := e.handle(w, nil); out.Error.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION || accepted || hasFileEvent(frames) {
+		t.Fatalf("write while refused: %+v %v %v", out, frames, accepted)
+	}
+	gate.refuse.Store(false)
+	if out, _, _ := e.handle(r, nil); out.Error != nil || !out.Finished {
+		t.Fatalf("read after admission: %+v", out)
+	}
+	if out, _, _ := e.handle(w, nil); out.Error != nil || !out.Finished {
+		t.Fatalf("write after admission: %+v", out)
+	}
+	if b, _ := os.ReadFile(filepath.Join(filepath.Dir(target), "w.txt")); string(b) != "x" {
+		t.Fatalf("written file %q", b)
+	}
+}
+
 // faultySandboxes gives the dispatcher a guest client whose dialer a test
 // controls. It keeps one client for the sandbox, so the failure counters
 // of the dialer span the retries of one exec.

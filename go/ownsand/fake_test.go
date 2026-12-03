@@ -1315,10 +1315,15 @@ type fakeAgent struct {
 	execChunk int
 	// stdoutFrames counts the stdout events that serveExec has sent.
 	stdoutFrames atomic.Int64
-	files        map[string][]byte
-	reads        map[string]fakeReadSnapshot
-	writes       map[string]*fakeWrite
-	readChunk    int
+	// stdoutEnds holds the stdout offset after every stdout event that
+	// serveExec has sent, guarded by mu. A chunk is shorter than execChunk
+	// when the reader catches up with the command output, so these are the
+	// only reliable chunk boundaries.
+	stdoutEnds map[int64]bool
+	files      map[string][]byte
+	reads      map[string]fakeReadSnapshot
+	writes     map[string]*fakeWrite
+	readChunk  int
 
 	// execOutputOffsetBias shifts chunk offsets on the wire without sending
 	// an explicit truncation event. Gap tests use one chunk per exec.
@@ -1440,6 +1445,13 @@ func (a *fakeAgent) totalRuns() int {
 	return n
 }
 
+// isStdoutEnd reports whether serveExec sent a stdout event that ends at off.
+func (a *fakeAgent) isStdoutEnd(off int64) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.stdoutEnds[off]
+}
+
 // startExec runs a new exec_id once; a known exec_id attaches from zero.
 func (a *fakeAgent) startExec(_ *fakeCP, req *ownsandv1.ExecRequest) *fakeExec {
 	a.mu.Lock()
@@ -1490,8 +1502,14 @@ func (a *fakeAgent) serveExec(ctx context.Context, cp *fakeCP, e *fakeExec, outO
 			if err := send(ev); err != nil {
 				return err
 			}
-			if ev.GetStdout() != nil {
+			if out := ev.GetStdout(); out != nil {
 				a.stdoutFrames.Add(1)
+				a.mu.Lock()
+				if a.stdoutEnds == nil {
+					a.stdoutEnds = map[int64]bool{}
+				}
+				a.stdoutEnds[out.GetOffset()-a.execOutputOffsetBias+int64(len(out.GetData()))] = true
+				a.mu.Unlock()
 			}
 		}
 		if len(pending) > 0 {

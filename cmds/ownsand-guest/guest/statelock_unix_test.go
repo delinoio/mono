@@ -149,7 +149,7 @@ func TestStateLockRepairsLegacyMode(t *testing.T) {
 			if got, err := os.ReadFile(record); err != nil || !bytes.Equal(got, beforeRecord) {
 				t.Fatalf("restart changed the write recovery record: %v", err)
 			}
-			if !exists(tempPath(target, req.GetWriteId())) {
+			if !exists(t, tempPath(target, req.GetWriteId())) {
 				t.Fatal("restart removed the staged write")
 			}
 

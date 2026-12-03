@@ -134,6 +134,22 @@ func (h *handler) checkState(allowPaused bool) (ownsandv1.SandboxState, error) {
 	return state, fail(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox is not in a state that allows this request")
 }
 
+// checkFileOpState admits a read or write only for a sandbox that can serve
+// guest requests. The stored record stays RUNNING while a snapshot pause has
+// not been resumed (a failed resume with a pending persistence retry), so the
+// stored state alone is not enough: WithRunning also refuses an ending
+// sandbox, a missing VM and a retained snapshot-paused VM, like exec admission,
+// instead of letting the request wait on a guest that cannot answer.
+func (h *handler) checkFileOpState(sandboxID string) error {
+	if _, err := h.checkState(false); err != nil {
+		return err
+	}
+	if !h.d.sb.WithRunning(sandboxID, func() {}) {
+		return fail(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox is not in a state that allows this request")
+	}
+	return nil
+}
+
 func (h *handler) checkGrant(kinds []ownsandv1.RelayOperationKind, opID string) error {
 	g := h.req.Grant
 	if g == nil {
@@ -603,7 +619,7 @@ func (h *handler) read(ctx context.Context, req *ownsandv1.ReadFileRequest) (Out
 	if err := h.checkGrant([]ownsandv1.RelayOperationKind{ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_READ_FILE}, req.GetReadId()); err != nil {
 		return Outcome{}, err
 	}
-	if _, err := h.checkState(false); err != nil {
+	if err := h.checkFileOpState(req.GetSandboxId()); err != nil {
 		return Outcome{}, err
 	}
 	guest, ok := h.d.sb.Guest(req.GetSandboxId())
@@ -655,7 +671,7 @@ func (h *handler) write(ctx context.Context, req *ownsandv1.WriteFileRequest) (O
 	if err := validate.WriteFileRequest(req, false); err != nil {
 		return Outcome{}, err
 	}
-	if _, err := h.checkState(false); err != nil {
+	if err := h.checkFileOpState(req.GetSandboxId()); err != nil {
 		return Outcome{}, err
 	}
 	guest, ok := h.d.sb.Guest(req.GetSandboxId())

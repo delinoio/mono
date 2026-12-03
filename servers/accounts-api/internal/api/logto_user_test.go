@@ -57,7 +57,7 @@ func TestLogtoUserNullProfile(t *testing.T) {
 
 	t.Run("invitation remains pending until retry", func(t *testing.T) {
 		inv := invite(t, owner, accountID, invitee.Email, roleViewer)
-		token := env.InvitationToken(invitee.Email)
+		token := env.InvitationTokenT(t, invitee.Email)
 		_, err := accept(invitee, token)
 		wantCode(t, err, connect.CodeUnavailable)
 

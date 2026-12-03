@@ -931,10 +931,17 @@ func TestExecWithinAndBeyondWait(t *testing.T) {
 		t.Fatalf("offsets %+v", r)
 	}
 
-	// A command that runs longer than the wait keeps running.
-	text, isErr = h.call("exec", map[string]any{"session_id": id, "command": []string{"sh", "-c", "echo begin; sleep 2; echo finish"}, "wait_seconds": 0}, &r)
+	// A command that runs longer than the wait keeps running. The command
+	// blocks until the test creates the release file, so the first response
+	// is Running no matter how late the handler is scheduled.
+	release := filepath.Join(h.ws, "release")
+	script := `echo begin; while [ ! -f "$1" ]; do sleep 0.02; done; echo finish`
+	text, isErr = h.call("exec", map[string]any{"session_id": id, "command": []string{"sh", "-c", script, "sh", release}, "wait_seconds": 0}, &r)
 	if isErr || !r.Running || r.ExecID == "" || r.ExitCode != nil {
 		t.Fatalf("long exec = %q %+v", text, r)
+	}
+	if err := os.WriteFile(release, nil, 0o644); err != nil {
+		t.Fatal(err)
 	}
 	var out execResult
 	var all strings.Builder
@@ -2123,6 +2130,23 @@ func newTransferRepo(t *testing.T) string {
 	t.Setenv("GIT_CONFIG_PARAMETERS", "")
 
 	repo := t.TempDir()
+	// Variables such as GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE (set by Git
+	// hooks and worktree tools) would redirect setup and the SDK's Git
+	// subprocesses to another repository.
+	listCmd := exec.Command("git", "-C", repo, "rev-parse", "--local-env-vars")
+	listed, err := listCmd.Output()
+	if err != nil {
+		t.Fatalf("git rev-parse --local-env-vars: %v", err)
+	}
+	for _, name := range strings.Fields(string(listed)) {
+		if _, set := os.LookupEnv(name); set {
+			// Register restoration with testing.T before unsetting the variable.
+			t.Setenv(name, "")
+			if err := os.Unsetenv(name); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	run := func(args ...string) {
 		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
 		if out, err := cmd.CombinedOutput(); err != nil {
