@@ -13,10 +13,10 @@ import (
 	"log/slog"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/servers/internal/dbtesturl"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 	"github.com/jackc/pgx/v5"
@@ -108,11 +108,33 @@ func TestOpenWithDirectRejectsMalformedDirectURL(t *testing.T) {
 
 // withApplicationName returns databaseURL with the application_name option.
 func withApplicationName(databaseURL, name string) string {
-	separator := "?"
-	if strings.Contains(databaseURL, "?") {
-		separator = "&"
+	return dbtesturl.AppendParams(databaseURL, "application_name="+name)
+}
+
+func TestWithApplicationName(t *testing.T) {
+	const base = "postgres://fixture@127.0.0.1:1/postgres"
+	for _, tc := range []struct {
+		name, url, want string
+	}{
+		{"no query", base, base + "?application_name=probe"},
+		{"trailing question mark", base + "?", base + "?application_name=probe"},
+		{"populated query", base + "?sslmode=disable", base + "?sslmode=disable&application_name=probe"},
+		{"trailing ampersand", base + "?sslmode=disable&", base + "?sslmode=disable&application_name=probe"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := withApplicationName(tc.url, "probe")
+			if got != tc.want {
+				t.Fatalf("URL = %q, want %q", got, tc.want)
+			}
+			config, err := pgconn.ParseConfig(got)
+			if err != nil {
+				t.Fatalf("parse fixture URL: %v", err)
+			}
+			if name := config.RuntimeParams["application_name"]; name != "probe" {
+				t.Errorf("application_name = %q, want probe", name)
+			}
+		})
 	}
-	return databaseURL + separator + "application_name=" + name
 }
 
 func TestOpenWithDirectUsesDirectURLForSessionsAndMigrations(t *testing.T) {
