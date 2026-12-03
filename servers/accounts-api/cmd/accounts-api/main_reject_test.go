@@ -413,7 +413,27 @@ func waitForRejectedRecords(t *testing.T, logs *syncBuffer, want int) []map[stri
 
 func TestNewServerIdleKeepAliveTimeoutIsNotLogged(t *testing.T) {
 	const idleTimeout = 200 * time.Millisecond
-	addr, logs := startRejectLogServer(t, time.Minute, idleTimeout)
+	// Measure the idle period on the server through ConnState. The time the
+	// client needs to read the response and notice the close depends on
+	// scheduling, so it cannot show how long the server kept the connection.
+	// The recorded times are read only after closed is closed.
+	var idleAt, closedAt time.Time
+	closed := make(chan struct{})
+	addr, logs, _, _ := startRejectLogServerWithShutdown(t, time.Minute, idleTimeout, func(srv *http.Server, listener net.Listener) net.Listener {
+		productionConnState := srv.ConnState
+		srv.ConnState = func(conn net.Conn, state http.ConnState) {
+			at := time.Now()
+			productionConnState(conn, state)
+			switch state {
+			case http.StateIdle:
+				idleAt = at
+			case http.StateClosed:
+				closedAt = at
+				close(closed)
+			}
+		}
+		return listener
+	})
 	conn := dialRaw(t, addr)
 	reader := bufio.NewReader(conn)
 	if _, err := io.WriteString(conn, "GET /healthz HTTP/1.1\r\nHost: test\r\n\r\n"); err != nil {
@@ -423,9 +443,20 @@ func TestNewServerIdleKeepAliveTimeoutIsNotLogged(t *testing.T) {
 		t.Fatalf("healthz = %d %q", status, body)
 	}
 	// The connection stays open for the next request until IdleTimeout.
-	elapsed, rest := expectClosedWithin(t, conn, 5*time.Second)
-	if rest != "" || elapsed < idleTimeout/2 {
-		t.Fatalf("after %v the connection sent %q, want a silent close after the idle timeout", elapsed, rest)
+	if _, rest := expectClosedWithin(t, conn, 5*time.Second); rest != "" {
+		t.Fatalf("the connection sent %q, want a silent close after the idle timeout", rest)
+	}
+	// The client can see the close before the server runs ConnState.
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("server did not report StateClosed within 5s")
+	}
+	if idleAt.IsZero() {
+		t.Fatal("server did not report StateIdle before StateClosed")
+	}
+	if elapsed := closedAt.Sub(idleAt); elapsed < idleTimeout/2 {
+		t.Fatalf("server closed the idle connection after %v, want at least %v", elapsed, idleTimeout/2)
 	}
 	time.Sleep(50 * time.Millisecond)
 	if records := rejectedRecords(t, logs); len(records) != 0 {
