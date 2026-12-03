@@ -1086,6 +1086,12 @@ func (s *Service) pauseOrResumeSandbox(ctx context.Context, orgID, sandboxID str
 	defer s.Hub.Commands.Cancel(cmd.CommandId)
 	send := func() error {
 		if _, err := s.sendBillingCommand(ctx, conn, hooks.billingPeriod, info, cmd); err != nil {
+			// A caller whose context ended while the send waited for queue
+			// space did not lose the channel: report the caller's error, like
+			// the result wait below, and leave the channel open.
+			if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) && !errors.Is(err, hub.ErrChannelClosed) {
+				return ctxErr
+			}
 			return errUnavailable("the agent channel closed")
 		}
 		return nil
