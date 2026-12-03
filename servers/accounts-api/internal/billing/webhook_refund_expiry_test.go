@@ -19,14 +19,30 @@ import (
 )
 
 // holdAccountLock returns the backend PID of the transaction that holds the
-// account row lock. Cleanup releases the lock if the test fails.
+// account row lock. The transaction runs on a connection that the fixture owns,
+// outside the application pool, so the holder never consumes a pooled
+// connection that the worker under test needs to reach the lock (the pool may
+// be limited to one connection through pool_max_conns). Cleanup rolls the
+// transaction back and then closes the connection if the test fails.
 func (f *fixture) holdAccountLock(accountID string) (pid int32, release func()) {
 	f.t.Helper()
 	lockCtx, cancel := context.WithTimeout(ctx(), 20*time.Second)
 	defer cancel()
-	tx, err := f.db.Pool.Begin(lockCtx)
+	conn, err := pgx.ConnectConfig(lockCtx, f.db.Pool.Config().ConnConfig)
 	if err != nil {
-		f.t.Fatal(err)
+		f.t.Fatalf("connect billing account lock holder: %v", err)
+	}
+	// Cleanups run last in, first out: the rollback runs before the close.
+	f.t.Cleanup(func() {
+		closeCtx, cancel := context.WithTimeout(ctx(), 5*time.Second)
+		defer cancel()
+		if err := conn.Close(closeCtx); err != nil {
+			f.t.Errorf("close billing account lock holder: %v", err)
+		}
+	})
+	tx, err := conn.Begin(lockCtx)
+	if err != nil {
+		f.t.Fatalf("begin billing account lock holder: %v", err)
 	}
 	release = func() {
 		releaseCtx, cancel := context.WithTimeout(ctx(), 5*time.Second)
@@ -39,7 +55,7 @@ func (f *fixture) holdAccountLock(accountID string) (pid int32, release func()) 
 	if _, err := lockAccount(lockCtx, tx, accountID); err != nil {
 		f.t.Fatal(err)
 	}
-	return int32(tx.Conn().PgConn().PID()), release
+	return int32(conn.PgConn().PID()), release
 }
 
 func (f *fixture) waitForAccountLockWait(holderPID int32) {
@@ -51,30 +67,46 @@ func (f *fixture) waitForAccountLockWait(holderPID int32) {
 	}
 }
 
-// observeAccountLockWait polls for a session blocked by the lock holder.
-func (f *fixture) observeAccountLockWait(waitCtx context.Context, holderPID int32) (err error) {
+// accountLockWaitQuery reports whether a session waits on a lock that the
+// backend holderPID holds.
+const accountLockWaitQuery = `SELECT EXISTS (
+	SELECT 1 FROM pg_stat_activity
+	WHERE datname = current_database() AND wait_event_type = 'Lock'
+		AND $1 = ANY(pg_blocking_pids(pid)))`
+
+// connectAccountLockObserver opens the observer connection outside the
+// application pool. The returned close function reports a failed close
+// through err.
+func (f *fixture) connectAccountLockObserver(setupCtx context.Context) (*pgx.Conn, func(err *error), error) {
 	// The lock holder and waiter can occupy every pooled connection.
-	conn, err := pgx.ConnectConfig(waitCtx, f.db.Pool.Config().ConnConfig)
+	conn, err := pgx.ConnectConfig(setupCtx, f.db.Pool.Config().ConnConfig)
 	if err != nil {
-		return fmt.Errorf("connect PostgreSQL lock observer: %w", err)
+		return nil, nil, fmt.Errorf("connect PostgreSQL lock observer: %w", err)
 	}
-	defer func() {
-		// The observation may have exhausted waitCtx.
+	return conn, func(err *error) {
+		// The observation may have exhausted its context.
 		closeCtx, cancel := context.WithTimeout(ctx(), 5*time.Second)
 		defer cancel()
 		if closeErr := conn.Close(closeCtx); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("close PostgreSQL lock observer: %w", closeErr))
+			*err = errors.Join(*err, fmt.Errorf("close PostgreSQL lock observer: %w", closeErr))
 		}
-	}()
+	}, nil
+}
+
+// observeAccountLockWait polls for a session blocked by the lock holder. It
+// returns waitCtx.Err() when waitCtx ends before a waiter appears.
+func (f *fixture) observeAccountLockWait(waitCtx context.Context, holderPID int32) (err error) {
+	conn, closeObserver, err := f.connectAccountLockObserver(waitCtx)
+	if err != nil {
+		return err
+	}
+	defer closeObserver(&err)
 
 	poll := time.NewTicker(time.Millisecond)
 	defer poll.Stop()
 	for {
 		var waiting bool
-		if err := conn.QueryRow(waitCtx, `SELECT EXISTS (
-			SELECT 1 FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'
-				AND $1 = ANY(pg_blocking_pids(pid)))`, holderPID).Scan(&waiting); err != nil {
+		if err := conn.QueryRow(waitCtx, accountLockWaitQuery, holderPID).Scan(&waiting); err != nil {
 			if waitCtx.Err() != nil {
 				return waitCtx.Err()
 			}
@@ -86,6 +118,47 @@ func (f *fixture) observeAccountLockWait(waitCtx context.Context, holderPID int3
 		select {
 		case <-waitCtx.Done():
 			return waitCtx.Err()
+		case <-poll.C:
+		}
+	}
+}
+
+// observeNoAccountLockWait confirms that no session waits on the lock holder
+// during window. It succeeds only after the observer connected and completed
+// at least one query that matched no waiter. A connect failure, a query
+// failure or a window that ends before the first query completes is an error
+// that differs from a found waiter, so the negative case cannot pass without
+// an observation.
+func (f *fixture) observeNoAccountLockWait(window time.Duration, holderPID int32) (err error) {
+	// Connect under its own bounded context so that a slow connect does not
+	// consume the observation window.
+	setupCtx, cancelSetup := context.WithTimeout(ctx(), 20*time.Second)
+	conn, closeObserver, err := f.connectAccountLockObserver(setupCtx)
+	cancelSetup()
+	if err != nil {
+		return err
+	}
+	defer closeObserver(&err)
+
+	// The first query is not bound by the window: it only has to complete.
+	queryCtx, cancelQuery := context.WithTimeout(ctx(), 20*time.Second)
+	defer cancelQuery()
+	windowEnd := time.NewTimer(window)
+	defer windowEnd.Stop()
+	poll := time.NewTicker(time.Millisecond)
+	defer poll.Stop()
+	for completed := 0; ; {
+		var waiting bool
+		if err := conn.QueryRow(queryCtx, accountLockWaitQuery, holderPID).Scan(&waiting); err != nil {
+			return fmt.Errorf("query PostgreSQL lock waits (%d completed): %w", completed, err)
+		}
+		completed++
+		if waiting {
+			return fmt.Errorf("session waits on lock holder %d, want none", holderPID)
+		}
+		select {
+		case <-windowEnd.C:
+			return nil
 		case <-poll.C:
 		}
 	}
@@ -125,15 +198,62 @@ func TestAccountLockObserverIgnoresUnrelatedWaiter(t *testing.T) {
 
 	// Confirm the unrelated waiter is blocked before observing the target.
 	f.waitForAccountLockWait(unrelatedPID)
-	waitCtx, cancelWait := context.WithTimeout(t.Context(), 250*time.Millisecond)
-	defer cancelWait()
-	if err := f.observeAccountLockWait(waitCtx, targetPID); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("observe target account lock: %v, want deadline exceeded", err)
+	if err := f.observeNoAccountLockWait(250*time.Millisecond, targetPID); err != nil {
+		t.Fatalf("observe target account lock: %v", err)
 	}
 
 	releaseUnrelated()
 	if err := <-done; err != nil {
 		t.Fatalf("unrelated waiter after lock release: %v", err)
+	}
+}
+
+// TestObserveNoAccountLockWaitRequiresCompletedQuery proves the negative
+// observation cannot pass without a completed no-match query: a waiter that
+// does wait on the holder must be reported, and an observer that cannot
+// complete a query must fail instead of passing at the window end.
+func TestObserveNoAccountLockWaitRequiresCompletedQuery(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.account()
+	holderPID, _ := f.holdAccountLock(acct)
+	if err := f.observeNoAccountLockWait(50*time.Millisecond, holderPID); err != nil {
+		t.Fatalf("observe holder without a waiter: %v", err)
+	}
+
+	waiterCtx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	conn, err := pgx.ConnectConfig(waiterCtx, f.db.Pool.Config().ConnConfig)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		defer close(done)
+		done <- pgx.BeginFunc(waiterCtx, conn, func(tx pgx.Tx) error {
+			return LockAccount(waiterCtx, tx, acct)
+		})
+	}()
+	defer func() {
+		cancel()
+		<-done
+		closeCtx, cancel := context.WithTimeout(ctx(), 5*time.Second)
+		defer cancel()
+		if err := conn.Close(closeCtx); err != nil {
+			t.Errorf("close waiter: %v", err)
+		}
+	}()
+	f.waitForAccountLockWait(holderPID)
+	if err := f.observeNoAccountLockWait(50*time.Millisecond, holderPID); err == nil {
+		t.Fatal("observe holder with a waiter: nil error, want a found-waiter error")
+	}
+
+	// The positive observer reports the context error when its context ends
+	// before any waiter is found.
+	canceled, cancelNow := context.WithCancel(t.Context())
+	cancelNow()
+	if err := f.observeAccountLockWait(canceled, holderPID+1_000_000); !errors.Is(err, context.Canceled) {
+		t.Fatalf("observe with a canceled context: %v, want context canceled", err)
 	}
 }
 

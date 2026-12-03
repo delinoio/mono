@@ -20,6 +20,7 @@ import de from "../i18n/messages/de.json";
 import en from "../i18n/messages/en.json";
 import ja from "../i18n/messages/ja.json";
 import ko from "../i18n/messages/ko.json";
+import zhHans from "../i18n/messages/zh-Hans.json";
 import { shortIdText } from "./components/ui.tsx";
 import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
 import { holdingTransport, renderConsole, settle } from "./test-support.tsx";
@@ -279,4 +280,17 @@ describe("localized row action names", () => {
       }
     });
   }
+  // Scoped to zh-Hans: the ko and ja snapshot template names still put the
+  // snapshot first. Extend this loop to them when those catalogs are fixed.
+  test("zh-Hans snapshot template name starts with the visible action text and keeps the snapshot id", () => {
+    const messages: Record<string, string> = zhHans;
+    const source: Record<string, string> = en;
+    const visible = messages["snapshots.makeTemplate"]!;
+    const name = messages["snapshots.makeTemplateNamed"]!;
+    expect(name.startsWith(visible)).toBe(true);
+    expect(name.length).toBeGreaterThan(visible.length);
+    expect(placeholders(name)).toEqual(
+      placeholders(source["snapshots.makeTemplateNamed"]!),
+    );
+  });
 });

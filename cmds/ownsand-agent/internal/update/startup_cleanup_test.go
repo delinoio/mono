@@ -122,6 +122,110 @@ func TestNewSurvivesUpdateDirListingError(t *testing.T) {
 	}
 }
 
+// newStartupRetryUpdater builds an updater through New with injected seams,
+// so the first startup scan or removal fails.
+func newStartupRetryUpdater(t *testing.T, st *store.Store, readDirErr error, removeErr error) *Updater {
+	t.Helper()
+	failRead := readDirErr != nil
+	failRemove := removeErr != nil
+	opts := Options{Store: st, Logger: slog.New(slog.NewJSONHandler(io.Discard, nil))}
+	u := &Updater{opts: opts, state: ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UP_TO_DATE, wake: make(chan struct{}, 1)}
+	u.readUpdateDir = func(dir string) ([]os.DirEntry, error) {
+		if failRead {
+			failRead = false
+			return nil, readDirErr
+		}
+		return os.ReadDir(dir)
+	}
+	u.removeArtifact = func(path string) error {
+		if failRemove {
+			failRemove = false
+			return removeErr
+		}
+		return os.Remove(path)
+	}
+	u.removeAbandonedArtifactsLocked()
+	return u
+}
+
+func TestStartupListingFailureIsRetried(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeUpdateFile(t, st, "ownsand-agent-1.1.0-1", 10)
+	writeUpdateFile(t, st, ".ownsand-agent-1.1.0-2.tmp-42", 10)
+	writeUpdateFile(t, st, "keep.txt", 1)
+	u := newStartupRetryUpdater(t, st, errors.New("injected listing failure"), nil)
+	requireUpdateEntries(t, st, ".ownsand-agent-1.1.0-2.tmp-42", "keep.txt", "ownsand-agent-1.1.0-1")
+	if !u.startupScanPending {
+		t.Fatal("listing failure is not tracked for retry")
+	}
+	u.mu.Lock()
+	u.retryArtifactCleanupLocked(false)
+	pending := u.startupScanPending
+	u.mu.Unlock()
+	if pending {
+		t.Fatal("successful rescan still pending")
+	}
+	requireUpdateEntries(t, st, "keep.txt")
+}
+
+func TestStartupRemovalFailureIsRetried(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeUpdateFile(t, st, "ownsand-agent-1.1.0-1", 10)
+	u := newStartupRetryUpdater(t, st, nil, errors.New("injected removal failure"))
+	requireUpdateEntries(t, st, "ownsand-agent-1.1.0-1")
+	if len(u.artifactCleanup) != 1 || !u.artifactCleanup[0].startup {
+		t.Fatalf("cleanup list = %+v, want one startup entry", u.artifactCleanup)
+	}
+	u.mu.Lock()
+	u.retryArtifactCleanupLocked(false)
+	u.mu.Unlock()
+	requireUpdateEntries(t, st)
+	if len(u.artifactCleanup) != 0 {
+		t.Fatalf("cleanup list after retry = %+v", u.artifactCleanup)
+	}
+}
+
+func TestStartupRetryKeepsActiveArtifactWithReusedName(t *testing.T) {
+	for _, installing := range []bool{false, true} {
+		name := "queued"
+		if installing {
+			name = "installing"
+		}
+		t.Run(name, func(t *testing.T) {
+			st, err := store.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			const reused = "ownsand-agent-1.1.0-1"
+			writeUpdateFile(t, st, reused, 10)
+			writeUpdateFile(t, st, "ownsand-agent-1.0.9-1", 10)
+			u := newStartupRetryUpdater(t, st, errors.New("injected listing failure"), nil)
+			// The new process downloads an artifact that reuses the file name.
+			path := st.Path(store.UpdateDir, reused)
+			u.mu.Lock()
+			if installing {
+				u.installing = path
+			} else {
+				u.artifact = path
+			}
+			u.trackStartupArtifactLocked(path)
+			u.retryArtifactCleanupLocked(false)
+			left := len(u.artifactCleanup)
+			u.mu.Unlock()
+			requireUpdateEntries(t, st, reused)
+			if left != 0 {
+				t.Fatalf("cleanup list still holds %d entries", left)
+			}
+		})
+	}
+}
+
 func TestDownloadAfterRestartLeavesOneArtifact(t *testing.T) {
 	busy := &atomic.Bool{}
 	busy.Store(true)

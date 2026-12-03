@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"strings"
 	"sync/atomic"
@@ -137,20 +139,67 @@ func TestOrganizationDeletionSerializesWithoutOwnSandLink(t *testing.T) {
 }
 
 func TestOrganizationDeletionSessionLimit(t *testing.T) {
-	const applicationName = "organization-deletion-test"
-	var dials atomic.Int32
+	// unroutableHost is a TEST-NET-1 address (RFC 5737). The fallback case
+	// resolves the database host to this address first. The counting dialer
+	// refuses it without opening a socket.
+	const unroutableHost = "192.0.2.1"
+	for _, tc := range []struct {
+		name string
+		// urlApplicationName simulates a test database URL that already carries
+		// an application_name, which every non-session connection inherits.
+		urlApplicationName string
+		// fallbackAddress makes the first resolved address of each dedicated
+		// session fail so that pgx dials a second address.
+		fallbackAddress bool
+	}{
+		{name: "plain URL"},
+		{name: "URL with the legacy fixture name", urlApplicationName: "organization-deletion-test"},
+		{name: "dialer falls back to a second address", fallbackAddress: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testOrganizationDeletionSessionLimit(t, tc.urlApplicationName, tc.fallbackAddress, unroutableHost)
+		})
+	}
+}
+
+func testOrganizationDeletionSessionLimit(t *testing.T, urlApplicationName string, fallbackAddress bool, unroutableHost string) {
+	// Only ConnectSession sessions carry this per-test marker. Pooled
+	// connections, including the observer's, keep the URL's name.
+	marker := fmt.Sprintf("sandrun-deletion-session-%016x", rand.Uint64())
+	// dialAttempts counts every transport dial of a ConnectSession session,
+	// including failed attempts at a first address. A session can use several.
+	var dialAttempts atomic.Int32
 	held := holdOrganizationDeletionSessions(t, func(o *app.Options) {
 		cfg := o.DB.Pool.Config()
 		dial := cfg.ConnConfig.DialFunc
+		lookup := cfg.ConnConfig.LookupFunc
+		host := cfg.ConnConfig.Host
+		if fallbackAddress && strings.HasPrefix(host, "/") {
+			t.Skip("the test database listens on a Unix socket, so there is no second address to fall back to")
+		}
 		cfg.BeforeConnect = func(_ context.Context, conn *pgx.ConnConfig) error {
-			// ConnectSession bypasses BeforeConnect. Measure only its sessions.
+			// ConnectSession bypasses BeforeConnect. Restore the plain dialer,
+			// resolver and URL application name for pooled connections.
 			conn.DialFunc = dial
-			delete(conn.RuntimeParams, "application_name")
+			conn.LookupFunc = lookup
+			if urlApplicationName == "" {
+				delete(conn.RuntimeParams, "application_name")
+			} else {
+				conn.RuntimeParams["application_name"] = urlApplicationName
+			}
 			return nil
 		}
-		cfg.ConnConfig.RuntimeParams["application_name"] = applicationName
+		cfg.ConnConfig.RuntimeParams["application_name"] = marker
+		if fallbackAddress {
+			cfg.ConnConfig.LookupFunc = func(context.Context, string) ([]string, error) {
+				return []string{unroutableHost, host}, nil
+			}
+		}
 		cfg.ConnConfig.DialFunc = func(ctx context.Context, network, address string) (net.Conn, error) {
-			dials.Add(1)
+			dialAttempts.Add(1)
+			if fallbackAddress && strings.HasPrefix(address, unroutableHost+":") {
+				return nil, errors.New("fixture: first address is unreachable")
+			}
 			return dial(ctx, network, address)
 		}
 		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
@@ -164,14 +213,25 @@ func TestOrganizationDeletionSessionLimit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	org := held.nextOrg
-	var sessions int
-	if err := held.env.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
-		WHERE datname = current_database() AND application_name = $1`, applicationName).Scan(&sessions); err != nil {
-		t.Fatal(err)
+	// The observer connection is excluded explicitly, so a URL name that
+	// equals the marker could not inflate the count.
+	countSessions := func() int {
+		t.Helper()
+		var sessions int
+		if err := held.env.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND application_name = $1
+			AND pid <> pg_backend_pid()`, marker).Scan(&sessions); err != nil {
+			t.Fatal(err)
+		}
+		return sessions
 	}
-	if sessions != 4 {
+	if sessions := countSessions(); sessions != 4 {
 		t.Fatalf("dedicated PostgreSQL sessions = %d, want 4", sessions)
 	}
+	if fallbackAddress && dialAttempts.Load() < 8 {
+		t.Fatalf("dial attempts = %d, want at least 8 (a failed first address and a second address per session)", dialAttempts.Load())
+	}
+	dialsBefore := dialAttempts.Load()
 
 	// Use a different spelling to check that the warning uses the canonical ID.
 	err := held.deleteOrg(org.Owner, strings.ToUpper(org.ID))
@@ -180,8 +240,11 @@ func TestOrganizationDeletionSessionLimit(t *testing.T) {
 	if !errors.As(err, &rpcErr) || rpcErr.Message() != "too many organization deletions are in progress; retry later" {
 		t.Fatalf("unexpected error at capacity: %v", err)
 	}
-	if n := dials.Load(); n != 4 {
-		t.Fatalf("dedicated session dials = %d, want 4", n)
+	if n := dialAttempts.Load(); n != dialsBefore {
+		t.Fatalf("dedicated session dial attempts after the rejected call = %d, want %d", n, dialsBefore)
+	}
+	if sessions := countSessions(); sessions != 4 {
+		t.Fatalf("dedicated PostgreSQL sessions after the rejected call = %d, want 4", sessions)
 	}
 	if n := held.preparations.Load(); n != 4 {
 		t.Fatalf("preparation calls = %d, want 4", n)
@@ -499,5 +562,122 @@ func TestOrganizationDeletionClearsIntentWhilePoolIsBusy(t *testing.T) {
 		OrganizationId: org.ID, UserId: org.Admin,
 	})); err != nil {
 		t.Fatalf("transfer ownership after the cancelled deletion: %v", err)
+	}
+}
+
+// finalCommitHooks counts which finishing step of the deletion hooks runs.
+type finalCommitHooks struct {
+	prepared, afterCommit, aborted atomic.Int32
+}
+
+func (h *finalCommitHooks) extension(failInTx bool) testenv.Option {
+	return testenv.WithExtension(func(r *app.Registry) error {
+		r.OnOrganizationDeletion(api.OrganizationDeletionHook{
+			Name: "final-commit",
+			Prepare: func(context.Context, api.OrganizationDeletion) (api.OrganizationDeletionSteps, error) {
+				h.prepared.Add(1)
+				return api.OrganizationDeletionSteps{
+					InTx: func(context.Context, pgx.Tx) error {
+						if failInTx {
+							return errors.New("injected final transaction failure")
+						}
+						return nil
+					},
+					AfterCommit: func(context.Context) { h.afterCommit.Add(1) },
+					Abort:       func(context.Context) { h.aborted.Add(1) },
+				}, nil
+			},
+		})
+		return nil
+	})
+}
+
+func deleteFinalCommitOrg(t *testing.T, env *testenv.Env, org testenv.Org) error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	_, err := env.User(org.Owner).Organization.DeleteOrganization(ctx, connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: org.ID}))
+	return err
+}
+
+func organizationRow(t *testing.T, env *testenv.Env, org testenv.Org) (present bool, attempt *string) {
+	t.Helper()
+	err := env.DB.Pool.QueryRow(t.Context(), "SELECT deletion_attempt_id FROM organizations WHERE organization_id = $1", org.ID).Scan(&attempt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return true, attempt
+}
+
+// PostgreSQL commits the final transaction, but the client loses the COMMIT
+// reply. The handler must confirm the commit on a fresh session, run the
+// after-commit hooks and return success.
+func TestOrganizationDeletionConfirmsLostFinalCommitReply(t *testing.T) {
+	hooks := &finalCommitHooks{}
+	fault := &testenv.SessionCommitFault{Nth: 2}
+	env := testenv.New(t, testenv.WithSessionCommitFault(t, fault), hooks.extension(false))
+	org := env.NewOrg("alice")
+	if err := deleteFinalCommitOrg(t, env, org); err != nil {
+		t.Fatalf("deletion with lost final commit reply: %v", err)
+	}
+	if n := fault.Acknowledged.Load(); n != 1 {
+		t.Fatalf("dropped COMMIT responses = %d, want 1", n)
+	}
+	if present, _ := organizationRow(t, env, org); present {
+		t.Fatal("organization still exists after the committed deletion")
+	}
+	if hooks.afterCommit.Load() != 1 || hooks.aborted.Load() != 0 {
+		t.Fatalf("after-commit hooks = %d, abort hooks = %d, want 1 and 0", hooks.afterCommit.Load(), hooks.aborted.Load())
+	}
+	logs := env.Logs.String()
+	if !strings.Contains(logs, `"msg":"organization_deleted"`) || !strings.Contains(logs, `"msg":"organization_deletion_commit_reply_lost"`) {
+		t.Fatalf("missing completion logs: %s", logs)
+	}
+	t.Log("Postgres committed the final transaction and the reply was dropped. The RPC returned success, ran the after-commit hook once and no abort hook.")
+}
+
+// A failure inside the final transaction rolls it back. The fresh read finds
+// the organization, so the abort hooks run and the RPC fails.
+func TestOrganizationDeletionAbortsConfirmedFinalRollback(t *testing.T) {
+	hooks := &finalCommitHooks{}
+	env := testenv.New(t, hooks.extension(true))
+	org := env.NewOrg("alice")
+	wantCode(t, "failed final transaction", deleteFinalCommitOrg(t, env, org), connect.CodeInternal)
+	present, attempt := organizationRow(t, env, org)
+	if !present {
+		t.Fatal("organization deleted by a rolled back transaction")
+	}
+	if attempt != nil {
+		t.Fatalf("deletion intent still set after the rollback: %s", *attempt)
+	}
+	if hooks.aborted.Load() != 1 || hooks.afterCommit.Load() != 0 {
+		t.Fatalf("abort hooks = %d, after-commit hooks = %d, want 1 and 0", hooks.aborted.Load(), hooks.afterCommit.Load())
+	}
+	if logs := env.Logs.String(); strings.Contains(logs, `"msg":"organization_deleted"`) {
+		t.Fatalf("completion logged for a rolled back deletion: %s", logs)
+	}
+}
+
+// When the reply is lost and no fresh session can confirm the outcome, the
+// handler returns an error and must not run the abort hooks, because the
+// deletion may have committed.
+func TestOrganizationDeletionKeepsHooksWhenFinalOutcomeIsUnconfirmed(t *testing.T) {
+	hooks := &finalCommitHooks{}
+	fault := &testenv.SessionCommitFault{Nth: 2, FailLaterSessions: true}
+	env := testenv.New(t, testenv.WithSessionCommitFault(t, fault), hooks.extension(false))
+	org := env.NewOrg("alice")
+	wantCode(t, "unconfirmed final commit", deleteFinalCommitOrg(t, env, org), connect.CodeInternal)
+	if hooks.aborted.Load() != 0 || hooks.afterCommit.Load() != 0 {
+		t.Fatalf("abort hooks = %d, after-commit hooks = %d, want 0 and 0", hooks.aborted.Load(), hooks.afterCommit.Load())
+	}
+	logs := env.Logs.String()
+	if !strings.Contains(logs, `"msg":"organization_deletion_outcome_unconfirmed"`) || strings.Contains(logs, `"msg":"organization_deleted"`) {
+		t.Fatalf("unexpected logs: %s", logs)
+	}
+	if present, _ := organizationRow(t, env, org); present {
+		t.Fatal("the fixture should have committed the deletion")
 	}
 }

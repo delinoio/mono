@@ -90,7 +90,7 @@ func TestRevocationSaveFailureKeepsCreateGate(t *testing.T) {
 			if !errors.Is(err, fs.ErrPermission) {
 				t.Fatalf("update did not return the store error: %v", err)
 			}
-			if !strings.Contains(err.Error(), "save running-version revocation") {
+			if !strings.Contains(err.Error(), "running-version revocation") {
 				t.Fatalf("store error did not come from the running-version revocation save: %v", err)
 			}
 			requireRevokedCreate(t, u)

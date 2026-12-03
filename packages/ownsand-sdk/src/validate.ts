@@ -4,6 +4,7 @@ import type { SandboxSourceInput } from "./client.ts";
 import { OwnSandValidationError } from "./errors.ts";
 import { isUuidV7 } from "./uuidv7.ts";
 import { ExecRequestSchema } from "@delino/ownsand-protos/v1/data_frame_pb";
+import { BaseImage } from "@delino/ownsand-protos/v1/common_pb";
 import type { SandboxSource } from "@delino/ownsand-protos/v1/sandbox_pb";
 
 /**
@@ -28,7 +29,21 @@ function validateUtf8(field: string, value: string): void {
   }
 }
 
-/** Checks the source selectors and returns the selected protobuf oneof case. */
+/** Checks that a source ID is a canonical UUID v7, as the Go `validate` rule does. */
+function validateSourceId(field: string, value: string): void {
+  if (typeof value !== "string" || value === "") {
+    throw new OwnSandValidationError(field, "is required");
+  }
+  // Like the Go `uuidv7.Valid`, accept either hex case.
+  if (!isUuidV7(value.toLowerCase())) {
+    throw new OwnSandValidationError(field, "must be a canonical UUID v7");
+  }
+}
+
+/**
+ * Checks the source selectors and the selected value, and returns the
+ * selected protobuf oneof case. Mirrors the Go `validate.SandboxSource`.
+ */
 export function validateSandboxSource(
   source: SandboxSourceInput | null | undefined,
 ): SandboxSource["source"] {
@@ -49,6 +64,25 @@ export function validateSandboxSource(
       "source",
       "must define exactly one of baseImage, snapshotId or templateId",
     );
+  }
+  switch (selected.case) {
+    case "baseImage":
+      if (selected.value === BaseImage.UNSPECIFIED) {
+        throw new OwnSandValidationError(
+          "source.base_image",
+          "must not be unspecified",
+        );
+      }
+      if (BaseImage[selected.value] === undefined) {
+        throw new OwnSandValidationError("source.base_image", "is unknown");
+      }
+      break;
+    case "snapshotId":
+      validateSourceId("source.snapshot_id", selected.value);
+      break;
+    case "templateId":
+      validateSourceId("source.template_id", selected.value);
+      break;
   }
   return selected;
 }

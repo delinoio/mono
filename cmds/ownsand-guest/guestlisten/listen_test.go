@@ -396,6 +396,9 @@ func TestListenUnixRecoversAfterLiveListenerEnds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Close the first listener on early failure too, so serveOnce leaves
+	// Accept; the explicit Close below runs first and a second Close is harmless.
+	t.Cleanup(func() { _ = first.Close() })
 	go serveOnce(first)
 	if l, err := Listen("unix://" + path); err == nil {
 		l.Close()

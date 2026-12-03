@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -150,6 +151,21 @@ func (l *Limiter) unref(root string, h *hold) {
 	}
 }
 
+// slotConn is the part of *pgx.Conn that the slot connection uses. Tests
+// replace it to inject errors.
+type slotConn interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Ping(ctx context.Context) error
+	IsClosed() bool
+	Close(ctx context.Context) error
+}
+
+// recoveryTimeout bounds the checks and the reconciliation after a failed
+// statement. They use their own context, because the context of the failed
+// statement can be done.
+const recoveryTimeout = 10 * time.Second
+
 // server is the slot connection of this process for one admin URL.
 type server struct {
 	config *pgx.ConnConfig
@@ -158,7 +174,7 @@ type server struct {
 
 	// mu serializes the use of conn, which is not safe for concurrent use.
 	mu    sync.Mutex
-	conn  *pgx.Conn
+	conn  slotConn
 	slots int
 	// generation counts the connections. A lock taken on an earlier
 	// connection ended with that connection's session.
@@ -167,6 +183,12 @@ type server struct {
 	// take an advisory lock that it already holds again, so the process
 	// must not try those slots for another test.
 	held map[int32]bool
+	// suspect has the slots whose state on conn is unknown after a failed
+	// probe or unlock on a connection that is still usable. The session can
+	// still hold such a slot, so the process neither takes it for a test nor
+	// counts it as free until reconcileLocked verifies that the session does
+	// not hold it.
+	suspect map[int32]bool
 }
 
 func serverFor(admin string) (*server, error) {
@@ -182,7 +204,7 @@ func serverFor(admin string) (*server, error) {
 		// The parser error can contain credentials from the URL.
 		return nil, errors.New("invalid admin database URL")
 	}
-	srv := &server{config: config.ConnConfig, namespace: lockNamespace, held: map[int32]bool{}}
+	srv := &server{config: config.ConnConfig, namespace: lockNamespace, held: map[int32]bool{}, suspect: map[int32]bool{}}
 	servers[admin] = srv
 	return srv, nil
 }
@@ -212,20 +234,33 @@ func (s *server) lock(ctx context.Context) (func(), error) {
 func (s *server) tryLock(ctx context.Context) (slot int32, generation int, ok bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A done context fails before the probe sends any SQL. Return its error
+	// without touching the session: the session holds the slots of other
+	// tests.
+	if err := ctx.Err(); err != nil {
+		return 0, 0, false, err
+	}
 	if s.conn == nil {
 		if err := s.connect(ctx); err != nil {
 			return 0, 0, false, err
 		}
 	}
+	s.reconcileAllLocked()
+	if s.conn == nil {
+		return 0, 0, false, errors.New("the fixture slot connection ended")
+	}
 	first := rand.IntN(s.slots)
 	for i := range s.slots {
 		slot := int32((first + i) % s.slots)
-		if s.held[slot] {
+		if s.held[slot] || s.suspect[slot] {
 			continue
 		}
 		var locked bool
 		if err := s.conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1, $2)", s.namespace, slot).Scan(&locked); err != nil {
-			s.closeLocked()
+			// The probe may or may not have taken the lock. A usable
+			// connection keeps the locks of other tests; the slot of the
+			// probe stays unavailable until the session is verified.
+			s.failedLocked(slot)
 			if ctx.Err() != nil {
 				return 0, 0, false, ctx.Err()
 			}
@@ -237,6 +272,58 @@ func (s *server) tryLock(ctx context.Context) (slot int32, generation int, ok bo
 		}
 	}
 	return 0, 0, false, nil
+}
+
+// failedLocked handles a failed statement for slot. A dead connection is
+// closed, which frees every lock of its session. On a connection that still
+// answers, only slot becomes suspect, and the session reconciles it at once.
+// The caller holds s.mu.
+func (s *server) failedLocked(slot int32) {
+	if !s.usableLocked() {
+		s.closeLocked()
+		return
+	}
+	delete(s.held, slot)
+	s.suspect[slot] = true
+	s.reconcileLocked(slot)
+}
+
+// usableLocked reports whether the slot connection is open and answers. The
+// caller holds s.mu.
+func (s *server) usableLocked() bool {
+	if s.conn == nil || s.conn.IsClosed() {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), recoveryTimeout)
+	defer cancel()
+	return s.conn.Ping(ctx) == nil
+}
+
+// reconcileLocked releases slot on the session with a fresh bounded context
+// and frees it for reuse. The unlock succeeds whether or not the session held
+// the lock, so a successful statement proves that the session no longer holds
+// it. When the statement fails, the slot stays suspect, or the connection is
+// closed when it no longer answers. The caller holds s.mu.
+func (s *server) reconcileLocked(slot int32) {
+	ctx, cancel := context.WithTimeout(context.Background(), recoveryTimeout)
+	defer cancel()
+	if _, err := s.conn.Exec(ctx, "SELECT pg_advisory_unlock($1, $2)", s.namespace, slot); err != nil {
+		if !s.usableLocked() {
+			s.closeLocked()
+		}
+		return
+	}
+	delete(s.suspect, slot)
+}
+
+// reconcileAllLocked retries the suspect slots. The caller holds s.mu.
+func (s *server) reconcileAllLocked() {
+	for slot := range s.suspect {
+		if s.conn == nil {
+			return
+		}
+		s.reconcileLocked(slot)
+	}
 }
 
 func (s *server) connect(ctx context.Context) error {
@@ -256,6 +343,7 @@ func (s *server) connect(ctx context.Context) error {
 	s.slots = Slots(maxConnections)
 	s.generation++
 	s.held = map[int32]bool{}
+	s.suspect = map[int32]bool{}
 	return nil
 }
 
@@ -267,12 +355,19 @@ func (s *server) unlock(slot int32, generation int) {
 		return
 	}
 	delete(s.held, slot)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), recoveryTimeout)
 	defer cancel()
 	if _, err := s.conn.Exec(ctx, "SELECT pg_advisory_unlock($1, $2)", s.namespace, slot); err != nil {
-		// Closing the connection frees every lock of its session; the next
-		// test opens a new connection.
-		s.closeLocked()
+		// The unlock may not have happened. Closing a dead connection frees
+		// every lock of its session. A connection that still answers keeps
+		// the locks of the other tests, and only this slot stays unavailable
+		// until the session is verified not to hold it.
+		if !s.usableLocked() {
+			s.closeLocked()
+			return
+		}
+		s.suspect[slot] = true
+		s.reconcileLocked(slot)
 	}
 }
 
@@ -281,9 +376,10 @@ func (s *server) closeLocked() {
 	closeConn(s.conn)
 	s.conn = nil
 	s.held = map[int32]bool{}
+	s.suspect = map[int32]bool{}
 }
 
-func closeConn(conn *pgx.Conn) {
+func closeConn(conn slotConn) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = conn.Close(ctx)

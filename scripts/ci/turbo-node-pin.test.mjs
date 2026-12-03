@@ -23,7 +23,13 @@ const turbo = join(root, "node_modules", "turbo", "bin", "turbo");
 // Cacheable workspace tasks whose results depend on the Node.js runtime that
 // `.nvmrc` pins.
 const cacheableTasks = ["build", "lint", "typecheck", "test"];
-const package_ = "delino-i18n";
+// A package that defines a script for every cacheable task. Turbo still emits
+// a hashed row with the placeholder command below for a task that the package
+// does not define, so the fixture must prove that each row runs a real script.
+const package_ = "ownsand-sdk";
+// The package's workspace dependency, which the `build` task depends on.
+const fixtureDirectories = ["packages/ownsand-sdk", "protos/delino/ownsand"];
+const missingCommand = "<NONEXISTENT>";
 
 // Copy only the files that define the workspace graph, the task configuration
 // and the Node.js pin, so the dry run neither needs installed dependencies nor
@@ -50,7 +56,7 @@ function scratchCopy(t) {
   const manifest = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
   // Workspace packages are found through the globs of the manifest; copy the
   // package files of the selected package and its workspace dependencies.
-  for (const directory of ["packages/delino-i18n"]) {
+  for (const directory of fixtureDirectories) {
     copy(`${directory}/package.json`);
     copy(`${directory}/turbo.json`);
   }
@@ -84,6 +90,19 @@ function taskHashes(cwd) {
   const hashes = {};
   for (const task of dry.tasks) {
     if (task.package === package_ && cacheableTasks.includes(task.task)) {
+      // A hash alone does not prove that the task exists: Turbo hashes the
+      // placeholder command of an undefined script as well.
+      assert.ok(
+        typeof task.command === "string" &&
+          task.command.trim() !== "" &&
+          task.command !== missingCommand,
+        `the ${task.task} task of ${package_} must have an executable command, got ${JSON.stringify(task.command)}`,
+      );
+      assert.equal(
+        task.resolvedTaskDefinition?.cache,
+        true,
+        `the ${task.task} task of ${package_} must have caching enabled`,
+      );
       hashes[task.task] = task.hash;
     }
   }

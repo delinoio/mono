@@ -54,8 +54,16 @@ func (t tokenCredential) bearer(ctx context.Context) (string, error) {
 // net.Error although they report false from Timeout for a missing or
 // unreadable token file. Such an error is terminal unless it reports a
 // timeout.
+//
+// A *net.OpError identifies a network failure even when it wraps an
+// *os.SyscallError with a connection errno, as an HTTP client error does for
+// a refused or reset connection. Check it before the local filesystem types.
 func isTransientTokenError(err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var opError *net.OpError
+	if errors.As(err, &opError) {
 		return true
 	}
 	var pathError *fs.PathError

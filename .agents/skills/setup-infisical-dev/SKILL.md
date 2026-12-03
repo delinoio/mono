@@ -67,7 +67,9 @@ Run these checks in the repository root of the current checkout (`git rev-parse 
 For each folder, read which names already exist, without their values:
 
 ```sh
-infisical export --env=dev --path="<folder>" --format=json --silent \
+env -u LOG_LEVEL -u LOG_DESTINATION -u LOG_FORMAT \
+  infisical export --env=dev --path="<folder>" --format=json --silent \
+  --log-level=warn --log-destination=stderr \
   | node -e '
     let input = "";
     process.stdin.setEncoding("utf8");
@@ -94,6 +96,8 @@ infisical export --env=dev --path="<folder>" --format=json --silent \
 The command fails when the folder does not exist; check the folder with the `folders get` command of your command family. This effective export includes your personal overrides, so it cannot tell a shared name from your own override.
 
 Run the same command a second time with `--secret-overriding=false` to list the shared names only. Confirm the flag in `infisical export --help` (or `infisical secrets-manager secrets export --help`) before you use it. Do not guess a flag, and do not use a command that prints values. Both passes print names only.
+
+The command removes `LOG_LEVEL`, `LOG_DESTINATION` and `LOG_FORMAT` from the CLI environment and passes `--log-level=warn --log-destination=stderr`, as the launcher `scripts/dev/with-infisical.mjs` does. Otherwise a shell value such as `LOG_LEVEL=debug` or `LOG_DESTINATION=stdout` (the servers read `LOG_LEVEL`) can put CLI log lines on the JSON stream, and the inventory fails with `infisical export did not print JSON`. Keep both parts in the second pass.
 
 Compare the two name lists and give each name one scope state:
 

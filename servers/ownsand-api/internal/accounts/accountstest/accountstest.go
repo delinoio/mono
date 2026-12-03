@@ -497,7 +497,7 @@ func (h handler) ReportUsage(_ context.Context, req *connect.Request[accountsv1.
 	}
 	resp := &accountsv1.ReportUsageResponse{}
 	named := map[string]bool{}
-	for _, r := range reports {
+	for index, r := range reports {
 		org := r.GetOrganizationId()
 		windowStart := r.GetWindowStart().AsTime()
 		key := usageReportKey{service: r.GetService(), org: org, meter: r.GetMeter(), windowStart: windowStart}
@@ -509,7 +509,15 @@ func (h handler) ReportUsage(_ context.Context, req *connect.Request[accountsv1.
 				a := f.accounts[l.account]
 				previousBalance := a.balance
 				if previousBalance < math.MinInt64+amount {
-					return nil, connect.NewError(connect.CodeInternal, errors.New("usage deduction would underflow the billing account balance"))
+					// Like accounts-api: reports before this one stay applied.
+					rejected := connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("reports[%d]: the balance would fall below the minimum balance", index))
+					if detail, derr := connect.NewErrorDetail(&accountsv1.UsageReportRejection{
+						Reason:      accountsv1.UsageReportRejectionReason_USAGE_REPORT_REJECTION_REASON_BALANCE_BELOW_MINIMUM,
+						ReportIndex: int32(index),
+					}); derr == nil {
+						rejected.AddDetail(detail)
+					}
+					return nil, rejected
 				}
 				ledgerEntryID, err := uuidv7.NewString()
 				if err != nil {

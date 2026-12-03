@@ -145,6 +145,23 @@ func TestFakeReadRejectsChangedPath(t *testing.T) {
 		t.Errorf("changed path: got %d events, want none", len(events))
 	}
 
+	// Any other difference in the recorded binding is rejected the same way.
+	for name, mutate := range map[string]func(*ownsandv1.ReadFileRequest){
+		"changed salt":       func(r *ownsandv1.ReadFileRequest) { r.BindingSalt = randomBytes(t, relaybinding.SaltSize) },
+		"changed sandbox id": func(r *ownsandv1.ReadFileRequest) { r.SandboxId = "other-sandbox" },
+	} {
+		req := &ownsandv1.ReadFileRequest{SandboxId: "sandbox", ReadId: "first", Path: "/a", Offset: 2, BindingSalt: salt}
+		mutate(req)
+		var got int
+		err := agent.serveRead(req, func(*ownsandv1.FileReadEvent) error { got++; return nil })
+		if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodePermissionDenied || connectErr.Message() != wantMessage {
+			t.Errorf("%s: got %v, want permission_denied with message %q", name, err, wantMessage)
+		}
+		if got != 0 {
+			t.Errorf("%s: got %d events, want none", name, got)
+		}
+	}
+
 	agent.setFile("/a", []byte("123456"))
 	checkRead("first", "/a", 2, "cde")
 	checkRead("second", "/b", 2, "xyz")
