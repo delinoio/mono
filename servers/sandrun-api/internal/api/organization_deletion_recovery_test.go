@@ -105,7 +105,7 @@ func testReleaseUnconfirmedOrganizationDeletion(t *testing.T, database *db.DB) {
 				recoveryStarted = true
 				go func() {
 					defer close(done)
-					s.releaseOrganizationDeletion(callerCtx, d, deletionIntentCommitUnconfirmed)
+					s.releaseOrganizationDeletion(callerCtx, d, deletionIntentCommitUnconfirmed, nil)
 				}()
 				waitForRecoveryLock(t, ctx, database, holder.PgConn().PID(), done)
 				if err := scenario.finish(tx, ctx); err != nil {
@@ -113,7 +113,7 @@ func testReleaseUnconfirmedOrganizationDeletion(t *testing.T, database *db.DB) {
 				}
 				<-done
 			} else {
-				s.releaseOrganizationDeletion(callerCtx, d, deletionIntentCommitUnconfirmed)
+				s.releaseOrganizationDeletion(callerCtx, d, deletionIntentCommitUnconfirmed, nil)
 			}
 			if logs.Len() != 0 {
 				t.Fatalf("unexpected release warning: %s", logs.String())

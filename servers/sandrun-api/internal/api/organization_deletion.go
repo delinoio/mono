@@ -82,8 +82,12 @@ const (
 )
 
 // releaseOrganizationDeletion clears only this attempt, even if cancellation
-// closed its session.
-func (s *Service) releaseOrganizationDeletion(ctx context.Context, d OrganizationDeletion, status deletionIntentCommitStatus) {
+// closed its session. For a committed attempt, session is the deletion
+// session that holds the lock. It is used first, because the ordinary pool
+// can have no free connection when a failed deletion releases its intent.
+// The pool is the fallback when the session is nil or no longer usable. The
+// UPDATE is conditional on the attempt ID, so a newer attempt is untouched.
+func (s *Service) releaseOrganizationDeletion(ctx context.Context, d OrganizationDeletion, status deletionIntentCommitStatus, session *pgx.Conn) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	const clear = "UPDATE organizations SET deletion_attempt_id = NULL WHERE organization_id = $1 AND deletion_attempt_id = $2"
@@ -102,7 +106,13 @@ func (s *Service) releaseOrganizationDeletion(ctx context.Context, d Organizatio
 			return err
 		})
 	} else {
-		_, err = s.DB.Pool.Exec(ctx, clear, d.OrganizationID, d.AttemptID)
+		err = errors.New("deletion session unavailable")
+		if session != nil && !session.IsClosed() {
+			_, err = session.Exec(ctx, clear, d.OrganizationID, d.AttemptID)
+		}
+		if err != nil {
+			_, err = s.DB.Pool.Exec(ctx, clear, d.OrganizationID, d.AttemptID)
+		}
 	}
 	if err != nil {
 		s.Logger.WarnContext(ctx, "organization_deletion_intent_release_failed", slog.String("organization_id", d.OrganizationID), slog.Any("error", err))

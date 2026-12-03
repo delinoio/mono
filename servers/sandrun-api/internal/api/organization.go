@@ -168,7 +168,7 @@ func (h OrganizationHandler) DeleteOrganization(ctx context.Context, req *connec
 	d, err := h.beginOrganizationDeletion(ctx, conn, pre.OrganizationID)
 	if err != nil {
 		if d.AttemptID != "" {
-			h.releaseOrganizationDeletion(ctx, d, deletionIntentCommitUnconfirmed)
+			h.releaseOrganizationDeletion(ctx, d, deletionIntentCommitUnconfirmed, nil)
 		}
 		return nil, h.Internal(ctx, "authorize organization deletion", err)
 	}
@@ -176,7 +176,7 @@ func (h OrganizationHandler) DeleteOrganization(ctx context.Context, req *connec
 	committed := false
 	defer func() {
 		if !committed {
-			h.releaseOrganizationDeletion(ctx, d, deletionIntentCommitted)
+			h.releaseOrganizationDeletion(ctx, d, deletionIntentCommitted, conn)
 		}
 	}()
 	deletionCtx := context.WithValue(ctx, organizationDeletionContextKey{}, attempt)
