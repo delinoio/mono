@@ -566,6 +566,22 @@ export function createFakeApi({
         await awaitDeferredCall(api, "CreateInvitation");
         const { account } = load(req.billingAccountId, PAYMENT_ROLES);
         const role = grantableRole(req.role);
+        // Like the server, reject a repeat address while an earlier invitation
+        // to it is pending, before an ID is allocated or a row inserted.
+        const now = timestampFromMs(invitationNowMs());
+        const key = emailKey(req.email);
+        if (
+          account.invitations.some(
+            (existing) =>
+              isPendingInvitation(existing, now) &&
+              emailKey(existing.email) === key,
+          )
+        ) {
+          throw new ConnectError(
+            "a pending invitation for this email address exists",
+            Code.AlreadyExists,
+          );
+        }
         const invitation = createInvitationRow(account.id, req.email, role);
         account.invitations.unshift(invitation);
         return { invitation };
