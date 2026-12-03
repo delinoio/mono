@@ -376,6 +376,14 @@ func (op *readOp) relayAttempt(ctx context.Context) readAttempt {
 		at.err = streamErr(actx, err, op.rec)
 		return at
 	}
+	// The idle timer can cancel actx while the body still ends cleanly (the
+	// transport can finish a read that was already in progress). Such an end
+	// is a stalled stream, not a routine rotation: it must not reset the
+	// recovery state or reuse the grant. A canceled caller keeps precedence.
+	if err := lateStallErr(ctx, actx); err != nil {
+		at.err = err
+		return at
+	}
 	at.err = io.EOF
 	return at
 }
