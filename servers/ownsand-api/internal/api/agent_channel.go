@@ -863,8 +863,23 @@ func (s *Service) handleCommandResult(ctx context.Context, conn *hub.Conn, res *
 	case cmdWithdrawUpdate:
 		if res.GetError() == nil && info.updateOfferID != "" {
 			// An acknowledgement from either channel must leave any newer offer intact.
-			_, err = s.DB.Pool.Exec(ctx, "UPDATE devices SET update_offer_id = NULL WHERE device_id = $1 AND update_offer_id = $2",
-				conn.DeviceID, info.updateOfferID)
+			// The server removed the command record before it applied the result and
+			// the agent answers once, so a transient database error would leave the
+			// stale offer that a later channel withdraws again. Retry with the guard
+			// `update_offer_id = $2`: a retry after an unknown commit outcome or after
+			// a newer offer clears nothing more. A failure that remains closes this
+			// channel while it is current, so the replacement channel evaluates the
+			// device again and withdraws the offer that is still recorded.
+			err = s.applyResultWithRetry(ctx, conn, resultApplyEvents{
+				retry:     "withdraw_offer_clear_retry",
+				recovered: "withdraw_offer_clear_recovered",
+				abandoned: "withdraw_offer_clear_abandoned",
+			}, errWithdrawOfferNotCleared, []any{slog.String("device_id", conn.DeviceID), slog.String("offer_id", info.updateOfferID), slog.String("command_id", res.GetCommandId())},
+				func(ctx context.Context) error {
+					_, err := s.DB.Pool.Exec(ctx, "UPDATE devices SET update_offer_id = NULL WHERE device_id = $1 AND update_offer_id = $2",
+						conn.DeviceID, info.updateOfferID)
+					return err
+				})
 		}
 	}
 	if err != nil {
@@ -877,6 +892,10 @@ func (s *Service) handleCommandResult(ctx context.Context, conn *hub.Conn, res *
 	}
 	s.Hub.Commands.Deliver(res.GetCommandId(), res)
 }
+
+// errWithdrawOfferNotCleared is the cause that closes a channel whose
+// successful withdrawal could not clear the recorded update offer.
+var errWithdrawOfferNotCleared = errors.New("the update offer of a successful withdrawal could not be cleared")
 
 // applyImportResult records the copy of a successful import result with
 // applyResultWithRetry. The server removed the command record before it
