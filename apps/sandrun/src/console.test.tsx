@@ -592,9 +592,29 @@ describe("organizations", () => {
     fireEvent.click(
       await screen.findByRole("combobox", { name: "Organization" }),
     );
-    fireEvent.click(
-      await screen.findByText("Globex", { selector: '[role="option"] *' }),
-    );
+    // Read the options structurally (not by accessible name) so the full
+    // page fixture stays cheap in happy-dom, and compare the whole sequence
+    // with the server order across the page boundary.
+    await screen.findByText("Globex", { selector: '[role="option"] *' });
+    const options = Array.from(document.querySelectorAll('[role="option"]'));
+    const expectedNames = [
+      "Acme Robotics",
+      "Northwind Labs",
+      ...Array.from(
+        { length: 198 },
+        (_, index) => `Fixture organization ${index + 3}`,
+      ),
+      "Globex",
+    ];
+    expect(options).toHaveLength(expectedNames.length);
+    expect(
+      options.map((option, index) =>
+        (option.textContent ?? "").includes(expectedNames[index])
+          ? expectedNames[index]
+          : `unexpected option ${index}: ${option.textContent}`,
+      ),
+    ).toEqual(expectedNames);
+    fireEvent.click(within(options[200] as HTMLElement).getByText("Globex"));
 
     expect(window.location.pathname).toBe(`/orgs/${MOCK_IDS.globex}`);
     expect(
