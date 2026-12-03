@@ -30,13 +30,29 @@ const listen = (port: number): Promise<Server> =>
     });
   });
 
+interface OccupyDependencies {
+  listen: (port: number) => Promise<Server>;
+  now: () => number;
+  sleep: (milliseconds: number) => Promise<void>;
+}
+
+const defaultOccupyDependencies: OccupyDependencies = {
+  listen,
+  now: () => performance.now(),
+  sleep: (milliseconds) => delay(milliseconds),
+};
+
 // The fixture must hold the port itself because an unrelated listener can
-// close at any time before Rspress tries to bind.
-const occupy = async (port: number): Promise<Server> => {
-  const deadline = performance.now() + BIND_TIMEOUT_MS;
+// close at any time before Rspress tries to bind. The dependencies are
+// injectable so the retry window can be tested without real time or ports.
+const occupy = async (
+  port: number,
+  dependencies: OccupyDependencies = defaultOccupyDependencies,
+): Promise<Server> => {
+  const deadline = dependencies.now() + BIND_TIMEOUT_MS;
   while (true) {
     try {
-      return await listen(port);
+      return await dependencies.listen(port);
     } catch (error) {
       if (
         port === 0 ||
@@ -46,11 +62,11 @@ const occupy = async (port: number): Promise<Server> => {
       ) {
         throw error;
       }
-      const remaining = deadline - performance.now();
-      if (remaining > 0) {
-        await delay(Math.min(BIND_RETRY_MS, remaining));
-      }
-      if (performance.now() >= deadline) {
+      const remaining = deadline - dependencies.now();
+      // Throw only after a bind attempt that happened at or after the
+      // deadline failed. A delay that ends at the deadline is followed by one
+      // more attempt, because the port can be freed during that last delay.
+      if (remaining <= 0) {
         throw new Error(
           `Could not bind the test listener to ${LOOPBACK_HOST}:${port} within ${BIND_TIMEOUT_MS} ms`,
           {
@@ -58,6 +74,7 @@ const occupy = async (port: number): Promise<Server> => {
           },
         );
       }
+      await dependencies.sleep(Math.min(BIND_RETRY_MS, remaining));
     }
   }
 };
@@ -165,5 +182,69 @@ describe("development server port", () => {
     } finally {
       await release(holder);
     }
+  });
+});
+
+describe("test listener binding", () => {
+  const inUse = (): Error =>
+    Object.assign(new Error("address in use"), { code: "EADDRINUSE" });
+
+  // A fake clock that only the injected sleep advances.
+  const fakeClock = () => {
+    let current = 0;
+    return {
+      now: () => current,
+      sleep: async (milliseconds: number) => {
+        current += milliseconds;
+      },
+    };
+  };
+
+  test("binds when the port is released during the final delay", async () => {
+    const clock = fakeClock();
+    const holder = {} as Server;
+    let attempts = 0;
+    const result = await occupy(FIXED_PORT, {
+      ...clock,
+      listen: async () => {
+        attempts += 1;
+        // The port stays held until the clock reaches the deadline, so only
+        // the attempt after the final delay can succeed.
+        if (clock.now() < BIND_TIMEOUT_MS) {
+          throw inUse();
+        }
+        return holder;
+      },
+    });
+
+    expect(result).toBe(holder);
+    expect(clock.now()).toBe(BIND_TIMEOUT_MS);
+    expect(attempts).toBe(BIND_TIMEOUT_MS / BIND_RETRY_MS + 1);
+  });
+
+  test("fails with the bind error when the port is held for the whole window", async () => {
+    const clock = fakeClock();
+    const lastError = inUse();
+    let attempts = 0;
+    let thrown: unknown;
+    try {
+      await occupy(FIXED_PORT, {
+        ...clock,
+        listen: async () => {
+          attempts += 1;
+          throw lastError;
+        },
+      });
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown instanceof Error).toBe(true);
+    expect((thrown as Error).message).toBe(
+      `Could not bind the test listener to ${LOOPBACK_HOST}:${FIXED_PORT} within ${BIND_TIMEOUT_MS} ms`,
+    );
+    expect((thrown as Error).cause).toBe(lastError);
+    expect(clock.now()).toBe(BIND_TIMEOUT_MS);
+    expect(attempts).toBe(BIND_TIMEOUT_MS / BIND_RETRY_MS + 1);
   });
 });
