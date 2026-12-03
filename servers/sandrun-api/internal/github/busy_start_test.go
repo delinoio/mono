@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package github_test
+
+import (
+	"context"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/delinoio/mono/go/ownsand"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
+)
+
+// reserveBlockKey is the PostgreSQL advisory lock that the test trigger takes
+// when a driver writes the exec ID reservation.
+const reserveBlockKey = 7770
+
+// blockExecReservation makes the write of the exec ID reservation wait for
+// an advisory lock that the test holds. It returns the function that releases
+// the lock. The driver that waits stands in for a lease holder that stops
+// after the GitHub registration and before the program start.
+func blockExecReservation(t *testing.T, pool *pgxpool.Pool) (release func()) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `
+		CREATE FUNCTION block_exec_reservation() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			PERFORM pg_advisory_xact_lock(`+"7770"+`);
+			RETURN NEW;
+		END;
+		$$;
+		CREATE TRIGGER block_exec_reservation BEFORE UPDATE OF pending_program_exec_id ON runners
+		FOR EACH ROW WHEN (OLD.pending_program_exec_id IS NULL AND NEW.pending_program_exec_id IS NOT NULL)
+		EXECUTE FUNCTION block_exec_reservation();`); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", int64(reserveBlockKey)); err != nil {
+		conn.Release()
+		t.Fatal(err)
+	}
+	released := false
+	release = func() {
+		if released {
+			return
+		}
+		released = true
+		// Use a fresh context: the test context can end before cleanup runs.
+		if _, err := conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", int64(reserveBlockKey)); err != nil {
+			t.Error(err)
+		}
+		conn.Release()
+	}
+	t.Cleanup(release)
+	return release
+}
+
+func jitLaunches(w *ghWorld) int {
+	n := 0
+	for _, c := range w.progs.all() {
+		if strings.Contains(strings.Join(c, " "), "--jitconfig") {
+			n++
+		}
+	}
+	return n
+}
+
+// TestBusyRegistrationDuringStartRetry covers a start retry by a new lease
+// holder whose stored registration GitHub refuses to remove because the runner
+// took a job. The runner keeps its sandbox, and the delayed webhooks settle it.
+// The idle control removes the registration and starts the program once.
+func TestBusyRegistrationDuringStartRetry(t *testing.T) {
+	t.Parallel()
+	for _, busy := range []bool{true, false} {
+		name := "idle registration is replaced"
+		if busy {
+			name = "busy registration keeps the runner"
+		}
+		t.Run(name, func(t *testing.T) {
+			w := newGHWorld(t, worldOpts{})
+			w.link(t, 501, "acme")
+			w.createProfile(t, ghProfile("linux", 0))
+			releaseReservation := blockExecReservation(t, w.env.DB.Pool)
+
+			w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
+			var runnerID, sandboxID string
+			eventually(t, "the first holder registered the runner and waits to reserve its exec", func() bool {
+				r := w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_PREPARING)
+				if len(r) != 1 || r[0].GetOwnsandSandboxId() == "" {
+					return false
+				}
+				runnerID, sandboxID = r[0].GetRunnerId(), r[0].GetOwnsandSandboxId()
+				_, ok := w.gh.RunnerByName("sandrun-" + runnerID)
+				return ok
+			})
+			name := "sandrun-" + runnerID
+			first, _ := w.gh.RunnerByName(name)
+			if jitLaunches(w) != 0 {
+				t.Fatal("the program started before its exec was reserved")
+			}
+			if busy {
+				// GitHub gave the runner a job. Its in_progress event has not come.
+				w.gh.SetBusy(name, true)
+			}
+
+			// The first holder stops. A new lease holder retries the start.
+			w.env.Stop()
+			l := &layers.Layers{}
+			opts := layers.Options{OwnSand: w.os, GitHub: w.githubOptions(w.env.Clock.Now)}
+			w.env = w.env.NewReplica(t, testenv.WithLayerOptions(opts, l))
+			w.l = l
+			w.gh.Target, w.gh.TargetClient = w.env.Server.URL+"/webhooks/github", w.env.Server.Client()
+
+			if !busy {
+				releaseReservation()
+				eventually(t, "the retry started one program on a new registration", func() bool {
+					return jitLaunches(w) == 1 && w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+				})
+				second, ok := w.gh.RunnerByName(name)
+				if !ok || second.ID == first.ID || w.gh.Calls("generate_jitconfig") != 2 {
+					t.Fatalf("registration replaced = %t (ID %d -> %d), JIT calls = %d, want true and 2", ok && second.ID != first.ID, first.ID, second.ID, w.gh.Calls("generate_jitconfig"))
+				}
+				t.Log("GitHub confirmed the idle registration removal, so the retry replaced it and started one program.")
+				return
+			}
+
+			eventually(t, "the retry deferred on the refused removal", func() bool {
+				return strings.Contains(w.env.Logs.String(), `"msg":"runner_start_deferred"`)
+			})
+			stays(t, "the deferred runner keeps its sandbox, registration and state", func() bool {
+				reg, ok := w.gh.RunnerByName(name)
+				return ok && reg.ID == first.ID && w.os.Active(w.osOrg) == 1 && jitLaunches(w) == 0 &&
+					w.gh.Calls("generate_jitconfig") == 1 &&
+					w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_PREPARING &&
+					w.runner(t, runnerID).GetOwnsandSandboxId() == sandboxID &&
+					!strings.Contains(w.env.Logs.String(), `"msg":"runner_start_failed"`)
+			})
+
+			// The delayed webhooks settle the existing runner.
+			w.send(t, "workflow_job", job("in_progress", 501, 1, sandRunLinux, name))
+			if req := w.requestOfJob(t, 1); req.GetRunnerId() != runnerID || req.GetState() != sandrunv1.RequestState_REQUEST_STATE_RUNNING ||
+				w.runner(t, runnerID).GetState() != sandrunv1.RunnerState_RUNNER_STATE_BUSY {
+				t.Fatalf("in_progress did not bind the existing runner: %v", req)
+			}
+			w.send(t, "workflow_job", job("completed", 501, 1, sandRunLinux, name))
+			if req := w.requestOfJob(t, 1); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_ENDED ||
+				req.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED {
+				t.Fatalf("request after completed webhook: %v", req)
+			}
+			stays(t, "no program started and no start failed after the webhooks", func() bool {
+				return jitLaunches(w) == 0 && w.gh.Calls("generate_jitconfig") == 1 &&
+					!strings.Contains(w.env.Logs.String(), `"msg":"runner_start_failed"`)
+			})
+			t.Log("GitHub refused the removal of the busy registration. The retry kept the sandbox and sent no second program, and the delayed in_progress and completed events settled the runner.")
+		})
+	}
+}
+
+// TestBusyRegistrationKeepsFailedStartSandbox covers cleanup after a start
+// failure while GitHub refuses the registration removal: the sandbox stays
+// until the registration goes away or the give-up time passes, and an idle
+// registration is removed at once.
+func TestBusyRegistrationKeepsFailedStartSandbox(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		busy       bool
+		forget     bool
+		wantGiveUp bool
+	}{
+		{name: "idle registration removed", busy: false},
+		{name: "busy registration released after the job", busy: true, forget: true},
+		{name: "busy registration given up", busy: true, wantGiveUp: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newGHWorld(t, worldOpts{})
+			w.link(t, 501, "acme")
+			w.createProfile(t, ghProfile("linux", 0))
+			var first atomic.Bool
+			w.os.SetExec(func(ctx context.Context, sandboxID string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
+				if !strings.Contains(strings.Join(p.Command, " "), "--jitconfig") {
+					return w.progs.exec(ctx, sandboxID, p)
+				}
+				// Only the first start gets a job: GitHub assigned one to its
+				// runner before the start failed. Replacement runners stay idle.
+				if tc.busy && first.CompareAndSwap(false, true) {
+					for _, reg := range w.gh.Runners() {
+						w.gh.SetBusy(reg.Name, true)
+					}
+				}
+				return &ownsand.ExecResult{ExecID: p.ExecID, Kind: ownsand.ExecResultFailed, FailureReason: ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_OTHER}, nil
+			}, w.progs.attach)
+			w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
+
+			var runnerID, sandboxID string
+			eventually(t, "the first start failed", func() bool {
+				failed := w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_FAILED)
+				if len(failed) == 0 {
+					return false
+				}
+				runnerID, sandboxID = failed[0].GetRunnerId(), failed[0].GetOwnsandSandboxId()
+				return true
+			})
+			name := "sandrun-" + runnerID
+			live := func() bool {
+				for _, sb := range w.os.Sandboxes(w.osOrg) {
+					if sb.GetSandboxId() == sandboxID {
+						return !ownsand.IsTerminal(sb.GetState())
+					}
+				}
+				return false
+			}
+			if !tc.busy {
+				eventually(t, "the failed start released its sandbox and registration", func() bool {
+					_, registered := w.gh.RunnerByName(name)
+					return !live() && !registered
+				})
+				return
+			}
+			eventually(t, "GitHub refused the cleanup removal", func() bool {
+				return strings.Contains(w.env.Logs.String(), `"msg":"runner_sandbox_cleanup_failed"`)
+			})
+			stays(t, "the failed start keeps its sandbox while the registration is busy", func() bool {
+				_, registered := w.gh.RunnerByName(name)
+				return live() && registered
+			})
+			if tc.forget {
+				// The job ended, and GitHub removed its JIT runner.
+				reg, _ := w.gh.RunnerByName(name)
+				w.gh.ForgetRunner(reg.ID)
+			}
+			if tc.wantGiveUp {
+				w.env.Clock.Advance(2 * time.Minute)
+			}
+			eventually(t, "the cleanup deleted the sandbox", func() bool { return !live() })
+		})
+	}
+}

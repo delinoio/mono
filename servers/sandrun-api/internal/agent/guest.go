@@ -309,6 +309,7 @@ func StartProgram(ctx context.Context, g *work.Guest, p Program) (work.StartResu
 		}
 	}
 	execID := g.ProgramExecID
+	reserved := execID != ""
 	if execID == "" {
 		execID = api.NewID()
 	}
@@ -317,6 +318,12 @@ func StartProgram(ctx context.Context, g *work.Guest, p Program) (work.StartResu
 	res, err := g.Exec(ctx, ownsand.ExecParams{ExecID: execID, Command: Command(g.Runner.GuestOS, StartScript(g.Runner.GuestOS, p)),
 		OnEvent: func(e ownsand.ExecEvent) error {
 			if e.Kind == ownsand.ExecEventStarted {
+				if e.StartTime == nil && reserved {
+					// A paused attach can acknowledge an admitted exec before
+					// the guest starts it. The reserved exec stays pending
+					// until the pending follower sees a timestamped start.
+					return work.ErrStartUnconfirmed
+				}
 				return errStarted
 			}
 			return nil

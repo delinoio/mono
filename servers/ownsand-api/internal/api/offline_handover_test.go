@@ -148,6 +148,26 @@ func waitForOfflineLeaseSkip(t *testing.T, env *testenv.Env, deviceID string) {
 	})
 }
 
+// assertLeasePeriodStillCurrent fails the test unless period is still the
+// lease's current period and its bounded context is live. An offline skip
+// observed while it holds was not caused by a local period loss.
+func assertLeasePeriodStillCurrent(t *testing.T, env *testenv.Env, period *lease.Period) {
+	t.Helper()
+	current := env.App.Lease.WhileHeld(func(p *lease.Period) {
+		if p != period {
+			t.Errorf("the lease period changed to a different acquisition")
+		}
+	})
+	if !current {
+		t.Fatal("the local lease period ended, so the skip does not prove the database expiry check")
+	}
+	ctx, cancel := period.Context(t.Context())
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		t.Fatalf("the local lease period context ended (%v), so the skip does not prove the database expiry check", err)
+	}
+}
+
 // TestOfflineWriteAfterLeaseHandover keeps the old handler alive until the
 // new holder has acknowledged the same device's full state report.
 func TestOfflineWriteAfterLeaseHandover(t *testing.T) {
@@ -281,6 +301,14 @@ func TestOfflineWriteChecksExpiryAfterLeaseRowWait(t *testing.T) {
 	dev, agent := setupAgent(t, env, org, nil)
 
 	ctx := context.Background()
+	// markOffline logs one reason for a local period loss, a missing lease row
+	// and the database expiry check. Capture the period the channel was
+	// admitted under so the test can prove it is still current when the skip
+	// is observed, which leaves the database check as the only cause.
+	var period *lease.Period
+	if !env.App.Lease.WhileHeld(func(p *lease.Period) { period = p }) {
+		t.Fatal("the instance does not hold the lease")
+	}
 	tx := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM instance_leases WHERE lease_name = $1 FOR UPDATE", lease.Name)
 	agent.Close()
 	waitForLockWaiter(t, env, "FROM instance_leases", "FOR SHARE")
@@ -291,6 +319,7 @@ func TestOfflineWriteChecksExpiryAfterLeaseRowWait(t *testing.T) {
 	}
 	finishFixtureLock(t, "commit", tx.Commit)
 	waitForOfflineLeaseSkip(t, env, dev.ID)
+	assertLeasePeriodStillCurrent(t, env, period)
 	if got := deviceState(t, org, dev.ID); got != ownsandv1.DeviceState_DEVICE_STATE_ONLINE {
 		t.Fatalf("device state after database lease expiry = %s, want ONLINE", got)
 	}
