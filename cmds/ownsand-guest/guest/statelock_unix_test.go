@@ -59,11 +59,14 @@ func TestStateLockReleasedWhileChildHoldsDescriptor(t *testing.T) {
 func TestStateLockRestrictiveUmask(t *testing.T) {
 	t.Parallel()
 	const childEnv = "OWNSAND_STATE_LOCK_UMASK_TEST_DIR"
+	// An inherited directory variable alone must not select the child path, so
+	// only the explicit subprocess environment sets the child marker.
+	const childMarkerEnv = "OWNSAND_STATE_LOCK_UMASK_TEST_CHILD"
 	root := os.Getenv(childEnv)
-	if root == "" {
+	if os.Getenv(childMarkerEnv) != "1" {
 		// Isolate the process-wide umask from the other tests.
 		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestStateLockRestrictiveUmask$", "-test.v")
-		cmd.Env = append(os.Environ(), childEnv+"="+t.TempDir())
+		cmd.Env = append(os.Environ(), childEnv+"="+t.TempDir(), childMarkerEnv+"=1")
 		output, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("restrictive umask subprocess: %v\n%s", err, output)
@@ -248,10 +251,13 @@ func requireStateLockMode(t *testing.T, path string, want os.FileMode) os.FileIn
 func TestPrivateStateDirsUnderRestrictiveUmask(t *testing.T) {
 	t.Parallel()
 	const childEnv = "OWNSAND_PRIVATE_DIRS_UMASK_TEST_DIR"
+	// An inherited directory variable alone must not select the child path, so
+	// only the explicit subprocess environment sets the child marker.
+	const childMarkerEnv = "OWNSAND_PRIVATE_DIRS_UMASK_TEST_CHILD"
 	root := os.Getenv(childEnv)
-	if root == "" {
+	if os.Getenv(childMarkerEnv) != "1" {
 		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestPrivateStateDirsUnderRestrictiveUmask$", "-test.v")
-		cmd.Env = append(os.Environ(), childEnv+"="+t.TempDir())
+		cmd.Env = append(os.Environ(), childEnv+"="+t.TempDir(), childMarkerEnv+"=1")
 		output, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("restrictive umask subprocess: %v\n%s", err, output)
