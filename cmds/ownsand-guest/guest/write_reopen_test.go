@@ -441,7 +441,7 @@ func TestWriteRetiresWriteWhenStagingFileIsGone(t *testing.T) { //nolint:paralle
 		_, err := f.m.apply(req)
 		wantOpError(t, err, ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write expired")
 	}
-	if hadRecord && !exists(f.m.recordPath(f.id)) {
+	if hadRecord && !exists(t, f.m.recordPath(f.id)) {
 		t.Fatal("record is gone before the sweep")
 	}
 	f.m.sweep(f.clock.Now())
@@ -449,10 +449,10 @@ func TestWriteRetiresWriteWhenStagingFileIsGone(t *testing.T) { //nolint:paralle
 	_, registered := f.m.entries[f.id]
 	_, expired := f.m.expired[f.id]
 	f.m.mu.Unlock()
-	if !registered || expired || !exists(f.m.publicationPath(f.id)) {
+	if !registered || expired || !exists(t, f.m.publicationPath(f.id)) {
 		t.Fatalf("expected the publication fence to hold the expired ID after the sweep")
 	}
-	if exists(f.m.recordPath(f.id)) {
+	if exists(t, f.m.recordPath(f.id)) {
 		t.Fatal("record left after the sweep")
 	}
 	_, err = f.m.apply(f.finish)
@@ -554,12 +554,12 @@ func (f *reopenFixture) checkRejectedReplacement(t *testing.T) {
 	wantOpError(t, err, ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write expired")
 
 	record := f.m.recordPath(f.id)
-	if !exists(record) {
+	if !exists(t, record) {
 		t.Fatal("write record is gone before the sweep")
 	}
 	f.m.sweep(f.clock.Now())
 	checkReplacement(t, tmp)
-	if exists(record) {
+	if exists(t, record) {
 		t.Fatal("write record left after the sweep")
 	}
 	_, err = f.m.apply(f.finish)
