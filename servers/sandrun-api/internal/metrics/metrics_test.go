@@ -19,6 +19,7 @@ import (
 func TestWorkGaugeLease(t *testing.T) {
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
 	t.Setenv("OTEL_SERVICE_NAME", "")
+	t.Setenv("OTEL_GO_X_CARDINALITY_LIMIT", "")
 
 	tel, err := telemetry.New(t.Context(), telemetry.Options{
 		ServiceName: "sandrun-test", Stdout: io.Discard, LookupEnv: func(string) (string, bool) { return "", false },
