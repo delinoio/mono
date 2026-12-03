@@ -607,7 +607,30 @@ func (p *profileService) DeleteRunnerProfile(_ context.Context, req *connect.Req
 	if len(p.s.profiles) == n {
 		return nil, notFound("runner profile")
 	}
+	p.s.endQueuedWorkForProfileLocked(req.Msg.GetOrganizationId(), req.Msg.GetRunnerProfileId())
 	return connect.NewResponse(&sandrunv1.DeleteRunnerProfileResponse{}), nil
+}
+
+// endQueuedWorkForProfileLocked cancels the queued dev sessions and seeded
+// requests of a deleted runner profile with end reason PROFILE_DELETED, as
+// sandrun-api does. Only QUEUED work ends: STARTING and RUNNING work keeps its
+// state, and work of other profiles and organizations is untouched. The caller
+// holds s.mu.
+func (s *Server) endQueuedWorkForProfileLocked(org, profileID string) {
+	queued := sandrunv1.RequestState_REQUEST_STATE_QUEUED
+	for _, record := range s.sessions {
+		x := record.session
+		if x.GetOrganizationId() == org && x.GetRunnerProfileId() == profileID && x.GetState() == queued {
+			endQueuedSessionLocked(x, sandrunv1.RequestEndReason_REQUEST_END_REASON_PROFILE_DELETED)
+		}
+	}
+	for _, r := range s.requests {
+		if r.GetOrganizationId() == org && r.GetRunnerProfileId() == profileID && r.GetState() == queued {
+			r.State = sandrunv1.RequestState_REQUEST_STATE_CANCELED
+			r.EndReason = sandrunv1.RequestEndReason_REQUEST_END_REASON_PROFILE_DELETED
+			r.EndedAt = timestamppb.Now()
+		}
+	}
 }
 
 type workService struct {
