@@ -750,6 +750,35 @@ func TestRefundMakesBalanceNegative(t *testing.T) {
 	)
 }
 
+// TestLowBalanceEmailDescribesRecordedEvent restores the balance before the
+// email is delivered and checks that the email does not claim a current balance.
+func TestLowBalanceEmailDescribesRecordedEvent(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.account()
+	f.grant(acct, LedgerManualTopUp, 25*usd)
+	f.deduct(acct, 20*usd)                   // 5: below the default 10 USD threshold, queues the email
+	f.grant(acct, LedgerManualTopUp, 25*usd) // 30: restored before delivery
+	if err := f.s.DeliverNotifications(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	var low int
+	for _, m := range f.email.Messages() {
+		if m.Kind != email.KindLowBalance {
+			continue
+		}
+		low++
+		if !strings.Contains(m.Text, "When your balance was last recorded, it fell to $5.00, below the alert threshold of $10.00.") ||
+			!strings.Contains(m.Text, "Check your current balance and add credit with a top-up if you still need it.") ||
+			strings.Contains(m.Text, "The credit balance is") || strings.Contains(m.Text, "keep running") {
+			t.Fatalf("low-balance text = %s", m.Text)
+		}
+	}
+	if low == 0 {
+		t.Fatal("no low-balance email delivered")
+	}
+}
+
 func TestLowBalanceAlertOncePerCrossing(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
