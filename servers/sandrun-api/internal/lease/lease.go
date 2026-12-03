@@ -64,6 +64,14 @@ type Lease struct {
 	// waits for it, so any I/O of OnAcquire must stop with its context.
 	OnAcquire func(ctx context.Context)
 	OnLose    func()
+	// OnLoseBegin runs once per lost ownership period, right after local
+	// ownership is cleared and before the synchronous lease_lost log. It is
+	// for cancelation only: it must return without blocking, so a blocked
+	// log sink cannot keep workers running after another instance can take
+	// over the row. OnLose still runs afterwards and waits for the cleanup.
+	// It does not run when the period ends while draining, because OnDrain
+	// already started the cleanup.
+	OnLoseBegin func()
 	// OnDrain starts cleanup in place of OnLose during process shutdown.
 	// It must return without blocking. Its channel closes when cleanup
 	// finishes. A nil channel indicates that no cleanup is pending.
@@ -209,7 +217,8 @@ func (l *Lease) renewExisting(ctx context.Context) (bool, error) {
 
 // loseLocked ends the current ownership period. The caller holds
 // transitionMu and mu and has checked that the instance owns the lease;
-// loseLocked releases mu and runs OnLose if cleanup has not started.
+// loseLocked releases mu, starts the cancelation through OnLoseBegin, logs the
+// loss and runs OnLose, unless cleanup has already started by a drain.
 func (l *Lease) loseLocked(reason string) {
 	draining := l.draining
 	l.held = false
@@ -220,6 +229,10 @@ func (l *Lease) loseLocked(reason string) {
 	l.signalChangeLocked()
 	l.completeExpiryRequestLocked()
 	l.mu.Unlock()
+	// Cancel the workers before the log: the log call can block on its sink.
+	if !draining && l.OnLoseBegin != nil {
+		l.OnLoseBegin()
+	}
 	l.Logger.Warn("lease_lost", slog.String("instance_id", l.InstanceID), slog.String("reason", reason))
 	if !draining && l.OnLose != nil {
 		l.OnLose()
