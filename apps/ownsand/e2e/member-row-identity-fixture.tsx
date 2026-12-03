@@ -48,7 +48,15 @@ const alexIds = new Map([
   ],
   ["user-extra-002", "user-alex-b"],
 ]);
-const mockIds = new Map(Array.from(alexIds, ([raw, shown]) => [shown, raw]));
+// The collision roster also shows the seeded `user-member-ada` account as the
+// unnamed alias `user-unnamed`. Map every shown ID back to its stored ID so
+// mutations submitted for an alias reach the mock's real member.
+const unnamedShownId = "user-unnamed";
+const unnamedStoredId = "user-member-ada";
+const mockIds = new Map([
+  ...Array.from(alexIds, ([raw, shown]) => [shown, raw] as const),
+  [unnamedShownId, unnamedStoredId] as const,
+]);
 const continuation = new Promise<void>((resolve) => {
   window.addEventListener(
     "ownsand-e2e-release-member-continuation",
@@ -171,8 +179,8 @@ const transport: typeof mock = {
         ) {
           return { ...member, displayName: longName };
         }
-        if (collisions && member.userId === "user-member-ada") {
-          return { ...member, userId: "user-unnamed" };
+        if (collisions && member.userId === unnamedStoredId) {
+          return { ...member, userId: unnamedShownId };
         }
         return member;
       });

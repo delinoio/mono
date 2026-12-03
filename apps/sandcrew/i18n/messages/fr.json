@@ -89,6 +89,8 @@
   "session.untitled": "Session sans titre",
   "auth.signIn": "Se connecter avec Delino",
   "auth.signInFailed": "La connexion n’a pas pu démarrer. Vérifiez votre connexion Internet et réessayez.",
+  "auth.sharedSignOutFailed": "La déconnexion partagée n’a pas démarré. Votre session Delino peut encore être active.",
+  "auth.retrySignOut": "Réessayer la déconnexion",
   "auth.notConfigured": "La connexion n’est pas configurée pour cette version.",
   "auth.storageUnavailable": "La connexion est indisponible, car votre navigateur bloque le stockage local.",
   "auth.signingIn": "Connexion en cours",

@@ -28,6 +28,32 @@ import (
 // the shell as soon as it reads the file cannot lose the marker.
 const execGroupSetup = `sleep 30 & child=$!; printf ready; printf '%s %s\n' "$$" "$child" > "$PID_FILE"`
 
+// holdExecDeadline replaces the request timer of the fake with a manual one.
+// The returned function delivers the deadline, so a test chooses the moment
+// at which the shell reached the state under test and the speed of the runner
+// cannot move the deadline ahead of it. It fails the test when the request
+// never armed a timer.
+func holdExecDeadline(t *testing.T, s *Server, want time.Duration) (deliver func()) {
+	t.Helper()
+	armed := make(chan func(), 1)
+	s.guest.armExecTimeout = func(_ *exec.Cmd, timeout time.Duration, fire func()) func() bool {
+		if timeout != want {
+			t.Errorf("request timeout = %s, want %s", timeout, want)
+		}
+		armed <- fire
+		return func() bool { return true }
+	}
+	return func() {
+		t.Helper()
+		select {
+		case fire := <-armed:
+			fire()
+		case <-time.After(5 * time.Second):
+			t.Error("the exec request did not arm its timeout")
+		}
+	}
+}
+
 func TestExecDeadlineDuringOutputDrain(t *testing.T) {
 	s := New()
 	t.Cleanup(s.Close)
@@ -37,6 +63,7 @@ func TestExecDeadlineDuringOutputDrain(t *testing.T) {
 	client, ds := createExecTestSession(t, ctx, s, workspace)
 	pids := newExecGroupPIDFile(t, workspace)
 	const timeout = 300 * time.Millisecond
+	deliverDeadline := holdExecDeadline(t, s, timeout)
 	startedAt := time.Now()
 	stream, err := client.ExecDevSession(ctx, listTestRequest(&sandrunv1.ExecDevSessionRequest{
 		OrganizationId: ds.GetOrganizationId(), DevSessionId: ds.GetDevSessionId(), ExecId: streamTestExecID,
@@ -44,16 +71,23 @@ func TestExecDeadlineDuringOutputDrain(t *testing.T) {
 		Env:     map[string]string{"PID_FILE": pids.path},
 		Timeout: durationpb.New(timeout),
 	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The deadline arrives only after the foreground shell exited. The
+	// descendant keeps the output pipes open, so the drain is still pending.
+	leader, child := readExecGroupPIDs(t, pids.path)
+	waitForExecTestProcessExit(t, leader)
+	deliverDeadline()
 	events := receiveExecEvents(t, stream, err)
-	if elapsed := time.Since(startedAt); elapsed < timeout || elapsed >= 3*time.Second {
-		t.Errorf("exec finished in %s, want the pipe drain to span the deadline and remain bounded", elapsed)
+	if elapsed := time.Since(startedAt); elapsed >= 3*time.Second {
+		t.Errorf("exec finished in %s, want the pipe drain to remain bounded", elapsed)
 	}
 	final := checkExecGroupEvents(t, events)
 	if !hasExplicitZeroExitCode(final) || final.GetExited().GetTimedOut() {
 		t.Errorf("terminal event = %v, want exit code 0 without timeout", final)
 	}
 
-	leader, child := readExecGroupPIDs(t, pids.path)
 	if execTestProcessRunning(leader) || !execTestProcessRunning(child) {
 		t.Errorf("expected exited leader %d and surviving descendant %d", leader, child)
 	}
@@ -87,12 +121,21 @@ func TestExecGroupCancellation(t *testing.T) {
 				Env:     map[string]string{"PID_FILE": pids.path},
 			}
 			deadline := stop == "deadline"
+			var deliverDeadline func()
 			if deadline {
-				req.Timeout = durationpb.New(300 * time.Millisecond)
+				const timeout = 300 * time.Millisecond
+				req.Timeout = durationpb.New(timeout)
+				deliverDeadline = holdExecDeadline(t, s, timeout)
 			}
 			stream, err := client.ExecDevSession(ctx, listTestRequest(req))
 			var final *sandrunv1.DevSessionExecEvent
 			if deadline {
+				if err != nil {
+					t.Fatal(err)
+				}
+				// The deadline arrives only after setup published the PID file.
+				readExecGroupPIDs(t, pids.path)
+				deliverDeadline()
 				final = checkExecGroupEvents(t, receiveExecEvents(t, stream, err))
 			} else {
 				if err != nil {

@@ -540,6 +540,65 @@ describe("credentials", () => {
     }
   });
 
+  test("the guarded fetch never calls the custom fetch when an abort wins before the queued call", async () => {
+    const unhandled: unknown[] = [];
+    const record = (error: unknown) => unhandled.push(error);
+    process.on("unhandledRejection", record);
+    try {
+      let requests = 0;
+      const fetch = guardedFetch(FAKE_ORIGIN, async () => {
+        requests++;
+        return new Response(null);
+      });
+      const abort = new AbortController();
+      const reason = new Error("aborted in the microtask gap");
+      // Queued before the call, so it runs after the entry check passes and
+      // before the guarded fetch calls the custom fetch.
+      queueMicrotask(() => abort.abort(reason));
+      await expect(
+        fetch(`${FAKE_ORIGIN}/x`, { signal: abort.signal }),
+      ).rejects.toBe(reason);
+      await nextMacrotask();
+      await nextMacrotask();
+      expect(requests).toBe(0);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", record);
+    }
+  });
+
+  test("the guarded fetch calls the custom fetch once when nothing cancels", async () => {
+    let requests = 0;
+    const fetch = guardedFetch(FAKE_ORIGIN, async () => {
+      requests++;
+      return new Response(null);
+    });
+    const abort = new AbortController();
+    await fetch(`${FAKE_ORIGIN}/x`, { signal: abort.signal });
+    expect(requests).toBe(1);
+  });
+
+  test("a call canceled in the microtask gap sends no request through the client", async () => {
+    const server = fakeServer(() => {});
+    const controller = new AbortController();
+    const client = new SandRunClient({
+      origin: FAKE_ORIGIN,
+      fetch: server.fetch,
+      token: () => {
+        queueMicrotask(() => controller.abort());
+        return "test-token";
+      },
+    });
+    await expect(
+      client.organizations.getOrganization(
+        { organizationId: ORG },
+        { signal: controller.signal },
+      ),
+    ).rejects.toMatchObject({ code: Code.Canceled });
+    await nextMacrotask();
+    expect(server.calls).toEqual([]);
+  });
+
   test("the guarded fetch rejects at once with the reason of an aborted signal", async () => {
     let requests = 0;
     const fetch = guardedFetch(FAKE_ORIGIN, async () => {
