@@ -193,6 +193,23 @@ func TestProcessExited(t *testing.T) {
 			t.Fatal("a killed process that Wait reaped does not count as exited")
 		}
 	})
+	// The child has ended but cmd.Wait has not run, so os.Process still holds
+	// its handle and os.Process.Signal reports it as running. The wait on a
+	// second handle only makes the test sure that the child ended; it does
+	// not release anything that processExited reads. Go keeps the process
+	// object, and so the PID, alive while its own handle is open.
+	t.Run("exited and not waited", func(t *testing.T) {
+		cmd, wait := start(t, "exit")
+		if !processEnded(t, uint32(cmd.Process.Pid), 30*time.Second) {
+			t.Fatal("the helper did not exit")
+		}
+		if !processExited(cmd.Process) {
+			t.Fatal("a process that exited before Wait released its handle does not count as exited")
+		}
+		if err := wait(); err != nil {
+			t.Fatalf("the exit status was lost: %v", err)
+		}
+	})
 	t.Run("exited and waited", func(t *testing.T) {
 		cmd, wait := start(t, "exit")
 		if err := wait(); err != nil {
