@@ -135,8 +135,9 @@
 #                           The check under the proxy lock has one attempt and
 #                           a separate deadline capped at five seconds.
 #   VPS_STOP_TIMEOUT    seconds between SIGTERM and SIGKILL. Accounts API
-#                           defaults to 60 and SandRun API defaults to 80 for
-#                           outgoing containers and failed replacements.
+#                           and Ownsand API default to 60 and SandRun API
+#                           defaults to 80 for outgoing containers and failed
+#                           replacements.
 #                           Overrides for these services accept whole decimal
 #                           seconds from the service default to 9223372036.
 #                           Other services default to 30 for outgoing containers.
@@ -261,6 +262,10 @@ main() {
   local minimum_stop_timeout=""
   case "$service" in
     accounts-api) minimum_stop_timeout=60 ;;
+    # Ownsand API shutdown runs in sequence: a 10 s worker flush, a 10 s HTTP
+    # drain, a 10 s usage drain and flush and 5 s of telemetry shutdown. That
+    # is about 35 s plus lease release, so 60 s leaves margin over Docker's 30 s.
+    ownsand-api) minimum_stop_timeout=60 ;;
     sandrun-api) minimum_stop_timeout=80 ;;
   esac
   if [[ -n "$minimum_stop_timeout" ]]; then
