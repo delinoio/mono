@@ -161,7 +161,9 @@ export default defineConfig({
   icon: "/icon.svg",
   logo: "/icon.svg",
   logoText: "Delino Docs",
-  sitemap: { siteUrl: "https://docs.delino.io" },
+  // One absolute origin: Rspress derives hreflang alternates, Markdown
+  // discovery links and the sitemap locations from it.
+  siteOrigin: "https://docs.delino.io",
   themeConfig: {
     // Navigation and sidebar per language, with texts from that language's
     // catalog and links under its `/<lang>` route prefix. The delino.io link
