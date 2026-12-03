@@ -2129,17 +2129,22 @@ func TestReadFileFromOffsetAcrossCalls(t *testing.T) {
 			// The first call stops after the first chunk.
 			var first bytes.Buffer
 			stop := errors.New("client stream ended")
-			_, err := s.ReadFileFrom(ctx, FileReadParams{ReadID: strings.ToUpper(readID), Path: "/f", BindingSalt: salt}, writerFunc(func(p []byte) (int, error) {
+			firstOffset, err := s.ReadFileFrom(ctx, FileReadParams{ReadID: strings.ToUpper(readID), Path: "/f", BindingSalt: salt}, writerFunc(func(p []byte) (int, error) {
 				n, _ := first.Write(p)
 				return n, stop
 			}))
 			if !errors.Is(err, stop) || first.Len() == 0 {
 				t.Fatalf("first call: %d bytes, %v", first.Len(), err)
 			}
+			// The returned offset is the resume point: it must equal the
+			// bytes the writer retained.
+			if firstOffset != int64(first.Len()) {
+				t.Fatalf("first call returned offset %d, want %d", firstOffset, first.Len())
+			}
 			// The file changes; the second call still reads the snapshot.
 			cp.agent.setFile("/f", []byte("changed"))
 			var rest bytes.Buffer
-			size, err := s.ReadFileFrom(ctx, FileReadParams{ReadID: readID, Path: "/f", BindingSalt: salt, Offset: int64(first.Len())}, &rest)
+			size, err := s.ReadFileFrom(ctx, FileReadParams{ReadID: readID, Path: "/f", BindingSalt: salt, Offset: firstOffset}, &rest)
 			if err != nil {
 				t.Fatal(err)
 			}
