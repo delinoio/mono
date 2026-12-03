@@ -35,6 +35,7 @@ import { type MessageKey, useI18n } from "../i18n.ts";
 import {
   API_KEY_NAME_LIMIT,
   DisplayNameError,
+  trimDisplayName,
   validateDisplayName,
 } from "../name.ts";
 
@@ -200,7 +201,7 @@ export function ApiKeysPage() {
         description={t("apiKeys.createDialog.description")}
         submitLabel={t("apiKeys.createDialog.submit")}
         onSubmit={async (opening) => {
-          const trimmed = name.trim();
+          const trimmed = trimDisplayName(name);
           const error = validateDisplayName(trimmed, API_KEY_NAME_LIMIT);
           if (error !== undefined) {
             setNameError(

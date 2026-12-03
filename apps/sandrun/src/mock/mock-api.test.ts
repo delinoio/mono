@@ -4325,3 +4325,63 @@ test("invitation expiry is exactly seven days after its creation time", async ()
     clock.mockRestore();
   }
 });
+
+test("mock create and update trim U+0085 at the name edges and reject it inside", async () => {
+  const transport = createMockTransport();
+  const organizations = createClient(OrganizationService, transport);
+  const apiKeys = createClient(ApiKeyService, transport);
+  const integrations = createClient(AgentIntegrationService, transport);
+  const organizationId = MOCK_IDS.globex;
+
+  const { organization } = await organizations.createOrganization({
+    name: "\u0085 Edge Org\u0085",
+  });
+  expect(organization?.name).toBe("Edge Org");
+  await expect(
+    organizations.createOrganization({ name: "Edge\u0085Org" }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  await expect(
+    organizations.createOrganization({ name: "\u0085 \u0085" }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+
+  const { apiKey } = await apiKeys.createApiKey({
+    organizationId,
+    name: "\u0085 edge key\u0085",
+  });
+  expect(apiKey?.name).toBe("edge key");
+  await expect(
+    apiKeys.createApiKey({ organizationId, name: "edge\u0085key" }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+
+  const { integration } = await integrations.createAgentIntegration({
+    organizationId,
+    vendor: AgentVendor.CURSOR,
+    name: "\u0085 edge integration\u0085",
+    settings: { case: "cursor", value: { poolName: "edge-pool" } },
+    credentials: {
+      case: "cursorCredentials",
+      value: { serviceAccountApiKey: "synthetic-cursor-key" },
+    },
+  });
+  expect(integration?.name).toBe("edge integration");
+  const id = {
+    organizationId,
+    agentIntegrationId: integration!.agentIntegrationId,
+  };
+  const { integration: renamed } = await integrations.updateAgentIntegration({
+    ...id,
+    name: "\u0085 renamed\u0085",
+    updateMask: { paths: ["name"] },
+  });
+  expect(renamed?.name).toBe("renamed");
+  await expect(
+    integrations.updateAgentIntegration({
+      ...id,
+      name: "re\u0085named",
+      updateMask: { paths: ["name"] },
+    }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  expect((await integrations.getAgentIntegration(id)).integration?.name).toBe(
+    "renamed",
+  );
+});

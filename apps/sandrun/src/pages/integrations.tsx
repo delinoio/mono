@@ -76,6 +76,7 @@ import { type Localizer, type MessageKey, useI18n } from "../i18n.ts";
 import {
   AGENT_INTEGRATION_NAME_LIMIT,
   DisplayNameError,
+  trimDisplayName,
   validateDisplayName,
 } from "../name.ts";
 import { externalNavigation } from "../navigation.ts";
@@ -1190,7 +1191,7 @@ function IntegrationDialog({
         )
           return;
         const found: Record<string, string> = {};
-        const trimmedName = name.trim();
+        const trimmedName = trimDisplayName(name);
         const nameError = validateDisplayName(
           trimmedName,
           AGENT_INTEGRATION_NAME_LIMIT,
