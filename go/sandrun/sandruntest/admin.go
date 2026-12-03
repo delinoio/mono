@@ -1004,6 +1004,11 @@ func (w *workService) CancelRequest(_ context.Context, req *connect.Request[sand
 	if r.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the request is not queued"))
 	}
+	// Mirror the server: a requeue increments the count, so a mismatch means
+	// the confirmation targeted an earlier attempt.
+	if req.Msg.ExpectedStartAttempts != nil && r.GetStartAttempts() != req.Msg.GetExpectedStartAttempts() {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the request start attempts changed since the confirmation"))
+	}
 	if ds != nil {
 		cancelQueuedSessionLocked(ds.session)
 		r = ds.workRequestLocked()
