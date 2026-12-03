@@ -57,6 +57,16 @@ func TestAuthorizeRelayAckAfterAdmissionDeadline(t *testing.T) {
 	env.Clock.Advance(grants.Lifetime + grants.AdmissionTolerance)
 	agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_RelayGrantAck{RelayGrantAck: &ownsandv1.RelayGrantAck{
 		GrantId: received.GetGrantId(), Result: ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_ACCEPTED}}})
+	// The channel read loop handles the envelopes of one channel in order, so
+	// the acknowledgement of a later heartbeat shows that the late grant
+	// acknowledgement was processed on the same live channel. A send failure
+	// or a disconnect before that point fails the wait; it cannot pass as the
+	// removal of the grant by a closed channel.
+	const checkpointSequence = 4711
+	agent.Heartbeat(checkpointSequence)
+	agent.WaitFor("heartbeat acknowledgement after the late grant acknowledgement", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetHeartbeatAck().GetSequence() == checkpointSequence
+	})
 	select {
 	case err = <-errCh:
 	case <-time.After(10 * time.Second):
