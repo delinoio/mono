@@ -5369,6 +5369,107 @@ describe("runner profiles", () => {
     },
   );
 
+  test.each(["create", "edit"] as const)(
+    "validates profile durations as exact decimals in the %s dialog",
+    async (mode) => {
+      const mock = createMockTransport();
+      const saves: {
+        method: string;
+        request: CreateRunnerProfileRequest | UpdateRunnerProfileRequest;
+      }[] = [];
+      const transport: Transport = {
+        ...mock,
+        async unary(method, ...args) {
+          if (
+            method.name ===
+              RunnerProfileService.method.createRunnerProfile.name ||
+            method.name === RunnerProfileService.method.updateRunnerProfile.name
+          ) {
+            saves.push({
+              method: method.name,
+              request: args[3] as
+                CreateRunnerProfileRequest | UpdateRunnerProfileRequest,
+            });
+          }
+          return mock.unary(method, ...args);
+        },
+      };
+      renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, { transport });
+
+      const creating = mode === "create";
+      if (creating) {
+        await click(
+          await screen.findByRole("button", { name: "Create runner profile" }),
+        );
+      } else {
+        const label = await screen.findByLabelText(
+          "runs-on label of linux-build",
+        );
+        const profile = label.closest("li")!;
+        await click(within(profile).getByRole("button", { name: "Edit" }));
+      }
+      const dialog = await screen.findByRole("dialog", {
+        name: creating ? "Create a runner profile" : "Edit linux-build",
+      });
+      const form = within(dialog);
+      if (creating) {
+        await type(
+          form.getByRole("textbox", { name: "Name" }),
+          "duration-test",
+        );
+      }
+      const submit = form.getByRole("button", {
+        name: creating ? "Create profile" : "Save changes",
+      });
+      const fractions = [
+        "1.0010000000000001",
+        "1.00000000000000000001",
+      ] as const;
+      for (const label of [
+        "Idle TTL (minutes)",
+        "Maximum TTL (hours)",
+        "Maximum queue wait (minutes)",
+      ]) {
+        const input = form.getByLabelText<HTMLInputElement>(label);
+        for (const draft of fractions) {
+          await type(input, draft);
+          fireEvent.blur(input);
+          await click(submit);
+
+          expect(input.value).toBe(draft);
+          expect(input.getAttribute("aria-invalid")).toBe("true");
+          expect(
+            form.getByText("Enter a duration in whole milliseconds."),
+          ).toBeTruthy();
+          expect(screen.getByRole("dialog")).toBe(dialog);
+          expect(saves).toHaveLength(0);
+        }
+        await type(input, "1");
+      }
+      await type(form.getByLabelText("Maximum TTL (hours)"), "2");
+      await type(form.getByLabelText("Idle TTL (minutes)"), "1001e-3");
+      await type(form.getByLabelText("Maximum queue wait (minutes)"), "1.001");
+      if (creating) {
+        for (const [label, value] of [
+          ["vCPUs", "1"],
+          ["Memory (MiB)", "1"],
+          ["Disk (GiB)", "1"],
+        ] as const) {
+          await type(form.getByLabelText(label), value);
+        }
+      }
+      await click(submit);
+
+      await waitFor(() => expect(dialog.isConnected).toBe(false));
+      expect(saves).toHaveLength(1);
+      expect(saves[0]!.request.profile).toMatchObject({
+        idleTtl: { seconds: 60n, nanos: 60_000_000 },
+        maxTtl: { seconds: 7200n },
+        maxQueueWait: { seconds: 60n, nanos: 60_000_000 },
+      });
+    },
+  );
+
   test.each([
     ["create", 10],
     ["create", 4],
