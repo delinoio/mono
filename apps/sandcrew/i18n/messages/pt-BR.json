@@ -89,6 +89,8 @@
   "session.untitled": "Sessão sem título",
   "auth.signIn": "Entrar com Delino",
   "auth.signInFailed": "Não foi possível iniciar o login. Verifique sua conexão e tente novamente.",
+  "auth.sharedSignOutFailed": "Não foi possível iniciar a saída compartilhada. Sua sessão do Delino ainda pode estar ativa.",
+  "auth.retrySignOut": "Tentar sair novamente",
   "auth.notConfigured": "O login não está configurado nesta compilação.",
   "auth.storageUnavailable": "Não é possível entrar porque seu navegador bloqueia o armazenamento local.",
   "auth.signingIn": "Entrando",

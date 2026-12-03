@@ -40,6 +40,7 @@ import {
   OrganizationLossContext,
   RefreshFailedNotice,
   showsFullError,
+  SignOutFailureNotice,
 } from "./ui.tsx";
 
 /** The query string that tells the picker why the console returned to it. */
@@ -205,26 +206,29 @@ export function TopBar({
   }
 
   return (
-    <header className="topbar">
-      <Link to="/" className="brand">
-        SandCrew
-      </Link>
-      {switcher ? <div className="org-switcher">{switcher}</div> : null}
-      <nav className="topbar-links" aria-label={t("shell.account")}>
-        <LanguageSelect />
-        <a href={ACCOUNTS_URL} target="_blank" rel="noopener noreferrer">
-          {t("shell.accountSettings")}
-        </a>
-        <Button
-          variant={ButtonVariant.Secondary}
-          size={ButtonSize.Small}
-          pendingAnnouncement={t("common.loading")}
-          onClick={() => auth.signOut()}
-        >
-          {t("shell.signOut")}
-        </Button>
-      </nav>
-    </header>
+    <>
+      <header className="topbar">
+        <Link to="/" className="brand">
+          SandCrew
+        </Link>
+        {switcher ? <div className="org-switcher">{switcher}</div> : null}
+        <nav className="topbar-links" aria-label={t("shell.account")}>
+          <LanguageSelect />
+          <a href={ACCOUNTS_URL} target="_blank" rel="noopener noreferrer">
+            {t("shell.accountSettings")}
+          </a>
+          <Button
+            variant={ButtonVariant.Secondary}
+            size={ButtonSize.Small}
+            pendingAnnouncement={t("common.loading")}
+            onClick={() => auth.signOut()}
+          >
+            {t("shell.signOut")}
+          </Button>
+        </nav>
+      </header>
+      <SignOutFailureNotice />
+    </>
   );
 }
 
