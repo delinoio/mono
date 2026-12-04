@@ -157,6 +157,16 @@ function fixture(
   };
 }
 
+// Reads a committed or staged blob byte for byte. `fixture().git` trims its
+// output, so it cannot tell a blob with its final newline from one without.
+function readBlob(f, spec) {
+  return execFileSync("git", ["show", spec], {
+    cwd: f.cwd,
+    env: f.env,
+    encoding: "utf8",
+  });
+}
+
 // An unformatted file in a fresh directory outside the repository, the target
 // of a replaced parent. Rstack would rewrite it if a selector handed it over.
 const outsideSource = "const   outside = 3;\n";
@@ -333,6 +343,23 @@ test("pre-commit formats and stages initial-commit files with literal paths", (t
   assert.equal(f.git("diff", "--name-only"), "");
 });
 
+test("readBlob distinguishes blobs that differ only in the final newline", (t) => {
+  const f = fixture(t);
+  f.write("with-newline.ts", "const value = 1;\n");
+  f.write("without-newline.ts", "const value = 1;");
+  f.commit();
+  assert.equal(readBlob(f, "HEAD:with-newline.ts"), "const value = 1;\n");
+  assert.notEqual(
+    readBlob(f, "HEAD:with-newline.ts"),
+    readBlob(f, "HEAD:without-newline.ts"),
+  );
+  // The trimming helper cannot make this distinction.
+  assert.equal(
+    f.git("show", "HEAD:with-newline.ts"),
+    f.git("show", "HEAD:without-newline.ts"),
+  );
+});
+
 test("pre-commit preserves unstaged edits in a partially staged file", (t) => {
   const f = fixture(t);
   const padding = Array.from(
@@ -349,7 +376,7 @@ test("pre-commit preserves unstaged edits in a partially staged file", (t) => {
   f.write("partial.ts", staged.replace("const tail = 1;", "const tail = 2;"));
   f.git("commit", "--quiet", "-m", "format only staged content");
   const formatted = `const value = { answer: 42 };\n${padding}const tail = 1;\n`;
-  assert.equal(f.git("show", "HEAD:partial.ts"), formatted.trim());
+  assert.equal(readBlob(f, "HEAD:partial.ts"), formatted);
   assert.equal(
     readFileSync(join(f.cwd, "partial.ts"), "utf8"),
     formatted.replace("const tail = 1;", "const tail = 2;"),
@@ -376,7 +403,7 @@ test("pre-commit rejects a conflicting unstaged edit and preserves both versions
   assert.notEqual(result.status, 0, result.stdout + result.stderr);
   assert.equal(f.git("rev-parse", "HEAD"), head);
   assert.equal(readFileSync(join(f.cwd, "conflict.ts"), "utf8"), unstaged);
-  assert.equal(f.git("show", ":conflict.ts"), staged.trim());
+  assert.equal(readBlob(f, ":conflict.ts"), staged);
   assert.equal(f.git("stash", "list"), "");
   const info = join(f.cwd, f.git("rev-parse", "--git-path", "info"));
   assert.deepEqual(
@@ -393,8 +420,8 @@ test("pre-commit formats initial commits when CI is explicitly false", (t) => {
   f.git("add", "initial.ts");
   f.git("commit", "--quiet", "-m", "initial formatted source");
   assert.equal(
-    f.git("show", "HEAD:initial.ts"),
-    "const value = { answer: 42 };",
+    readBlob(f, "HEAD:initial.ts"),
+    "const value = { answer: 42 };\n",
   );
   assert.equal(
     readFileSync(join(f.cwd, "initial.ts"), "utf8"),
@@ -422,7 +449,7 @@ test("pre-commit preserves unstaged edits when CI is explicitly false", (t) => {
   f.write("partial.ts", staged.replace("const tail = 1;", "const tail = 2;"));
   f.git("commit", "--quiet", "-m", "format only staged content");
   const formatted = `const value = { answer: 42 };\n${padding}const tail = 1;\n`;
-  assert.equal(f.git("show", "HEAD:partial.ts"), formatted.trim());
+  assert.equal(readBlob(f, "HEAD:partial.ts"), formatted);
   assert.equal(
     readFileSync(join(f.cwd, "partial.ts"), "utf8"),
     formatted.replace("const tail = 1;", "const tail = 2;"),
@@ -3113,7 +3140,7 @@ test("pre-commit refuses a pathspec commit that needs formatting and recovers th
   assert.match(output, /ci_format_error/);
   assert.match(output, /git commit <path> cannot be formatted/);
   assert.equal(f.git("rev-parse", "HEAD"), head);
-  assert.equal(f.git("show", ":a.ts"), Unformatted.trim());
+  assert.equal(readBlob(f, ":a.ts"), Unformatted);
   assert.equal(readFileSync(join(f.cwd, "a.ts"), "utf8"), Unformatted);
   assert.equal(f.git("status", "--porcelain"), "A  a.ts\nA  b.ts");
   assertNoHookLeftovers(f);
