@@ -1133,7 +1133,7 @@ func TestListDeliveriesPagination(t *testing.T) {
 			release := make(chan struct{})
 			timer := time.AfterFunc(cancelDeadline, func() { close(release) })
 			defer timer.Stop()
-			var handlerSawCancel atomic.Bool
+			handlerSawCancel := make(chan struct{})
 			var calls atomic.Int32
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				page := calls.Add(1)
@@ -1184,7 +1184,7 @@ func TestListDeliveriesPagination(t *testing.T) {
 						cancel()
 						select {
 						case <-r.Context().Done():
-							handlerSawCancel.Store(true)
+							close(handlerSawCancel)
 						case <-release:
 							t.Errorf("handler did not see the caller's cancellation within %v", cancelDeadline)
 						}
@@ -1224,8 +1224,14 @@ func TestListDeliveriesPagination(t *testing.T) {
 				if !errors.Is(err, context.Canceled) {
 					t.Errorf("cancellation error = %v", err)
 				}
-				if !handlerSawCancel.Load() {
-					t.Error("handler never observed the caller's cancellation")
+				// The client returns as soon as it sees the cancellation, which can be
+				// before the server goroutine observes its request context closing
+				// (observed on Windows runners), so wait for the handler instead of
+				// sampling its state.
+				select {
+				case <-handlerSawCancel:
+				case <-release:
+					// The handler already reported the missed cancellation.
 				}
 			default:
 				if err != nil {
