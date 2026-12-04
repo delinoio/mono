@@ -94,11 +94,27 @@ func isolateGitEnvironment(t *testing.T, dir string) {
 func git(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v: %v: %s", args, err, out)
+	// Callers parse object IDs and NUL-separated paths, so keep stdout apart from
+	// stderr: GIT_TRACE and similar variables write diagnostics to stderr.
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("git %v: %v: %s%s", args, err, stdout.String(), stderr.String())
 	}
-	return string(out)
+	return stdout.String()
+}
+
+func TestGitHelperIgnoresStderrDiagnostics(t *testing.T) {
+	dir := t.TempDir()
+	isolateGitEnvironment(t, dir)
+	git(t, dir, "init", "--quiet")
+	want := strings.TrimSpace(git(t, dir, "rev-parse", "--git-dir"))
+	// GIT_TRACE=1 makes Git write trace lines to stderr.
+	t.Setenv("GIT_TRACE", "1")
+	if got := strings.TrimSpace(git(t, dir, "rev-parse", "--git-dir")); got != want {
+		t.Fatalf("git helper output = %q, want %q", got, want)
+	}
 }
 
 func openTestSyncRoot(t *testing.T, dir string) *os.Root {
@@ -955,16 +971,14 @@ func TestSyncSkipsSubmodulesAndNeedsGit(t *testing.T) {
 	}
 
 	plain := t.TempDir()
-	ceiling, err := filepath.Abs(filepath.Dir(plain))
-	if err != nil {
-		t.Fatal(err)
+	// Point Git at a repository that does not exist so that discovery cannot
+	// find an enclosing checkout when TMPDIR is inside one. GIT_CEILING_DIRECTORIES
+	// is not usable here: Git splits it on the path-list separator, which breaks
+	// when the temporary path contains that separator.
+	t.Setenv("GIT_DIR", filepath.Join(plain, "no-such-git-dir"))
+	if out, err := exec.Command("git", "-C", plain, "rev-parse", "--is-inside-work-tree").Output(); err == nil {
+		t.Fatalf("fixture setup: %s unexpectedly is a Git work tree (%q)", plain, out)
 	}
-	ceiling, err = filepath.EvalSymlinks(ceiling)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Stop Git from finding the enclosing checkout when TMPDIR is inside it.
-	t.Setenv("GIT_CEILING_DIRECTORIES", ceiling)
 	_, err = c.Sync(context.Background(), SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: plain})
 	if !errors.Is(err, ErrNotGitWorkTree) || connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("not a work tree: %v", err)

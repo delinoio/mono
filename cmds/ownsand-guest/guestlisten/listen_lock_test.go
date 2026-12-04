@@ -415,7 +415,11 @@ func TestListenUnixLockFileIsSidecar(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.Close()
-	if entries, _ := os.ReadDir("."); len(entries) != 0 {
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("read directory: %v", err)
+	}
+	if len(entries) != 0 {
 		t.Fatalf("a TCP listener created files: %v", entries)
 	}
 	u, err := Listen("unix://g.sock")

@@ -478,10 +478,11 @@ func ConfigOptions(raws []json.RawMessage) ([]ConfigOption, error) {
 		switch option.Type {
 		case "boolean":
 			var current bool
-			if present(option.CurrentValue) {
-				if err := json.Unmarshal(option.CurrentValue, &current); err != nil {
-					return nil, fmt.Errorf("normalize: config option %s value: %w", option.ID, err)
-				}
+			if !present(option.CurrentValue) {
+				return nil, fmt.Errorf("normalize: boolean config option %s without currentValue", option.ID)
+			}
+			if err := json.Unmarshal(option.CurrentValue, &current); err != nil {
+				return nil, fmt.Errorf("normalize: config option %s value: %w", option.ID, err)
 			}
 			mapped.CurrentValueId = BooleanFalse
 			if current {
@@ -491,7 +492,12 @@ func ConfigOptions(raws []json.RawMessage) ([]ConfigOption, error) {
 			out = append(out, ConfigOption{Option: mapped, Boolean: true})
 			continue
 		default:
-			// "select" and options without a type: a value ID with values.
+			// "select" and options without a type: a value ID with values. A
+			// select option must carry its current value; an option without a
+			// type keeps the lenient behavior.
+			if option.Type == "select" && !present(option.CurrentValue) {
+				return nil, fmt.Errorf("normalize: select config option %s without currentValue", option.ID)
+			}
 			if present(option.CurrentValue) {
 				if err := json.Unmarshal(option.CurrentValue, &mapped.CurrentValueId); err != nil {
 					return nil, fmt.Errorf("normalize: config option %s value: %w", option.ID, err)
