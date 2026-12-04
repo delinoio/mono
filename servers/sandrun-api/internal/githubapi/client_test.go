@@ -1125,6 +1125,15 @@ func TestListDeliveriesPagination(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			// The canceled case owns its deadline: if the caller's cancellation never
+			// reaches the server request, this timer releases the handler and the
+			// bounded client context ends the call, so the subtest fails instead of
+			// hanging until the package timeout.
+			const cancelDeadline = 5 * time.Second
+			release := make(chan struct{})
+			timer := time.AfterFunc(cancelDeadline, func() { close(release) })
+			defer timer.Stop()
+			handlerSawCancel := make(chan struct{})
 			var calls atomic.Int32
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				page := calls.Add(1)
@@ -1173,7 +1182,12 @@ func TestListDeliveriesPagination(t *testing.T) {
 						return
 					case "canceled":
 						cancel()
-						<-r.Context().Done()
+						select {
+						case <-r.Context().Done():
+							close(handlerSawCancel)
+						case <-release:
+							t.Errorf("handler did not see the caller's cancellation within %v", cancelDeadline)
+						}
 						return
 					}
 				}
@@ -1188,7 +1202,14 @@ func TestListDeliveriesPagination(t *testing.T) {
 			cfg := f.Config()
 			cfg.APIOrigin = upstream.URL
 			c := githubapi.New(cfg, upstream.Client(), slog.New(slog.DiscardHandler), nil)
-			list, err := c.ListDeliveries(ctx, since)
+			callCtx := ctx
+			if tt.name == "canceled" {
+				// Outlast the handler deadline so the handler reports first.
+				var stop context.CancelFunc
+				callCtx, stop = context.WithTimeout(ctx, cancelDeadline+2*time.Second)
+				defer stop()
+			}
+			list, err := c.ListDeliveries(callCtx, since)
 
 			switch tt.name {
 			case "cycle":
@@ -1202,6 +1223,15 @@ func TestListDeliveriesPagination(t *testing.T) {
 			case "canceled":
 				if !errors.Is(err, context.Canceled) {
 					t.Errorf("cancellation error = %v", err)
+				}
+				// The client returns as soon as it sees the cancellation, which can be
+				// before the server goroutine observes its request context closing
+				// (observed on Windows runners), so wait for the handler instead of
+				// sampling its state.
+				select {
+				case <-handlerSawCancel:
+				case <-release:
+					// The handler already reported the missed cancellation.
 				}
 			default:
 				if err != nil {
