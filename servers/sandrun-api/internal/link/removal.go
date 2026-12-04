@@ -148,7 +148,14 @@ func (l *Links) WatchRemoval(ctx context.Context, claim RemovalClaim) (context.C
 		}
 	}()
 
+	watchCtx := ctx
 	guarded := api.WithTeardownCheck(ctx, func(ctx context.Context) error {
+		// Check the watcher context first. Detached cleanup contexts
+		// (context.WithoutCancel) keep the guard but lose the cancellation
+		// cause, so a recorded renewal failure is visible only here.
+		if err := context.Cause(watchCtx); err != nil {
+			return err
+		}
 		if err := context.Cause(ctx); err != nil {
 			return err
 		}
@@ -214,6 +221,12 @@ func (l *Links) CheckRemoval(ctx context.Context, tx pgx.Tx, claim RemovalClaim)
 		return err
 	}
 	if linkID == "" || linkID != claim.linkID {
+		// A claim that covered a link lost it when the link is gone or replaced.
+		// A claim made without a link only sees a link that appeared later,
+		// which is not a claim loss.
+		if claim.HasLink() {
+			l.svc.Logger.WarnContext(ctx, "ownsand_link_removal_claim_lost", slog.String("organization_id", claim.orgID))
+		}
 		return api.ErrPrecondition("the OwnSand link changed meanwhile; try again")
 	}
 	var owned bool

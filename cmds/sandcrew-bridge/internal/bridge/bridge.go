@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -539,17 +540,34 @@ func (b *Bridge) agentExited() ExitCode {
 	default:
 	}
 	exit := b.agent.Exit()
-	event := &sandcrewv1.AgentExited{}
-	if exit.Signal != "" {
-		event.Result = &sandcrewv1.AgentExited_Signal{Signal: exit.Signal}
-	} else {
-		event.Result = &sandcrewv1.AgentExited_ExitCode{ExitCode: int32(exit.Code)}
-	}
+	event := agentExitedEvent(exit)
 	b.logger.Info("agent exited", "exit_code", exit.Code, "signal", exit.Signal)
 	if !b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_AgentExited{AgentExited: event}}) {
 		return ExitEventLogFailed
 	}
 	return ExitAgentExited
+}
+
+// agentExitedEvent builds the agent_exited event for an agent exit. A signal
+// sets only the signal. Otherwise the event carries the exit code twice: the
+// signed legacy exit_code, which wraps a code above math.MaxInt32 (the
+// Windows exit code 0xC0000005 reads as -1073741819), and the unsigned
+// exit_code_unsigned, which holds the full code. exit_code_unsigned stays
+// unset for a negative code (the agent has no code then) and for a value that
+// does not fit 32 bits.
+func agentExitedEvent(exit agent.Exit) *sandcrewv1.AgentExited {
+	event := &sandcrewv1.AgentExited{}
+	if exit.Signal != "" {
+		event.Result = &sandcrewv1.AgentExited_Signal{Signal: exit.Signal}
+		return event
+	}
+	// The wrap of a code above math.MaxInt32 is the documented legacy value.
+	event.Result = &sandcrewv1.AgentExited_ExitCode{ExitCode: int32(exit.Code)}
+	if exit.Code >= 0 && uint64(exit.Code) <= math.MaxUint32 {
+		unsigned := uint32(exit.Code)
+		event.ExitCodeUnsigned = &unsigned
+	}
+	return event
 }
 
 func (b *Bridge) stopAgent() {

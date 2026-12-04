@@ -532,3 +532,169 @@ func TestListenUnixProbeFailureKeepsSocketFile(t *testing.T) {
 		t.Fatalf("socket file removed: %v", statErr)
 	}
 }
+
+// bindLiteralAt binds a socket file at path through the standard library,
+// keeps the file after Close (as Close does for a path with a leading "@"),
+// and returns the listener that unlinkingListener builds for goos. Linux
+// binds "@name" as an abstract address, so the tests that run on Linux bind a
+// regular relative path and let unlinkingListener treat it like the literal
+// "@" path of another platform.
+func bindLiteralAt(t *testing.T, path, goos string) net.Listener {
+	t.Helper()
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.(*net.UnixListener).SetUnlinkOnClose(false)
+	return unlinkingListenerAt(l, path, goos)
+}
+
+// unlinkingListenerAt calls unlinkingListener with the "@"-prefixed address
+// that the file at path stands for in a test: unlinkingListener only reads the
+// address for its prefix check and for the path of the file.
+func unlinkingListenerAt(l net.Listener, path, goos string) net.Listener {
+	wrapped := unlinkingListener(l, "@"+path, goos)
+	if lal, ok := wrapped.(*literalAtListener); ok {
+		// The test file lives at path, not at "@"+path.
+		lal.path = path
+		info, err := os.Lstat(path)
+		if err != nil {
+			panic(err)
+		}
+		lal.bound = info
+	}
+	return wrapped
+}
+
+func TestUnlinkingListenerRemovesSocketFileOnClose(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const path = "g.sock"
+	l := bindLiteralAt(t, path, "darwin")
+	if _, ok := l.(*literalAtListener); !ok {
+		t.Fatalf("listener type = %T, want *literalAtListener", l)
+	}
+	if info, err := os.Lstat(path); err != nil || info.Mode().Type() != os.ModeSocket {
+		t.Fatalf("socket file missing while open: %v", err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Lstat after Close = %v, want not exist", err)
+	}
+	// A second Close reports the closed listener like the standard library
+	// does and removes nothing else.
+	if err := os.WriteFile(path, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Close(); err == nil || !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("second Close = %v, want net.ErrClosed", err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "keep" {
+		t.Fatalf("entry after second Close = %q %v, want kept", got, err)
+	}
+}
+
+func TestUnlinkingListenerKeepsReplacedEntry(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const path = "g.sock"
+	l := bindLiteralAt(t, path, "darwin")
+	// Another process replaces the socket file with a regular file.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "other" {
+		t.Fatalf("replaced entry = %q %v, want kept", got, err)
+	}
+}
+
+func TestUnlinkingListenerHonorsSetUnlinkOnClose(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const path = "g.sock"
+	l := bindLiteralAt(t, path, "darwin")
+	l.(interface{ SetUnlinkOnClose(bool) }).SetUnlinkOnClose(false)
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(path); err != nil || info.Mode().Type() != os.ModeSocket {
+		t.Fatalf("socket file after Close without unlink = %v", err)
+	}
+}
+
+func TestUnlinkingListenerLeavesOtherListenersAlone(t *testing.T) {
+	t.Chdir(t.TempDir())
+	l, err := net.Listen("unix", "g.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	tcp, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tcp.Close()
+	for _, tc := range []struct {
+		name    string
+		l       net.Listener
+		address string
+		goos    string
+	}{
+		{"linux abstract", l, "@name", "linux"},
+		{"windows abstract", l, "@name", "windows"},
+		{"absolute path", l, "/tmp/g.sock", "darwin"},
+		{"relative path", l, "g.sock", "darwin"},
+		{"not a unix listener", tcp, "@name", "darwin"},
+	} {
+		if got := unlinkingListener(tc.l, tc.address, tc.goos); got != tc.l {
+			t.Errorf("%s: unlinkingListener wrapped the listener (%T)", tc.name, got)
+		}
+	}
+}
+
+// TestListenUnixAtPathRemovedOnClose binds the relative path "@name" on macOS,
+// where it is a literal file name, and checks that Close removes the file.
+// Linux and Windows bind the same address as an abstract address with no file.
+func TestListenUnixAtPathRemovedOnClose(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("only macOS binds a literal file for a leading @; Linux and Windows bind an abstract address")
+	}
+	// A short relative path: a unix socket path under a deep TMPDIR can
+	// exceed the sockaddr_un limit (104 bytes on macOS).
+	t.Chdir(t.TempDir())
+	const path = "@g.sock"
+	l, err := Listen("unix://" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); err != nil {
+		l.Close()
+		t.Fatalf("socket file missing while open: %v", err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Lstat(%q) after Close = %v, want not exist", path, err)
+	}
+	// The sidecar lock file stays by design.
+	if _, err := os.Lstat(path + unixLockSuffix); err != nil {
+		t.Fatalf("sidecar after Close = %v, want kept", err)
+	}
+	// A second start finds nothing stale and binds again.
+	l2, err := Listen("unix://" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l2.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Lstat(%q) after second Close = %v, want not exist", path, err)
+	}
+}

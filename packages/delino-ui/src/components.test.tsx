@@ -2530,6 +2530,27 @@ describe("Tabs", () => {
     );
   });
 
+  // happy-dom computes no layout, so this checks the stylesheet source. A
+  // real-browser check covers the geometry and find-in-page reveal.
+  test("gives inactive findable panels no padding or flex share", () => {
+    const findable = block('.dui-tabs-panel[hidden="until-found"]');
+    expect(findable).toContain("flex: none");
+    expect(findable).toContain("padding: 0");
+    // The rule must not remove the box: find-in-page needs it.
+    expect(findable).not.toMatch(/display:\s*none/);
+    // It must come after the orientation rules to win at equal specificity.
+    expect(
+      css.indexOf('.dui-tabs-panel[hidden="until-found"] {'),
+    ).toBeGreaterThan(
+      css.indexOf('.dui-tabs-panel[data-orientation="vertical"] {'),
+    );
+    // Ordinary panels keep their rules.
+    expect(block(".dui-tabs-panel")).toContain("padding-top: 16px");
+    expect(block('.dui-tabs-panel[data-orientation="vertical"]')).toContain(
+      "flex: 1",
+    );
+  });
+
   test("mirrors vertical tabs with logical properties only", () => {
     const tabsRules = css.slice(
       css.indexOf("/* Tabs */"),
@@ -2604,14 +2625,73 @@ function darkRule(selector: string): string[] {
   );
 }
 
+// Reads one opaque `#rrggbb` custom property from the given rule bodies, the
+// last body winning. It returns undefined only when no body declares the
+// property. A declaration whose whole value is not an opaque 6-digit hex (for
+// example an 8-digit or zero-alpha value) throws, so that a scoped override the
+// helper cannot read never falls through to the root token via `??`.
 function property(declarations: string[], name: string): string | undefined {
-  const pattern = new RegExp(`(?:^|[ ;])${name}: (#[0-9a-fA-F]{6})`);
+  const pattern = new RegExp(`(?:^|[ ;{])${name}: ([^;}]*)`);
   for (const text of [...declarations].reverse()) {
-    const value = pattern.exec(text)?.[1];
-    if (value) return value;
+    const value = pattern.exec(text)?.[1]?.trim();
+    if (value === undefined) continue;
+    if (!/^#[0-9a-fA-F]{6}$/.test(value)) {
+      throw new Error(
+        `${name} must be an opaque 6-digit hex value, received "${value}"`,
+      );
+    }
+    return value;
   }
   return undefined;
 }
+
+describe("stylesheet hex token helper", () => {
+  test("reads an opaque placeholder token and meets 4.5:1", () => {
+    const dark = [
+      ":root { --dui-color-text-muted: #b0b8c1; --dui-color-surface: #1e1e24; }",
+    ];
+    const muted = property(dark, "--dui-color-text-muted");
+    expect(muted).toBe("#b0b8c1");
+    expect(
+      contrast(muted!, property(dark, "--dui-color-surface")!),
+    ).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test("rejects a zero-alpha placeholder token instead of dropping its alpha", () => {
+    const dark = [":root { --dui-color-text-muted: #b0b8c100; }"];
+    expect(() => property(dark, "--dui-color-text-muted")).toThrow(
+      /opaque 6-digit hex/,
+    );
+  });
+
+  test("rejects a transparent scoped override instead of using the root token", () => {
+    const root = ["--dui-color-focus-ring: #4593fc;"];
+    const toast = ["--dui-color-focus-ring: #3182f600;"];
+    expect(
+      () =>
+        property(toast, "--dui-color-focus-ring") ??
+        property(root, "--dui-color-focus-ring"),
+    ).toThrow(/opaque 6-digit hex/);
+  });
+
+  test("uses an opaque scoped override over the root token", () => {
+    const root = ["--dui-color-focus-ring: #4593fc;"];
+    const toast = ["--dui-color-focus-ring: #3182f6;"];
+    expect(
+      property(toast, "--dui-color-focus-ring") ??
+        property(root, "--dui-color-focus-ring"),
+    ).toBe("#3182f6");
+  });
+
+  test("falls back to the root token when the scoped rule has no override", () => {
+    const root = ["--dui-color-focus-ring: #4593fc;"];
+    const toast = ["color: red;"];
+    expect(
+      property(toast, "--dui-color-focus-ring") ??
+        property(root, "--dui-color-focus-ring"),
+    ).toBe("#4593fc");
+  });
+});
 
 function luminance(hex: string): number {
   const channels = [1, 3, 5].map((index) => {
@@ -2667,6 +2747,27 @@ test("keeps the pressed Toggle stroke at 3:1 on both surfaces in both schemes", 
   }
 });
 
+test("keeps a 3:1 track boundary on the Progress, Meter and Slider tracks in both schemes", () => {
+  for (const selector of [".dui-progress-track", ".dui-slider-track"]) {
+    const track = block(selector);
+    expect(track).toContain("box-sizing: border-box;");
+    expect(track).toContain("border: 1px solid var(--dui-color-border);");
+    expect(track).toContain("background: var(--dui-color-neutral-hover);");
+  }
+
+  for (const scheme of [
+    [block(":root")],
+    [block(":root"), ...darkRule(":root")],
+  ]) {
+    const border = property(scheme, "--dui-color-border");
+    const surface = property(scheme, "--dui-color-surface");
+    const fill = property(scheme, "--dui-color-accent-graphic");
+    const track = property(scheme, "--dui-color-neutral-hover");
+    expect(contrast(border!, surface!)).toBeGreaterThanOrEqual(3);
+    expect(contrast(fill!, track!)).toBeGreaterThanOrEqual(3);
+  }
+});
+
 describe("ToastRegion", () => {
   test("shows a toast with its title, description and action", async () => {
     const toaster = createToaster();
@@ -2701,6 +2802,69 @@ describe("ToastRegion", () => {
     expect(button).toContain("max-inline-size: 100%");
     expect(button).toContain("white-space: normal");
     expect(button).toContain("overflow-wrap: anywhere");
+  });
+
+  // happy-dom computes no layout, so this checks the stylesheet source. The
+  // region and each toast stay within the viewport minus the 16px edge offsets,
+  // the safe areas and the keyboard inset. A toast scrolls inside itself, and an
+  // expanded stack scrolls in the region, so tall text and controls stay
+  // reachable in a short viewport.
+  describe("short viewports", () => {
+    const bound = "var(--dui-toast-max-block)";
+
+    test("bounds the block size by the edge offsets, safe areas and keyboard", () => {
+      const region = block(".dui-toast-region");
+      const declarations = region.match(/--dui-toast-max-block:[^;]+;/g) ?? [];
+      // A `100vh` fallback first, then the `100dvh` value.
+      expect(declarations).toHaveLength(2);
+      expect(declarations[0]).toContain("100vh");
+      expect(declarations[1]).toContain("100dvh");
+      for (const declaration of declarations) {
+        expect(declaration).toContain("32px");
+        expect(declaration).toContain("env(safe-area-inset-top, 0px)");
+        expect(declaration).toContain("env(safe-area-inset-bottom, 0px)");
+        expect(declaration).toContain("var(--keyboard-inset, 0px)");
+      }
+      expect(region).toContain(`max-height: ${bound}`);
+    });
+
+    test("scrolls a toast taller than the bound inside itself", () => {
+      const toastRule = block(".dui-toast");
+      expect(toastRule).toContain(`max-height: ${bound}`);
+      expect(toastRule).toContain("overflow-y: auto");
+      expect(toastRule).toContain("overflow-x: hidden");
+      expect(block(".dui-toast:not([data-front], [data-expanded])")).toContain(
+        "overflow: hidden",
+      );
+    });
+
+    test("scrolls an expanded stack in the region and keeps its shadow room", () => {
+      const region = block(".dui-toast-region[data-expanded]");
+      expect(region).toContain("overflow-y: auto");
+      expect(region).toContain("height: var(--dui-toast-stack-block)");
+      expect(region).toContain("box-sizing: content-box");
+      expect(region).toContain("padding: var(--dui-toast-bleed)");
+      expect(region).toContain("scroll-padding: var(--dui-toast-bleed)");
+      // The list keeps the full stack height inside the flex column region.
+      const list = block(
+        '.dui-toast-region[data-expanded] [data-slot="toast-list"]',
+      );
+      expect(list).toContain("flex: none");
+      expect(list).toContain("height: var(--dui-toast-stack-block)");
+      // The margins cancel the padding for each placement and alignment.
+      expect(region).toContain(
+        "margin-bottom: calc(-1 * var(--dui-toast-bleed))",
+      );
+      expect(
+        block('.dui-toast-region[data-expanded][data-side="top"]'),
+      ).toContain("margin-top: calc(-1 * var(--dui-toast-bleed))");
+      expect(
+        block('.dui-toast-region[data-expanded][data-align="start"]'),
+      ).toContain("margin-inline-start: calc(-1 * var(--dui-toast-bleed))");
+      expect(
+        block('.dui-toast-region[data-expanded][data-align="end"]'),
+      ).toContain("margin-inline-end: calc(-1 * var(--dui-toast-bleed))");
+    });
   });
 
   // happy-dom computes no layout, so this checks the stylesheet source: the

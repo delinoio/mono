@@ -183,7 +183,9 @@ export default defineConfig({
   // This type-valid option still stops Rspress from indexing pages for search,
   // but it does not hide the search UI; see `themeConfig.search` below.
   search: false,
-  sitemap: { siteUrl: "https://delino.io" },
+  // One absolute origin: Rspress derives hreflang alternates, Markdown
+  // discovery links and the sitemap locations from it.
+  siteOrigin: "https://delino.io",
   themeConfig: {
     // Documents the intent; the visible search UI is removed by the `Search`
     // override in `theme/index.tsx` until the default theme honours this flag.

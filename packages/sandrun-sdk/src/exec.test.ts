@@ -31,6 +31,10 @@ import {
   fakeServer,
   RecordingClock,
 } from "./testing/fake-server.ts";
+import {
+  collectUnhandledRejections,
+  queuedCleanupStream,
+} from "./testing/queued-cleanup.ts";
 import { isUuidV7 } from "./uuidv7.ts";
 
 const ORG = "0193a000-0000-7000-8000-000000000001";
@@ -1851,29 +1855,52 @@ describe("exec helper", () => {
     });
   });
 
-  test("starts no attach when the signal aborts after Reattached", async () => {
-    const abort = new AbortController();
-    let attaches = 0;
+  // Counts attachDevSessionExec calls when the method is entered. An async
+  // generator method would only run its body on the first next(), so a call
+  // whose iterator is never read would go uncounted.
+  function attachCountingCaller(signal?: AbortSignal) {
+    const calls = { attaches: 0 };
     const caller: ExecCaller = {
       async *execDevSession() {},
-      async *attachDevSessionExec() {
-        attaches++;
-        yield create(AttachDevSessionExecResponseSchema, {
-          event: { event: exited(0) },
-        });
+      attachDevSessionExec() {
+        calls.attaches++;
+        return (async function* () {
+          yield create(AttachDevSessionExecResponseSchema, {
+            event: { event: exited(0) },
+          });
+        })();
       },
     };
     const events = execDevSession(
       caller,
-      { ...execInput, signal: abort.signal },
+      { ...execInput, signal },
       { clock: new RecordingClock() },
     );
+    return { calls, events };
+  }
+
+  test("starts no attach when the signal aborts after Reattached", async () => {
+    const abort = new AbortController();
+    const { calls, events } = attachCountingCaller(abort.signal);
     expect((await events.next()).value).toMatchObject({
       kind: ExecEventKind.Reattached,
     });
     abort.abort();
     expect(await events.next()).toEqual({ done: true, value: undefined });
-    expect(attaches).toBe(0);
+    expect(calls.attaches).toBe(0);
+  });
+
+  test("starts an attach when the signal does not abort after Reattached", async () => {
+    const abort = new AbortController();
+    const { calls, events } = attachCountingCaller(abort.signal);
+    expect((await events.next()).value).toMatchObject({
+      kind: ExecEventKind.Reattached,
+    });
+    expect((await events.next()).value).toMatchObject({
+      kind: ExecEventKind.Exited,
+      exitCode: 0n,
+    });
+    expect(calls.attaches).toBe(1);
   });
 
   test.each(["clean", "retryable"])(
@@ -1962,4 +1989,129 @@ describe("exec helper", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(requests).toBe(1);
   });
+});
+
+describe("exec abort with cleanup queued behind a pending read", () => {
+  const lateEvent = create(AttachDevSessionExecResponseSchema, {
+    event: { event: exited(0) },
+  });
+
+  /** Builds a caller whose `source` stream is the queued-cleanup stream. */
+  function queuedCaller(
+    source: "initial" | "attach",
+    cleanupError: unknown,
+  ): {
+    caller: ExecCaller;
+    upstream: ReturnType<typeof queuedCleanupStream<ExecDevSessionResponse>>;
+    attaches: () => number;
+  } {
+    const upstream = queuedCleanupStream<ExecDevSessionResponse>(
+      [response(started)],
+      cleanupError,
+    );
+    let attaches = 0;
+    const caller: ExecCaller = {
+      execDevSession: () =>
+        source === "initial" ? upstream.stream : (async function* () {})(),
+      attachDevSessionExec: () => {
+        attaches++;
+        return upstream.stream as AsyncIterable<AttachDevSessionExecResponse>;
+      },
+    };
+    return { caller, upstream, attaches: () => attaches };
+  }
+
+  const cases = [
+    { source: "initial", late: "read value" },
+    { source: "initial", late: "read failure" },
+    { source: "initial", late: "cleanup failure" },
+    { source: "attach", late: "read value" },
+    { source: "attach", late: "read failure" },
+    { source: "attach", late: "cleanup failure" },
+  ] as const;
+
+  async function release(
+    upstream: ReturnType<typeof queuedCaller>["upstream"],
+    late: (typeof cases)[number]["late"],
+  ) {
+    if (late === "read failure") {
+      upstream.failRead(new ConnectError("late failure", Code.Internal));
+    } else {
+      upstream.releaseRead(lateEvent as unknown as ExecDevSessionResponse);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+
+  test.each(cases)(
+    "ends the $source iterator without waiting for the queued cleanup (late $late)",
+    { timeout: 5_000 },
+    async ({ source, late }) => {
+      const cleanupError = new ConnectError("close failed", Code.Unavailable);
+      const { caller, upstream, attaches } = queuedCaller(
+        source,
+        late === "cleanup failure" ? cleanupError : undefined,
+      );
+      const clock = new RecordingClock();
+      const abort = new AbortController();
+      const events = execDevSession(
+        caller,
+        { ...execInput, signal: abort.signal },
+        { clock },
+      );
+      // The attach source first waits out the clean end of the empty initial stream.
+      let sleeps: number[] = [];
+      const unhandled = await collectUnhandledRejections(async () => {
+        if (source === "attach") {
+          expect((await events.next()).value?.kind).toBe(
+            ExecEventKind.Reattached,
+          );
+        }
+        expect((await events.next()).value?.kind).toBe(ExecEventKind.Started);
+        sleeps = [...clock.sleeps];
+        const pending = events.next();
+        await upstream.reading;
+        abort.abort(new Error("stop the exec"));
+        // The upstream read and cleanup are both still unsettled here.
+        expect(await pending).toEqual({ done: true, value: undefined });
+        expect(upstream.counts.closes).toBe(1);
+        await release(upstream, late);
+        expect(await events.next()).toEqual({ done: true, value: undefined });
+      });
+      expect(unhandled).toEqual([]);
+      expect(upstream.counts).toEqual({ reads: 2, closes: 1 });
+      expect(attaches()).toBe(source === "attach" ? 1 : 0);
+      expect(clock.sleeps).toEqual(sleeps);
+    },
+  );
+
+  test.each(cases)(
+    "rejects the collector with the exact abort reason before the queued cleanup settles ($source stream, late $late)",
+    { timeout: 5_000 },
+    async ({ source, late }) => {
+      const cleanupError = new ConnectError("close failed", Code.Unavailable);
+      const { caller, upstream, attaches } = queuedCaller(
+        source,
+        late === "cleanup failure" ? cleanupError : undefined,
+      );
+      const clock = new RecordingClock();
+      const abort = new AbortController();
+      const reason = new Error("stop the exec");
+      const unhandled = await collectUnhandledRejections(async () => {
+        const result = runDevSessionExec(
+          caller,
+          { ...execInput, signal: abort.signal },
+          { clock },
+        );
+        await upstream.reading;
+        abort.abort(reason);
+        await expect(result).rejects.toBe(reason);
+        expect(upstream.counts.closes).toBe(1);
+        await release(upstream, late);
+      });
+      expect(unhandled).toEqual([]);
+      expect(upstream.counts).toEqual({ reads: 2, closes: 1 });
+      expect(attaches()).toBe(source === "attach" ? 1 : 0);
+      expect(clock.sleeps).toEqual(source === "attach" ? [1000] : []);
+    },
+  );
 });

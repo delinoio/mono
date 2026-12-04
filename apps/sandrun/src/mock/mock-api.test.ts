@@ -697,6 +697,29 @@ test("ends the departing member's queued dev session and publishes one update", 
   }
 });
 
+test("cancels a queued request only when the expected start attempts match", async () => {
+  const work = createClient(WorkService, createMockTransport());
+  const organizationId = MOCK_IDS.acme;
+  const requestId = MOCK_IDS.queuedJob;
+  const { request } = await work.getRequest({ organizationId, requestId });
+  const attempts = request!.startAttempts;
+  await expect(
+    work.cancelRequest({
+      organizationId,
+      requestId,
+      expectedStartAttempts: attempts + 1,
+    }),
+  ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+  const after = await work.getRequest({ organizationId, requestId });
+  expect(after.request!.state).toBe(RequestState.QUEUED);
+  const canceled = await work.cancelRequest({
+    organizationId,
+    requestId,
+    expectedStartAttempts: attempts,
+  });
+  expect(canceled.request!.state).toBe(RequestState.CANCELED);
+});
+
 test("delivers queue updates to a watcher opened with a mixed-case organization ID", async () => {
   const transport = createMockTransport();
   const work = createClient(WorkService, transport);
@@ -2124,6 +2147,20 @@ const templateSource = {
 test.each([
   { guestOs: GuestOs.LINUX, valid: "/work", next: "/next", invalid: "work" },
   { guestOs: GuestOs.MACOS, valid: "/work", next: "/next", invalid: "work" },
+  // A macOS parent component over the 255 UTF-16 code unit file name limit
+  // fails `mkdir -p` after dispatch. The limit counts code units, not bytes.
+  {
+    guestOs: GuestOs.MACOS,
+    valid: `/${"a".repeat(255)}/work`,
+    next: "/next",
+    invalid: `/${"a".repeat(256)}/work`,
+  },
+  {
+    guestOs: GuestOs.MACOS,
+    valid: `/${"é".repeat(255)}/work`,
+    next: "/next",
+    invalid: `/${"\u{1F600}".repeat(128)}/work`,
+  },
   // The final segment leaves no room for the sync file names.
   {
     guestOs: GuestOs.LINUX,

@@ -181,6 +181,8 @@ fi
 
 func TestDownloadPreservesWindowsUNCProbePath(t *testing.T) {
 	for _, path := range []string{
+		`\??\C:\out\results.txt`,
+		`\??\D:/out/results.txt`,
 		`\\buildhost\share\results.txt`,
 		"//buildhost/share/results.txt",
 		`/\buildhost/share/results.txt`,

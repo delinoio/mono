@@ -665,8 +665,15 @@ type CancelRequestRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	OrganizationId string                 `protobuf:"bytes,1,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
 	RequestId      string                 `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Start-attempt count of the request that the caller confirmed (the
+	// Request.start_attempts it displayed). When set, the cancellation is
+	// rejected with FAILED_PRECONDITION unless the request still has exactly
+	// this count, so a stale confirmation cannot cancel a request that was
+	// requeued meanwhile. 0 is a value. When omitted, the request is canceled
+	// by ID alone.
+	ExpectedStartAttempts *int32 `protobuf:"varint,3,opt,name=expected_start_attempts,json=expectedStartAttempts,proto3,oneof" json:"expected_start_attempts,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *CancelRequestRequest) Reset() {
@@ -711,6 +718,13 @@ func (x *CancelRequestRequest) GetRequestId() string {
 		return x.RequestId
 	}
 	return ""
+}
+
+func (x *CancelRequestRequest) GetExpectedStartAttempts() int32 {
+	if x != nil && x.ExpectedStartAttempts != nil {
+		return *x.ExpectedStartAttempts
+	}
+	return 0
 }
 
 type CancelRequestResponse struct {
@@ -1778,11 +1792,13 @@ const file_delino_sandrun_v1_work_proto_rawDesc = "" +
 	"\n" +
 	"request_id\x18\x02 \x01(\tR\trequestId\"J\n" +
 	"\x12GetRequestResponse\x124\n" +
-	"\arequest\x18\x01 \x01(\v2\x1a.delino.sandrun.v1.RequestR\arequest\"^\n" +
+	"\arequest\x18\x01 \x01(\v2\x1a.delino.sandrun.v1.RequestR\arequest\"\xb7\x01\n" +
 	"\x14CancelRequestRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x02 \x01(\tR\trequestId\"M\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\x12;\n" +
+	"\x17expected_start_attempts\x18\x03 \x01(\x05H\x00R\x15expectedStartAttempts\x88\x01\x01B\x1a\n" +
+	"\x18_expected_start_attempts\"M\n" +
 	"\x15CancelRequestResponse\x124\n" +
 	"\arequest\x18\x01 \x01(\v2\x1a.delino.sandrun.v1.RequestR\arequest\"\x82\x02\n" +
 	"\x12ListRunnersRequest\x12'\n" +
@@ -1973,6 +1989,7 @@ func file_delino_sandrun_v1_work_proto_init() {
 		return
 	}
 	file_delino_sandrun_v1_common_proto_init()
+	file_delino_sandrun_v1_work_proto_msgTypes[7].OneofWrappers = []any{}
 	file_delino_sandrun_v1_work_proto_msgTypes[24].OneofWrappers = []any{
 		(*WatchQueueResponse_Keepalive)(nil),
 		(*WatchQueueResponse_Request)(nil),

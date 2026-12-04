@@ -1,5 +1,35 @@
+diff --git a/dist/runtime/utils.js b/dist/runtime/utils.js
+index b8a12b56a6532627ba60f5afdb2246ed0e894c26..dc1e8a0115895701101f5732ff2215bf7eaaac63 100644
+--- a/dist/runtime/utils.js
++++ b/dist/runtime/utils.js
+@@ -12,12 +12,23 @@ function utils_removeBase(url) {
+ function isEqualPath(a, b) {
+     return utils_removeBase(normalizeHref(removeHash(a), true)) === utils_removeBase(normalizeHref(removeHash(b), true));
+ }
++// Rspress 2.1.3 decodes the whole link, query and hash included, before it
++// splits them off. An encoded `?`, `#` or `%` in a query value then changes
++// the URL, and a literal `%` throws a URIError. Normalize only the pathname of
++// an absolute internal link and keep the raw query and hash as they are.
++// Remove this patch when upstream keeps the query and hash out of the decode.
++function normalizeHrefKeepingSuffix(link, cleanUrls) {
++    if (!link || !link.startsWith('/')) return normalizeHref(link, cleanUrls);
++    const suffixStart = link.search(/[?#]/);
++    if (-1 === suffixStart) return normalizeHref(link, cleanUrls);
++    return normalizeHref(link.slice(0, suffixStart), cleanUrls) + link.slice(suffixStart);
++}
+ function normalizeHrefInRuntime(link) {
+     const cleanUrls = Boolean(siteData?.route?.cleanUrls);
+-    return normalizeHref(link, cleanUrls);
++    return normalizeHrefKeepingSuffix(link, cleanUrls);
+ }
+ function cleanUrlByConfig(link) {
+-    if (siteData?.route?.cleanUrls) return normalizeHref(link, true);
++    if (siteData?.route?.cleanUrls) return normalizeHrefKeepingSuffix(link, true);
+     return link;
+ }
+ function normalizeImagePath(imagePath) {
 diff --git a/dist/theme/components/Llms/LlmsHint.js b/dist/theme/components/Llms/LlmsHint.js
-index 8f7efac5a..915a3895b 100644
+index 8f7efac5a4e7f50330a567d03d58ec84c1e30fd6..915a3895bef4b809cfc0b4c63e69715936212509 100644
 --- a/dist/theme/components/Llms/LlmsHint.js
 +++ b/dist/theme/components/Llms/LlmsHint.js
 @@ -52,6 +52,7 @@ function LlmsHint() {
@@ -11,7 +41,7 @@ index 8f7efac5a..915a3895b 100644
                  children: hintText
              })
 diff --git a/dist/theme/components/Nav/NavMenu.css b/dist/theme/components/Nav/NavMenu.css
-index 8bd7f69ef..9a012058b 100644
+index 8bd7f69ef55f680ca94d3bdaa8ecdd3db60ddb72..9a012058bb41a50e81d1a66ee774c37ab98a4c60 100644
 --- a/dist/theme/components/Nav/NavMenu.css
 +++ b/dist/theme/components/Nav/NavMenu.css
 @@ -60,6 +60,22 @@
@@ -38,7 +68,7 @@ index 8bd7f69ef..9a012058b 100644
    object-fit: contain;
    flex: 0 0 16px;
 diff --git a/dist/theme/components/Nav/NavMenu.js b/dist/theme/components/Nav/NavMenu.js
-index 09f84667b..ba34dc093 100644
+index 09f84667b882f735c0bb73a4e66a0ac94f3fc8ec..ba34dc093d3db75652869d3f0ef789cffc196ca8 100644
 --- a/dist/theme/components/Nav/NavMenu.js
 +++ b/dist/theme/components/Nav/NavMenu.js
 @@ -1,8 +1,8 @@
@@ -146,8 +176,48 @@ index 09f84667b..ba34dc093 100644
  }
  function NavVersions() {
      const { activeValue, items } = useVersionsMenu();
+diff --git a/dist/theme/components/Nav/hooks.js b/dist/theme/components/Nav/hooks.js
+index 056af6c932f569759c2fcf98fdada125dc71b80d..32c03e067df86e85a37f67fb9b5a0399435d6694 100644
+--- a/dist/theme/components/Nav/hooks.js
++++ b/dist/theme/components/Nav/hooks.js
+@@ -1,8 +1,17 @@
+ import { addLeadingSlash, normalizeHrefInRuntime, removeBase, useLocation, usePage, useSite, useVersion } from "@rspress/core/runtime";
++// Rspress 2.1.3 passes `pathname + search` through `normalizeHrefInRuntime`,
++// which decodes the whole string before it splits off the query. An encoded
++// `?`, `#` or `%` in a query value then changes the URL, and a literal `%`
++// throws a URIError. Rewrite only the pathname and append the raw query
++// afterwards. Remove this patch when upstream keeps the query out of the decode.
+ function replaceLang(rawUrl, lang, version, cleanUrls, isPageNotFound) {
+     let url = removeBase(rawUrl);
+     if (!url || isPageNotFound) url = '/';
+-    url = normalizeHrefInRuntime(url);
++    try {
++        url = normalizeHrefInRuntime(url);
++    } catch (error) {
++        // A pathname with a malformed percent sequence cannot be decoded; keep it as typed.
++    }
+     let versionPart = '';
+     let langPart = '';
+     const parts = url.split('/').filter(Boolean);
+@@ -35,14 +44,14 @@ function useLangsMenu() {
+             const isCurrentLang = item.lang === currentLang;
+             return {
+                 text: item?.label,
+-                link: isCurrentLang ? '' : replaceLang(pathname + search, {
++                link: isCurrentLang ? '' : replaceLang(pathname, {
+                     current: currentLang,
+                     target: item.lang,
+                     default: defaultLang
+                 }, {
+                     current: currentVersion,
+                     default: defaultVersion
+-                }, cleanUrls, '404' === pageType),
++                }, cleanUrls, '404' === pageType) + ('404' === pageType ? '' : search),
+                 lang: item.lang,
+                 rel: 'alternate'
+             };
 diff --git a/dist/theme/components/NavHamburger/useNavScreen.js b/dist/theme/components/NavHamburger/useNavScreen.js
-index 142fecc62..5ab6ebdd5 100644
+index 142fecc624e5accc8d280b9bfe7c5cfb7390598c..6465e50036a9de6c1a39138442b4689e7c37829e 100644
 --- a/dist/theme/components/NavHamburger/useNavScreen.js
 +++ b/dist/theme/components/NavHamburger/useNavScreen.js
 @@ -5,11 +5,9 @@ function useNavScreen() {
@@ -184,7 +254,7 @@ index 142fecc62..5ab6ebdd5 100644
          isScreenOpen,
          openScreen,
 diff --git a/dist/theme/components/NavScreen/NavScreenLangs.css b/dist/theme/components/NavScreen/NavScreenLangs.css
-index c10777940..707f3147b 100644
+index c10777940c4edbaefe629507ebff5a0f210caca4..707f3147b672f293d047b9d28feb64a208557c6a 100644
 --- a/dist/theme/components/NavScreen/NavScreenLangs.css
 +++ b/dist/theme/components/NavScreen/NavScreenLangs.css
 @@ -1,5 +1,13 @@
@@ -215,7 +285,7 @@ index c10777940..707f3147b 100644
    align-items: center;
    display: flex;
 diff --git a/dist/theme/components/NavScreen/NavScreenLangs.js b/dist/theme/components/NavScreen/NavScreenLangs.js
-index 31887574a..bb01e1253 100644
+index 31887574a42b4af868b42588e2448ad5bbc5dcea..bb01e12537858f80fcfaa289feccafcfdb93e756 100644
 --- a/dist/theme/components/NavScreen/NavScreenLangs.js
 +++ b/dist/theme/components/NavScreen/NavScreenLangs.js
 @@ -1,30 +1,49 @@
@@ -289,8 +359,55 @@ index 31887574a..bb01e1253 100644
                      transition: 'grid-template-rows 0.2s ease-out'
                  },
                  children: /*#__PURE__*/ jsx("div", {
+diff --git a/dist/theme/components/NavScreen/index.js b/dist/theme/components/NavScreen/index.js
+index ba293eaa2ae670a87e7cf8c1a0578995523dbcd7..11ce2aab2520f2113410a413b16e9965ff22af8e 100644
+--- a/dist/theme/components/NavScreen/index.js
++++ b/dist/theme/components/NavScreen/index.js
+@@ -1,7 +1,7 @@
+ import { jsx, jsxs } from "react/jsx-runtime";
+ import { useNav } from "@rspress/core/runtime";
+ import { SocialLinks } from "@rspress/core/theme";
+-import { clearAllBodyScrollLocks, disableBodyScroll } from "body-scroll-lock";
++import { disableBodyScroll, enableBodyScroll } from "body-scroll-lock";
+ import clsx from "clsx";
+ import { useEffect, useRef } from "react";
+ import "./index.css";
+@@ -20,8 +20,9 @@ function NavScreen(props) {
+     const screen = useRef(null);
+     const menuItems = useNav();
+     useEffect(()=>{
+-        if (screen.current && isScreenOpen) {
+-            disableBodyScroll(screen.current, {
++        const target = screen.current;
++        if (target && isScreenOpen) {
++            disableBodyScroll(target, {
+                 reserveScrollBarGap: true
+             });
+             const style = ":root { --rp-home-background-bg: transparent; }";
+@@ -31,7 +32,20 @@ function NavScreen(props) {
+             document.head.appendChild(styleElement);
+         }
+         return ()=>{
+-            clearAllBodyScrollLocks();
++            // Release only this screen's lock. clearAllBodyScrollLocks() would
++            // also drop the sidebar drawer lock when the screen closes above it.
++            // body-scroll-lock 4.0.0-beta.0 restores body overflow on every
++            // enableBodyScroll() call, so re-apply the lock of a drawer that is
++            // still open. Remove this patch when Rspress scopes the release upstream.
++            if (target) enableBodyScroll(target);
++            const drawer = document.querySelector('.rp-doc-layout__sidebar--open') && document.querySelector('.rp-sidebar-menu');
++            if (drawer) {
++                enableBodyScroll(drawer);
++                disableBodyScroll(drawer, {
++                    reserveScrollBarGap: true,
++                    allowTouchMove: ()=>true
++                });
++            }
+             const styleElement = document.getElementById('rp-nav-screen-body-lock-style');
+             if (styleElement) document.head.removeChild(styleElement);
+         };
 diff --git a/dist/theme/components/Search/SearchButton.d.ts b/dist/theme/components/Search/SearchButton.d.ts
-index 243a0ae73..9c325bb2f 100644
+index 243a0ae738d7bfe8a0be84d4c40d30e11e21acdc..9c325bb2ffa509c08f400cd263c371412205b431 100644
 --- a/dist/theme/components/Search/SearchButton.d.ts
 +++ b/dist/theme/components/Search/SearchButton.d.ts
 @@ -1,5 +1,5 @@
@@ -301,7 +418,7 @@ index 243a0ae73..9c325bb2f 100644
  }
  export declare function SearchButton({ setFocused }: SearchButtonProps): import("react").JSX.Element;
 diff --git a/dist/theme/components/Search/SearchButton.js b/dist/theme/components/Search/SearchButton.js
-index e0df0e626..1972f9bf5 100644
+index e0df0e626153d79aa0992895e88b0b9278ae96dd..1972f9bf57f41dee47702cbeec41a82244f3f063 100644
 --- a/dist/theme/components/Search/SearchButton.js
 +++ b/dist/theme/components/Search/SearchButton.js
 @@ -13,7 +13,7 @@ function SearchButton({ setFocused }) {
@@ -323,7 +440,7 @@ index e0df0e626..1972f9bf5 100644
                      icon: IconSearch
                  })
 diff --git a/dist/theme/components/Search/SearchPanel.css b/dist/theme/components/Search/SearchPanel.css
-index d47cc01c7..78d231ab9 100644
+index d47cc01c7b555d5fcd7e280cd5b9067c02e0c5ab..78d231ab944240e2a84e0d49ae70beadb01062df 100644
 --- a/dist/theme/components/Search/SearchPanel.css
 +++ b/dist/theme/components/Search/SearchPanel.css
 @@ -1,9 +1,25 @@
@@ -385,7 +502,7 @@ index d47cc01c7..78d231ab9 100644
    transition: color .3s;
  }
 diff --git a/dist/theme/components/Search/SearchPanel.d.ts b/dist/theme/components/Search/SearchPanel.d.ts
-index a357f3947..6d44a3a76 100644
+index a357f3947ddab6e382aa118d0874bf06d4d4f892..6d44a3a76499d4397ae72b3b15e1795f9759cad3 100644
 --- a/dist/theme/components/Search/SearchPanel.d.ts
 +++ b/dist/theme/components/Search/SearchPanel.d.ts
 @@ -1,6 +1,8 @@
@@ -399,7 +516,7 @@ index a357f3947..6d44a3a76 100644
  }
  export declare function SearchPanel({ focused, setFocused }: SearchPanelProps): import("react").JSX.Element | null;
 diff --git a/dist/theme/components/Search/SearchPanel.js b/dist/theme/components/Search/SearchPanel.js
-index 4444445d0..815f6dfff 100644
+index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..815f6dfff22d5473a7e1932dc555ead9e47140fa 100644
 --- a/dist/theme/components/Search/SearchPanel.js
 +++ b/dist/theme/components/Search/SearchPanel.js
 @@ -1,19 +1,27 @@
@@ -694,7 +811,7 @@ index 4444445d0..815f6dfff 100644
                              ref: searchResultRef,
                              children: 'error' === initStatus ? /*#__PURE__*/ jsxs("div", {
 diff --git a/dist/theme/components/Search/index.js b/dist/theme/components/Search/index.js
-index 50f4473b1..ec77cdb72 100644
+index 50f4473b1d2836a3b3f327b601af0d4f0a087f1e..ec77cdb72344001085038dc6a224253b06692a34 100644
 --- a/dist/theme/components/Search/index.js
 +++ b/dist/theme/components/Search/index.js
 @@ -1,9 +1,15 @@
@@ -724,7 +841,7 @@ index 50f4473b1..ec77cdb72 100644
                  })
              })
 diff --git a/dist/theme/components/Search/useSearchPanel.js b/dist/theme/components/Search/useSearchPanel.js
-index 970c744f3..860e95778 100644
+index 970c744f3843a19e0d0b2833ebd0c697d0f9a872..860e95778b970b1ebbaa565a9333ff0ffd49c400 100644
 --- a/dist/theme/components/Search/useSearchPanel.js
 +++ b/dist/theme/components/Search/useSearchPanel.js
 @@ -139,7 +139,6 @@ function useSearchPanel({ focused, searchInputRef }) {
@@ -745,10 +862,13 @@ index 970c744f3..860e95778 100644
          scheduleQuery(()=>{
              runQuery(value, requestId);
 diff --git a/dist/theme/components/SidebarMenu/useSidebarMenu.js b/dist/theme/components/SidebarMenu/useSidebarMenu.js
-index bcb5e74ef..5b8a9413c 100644
+index bcb5e74ef58571e5bc0c125fa58ae4f6f330a36f..84ca90b5015a6a9061c8b7a6e5ad132cc385294a 100644
 --- a/dist/theme/components/SidebarMenu/useSidebarMenu.js
 +++ b/dist/theme/components/SidebarMenu/useSidebarMenu.js
-@@ -3,12 +3,25 @@ import { clearAllBodyScrollLocks, disableBodyScroll } from "body-scroll-lock";
+@@ -1,25 +1,68 @@
+ import { jsx } from "react/jsx-runtime";
+-import { clearAllBodyScrollLocks, disableBodyScroll } from "body-scroll-lock";
++import { disableBodyScroll, enableBodyScroll } from "body-scroll-lock";
  import { useEffect, useMemo, useRef, useState } from "react";
  import { SidebarMenu } from "./index.js";
  import { useClickOutside } from "./useClickOutside.js";
@@ -762,7 +882,8 @@ index bcb5e74ef..5b8a9413c 100644
      const sidebarMenuRef = useRef(null);
      const sidebarLayoutRef = useRef(null);
      const asideLayoutRef = useRef(null);
-+    useEffect(()=>{
+     useEffect(()=>{
+-        sidebarMenuRef.current && isSidebarOpen && disableBodyScroll(sidebarMenuRef.current, {
 +        const media = window.matchMedia(SIDEBAR_MEDIA_QUERY);
 +        function updateSidebarSize() {
 +            setIsNarrow(media.matches);
@@ -771,10 +892,26 @@ index bcb5e74ef..5b8a9413c 100644
 +        updateSidebarSize();
 +        return ()=>media.removeEventListener('change', updateSidebarSize);
 +    }, []);
-     useEffect(()=>{
-         sidebarMenuRef.current && isSidebarOpen && disableBodyScroll(sidebarMenuRef.current, {
++    useEffect(()=>{
++        const target = sidebarMenuRef.current;
++        target && isSidebarOpen && disableBodyScroll(target, {
              reserveScrollBarGap: true,
-@@ -20,6 +33,20 @@ function useSidebarMenu(beforeOutline, afterOutline) {
+             allowTouchMove: ()=>true
+         });
+         return ()=>{
+-            clearAllBodyScrollLocks();
++            // Release only the drawer lock so an open header screen keeps its own.
++            // enableBodyScroll() restores body overflow even when another lock
++            // remains, so re-apply the lock of a header screen that is still open.
++            if (target) enableBodyScroll(target);
++            const screen = document.querySelector('.rp-nav-screen--open');
++            if (screen) {
++                enableBodyScroll(screen);
++                disableBodyScroll(screen, {
++                    reserveScrollBarGap: true
++                });
++            }
+         };
      }, [
          isSidebarOpen
      ]);
@@ -784,6 +921,11 @@ index bcb5e74ef..5b8a9413c 100644
 +        function dismissOnEscape(event) {
 +            if (event.key !== 'Escape' || event.defaultPrevented || !window.matchMedia(SIDEBAR_MEDIA_QUERY).matches) return;
 +            event.preventDefault();
++            // Move focus out of the drawer before it becomes inert, so keyboard
++            // users land on the Menu trigger instead of the document.
++            if (sidebarLayoutRef.current?.contains(document.activeElement)) {
++                sidebarMenuRef.current?.querySelector('.rp-sidebar-menu__left')?.focus();
++            }
 +            setIsSidebarOpen(false);
 +        }
 +        // Let controls and disclosures on the document handle Escape first.
@@ -795,7 +937,7 @@ index bcb5e74ef..5b8a9413c 100644
      useClickOutside([
          sidebarMenuRef,
          sidebarLayoutRef
-@@ -52,6 +79,7 @@ function useSidebarMenu(beforeOutline, afterOutline) {
+@@ -52,6 +95,7 @@ function useSidebarMenu(beforeOutline, afterOutline) {
          sidebarMenu,
          isOutlineOpen,
          isSidebarOpen,
@@ -804,7 +946,7 @@ index bcb5e74ef..5b8a9413c 100644
          asideLayoutRef
      };
 diff --git a/dist/theme/layout/DocLayout/index.js b/dist/theme/layout/DocLayout/index.js
-index 59ecbd466..92a123604 100644
+index 59ecbd4666beec75825a7a70df9ba738cec94f79..92a12360488a725ad1dcc38f18fd5875883d18c5 100644
 --- a/dist/theme/layout/DocLayout/index.js
 +++ b/dist/theme/layout/DocLayout/index.js
 @@ -7,7 +7,7 @@ import "./index.css";

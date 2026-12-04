@@ -200,7 +200,11 @@ test("keeps Lefthook's protection for an unrelated custom hooks path", (t) => {
 
   const result = install(clone);
 
-  assert.notEqual(result.status, 0);
+  assert.equal(result.status, 1, result.error ?? result.stdout + result.stderr);
+  assert.match(
+    result.stdout + result.stderr,
+    /Custom hooks paths are not supported/,
+  );
   assert.equal(existsSync(join(customHooks, "pre-commit")), false);
 });
 
@@ -585,7 +589,15 @@ test(
 
     const result = install(clone);
 
-    assert.notEqual(result.status, 0);
+    assert.equal(
+      result.status,
+      1,
+      result.error ?? result.stdout + result.stderr,
+    );
+    assert.match(
+      result.stdout + result.stderr,
+      /Custom hooks paths are not supported/,
+    );
     assert.deepEqual(snapshot(hook), before.hook);
     assert.deepEqual(snapshot(backup), before.backup);
   },

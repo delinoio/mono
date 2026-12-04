@@ -276,8 +276,8 @@ func applyImage(ctx context.Context, logger *slog.Logger, disk, scratch, wim str
 	return installSetupFiles(logger, d.Windows+`\`, guestBinary, lang, randomPassword)
 }
 
-// installSetupFiles writes the answer file, SetupComplete.cmd and the guest
-// helper below the applied Windows partition root. newPassword supplies the
+// installSetupFiles writes the answer file, SetupComplete.cmd, the guest
+// helper and the guest helper license below the applied Windows partition root. newPassword supplies the
 // administrator password for the answer file; the build passes
 // randomPassword. It never logs the password. It needs no Windows image,
 // elevation or VM, so a test can run it against a temporary directory.
@@ -317,7 +317,11 @@ func installSetupFiles(logger *slog.Logger, root, guestBinary, lang string, newP
 	if err := write(hcsrt.WindowsGuestBinary[len(`C:\`):], guest); err != nil {
 		return err
 	}
-	logger.Info("answer file, SetupComplete.cmd and guest helper installed", "guest_binary_bytes", len(guest))
+	// The image contains the guest helper, so it carries the helper license.
+	if err := write(hcsrt.WindowsGuestLicense[len(`C:\`):], guestLicense); err != nil {
+		return err
+	}
+	logger.Info("answer file, SetupComplete.cmd and guest helper installed", "guest_binary_bytes", len(guest), "guest_license_bytes", len(guestLicense))
 	return nil
 }
 

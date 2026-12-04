@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -136,5 +137,71 @@ func TestDialGuestWithPropagatesConnectError(t *testing.T) {
 	}, 1024, nil, time.Minute)
 	if conn != nil || !errors.Is(err, want) {
 		t.Fatalf("got (%v, %v), want (nil, %v)", conn, err, want)
+	}
+}
+
+// retainedOwner stands in for the *vz.VirtualMachine: it reports through
+// finalized when the garbage collector finalizes it.
+type retainedOwner struct {
+	_         [64]byte
+	finalized chan struct{}
+}
+
+func newRetainedOwner() *retainedOwner {
+	o := &retainedOwner{finalized: make(chan struct{})}
+	runtime.SetFinalizer(o, func(o *retainedOwner) { close(o.finalized) })
+	return o
+}
+
+// TestDialGuestWithRetainsOwnerUntilPendingConnectReturns abandons a pending
+// connect, drops every other reference to the owner and forces collections: the
+// owner must survive until connect returns, and the late connection is closed.
+func TestDialGuestWithRetainsOwnerUntilPendingConnectReturns(t *testing.T) {
+	t.Parallel()
+	owner := newRetainedOwner()
+	finalized := owner.finalized
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	tracker := newCloseTracker()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := dialGuestWith(ctx, connectRetaining(owner, func(uint32) (net.Conn, error) {
+			close(entered)
+			<-release
+			return tracker, nil
+		}), 1024, nil, time.Minute)
+		done <- err
+	}()
+	<-entered
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("dialGuestWith error = %v, want context.Canceled", err)
+	}
+	// The caller and the tracked reference are gone; only the pending
+	// connect can keep the owner alive.
+	owner = nil
+	for range 20 {
+		runtime.GC()
+		time.Sleep(5 * time.Millisecond)
+	}
+	select {
+	case <-finalized:
+		t.Fatal("the owner was finalized while its connect was still pending")
+	default:
+	}
+	close(release)
+	waitClosed(t, tracker)
+	// Once connect returned nothing retains the owner any more.
+	deadline := time.After(5 * time.Second)
+	for {
+		runtime.GC()
+		select {
+		case <-finalized:
+			return
+		case <-deadline:
+			t.Fatal("the owner was never released after connect returned")
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 }

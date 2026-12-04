@@ -70,6 +70,10 @@ type fakeRuntime struct {
 	block     chan struct{}
 
 	snapshotCalls int
+	// lastMoveDeadline and lastMoveHasDeadline record the deadline of the
+	// context of the latest Pause or Resume call.
+	lastMoveDeadline    time.Time
+	lastMoveHasDeadline bool
 	// snapStarted and snapBlock, when set, make Snapshot signal that the
 	// capture started and wait until snapBlock is closed.
 	snapStarted chan struct{}
@@ -179,12 +183,13 @@ func (r *fakeRuntime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntim
 	r.files[spec.SandboxID] = true
 	return v, nil
 }
-func (r *fakeRuntime) Pause(_ context.Context, vm vmruntime.VM) error {
+func (r *fakeRuntime) Pause(ctx context.Context, vm vmruntime.VM) error {
 	if r.beforePauseResume != nil {
 		r.beforePauseResume()
 	}
 	r.mu.Lock()
 	r.pauseCalls++
+	r.lastMoveDeadline, r.lastMoveHasDeadline = ctx.Deadline()
 	r.mu.Unlock()
 	if r.pauseErr != nil {
 		return r.pauseErr
@@ -194,12 +199,13 @@ func (r *fakeRuntime) Pause(_ context.Context, vm vmruntime.VM) error {
 	r.mu.Unlock()
 	return nil
 }
-func (r *fakeRuntime) Resume(_ context.Context, vm vmruntime.VM) error {
+func (r *fakeRuntime) Resume(ctx context.Context, vm vmruntime.VM) error {
 	if r.beforePauseResume != nil {
 		r.beforePauseResume()
 	}
 	r.mu.Lock()
 	r.resumeCalls++
+	r.lastMoveDeadline, r.lastMoveHasDeadline = ctx.Deadline()
 	r.mu.Unlock()
 	if r.resumeErr != nil {
 		return r.resumeErr
@@ -4174,6 +4180,56 @@ func TestPauseAndResumeUndoTheRuntimeWhenTheRevisionSaveFails(t *testing.T) {
 	restore()
 	en, err = e.m.Resume(ctx, resumeCmd)
 	check("resume after the store recovered", en, err, false, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, false, 3, 3)
+}
+
+// TestPauseResumeRollbackIsBoundedAndKeepsStateUncertain checks the rollback
+// that follows a failed revision save: the runtime gets a bounded context, so
+// a native wait can end within the rollback budget, and a rollback that ends
+// at that deadline is joined with the save error and leaves the VM state
+// uncertain, never confirmed.
+func TestPauseResumeRollbackIsBoundedAndKeepsStateUncertain(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"pause_rollback", "resume_rollback"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			ctx := t.Context()
+			id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+			original := func() (*ownsandv1.SandboxStateEntry, error) {
+				return e.m.Pause(ctx, &ownsandv1.PauseSandboxCommand{SandboxId: id})
+			}
+			undoFault := &e.rt.resumeErr
+			if name == "resume_rollback" {
+				if _, err := original(); err != nil {
+					t.Fatal(err)
+				}
+				original = func() (*ownsandv1.SandboxStateEntry, error) {
+					return e.m.Resume(ctx, &ownsandv1.ResumeSandboxCommand{SandboxId: id})
+				}
+				undoFault = &e.rt.pauseErr
+			}
+			*undoFault = context.DeadlineExceeded
+			restore := breakFile(t, filepath.Join(e.st.Dir(), store.AgentFile))
+			before := time.Now()
+			entry, err := original()
+			restore()
+			if entry != nil || err == nil || !strings.Contains(err.Error(), "sandboxes: persist revision:") || !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("original command = %v, %v; want the revision error joined with the rollback deadline error", entry, err)
+			}
+			e.rt.mu.Lock()
+			deadline, hasDeadline := e.rt.lastMoveDeadline, e.rt.lastMoveHasDeadline
+			e.rt.mu.Unlock()
+			if !hasDeadline || !deadline.After(before) || deadline.After(before.Add(time.Minute)) {
+				t.Fatalf("rollback context deadline = %v (set: %v), want a bound within one minute of %v", deadline, hasDeadline, before)
+			}
+			e.m.mu.Lock()
+			uncertain := e.m.sandboxes[id].runtimeStateUncertain
+			e.m.mu.Unlock()
+			if !uncertain {
+				t.Fatal("sandbox is not marked runtime-state-uncertain after the rollback ended at its deadline")
+			}
+		})
+	}
 }
 
 func TestPauseResumeAfterFailedRollback(t *testing.T) {

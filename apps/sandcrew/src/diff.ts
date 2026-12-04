@@ -53,7 +53,8 @@ function lineEndingChanged(a: TextLine, b: TextLine): boolean {
 /**
  * Without the LCS, compare endings only on matches that need no search: the
  * common prefix and suffix, then lines whose text occurs exactly once on each
- * side of the remaining lines.
+ * side of the remaining lines, then (for sides with the same line count)
+ * lines at the same position with equal text.
  */
 function overCapLineEndingsChanged(a: TextLine[], b: TextLine[]): boolean {
   const limit = Math.min(a.length, b.length);
@@ -89,6 +90,16 @@ function overCapLineEndingsChanged(a: TextLine[], b: TextLine[]): boolean {
   for (const [text, oldLine] of oldUnique) {
     const newLine = newUnique.get(text);
     if (oldLine && newLine && lineEndingChanged(oldLine, newLine)) return true;
+  }
+  // Same-position pairs with equal text are an in-order common subsequence, so
+  // they are valid matches without a search. This covers repeated lines that
+  // the prefix, suffix and unique-line checks cannot pair.
+  if (a.length === b.length) {
+    for (let k = start; k < endA; k++) {
+      if (a[k]!.text === b[k]!.text && lineEndingChanged(a[k]!, b[k]!)) {
+        return true;
+      }
+    }
   }
   return false;
 }
