@@ -24,6 +24,7 @@ import {
 import {
   BillingControlStatus,
   CLEANUP_STEP_TIMEOUT_MS,
+  createSandboxWithinBudget,
   transitionBilling,
   waitForSandboxStartup,
   waitForSnapshotReady,
@@ -53,6 +54,43 @@ const cleanupOptions = {
 };
 
 const decoder = new TextDecoder();
+
+/**
+ * Creates the sandbox of a fixture inside the body deadline. The create call
+ * gets the body signal. If its outcome is uncertain, the recovery looks the
+ * sandbox up by the original request and deletes only a confirmed one.
+ */
+function createFixtureSandbox(client: OwnSandClient, bodyDeadline: number) {
+  return createSandboxWithinBudget({
+    create: (signal, onRequest) =>
+      client.createSandbox({
+        source: { baseImage: BaseImage.LINUX },
+        resources: { vcpuCount: 1, memoryMib: 512, diskGib: 1 },
+        idleTtl: 30 * 60_000,
+        maxTtl: 2 * 60 * 60_000,
+        network: NetworkMode.NONE,
+        signal,
+        onCreateRequest: onRequest,
+      }),
+    lookup: async (createRequest, signal) => {
+      const { sandbox } = await client.sandboxes.getSandboxByCreateRequest(
+        { createRequest },
+        { signal },
+      );
+      if (sandbox === undefined) throw new Error("response has no sandbox");
+      return sandbox;
+    },
+    remove: (sandboxId, signal) =>
+      client.sandboxes.deleteSandbox(
+        { organizationId: org, sandboxId },
+        { signal },
+      ),
+    bodyDeadline,
+    lookupBudgetMs: CLEANUP_STEP_TIMEOUT_MS,
+    deleteBudgetMs: CLEANUP_STEP_TIMEOUT_MS,
+    onCleanupError: cleanupOptions.onCleanupError,
+  });
+}
 
 function required<T>(value: T | undefined): T {
   if (value === undefined) throw new Error("response has no snapshot");
@@ -142,13 +180,7 @@ async function expectSuspended(
           webrtc: false,
           env: {},
         });
-        const sandbox = await client.createSandbox({
-          source: { baseImage: BaseImage.LINUX },
-          resources: { vcpuCount: 1, memoryMib: 512, diskGib: 1 },
-          idleTtl: 30 * 60_000,
-          maxTtl: 2 * 60 * 60_000,
-          network: NetworkMode.NONE,
-        });
+        const sandbox = await createFixtureSandbox(client, bodyDeadline);
         // Created once the snapshot call returns, so that the cleanup
         // deletes it also when its poll fails or times out.
         let snapshotId = "";
@@ -298,13 +330,7 @@ async function expectSuspended(
           fetch: requests.fetch,
           env: {},
         });
-        const sandbox = await client.createSandbox({
-          source: { baseImage: BaseImage.LINUX },
-          resources: { vcpuCount: 1, memoryMib: 512, diskGib: 1 },
-          idleTtl: 30 * 60_000,
-          maxTtl: 2 * 60 * 60_000,
-          network: NetworkMode.NONE,
-        });
+        const sandbox = await createFixtureSandbox(client, bodyDeadline);
         await withBillingCleanup(
           async (body) => {
             const { signal, checkDeadline } = body;

@@ -4,6 +4,7 @@
 // keep its cleanup running. They are separate from the test file so that
 // unit tests can cover them without a control plane (the end-to-end test is
 // skipped unless the OwnSand end-to-end suite starts it).
+import { Code, ConnectError } from "@connectrpc/connect";
 import { type Clock, systemClock } from "../clock.ts";
 import { abortable } from "../operations/common.ts";
 import { linkedController } from "../relay/stream.ts";
@@ -11,6 +12,7 @@ import {
   SandboxState,
   SnapshotState,
 } from "@delino/ownsand-protos/v1/common_pb";
+import type { CreateSandboxRequest } from "@delino/ownsand-protos/v1/sandbox_pb";
 
 interface SandboxStateReader {
   get(signal: AbortSignal): Promise<{ state: SandboxState }>;
@@ -364,6 +366,134 @@ async function runBody<T>(
 }
 
 export const CLEANUP_STEP_TIMEOUT_MS = 15_000;
+
+/** Pause between two lookups of a sandbox whose create has not committed. */
+const LOOKUP_RETRY_MS = 200;
+
+/** Connect codes after which a create may still have committed. */
+const UNCERTAIN_CREATE_CODES: ReadonlySet<Code> = new Set([
+  Code.Canceled,
+  Code.Unknown,
+  Code.DeadlineExceeded,
+  Code.Aborted,
+  Code.Internal,
+  Code.Unavailable,
+]);
+
+/** Whether a failed create may have left a sandbox behind. */
+function isUncertainCreate(error: unknown): boolean {
+  // A plain error is the fixture deadline or a transport failure.
+  return (
+    !(error instanceof ConnectError) || UNCERTAIN_CREATE_CODES.has(error.code)
+  );
+}
+
+export interface CreateWithinBudgetOptions<S> {
+  /**
+   * Creates the sandbox. It must pass `signal` to the call and hand the
+   * request it sends to `onRequest` before the call, so that cleanup can
+   * look the sandbox up if the response is lost.
+   */
+  create(
+    signal: AbortSignal,
+    onRequest: (request: CreateSandboxRequest) => void,
+  ): Promise<S>;
+  /**
+   * Reads the sandbox that the original create request committed. It rejects
+   * with a `not_found` Connect error while the create has not committed.
+   */
+  lookup(
+    request: CreateSandboxRequest,
+    signal: AbortSignal,
+  ): Promise<{ sandboxId: string }>;
+  /** Deletes the sandbox that the lookup confirmed. */
+  remove(sandboxId: string, signal: AbortSignal): Promise<unknown>;
+  /** The deadline of the create on the clock of the fixture body. */
+  bodyDeadline?: number;
+  /** The lookup, including its `not_found` retries, ends after this long. */
+  lookupBudgetMs: number;
+  /** The delete of a confirmed sandbox ends after this long. */
+  deleteBudgetMs: number;
+  clock?: Clock;
+  /** Receives the errors of the recovery; the create error is rethrown. */
+  onCleanupError?: (error: unknown) => void;
+}
+
+/**
+ * Creates a sandbox inside the fixture deadline. When the create fails and
+ * its outcome is uncertain (the deadline passed, the response was lost or the
+ * call ended with a transient error), it looks the sandbox up with the
+ * original create request, retries a `not_found` until `lookupBudgetMs`
+ * ends, and deletes only a sandbox that the lookup confirms. A lookup that
+ * stays `not_found` is reported as an unresolved allocation. The original
+ * create error is always the one that is thrown. A create that fails before
+ * it sends a request, or with a definite rejection, runs no recovery.
+ */
+export async function createSandboxWithinBudget<S>(
+  options: CreateWithinBudgetOptions<S>,
+): Promise<S> {
+  const { clock = systemClock } = options;
+  let request: CreateSandboxRequest | undefined;
+  try {
+    return await runBody(
+      ({ signal }) =>
+        options.create(signal, (sent) => {
+          request = sent;
+        }),
+      { bodyDeadline: options.bodyDeadline, clock, stepTimeoutMs: 0 },
+    );
+  } catch (failure) {
+    const sent = request;
+    if (sent !== undefined && isUncertainCreate(failure)) {
+      const [error] = await runCleanup(
+        [(signal) => recoverCreatedSandbox(sent, options, clock, signal)],
+        {
+          clock,
+          stepTimeoutMs: options.lookupBudgetMs + options.deleteBudgetMs,
+        },
+      );
+      if (error !== undefined) {
+        try {
+          options.onCleanupError?.(error);
+        } catch {
+          // The create failure stays the reported error.
+        }
+      }
+    }
+    throw failure;
+  }
+}
+
+async function recoverCreatedSandbox<S>(
+  request: CreateSandboxRequest,
+  options: CreateWithinBudgetOptions<S>,
+  clock: Clock,
+  signal: AbortSignal,
+): Promise<void> {
+  const lookupDeadline = clock.now() + options.lookupBudgetMs;
+  for (;;) {
+    try {
+      const { sandboxId } = await options.lookup(request, signal);
+      await abortable(
+        Promise.resolve(options.remove(sandboxId, signal)),
+        signal,
+      );
+      return;
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!(error instanceof ConnectError) || error.code !== Code.NotFound) {
+        throw error;
+      }
+      if (clock.now() + LOOKUP_RETRY_MS >= lookupDeadline) {
+        throw new Error(
+          `sandbox allocation unresolved: the create request was not found within ${options.lookupBudgetMs} ms, so a sandbox may remain`,
+          { cause: error },
+        );
+      }
+      await clock.sleep(LOOKUP_RETRY_MS, signal);
+    }
+  }
+}
 
 /** Billing statuses match the path segments of the Go harness endpoint. */
 export enum BillingControlStatus {

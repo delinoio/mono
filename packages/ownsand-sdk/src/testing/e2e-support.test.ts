@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Code, ConnectError } from "@connectrpc/connect";
 import { afterEach, describe, expect, rs, test } from "@rstest/core";
+import type { CreateSandboxRequest } from "@delino/ownsand-protos/v1/sandbox_pb";
 import {
   SandboxState,
   SnapshotState,
@@ -8,6 +10,7 @@ import {
   BillingControlStatus,
   CLEANUP_STEP_TIMEOUT_MS,
   type CleanupStep,
+  createSandboxWithinBudget,
   runCleanup,
   type SnapshotStatus,
   transitionBilling,
@@ -1161,4 +1164,153 @@ describe("withBillingCleanup", () => {
       ).toMatchObject({ message: "cleanup step timed out after 15000 ms" });
     },
   );
+});
+
+describe("createSandboxWithinBudget", () => {
+  const request = { idempotencyKey: "key-1" } as CreateSandboxRequest;
+  const notFound = () => new ConnectError("no such key", Code.NotFound);
+  const budgets = {
+    lookupBudgetMs: CLEANUP_STEP_TIMEOUT_MS,
+    deleteBudgetMs: CLEANUP_STEP_TIMEOUT_MS,
+  };
+
+  function setup(bodyDeadline = 130_000) {
+    const clock = new VirtualClock();
+    const reported: unknown[] = [];
+    const lookup = rs.fn(
+      async (_request: CreateSandboxRequest, _signal: AbortSignal) => ({
+        sandboxId: "sb-1",
+      }),
+    );
+    const remove = rs.fn(async (_id: string, _signal: AbortSignal) => {});
+    const run = <S>(
+      create: (
+        signal: AbortSignal,
+        onRequest: (request: CreateSandboxRequest) => void,
+      ) => Promise<S>,
+    ) =>
+      createSandboxWithinBudget({
+        create,
+        lookup,
+        remove,
+        bodyDeadline,
+        clock,
+        ...budgets,
+        onCleanupError: (error) => reported.push(error),
+      });
+    return { clock, reported, lookup, remove, run };
+  }
+
+  test("returns a timely create without any recovery", async () => {
+    const t = setup();
+    const sandbox = await t.clock.run(
+      t.run(async (_signal, onRequest) => {
+        onRequest(request);
+        return { id: "sb-1" };
+      }),
+    );
+    expect(sandbox).toEqual({ id: "sb-1" });
+    expect(t.lookup).not.toHaveBeenCalled();
+    expect(t.remove).not.toHaveBeenCalled();
+  });
+
+  test("aborts a delayed first response at the deadline and deletes the committed sandbox", async () => {
+    const t = setup();
+    let createSignal: AbortSignal | undefined;
+    const reply = Promise.withResolvers<{ id: string }>();
+    const pending = t.run((signal, onRequest) => {
+      onRequest(request);
+      createSignal = signal;
+      return reply.promise;
+    });
+    await expect(t.clock.run(pending)).rejects.toThrow(
+      "fixture body deadline exceeded",
+    );
+    expect(createSignal?.aborted).toBe(true);
+    expect(t.lookup).toHaveBeenCalledWith(request, expect.anything());
+    expect(t.remove).toHaveBeenCalledWith("sb-1", expect.anything());
+    expect(t.reported).toEqual([]);
+    // The cleanup reserve was not spent by the create.
+    expect(t.clock.now()).toBe(130_000);
+  });
+
+  test("looks up and deletes a sandbox whose response was lost", async () => {
+    const t = setup();
+    const lost = new ConnectError("connection reset", Code.Unavailable);
+    await expect(
+      t.clock.run(
+        t.run(async (_signal, onRequest) => {
+          onRequest(request);
+          throw lost;
+        }),
+      ),
+    ).rejects.toBe(lost);
+    expect(t.lookup).toHaveBeenCalledTimes(1);
+    expect(t.remove).toHaveBeenCalledWith("sb-1", expect.anything());
+    expect(t.reported).toEqual([]);
+  });
+
+  test("retries a lookup that is not found at first", async () => {
+    const t = setup();
+    t.lookup.mockRejectedValueOnce(notFound());
+    t.lookup.mockRejectedValueOnce(notFound());
+    const lost = new Error("response lost");
+    await expect(
+      t.clock.run(
+        t.run(async (_signal, onRequest) => {
+          onRequest(request);
+          throw lost;
+        }),
+      ),
+    ).rejects.toBe(lost);
+    expect(t.lookup).toHaveBeenCalledTimes(3);
+    expect(t.remove).toHaveBeenCalledTimes(1);
+    expect(t.reported).toEqual([]);
+  });
+
+  test("reports an unresolved allocation and keeps the deadline error", async () => {
+    const t = setup();
+    t.lookup.mockImplementation(async () => {
+      throw notFound();
+    });
+    const start = t.clock.now();
+    await expect(
+      t.clock.run(
+        t.run((_signal, onRequest) => {
+          onRequest(request);
+          return new Promise<never>(() => {});
+        }),
+      ),
+    ).rejects.toThrow("fixture body deadline exceeded");
+    expect(t.remove).not.toHaveBeenCalled();
+    expect(t.reported).toHaveLength(1);
+    expect(String(t.reported[0])).toContain("sandbox allocation unresolved");
+    // The lookup ends inside its budget after the body deadline.
+    expect(t.clock.now() - start).toBeLessThanOrEqual(
+      130_000 + CLEANUP_STEP_TIMEOUT_MS,
+    );
+  });
+
+  test("runs no recovery when no request was sent or the server rejected it", async () => {
+    const t = setup();
+    const invalid = new Error("invalid ttl");
+    await expect(
+      t.clock.run(
+        t.run(async () => {
+          throw invalid;
+        }),
+      ),
+    ).rejects.toBe(invalid);
+    const rejected = new ConnectError("bad", Code.InvalidArgument);
+    await expect(
+      t.clock.run(
+        t.run(async (_signal, onRequest) => {
+          onRequest(request);
+          throw rejected;
+        }),
+      ),
+    ).rejects.toBe(rejected);
+    expect(t.lookup).not.toHaveBeenCalled();
+    expect(t.remove).not.toHaveBeenCalled();
+  });
 });

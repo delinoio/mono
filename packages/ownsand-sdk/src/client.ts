@@ -41,6 +41,7 @@ import { MemberService } from "@delino/ownsand-protos/v1/member_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
 import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
 import {
+  type CreateSandboxRequest,
   CreateSandboxRequestSchema,
   type CreateSandboxResponse,
   SandboxService,
@@ -124,6 +125,14 @@ export interface CreateSandboxInput {
   labels?: Record<string, string>;
   organizationId?: string;
   signal?: AbortSignal;
+  /**
+   * Receives the `CreateSandboxRequest` once, after validation and before
+   * the first call, with the organization and the idempotency key that every
+   * retry reuses. A caller that loses the response keeps it for
+   * `GetSandboxByCreateRequest`. Treat it as read-only. If the callback
+   * throws, the create fails before any request.
+   */
+  onCreateRequest?: (request: CreateSandboxRequest) => void;
 }
 
 /**
@@ -286,6 +295,7 @@ export class OwnSandClient {
         input.network === undefined ? undefined : { mode: input.network },
       labels: { ...input.labels },
     });
+    input.onCreateRequest?.(request);
     // The retry window of the contract: it starts with the first retried
     // failure, lasts 60 seconds (`FixedBudget`) and also bounds each retry in
     // flight. `lastFailure` is what the create returns when the

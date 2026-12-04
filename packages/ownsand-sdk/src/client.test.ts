@@ -1511,6 +1511,41 @@ describe("createSandbox", () => {
     expect(new Set(all).size).toBe(2);
   });
 
+  test("hands the original create request to onCreateRequest once", async () => {
+    const h = setup();
+    h.api.unary(SandboxService, "CreateSandbox", (_req, call) => {
+      if (call.index === 0) throw new LostResponse();
+      return { sandbox: { sandboxId: SANDBOX, state: SandboxState.CREATING } };
+    });
+    const seen: unknown[] = [];
+    await h.clock.run(
+      h.client.createSandbox({
+        ...validCreate,
+        onCreateRequest: (request) => seen.push(request),
+      }),
+    );
+    const sent = h.api.callsOf("CreateSandbox").map((c) => c.request as any);
+    expect(sent).toHaveLength(2);
+    expect(seen).toHaveLength(1);
+    expect((seen[0] as any).idempotencyKey).toBe(sent[0].idempotencyKey);
+    expect((seen[0] as any).organizationId).toBe(sent[0].organizationId);
+  });
+
+  test("does not call onCreateRequest when validation fails", async () => {
+    const h = setup();
+    const seen: unknown[] = [];
+    await h.client
+      .createSandbox({
+        ...validCreate,
+        idleTtl: 1.5,
+        maxTtl: 1.4,
+        onCreateRequest: (request) => seen.push(request),
+      })
+      .catch(() => {});
+    expect(seen).toHaveLength(0);
+    expect(h.api.calls).toHaveLength(0);
+  });
+
   describe("a forced PEER_TO_PEER transport without WebRTC", () => {
     const answer = () => ({
       sandbox: { sandboxId: SANDBOX, state: SandboxState.CREATING },
