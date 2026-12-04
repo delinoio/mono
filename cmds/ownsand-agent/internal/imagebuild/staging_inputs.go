@@ -117,7 +117,11 @@ func pathUsesStaging(path string, staging fs.FileInfo) (bool, error) {
 		if os.SameFile(info, staging) {
 			return true, nil
 		}
-		if info.Mode()&os.ModeSymlink == 0 {
+		// Go reports a Windows directory junction (a mount-point reparse point)
+		// as ModeIrregular, not ModeSymlink or ModeDir. Follow it like a symlink
+		// so a junction into staging is not mistaken for a plain file.
+		junction := windowsJunctionCandidate(info)
+		if info.Mode()&os.ModeSymlink == 0 && !junction {
 			if !info.IsDir() {
 				return false, nil
 			}
@@ -131,9 +135,21 @@ func pathUsesStaging(path string, staging fs.FileInfo) (bool, error) {
 		}
 		target, err := os.Readlink(filepath.FromSlash(entry))
 		if err != nil {
+			if junction {
+				// Other reparse points (for example cloud placeholders) are not
+				// links that os.Readlink can follow; keep the non-link behavior.
+				return false, nil
+			}
 			return false, err
 		}
 		path = target + "/" + path
 	}
 	return false, nil
+}
+
+// windowsJunctionCandidate reports whether info may be a Windows junction.
+// Callers then try os.Readlink, which follows junctions and rejects any other
+// irregular entry.
+func windowsJunctionCandidate(info fs.FileInfo) bool {
+	return runtime.GOOS == "windows" && info.Mode()&fs.ModeIrregular != 0
 }

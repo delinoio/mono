@@ -183,6 +183,11 @@ func listLocalFiles(ctx context.Context, root *os.Root) (*localList, error) {
 		}
 		f, ok, err := readLocalFile(ctx, root, p, entry.mode, symlinkPlaceholders && entry.isSymlink())
 		if err != nil {
+			// A caller cancellation or deadline that ended before the lookup,
+			// open or readlink failed takes precedence over the file error.
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
 			return nil, err
 		}
 		if ok {

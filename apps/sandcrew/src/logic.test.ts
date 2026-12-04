@@ -617,6 +617,53 @@ describe("transcript", () => {
     expect(t.lastSequence).toBe(10n);
   });
 
+  test("shows the full unsigned agent exit code and falls back to the legacy value", () => {
+    const t = buildTranscript(
+      events(
+        // A Windows 0xC0000005 exit: the signed field wraps.
+        {
+          case: "agentExited",
+          value: {
+            result: { case: "exitCode", value: -1073741819 },
+            exitCodeUnsigned: 3221225477,
+          },
+        },
+        // An event from a bridge that predates exitCodeUnsigned.
+        {
+          case: "agentExited",
+          value: { result: { case: "exitCode", value: 7 } },
+        },
+        // The legacy value of an old bridge that wrapped a large code.
+        {
+          case: "agentExited",
+          value: { result: { case: "exitCode", value: -1073741819 } },
+        },
+        {
+          case: "agentExited",
+          value: {
+            result: { case: "exitCode", value: 0 },
+            exitCodeUnsigned: 0,
+          },
+        },
+        {
+          case: "agentExited",
+          value: { result: { case: "signal", value: "SIGKILL" } },
+        },
+      ),
+    );
+    expect(t.items).toMatchObject([
+      { kind: ChatItemKind.AgentExited, exitCode: 3221225477 },
+      { kind: ChatItemKind.AgentExited, exitCode: 7 },
+      { kind: ChatItemKind.AgentExited, exitCode: -1073741819 },
+      { kind: ChatItemKind.AgentExited, exitCode: 0 },
+      {
+        kind: ChatItemKind.AgentExited,
+        exitCode: undefined,
+        signal: "SIGKILL",
+      },
+    ]);
+  });
+
   test("keeps an explicit empty config options update apart from no update", () => {
     const none = buildTranscript(events({ case: "hello", value: {} }));
     expect(none.configOptionsSeen).toBe(false);
@@ -767,6 +814,54 @@ describe("diff", () => {
     expect(
       diffLines(oldLines.join(""), lfNew.join("")).lineEndingsChanged,
     ).toBe(false);
+  });
+
+  test("reports a changed ending on a repeated line in an equal-length large diff", () => {
+    const count = Math.floor(Math.sqrt(MAX_DIFF_CELLS)) + 1;
+    const make = (edge: string, middleEnding: string) =>
+      Array.from({ length: count }, (_, i) => {
+        if (i === 0 || i === count - 1) return `${edge} ${i}\n`;
+        // Every interior line has the same text, so none is unique.
+        return `repeated line${i === Math.floor(count / 2) ? middleEnding : "\n"}`;
+      });
+    const oldLines = make("old edge", "\n");
+    const newLines = make("new edge", "\r\n");
+    const diff = diffLines(oldLines.join(""), newLines.join(""));
+    expect(oldLines.length * newLines.length).toBeGreaterThan(MAX_DIFF_CELLS);
+    expect(diff.lineEndingsChanged).toBe(true);
+    const text = (line: string) => line.replace(/\r?\n$/, "");
+    expect(diff.lines).toEqual([
+      ...oldLines.map((line) => ({
+        kind: DiffLineKind.Removed,
+        text: text(line),
+      })),
+      ...newLines.map((line) => ({
+        kind: DiffLineKind.Added,
+        text: text(line),
+      })),
+    ]);
+    // LF on both sides is the control.
+    const lfNew = make("new edge", "\n");
+    expect(
+      diffLines(oldLines.join(""), lfNew.join("")).lineEndingsChanged,
+    ).toBe(false);
+  });
+
+  test("keeps the line ending comparison at the cell limit boundary", () => {
+    const count = Math.floor(Math.sqrt(MAX_DIFF_CELLS));
+    const make = (edge: string, middleEnding: string) =>
+      Array.from({ length: count }, (_, i) => {
+        if (i === 0 || i === count - 1) return `${edge} ${i}\n`;
+        return `repeated line${i === Math.floor(count / 2) ? middleEnding : "\n"}`;
+      });
+    const oldLines = make("old edge", "\n");
+    const newLines = make("new edge", "\r\n");
+    expect(oldLines.length * newLines.length).toBeLessThanOrEqual(
+      MAX_DIFF_CELLS,
+    );
+    expect(
+      diffLines(oldLines.join(""), newLines.join("")).lineEndingsChanged,
+    ).toBe(true);
   });
 
   test("preserves every line in order in the large diff fallback", () => {

@@ -57,6 +57,58 @@ func TestOpenSucceedsWithUnreachableDatabase(t *testing.T) {
 	d.Close()
 }
 
+func TestOpenRejectsNonPositiveHealthCheckPeriod(t *testing.T) {
+	// Skip pgx service lookup so the fixture does not require a local service file.
+	t.Setenv("PGSERVICE", "")
+
+	const want = "DATABASE_URL pool_health_check_period must be greater than zero"
+	for _, period := range []string{"0", "0s", "-1s", "-1m"} {
+		t.Run(period, func(t *testing.T) {
+			// pgxpool panics in a background goroutine when it starts the health
+			// check with such a period, so a regression crashes the test binary.
+			url := "postgres://user:hunter2@127.0.0.1:1/none?connect_timeout=1&pool_health_check_period=" + period
+			d, err := db.Open(context.Background(), url)
+			if d != nil {
+				d.Close()
+				t.Fatal("Open returned a pool for a non-positive health check period")
+			}
+			if err == nil || err.Error() != want {
+				t.Fatalf("Open error = %v, want %q", err, want)
+			}
+			if errors.Unwrap(err) != nil {
+				t.Error("Open error wraps the parser error")
+			}
+			if strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), "127.0.0.1") {
+				t.Errorf("error %q contains the URL", err)
+			}
+		})
+	}
+}
+
+func TestOpenKeepsPositiveAndDefaultHealthCheckPeriod(t *testing.T) {
+	t.Setenv("PGSERVICE", "")
+
+	for _, params := range []string{"", "&pool_health_check_period=30s"} {
+		d, err := db.Open(context.Background(), "postgres://user@127.0.0.1:1/none?connect_timeout=1"+params)
+		if err != nil {
+			t.Fatalf("Open(%q) error = %v", params, err)
+		}
+		d.Close()
+	}
+}
+
+func TestOpenWithDirectIgnoresDirectHealthCheckPeriod(t *testing.T) {
+	t.Setenv("PGSERVICE", "")
+
+	// The direct URL opens no pool, so its pool options do not start a health check.
+	d, err := db.OpenWithDirect(context.Background(), "postgres://user@127.0.0.1:1/none?connect_timeout=1",
+		"postgres://user@127.0.0.1:1/none?connect_timeout=1&pool_health_check_period=0s")
+	if err != nil {
+		t.Fatalf("OpenWithDirect() error = %v", err)
+	}
+	d.Close()
+}
+
 func TestOpenWithDirectRejectsMalformedDirectURLWithoutEchoingIt(t *testing.T) {
 	_, err := db.OpenWithDirect(context.Background(), "postgres://user@127.0.0.1:1/none",
 		"postgres://user:hunter2@127.0.0.1:5432/x?sslmode=bogus")
@@ -407,6 +459,119 @@ func TestMigrateLogsCommittedVersionsWhenFinalVersionReadFails(t *testing.T) {
 			maps.DeleteFunc(retry, func(version int64, _ bool) bool { return version <= 2 || want[version] })
 			assertMigrationVersions(t, "retry logs", retry, loggedMigrationVersions(t, &logs))
 		})
+	}
+}
+
+// unlockFailureConn fails the release of the migration session lock once the
+// migration run has read its final version, while armed. The run is complete
+// and committed by then, so it models goose returning its results together
+// with a plain unlock error. The earlier status read has its own lock and
+// unlock, which this leaves alone.
+type unlockFailureConn struct {
+	net.Conn
+	armed       *atomic.Bool
+	readVersion *atomic.Bool
+}
+
+func (c *unlockFailureConn) Write(b []byte) (int, error) {
+	if bytes.Contains(b, []byte("max(version_id)")) {
+		c.readVersion.Store(true)
+	}
+	if c.readVersion.Load() && bytes.Contains(b, []byte("pg_advisory_unlock")) && c.armed.CompareAndSwap(true, false) {
+		return 0, errors.New("injected migration unlock failure")
+	}
+	return c.Conn.Write(b)
+}
+
+func TestMigrateLogsEachVersionOnceWhenUnlockFails(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		targetVersion int64
+	}{
+		{name: "all pending migrations", targetVersion: 0},
+		{name: "up to version 4", targetVersion: 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			cfg, err := pgxpool.ParseConfig(dbtest.NewURLAtVersion(t, 2))
+			if err != nil {
+				t.Fatal("parse fixture URL: invalid database configuration")
+			}
+			var armed, readVersion atomic.Bool
+			// Send the SQL text with every statement, so that a cached
+			// prepared statement cannot hide the unlock query.
+			cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
+			cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+				conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+				if err != nil {
+					return nil, err
+				}
+				return &unlockFailureConn{Conn: conn, armed: &armed, readVersion: &readVersion}, nil
+			}
+			pool, err := pgxpool.NewWithConfig(ctx, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := &db.DB{Pool: pool}
+			t.Cleanup(d.Close)
+
+			armed.Store(true)
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&logs, nil))
+			if tc.targetVersion == 0 {
+				err = d.Migrate(ctx, logger)
+			} else {
+				err = d.MigrateTo(ctx, logger, tc.targetVersion)
+			}
+			if err == nil || !strings.HasPrefix(err.Error(), "apply migrations: ") ||
+				!strings.Contains(err.Error(), "injected migration unlock failure") {
+				t.Fatalf("migration error = %v, want wrapped apply migrations error with the unlock failure", err)
+			}
+			if armed.Load() {
+				t.Fatal("the unlock never ran, so the failure was not injected")
+			}
+
+			want := embeddedMigrationVersions(t)
+			maps.DeleteFunc(want, func(version int64, _ bool) bool {
+				return version <= 2 || (tc.targetVersion != 0 && version > tc.targetVersion)
+			})
+			entries := loggedMigrationEntries(t, &logs)
+			counts := make(map[int64]int, len(entries))
+			for version, withDuration := range entries {
+				counts[version] = len(withDuration)
+				for _, has := range withDuration {
+					if !has {
+						t.Errorf("migration version %d logged without duration_ms", version)
+					}
+				}
+			}
+			assertMigrationVersions(t, "unlock failure logs", want, counts)
+		})
+	}
+}
+
+// loggedMigrationEntries returns, per version, one entry for every
+// db_migration_applied record that says whether it carries duration_ms.
+func loggedMigrationEntries(t *testing.T, logs io.Reader) map[int64][]bool {
+	t.Helper()
+	entries := make(map[int64][]bool)
+	decoder := json.NewDecoder(logs)
+	for {
+		var event struct {
+			Message  string          `json:"msg"`
+			Version  int64           `json:"version"`
+			Duration json.RawMessage `json:"duration_ms"`
+		}
+		err := decoder.Decode(&event)
+		if errors.Is(err, io.EOF) {
+			return entries
+		}
+		if err != nil {
+			t.Fatalf("decode structured migration log: %v", err)
+		}
+		if event.Message == "db_migration_applied" {
+			entries[event.Version] = append(entries[event.Version], event.Duration != nil)
+		}
 	}
 }
 

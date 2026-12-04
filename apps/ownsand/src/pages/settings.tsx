@@ -116,7 +116,7 @@ export function SettingsPage() {
 
 function AgentPolicy() {
   const { organizationId, role } = useOrg();
-  const { signInError, reportActionError } = useActionSignInNotice();
+  const { signInError, startAction } = useActionSignInNotice();
   const i18n = useI18n();
   const { t, lang } = i18n;
   const queryClient = useQueryClient();
@@ -168,18 +168,20 @@ function AgentPolicy() {
       return;
     }
     saving.current = true;
+    const action = startAction();
     try {
       await update.mutateAsync({
         organizationId,
         mode,
         pinnedVersion: isPin ? pinnedVersion : "",
       });
+      action.reportSuccess();
       setDraft({});
       setMissingVersion(false);
       toast.success(t("agentPolicy.saved"));
     } catch (error) {
       // The draft stays as the user left it and the form is usable again.
-      reportActionError(error);
+      action.reportActionError(error);
     } finally {
       saving.current = false;
     }

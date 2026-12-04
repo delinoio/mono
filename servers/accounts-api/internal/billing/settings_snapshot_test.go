@@ -3,9 +3,11 @@
 package billing
 
 import (
+	"context"
 	"net/http"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
@@ -32,20 +34,31 @@ func TestAutoTopUpSettingsReadOneSnapshot(t *testing.T) {
 		t.Fatal("second automatic top-up was not queued")
 	}
 
-	// Hold the read connection so the worker commits on another connection.
-	readConn, err := f.db.Pool.Acquire(ctx())
+	// Read on a fixture-owned connection outside the application pool so the
+	// worker still finds a pooled connection when the pool allows only one
+	// (pool_max_conns=1); a pooled checkout would starve the worker.
+	readConn, err := pgx.ConnectConfig(ctx(), f.db.Pool.Config().ConnConfig.Copy())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer readConn.Release()
+	t.Cleanup(func() { _ = readConn.Close(context.Background()) })
+	now := f.clock.Now()
 	var declineRan bool
 	q := &interleavingQuerier{inner: readConn, afterFirst: func() {
 		if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
 			t.Fatal(err)
 		}
+		// ProcessAutoTopUps returns nil when it claims no work, so verify the
+		// second decline was persisted before the buffered read finishes.
+		settings, err := LoadAutoTopUpSettings(ctx(), f.db.Pool, acct, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if settings.GetConsecutiveFailures() != 2 {
+			t.Fatalf("setup: consecutive failures after the second decline = %d, want 2", settings.GetConsecutiveFailures())
+		}
 		declineRan = true
 	}}
-	now := f.clock.Now()
 	read := func(q db.Querier) *accountsv1.AutoTopUpSettings {
 		t.Helper()
 		settings, err := LoadAutoTopUpSettings(ctx(), q, acct, now)

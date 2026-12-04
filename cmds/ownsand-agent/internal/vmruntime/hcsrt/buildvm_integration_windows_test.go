@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/Microsoft/go-winio/vhd"
 	"golang.org/x/sys/windows"
@@ -54,7 +55,7 @@ func TestBuildVMDuplicateIDKeepsExistingVM(t *testing.T) {
 	}
 	defer first.Close()
 	// Pause at UEFI so the original VM cannot exit on its own during the test.
-	if err := first.sys.pause(); err != nil {
+	if err := first.sys.pause(time.Time{}); err != nil {
 		t.Fatalf("pause original VM: %v", err)
 	}
 
@@ -69,7 +70,7 @@ func TestBuildVMDuplicateIDKeepsExistingVM(t *testing.T) {
 			createErr.hr != uint32(windows.ERROR_VMCOMPUTE_SYSTEM_ALREADY_EXISTS)) {
 		t.Errorf("start with duplicate ID: %v, want HCS create collision", err)
 	}
-	if err := first.sys.resume(); err != nil {
+	if err := first.sys.resume(time.Time{}); err != nil {
 		t.Fatalf("resume original VM after the create error: %v", err)
 	}
 	select {

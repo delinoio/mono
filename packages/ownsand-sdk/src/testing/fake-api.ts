@@ -261,6 +261,13 @@ export class FakeApi {
           (async () => handler(request, call))(),
           aborted,
         ]);
+        // A handler that aborts the caller's signal and then returns settles
+        // the race with its response before the abort rejection, because the
+        // handler already ran synchronously. A real fetch whose signal aborted
+        // never resolves, so reject with the reason instead of the response.
+        if (signal.aborted) {
+          throw signal.reason;
+        }
         return new Response(
           toBinary(method.output, toMessage(method.output, response)),
           { status: 200, headers: { "content-type": "application/proto" } },

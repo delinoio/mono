@@ -59,6 +59,19 @@ func newlineCheckout(t *testing.T) (checkout, scripts string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The root file system build installs the license of the guest helper
+	// from the checkout.
+	license, err := os.ReadFile(guestLicenseSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guestDir := filepath.Join(checkout, "cmds", "ownsand-guest")
+	if err := os.MkdirAll(guestDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(guestDir, "LICENSE"), license, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	return checkout, scripts
 }
 

@@ -2492,6 +2492,16 @@ export function createMockTransport(
             "only a queued request can be canceled",
             Code.FailedPrecondition,
           );
+        // Mirror the server: a requeue increments the count, so a mismatch
+        // means the confirmation targeted an earlier attempt.
+        if (
+          req.expectedStartAttempts !== undefined &&
+          req.expectedStartAttempts !== r.startAttempts
+        )
+          throw new ConnectError(
+            "the request start attempts changed since the confirmation",
+            Code.FailedPrecondition,
+          );
         endRequest(
           org,
           r,
