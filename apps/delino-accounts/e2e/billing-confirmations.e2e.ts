@@ -333,6 +333,47 @@ describe("manual top-up recovery", () => {
     expect(await requests()).toEqual([first, first]);
   });
 
+  for (const dismiss of [false, true]) {
+    test(`replaces a first balance read from before an accepted top-up${dismiss ? " after the dialog was dismissed" : ""}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open(`${FIXTURE}?first-balance=held`);
+      await browser.evaluate(async () => {
+        await window.billingConfirmations.waitForFirstBalanceRead();
+        return null;
+      });
+      const reads = () =>
+        browser.evaluate(() => window.billingConfirmations.balanceReadCount());
+      expect(await reads()).toBe(1);
+      const dialog = screen.getByRole("dialog", "Top up credit");
+      const held = await browser.evaluate(() =>
+        window.billingConfirmations.holdTopUp(),
+      );
+      await screen.getByRole("button", "Top up", { exact: true }).click();
+      await dialog.getByRole("button", "Top up", { exact: true }).click();
+      if (dismiss) {
+        await browser.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+      }
+      await browser.evaluate((index) => {
+        window.billingConfirmations.creditPayment();
+        window.billingConfirmations.settleTopUp(index);
+        return null;
+      }, held);
+      // The accepted top-up starts a replacement read; the held one is dropped.
+      await expect.poll(reads).toBe(2);
+      await expect(screen.getByText("$22.35")).toBeVisible();
+      await browser.evaluate(() => {
+        window.billingConfirmations.releaseFirstBalanceRead();
+        return null;
+      });
+      await expect(screen.getByText("$22.35")).toBeVisible();
+      await app.screenshot("balance-after-top-up-replaced-first-read");
+    });
+  }
+
   test("keeps an additional payment pending when an earlier request is accepted", async ({
     app,
     browser,

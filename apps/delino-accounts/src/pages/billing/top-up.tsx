@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
-import { useMutation } from "@connectrpc/connect-query";
+import {
+  createConnectQueryKey,
+  useMutation,
+  useTransport,
+} from "@connectrpc/connect-query";
 import { CreditService } from "@delino/accounts-protos/v1/credit_pb";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, ButtonVariant } from "delino-ui/button";
@@ -15,7 +19,7 @@ import {
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
 import { useEffect, useRef, useState } from "react";
-import { invalidateServices } from "../../api.ts";
+import { cancelPendingFirstRead, invalidateServices } from "../../api.ts";
 import { useBillingAccount } from "../../components/shell.tsx";
 import { ErrorNotice, useDialogSubmission } from "../../components/ui.tsx";
 import {
@@ -95,6 +99,7 @@ export function TopUpActions({
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
+  const transport = useTransport();
   const topUp = useMutation(CreditService.method.createTopUp);
   const [attempts, setAttempts] = useState<TopUpAttempt[]>([]);
   const [dialog, setDialog] = useState<{
@@ -139,7 +144,21 @@ export function TopUpActions({
       throw error;
     }
     finish(AttemptStatus.Accepted);
-    void invalidateServices(queryClient, CreditService);
+    // Invalidation reuses an in-flight first balance read, and its response
+    // can predate this payment. Cancel that read for the paying account first
+    // so the invalidation starts a new request. Other accounts are unaffected.
+    const cancellation = cancelPendingFirstRead(queryClient, {
+      queryKey: createConnectQueryKey({
+        schema: CreditService.method.getBalance,
+        transport,
+        input: { billingAccountId: attempt.request.billingAccountId },
+        cardinality: "finite",
+      }),
+      exact: true,
+    });
+    void (cancellation
+      ? cancellation.then(() => invalidateServices(queryClient, CreditService))
+      : invalidateServices(queryClient, CreditService));
   };
 
   if (!canPay) return null;
