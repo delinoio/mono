@@ -165,6 +165,14 @@ function hasLiveGroupDescendants(groupId) {
     });
 }
 
+async function waitForGroupExit(groupId) {
+  try {
+    while (hasLiveGroupDescendants(groupId)) await delay(GroupPollMs);
+  } catch (error) {
+    logFailure(error);
+  }
+}
+
 // Forced-stop protection (POSIX). A child that runs in its own process group
 // is outside the group that a task runner kills, and SIGKILL of the launcher
 // cannot be forwarded, so a build or server would survive it and keep its
@@ -375,24 +383,27 @@ function run(phase, command, args, env, launcherLifetime) {
       forwardSignal = null;
       launcherLifetime?.removeEventListener("abort", forceStop);
       lifetimePipe?.destroy();
-      if (signal === "SIGKILL" && finishedBuildStatus !== undefined) {
-        // The build supervisor killed its own group. Wait until every other
-        // member is gone before the build directory is removed.
-        try {
-          while (hasLiveGroupDescendants(child.pid)) await delay(GroupPollMs);
-        } catch (error) {
-          logFailure(error);
+      if (useSupervisor && signal === "SIGKILL") {
+        // The supervisor ends with SIGKILL when it kills its own group, and it
+        // can close before that kill finishes stopping the other members. Wait
+        // before the build directory is removed, even if no phase status
+        // arrived (an interrupted build or a signal-driven or forced server
+        // stop). A status that did arrive still gives the phase result.
+        if (finishedBuildStatus === undefined && serverStatus === undefined) {
+          // Without a status the supervisor may have been killed from outside,
+          // which leaves its group running and the wait below unbounded. End
+          // the group, as the supervisor's own stop paths do. ESRCH means the
+          // group is already gone.
+          try {
+            process.kill(-child.pid, "SIGKILL");
+          } catch (error) {
+            if (error?.code !== "ESRCH") logFailure(error);
+          }
         }
-        resolvePromise(finishedBuildStatus);
-      } else if (signal === "SIGKILL" && serverStatus !== undefined) {
-        // The supervisor can close before SIGKILL finishes stopping the
-        // other group members. Wait before removing the build directory.
-        try {
-          while (hasLiveGroupDescendants(child.pid)) await delay(GroupPollMs);
-        } catch (error) {
-          logFailure(error);
-        }
-        resolvePromise(serverStatus);
+        await waitForGroupExit(child.pid);
+        resolvePromise(
+          finishedBuildStatus ?? serverStatus ?? code ?? signalExitCode(signal),
+        );
       } else {
         resolvePromise(code ?? (signal ? signalExitCode(signal) : 1));
       }

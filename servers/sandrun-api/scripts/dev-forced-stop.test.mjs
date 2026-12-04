@@ -155,7 +155,13 @@ function isRunning(pid) {
   return state !== "" && !state.startsWith("Z");
 }
 
-function startLauncher(t, phase, stop, holdPhaseBoundary = false) {
+function startLauncher(
+  t,
+  phase,
+  stop,
+  holdPhaseBoundary = false,
+  traceCleanup = false,
+) {
   const dir = mkdtempSync(join(tmpdir(), "sandrun-api-forced-stop-"));
   const buildTmp = join(dir, "builds");
   const exitFile = join(dir, "exit");
@@ -208,7 +214,8 @@ function startLauncher(t, phase, stop, holdPhaseBoundary = false) {
     env.FIXTURE_RELEASE_GRACE = releaseGraceFile;
   }
   if (holdPhaseBoundary) env.FIXTURE_RELEASE_PHASE = releasePhaseFile;
-  if (env.FIXTURE_RELEASE_GRACE || holdPhaseBoundary) {
+  if (traceCleanup) env.FIXTURE_TRACE_CLEANUP = "1";
+  if (env.FIXTURE_RELEASE_GRACE || holdPhaseBoundary || traceCleanup) {
     env.NODE_OPTIONS = [env.NODE_OPTIONS, `--import=${fixturePreload}`]
       .filter(Boolean)
       .join(" ");
@@ -450,6 +457,86 @@ if (process.argv[2] === "--fixture") {
       assert.deepEqual(run.exit, { code: null, signal: "SIGKILL" });
       assert.ok(!run.records.some(({ event }) => event === "ready"));
       assert.equal(readFileSync(sentinel, "utf8"), "keep");
+    },
+  );
+
+  // These stops end the supervisor with SIGKILL before any phase status
+  // reaches the coordinator. The coordinator must still check that the group
+  // is gone before it removes the build directory. The records come from the
+  // coordinator in order, so the test needs no timing assumption.
+  for (const [phase, how, code] of [
+    ["build", "SIGTERM", 143],
+    ["server", "SIGTERM", 143],
+    ["server", "launcher-gone", 1],
+  ]) {
+    test(
+      `a ${how} stop of the ${phase} checks its group before the build directory is removed`,
+      options,
+      async (t) => {
+        const run = startLauncher(t, phase, "wait", false, true);
+        const active = await ready(run);
+        assert.ok(isRunning(active.pid) && isRunning(active.descendant));
+        const buildDir = buildDirectory(run);
+
+        // The launcher alone dies for `launcher-gone`; the detached
+        // coordinator outlives it and requests the forced stop.
+        process.kill(run.task.pid, how === "launcher-gone" ? "SIGKILL" : how);
+        await waitFor(
+          run,
+          () => observedSignals(run).length,
+          "the phase to receive the stop",
+          stopObservationTimeout,
+        );
+        writeFileSync(run.exitFile, "");
+        await waitForBuildCleanup(run, buildDir);
+        await waitFor(run, () => run.outputClosed, "the output pipes to close");
+
+        // The build phase's own group wait runs before the server is ready.
+        const readyIndex = run.records.findIndex(
+          ({ event }) => event === "ready",
+        );
+        const events = run.records
+          .slice(readyIndex)
+          .map(({ event }) => event)
+          .filter((event) =>
+            ["group_probe", "build_dir_remove"].includes(event),
+          );
+        assert.equal(events.at(-1), "build_dir_remove");
+        assert.equal(events.at(-2), "group_probe");
+        assert.ok(!isRunning(active.pid) && !isRunning(active.descendant));
+        if (how !== "launcher-gone") {
+          assert.deepEqual(await run.exited, { code, signal: null });
+        }
+        if (phase === "server") await assertPortsReleased(active.ports);
+      },
+    );
+  }
+
+  test(
+    "an external SIGKILL of the server supervisor ends its group and releases the build directory",
+    options,
+    async (t) => {
+      const run = startLauncher(t, "server", "wait", false, true);
+      const active = await ready(run);
+      const buildDir = buildDirectory(run);
+      // The supervisor leads the group, so its pid is the group id.
+      const supervisor = Number(ps("pgid", active.pid));
+      assert.ok(supervisor > 1 && supervisor !== active.pid);
+
+      process.kill(supervisor, "SIGKILL");
+      assert.deepEqual(
+        await waitFor(
+          run,
+          () => run.exit,
+          "the launcher to exit after its supervisor was killed",
+          stopObservationTimeout,
+        ),
+        { code: 137, signal: null },
+      );
+      await run.closed;
+      assert.ok(!isRunning(active.pid) && !isRunning(active.descendant));
+      assert.equal(existsSync(buildDir), false);
+      await assertPortsReleased(active.ports);
     },
   );
 
