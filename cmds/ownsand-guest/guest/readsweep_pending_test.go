@@ -77,12 +77,27 @@ func (f *pendingFixture) exists(t *testing.T) bool {
 	return false
 }
 
+// sweepRemovals runs one sweep at now and returns how many removal attempts it
+// made, so a test can tell a skipped retry from a retry that failed again.
+func (f *pendingFixture) sweepRemovals(now time.Time) int {
+	before := f.rm.calls
+	f.m.sweep(now)
+	return f.rm.calls - before
+}
+
+func (f *pendingFixture) wantRemovals(t *testing.T, step string, got, want int) {
+	t.Helper()
+	if got != want {
+		t.Fatalf("%s: sweep made %d removal attempts, want %d", step, got, want)
+	}
+}
+
 func TestReadSweepRetriesFailedRemoval(t *testing.T) {
 	t.Parallel()
 	f := newPendingFixture(t, "read-1")
 	m := f.m
 	first := f.end.Add(m.retention)
-	m.sweep(first)
+	f.wantRemovals(t, "initial failing sweep", f.sweepRemovals(first), 1)
 
 	if !f.exists(t) {
 		t.Fatal("snapshot was removed although the removal failed")
@@ -100,7 +115,7 @@ func TestReadSweepRetriesFailedRemoval(t *testing.T) {
 	}
 
 	// A sweep whose retry still fails keeps the path and logs no new warning.
-	m.sweep(first.Add(time.Second))
+	f.wantRemovals(t, "failing retry", f.sweepRemovals(first.Add(time.Second)), 1)
 	if len(m.pending) != 1 || !f.exists(t) {
 		t.Fatal("failed retry dropped the pending removal")
 	}
@@ -110,7 +125,7 @@ func TestReadSweepRetriesFailedRemoval(t *testing.T) {
 
 	// The next sweep after the failure cleared removes the file.
 	f.rm.fail = false
-	m.sweep(first.Add(2 * time.Second))
+	f.wantRemovals(t, "successful retry", f.sweepRemovals(first.Add(2*time.Second)), 1)
 	if f.exists(t) {
 		t.Fatal("snapshot was not removed by the retry")
 	}
@@ -125,11 +140,7 @@ func TestReadSweepRetriesFailedRemoval(t *testing.T) {
 	}
 
 	// A cleared removal is not retried again.
-	calls := f.rm.calls
-	m.sweep(first.Add(3 * time.Second))
-	if f.rm.calls != calls {
-		t.Fatal("a cleared removal was retried")
-	}
+	f.wantRemovals(t, "sweep after the removal cleared", f.sweepRemovals(first.Add(3*time.Second)), 0)
 	for _, secret := range []string{f.snap, m.dir} {
 		if strings.Contains(f.out(), secret) {
 			t.Fatalf("log leaks %q: %q", secret, f.out())
@@ -142,24 +153,24 @@ func TestReadSweepRetriesPastExpiredMemory(t *testing.T) {
 	f := newPendingFixture(t, "read-1")
 	m := f.m
 	first := f.end.Add(m.retention)
-	m.sweep(first)
+	f.wantRemovals(t, "initial failing sweep", f.sweepRemovals(first), 1)
 
 	// The expired memory ends while the removal keeps failing.
 	later := first.Add(ExpiredMemory)
-	m.sweep(later)
+	f.wantRemovals(t, "retry when the expired memory ends", f.sweepRemovals(later), 1)
 	if _, ok := m.expired["read-1"]; ok {
 		t.Fatal("the read_id stayed in the expired memory past ExpiredMemory")
 	}
 	if len(m.pending) != 1 || !f.exists(t) {
 		t.Fatal("the pending removal ended with the expired memory")
 	}
-	m.sweep(later.Add(time.Minute))
+	f.wantRemovals(t, "retry past the expired memory", f.sweepRemovals(later.Add(time.Minute)), 1)
 	if n := f.count("remove read snapshot failed"); n != 1 {
 		t.Fatalf("warning count = %d, want 1: %q", n, f.out())
 	}
 
 	f.rm.fail = false
-	m.sweep(later.Add(2 * time.Minute))
+	f.wantRemovals(t, "successful retry", f.sweepRemovals(later.Add(2*time.Minute)), 1)
 	if f.exists(t) || len(m.pending) != 0 {
 		t.Fatalf("snapshot exists = %v, pending = %v after the failure cleared", f.exists(t), m.pending)
 	}
