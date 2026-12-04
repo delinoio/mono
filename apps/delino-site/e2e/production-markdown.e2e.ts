@@ -296,7 +296,7 @@ describe("production Markdown bundle checks", () => {
       return {
         ...complete,
         pageMarkdown,
-        llmsFullTxt: `---\nurl: /ko/index.md\n---\n\n${pageMarkdown.replace(
+        llmsFullTxt: `---\nurl: ${siteUrl("/ko/index.md")}\n---\n\n${pageMarkdown.replace(
           `## ${heading}`,
           `## ${fullHeading}`,
         )}\n`,
@@ -331,12 +331,15 @@ describe("production Markdown bundle checks", () => {
         ...complete,
         sourceFeaturesHeading: english,
       } satisfies LocaleBundles;
+      // Without the leak the same fixture is accepted, so the rejections below
+      // come from the English heading and not from a malformed fixture.
+      checkLocaleBundles(plain);
       assert.throws(
         () =>
           checkLocaleBundles({
             ...plain,
             pageMarkdown: `${page}\n## ${english}\n`,
-            llmsFullTxt: `---\nurl: /ko/index.md\n---\n\n${page}\n## ${english}\n`,
+            llmsFullTxt: `---\nurl: ${siteUrl("/ko/index.md")}\n---\n\n${page}\n## ${english}\n`,
           }),
         assert.AssertionError,
         "page",
