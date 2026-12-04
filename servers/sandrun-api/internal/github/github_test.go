@@ -601,7 +601,17 @@ func TestCanceledJobSurplusReserve(t *testing.T) {
 					ALTER TABLE runner_profiles RENAME COLUMN warm_count TO stored_warm_count;
 					ALTER TABLE runner_profiles RENAME TO stored_runner_profiles;
 					CREATE VIEW runner_profiles AS
-						SELECT p.*, read_warm_count(stored_warm_count) AS warm_count FROM stored_runner_profiles p;`); err != nil {
+						SELECT p.*, read_warm_count(stored_warm_count) AS warm_count FROM stored_runner_profiles p;
+					-- The runner column list reads the profile name through
+					-- runner_label_stale. Point it at the stored table, so that
+					-- loading runners does not count as a profile read.
+					CREATE OR REPLACE FUNCTION runner_label_stale(p_runner_id uuid) RETURNS boolean LANGUAGE sql STABLE AS $f$
+						SELECT COALESCE((SELECT lower(g.github_label) <> lower('sandrun-' || p.name)
+							FROM github_runners g
+							JOIN runners r ON r.runner_id = g.runner_id
+							JOIN stored_runner_profiles p ON p.runner_profile_id = r.runner_profile_id
+							WHERE g.runner_id = p_runner_id), false)
+					$f$;`); err != nil {
 					t.Fatal(err)
 				}
 			}

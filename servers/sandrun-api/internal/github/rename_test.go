@@ -477,6 +477,61 @@ func TestRenamedProfileKeepsBusyAndOtherPool(t *testing.T) {
 	t.Log("GitHub refused to remove the busy registration. Both its sandbox and the other installation's runner remained.")
 }
 
+// TestRenamedProfileSingleNewLabelJobStartsReplacement proves that an
+// old-label waiting runner whose removal GitHub refuses does not cover the
+// only queued job, which uses the new label. No second queued request exists
+// that the old runner could cover instead.
+func TestRenamedProfileSingleNewLabelJobStartsReplacement(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{})
+	w.link(t, 501, "acme")
+	profileID := w.createProfile(t, ghProfile("linux", 0))
+	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
+	waiting := sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+	eventually(t, "old-label runner", func() bool { return len(w.runnersIn(t, waiting)) == 1 })
+	old := w.runnersIn(t, waiting)[0]
+	eventually(t, "initial cleanup checks acknowledged", func() bool {
+		var pending bool
+		if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM github_surplus_checks WHERE organization_id = $1)", w.org.ID).Scan(&pending); err != nil {
+			t.Fatal(err)
+		}
+		return !pending
+	})
+
+	// GitHub already assigned a job to the old runner, so it refuses the
+	// removal. SandRun learns of the assignment later. The old-label job
+	// leaves the queue, so the only queued request has the new label.
+	w.gh.SetBusy("sandrun-"+old.GetRunnerId(), true)
+	w.send(t, "workflow_job", job("completed", 501, 1, sandRunLinux, ""))
+	w.l.GitHub.Wait()
+	renameGitHubProfile(t, w, profileID)
+	w.send(t, "workflow_job", job("queued", 501, 2, []string{renamedLabel}, ""))
+	eventually(t, "GitHub refuses removal of the old runner", func() bool {
+		return strings.Contains(w.env.Logs.String(), "github_runner_removal_refused")
+	})
+
+	assertRenamedCapacity(t, w, old.GetRunnerId())
+	queued := 0
+	for _, r := range w.requests(t) {
+		if r.GetState() == sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+			queued++
+		}
+	}
+	if queued != 1 {
+		t.Fatalf("queued requests = %d, want the single new-label job", queued)
+	}
+	// GitHub refused the removal, so the old runner keeps its registration and
+	// its sandbox and may finish the work it took.
+	if got := w.runner(t, old.GetRunnerId()); got.GetState() != waiting {
+		t.Fatalf("old runner state = %v", got.GetState())
+	}
+	assertRegistrationLabel(t, w, old.GetRunnerId(), "sandrun-linux", "acme")
+	if _, ok := w.gh.RunnerByName("sandrun-" + old.GetRunnerId()); !ok || w.os.Calls("DeleteSandbox") != 0 {
+		t.Fatal("the old runner lost its registration or sandbox")
+	}
+	t.Log("The refused old-label runner did not cover the single new-label job. A replacement runner registered under the new label, and the old runner stayed.")
+}
+
 func renameGitHubProfile(t *testing.T, w *ghWorld, id string) {
 	t.Helper()
 	setGitHubProfileName(t, w, id, "renamed")
