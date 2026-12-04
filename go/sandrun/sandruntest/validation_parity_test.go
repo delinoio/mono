@@ -186,3 +186,71 @@ func TestCreateRunnerProfileDefaultPriority(t *testing.T) {
 		}
 	})
 }
+
+func TestApiKeysRequireOrganization(t *testing.T) {
+	t.Parallel()
+
+	s := New()
+	t.Cleanup(s.Close)
+	orgs := sandrunv1connect.NewOrganizationServiceClient(http.DefaultClient, s.URL)
+	keys := sandrunv1connect.NewApiKeyServiceClient(http.DefaultClient, s.URL)
+	first := s.AddOrganization("first").GetOrganizationId()
+	second := s.AddOrganization("second").GetOrganizationId()
+	empty := s.AddOrganization("empty").GetOrganizationId()
+	create := func(org string) string {
+		t.Helper()
+		res, err := keys.CreateApiKey(t.Context(), listTestRequest(&sandrunv1.CreateApiKeyRequest{OrganizationId: org, Name: "key"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Msg.GetApiKey().GetApiKeyId()
+	}
+	list := func(org string) ([]*sandrunv1.ApiKey, error) {
+		res, err := keys.ListApiKeys(t.Context(), listTestRequest(&sandrunv1.ListApiKeysRequest{OrganizationId: org}))
+		if err != nil {
+			return nil, err
+		}
+		return res.Msg.GetApiKeys(), nil
+	}
+	revoke := func(org, id string) error {
+		_, err := keys.RevokeApiKey(t.Context(), listTestRequest(&sandrunv1.RevokeApiKeyRequest{OrganizationId: org, ApiKeyId: id}))
+		return err
+	}
+	firstKey, secondKey := create(first), create(second)
+	unknown := s.newID()
+
+	if got, err := list(empty); err != nil || len(got) != 0 {
+		t.Errorf("list for an organization without keys = %v, %v, want no keys and no error", got, err)
+	}
+	if _, err := list(unknown); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("list for an unknown organization: %v, want not_found", err)
+	}
+	if err := revoke(unknown, firstKey); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("revoke for an unknown organization: %v, want not_found", err)
+	}
+
+	if _, err := orgs.DeleteOrganization(t.Context(), listTestRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: first})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := list(first); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("list for a deleted organization: %v, want not_found", err)
+	}
+	if err := revoke(first, firstKey); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("revoke of a deleted organization's key: %v, want not_found", err)
+	}
+	s.mu.Lock()
+	var stored []string
+	for _, k := range s.apiKeys {
+		stored = append(stored, k.GetApiKeyId())
+	}
+	s.mu.Unlock()
+	if !slices.Equal(stored, []string{secondKey}) {
+		t.Errorf("stored API keys = %v, want only the other organization's %v", stored, secondKey)
+	}
+	if got, err := list(second); err != nil || len(got) != 1 || got[0].GetApiKeyId() != secondKey {
+		t.Errorf("list for the other organization = %v, %v, want its key", got, err)
+	}
+	if err := revoke(second, secondKey); err != nil {
+		t.Errorf("revoke of the other organization's key: %v", err)
+	}
+}

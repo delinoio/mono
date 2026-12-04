@@ -346,6 +346,11 @@ func (o *orgService) DeleteOrganization(_ context.Context, req *connect.Request[
 	})
 	delete(s.links, orgID)
 	delete(s.linkKeys, orgID)
+	// The organization's API keys go with it, so a key that it issued stops
+	// authenticating and keys of other organizations stay.
+	s.apiKeys = slices.DeleteFunc(s.apiKeys, func(k *sandrunv1.ApiKey) bool {
+		return k.GetOrganizationId() == orgID
+	})
 	execScopes := make(map[string]*sessionExecs)
 	s.sessions = slices.DeleteFunc(s.sessions, func(record *devSessionRecord) bool {
 		if record.session.GetOrganizationId() != orgID {
@@ -1225,6 +1230,9 @@ func (a *apiKeyService) CreateApiKey(_ context.Context, req *connect.Request[san
 func (a *apiKeyService) ListApiKeys(_ context.Context, req *connect.Request[sandrunv1.ListApiKeysRequest]) (*connect.Response[sandrunv1.ListApiKeysResponse], error) {
 	a.s.mu.Lock()
 	defer a.s.mu.Unlock()
+	if _, err := a.s.requireOrg(req.Msg.GetOrganizationId()); err != nil {
+		return nil, err
+	}
 	var mine []*sandrunv1.ApiKey
 	for _, k := range a.s.apiKeys {
 		if k.GetOrganizationId() == req.Msg.GetOrganizationId() {
@@ -1251,6 +1259,9 @@ func (a *apiKeyService) ListApiKeys(_ context.Context, req *connect.Request[sand
 func (a *apiKeyService) RevokeApiKey(_ context.Context, req *connect.Request[sandrunv1.RevokeApiKeyRequest]) (*connect.Response[sandrunv1.RevokeApiKeyResponse], error) {
 	a.s.mu.Lock()
 	defer a.s.mu.Unlock()
+	if _, err := a.s.requireOrg(req.Msg.GetOrganizationId()); err != nil {
+		return nil, err
+	}
 	for _, k := range a.s.apiKeys {
 		if k.GetOrganizationId() == req.Msg.GetOrganizationId() && k.GetApiKeyId() == req.Msg.GetApiKeyId() {
 			if k.GetState() != sandrunv1.ApiKeyState_API_KEY_STATE_REVOKED {

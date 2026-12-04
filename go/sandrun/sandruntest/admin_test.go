@@ -1141,7 +1141,7 @@ func TestListApiKeysExpiryBoundary(t *testing.T) {
 			CreatedAt: timestamppb.New(start), ExpiresAt: timestamppb.New(expires),
 		}
 		stored := proto.CloneOf(key)
-		service := &apiKeyService{s: &Server{apiKeys: []*sandrunv1.ApiKey{key}}}
+		service := &apiKeyService{s: &Server{orgs: []*sandrunv1.Organization{{OrganizationId: key.GetOrganizationId()}}, apiKeys: []*sandrunv1.ApiKey{key}}}
 		req := connect.NewRequest(&sandrunv1.ListApiKeysRequest{OrganizationId: key.GetOrganizationId()})
 		for _, tt := range []struct {
 			offset time.Duration
@@ -1180,7 +1180,7 @@ func TestRevokeApiKeyPreservesTimestamp(t *testing.T) {
 			OrganizationId: req.Msg.GetOrganizationId(), ApiKeyId: req.Msg.GetApiKeyId(),
 			State: sandrunv1.ApiKeyState_API_KEY_STATE_ACTIVE,
 		}
-		service := &apiKeyService{s: &Server{apiKeys: []*sandrunv1.ApiKey{key}}}
+		service := &apiKeyService{s: &Server{orgs: []*sandrunv1.Organization{{OrganizationId: key.GetOrganizationId()}}, apiKeys: []*sandrunv1.ApiKey{key}}}
 
 		res, err := service.RevokeApiKey(t.Context(), req)
 		if err != nil {
@@ -1197,7 +1197,7 @@ func TestRevokeApiKeyPreservesTimestamp(t *testing.T) {
 			State: revoked, RevokedAt: timestamppb.New(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)),
 		}
 		want := proto.CloneOf(key)
-		service := &apiKeyService{s: &Server{apiKeys: []*sandrunv1.ApiKey{key}}}
+		service := &apiKeyService{s: &Server{orgs: []*sandrunv1.Organization{{OrganizationId: key.GetOrganizationId()}}, apiKeys: []*sandrunv1.ApiKey{key}}}
 
 		res, err := service.RevokeApiKey(t.Context(), req)
 		if err != nil {
