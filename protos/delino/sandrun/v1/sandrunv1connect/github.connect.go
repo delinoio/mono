@@ -67,8 +67,11 @@ type GitHubServiceClient interface {
 	ListGitHubRunnerGroups(context.Context, *connect.Request[v1.ListGitHubRunnerGroupsRequest]) (*connect.Response[v1.ListGitHubRunnerGroupsResponse], error)
 	// Set the runner group of an installation.
 	UpdateGitHubInstallation(context.Context, *connect.Request[v1.UpdateGitHubInstallationRequest]) (*connect.Response[v1.UpdateGitHubInstallationResponse], error)
-	// Remove the link. Cancels its queued requests and deletes its waiting
-	// runners.
+	// Remove the link. Cancels its queued requests (CANCELED with
+	// INTEGRATION_REMOVED) and ends its starting and running requests (ENDED
+	// with INTEGRATION_REMOVED); SandRun stops tracking the ended requests.
+	// Deletes its waiting runners. A job on a busy runner can still finish in
+	// GitHub after its SandRun request ended.
 	UnlinkGitHubInstallation(context.Context, *connect.Request[v1.UnlinkGitHubInstallationRequest]) (*connect.Response[v1.UnlinkGitHubInstallationResponse], error)
 }
 
@@ -174,8 +177,11 @@ type GitHubServiceHandler interface {
 	ListGitHubRunnerGroups(context.Context, *connect.Request[v1.ListGitHubRunnerGroupsRequest]) (*connect.Response[v1.ListGitHubRunnerGroupsResponse], error)
 	// Set the runner group of an installation.
 	UpdateGitHubInstallation(context.Context, *connect.Request[v1.UpdateGitHubInstallationRequest]) (*connect.Response[v1.UpdateGitHubInstallationResponse], error)
-	// Remove the link. Cancels its queued requests and deletes its waiting
-	// runners.
+	// Remove the link. Cancels its queued requests (CANCELED with
+	// INTEGRATION_REMOVED) and ends its starting and running requests (ENDED
+	// with INTEGRATION_REMOVED); SandRun stops tracking the ended requests.
+	// Deletes its waiting runners. A job on a busy runner can still finish in
+	// GitHub after its SandRun request ended.
 	UnlinkGitHubInstallation(context.Context, *connect.Request[v1.UnlinkGitHubInstallationRequest]) (*connect.Response[v1.UnlinkGitHubInstallationResponse], error)
 }
 
