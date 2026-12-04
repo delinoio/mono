@@ -221,6 +221,12 @@ func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch) error {
 		stalled := page.HasNextPage && (page.Cursor == "" || used)
 		for i := range page.Items {
 			e := &page.Items[i]
+			// An entry without a session ID cannot be claimed or matched to a
+			// claim. Skip it before admission, as the watch stream does.
+			if e.Metadata.SessionID == "" {
+				w.Logger.WarnContext(ctx, "vendor_list_record_invalid", slog.String("reason", "missing_session_id"))
+				continue
+			}
 			if e.Status.Phase == "pending" && e.matchesOutpost(outpost) {
 				sid := e.Metadata.SessionID
 				// A stalled page can repeat pending entries that SandRun already saw.
@@ -309,6 +315,12 @@ func (v *Vendor) handle(ctx context.Context, w *agent.Watch, c *vendorhttp.Clien
 		return
 	}
 	sid := e.Metadata.SessionID
+	if sid == "" {
+		// Defense in depth: the list and the watch stream already skip these
+		// entries, so no admission or claim lookup runs with an empty ID.
+		w.Logger.WarnContext(ctx, "vendor_event_invalid", slog.String("reason", "missing_session_id"))
+		return
+	}
 	var err error
 	switch {
 	case typ == "DELETED" || e.Status.Phase == "claimed":
