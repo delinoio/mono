@@ -448,6 +448,10 @@ func TestWatchQueueEndsWithMembership(t *testing.T) {
 				opts = append(opts, func(o *app.Options) {
 					cfg := o.DB.Pool.Config()
 					cfg.ConnConfig.Tracer = tracer
+					// The gate holds the watch's connection while RemoveMember runs on
+					// this pool. A pool capped at one connection by the test database
+					// URL could not run it, so this fixture pool keeps a second one.
+					cfg.MaxConns = max(cfg.MaxConns, 2)
 					pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 					if err != nil {
 						t.Fatal(err)
