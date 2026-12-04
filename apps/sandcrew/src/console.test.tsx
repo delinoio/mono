@@ -3616,6 +3616,52 @@ describe("settings", () => {
     expect(input.value).toBe("second");
   });
 
+  test.each([
+    ["personal", `/orgs/${ACME}/settings`],
+    ["organization", `/orgs/${ACME}/settings/organization`],
+  ])(
+    "moves focus to the credential field of the selected kind in the %s settings dialog",
+    async (_scope, path) => {
+      renderConsole(path);
+      const opener = await screen.findByRole("button", {
+        name: "Set the OpenAI Codex credential",
+      });
+      // A synthetic click does not focus its target. A user's click does, and
+      // the dialog returns focus to the element that had focus at opening.
+      act(() => opener.focus());
+      await click(opener);
+      const dialog = await screen.findByRole("dialog");
+      const form = within(dialog);
+      const kind = form.getByRole("combobox", { name: "Kind" });
+      await waitFor(() =>
+        expect(document.activeElement).toBe(form.getByLabelText("API key")),
+      );
+      await choose(kind, "Codex auth.json");
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          form.getByLabelText("auth.json file"),
+        ),
+      );
+      await choose(kind, "API key");
+      await waitFor(() =>
+        expect(document.activeElement).toBe(form.getByLabelText("API key")),
+      );
+      await choose(kind, "Codex auth.json");
+      await act(async () =>
+        fireEvent.keyDown(document.activeElement as Element, { key: "Escape" }),
+      );
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          screen.getByRole("button", {
+            name: "Set the OpenAI Codex credential",
+          }),
+        ),
+      );
+      expect(opener.isConnected).toBe(true);
+    },
+  );
+
   test("rejects an auth.json file that is not a JSON object", async () => {
     renderConsole(`/orgs/${ACME}/settings`);
     await click(
