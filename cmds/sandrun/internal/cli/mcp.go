@@ -57,6 +57,10 @@ func (t *stdioTransport) Connect(ctx context.Context) (mcp.Connection, error) {
 // carries only MCP messages; logs go to standard error.
 func (a *app) mcp(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
+	// The MCP server owns standard output for protocol messages, so JSON
+	// output does not apply. Keep the shared flag for its text spellings and
+	// say so in the help instead of offering json.
+	fs.Lookup("output").Usage = "output format: text (json is not supported because standard output carries MCP messages)"
 	var passEnv multiFlag
 	fs.Var(&passEnv, "pass-env", "name of a local environment variable that every exec receives (repeatable)")
 	if _, err := a.positional(fs, args); err != nil {
@@ -68,7 +72,7 @@ func (a *app) mcp(ctx context.Context, name string, args []string) error {
 		}
 	}
 	if a.fmt == FormatJSON {
-		return usageErr("sandrun mcp does not take --output")
+		return usageErr("sandrun mcp does not support --output json: standard output carries only MCP messages")
 	}
 	org, err := a.requireOrg()
 	if err != nil {
