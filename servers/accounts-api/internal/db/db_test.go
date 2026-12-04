@@ -462,6 +462,89 @@ func TestMigrateLogsCommittedVersionsWhenFinalVersionReadFails(t *testing.T) {
 	}
 }
 
+// gatedFinalReadFailureConn drops the connection on goose's final
+// max(version_id) readback, like finalReadFailureConn, and then holds the
+// failing write until the test lets it return. The held write keeps the run's
+// fallback read from starting, so the test controls what other runs commit
+// after this run released the migration lock.
+type gatedFinalReadFailureConn struct {
+	net.Conn
+	armed   *atomic.Bool
+	dropped chan<- struct{}
+	resume  <-chan struct{}
+}
+
+func (c *gatedFinalReadFailureConn) Write(b []byte) (int, error) {
+	if bytes.Contains(b, []byte("max(version_id)")) && c.armed.CompareAndSwap(true, false) {
+		_ = c.Conn.Close()
+		close(c.dropped)
+		<-c.resume
+		return 0, errors.New("injected final version read failure")
+	}
+	return c.Conn.Write(b)
+}
+
+func TestMigrateDoesNotAttributeConcurrentCommitsWhenFinalVersionReadFails(t *testing.T) {
+	url := dbtest.NewURLAtVersion(t, 2)
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		t.Fatal("parse fixture URL: invalid database configuration")
+	}
+	var armed atomic.Bool
+	dropped := make(chan struct{})
+	resume := make(chan struct{})
+	cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return &gatedFinalReadFailureConn{Conn: conn, armed: &armed, dropped: dropped, resume: resume}, nil
+	}
+	poolA, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &db.DB{Pool: poolA}
+	t.Cleanup(a.Close)
+	b, err := db.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(b.Close)
+
+	var logsA, logsB bytes.Buffer
+	armed.Store(true)
+	errA := make(chan error, 1)
+	go func() { errA <- a.MigrateTo(ctx, slog.New(slog.NewJSONHandler(&logsA, nil)), 3) }()
+
+	// Run A has committed version 3 and lost its connection with the
+	// migration lock. Run B commits version 4 before A reads its fallback.
+	select {
+	case <-dropped:
+	case <-ctx.Done():
+		t.Fatal("the final version read of run A never ran")
+	}
+	if err := b.MigrateTo(ctx, slog.New(slog.NewJSONHandler(&logsB, nil)), 4); err != nil {
+		t.Fatalf("run B MigrateTo(4) error = %v", err)
+	}
+	close(resume)
+
+	var gotA error
+	select {
+	case gotA = <-errA:
+	case <-ctx.Done():
+		t.Fatal("run A did not return")
+	}
+	if gotA == nil || !strings.HasPrefix(gotA.Error(), "apply migrations: ") || !strings.Contains(gotA.Error(), "failed to get latest version") {
+		t.Fatalf("run A error = %v, want the lost final version read wrapped as apply migrations", gotA)
+	}
+	assertMigrationVersions(t, "run A logs", map[int64]bool{3: true}, loggedMigrationVersions(t, &logsA))
+	assertMigrationVersions(t, "run B logs", map[int64]bool{4: true}, loggedMigrationVersions(t, &logsB))
+}
+
 // unlockFailureConn fails the release of the migration session lock once the
 // migration run has read its final version, while armed. The run is complete
 // and committed by then, so it models goose returning its results together
