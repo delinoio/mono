@@ -25,6 +25,26 @@ import (
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
 
+// execsCleanupWait bounds the cleanup wait for running execs. A stuck exec
+// then fails the test instead of blocking until the test binary times out.
+const execsCleanupWait = 30 * time.Second
+
+// waitGroupDone reports whether wg finished within d. When it did not, the
+// waiting goroutine stays until wg finishes.
+func waitGroupDone(wg *sync.WaitGroup, d time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(d):
+		return false
+	}
+}
+
 // shutdownRig is a server whose Run the test ends itself.
 type shutdownRig struct {
 	srv            *Server
@@ -68,7 +88,9 @@ func startShutdownRig(t *testing.T) *shutdownRig {
 		case <-time.After(30 * time.Second):
 			t.Error("Run did not return at cleanup")
 		}
-		srv.execs.wg.Wait()
+		if !waitGroupDone(&srv.execs.wg, execsCleanupWait) {
+			t.Errorf("execs did not finish within %v at cleanup", execsCleanupWait)
+		}
 		// Release the state directory lock: Windows cannot delete the open
 		// lock file when t.TempDir removes the state directory. This
 		// cleanup runs after the one of t.TempDir was registered, so it
@@ -123,6 +145,19 @@ func setShutdownGrace(t *testing.T, d time.Duration) {
 	orig := shutdownGrace
 	shutdownGrace = d
 	t.Cleanup(func() { shutdownGrace = orig })
+}
+
+func TestWaitGroupDoneIsBounded(t *testing.T) {
+	t.Parallel()
+	var wg sync.WaitGroup
+	wg.Add(1)
+	if waitGroupDone(&wg, 50*time.Millisecond) {
+		t.Fatal("waitGroupDone returned true for a pending group")
+	}
+	wg.Done()
+	if !waitGroupDone(&wg, 5*time.Second) {
+		t.Fatal("waitGroupDone returned false for a finished group")
+	}
 }
 
 func TestRunReturnsPromptlyWhenIdle(t *testing.T) {

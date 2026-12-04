@@ -7,6 +7,7 @@ package guest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -17,18 +18,54 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
+// gateWaitLimit bounds how long the gated command waits for its release file.
+// A release that failed must not leave the child running until the test
+// binary times out: the command gives up after this deadline on its own, which
+// is shorter than the rig cleanup wait.
+const gateWaitLimit = 20 * time.Second
+
+// gateScript prints "ready", waits for the release file for at most
+// gateWaitLimit and prints "done". The loop polls every 0.02 s.
+var gateScript = fmt.Sprintf(`printf ready; i=0; while [ ! -e "$RELEASE" ] && [ "$i" -lt %d ]; do sleep 0.02; i=$((i+1)); done; printf done`, int(gateWaitLimit/(20*time.Millisecond)))
+
 // gatedExec returns a request for a command that prints "ready", waits for
 // the release file and prints "done", and a function that releases it.
 func gatedExec(t *testing.T, rig *shutdownRig) (req *ownsandv1.ExecRequest, release func()) {
 	t.Helper()
 	// The rig joins execs before its state directory is removed.
 	file := filepath.Join(rig.srv.cfg.StateDir, "release")
-	r := execReq(t, "/bin/sh", "-c", `printf ready; while [ ! -e "$RELEASE" ]; do sleep 0.02; done; printf done`)
+	return gatedExecAt(t, file, t.Errorf)
+}
+
+// gatedExecAt is gatedExec with an explicit release file and a function that
+// reports a failed release.
+func gatedExecAt(t *testing.T, file string, report func(format string, args ...any)) (req *ownsandv1.ExecRequest, release func()) {
+	t.Helper()
+	r := execReq(t, "/bin/sh", "-c", gateScript)
 	r.Env = map[string]string{"RELEASE": file}
-	release = func() { _ = os.WriteFile(file, nil, 0o600) }
+	release = func() {
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			report("release the gated exec: %v", err)
+		}
+	}
 	// An exec that nobody released must not outlive the test.
 	t.Cleanup(release)
 	return r, release
+}
+
+func TestGatedExecReportsReleaseWriteError(t *testing.T) {
+	t.Parallel()
+	// The parent directory of the release file does not exist, so the write
+	// fails and the child would never see the file.
+	file := filepath.Join(t.TempDir(), "missing", "release")
+	var reported []string
+	_, release := gatedExecAt(t, file, func(format string, args ...any) {
+		reported = append(reported, fmt.Sprintf(format, args...))
+	})
+	release()
+	if len(reported) != 1 || !strings.Contains(reported[0], "no such file or directory") {
+		t.Fatalf("reported %q, want one no such file or directory error", reported)
+	}
 }
 
 func TestRunWaitsForOpenStreamAfterContextEnds(t *testing.T) {

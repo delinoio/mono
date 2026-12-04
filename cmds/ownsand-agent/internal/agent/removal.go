@@ -32,15 +32,19 @@ func (a *Agent) removeDevice(ctx context.Context) (err error) {
 	installDone := a.updater.FenceForRemoval()
 	// Fence the status file before cleanup: statusLoop is still running when the
 	// removal notice arrives through Authenticate or the clean-up command,
-	// and a write after Reset would leave status.json behind. A removal
-	// that fails keeps the agent enrolled and retries, so it then lifts
-	// the fence to keep the status renewing.
+	// and a write during the local wipe would be deleted or would race the
+	// delete. The fence lifts after the wipe (see startStatusRenewal) so that
+	// status.json exists while the removal confirmation retries, and it is set
+	// again before the final deletion. A removal that fails keeps the agent
+	// enrolled and retries, so it lifts the fence to keep the status renewing.
 	a.stopStatusWriter()
 	// The exec retention sweep and the exec admission write execs.json on
 	// their own schedule, so fence them the same way: a save after the wipe
 	// would leave a file where only enrollment.lock may remain.
 	a.Ops.FenceForRemoval()
+	var renewal *statusRenewal
 	defer func() {
+		renewal.stop()
 		if !errors.Is(err, ErrRemoved) {
 			a.resumeStatusWriter()
 			a.Ops.ResumeAfterFailedRemoval()
@@ -114,6 +118,12 @@ func (a *Agent) removeDevice(ctx context.Context) (err error) {
 	// (the control plane deleted the tombstone), so only the final deletion is
 	// left and the control plane is not contacted again.
 	if !st.Removal.Confirmed {
+		// The wipe deleted status.json and the confirmation can retry for a
+		// long time, so write the status again and renew it until the final
+		// deletion. `ownsand-agent status` then shows an agent that has run
+		// with the removal in progress. This also covers a restart that
+		// continues an interrupted removal, which runs no statusLoop.
+		renewal = a.startStatusRenewal(ctx)
 		b := backoff.Backoff{Min: a.opts.BackoffMin, Max: max(a.opts.BackoffMax, a.opts.BackoffMin)}
 		for {
 			err := a.cp.ConfirmRemoval(ctx, a.DeviceID(), a.key)
@@ -141,6 +151,9 @@ func (a *Agent) removeDevice(ctx context.Context) (err error) {
 			return err
 		}
 	}
+	// Fence the status file again: the final deletion deletes status.json and
+	// no renewal may re-create it afterwards.
+	renewal.stop()
 	if err := cleanup.FinishRemoval(); err != nil {
 		a.logger.Error("removal final clean-up failed; the next start continues it", "error", err)
 		return err

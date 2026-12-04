@@ -4,6 +4,7 @@ package vmruntime
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"reflect"
@@ -116,5 +117,52 @@ func TestSnapshotWithPausePauseFailure(t *testing.T) {
 	info, err := c.run(false)
 	if err != pauseErr || c.order() != "pause" || !reflect.DeepEqual(info, SnapshotInfo{}) {
 		t.Fatalf("info %+v err %v calls %s, want the pause error, no source state change and no capture", info, err, c.order())
+	}
+}
+
+func TestSnapshotWithPauseUncertainPause(t *testing.T) {
+	pauseErr := fmt.Errorf("%w after a wait timeout", ErrStateUncertain)
+	c := &snapshotCalls{pauseErr: pauseErr}
+	info, err := c.run(false)
+	if !errors.Is(err, ErrStateUncertain) || c.order() != "pause" {
+		t.Fatalf("err %v calls %s, want the uncertain pause error and no capture or resume", err, c.order())
+	}
+	// PAUSED is not claimed: the pause may not have applied. The manager only
+	// learns that the live state is unknown.
+	if want := (SnapshotInfo{SourceStateUncertain: true}); !reflect.DeepEqual(info, want) {
+		t.Fatalf("info %+v, want %+v", info, want)
+	}
+}
+
+func TestSnapshotWithPauseUncertainResume(t *testing.T) {
+	resumeErr := fmt.Errorf("%w after a wait timeout", ErrStateUncertain)
+	want := SnapshotInfo{SourceState: ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, SourceStateUncertain: true}
+
+	c := &snapshotCalls{resumeErr: resumeErr}
+	info, err := c.run(false)
+	if !errors.Is(err, ErrStateUncertain) || !reflect.DeepEqual(info, want) {
+		t.Fatalf("info %+v err %v, want %+v and an error that wraps ErrStateUncertain", info, err, want)
+	}
+
+	// A capture error stays the leading error and the outcome is the same.
+	captureErr := errors.New("disk copy failed")
+	c = &snapshotCalls{captureErr: captureErr, resumeErr: resumeErr}
+	info, err = c.run(false)
+	if !errors.Is(err, captureErr) || !errors.Is(err, ErrStateUncertain) || !strings.HasPrefix(err.Error(), captureErr.Error()) {
+		t.Fatalf("err %v, want the capture error first with the uncertain resume error joined", err)
+	}
+	if !reflect.DeepEqual(info, want) {
+		t.Fatalf("info %+v, want %+v", info, want)
+	}
+}
+
+// TestSnapshotWithPauseDefiniteResumeRejectionIsNotUncertain keeps the
+// rejection outcome: a resume that the runtime rejected is not an unknown
+// state.
+func TestSnapshotWithPauseDefiniteResumeRejectionIsNotUncertain(t *testing.T) {
+	c := &snapshotCalls{resumeErr: errors.New("hcs: invalid state")}
+	info, _ := c.run(false)
+	if info.SourceStateUncertain {
+		t.Fatalf("info %+v, want SourceStateUncertain false for a definite rejection", info)
 	}
 }

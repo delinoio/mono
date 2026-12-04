@@ -292,6 +292,10 @@ export async function* watchedRelayStream<T>(
           throw error;
         }
         if (acceptanceBound.isAccepted(result.value)) {
+          // Pause the recovery clock at the check that proved acceptance was
+          // timely. The consumer's own `pause()` runs after an unknown
+          // scheduling delay and is a no-op once the clock is paused here.
+          acceptanceBound.window.pause();
           stopDeadline.abort();
         }
       }

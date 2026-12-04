@@ -272,10 +272,14 @@ export class Sandbox {
     };
   }
 
-  /** Reads a whole guest file into memory. */
+  /**
+   * Reads a guest file into memory, from `offset` (default `0n`) to the end of
+   * the file. A negative or oversized `offset` rejects with
+   * `OwnSandValidationError` before any request.
+   */
   async readFileBytes(
     path: string,
-    options: { signal?: AbortSignal } = {},
+    options: { offset?: bigint; signal?: AbortSignal } = {},
   ): Promise<Uint8Array> {
     const chunks: Uint8Array[] = [];
     for await (const chunk of this.readFile(path, options)) {

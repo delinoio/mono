@@ -21,9 +21,11 @@ import (
 // Paths of the guest helper in a macOS guest.
 const (
 	macOSGuestBinary = "/usr/local/libexec/ownsand-guest"
-	macOSGuestLabel  = "io.delino.ownsand-guest"
-	macOSGuestPlist  = "/Library/LaunchDaemons/" + macOSGuestLabel + ".plist"
-	macOSGuestLog    = "/var/log/ownsand-guest.log"
+	// macOSGuestLicense holds the license of the guest helper.
+	macOSGuestLicense = "/usr/local/share/licenses/ownsand-guest/LICENSE"
+	macOSGuestLabel   = "io.delino.ownsand-guest"
+	macOSGuestPlist   = "/Library/LaunchDaemons/" + macOSGuestLabel + ".plist"
+	macOSGuestLog     = "/var/log/ownsand-guest.log"
 )
 
 // macOSGuestDaemon is the launchd daemon of the guest helper. It runs as
@@ -172,10 +174,14 @@ func installGuestHelper(ctx context.Context, mnt, data, guestBinary string, logg
 	if err := writeGuestFile(mnt, macOSGuestBinary, content, 0o755); err != nil {
 		return err
 	}
+	// The image contains the guest helper, so it carries the helper license.
+	if err := writeGuestFile(mnt, macOSGuestLicense, guestLicense, 0o644); err != nil {
+		return err
+	}
 	if err := writeGuestFile(mnt, macOSGuestPlist, []byte(macOSGuestDaemon), 0o644); err != nil {
 		return err
 	}
-	logger.Info("guest helper installed on the macOS guest disk")
+	logger.Info("guest helper and guest helper license installed on the macOS guest disk")
 	return nil
 }
 

@@ -17,6 +17,10 @@ import {
   RecordingClock,
 } from "./testing/fake-server.ts";
 import {
+  collectUnhandledRejections,
+  queuedCleanupStream,
+} from "./testing/queued-cleanup.ts";
+import {
   watchQueue,
   type WatchQueueCaller,
   type WatchQueueEvent,
@@ -467,6 +471,35 @@ describe("watchQueue", () => {
     },
   );
 
+  test("keeps the original organization across reconnects after the options change", async () => {
+    const clock = new RecordingClock();
+    const organizations: string[] = [];
+    const caller: WatchQueueCaller = {
+      watchQueue(request) {
+        organizations.push(request.organizationId ?? "");
+        const stream = organizations.length;
+        return (async function* () {
+          if (stream <= 2) {
+            yield firstSnapshot;
+          }
+        })();
+      },
+    };
+    const abort = new AbortController();
+    const options = { organizationId: ORG, signal: abort.signal, clock };
+    const events = watchQueue(caller, options);
+    expect(summarize((await events.next()).value!)).toBe("snapshot complete");
+    options.organizationId = "0193a000-0000-7000-8000-000000000002";
+    expect(summarize((await events.next()).value!)).toMatch(/^gap/);
+    expect(summarize((await events.next()).value!)).toBe("snapshot complete");
+    expect(summarize((await events.next()).value!)).toMatch(/^gap/);
+    // The third stream ends without a snapshot, which yields one more gap.
+    expect(summarize((await events.next()).value!)).toMatch(/^gap/);
+    abort.abort();
+    expect(await events.next()).toEqual({ done: true, value: undefined });
+    expect(organizations).toEqual([ORG, ORG, ORG]);
+  });
+
   test("ends after a successful consumer return", async () => {
     const clock = new RecordingClock();
     const { caller, counts } = recordingCaller(
@@ -869,4 +902,65 @@ describe("watchQueue", () => {
     expect(requests).toBe(1);
     expect(clock.sleeps).toEqual([]);
   });
+});
+
+describe("watchQueue abort with cleanup queued behind a pending read", () => {
+  test.each([
+    { late: "read value" },
+    { late: "read failure" },
+    { late: "cleanup failure" },
+  ] as const)(
+    "ends without waiting for the queued cleanup (late $late)",
+    { timeout: 5_000 },
+    async ({ late }) => {
+      const snapshot = create(WatchQueueResponseSchema, {
+        event: { case: "snapshotComplete", value: {} },
+      });
+      const cleanupError = new ConnectError("close failed", Code.Unavailable);
+      const upstream = queuedCleanupStream(
+        [snapshot],
+        late === "cleanup failure" ? cleanupError : undefined,
+      );
+      let streams = 0;
+      const caller: WatchQueueCaller = {
+        watchQueue() {
+          streams++;
+          return upstream.stream;
+        },
+      };
+      const clock = new RecordingClock();
+      const abort = new AbortController();
+      const events = watchQueue(caller, {
+        organizationId: ORG,
+        signal: abort.signal,
+        clock,
+      });
+      const unhandled = await collectUnhandledRejections(async () => {
+        expect((await events.next()).value?.kind).toBe(
+          WatchQueueEventKind.SnapshotComplete,
+        );
+        const pending = events.next();
+        await upstream.reading;
+        abort.abort(new Error("stop the watch"));
+        // The upstream read and cleanup are both still unsettled here.
+        expect(await pending).toEqual({ done: true, value: undefined });
+        expect(upstream.counts.closes).toBe(1);
+        if (late === "read failure") {
+          upstream.failRead(new ConnectError("late failure", Code.Internal));
+        } else {
+          upstream.releaseRead(
+            create(WatchQueueResponseSchema, {
+              event: { case: "runner", value: { runnerId: "late" } },
+            }),
+          );
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(await events.next()).toEqual({ done: true, value: undefined });
+      });
+      expect(unhandled).toEqual([]);
+      expect(upstream.counts).toEqual({ reads: 2, closes: 1 });
+      expect(streams).toBe(1);
+      expect(clock.sleeps).toEqual([]);
+    },
+  );
 });

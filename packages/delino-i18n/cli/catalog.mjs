@@ -15,7 +15,15 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import yaml from "js-yaml";
-import { scanMarkdown } from "./markdown-code.mjs";
+import {
+  ANGLE_DESTINATION,
+  LINK_TITLE,
+  LINK_WHITESPACE,
+  scanInlineLinkDestination,
+  scanMarkdown,
+} from "./markdown-code.mjs";
+
+export { scanInlineLinkDestination };
 
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 const normalizeLineEndings = (text) => text.replace(/\r\n/gu, "\n");
@@ -117,58 +125,6 @@ function frontmatter(text) {
   };
 }
 
-const LINK_WHITESPACE = /^[ \t]*(?:\r?\n[ \t]*)?/u;
-const ANGLE_DESTINATION = /^<(?:\\[\\<>]|\\(?![\\<>])|[^\\<>\r\n])*>/u;
-const LINK_TITLE =
-  /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))/u;
-
-// The offset follows `](`. The destination span excludes angle delimiters
-// and the title. The closing index points to the final parenthesis.
-export function scanInlineLinkDestination(text, offset) {
-  const whitespace = LINK_WHITESPACE;
-  const start = offset + text.slice(offset).match(whitespace)[0].length;
-  let end = start;
-  let destinationStart = start;
-  let destinationEnd;
-
-  if (text[start] === "<") {
-    const enclosed = text.slice(start).match(ANGLE_DESTINATION);
-    if (!enclosed) return null;
-    end += enclosed[0].length;
-    destinationStart++;
-    destinationEnd = end - 1;
-  } else {
-    let depth = 0;
-    for (; end < text.length; end++) {
-      const char = text[end];
-      if (char === "\\" && /[()\\]/u.test(text[end + 1] ?? "")) {
-        end++;
-      } else if (char === "(") {
-        depth++;
-      } else if (char === ")") {
-        if (depth === 0) break;
-        depth--;
-      } else if (/[\x00-\x20\x7f]/u.test(char)) {
-        break;
-      }
-    }
-    if (depth !== 0) return null;
-    destinationEnd = end;
-  }
-
-  const separator = text.slice(end).match(whitespace)[0];
-  let close = end + separator.length;
-  if (separator && text[close] !== ")") {
-    const title = text.slice(close).match(LINK_TITLE);
-    if (!title) return null;
-    close += title[0].length;
-    close += text.slice(close).match(whitespace)[0].length;
-  }
-  return text[close] === ")"
-    ? { start: destinationStart, end: destinationEnd, close }
-    : null;
-}
-
 // Reads the destination of a link reference definition. The label starts at
 // column 0 to 3. An angle-enclosed destination ends at its closing `>` and may
 // contain spaces; an unterminated one falls back to the first word. The
@@ -177,13 +133,21 @@ function referenceLabel(label) {
   return label.trim().replace(/\s+/gu, " ").toLowerCase();
 }
 
-function scanReferenceDefinitions(text) {
+// A definition cannot interrupt a paragraph: a reference-like line in
+// `continuations` (the offsets of paragraph continuation lines) is prose,
+// unless the previous definition ends on the line before it.
+function scanReferenceDefinitions(text, continuations) {
   const definitions = [];
   let covered = 0;
   for (const match of text.matchAll(
     /^ {0,3}\[((?:\\[\s\S]|[^\[\]\\\r\n])+)\]:[ \t]*(?:\r?\n[ \t]*)?/gmu,
   )) {
     if (match.index < covered || !match[1].trim()) continue;
+    if (
+      continuations.has(match.index) &&
+      !(definitions.length && /^\r?\n$/u.test(text.slice(covered, match.index)))
+    )
+      continue;
     const rest = text.slice(match.index + match[0].length);
     const enclosed = rest.match(ANGLE_DESTINATION);
     const bare = enclosed ?? rest.match(/^\S+/u);
@@ -216,8 +180,8 @@ function scanReferenceDefinitions(text) {
 // Both the protected-link comparison and the route localizer use it, so they
 // agree on which brackets form a link. A `]` pairs with the nearest unclosed
 // `[` or `![` opener; an escaped bracket or a `]` without an opener is prose.
-function markdownLinkNodes(text) {
-  const definitions = scanReferenceDefinitions(text);
+function markdownLinkNodes(text, continuations) {
+  const definitions = scanReferenceDefinitions(text, continuations);
   const nodes = definitions.map(({ destinationStart, destinationEnd }) => ({
     type: "definition",
     start: destinationStart,
@@ -294,8 +258,8 @@ function markdownLinkNodes(text) {
 }
 
 // Spans of link destinations and autolinks. Titles and labels stay prose.
-function markdownLinkRanges(text) {
-  return markdownLinkNodes(text)
+function markdownLinkRanges(text, continuations) {
+  return markdownLinkNodes(text, continuations)
     .filter(({ type }) => type !== "reference")
     .map(({ start, end }) => ({ start, end }));
 }
@@ -303,9 +267,10 @@ function markdownLinkRanges(text) {
 // Absolute document routes in inline links and reference definitions. A
 // definition destination is a route whether the definition is plain or
 // angle-enclosed; the node scanner owns both boundaries.
-function* inlineDocumentLinks(text) {
+function* inlineDocumentLinks(text, continuations) {
   for (const { type, kind, start, end, destination } of markdownLinkNodes(
     text,
+    continuations,
   )) {
     if (
       (type === "definition" || (type === "inline" && kind === "link")) &&
@@ -389,8 +354,8 @@ function* frontmatterLinkValues(yamlText) {
 // validates, in document order. Frontmatter fields apply to the frontmatter
 // slice only, so a body line that starts with `link:` is prose. Inline links
 // and definitions apply to the whole document.
-function documentRoutes(text) {
-  const routes = [...inlineDocumentLinks(text)];
+function documentRoutes(text, continuations) {
+  const routes = [...inlineDocumentLinks(text, continuations)];
   const match = text.match(FRONTMATTER);
   if (match) {
     const offset = text.match(/^---\r?\n/u)[0].length;
@@ -411,8 +376,8 @@ function documentRoutes(text) {
 // links, definitions and autolinks compare as a set, so a translation can
 // reorder them. A reference use compares in document order and by the
 // destination that its label resolves to; the label text itself can change.
-function protectedMarkdownLinks(text) {
-  const nodes = markdownLinkNodes(text);
+function protectedMarkdownLinks(text, continuations) {
+  const nodes = markdownLinkNodes(text, continuations);
   const entry = ({ type, kind, destination }) =>
     `${kind ?? type}:${destination}`;
   return {
@@ -556,21 +521,26 @@ export function validateTranslation(source, target, markdown = false) {
     "code spans",
   );
   // Code spans are masked as well, so a literal bracket inside one cannot
-  // pair with a bracket outside it.
-  const withoutCode = (text, ranges) =>
-    replaceRanges(text, ranges, () => "\u0000");
+  // pair with a bracket outside it. The mask keeps every offset, so the
+  // paragraph context that the block scan found still applies.
   same(
-    protectedMarkdownLinks(withoutCode(original.body, sourceCode)),
-    protectedMarkdownLinks(withoutCode(translated.body, targetCode)),
+    protectedMarkdownLinks(
+      maskRanges(original.body, sourceCode),
+      sourceMarkdown.continuations,
+    ),
+    protectedMarkdownLinks(
+      maskRanges(translated.body, targetCode),
+      targetMarkdown.continuations,
+    ),
     "links",
   );
-  const bareProse = (text, code) => {
-    const masked = replaceRanges(text, code, () => "\u0000");
-    return replaceRanges(masked, markdownLinkRanges(masked), () => "\u0000");
+  const bareProse = (text, { code, continuations }) => {
+    const masked = maskRanges(text, code);
+    return maskRanges(masked, markdownLinkRanges(masked, continuations));
   };
   validateBareUrls(
-    bareProse(original.body, sourceCode),
-    bareProse(translated.body, targetCode),
+    bareProse(original.body, sourceMarkdown),
+    bareProse(translated.body, targetMarkdown),
   );
   same(
     sourceMarkdown.headings.map(({ level }) => level),
@@ -602,6 +572,22 @@ function replaceRanges(text, ranges, replacement) {
   }
   parts.push(text.slice(from));
   return parts.join("");
+}
+
+// Replaces each range with NUL characters of the same length, so offsets in
+// the result still match the input.
+function maskRanges(text, ranges) {
+  return replaceRanges(text, ranges, (index) =>
+    "\u0000".repeat(ranges[index].end - ranges[index].start),
+  );
+}
+
+// Runs `edit` on the text with code masked at the original offsets. The ranges
+// that `edit` finds therefore apply to the unmasked text.
+function editOutsideCode(text, edit) {
+  const bodyStart = text.match(FRONTMATTER)?.[0].length ?? 0;
+  const { code, continuations } = scanMarkdown(text, bodyStart);
+  return edit(maskRanges(text, code), continuations);
 }
 
 function maskCode(text, replace) {
@@ -661,21 +647,20 @@ export function localizeLinks(
     preservedRoutes.has(routeFromDestination(destination))
       ? destination
       : prefix + destination;
-  return maskCode(text, (masked) => {
-    const routes = documentRoutes(masked);
-    return replaceRanges(masked, routes, (index) =>
+  return editOutsideCode(text, (masked, continuations) => {
+    const routes = documentRoutes(masked, continuations);
+    return replaceRanges(text, routes, (index) =>
       localizeDestination(routes[index].destination),
     );
   });
 }
 
 function validateDocumentLinks(text, routes, path) {
-  maskCode(text, (masked) => {
-    for (const { destination } of documentRoutes(masked)) {
+  editOutsideCode(text, (masked, continuations) => {
+    for (const { destination } of documentRoutes(masked, continuations)) {
       if (!routes.has(routeFromDestination(destination)))
         throw new Error(`Unknown document route in ${path}: ${destination}`);
     }
-    return masked;
   });
 }
 
@@ -987,8 +972,9 @@ export async function generate(
 }
 
 async function generateProject(project, translate, lang, concurrency) {
+  // Only an omitted target selects every locale; null and "" are unknown languages.
   if (
-    lang &&
+    lang !== undefined &&
     !project.locales.some(
       (locale) => locale.lang === lang && lang !== project.sourceLang,
     )
@@ -999,7 +985,8 @@ async function generateProject(project, translate, lang, concurrency) {
   let count = 0;
   for (const locale of project.locales.filter(
     (locale) =>
-      locale.lang !== project.sourceLang && (!lang || locale.lang === lang),
+      locale.lang !== project.sourceLang &&
+      (lang === undefined || locale.lang === lang),
   )) {
     const needed = pending
       .filter((item) => item.locale.lang === locale.lang)

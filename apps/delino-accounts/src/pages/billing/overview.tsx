@@ -216,6 +216,9 @@ function SubscriptionCard() {
   >(undefined);
   useLayoutEffect(() => {
     setStartingCheckout(false);
+    // A settled start error belongs to the checkout scope that this effect
+    // ends, so it must not outlive a payment-access or account change.
+    setStartError(undefined);
     if (!canPay) return;
     const controller = new AbortController();
     checkoutScope.current = { controller, starting: false };

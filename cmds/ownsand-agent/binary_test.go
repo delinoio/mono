@@ -226,6 +226,38 @@ func processRuntimeSocketDir(t *testing.T, sandboxDir string) string {
 	return dir
 }
 
+// processRuntimeSocketDirCleanup removes the socket directory that the process
+// runtime creates outside the state tree (osb- prefix). Only a graceful delete,
+// stop or restart removes it, so a failing test or a killed agent leaves it in
+// the temporary directory.
+type processRuntimeSocketDirCleanup struct{ dir string }
+
+// registerProcessRuntimeSocketDirCleanup must run before the test starts the
+// agent or registers any guest-kill cleanup. t.Cleanup runs last in, first out,
+// so the removal then runs after those cleanups have stopped the processes.
+func registerProcessRuntimeSocketDirCleanup(t *testing.T) *processRuntimeSocketDirCleanup {
+	t.Helper()
+	c := &processRuntimeSocketDirCleanup{}
+	t.Cleanup(func() {
+		if c.dir == "" {
+			return
+		}
+		// A graceful path already removed the directory; RemoveAll accepts that.
+		if err := os.RemoveAll(c.dir); err != nil {
+			t.Errorf("remove socket directory %s: %v", c.dir, err)
+		}
+	})
+	return c
+}
+
+// track records the directory read from the sandbox's socket-dir record, as
+// soon as the record exists, so that a later failure still removes it.
+func (c *processRuntimeSocketDirCleanup) track(t *testing.T, sandboxDir string) string {
+	t.Helper()
+	c.dir = processRuntimeSocketDir(t, sandboxDir)
+	return c.dir
+}
+
 func requireProcessRuntimePathsRemoved(t *testing.T, paths ...string) {
 	t.Helper()
 	for _, path := range paths {
@@ -244,6 +276,7 @@ func TestBinaryWithProcessRuntime(t *testing.T) {
 	stateDir := t.TempDir()
 	env := processRuntimeEnv(stateDir, filepath.Join(bin, "ownsand-guest"))
 	enrollProcessRuntimeAgent(t, bin, cp, env)
+	socketDirCleanup := registerProcessRuntimeSocketDirCleanup(t)
 	agent := startProcessRuntimeAgent(t, bin, env)
 	agent.waitForReport(t, cp, 0)
 	logs := agent.logs
@@ -260,7 +293,7 @@ func TestBinaryWithProcessRuntime(t *testing.T) {
 	sandboxDir := filepath.Join(stateDir, "vms", id)
 	paths := []string{sandboxDir}
 	if runtime.GOOS == "darwin" {
-		paths = append(paths, processRuntimeSocketDir(t, sandboxDir))
+		paths = append(paths, socketDirCleanup.track(t, sandboxDir))
 	}
 	// The data path is wired: an offer gets an SDP answer, and a relay
 	// grant is acknowledged and opens a relay connection.
@@ -321,5 +354,51 @@ func TestBinaryWithProcessRuntime(t *testing.T) {
 		if strings.Contains(logs.String(), secret) {
 			t.Fatalf("logs contain a secret prefix %q", secret)
 		}
+	}
+}
+
+func TestProcessRuntimeSocketDirCleanup(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"left behind", "already removed"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			sandboxDir := filepath.Join(root, "sandbox")
+			socketDir := filepath.Join(root, "osb-fixture")
+			var existedDuringKill bool
+			t.Run("fixture", func(t *testing.T) {
+				// Same order as the binary fixtures: register first, then the
+				// kill cleanup of the agent and guest, then record the directory.
+				cleanup := registerProcessRuntimeSocketDirCleanup(t)
+				t.Cleanup(func() {
+					_, err := os.Stat(socketDir)
+					existedDuringKill = err == nil
+				})
+				if err := os.MkdirAll(sandboxDir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(socketDir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(socketDir, "g.sock"), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(sandboxDir, "socket-dir"), []byte(socketDir), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if got := cleanup.track(t, sandboxDir); got != socketDir {
+					t.Fatalf("tracked %q; want %q", got, socketDir)
+				}
+				if name == "already removed" {
+					if err := os.RemoveAll(socketDir); err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
+			if name == "left behind" && !existedDuringKill {
+				t.Error("the socket directory was removed before the kill cleanups ran")
+			}
+			requireProcessRuntimePathsRemoved(t, socketDir)
+		})
 	}
 }
