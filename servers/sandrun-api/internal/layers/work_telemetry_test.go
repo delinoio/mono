@@ -49,8 +49,11 @@ func TestCancelRequestTelemetryAfterCommit(t *testing.T) {
 		if got := countAudit(t, w.env, w.org.ID, action); uint64(got) != wantCount {
 			t.Fatalf("cancel audit count = %d, want %d", got, wantCount)
 		}
-		if got := transitionLogs(t, w, id, "request_state_changed", "QUEUED", "CANCELED", "CANCELED_BY_USER"); uint64(got) != wantCount {
+		if got := transitionLogs(t, w, id, "request_state_changed", "QUEUED", "CANCELED"); uint64(got) != wantCount {
 			t.Fatalf("queued cancellation logs = %d, want %d", got, wantCount)
+		}
+		if wantCount > 0 {
+			requireTransitionReason(t, w, id, "request_state_changed", "QUEUED", "CANCELED", "CANCELED_BY_USER")
 		}
 		assertWorkMetric(t, reader, "sandrun_requests_ended", endedLabels, wantCount, 0)
 		assertWorkMetric(t, reader, "sandrun_request_queue_wait_seconds", queueLabels, wantCount, wantWait)
@@ -110,17 +113,18 @@ func TestRequestStartTelemetryAfterCommit(t *testing.T) {
 		t.Fatalf("request state after rollback = %v, want QUEUED", got)
 	}
 	assertWorkMetric(t, reader, "sandrun_request_queue_wait_seconds", workLabels("priority", "NORMAL"), 0, 0)
-	if got := transitionLogs(t, w, id, "request_state_changed", "QUEUED", "STARTING", "NONE"); got != 0 {
+	if got := transitionLogs(t, w, id, "request_state_changed", "QUEUED", "STARTING"); got != 0 {
 		t.Fatalf("request start logs after rollback = %d", got)
 	}
 
 	failCommit()
 	w.waitState(t, id, sandrunv1.RequestState_REQUEST_STATE_STARTING)
 	eventually(t, "post-commit request start log", func() bool {
-		return transitionLogs(t, w, id, "request_state_changed", "QUEUED", "STARTING", "NONE") == 1 &&
+		return transitionLogs(t, w, id, "request_state_changed", "QUEUED", "STARTING") == 1 &&
 			workMetricCount(t, reader, "sandrun_request_queue_wait_seconds", workLabels("priority", "NORMAL")) == 1
 	})
 	assertWorkMetric(t, reader, "sandrun_request_queue_wait_seconds", workLabels("priority", "NORMAL"), 1, 7)
+	requireTransitionReason(t, w, id, "request_state_changed", "QUEUED", "STARTING", "NONE")
 	t.Log("A rejected start commit left the request queued with zero start logs and samples. The committed retry produced one start log and a 7-second queue-wait sample.")
 }
 
@@ -159,7 +163,7 @@ func TestRunnerReadinessTelemetryAfterCommit(t *testing.T) {
 		t.Fatalf("runner after rollback = %s, ready_time %v, want PREPARING and no timestamp", state, readyTime)
 	}
 	assertWorkMetric(t, reader, "sandrun_runner_start_seconds", workLabels("guest_os", "LINUX"), 0, 0)
-	if got := transitionLogs(t, w, runnerID, "runner_state_changed", "PREPARING", "WARM", "NONE"); got != 0 {
+	if got := transitionLogs(t, w, runnerID, "runner_state_changed", "PREPARING", "WARM"); got != 0 {
 		t.Fatalf("runner readiness logs after rollback = %d", got)
 	}
 
@@ -167,20 +171,23 @@ func TestRunnerReadinessTelemetryAfterCommit(t *testing.T) {
 	eventually(t, "runner readiness commit and log", func() bool {
 		readRunner()
 		return state == warm && readyTime != nil &&
-			transitionLogs(t, w, runnerID, "runner_state_changed", "PREPARING", "WARM", "NONE") == 1 &&
+			transitionLogs(t, w, runnerID, "runner_state_changed", "PREPARING", "WARM") == 1 &&
 			workMetricCount(t, reader, "sandrun_runner_start_seconds", workLabels("guest_os", "LINUX")) == 1
 	})
 	assertWorkMetric(t, reader, "sandrun_runner_start_seconds", workLabels("guest_os", "LINUX"), 1, 13)
+	requireTransitionReason(t, w, runnerID, "runner_state_changed", "PREPARING", "WARM", "NONE")
 
 	// Leave no capacity for a replacement, so the metric stays specific to this runner.
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.MaxSandboxes = 1 })
 	session := w.createSession(t, w.env.User(w.org.Owner), profileID)
 	w.waitState(t, session.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
 	eventually(t, "busy transition of the same runner", func() bool {
-		return transitionLogs(t, w, runnerID, "runner_state_changed", "WARM", "BUSY", "NONE") == 1 &&
-			transitionLogs(t, w, session.GetDevSessionId(), "request_state_changed", "STARTING", "RUNNING", "NONE") == 1
+		return transitionLogs(t, w, runnerID, "runner_state_changed", "WARM", "BUSY") == 1 &&
+			transitionLogs(t, w, session.GetDevSessionId(), "request_state_changed", "STARTING", "RUNNING") == 1
 	})
 	assertWorkMetric(t, reader, "sandrun_runner_start_seconds", workLabels("guest_os", "LINUX"), 1, 13)
+	requireTransitionReason(t, w, runnerID, "runner_state_changed", "WARM", "BUSY", "NONE")
+	requireTransitionReason(t, w, session.GetDevSessionId(), "request_state_changed", "STARTING", "RUNNING", "NONE")
 	t.Log("A rejected readiness commit left the runner PREPARING with no ready_time, WARM log or startup sample. The retry produced one WARM log and a 13-second startup sample. BUSY added no startup sample.")
 }
 
@@ -239,14 +246,18 @@ func waitForRejectedWorkCommit(t *testing.T, w *workWorld) {
 	})
 }
 
-func transitionLogs(t *testing.T, w *workWorld, id, msg, from, to, reason string) int {
+// transitionLogRecords returns every log record in logs that claims the
+// transition of the entity id from state from to state to, whatever its end
+// reason is. Counting by entity, event and state pair only keeps a premature
+// record with a wrong or missing end_reason visible to the rollback checks.
+func transitionLogRecords(t *testing.T, logs, id, msg, from, to string) []map[string]any {
 	t.Helper()
 	idKey := "request_id"
 	if msg == "runner_state_changed" {
 		idKey = "runner_id"
 	}
-	var count int
-	for line := range strings.SplitSeq(w.env.Logs.String(), "\n") {
+	var records []map[string]any
+	for line := range strings.SplitSeq(logs, "\n") {
 		if !strings.Contains(line, msg) || !strings.Contains(line, id) {
 			continue
 		}
@@ -254,11 +265,130 @@ func transitionLogs(t *testing.T, w *workWorld, id, msg, from, to, reason string
 		if err := json.Unmarshal([]byte(line), &log); err != nil {
 			t.Fatal(err)
 		}
-		if log["msg"] == msg && log[idKey] == id && log["previous_state"] == from && log["state"] == to && log["end_reason"] == reason {
-			count++
+		if log["msg"] == msg && log[idKey] == id && log["previous_state"] == from && log["state"] == to {
+			records = append(records, log)
 		}
 	}
-	return count
+	return records
+}
+
+// transitionLogs counts the transition records of one entity and state pair
+// regardless of their end reason. Rollback and exactly-once checks use it so
+// that a phantom record cannot hide behind a mislabeled end reason.
+func transitionLogs(t *testing.T, w *workWorld, id, msg, from, to string) int {
+	t.Helper()
+	return len(transitionLogRecords(t, w.env.Logs.String(), id, msg, from, to))
+}
+
+// checkTransitionReason reports whether records hold exactly one record and
+// that record carries the end reason want. A record without an end_reason
+// field fails the check.
+func checkTransitionReason(records []map[string]any, want string) error {
+	if len(records) != 1 {
+		return fmt.Errorf("transition records = %d, want exactly 1", len(records))
+	}
+	reason, ok := records[0]["end_reason"]
+	if !ok {
+		return fmt.Errorf("transition record has no end_reason, want %q", want)
+	}
+	if reason != want {
+		return fmt.Errorf("transition record end_reason = %v, want %q", reason, want)
+	}
+	return nil
+}
+
+// requireTransitionReason asserts that the entity logged the state pair once
+// and that the single record carries the expected end reason.
+func requireTransitionReason(t *testing.T, w *workWorld, id, msg, from, to, wantReason string) {
+	t.Helper()
+	if err := checkTransitionReason(transitionLogRecords(t, w.env.Logs.String(), id, msg, from, to), wantReason); err != nil {
+		t.Fatalf("%s %s %s->%s: %v", msg, id, from, to, err)
+	}
+}
+
+func TestTransitionLogHelperDetectsMislabeledRecords(t *testing.T) {
+	t.Parallel()
+	const (
+		requestMsg = "request_state_changed"
+		runnerMsg  = "runner_state_changed"
+		id         = "req-1"
+	)
+	record := func(msg, idKey, id, from, to string, reason any) string {
+		fields := map[string]any{"msg": msg, idKey: id, "previous_state": from, "state": to}
+		if reason != nil {
+			fields["end_reason"] = reason
+		}
+		line, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(line)
+	}
+	logs := func(lines ...string) string { return strings.Join(lines, "\n") + "\n" }
+	correct := record(requestMsg, "request_id", id, "QUEUED", "CANCELED", "CANCELED_BY_USER")
+	wrongReason := record(requestMsg, "request_id", id, "QUEUED", "CANCELED", "TIMED_OUT")
+	missingReason := record(requestMsg, "request_id", id, "QUEUED", "CANCELED", nil)
+
+	count := func(logs string) int {
+		return len(transitionLogRecords(t, logs, id, requestMsg, "QUEUED", "CANCELED"))
+	}
+	reasonErr := func(logs string) error {
+		return checkTransitionReason(transitionLogRecords(t, logs, id, requestMsg, "QUEUED", "CANCELED"), "CANCELED_BY_USER")
+	}
+
+	t.Run("a phantom record counts whatever its end reason is", func(t *testing.T) {
+		t.Parallel()
+		for name, line := range map[string]string{"wrong reason": wrongReason, "missing reason": missingReason, "correct reason": correct} {
+			if got := count(logs(line)); got != 1 {
+				t.Errorf("%s: records = %d, want 1", name, got)
+			}
+		}
+	})
+	t.Run("a mislabeled record fails the reason check", func(t *testing.T) {
+		t.Parallel()
+		for name, line := range map[string]string{"wrong reason": wrongReason, "missing reason": missingReason} {
+			if err := reasonErr(logs(line)); err == nil {
+				t.Errorf("%s: reason check passed, want a failure", name)
+			}
+		}
+	})
+	t.Run("a correct later record does not hide an earlier phantom", func(t *testing.T) {
+		t.Parallel()
+		for name, phantom := range map[string]string{"wrong reason": wrongReason, "missing reason": missingReason} {
+			both := logs(phantom, correct)
+			if got := count(both); got != 2 {
+				t.Errorf("%s: records = %d, want 2", name, got)
+			}
+			if err := reasonErr(both); err == nil {
+				t.Errorf("%s: reason check passed with two records, want a failure", name)
+			}
+		}
+	})
+	t.Run("one correctly labeled record passes the reason check", func(t *testing.T) {
+		t.Parallel()
+		if got := count(logs(correct)); got != 1 {
+			t.Errorf("records = %d, want 1", got)
+		}
+		if err := reasonErr(logs(correct)); err != nil {
+			t.Errorf("reason check failed: %v", err)
+		}
+		if err := reasonErr(logs()); err == nil {
+			t.Error("reason check passed with no record, want a failure")
+		}
+	})
+	t.Run("unrelated state pairs, entities and events stay out of the count", func(t *testing.T) {
+		t.Parallel()
+		unrelated := logs(
+			record(requestMsg, "request_id", id, "QUEUED", "STARTING", "NONE"),
+			record(requestMsg, "request_id", id, "STARTING", "CANCELED", "CANCELED_BY_USER"),
+			record(requestMsg, "request_id", "req-2", "QUEUED", "CANCELED", "CANCELED_BY_USER"),
+			record(runnerMsg, "runner_id", id, "QUEUED", "CANCELED", "CANCELED_BY_USER"),
+			"not a transition log line",
+		)
+		if got := count(unrelated); got != 0 {
+			t.Errorf("records = %d, want 0", got)
+		}
+	})
 }
 
 func workLabels(pairs ...string) attribute.Set {
@@ -369,7 +499,7 @@ func TestCancelRequestTelemetryUncertainCommit(t *testing.T) {
 	}
 	assertWorkMetric(t, reader, "sandrun_requests_ended", endedLabels, 0, 0)
 	assertWorkMetric(t, reader, "sandrun_request_queue_wait_seconds", queueLabels, 0, 0)
-	if got := transitionLogs(t, w, aborted, "request_state_changed", "QUEUED", "CANCELED", "CANCELED_BY_USER"); got != 0 {
+	if got := transitionLogs(t, w, aborted, "request_state_changed", "QUEUED", "CANCELED"); got != 0 {
 		t.Fatalf("cancellation logs after the aborted commit = %d", got)
 	}
 
@@ -386,17 +516,19 @@ func TestCancelRequestTelemetryUncertainCommit(t *testing.T) {
 	}
 	assertWorkMetric(t, reader, "sandrun_requests_ended", endedLabels, 1, 0)
 	assertWorkMetric(t, reader, "sandrun_request_queue_wait_seconds", queueLabels, 1, 7)
-	if got := transitionLogs(t, w, aborted, "request_state_changed", "QUEUED", "CANCELED", "CANCELED_BY_USER"); got != 1 {
+	if got := transitionLogs(t, w, aborted, "request_state_changed", "QUEUED", "CANCELED"); got != 1 {
 		t.Fatalf("cancellation logs after the lost reply = %d, want 1", got)
 	}
+	requireTransitionReason(t, w, aborted, "request_state_changed", "QUEUED", "CANCELED", "CANCELED_BY_USER")
 
 	// The retry observes the committed state and registers nothing again.
 	wantCode(t, "retry after the lost reply", cancel(aborted), connect.CodeFailedPrecondition)
 	assertWorkMetric(t, reader, "sandrun_requests_ended", endedLabels, 1, 0)
 	assertWorkMetric(t, reader, "sandrun_request_queue_wait_seconds", queueLabels, 1, 7)
-	if got := transitionLogs(t, w, aborted, "request_state_changed", "QUEUED", "CANCELED", "CANCELED_BY_USER"); got != 1 {
+	if got := transitionLogs(t, w, aborted, "request_state_changed", "QUEUED", "CANCELED"); got != 1 {
 		t.Fatalf("cancellation logs after the retry = %d, want 1", got)
 	}
+	requireTransitionReason(t, w, aborted, "request_state_changed", "QUEUED", "CANCELED", "CANCELED_BY_USER")
 	t.Log("A connection lost before COMMIT left the request queued with no telemetry. A lost COMMIT reply left it canceled with one ended event, one queue-wait sample and one log. The retry added none.")
 }
 
@@ -424,7 +556,7 @@ func TestRunnerReadinessTelemetryUncertainCommit(t *testing.T) {
 	w.fake.SetRunning(w.osOrg, sandboxID)
 	eventually(t, "lost readiness commit reply", func() bool { return fault.Fired() == 1 })
 	eventually(t, "readiness telemetry after the lost reply", func() bool {
-		return transitionLogs(t, w, runnerID, "runner_state_changed", "PREPARING", "WARM", "NONE") == 1 &&
+		return transitionLogs(t, w, runnerID, "runner_state_changed", "PREPARING", "WARM") == 1 &&
 			workMetricCount(t, reader, "sandrun_runner_start_seconds", workLabels("guest_os", "LINUX")) == 1
 	})
 	var state sandrunv1.RunnerState
@@ -438,8 +570,9 @@ func TestRunnerReadinessTelemetryUncertainCommit(t *testing.T) {
 	w.env.Clock.Advance(time.Second)
 	time.Sleep(time.Second)
 	assertWorkMetric(t, reader, "sandrun_runner_start_seconds", workLabels("guest_os", "LINUX"), 1, 13)
-	if got := transitionLogs(t, w, runnerID, "runner_state_changed", "PREPARING", "WARM", "NONE"); got != 1 {
+	if got := transitionLogs(t, w, runnerID, "runner_state_changed", "PREPARING", "WARM"); got != 1 {
 		t.Fatalf("readiness logs = %d, want 1", got)
 	}
+	requireTransitionReason(t, w, runnerID, "runner_state_changed", "PREPARING", "WARM", "NONE")
 	t.Log("A lost readiness COMMIT reply left the runner WARM with one WARM log and one 13-second startup sample, and later passes added none.")
 }

@@ -318,7 +318,10 @@ func TestOwnSandTeardownContention(t *testing.T) {
 
 			queued := w.createSession(t, w.env.User(w.org.Member), profileID)
 			const query = "SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE"
-			holder := holdTx(t, w.env, query, w.org.ID)
+			// The holder runs outside the application pool so that the teardown
+			// RPC can take the only connection of a pool capped at one and reach
+			// the organization row lock before the caller cancels.
+			holder := holdTxOutsidePool(t, w.env, query, w.org.ID)
 			releaseCleanup()
 			waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: query})
 			cancel()

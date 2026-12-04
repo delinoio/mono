@@ -5,6 +5,7 @@ package layers_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 
@@ -18,14 +19,42 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 )
 
+// sandboxTemplateSourceError reports why sb was not created from templateID.
+// A base image of the same guest OS reports the same guest OS as the template,
+// so only the stored create source tells the two apart.
+func sandboxTemplateSourceError(sb *ownsandv1.Sandbox, templateID string) error {
+	if sb == nil {
+		return errors.New("sandbox not found")
+	}
+	if got := sb.GetSource().GetTemplateId(); got != templateID {
+		return fmt.Errorf("sandbox %q source = %v, want template %q", sb.GetSandboxId(), sb.GetSource(), templateID)
+	}
+	return nil
+}
+
+func findSandbox(sandboxes []*ownsandv1.Sandbox, sandboxID string) *ownsandv1.Sandbox {
+	for _, sb := range sandboxes {
+		if sb.GetSandboxId() == sandboxID {
+			return sb
+		}
+	}
+	return nil
+}
+
 func TestDeferredRunnerTemplateGuestOS(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		warm int32
+		// baseImageControl makes the fake create request use a macOS base image
+		// in place of the replacement template. The sandbox keeps the macOS
+		// guest OS, so only the source assertion can reject it.
+		baseImageControl bool
 	}{
 		{name: "cold"},
 		{name: "warm", warm: 1},
+		{name: "cold base image control", baseImageControl: true},
+		{name: "warm base image control", warm: 1, baseImageControl: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := &workWorld{world: newWorld(t), osOrg: api.NewID()}
@@ -43,6 +72,16 @@ func TestDeferredRunnerTemplateGuestOS(t *testing.T) {
 				sessionID = w.createSession(t, member, profileID).GetDevSessionId()
 			}
 
+			if tc.baseImageControl {
+				w.fake.SetCreateRequestHook(func(_ context.Context, req *ownsandv1.CreateSandboxRequest) error {
+					if req.GetSource().GetTemplateId() == macTemplate {
+						req.Source = &ownsandv1.SandboxSource{Source: &ownsandv1.SandboxSource_BaseImage{
+							BaseImage: ownsandv1.BaseImage_BASE_IMAGE_MACOS,
+						}}
+					}
+					return nil
+				})
+			}
 			key := ownsandKey('a')
 			w.fake.AddOrg(w.osOrg, key)
 			w.fake.SetTemplate(w.osOrg, linuxTemplate, ownsandv1.GuestOs_GUEST_OS_LINUX)
@@ -83,6 +122,17 @@ func TestDeferredRunnerTemplateGuestOS(t *testing.T) {
 			sandboxID := w.runner(t, session.GetRunnerId()).GetOwnsandSandboxId()
 			if w.fake.Calls("Exec") == 0 || (warmSandboxID != "" && sandboxID != warmSandboxID) {
 				t.Fatalf("matching sandbox %q did not prepare or did not reuse warm sandbox %q", sandboxID, warmSandboxID)
+			}
+			sourceErr := sandboxTemplateSourceError(findSandbox(w.fake.Sandboxes(w.osOrg), sandboxID), macTemplate)
+			if tc.baseImageControl {
+				if sourceErr == nil {
+					t.Fatal("source assertion accepted a macOS base image in place of the replacement template")
+				}
+				t.Logf("The source assertion rejected the base image: %v", sourceErr)
+				return
+			}
+			if sourceErr != nil {
+				t.Fatal(sourceErr)
 			}
 			t.Log("The deferred mismatch caused zero sandbox creations and zero guest execs. The matching template prepared and served the request.")
 		})

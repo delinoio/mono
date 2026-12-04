@@ -5,6 +5,9 @@ package layers_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -52,6 +55,19 @@ func (w *workWorld) clearBilling(t *testing.T) {
 	w.env.Clock.Advance(billingBackoff)
 }
 
+// waitBillingDeadlineStored waits until the blocked runner has a stored
+// create_billing_retry_after. The driver sets that deadline from the test clock
+// after the fake has counted the rejected call, so a test that moves the clock
+// on the call count alone can make the deadline later than the new time.
+func (w *workWorld) waitBillingDeadlineStored(t *testing.T) {
+	t.Helper()
+	eventuallyCtx(t, "the stored create billing deadline", func(ctx context.Context) (bool, error) {
+		var stored int
+		err := w.env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM runners WHERE create_billing_retry_after IS NOT NULL").Scan(&stored)
+		return stored == 1, err
+	})
+}
+
 // holdsCreateCalls fails if CreateSandbox is called again for a while.
 func holdsCreateCalls(t *testing.T, w *workWorld, what string) int {
 	t.Helper()
@@ -62,14 +78,26 @@ func holdsCreateCalls(t *testing.T, w *workWorld, what string) int {
 
 // TestBlockedCreateIsNotReplayed: a typed billing rejection of the first
 // create keeps the runner CREATING without a CreateSandbox call per poll.
-// Once billing clears, the same key creates the sandbox.
+// Once billing clears, the same key creates the sandbox. The first rejection
+// is the first call of the runner, so the runner has no earlier call to look
+// up and sends no GetSandboxByCreateRequest.
 func TestBlockedCreateIsNotReplayed(t *testing.T) {
 	t.Parallel()
 	w := billingWorld(t)
 	profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
+	var keysMu sync.Mutex
+	var keys []string
+	w.fake.SetCreateRequestHook(func(_ context.Context, req *ownsandv1.CreateSandboxRequest) error {
+		keysMu.Lock()
+		defer keysMu.Unlock()
+		keys = append(keys, req.GetIdempotencyKey())
+		return nil
+	})
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateAdmissionError = billingBlocked(t) })
 	s := w.createSession(t, w.env.User(w.org.Member), profileID)
 	eventually(t, "the blocked create", func() bool { return w.fake.Calls("CreateSandbox") >= 1 })
+	// Keep the test clock fixed until the runner row holds its retry deadline.
+	w.waitBillingDeadlineStored(t)
 	if calls := holdsCreateCalls(t, w, "CreateSandbox calls while billing blocks them"); calls != 1 {
 		t.Fatalf("CreateSandbox calls = %d, want 1", calls)
 	}
@@ -80,6 +108,15 @@ func TestBlockedCreateIsNotReplayed(t *testing.T) {
 	w.waitState(t, s.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
 	if n := len(w.fake.Sandboxes(w.osOrg)); n != 1 {
 		t.Fatalf("sandboxes = %d, want 1", n)
+	}
+	keysMu.Lock()
+	sent := append([]string(nil), keys...)
+	keysMu.Unlock()
+	if len(sent) != 2 || sent[0] == "" || sent[0] != sent[1] {
+		t.Fatalf("create idempotency keys = %q, want the same nonempty key sent twice", sent)
+	}
+	if lookups := w.fake.Calls("GetSandboxByCreateRequest"); lookups != 0 {
+		t.Fatalf("GetSandboxByCreateRequest calls = %d, want 0 for a first rejected create", lookups)
 	}
 }
 
@@ -159,5 +196,102 @@ func TestBlockedCreateTeardownIsNotReplayed(t *testing.T) {
 	eventually(t, "the teardown lookup", func() bool { return w.fake.Calls("GetSandboxByCreateRequest") >= 1 })
 	if calls := holdsCreateCalls(t, w, "CreateSandbox calls during teardown"); calls != 1 {
 		t.Fatalf("CreateSandbox calls = %d, want 1", calls)
+	}
+}
+
+// rejectRunnerColumnWrite makes every write of a runner column that sets
+// it fail until restore runs. The condition is the SQL predicate on NEW.
+func rejectRunnerColumnWrite(t *testing.T, w *workWorld, name, column, condition string) (restore func()) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := w.env.DB.Pool.Exec(ctx, fmt.Sprintf(`
+		CREATE FUNCTION %[1]s() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			RAISE EXCEPTION 'injected %[1]s';
+		END $$;
+		CREATE TRIGGER %[1]s BEFORE UPDATE OF %[2]s ON runners
+		FOR EACH ROW WHEN (%[3]s) EXECUTE FUNCTION %[1]s();`, name, column, condition)); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if _, err := w.env.DB.Pool.Exec(ctx, fmt.Sprintf("DROP TRIGGER %[1]s ON runners; DROP FUNCTION %[1]s();", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestBlockedCreateAfterReplayLostIDWrite: one typed rejection is recorded,
+// then a replay commits a sandbox and SandRun does not store its ID. The
+// next rejection finds the committed sandbox with the read-only lookup by
+// the stored key, and no second sandbox exists.
+func TestBlockedCreateAfterReplayLostIDWrite(t *testing.T) {
+	t.Parallel()
+	w := billingWorld(t)
+	profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
+	blocked := billingBlocked(t)
+	var calls atomic.Int32
+	// The first call and every call after the replay are rejected; the
+	// second call, the replay, commits its sandbox.
+	w.fake.SetCreateHook(func(context.Context) error {
+		if calls.Add(1) == 2 {
+			return nil
+		}
+		return blocked
+	})
+	s := w.createSession(t, w.env.User(w.org.Member), profileID)
+	eventually(t, "the first typed rejection", func() bool { return calls.Load() >= 1 })
+	var runnerID string
+	if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT runner_id::text FROM runners WHERE organization_id = $1", w.org.ID).Scan(&runnerID); err != nil {
+		t.Fatal(err)
+	}
+	// Interrupt the write of the sandbox ID: the replay commits in OwnSand
+	// without SandRun learning the ID.
+	restore := rejectRunnerColumnWrite(t, w, "reject_sandbox_id_write", "ownsand_sandbox_id", "NEW.ownsand_sandbox_id IS NOT NULL")
+	w.env.Clock.Advance(billingBackoff)
+	eventually(t, "the replay that commits", func() bool { return len(w.fake.Sandboxes(w.osOrg)) == 1 })
+	eventually(t, "the interrupted ID write", func() bool {
+		return strings.Contains(w.env.Logs.String(), "injected reject_sandbox_id_write")
+	})
+	// Resume with billing still blocked. Every further CreateSandbox is
+	// rejected, so only the lookup by the stored key can find the sandbox.
+	restore()
+	w.env.Clock.Advance(billingBackoff)
+	s = w.waitState(t, s.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+	if w.fake.Calls("GetSandboxByCreateRequest") == 0 {
+		t.Fatal("the runner recovered its sandbox without the lookup by create key")
+	}
+	original := w.fake.Sandboxes(w.osOrg)[0]
+	if got := w.runner(t, s.GetRunnerId()).GetOwnsandSandboxId(); got != original.GetSandboxId() || got == "" {
+		t.Fatalf("runner sandbox = %q, want the original %q", got, original.GetSandboxId())
+	}
+	if n := len(w.fake.Sandboxes(w.osOrg)); n != 1 || s.GetRunnerId() != runnerID {
+		t.Fatalf("sandboxes = %d, runner = %q (want %q), want 1 sandbox on the original runner", n, s.GetRunnerId(), runnerID)
+	}
+}
+
+// TestBlockedCreateReplayWaitsForUncertaintyWrite: the write that records
+// the uncertainty of a replay fails once. SandRun sends no replay until the
+// write succeeds, so a sandbox that the replay commits cannot hide behind an
+// unset flag.
+func TestBlockedCreateReplayWaitsForUncertaintyWrite(t *testing.T) {
+	t.Parallel()
+	w := billingWorld(t)
+	profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateAdmissionError = billingBlocked(t) })
+	s := w.createSession(t, w.env.User(w.org.Member), profileID)
+	eventually(t, "the first typed rejection", func() bool { return w.fake.Calls("CreateSandbox") >= 1 })
+	restore := rejectRunnerColumnWrite(t, w, "reject_uncertain_write", "create_uncertain", "NEW.create_uncertain")
+	w.clearBilling(t)
+	eventually(t, "the rejected uncertainty write", func() bool {
+		return strings.Contains(w.env.Logs.String(), "runner_create_uncertain_store_failed")
+	})
+	if calls := holdsCreateCalls(t, w, "CreateSandbox calls while the uncertainty write fails"); calls != 1 {
+		t.Fatalf("CreateSandbox calls = %d, want 1 before the uncertainty is stored", calls)
+	}
+	restore()
+	w.waitState(t, s.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+	if n := len(w.fake.Sandboxes(w.osOrg)); n != 1 {
+		t.Fatalf("sandboxes = %d, want 1", n)
 	}
 }

@@ -23,6 +23,28 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/profile"
 )
 
+// The retention cutoffs are 720 elapsed hours (30 days), not an interval of 30
+// days, because PostgreSQL subtracts an interval of days on the calendar of the
+// session time zone. In a zone with a daylight-saving transition, that makes the
+// cutoff an hour early or late. An interval of hours gives the same cutoff in
+// every session time zone.
+const (
+	// endedRequestsRetentionSQL deletes ended requests more than 30 days after
+	// their end time, unless a vendor claim is still held. The poller and
+	// organization teardown need the request to release a held claim.
+	// Migration 00005_agent_claims.sql stores ClaimHeld as state 1.
+	endedRequestsRetentionSQL = `
+		DELETE FROM requests
+		WHERE end_time < $1::timestamptz - interval '720 hours'
+		  AND NOT EXISTS (
+			SELECT 1 FROM agent_claims
+			WHERE agent_claims.request_id = requests.request_id AND agent_claims.state = 1
+		  )`
+	// endedRunnersRetentionSQL deletes ended runners more than 30 days after
+	// their end time, unless their sandbox still has to be cleaned up.
+	endedRunnersRetentionSQL = "DELETE FROM runners WHERE end_time < $1::timestamptz - interval '720 hours' AND NOT sandbox_cleanup"
+)
+
 // Register mounts WorkService, registers the lease components, the daily
 // retention of ended requests and runners (30 days) and the clean-up hooks
 // of OwnSand link removal, runner profile deletion and organization
@@ -44,16 +66,8 @@ func Register(r *app.Registry, links *link.Links, profiles *profile.Profiles, m 
 	r.AddLeaseComponent(lease.ComponentFunc{ComponentName: "dispatcher", RunFunc: e.RunDispatcher})
 	r.AddLeaseComponent(lease.ComponentFunc{ComponentName: "runner_reconciler", RunFunc: e.RunReconciler})
 	r.AddLeaseComponent(lease.ComponentFunc{ComponentName: "work_gauges", RunFunc: e.RunGauges})
-	// The poller and organization teardown need the request to release a held
-	// claim. Migration 00005_agent_claims.sql stores ClaimHeld as state 1.
-	r.AddDailyJob(jobs.SQLJob(r.Service.DB, "ended_requests", `
-		DELETE FROM requests
-		WHERE end_time < $1::timestamptz - interval '30 days'
-		  AND NOT EXISTS (
-			SELECT 1 FROM agent_claims
-			WHERE agent_claims.request_id = requests.request_id AND agent_claims.state = 1
-		  )`))
-	r.AddDailyJob(jobs.SQLJob(r.Service.DB, "ended_runners", "DELETE FROM runners WHERE end_time < $1::timestamptz - interval '30 days' AND NOT sandbox_cleanup"))
+	r.AddDailyJob(jobs.SQLJob(r.Service.DB, "ended_requests", endedRequestsRetentionSQL))
+	r.AddDailyJob(jobs.SQLJob(r.Service.DB, "ended_runners", endedRunnersRetentionSQL))
 
 	links.OnRemoval(link.RemovalHook{
 		Name: "work",

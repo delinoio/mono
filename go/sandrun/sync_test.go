@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -54,6 +55,10 @@ func newRepo(t *testing.T, tracked, untracked map[string]string, gitignore strin
 	git(t, dir, "init", "-q", "--template=", "--object-format=sha1")
 	// Git uses the default XDG ignore file even without a global config.
 	git(t, dir, "config", "--local", "core.excludesFile", os.DevNull)
+	// Likewise for the default XDG attributes file, which GIT_CONFIG_GLOBAL
+	// does not cover. Set it before the first "git add" so that a host rule such
+	// as working-tree-encoding cannot change the staged content.
+	git(t, dir, "config", "--local", "core.attributesFile", os.DevNull)
 	write := func(files map[string]string) {
 		for p, content := range files {
 			full := filepath.Join(dir, filepath.FromSlash(p))
@@ -80,6 +85,8 @@ func isolateGitEnvironment(t *testing.T, dir string) {
 	// The SDK's Git subprocesses inherit the test environment too.
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	// Skip the system attributes file, which GIT_CONFIG_NOSYSTEM does not cover.
+	t.Setenv("GIT_ATTR_NOSYSTEM", "1")
 	for _, name := range strings.Fields(git(t, dir, "rev-parse", "--local-env-vars")) {
 		if _, set := os.LookupEnv(name); set {
 			// Register restoration with testing.T before unsetting the variable.
@@ -103,6 +110,35 @@ func git(t *testing.T, dir string, args ...string) string {
 		t.Fatalf("git %v: %v: %s%s", args, err, stdout.String(), stderr.String())
 	}
 	return stdout.String()
+}
+
+// TestNewRepoIgnoresHostGitAttributes keeps host attribute rules out of the
+// fixture while a rule inside the repository still applies.
+func TestNewRepoIgnoresHostGitAttributes(t *testing.T) {
+	xdg := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(xdg, "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A host rule like this makes "git add" reject a link target that is not
+	// valid ASCII.
+	if err := os.WriteFile(filepath.Join(xdg, "git", "attributes"), []byte("link working-tree-encoding=US-ASCII\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	dir := newRepo(t, map[string]string{"link": "dest-\xff", "local": "x"}, nil, "")
+	if got := strings.TrimSpace(git(t, dir, "check-attr", "working-tree-encoding", "link")); !strings.HasSuffix(got, "unspecified") {
+		t.Fatalf("host attributes rule applied to the fixture: %q", got)
+	}
+	if got := git(t, dir, "show", ":link"); got != "dest-\xff" {
+		t.Fatalf("staged link content = %q, want the unencoded bytes", got)
+	}
+	// A rule in the repository itself must still work.
+	if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("local working-tree-encoding=US-ASCII\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(git(t, dir, "check-attr", "working-tree-encoding", "local")); !strings.HasSuffix(got, "US-ASCII") {
+		t.Fatalf("repository .gitattributes rule was ignored: %q", got)
+	}
 }
 
 func TestGitHelperIgnoresStderrDiagnostics(t *testing.T) {
@@ -2861,6 +2897,101 @@ func TestReadLocalFileRejectsSwapBeforeOpen(t *testing.T) {
 	requireSyncFileChange(t, err, name, syncFileIdentityChanged)
 }
 
+func TestOpenSyncFileReportsPermissionError(t *testing.T) {
+	needPOSIX(t)
+	root := openTestSyncRoot(t, t.TempDir())
+	const name = "secret.txt"
+	if err := root.WriteFile(name, []byte("sample"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := root.Lstat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	needUnreadableFile(t, filepath.Join(root.Name(), name))
+
+	file, err := openSyncFile(root, name, listed)
+	if file != nil {
+		file.Close()
+		t.Fatal("opened an unreadable file")
+	}
+	var changed *syncFileChangedError
+	if errors.As(err, &changed) || !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), name) {
+		t.Fatalf("openSyncFile error = %v, want a permission error that names %q", err, name)
+	}
+}
+
+func TestOpenSyncFileReportsChangeOfUnreadableFile(t *testing.T) {
+	needPOSIX(t)
+	root := openTestSyncRoot(t, t.TempDir())
+	const name = "secret.txt"
+	if err := root.WriteFile(name, []byte("sample"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := root.Lstat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceSyncTestFile(root.Name(), name, "saved.txt"); err != nil {
+		t.Fatal(err)
+	}
+	needUnreadableFile(t, filepath.Join(root.Name(), name))
+
+	// The replacement is a different file, so the change wins over the open error.
+	_, err = openSyncFile(root, name, listed)
+	requireSyncFileChange(t, err, name, syncFileIdentityChanged)
+}
+
+func TestOpenSyncFileReportsRemovedFile(t *testing.T) {
+	root := openTestSyncRoot(t, t.TempDir())
+	const name = "gone.txt"
+	if err := root.WriteFile(name, []byte("sample"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := root.Lstat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Remove(name); err != nil {
+		t.Fatal(err)
+	}
+	_, err = openSyncFile(root, name, listed)
+	requireSyncFileChange(t, err, name, syncFileIdentityChanged)
+}
+
+func TestSyncStopsBeforeUploadOnUnreadableFile(t *testing.T) {
+	needPOSIX(t)
+	c, srv, org := newTestClient(t, "")
+	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	const name = "secret.txt"
+	dir := newRepo(t, map[string]string{name: "sample", "other.txt": "other"}, nil, "")
+	needUnreadableFile(t, filepath.Join(dir, name))
+
+	params := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
+	_, err := c.Sync(t.Context(), params)
+	var changed *syncFileChangedError
+	if err == nil || errors.As(err, &changed) || !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), name) {
+		t.Fatalf("Sync error = %v, want a permission error that names %q", err, name)
+	}
+	if got := srv.Calls(writeProc); got != 0 {
+		t.Fatalf("sync sent %d file writes after the scan failed", got)
+	}
+}
+
+// needUnreadableFile removes all permissions from path. It skips the test when
+// the process can still open the file, for example as root.
+func needUnreadableFile(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
+	if f, err := os.Open(path); err == nil {
+		f.Close()
+		t.Skip("the process can read files without permissions")
+	}
+}
+
 // Keep the old file allocated so the replacement has a different identity.
 func replaceSyncTestFile(dir, name, saved string) error {
 	if err := os.Rename(filepath.Join(dir, name), filepath.Join(dir, saved)); err != nil {
@@ -3007,29 +3138,45 @@ func TestSyncPlansAgainUnderTheLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := guestManifest(t, ds)
-	other := false
+	// Build the other sync's manifest here: the callback below runs on the fake
+	// server's request goroutine, where t.Fatal must not be called.
+	replaced := manifest{Version: want.Version, PathsValidated: want.PathsValidated, Files: maps.Clone(want.Files)}
+	sum := sha256.Sum256([]byte("v2"))
+	replaced.Files["a.txt"] = manifestEntry{Size: 2, SHA256: hex.EncodeToString(sum[:]), Mode: modeFile}
+	replacedBody, err := json.Marshal(replaced)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		mu       sync.Mutex
+		other    bool
+		writeErr error
+	)
 	srv.BeforeExec = func(req *sandrunv1.ExecDevSessionRequest) {
+		mu.Lock()
+		defer mu.Unlock()
 		if other || req.GetEnv()[guestEnvLock] == "" || req.GetEnv()[guestEnvForce] == "" {
 			return
 		}
 		// The other sync ends just before this sync takes the lock.
 		other = true
-		if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("v2"), 0o644); err != nil {
-			t.Error(err)
-		}
-		m := guestManifest(t, ds)
-		sum := sha256.Sum256([]byte("v2"))
-		m.Files["a.txt"] = manifestEntry{Size: 2, SHA256: hex.EncodeToString(sum[:]), Mode: modeFile}
-		b, _ := json.Marshal(m)
-		if err := os.WriteFile(ws+manifestSuffix, b, 0o644); err != nil {
-			t.Error(err)
-		}
+		writeErr = errors.Join(
+			os.WriteFile(filepath.Join(ws, "a.txt"), []byte("v2"), 0o644),
+			os.WriteFile(ws+manifestSuffix, replacedBody, 0o644),
+		)
 	}
 	res, err := c.Sync(ctx, SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir})
+	mu.Lock()
+	tookLock, failure := other, writeErr
+	mu.Unlock()
+	// Report the fixture's own failure first: it explains any sync error below.
+	if failure != nil {
+		t.Fatalf("replacing the guest files before the lock failed: %v (sync error: %v)", failure, err)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !other {
+	if !tookLock {
 		t.Fatal("the sync took no lock")
 	}
 	if res.Uploaded != 1 || readGuest(t, ds, "a.txt") != "v1" {

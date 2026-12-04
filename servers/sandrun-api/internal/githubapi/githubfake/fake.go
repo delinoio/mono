@@ -84,6 +84,9 @@ type Fake struct {
 type Installation struct {
 	githubapi.Installation
 	Suspended bool
+	// SuspendedAt is when the installation moved from active to suspended. It
+	// is set only while Suspended is true; SetSuspended maintains it.
+	SuspendedAt time.Time
 	// Users can see the installation in GET /user/installations.
 	Users  []string
 	Groups []githubapi.RunnerGroup
@@ -167,8 +170,23 @@ func (f *Fake) Update(fn func()) {
 	fn()
 }
 
-// SetSuspended suspends or unsuspends an installation.
-func (f *Fake) SetSuspended(id int64, v bool) { f.Update(func() { f.installations[id].Suspended = v }) }
+// SetSuspended suspends or unsuspends an installation. A move from active to
+// suspended stores the fake clock time as the suspension time. A repeated
+// suspension keeps the stored time, as the installation stays suspended, and an
+// unsuspension clears it, so a later suspension gets a fresh time. Both
+// installation endpoints report the stored time as suspended_at.
+func (f *Fake) SetSuspended(id int64, v bool) {
+	f.Update(func() {
+		inst := f.installations[id]
+		switch {
+		case v && !inst.Suspended:
+			inst.SuspendedAt = f.now().UTC()
+		case !v:
+			inst.SuspendedAt = time.Time{}
+		}
+		inst.Suspended = v
+	})
+}
 
 // SetAccountLogin changes the login of an installation's account.
 func (f *Fake) SetAccountLogin(id int64, login string) {
@@ -239,14 +257,39 @@ func (f *Fake) AddRunner(installationID int64, name string, labels ...string) {
 	})
 }
 
-// SetBusy marks a runner busy (it took a job), so a removal gets 422.
+// SetBusy marks the runner with this name busy (it took a job), so a removal
+// gets 422. Runner names are unique only within an organization, so SetBusy
+// is for a name that one registration holds: it panics when several
+// registrations share the name, because the target would be ambiguous. Use
+// SetBusyByID for same-name runners of different organizations. A name that no
+// registration holds changes nothing.
 func (f *Fake) SetBusy(name string, busy bool) {
 	f.Update(func() {
+		var match []*Runner
 		for _, r := range f.runners {
 			if r.Name == name {
-				r.Busy = busy
+				match = append(match, r)
 			}
 		}
+		if len(match) > 1 {
+			panic(fmt.Sprintf("githubfake: SetBusy(%q) is ambiguous: %d registrations share the name; use SetBusyByID", name, len(match)))
+		}
+		for _, r := range match {
+			r.Busy = busy
+		}
+	})
+}
+
+// SetBusyByID marks the runner with this registration ID busy, so a removal
+// gets 422. It panics when no registration has the ID, so a test cannot pass
+// by marking nothing.
+func (f *Fake) SetBusyByID(id int64, busy bool) {
+	f.Update(func() {
+		r := f.runners[id]
+		if r == nil {
+			panic(fmt.Sprintf("githubfake: SetBusyByID(%d): no such runner", id))
+		}
+		r.Busy = busy
 	})
 }
 
@@ -306,14 +349,14 @@ func (f *Fake) suspendedAt(inst *Installation) *string {
 	if !inst.Suspended {
 		return nil
 	}
-	stamp := f.now().UTC().Format(time.RFC3339)
+	stamp := inst.SuspendedAt.Format(time.RFC3339)
 	return &stamp
 }
 
 func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Path
 	parts := strings.Split(strings.Trim(p, "/"), "/")
-	if strings.HasSuffix(p, "/generate-jitconfig") {
+	if r.Method == http.MethodPost && len(parts) == 5 && parts[0] == "orgs" && parts[2] == "actions" && parts[3] == "runners" && parts[4] == "generate-jitconfig" {
 		f.mu.Lock()
 		gate := f.JITGate
 		f.mu.Unlock()
@@ -464,12 +507,15 @@ func (f *Fake) installationOf(r *http.Request, org string) (*Installation, int) 
 }
 
 func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest []string) {
-	inst, status := f.installationOf(r, org)
-	op := "org_" + strings.Join(rest, "_")
+	// Only the documented routes match, by method and exact segment count.
+	// Anything else, such as another collection name or extra segments,
+	// gets the standard unknown-route answer before the call is counted or
+	// authenticated, and never touches the runner inventory.
+	var op string
 	switch {
-	case r.Method == http.MethodGet && rest[0] == "runner-groups":
+	case r.Method == http.MethodGet && len(rest) == 1 && rest[0] == "runner-groups":
 		op = "list_runner_groups"
-	case r.Method == http.MethodPost && len(rest) == 2 && rest[1] == "generate-jitconfig":
+	case r.Method == http.MethodPost && len(rest) == 2 && rest[0] == "runners" && rest[1] == "generate-jitconfig":
 		op = "generate_jitconfig"
 	case r.Method == http.MethodGet && len(rest) == 1 && rest[0] == "runners":
 		op = "list_runners"
@@ -477,7 +523,11 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 		op = "get_runner"
 	case r.Method == http.MethodDelete && len(rest) == 2 && rest[0] == "runners":
 		op = "delete_runner"
+	default:
+		writeJSON(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
+		return
 	}
+	inst, status := f.installationOf(r, org)
 	f.calls[op]++
 	if inst == nil {
 		writeJSON(w, status, map[string]string{"message": "denied"})

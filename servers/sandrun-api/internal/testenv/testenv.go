@@ -73,6 +73,13 @@ func (c *Clock) Advance(d time.Duration) {
 	c.mu.Unlock()
 }
 
+// Rewind moves the clock backwards, like a host clock correction.
+func (c *Clock) Rewind(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(-d)
+	c.mu.Unlock()
+}
+
 // SafeBuffer is a concurrency-safe log sink.
 type SafeBuffer struct {
 	mu  sync.Mutex

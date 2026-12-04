@@ -127,7 +127,7 @@ When the OwnSand link is `ACTIVE`, `CreateRunnerProfile` checks template sources
 - OwnSand `not_found` or a guest OS mismatch returns `invalid_argument`.
 - OwnSand `unauthenticated` or `permission_denied` returns `failed_precondition` with `OwnSand rejected the organization's OwnSand API key`. Only `unauthenticated` marks the link `INVALID` if the rejected key is still the stored key.
 - OwnSand `resource_exhausted` returns `resource_exhausted` with the OwnSand message prefixed by `OwnSand: `.
-- OwnSand `unavailable` or `deadline_exceeded` returns `unavailable` with `OwnSand is unavailable; try again`.
+- OwnSand `unavailable` or `deadline_exceeded` returns `unavailable` with `OwnSand is unavailable; try again`. If the caller's own deadline expires during the lookup, the call returns `deadline_exceeded` with `request deadline exceeded` instead.
 - Other OwnSand Connect errors return `internal` with `internal error`. Local request cancellation returns `canceled`.
 
 ### Agent integration messages
@@ -180,7 +180,7 @@ Each `output_truncated` event gives the next stdout and stderr offsets for resum
 
 - `Request`: `request_id`, `runner_profile_id`, `kind`, `source_key` (the GitHub job ID or vendor request key as text, for display), `state`, `end_reason`, `priority`, `queued_at`, `started_at`, `ended_at`, `runner_id` when a runner serves it, and for `GITHUB_JOB` the `github_installation_id`, the repository full name, the workflow run ID and the job name.
 - `WatchQueueResponse` is a `oneof` of `keepalive`, `request`, `runner` and `snapshot_complete`. Each stream first sends every non-terminal request and runner and then `snapshot_complete`, and then sends each changed request or runner.
-- `WatchQueue` sends a keepalive at least every 30 seconds and ends before 14 minutes. The client reconnects. After the rotation deadline passes, the server starts no further event, including the rest of a batch, `snapshot_complete` and a keepalive, and ends the stream with an OK status. A write already in progress finishes, or ends at the write deadline. When the stream limit is reached, the server rejects additional streams before sending an event.
+- `WatchQueue` sends a keepalive at least every 30 seconds, including while the first snapshot read is still in progress, so a keepalive can come before the first request or runner. The keepalive timer starts after authorization and stream admission. Exactly one `snapshot_complete` follows the snapshot rows and comes before any incremental event. It ends before 14 minutes. The client reconnects. After the rotation deadline passes, the server starts no further event, including the rest of a batch, `snapshot_complete` and a keepalive, and ends the stream with an OK status. A write already in progress finishes, or ends at the write deadline. When the stream limit is reached, the server rejects additional streams before sending an event.
 - `GetCapacityResponse` lists one `DeviceCapacity` per device: the OwnSand device ID and name, `DeviceState`, the host OS and architecture as text, the limits, the effective vCPU limit, the allocation and the SandRun runner counts by `RunnerState`.
 - `Runner`: `runner_id`, `runner_profile_id`, `kind`, `state`, `end_reason`, `ownsand_sandbox_id`, `ownsand_device_id`, `request_id` when it serves one, `github_installation_id` for `GITHUB_JOB`, `created_at`, `ended_at` and, when it ended with an OwnSand end reason, that reason as text.
 

@@ -384,6 +384,15 @@ func (ps *Profiles) checkTemplate(ctx context.Context, p *Profile) error {
 	}
 	guest, err := client.TemplateGuestOS(ctx, p.TemplateID)
 	if err != nil {
+		// A caller context that has ended makes the SDK answer with a
+		// Connect deadline_exceeded or canceled code. That is not an OwnSand
+		// outage, so return the context error and let Service.Internal map
+		// it to the caller's own deadline_exceeded or canceled status. A
+		// provider deadline with a live caller context still maps to
+		// unavailable below.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return fmt.Errorf("check template: %w", ctxErr)
+		}
 		var ce *connect.Error
 		if errors.Is(err, context.Canceled) || !errors.As(err, &ce) {
 			return fmt.Errorf("check template: %w", err)

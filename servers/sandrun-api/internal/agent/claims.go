@@ -200,6 +200,29 @@ func (h *Hub) latestClaim(ctx context.Context, q db.Querier, orgID string, vendo
 	return c, req, nil
 }
 
+// openClaim returns a claim of a vendor request whose request is open
+// (not terminal) with that request, or nil. It does not rely on the claim
+// creation times: after a backwards clock step the claim of an open request
+// can sort behind the claim of an ended one, so the newest claim alone does
+// not show whether the vendor request has an open request. The newest open
+// claim wins when more than one is open.
+func (h *Hub) openClaim(ctx context.Context, q db.Querier, orgID string, vendor sandrunv1.AgentVendor, vendorRequestID string) (*Claim, *work.Request, error) {
+	c, err := scanClaim(q.QueryRow(ctx, `SELECT `+claimColumns+` FROM agent_claims c JOIN requests r ON r.request_id = c.request_id
+		WHERE c.organization_id = $1 AND c.vendor = $2 AND c.vendor_request_id = $3 AND r.state = ANY($4)
+		ORDER BY c.create_time DESC, c.request_id DESC LIMIT 1`, orgID, int16(vendor), vendorRequestID, work.OpenRequestStates()))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	req, err := h.engine.GetRequest(ctx, q, orgID, c.RequestID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return c, req, nil
+}
+
 // nextSourceKey returns the source key of a new request of a vendor
 // request: the vendor request ID when no request of the source has it, and
 // otherwise `<vendor request ID>#<n>` with n one more than the highest
@@ -605,9 +628,13 @@ type pendingAdmission struct {
 type admissionOutcome string
 
 const (
-	admissionUnresolved     admissionOutcome = "in progress"
-	admissionCommitted      admissionOutcome = "committed"
-	admissionAborted        admissionOutcome = "aborted"
+	admissionUnresolved admissionOutcome = "in progress"
+	admissionCommitted  admissionOutcome = "committed"
+	admissionAborted    admissionOutcome = "aborted"
+	// admissionExpired means PostgreSQL no longer retains the transaction
+	// status and no claim row is visible. The local entry is dropped without a
+	// release; recoverAdmission settles the durable pending row.
+	admissionExpired        admissionOutcome = "expired"
 	admissionReleasePending admissionOutcome = "release pending"
 	admissionAbsent         admissionOutcome = ""
 )
@@ -699,6 +726,12 @@ func (h *Hub) reconcileAdmission(key vendorRequestKey) admissionOutcome {
 			return outcome
 		case admissionCommitted:
 			h.admissionCommitted(p.lease, p)
+		case admissionExpired:
+			// A missing claim never proves rollback, so nothing is released
+			// here. Dropping the local entry lets recoverAdmission handle the
+			// durable pending row under its lease and worker-binding checks.
+			h.log.WarnContext(p.lease, "agent_admission_status_expired", slog.String("organization_id", p.claim.OrganizationID),
+				slog.String("vendor", VendorLabel(p.claim.Vendor)), slog.String("request_id", p.claim.RequestID))
 		case admissionAborted:
 			p.transactionID = ""
 			done, err := h.releasePendingAdmission(p.lease, &p)
@@ -723,12 +756,16 @@ func (h *Hub) probeAdmission(ctx context.Context, p pendingAdmission) admissionO
 	var status *string
 	// A visible claim proves that the request and claim committed together.
 	// A missing row can precede a late commit. Only PostgreSQL's transaction
-	// status can prove rollback. A NULL status means that evidence expired.
+	// status can prove rollback. A NULL status means that evidence expired,
+	// which differs from a failed lookup or an in-progress transaction.
 	err := h.svc.DB.Pool.QueryRow(probeCtx, `SELECT CASE WHEN EXISTS (
 		SELECT 1 FROM agent_claims WHERE request_id = $1
 	) THEN 'committed' ELSE pg_xact_status($2::text::xid8) END`, p.claim.RequestID, p.transactionID).Scan(&status)
-	if err != nil || status == nil {
+	if err != nil {
 		return admissionUnresolved
+	}
+	if status == nil {
+		return admissionExpired
 	}
 	switch admissionOutcome(*status) {
 	case admissionCommitted:
