@@ -323,10 +323,14 @@ func (h MemberHandler) ListMembers(ctx context.Context, req *connect.Request[san
 	if h.DisplayNames != nil && len(userIDs) > 0 {
 		names, err := h.DisplayNames.DisplayNames(ctx, userIDs)
 		if err != nil {
+			// A source may return a partial map together with an error.
+			// Apply no name then, so the roster stays consistent with the
+			// DisplayNameSource contract.
 			h.Logger.WarnContext(ctx, "display_names_unavailable", slog.Any("error", err))
-		}
-		for _, m := range resp.Members {
-			m.DisplayName = names[m.UserId]
+		} else {
+			for _, m := range resp.Members {
+				m.DisplayName = names[m.UserId]
+			}
 		}
 	}
 	resp.NextPageToken = NextPageToken(len(resp.Members), limit, last)

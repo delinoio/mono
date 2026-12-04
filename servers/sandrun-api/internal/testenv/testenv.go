@@ -121,6 +121,12 @@ func WithExtension(ext app.Extension) Option {
 	return func(o *app.Options) { o.Extensions = append(o.Extensions, ext) }
 }
 
+// WithDisplayNames wires the source that ListMembers reads member display
+// names from.
+func WithDisplayNames(source api.DisplayNameSource) Option {
+	return func(o *app.Options) { o.DisplayNames = source }
+}
+
 // WithLayers wires every layer of sandrun-api with the fake OwnSand API and
 // fills out with the shared parts. The engine uses short intervals.
 func WithLayers(fake *ownsandfake.Fake, out *layers.Layers) Option {
