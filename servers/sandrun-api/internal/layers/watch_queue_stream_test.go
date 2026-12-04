@@ -607,7 +607,21 @@ func TestWatchQueueJobDetailsReadFailure(t *testing.T) {
 			}
 			// Commit the request and the unavailable details table together so
 			// even an active watch cannot read the details before the failure.
+			// Insert a request without GitHub job details first, so it has the
+			// lower change sequence. The watch reads it with the failed batch and
+			// needs nothing from github_jobs, so a watch that sends rows before it
+			// enriches the batch would send this request.
 			tx := beginQueueWatchWriter(t, ctx, env)
+			var independentID string
+			if err := tx.QueryRow(ctx, `INSERT INTO requests (request_id, organization_id, runner_profile_id, kind, source,
+					source_key, state, priority, queue_time, queue_deadline, create_time, update_time)
+				VALUES (gen_random_uuid(), $1, gen_random_uuid(), $2, $3, gen_random_uuid()::text,
+					$4, $5, now(), now() + interval '1 hour', now(), now())
+				RETURNING request_id::text`, org.ID, int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION),
+				int16(work.SourceDevSession), int16(watchRequestOpen),
+				int16(sandrunv1.Priority_PRIORITY_NORMAL)).Scan(&independentID); err != nil {
+				t.Fatal(err)
+			}
 			var requestID string
 			if err := tx.QueryRow(ctx, `WITH queued AS (
 				INSERT INTO requests (request_id, organization_id, runner_profile_id, kind, source, source_key,
@@ -647,6 +661,10 @@ func TestWatchQueueJobDetailsReadFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			reconnected := start()
+			independent := nextQueueWatchEvent(t, reconnected).GetRequest()
+			if independent.GetRequestId() != independentID || independent.GetGithubJob() != nil {
+				t.Fatalf("reconnected watch returned %v, want the request %s without GitHub job details", independent, independentID)
+			}
 			req := nextQueueWatchEvent(t, reconnected).GetRequest()
 			if req.GetRequestId() != requestID || !proto.Equal(req.GetGithubJob(), wantJob) {
 				t.Fatalf("reconnected watch returned %v, want request %s with job %v", req, requestID, wantJob)
@@ -654,7 +672,7 @@ func TestWatchQueueJobDetailsReadFailure(t *testing.T) {
 			if event := nextQueueWatchEvent(t, reconnected); event.GetSnapshotComplete() == nil {
 				t.Fatalf("expected snapshot_complete, got %v", event)
 			}
-			t.Log("Reconnected WatchQueue delivered the unchanged request with all GitHub job details")
+			t.Log("Reconnected WatchQueue delivered both requests, the second with all GitHub job details")
 		})
 	}
 }
