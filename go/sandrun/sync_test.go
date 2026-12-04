@@ -998,7 +998,9 @@ const gitShimStopLimit = 15 * time.Second
 // and then sleeps instead of running the Git command named by
 // SANDRUN_TEST_GIT_COMMAND. With SANDRUN_TEST_GIT_ORPHAN set, it runs the sleep
 // as a child that outlives the killed shell and keeps the stdout pipe open,
-// which models a command that stays alive after the context ends.
+// which models a command that stays alive after the context ends. In that mode
+// the shim writes the start marker only after it has started the child, so a
+// test that cancels on the marker never kills the shell before the child exists.
 func installGitShim(t *testing.T) {
 	t.Helper()
 	realGit, err := exec.LookPath("git")
@@ -1013,12 +1015,15 @@ matches() {
 	[ "$*" = "$SANDRUN_TEST_GIT_COMMAND" ]
 }
 if matches "$@"; then
-	: > "$SANDRUN_TEST_GIT_STARTED"
 	if [ -n "$SANDRUN_TEST_GIT_ORPHAN" ]; then
+		# Start the orphan before the marker: a cancellation that lands right
+		# after the marker must find the sleep already holding the stdout pipe.
 		sleep "$SANDRUN_TEST_GIT_SLEEP" &
+		: > "$SANDRUN_TEST_GIT_STARTED"
 		wait
 		exit 0
 	fi
+	: > "$SANDRUN_TEST_GIT_STARTED"
 	exec sleep "$SANDRUN_TEST_GIT_SLEEP"
 fi
 PATH="$SANDRUN_TEST_GIT_PATH" exec "$SANDRUN_TEST_REAL_GIT" "$@"
