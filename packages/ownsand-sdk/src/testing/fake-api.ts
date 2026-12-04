@@ -149,6 +149,49 @@ async function nextStreamStep(
 }
 
 /**
+ * Reads a whole body, rejecting with the signal's reason as soon as the signal
+ * aborts, even when the body source never produces another chunk. The reader is
+ * canceled on abort so a stalled source is released.
+ */
+async function readRequestBody(
+  source: Request | Response,
+  signal: AbortSignal,
+): Promise<Uint8Array> {
+  const reader = source.body?.getReader();
+  if (reader === undefined) return new Uint8Array(0);
+  const aborted = Promise.withResolvers<never>();
+  const onAbort = () => aborted.reject(signal.reason);
+  signal.addEventListener("abort", onAbort, { once: true });
+  const chunks: Uint8Array[] = [];
+  try {
+    const readAll = async () => {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        chunks.push(value);
+      }
+    };
+    const reading = readAll();
+    // Keep observing the read if it settles after the abort.
+    reading.catch(() => {});
+    await Promise.race([reading, aborted.promise]);
+  } catch (error) {
+    if (signal.aborted) await reader.cancel(signal.reason).catch(() => {});
+    throw error;
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return out;
+}
+
+/**
  * An in-memory control plane that speaks the Connect protocol (binary) over
  * a `fetch` function, so the SDK runs its real Connect client stack. Tests
  * register handlers per method and read the call log.
@@ -209,10 +252,9 @@ export class FakeApi {
       return new Response(null, { status: 404 });
     }
     const headers = new Headers(requestInput?.headers ?? init?.headers);
-    const body = new Uint8Array(
-      await (
-        requestInput ?? new Response(init?.body as BodyInit)
-      ).arrayBuffer(),
+    const body = await readRequestBody(
+      requestInput ?? new Response(init?.body as BodyInit),
+      signal,
     );
     // The body read is asynchronous, so the caller can cancel during it.
     if (signal.aborted) throw signal.reason;

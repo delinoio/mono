@@ -881,4 +881,95 @@ describe("FakeApi cancellation before dispatch", () => {
     expect(indexes).toEqual([]);
     expect(h.api.callsOf("Exec")).toHaveLength(0);
   });
+
+  describe("stalled request body", () => {
+    /** A body that never produces a chunk; records how it was released. */
+    function stalledBody() {
+      const state = { canceledWith: undefined as unknown, canceled: false };
+      const stream = new ReadableStream<Uint8Array>({
+        cancel(reason) {
+          state.canceled = true;
+          state.canceledWith = reason;
+        },
+      });
+      return { stream, state };
+    }
+
+    type Form = "init" | "request";
+
+    function fetchWithBody(
+      h: ReturnType<typeof setup>,
+      form: Form,
+      body: ReadableStream<Uint8Array>,
+      signal: AbortSignal,
+    ) {
+      const init = {
+        method: "POST",
+        headers: { "content-type": "application/proto" },
+        body,
+        duplex: "half",
+        signal,
+      };
+      return form === "init"
+        ? h.api.fetch(GET_SANDBOX_URL, init as RequestInit)
+        : h.api.fetch(new Request(GET_SANDBOX_URL, init as RequestInit));
+    }
+
+    test.each(["init", "request"] as const)(
+      "rejects with the abort reason while a stalled body is open (%s)",
+      async (form) => {
+        const h = setup();
+        const indexes: number[] = [];
+        h.api.unary(SandboxService, "GetSandbox", (_req, call) => {
+          indexes.push(call.index);
+          return { sandbox: {} };
+        });
+        const controller = new AbortController();
+        const reason = new Error("aborted with a stalled body");
+        const { stream, state } = stalledBody();
+
+        const pending = fetchWithBody(h, form, stream, controller.signal);
+        const outcome = pending.then(
+          () => "resolved",
+          (error: unknown) => error,
+        );
+        // Let fetch reach the body read before aborting.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        controller.abort(reason);
+
+        expect(await outcome).toBe(reason);
+        expect(indexes).toEqual([]);
+        expect(h.api.callsOf("GetSandbox")).toHaveLength(0);
+        expect(state.canceled).toBe(true);
+        expect(state.canceledWith).toBe(reason);
+
+        await getSandbox(h);
+        expect(indexes).toEqual([0]);
+      },
+    );
+
+    test("still dispatches a body that is already readable", async () => {
+      const h = setup();
+      const indexes: number[] = [];
+      h.api.unary(SandboxService, "GetSandbox", (_req, call) => {
+        indexes.push(call.index);
+        return { sandbox: {} };
+      });
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.close();
+        },
+      });
+
+      const response = await fetchWithBody(
+        h,
+        "init",
+        stream,
+        new AbortController().signal,
+      );
+
+      expect(response.status).toBe(200);
+      expect(indexes).toEqual([0]);
+    });
+  });
 });
