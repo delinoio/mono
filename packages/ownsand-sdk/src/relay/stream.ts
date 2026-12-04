@@ -244,6 +244,14 @@ export async function* watchedRelayStream<T>(
         }
       })().catch(() => {})
     : undefined;
+  // True when the acceptance window is spent while the continuation is still
+  // unaccepted, the stream is not already stopped and the caller has not
+  // cancelled (caller cancellation keeps precedence).
+  const acceptanceExpired = (): boolean =>
+    acceptanceBound !== undefined &&
+    !stopDeadline.signal.aborted &&
+    !callerSignal?.aborted &&
+    acceptanceBound.window.remainingMs() <= 0;
   try {
     const iterator = open({
       signal: call.signal,
@@ -265,6 +273,16 @@ export async function* watchedRelayStream<T>(
             cause: error,
           });
         }
+        // The rejection can settle at or after the cutoff before the timer
+        // callback has run; the unaccepted continuation is still late.
+        if (acceptanceExpired()) {
+          const expired = new AcceptanceDeadlineError(
+            acceptanceDeadlineMessage,
+            { cause: error },
+          );
+          call.abort(expired);
+          throw expired;
+        }
         if (idleFired && !callerSignal?.aborted) {
           throw new StreamIdleError("relay stream idle limit reached", {
             cause: error,
@@ -273,6 +291,15 @@ export async function* watchedRelayStream<T>(
         throw error;
       }
       if (result.done) {
+        // A clean end at or after the cutoff, before the timer callback ran,
+        // is not an accepted continuation either.
+        if (acceptanceExpired()) {
+          const expired = new AcceptanceDeadlineError(
+            acceptanceDeadlineMessage,
+          );
+          call.abort(expired);
+          throw expired;
+        }
         return;
       }
       // A frame that arrives after the caller cancelled is discarded for

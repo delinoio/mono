@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { getEventListeners } from "node:events";
-import { Code } from "@connectrpc/connect";
+import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, test } from "@rstest/core";
 import { ActivityRegistry } from "../connection.ts";
 import { VirtualClock } from "../testing/virtual-clock.ts";
@@ -448,5 +448,105 @@ describe("watchedRelayStream caller cancellation before a delivered frame", () =
       seen.push(v);
     }
     expect(seen).toEqual(["data", "terminal"]);
+  });
+});
+
+describe("watchedRelayStream acceptance deadline for a stream that ends", () => {
+  // The clock does not dispatch timers, so the deadline timer callback never
+  // runs and only the end-of-stream check can enforce the cutoff.
+  test.each([
+    { end: "error", elapsed: 59_999, expired: false, canceled: false },
+    { end: "clean", elapsed: 59_999, expired: false, canceled: false },
+    { end: "error", elapsed: 60_000, expired: true, canceled: false },
+    { end: "clean", elapsed: 60_000, expired: true, canceled: false },
+    { end: "error", elapsed: 60_001, expired: true, canceled: false },
+    { end: "clean", elapsed: 60_001, expired: true, canceled: false },
+    { end: "error", elapsed: 60_000, expired: false, canceled: true },
+    { end: "clean", elapsed: 60_000, expired: false, canceled: true },
+  ])(
+    "handles a $end end at $elapsed ms before timer dispatch (canceled: $canceled)",
+    async ({ end, elapsed, expired, canceled }) => {
+      const { clock, ctx } = setup();
+      let now = 0;
+      const clockWithoutTimerDispatch = {
+        now: () => now,
+        wallNow: () => clock.wallNow(),
+        sleep: (ms: number, signal?: AbortSignal) => clock.sleep(ms, signal),
+      };
+      const window = new RecoveryWindow(clockWithoutTimerDispatch);
+      window.fail();
+      const caller = new AbortController();
+      const reason = new Error("caller stop");
+      const wire = new ConnectError("not found", Code.NotFound);
+      const settle = Promise.withResolvers<void>();
+      let callSignal: AbortSignal | undefined;
+      const stream = watchedRelayStream(
+        { ...ctx, clock: clockWithoutTimerDispatch },
+        "g",
+        caller.signal,
+        async function* ({ signal }) {
+          callSignal = signal;
+          await settle.promise;
+          if (end === "error") throw wire;
+        },
+        { window, isAccepted: (value) => value === "accepted" },
+      );
+      const first = stream.next();
+      now = elapsed;
+      if (canceled) caller.abort(reason);
+      expect(clock.now()).toBe(0);
+      settle.resolve();
+
+      if (canceled) {
+        // Caller cancellation keeps precedence over the acceptance deadline.
+        const error = await first.then(
+          () => undefined,
+          (e: unknown) => e,
+        );
+        if (end === "error") {
+          expect(error).not.toBeInstanceOf(AcceptanceDeadlineError);
+        }
+        expect(callSignal?.reason).toBe(reason);
+      } else if (expired) {
+        const error = await first.catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(AcceptanceDeadlineError);
+        expect(error).toMatchObject({ code: Code.Unavailable });
+        if (end === "error") {
+          expect((error as AcceptanceDeadlineError).cause).toBe(wire);
+        }
+        expect(callSignal?.reason).toBe(error);
+      } else if (end === "error") {
+        // A valid Connect error just before the cutoff keeps its classification.
+        await expect(first).rejects.toBe(wire);
+        expect(callSignal?.reason).not.toBeInstanceOf(AcceptanceDeadlineError);
+      } else {
+        await expect(first).resolves.toMatchObject({ done: true });
+      }
+      expect(count(caller.signal)).toBe(0);
+    },
+  );
+
+  test("an accepted stream that ends after the cutoff is not an expired continuation", async () => {
+    const { ctx } = setup();
+    let now = 0;
+    const clockWithoutTimerDispatch = {
+      now: () => now,
+      wallNow: () => ctx.clock.wallNow(),
+      sleep: (ms: number, signal?: AbortSignal) => ctx.clock.sleep(ms, signal),
+    };
+    const window = new RecoveryWindow(clockWithoutTimerDispatch);
+    window.fail();
+    const stream = watchedRelayStream(
+      { ...ctx, clock: clockWithoutTimerDispatch },
+      "g",
+      undefined,
+      async function* () {
+        yield "accepted";
+      },
+      { window, isAccepted: (value) => value === "accepted" },
+    );
+    await expect(stream.next()).resolves.toMatchObject({ value: "accepted" });
+    now = Timing.recoveryWindowMs + 1;
+    await expect(stream.next()).resolves.toMatchObject({ done: true });
   });
 });
