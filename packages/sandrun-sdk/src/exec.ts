@@ -156,14 +156,27 @@ export function execDevSession(
   input: ExecInput,
   options: ExecHelperOptions = {},
 ): AsyncGenerator<ExecEvent, void, undefined> {
+  // The generator body runs lazily and reconnects later, so read the scope
+  // now: a caller that edits or reuses `input` afterwards must not redirect
+  // an attach of this exec to another session.
+  const scope: ExecScope = {
+    organizationId: input.organizationId,
+    devSessionId: input.devSessionId,
+  };
   return withStreamCancellation(input.signal, (cancellation) =>
-    execEvents(devSessions, input, options, cancellation),
+    execEvents(devSessions, input, scope, options, cancellation),
   );
+}
+
+interface ExecScope {
+  readonly organizationId: string;
+  readonly devSessionId: string;
 }
 
 async function* execEvents(
   devSessions: ExecCaller,
   input: ExecInput,
+  scope: ExecScope,
   options: ExecHelperOptions,
   { signal, read, wait }: StreamCancellation,
 ): AsyncGenerator<ExecEvent, void, undefined> {
@@ -275,8 +288,8 @@ async function* execEvents(
     const initialRequest =
       attempt === 0
         ? {
-            organizationId: input.organizationId,
-            devSessionId: input.devSessionId,
+            organizationId: scope.organizationId,
+            devSessionId: scope.devSessionId,
             execId,
             command: [...input.command],
             env: { ...input.env },
@@ -298,8 +311,8 @@ async function* execEvents(
           ? devSessions.execDevSession(initialRequest, { signal })
           : devSessions.attachDevSessionExec(
               {
-                organizationId: input.organizationId,
-                devSessionId: input.devSessionId,
+                organizationId: scope.organizationId,
+                devSessionId: scope.devSessionId,
                 execId,
                 stdoutOffset,
                 stderrOffset,
