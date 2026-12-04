@@ -767,3 +767,70 @@ func TestDownloadReadDeadlineKeepsDestination(t *testing.T) {
 		t.Fatalf("destination after stalled read = %q, %v", got, err)
 	}
 }
+
+// blockingWriter blocks its first Write until release is closed, then fails
+// with err.
+type blockingWriter struct {
+	entered chan struct{}
+	release chan struct{}
+	err     error
+	n       int
+}
+
+func (w *blockingWriter) Write(p []byte) (int, error) {
+	close(w.entered)
+	<-w.release
+	return w.n, w.err
+}
+
+func TestReadGuestFileWriteErrorKeepsContext(t *testing.T) {
+	writeErr := errors.New("disk failure")
+	for _, tc := range []struct {
+		name  string
+		short bool
+		// end ends the caller context while the writer is blocked.
+		end  func(cancel context.CancelFunc, ctx context.Context)
+		want error
+	}{
+		{"canceled", false, func(cancel context.CancelFunc, _ context.Context) { cancel() }, context.Canceled},
+		{"canceled short write", true, func(cancel context.CancelFunc, _ context.Context) { cancel() }, context.Canceled},
+		{"deadline", false, func(_ context.CancelFunc, ctx context.Context) { <-ctx.Done() }, context.DeadlineExceeded},
+		{"live context", false, nil, writeErr},
+		{"live context short write", true, nil, io.ErrShortWrite},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := transferTestClient(t, "", transferHandlers{read: func(ctx context.Context, _ *connect.Request[sandrunv1.ReadDevSessionFileRequest], stream *connect.ServerStream[sandrunv1.ReadDevSessionFileResponse]) error {
+				if err := transferTestChunk(stream, 0, "data"); err != nil {
+					return err
+				}
+				<-ctx.Done()
+				return ctx.Err()
+			}})
+			// The idle budget outlasts the test, so only the caller context can end the window.
+			c.timing.retryBudget = time.Minute
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.name == "deadline" {
+				ctx, cancel = context.WithTimeout(ctx, 200*time.Millisecond)
+				defer cancel()
+			}
+			w := &blockingWriter{entered: make(chan struct{}), release: make(chan struct{}), err: writeErr}
+			if tc.short {
+				w.err, w.n = nil, 1
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := c.readGuestFile(ctx, &sandrunv1.DevSession{}, "/test", 9, w, nil)
+				done <- err
+			}()
+			<-w.entered
+			if tc.end != nil {
+				tc.end(cancel, ctx)
+			}
+			close(w.release)
+			if err := <-done; !errors.Is(err, tc.want) {
+				t.Fatalf("readGuestFile error = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
