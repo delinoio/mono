@@ -50,6 +50,14 @@ const confirmationGrace = 10 * time.Second
 
 const transferHistoryLimit = 64
 
+// transferDrainTimeout bounds how long Run waits for canceled transfer
+// workers at shutdown. A canceled sync or download releases its guest sync
+// lock and removes its staging directory with a few cleanup RPCs on a
+// context that outlives the cancellation, so the workers need a short grace
+// period before the process exits. A worker that cannot finish (for example,
+// the cleanup RPC hangs) never delays the exit beyond this bound.
+const transferDrainTimeout = 10 * time.Second
+
 var errToolDeadline = errors.New("tool deadline exceeded")
 
 // responseMargin leaves time for the MCP handler to serialize its response
@@ -76,6 +84,8 @@ type Config struct {
 	Logger *slog.Logger
 	// maxWait overrides MaxWait in tests.
 	maxWait time.Duration
+	// drainTimeout overrides transferDrainTimeout in tests.
+	drainTimeout time.Duration
 	// afterTransferWait runs in awaitTransfer right after the wait ends and
 	// before any other post-wait work. Tests use it to stage the registry
 	// state that the waiter observes when it resumes; production leaves it nil.
@@ -89,13 +99,16 @@ type Server struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	// transferWorkers counts the running transfer workers.
+	// transferWorkers counts the running transfer workers. startTransfer adds
+	// to it under mu until closed is set, so the drain in Run never races an
+	// Add with Wait.
 	transferWorkers sync.WaitGroup
 	// handlers counts the tool handlers that run behind withToolDeadline,
 	// including those that outlive their tool deadline. Tests join on it.
 	handlers sync.WaitGroup
 
 	mu               sync.Mutex
+	closed           bool
 	transfers        map[string]*transfer
 	completeIDs      [transferHistoryLimit]string
 	nextCompleteSlot int
@@ -108,6 +121,9 @@ func New(cfg Config) *Server {
 	}
 	if cfg.maxWait == 0 {
 		cfg.maxWait = MaxWait
+	}
+	if cfg.drainTimeout == 0 {
+		cfg.drainTimeout = transferDrainTimeout
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{cfg: cfg, ctx: ctx, cancel: cancel, transfers: map[string]*transfer{}}
@@ -125,13 +141,41 @@ func New(cfg Config) *Server {
 }
 
 // Run serves MCP on t until the client disconnects or ctx ends. Background
-// transfers are canceled on either event.
+// transfers are canceled on either event. After the transport ends, Run
+// waits up to the drain timeout for the canceled transfer workers, so a sync
+// releases its guest lock and a download removes its staging directory
+// before the caller exits the process. The wait never forces termination:
+// when a worker does not finish in time, Run logs it and returns.
 func (s *Server) Run(ctx context.Context, t mcp.Transport) error {
 	defer s.cancel()
 	// The SDK waits for active handlers during graceful shutdown.
 	stop := context.AfterFunc(ctx, s.cancel)
 	defer stop()
-	return s.mcp.Run(ctx, t)
+	err := s.mcp.Run(ctx, t)
+	s.drainTransfers()
+	return err
+}
+
+// drainTransfers cancels the transfers, rejects new ones and waits up to the
+// drain timeout for the running workers to return.
+func (s *Server) drainTransfers() {
+	s.cancel()
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+
+	drained := make(chan struct{})
+	go func() {
+		s.transferWorkers.Wait()
+		close(drained)
+	}()
+	timer := time.NewTimer(s.cfg.drainTimeout)
+	defer timer.Stop()
+	select {
+	case <-drained:
+	case <-timer.C:
+		s.cfg.Logger.Warn("sandrun mcp transfers did not stop before the shutdown drain ended", "drain_timeout", s.cfg.drainTimeout.String())
+	}
 }
 
 // Connect connects the server to one transport without blocking (tests).
@@ -1125,6 +1169,11 @@ func (s *Server) startTransfer(kind string, run func(ctx context.Context, t *tra
 	}
 	t := &transfer{id: id, kind: kind, done: make(chan struct{})}
 	s.mu.Lock()
+	if s.closed || s.ctx.Err() != nil {
+		s.mu.Unlock()
+		// Shutdown cancels the context before it closes admission.
+		return nil, context.Canceled
+	}
 	s.transfers[id] = t
 	s.transferWorkers.Add(1)
 	s.mu.Unlock()
