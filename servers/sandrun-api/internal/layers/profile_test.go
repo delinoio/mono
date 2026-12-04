@@ -118,6 +118,9 @@ func TestRunnerProfileTemplateErrorsRevokedKey(t *testing.T) {
 type templateErrorFactory struct {
 	ownsandclient.Factory
 	failures map[string]error
+	// lookups scripts a lookup by template ID. It runs before failures and
+	// its error is returned as is.
+	lookups map[string]func(ctx context.Context) error
 }
 
 func (f templateErrorFactory) New(org, key string) (ownsandclient.Client, error) {
@@ -125,15 +128,19 @@ func (f templateErrorFactory) New(org, key string) (ownsandclient.Client, error)
 	if err != nil {
 		return nil, err
 	}
-	return templateErrorClient{Client: client, failures: f.failures}, nil
+	return templateErrorClient{Client: client, failures: f.failures, lookups: f.lookups}, nil
 }
 
 type templateErrorClient struct {
 	ownsandclient.Client
 	failures map[string]error
+	lookups  map[string]func(ctx context.Context) error
 }
 
 func (c templateErrorClient) TemplateGuestOS(ctx context.Context, id string) (ownsandv1.GuestOs, error) {
+	if lookup := c.lookups[id]; lookup != nil {
+		return 0, lookup(ctx)
+	}
 	if err := c.failures[id]; err != nil {
 		return 0, err
 	}
@@ -184,6 +191,105 @@ func TestRunnerProfileTemplateErrorsOwnSandCodes(t *testing.T) {
 			wantTemplateError(t, err, tc.want, tc.message)
 			wantProfileLinkState(t, admin, w.org.ID, sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE)
 		})
+	}
+}
+
+// TestRunnerProfileTemplateLookupDeadline checks who owns an expired
+// deadline during the OwnSand template lookup. A deadline of the caller's own
+// request is the caller's deadline_exceeded status. A provider deadline while
+// the request is still live stays unavailable.
+func TestRunnerProfileTemplateLookupDeadline(t *testing.T) {
+	t.Parallel()
+	const callerTimeoutMs = "2000"
+	cases := []struct {
+		name string
+		// lookup scripts the OwnSand lookup. entered is closed when it starts.
+		lookup   func(entered chan<- struct{}) func(ctx context.Context) error
+		wantCode connect.Code
+		wantMsg  string
+	}{
+		{
+			// The lookup holds until the Connect-Timeout-Ms deadline ends the
+			// request context, as the SDK does when the caller's deadline
+			// expires, and then reports it as a Connect deadline_exceeded
+			// error.
+			name: "caller deadline",
+			lookup: func(entered chan<- struct{}) func(ctx context.Context) error {
+				return func(ctx context.Context) error {
+					close(entered)
+					<-ctx.Done()
+					return connect.NewError(connect.CodeDeadlineExceeded, ctx.Err())
+				}
+			},
+			wantCode: connect.CodeDeadlineExceeded,
+			wantMsg:  "request deadline exceeded",
+		},
+		{
+			// OwnSand reports its own deadline while the request context is
+			// still live.
+			name: "provider deadline with live request",
+			lookup: func(entered chan<- struct{}) func(ctx context.Context) error {
+				return func(ctx context.Context) error {
+					close(entered)
+					if err := ctx.Err(); err != nil {
+						return err
+					}
+					return connect.NewWireError(connect.CodeDeadlineExceeded, errors.New("upstream deadline"))
+				}
+			},
+			wantCode: connect.CodeUnavailable,
+			wantMsg:  "OwnSand is unavailable; try again",
+		},
+	}
+	for _, tc := range cases {
+		for _, action := range []string{"create", "update"} {
+			t.Run(tc.name+"/"+action, func(t *testing.T) {
+				t.Parallel()
+				fake := ownsandfake.New()
+				factory := templateErrorFactory{Factory: fake, lookups: make(map[string]func(ctx context.Context) error)}
+				env := testenv.New(t, testenv.WithLayerOptions(layers.Options{OwnSand: factory}, &layers.Layers{}))
+				w := &world{env: env, org: env.NewOrg("alice")}
+				admin := env.User(w.org.Admin)
+				osOrg, key := api.NewID(), ownsandKey('a')
+				fake.AddOrg(osOrg, key)
+				if _, err := w.setLink(w.org.Admin, osOrg, key); err != nil {
+					t.Fatal(err)
+				}
+				templateID := api.NewID()
+				entered := make(chan struct{})
+				factory.lookups[templateID] = tc.lookup(entered)
+
+				ctx := t.Context()
+				templateSource := &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: templateID}
+				var err error
+				switch action {
+				case "create":
+					input := linuxDevProfile()
+					input.Source = templateSource
+					req := connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: w.org.ID, Profile: input})
+					req.Header().Set("Connect-Timeout-Ms", callerTimeoutMs)
+					_, err = admin.Profile.CreateRunnerProfile(ctx, req)
+				case "update":
+					created, createErr := admin.Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: w.org.ID, Profile: linuxDevProfile()}))
+					if createErr != nil {
+						t.Fatal(createErr)
+					}
+					req := connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
+						OrganizationId: w.org.ID, RunnerProfileId: created.Msg.GetProfile().GetRunnerProfileId(),
+						Profile: &sandrunv1.RunnerProfile{Source: templateSource}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"source"}},
+					})
+					req.Header().Set("Connect-Timeout-Ms", callerTimeoutMs)
+					_, err = admin.Profile.UpdateRunnerProfile(ctx, req)
+				}
+				select {
+				case <-entered:
+				default:
+					t.Fatalf("%s: the template lookup never ran (error %v)", action, err)
+				}
+				wantTemplateError(t, err, tc.wantCode, tc.wantMsg)
+				wantProfileLinkState(t, admin, w.org.ID, sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE)
+			})
+		}
 	}
 }
 

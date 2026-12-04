@@ -127,7 +127,7 @@ When the OwnSand link is `ACTIVE`, `CreateRunnerProfile` checks template sources
 - OwnSand `not_found` or a guest OS mismatch returns `invalid_argument`.
 - OwnSand `unauthenticated` or `permission_denied` returns `failed_precondition` with `OwnSand rejected the organization's OwnSand API key`. Only `unauthenticated` marks the link `INVALID` if the rejected key is still the stored key.
 - OwnSand `resource_exhausted` returns `resource_exhausted` with the OwnSand message prefixed by `OwnSand: `.
-- OwnSand `unavailable` or `deadline_exceeded` returns `unavailable` with `OwnSand is unavailable; try again`.
+- OwnSand `unavailable` or `deadline_exceeded` returns `unavailable` with `OwnSand is unavailable; try again`. If the caller's own deadline expires during the lookup, the call returns `deadline_exceeded` with `request deadline exceeded` instead.
 - Other OwnSand Connect errors return `internal` with `internal error`. Local request cancellation returns `canceled`.
 
 ### Agent integration messages
