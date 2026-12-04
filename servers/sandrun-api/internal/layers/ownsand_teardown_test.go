@@ -385,6 +385,78 @@ func TestOwnSandTeardownContention(t *testing.T) {
 	})
 }
 
+// TestOwnSandTeardownPurgedBoundRequest covers a runner whose bound request
+// retention purged while the sandbox is still live. Teardown must delete the
+// sandbox before it drops the OwnSand credential: a missing request is no
+// request to end, not a missing runner.
+func TestOwnSandTeardownPurgedBoundRequest(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		call       teardownRPC
+		removesOrg bool
+	}{
+		{"unlink", unlinkOwnSand, false},
+		{"organization_deletion", deleteSandRunOrg, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorkWorld(t, devsession.Timing{})
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
+			running := w.createSession(t, w.env.User(w.org.Member), profileID)
+			w.waitState(t, running.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+			var runnerID string
+			if err := w.env.DB.Pool.QueryRow(ctx, "SELECT runner_id::text FROM runners WHERE organization_id = $1 AND request_id = $2",
+				w.org.ID, running.GetDevSessionId()).Scan(&runnerID); err != nil {
+				t.Fatalf("find the bound runner: %v", err)
+			}
+			sandboxID := w.runner(t, runnerID).GetOwnsandSandboxId()
+			if sandboxID == "" {
+				t.Fatal("bound runner has no sandbox")
+			}
+			if got := w.fake.Active(w.osOrg); got != 1 {
+				t.Fatalf("active sandboxes before teardown = %d, want 1", got)
+			}
+
+			// Stop the reconciler so that only the teardown can reach the
+			// sandbox, then purge the request as the retention job does.
+			w.env.StopBackground()
+			if _, err := w.env.DB.Pool.Exec(ctx, "DELETE FROM requests WHERE request_id = $1", running.GetDevSessionId()); err != nil {
+				t.Fatalf("purge the bound request: %v", err)
+			}
+			deletes := w.fake.Calls("DeleteSandbox")
+
+			if err := tc.call(ctx, w.env, w.org); err != nil {
+				t.Fatalf("teardown with a purged request: %v", err)
+			}
+			if got := w.fake.Calls("DeleteSandbox"); got <= deletes {
+				t.Fatalf("DeleteSandbox calls = %d, want more than %d", got, deletes)
+			}
+			if got := w.fake.Active(w.osOrg); got != 0 {
+				t.Fatalf("active sandboxes after teardown = %d, want 0", got)
+			}
+			sandboxes := w.fake.Sandboxes(w.osOrg)
+			if len(sandboxes) != 1 || sandboxes[0].GetSandboxId() != sandboxID ||
+				sandboxes[0].GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
+				t.Fatalf("sandbox after teardown = %v, want %s deleted", sandboxes, sandboxID)
+			}
+			if tc.removesOrg {
+				// Organization deletion removes the runner row with the organization.
+				wantCode(t, "organization after teardown", deleteSandRunOrg(ctx, w.env, w.org), connect.CodeNotFound)
+				return
+			}
+			if got := w.runner(t, runnerID).GetState(); got != sandrunv1.RunnerState_RUNNER_STATE_DELETED {
+				t.Fatalf("runner after teardown = %v, want DELETED", got)
+			}
+			if id, _ := teardownLink(t, w); id != "" {
+				t.Fatalf("link %s survived teardown", id)
+			}
+		})
+	}
+}
+
 func pauseTeardown(t *testing.T, w *workWorld) (wait func(context.Context), release func(), calls *atomic.Int32) {
 	t.Helper()
 	started, resume := make(chan struct{}), make(chan struct{})
