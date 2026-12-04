@@ -77,13 +77,17 @@ poll() {
   if [[ "$timeout" =~ ^[0-9]+$ ]]; then
     timeout=$((10#$timeout))
   fi
-  # --signal=KILL: a status process that ignores SIGTERM (for example a hung
+  # GNU timeout only: a status process that ignores SIGTERM (for example a hung
   # curl) would keep the command substitution's pipe open and hold the poll
-  # past the deadline. GNU timeout runs the command in its own process group
-  # and signals the whole group.
+  # past the deadline, so GNU timeout sends SIGKILL, which it delivers to the
+  # whole process group of the read. Do not pass the option to uutils timeout
+  # (the default on Ubuntu 26.04): it sends SIGKILL to the direct child only,
+  # so the read's children would keep the pipe open, while its default SIGTERM
+  # already reaches the whole group. Remove the distinction when uutils timeout
+  # signals the process group on SIGKILL too.
   local value="" errors=0 deadline=$((SECONDS + timeout)) verdict remaining
   while (( (remaining = deadline - SECONDS) > 0 )); do
-    if ! value="$("$timeout_command" --signal=KILL "$remaining" bash "$0" "$read_command" "$name" "$id")" || (( SECONDS >= deadline )); then
+    if ! value="$("$timeout_command" "${timeout_options[@]}" "$remaining" bash "$0" "$read_command" "$name" "$id")" || (( SECONDS >= deadline )); then
       (( SECONDS < deadline )) || break
       if (( ++errors >= max_errors )); then
         echo "::error::Could not read the status of $label $max_errors times in a row."
@@ -168,6 +172,11 @@ case "$command" in
     if [[ -z "$timeout_command" ]]; then
       echo "::error::$0 $command needs GNU coreutils timeout (or gtimeout)." >&2
       exit 2
+    fi
+    # `env` bypasses a shell function that stands in for timeout in tests.
+    timeout_options=()
+    if LC_ALL=C env "$timeout_command" --version 2> /dev/null | grep -q 'GNU coreutils'; then
+      timeout_options=(--signal=KILL)
     fi
     project="$2" id="$3"
     poll "Pages deployment $id of $project" "${DEPLOY_POLL_TIMEOUT:-600}" read-pages pages_classify "$project" "$id"

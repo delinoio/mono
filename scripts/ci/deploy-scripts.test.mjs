@@ -2843,7 +2843,7 @@ function runProvider(
 unset SECONDS
 SECONDS=0
 timeout() {
-  # The provider forces the stop with --signal=KILL; log the seconds only.
+  # GNU timeout gets --signal=KILL from the provider; log the seconds only.
   if [[ "$1" == --signal=KILL ]]; then shift; fi
   printf 'timeout %s\n' "$1" >> "$STUB_DIR/calls.log"
   shift
@@ -3265,9 +3265,12 @@ test(
   },
 );
 
+// Only GNU timeout signals the whole process group on SIGKILL. uutils timeout
+// (the Ubuntu 26.04 default) kills the direct child only, so a SIGTERM-ignoring
+// grandchild survives there; the provider cannot cover that case.
 test(
   "provider kills a status read that ignores SIGTERM at the deadline",
-  { skip: skipWait || process.platform === "win32" },
+  { skip: skipWait || deadlineSkipReason() },
   (t) => {
     const started = Date.now();
     const result = runProvider(t, ["wait-pages", "site", "pages-1"], {
@@ -3280,12 +3283,33 @@ test(
     });
     assert.equal(result.status, 1, result.stdout + result.stderr);
     assert.match(result.stdout, /did not finish within 1 seconds/);
-    assert.ok(Date.now() - started < 5000, "the status read held the poll");
+    // The stub would otherwise sleep for 20s.
+    assert.ok(Date.now() - started < 15000, "the status read held the poll");
     // The stub writes the PID of the TERM-ignoring process; none may remain.
     const pidFile = join(result.dir, "ignore-term.pid");
     assert.ok(existsSync(pidFile), "the TERM-ignoring stub did not run");
     const pid = Number(readFileSync(pidFile, "utf8"));
-    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    // The kill is already sent, but the process disappears only after the
+    // kernel and its new parent reap it, which a loaded host delays. A zombie
+    // (state Z) is dead; wait up to 10s for it to go.
+    const gone = () => {
+      try {
+        process.kill(pid, 0);
+      } catch (error) {
+        return error.code === "ESRCH";
+      }
+      try {
+        return /^\d+ \(.*\) Z /s.test(
+          readFileSync(`/proc/${pid}/stat`, "utf8"),
+        );
+      } catch {
+        return true;
+      }
+    };
+    for (let tries = 0; tries < 100 && !gone(); tries += 1) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+    assert.ok(gone(), "the TERM-ignoring status process is still running");
   },
 );
 
