@@ -1929,13 +1929,16 @@ export function createMockTransport(
             Code.InvalidArgument,
           );
         // The development server and the e2e suite can use the fixed
-        // "mock-state" fixture. Issued states are single-use.
+        // "mock-state" fixture. Issued states are single-use. Like the
+        // control plane, every rejected state fails with invalid_argument and
+        // stays unconsumed; only the issuer who can still manage integrations
+        // receives the typed organization-mismatch detail.
         const issued = issuedStates.get(req.state);
         if (req.state !== "mock-state") {
           const invalidState =
             "the installation state is not valid or has expired";
           if (issued === undefined || now() >= issued.expiresAtMs) {
-            throw new ConnectError(invalidState, Code.FailedPrecondition);
+            throw new ConnectError(invalidState, Code.InvalidArgument);
           }
           if (issued.organizationId !== org.organization.organizationId) {
             const issuerRole = orgs
@@ -1949,7 +1952,7 @@ export function createMockTransport(
                 [{ desc: GitHubInstallOrganizationMismatchSchema, value: {} }],
               );
             }
-            throw new ConnectError(invalidState, Code.FailedPrecondition);
+            throw new ConnectError(invalidState, Code.InvalidArgument);
           }
         }
         issuedStates.delete(req.state);

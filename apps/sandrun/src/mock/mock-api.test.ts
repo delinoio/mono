@@ -850,7 +850,7 @@ test("ends a queue stream with not found before it delivers a queued update afte
 });
 
 const invalidInstallationState = {
-  code: Code.FailedPrecondition,
+  code: Code.InvalidArgument,
   rawMessage: "the installation state is not valid or has expired",
   details: [],
 };
