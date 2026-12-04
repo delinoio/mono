@@ -5317,6 +5317,12 @@ func TestBusyUntilAllFailedCreateCleanupCompletes(t *testing.T) {
 
 // failCreateSave lets the runtime fail after the initial CREATING save,
 // while the store cannot commit the subsequent failed-create transition.
+//
+// It waits for each step by event, with no wall-clock limit. Both the wait for
+// the runtime create and the wait for the failed create cover fsynced record
+// and marker saves, and a Windows runner can stall such a save for longer than
+// any fixed limit that a test could choose. A hang ends at the go test timeout
+// with the goroutine dump, and a create that returns early fails at once.
 func failCreateSave(t *testing.T, e *env, fault func(string) func()) (string, Record, func()) {
 	t.Helper()
 	cmd := e.createCmd(1, time.Hour, 2*time.Hour)
@@ -5325,33 +5331,27 @@ func failCreateSave(t *testing.T, e *env, fault func(string) func()) (string, Re
 	e.rt.retainFailedCreate(id)
 	started, release := make(chan struct{}), make(chan struct{})
 	e.rt.createStarted, e.rt.block = started, release
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
 	type result struct {
 		entry *ownsandv1.SandboxStateEntry
 		err   error
 	}
 	done := make(chan result, 1)
 	go func() {
-		entry, err := e.m.Create(ctx, cmd)
+		entry, err := e.m.Create(t.Context(), cmd)
 		done <- result{entry: entry, err: err}
 	}()
 	select {
 	case <-started:
-	case <-ctx.Done():
-		t.Fatal("runtime create did not start")
+	case got := <-done:
+		t.Fatalf("create returned before the runtime started: %v, %v", got.entry, got.err)
 	}
 	creating := persistedRecord(t, e.st, id)
 	restore := fault(id)
 	close(release)
-	select {
-	case got := <-done:
-		requireInternal(t, got.err)
-		if got.entry != nil {
-			t.Fatalf("failed save returned an entry: %v", got.entry)
-		}
-	case <-ctx.Done():
-		t.Fatal("failed create did not return")
+	got := <-done
+	requireInternal(t, got.err)
+	if got.entry != nil {
+		t.Fatalf("failed save returned an entry: %v", got.entry)
 	}
 	return id, creating, restore
 }
