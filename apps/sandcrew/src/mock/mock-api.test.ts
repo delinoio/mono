@@ -938,6 +938,33 @@ test("keeps authorization, validation, and the 24-hour replay window", async () 
   }
 });
 
+test("rejects an unset mode and an undefined permission mode without consuming the message ID", async () => {
+  const client = createClient(SessionService, createMockTransport());
+  const base = {
+    organizationId: MOCK_IDS.acme,
+    sessionId: MOCK_IDS.activeSession,
+    clientMessageId: "mode-invalid",
+  };
+  const invalidModes = [
+    { case: undefined },
+    { case: "permissionMode", value: PermissionMode.UNSPECIFIED },
+    { case: "permissionMode", value: 99 as PermissionMode },
+  ] as const;
+  for (const mode of invalidModes) {
+    await expect(
+      client.setSessionMode({ ...base, mode }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  }
+
+  // The rejected requests neither consumed the ID nor changed the session.
+  const accepted = await client.setSessionMode({
+    ...base,
+    mode: { case: "modeId", value: "plan" },
+  });
+  expect(accepted.session?.agent?.currentModeId).toBe("plan");
+  expect(accepted.session?.permissionMode).not.toBe(99);
+});
+
 test("registers each mock push endpoint once and deletes it by ID", async () => {
   const client = createClient(NotificationService, createMockTransport());
   const request = {

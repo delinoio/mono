@@ -2529,12 +2529,16 @@ export function createMockTransport(
           ) {
             throw new ConnectError("unknown mode", Code.InvalidArgument);
           }
+          if (req.mode.case === undefined) {
+            throw new ConnectError("mode is not set", Code.InvalidArgument);
+          }
           if (
             req.mode.case === "permissionMode" &&
-            req.mode.value === PermissionMode.UNSPECIFIED
+            (req.mode.value === PermissionMode.UNSPECIFIED ||
+              PermissionMode[req.mode.value] === undefined)
           ) {
             throw new ConnectError(
-              "permission_mode is unspecified",
+              "permission_mode is unspecified or unknown",
               Code.InvalidArgument,
             );
           }
