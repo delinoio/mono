@@ -96,6 +96,53 @@ func TestWatchQueueContextAtDispatch(t *testing.T) {
 	}
 }
 
+// TestWatchQueueEndedContext checks that a context that ended before the call
+// neither calls the token source, sends a request nor dispatches an event.
+func TestWatchQueueEndedContext(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  func(t *testing.T) (context.Context, context.CancelFunc)
+		want error
+	}{
+		{name: "canceled", want: context.Canceled, end: func(t *testing.T) (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			return ctx, cancel
+		}},
+		{name: "deadline", want: context.DeadlineExceeded, end: func(t *testing.T) (context.Context, context.CancelFunc) {
+			return context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := tc.end(t)
+			defer cancel()
+			tokenCalls, requests, events := 0, 0, 0
+			client, err := New(Options{
+				BaseURL: "http://127.0.0.1:18400",
+				TokenSource: func(context.Context) (string, error) {
+					tokenCalls++
+					return "test-token", nil
+				},
+				HTTPClient: &http.Client{Transport: connectTestTransport(func(req *http.Request) (*http.Response, error) {
+					requests++
+					_ = req.Body.Close()
+					return nil, errors.New("unexpected request")
+				})},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = client.WatchQueue(ctx, "test-org", func(QueueEvent) error {
+				events++
+				return nil
+			})
+			if err != tc.want || tokenCalls != 0 || requests != 0 || events != 0 {
+				t.Errorf("WatchQueue = %v with %d token calls, %d requests and %d events, want %v with none", err, tokenCalls, requests, events, tc.want)
+			}
+		})
+	}
+}
+
 type connectTestTransport func(*http.Request) (*http.Response, error)
 
 func (transport connectTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
