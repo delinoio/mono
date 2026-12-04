@@ -5243,3 +5243,66 @@ func TestArtifactsInLiteralDirectory(t *testing.T) {
 		t.Errorf("artifacts in a missing directory = %v", got)
 	}
 }
+
+// errCountingContext reports a caller error from Err once it has been called
+// more than liveCalls times. It makes the caller's cancellation or deadline
+// land after a chosen number of context checks, without timing.
+type errCountingContext struct {
+	context.Context
+	liveCalls int
+	err       error
+	calls     int
+}
+
+func (c *errCountingContext) Err() error {
+	c.calls++
+	if c.calls > c.liveCalls {
+		return c.err
+	}
+	return nil
+}
+
+func TestListLocalFilesCallerContextWinsOverFileError(t *testing.T) {
+	dir := newRepo(t, map[string]string{"tracked.txt": "tracked"}, nil, "")
+
+	// A closed root makes every lookup fail with a local filesystem error.
+	closedRoot := func(t *testing.T) *os.Root {
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := root.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return root
+	}
+
+	// Count the context checks up to the file's lookup. A tracked file that
+	// is missing on disk is skipped without reading it, so a scan of it makes
+	// exactly those checks, the last at the top of the file's iteration.
+	if err := os.Remove(filepath.Join(dir, "tracked.txt")); err != nil {
+		t.Fatal(err)
+	}
+	counting := &errCountingContext{Context: t.Context(), liveCalls: 1 << 30}
+	if list, err := listLocalFiles(counting, openTestSyncRoot(t, dir)); err != nil || len(list.files) != 0 {
+		t.Fatalf("scan with a missing file = (%+v, %v), want no files", list, err)
+	}
+	liveCalls := counting.calls
+
+	t.Run("live context keeps the file error", func(t *testing.T) {
+		_, err := listLocalFiles(t.Context(), closedRoot(t))
+		if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("listLocalFiles error = %v, want the filesystem error", err)
+		}
+	})
+
+	for _, want := range []error{context.Canceled, context.DeadlineExceeded} {
+		t.Run(want.Error(), func(t *testing.T) {
+			ctx := &errCountingContext{Context: t.Context(), liveCalls: liveCalls, err: want}
+			list, err := listLocalFiles(ctx, closedRoot(t))
+			if list != nil || err != want {
+				t.Fatalf("listLocalFiles = (%+v, %v), want (nil, %v)", list, err, want)
+			}
+		})
+	}
+}
