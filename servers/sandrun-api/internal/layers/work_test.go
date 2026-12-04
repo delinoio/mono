@@ -1860,17 +1860,59 @@ func TestDeleteAfterExpiredCreateKey(t *testing.T) {
 	eventually(t, "a sandbox with a lost response", func() bool { return len(w.fake.Sandboxes(w.osOrg)) == 1 })
 	original := w.fake.Sandboxes(w.osOrg)[0]
 	runnerID := original.GetLabels()[ownsandclient.LabelRunnerID]
+
+	// The fake keeps the idempotency record of the original create and answers
+	// a replay with the same lost-response error, so an extra create after the
+	// cutoff would pass unnoticed without this hook. A replay inside the key
+	// window is legal: the hook parks the first one, which holds the runner's
+	// driver pass until the runner is aged. Every create that reaches the hook
+	// after the release started on a runner that the cutoff already covers.
+	var released atomic.Bool
+	var createsAfterCutoff atomic.Int64
+	parked := make(chan struct{})
+	release := make(chan struct{})
+	var parkOnce sync.Once
+	w.fake.SetCreateHook(func(hookCtx context.Context) error {
+		if released.Load() {
+			createsAfterCutoff.Add(1)
+			return nil
+		}
+		parkOnce.Do(func() { close(parked) })
+		select {
+		case <-release:
+		case <-hookCtx.Done():
+		}
+		return nil
+	})
 	if _, err := w.env.User(w.org.Admin).Work.DeleteRunner(ctx, connect.NewRequest(&sandrunv1.DeleteRunnerRequest{
 		OrganizationId: w.org.ID, RunnerId: runnerID,
 	})); err != nil {
 		t.Fatal(err)
 	}
+	eventually(t, "a create replay inside the key window", func() bool {
+		select {
+		case <-parked:
+			return true
+		default:
+			return false
+		}
+	})
+	listsBeforeCutoff := w.fake.Calls("ListSandboxes")
 	if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE runners SET create_time = create_time - interval '25 hours' WHERE runner_id = $1", runnerID); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "runner deleted", func() bool {
-		return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+	released.Store(true)
+	close(release)
+	// Stop waiting at the first extra create so that the failure names it.
+	eventually(t, "runner deleted or an extra create", func() bool {
+		return createsAfterCutoff.Load() != 0 || w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
 	})
+	if n := createsAfterCutoff.Load(); n != 0 {
+		t.Fatalf("recovery sent %d CreateSandbox RPCs after the replay cutoff, want 0", n)
+	}
+	if lists := w.fake.Calls("ListSandboxes"); lists <= listsBeforeCutoff {
+		t.Fatalf("ListSandboxes calls = %d, want more than the %d before the cutoff: recovery must list after the cutoff", lists, listsBeforeCutoff)
+	}
 	if r := w.runner(t, runnerID); r.GetOwnsandSandboxId() != original.GetSandboxId() {
 		t.Fatalf("runner did not recover the original sandbox: %v", r)
 	}
