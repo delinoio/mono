@@ -495,7 +495,7 @@ func TestRunnerProfileConcurrentUpdates(t *testing.T) {
 	id := resp.Msg.GetProfile().GetRunnerProfileId()
 	// The held update stands in for another admin's warm_count update that
 	// commits after this name update read the profile.
-	holder := holdTx(t, w.env, "UPDATE runner_profiles SET warm_count = 3 WHERE runner_profile_id = $1", id)
+	holder := holdTxOutsidePool(t, w.env, "UPDATE runner_profiles SET warm_count = 3 WHERE runner_profile_id = $1", id)
 	errc := make(chan error, 1)
 	go func() {
 		_, err := admin.Profile.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{OrganizationId: w.org.ID, RunnerProfileId: id,
@@ -673,7 +673,7 @@ func TestRunnerProfileResourceUpdates(t *testing.T) {
 	}
 
 	// Commit the memory change after the vCPU update tries to lock the row.
-	holder := holdTx(t, w.env, "UPDATE runner_profiles SET memory_mib = 16384 WHERE runner_profile_id = $1", id)
+	holder := holdTxOutsidePool(t, w.env, "UPDATE runner_profiles SET memory_mib = 16384 WHERE runner_profile_id = $1", id)
 	type result struct {
 		resp *connect.Response[sandrunv1.UpdateRunnerProfileResponse]
 		err  error
@@ -829,7 +829,7 @@ func TestCreateRunnerProfileIntegrationDeletedDuringInsert(t *testing.T) {
 
 	// The vendor lookup sees the integration until the deletion commits.
 	// The insert's foreign-key check waits for that transaction to finish.
-	holder := holdTx(t, w.env, "DELETE FROM agent_integrations WHERE agent_integration_id = $1", input.AgentIntegrationId)
+	holder := holdTxOutsidePool(t, w.env, "DELETE FROM agent_integrations WHERE agent_integration_id = $1", input.AgentIntegrationId)
 	result := make(chan error, 1)
 	go func() {
 		_, err := admin.Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{

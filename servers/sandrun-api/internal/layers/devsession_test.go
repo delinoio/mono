@@ -1611,7 +1611,8 @@ func TestCreateDevSessionDuringProfileDeletion(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
-	// The fixture transaction and the blocked RPC can fill the application pool.
+	// The observer and the lock holder use their own sessions, because the
+	// blocked RPC can use every application pool connection.
 	observer, err := pgx.ConnectConfig(ctx, w.env.DB.Pool.Config().ConnConfig)
 	if err != nil {
 		t.Fatalf("connect PostgreSQL lock observer: %v", err)
@@ -1624,26 +1625,17 @@ func TestCreateDevSessionDuringProfileDeletion(t *testing.T) {
 		}
 	})
 
-	tx, err := w.env.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		// Cancel any pending creation before releasing the lock on failure.
-		cancel()
-		rollbackCtx, cancelRollback := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancelRollback()
-		_ = tx.Rollback(rollbackCtx)
-	}()
-	if _, err := tx.Exec(ctx, "SELECT 1 FROM runner_profiles WHERE runner_profile_id = $1 FOR UPDATE", profileID); err != nil {
-		t.Fatal(err)
-	}
+	// The holder runs on its own session, so the pool keeps every connection
+	// for the blocked RPC and the post-commit assertions.
+	holder := holdTxOutsidePool(t, w.env, "DELETE FROM runner_profiles WHERE runner_profile_id = $1", profileID)
+	// On failure, the deferred cancel stops a pending creation before the
+	// holder's cleanup rolls the lock back.
 	done := make(chan error, 1)
 	go func() {
 		_, err := w.env.User(w.org.Member).DevSession.CreateDevSession(ctx, connect.NewRequest(&sandrunv1.CreateDevSessionRequest{OrganizationId: w.org.ID, RunnerProfileId: profileID}))
 		done <- err
 	}()
-	blockerPID := tx.Conn().PgConn().PID()
+	blockerPID := holder.pid
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	var waiting bool
@@ -1666,12 +1658,7 @@ func TestCreateDevSessionDuringProfileDeletion(t *testing.T) {
 		}
 	}
 	t.Logf("CreateDevSession waited for the profile lock held by PostgreSQL backend %d", blockerPID)
-	if _, err := tx.Exec(ctx, "DELETE FROM runner_profiles WHERE runner_profile_id = $1", profileID); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
+	holder.commit()
 	select {
 	case err := <-done:
 		wantCode(t, "create during deletion", err, connect.CodeNotFound)
