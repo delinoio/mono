@@ -106,7 +106,10 @@ func OwnSandGuestOS(g sandrunv1.GuestOs) ownsandv1.GuestOs { return ownsandv1.Gu
 // DeletionHook lets the work layer clean up when DeleteRunnerProfile runs:
 // Prepare may call OwnSand (delete the warm runners and the runners that wait
 // for work). InTx runs with the profile locked and can return best-effort
-// work to run after commit. Busy runners finish their work.
+// work to run after commit. Busy runners finish their work. The after-commit
+// work runs under the request context: a hook detaches itself from
+// cancellation only for the steps that must complete, and leaves the rest to
+// its reconciler.
 type DeletionHook struct {
 	Name    string
 	Prepare func(ctx context.Context, orgID, profileID string) error
@@ -763,7 +766,7 @@ func (h *Handler) DeleteRunnerProfile(ctx context.Context, req *connect.Request[
 		return nil, s.Internal(ctx, "delete runner profile", err)
 	}
 	for _, after := range afterCommit {
-		after(context.WithoutCancel(ctx))
+		after(ctx)
 	}
 	ps.changed(ctx, c.OrganizationID)
 	return connect.NewResponse(&sandrunv1.DeleteRunnerProfileResponse{}), nil

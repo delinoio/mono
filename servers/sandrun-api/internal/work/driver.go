@@ -1385,6 +1385,26 @@ func (e *Engine) FinishDeletion(ctx context.Context, d *Deletion) *Runner {
 	return r
 }
 
+// FinishDeletionScoped is FinishDeletion for a caller whose context bounds
+// the work: the sandbox deletion, including its registration removal, runs
+// under ctx, so cancelling ctx ends the in-flight attempt and the runner
+// stays DELETING for the reconciler. It releases the claim and wakes the
+// driver detached from ctx, and it starts no deletion when ctx has ended.
+func (e *Engine) FinishDeletionScoped(ctx context.Context, d *Deletion) {
+	if d == nil {
+		return
+	}
+	if d.ended != nil && d.prevReq != reqRunning {
+		e.releaseClaim(context.WithoutCancel(ctx), d.ended)
+	}
+	e.kickRunner(d.runner.ID)
+	e.Kick(d.runner.OrganizationID)
+	if ctx.Err() != nil {
+		return
+	}
+	e.deleteSandboxNow(ctx, d.runner)
+}
+
 // DeleteSandboxOf deletes the sandbox of a DELETING runner at once and ends
 // the runner; the driver of the lease holder retries a failed deletion.
 // The deletion runs under ctx: a lease-scoped caller (the surplus check, the
