@@ -209,3 +209,76 @@ func TestInstallServiceDefinitionKeepsTheExistingFileWhenRenderFails(t *testing.
 		t.Fatalf("definition = %q, %v; want the new content", got, err)
 	}
 }
+
+// The state directory of a service definition must name the directory that
+// the direct commands open, also when the flag value walks ".." after a
+// symlink: a lexical clean would drop the symlink and name another directory.
+func TestServiceStateDirKeepsParentAfterSymlink(t *testing.T) {
+	clearAgentEnv(t)
+	root := t.TempDir()
+	sub := filepath.Join(root, "real", "sub")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "work"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(root, "work")
+	if err := os.Symlink(sub, filepath.Join(work, "link")); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(work)
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	absThroughLink := filepath.Join(work, "link") + "/../state"
+	for _, tc := range []struct{ name, flag, printed string }{
+		{"relative through symlink", "link/../state", cwd + "/link/../state"},
+		{"absolute through symlink", absThroughLink, absThroughLink},
+		{"plain relative control", "state", cwd + "/state"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want, err := physicalStateDir(tc.flag)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out, errOut bytes.Buffer
+			if code := run([]string{"service", "print", "--state-dir", tc.flag}, nil, &out, &errOut); code != exitOK {
+				t.Fatalf("service print: exit %d, stderr %q", code, errOut.String())
+			}
+			if err := checkServiceEnvironment(out.String(), config.EnvStateDir, tc.printed); err != nil {
+				t.Fatal(err)
+			}
+			got, err := physicalStateDir(tc.printed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != want {
+				t.Errorf("service definition names %q (from %q); direct resolution names %q", got, tc.printed, want)
+			}
+		})
+	}
+}
+
+// physicalStateDir names the directory that the operating system selects for
+// a state directory that does not exist yet: the kernel follows every symlink
+// in the parent chain before it applies "..", and the final entry stays as
+// written. It does not clean the path lexically. The test uses this local
+// resolver because this branch has no exported store resolver.
+func physicalStateDir(path string) (string, error) {
+	if !filepath.IsAbs(path) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		path = cwd + "/" + path
+	}
+	i := strings.LastIndex(path, "/")
+	parent, err := filepath.EvalSymlinks(path[:i+1])
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(parent, path[i+1:]), nil
+}
