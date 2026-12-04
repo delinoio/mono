@@ -43,7 +43,15 @@ func runServiceLauncher(cfg config.Config, args []string, stderr io.Writer) int 
 		fmt.Fprintln(stderr, "ownsand-agent: the service control manager starts the launcher")
 		return exitUsage
 	}
-	return runUnderServiceManager(cfg, nil, svc.Run, writeStartupEvent, func(ctx context.Context, cfg config.Config, logFile *os.File) (int, bool) {
+	return runServiceLauncherWith(cfg, args, svc.Run, writeStartupEvent)
+}
+
+// runServiceLauncherWith reports Running only after the launcher recovered and
+// inspected the payload and is about to create its process. A failure before
+// that ends the service with the service-specific exit status and its
+// diagnostic, without Running.
+func runServiceLauncherWith(cfg config.Config, args []string, dispatch func(string, svc.Handler) error, reportStartupError func(string) error) int {
+	return runUnderServiceManagerWithReadiness(cfg, nil, dispatch, reportStartupError, func(ctx context.Context, cfg config.Config, logFile *os.File) (int, bool) {
 		logger := newLogger(cfg)
 		dir, err := windowsLauncherDirectory()
 		if err != nil {
@@ -64,6 +72,7 @@ func runServiceLauncher(cfg config.Config, args []string, stderr io.Writer) int 
 			logger.Error("inspect the service payload", "error", err)
 			return exitError, false
 		}
+		signalServiceReady(ctx)
 		code, err := runPayloadProcess(ctx, payload.Path, append([]string{"run"}, args...), logFile)
 		if err != nil {
 			logger.Error("run the service payload", "error", err)
@@ -78,7 +87,7 @@ func runServiceLauncher(cfg config.Config, args []string, stderr io.Writer) int 
 			return exitError, false
 		}
 		return code, !os.SameFile(started, current)
-	})
+	}, true)
 }
 
 // Capture the identity through a handle. Stat on the path can defer reading

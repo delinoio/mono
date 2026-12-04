@@ -110,11 +110,16 @@ func TestHandlerStopsDuringPayloadPreparation(t *testing.T) {
 				}
 			}
 			wantStatus(svc.StartPending)
-			wantStatus(svc.Running)
 			select {
 			case <-preparing:
 			case <-deadline.Done():
 				t.Fatal("the launcher did not enter preparation")
+			}
+			// The launcher is not ready, so Running is not reported.
+			select {
+			case got := <-status:
+				t.Fatalf("service status %v during preparation, want none", got.State)
+			case <-time.After(50 * time.Millisecond):
 			}
 			requests <- svc.ChangeRequest{Cmd: tc.cmd}
 			wantStatus(svc.StopPending)
@@ -359,6 +364,7 @@ func TestHandlerCompletesAfterPayloadTerminationFails(t *testing.T) {
 
 			launchResult := make(chan error, 1)
 			h := &handler{run: func(ctx context.Context, _ config.Config) (int, bool) {
+				signalServiceReady(ctx)
 				ctx, cancel := context.WithCancel(ctx)
 				defer cancel()
 				stop := context.AfterFunc(t.Context(), cancel)
