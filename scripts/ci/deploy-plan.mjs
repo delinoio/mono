@@ -698,11 +698,29 @@ function checkChangesetFile(repoRoot, id) {
   }
 }
 
+// Changesets prerelease mode keeps its state in `.changeset/pre.json` (also
+// after `changeset pre exit`, until a version run removes it) and moves
+// consumed changesets into `.changeset/pre/`. The deployment plan and the
+// release job assume stable versioning, so reject the file before any
+// versioning runs. Any entry at that path counts, including a directory.
+function checkNoPrereleaseMode(repoRoot) {
+  try {
+    lstatSync(join(repoRoot, ".changeset", "pre.json"));
+  } catch (error) {
+    if (error?.code === "ENOENT") return;
+    throw error;
+  }
+  throw new DeployPlanError(
+    "Changesets prerelease mode is not supported: .changeset/pre.json exists (any mode, including exit). Remove it and run `changeset version` outside prerelease mode before deploying",
+  );
+}
+
 // Applies the plan rules that do not depend on a release to the repository:
 // every pending changeset file name and every deployable manifest. CI runs
 // this, so a change that would stop every deployment fails in its own pull
 // request.
 export function check(repoRoot) {
+  checkNoPrereleaseMode(repoRoot);
   // The reader also reads `.changeset/pre/*.md`, with the id `pre/<name>`.
   const list = (dir, prefix) =>
     existsSync(dir)
@@ -952,6 +970,8 @@ export function main({
       "usage: deploy-plan.mjs <changeset-status.json> [changeset-ids.json] | --check [repo-root]",
     );
   }
+  // Before the status file is read or any release is selected.
+  checkNoPrereleaseMode(repoRoot);
   const status = JSON.parse(readFileSync(statusPath, "utf8"));
   const result = plan(status, readWorkspacePackages(repoRoot));
   // Before any plan artifact is written.
