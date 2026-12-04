@@ -348,6 +348,10 @@ function CredentialDialog({
             id="codex-auth-json"
             type="file"
             accept="application/json,.json"
+            // Takes focus when this field replaces the kind select's focus
+            // after a kind change. Focusing a file input never opens the
+            // native picker.
+            autoFocus
             onChange={async (event) => {
               const chosen = event.currentTarget.files?.[0];
               const read = ++fileReads.current;
