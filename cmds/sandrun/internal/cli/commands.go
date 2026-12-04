@@ -1004,7 +1004,9 @@ func (a *app) profileCreate(ctx context.Context, name string, args []string) err
 	if _, err := f.apply(p); err != nil {
 		return err
 	}
-	if p.GetBaseImage() == sandrunv1.GuestOs_GUEST_OS_WINDOWS {
+	// A Windows guest has no OwnSand base image, whichever image the flags
+	// name, so it needs a template source.
+	if _, isBaseImage := p.GetSource().(*sandrunv1.RunnerProfile_BaseImage); isBaseImage && (osys == sandrunv1.GuestOs_GUEST_OS_WINDOWS || p.GetBaseImage() == sandrunv1.GuestOs_GUEST_OS_WINDOWS) {
 		return errWindowsBaseImage
 	}
 	if p.GetName() == "" {
