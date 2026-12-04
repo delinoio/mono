@@ -783,63 +783,136 @@ func TestWatchQueueRotationDuringRead(t *testing.T) {
 	}
 }
 
+// observedQueueWatch is a WatchQueue stream whose HTTP handler reports what
+// the server did: how many writes it flushed and when the handler returned.
+// The client side of the stream cannot show either, because the transport
+// buffers frames that the client has not read yet, and a client cancellation
+// ends the client stream before the handler stops.
+type observedQueueWatch struct {
+	*connect.ServerStreamForClient[sandrunv1.WatchQueueResponse]
+	// flushes counts the flushes that began in the handler, one for each
+	// message written to the stream.
+	flushes atomic.Int64
+	// returned is closed after the WatchQueue handler returned.
+	returned chan struct{}
+}
+
+// startObservedQueueWatch opens a WatchQueue stream through an HTTP/2 server
+// that wraps the handler of env. ctx controls the client side of the stream.
+func startObservedQueueWatch(t *testing.T, ctx context.Context, env *testenv.Env, org testenv.Org) *observedQueueWatch {
+	t.Helper()
+	watch := &observedQueueWatch{returned: make(chan struct{})}
+	handler := env.App.Handler()
+	client, baseURL := startStreamH2C(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(watch.returned)
+		handler.ServeHTTP(watchFlushObserver{w, func() { watch.flushes.Add(1) }}, r)
+	}), 0)
+	req := connect.NewRequest(&sandrunv1.WatchQueueRequest{OrganizationId: org.ID})
+	req.Header().Set("Authorization", "Bearer "+testenv.UserTokenPrefix+org.Member)
+	stream, err := sandrunv1connect.NewWorkServiceClient(client, baseURL).WatchQueue(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stream.Close() })
+	watch.ServerStreamForClient = stream
+	return watch
+}
+
+// waitForQueueWatchFlushes waits until the server has flushed at least want
+// writes, within a bounded time.
+func waitForQueueWatchFlushes(t *testing.T, watch *observedQueueWatch, want int64) {
+	t.Helper()
+	deadline := time.NewTimer(3 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for watch.flushes.Load() < want {
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			t.Fatalf("server flushed %d writes within 3s, want %d", watch.flushes.Load(), want)
+		}
+	}
+}
+
+// newBlockedReadEnv returns a replica that polls with timing and an
+// organization on it. The primary keeps the background work, so only the watch
+// reads runners on the replica.
+func newBlockedReadEnv(t *testing.T, timing work.WatchQueueTiming, opts ...testenv.Option) (*testenv.Env, testenv.Org) {
+	t.Helper()
+	primary := testenv.New(t)
+	eventually(t, "core instance holds lease", primary.App.Lease.Held)
+	opts = append([]testenv.Option{testenv.WithLayerOptions(layers.Options{
+		OwnSand: ownsandfake.New(), WatchQueueTiming: timing,
+	}, &layers.Layers{})}, opts...)
+	env := primary.NewReplica(t, opts...)
+	return env, env.NewOrg("alice")
+}
+
+// TestWatchQueueKeepaliveDuringBlockedRead checks that the stream sends
+// keepalives on its own timer while a poll is blocked on a database lock. It
+// observes the sends on the server, because the client cannot tell when a frame
+// was sent: the transport buffers frames until the client reads them.
 func TestWatchQueueKeepaliveDuringBlockedRead(t *testing.T) {
 	t.Parallel()
 	timing := work.WatchQueueTiming{
 		Lifetime: 10 * time.Second, WriteGrace: 250 * time.Millisecond,
 		Poll: 20 * time.Millisecond, Keepalive: 100 * time.Millisecond,
 	}
-	// Keep background work off this replica so only the watch reads runners.
-	primary := testenv.New(t)
-	eventually(t, "core instance holds lease", primary.App.Lease.Held)
-	env := primary.NewReplica(t, testenv.WithLayerOptions(layers.Options{
-		OwnSand: ownsandfake.New(), WatchQueueTiming: timing,
-	}, &layers.Layers{}))
-	org := env.NewOrg("alice")
+	env, org := newBlockedReadEnv(t, timing)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
-	watch := startQueueWatch(t, ctx, env, org)
-	t.Cleanup(func() { _ = watch.Close() })
-	if event := nextQueueWatchEvent(t, watch); event.GetSnapshotComplete() == nil {
+	watch := startObservedQueueWatch(t, ctx, env, org)
+	if event := nextQueueWatchEvent(t, watch.ServerStreamForClient); event.GetSnapshotComplete() == nil {
 		t.Fatalf("expected snapshot_complete, got %v", event)
 	}
+
+	// Prebuffer control: let the server send three keepalives while the client
+	// reads nothing. The transport buffers them, and the client reads them
+	// later. They were sent before the read blocked, so they must not count.
+	prebuffered := watch.flushes.Load() + 3
+	waitForQueueWatchFlushes(t, watch, prebuffered)
 
 	// Block the next post-snapshot poll on the runners table.
 	writer := beginQueueWatchWriter(t, ctx, env)
 	if _, err := writer.Exec(ctx, "LOCK TABLE runners IN ACCESS EXCLUSIVE MODE"); err != nil {
 		t.Fatal(err)
 	}
-	waitForWatchQueueRead(t, env, writer.Conn().PgConn().PID())
-	// The read stays blocked, so every event below must be a keepalive that the
-	// stream sent on its own timer. Wait for several keepalive intervals.
-	for i := range 3 {
-		if event := nextQueueWatchEvent(t, watch); event.GetKeepalive() == nil {
+	writerPID := writer.Conn().PgConn().PID()
+	waitForWatchQueueRead(t, env, writerPID)
+	// The read stays blocked while the test holds the lock, so every write
+	// after this point is a keepalive that the stream sent on its own timer.
+	// A sender that waits for the read sends none until the lock is released.
+	blocked := watch.flushes.Load()
+	waitForQueueWatchFlushes(t, watch, blocked+3)
+	// The read was blocked for the whole observation.
+	waitForWatchQueueRead(t, env, writerPID)
+	t.Logf("The server sent %d keepalives while the poll was blocked on a table lock.", watch.flushes.Load()-blocked)
+
+	// The client reads the prebuffered frames and the frames sent during the
+	// block. No event can come from the blocked read.
+	for i := range 6 {
+		if event := nextQueueWatchEvent(t, watch.ServerStreamForClient); event.GetKeepalive() == nil {
 			t.Fatalf("event %d during the blocked read = %v, want keepalive", i, event)
 		}
 	}
-	t.Log("Three keepalives arrived while the poll was blocked on a table lock.")
 
 	// Release the read: updates continue in order after the blocked poll returns.
 	if err := writer.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
 	first := seedQueueWatchRow(t, env, org.ID, false)
-	event := nextQueueWatchEvent(t, watch)
+	event := nextQueueWatchEvent(t, watch.ServerStreamForClient)
 	for event.GetKeepalive() != nil {
-		event = nextQueueWatchEvent(t, watch)
+		event = nextQueueWatchEvent(t, watch.ServerStreamForClient)
 	}
 	expectQueueWatchState(t, event, first, watchRequestOpen, watchRunnerOpen)
 	second := seedQueueWatchRow(t, env, org.ID, true)
-	event = nextQueueWatchEvent(t, watch)
+	event = nextQueueWatchEvent(t, watch.ServerStreamForClient)
 	for event.GetKeepalive() != nil {
-		event = nextQueueWatchEvent(t, watch)
+		event = nextQueueWatchEvent(t, watch.ServerStreamForClient)
 	}
 	expectQueueWatchState(t, event, second, watchRequestOpen, watchRunnerOpen)
-
-	// Cancel the client; the handler must stop its reader and return.
-	cancel()
-	for watch.Receive() {
-	}
 }
 
 func TestWatchQueueRotationDuringMembershipLookup(t *testing.T) {
