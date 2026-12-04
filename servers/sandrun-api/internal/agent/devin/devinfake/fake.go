@@ -57,6 +57,7 @@ type Fake struct {
 	queuePages      map[string]map[string]any
 	claimAttempts   []string
 	watchCursors    []string
+	watchOutposts   []string
 	claims          map[string]int
 	releaseAttempts map[string]int
 	releases        map[string]int
@@ -154,6 +155,14 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			map[string]any{"metadata": map[string]any{"outpost_id": f.OutpostID}, "spec": map[string]any{"name": f.OutpostName, "platform": "linux"}},
 		}, "has_next_page": false})
 	case r.Method == http.MethodGet && path == "/opbeta/outposts/devins" && q.Get("watch") == "true":
+		// Like the list, the watch is scoped to one outpost. A request that omits
+		// the outpost or names another one registers no stream, so a client that
+		// forgets to send the discovered outpost fails in tests as it would
+		// against the Fleet API.
+		if q.Get("outpost") != f.OutpostID {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "watch requires the outpost of this fake"})
+			return
+		}
 		f.watch(w, r)
 	case r.Method == http.MethodGet && path == "/opbeta/outposts/devins":
 		if q.Get("outpost") != f.OutpostID {
@@ -327,6 +336,7 @@ func (f *Fake) watch(w http.ResponseWriter, r *http.Request) {
 	st := &stream{wake: make(chan struct{}, 1), stop: make(chan struct{})}
 	cursor := r.URL.Query().Get("cursor")
 	f.watchCursors = append(f.watchCursors, cursor)
+	f.watchOutposts = append(f.watchOutposts, r.URL.Query().Get("outpost"))
 	id := f.nextID
 	f.nextID++
 	f.streams[id] = st
@@ -681,6 +691,14 @@ func (f *Fake) WatchCursors() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.watchCursors...)
+}
+
+// WatchOutposts returns the outpost IDs of successfully opened watches. The
+// fake opens a watch only for its own outpost, so each entry equals OutpostID.
+func (f *Fake) WatchOutposts() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.watchOutposts...)
 }
 
 // State returns the phase and acceptor ID of a session.
