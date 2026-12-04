@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/windows/registry"
@@ -81,6 +82,26 @@ func configErrorStateDir(explicitStateDir string, lookup config.Lookup) string {
 var prepareServiceLog = setupServiceLog
 
 func runUnderServiceManager(cfg config.Config, cfgErr error, dispatch func(string, svc.Handler) error, reportStartupError func(string) error, runAgent func(context.Context, config.Config, *os.File) (int, bool)) int {
+	return runUnderServiceManagerWithReadiness(cfg, cfgErr, dispatch, reportStartupError, runAgent, false)
+}
+
+type serviceReadyKey struct{}
+
+// signalServiceReady tells handler.Execute that the run function is ready, so
+// that the service reports Running. Calling it again, or with a context that
+// has no handler, does nothing.
+func signalServiceReady(ctx context.Context) {
+	if ready, ok := ctx.Value(serviceReadyKey{}).(func()); ok {
+		ready()
+	}
+}
+
+// runUnderServiceManagerWithReadiness is runUnderServiceManager. When
+// runAgentSignalsReady is true, runAgent calls signalServiceReady itself once
+// it is ready (the launcher, after it prepared the payload), and a failure
+// before that ends the service without Running. Otherwise the service is ready
+// as soon as the run function starts, before the log setup.
+func runUnderServiceManagerWithReadiness(cfg config.Config, cfgErr error, dispatch func(string, svc.Handler) error, reportStartupError func(string) error, runAgent func(context.Context, config.Config, *os.File) (int, bool), runAgentSignalsReady bool) int {
 	// A Windows service has no standard error; the agent writes its JSON
 	// log to agent.log in the state directory. The file is opened with
 	// delete sharing (see openServiceLog) so that a device removal can delete
@@ -100,6 +121,9 @@ func runUnderServiceManager(cfg config.Config, cfgErr error, dispatch func(strin
 		}
 	}()
 	run := func(ctx context.Context, cfg config.Config) (int, bool) {
+		if cfgErr != nil || !runAgentSignalsReady {
+			signalServiceReady(ctx)
+		}
 		file, logFailure := prepareServiceLog(cfg.StateDir)
 		if file != nil {
 			logFile = file
@@ -127,6 +151,16 @@ func runUnderServiceManager(cfg config.Config, cfgErr error, dispatch func(strin
 	return h.code
 }
 
+const (
+	// startPendingInterval is how often a service that is not ready yet
+	// advances its StartPending checkpoint; startPendingWaitHint is the time, in milliseconds,
+	// that the service control manager waits for the next one. Tests shorten
+	// the interval.
+	startPendingWaitHint uint32 = 30000 // milliseconds
+)
+
+var startPendingInterval = 10 * time.Second
+
 type handler struct {
 	cfg config.Config
 	// run runs the agent; tests replace it.
@@ -141,8 +175,17 @@ type handler struct {
 // actions of the service restart the agent after an installed update or an
 // error and not after a stop request, a missing enrollment or a removal.
 func (h *handler) Execute(_ []string, requests <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
-	status <- svc.Status{State: svc.StartPending}
+	// The service stays StartPending, with an advancing checkpoint so that a
+	// slow preparation does not end in a start timeout (error 1053), until the
+	// run function signals readiness. A pending service accepts no controls
+	// (the service control manager does not deliver them), but a request that
+	// still arrives during preparation cancels the context, so that no payload
+	// starts.
+	status <- svc.Status{State: svc.StartPending, WaitHint: startPendingWaitHint}
 	ctx, cancel := context.WithCancel(context.Background())
+	ready := make(chan struct{})
+	var readyOnce sync.Once
+	ctx = context.WithValue(ctx, serviceReadyKey{}, func() { readyOnce.Do(func() { close(ready) }) })
 	type outcome struct {
 		code    int
 		updated bool
@@ -152,9 +195,19 @@ func (h *handler) Execute(_ []string, requests <-chan svc.ChangeRequest, status 
 		code, updated := h.run(ctx, h.cfg)
 		done <- outcome{code, updated}
 	}()
-	status <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
+	readyCh := ready
+	tick := time.NewTicker(startPendingInterval)
+	defer tick.Stop()
+	checkpoint := uint32(0)
 	for {
 		select {
+		case <-readyCh:
+			readyCh = nil
+			tick.Stop()
+			status <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
+		case <-tick.C:
+			checkpoint++
+			status <- svc.Status{State: svc.StartPending, CheckPoint: checkpoint, WaitHint: startPendingWaitHint}
 		case o := <-done:
 			cancel()
 			return h.finish(o.code, o.updated, false)

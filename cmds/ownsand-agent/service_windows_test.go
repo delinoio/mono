@@ -118,6 +118,7 @@ func TestServiceLauncherDirectorySecurity(t *testing.T) {
 func executeHandler(t *testing.T, code int, updated, stop bool) (h *handler, specific bool, exit uint32) {
 	t.Helper()
 	h = &handler{run: func(ctx context.Context, _ config.Config) (int, bool) {
+		signalServiceReady(ctx)
 		if stop {
 			<-ctx.Done()
 		}
@@ -475,5 +476,84 @@ func TestServiceLogSetupRunsAfterDispatch(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// nextStatus returns the next reported status or fails after the timeout.
+func nextStatus(t *testing.T, status <-chan svc.Status) svc.Status {
+	t.Helper()
+	select {
+	case s := <-status:
+		return s
+	case <-time.After(10 * time.Second):
+		t.Fatal("the service did not report a status")
+	}
+	return svc.Status{}
+}
+
+func TestHandlerReportsRunningOnlyAfterReadiness(t *testing.T) {
+	prev := startPendingInterval
+	startPendingInterval = 10 * time.Millisecond
+	t.Cleanup(func() { startPendingInterval = prev })
+	release := make(chan struct{})
+	finish := make(chan struct{})
+	h := &handler{run: func(ctx context.Context, _ config.Config) (int, bool) {
+		<-release
+		signalServiceReady(ctx)
+		signalServiceReady(ctx)
+		<-finish
+		return exitOK, false
+	}}
+	status := make(chan svc.Status, 64)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.Execute(nil, make(chan svc.ChangeRequest), status)
+	}()
+	if s := nextStatus(t, status); s.State != svc.StartPending || s.Accepts != 0 {
+		t.Fatalf("first status = %+v, want StartPending without controls", s)
+	}
+	// While the preparation is blocked, the service advances the checkpoint
+	// and never reports Running.
+	if s := nextStatus(t, status); s.State != svc.StartPending || s.CheckPoint == 0 || s.Accepts != 0 {
+		t.Fatalf("status during preparation = %+v, want StartPending with an advanced checkpoint", s)
+	}
+	close(release)
+	for {
+		s := nextStatus(t, status)
+		if s.State == svc.StartPending {
+			continue
+		}
+		if s.State != svc.Running || s.Accepts != svc.AcceptStop|svc.AcceptShutdown {
+			t.Fatalf("status after readiness = %+v, want Running accepting stop and shutdown", s)
+		}
+		break
+	}
+	close(finish)
+	<-done
+	for len(status) > 0 {
+		if s := <-status; s.State == svc.Running {
+			t.Fatalf("Running reported twice")
+		}
+	}
+}
+
+func TestHandlerReportsPreparationFailureWithoutRunning(t *testing.T) {
+	h := &handler{run: func(context.Context, config.Config) (int, bool) {
+		return exitError, false
+	}}
+	status := make(chan svc.Status, 8)
+	specific, exit := h.Execute(nil, make(chan svc.ChangeRequest), status)
+	if !specific || exit != uint32(exitError) {
+		t.Fatalf("Execute = (%v, %d), want the service-specific error status", specific, exit)
+	}
+	if h.code != exitError {
+		t.Fatalf("exit code = %d, want %d", h.code, exitError)
+	}
+	close(status)
+	for s := range status {
+		if s.State == svc.Running {
+			t.Fatalf("reported Running before the launcher was ready: %+v", s)
+		}
 	}
 }
