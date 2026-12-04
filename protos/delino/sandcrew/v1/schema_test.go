@@ -245,6 +245,13 @@ func TestTranscriptEventHasNoCredentialUpdate(t *testing.T) {
 		t.Error("TranscriptEvent does not reserve the name credential_update")
 	}
 	bridge := (&sandcrewv1.BridgeEvent{}).ProtoReflect().Descriptor().Oneofs().ByName("event")
+	credentialUpdate := bridge.Fields().ByName("credential_update")
+	if credentialUpdate == nil {
+		t.Fatal("BridgeEvent has no credential_update case")
+	}
+	if !transcript.ReservedRanges().Has(credentialUpdate.Number()) {
+		t.Errorf("TranscriptEvent does not reserve the credential_update field number %d", credentialUpdate.Number())
+	}
 	oneof := transcript.Oneofs().ByName("event")
 	if oneof.Fields().Len() != bridge.Fields().Len()-1 {
 		t.Fatalf("TranscriptEvent has %d cases, want %d", oneof.Fields().Len(), bridge.Fields().Len()-1)
