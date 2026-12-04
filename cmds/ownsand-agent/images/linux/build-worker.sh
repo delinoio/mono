@@ -17,13 +17,17 @@ esac
 # (at most the timeout above) so the wrapper still reads the container ID.
 signal_deferred=false
 pending_signal_status=0
-# Set when a timed out create may have left a container that the wrapper never
-# recorded, and when a timed out removal left a recorded container in place.
-build_container_unresolved=false
+# Set when a Docker request of the removal timed out, so the container may
+# remain. Later removals then fail at once instead of waiting for the timeout
+# again.
 build_container_removal_stalled=false
-# PID of the running worker job, or empty when none runs. The stop handler reads
-# this variable, not `$!`: under `set -u`, Bash 3.2 (macOS /bin/bash) treats
-# `${!:-}` as an unbound variable while no background job exists yet.
+# PID of the running worker job or Docker request, empty when none runs. The stop
+# handler reads this variable, not `$!`: Bash 3.2 (macOS /bin/bash) aborts on
+# `$!` under `set -u`, even as `${!:-}`, while the shell has not started any
+# background job, and the cleanup handlers run before the first job whenever a
+# failure comes early. Initialise it here, when the wrappers source this file;
+# run_docker_request and run_build_worker set and clear it. Keep it until no
+# supported Bash needs the workaround.
 build_worker_pid=
 
 # The wrappers trap HUP, INT and TERM with this handler.
@@ -35,9 +39,14 @@ handle_build_signal() {
   exit "$1"
 }
 
+# Exits with the status of a signal that arrived during a deferred request. The
+# status is cleared first: the exit runs the wrapper's cleanup, whose own
+# removal request must not exit again before the cleanup finishes.
 exit_if_signal_pending() {
-  if [ "$pending_signal_status" -ne 0 ]; then
-    exit "$pending_signal_status"
+  local status="$pending_signal_status"
+  if [ "$status" -ne 0 ]; then
+    pending_signal_status=0
+    exit "$status"
   fi
 }
 
@@ -49,6 +58,7 @@ exit_if_signal_pending() {
 # needs neither `timeout` nor `wait -n` (macOS ships Bash 3.2).
 run_docker_request() {
   local mode="$1" status=0 pid ticks=$((docker_request_timeout * 10))
+  local was_deferred="$signal_deferred"
   shift
   build_worker_kind=group
   if [ "$mode" = defer ]; then
@@ -75,7 +85,8 @@ run_docker_request() {
   set +m
   build_worker_pid=
   build_worker_kind=
-  signal_deferred=false
+  # A caller that defers signals for several requests keeps its deferral.
+  signal_deferred="$was_deferred"
   return "$status"
 }
 
@@ -91,8 +102,8 @@ run_build_worker() {
     set +m
   fi
   "$@" <&0 &
+  build_worker_pid=$!
   # Bash handles trapped signals immediately while waiting for a background job.
-  build_worker_pid="$!"
   wait "$build_worker_pid" || status=$?
   set +m
   build_worker_pid=
@@ -138,49 +149,178 @@ set_bind_mount_arg() {
   fi
 }
 
+# Every build container carries a label that the wrapper chooses before it
+# asks Docker to create the container. The label lives in $stage/container-label
+# so cleanup can find a container whose create response never reached
+# $stage/container-id, for example when the client died or was stopped at the
+# request timeout after the daemon created it. The name repeats the token so an
+# operator can recognize it.
+build_container_label=ownsand-build
+build_container_token=
+
+# Sets build_container_token to a name that is unique to this stage and
+# process, and valid as a Docker container name (the stage basename starts
+# with a dot, which Docker rejects).
+set_build_container_token() {
+  local name="${stage##*/}"
+  build_container_token="ownsand-build-${name#.}-$$"
+}
+
+# Creates the build container with a bounded request. Its log goes to
+# $stage/container-create.log and its ID to $stage/container-id.
 create_build_container() {
   local status=0
+  # Record the identity before Docker can create anything.
+  printf '%s\n' "$build_container_token" > "$stage/container-label" || return
   # Keep the redirections on the request alone: a signal can exit from here, and
-  # the cleanup diagnostics must reach the real standard error. The diagnostic
-  # for a stopped request comes from remove_build_container.
-  run_docker_request defer docker create --pull=never "$@" \
-    > "$stage/container-id" 2> "$stage/container-create.log" || status=$?
-  build_container_unresolved=false
-  if [ "$status" -eq 124 ] && [ ! -s "$stage/container-id" ]; then
-    build_container_unresolved=true
-  fi
+  # the cleanup diagnostics must reach the real standard error.
+  run_docker_request defer docker create --pull=never \
+    --name "$build_container_token" \
+    --label "$build_container_label=$build_container_token" \
+    "$@" > "$stage/container-id" 2> "$stage/container-create.log" || status=$?
+  # Say so before a deferred signal exits: cleanup then reconciles by label.
+  report_stalled_request "$status" "docker create"
   exit_if_signal_pending
   return "$status"
 }
 
+# Removes every container that carries this stage's label, whether or not its
+# ID reached $stage/container-id, and confirms that none remains. Succeeds
+# when no container was ever asked for. It fails when Docker cannot list or
+# remove the containers, so the caller keeps the stage. Each Docker request is
+# bounded; a signal waits until the removal ends, so cleanup completes and
+# clears the identity before the wrapper exits.
 remove_build_container() {
-  local id status=0
-  if [ ! -s "$stage/container-id" ]; then
-    if "$build_container_unresolved"; then
-      echo "docker create did not finish within ${docker_request_timeout}s and was stopped; an unrecorded build container may remain" >&2
-      return 1
-    fi
+  local status=0
+  if [ ! -s "$stage/container-label" ]; then
     return 0
   fi
   if "$build_container_removal_stalled"; then
     return 1
   fi
-  IFS= read -r id < "$stage/container-id" || return
-  run_docker_request defer docker rm --force --volumes "$id" >/dev/null || status=$?
-  if [ "$status" -eq 0 ]; then
-    rm -- "$stage/container-id" || status=$?
-  elif [ "$status" -eq 124 ]; then
-    build_container_removal_stalled=true
-    echo "docker rm did not finish within ${docker_request_timeout}s; container $id remains" >&2
-  fi
+  signal_deferred=true
+  remove_labeled_containers || status=$?
+  signal_deferred=false
   exit_if_signal_pending
   return "$status"
+}
+
+remove_labeled_containers() {
+  local token id status=0
+  IFS= read -r token < "$stage/container-label" || return
+  if ! command -v docker >/dev/null 2>&1; then
+    # Without a Docker client, create could not have run.
+    rm -f -- "$stage/container-id" "$stage/container-label"
+    return
+  fi
+  list_labeled_containers "$token" || return
+  while IFS= read -r id; do
+    if [ -n "$id" ]; then
+      run_docker_request defer docker rm --force --volumes "$id" >/dev/null || status=$?
+      if [ "$status" -eq 124 ]; then
+        build_container_removal_stalled=true
+        echo "docker rm did not finish within ${docker_request_timeout}s; container $id remains" >&2
+      fi
+      if [ "$status" -ne 0 ]; then
+        return "$status"
+      fi
+    fi
+  done <<< "$labeled_ids"
+  # Removal is confirmed only when a second lookup finds nothing.
+  list_labeled_containers "$token" || return
+  if [ -n "$labeled_ids" ]; then
+    return 1
+  fi
+  rm -f -- "$stage/container-id" "$stage/container-label"
+}
+
+# Sets labeled_ids to the IDs of the containers that carry the label value $1.
+# It sets a variable because a command substitution would lose the stall flag.
+# A lookup that does not finish within the timeout counts as a failure and
+# stalls removal.
+labeled_ids=
+list_labeled_containers() {
+  local status=0 listing="$stage/container-list"
+  labeled_ids=
+  run_docker_request defer docker ps --all --quiet --no-trunc \
+    --filter "label=$build_container_label=$1" > "$listing" || status=$?
+  if [ "$status" -eq 124 ]; then
+    build_container_removal_stalled=true
+    echo "docker ps did not finish within ${docker_request_timeout}s; containers of this build may remain" >&2
+  fi
+  if [ "$status" -eq 0 ]; then
+    labeled_ids="$(< "$listing")"
+  fi
+  rm -f -- "$listing"
+  return "$status"
+}
+
+# Says that a bounded Docker request ended at the timeout. $1 is its status and
+# $2 names the request.
+report_stalled_request() {
+  if [ "$1" -eq 124 ]; then
+    echo "$2 did not finish within ${docker_request_timeout}s; stopped the Docker client" >&2
+  fi
+}
+
+# Sets native_platform to the platform of the Docker daemon as os/arch (for
+# example linux/arm64), or fails when Docker does not report a Linux platform.
+# Docker reports the architecture as a Go name; map the machine names that
+# other daemons report. The variant is not part of the result: an arm image of
+# any variant counts as native, and a pull of linux/arm gets the variant that
+# the daemon prefers.
+native_platform=
+docker_native_platform() {
+  local os arch status=0
+  run_docker_request interrupt docker version --format '{{.Server.Os}}/{{.Server.Arch}}' \
+    > "$stage/docker-platform" 2>/dev/null || status=$?
+  report_stalled_request "$status" "docker version"
+  if [ "$status" -ne 0 ]; then
+    return 1
+  fi
+  IFS=/ read -r os arch < "$stage/docker-platform" || return
+  case "$arch" in
+    x86_64) arch=amd64 ;;
+    aarch64) arch=arm64 ;;
+  esac
+  if [ "$os" != linux ] || [ -z "$arch" ]; then
+    return 1
+  fi
+  native_platform="$os/$arch"
+}
+
+# Sets platform to the daemon's platform when the user gave none and the
+# cached $image is for another os or architecture. An unqualified create picks
+# that cached image, create succeeds, and start then fails on a host without
+# emulation. A missing image or an unknown daemon platform keeps the platform
+# empty, so Docker chooses as before. An explicit platform is never changed.
+select_default_build_platform() {
+  local cached cached_os cached_arch native_os native_arch status=0
+  if [ -n "$platform" ]; then
+    return 0
+  fi
+  docker_native_platform || return 0
+  run_docker_request interrupt docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image" \
+    > "$stage/cached-platform" 2>/dev/null || status=$?
+  report_stalled_request "$status" "docker image inspect"
+  if [ "$status" -ne 0 ]; then
+    return 0
+  fi
+  cached="$(< "$stage/cached-platform")"
+  IFS=/ read -r cached_os cached_arch _ <<< "$cached"
+  IFS=/ read -r native_os native_arch _ <<< "$native_platform"
+  if [ "$cached_os" != "$native_os" ] || [ "$cached_arch" != "$native_arch" ]; then
+    echo "cached $image is for $cached, not the Docker platform $native_platform; using $native_platform" >&2
+    platform="$native_platform"
+  fi
 }
 
 run_build_container() {
   local platform="$1" local_platform id create_status inspect_status=0 status=0
   local -a pull=(docker pull)
   shift
+  set_build_container_token
+  select_default_build_platform
   if [ -n "$platform" ]; then
     set -- --platform "$platform" "$@"
     pull+=(--platform "$platform")
@@ -189,6 +329,13 @@ run_build_container() {
     cat -- "$stage/container-create.log" >&2
   else
     create_status=$?
+    # A failed create may still have created the container. Remove it by its
+    # label before any retry, so a retry cannot orphan it.
+    if ! remove_build_container; then
+      cat -- "$stage/container-create.log" >&2
+      echo "could not confirm that a failed container create left nothing behind" >&2
+      return 1
+    fi
     if [ "$create_status" -eq 124 ]; then
       cat -- "$stage/container-create.log" >&2
       return "$create_status"

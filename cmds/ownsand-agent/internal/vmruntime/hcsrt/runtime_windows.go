@@ -696,13 +696,20 @@ func (v *vm) system() (*system, error) {
 	return v.sys, nil
 }
 
+// ctxDeadline returns the deadline of ctx, or the zero time when it has none.
+func ctxDeadline(ctx context.Context) time.Time {
+	deadline, _ := ctx.Deadline()
+	return deadline
+}
+
 // Pause flushes the guest page cache and then stops the vCPUs and keeps the
 // memory. The flush makes a later disk copy of the paused VM hold every
 // write completed before the pause.
 //
 // Pause starts no native call once ctx has ended: the check runs before the
 // flush and again after it, because the flush can return late (or fail) when
-// the command was canceled while it ran. A flush failure with a live ctx only
+// the command was canceled while it ran. The native wait ends at the deadline
+// of ctx. A flush failure with a live ctx only
 // logs, so the pause still happens.
 func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	if err := ctx.Err(); err != nil {
@@ -726,7 +733,10 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := sys.pause(); err != nil {
+	// The native wait ends with ctx, so a pause started with little budget
+	// left (a rollback after a failed record update) does not hold the caller
+	// for the default HCS operation timeout.
+	if err := sys.pause(ctxDeadline(ctx)); err != nil {
 		return err
 	}
 	v.mu.Lock()
@@ -736,7 +746,8 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	return nil
 }
 
-// Resume continues the vCPUs. It starts no native call once ctx has ended.
+// Resume continues the vCPUs. It starts no native call once ctx has ended,
+// and the native wait ends at the deadline of ctx.
 func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -749,7 +760,7 @@ func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 	if err != nil {
 		return err
 	}
-	if err := sys.resume(); err != nil {
+	if err := sys.resume(ctxDeadline(ctx)); err != nil {
 		return err
 	}
 	v.mu.Lock()
