@@ -84,6 +84,15 @@ func TestFindCreatedSandbox(t *testing.T) {
 	duplicate.SandboxId = "duplicate"
 	conflict := proto.CloneOf(sb)
 	delete(conflict.Labels, ownsandclient.LabelRunnerProfileID)
+	// The next two sandboxes match the runner by labels and state and differ
+	// from the stored create request in exactly one field, so each one fails
+	// only the matching proto.Equal comparison in findCreatedSandbox.
+	sourceMismatch := proto.CloneOf(sb)
+	sourceMismatch.Source = &ownsandv1.SandboxSource{
+		Source: &ownsandv1.SandboxSource_BaseImage{BaseImage: ownsandv1.BaseImage_BASE_IMAGE_WINDOWS},
+	}
+	resourcesMismatch := proto.CloneOf(sb)
+	resourcesMismatch.Resources = &ownsandv1.Resources{VcpuCount: 2, MemoryMib: 2048, DiskGib: 20}
 	ended := proto.CloneOf(sb)
 	ended.State = ownsandv1.SandboxState_SANDBOX_STATE_FAILED
 	other := &ownsandv1.Sandbox{SandboxId: "other"}
@@ -102,6 +111,8 @@ func TestFindCreatedSandbox(t *testing.T) {
 		{name: "second page error", first: sb, secondErr: errors.New("list unavailable"), wantUnresolved: true},
 		{name: "multiple matches", first: sb, second: duplicate, wantUnresolved: true},
 		{name: "conflicting labels", first: other, second: conflict, wantUnresolved: true},
+		{name: "conflicting source", first: other, second: sourceMismatch, wantUnresolved: true},
+		{name: "conflicting resources", first: other, second: resourcesMismatch, wantUnresolved: true},
 		{name: "repeated page token", first: sb, second: other, secondToken: "next", wantUnresolved: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -121,6 +132,9 @@ func TestFindCreatedSandbox(t *testing.T) {
 				}
 			}}
 			got, err := e.findCreatedSandbox(t.Context(), client, r, req)
+			if got != nil && tc.wantUnresolved {
+				t.Fatalf("sandbox = %v, want nil for an unresolved lookup", got)
+			}
 			if got.GetSandboxId() != tc.wantID || (err != nil) != tc.wantUnresolved {
 				t.Fatalf("sandbox ID = %q, error = %v, want %q, unresolved = %t", got.GetSandboxId(), err, tc.wantID, tc.wantUnresolved)
 			}
