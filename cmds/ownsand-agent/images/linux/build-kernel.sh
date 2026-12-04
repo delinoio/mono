@@ -95,8 +95,15 @@ publish_lock="$out_dir/$lock_name"
 publishing=false
 source "$here/build-worker.sh"
 
+# The stage basename without its leading dot: unique per build and safe in a
+# file name.
+stage_tag() {
+  local name="${stage##*/}"
+  printf '%s' "${name#.}"
+}
+
 cleanup() {
-  local status=$? name keep_stage=false
+  local status=$? name download_stage keep_stage=false
   trap '' HUP INT TERM
   if [ -z "$stage" ]; then
     exit "$status"
@@ -106,6 +113,14 @@ cleanup() {
     echo "could not remove the kernel build container; retaining $stage" >&2
     exit "$((status == 0 ? 1 : status))"
   fi
+  # The container is gone, so a canceled build can no longer remove its kernel
+  # download stage in the cache. Remove the stages that carry this build's tag.
+  for download_stage in "$cache"/linux-*.tar.xz.download."$(stage_tag)".*; do
+    if [ -d "$download_stage" ] && ! rm -rf -- "$download_stage"; then
+      echo "could not remove the kernel download stage; retaining $download_stage" >&2
+      exit "$((status == 0 ? 1 : status))"
+    fi
+  done
   if "$publishing"; then
     for name in "${outputs[@]}"; do
       # The staged file is absent only after its final rename succeeds.
@@ -151,6 +166,8 @@ run_build_container "${DOCKER_DEFAULT_PLATFORM:-}" \
   -e "SHA256=$sha256" \
   -e "TARGET=$arch" \
   -e "OUT_NAME=$out_name" \
+  -e "OWNSAND_STAGE_OWNER=$(id -u):$(id -g)" \
+  -e "OWNSAND_STAGE_TAG=$(stage_tag)" \
   "$image" bash -euo pipefail -c '
     host="$(dpkg --print-architecture)"
     packages="bc bison flex libelf-dev libssl-dev make gcc libc6-dev xz-utils curl ca-certificates python3 cpio kmod"

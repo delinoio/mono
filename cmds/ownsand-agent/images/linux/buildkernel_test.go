@@ -149,7 +149,7 @@ func newKernelBuild(t *testing.T) *kernelBuild {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"bash", "basename", "cat", "cp", "dirname", "go", "mkdir", "mktemp", "mv", "rm", "rmdir", "sed", "sleep"} {
+	for _, name := range []string{"bash", "basename", "cat", "chmod", "cp", "dirname", "go", "id", "mkdir", "mktemp", "mv", "rm", "rmdir", "sed", "sleep"} {
 		path, err := exec.LookPath(name)
 		if err != nil {
 			t.Fatal(err)
