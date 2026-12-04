@@ -63,6 +63,11 @@ type Runtime struct {
 	done   chan struct{}
 	mu     sync.Mutex
 	vms    map[string]*vm
+	// closed is set by Close, after which no create is admitted. creates
+	// holds the admitted creates that have not returned. Both are guarded by
+	// mu.
+	closed  bool
+	creates map[*inflightCreate]struct{}
 	// dialConsole replaces the dial of the COM1 pipe in tests, so they need no
 	// Hyper-V VM. It is nil in production, which dials the named pipe.
 	dialConsole consoleDialer
@@ -72,6 +77,60 @@ type Runtime struct {
 }
 
 var _ vmruntime.Runtime = (*Runtime)(nil)
+
+// errRuntimeClosed is returned by a create after Close.
+var errRuntimeClosed = errors.New("hcsrt: the runtime is closed")
+
+// inflightCreate is an admitted create that has not returned.
+type inflightCreate struct {
+	sandboxID string
+	cancel    context.CancelFunc
+	// done is closed when createVM returned, after its cleanup.
+	done chan struct{}
+}
+
+// admitCreate registers a create of sandboxID. It returns errRuntimeClosed
+// after Close started. The returned context ends when the create is canceled
+// by Close or Delete, and release must run when the create returned.
+func (r *Runtime) admitCreate(ctx context.Context, sandboxID string) (context.Context, func(), error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return nil, nil, errRuntimeClosed
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	c := &inflightCreate{sandboxID: sandboxID, cancel: cancel, done: make(chan struct{})}
+	if r.creates == nil {
+		r.creates = map[*inflightCreate]struct{}{}
+	}
+	r.creates[c] = struct{}{}
+	return cctx, func() {
+		cancel()
+		r.mu.Lock()
+		delete(r.creates, c)
+		r.mu.Unlock()
+		close(c.done)
+	}, nil
+}
+
+// joinCreates cancels the in-flight creates of sandboxID (every create when
+// all is true) and waits until they returned through their cleanup. It does
+// not hold r.mu while it waits, because a create takes r.mu to publish and to
+// clean up.
+func (r *Runtime) joinCreates(sandboxID string, all bool) {
+	r.mu.Lock()
+	var waiting []*inflightCreate
+	for c := range r.creates {
+		if all || c.sandboxID == sandboxID {
+			c.cancel()
+			waiting = append(waiting, c)
+		}
+	}
+	r.mu.Unlock()
+	for _, c := range waiting {
+		<-c.done
+	}
+}
 
 // New returns the runtime and starts the network policy filter refresh.
 func New(opts Options) (vmruntime.Runtime, error) {
@@ -173,6 +232,11 @@ type vm struct {
 	net         *netstack.Network
 	netDone     chan struct{}
 	paused      bool
+	// stateUncertain is set when a pause or resume returned
+	// vmruntime.ErrStateUncertain, so paused may not match the compute system.
+	// reconcileState clears it after it reads the live state. It is guarded by
+	// mu.
+	stateUncertain bool
 	// stopUnconfirmed is set when a stop of the VM could not confirm that the
 	// compute system exited. The handle of that system is closed already, so
 	// the next stop reopens the system by its ID. It is guarded by mu.
@@ -376,9 +440,36 @@ type vmCreateOps struct {
 	growVHDX     func(string, int64) (int64, error)
 	grantVM      func(string, string) error
 	createSystem func(string, any) (*system, error)
+	// startFn and propertiesFn replace the native start and the property
+	// query of the system in tests, so they need no Hyper-V VM. They are nil
+	// in production.
+	startFn      func(*system) error
+	propertiesFn func(*system) (systemProperties, error)
+}
+
+func (o vmCreateOps) start(sys *system) error {
+	if o.startFn != nil {
+		return o.startFn(sys)
+	}
+	return sys.start()
+}
+
+func (o vmCreateOps) properties(sys *system) (systemProperties, error) {
+	if o.propertiesFn != nil {
+		return o.propertiesFn(sys)
+	}
+	return sys.properties()
 }
 
 func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreateOps) (vmruntime.VM, error) {
+	// Close and Delete cancel ctx and wait for this create to return, so the
+	// native handle and the registration of an admitted create never outlive
+	// the sweep of Close.
+	ctx, release, err := r.admitCreate(ctx, spec.SandboxID)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	windowsGuest := spec.GuestOS == ownsandv1.GuestOs_GUEST_OS_WINDOWS
 	start := time.Now()
 	v := &vm{id: spec.SandboxID, dir: spec.Dir, guestOS: spec.GuestOS, network: spec.NetworkMode,
@@ -413,7 +504,6 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 	var (
 		vs   vmSpec
 		size int64
-		err  error
 	)
 	if windowsGuest {
 		vs, size, err = r.prepareWindowsDisk(ctx, spec, ops, prepareDir)
@@ -461,7 +551,7 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 		cleanup()
 		return nil, err
 	}
-	props, err := sys.properties()
+	props, err := ops.properties(sys)
 	if err == nil {
 		v.runtimeID, err = guid.FromString(props.RuntimeID)
 	}
@@ -473,12 +563,20 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 		cleanup()
 		return nil, err
 	}
-	if err := sys.start(); err != nil {
+	if err := ops.start(sys); err != nil {
 		cleanup()
 		return nil, err
 	}
-	v.consoleDone = make(chan struct{})
-	go r.copyConsole(v)
+	// A create canceled while the native start ran must not launch a console
+	// worker for a VM that the cleanup stops next.
+	if err := ctx.Err(); err != nil {
+		cleanup()
+		return nil, err
+	}
+	if !r.startConsole(v) {
+		cleanup()
+		return nil, errors.New("hcsrt: the VM was stopped before its console started")
+	}
 	booted := time.Now()
 	timeout := readyTimeout
 	if windowsGuest {
@@ -556,6 +654,24 @@ func (r *Runtime) prepareLinuxDisk(ctx context.Context, spec vmruntime.Spec, ops
 		vs.Tunnel = &guestLink
 	}
 	return vs, size, nil
+}
+
+// startConsole starts the console worker of v unless the VM is stopping, and
+// reports whether it started. consoleDone is published under v.mu, which
+// stopVM holds when it reads the channel, and stopVM closes v.stopping before
+// it takes v.mu: a worker is either seen by the stop, which waits for it, or
+// not started at all.
+func (r *Runtime) startConsole(v *vm) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	select {
+	case <-v.stopping:
+		return false
+	default:
+	}
+	v.consoleDone = make(chan struct{})
+	go r.copyConsole(v)
+	return true
 }
 
 // copyConsole copies the COM1 output of v to console.log for boot
@@ -723,6 +839,17 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	if err != nil {
 		return err
 	}
+	live, err := v.reconcileState(sys)
+	if err != nil {
+		return err
+	}
+	if live == hcsStatePaused {
+		// An earlier pause took effect although it reported no result. A new
+		// pause would fail on the paused compute system, and the guest cannot
+		// flush while its vCPUs are stopped.
+		r.logger.Info("VM already paused", "sandbox_id", v.id)
+		return nil
+	}
 	flush := r.flushGuest
 	if r.flushGuestFn != nil {
 		flush = r.flushGuestFn
@@ -737,11 +864,10 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	// left (a rollback after a failed record update) does not hold the caller
 	// for the default HCS operation timeout.
 	if err := sys.pause(ctxDeadline(ctx)); err != nil {
+		v.recordTransitionError(err)
 		return err
 	}
-	v.mu.Lock()
-	v.paused = true
-	v.mu.Unlock()
+	v.recordTransition(true)
 	r.logger.Info("VM paused", "sandbox_id", v.id)
 	return nil
 }
@@ -760,14 +886,83 @@ func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 	if err != nil {
 		return err
 	}
-	if err := sys.resume(ctxDeadline(ctx)); err != nil {
+	live, err := v.reconcileState(sys)
+	if err != nil {
 		return err
 	}
-	v.mu.Lock()
-	v.paused = false
-	v.mu.Unlock()
+	if live == hcsStateRunning {
+		// An earlier resume took effect although it reported no result. A new
+		// resume would fail on the running compute system.
+		r.logger.Info("VM already running", "sandbox_id", v.id)
+		return nil
+	}
+	if err := sys.resume(ctxDeadline(ctx)); err != nil {
+		v.recordTransitionError(err)
+		return err
+	}
+	v.recordTransition(false)
 	r.logger.Info("VM resumed", "sandbox_id", v.id)
 	return nil
+}
+
+// Compute system states that HcsGetComputeSystemProperties reports
+// (SystemState of the HCS schema).
+const (
+	hcsStateRunning = "Running"
+	hcsStatePaused  = "Paused"
+)
+
+// recordTransition records the confirmed outcome of a pause or resume.
+func (v *vm) recordTransition(paused bool) {
+	v.mu.Lock()
+	v.paused, v.stateUncertain = paused, false
+	v.mu.Unlock()
+}
+
+// recordTransitionError remembers that a failed pause or resume may have
+// changed the compute system. A definite rejection leaves the record as it is.
+func (v *vm) recordTransitionError(err error) {
+	if !errors.Is(err, vmruntime.ErrStateUncertain) {
+		return
+	}
+	v.mu.Lock()
+	v.stateUncertain = true
+	v.mu.Unlock()
+}
+
+// reconcileState replaces the paused record with the live state of the
+// compute system while an earlier pause or resume is unconfirmed. It returns
+// the live state it read, or "" when the record is trusted: nothing was
+// unconfirmed, or the HCS reported a state other than Running and Paused,
+// which leaves the VM marked uncertain.
+//
+// A readback that fails returns an error that wraps
+// vmruntime.ErrStateUncertain, so the manager sends the command again. An
+// absent or stopped compute system returns its own error: the VM is gone and
+// the exit watcher ends the sandbox.
+func (v *vm) reconcileState(sys *system) (string, error) {
+	v.mu.Lock()
+	uncertain := v.stateUncertain
+	v.mu.Unlock()
+	if !uncertain {
+		return "", nil
+	}
+	props, err := sys.properties()
+	if err != nil {
+		if isNotFoundOrStopped(err) {
+			return "", err
+		}
+		return "", fmt.Errorf("%w: read the live state of an unconfirmed transition: %w", vmruntime.ErrStateUncertain, err)
+	}
+	switch props.State {
+	case hcsStatePaused:
+		v.recordTransition(true)
+	case hcsStateRunning:
+		v.recordTransition(false)
+	default:
+		return "", nil
+	}
+	return props.State, nil
 }
 
 // Snapshot writes the disk. Snapshots are disk-only in this version: the
@@ -780,6 +975,14 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (vmr
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return vmruntime.SnapshotInfo{}, err
+	}
+	// An unconfirmed pause or resume can leave the paused record stale, and a
+	// stale record would capture a running disk unpaused or resume a source
+	// that was paused before the snapshot.
+	if sys, serr := v.system(); serr == nil {
+		if _, rerr := v.reconcileState(sys); rerr != nil {
+			return vmruntime.SnapshotInfo{SourceStateUncertain: errors.Is(rerr, vmruntime.ErrStateUncertain)}, rerr
+		}
 	}
 	v.mu.Lock()
 	wasPaused := v.paused
@@ -794,9 +997,10 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (vmr
 	// The helper reports PAUSED for any failed resume. A VM whose exit is
 	// already confirmed is not paused, and the manager must not record it as
 	// paused: the exit watcher finalizes the sandbox with its real end reason.
-	if err != nil && info.SourceState == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED && v.exitConfirmed() {
+	if err != nil && (info.SourceState == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED || info.SourceStateUncertain) && v.exitConfirmed() {
 		r.logger.Info("snapshot source exited during the snapshot; not reporting it as paused", "sandbox_id", v.id)
 		info.SourceState = ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED
+		info.SourceStateUncertain = false
 	}
 	return info, err
 }
@@ -959,6 +1163,10 @@ func (r *Runtime) stopOrphan(sandboxID string) error {
 // directory: a VM that still runs may hold its disk, and the sandbox manager
 // retries the delete.
 func (r *Runtime) Delete(_ context.Context, sandboxID string) error {
+	// An admitted create of the sandbox may still hold or attach a native
+	// handle. Cancel it and wait for its cleanup first, so that this delete
+	// stops what the create owns instead of racing it.
+	r.joinCreates(sandboxID, false)
 	r.mu.Lock()
 	v, ok := r.vms[sandboxID]
 	r.mu.Unlock()
@@ -1031,10 +1239,19 @@ func (r *Runtime) Running(context.Context) ([]string, error) {
 	return ids, nil
 }
 
-// Close stops every VM and the filter refresh.
+// Close stops every VM and the filter refresh. It admits no new create,
+// cancels the admitted creates and waits for them to return through their
+// cleanup, and only then sweeps the registrations: a create that registered
+// its VM or attached a native handle after the sweep would otherwise outlive
+// Close. A create whose stop is unconfirmed stays registered, so the sweep
+// stops it again and reports the error.
 func (r *Runtime) Close() error {
 	r.stop()
 	<-r.done
+	r.mu.Lock()
+	r.closed = true
+	r.mu.Unlock()
+	r.joinCreates("", true)
 	r.mu.Lock()
 	ids := make([]string, 0, len(r.vms))
 	for id := range r.vms {

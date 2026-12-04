@@ -79,7 +79,11 @@ type serviceHandler struct {
 // reports Running, so a client that waits for the running state (sc start,
 // Start-Service) sees the failure instead of a service that is already
 // gone. The service accepts no control request until it is running, but it
-// still ends a startup that a stop or shutdown request interrupts.
+// still ends a startup that a stop or shutdown request interrupts. A stop
+// or shutdown request that is already pending when the helper ends wins
+// over the helper's exit status: the service reports a normal stop, so the
+// restart-on-failure actions do not restart a service that the operator or
+// the system stopped.
 func (h *serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
 	checkpoint := uint32(1)
 	pending := func() svc.Status {
@@ -119,6 +123,15 @@ func (h *serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, 
 			status <- pending()
 		case code := <-done:
 			h.code = code
+			// Go picks a ready case at random, so a stop request that
+			// arrived together with the helper's exit may not have been
+			// received yet. Take it, or the failure code below would turn
+			// an accepted stop into a failure that the service recovery
+			// actions restart.
+			if takePendingStop(requests, status) {
+				status <- svc.Status{State: svc.StopPending}
+				return false, 0
+			}
 			if code != 0 {
 				return true, uint32(code)
 			}
@@ -136,6 +149,26 @@ func (h *serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, 
 				}
 				return false, 0
 			}
+		}
+	}
+}
+
+// takePendingStop receives the control requests that are already queued,
+// without blocking, and reports whether one of them is a stop or shutdown
+// request. It echoes the status for an interrogate request, as the Execute
+// loop does, and ignores other requests.
+func takePendingStop(requests <-chan svc.ChangeRequest, status chan<- svc.Status) bool {
+	for {
+		select {
+		case req := <-requests:
+			switch req.Cmd {
+			case svc.Interrogate:
+				status <- req.CurrentStatus
+			case svc.Stop, svc.Shutdown:
+				return true
+			}
+		default:
+			return false
 		}
 	}
 }

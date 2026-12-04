@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -267,6 +268,93 @@ func TestWriteFileObserveReplace(t *testing.T) {
 	}
 	if len(seen) != 0 {
 		t.Fatalf("ObserveReplace ran although Replace is set: %v", seen)
+	}
+}
+
+// swapSourceForDirectory replaces the temporary file src with a non-empty
+// directory, so that the removal of src after a failure fails on every
+// platform (the directory is not empty).
+func swapSourceForDirectory(t *testing.T, src string) {
+	t.Helper()
+	if err := os.Remove(src); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(src, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "keep"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A failed removal of the temporary file is reported together with the first
+// error, without the local path, and the destination keeps its old content.
+func TestWriteFileReportsFailedTemporaryFileRemoval(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var src string
+	err := WriteFile(path, []byte("new"), Options{Perm: 0o600, Replace: func(s, _ string) error {
+		src = s
+		swapSourceForDirectory(t, s)
+		return errFake
+	}})
+	if err == nil {
+		t.Fatal("WriteFile succeeded")
+	}
+	if !errors.Is(err, errFake) {
+		t.Fatalf("error = %v, want it to wrap errFake", err)
+	}
+	if err == errFake {
+		t.Fatal("the failed removal was not reported")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, errFake.Error()) || !strings.Contains(msg, "temporary file was not removed") {
+		t.Fatalf("message = %q, want the first error and the failed removal", msg)
+	}
+	if strings.Contains(msg, dir) || strings.Contains(msg, filepath.Base(src)) {
+		t.Fatalf("message = %q exposes the temporary path", msg)
+	}
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		t.Fatalf("error wraps *fs.PathError %v, which carries the local path", pathErr)
+	}
+	if got := readString(t, path); got != "old" {
+		t.Fatalf("destination = %q, want old", got)
+	}
+	if _, statErr := os.Stat(filepath.Join(src, "keep")); statErr != nil {
+		t.Fatalf("the fixture directory was removed: %v", statErr)
+	}
+}
+
+// Controls: an absent or removable temporary file returns the first error
+// itself.
+func TestWriteFileReturnsFirstErrorWhenCleanupSucceedsOrFileIsAbsent(t *testing.T) {
+	t.Parallel()
+	for name, replace := range map[string]func(src, dst string) error{
+		"removable": func(string, string) error { return errFake },
+		"absent": func(src, _ string) error {
+			if err := os.Remove(src); err != nil {
+				return err
+			}
+			return errFake
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "p")
+			err := WriteFile(path, []byte("new"), Options{Perm: 0o600, Replace: replace})
+			if err != errFake {
+				t.Fatalf("error = %#v, want errFake itself", err)
+			}
+			if names := dirNames(t, dir); len(names) != 0 {
+				t.Fatalf("directory entries = %v, want none", names)
+			}
+		})
 	}
 }
 
