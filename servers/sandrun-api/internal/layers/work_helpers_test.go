@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -119,7 +120,9 @@ type observeCondition func(ctx context.Context) (bool, error)
 
 // waitObserved polls cond until it holds, it fails or budget ends. Each
 // observation runs under a context whose deadline is the end of the budget, so a
-// stalled RPC returns at that deadline instead of hanging the test.
+// stalled RPC returns at that deadline instead of hanging the test. A match that
+// is reported after the deadline has passed counts as a timeout: the observation
+// may have run against a context that was already done.
 func waitObserved(budget time.Duration, what string, cond observeCondition) error {
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
@@ -132,6 +135,9 @@ func waitObserved(budget time.Duration, what string, cond observeCondition) erro
 			return fmt.Errorf("observing %s: %w", what, err)
 		}
 		if ok {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return fmt.Errorf("timed out waiting for %s", what)
+			}
 			return nil
 		}
 		select {
@@ -244,6 +250,23 @@ func TestObservationHelpersDistinguishMatchingFromMissing(t *testing.T) {
 	if err := holdObserved(time.Second, time.Second, "flip", func(context.Context) (bool, error) { return false, nil }); err == nil || !strings.Contains(err.Error(), "flip changed") {
 		t.Fatalf("changed stability check = %v", err)
 	}
+}
+
+func TestObservationWaitReportsLateMatchAsTimeout(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		if err := waitObserved(time.Second, "immediate match", func(context.Context) (bool, error) { return true, nil }); err != nil {
+			t.Fatalf("immediate match = %v, want success", err)
+		}
+
+		err := waitObserved(time.Second, "late match", func(ctx context.Context) (bool, error) {
+			<-ctx.Done()
+			return true, nil
+		})
+		if err == nil || !strings.Contains(err.Error(), "timed out waiting for late match") {
+			t.Fatalf("late match error = %v, want a timeout naming the condition", err)
+		}
+	})
 }
 
 // githubAppOptions configures the GitHub App layer against a fake GitHub. The
