@@ -533,6 +533,23 @@ func (r *relay) sweep(now time.Time) {
 	}
 }
 
+// close stops the relay. A bounded flush that channel loss started is allowed
+// to finish first, so an orderly shutdown still delivers the queued
+// AGENT_CHANNEL_LOST frames and closes the request side before the
+// cancellation. The wait ends when the connection ends: the control plane
+// answers the closed request side, the writer's 2-second cancel after the
+// flush marker fires, or the flush deadline timer cancels at the original
+// channel-loss cutoff. A stalled writer therefore never holds shutdown past
+// FlushDeadline. Without a flush in flight, close cancels at once.
 func (r *relay) close() {
+	r.mu.Lock()
+	c := r.conn
+	if c != nil && !c.flushing {
+		c = nil
+	}
+	r.mu.Unlock()
+	if c != nil {
+		<-c.ctx.Done()
+	}
 	r.cancel()
 }
