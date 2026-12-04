@@ -290,3 +290,22 @@ test(
     assert.doesNotMatch(result.stdout, /"event":"deploy_plan"/);
   },
 );
+
+test(
+  "rejects Changesets prerelease mode before any Changesets command",
+  { skip },
+  (t) => {
+    for (const mode of ["pre", "exit"]) {
+      const result = run(t, {
+        ...pending,
+        "pre.json": JSON.stringify({ mode, tag: "next", initialVersions: {} }),
+      });
+      assert.equal(result.status, 2, result.stdout + result.stderr);
+      assert.match(
+        result.stderr,
+        /Changesets prerelease mode is not supported: \.changeset\/pre\.json/,
+      );
+      assert.equal(result.calls, "");
+    }
+  },
+);

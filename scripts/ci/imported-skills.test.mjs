@@ -698,6 +698,75 @@ symlinkTest(
   },
 );
 
+// A nested link must be reported together with the baseline diagnostic, not
+// hidden by it, so each missing-baseline shape below expects both.
+const missingBaselineCases = [
+  {
+    name: "a missing manifest",
+    prepare: (f) => f.remove(ManifestFile),
+    baseline: ProblemKind.ManifestMissing,
+    skill: undefined,
+  },
+  {
+    name: "an invalid manifest",
+    prepare: (f) => f.write(ManifestFile, "{ not json"),
+    baseline: ProblemKind.ManifestInvalid,
+    skill: undefined,
+  },
+  {
+    name: "a manifest without the skill entry",
+    prepare: (f) => {
+      const manifest = JSON.parse(f.read(ManifestFile));
+      delete manifest.skills.demo;
+      f.write(ManifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
+    },
+    baseline: ProblemKind.ManifestMissingSkill,
+    skill: "demo",
+  },
+  {
+    name: "a manifest entry with an invalid file map",
+    prepare: (f) => {
+      const manifest = JSON.parse(f.read(ManifestFile));
+      manifest.skills.demo.files = "broken";
+      f.write(ManifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
+    },
+    baseline: ProblemKind.ManifestMissingSkill,
+    skill: "demo",
+  },
+];
+
+for (const { name, prepare, baseline, skill } of missingBaselineCases) {
+  symlinkTest(`a nested symbolic link is reported next to ${name}`, (t) => {
+    const f = fixture(t);
+    prepare(f);
+    symlinkSync("one.md", join(f.root, SkillsDirectory, "demo/rules/link.md"));
+    const problems = verifyImportedSkills(f.root);
+    const link = problems.filter(
+      (problem) => problem.kind === ProblemKind.SymlinkUnsupported,
+    );
+    assert.equal(link.length, 1);
+    assert.equal(link[0].skill, "demo");
+    assert.equal(link[0].path, "rules/link.md");
+    assert.ok(problems.some((problem) => problem.kind === baseline));
+    assert.equal(problems.length, 2);
+    if (skill !== undefined) {
+      assert.equal(
+        problems.find((problem) => problem.kind === baseline).skill,
+        skill,
+      );
+    }
+  });
+}
+
+symlinkTest(
+  "a nested symbolic link is reported once when the baseline is valid",
+  (t) => {
+    const f = fixture(t);
+    symlinkSync("one.md", join(f.root, SkillsDirectory, "demo/rules/link.md"));
+    assert.deepEqual(kinds(f.root), [ProblemKind.SymlinkUnsupported]);
+  },
+);
+
 symlinkTest(
   "an unlisted regular file is still file-unexpected next to a symbolic link",
   (t) => {
