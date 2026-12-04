@@ -5,8 +5,11 @@
 package atomicfile
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -133,5 +136,60 @@ func TestWriteFileStuckReaderLeavesNoTemporaryFile(t *testing.T) {
 	}
 	if names := dirNames(t, dir); len(names) != 1 {
 		t.Fatalf("directory entries = %v, want only the destination", names)
+	}
+}
+
+// A reader that holds the temporary file open without FILE_SHARE_DELETE makes
+// the removal after a failed replace fail. WriteFile reports that failure
+// together with the first error, without the path of the temporary file, and
+// the file becomes removable once the reader closes. The reader opens the
+// temporary file from the Replace hook, so it is the source of the rename and
+// not the destination, and it stays open until WriteFile has returned.
+func TestWriteFileReportsTemporaryFileHeldWithoutDeleteSharing(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var src string
+	var held windows.Handle
+	err := WriteFile(path, []byte("new"), Options{Perm: 0o600, Replace: func(s, _ string) error {
+		src = s
+		held = openHeld(t, s)
+		return errFake
+	}})
+	// Release the reader only after WriteFile returned, so the cleanup ran
+	// while the handle was open and left the temporary file behind.
+	if held == 0 {
+		t.Fatal("the Replace hook did not run")
+	}
+	if _, statErr := os.Stat(src); statErr != nil {
+		t.Fatalf("the temporary file did not stay behind: %v", statErr)
+	}
+	if closeErr := windows.CloseHandle(held); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if rmErr := os.Remove(src); rmErr != nil {
+		t.Errorf("the temporary file is still not removable after the reader closed: %v", rmErr)
+	}
+	if !errors.Is(err, errFake) {
+		t.Fatalf("error = %v, want it to wrap errFake", err)
+	}
+	if !IsTransientReplaceError(err) {
+		t.Fatalf("error = %v, want the sharing violation or access denied of the failed removal", err)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "temporary file was not removed") {
+		t.Fatalf("message = %q, want the failed removal", msg)
+	}
+	if strings.Contains(msg, dir) || strings.Contains(msg, filepath.Base(src)) {
+		t.Fatalf("message = %q exposes the temporary path", msg)
+	}
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		t.Fatalf("error wraps *fs.PathError %v, which carries the local path", pathErr)
+	}
+	if got := readString(t, path); got != "old" {
+		t.Fatalf("destination = %q, want old", got)
 	}
 }
