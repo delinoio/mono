@@ -1,18 +1,19 @@
 diff --git a/lib/hooks/index.d.ts b/lib/hooks/index.d.ts
-index 656ac65211ecc842a29c243fd8b21faa07bcf626..da155db181dda279d6ce154d4ed6f003a401cc80 100644
+index 656ac65211ecc842a29c243fd8b21faa07bcf626..20f266cb7b59b86eba308bbe84c3d6f82d768486 100644
 --- a/lib/hooks/index.d.ts
 +++ b/lib/hooks/index.d.ts
-@@ -7,6 +7,8 @@ type Logto = {
+@@ -7,6 +7,9 @@ type Logto = {
      isAuthenticated: boolean;
      isLoading: boolean;
      error?: Error;
 +    signInOrThrow: LogtoClient['signIn'];
++    getAccessTokenOrThrow: LogtoClient['getAccessToken'];
 +    signOutOrThrow: LogtoClient['signOut'];
  } & OptionalPromiseReturn<Pick<LogtoClient, 'getRefreshToken' | 'getAccessToken' | 'getAccessTokenClaims' | 'getOrganizationToken' | 'getOrganizationTokenClaims' | 'getIdToken' | 'getIdTokenClaims' | 'signOut' | 'fetchUserInfo' | 'clearAccessToken' | 'clearAllTokens'>> & Pick<LogtoClient, 'signIn'>;
  declare const useHandleSignInCallback: (callback?: () => void) => {
      isLoading: boolean;
 diff --git a/lib/hooks/index.js b/lib/hooks/index.js
-index 1e56129a72e1d1b52c2cb16749edbf65aa440f5c..5ced41666328dc4c1e44fd38741ab4e3b32d4a4f 100644
+index 1e56129a72e1d1b52c2cb16749edbf65aa440f5c..ccd91a6c65f0b823af307e5540670d63fe3db1ea 100644
 --- a/lib/hooks/index.js
 +++ b/lib/hooks/index.js
 @@ -54,8 +54,9 @@ const useLogto = () => {
@@ -31,7 +32,7 @@ index 1e56129a72e1d1b52c2cb16749edbf65aa440f5c..5ced41666328dc4c1e44fd38741ab4e3
              catch (error) {
                  handleError(error, `Unexpected error occurred while calling ${run.name}.`);
 +                if (rethrowError) {
-+                    // A failed sign-in leaves the user on this page, so release its loading slot.
++                    // A rejected call hands its error to the caller, so release its loading slot.
 +                    shouldResetLoading = true;
 +                    throw error;
 +                }
@@ -42,7 +43,17 @@ index 1e56129a72e1d1b52c2cb16749edbf65aa440f5c..5ced41666328dc4c1e44fd38741ab4e3
                      setIsLoading(false);
                  }
              }
-@@ -101,7 +107,12 @@ const useLogto = () => {
+@@ -92,6 +98,9 @@ const useLogto = () => {
+         return {
+             getRefreshToken: proxy(client.getRefreshToken.bind(client), { trackLoading: false }),
+             getAccessToken: proxy(client.getAccessToken.bind(client)),
++            getAccessTokenOrThrow: proxy(client.getAccessToken.bind(client), {
++                rethrowError: true,
++            }),
+             getAccessTokenClaims: proxy(client.getAccessTokenClaims.bind(client)),
+             getOrganizationToken: proxy(client.getOrganizationToken.bind(client)),
+             getOrganizationTokenClaims: proxy(client.getOrganizationTokenClaims.bind(client)),
+@@ -101,7 +110,12 @@ const useLogto = () => {
              signIn: proxy(client.signIn.bind(client), {
                  resetLoadingState: false,
              }),
