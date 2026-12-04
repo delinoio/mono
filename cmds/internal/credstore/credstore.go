@@ -189,6 +189,21 @@ func (s Store) SaveIfCurrent(sessionID, refreshToken string, c *Credentials) err
 	return s.write(c)
 }
 
+// WithLock runs fn while it holds the cross-process store lock, after it
+// creates the restricted store directory. A program uses it to serialize a
+// read-modify-write of another file in the store directory, such as the CLI
+// settings file, with every other process that uses the same store. fn must
+// only run short local file operations and must not call a Store method that
+// takes the lock, because the lock is not reentrant.
+func (s Store) WithLock(fn func() error) error {
+	unlock, err := s.lockDir()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return fn()
+}
+
 // lockDir creates the restricted store directory and takes the store lock.
 func (s Store) lockDir() (func(), error) {
 	if err := s.prepareDir(); err != nil {
