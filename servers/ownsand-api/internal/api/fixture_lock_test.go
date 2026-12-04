@@ -93,6 +93,22 @@ func waitForLockWaiter(t *testing.T, env *testenv.Env, fragments ...string) {
 	waitForFixtureLockCount(t, env, 1, fmt.Sprintf("on a statement containing %q", fragments), query, patterns)
 }
 
+// waitForOrganizationLockRelease blocks until every transaction that holds a
+// lock on the organization row, such as an RPC handler that is still running
+// after its client left, has ended. The caller must know that such a handler
+// holds the lock, because the wait is not meaningful otherwise.
+func waitForOrganizationLockRelease(t *testing.T, env *testenv.Env, orgID string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
+	if err := env.DB.InTx(ctx, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, "SELECT 1 FROM organizations WHERE organization_id = $1 FOR NO KEY UPDATE", orgID)
+		return err
+	}); err != nil {
+		t.Fatalf("wait for the organization lock to be released: %v", err)
+	}
+}
+
 // waitForOrganizationLockWaiters matches RPCs blocked between their
 // authorization pre-check and their authoritative owner check.
 func waitForOrganizationLockWaiters(t *testing.T, env *testenv.Env, want int) {
