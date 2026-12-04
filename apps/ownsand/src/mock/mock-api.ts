@@ -2241,6 +2241,12 @@ function createMockTransportFor(
         const { org } = membership(req.organizationId);
         requireBillingAllowed(org);
         const s = findSandbox(org, req.sandboxId);
+        if (s.state === SandboxState.UNREACHABLE) {
+          throw new ConnectError(
+            "the sandbox's device is offline",
+            Code.Unavailable,
+          );
+        }
         if (
           s.state !== SandboxState.RUNNING &&
           s.state !== SandboxState.PAUSED

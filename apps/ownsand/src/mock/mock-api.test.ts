@@ -877,6 +877,62 @@ describe("mock sandbox pause and resume", () => {
   });
 });
 
+describe("mock createSnapshot source state", () => {
+  const organizationId = MOCK_IDS.acme;
+
+  test("rejects an unreachable sandbox without adding a snapshot", async () => {
+    const snapshots = createClient(SnapshotService, createMockTransport());
+    const before = await snapshots.listSnapshots({ organizationId });
+
+    await expect(
+      snapshots.createSnapshot({
+        organizationId,
+        sandboxId: MOCK_IDS.unreachableSandbox,
+      }),
+    ).rejects.toMatchObject({
+      code: Code.Unavailable,
+      rawMessage: "the sandbox's device is offline",
+    });
+
+    expect(
+      (await snapshots.listSnapshots({ organizationId })).snapshots,
+    ).toEqual(before.snapshots);
+  });
+
+  test("rejects a deleted sandbox as a failed precondition", async () => {
+    const snapshots = createClient(SnapshotService, createMockTransport());
+
+    await expect(
+      snapshots.createSnapshot({
+        organizationId,
+        sandboxId: MOCK_IDS.deletedSandbox,
+      }),
+    ).rejects.toMatchObject({
+      code: Code.FailedPrecondition,
+      rawMessage: "the sandbox is not running or paused",
+    });
+  });
+
+  test("snapshots running and paused sandboxes", async () => {
+    const transport = createMockTransport();
+    const sandboxes = createClient(SandboxService, transport);
+    const snapshots = createClient(SnapshotService, transport);
+    const sandboxId = MOCK_IDS.runningSandbox;
+
+    const running = await snapshots.createSnapshot({
+      organizationId,
+      sandboxId,
+    });
+    expect(running.snapshot?.sourceSandboxId).toBe(sandboxId);
+    await sandboxes.pauseSandbox({ organizationId, sandboxId });
+    const paused = await snapshots.createSnapshot({
+      organizationId,
+      sandboxId,
+    });
+    expect(paused.snapshot?.sourceSandboxId).toBe(sandboxId);
+  });
+});
+
 describe("mock idempotent createSandbox", () => {
   const organizationId = MOCK_IDS.acme;
   const createTime = Date.UTC(2026, 0, 1);
