@@ -327,9 +327,15 @@ func runServers(ctx context.Context, stop func(), srv *http.Server, listener net
 			stop()
 		}
 	}
-	err := serve(serveCtx, stopSignal, srv, listener, logger, timeout, beforeDrain)
+	drained, err := serveAndDrain(serveCtx, stopSignal, srv, listener, logger, timeout, beforeDrain)
 	_ = metricsSrv.Close()
-	return errors.Join(err, <-metricsDone)
+	// Log the completion record only after both listener results are known,
+	// so a metrics failure that starts the drain cannot produce it.
+	err = errors.Join(err, <-metricsDone)
+	if err == nil && drained {
+		logger.Info("server_shutdown_completed")
+	}
+	return err
 }
 
 // newMetricsServer returns the internal Prometheus listener. It serves only
@@ -401,13 +407,26 @@ func serveListener(srv *http.Server, listener net.Listener) error {
 
 // serve runs srv until Serve fails or ctx ends, then drains it within
 // timeout. beforeDrain runs first, so the instance releases the lease and
-// stops the lease components before the drain.
+// stops the lease components before the drain. It logs
+// server_shutdown_completed after a drain that ended without an error.
 func serve(ctx context.Context, stop func(), srv *http.Server, listener net.Listener, logger *slog.Logger, timeout time.Duration, beforeDrain func()) error {
+	drained, err := serveAndDrain(ctx, stop, srv, listener, logger, timeout, beforeDrain)
+	if err == nil && drained {
+		logger.Info("server_shutdown_completed")
+	}
+	return err
+}
+
+// serveAndDrain is serve without the completion record. It reports whether
+// the drain ran and ended without an error, so a caller with another result
+// to check, such as the metrics listener in runServers, logs
+// server_shutdown_completed only after the combined result is known.
+func serveAndDrain(ctx context.Context, stop func(), srv *http.Server, listener net.Listener, logger *slog.Logger, timeout time.Duration, beforeDrain func()) (drained bool, err error) {
 	if ctx.Err() != nil {
 		stop()
 		beforeDrain()
 		_ = listener.Close()
-		return nil
+		return false, nil
 	}
 	serveDone := make(chan error, 1)
 	go func() { serveDone <- serveListener(srv, listener) }()
@@ -415,7 +434,7 @@ func serve(ctx context.Context, stop func(), srv *http.Server, listener net.List
 	select {
 	case serveErr = <-serveDone:
 		if errors.Is(serveErr, http.ErrServerClosed) {
-			return nil
+			return false, nil
 		}
 	case <-ctx.Done():
 		stop()
@@ -436,8 +455,7 @@ func serve(ctx context.Context, stop func(), srv *http.Server, listener net.List
 		serveErr = nil
 	}
 	if err := errors.Join(serveErr, drainErr); err != nil {
-		return err
+		return false, err
 	}
-	logger.Info("server_shutdown_completed")
-	return nil
+	return true, nil
 }
