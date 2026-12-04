@@ -84,6 +84,9 @@ type Fake struct {
 type Installation struct {
 	githubapi.Installation
 	Suspended bool
+	// SuspendedAt is when the installation moved from active to suspended. It
+	// is set only while Suspended is true; SetSuspended maintains it.
+	SuspendedAt time.Time
 	// Users can see the installation in GET /user/installations.
 	Users  []string
 	Groups []githubapi.RunnerGroup
@@ -167,8 +170,23 @@ func (f *Fake) Update(fn func()) {
 	fn()
 }
 
-// SetSuspended suspends or unsuspends an installation.
-func (f *Fake) SetSuspended(id int64, v bool) { f.Update(func() { f.installations[id].Suspended = v }) }
+// SetSuspended suspends or unsuspends an installation. A move from active to
+// suspended stores the fake clock time as the suspension time. A repeated
+// suspension keeps the stored time, as the installation stays suspended, and an
+// unsuspension clears it, so a later suspension gets a fresh time. Both
+// installation endpoints report the stored time as suspended_at.
+func (f *Fake) SetSuspended(id int64, v bool) {
+	f.Update(func() {
+		inst := f.installations[id]
+		switch {
+		case v && !inst.Suspended:
+			inst.SuspendedAt = f.now().UTC()
+		case !v:
+			inst.SuspendedAt = time.Time{}
+		}
+		inst.Suspended = v
+	})
+}
 
 // SetAccountLogin changes the login of an installation's account.
 func (f *Fake) SetAccountLogin(id int64, login string) {
@@ -331,7 +349,7 @@ func (f *Fake) suspendedAt(inst *Installation) *string {
 	if !inst.Suspended {
 		return nil
 	}
-	stamp := f.now().UTC().Format(time.RFC3339)
+	stamp := inst.SuspendedAt.Format(time.RFC3339)
 	return &stamp
 }
 

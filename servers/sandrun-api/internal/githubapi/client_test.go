@@ -18,6 +18,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -323,6 +324,117 @@ func TestInstallationSuspensionInAppAndUserResponses(t *testing.T) {
 		} else if stamp != nil {
 			t.Fatalf("active user installation suspended_at = %q, want nil", *stamp)
 		}
+	}
+}
+
+func TestInstallationSuspensionTimeIsStoredAndShared(t *testing.T) {
+	t.Parallel()
+	// Every read of the fake clock moves it, so a fake that formats the clock on
+	// each read cannot give equal or stable timestamps. The test and the fake
+	// server read the clock from different goroutines.
+	var mu sync.Mutex
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	advancing := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		now = now.Add(time.Minute)
+		return now
+	}
+	f := githubfake.New(advancing)
+	t.Cleanup(f.Server.Close)
+	httpClient := f.Server.Client()
+	c := githubapi.New(f.Config(), httpClient, slog.New(slog.DiscardHandler), advancing)
+
+	f.AddInstallation(501, "acme", "Organization", "octo")
+	f.AddCode("suspension-time-code", "octo")
+	token, err := c.ExchangeCode(t.Context(), "suspension-time-code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The client reports only whether the app lookup is suspended, so the test
+	// reads the suspended_at field of that response itself.
+	appStamp := func(label string) *string {
+		t.Helper()
+		jwt, err := c.AppJWT()
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, f.Server.URL+"/app/installations/501", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+jwt)
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s: app lookup: %v", label, err)
+		}
+		defer resp.Body.Close()
+		var body struct {
+			SuspendedAt *string `json:"suspended_at"`
+		}
+		if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&body) != nil {
+			t.Fatalf("%s: app lookup status = %d, want a JSON body with HTTP 200", label, resp.StatusCode)
+		}
+		return body.SuspendedAt
+	}
+	userStamp := func(label string) *string {
+		t.Helper()
+		list, err := c.UserInstallations(t.Context(), token)
+		if err != nil || len(list) != 1 || list[0].ID != 501 {
+			t.Fatalf("%s: user installations = %v, error = %v, want only installation 501", label, list, err)
+		}
+		return list[0].SuspendedAt
+	}
+	// both returns the shared timestamp, or nil when both endpoints report null.
+	both := func(label string) *string {
+		t.Helper()
+		app, user := appStamp(label), userStamp(label)
+		show := func(stamp *string) string {
+			if stamp == nil {
+				return "null"
+			}
+			return *stamp
+		}
+		if show(app) != show(user) {
+			t.Fatalf("%s: app suspended_at = %s, user suspended_at = %s, want equal", label, show(app), show(user))
+		}
+		return app
+	}
+
+	if stamp := both("active"); stamp != nil {
+		t.Fatalf("active installation suspended_at = %q, want null", *stamp)
+	}
+
+	f.SetSuspended(501, true)
+	first := both("first suspension")
+	if first == nil {
+		t.Fatal("suspended installation suspended_at is null, want a timestamp")
+	}
+	if again := both("second read"); again == nil || *again != *first {
+		t.Fatalf("suspended_at changed between reads: %v, want %q", again, *first)
+	}
+	state, err := c.InstallationState(t.Context(), 501)
+	if err != nil || !state.Suspended {
+		t.Fatalf("installation state = %v, error = %v, want suspended", state, err)
+	}
+
+	f.SetSuspended(501, true)
+	if again := both("repeated suspension"); again == nil || *again != *first {
+		t.Fatalf("suspended_at after a repeated suspension = %v, want the stored %q", again, *first)
+	}
+
+	f.SetSuspended(501, false)
+	if stamp := both("unsuspended"); stamp != nil {
+		t.Fatalf("unsuspended installation suspended_at = %q, want null", *stamp)
+	}
+
+	f.SetSuspended(501, true)
+	second := both("second suspension")
+	if second == nil {
+		t.Fatal("re-suspended installation suspended_at is null, want a timestamp")
+	}
+	if *second == *first {
+		t.Fatalf("re-suspended installation suspended_at = %q, want a fresh time after %q", *second, *first)
 	}
 }
 
