@@ -19,7 +19,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -974,13 +973,7 @@ func (g *guest) start(ds *sandrunv1.DevSession, req *sandrunv1.ExecDevSessionReq
 		delete(g.activeExecGroups, group)
 		g.mu.Unlock()
 		group.release()
-		ex := &sandrunv1.DevSessionExecExited{TimedOut: timedOut, EndTime: timestamppb.Now()}
-		if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-			ex.Status = &sandrunv1.DevSessionExecExited_Signal{Signal: int32(ws.Signal())}
-		} else {
-			ex.Status = &sandrunv1.DevSessionExecExited_ExitCode{ExitCode: int64(cmd.ProcessState.ExitCode())}
-		}
-		p.finish(&sandrunv1.DevSessionExecEvent{Event: &sandrunv1.DevSessionExecEvent_Exited{Exited: ex}})
+		p.finish(execWaitEvent(cmd.ProcessState, timedOut, time.Now()))
 	}()
 	return p, nil
 }

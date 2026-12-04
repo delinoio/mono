@@ -494,7 +494,11 @@ func (a *Agent) dispatch(chanCtx, agentCtx context.Context, c *conn, env *ownsan
 			order = a.updater.NextOrder()
 		}
 		receipt := a.receiveCommand(m.Command)
-		go a.handleReceivedCommand(chanCtx, agentCtx, m.Command, order, receipt)
+		a.commandWorkers.Add(1)
+		go func() {
+			defer a.commandWorkers.Done()
+			a.handleReceivedCommand(chanCtx, agentCtx, m.Command, order, receipt)
+		}()
 	case *ownsandv1.AgentEnvelope_Configuration:
 		cfg := m.Configuration
 		a.Sandboxes.SetLimits(cfg.GetLimits())

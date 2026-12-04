@@ -6,6 +6,11 @@ export const OPEN_CHAT_MESSAGE_TYPE = "open-chat";
 /** How long the worker waits for a tab to confirm that it opened the chat. */
 export const OPEN_CHAT_ACK_TIMEOUT_MS = 1500;
 
+/** Message that the worker posts on the channel to the tab it selected. */
+export interface OpenChatCommit {
+  commit: true;
+}
+
 export interface OpenChatMessage {
   type: typeof OPEN_CHAT_MESSAGE_TYPE;
   url: string;
@@ -36,25 +41,38 @@ export function isOpenChatMessage(data: unknown): data is OpenChatMessage {
 }
 
 /**
- * Asks one tab to show `url` and resolves true when the tab confirms it within
- * `timeoutMs`. The tab navigates inside the console, so the client URL that the
- * browser reports (the URL at load time for some browsers) does not matter.
+ * Offers `url` to one tab in two phases over a private `MessageChannel`. The
+ * tab first answers `{ ready: true }` without navigating. The worker then
+ * decides whether this tab is the destination: it posts `{ commit: true }` and
+ * the tab navigates only after that message. A tab that answers after the
+ * timeout, or after the worker chose another destination, finds a closed port
+ * and never receives the commit, so it keeps its route and history.
+ *
+ * Resolves with the channel port when the tab is ready within `timeoutMs`, and
+ * with `undefined` otherwise (the port is closed then). The tab navigates inside
+ * the console, so the client URL that the browser reports (the URL at load time
+ * for some browsers) does not matter.
  */
-function askToOpen(
+function offerToTab(
   client: ClickWindowClient,
   url: string,
   timeoutMs: number,
-): Promise<boolean> {
+): Promise<MessagePort | undefined> {
   return new Promise((resolve) => {
     const channel = new MessageChannel();
     const timer = setTimeout(() => finish(false), timeoutMs);
-    function finish(acked: boolean) {
+    function finish(ready: boolean) {
       clearTimeout(timer);
-      channel.port1.close();
-      resolve(acked);
+      channel.port1.onmessage = null;
+      if (ready) {
+        resolve(channel.port1);
+      } else {
+        channel.port1.close();
+        resolve(undefined);
+      }
     }
     channel.port1.onmessage = (event) =>
-      finish((event.data as { ok?: unknown } | null)?.ok === true);
+      finish((event.data as { ready?: unknown } | null)?.ready === true);
     try {
       const message: OpenChatMessage = { type: OPEN_CHAT_MESSAGE_TYPE, url };
       client.postMessage(message, [channel.port2]);
@@ -66,8 +84,11 @@ function askToOpen(
 
 /**
  * Shows the chat at `rawUrl` after a notification click. The first same-origin
- * tab that confirms the in-app navigation is focused; when no tab confirms in
- * time, a new window opens at the URL.
+ * tab that is ready in time and whose focus succeeds is told to navigate; only
+ * that tab navigates. A tab whose `focus()` rejects counts as a failed attempt
+ * and the search continues with the next tab. When no tab succeeds, one new
+ * window opens at the URL; a rejection of `openWindow` (a browser denial) is
+ * not caught.
  */
 export async function openNotifiedChat(
   clients: ClickClients,
@@ -82,10 +103,17 @@ export async function openNotifiedChat(
   });
   for (const client of windows) {
     if (new URL(client.url).origin !== origin) continue;
-    if (await askToOpen(client, url, timeoutMs)) {
+    const port = await offerToTab(client, url, timeoutMs);
+    if (port === undefined) continue;
+    try {
       await client.focus();
-      return;
+    } catch {
+      port.close();
+      continue;
     }
+    const commit: OpenChatCommit = { commit: true };
+    port.postMessage(commit);
+    return;
   }
   await clients.openWindow(url);
 }

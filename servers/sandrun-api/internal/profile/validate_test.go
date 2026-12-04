@@ -271,6 +271,36 @@ func TestWorkspacePaths(t *testing.T) {
 		{linux, "/" + strings.Repeat("a", 250), false},
 		{linux, "/" + strings.Repeat("a", 300) + "/work", true},
 		{macos, "/" + strings.Repeat("a", MaxWorkspaceFinalSegment+1), false},
+		// A macOS parent component keeps the 255 UTF-16 code unit file name limit, and
+		// the final component and the total limit stay as before.
+		{macos, "/" + strings.Repeat("a", 255) + "/work", true},
+		{macos, "/" + strings.Repeat("a", 256) + "/work", false},
+		{macos, "/home/" + strings.Repeat("a", 256) + "/work/project", false},
+		{macos, "/" + strings.Repeat("a", 255) + "/" + strings.Repeat("a", MaxWorkspaceFinalSegment), true},
+		{macos, "/" + strings.Repeat("a", 255) + "/" + strings.Repeat("a", MaxWorkspaceFinalSegment+1), false},
+		{macos, "/" + strings.Repeat("a", 255) + "/" + strings.Repeat("b", 255) + "/" + strings.Repeat("c", 255) + "/" + strings.Repeat("d", 255) + "/w", false},
+		{macos, "/" + strings.Repeat("a", 255) + "/" + strings.Repeat("b", 255) + "/" + strings.Repeat("c", 255) + "/w", true},
+		// The macOS parent limit counts UTF-16 code units, the unit of the
+		// HFS+ and APFS name limit, not UTF-8 bytes or code points. The cases
+		// are the boundaries a native check on APFS (macOS 27.2.1) measured.
+		{macos, "/" + strings.Repeat("é", 255) + "/work", true},
+		{macos, "/" + strings.Repeat("é", 256) + "/work", false},
+		{macos, "/" + strings.Repeat("€", 255) + "/work", true},
+		{macos, "/" + strings.Repeat("€", 256) + "/work", false},
+		{macos, "/" + strings.Repeat("\U0001F600", 127) + "/work", true},
+		{macos, "/" + strings.Repeat("\U0001F600", 127) + "a/work", true},
+		{macos, "/" + strings.Repeat("\U0001F600", 127) + "ab/work", false},
+		{macos, "/" + strings.Repeat("\U0001F600", 128) + "/work", false},
+		// 255 emoji are 510 units, so APFS rejects them. With "/w" the path
+		// is 1,023 bytes, so the total limit of 1,024 bytes does not reject it.
+		{macos, "/" + strings.Repeat("\U0001F600", 255) + "/w", false},
+		{macos, "/" + strings.Repeat("e\u0301", 127) + "/work", true},
+		{macos, "/" + strings.Repeat("e\u0301", 128) + "/work", false},
+		// 150 two-byte characters are 300 bytes but only 150 code units.
+		{macos, "/" + strings.Repeat("é", 150) + "/work", true},
+		// Linux and Windows keep the total limit for earlier components.
+		{linux, "/" + strings.Repeat("a", 256) + "/work", true},
+		{windows, `C:\` + strings.Repeat("a", 256) + `\work`, true},
 		{windows, `C:\` + strings.Repeat("a", MaxWorkspaceFinalSegment), true},
 		{windows, `C:\` + strings.Repeat("a", MaxWorkspaceFinalSegment+1), false},
 		// The limit counts UTF-8 bytes, not characters.
@@ -279,6 +309,44 @@ func TestWorkspacePaths(t *testing.T) {
 	} {
 		if got := ValidWorkspacePath(tc.guest, tc.path); got != tc.ok {
 			t.Errorf("%v %q = %v", tc.guest, tc.path, got)
+		}
+	}
+}
+
+// TestValidateMacOSWorkspaceParentLimit: Create and update validate a
+// DEV_SESSION profile with Validate, so a macOS profile with a parent
+// component over 255 UTF-16 code units returns invalid_argument for
+// workspace_path, and a 255-unit parent, a Linux parent of any length below the total limit and
+// the final component limit are unchanged.
+func TestValidateMacOSWorkspaceParentLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		guest sandrunv1.GuestOs
+		path  string
+		ok    bool
+	}{
+		{"macOS 255 unit parent", macos, "/" + strings.Repeat("a", 255) + "/work", true},
+		{"macOS 256 unit parent", macos, "/" + strings.Repeat("a", 256) + "/work", false},
+		{"macOS 300 byte two-byte parent", macos, "/" + strings.Repeat("é", 150) + "/work", true},
+		{"macOS 256 unit two-byte parent", macos, "/" + strings.Repeat("é", 256) + "/work", false},
+		{"macOS 254 unit emoji parent", macos, "/" + strings.Repeat("\U0001F600", 127) + "/work", true},
+		{"macOS 256 unit emoji parent", macos, "/" + strings.Repeat("\U0001F600", 128) + "/work", false},
+		{"macOS 191 byte final component", macos, "/" + strings.Repeat("a", 255) + "/" + strings.Repeat("a", MaxWorkspaceFinalSegment), true},
+		{"macOS 192 byte final component", macos, "/" + strings.Repeat("a", 255) + "/" + strings.Repeat("a", MaxWorkspaceFinalSegment+1), false},
+		{"Linux 300 byte parent", linux, "/" + strings.Repeat("a", 300) + "/work", true},
+	} {
+		p := devProfile()
+		p.GuestOS, p.BaseImage, p.WorkspacePath = tc.guest, tc.guest, tc.path
+		err := Validate(p, 0)
+		if tc.ok {
+			if err != nil {
+				t.Errorf("%s: %v", tc.name, err)
+			}
+			continue
+		}
+		if connect.CodeOf(err) != connect.CodeInvalidArgument || err == nil ||
+			!strings.Contains(err.Error(), "invalid workspace_path") || !strings.Contains(err.Error(), "255 UTF-16 code units") {
+			t.Errorf("%s: %v", tc.name, err)
 		}
 	}
 }

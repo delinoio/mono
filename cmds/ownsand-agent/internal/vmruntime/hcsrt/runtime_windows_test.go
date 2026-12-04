@@ -725,6 +725,10 @@ func TestCreateRejectsUndersizedLinuxBaseDisk(t *testing.T) {
 	}
 }
 
+// createContextKey marks the context that a test passes to createVM, so a
+// hook can tell that it runs under a context derived from it.
+type createContextKey struct{}
+
 func TestDiskPreparationCancellation(t *testing.T) {
 	const (
 		linux    = ownsandv1.GuestOs_GUEST_OS_LINUX
@@ -771,6 +775,11 @@ func TestDiskPreparationCancellation(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			// createVM derives its own context from ctx (admitCreate), so the
+			// copy hooks cannot compare identity. They check the marker value
+			// instead, which only a context derived from this test's create
+			// context carries; cancel() of ctx still ends the derived context.
+			ctx = context.WithValue(ctx, createContextKey{}, true)
 			cancelAt := tc.wantCalls[len(tc.wantCalls)-1]
 			var calls []string
 			record := func(call string) {
@@ -785,7 +794,7 @@ func TestDiskPreparationCancellation(t *testing.T) {
 			}
 			ops := vmCreateOps{
 				copyFile: func(copyCtx context.Context, src, dst string) error {
-					if copyCtx != ctx || copyCtx.Err() != nil {
+					if copyCtx.Value(createContextKey{}) == nil || copyCtx.Err() != nil {
 						t.Fatalf("copy %q requires the live create context", src)
 					}
 					if err := os.WriteFile(dst, []byte("copy"), 0o600); err != nil {
