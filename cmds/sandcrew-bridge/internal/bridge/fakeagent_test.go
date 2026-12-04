@@ -30,7 +30,15 @@ import (
 //   - "close stdin": closes stdin after release, then requests permission.
 //   - "close stdout": closes stdout after release and keeps running.
 //   - "exit": sends a final update and ends the process with exit code 7.
+//   - "exit access violation": ends the process with the Windows exit code
+//     0xC0000005, which a Windows agent reports as 3221225477.
 //   - anything else: answers with one agent message.
+//
+// windowsAccessViolationExitCode is the exit code of a Windows process that
+// ends with STATUS_ACCESS_VIOLATION (0xC0000005). os.ProcessState.ExitCode
+// returns it unsigned on a 64-bit Windows host.
+const windowsAccessViolationExitCode = 0xC0000005
+
 type fakeAgent struct {
 	t *testing.T
 
@@ -489,6 +497,8 @@ func (f *fakeAgent) prompt(id json.RawMessage, text string, cancelled <-chan str
 	case "exit":
 		f.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "final update"}})
 		f.exit(7, "")
+	case "exit access violation":
+		f.exit(windowsAccessViolationExitCode, "")
 	default:
 		f.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "echo: " + text}})
 		f.reply(id, map[string]any{"stopReason": "end_turn"})

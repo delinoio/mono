@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"sync"
@@ -233,8 +234,34 @@ func newCommand(argv []string, reqEnv map[string]string, env []string) *exec.Cmd
 	path, err := lookPathIn(name, env)
 	if path == "" {
 		path = name
+	} else if err == nil {
+		path = literalStartPath(path, runtime.GOOS == "windows")
 	}
 	return &exec.Cmd{Path: path, Args: argv, Err: err}
+}
+
+// literalStartPath returns the Cmd.Path that starts exactly the file that the
+// request lookup selected.
+//
+// Workaround: os/exec on Windows runs its own extension lookup in Start for a
+// Cmd that was not built by exec.Command. That lookup uses the PATHEXT of
+// the helper process, not of the request. A selected file without an extension
+// (possible when the request PATHEXT lists no extension) matches none of the
+// helper extensions, so Start fails with a not-found error. If a sibling such
+// as "tool.exe" exists, Start would run that file instead. The lookup returns
+// a path that ends in a dot as it is, because the dot makes the empty
+// extension explicit; the Win32 path normalization that CreateProcess applies
+// drops the final dot, so the process starts from the selected file.
+//
+// The workaround applies to absolute selections without an extension. Names
+// with an extension, which os/exec accepts as they are, stay unchanged. Remove
+// it when os/exec offers a public way to start a resolved path without a second
+// lookup. The caller passes only a successful lookup result.
+func literalStartPath(path string, windows bool) string {
+	if !windows || filepath.Ext(path) != "" || !filepath.IsAbs(path) {
+		return path
+	}
+	return path + "."
 }
 
 // requestOverridesLookup reports whether the request sets a lookup variable.

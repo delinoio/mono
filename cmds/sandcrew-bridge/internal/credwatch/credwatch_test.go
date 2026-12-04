@@ -5,6 +5,7 @@ package credwatch
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -345,5 +346,115 @@ func TestRunPollsWhenNotificationsAreUnavailable(t *testing.T) {
 	})
 	if !pollingOnly || len(revisions) != 2 || revisions[0] != 1 || revisions[1] != 2 {
 		t.Fatalf("polling only %t, published %v, want revisions 1 and 2", pollingOnly, revisions)
+	}
+}
+
+// failOpen returns an open hook that fails with err while *fail is set.
+func failOpen(fail *bool, err error) func(string) (*os.File, error) {
+	return func(path string) (*os.File, error) {
+		if *fail {
+			return nil, &os.PathError{Op: "open", Path: path, Err: err}
+		}
+		return os.Open(path)
+	}
+}
+
+func TestNewTreatsAnOpenNotExistAsAbsent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	if err := os.WriteFile(path, []byte("one"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fail := true
+	w, err := newWatcher(path, time.Millisecond, failOpen(&fail, os.ErrNotExist))
+	if err != nil {
+		t.Fatalf("newWatcher() error = %v, want the absent baseline", err)
+	}
+	if w.last.exists {
+		t.Fatal("baseline exists, want absent")
+	}
+	// The same content that the baseline never recorded is a change once
+	// the file opens again.
+	fail = false
+	changed, revision, err := w.Check()
+	if err != nil || !changed || revision != 1 {
+		t.Fatalf("Check() = %v, %d, %v; want true, 1, nil", changed, revision, err)
+	}
+}
+
+func TestCheckKeepsTheLastDigestWhenOpenNotExist(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	if err := os.WriteFile(path, []byte("one"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fail := false
+	w, err := newWatcher(path, time.Millisecond, failOpen(&fail, os.ErrNotExist))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(wantChanged bool, wantRevision uint64) {
+		t.Helper()
+		changed, revision, err := w.Check()
+		if err != nil || changed != wantChanged || revision != wantRevision {
+			t.Fatalf("Check() = %v, %d, %v; want %v, %d, nil", changed, revision, err, wantChanged, wantRevision)
+		}
+	}
+	fail = true
+	check(false, 0)
+	fail = false
+	check(false, 0) // identical content reappearing is not a change
+	fail = true
+	check(false, 0)
+	if err := os.WriteFile(path, []byte("two"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fail = false
+	check(true, 1) // different content is reported
+}
+
+func TestRunDoesNotReportAnOpenNotExist(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	if err := os.WriteFile(path, []byte("one"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w, err := New(path, time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fail := true
+	w.open = failOpen(&fail, os.ErrNotExist)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	w.Run(ctx, Handlers{
+		Change: func(uint64) { t.Error("change reported") },
+		Error:  func(err error) { t.Errorf("error reported: %v", err) },
+	})
+	if w.revision != 0 || !w.last.exists {
+		t.Fatalf("revision %d, last exists %v; want 0 and true", w.revision, w.last.exists)
+	}
+}
+
+func TestOpenPermissionErrorStillFails(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	if err := os.WriteFile(path, []byte("one"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fail := true
+	w, err := newWatcher(path, time.Millisecond, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.open = failOpen(&fail, os.ErrPermission)
+	if _, err := w.read(); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("read() error = %v, want a permission error", err)
+	}
+	if _, _, err := w.Check(); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("Check() error = %v, want a permission error", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	errorsSeen := 0
+	w.Run(ctx, Handlers{Error: func(error) { errorsSeen++ }})
+	if errorsSeen != 1 {
+		t.Fatalf("errors reported %d times, want once", errorsSeen)
 	}
 }

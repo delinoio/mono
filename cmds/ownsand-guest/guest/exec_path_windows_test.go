@@ -255,6 +255,103 @@ func TestExecBareNameUsesRequestPathExtWindows(t *testing.T) { //nolint:parallel
 	})
 }
 
+// TestNewCommandKeepsExtensionlessSelectionWindows checks the start boundary
+// without starting a process: the Cmd that newCommand returns must name the
+// file that the request lookup selected, so that the second extension lookup
+// of os/exec (which uses the PATHEXT of the helper) neither rejects nor
+// rewrites it.
+//
+// Not parallel: this test changes the helper process directory.
+func TestNewCommandKeepsExtensionlessSelectionWindows(t *testing.T) { //nolint:paralleltest // Changes process directory.
+	dir := t.TempDir()
+	const prog = "ownsand-extensionless-fixture"
+	selected := filepath.Join(dir, prog)
+	touch(t, dir, prog, prog+".exe")
+	// No current-directory match may hide the PATH match.
+	t.Chdir(t.TempDir())
+	unsetenv(t, "NoDefaultCurrentDirectoryInExePath")
+	// The helper keeps its normal PATHEXT; only the request lists no extension.
+	t.Setenv("PATHEXT", defaultPathExt)
+
+	reqEnv := map[string]string{"pAtH": dir, "pAtHeXt": ";"}
+	cmd := newCommand([]string{prog}, reqEnv, commandEnv(reqEnv))
+	if cmd.Err != nil {
+		t.Fatalf("lookup error: %v", cmd.Err)
+	}
+	if cmd.Path != selected+"." {
+		t.Fatalf("Path = %q, want the explicit empty extension form %q", cmd.Path, selected+".")
+	}
+	want, err := os.Stat(selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.Stat(cmd.Path)
+	if err != nil || !os.SameFile(want, got) {
+		t.Fatalf("Path %q does not name the selected file %q: %v", cmd.Path, selected, err)
+	}
+	if cmd.Args[0] != prog {
+		t.Fatalf("argv[0] = %q, want %q", cmd.Args[0], prog)
+	}
+
+	// A selection with an extension stays as the lookup returned it.
+	reqEnv = map[string]string{"pAtH": dir, "pAtHeXt": ".EXE"}
+	cmd = newCommand([]string{prog}, reqEnv, commandEnv(reqEnv))
+	if cmd.Err != nil || cmd.Path != selected+".exe" {
+		t.Fatalf("Path = %q, %v; want %q", cmd.Path, cmd.Err, selected+".exe")
+	}
+}
+
+// Not parallel: this test changes the helper process environment and directory.
+func TestExecExtensionlessSelectionWindows(t *testing.T) { //nolint:paralleltest // Changes process environment and directory.
+	dir := t.TempDir()
+	self, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	const prog = "ownsand-extensionless-fixture"
+	// The extensionless file is the one the request selects. The sibling with
+	// a helper-PATHEXT extension is what a second lookup would pick instead.
+	if err := os.WriteFile(filepath.Join(dir, prog), self, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, prog+".exe"), self, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	helperPath := os.Getenv("PATH")
+	t.Setenv("PATHEXT", defaultPathExt)
+	t.Chdir(t.TempDir())
+	unsetenv(t, "NoDefaultCurrentDirectoryInExePath")
+	h := newHarness(t, nil)
+
+	tests := []struct {
+		name string
+		exts string
+		want string
+	}{
+		{"request PATHEXT without entries", ";", prog},
+		{"request PATHEXT lists extensions", ".EXE", prog + ".exe"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := helperExecReq(t, "executable-name", "", 30*time.Second)
+			req.Command = helperCommandFor(prog, "TestWindowsExecutableName")
+			// The system directories stay in the request PATH so that the copy
+			// finds its libraries as the original does.
+			req.Env["pAtH"] = dir + string(os.PathListSeparator) + helperPath
+			req.Env["pAtHeXt"] = tc.exts
+			evs := h.runExec(req)
+			if err := requireExplicitSuccess(evs[len(evs)-1]); err != nil {
+				t.Fatalf("events %v: %v", evs, err)
+			}
+			stdout, _ := outputs(evs)
+			// Windows may report the image name with or without the final dot.
+			if got := strings.TrimSuffix(strings.TrimSpace(stdout), "."); !strings.EqualFold(got, tc.want) {
+				t.Fatalf("executed %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestExecBareNameUsesRequestPathWindows copies the test binary to
 // a unique program name in a directory that the helper PATH does not hold and runs it
 // by its bare name with a request "Path" (a spelling that differs from the

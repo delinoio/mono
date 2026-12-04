@@ -7,8 +7,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
+	"time"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
@@ -58,7 +61,7 @@ func TestSnapshotSourceStateAfterFailedResume(t *testing.T) {
 			}
 			// The exit is delivered while the VM is paused for the capture,
 			// before the resume fails.
-			v.sys.resumeFn = func() error {
+			v.sys.resumeFn = func(time.Time) error {
 				calls.resume.Add(1)
 				switch tc.exit {
 				case exitNative:
@@ -103,4 +106,100 @@ func joinedErrors(err error) []error {
 		return j.Unwrap()
 	}
 	return []error{err}
+}
+
+// TestSnapshotUncertainTransitionOutcome checks the SnapshotInfo that
+// Runtime.Snapshot returns when the HCS wait for the pause or the resume of
+// the snapshot timed out.
+func TestSnapshotUncertainTransitionOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		pauseFail bool
+		wantInfo  vmruntime.SnapshotInfo
+	}{
+		{"pause wait timeout", true, vmruntime.SnapshotInfo{SourceStateUncertain: true}},
+		{"resume wait timeout", false, vmruntime.SnapshotInfo{SourceState: ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, SourceStateUncertain: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, v, calls := newPauseTestRuntime(t, false, func(context.Context, *vm) error { return nil })
+			v.dir = t.TempDir()
+			if err := os.WriteFile(filepath.Join(v.dir, diskFile), []byte("disk"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.pauseFail {
+				v.sys.pauseFn = func(time.Time) error { calls.pause.Add(1); return uncertainTimeout }
+			} else {
+				v.sys.resumeFn = func(time.Time) error { calls.resume.Add(1); return uncertainTimeout }
+			}
+			info, err := r.Snapshot(t.Context(), v, filepath.Join(t.TempDir(), "snap"))
+			if !errors.Is(err, vmruntime.ErrStateUncertain) {
+				t.Fatalf("Snapshot error = %v, want ErrStateUncertain", err)
+			}
+			if !reflect.DeepEqual(info, tc.wantInfo) {
+				t.Fatalf("info = %+v, want %+v", info, tc.wantInfo)
+			}
+		})
+	}
+	t.Run("exited source is not reported", func(t *testing.T) {
+		r, v, calls := newPauseTestRuntime(t, false, func(context.Context, *vm) error { return nil })
+		v.dir = t.TempDir()
+		if err := os.WriteFile(filepath.Join(v.dir, diskFile), []byte("disk"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		v.sys.resumeFn = func(time.Time) error { calls.resume.Add(1); v.markExited(); return uncertainTimeout }
+		info, err := r.Snapshot(t.Context(), v, filepath.Join(t.TempDir(), "snap"))
+		if !errors.Is(err, vmruntime.ErrStateUncertain) || !reflect.DeepEqual(info, vmruntime.SnapshotInfo{}) {
+			t.Fatalf("info = %+v, error = %v; want an empty outcome for an exited source", info, err)
+		}
+	})
+}
+
+// TestSnapshotReconcilesLiveStateBeforeReadingThePausedRecord checks that a
+// stale paused record does not decide the snapshot after an unconfirmed
+// transition.
+func TestSnapshotReconcilesLiveStateBeforeReadingThePausedRecord(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		recorded    bool
+		live        string
+		wantPauses  int32
+		wantResumes int32
+		wantPaused  bool
+	}{
+		// The record says running, but an earlier pause took effect: the
+		// source is captured as it is and stays paused.
+		{"paused source recorded running", false, hcsStatePaused, 0, 0, true},
+		// The record says paused, but an earlier resume took effect: the
+		// capture pauses the running source and resumes it.
+		{"running source recorded paused", true, hcsStateRunning, 1, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, v, calls := newPauseTestRuntime(t, tc.recorded, func(context.Context, *vm) error { return nil })
+			v.dir = t.TempDir()
+			if err := os.WriteFile(filepath.Join(v.dir, diskFile), []byte("disk"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			v.stateUncertain = true
+			liveState(v, tc.live, nil)
+			if _, err := r.Snapshot(t.Context(), v, filepath.Join(t.TempDir(), "snap")); err != nil {
+				t.Fatalf("Snapshot = %v", err)
+			}
+			if calls.pause.Load() != tc.wantPauses || calls.resume.Load() != tc.wantResumes {
+				t.Fatalf("pauses = %d, resumes = %d; want %d, %d", calls.pause.Load(), calls.resume.Load(), tc.wantPauses, tc.wantResumes)
+			}
+			if pausedFlag(v) != tc.wantPaused || uncertainFlag(v) {
+				t.Fatalf("paused = %v, uncertain = %v; want %v and confirmed", pausedFlag(v), uncertainFlag(v), tc.wantPaused)
+			}
+		})
+	}
+	t.Run("unreadable live state", func(t *testing.T) {
+		r, v, calls := newPauseTestRuntime(t, false, func(context.Context, *vm) error { return nil })
+		v.dir = t.TempDir()
+		v.stateUncertain = true
+		liveState(v, "", errors.New("hcs: query failed"))
+		info, err := r.Snapshot(t.Context(), v, filepath.Join(t.TempDir(), "snap"))
+		if !errors.Is(err, vmruntime.ErrStateUncertain) || !info.SourceStateUncertain || calls.pause.Load() != 0 {
+			t.Fatalf("info = %+v, error = %v, pauses = %d; want an uncertain outcome and no pause", info, err, calls.pause.Load())
+		}
+	})
 }
