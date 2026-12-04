@@ -173,8 +173,35 @@ func TestOrganizationDeletionEvictsOwnSandClient(t *testing.T) {
 		fake.Update(osOrg, func(o *ownsandfake.Org) {
 			o.DeleteError = connect.NewWireError(connect.CodeUnavailable, errors.New("device busy"))
 		})
-		if err := deleteOrg(org); err == nil {
+		// The hook runs before the injected DeleteError, so it proves the failed
+		// deletion reached DeleteSandbox for the fixture sandbox. An unrelated
+		// earlier error would leave it unobserved and must fail the test.
+		var deleteMu sync.Mutex
+		var deleteAttempts []string
+		fake.SetDeleteRequestHook(func(_ context.Context, id string) error {
+			deleteMu.Lock()
+			defer deleteMu.Unlock()
+			deleteAttempts = append(deleteAttempts, id)
+			return nil
+		})
+		defer fake.SetDeleteRequestHook(nil)
+		err = deleteOrg(org)
+		if err == nil {
 			t.Fatal("deletion succeeded despite the sandbox cleanup failure")
+		}
+		deleteMu.Lock()
+		observed := append([]string(nil), deleteAttempts...)
+		deleteMu.Unlock()
+		if len(observed) == 0 {
+			t.Fatalf("deletion failed without a DeleteSandbox attempt: %v", err)
+		}
+		for _, id := range observed {
+			if id != sandbox.GetSandboxId() {
+				t.Errorf("DeleteSandbox attempt for sandbox %q, want %q", id, sandbox.GetSandboxId())
+			}
+		}
+		if !strings.Contains(err.Error(), "device busy") {
+			t.Fatalf("deletion failed with %v, want the injected sandbox cleanup failure", err)
 		}
 		if wired.Links.CachedClientForTest(org.ID) != primed || client(t, org) != primed {
 			t.Fatal("failed cleanup changed the cached client")
