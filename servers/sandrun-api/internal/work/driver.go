@@ -282,6 +282,14 @@ func (e *Engine) stepCreating(ctx context.Context, client ownsandclient.Client, 
 			// Billing rejected the last call: wait for the backoff.
 			return wait
 		}
+		// This call is a replay: the dispatcher sent the first one. Store that
+		// its result may be lost before it is sent, so that a later billing
+		// rejection looks the key up. Without the stored flag the call could
+		// commit a sandbox whose ID is never written, and a rejection would
+		// then hide it.
+		if !e.markCreateUncertain(ctx, r) {
+			return e.timing.SandboxPoll
+		}
 		sb, err := e.createSandbox(ctx, client, req)
 		if e.applyCreate(ctx, client, r, sb, err, false) == createOK {
 			return 0
@@ -951,6 +959,10 @@ func (e *Engine) resolveCreate(ctx context.Context, client ownsandclient.Client,
 		// A runner that billing rejected recently sends no further
 		// CreateSandbox before its backoff ends. It reads the key instead.
 		blocked := e.createBillingWait(r) > 0
+		if !blocked && !e.markCreateUncertain(ctx, r) {
+			// The uncertainty is not stored: read the key instead of sending.
+			blocked = true
+		}
 		if !blocked {
 			sb, err = e.createSandbox(ctx, client, req)
 			if ownsand.IsBillingError(err) {
