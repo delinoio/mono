@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/lease"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/objectstore"
 )
@@ -219,6 +220,10 @@ func (s *Service) claimExportVerifyChunk(ctx context.Context, period *lease.Peri
 	var jobs []exportVerifyJob
 	var scheduled []scheduledVerification
 	var claimed int
+	// claims records the deadline that each claimed row got, and callbackDone
+	// is set when the callback succeeded, so only the COMMIT result is open.
+	claims := map[string]time.Time{}
+	callbackDone := false
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		type row struct {
 			snapshotID, orgID, commandID string
@@ -278,14 +283,24 @@ func (s *Service) claimExportVerifyChunk(ctx context.Context, period *lease.Peri
 			if err != nil {
 				return err
 			}
+			claims[r.snapshotID] = after
 			if r.after == nil {
 				scheduled = append(scheduled, scheduledVerification{snapshotID: r.snapshotID, after: after})
 				continue
 			}
 			jobs = append(jobs, exportVerifyJob{orgID: r.orgID, snapshotID: r.snapshotID, commandID: r.commandID, parts: r.parts})
 		}
+		callbackDone = true
 		return nil
 	})
+	if err != nil && callbackDone && claimed > 0 && db.IsCommitOutcomeUnknown(err) {
+		// The COMMIT reply can be lost after PostgreSQL committed the claim.
+		// Later passes skip rows with a deadline, so report the committed
+		// outcome now; a confirmed rollback keeps the error.
+		if s.exportClaimCommitted(ctx, claims) {
+			err = nil
+		}
+	}
 	if err != nil {
 		return nil, 0, err
 	}
@@ -293,6 +308,23 @@ func (s *Service) claimExportVerifyChunk(ctx context.Context, period *lease.Peri
 		s.Logger.InfoContext(ctx, "export_verification_scheduled", slog.String("snapshot_id", r.snapshotID), slog.Time("verify_after", r.after.UTC()))
 	}
 	return jobs, claimed, nil
+}
+
+// exportClaimCommitted reports whether every claimed row holds the deadline that
+// the claim transaction set, which shows that the transaction committed. The
+// claim is atomic, so a row with another deadline means a rollback. It returns
+// false when the state cannot be read.
+func (s *Service) exportClaimCommitted(ctx context.Context, claims map[string]time.Time) bool {
+	for snapshotID, want := range claims {
+		var got *time.Time
+		if err := s.DB.Pool.QueryRow(ctx, "SELECT export_verify_after FROM snapshots WHERE snapshot_id = $1", snapshotID).Scan(&got); err != nil {
+			return false
+		}
+		if got == nil || !got.Equal(want) {
+			return false
+		}
+	}
+	return true
 }
 
 // loadManifest returns the part sizes that the agent reported for snapshotID.
@@ -352,6 +384,47 @@ func compareExport(job exportVerifyJob, objects []objectstore.Object) (ExportVer
 	return "", ""
 }
 
+type exportApplyOutcomeKind int
+
+const (
+	// exportApplyUnknown means that the row cannot be read or still shows the
+	// state before the apply, so the transaction was rolled back.
+	exportApplyUnknown exportApplyOutcomeKind = iota
+	// exportApplyCommitted means that the row shows the applied result.
+	exportApplyCommitted
+	// exportApplyStale means that the row was deleted or changed to another
+	// attempt or state, so the result does not apply any more.
+	exportApplyStale
+)
+
+// exportApplyOutcome reads the row after an ambiguous apply commit.
+func (s *Service) exportApplyOutcome(ctx context.Context, job exportVerifyJob, match bool) exportApplyOutcomeKind {
+	var export int16
+	var owner string
+	var verified bool
+	err := s.DB.Pool.QueryRow(ctx, "SELECT export_state, COALESCE(export_command_id::text, ''), export_verified FROM snapshots WHERE snapshot_id = $1", job.snapshotID).
+		Scan(&export, &owner, &verified)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return exportApplyStale
+	}
+	if err != nil {
+		return exportApplyUnknown
+	}
+	state := ownsandv1.SnapshotExportState(export)
+	if owner != job.commandID {
+		return exportApplyStale
+	}
+	switch {
+	case match && state == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED && verified:
+		return exportApplyCommitted
+	case !match && state == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED:
+		return exportApplyCommitted
+	case state == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED && !verified:
+		return exportApplyUnknown // Still unverified: rolled back.
+	}
+	return exportApplyStale
+}
+
 // applyExportVerification records the outcome of a verification. It locks the
 // row again and does nothing when the snapshot was deleted, is no longer
 // EXPORTED, was exported again, or was verified meanwhile. A match marks the
@@ -361,7 +434,7 @@ func compareExport(job exportVerifyJob, objects []objectstore.Object) (ExportVer
 // parts.
 func (s *Service) applyExportVerification(ctx context.Context, period *lease.Period, job exportVerifyJob, objects []objectstore.Object) error {
 	reason, key := compareExport(job, objects)
-	var applied bool
+	var applied, callbackDone bool
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		var export int16
 		var owner string
@@ -410,8 +483,21 @@ func (s *Service) applyExportVerification(ctx context.Context, period *lease.Per
 			}
 		}
 		applied = true
+		callbackDone = true
 		return nil
 	})
+	if err != nil && callbackDone && applied && db.IsCommitOutcomeUnknown(err) {
+		// The COMMIT reply can be lost after PostgreSQL committed the result.
+		// Later passes skip a verified or failed row, so resolve the outcome
+		// from the stored row. A confirmed rollback keeps the error, and a row
+		// that another writer changed meanwhile is stale and stays silent.
+		switch s.exportApplyOutcome(ctx, job, reason == "") {
+		case exportApplyCommitted:
+			err = nil
+		case exportApplyStale:
+			return nil
+		}
+	}
 	if err != nil || !applied {
 		return err
 	}
