@@ -19,7 +19,9 @@ import (
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
 func TestCancelRequestTelemetryAfterCommit(t *testing.T) {
@@ -182,7 +184,7 @@ func TestRunnerReadinessTelemetryAfterCommit(t *testing.T) {
 	t.Log("A rejected readiness commit left the runner PREPARING with no ready_time, WARM log or startup sample. The retry produced one WARM log and a 13-second startup sample. BUSY added no startup sample.")
 }
 
-func newWorkTelemetryWorld(t *testing.T) (*workWorld, *sdkmetric.ManualReader) {
+func newWorkTelemetryWorld(t *testing.T, opts ...testenv.Option) (*workWorld, *sdkmetric.ManualReader) {
 	t.Helper()
 	reader := sdkmetric.NewManualReader()
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
@@ -192,7 +194,7 @@ func newWorkTelemetryWorld(t *testing.T) (*workWorld, *sdkmetric.ManualReader) {
 		}
 	})
 	w := &workWorld{
-		world: newWorld(t, func(o *app.Options) { o.Metrics = provider }),
+		world: newWorld(t, append([]testenv.Option{func(o *app.Options) { o.Metrics = provider }}, opts...)...),
 		osOrg: api.NewID(),
 	}
 	w.fake.AddOrg(w.osOrg, ownsandKey('a'))
@@ -316,4 +318,128 @@ func workMetric(t *testing.T, reader *sdkmetric.ManualReader, name string, label
 		}
 	}
 	return count, sum
+}
+
+const commitFaultMarker = "work-commit-fault-marker"
+
+// markWorkTransition makes the server send commitFaultMarker in a NOTICE when
+// a row of table moves from state from to state to, so that dbtest.CommitFault
+// disrupts only the COMMIT of that transition.
+func markWorkTransition(t *testing.T, w *workWorld, table string, from, to int16) {
+	t.Helper()
+	execTelemetrySQL(t, w, fmt.Sprintf(`
+		CREATE FUNCTION mark_work_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			RAISE NOTICE '%s';
+			RETURN NULL;
+		END;
+		$$;
+		CREATE TRIGGER mark_work_commit AFTER UPDATE ON %s
+			FOR EACH ROW WHEN (OLD.state = %d AND NEW.state = %d)
+			EXECUTE FUNCTION mark_work_commit();`, commitFaultMarker, table, from, to))
+}
+
+func TestCancelRequestTelemetryUncertainCommit(t *testing.T) {
+	t.Parallel()
+	fault := dbtest.NewCommitFault(commitFaultMarker)
+	w, reader := newWorkTelemetryWorld(t, testenv.WithCommitFault(t, fault))
+	owner := w.env.User(w.org.Owner)
+	profileID := w.createProfile(t, devProfileProto("dev", 0, sandrunv1.Priority_PRIORITY_NORMAL))
+	markWorkTransition(t, w, "requests",
+		int16(sandrunv1.RequestState_REQUEST_STATE_QUEUED), int16(sandrunv1.RequestState_REQUEST_STATE_CANCELED))
+	endedLabels := workLabels("state", "CANCELED", "end_reason", "CANCELED_BY_USER")
+	queueLabels := workLabels("priority", "NORMAL")
+	cancel := func(id string) error {
+		_, err := owner.Work.CancelRequest(t.Context(), connect.NewRequest(&sandrunv1.CancelRequestRequest{
+			OrganizationId: w.org.ID, RequestId: id,
+		}))
+		return err
+	}
+
+	// The connection breaks before COMMIT reaches the server: the request stays
+	// queued and the settled outcome is "aborted", so nothing is emitted.
+	aborted := w.createSession(t, owner, profileID).GetDevSessionId()
+	w.env.Clock.Advance(7 * time.Second)
+	fault.Arm(dbtest.CommitFaultDropBeforeCommit)
+	if err := cancel(aborted); err == nil {
+		t.Fatal("cancel succeeded although the commit connection broke")
+	}
+	if got := w.session(t, aborted).GetState(); got != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+		t.Fatalf("request state after the aborted commit = %v, want QUEUED", got)
+	}
+	assertWorkMetric(t, reader, "sandrun_requests_ended", endedLabels, 0, 0)
+	assertWorkMetric(t, reader, "sandrun_request_queue_wait_seconds", queueLabels, 0, 0)
+	if got := transitionLogs(t, w, aborted, "request_state_changed", "QUEUED", "CANCELED", "CANCELED_BY_USER"); got != 0 {
+		t.Fatalf("cancellation logs after the aborted commit = %d", got)
+	}
+
+	// PostgreSQL commits but the reply is lost: the telemetry appears once.
+	fault.Arm(dbtest.CommitFaultLoseReply)
+	if err := cancel(aborted); err == nil {
+		t.Fatal("cancel returned success although the commit reply was lost")
+	}
+	if got := w.session(t, aborted).GetState(); got != sandrunv1.RequestState_REQUEST_STATE_CANCELED {
+		t.Fatalf("request state after the lost reply = %v, want CANCELED", got)
+	}
+	if fault.Fired() != 2 {
+		t.Fatalf("fault fired %d times, want 2", fault.Fired())
+	}
+	assertWorkMetric(t, reader, "sandrun_requests_ended", endedLabels, 1, 0)
+	assertWorkMetric(t, reader, "sandrun_request_queue_wait_seconds", queueLabels, 1, 7)
+	if got := transitionLogs(t, w, aborted, "request_state_changed", "QUEUED", "CANCELED", "CANCELED_BY_USER"); got != 1 {
+		t.Fatalf("cancellation logs after the lost reply = %d, want 1", got)
+	}
+
+	// The retry observes the committed state and registers nothing again.
+	wantCode(t, "retry after the lost reply", cancel(aborted), connect.CodeFailedPrecondition)
+	assertWorkMetric(t, reader, "sandrun_requests_ended", endedLabels, 1, 0)
+	assertWorkMetric(t, reader, "sandrun_request_queue_wait_seconds", queueLabels, 1, 7)
+	if got := transitionLogs(t, w, aborted, "request_state_changed", "QUEUED", "CANCELED", "CANCELED_BY_USER"); got != 1 {
+		t.Fatalf("cancellation logs after the retry = %d, want 1", got)
+	}
+	t.Log("A connection lost before COMMIT left the request queued with no telemetry. A lost COMMIT reply left it canceled with one ended event, one queue-wait sample and one log. The retry added none.")
+}
+
+func TestRunnerReadinessTelemetryUncertainCommit(t *testing.T) {
+	t.Parallel()
+	fault := dbtest.NewCommitFault(commitFaultMarker)
+	w, reader := newWorkTelemetryWorld(t, testenv.WithCommitFault(t, fault))
+	const preparing = sandrunv1.RunnerState_RUNNER_STATE_PREPARING
+	const warm = sandrunv1.RunnerState_RUNNER_STATE_WARM
+	markWorkTransition(t, w, "runners", int16(preparing), int16(warm))
+	fault.Arm(dbtest.CommitFaultLoseReply)
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateError = nil })
+	w.createProfile(t, devProfileProto("warm", 1, sandrunv1.Priority_PRIORITY_NORMAL))
+	var sandboxID, runnerID string
+	eventually(t, "warm reservation", func() bool {
+		sandboxes := w.fake.Sandboxes(w.osOrg)
+		if len(sandboxes) != 1 {
+			return false
+		}
+		sandboxID = sandboxes[0].GetSandboxId()
+		runnerID = sandboxes[0].GetLabels()["sandrun.runner-id"]
+		return true
+	})
+	w.env.Clock.Advance(13 * time.Second)
+	w.fake.SetRunning(w.osOrg, sandboxID)
+	eventually(t, "lost readiness commit reply", func() bool { return fault.Fired() == 1 })
+	eventually(t, "readiness telemetry after the lost reply", func() bool {
+		return transitionLogs(t, w, runnerID, "runner_state_changed", "PREPARING", "WARM", "NONE") == 1 &&
+			workMetricCount(t, reader, "sandrun_runner_start_seconds", workLabels("guest_os", "LINUX")) == 1
+	})
+	var state sandrunv1.RunnerState
+	if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT state FROM runners WHERE runner_id = $1", runnerID).Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	if state != warm {
+		t.Fatalf("runner state = %s, want WARM", state)
+	}
+	// Later passes see WARM and must not register the transition again.
+	w.env.Clock.Advance(time.Second)
+	time.Sleep(time.Second)
+	assertWorkMetric(t, reader, "sandrun_runner_start_seconds", workLabels("guest_os", "LINUX"), 1, 13)
+	if got := transitionLogs(t, w, runnerID, "runner_state_changed", "PREPARING", "WARM", "NONE"); got != 1 {
+		t.Fatalf("readiness logs = %d, want 1", got)
+	}
+	t.Log("A lost readiness COMMIT reply left the runner WARM with one WARM log and one 13-second startup sample, and later passes added none.")
 }

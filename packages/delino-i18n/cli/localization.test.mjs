@@ -227,6 +227,58 @@ test("translate reports zero work for current targets without provider access", 
   assert.match(failure.message, /fr: obsolete translation messages\/obsolete/u);
 });
 
+test("translate rejects an empty target language before any work", async (t) => {
+  const { root } = await project(t);
+  const home = await temporary(t);
+  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+  const translate = (...args) =>
+    spawnSync(
+      process.execPath,
+      [
+        "--import",
+        'data:text/javascript,globalThis.fetch=()=>{throw new Error("Provider unavailable")}',
+        cli,
+        "translate",
+        ...args,
+      ],
+      { cwd: root, encoding: "utf8", env: { HOME: home, USERPROFILE: home } },
+    );
+  const expectUnknown = () => {
+    const result = translate("");
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.deepEqual(JSON.parse(result.stderr), {
+      event: "localization_failed",
+      message: "Unknown target language.",
+    });
+  };
+
+  // Current catalogs: an empty target must not report "up to date".
+  expectUnknown();
+  const registryPath = join(root, "i18n/locales.json");
+  const registry = JSON.parse(await readFile(registryPath, "utf8"));
+  registry.locales.push({ lang: "fr", label: "French" });
+  await writeJson(registryPath, registry);
+  // Pending catalogs: an empty target must not select every locale.
+  expectUnknown();
+  await assert.rejects(stat(join(home, ".config")), { code: "ENOENT" });
+
+  const before = await readFile(join(root, "i18n/state.json"), "utf8");
+  for (const lang of ["", null])
+    await assert.rejects(
+      generate(
+        await loadProject(root),
+        () => assert.fail("must not call inference"),
+        lang,
+      ),
+      { message: "Unknown target language." },
+    );
+  assert.equal(await readFile(join(root, "i18n/state.json"), "utf8"), before);
+  await assert.rejects(stat(join(root, "i18n/messages/fr.json")), {
+    code: "ENOENT",
+  });
+});
+
 test("argument-free commands reject stray arguments before credentials or network", async (t) => {
   const { root } = await project(t);
   const home = await temporary(t);
@@ -1590,6 +1642,65 @@ test("inline code spans stay within Markdown blocks", () => {
   );
 });
 
+test("link with title containing one backtick followed by a real code span", () => {
+  const source = 'See [a](/shared "has ` tick") and `code` here.';
+  assert.equal(
+    localizeLinks(source, "ko", "en"),
+    'See [a](/ko/shared "has ` tick") and `code` here.',
+  );
+  validateTranslation(source, source.replace("See", "Voir"), true);
+  assert.throws(
+    () =>
+      validateTranslation(source, source.replace("/shared", "/other"), true),
+    /protected links/u,
+  );
+  assert.throws(
+    () =>
+      validateTranslation(source, source.replace("`code`", "`other`"), true),
+    /protected code spans/u,
+  );
+  // A backtick in an angle destination or a parenthesized title is not a span.
+  const destination = "See [a](</a`b> 'x`y') and `code` here.";
+  assert.equal(
+    localizeLinks(destination, "ko", "en"),
+    "See [a](</ko/a`b> 'x`y') and `code` here.",
+  );
+  assert.throws(
+    () =>
+      validateTranslation(
+        destination,
+        destination.replace("`code`", "`z`"),
+        true,
+      ),
+    /protected code spans/u,
+  );
+  // Code spans in link text keep precedence, and bracket text in a real span
+  // does not form a link.
+  const control = 'Run `[a](/shared "x`)` then [b](/shared) done.';
+  assert.equal(
+    localizeLinks(control, "ko", "en"),
+    'Run `[a](/shared "x`)` then [b](/ko/shared) done.',
+  );
+  const text = 'A [x `y](/shared "t`") z';
+  assert.equal(localizeLinks(text, "ko", "en"), text);
+});
+
+test("link destination scanning composes with reference definitions", () => {
+  // A reference definition that starts a paragraph keeps being localized,
+  // while a backtick in a later inline link title does not open a code span.
+  const source =
+    '[ref]: /shared "t`x"\n\nSee [a](/shared "has ` tick") and `code` here.';
+  const expected =
+    '[ref]: /ko/shared "t`x"\n\nSee [a](/ko/shared "has ` tick") and `code` here.';
+  assert.equal(localizeLinks(source, "ko", "en"), expected);
+  validateTranslation(source, source.replace("See", "Voir"), true);
+  assert.throws(
+    () =>
+      validateTranslation(source, source.replace("`code`", "`other`"), true),
+    /protected code spans/u,
+  );
+});
+
 test("Markdown frontmatter preserves sequence and mapping shapes", () => {
   const source = `---
 features:
@@ -1999,6 +2110,112 @@ test("login retry reuses the registration saved before a failed exchange", async
     });
     assert.equal(auth.state.active, id);
     assert.deepEqual(Object.keys(auth.state.profiles), [id]);
+  });
+});
+
+// Loopback fixture for the active-profile rules of login. The fetcher answers
+// the token exchange with the scope the test sets in `grant.scope`.
+const IDENTITY_ONLY = "openid profile";
+const PLAN_USAGE = "chatgpt.tokens.use.direct";
+
+function loginFixture(directory, grant) {
+  return new ChatGPT({
+    directory,
+    fetcher: async () =>
+      Response.json({
+        access_token: `access-${grant.name}`,
+        refresh_token: "refresh",
+        id_token: "signed",
+        token_type: "Bearer",
+        expires_in: 3600,
+        scope: grant.scope,
+      }),
+    verify: async () => ({ sub: `subject-${grant.name}` }),
+  });
+}
+
+const loginOptions = (issued) => ({
+  browser: (link) => sendLoginCallback(link, issued),
+  callbackTimeoutMs: 1000,
+});
+
+test("identity-only login --new keeps the authorized active profile and a later login activates it", async (t) => {
+  const directory = await temporary(t);
+  const grant = { name: "old", scope: PLAN_USAGE };
+  let oldId;
+  await loginFixture(directory, grant).run(async (auth) => {
+    await auth.login(undefined, loginOptions("issued-old"));
+    oldId = auth.state.active;
+  });
+
+  grant.name = "new";
+  grant.scope = IDENTITY_ONLY;
+  let newId;
+  await loginFixture(directory, grant).run(async (auth) => {
+    await assert.rejects(
+      auth.login("--new", loginOptions("issued-new")),
+      /Signed in, but ChatGPT plan usage was not granted\. Run i18n:login and enable it\./u,
+    );
+    newId = Object.keys(auth.state.profiles).find((key) => key !== oldId);
+    assert.ok(newId);
+    assert.equal(auth.state.active, oldId);
+  });
+
+  // A separate instance reloads the persisted state.
+  const reloaded = loginFixture(directory, grant);
+  await reloaded.run(async (auth) => {
+    assert.equal(auth.state.active, oldId);
+    assert.deepEqual(auth.state.profiles[newId].scopes, ["openid", "profile"]);
+    assert.equal(await auth.accessToken(), "access-old");
+  });
+
+  grant.scope = PLAN_USAGE;
+  await reloaded.run(async (auth) => {
+    await auth.login(newId, loginOptions("issued-new"));
+    assert.equal(auth.state.active, newId);
+    assert.equal(await auth.accessToken(), "access-new");
+  });
+});
+
+test("fully authorized login --new becomes active", async (t) => {
+  const directory = await temporary(t);
+  const grant = { name: "old", scope: PLAN_USAGE };
+  let oldId;
+  await loginFixture(directory, grant).run(async (auth) => {
+    await auth.login(undefined, loginOptions("issued-old"));
+    oldId = auth.state.active;
+  });
+  grant.name = "new";
+  await loginFixture(directory, grant).run(async (auth) => {
+    await auth.login("--new", loginOptions("issued-new"));
+    assert.notEqual(auth.state.active, oldId);
+    assert.equal(await auth.accessToken(), "access-new");
+  });
+});
+
+test("identity-only login without a usable active profile becomes active", async (t) => {
+  const directory = await temporary(t);
+  const grant = { name: "first", scope: IDENTITY_ONLY };
+  let firstId;
+  await loginFixture(directory, grant).run(async (auth) => {
+    await assert.rejects(
+      auth.login(undefined, loginOptions("issued-first")),
+      /plan usage was not granted/u,
+    );
+    firstId = auth.state.active;
+    assert.ok(firstId);
+    // The next plain login retries the same identity-only profile.
+    await assert.rejects(
+      auth.login(undefined, loginOptions("issued-first")),
+      /plan usage was not granted/u,
+    );
+    assert.equal(auth.state.active, firstId);
+    // An identity-only login --new does not displace an unusable active profile.
+    await assert.rejects(
+      auth.login("--new", loginOptions("issued-second")),
+      /plan usage was not granted/u,
+    );
+    assert.notEqual(auth.state.active, firstId);
   });
 });
 
@@ -2721,4 +2938,230 @@ test("reference definitions localize bare and angle-enclosed root-relative desti
       "",
     ].join("\n"),
   );
+});
+
+test("a reference-like line that continues a paragraph is prose, not a definition", () => {
+  const source = "Keep this route example.\n[guide]: /guide/introduction\n";
+  assert.equal(localizeLinks(source, "ko", "en"), source);
+  // The prose can change, including its path, because nothing is protected.
+  validateTranslation(
+    source,
+    "이 경로 예시를 유지하세요.\n[guide]: /ko/guide/introduction\n",
+    true,
+  );
+  // A blank line starts a new paragraph, so the same line becomes a definition.
+  const definition =
+    "Keep this route example.\n\n[guide]: /guide/introduction\n";
+  assert.equal(
+    localizeLinks(definition, "ko", "en"),
+    "Keep this route example.\n\n[guide]: /ko/guide/introduction\n",
+  );
+  assert.throws(
+    () =>
+      validateTranslation(
+        source,
+        "이 경로 예시를 유지하세요.\n\n[guide]: /guide/introduction\n",
+        true,
+      ),
+    /Translation changed protected links\./u,
+  );
+  // Lazy continuation lines in a quote and in a list item are prose too.
+  for (const prose of [
+    "> Quoted route.\n[guide]: /guide\n",
+    "- Item route.\n  [guide]: /guide\n",
+    "Setext heading\n[guide]: /guide\n---\n",
+  ])
+    assert.equal(localizeLinks(prose, "ko", "en"), prose, prose);
+});
+
+test("definitions that start a paragraph keep route prefixing and destination protection", () => {
+  const prefixed = (destination) => destination.replace("/guide", "/ko/guide");
+  for (const [name, source] of [
+    ["document start", "[guide]: /guide/a\n"],
+    ["after a blank line", "Text.\n\n[guide]: /guide/a\n"],
+    ["after a heading", "# Heading\n[guide]: /guide/a\n"],
+    ["after a fence", "```\ncode\n```\n[guide]: /guide/a\n"],
+    ["after a thematic break", "Text.\n\n---\n[guide]: /guide/a\n"],
+    ["indented by three spaces", "Text.\n\n   [guide]: /guide/a\n"],
+    ["angle-bracket", "Text.\n\n[guide]: </guide/a b>\n"],
+    ["titled", 'Text.\n\n[guide]: /guide/a "Title"\n'],
+    ["multi-line", "Text.\n\n[guide]:\n  /guide/a\n  'Title'\n"],
+  ]) {
+    assert.equal(localizeLinks(source, "ko", "en"), prefixed(source), name);
+    const changed = source.replace("/guide/a", "/guide/changed");
+    assert.throws(
+      () => validateTranslation(source, changed, true),
+      /Translation changed protected links\./u,
+      name,
+    );
+  }
+});
+
+test("consecutive definitions keep their destinations when prose follows", () => {
+  const source = [
+    "Intro.",
+    "",
+    "[one]: /guide/one",
+    "[two]: </guide/two>",
+    "[three]: /guide/three 'Title'",
+    "Prose route.",
+    "[four]: /guide/four",
+    "",
+  ].join("\n");
+  assert.equal(
+    localizeLinks(source, "ko", "en"),
+    [
+      "Intro.",
+      "",
+      "[one]: /ko/guide/one",
+      "[two]: </ko/guide/two>",
+      "[three]: /ko/guide/three 'Title'",
+      "Prose route.",
+      "[four]: /guide/four",
+      "",
+    ].join("\n"),
+  );
+  for (const label of ["one", "two", "three"])
+    assert.throws(
+      () =>
+        validateTranslation(
+          source,
+          source.replace(`/guide/${label}`, "/guide/changed"),
+          true,
+        ),
+      /Translation changed protected links\./u,
+      label,
+    );
+  // The definition that prose interrupted has no protection.
+  validateTranslation(source, source.replace("/guide/four", "/x"), true);
+});
+
+async function lockProject(t) {
+  const root = await temporary(t);
+  await writeJson(join(root, "i18n/locales.json"), {
+    sourceLang: "en",
+    locales: [
+      { lang: "en", label: "English" },
+      { lang: "ko", label: "Korean" },
+      { lang: "ja", label: "Japanese" },
+    ],
+  });
+  await writeJson(join(root, "i18n/messages/en.json"), { greeting: "Hello" });
+  return root;
+}
+
+// Runs `second` with temporary-directory variables that differ from the
+// first generation, so a lock below the temporary directory cannot exclude it.
+async function withOtherTemporaryRoot(t, second) {
+  const other = await temporary(t);
+  const names = ["TMPDIR", "TMP", "TEMP"];
+  const saved = names.map((name) => [name, process.env[name]]);
+  for (const name of names) process.env[name] = other;
+  try {
+    return await second();
+  } finally {
+    for (const [name, value] of saved)
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  }
+}
+
+// A translator that blocks until `release` is called, then returns or throws.
+function pausedTranslator(failure) {
+  let reached;
+  let release;
+  const entered = new Promise((resolve) => (reached = resolve));
+  const gate = new Promise((resolve) => (release = resolve));
+  return {
+    entered,
+    release,
+    translate: async (_locale, input) => {
+      reached();
+      await gate;
+      if (failure) throw new Error("translator failed");
+      return Object.fromEntries(
+        Object.entries(input).map(([key, value]) => [key, `T ${value}`]),
+      );
+    },
+  };
+}
+
+async function rejectedWhileLocked(t, root, lock) {
+  let calls = 0;
+  await withOtherTemporaryRoot(t, async () => {
+    await assert.rejects(
+      generate(
+        await loadProject(root),
+        async () => {
+          calls++;
+          return {};
+        },
+        "ja",
+      ),
+      (error) =>
+        /already running for this app/u.test(error.message) &&
+        error.message.includes(lock),
+    );
+  });
+  assert.equal(calls, 0);
+}
+
+async function generateJapanese(t, root) {
+  return withOtherTemporaryRoot(t, async () =>
+    generate(await loadProject(root), async (_locale, input) => input, "ja"),
+  );
+}
+
+for (const failure of [false, true]) {
+  test(`generation locks the app directory across temporary roots (${failure ? "failing" : "successful"} first run)`, async (t) => {
+    const root = await lockProject(t);
+    const lock = join(root, "i18n/.translation.lock");
+    const first = pausedTranslator(failure);
+    const running = generate(await loadProject(root), first.translate, "ko");
+    // Settle the promise now so a late rejection is never unhandled.
+    const outcome = running.then(
+      (value) => ({ value }),
+      (error) => ({ error }),
+    );
+    await first.entered;
+    assert.equal((await stat(lock)).isDirectory(), true);
+    await rejectedWhileLocked(t, root, lock);
+
+    first.release();
+    const result = await outcome;
+    // The lock is released on success and on a thrown failure.
+    await assert.rejects(stat(lock), { code: "ENOENT" });
+    if (failure) {
+      assert.match(result.error.message, /translator failed/u);
+      assert.equal(await generateJapanese(t, root), 1);
+      const state = JSON.parse(
+        await readFile(join(root, "i18n/state.json"), "utf8"),
+      );
+      assert.deepEqual(Object.keys(state), ["ja"]);
+      return;
+    }
+    assert.equal(result.value, 1);
+    assert.equal(await generateJapanese(t, root), 1);
+    const state = JSON.parse(
+      await readFile(join(root, "i18n/state.json"), "utf8"),
+    );
+    assert.deepEqual(Object.keys(state).sort(), ["ja", "ko"]);
+    assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+  });
+}
+
+test("a generation in one app does not block another app", async (t) => {
+  const root = await lockProject(t);
+  const other = await lockProject(t);
+  const first = pausedTranslator(false);
+  const running = generate(await loadProject(root), first.translate, "ko");
+  await first.entered;
+  assert.equal(
+    await withOtherTemporaryRoot(t, async () =>
+      generate(await loadProject(other), async (_l, input) => input, "ja"),
+    ),
+    1,
+  );
+  first.release();
+  assert.equal(await running, 1);
 });

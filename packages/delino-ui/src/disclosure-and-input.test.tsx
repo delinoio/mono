@@ -533,6 +533,29 @@ describe("Slider", () => {
     expect(values).toEqual([41]);
   });
 
+  test("keeps the step grid for 16-digit values with a step above one", async () => {
+    const values: (number | number[])[] = [];
+    render(
+      <Slider
+        label="Volume"
+        min={0}
+        max={2000000000000018}
+        step={2}
+        defaultValue={2000000000000008}
+        onValueChange={(value) => values.push(value)}
+      />,
+    );
+
+    const thumb = screen.getByRole("slider", { name: "Volume" });
+    await act(async () => {
+      fireEvent.keyDown(thumb, { key: "ArrowRight" });
+    });
+    await act(async () => {
+      fireEvent.keyDown(thumb, { key: "End" });
+    });
+    expect(values).toEqual([2000000000000010, 2000000000000018]);
+  });
+
   test("names a one-value array thumb with the label, not thumbLabels", () => {
     const { rerender } = render(
       <Slider label="Price" defaultValue={[20]} thumbLabels={["Min"]} />,
@@ -1594,6 +1617,51 @@ describe("NumberInput", () => {
     expect(values).toEqual([2]);
   });
 
+  test("keeps exact step offsets for 16-digit values with a step above one", async () => {
+    const values: (number | null)[] = [];
+    render(
+      <NumberInput
+        label="Tickets"
+        defaultValue={2000000000000004}
+        min={0}
+        max={2000000000000040}
+        step={2}
+        onValueChange={(value) => values.push(value)}
+      />,
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Increase" }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Decrease" }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Decrease" }));
+    });
+    expect(values).toEqual([
+      2000000000000006, 2000000000000004, 2000000000000002,
+    ]);
+  });
+
+  test("still cleans up fractional step offsets", async () => {
+    const values: (number | null)[] = [];
+    render(
+      <NumberInput
+        label="Tickets"
+        defaultValue={0.2}
+        min={0}
+        step={0.1}
+        onValueChange={(value) => values.push(value)}
+      />,
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Increase" }));
+    });
+    expect(values).toEqual([0.3]);
+  });
+
   test("marks the field invalid and shows the error message", () => {
     render(<NumberInput label="Tickets" error="Choose at least one." />);
 
@@ -2414,9 +2482,13 @@ describe("Forced colors", () => {
         ".dui-progress-indicator, .dui-slider-indicator, .dui-radio-indicator",
       ),
     ).toContain("background: Highlight;");
-    // The default tracks stay borderless.
-    expect(block(".dui-progress-track")).not.toContain("border:");
-    expect(block(".dui-slider-track")).not.toContain("border:");
+    // The default tracks draw the token border; forced colors swap it.
+    expect(block(".dui-progress-track")).toContain(
+      "border: 1px solid var(--dui-color-border);",
+    );
+    expect(block(".dui-slider-track")).toContain(
+      "border: 1px solid var(--dui-color-border);",
+    );
   });
 
   test("tells the on Switch from the off Switch", () => {

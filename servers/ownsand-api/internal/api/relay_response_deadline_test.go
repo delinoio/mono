@@ -130,7 +130,18 @@ func TestRelayResponseWriteDeadline(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The agent accepts the sibling request and keeps it open. The relay
+			// ends it at rotation, which falls after the stalled response
+			// expires because the sibling starts shortly before that expiry.
+			other := newExec(org.ID, sandboxID)
 			peer.SetOnRequest(func(s *testenv.RelayStream, f *ownsandv1.DataFrame) {
+				if f.GetExecRequest().GetExecId() == other.GetExecId() {
+					s.Send(&ownsandv1.RequestAccepted{})
+					s.Send(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Started{
+						Started: &ownsandv1.ExecStarted{ExecId: other.GetExecId()},
+					}})
+					return
+				}
 				if tc.terminal || f.GetExecRequest().GetExecId() != req.GetExecId() {
 					serveExec(s, f)
 					return
@@ -198,11 +209,11 @@ func TestRelayResponseWriteDeadline(t *testing.T) {
 				t.Fatal("relay handler did not arm the deadline")
 			}
 
-			open := peer.WaitFrame("stream open", func(f *ownsandv1.DataFrame) bool {
+			open := peer.WaitFrameT(t, "stream open", func(f *ownsandv1.DataFrame) bool {
 				return f.GetRelayStreamOpen().GetGrantId() == grant.GetGrantId()
 			})
 			waitForClose := func() {
-				peer.WaitFrame("stream close", func(f *ownsandv1.DataFrame) bool {
+				peer.WaitFrameT(t, "stream close", func(f *ownsandv1.DataFrame) bool {
 					return f.GetStreamId() == open.GetStreamId() && f.GetRelayStreamClose() != nil
 				})
 			}
@@ -226,24 +237,39 @@ func TestRelayResponseWriteDeadline(t *testing.T) {
 				}
 			}
 
-			if tc.wantReset && tc.stall != stallRelayFlush {
-				other := newExec(org.ID, sandboxID)
+			type siblingResult struct {
+				acceptanceResult
+				finished time.Time
+			}
+			var sibling chan siblingResult
+			var siblingConn chan net.Conn
+			const siblingLead = 200 * time.Millisecond
+			if tc.wantReset {
 				otherGrant, err := authorizeExec(t, org.OwnerClient, other)
 				if err != nil {
 					t.Fatal(err)
 				}
-				otherConn := make(chan net.Conn, 1)
+				// Start the sibling so that it is open on the shared connection
+				// when the stalled response expires.
+				time.Sleep(time.Until(deadline.Add(-siblingLead)))
+				siblingConn = make(chan net.Conn, 1)
 				otherCtx := httptrace.WithClientTrace(budget, &httptrace.ClientTrace{
-					GotConn: func(info httptrace.GotConnInfo) { otherConn <- info.Conn },
+					GotConn: func(info httptrace.GotConnInfo) { siblingConn <- info.Conn },
 				})
-				events, err := run(otherCtx, other, otherGrant.GetGrantId())
+				sibling = make(chan siblingResult, 1)
+				go func() {
+					events, err := run(otherCtx, other, otherGrant.GetGrantId())
+					sibling <- siblingResult{acceptanceResult{events: events, err: err}, time.Now()}
+				}()
+				peer.WaitFrame("sibling stream open", func(f *ownsandv1.DataFrame) bool {
+					return f.GetRelayStreamOpen().GetGrantId() == otherGrant.GetGrantId()
+				})
 				select {
 				case <-returned:
-					t.Fatal("first response ended before the second response completed")
+					t.Fatal("stalled response ended before the sibling request was in flight")
+				case r := <-sibling:
+					t.Fatalf("sibling finished before the stalled response expired: %d events, error %v", len(r.events), r.err)
 				default:
-				}
-				if err != nil || len(events) == 0 || events[len(events)-1].GetExited() == nil || <-otherConn != <-gotConn {
-					t.Fatalf("second response did not finish on the same connection: %d events, error %v", len(events), err)
 				}
 			}
 
@@ -303,7 +329,46 @@ func TestRelayResponseWriteDeadline(t *testing.T) {
 					t.Fatalf("writable response ended after %v with event %T", elapsed, last.GetEvent())
 				}
 			}
+			if tc.wantReset {
+				// Only the stalled stream is reset. The sibling that was open on
+				// the same connection at expiry must still finish on it.
+				select {
+				case r := <-sibling:
+					if r.err != nil || !hasAccepted(r.events) || !r.finished.After(deadline) {
+						t.Fatalf("sibling did not finish after the stalled response expired: accepted=%v, error %v, finished %v after the deadline",
+							hasAccepted(r.events), r.err, r.finished.Sub(deadline))
+					}
+				case <-budget.Done():
+					t.Fatal("sibling did not finish after the stalled response expired")
+				}
+				if <-siblingConn != <-gotConn {
+					t.Fatal("sibling did not finish on the stalled response's connection")
+				}
+			}
 			waitForClose()
+			// The close frame that waitForClose matched is not necessarily the
+			// last one the relay sends. Open a barrier stream on the same
+			// connection: its open frame enters the relay writer's FIFO queue
+			// behind every frame queued before it, so once the peer has
+			// received that frame, a duplicate close that was already queued
+			// is in peer.Frames(). An echo cannot serve as this barrier,
+			// because the writer answers echo requests ahead of queued frames.
+			g := env.App.Plane.Grants.Get(grant.GetGrantId())
+			if g == nil {
+				t.Fatal("the grant is gone")
+			}
+			conn := env.App.Plane.Relays.Get(g.DeviceID, g.ChannelGen)
+			if conn == nil {
+				t.Fatal("the relay connection is gone")
+			}
+			barrier, err := conn.Open(budget, "barrier-grant", sandboxID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			peer.WaitFrameT(t, "barrier stream open", func(f *ownsandv1.DataFrame) bool {
+				return f.GetRelayStreamOpen() != nil && f.GetStreamId() == barrier.ID
+			})
+			barrier.Close(false)
 			closes := 0
 			for _, f := range peer.Frames() {
 				if f.GetStreamId() == open.GetStreamId() && f.GetRelayStreamClose() != nil {

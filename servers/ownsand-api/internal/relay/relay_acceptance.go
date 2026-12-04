@@ -12,7 +12,9 @@ import (
 // The writer starts the window, and the reader updates it in receive order
 // so a later large frame cannot change the decision for an earlier notice.
 type streamAcceptance struct {
-	window   time.Duration
+	window time.Duration
+	// start is the connection time at which the writer opened the window.
+	start    time.Duration
 	deadline time.Duration
 	resolved bool
 }
@@ -21,24 +23,42 @@ func (a streamAcceptance) expired(now time.Duration) bool {
 	return a.window > 0 && !a.resolved && now >= a.deadline
 }
 
-func (a *streamAcceptance) extend(receivedAt time.Duration) {
-	if a.window > 0 && !a.resolved && receivedAt < a.deadline {
-		a.deadline = receivedAt + a.window
-	}
+// begin opens the window at now. The caller holds Conn.mu.
+func (a *streamAcceptance) begin(window, now time.Duration) {
+	a.window = window
+	a.start = now
+	a.deadline = now + window
 }
 
-func (c *Conn) recordStreamReceipt(f *ownsandv1.DataFrame, size int, receivedAt time.Duration, receivedWall int64) *Stream {
+// extend moves the deadline to receivedAt plus the window. The reader samples
+// receivedAt before it takes Conn.mu, so the writer can open a newer window
+// in between. A receipt from before the window started says nothing about
+// activity inside it and must not shorten it, and an extension never lowers
+// the deadline.
+func (a *streamAcceptance) extend(receivedAt time.Duration) {
+	if a.window <= 0 || a.resolved || receivedAt < a.start || receivedAt >= a.deadline {
+		return
+	}
+	a.deadline = max(a.deadline, receivedAt+a.window)
+}
+
+// recordStreamReceipt applies the receipt of a frame. openAtReceipt reports
+// whether the source stream was open when the reader sampled receivedAt. A
+// large frame of such a stream extends the other windows even if the stream
+// closed before this bookkeeping; the frame itself is then dropped. A frame of
+// a stream that was closed or unknown at receipt changes nothing.
+func (c *Conn) recordStreamReceipt(f *ownsandv1.DataFrame, size int, receivedAt time.Duration, receivedWall int64, openAtReceipt bool) *Stream {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	s := c.streams[f.GetStreamId()]
-	if s == nil || s.isClosed() {
-		return nil
-	}
-	if size >= LargeFrameBytes {
+	if openAtReceipt && size >= LargeFrameBytes {
 		c.lastLarge.Store(receivedWall)
 		for _, stream := range c.streams {
 			stream.acceptance.extend(receivedAt)
 		}
+	}
+	s := c.streams[f.GetStreamId()]
+	if s == nil || s.isClosed() {
+		return nil
 	}
 	if !s.acceptance.expired(receivedAt) {
 		switch f.GetKind() {

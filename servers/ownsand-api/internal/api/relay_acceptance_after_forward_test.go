@@ -157,7 +157,7 @@ func startStalledExec(t *testing.T, requestDeadline time.Duration, serve func(s 
 		c.result = acceptanceResult{events: events, err: err, completedAt: time.Now()}
 	}()
 
-	c.streamID = streamOf(c.relay, grant.GetGrantId())
+	c.streamID = streamOf(t, c.relay, grant.GetGrantId())
 	c.enqueued, c.sent = conn.WatchExecSendForTest(c.streamID, c.execID)
 
 	writerEntered := make(chan struct{})
@@ -506,8 +506,26 @@ func TestRelayForwardingTransportCompletion(t *testing.T) {
 				if hasAccepted(result.events) {
 					t.Fatal("Exec accepted a request after a transport failure")
 				}
-				if _, err := peer.Receive(); err == nil {
-					t.Fatal("the relay connection stayed open after a transport send failed")
+				// Observe the closure while the peer context is still live: an
+				// error caused by the fixture's own deadline or cancellation
+				// means the connection stayed open and must not count.
+				const closeObservationBound = 5 * time.Second
+				closed := make(chan error, 1)
+				go func() {
+					for {
+						if _, err := peer.Receive(); err != nil {
+							closed <- err
+							return
+						}
+					}
+				}()
+				select {
+				case err := <-closed:
+					if ctx.Err() != nil {
+						t.Fatalf("the fixture context ended (%v) before the relay connection closed; Receive = %v", ctx.Err(), err)
+					}
+				case <-time.After(closeObservationBound):
+					t.Fatalf("the relay connection stayed open %v after a transport send failed", closeObservationBound)
 				}
 				t.Log("a transport send error closed the relay connection and the RPC returned unavailable")
 			}

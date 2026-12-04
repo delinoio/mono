@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/delinoio/mono/servers/internal/dbfixture"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
@@ -61,10 +62,25 @@ func migrate(ctx context.Context, child string, maxVersion int64) error {
 func New(t testing.TB) *db.DB {
 	t.Helper()
 	u := NewURL(t)
-	d, err := db.Open(context.Background(), u)
+	d, err := OpenWithin(t.Context(), u, OpenTimeout)
 	if err != nil {
 		t.Fatalf("open test database: %v", err)
 	}
 	t.Cleanup(d.Close)
 	return d
+}
+
+// OpenTimeout bounds how long a test fixture waits for the pool to connect and
+// answer its readiness ping.
+const OpenTimeout = 30 * time.Second
+
+// OpenWithin opens a pool like db.Open, but fails when the connection and the
+// readiness ping do not finish within timeout or when parent ends. A server
+// that accepts the connection and never answers then fails the fixture setup
+// instead of blocking until the package test timeout. Only test fixtures use
+// it; production code keeps calling db.Open.
+func OpenWithin(parent context.Context, url string, timeout time.Duration) (*db.DB, error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	return db.Open(ctx, url)
 }

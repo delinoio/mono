@@ -1683,3 +1683,57 @@ func TestCreateDevSessionDuringProfileDeletion(t *testing.T) {
 		t.Fatalf("%d requests of the deleted profile (%v)", n, err)
 	}
 }
+
+// TestStartFailureAfterProfileDeletion covers a request whose runner profile
+// is deleted while its runner starts: profile deletion skips runners bound to
+// a STARTING request, so the failed-start settlement must end the request
+// instead of requeueing it without a profile.
+func TestStartFailureAfterProfileDeletion(t *testing.T) {
+	t.Parallel()
+	timing := testenv.FastWorkTiming()
+	w := newWorkWorldWithTiming(t, devsession.Timing{}, &timing)
+	ctx := t.Context()
+	if _, err := w.env.User(w.org.Admin).Organization.UpdateOrganizationSettings(ctx, connect.NewRequest(&sandrunv1.UpdateOrganizationSettingsRequest{
+		OrganizationId: w.org.ID, Settings: &sandrunv1.OrganizationSettings{MaxDevSessionsPerUser: proto.Int32(1)},
+		UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"max_dev_sessions_per_user"}}})); err != nil {
+		t.Fatal(err)
+	}
+	unavailable := connect.NewWireError(connect.CodeUnavailable, errors.New("OwnSand temporarily unavailable"))
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+		o.StartRunning = false
+		o.GetError = unavailable
+	})
+	profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
+	member := w.env.User(w.org.Member)
+	session := w.createSession(t, member, profileID)
+	requestID := session.GetDevSessionId()
+	starting := w.waitState(t, requestID, sandrunv1.RequestState_REQUEST_STATE_STARTING)
+	runnerID := starting.GetRunnerId()
+	// Prevent replacement sandboxes if the request were to requeue.
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateError = unavailable })
+
+	if _, err := w.env.User(w.org.Admin).Profile.DeleteRunnerProfile(ctx, connect.NewRequest(&sandrunv1.DeleteRunnerProfileRequest{
+		OrganizationId: w.org.ID, RunnerProfileId: profileID})); err != nil {
+		t.Fatal(err)
+	}
+	if s := w.session(t, requestID); s.GetState() != sandrunv1.RequestState_REQUEST_STATE_STARTING {
+		t.Fatalf("profile deletion changed the starting session to %s", s.GetState())
+	}
+	w.env.Clock.Advance(timing.StartTimeout)
+
+	s := w.waitState(t, requestID, sandrunv1.RequestState_REQUEST_STATE_CANCELED)
+	if s.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_PROFILE_DELETED {
+		t.Fatalf("session end reason = %s, want PROFILE_DELETED", s.GetEndReason())
+	}
+	eventually(t, "failed runner cleaned up", func() bool {
+		var pending bool
+		if err := w.env.DB.Pool.QueryRow(ctx, "SELECT sandbox_cleanup FROM runners WHERE runner_id = $1", runnerID).Scan(&pending); err != nil {
+			t.Fatal(err)
+		}
+		return !pending && w.fake.Active(w.osOrg) == 0
+	})
+	// The ended session no longer counts toward the per-user limit.
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateError = nil })
+	newProfileID := w.createProfile(t, devProfileProto("linux-dev-2", 0, 0))
+	w.createSession(t, member, newProfileID)
+}

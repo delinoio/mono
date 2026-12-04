@@ -71,6 +71,10 @@ type StatusOptions struct {
 	Metrics metric.MeterProvider
 	// Timing overrides DefaultStatusTiming.
 	Timing *StatusTiming
+	// ManualLinkPresence leaves link presence scans to the caller: Run does
+	// not start the background scan, not even the one at worker start
+	// (tests). Production leaves it false.
+	ManualLinkPresence bool
 }
 
 // Statuses is the billing status cache of the control plane
@@ -90,6 +94,7 @@ type Statuses struct {
 
 	writeOwnerUnlinks bool
 	whileHeld         func(func(*lease.Period)) bool
+	manualPresence    bool
 
 	pollMu sync.Mutex
 	kick   chan struct{}
@@ -128,7 +133,7 @@ func NewStatuses(opts StatusOptions) *Statuses {
 	return &Statuses{
 		db: opts.DB, logger: opts.Logger, now: opts.Now, ownership: opts.Ownership, client: opts.Client, timing: timing,
 		metrics: newStatusMetrics(opts.Metrics), kick: make(chan struct{}, 1), staleLogged: map[string]time.Time{},
-		writeOwnerUnlinks: opts.WriteOwnerUnlinks, whileHeld: opts.WhileHeld,
+		writeOwnerUnlinks: opts.WriteOwnerUnlinks, whileHeld: opts.WhileHeld, manualPresence: opts.ManualLinkPresence,
 		run: runSeams{now: time.Now, newTimer: newWorkerTimer},
 	}
 }
@@ -655,7 +660,9 @@ func (s *Statuses) Run(ctx context.Context) {
 	defer workers.Wait()
 	if s.client != nil {
 		workers.Go(func() { s.runPolls(ctx) })
-		workers.Go(func() { s.runLinkPresence(ctx) })
+		if !s.manualPresence {
+			workers.Go(func() { s.runLinkPresence(ctx) })
+		}
 	}
 	var retrying atomic.Bool
 	for ctx.Err() == nil {

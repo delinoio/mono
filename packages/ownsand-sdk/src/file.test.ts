@@ -153,6 +153,42 @@ describe("file read", () => {
     );
   });
 
+  test("readFileBytes reads from an inline offset to the end of the file", async () => {
+    const h = setup();
+    h.api.stream(RelayService, "ReadFile", function* () {
+      yield file.accepted();
+      yield file.chunk(2, "cde");
+      yield file.end(5);
+    });
+    const bytes = await h.clock.run(
+      h.client.sandbox(SANDBOX).readFileBytes("/data", { offset: 2n }),
+    );
+    expect(text(bytes)).toBe("cde");
+    expect((h.api.callsOf("ReadFile")[0]!.request as any).offset).toBe(2n);
+  });
+
+  test("readFileBytes without an offset requests the whole file from offset 0", async () => {
+    const h = setup();
+    h.api.stream(RelayService, "ReadFile", function* () {
+      yield file.accepted();
+      yield file.chunk(0, "abcde");
+      yield file.end(5);
+    });
+    const bytes = await h.clock.run(
+      h.client.sandbox(SANDBOX).readFileBytes("/data"),
+    );
+    expect(text(bytes)).toBe("abcde");
+    expect((h.api.callsOf("ReadFile")[0]!.request as any).offset).toBe(0n);
+  });
+
+  test("readFileBytes rejects a negative offset before any request", async () => {
+    const h = setup();
+    await expect(
+      h.client.sandbox(SANDBOX).readFileBytes("/data", { offset: -1n }),
+    ).rejects.toBeInstanceOf(OwnSandValidationError);
+    expect(h.api.calls).toHaveLength(0);
+  });
+
   test("rejects with DataLoss and does not retry when the end event reports a different size", async () => {
     const h = setup();
     h.api.stream(RelayService, "ReadFile", function* () {
@@ -1236,6 +1272,58 @@ describe("file write", () => {
       expect([...remoteBuffer.bytes]).toEqual([8, 9]);
     });
 
+    test("an iterable of byte pieces keeps views, buffers and array buffers", async () => {
+      const view = Uint8Array.from([0, 1, 2, 3, 4]).subarray(1, 4);
+      const remote = await upload([
+        view,
+        Buffer.from([5, 6]),
+        Uint8Array.from([7]).buffer,
+      ] as any);
+      expect([...remote.bytes]).toEqual([1, 2, 3, 5, 6, 7]);
+    });
+
+    test("a plain number array is not uploaded as zero bytes", async () => {
+      const h = setup();
+      const source = [65, 66] as unknown as WriteSource;
+      await expect(
+        h.clock.run(h.client.sandbox(SANDBOX).writeFile("/f", source)),
+      ).rejects.toBeInstanceOf(TypeError);
+      expect(h.api.callsOf("WriteFile")).toHaveLength(0);
+    });
+
+    test("an async iterable that yields a number rejects and is returned", async () => {
+      const h = setup();
+      let returned = 0;
+      const source = {
+        [Symbol.asyncIterator]() {
+          return {
+            next: async () => ({ done: false, value: 65 }),
+            return: async () => {
+              returned += 1;
+              return { done: true, value: undefined };
+            },
+          };
+        },
+      } as unknown as WriteSource;
+      await expect(
+        h.clock.run(h.client.sandbox(SANDBOX).writeFile("/f", source)),
+      ).rejects.toBeInstanceOf(TypeError);
+      expect(h.api.callsOf("WriteFile")).toHaveLength(0);
+      expect(returned).toBe(1);
+    });
+
+    test("a string or another typed array piece is rejected", async () => {
+      for (const piece of ["ab", new Uint16Array([1, 2]), null]) {
+        const h = setup();
+        await expect(
+          h.clock.run(
+            h.client.sandbox(SANDBOX).writeFile("/f", [piece] as any),
+          ),
+        ).rejects.toBeInstanceOf(TypeError);
+        expect(h.api.callsOf("WriteFile")).toHaveLength(0);
+      }
+    });
+
     test("an object that only fakes the type tag is not read as a binary source", async () => {
       const h = setup();
       const fake = { [Symbol.toStringTag]: "Uint8Array", length: 2 };
@@ -1849,6 +1937,104 @@ describe("chunkSource", () => {
     ]);
   });
 
+  // Counts the bytes copied through `Uint8Array.prototype.slice`,
+  // `Uint8Array.prototype.set` and `new Uint8Array(typedArrayOrArrayLike)`
+  // while `run` executes. A numeric length allocates without copying and an
+  // `ArrayBuffer` argument creates a view, so neither counts. `subarray`
+  // builds its views through the original constructor, which the proxy does
+  // not see. `slice` and `set` are inherited from `%TypedArray%.prototype`, so
+  // assigning them creates own properties on `Uint8Array.prototype`; the
+  // `finally` block restores the original own descriptor or deletes the
+  // temporary own property, so a failing assertion leaves no trace.
+  async function countCopiedBytes(run: () => Promise<void>): Promise<number> {
+    const proto = Uint8Array.prototype;
+    const NativeUint8Array = globalThis.Uint8Array;
+    const ownSlice = Object.getOwnPropertyDescriptor(proto, "slice");
+    const ownSet = Object.getOwnPropertyDescriptor(proto, "set");
+    const slice = proto.slice;
+    const set = proto.set;
+    let copied = 0;
+    proto.slice = function (
+      this: Uint8Array,
+      ...args: Parameters<Uint8Array["slice"]>
+    ) {
+      const out = slice.apply(this, args);
+      copied += out.length;
+      return out;
+    } as typeof slice;
+    proto.set = function (
+      this: Uint8Array,
+      array: ArrayLike<number>,
+      offset?: number,
+    ) {
+      copied += array.length;
+      return set.call(this, array, offset);
+    } as typeof set;
+    globalThis.Uint8Array = new Proxy(NativeUint8Array, {
+      construct(target, args, newTarget) {
+        const first: unknown = args[0];
+        if (
+          typeof first === "object" &&
+          first !== null &&
+          !(first instanceof ArrayBuffer) &&
+          !(first instanceof SharedArrayBuffer)
+        ) {
+          copied += (first as ArrayLike<number>).length;
+        }
+        return Reflect.construct(
+          target,
+          args,
+          newTarget === globalThis.Uint8Array ? target : newTarget,
+        );
+      },
+    });
+    try {
+      await run();
+    } finally {
+      globalThis.Uint8Array = NativeUint8Array;
+      if (ownSlice) Object.defineProperty(proto, "slice", ownSlice);
+      else delete (proto as { slice?: unknown }).slice;
+      if (ownSet) Object.defineProperty(proto, "set", ownSet);
+      else delete (proto as { set?: unknown }).set;
+    }
+    return copied;
+  }
+
+  test("copy counter counts slice, set and constructor copies and restores the prototype", async () => {
+    const proto = Uint8Array.prototype;
+    const before = [
+      Object.getOwnPropertyDescriptor(proto, "slice"),
+      Object.getOwnPropertyDescriptor(proto, "set"),
+    ];
+    const src = new Uint8Array(100);
+    for (const [name, bytes, copy] of [
+      ["slice", 10, () => src.slice(0, 10)],
+      ["set", 20, () => new Uint8Array(64).set(src.subarray(0, 20))],
+      ["constructor", 30, () => new Uint8Array(src.subarray(0, 30))],
+      ["allocation", 0, () => new Uint8Array(50)],
+      ["view", 0, () => new Uint8Array(new ArrayBuffer(8))],
+    ] as const) {
+      const counted = await countCopiedBytes(async () => {
+        copy();
+      });
+      expect([name, counted]).toEqual([name, bytes]);
+    }
+    expect([
+      Object.getOwnPropertyDescriptor(proto, "slice"),
+      Object.getOwnPropertyDescriptor(proto, "set"),
+    ]).toEqual(before);
+
+    await expect(
+      countCopiedBytes(async () => {
+        throw new Error("boom");
+      }),
+    ).rejects.toThrow("boom");
+    expect([
+      Object.getOwnPropertyDescriptor(proto, "slice"),
+      Object.getOwnPropertyDescriptor(proto, "set"),
+    ]).toEqual(before);
+  });
+
   test("copies a bounded volume for large single-piece and split inputs", async () => {
     const size = 1024;
     const total = 64 * 1024 * 1024;
@@ -1865,83 +2051,32 @@ describe("chunkSource", () => {
       }
     }
 
-    const slice = Uint8Array.prototype.slice;
-    const set = Uint8Array.prototype.set;
-    const NativeUint8Array = globalThis.Uint8Array;
-    let copied = 0;
-    let constructed = 0;
-    Uint8Array.prototype.slice = function (
-      this: Uint8Array,
-      ...args: Parameters<Uint8Array["slice"]>
-    ) {
-      const out = slice.apply(this, args);
-      copied += out.length;
-      return out;
-    } as typeof slice;
-    Uint8Array.prototype.set = function (
-      this: Uint8Array,
-      array: ArrayLike<number>,
-      offset?: number,
-    ) {
-      copied += array.length;
-      return set.call(this, array, offset);
-    } as typeof set;
-    // `new Uint8Array(typedArrayOrArrayLike)` copies its argument without
-    // calling `slice` or `set`, so count those constructor calls too. A
-    // numeric length allocates without copying and an `ArrayBuffer` argument
-    // creates a view, so neither counts. `subarray` builds its views through
-    // the original constructor, which this proxy does not see.
-    globalThis.Uint8Array = new Proxy(NativeUint8Array, {
-      construct(target, args, newTarget) {
-        const first: unknown = args[0];
-        if (
-          typeof first === "object" &&
-          first !== null &&
-          !(first instanceof ArrayBuffer) &&
-          !(first instanceof SharedArrayBuffer)
-        ) {
-          const length = (first as ArrayLike<number>).length;
-          copied += length;
-          constructed += length;
-        }
-        return Reflect.construct(
-          target,
-          args,
-          newTarget === globalThis.Uint8Array ? target : newTarget,
-        );
-      },
-    });
-
-    try {
-      for (const source of [input, split()]) {
-        copied = 0;
-        constructed = 0;
-        const chunks: Uint8Array[] = [];
-        let lasts = 0;
+    for (const source of [input, split()]) {
+      const chunks: Uint8Array[] = [];
+      let lasts = 0;
+      const copied = await countCopiedBytes(async () => {
         for await (const c of chunkSource(source, size)) {
           chunks.push(c.data);
           if (c.last) lasts++;
         }
-        // The ownership copy in `chunkSource` copies every byte once and
-        // `take` copies it once more, so the volume is about twice the input.
-        // An extra copy on either path pushes it above the bound.
-        expect(constructed).toBeGreaterThan(0);
-        expect(copied).toBeLessThanOrEqual(2 * total);
-        expect(lasts).toBe(1);
-        expect(chunks.slice(0, -1).every((c) => c.length === size)).toBe(true);
-        expect(chunks.reduce((n, c) => n + c.length, 0)).toBe(total);
-        const joined = new Uint8Array(total);
-        let at = 0;
-        for (const c of chunks) {
-          joined.set(c, at);
-          at += c.length;
-        }
-        expect(Buffer.compare(joined, input)).toBe(0);
+      });
+      // The ownership copy in `chunkSource` copies every byte once and `take`
+      // copies it once more, so the volume is about twice the input. An extra
+      // copy on either path pushes it above the bound. The copy mechanism
+      // (`slice`, `set` or the constructor) is an implementation detail.
+      expect(copied).toBeLessThanOrEqual(2 * total);
+      expect(lasts).toBe(1);
+      expect(chunks.slice(0, -1).every((c) => c.length === size)).toBe(true);
+      expect(chunks.reduce((n, c) => n + c.length, 0)).toBe(total);
+      const joined = new Uint8Array(total);
+      let at = 0;
+      for (const c of chunks) {
+        joined.set(c, at);
+        at += c.length;
       }
-    } finally {
-      globalThis.Uint8Array = NativeUint8Array;
-      Uint8Array.prototype.slice = slice;
-      Uint8Array.prototype.set = set;
+      expect(Buffer.compare(joined, input)).toBe(0);
+      // Yielded chunks own their bytes: none aliases the input buffer.
+      expect(chunks.every((c) => c.buffer !== input.buffer)).toBe(true);
     }
   });
 });

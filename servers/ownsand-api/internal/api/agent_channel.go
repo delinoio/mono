@@ -140,6 +140,31 @@ func (s *Service) sendAgentCommand(ctx context.Context, conn *hub.Conn, info com
 	return cmd.CommandId, nil
 }
 
+// cleanUpSentKey marks a channel whose removed device already got the
+// clean-up command.
+type cleanUpSentKey struct{}
+
+// cleanUpRemovedDevice sends the clean-up command to a channel of a removed
+// device and then closes the channel: the nil envelope makes the writer close
+// it after the command. The removal event worker, a heartbeat and a state
+// report all call it, whichever observes the removal first, so the agent
+// starts its local clean-up without a reconnect. The command goes out at most
+// once per channel; a later caller returns without acting because the first
+// caller closes the channel.
+func (s *Service) cleanUpRemovedDevice(ctx context.Context, conn *hub.Conn) {
+	if !conn.ClaimValue(cleanUpSentKey{}) {
+		return
+	}
+	if _, err := s.sendCommand(ctx, conn, commandInfo{kind: cmdCleanUp, orgID: conn.OrganizationID},
+		&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_CleanUp{CleanUp: &ownsandv1.CleanUpCommand{}}}); err != nil {
+		conn.Close(errDeviceRemoved)
+		return
+	}
+	if err := conn.Send(ctx, nil); err != nil {
+		conn.Close(errDeviceRemoved)
+	}
+}
+
 // sendDelete sends a delete command for a sandbox when the device has a
 // live channel.
 func (s *Service) sendDelete(ctx context.Context, conn *hub.Conn, orgID string, d pendingDelete) {
@@ -630,7 +655,7 @@ func (s *Service) handleHeartbeat(ctx context.Context, conn *hub.Conn, hb *ownsa
 		WHERE device_id = $1 RETURNING state`,
 		conn.DeviceID, now, updateState, updateTarget).Scan(&state)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && ownsandv1.DeviceState(state) == ownsandv1.DeviceState_DEVICE_STATE_REMOVED) {
-		conn.Close(errDeviceRemoved)
+		s.cleanUpRemovedDevice(ctx, conn)
 		return nil
 	}
 	if err != nil {
@@ -709,12 +734,13 @@ func (s *Service) handleStateReport(ctx context.Context, conn *hub.Conn, r *owns
 	}
 	if res.removed {
 		// The device was removed before the report took the device lock, so
-		// nothing was applied. Like a heartbeat of a removed device, close the
-		// channel without an acknowledgement; the agent gets the removal
-		// notice at its next Authenticate.
+		// nothing was applied. Like a heartbeat of a removed device, send the
+		// clean-up command, close the channel and send no acknowledgement. An
+		// agent that is offline gets the removal notice at its next
+		// Authenticate.
 		s.Logger.InfoContext(ctx, "agent_state_report_device_removed", slog.String("device_id", conn.DeviceID),
 			slog.Int("sandboxes", len(r.GetSandboxes())), slog.Bool("removed", true))
-		conn.Close(errDeviceRemoved)
+		s.cleanUpRemovedDevice(ctx, conn)
 		return nil
 	}
 	if initial {
@@ -863,13 +889,33 @@ func (s *Service) handleCommandResult(ctx context.Context, conn *hub.Conn, res *
 	case cmdWithdrawUpdate:
 		if res.GetError() == nil && info.updateOfferID != "" {
 			// An acknowledgement from either channel must leave any newer offer intact.
-			_, err = s.DB.Pool.Exec(ctx, "UPDATE devices SET update_offer_id = NULL WHERE device_id = $1 AND update_offer_id = $2",
-				conn.DeviceID, info.updateOfferID)
+			// The server removed the command record before it applied the result and
+			// the agent answers once, so a transient database error would leave the
+			// stale offer that a later channel withdraws again. Retry with the guard
+			// `update_offer_id = $2`: a retry after an unknown commit outcome or after
+			// a newer offer clears nothing more. A failure that remains closes this
+			// channel while it is current, so the replacement channel evaluates the
+			// device again and withdraws the offer that is still recorded.
+			err = s.applyResultWithRetry(ctx, conn, resultApplyEvents{
+				retry:     "withdraw_offer_clear_retry",
+				recovered: "withdraw_offer_clear_recovered",
+				abandoned: "withdraw_offer_clear_abandoned",
+			}, errWithdrawOfferNotCleared, []any{slog.String("device_id", conn.DeviceID), slog.String("offer_id", info.updateOfferID), slog.String("command_id", res.GetCommandId())},
+				func(ctx context.Context) error {
+					_, err := s.DB.Pool.Exec(ctx, "UPDATE devices SET update_offer_id = NULL WHERE device_id = $1 AND update_offer_id = $2",
+						conn.DeviceID, info.updateOfferID)
+					return err
+				})
 		}
 	}
 	if err != nil {
 		log.WarnContext(ctx, "agent_command_result_apply_failed", slog.Any("error", err))
-		if res.GetError() == nil && (info.kind == cmdPauseSandbox || info.kind == cmdResumeSandbox) {
+		// A pause settlement error leaves caller_pause_command_id pending
+		// even when the agent rejected the pause, so the waiting caller must
+		// see INTERNAL instead of the rejection that was not recorded. A
+		// resume rejection has no durable state to settle, so it keeps the
+		// agent's status.
+		if info.kind == cmdPauseSandbox || (res.GetError() == nil && info.kind == cmdResumeSandbox) {
 			res = &ownsandv1.AgentCommandResult{CommandId: res.GetCommandId(), Error: &ownsandv1.ErrorDetail{
 				Code: ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, Message: "the control plane could not record the sandbox command result",
 			}}
@@ -877,6 +923,10 @@ func (s *Service) handleCommandResult(ctx context.Context, conn *hub.Conn, res *
 	}
 	s.Hub.Commands.Deliver(res.GetCommandId(), res)
 }
+
+// errWithdrawOfferNotCleared is the cause that closes a channel whose
+// successful withdrawal could not clear the recorded update offer.
+var errWithdrawOfferNotCleared = errors.New("the update offer of a successful withdrawal could not be cleared")
 
 // applyImportResult records the copy of a successful import result with
 // applyResultWithRetry. The server removed the command record before it

@@ -62,7 +62,7 @@ func TestOrganizationDeletionEvictsOwnSandClient(t *testing.T) {
 	env := seed.NewReplica(t, testenv.WithLayerOptions(layers.Options{OwnSand: factory}, &wired))
 	newLink := func(t *testing.T, name string) (testenv.Org, string) {
 		t.Helper()
-		org, osOrg := env.NewOrg(name), api.NewID()
+		org, osOrg := env.WithT(t).NewOrg(name), api.NewID()
 		key := "osk_" + strings.Repeat(name[:1], 43)
 		fake.AddOrg(osOrg, key)
 		_, err := env.User(org.Admin).OwnSandLink.SetOwnSandLink(ctx, connect.NewRequest(&sandrunv1.SetOwnSandLinkRequest{
@@ -215,4 +215,39 @@ func TestOrganizationDeletionEvictsOwnSandClient(t *testing.T) {
 		}
 		assertDeleted(t, org)
 	})
+}
+
+// PostgreSQL commits the final deletion transaction, but the client loses the
+// COMMIT reply. The confirmed deletion must still evict the cached client.
+func TestOrganizationDeletionEvictsOwnSandClientAfterLostCommitReply(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	fake := ownsandfake.New()
+	fault := &testenv.SessionCommitFault{AfterStatement: "DELETE FROM organizations WHERE organization_id"}
+	var wired layers.Layers
+	env := testenv.New(t, testenv.WithSessionCommitFault(t, fault), testenv.WithLayers(fake, &wired))
+	org, osOrg := env.NewOrg("lostreply"), api.NewID()
+	key := "osk_" + strings.Repeat("l", 43)
+	fake.AddOrg(osOrg, key)
+	if _, err := env.User(org.Admin).OwnSandLink.SetOwnSandLink(ctx, connect.NewRequest(&sandrunv1.SetOwnSandLinkRequest{
+		OrganizationId: org.ID, OwnsandOrganizationId: osOrg, OwnsandApiKey: key,
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := wired.Links.Client(ctx, org.ID); err != nil {
+		t.Fatal(err)
+	}
+	if wired.Links.CachedClientForTest(org.ID) == nil {
+		t.Fatal("the client was not cached before the deletion")
+	}
+	if _, err := env.User(org.Owner).Organization.DeleteOrganization(ctx, connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: org.ID})); err != nil {
+		t.Fatalf("deletion with lost final commit reply: %v", err)
+	}
+	if n := fault.Acknowledged.Load(); n != 1 {
+		t.Fatalf("dropped COMMIT responses = %d, want 1", n)
+	}
+	if wired.Links.CachedClientForTest(org.ID) != nil {
+		t.Fatal("the deleted organization's OwnSand client is still cached")
+	}
+	t.Log("The final COMMIT reply was dropped after Postgres committed. The RPC succeeded and the cached OwnSand client was evicted.")
 }

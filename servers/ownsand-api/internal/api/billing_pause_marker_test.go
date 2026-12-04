@@ -695,8 +695,9 @@ func TestCallerPauseWaitsForResumeInFlight(t *testing.T) {
 	adopted, control, hold, passDone := startResumeInFlight(t, f)
 
 	holderPID := sandboxOrderLockHolder(t, f.env, adopted)
+	before := f.env.App.Service.OrderLockContentionForTest()
 	out := pauseAsync(t.Context(), f.org.OwnerClient, f.org.ID, adopted)
-	waitSandboxOrderBlocked(t, f.env, adopted, holderPID, "caller pause", out)
+	waitSandboxOrderBlocked(t, f.env, adopted, holderPID, before, "caller pause", out)
 	hold.Release()
 	o := waitOutcome(t, "", out)
 	if o.err != nil {
@@ -746,8 +747,9 @@ func TestCallerPauseThroughSecondInstanceWaitsForResumeInFlight(t *testing.T) {
 	t.Logf("primary and peer pool maximum = %d each", primaryMax)
 
 	holderPID := sandboxOrderLockHolder(t, f.env, adopted)
+	before := peer.App.Service.OrderLockContentionForTest()
 	out := pauseAsync(t.Context(), peer.User(f.org.Owner), f.org.ID, adopted)
-	waitSandboxOrderBlocked(t, f.env, adopted, holderPID, "caller pause through the second instance", out)
+	waitSandboxOrderBlocked(t, peer, adopted, holderPID, before, "caller pause through the second instance", out)
 	hold.Release()
 	o := waitOutcome(t, "through the second instance", out)
 	if connect.CodeOf(o.err) != connect.CodeUnavailable {
@@ -1099,15 +1101,33 @@ func sandboxOrderLockHolder(t *testing.T, env *testenv.Env, sandboxID string) in
 	return pid
 }
 
-// waitSandboxOrderBlocked observes the PostgreSQL wait from a separate
-// connection. Each phase starts only one operation that can wait for this key.
-func waitSandboxOrderBlocked[T any](t *testing.T, env *testenv.Env, sandboxID string, holderPID int32, operation string, done <-chan T) {
+// waitSandboxOrderBlocked waits until the operation found the lock held by
+// holderPID since before was read from the service
+// (Service.OrderLockContentionForTest). A request that waits for the ordering
+// lock polls it with pg_try_advisory_lock and holds no connection between
+// attempts, so PostgreSQL shows no waiting backend. Each phase starts only one
+// operation that can wait for this key.
+func waitSandboxOrderBlocked[T any](t *testing.T, env *testenv.Env, sandboxID string, holderPID int32, before int64, operation string, done <-chan T) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
 	defer cancel()
-	if err := observeSandboxOrderBlocked(ctx, t, env.DB.Pool, sandboxID, holderPID, operation, done); err != nil {
+	expected := fmt.Sprintf("%s waiting on the ordering lock for sandbox %s (holder %d)", operation, sandboxID, holderPID)
+	if err := pollFixtureLockWait(ctx, t, env.DB.Pool, expected, func(ctx context.Context, observer *pgx.Conn) (bool, error) {
+		select {
+		case outcome := <-done:
+			t.Fatalf("%s finished before waiting on the ordering lock for sandbox %s: %+v", operation, sandboxID, outcome)
+		default:
+		}
+		if env.App.Service.OrderLockContentionForTest() <= before {
+			return false, nil
+		}
+		var held bool
+		err := observer.QueryRow(ctx, sandboxOrderTestLocks+"SELECT EXISTS (SELECT 1 FROM target_locks WHERE granted AND pid = $2)", sandboxID, holderPID).Scan(&held)
+		return err == nil && held, err
+	}); err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("%s waits on the ordering lock for sandbox %s (holder %d)", operation, sandboxID, holderPID)
 }
 
 func observeSandboxOrderBlocked[T any](ctx context.Context, t *testing.T, pool *pgxpool.Pool, sandboxID string, holderPID int32, operation string, done <-chan T) error {
@@ -1306,8 +1326,11 @@ func TestSandboxOrderLockQuerySuccessReleasesConnection(t *testing.T) {
 		observeCtx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 		defer cancel()
 		err := observeSandboxOrderBlocked[error](observeCtx, t, database.Pool, sandboxID, holderPID, "absent waiter", nil)
-		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "absent waiter waiting on the ordering lock for sandbox "+sandboxID) {
-			t.Fatalf("observation returned %v, want a deadline for the absent waiter", err)
+		// A deadline without a completed query would also satisfy
+		// DeadlineExceeded, so require a completed no-match observation.
+		if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errFixtureLockNoObservation) ||
+			!strings.Contains(err.Error(), "absent waiter waiting on the ordering lock for sandbox "+sandboxID) {
+			t.Fatalf("observation returned %v, want a deadline after a completed observation for the absent waiter", err)
 		}
 		t.Log(err)
 		// Leave the lock held so cleanup must release it.
@@ -1362,8 +1385,9 @@ func TestCallerPauseWaitsForTheSandboxOrderLock(t *testing.T) {
 	holderPool := newSandboxOrderTestPool(t, f.env.DB.Pool.Config(), 1)
 	t.Cleanup(holderPool.Close)
 	holderPID, release := holdSandboxOrderLock(t, holderPool, adopted)
+	before := f.env.App.Service.OrderLockContentionForTest()
 	out := pauseAsync(t.Context(), f.org.OwnerClient, f.org.ID, adopted)
-	waitSandboxOrderBlocked(t, f.env, adopted, holderPID, "caller pause", out)
+	waitSandboxOrderBlocked(t, f.env, adopted, holderPID, before, "caller pause", out)
 	release()
 	if o := waitOutcome(t, "after the lock was released", out); o.err != nil || o.sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
 		t.Fatalf("PauseSandbox = %v, %v", o.sb.GetState(), o.err)
@@ -1379,9 +1403,10 @@ func TestCallerPauseWaitsForTheSandboxOrderLock(t *testing.T) {
 	}
 	holderPID, release = holdSandboxOrderLock(t, holderPool, adopted)
 	setOrgPhase(t, f.env, f.org, billing.PhaseAllowed)
+	before = f.env.App.Service.OrderLockContentionForTest()
 	passDone := make(chan error, 1)
 	go func() { passDone <- f.env.App.Enforcer.Pass(t.Context()) }()
-	waitSandboxOrderBlocked(t, f.env, adopted, holderPID, "billing resume", passDone)
+	waitSandboxOrderBlocked(t, f.env, adopted, holderPID, before, "billing resume", passDone)
 	// With two ordering slots, the control can finish while the target
 	// waits. With one slot, the target can occupy it until release.
 	if poolMax >= 4 {

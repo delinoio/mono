@@ -35,9 +35,16 @@ func (c *clock) Advance(d time.Duration) {
 }
 
 // tokenServer is a fake Logto token endpoint.
+//
+// The configuration fields below are read by the server goroutine while a test
+// may change them after the server started. Set them in the struct literal
+// before the first request, or later only through the set* methods, which hold
+// mu. ServeHTTP takes one snapshot of the configuration under mu and never
+// waits on a channel while holding the lock.
 type tokenServer struct {
 	t        *testing.T
 	calls    atomic.Int64
+	mu       sync.Mutex
 	expires  int64
 	status   int
 	errorStr string
@@ -53,13 +60,58 @@ type tokenServer struct {
 
 // release lets the held requests continue. It is safe to call twice.
 func (s *tokenServer) release() {
-	if s.block != nil {
-		s.releaseOnce.Do(func() { close(s.block) })
+	if block := s.snapshot().block; block != nil {
+		s.releaseOnce.Do(func() { close(block) })
 	}
+}
+
+// tokenServerConfig is a consistent copy of the tokenServer configuration.
+type tokenServerConfig struct {
+	expires  int64
+	status   int
+	errorStr string
+	body     string
+	block    chan struct{}
+	entered  chan struct{}
+}
+
+func (s *tokenServer) snapshot() tokenServerConfig {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return tokenServerConfig{expires: s.expires, status: s.status, errorStr: s.errorStr, body: s.body, block: s.block, entered: s.entered}
+}
+
+// setStatus makes later responses use the status and the OAuth error code.
+func (s *tokenServer) setStatus(status int, errorStr string) {
+	s.mu.Lock()
+	s.status, s.errorStr = status, errorStr
+	s.mu.Unlock()
+}
+
+// setErrorStr changes the OAuth error code of later error responses.
+func (s *tokenServer) setErrorStr(errorStr string) {
+	s.mu.Lock()
+	s.errorStr = errorStr
+	s.mu.Unlock()
+}
+
+// setBody makes later responses write body. An empty body restores the default.
+func (s *tokenServer) setBody(body string) {
+	s.mu.Lock()
+	s.body = body
+	s.mu.Unlock()
+}
+
+// setGate makes later requests notify entered and wait until block is closed.
+func (s *tokenServer) setGate(block, entered chan struct{}) {
+	s.mu.Lock()
+	s.block, s.entered = block, entered
+	s.mu.Unlock()
 }
 
 func (s *tokenServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	n := s.calls.Add(1)
+	cfg := s.snapshot()
 	if err := r.ParseForm(); err != nil {
 		s.t.Errorf("parse form: %v", err)
 	}
@@ -68,28 +120,28 @@ func (s *tokenServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.PostForm.Get("grant_type") != "client_credentials" || r.PostForm.Get("resource") != Resource || r.PostForm.Get("scope") != ScopeReportUsage {
 		s.t.Errorf("token request: %s %v %q %q %v", r.Method, ok, id, secret, r.PostForm)
 	}
-	if s.block != nil {
+	if cfg.block != nil {
 		select {
-		case s.entered <- struct{}{}:
+		case cfg.entered <- struct{}{}:
 		default:
 		}
-		<-s.block
+		<-cfg.block
 	}
 	w.Header().Set("Content-Type", "application/json")
-	if s.status != 0 {
-		w.WriteHeader(s.status)
-		if s.body != "" {
-			_, _ = w.Write([]byte(s.body))
+	if cfg.status != 0 {
+		w.WriteHeader(cfg.status)
+		if cfg.body != "" {
+			_, _ = w.Write([]byte(cfg.body))
 			return
 		}
-		_, _ = fmt.Fprintf(w, `{"error":%q,"error_description":"secret-description"}`, s.errorStr)
+		_, _ = fmt.Fprintf(w, `{"error":%q,"error_description":"secret-description"}`, cfg.errorStr)
 		return
 	}
-	if s.body != "" {
-		_, _ = w.Write([]byte(s.body))
+	if cfg.body != "" {
+		_, _ = w.Write([]byte(cfg.body))
 		return
 	}
-	_, _ = fmt.Fprintf(w, `{"access_token":"token-%d","token_type":"Bearer","expires_in":%d,"scope":"accounts:report-usage"}`, n, s.expires)
+	_, _ = fmt.Fprintf(w, `{"access_token":"token-%d","token_type":"Bearer","expires_in":%d,"scope":"accounts:report-usage"}`, n, cfg.expires)
 }
 
 func newSource(t *testing.T, ts *tokenServer, c *clock) *TokenSource {
@@ -369,17 +421,51 @@ func TestTokenSourceWaiterDeadlineEndsWhileRefreshIsPending(t *testing.T) {
 	active := tokenAsync(src, context.Background())
 	awaitEntry(t, ts.entered, active, "the active caller's request")
 
-	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
-	defer cancel()
+	// The deadline is controlled by the test: a wall-clock timeout could expire
+	// before the waiter joins the flight on a slow scheduler, and Token then
+	// returns before it registers as a waiter.
+	ctx := newManualDeadlineContext(t.Context())
 	waiter := tokenAsync(src, ctx)
 	waitForFlightWaiters(t, src, 2)
+	ctx.expire()
 	if r := receive(t, waiter, "the waiter with a deadline"); r.token != "" || r.err != context.DeadlineExceeded {
 		t.Fatalf("expired waiter = %+v", r)
+	}
+	if got := ts.calls.Load(); got != 1 {
+		t.Fatalf("token requests while the refresh is held = %d, want 1", got)
 	}
 
 	ts.release()
 	if r := receive(t, active, "the active caller"); r.err != nil || r.token != "token-1" {
 		t.Fatalf("active caller = %+v", r)
+	}
+	if got := ts.calls.Load(); got != 1 {
+		t.Fatalf("token requests = %d, want 1", got)
+	}
+}
+
+// manualDeadlineContext reports context.DeadlineExceeded only after expire is
+// called, so a test decides when a deadline ends without a wall-clock timer.
+type manualDeadlineContext struct {
+	context.Context
+	done chan struct{}
+	once sync.Once
+}
+
+func newManualDeadlineContext(parent context.Context) *manualDeadlineContext {
+	return &manualDeadlineContext{Context: parent, done: make(chan struct{})}
+}
+
+func (c *manualDeadlineContext) expire() { c.once.Do(func() { close(c.done) }) }
+
+func (c *manualDeadlineContext) Done() <-chan struct{} { return c.done }
+
+func (c *manualDeadlineContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
 	}
 }
 
@@ -487,7 +573,7 @@ func TestTokenSourceError(t *testing.T) {
 	if strings.Contains(err.Error(), "s&cret") || strings.Contains(err.Error(), "secret-description") {
 		t.Fatalf("the error leaks the response or the secret: %v", err)
 	}
-	ts.errorStr = "<script>"
+	ts.setErrorStr("<script>")
 	if _, err := src.Token(context.Background()); !errors.As(err, &te) || te.Code != "" {
 		t.Fatalf("unexpected error code kept: %v", err)
 	}
@@ -511,6 +597,13 @@ func (h *usageHandler) ReportUsage(_ context.Context, req *connect.Request[accou
 	return connect.NewResponse(&accountsv1.ReportUsageResponse{}), nil
 }
 
+// headerSnapshot returns a copy of the recorded headers.
+func (h *usageHandler) headerSnapshot() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.headers...)
+}
+
 func TestUsageClientSendsTokenAndDropsRejectedToken(t *testing.T) {
 	c := &clock{now: time.Now()}
 	ts := &tokenServer{t: t, expires: 3600}
@@ -528,12 +621,12 @@ func TestUsageClientSendsTokenAndDropsRejectedToken(t *testing.T) {
 	if _, err := client.ReportUsage(ctx, connect.NewRequest(&accountsv1.ReportUsageRequest{})); err != nil {
 		t.Fatalf("second call: %v", err)
 	}
-	if len(h.headers) != 2 || h.headers[0] != "Bearer token-1" || h.headers[1] != "Bearer token-2" {
-		t.Fatalf("headers = %v", h.headers)
+	if headers := h.headerSnapshot(); len(headers) != 2 || headers[0] != "Bearer token-1" || headers[1] != "Bearer token-2" {
+		t.Fatalf("headers = %v", headers)
 	}
 	// A failing token endpoint fails the call with unavailable.
 	src.Invalidate()
-	ts.status = http.StatusServiceUnavailable
+	ts.setStatus(http.StatusServiceUnavailable, "")
 	if _, err := client.ReportUsage(ctx, connect.NewRequest(&accountsv1.ReportUsageRequest{})); connect.CodeOf(err) != connect.CodeUnavailable {
 		t.Fatalf("token failure: %v", err)
 	}
@@ -595,10 +688,16 @@ func (h *gatedUsageHandler) ReportUsage(ctx context.Context, req *connect.Reques
 	}
 }
 
-func (h *gatedUsageHandler) lastHeader() string {
+// headerSnapshot returns a copy of the recorded headers.
+func (h *gatedUsageHandler) headerSnapshot() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.headers[len(h.headers)-1]
+	return append([]string(nil), h.headers...)
+}
+
+func (h *gatedUsageHandler) lastHeader() string {
+	headers := h.headerSnapshot()
+	return headers[len(headers)-1]
 }
 
 // lateRejectionFixture runs two usage calls that both carry token-1, held by
@@ -722,14 +821,43 @@ func TestLateRejectionFixtureDeadline(t *testing.T) {
 	})
 }
 
+// followUpTimeout bounds each synchronous follow-up call. A follow-up that
+// wrongly carries the gated token is held by the fake API; the bound turns that
+// hang into a local error before the fixture cleanup releases the gate.
+const followUpTimeout = 5 * time.Second
+
+// reportUsageWithin makes one usage call under its own timeout that is
+// cancelled after the call.
+func reportUsageWithin(t *testing.T, client accountsv1connect.UsageServiceClient, timeout time.Duration) error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
+	defer cancel()
+	_, err := client.ReportUsage(ctx, connect.NewRequest(&accountsv1.ReportUsageRequest{}))
+	return err
+}
+
+func TestUsageClientFollowUpOnTheGatedTokenFailsWithinTheBound(t *testing.T) {
+	f := newLateRejectionFixture(t)
+	// The cache still holds token-1, so this follow-up reaches the gate and is
+	// held until its own timeout ends it.
+	start := time.Now()
+	err := reportUsageWithin(t, f.client, 50*time.Millisecond)
+	if err == nil || connect.CodeOf(err) != connect.CodeDeadlineExceeded {
+		t.Fatalf("follow-up on the gated token: %v, want a deadline error", err)
+	}
+	if elapsed := time.Since(start); elapsed > followUpTimeout {
+		t.Fatalf("follow-up on the gated token took %v, want less than %v", elapsed, followUpTimeout)
+	}
+	// Cleanup closes the gate; the held calls must not block fixture shutdown.
+}
+
 func TestUsageClientLateRejectionKeepsTheReplacementToken(t *testing.T) {
 	f := newLateRejectionFixture(t)
-	ctx := context.Background()
 	if err := f.rejectOne(t); connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Fatalf("first rejection: %v", err)
 	}
 	// A later call gets and caches the replacement token.
-	if _, err := f.client.ReportUsage(ctx, connect.NewRequest(&accountsv1.ReportUsageRequest{})); err != nil {
+	if err := reportUsageWithin(t, f.client, followUpTimeout); err != nil {
 		t.Fatalf("call with the replacement: %v", err)
 	}
 	if got := f.h.lastHeader(); got != "Bearer token-2" || f.ts.calls.Load() != 2 {
@@ -737,11 +865,11 @@ func TestUsageClientLateRejectionKeepsTheReplacementToken(t *testing.T) {
 	}
 	// The token endpoint is down from now on, and the late rejection of the
 	// first token arrives.
-	f.ts.status, f.ts.errorStr = http.StatusServiceUnavailable, "temporarily_unavailable"
+	f.ts.setStatus(http.StatusServiceUnavailable, "temporarily_unavailable")
 	if err := f.rejectOne(t); connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Fatalf("late rejection: %v", err)
 	}
-	if _, err := f.client.ReportUsage(ctx, connect.NewRequest(&accountsv1.ReportUsageRequest{})); err != nil {
+	if err := reportUsageWithin(t, f.client, followUpTimeout); err != nil {
 		t.Fatalf("call after the late rejection: %v", err)
 	}
 	if got := f.h.lastHeader(); got != "Bearer token-2" || f.ts.calls.Load() != 2 {
@@ -756,7 +884,7 @@ func TestUsageClientLateRejectionKeepsTheReplacementRefreshInProgress(t *testing
 	}
 	// Hold the replacement token request. No token request is in progress
 	// here, so setting the gate cannot race with the endpoint.
-	f.ts.block, f.ts.entered = make(chan struct{}), make(chan struct{}, 4)
+	f.ts.setGate(make(chan struct{}), make(chan struct{}, 4))
 	replacement := tokenAsync(f.src, context.Background())
 	awaitEntry(t, f.ts.entered, replacement, "the replacement request")
 	if err := f.rejectOne(t); connect.CodeOf(err) != connect.CodeUnauthenticated {
@@ -792,7 +920,7 @@ func TestUsageClientRejectionKeepsTheTimeBasedRefreshInProgress(t *testing.T) {
 		t.Fatal("ReportUsage with token-1 did not reach Accounts")
 	}
 
-	ts.block, ts.entered = make(chan struct{}), make(chan struct{}, 4)
+	ts.setGate(make(chan struct{}), make(chan struct{}, 4))
 	c.Advance(59 * time.Minute)
 	refresh := tokenAsync(src, ctx)
 	awaitEntry(t, ts.entered, refresh, "the time-based refresh")
@@ -852,7 +980,7 @@ func TestTokenSourceRejectsMalformedSuccessfulResponse(t *testing.T) {
 			if _, err := src.Token(ctx); err == nil || ts.calls.Load() != 2 {
 				t.Fatalf("second call: %v (calls %d)", err, ts.calls.Load())
 			}
-			ts.body = ""
+			ts.setBody("")
 			if tok, err := src.Token(ctx); err != nil || tok != "token-3" {
 				t.Fatalf("token after a valid response = %q, %v", tok, err)
 			}
@@ -963,11 +1091,11 @@ func TestTokenSourceIgnoresDecodeErrorOfAnErrorResponse(t *testing.T) {
 	}
 	// A type mismatch next to a valid code still yields the code, and an
 	// undecodable body yields none, without a decode diagnostic.
-	ts.body = `{"error":"invalid_client","expires_in":"x"}`
+	ts.setBody(`{"error":"invalid_client","expires_in":"x"}`)
 	if _, err := src.Token(context.Background()); !errors.As(err, &te) || te.Code != "invalid_client" {
 		t.Fatalf("error with a type mismatch = %v", err)
 	}
-	ts.body = `not json`
+	ts.setBody(`not json`)
 	if _, err := src.Token(context.Background()); !errors.As(err, &te) || te.Status != http.StatusBadRequest || te.Code != "" {
 		t.Fatalf("error with an undecodable body = %v", err)
 	}

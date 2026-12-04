@@ -18,7 +18,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -111,6 +110,34 @@ func newTestListener(t *testing.T) net.Listener {
 	}
 	t.Cleanup(func() { _ = listener.Close() })
 	return listener
+}
+
+// serveStopTimeout bounds how long a fixture cleanup waits for serve to return
+// after its context is cancelled.
+const serveStopTimeout = 5 * time.Second
+
+// stopServe cancels the serve context and waits at most serveStopTimeout for
+// serve to return. When serve stalls, it reports a test error and closes the
+// listener, so that the cleanup chain (including the listener cleanup that was
+// registered earlier) can proceed instead of hanging until the test binary
+// times out.
+func stopServe(t *testing.T, cancel context.CancelFunc, done <-chan error, listener net.Listener) {
+	t.Helper()
+	stopServeWithin(t.Error, cancel, done, serveStopTimeout, listener)
+}
+
+// stopServeWithin is stopServe with an injectable failure reporter and
+// deadline, so that tests can exercise the stalled path.
+func stopServeWithin(report func(args ...any), cancel context.CancelFunc, done <-chan error, timeout time.Duration, listener net.Listener) {
+	cancel()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		report("serve did not return during cleanup")
+		_ = listener.Close()
+	}
 }
 
 func newTestLogger() *slog.Logger {
@@ -582,23 +609,21 @@ func TestNewServerSetsBoundedTimeouts(t *testing.T) {
 // loopback listener, with ReadTimeout and IdleTimeout shrunk so the tests can
 // observe the connection being closed. It returns the listen address and the
 // captured logs.
-func startShortTimeoutServer(t *testing.T, timeout time.Duration) (string, *syncBuffer) {
+func startShortTimeoutServer(t *testing.T, timeout time.Duration) (string, *syncBuffer, <-chan struct{}) {
 	t.Helper()
 	logs := &syncBuffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, nil))
 	srv := newServer(server.NewHandler(logger), logger)
 	srv.ReadTimeout = timeout
 	srv.IdleTimeout = timeout
+	terminal := watchConnTerminal(srv)
 
 	listener := newTestListener(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- serve(ctx, noStop, srv, listener, logger, time.Second) }()
-	t.Cleanup(func() {
-		cancel()
-		<-done
-	})
-	return listener.Addr().String(), logs
+	t.Cleanup(func() { stopServe(t, cancel, done, listener) })
+	return listener.Addr().String(), logs, terminal
 }
 
 // syncBuffer is a bytes.Buffer that is safe for the concurrent writes of the
@@ -645,6 +670,8 @@ type readDeadlineListener struct {
 	deadlines chan readDeadlineEvent
 	timedOut  chan time.Time
 	closed    chan struct{}
+	// terminal is the watchConnTerminal channel of the server.
+	terminal <-chan struct{}
 }
 
 type readDeadlineEvent struct {
@@ -659,11 +686,12 @@ func startReadDeadlineServer(t *testing.T, headerTimeout, requestTimeout time.Du
 		timedOut:  make(chan time.Time, 1),
 		closed:    make(chan struct{}, 1),
 	}
-	addr, logs, _, _ := startRejectLogServerWithShutdown(t, headerTimeout, time.Minute, func(srv *http.Server, listener net.Listener) net.Listener {
+	addr, logs, _, _, terminal := startRejectLogServerTerminal(t, headerTimeout, time.Minute, func(srv *http.Server, listener net.Listener) net.Listener {
 		srv.ReadTimeout = requestTimeout
 		observed.Listener = listener
 		return observed
 	})
+	observed.terminal = terminal
 	return addr, logs, observed
 }
 
@@ -858,7 +886,7 @@ func TestNewServerClosesIdleKeepAliveConnection(t *testing.T) {
 			if tc.waitForCloseBeforeRead {
 				awaitServerClose()
 			}
-			if _, err := reader.ReadByte(); !errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET) {
+			if _, err := reader.ReadByte(); !errors.Is(err, io.EOF) && !isConnReset(err) {
 				t.Fatalf("read after health response: %v, want EOF or connection reset", err)
 			}
 			if !tc.waitForCloseBeforeRead {
@@ -981,10 +1009,7 @@ func startRequestLogServerOnListener(t *testing.T, listener net.Listener) (strin
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- serve(ctx, noStop, srv, listener, logger, time.Second) }()
-	t.Cleanup(func() {
-		cancel()
-		<-done
-	})
+	t.Cleanup(func() { stopServe(t, cancel, done, listener) })
 	return listener.Addr().String(), logs, closed
 }
 
@@ -1145,4 +1170,42 @@ func TestNewServerGeneralOptionsBodyIsBounded(t *testing.T) {
 			t.Errorf("unexpected request logs: %v", records)
 		}
 	})
+}
+
+func TestStopServeReturnsPromptlyOnNormalTeardown(t *testing.T) {
+	t.Parallel()
+	listener := newTestListener(t)
+	done := make(chan error, 1)
+	done <- nil
+	var reported bool
+	start := time.Now()
+	stopServeWithin(func(...any) { reported = true }, func() {}, done, time.Minute, listener)
+	if reported {
+		t.Fatal("stopServe reported a failure for a serve that had returned")
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("stopServe took %v for a returned serve", elapsed)
+	}
+}
+
+func TestStopServeFailsAndClosesListenerWhenServeStalls(t *testing.T) {
+	t.Parallel()
+	listener := newTestListener(t)
+	done := make(chan error) // never receives: serve is stalled
+	var messages []string
+	cancelled := false
+	start := time.Now()
+	stopServeWithin(func(args ...any) { messages = append(messages, fmt.Sprint(args...)) }, func() { cancelled = true }, done, 50*time.Millisecond, listener)
+	if !cancelled {
+		t.Error("stopServe did not cancel the serve context")
+	}
+	if len(messages) != 1 {
+		t.Fatalf("reported %d failures, want 1: %v", len(messages), messages)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("stopServe took %v, want it bounded by the deadline", elapsed)
+	}
+	if _, err := listener.Accept(); err == nil {
+		t.Fatal("listener still accepts after a stalled serve; want it closed")
+	}
 }

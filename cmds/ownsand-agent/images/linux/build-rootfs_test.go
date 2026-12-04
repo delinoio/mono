@@ -301,6 +301,7 @@ func TestRootfsRejectsIncompatibleExecutablesBeforeFormatting(t *testing.T) {
 		{"non-ELF guest", "STUB_GUEST_FILE_DESCRIPTION=Mach-O 64-bit x86-64 executable", "guest helper must be a Linux ELF executable for amd64"},
 		{"wrong guest ELF ABI", "STUB_GUEST_FILE_DESCRIPTION=ELF 64-bit LSB executable, x86-64, version 1 (FreeBSD), statically linked", "guest helper must be a Linux ELF executable for amd64"},
 		{"wrong ELF type", "STUB_GUEST_FILE_DESCRIPTION=ELF 64-bit LSB relocatable, x86-64, version 1 (SYSV)", "guest helper must be a Linux ELF executable for amd64"},
+		{"dynamically linked guest", "STUB_GUEST_FILE_DESCRIPTION=ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2", "guest helper must be statically linked"},
 		{"unsupported guest architecture", "GOARCH=386", "unsupported Linux guest architecture: 386"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -344,4 +345,88 @@ printf 'arm64\n'
 		t.Fatalf("the arm64 build failed: %v\n%s", err, out)
 	}
 	b.requireOutputDirEntries("rootfs.ext4")
+}
+
+// fakeGoBuild stands in for go build. It records its -o argument in
+// $FAKE_GO_LOG and, unless $FAKE_GO_FAIL is set, writes a guest helper there.
+const fakeGoBuild = `#!/usr/bin/env bash
+set -eu
+[ "$1" = build ]
+case "${TMPDIR:-}" in /*) ;; *) echo "go build saw a relative TMPDIR: ${TMPDIR:-}" >&2; exit 1 ;; esac
+out=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = -o ]; then out="$2"; fi
+  shift
+done
+printf '%s\n' "$out" > "$FAKE_GO_LOG"
+if [ -n "${FAKE_GO_FAIL:-}" ]; then
+  echo "compile failed" >&2
+  exit 1
+fi
+printf 'guest' > "$out"
+`
+
+// runRelative runs the build from an external directory with a TMPDIR that
+// is relative to that directory and without a prebuilt guest helper, so the
+// script compiles the helper from inside the checkout with the fake go.
+func (b *rootfsBuild) runRelative(extra ...string) (string, string, error) {
+	b.t.Helper()
+	if err := os.WriteFile(filepath.Join(b.dir, "bin", "go"), []byte(fakeGoBuild), 0o755); err != nil {
+		b.t.Fatal(err)
+	}
+	log := filepath.Join(b.dir, "bin", "go.log")
+	cmd := exec.Command("bash", b.script, b.out, "8")
+	cmd.Dir = b.dir
+	cmd.Env = append(append(os.Environ(), b.env...), "TMPDIR=tmp", "GUEST_BINARY=", "FAKE_GO_LOG="+log, stubApplets)
+	cmd.Env = append(cmd.Env, extra...)
+	out, err := cmd.CombinedOutput()
+	recorded, _ := os.ReadFile(log)
+	return string(out), strings.TrimSpace(string(recorded)), err
+}
+
+func TestRelativeTmpdirCompilesTheHelperIntoTheScratchRootfs(t *testing.T) {
+	t.Parallel()
+	requireMkfs(t)
+	b := newRootfsBuild(t)
+	out, target, err := b.runRelative()
+	if err != nil {
+		t.Fatalf("the build failed: %v\n%s", err, out)
+	}
+	if !filepath.IsAbs(target) || filepath.Base(target) != "ownsand-guest" || filepath.Base(filepath.Dir(target)) != "sbin" {
+		t.Fatalf("go build -o = %q, want an absolute .../rootfs/sbin/ownsand-guest path", target)
+	}
+	if strings.HasPrefix(target, filepath.Dir(b.script)) {
+		t.Fatalf("go build -o = %q points into the checkout", target)
+	}
+	b.requireNoScratch()
+	b.requireOutputDirEntries("rootfs.ext4")
+}
+
+func TestRelativeTmpdirCompileFailureKeepsThePreviousOutput(t *testing.T) {
+	t.Parallel()
+	requireMkfs(t)
+	b := newRootfsBuild(t)
+	if err := os.WriteFile(b.out, []byte("previous image"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := b.runRelative("FAKE_GO_FAIL=1")
+	requireFailure(t, out, err)
+	got, readErr := os.ReadFile(b.out)
+	if readErr != nil || string(got) != "previous image" {
+		t.Fatalf("output after a failed compile = %q, %v; want the previous image", got, readErr)
+	}
+	b.requireNoScratch()
+}
+
+func TestAbsoluteTmpdirStillCompilesTheHelper(t *testing.T) {
+	t.Parallel()
+	requireMkfs(t)
+	b := newRootfsBuild(t)
+	out, target, err := b.runRelative("TMPDIR=" + filepath.Join(b.dir, "tmp"))
+	if err != nil {
+		t.Fatalf("the build failed: %v\n%s", err, out)
+	}
+	if !strings.HasPrefix(target, filepath.Join(b.dir, "tmp")+string(os.PathSeparator)) {
+		t.Fatalf("go build -o = %q, want a path below the absolute TMPDIR", target)
+	}
 }

@@ -30,6 +30,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 )
@@ -329,6 +330,63 @@ func (c *Client) Stream(ctx context.Context, op, path string, query url.Values, 
 	return nil
 }
 
+// decodeUTF8 decodes b as the WHATWG UTF-8 decoder does: each maximal
+// ill-formed subsequence becomes one U+FFFD. Valid input is returned as is.
+func decodeUTF8(b []byte) []byte {
+	if utf8.Valid(b) {
+		return b
+	}
+	out := make([]byte, 0, len(b)+8)
+	for i := 0; i < len(b); {
+		c := b[i]
+		if c < utf8.RuneSelf {
+			out = append(out, c)
+			i++
+			continue
+		}
+		// Valid range of the second byte and the total sequence length.
+		lo, hi, need := byte(0x80), byte(0xBF), 0
+		switch {
+		case c >= 0xC2 && c <= 0xDF:
+			need = 1
+		case c >= 0xE0 && c <= 0xEF:
+			need = 2
+			if c == 0xE0 {
+				lo = 0xA0
+			} else if c == 0xED {
+				hi = 0x9F
+			}
+		case c >= 0xF0 && c <= 0xF4:
+			need = 3
+			if c == 0xF0 {
+				lo = 0x90
+			} else if c == 0xF4 {
+				hi = 0x8F
+			}
+		}
+		if need == 0 {
+			out = append(out, "\uFFFD"...)
+			i++
+			continue
+		}
+		j := i + 1
+		for k := 0; k < need && j < len(b); k++ {
+			if b[j] < lo || b[j] > hi {
+				break
+			}
+			lo, hi = 0x80, 0xBF
+			j++
+		}
+		if j-i == need+1 {
+			out = append(out, b[i:j]...)
+		} else {
+			out = append(out, "\uFFFD"...)
+		}
+		i = j
+	}
+	return out
+}
+
 // ReadEvents parses a text/event-stream body and calls fn for each event,
 // following the WHATWG event stream rules. It skips one leading UTF-8 BOM
 // and accepts LF, CRLF, and CR line endings. Comment lines start with `:`.
@@ -348,6 +406,10 @@ func ReadEvents(r io.Reader, fn func(Event) error) error {
 			line = bytes.TrimPrefix(line, []byte("\uFEFF"))
 			firstLine = false
 		}
+		// Decode before field parsing so every field is valid UTF-8. CR, LF
+		// and ':' are ASCII and never part of a multibyte sequence, so the
+		// framing is unaffected.
+		line = decodeUTF8(line)
 		if len(line) == 0 {
 			if hasData {
 				ev.Data = data

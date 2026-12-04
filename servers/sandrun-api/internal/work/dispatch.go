@@ -296,7 +296,7 @@ func (e *Engine) fillPoolWarm(ctx context.Context, client ownsandclient.Client, 
 	for _, pool := range pools {
 		idle := 0
 		for _, r := range runners {
-			if r.ProfileID == p.ID && r.PoolKey == pool && r.RequestID == "" && !r.surplusRemovalPending && (r.State == runCreating || r.State == runPrep || r.State == runWaiting) {
+			if r.ProfileID == p.ID && r.PoolKey == pool && r.RequestID == "" && !r.removalPending && (r.State == runCreating || r.State == runPrep || r.State == runWaiting) {
 				idle++
 			}
 		}
@@ -408,7 +408,7 @@ func (e *Engine) uncovered(queued []*Request, runners []*Runner) []*Request {
 	pools := map[string]int{}
 	for _, r := range runners {
 		a := e.adapters[r.Kind]
-		if a == nil || a.BindsAtDispatch() || r.RequestID != "" || r.surplusRemovalPending {
+		if a == nil || a.BindsAtDispatch() || r.RequestID != "" || r.removalPending {
 			continue
 		}
 		if r.State == runCreating || r.State == runPrep || r.State == runWaiting {
@@ -434,6 +434,11 @@ func (e *Engine) uncovered(queued []*Request, runners []*Runner) []*Request {
 	for _, req := range byAge {
 		a := e.adapters[req.Kind]
 		if a == nil || a.BindsAtDispatch() {
+			continue
+		}
+		// A request that a bound runner already covers must not also
+		// spend a waiting runner of the pool.
+		if covered[req.ID] {
 			continue
 		}
 		key := req.ProfileID + "\x00" + req.PoolKey
@@ -889,10 +894,11 @@ func rejected(err error, code connect.Code) bool {
 func (e *Engine) dropRunner(ctx context.Context, r *Runner, noDevice bool) {
 	var ended *Request
 	err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
-		if noDevice {
-			if err := lockWarmOutcomeProfile(ctx, tx, r); err != nil {
-				return err
-			}
+		// Take the profile lock before the runner lock, as profile deletion
+		// does, for both outcomes: a no-capacity reply also updates the
+		// profile's warm retry state.
+		if err := lockWarmOutcomeProfile(ctx, tx, r); err != nil {
+			return err
 		}
 		if noDevice && r.RequestID == "" && r.sponsorRequestID != "" {
 			// Profile deletion locks queued requests before runners. Hold the
@@ -908,13 +914,39 @@ func (e *Engine) dropRunner(ctx context.Context, r *Runner, noDevice bool) {
 				return err
 			}
 		}
+		// Lock the sponsor request before the runner, in the order that GitHub
+		// deactivation uses: it locks open requests and then idle runners.
+		// Locking the runner first would invert that order and deadlock.
+		var sponsor *Request
+		sponsored := noDevice && r.RequestID == "" && r.sponsorRequestID != ""
+		if sponsored {
+			var err error
+			sponsor, err = e.LockRequest(ctx, tx, r.sponsorRequestID)
+			if isCode(err, connect.CodeNotFound) {
+				// Request retention can remove the sponsor while a runner is
+				// still retrying creation.
+				sponsor = nil
+			} else if err != nil {
+				return err
+			}
+		}
 		cur, err := e.lockRunner(ctx, tx, r.ID)
 		if err != nil || cur.State != runCreating {
 			return err
 		}
+		if sponsored && (cur.RequestID != "" || cur.sponsorRequestID != r.sponsorRequestID) {
+			// The runner changed its binding while this transaction waited for
+			// the sponsor lock, so the sponsor locked above is no longer the
+			// request that this result concerns.
+			return nil
+		}
 		if !noDevice {
-			_, err := tx.Exec(ctx, "DELETE FROM runners WHERE runner_id = $1", r.ID)
-			return err
+			if _, err := tx.Exec(ctx, "DELETE FROM runners WHERE runner_id = $1", r.ID); err != nil {
+				return err
+			}
+			// A definitive no-capacity reply breaks a streak of qualifying
+			// rejections; the cooldown schedule is unchanged.
+			return clearWarmRejections(ctx, tx, cur)
 		}
 		if _, err := e.setRunnerTx(ctx, tx, r.ID, []sandrunv1.RunnerState{runCreating}, runFailed, "end_reason = $4",
 			int16(sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED)); err != nil {
@@ -924,6 +956,13 @@ func (e *Engine) dropRunner(ctx context.Context, r *Runner, noDevice bool) {
 		if requestID == "" {
 			requestID = cur.sponsorRequestID
 		}
+		if sponsored {
+			// The sponsor was locked before the runner; a missing sponsor
+			// lets the runner failure commit alone.
+			if sponsor == nil {
+				return nil
+			}
+		}
 		if requestID == "" {
 			if cur.warmProfileRevision != "" {
 				// Device eligibility can change without a profile or link edit.
@@ -932,14 +971,21 @@ func (e *Engine) dropRunner(ctx context.Context, r *Runner, noDevice bool) {
 			}
 			return nil
 		}
-		req, err := e.LockRequest(ctx, tx, requestID)
-		if isCode(err, connect.CodeNotFound) {
-			// Request retention can remove the sponsor while a runner is
-			// still retrying creation.
-			return nil
+		req := sponsor
+		if !sponsored {
+			var err error
+			req, err = e.LockRequest(ctx, tx, requestID)
+			if isCode(err, connect.CodeNotFound) {
+				// Request retention can remove the request while a runner is
+				// still retrying creation.
+				return nil
+			}
+			if err != nil {
+				return err
+			}
 		}
-		if err != nil || req.State != reqQueued {
-			return err
+		if req.State != reqQueued {
+			return nil
 		}
 		expired, err := e.expireQueuedTx(ctx, tx, req)
 		if err != nil || expired {
@@ -1086,7 +1132,7 @@ func (e *Engine) warmPoolRunners(queued []*Request, runners []*Runner) []*Runner
 	var keys []string
 	for _, r := range runners {
 		a := e.adapters[r.Kind]
-		if _, ok := a.(WarmReclaimer); !ok || a.BindsAtDispatch() || r.RequestID != "" || r.surplusRemovalPending {
+		if _, ok := a.(WarmReclaimer); !ok || a.BindsAtDispatch() || r.RequestID != "" || r.removalPending {
 			continue
 		}
 		if r.State != runCreating && r.State != runPrep && r.State != runWaiting {

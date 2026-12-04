@@ -40,6 +40,9 @@ fn log_filter(value: Option<&str>) -> EnvFilter {
 const APP_IDENTIFIER: &str = "io.delino.delidev";
 /// Name of the active log file.
 const LOG_FILE_NAME: &str = "delidev.log";
+/// Name of the lock file that serializes rotation between processes. It is
+/// not a rotation generation, and rotation never moves or deletes it.
+const LOCK_FILE_NAME: &str = "delidev.log.lock";
 /// Size at which the active log file rotates at the next start.
 const MAX_LOG_FILE_BYTES: u64 = 1024 * 1024;
 /// Number of rotated files kept next to the active file
@@ -67,9 +70,45 @@ fn log_file_path(dir: &Path, index: u32) -> PathBuf {
     }
 }
 
+/// Takes the exclusive cross-process lock that guards the size check, the
+/// rotation and the opening of the active file, and blocks while another
+/// process holds it.
+///
+/// The lock uses `File::lock` (`LockFileEx` on Windows, `flock` on Unix). The
+/// operating system releases it when the returned handle is dropped or the
+/// owning process exits, so a crashed starter never blocks later starts.
+fn lock_rotation(dir: &Path) -> io::Result<File> {
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(LOCK_FILE_NAME))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
 /// Shifts `delidev.log` to `delidev.log.1` (and so on) when it reached
 /// `max_bytes`. The oldest rotated file is dropped.
+///
+/// Callers that can run concurrently with another process must hold the
+/// rotation lock (see [`lock_rotation`]); without it, two starts that both
+/// saw an oversized file shift the generations twice and lose one.
+// The production path calls `rotate_logs_with` through `open_log_file_with`;
+// this wrapper serves the sequential rotation tests.
+#[cfg(test)]
 fn rotate_logs(dir: &Path, max_bytes: u64, keep: u32) -> io::Result<()> {
+    rotate_logs_with(dir, max_bytes, keep, || {})
+}
+
+/// [`rotate_logs`] with a callback that runs right after the size check
+/// decided to rotate and before the first rename. Tests use it to hold a
+/// process at that exact point.
+fn rotate_logs_with(
+    dir: &Path,
+    max_bytes: u64,
+    keep: u32,
+    after_size_check: impl FnOnce(),
+) -> io::Result<()> {
     let active = log_file_path(dir, 0);
     match fs::metadata(&active) {
         Ok(meta) if meta.len() >= max_bytes => {}
@@ -77,6 +116,7 @@ fn rotate_logs(dir: &Path, max_bytes: u64, keep: u32) -> io::Result<()> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(err) => return Err(err),
     }
+    after_size_check();
     // `rename` replaces an existing destination on every platform Rust
     // supports (Windows uses `MOVEFILE_REPLACE_EXISTING`), so the oldest file
     // is overwritten by the shift below.
@@ -93,9 +133,27 @@ fn rotate_logs(dir: &Path, max_bytes: u64, keep: u32) -> io::Result<()> {
 
 /// Creates the log directory, rotates old files and opens the active file for
 /// appending.
+///
+/// Concurrent starts coordinate through an exclusive lock on
+/// `delidev.log.lock` in the log directory. The size check, the rotation and
+/// the creation of the active file run under that lock, so a second start
+/// sees the fresh active file of the first one and does not rotate again.
 fn open_log_file(dir: &Path, max_bytes: u64, keep: u32) -> io::Result<File> {
+    open_log_file_with(dir, max_bytes, keep, || {})
+}
+
+/// [`open_log_file`] with the callback of [`rotate_logs_with`].
+fn open_log_file_with(
+    dir: &Path,
+    max_bytes: u64,
+    keep: u32,
+    after_size_check: impl FnOnce(),
+) -> io::Result<File> {
     fs::create_dir_all(dir)?;
-    rotate_logs(dir, max_bytes, keep)?;
+    // The lock is released when `_lock` is dropped after the active file is
+    // open, including on the error paths.
+    let _lock = lock_rotation(dir)?;
+    rotate_logs_with(dir, max_bytes, keep, after_size_check)?;
     OpenOptions::new()
         .create(true)
         .append(true)
@@ -302,6 +360,107 @@ mod tests {
             "first\nsecond\n"
         );
         fs::remove_dir_all(dir.parent().unwrap().parent().unwrap()).unwrap();
+    }
+
+    /// How long a test waits to prove that an opener is blocked, and the
+    /// longest a test waits for an event that must happen.
+    const BLOCKED_PROBE: std::time::Duration = std::time::Duration::from_millis(300);
+    const EVENT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+    #[test]
+    fn open_log_file_waits_for_the_rotation_lock() {
+        let dir = temp_dir("lock-blocks");
+        let lock = lock_rotation(&dir).unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let opener = {
+            let dir = dir.clone();
+            std::thread::spawn(move || {
+                let result = open_log_file(&dir, MAX_LOG_FILE_BYTES, 2).map(|_| ());
+                sender.send(result).unwrap();
+            })
+        };
+        assert!(
+            receiver.recv_timeout(BLOCKED_PROBE).is_err(),
+            "open_log_file finished while another holder had the rotation lock"
+        );
+        assert!(
+            !log_file_path(&dir, 0).exists(),
+            "the active file was created without the rotation lock"
+        );
+        drop(lock);
+        receiver
+            .recv_timeout(EVENT_TIMEOUT)
+            .expect("open_log_file finishes after the lock is released")
+            .unwrap();
+        opener.join().unwrap();
+        assert!(log_file_path(&dir, 0).exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn rotation_lock_file_is_not_a_generation() {
+        let dir = temp_dir("lock-file");
+        fs::write(log_file_path(&dir, 0), "0123456789").unwrap();
+        drop(open_log_file(&dir, 10, 2).unwrap());
+        assert!(dir.join(LOCK_FILE_NAME).exists());
+        assert_eq!(
+            fs::read_to_string(log_file_path(&dir, 1)).unwrap(),
+            "0123456789"
+        );
+        assert!(!log_file_path(&dir, 2).exists());
+        // A second start finds the small fresh file and keeps every file.
+        drop(open_log_file(&dir, 10, 2).unwrap());
+        assert_eq!(
+            fs::read_to_string(log_file_path(&dir, 1)).unwrap(),
+            "0123456789"
+        );
+        assert!(dir.join(LOCK_FILE_NAME).exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Two starts see the same oversized active file. Each one waits, right
+    /// after its size check, until the other one passed its own size check
+    /// (or the rendezvous times out). Without the rotation lock both arrive
+    /// and shift the generations twice, which drops the previous `.1`. With
+    /// the lock the second start cannot arrive before the first one finished,
+    /// the wait times out, and the second start rechecks the size under the
+    /// lock and finds the fresh active file.
+    #[test]
+    fn concurrent_starts_keep_every_generation() {
+        let dir = temp_dir("interleave");
+        fs::write(log_file_path(&dir, 0), "OLD-ACTIVE-0123456789").unwrap();
+        fs::write(log_file_path(&dir, 1), "OLD-1").unwrap();
+        let arrived = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let openers: Vec<_> = (0..2)
+            .map(|_| {
+                let dir = dir.clone();
+                let arrived = Arc::clone(&arrived);
+                std::thread::spawn(move || {
+                    open_log_file_with(&dir, 16, 2, || {
+                        use std::sync::atomic::Ordering;
+                        arrived.fetch_add(1, Ordering::SeqCst);
+                        let deadline = std::time::Instant::now() + BLOCKED_PROBE;
+                        while arrived.load(Ordering::SeqCst) < 2
+                            && std::time::Instant::now() < deadline
+                        {
+                            std::thread::sleep(std::time::Duration::from_millis(5));
+                        }
+                    })
+                    .unwrap()
+                })
+            })
+            .collect();
+        for opener in openers {
+            drop(opener.join().unwrap());
+        }
+        assert_eq!(
+            fs::read_to_string(log_file_path(&dir, 1)).unwrap(),
+            "OLD-ACTIVE-0123456789"
+        );
+        assert_eq!(fs::read_to_string(log_file_path(&dir, 2)).unwrap(), "OLD-1");
+        assert_eq!(fs::read_to_string(log_file_path(&dir, 0)).unwrap(), "");
+        assert!(!log_file_path(&dir, 3).exists());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

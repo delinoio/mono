@@ -60,7 +60,7 @@ func TestParseProcessList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []process{{1, 0, 1}, {4242, 4000, 4242}}
+	want := []process{{pid: 1, ppid: 0, pgid: 1}, {pid: 4242, ppid: 4000, pgid: 4242}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("parseProcessList = %v; want %v", got, want)
 	}
@@ -751,6 +751,34 @@ func TestPSStoppedDeadlineRetainsCompletedFailure(t *testing.T) {
 	var exitErr *exec.ExitError
 	if stopped || !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
 		t.Fatalf("probe result = %v, %v; want false and ps exit 2", stopped, err)
+	}
+}
+
+// pipeHoldingPSScript prints a plausible result and exits successfully while a
+// background child keeps the inherited stdout pipe open for 4s.
+const pipeHoldingPSScript = "printf '%s\\n' \"$PSFIXTURE_OUTPUT\"; sleep 4 &"
+
+// TestPSStoppedBoundsOutputWait checks that a descendant of ps that holds the
+// output pipe cannot block the probe past psWaitDelay, and that the incomplete
+// probe is an error, never a stopped observation.
+func TestPSStoppedBoundsOutputWait(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv changes PATH.
+	installPSFixture(t, pipeHoldingPSScript)
+	t.Setenv("PSFIXTURE_OUTPUT", "T")
+	start := time.Now()
+	stopped, err := psStopped(context.Background(), os.Getpid())
+	if elapsed := time.Since(start); elapsed >= 3*time.Second {
+		t.Fatalf("psStopped blocked for %v; want about psWaitDelay (%v)", elapsed, psWaitDelay)
+	}
+	if stopped || !errors.Is(err, exec.ErrWaitDelay) {
+		t.Fatalf("psStopped = %v, %v; want false, exec.ErrWaitDelay", stopped, err)
+	}
+}
+
+func TestPSStoppedResultTreatsWaitDelayAsIncomplete(t *testing.T) {
+	t.Parallel()
+	stopped, err := psStoppedResult([]byte("T\n"), exec.ErrWaitDelay, nil)
+	if stopped || !errors.Is(err, exec.ErrWaitDelay) {
+		t.Fatalf("psStoppedResult = %v, %v; want false, exec.ErrWaitDelay", stopped, err)
 	}
 }
 
@@ -2189,5 +2217,48 @@ func TestCloseRemovesSandboxWhoseHelperExited(t *testing.T) {
 	rt.mu.Unlock()
 	if tracked != 0 {
 		t.Fatalf("%d sandboxes tracked after Close; want none", tracked)
+	}
+}
+
+// writeHelper writes a placeholder guest helper named ownsand-guest in dir
+// with the given mode and returns its path.
+func writeHelper(t *testing.T, dir string, mode os.FileMode) string {
+	t.Helper()
+	p := filepath.Join(dir, "ownsand-guest")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0o600); err != nil {
+		t.Fatalf("write helper: %v", err)
+	}
+	if err := os.Chmod(p, mode); err != nil {
+		t.Fatalf("chmod helper: %v", err)
+	}
+	return p
+}
+
+func TestFindGuestBinaryFromSiblingExecutableWins(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv changes PATH.
+	binDir, pathDir := t.TempDir(), t.TempDir()
+	sibling := writeHelper(t, binDir, 0o755)
+	writeHelper(t, pathDir, 0o755)
+	t.Setenv("PATH", pathDir)
+	if got := findGuestBinaryFrom(filepath.Join(binDir, "agent")); got != sibling {
+		t.Fatalf("findGuestBinaryFrom = %q, want sibling %q", got, sibling)
+	}
+}
+
+func TestFindGuestBinaryFromNonExecutableSiblingFallsThroughToPath(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv changes PATH.
+	binDir, pathDir := t.TempDir(), t.TempDir()
+	writeHelper(t, binDir, 0o644)
+	onPath := writeHelper(t, pathDir, 0o755)
+	t.Setenv("PATH", pathDir)
+	if got := findGuestBinaryFrom(filepath.Join(binDir, "agent")); got != onPath {
+		t.Fatalf("findGuestBinaryFrom = %q, want PATH helper %q", got, onPath)
+	}
+}
+
+func TestFindGuestBinaryFromNoExecutableCandidate(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv changes PATH.
+	binDir, pathDir := t.TempDir(), t.TempDir()
+	writeHelper(t, binDir, 0o644)
+	t.Setenv("PATH", pathDir)
+	if got := findGuestBinaryFrom(filepath.Join(binDir, "agent")); got != "" {
+		t.Fatalf("findGuestBinaryFrom = %q, want empty", got)
 	}
 }

@@ -70,8 +70,11 @@ func TestRelayExecQueueLimitEndsLikeRotation(t *testing.T) {
 			srv.EnableHTTP2 = true
 			srv.StartTLS()
 			defer srv.Close()
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-			defer cancel()
+			// Each phase has its own deadline. A slow grant setup or checkpoint
+			// must not spend the budget of the held call, and the healthy call
+			// and the marker get fresh deadlines that do not depend on it.
+			setupCtx, cancelSetup := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancelSetup()
 
 			grant, err := authorizeExec(t, org.OwnerClient, req)
 			if err != nil {
@@ -84,11 +87,14 @@ func TestRelayExecQueueLimitEndsLikeRotation(t *testing.T) {
 			}
 			client := ownsandv1connect.NewRelayServiceClient(srv.Client(), srv.URL)
 			result := make(chan acceptanceResult, 1)
+			// The held call keeps its own deadline until close(resume) below.
+			heldCtx, cancelHeld := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancelHeld()
 			go func() {
 				request := connect.NewRequest(req)
 				request.Header().Set("Authorization", "Bearer "+testenv.UserToken(org.Owner))
 				request.Header().Set(api.RelayGrantHeader, grant.GetGrantId())
-				stream, err := client.Exec(ctx, request)
+				stream, err := client.Exec(heldCtx, request)
 				if err != nil {
 					result <- acceptanceResult{err: err}
 					return
@@ -99,14 +105,14 @@ func TestRelayExecQueueLimitEndsLikeRotation(t *testing.T) {
 			var slow *testenv.RelayStream
 			select {
 			case slow = <-forwarded:
-			case <-ctx.Done():
-				t.Fatalf("waiting for the forwarded Exec: %v", ctx.Err())
+			case <-setupCtx.Done():
+				t.Fatalf("waiting for the forwarded Exec: %v", setupCtx.Err())
 			}
 			select {
 			case <-entered:
 				// The first caller write holds the accepted event or a keepalive.
-			case <-ctx.Done():
-				t.Fatalf("waiting for the caller write: %v", ctx.Err())
+			case <-setupCtx.Done():
+				t.Fatalf("waiting for the caller write: %v", setupCtx.Err())
 			}
 			for i := range limits.MaxQueuedFrames + 1 {
 				slow.Send(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{
@@ -125,7 +131,9 @@ func TestRelayExecQueueLimitEndsLikeRotation(t *testing.T) {
 				t.Fatal(err)
 			}
 			healthyClient := env.ClientsWith(testenv.UserToken(org.Owner), grantHeader(healthyGrant.GetGrantId())).Relay
-			healthyStream, err := healthyClient.Exec(ctx, connect.NewRequest(healthy))
+			healthyCtx, cancelHealthy := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancelHealthy()
+			healthyStream, err := healthyClient.Exec(healthyCtx, connect.NewRequest(healthy))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -160,7 +168,9 @@ func TestRelayExecQueueLimitEndsLikeRotation(t *testing.T) {
 			}
 			// The marker follows every close queued before the Exec calls ended.
 			// A keepalive echo can overtake frames in this FIFO queue.
-			marker, err := conn.Open(ctx, "queue-limit-marker", sandboxID)
+			markerCtx, cancelMarker := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancelMarker()
+			marker, err := conn.Open(markerCtx, "queue-limit-marker", sandboxID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -190,6 +200,24 @@ func TestRelayWriteFileQueueLimitBeforeCredit(t *testing.T) {
 		o.RelayLimits = &limits
 	})
 	defer c.releaseWriteResult()
+	// Close the receive queue only after the writer waits for credit, so the
+	// call cannot take the already-ended path in SendWriteRequest.
+	g := c.env.App.Plane.Grants.Get(c.grant)
+	if g == nil {
+		t.Fatal("the grant of the call is gone")
+	}
+	conn := c.env.App.Plane.Relays.Get(g.DeviceID, g.ChannelGen)
+	if conn == nil {
+		t.Fatal("the agent relay connection is gone")
+	}
+	creditWait := conn.WatchCreditWaitForTest(c.stream)
+	select {
+	case <-creditWait:
+	case err := <-c.done:
+		t.Fatalf("WriteFile ended with %v before it waited for send credit", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("WriteFile never reached the send credit wait")
+	}
 	for range limits.MaxQueuedFrames + 1 {
 		c.relay.SendFrame(datapath.MustNewFrame(c.stream, c.sandboxID, &ownsandv1.WriteFileResponse{}))
 	}

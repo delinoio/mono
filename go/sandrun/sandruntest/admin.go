@@ -50,6 +50,21 @@ func (s *Server) addOrgLocked(name string) *sandrunv1.Organization {
 	return o
 }
 
+// AddMember adds a member with the given user ID and role to an organization.
+// It returns false when the organization is unknown. The server treats only its
+// own user, the seeded owner, as the caller of owner-only rules.
+func (s *Server) AddMember(orgID, userID string, role sandrunv1.Role) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.members[orgID]; !ok {
+		return false
+	}
+	s.members[orgID] = append(s.members[orgID], &sandrunv1.Member{
+		OrganizationId: orgID, UserId: userID, Role: role, JoinTime: timestamppb.Now(),
+	})
+	return true
+}
+
 // Organizations returns copies of the organizations.
 func (s *Server) Organizations() []*sandrunv1.Organization {
 	s.mu.Lock()
@@ -376,6 +391,15 @@ func (m *memberService) RemoveMember(_ context.Context, req *connect.Request[san
 	if _, err := m.s.requireOrg(org); err != nil {
 		return nil, err
 	}
+	// sandrun-api denies the leave action to an owner, so the sole seeded owner
+	// cannot remove itself.
+	if req.Msg.GetUserId() == m.s.UserID {
+		for _, x := range m.s.members[org] {
+			if x.GetUserId() == m.s.UserID && x.GetRole() == sandrunv1.Role_ROLE_OWNER {
+				return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the owner must transfer ownership before leaving"))
+			}
+		}
+	}
 	before := len(m.s.members[org])
 	m.s.members[org] = slices.DeleteFunc(m.s.members[org], func(x *sandrunv1.Member) bool { return x.GetUserId() == req.Msg.GetUserId() })
 	if len(m.s.members[org]) == before {
@@ -607,7 +631,30 @@ func (p *profileService) DeleteRunnerProfile(_ context.Context, req *connect.Req
 	if len(p.s.profiles) == n {
 		return nil, notFound("runner profile")
 	}
+	p.s.endQueuedWorkForProfileLocked(req.Msg.GetOrganizationId(), req.Msg.GetRunnerProfileId())
 	return connect.NewResponse(&sandrunv1.DeleteRunnerProfileResponse{}), nil
+}
+
+// endQueuedWorkForProfileLocked cancels the queued dev sessions and seeded
+// requests of a deleted runner profile with end reason PROFILE_DELETED, as
+// sandrun-api does. Only QUEUED work ends: STARTING and RUNNING work keeps its
+// state, and work of other profiles and organizations is untouched. The caller
+// holds s.mu.
+func (s *Server) endQueuedWorkForProfileLocked(org, profileID string) {
+	queued := sandrunv1.RequestState_REQUEST_STATE_QUEUED
+	for _, record := range s.sessions {
+		x := record.session
+		if x.GetOrganizationId() == org && x.GetRunnerProfileId() == profileID && x.GetState() == queued {
+			endQueuedSessionLocked(x, sandrunv1.RequestEndReason_REQUEST_END_REASON_PROFILE_DELETED)
+		}
+	}
+	for _, r := range s.requests {
+		if r.GetOrganizationId() == org && r.GetRunnerProfileId() == profileID && r.GetState() == queued {
+			r.State = sandrunv1.RequestState_REQUEST_STATE_CANCELED
+			r.EndReason = sandrunv1.RequestEndReason_REQUEST_END_REASON_PROFILE_DELETED
+			r.EndedAt = timestamppb.Now()
+		}
+	}
 }
 
 type workService struct {
@@ -956,6 +1003,11 @@ func (w *workService) CancelRequest(_ context.Context, req *connect.Request[sand
 	}
 	if r.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the request is not queued"))
+	}
+	// Mirror the server: a requeue increments the count, so a mismatch means
+	// the confirmation targeted an earlier attempt.
+	if req.Msg.ExpectedStartAttempts != nil && r.GetStartAttempts() != req.Msg.GetExpectedStartAttempts() {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the request start attempts changed since the confirmation"))
 	}
 	if ds != nil {
 		cancelQueuedSessionLocked(ds.session)

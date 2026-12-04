@@ -167,3 +167,39 @@ func TestResetDeletesConfirmedRecordWhenAnotherEntryFails(t *testing.T) {
 		}
 	}
 }
+
+// The device removal writes the status file again after the local wipe, while
+// the confirmation retries: the wipe deletes the file, a later save creates it
+// (and, on Windows, status.lock), and the final deletion removes both again so
+// that only the enrollment lock file stays.
+func TestFinishRemovalDeletesStatusWrittenAfterWipe(t *testing.T) {
+	st, dir := confirmedRemovalFixture(t)
+	if err := st.SaveStatus("before the wipe"); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := st.LockCleanup(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := lock.WipeLocalData(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(st.Path(StatusFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("status.json after the wipe: %v, want absent", err)
+	}
+	// Renewals during the confirmation retries save the file again.
+	for _, report := range []string{"after the wipe", "renewed"} {
+		if err := st.SaveStatus(report); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := st.LoadStatus(&got); err != nil || got != report {
+			t.Fatalf("status.json after the wipe: %q, %v, want %q", got, err, report)
+		}
+	}
+	if err := lock.FinishRemoval(); err != nil {
+		t.Fatal(err)
+	}
+	requireOnlyEnrollmentLock(t, dir)
+}

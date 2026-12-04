@@ -53,8 +53,14 @@ type plistValue struct {
 func decodePlistValue(d *xml.Decoder, start xml.StartElement) (plistValue, error) {
 	switch start.Name.Local {
 	case "true", "false":
-		if err := d.Skip(); err != nil {
+		// The plist DTD declares both Boolean elements EMPTY, so any text,
+		// whitespace or child element before the matching end is invalid.
+		tok, err := d.Token()
+		if err != nil {
 			return plistValue{}, err
+		}
+		if _, ok := tok.(xml.EndElement); !ok {
+			return plistValue{}, fmt.Errorf("<%s> must be empty, found %T", start.Name.Local, tok)
 		}
 		return plistValue{kind: plistBoolean, flag: start.Name.Local == "true"}, nil
 	case "string":
@@ -228,6 +234,8 @@ func TestLaunchdDaemonRejectsInvalidPlist(t *testing.T) {
 
 	const successfulExitKey = "<key>SuccessfulExit</key>\n\t\t"
 	const successfulExit = successfulExitKey + "<false/>"
+	const runAtLoadKey = "<key>RunAtLoad</key>\n\t"
+	const runAtLoad = runAtLoadKey + "<true/>"
 	for _, tc := range []struct {
 		name        string
 		old         string
@@ -237,6 +245,12 @@ func TestLaunchdDaemonRejectsInvalidPlist(t *testing.T) {
 		{"string false", successfulExit, successfulExitKey + "<string>false</string>", false},
 		{"Boolean true", successfulExit, successfulExitKey + "<true/>", false},
 		{"missing SuccessfulExit", successfulExit, "", false},
+		{"SuccessfulExit false with text", successfulExit, successfulExitKey + "<false>x</false>", true},
+		{"SuccessfulExit false with whitespace", successfulExit, successfulExitKey + "<false> </false>", true},
+		{"SuccessfulExit false with child", successfulExit, successfulExitKey + "<false><a/></false>", true},
+		{"RunAtLoad true with text", runAtLoad, runAtLoadKey + "<true>x</true>", true},
+		{"RunAtLoad true with whitespace", runAtLoad, runAtLoadKey + "<true> </true>", true},
+		{"RunAtLoad true with child", runAtLoad, runAtLoadKey + "<true><a/></true>", true},
 		{"missing plist close", "</plist>", "", true},
 		{"mismatched plist close", "</plist>", "</wrong>", true},
 		{"second root", "</plist>", "</plist>\n<dict/>", true},
@@ -262,6 +276,28 @@ func TestLaunchdDaemonRejectsInvalidPlist(t *testing.T) {
 				t.Fatal("restart policy accepted an invalid SuccessfulExit")
 			}
 		})
+	}
+}
+
+func TestLaunchdPlistAcceptsEmptyBooleanForms(t *testing.T) {
+	doc, err := LaunchdDaemon("/usr/local/bin/ownsand-agent", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	altered := strings.Replace(doc, "<false/>", "<false></false>", 1)
+	altered = strings.Replace(altered, "<true/>", "<true></true>", 1)
+	if altered == doc {
+		t.Fatal("renderer output has no Boolean to replace")
+	}
+	plist, err := decodePlist(altered)
+	if err != nil {
+		t.Fatalf("decodePlist rejected explicit empty Booleans: %v", err)
+	}
+	if err := checkLaunchdRestartPolicy(plist); err != nil {
+		t.Fatal(err)
+	}
+	if runAtLoad := plist["RunAtLoad"]; runAtLoad.kind != plistBoolean || !runAtLoad.flag {
+		t.Error("RunAtLoad must be Boolean true")
 	}
 }
 

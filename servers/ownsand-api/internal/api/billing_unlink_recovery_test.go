@@ -128,7 +128,14 @@ func TestBillingOwnerUnlinkRecovery(t *testing.T) {
 
 func TestBillingLinkPresenceSerializesRelink(t *testing.T) {
 	t.Parallel()
-	f := newLinkAttemptFixture(t, "ivy", func(o *app.Options) { o.WriteOwnerUnlinks = false })
+	// Only the scan staged below may look at the link. The background scan of
+	// the app under test runs at worker start, as soon as the instance holds
+	// the lease, which can be after the lost-reply unlink below. It would then
+	// clear the cached link before the staged scan and the Accounts gate.
+	f := newLinkAttemptFixture(t, "ivy", func(o *app.Options) {
+		o.WriteOwnerUnlinks = false
+		o.ManualBillingLinkPresence = true
+	})
 	if err := f.link(f.org.OwnerClient, billingAccountA); err != nil {
 		t.Fatal(err)
 	}

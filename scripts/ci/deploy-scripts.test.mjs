@@ -2797,6 +2797,12 @@ const count = fs.existsSync(state) ? Number(fs.readFileSync(state, "utf8")) : 0;
 fs.writeFileSync(state, String(count + 1));
 const list = responses[key] ?? [{ stdout: "" }];
 const response = list[Math.min(count, list.length - 1)];
+if (response.ignoreTerm) {
+  // Ignore SIGTERM (the handler also keeps the process alive) and record the
+  // PID so a test can check that the process was killed.
+  process.on("SIGTERM", () => {});
+  fs.writeFileSync(dir + "/ignore-term.pid", String(process.pid));
+}
 if (response.sleep) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, response.sleep * 1000);
 }
@@ -2837,6 +2843,8 @@ function runProvider(
 unset SECONDS
 SECONDS=0
 timeout() {
+  # GNU timeout gets --signal=KILL from the provider; log the seconds only.
+  if [[ "$1" == --signal=KILL ]]; then shift; fi
   printf 'timeout %s\n' "$1" >> "$STUB_DIR/calls.log"
   shift
   "$@"
@@ -2862,7 +2870,11 @@ sleep() {
       ...env,
     },
   });
-  return { ...result, calls: readFileSync(join(dir, "calls.log"), "utf8") };
+  return {
+    ...result,
+    dir,
+    calls: readFileSync(join(dir, "calls.log"), "utf8"),
+  };
 }
 
 const pagesStage = (name, status, environment = "production") => ({
@@ -3250,6 +3262,54 @@ test(
     assert.equal(result.status, 1, result.stdout + result.stderr);
     assert.match(result.stdout, /did not finish within 1 seconds/);
     assert.ok(Date.now() - started < 4000, "the slow read was not cut off");
+  },
+);
+
+// Only GNU timeout signals the whole process group on SIGKILL. uutils timeout
+// (the Ubuntu 26.04 default) kills the direct child only, so a SIGTERM-ignoring
+// grandchild survives there; the provider cannot cover that case.
+test(
+  "provider kills a status read that ignores SIGTERM at the deadline",
+  { skip: skipWait || deadlineSkipReason() },
+  (t) => {
+    const started = Date.now();
+    const result = runProvider(t, ["wait-pages", "site", "pages-1"], {
+      responses: {
+        curl: [
+          { sleep: 20, ignoreTerm: true, ...pagesStage("deploy", "success") },
+        ],
+      },
+      env: { DEPLOY_POLL_TIMEOUT: "1" },
+    });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stdout, /did not finish within 1 seconds/);
+    // The stub would otherwise sleep for 20s.
+    assert.ok(Date.now() - started < 15000, "the status read held the poll");
+    // The stub writes the PID of the TERM-ignoring process; none may remain.
+    const pidFile = join(result.dir, "ignore-term.pid");
+    assert.ok(existsSync(pidFile), "the TERM-ignoring stub did not run");
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    // The kill is already sent, but the process disappears only after the
+    // kernel and its new parent reap it, which a loaded host delays. A zombie
+    // (state Z) is dead; wait up to 10s for it to go.
+    const gone = () => {
+      try {
+        process.kill(pid, 0);
+      } catch (error) {
+        return error.code === "ESRCH";
+      }
+      try {
+        return /^\d+ \(.*\) Z /s.test(
+          readFileSync(`/proc/${pid}/stat`, "utf8"),
+        );
+      } catch {
+        return true;
+      }
+    };
+    for (let tries = 0; tries < 100 && !gone(); tries += 1) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+    assert.ok(gone(), "the TERM-ignoring status process is still running");
   },
 );
 
@@ -4127,11 +4187,16 @@ const sandrunArgs = ["sandrun-api", ...httpArgs.slice(1)];
 //   STUB_STATUS   `docker inspect` container status (default running).
 //   STUB_HEALTHY  `curl` completes a request when 1 (default 1); otherwise it
 //                 fails with a transport error and no status.
+//   STUB_UNHEALTHY_AFTER_ADAPT  1 makes `curl` fail once `caddy adapt` has run,
+//                 so the readiness check under the proxy lock passes and the
+//                 final check before the route load fails.
 //   STUB_HTTP_CODE  HTTP status that a completed `curl` request prints (default 200).
 //   STUB_PS_EXIT exit code of `docker ps` (default 0).
 //   STUB_RELOAD   0 applies the candidate, 1 rejects it, lost-applied applies
 //                 it and loses the result, lost leaves the load pending.
-//   STUB_ADMIN    unavailable fails the verification read after a lost load.
+//   STUB_ADMIN    unavailable fails the verification read after a lost load;
+//                 wrong-host, wrong-port and wrong-protocol change the route
+//                 that it returns.
 //   STUB_ADMIN_SNAPSHOT fails or corrupts the live config and tag read.
 //   STUB_OLD_IDS and STUB_RUNNING_IDS override the two container lists for
 //   STUB_INVENTORY_SERVICE, which defaults to the setup service.
@@ -4168,7 +4233,9 @@ const sandrunArgs = ["sandrun-api", ...httpArgs.slice(1)];
 //                 so that a test can send a signal while the call runs. A
 //                 blocked create records its name in `created-replacement`.
 //   STUB_BLOCK_IGNORES_TERM makes the blocked command ignore TERM for four seconds.
-//   STUB_STATUS_DELAY delays the replacement's status inspection.
+//   STUB_STATUS_ADVANCE_CS and STUB_ADDRESS_ADVANCE_CS advance the fixture
+//                 clock (see `clock` of `runVps`) by that many centiseconds
+//                 when the replacement's status or address inspection runs.
 //   STUB_ADDRESS overrides the replacement's inspected address.
 // `stubs` adds stub commands (name -> shell body) that shadow system tools, and
 // `prepare(deployRoot)` changes the scratch state before the run.
@@ -4398,7 +4465,7 @@ case "$1" in
           fi
         done ;;
       *State.Status*)
-        if [[ -n "\${STUB_STATUS_DELAY:-}" ]]; then sleep "$STUB_STATUS_DELAY"; fi
+        if [[ -n "\${STUB_STATUS_ADVANCE_CS:-}" ]]; then advance-clock "$STUB_STATUS_ADVANCE_CS"; fi
         echo "\${STUB_STATUS:-running}" ;;
       *Config.Image*)
         [[ " \${STUB_INSPECT_IMAGE_FAIL:-} " != *" \$4 "* ]] || exit 1
@@ -4411,7 +4478,9 @@ case "$1" in
         else
           echo "$image"
         fi ;;
-      *) echo "\${STUB_ADDRESS:-172.18.0.5}" ;;
+      *)
+        if [[ -n "\${STUB_ADDRESS_ADVANCE_CS:-}" ]]; then advance-clock "$STUB_ADDRESS_ADVANCE_CS"; fi
+        echo "\${STUB_ADDRESS:-172.18.0.5}" ;;
     esac ;;
   run|create)
     if [[ "\${STUB_REQUIRE_CAP_ACTIVE:-0}" == 1 ]]; then
@@ -4484,10 +4553,14 @@ case "$1" in
       esac
     elif [[ "$3" == caddy && "$4" == adapt ]]; then
       [[ "\${STUB_CADDY_ADAPT_FAIL:-0}" == 0 ]] || exit 1
+      touch "$STUB_DIR/adapted"
       shopt -s nullglob
-      # One line per site: its comma-separated host names and its upstream.
+      # One line per site: its comma-separated host names, its upstream and
+      # "h2c" when the site enables "versions h2c" ("http" otherwise).
       sites="$(awk '/^[a-z0-9.-]+(, [a-z0-9.-]+)* \{$/ { host = $0; sub(/ \{$/, "", host); gsub(/, /, ",", host) }
-        /reverse_proxy / { print host, $2 }' /dev/null "$VPS_ROOT"/caddy/sites/*.caddy)"
+        /reverse_proxy / { dial = $2; protocol = "http" }
+        /versions h2c/ { protocol = "h2c" }
+        dial != "" && /^\}$/ { print host, dial, protocol; dial = "" }' /dev/null "$VPS_ROOT"/caddy/sites/*.caddy)"
       # Like Caddy, reject a host name that more than one site lists.
       duplicate="$(cut -d ' ' -f 1 <<< "$sites" | tr , '\\n' | sed '/^$/d' | sort | uniq -d | head -n 1)"
       if [[ -n "$duplicate" ]]; then
@@ -4500,7 +4573,9 @@ case "$1" in
           http: {servers: {srv0: {routes: [inputs | split(" ") |
           {match: [{host: (.[0] | split(","))}], handle: [{handler: "subroute",
             routes: [{handle: [{handler: "reverse_proxy", upstreams: [{dial: .[1]}]} +
-              (if $transport == null then {} else {transport: $transport} end)]}]}]}]}}}}}'
+              (if $transport != null then {transport: $transport}
+               elif .[2] == "h2c" then {transport: {protocol: "http", versions: ["h2c"]}}
+               else {} end)]}]}]}]}}}}}'
     elif [[ "$*" == *'%{http_code}'*'%header{etag}'* ]]; then
       case "\${STUB_CADDY_READ:-}" in
         unavailable) exit 1 ;;
@@ -4523,6 +4598,12 @@ case "$1" in
         unavailable) exit 1 ;;
         wrong-host) sed 's/api.example.com/other.example.com/g' "$STUB_DIR/pending-caddy.json" ;;
         wrong-port) sed 's/:8080/:8081/g' "$STUB_DIR/pending-caddy.json" ;;
+        # Right dial, other protocol: drop the transport of an h2c route, or add
+        # h2c to a route without one.
+        wrong-protocol) jq -c '(.. | objects | select(has("upstreams"))) |= (
+          if has("transport") then del(.transport)
+          else . + {transport: {protocol: "http", versions: ["h2c"]}} end)' \
+          "$STUB_DIR/pending-caddy.json" ;;
         *) cat "$active" ;;
       esac
     fi ;;
@@ -4573,8 +4654,20 @@ esac`,
   shellStub(
     bin,
     "curl",
-    '[[ "${STUB_HEALTHY:-1}" == 1 ]] || exit 7; printf "%s" "${STUB_HTTP_CODE:-200}"',
+    '[[ "${STUB_HEALTHY:-1}" == 1 ]] || exit 7; [[ "${STUB_UNHEALTHY_AFTER_ADAPT:-0}" == 0 || ! -e "$STUB_DIR/adapted" ]] || exit 7; printf "%s" "${STUB_HTTP_CODE:-200}"',
   );
+  // Advances the fixture clock by the given number of centiseconds. It needs
+  // the `clock` option of `runVps`.
+  const advance = join(bin, "advance-clock");
+  writeFileSync(
+    advance,
+    `#!/usr/bin/env bash
+IFS=' ' read -r uptime _ < "$STUB_DIR/clock" || exit 1
+cs=$((10#\${uptime%.*} * 100 + 10#\${uptime#*.} + $1))
+printf '%d.%02d 0.00\\n' "$((cs / 100))" "$((cs % 100))" > "$STUB_DIR/clock"
+`,
+  );
+  chmodSync(advance, 0o755);
   for (const [name, body] of Object.entries(stubs)) {
     shellStub(bin, name, body);
   }
@@ -4607,16 +4700,39 @@ esac`,
 
 // `payload` is an env file that the run receives the way deploy-targets.sh
 // sends it: as the base64 assignment of `vps_env_payload` before the script.
+// `clock` (centiseconds) replaces the script's /proc/uptime read with a
+// fixture clock file that starts at that value. Only `advance-clock` calls in
+// the stubs move it, so a test controls the health deadline without sleeping.
 function runVps(
   t,
   args = httpArgs,
-  { env = {}, watchdog, payload, ...options } = {},
+  { env = {}, watchdog, payload, clock, ...options } = {},
 ) {
   const setup = setupVps(t, args, options);
-  return executeVps(setup, args, env, watchdog, payload);
+  let script = readFileSync(vpsDeploy, "utf8");
+  if (clock !== undefined) {
+    const read = "IFS=' ' read -r uptime _ < /proc/uptime";
+    assert.equal(script.split(read).length, 2, "one /proc/uptime read");
+    script = script.replace(
+      read,
+      `IFS=' ' read -r uptime _ < "$STUB_DIR/clock"`,
+    );
+    writeFileSync(
+      join(setup.dir, "clock"),
+      `${Math.floor(clock / 100)}.${String(clock % 100).padStart(2, "0")} 0.00\n`,
+    );
+  }
+  return executeVps(setup, args, env, watchdog, payload, script);
 }
 
-function executeVps(setup, args, env, watchdog, payload) {
+function executeVps(
+  setup,
+  args,
+  env,
+  watchdog,
+  payload,
+  script = readFileSync(vpsDeploy, "utf8"),
+) {
   writeFileSync(join(setup.dir, "calls.log"), "");
   const start = performance.now();
   const prefix =
@@ -4625,7 +4741,7 @@ function executeVps(setup, args, env, watchdog, payload) {
       : `vps_env_payload='${Buffer.from(payload).toString("base64")}'\n`;
   const result = spawnSync("bash", ["-s", "--", ...args], {
     encoding: "utf8",
-    input: prefix + readFileSync(vpsDeploy, "utf8"),
+    input: prefix + script,
     env: setup.spawnEnv(env),
     timeout: watchdog,
     killSignal: "SIGKILL",
@@ -4636,6 +4752,7 @@ function executeVps(setup, args, env, watchdog, payload) {
     read: setup.read,
     calls: setup.calls(),
     deployRoot: setup.deployRoot,
+    dir: setup.dir,
   };
 }
 
@@ -4662,6 +4779,9 @@ test(
       "curl --disable",
       "docker exec",
       "docker exec",
+      "docker inspect",
+      "docker inspect",
+      "curl --disable",
       "docker exec",
       "docker inspect",
       "docker stop",
@@ -5811,6 +5931,9 @@ test(
       "curl --disable",
       "docker exec",
       "docker exec",
+      "docker inspect",
+      "docker inspect",
+      "curl --disable",
       "docker exec",
       "docker inspect",
       "docker stop",
@@ -7006,6 +7129,49 @@ test(
 );
 
 test(
+  "vps deploy sends no load request when the replacement fails the final health check after route preparation",
+  { skip: skipVps },
+  (t) => {
+    const result = runVps(t, undefined, {
+      old: ["old1"],
+      state: `${olderImage}\n`,
+      previous: `${oldestImage}\n`,
+      route: oldApiRoute,
+      env: { STUB_UNHEALTHY_AFTER_ADAPT: "1" },
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(
+      result.stderr,
+      /did not pass the final health check before the route load; no load request was sent for api/,
+    );
+    assert.match(
+      result.stderr,
+      /the route of api was not switched; the previous container keeps serving/,
+    );
+    const calls = result.calls;
+    assert.ok(
+      calls.some((call) => call.includes("caddy adapt")),
+      calls.join("\n"),
+    );
+    assert.ok(!calls.some(isProxyLoad), calls.join("\n"));
+    assert.equal(result.read("caddy/sites/api.caddy"), oldApiRoute);
+    assert.equal(result.read("state/api.current"), `${olderImage}\n`);
+    assert.equal(result.read("state/api.previous"), `${oldestImage}\n`);
+    // The replacement is discarded and the predecessor is neither stopped nor removed.
+    assert.ok(!calls.some((call) => call.startsWith("docker stop old1")));
+    assert.ok(!calls.some((call) => call === "docker rm old1"));
+    assert.ok(
+      calls.some(
+        (call) =>
+          call.startsWith("docker rm --force") ||
+          call.startsWith("docker stop api-"),
+      ),
+      calls.join("\n"),
+    );
+  },
+);
+
+test(
   "vps deploy fails before it starts a container when the container list cannot be read",
   { skip: skipVps },
   (t) => {
@@ -7329,31 +7495,19 @@ test(
   "vps deploy shares the deadline across a slow inspection and probe",
   { skip: skipVps },
   (t) => {
+    // A fixture clock replaces /proc/uptime, and the timeout stub passes the
+    // command through without sleeping, so the logged budgets are exact.
     const result = runVps(t, undefined, {
-      env: { VPS_HEALTH_TIMEOUT: "1", STUB_STATUS_DELAY: "0.6" },
-      stubs: { curl: "sleep 0.6; printf 204" },
-      watchdog: 2600,
-    });
-    assert.equal(result.status, 1, result.stderr);
-    assert.match(
-      result.stderr,
-      /did not pass the health check within 1 seconds/,
-    );
-    assert.ok(result.calls.some((call) => call.startsWith("curl")));
-    assert.ok(!result.calls.some((call) => call.startsWith("docker exec")));
-  },
-);
-
-test(
-  "vps deploy rejects a 2xx response observed after the deadline",
-  { skip: skipVps },
-  (t) => {
-    const result = runVps(t, undefined, {
-      env: { VPS_HEALTH_TIMEOUT: "1" },
+      clock: 500000,
+      env: {
+        VPS_HEALTH_TIMEOUT: "1",
+        STUB_STATUS_ADVANCE_CS: "60",
+        STUB_ADDRESS_ADVANCE_CS: "5",
+      },
       stubs: {
-        // Simulate the command returning before its timer is handled.
         timeout: 'shift 2; exec "$@"',
-        curl: "sleep 1.2; printf 200",
+        // Finishes at the deadline: the 2xx must not count.
+        curl: 'advance-clock 35; : > "$STUB_DIR/curl-completed"; printf 204',
       },
       watchdog: 2600,
     });
@@ -7362,7 +7516,71 @@ test(
       result.stderr,
       /did not pass the health check within 1 seconds/,
     );
+    const budgets = result.calls
+      .map((call) =>
+        call.match(/^timeout --signal=KILL ([0-9.]+s) (docker inspect|curl)/),
+      )
+      .filter(Boolean)
+      .map((match) => `${match[2]} ${match[1]}`);
+    assert.deepEqual(budgets, [
+      "docker inspect 1.00s",
+      "docker inspect 0.40s",
+      "curl 0.35s",
+    ]);
+    assert.ok(existsSync(join(result.dir, "curl-completed")));
+    assert.ok(result.elapsedMs < 2000, `took ${result.elapsedMs} ms`);
     assert.ok(!result.calls.some((call) => call.startsWith("docker exec")));
+  },
+);
+
+test(
+  "vps deploy accepts a 2xx response only before the deadline",
+  { skip: skipVps },
+  (t) => {
+    // The health budget is 100 centiseconds and curl finishes after `cs`.
+    for (const [cs, accepted] of [
+      [99, true],
+      [100, false],
+      [101, false],
+    ]) {
+      const label = `curl finishing after ${cs} cs`;
+      const result = runVps(t, undefined, {
+        clock: 500000,
+        env: { VPS_HEALTH_TIMEOUT: "1" },
+        stubs: {
+          // Simulate the command returning before its timer is handled.
+          timeout: 'shift 2; exec "$@"',
+          curl: `advance-clock ${cs}; : > "$STUB_DIR/curl-completed"; printf 200`,
+        },
+        watchdog: 2600,
+      });
+      assert.ok(
+        existsSync(join(result.dir, "curl-completed")),
+        `${label}: curl did not complete`,
+      );
+      assert.ok(
+        result.calls.some((call) => call.startsWith("curl")),
+        label,
+      );
+      assert.equal(
+        result.status,
+        accepted ? 0 : 1,
+        `${label} ${result.stdout}${result.stderr}`,
+      );
+      if (accepted) {
+        assert.match(result.stdout, /passed the health check/, label);
+        continue;
+      }
+      assert.match(
+        result.stderr,
+        /did not pass the health check within 1 seconds/,
+        label,
+      );
+      assert.ok(
+        !result.calls.some((call) => call.startsWith("docker exec")),
+        label,
+      );
+    }
   },
 );
 
@@ -9885,7 +10103,11 @@ test(
 
         const result = reloadCaddyUnderLock(setup, {
           STUB_CADDY_SETTINGS: settings,
-          STUB_CADDY_TRANSPORT: JSON.stringify(diskTransport),
+          // The override replaces the transport that the relay's own site file
+          // would adapt to. An omitted transport is the default HTTP one.
+          STUB_CADDY_TRANSPORT: JSON.stringify(
+            diskTransport ?? { protocol: "http" },
+          ),
           STUB_CADDY_EMAIL: email,
         });
         assert.equal(result.status, allowed ? 0 : 1, result.stderr);
@@ -11472,16 +11694,26 @@ cat "$response"`,
         const statuses = calls.filter((call) => call.includes(".State.Status"));
         const addresses = calls.filter((call) => call.includes(".IPAddress"));
         const probes = calls.filter((call) => call.startsWith("curl "));
-        assert.equal(statuses.length, 2);
-        assert.equal(addresses.length, blockStatus ? 1 : 2);
-        assert.equal(probes.length, blockStatus ? 1 : 2);
+        // The healthy case adds the final check before the route load.
+        const final = code === "204" ? 1 : 0;
+        assert.equal(statuses.length, 2 + final);
+        assert.equal(addresses.length, (blockStatus ? 1 : 2) + final);
+        assert.equal(probes.length, (blockStatus ? 1 : 2) + final);
         const routePath = "caddy/sites/api.caddy";
         if (code === "204") {
           assert.equal(result.status, 0, result.stderr);
-          assert.ok(
-            calls.findIndex((call) => call.startsWith("docker exec ")) >
-              calls.lastIndexOf(probes[1]),
+          // Probe calls are identical strings, so locate the second probe
+          // (the check under the proxy lock) by position. Route preparation
+          // follows it and the final probe sits right before the load.
+          const curlIndexes = calls.flatMap((call, index) =>
+            call.startsWith("curl ") ? [index] : [],
           );
+          const firstExec = calls.findIndex((call) =>
+            call.startsWith("docker exec "),
+          );
+          assert.ok(firstExec > curlIndexes[1]);
+          assert.ok(curlIndexes[2] > firstExec);
+          assert.ok(curlIndexes[2] < calls.findIndex(isProxyLoad));
           assert.notEqual(setup.read(routePath), route);
           assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
           assert.equal(setup.read("state/api.previous"), state);
@@ -11832,6 +12064,241 @@ test(
       assert.ok(!result.calls.some(isProxyLoad), name);
       assert.equal(activeDial(setup.dir), "api-old:8080", name);
       assert.equal(activeDial(setup.dir, "shared.example.com"), workerDial);
+    }
+  },
+);
+
+// Replaces the transport of the live route that lists `hostname`, or removes
+// it when `transport` is undefined.
+function setLiveTransport(dir, hostname, transport) {
+  const path = join(dir, "active-caddy.json");
+  const live = JSON.parse(readFileSync(path, "utf8"));
+  const route = live.apps.http.servers.srv0.routes.find((candidate) =>
+    candidate.match[0].host.includes(hostname),
+  );
+  const proxy = route.handle[0].routes[0].handle[0];
+  if (transport === undefined) {
+    delete proxy.transport;
+  } else {
+    proxy.transport = transport;
+  }
+  writeFileSync(path, JSON.stringify(live));
+}
+
+const h2cTransport = { protocol: "http", versions: ["h2c"] };
+
+test(
+  "vps deploy rejects a protocol-only change of another route",
+  { skip: skipVps },
+  (t) => {
+    // `worker` is deployed with http1 and its site file adapts without a
+    // transport. A live route with another effective protocol and the same
+    // dial is a change of another route, so the load must not overwrite it.
+    for (const [name, transport, dial] of [
+      ["h2c added", h2cTransport, undefined],
+      ["h2c added and dial moved", h2cTransport, "worker-moved:9000"],
+    ]) {
+      const { setup, workerDial } = setupWorkerRelay(t);
+      setLiveTransport(setup.dir, "worker.example.com", transport);
+      if (dial !== undefined) {
+        const path = join(setup.dir, "active-caddy.json");
+        writeFileSync(
+          path,
+          readFileSync(path, "utf8").replaceAll(workerDial, dial),
+        );
+      }
+      const result = executeVps(setup, relayArgs);
+      assert.equal(result.status, 1, `${name}: ${result.stderr}`);
+      assert.match(
+        result.stderr,
+        /changes the route for 'worker\.example\.com'/,
+        name,
+      );
+      assert.ok(!result.calls.some(isProxyLoad), name);
+      assert.equal(activeDial(setup.dir), "api-old:8080", name);
+      assert.deepEqual(
+        activeRoute(setup.dir, "worker.example.com").handle[0].routes[0]
+          .handle[0].transport,
+        h2cTransport,
+        name,
+      );
+    }
+  },
+);
+
+test(
+  "vps deploy rejects a dropped h2c transport of another route",
+  { skip: skipVps },
+  (t) => {
+    const { setup, workerEnv } = setupWorkerRelay(t);
+    // Redeploy `worker` with h2c so that its live route has the transport,
+    // then deploy `api` while the worker site file drops it again.
+    const seed = executeVps(
+      setup,
+      ["worker", ...workerArgs.slice(1, 4), "h2c", "none"],
+      workerEnv,
+    );
+    assert.equal(seed.status, 0, seed.stderr);
+    assert.deepEqual(
+      activeRoute(setup.dir, "worker.example.com").handle[0].routes[0].handle[0]
+        .transport,
+      h2cTransport,
+    );
+    writeFileSync(
+      join(setup.deployRoot, "caddy/sites/worker.caddy"),
+      readFileSync(
+        join(setup.deployRoot, "caddy/sites/worker.caddy"),
+        "utf8",
+      ).replace(/\t\ttransport http \{\n\t\t\tversions h2c\n\t\t\}\n/, ""),
+    );
+    const result = executeVps(setup, apiArgs);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /changes the route for 'worker\.example\.com'/);
+    assert.ok(!result.calls.some(isProxyLoad));
+    assert.equal(activeDial(setup.dir), "api-old:8080");
+  },
+);
+
+test(
+  "vps deploy treats an omitted transport and an explicit HTTP default alike on another route",
+  { skip: skipVps },
+  (t) => {
+    for (const transport of [
+      { protocol: "http" },
+      { protocol: "http", versions: ["1.1", "2"] },
+      { protocol: "http", versions: [] },
+    ]) {
+      const { setup, workerDial } = setupWorkerRelay(t);
+      setLiveTransport(setup.dir, "worker.example.com", transport);
+      const result = executeVps(setup, relayArgs);
+      assert.equal(result.status, 0, JSON.stringify(transport) + result.stderr);
+      assert.ok(result.calls.some(isProxyLoad));
+      assert.equal(activeDial(setup.dir, "relay.example.com"), expectedApiDial);
+      assert.equal(activeDial(setup.dir, "worker.example.com"), workerDial);
+    }
+  },
+);
+
+test(
+  "vps deploy rejects an unrecognized transport on another route",
+  { skip: skipVps },
+  (t) => {
+    for (const transport of [
+      { protocol: "fastcgi" },
+      { protocol: "http", versions: ["h3"] },
+      { protocol: "http", versions: "h2c" },
+      { protocol: "http", versions: ["h2c"], tls: {} },
+      "http",
+    ]) {
+      const { setup } = setupWorkerRelay(t);
+      setLiveTransport(setup.dir, "worker.example.com", transport);
+      const result = executeVps(setup, relayArgs);
+      const name = JSON.stringify(transport);
+      assert.equal(result.status, 1, `${name}: ${result.stderr}`);
+      assert.match(
+        result.stderr,
+        /could not compare managed hostname targets/,
+        name,
+      );
+      assert.ok(!result.calls.some(isProxyLoad), name);
+      assert.equal(activeDial(setup.dir), "api-old:8080", name);
+    }
+  },
+);
+
+test(
+  "vps deploy requires the candidate route to carry the requested protocol",
+  { skip: skipVps },
+  (t) => {
+    // STUB_CADDY_TRANSPORT replaces the transport that the stubbed adapter
+    // derives from the site file.
+    for (const [args, transport, allowed] of [
+      // h2c requested, candidate without a transport or with an HTTP default.
+      [relayArgs, { protocol: "http" }, false],
+      [relayArgs, { protocol: "http", versions: ["1.1", "2"] }, false],
+      // http1 requested, candidate with h2c.
+      [apiArgs, h2cTransport, false],
+      // Unrecognized forms never match.
+      [apiArgs, { protocol: "http", versions: ["h3"] }, false],
+      [relayArgs, { protocol: "http", versions: ["h2c"], tls: {} }, false],
+      // Controls: the candidate matches the request.
+      [relayArgs, h2cTransport, true],
+      [apiArgs, { protocol: "http", versions: ["1.1", "2"] }, true],
+      [apiArgs, { protocol: "http" }, true],
+    ]) {
+      const setup = setupVps(t, args, {
+        old: ["old1"],
+        route: oldApiRoute,
+        state: `${olderImage}\n`,
+      });
+      const name = `${args[4]} ${JSON.stringify(transport)}`;
+      const result = executeVps(setup, args, {
+        STUB_CADDY_TRANSPORT: JSON.stringify(transport),
+      });
+      assert.equal(result.status, allowed ? 0 : 1, `${name}: ${result.stderr}`);
+      assert.equal(result.calls.some(isProxyLoad), allowed, name);
+      if (!allowed) {
+        assert.match(
+          result.stderr,
+          /does not select \S+ \((h2c|http)\) for api\.example\.com/,
+          name,
+        );
+        assert.equal(activeDial(setup.dir), "api-old:8080", name);
+        assert.equal(result.read("caddy/sites/api.caddy"), oldApiRoute, name);
+      }
+    }
+  },
+);
+
+test(
+  "vps deploy confirms a lost load only for the requested protocol",
+  { skip: skipVps },
+  (t) => {
+    for (const [args, admin, confirmed] of [
+      // Controls: the applied route matches the request.
+      [relayArgs, "active", true],
+      [apiArgs, "active", true],
+      // Right dial, other protocol.
+      [relayArgs, "wrong-protocol", false],
+      [apiArgs, "wrong-protocol", false],
+    ]) {
+      const setup = setupVps(t, args, {
+        old: ["old1"],
+        route: oldApiRoute,
+        state: `${olderImage}\n`,
+        previous: `${oldestImage}\n`,
+      });
+      const name = `${args[4]} ${admin}`;
+      const result = executeVps(setup, args, {
+        STUB_RELOAD: confirmed ? "lost-applied" : "lost",
+        STUB_ADMIN: confirmed ? "active" : admin,
+      });
+      if (confirmed) {
+        assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+        assert.match(result.stdout, /Confirmed the active reverse proxy route/);
+        assert.equal(result.read("state/api.current"), `${vpsImage}\n`, name);
+        continue;
+      }
+      assert.equal(result.status, 1, `${name}: ${result.stderr}`);
+      assert.match(
+        result.stderr,
+        /route switch for api is unresolved.*Retained api-/,
+        name,
+      );
+      assert.equal(activeDial(setup.dir), "api-old:8080", name);
+      assert.equal(
+        result.read(
+          `caddy/sites/api.caddy.previous.${vpsDeploymentUuid.replaceAll("-", "")}`,
+        ),
+        oldApiRoute,
+        name,
+      );
+      assert.equal(result.read("state/api.current"), `${olderImage}\n`, name);
+      assert.equal(result.read("state/api.previous"), `${oldestImage}\n`, name);
+      assert.ok(
+        !result.calls.some((call) => /^docker (rm|image) /.test(call)),
+        name,
+      );
     }
   },
 );

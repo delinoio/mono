@@ -46,7 +46,7 @@ func TestRecoveryTimelyAcceptancePreventsTimerCancellation(t *testing.T) {
 		rec := newRecovery(window)
 		rec.fail(errors.New(firstRelayFailure))
 		c := &Client{timing: defaultTiming()}
-		actx, _, stop := c.stallContext(t.Context(), rec, window)
+		actx, _, stop := c.stallContext(t.Context(), rec, time.Now().Add(window))
 		defer stop()
 
 		time.Sleep(window - time.Nanosecond)
@@ -126,19 +126,26 @@ func testLateRelayFrame(t *testing.T, method string, frame deadlineTestFrame, wa
 	var body *relayReadCancelBody
 	var reads int
 	c.httpClient.Transport = relayReadRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-		res, err := transport.RoundTrip(req)
-		if err != nil {
-			return res, err
-		}
+		buffer := false
 		switch req.URL.Path {
 		case ownsandv1connect.RelayServiceReadFileProcedure:
 			reads++
-			if reads != 2 {
-				return res, nil
-			}
+			buffer = reads == 2
 		case ownsandv1connect.RelayServiceAttachExecProcedure:
-		default:
-			return res, nil
+			buffer = true
+		}
+		if !buffer {
+			return transport.RoundTrip(req)
+		}
+		// Stage the response independently of the SDK's recovery timer: the
+		// timer may expire during a slow staging step, and the fixture must
+		// still reach the response body gate below. Bound the staging by a
+		// fixed timeout instead of the request context.
+		stageCtx, stageCancel := context.WithTimeout(context.WithoutCancel(req.Context()), 10*time.Second)
+		defer stageCancel()
+		res, err := transport.RoundTrip(req.WithContext(stageCtx))
+		if err != nil {
+			return res, err
 		}
 		wire, err := io.ReadAll(res.Body)
 		closeErr := res.Body.Close()

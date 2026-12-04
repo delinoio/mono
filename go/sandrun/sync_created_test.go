@@ -149,8 +149,8 @@ func (f *createdFixture) requireGuestAbsent(t *testing.T, rel string) {
 // the pending list, the created-file record and every temporary input.
 func (f *createdFixture) requireNoRecoveryData(t *testing.T) {
 	t.Helper()
-	if matches, err := filepath.Glob(f.ws + ".sandrun-sync-*"); err != nil || len(matches) != 0 {
-		t.Fatalf("recovery data left: %v, glob error: %v", matches, err)
+	if matches := artifactsBeside(t, f.ws, ".sandrun-sync-"); len(matches) != 0 {
+		t.Fatalf("recovery data left: %v", matches)
 	}
 	if _, err := os.Lstat(f.ws + lockSuffix); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("lock stat error = %v, want not exist", err)

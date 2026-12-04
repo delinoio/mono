@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -79,9 +78,10 @@ func TestRunServersSkipsCanceledStartup(t *testing.T) {
 			if srv.BaseContext != nil {
 				t.Error("public server started after startup cancellation")
 			}
-			conn, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
-			if err == nil {
-				_ = conn.Close()
+			dialer := net.Dialer{Timeout: listenerProbeTimeout}
+			if refused, err := probeTCPRefusal(listener.Addr().String(), dialer.Dial); err != nil {
+				t.Error(err)
+			} else if !refused {
 				t.Error("public listener accepted a connection after canceled startup")
 			}
 			output := logs.String()
@@ -186,7 +186,7 @@ func TestRunServersClosesActivePublicConnectionAtDrainDeadline(t *testing.T) {
 				t.Fatal(err)
 			}
 			var data [1]byte
-			if n, err := conn.Read(data[:]); n != 0 || (!errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET)) {
+			if n, err := conn.Read(data[:]); n != 0 || (!errors.Is(err, io.EOF) && !isConnReset(err)) {
 				t.Fatalf("read %d bytes with error %v, want EOF or connection reset", n, err)
 			}
 			select {

@@ -254,6 +254,14 @@ func (a *Authenticator) Authenticate(ctx context.Context, header, client string)
 	}
 	sub, err := a.Logto.Validate(ctx, token)
 	if err != nil {
+		// A caller whose own context ended while the validator waited for
+		// signing keys did not present a bad credential.
+		switch {
+		case errors.Is(err, context.DeadlineExceeded):
+			return auth.Principal{}, connect.NewError(connect.CodeDeadlineExceeded, errors.New("request deadline exceeded"))
+		case errors.Is(err, context.Canceled):
+			return auth.Principal{}, connect.NewError(connect.CodeCanceled, errors.New("request canceled"))
+		}
 		return auth.Principal{}, ErrUnauthenticated("invalid access token")
 	}
 	return auth.Principal{Kind: auth.PrincipalUser, UserID: sub}, nil

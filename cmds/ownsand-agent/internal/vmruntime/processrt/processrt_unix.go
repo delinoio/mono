@@ -39,6 +39,20 @@ var hostGuestOS, hostBaseImage = func() (ownsandv1.GuestOs, ownsandv1.BaseImage)
 // psTimeout bounds one ps invocation.
 const psTimeout = 5 * time.Second
 
+// psWaitDelay bounds how long a ps probe waits for its output pipe to close
+// after ps exits or its context ends. Without it, a descendant that inherited
+// the pipe keeps Output blocked past psTimeout.
+const psWaitDelay = time.Second
+
+// runPS runs ps with args and returns its standard output. The wait for the
+// output pipe is bounded by psWaitDelay, and a probe whose pipe stayed open
+// reports exec.ErrWaitDelay, so the output is incomplete and never evidence.
+func runPS(ctx context.Context, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "ps", args...)
+	cmd.WaitDelay = psWaitDelay
+	return cmd.Output()
+}
+
 // signalGroupID sends sig to every process of the process group pgid. A
 // group that no longer exists is not an error: its workers ended on their
 // own between the listing and the signal.
@@ -62,6 +76,11 @@ func descendantGroups(ctx context.Context, rootPID int, list func(context.Contex
 	}
 	// The helper leads its own process group (procgroup.Set), so rootPID is
 	// also the group of the helper.
+	for _, p := range procs {
+		if p.unreadable && p.pid == rootPID {
+			return nil, fmt.Errorf("process details of helper PID %d are unreadable", rootPID)
+		}
+	}
 	exclude := map[int]bool{0: true, 1: true, rootPID: true}
 	if pgid, err := syscall.Getpgid(os.Getpid()); err == nil {
 		exclude[pgid] = true
@@ -91,6 +110,21 @@ func (v *vm) pendingWorker(ctx context.Context, groups map[int]bool) (process, e
 	for _, p := range procs {
 		if err := ctx.Err(); err != nil {
 			return process{}, err
+		}
+		if p.unreadable {
+			// The listing could not read this process. It matters only when
+			// it belongs to a tracked worker group.
+			pgid, err := syscall.Getpgid(p.pid)
+			if errors.Is(err, syscall.ESRCH) {
+				continue
+			}
+			if err != nil {
+				return p, fmt.Errorf("get process group of unreadable PID %d: %w", p.pid, err)
+			}
+			if groups[pgid] {
+				return p, fmt.Errorf("process details of worker PID %d in group %d are unreadable", p.pid, pgid)
+			}
+			continue
 		}
 		if !groups[p.pgid] {
 			continue
@@ -243,11 +277,15 @@ func stateIsStopped(state byte) bool {
 func psStopped(ctx context.Context, pid int) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, psTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	out, err := runPS(ctx, "-o", "stat=", "-p", strconv.Itoa(pid))
 	return psStoppedResult(out, err, ctx.Err())
 }
 
 func psStoppedResult(out []byte, err, ctxErr error) (bool, error) {
+	// An incomplete probe (output pipe held open) proves nothing about the state.
+	if errors.Is(err, exec.ErrWaitDelay) {
+		return false, fmt.Errorf("ps: %w", err)
+	}
 	stat := bytes.TrimSpace(out)
 	var exitErr *exec.ExitError
 	missing := errors.As(err, &exitErr) && exitErr.ExitCode() == 1 &&
@@ -312,6 +350,9 @@ func parseProcessList(out []byte) ([]process, error) {
 func groupsBelow(procs []process, rootPID int, exclude map[int]bool) []int {
 	children := map[int][]process{}
 	for _, p := range procs {
+		if p.unreadable {
+			continue
+		}
 		children[p.ppid] = append(children[p.ppid], p)
 	}
 	seen := map[int]bool{rootPID: true}

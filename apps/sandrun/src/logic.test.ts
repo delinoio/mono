@@ -29,7 +29,9 @@ import { formatDuration, formatSpan, queueWaitMs } from "./format.ts";
 import {
   emptyProfileForm,
   formFromProfile,
+  MAX_MACOS_WORKSPACE_PARENT_SEGMENT_UTF16_UNITS,
   MAX_WORKSPACE_FINAL_SEGMENT_BYTES,
+  parseProfileDurationDraft,
   parseProfileResourceDraft,
   type ProfileFormValues,
   localizeProfileErrors,
@@ -368,6 +370,47 @@ describe("runner profile form", () => {
     ["1e-400", NaN],
   ])("parses the exact whole resource draft %j", (draft, expected) => {
     expect(parseProfileResourceDraft(draft)).toBe(expected);
+  });
+
+  test.each([
+    ["", 60_000, null],
+    ["1", 60_000, 1],
+    ["1.001", 60_000, 1.001],
+    ["1001e-3", 60_000, 1.001],
+    ["0.001", 3_600_000, 0.001],
+    ["-1.5", 60_000, -1.5],
+    ["1e400", 60_000, Infinity],
+  ])(
+    "keeps the whole millisecond duration draft %j",
+    (draft, unitMs, expected) => {
+      expect(parseProfileDurationDraft(draft, unitMs)).toBe(expected);
+    },
+  );
+
+  test.each([
+    ["1.0010000000000001", 60_000],
+    ["1.00000000000000000001", 60_000],
+    ["1.0000000000000001", 3_600_000],
+    ["0.0000166", 60_000],
+    ["1001000000000000001e-18", 60_000],
+  ])("marks the fractional millisecond duration draft %j", (draft, unitMs) => {
+    const value = parseProfileDurationDraft(draft, unitMs)!;
+    expect(Number.isInteger(value * unitMs)).toBe(false);
+    expect(
+      profileErrors(
+        {
+          ...emptyProfileForm(),
+          name: "linux-build",
+          maxTtlHours: 100,
+          idleTtlMinutes: unitMs === 60_000 ? value : 1,
+          ...(unitMs === 3_600_000 && { maxTtlHours: value }),
+        },
+        undefined,
+      ),
+    ).toMatchObject({
+      [unitMs === 60_000 ? "idleTtlMinutes" : "maxTtlHours"]:
+        "Enter a duration in whole milliseconds.",
+    });
   });
 
   test.each([
@@ -718,6 +761,103 @@ describe("runner profile form", () => {
       );
     },
   );
+
+  // The cases are the boundaries a native check on APFS (macOS 27.2.1)
+  // measured; they match TestWorkspacePaths in
+  // servers/sandrun-api/internal/profile/validate_test.go.
+  test.each([
+    ["255 ASCII characters", "/" + "a".repeat(255) + "/work", true],
+    ["256 ASCII characters", "/" + "a".repeat(256) + "/work", false],
+    ["255 two-byte characters", "/" + "é".repeat(255) + "/work", true],
+    ["256 two-byte characters", "/" + "é".repeat(256) + "/work", false],
+    [
+      "150 two-byte characters (300 bytes)",
+      "/" + "é".repeat(150) + "/work",
+      true,
+    ],
+    ["255 three-byte characters", "/" + "€".repeat(255) + "/work", true],
+    ["256 three-byte characters", "/" + "€".repeat(256) + "/work", false],
+    ["127 emoji (254 units)", "/" + "\u{1F600}".repeat(127) + "/work", true],
+    [
+      "127 emoji and 1 ASCII character",
+      "/" + "\u{1F600}".repeat(127) + "a/work",
+      true,
+    ],
+    [
+      "127 emoji and 2 ASCII characters",
+      "/" + "\u{1F600}".repeat(127) + "ab/work",
+      false,
+    ],
+    ["128 emoji (256 units)", "/" + "\u{1F600}".repeat(128) + "/work", false],
+    // 1,020 bytes of emoji and "/w" stay at the total limit of 1,024 bytes.
+    ["255 emoji (510 units)", "/" + "\u{1F600}".repeat(255) + "/w", false],
+    [
+      "127 decomposed accents (254 units)",
+      "/" + "e\u0301".repeat(127) + "/work",
+      true,
+    ],
+    [
+      "128 decomposed accents (256 units)",
+      "/" + "e\u0301".repeat(128) + "/work",
+      false,
+    ],
+    [
+      "a long parent below a valid parent",
+      "/home/" + "a".repeat(256) + "/work/project",
+      false,
+    ],
+    [
+      "a 191 byte final component below a 255 unit parent",
+      "/" +
+        "a".repeat(255) +
+        "/" +
+        "a".repeat(MAX_WORKSPACE_FINAL_SEGMENT_BYTES),
+      true,
+    ],
+  ] as const)(
+    "limits each macOS workspace path parent component to 255 UTF-16 code units: %s",
+    (_name, workspacePath, valid) => {
+      const form = {
+        ...emptyProfileForm(),
+        name: "dev-session",
+        workloadKind: WorkloadKind.DEV_SESSION,
+        guestOs: GuestOs.MACOS,
+        workspacePath,
+      };
+      const errors = withoutGuestOsError(form);
+      if (valid) {
+        expect(errors).toEqual({});
+        return;
+      }
+      expect(errors.workspacePath).toContain(
+        `${MAX_MACOS_WORKSPACE_PARENT_SEGMENT_UTF16_UNITS} UTF-16 code units`,
+      );
+    },
+  );
+
+  test("keeps the macOS final component and the long parents of other guest OSes", () => {
+    const form = {
+      ...emptyProfileForm(),
+      name: "dev-session",
+      workloadKind: WorkloadKind.DEV_SESSION,
+      guestOs: GuestOs.MACOS,
+      workspacePath:
+        "/" +
+        "a".repeat(255) +
+        "/" +
+        "a".repeat(MAX_WORKSPACE_FINAL_SEGMENT_BYTES + 1),
+    };
+    expect(withoutGuestOsError(form).workspacePath).toContain(
+      `${MAX_WORKSPACE_FINAL_SEGMENT_BYTES} UTF-8 bytes`,
+    );
+    expect(
+      withoutGuestOsError({
+        ...form,
+        guestOs: GuestOs.WINDOWS,
+        workspacePath: "C:\\" + "a".repeat(300) + "\\work",
+      }),
+    ).toEqual({});
+  });
 
   test("keeps long parent components of a workspace path", () => {
     const form = {
@@ -1260,6 +1400,29 @@ describe("GitHub callback", () => {
         "?installation_id=9223372036854775808&code=c&state=s",
       ),
     ).toBeUndefined();
+  });
+
+  test.each([
+    ["ASCII code", "code", "a", 512],
+    ["multibyte code", "code", "é", 512],
+    ["ASCII state", "state", "a", 128],
+    ["multibyte state", "state", "€", 128],
+  ] as const)("limits the %s by UTF-8 bytes", (_name, param, char, limit) => {
+    const bytes = new TextEncoder().encode(char).length;
+    const atLimit =
+      char.repeat(Math.floor(limit / bytes)) + "a".repeat(limit % bytes);
+    expect(new TextEncoder().encode(atLimit).length).toBe(limit);
+    // One more character crosses the limit, even when its character count is
+    // far below the byte limit.
+    const overLimit = atLimit + char;
+    const query = (value: string) =>
+      new URLSearchParams({
+        installation_id: "42",
+        code: param === "code" ? value : "c",
+        state: param === "state" ? value : "s",
+      }).toString();
+    expect(parseGitHubCallback(query(atLimit))).toBeDefined();
+    expect(parseGitHubCallback(query(overLimit))).toBeUndefined();
   });
 
   test("removes the query from the address bar", () => {

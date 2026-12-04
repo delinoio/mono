@@ -961,18 +961,77 @@ func TestRunPollOnLeaseReacquisition(t *testing.T) {
 	}
 }
 
-// TestRunFailedPollRetriesAtNextInterval checks that a failed poll is retried
-// at the next poll interval, not at every tick.
+// TestRunFailedPollRetriesAtNextInterval controls the clock, the timer and the
+// duration of each failing poll. A failed poll keeps the cadence: the retry
+// starts one Poll interval after the start of the failed attempt, not after its
+// end and not at every tick, whatever part of the interval the failure used.
 func TestRunFailedPollRetriesAtNextInterval(t *testing.T) {
 	t.Parallel()
-	f := newStatusFixture(t, time.Date(2026, 11, 6, 9, 0, 0, 0, time.UTC))
+	const (
+		poll     = 300 * time.Millisecond
+		tick     = 20 * time.Millisecond
+		failTime = 19 * time.Millisecond
+	)
+	base := time.Date(2026, 11, 6, 9, 0, 0, 0, time.UTC)
+	f := newStatusFixture(t, base)
 	f.fake.Fail(accountstest.MethodListBillingStatusChanges, connect.NewError(connect.CodeUnavailable, errors.New("down")))
-	f.runStatuses(t, billing.StatusTiming{Poll: 300 * time.Millisecond, Tick: 20 * time.Millisecond, UnlinkBackoffMin: time.Hour, UnlinkBackoffMax: 2 * time.Hour}, f.fake.Client(), nil, nil)
-	time.Sleep(time.Second)
-	// One poll at the first step and one every 300 ms: 4 within a second. A
-	// retry at every tick would make about 50.
-	if n := f.fake.Calls(accountstest.MethodListBillingStatusChanges); n < 3 || n > 6 {
-		t.Fatalf("polls = %d within 1s of a 300 ms poll interval, want about 4", n)
+	closed := make(chan struct{})
+	client := &blockingPolls{UsageServiceClient: f.fake.Client(), called: make(chan struct{}), release: make(chan struct{}, 1), closed: closed}
+	timer := &fakeReportTimer{fire: make(chan time.Time, 1), resets: make(chan time.Duration, 1)}
+	cadence := &clock{}
+	cadence.Set(base)
+	timing := billing.DefaultStatusTiming()
+	timing.Poll, timing.Tick = poll, tick
+	statuses := billing.NewStatuses(billing.StatusOptions{DB: f.db, Logger: f.logger, Client: client, Timing: &timing})
+	billing.SetRunSeamsForTest(statuses, cadence.Now, func(time.Duration) billing.TestStatusPollTimer {
+		return timer
+	})
+	startStatusRun(t, statuses, nil)
+	t.Cleanup(func() { close(closed) })
+
+	// nextReset returns the next timer delay and fails at once when the worker
+	// starts a poll instead, so an early retry is a deterministic failure.
+	nextReset := func(what string) time.Duration {
+		t.Helper()
+		select {
+		case d := <-timer.resets:
+			return d
+		case <-client.called:
+			t.Fatalf("%s: a poll started at %v before the retry was due", what, cadence.Now().Sub(base))
+		case <-time.After(guardTimeout):
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		return 0
+	}
+
+	for i := range 3 {
+		receive(t, client.called, "the ListBillingStatusChanges call")
+		start := cadence.Now()
+		if want := base.Add(time.Duration(i) * poll); !start.Equal(want) {
+			t.Fatalf("poll %d started at %v, want %v", i, start.Sub(base), want.Sub(base))
+		}
+		// The failure consumes part of the interval and must not move the
+		// next start.
+		cadence.Advance(failTime)
+		client.release <- struct{}{}
+		deadline := start.Add(poll)
+		for cadence.Now().Before(deadline) {
+			want := min(tick, deadline.Sub(cadence.Now()))
+			if got := nextReset(fmt.Sprintf("the timer reset of poll %d", i)); got != want {
+				t.Fatalf("poll %d timer delay at %v = %v, want %v", i, cadence.Now().Sub(start), got, want)
+			}
+			if want == time.Millisecond && cadence.Now().Sub(start) != poll-time.Millisecond {
+				t.Fatalf("poll %d: the 1 ms reset happened at %v, want %v", i, cadence.Now().Sub(start), poll-time.Millisecond)
+			}
+			cadence.Advance(want)
+			timer.Fire(t)
+		}
+		if got := cadence.Now().Sub(start); got != poll {
+			t.Fatalf("poll %d: the retry became due at %v, want %v", i, got, poll)
+		}
+		if n := f.fake.Calls(accountstest.MethodListBillingStatusChanges); n != i+1 {
+			t.Fatalf("polls before retry %d = %d, want %d", i+1, n, i+1)
+		}
 	}
 }
 

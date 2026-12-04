@@ -36,6 +36,7 @@ import {
   type GitHubInstallation,
   GitHubService,
   type ListGitHubInstallationsResponse,
+  type ListGitHubRunnerGroupsResponse,
 } from "@delino/sandrun-protos/v1/github_pb";
 import {
   type GetOwnSandLinkResponse,
@@ -76,6 +77,7 @@ import { type Localizer, type MessageKey, useI18n } from "../i18n.ts";
 import {
   AGENT_INTEGRATION_NAME_LIMIT,
   DisplayNameError,
+  trimDisplayName,
   validateDisplayName,
 } from "../name.ts";
 import { externalNavigation } from "../navigation.ts";
@@ -690,10 +692,20 @@ function RunnerGroupDialog({
   const { t } = useI18n();
   const { organizationId, role } = useOrg();
   const queryClient = useQueryClient();
-  const groups = useQuery(GitHubService.method.listGitHubRunnerGroups, {
+  const transport = useTransport();
+  const groupsInput = {
     organizationId,
     installationId: installation.installationId,
-  });
+  };
+  const groups = useQuery(
+    GitHubService.method.listGitHubRunnerGroups,
+    groupsInput,
+  );
+  const { queryKey: groupsQueryKey } = createQueryOptions(
+    GitHubService.method.listGitHubRunnerGroups,
+    groupsInput,
+    { transport },
+  );
   const update = useMutation(GitHubService.method.updateGitHubInstallation, {
     onSuccess: () => invalidateServices(queryClient, GitHubService),
   });
@@ -732,18 +744,29 @@ function RunnerGroupDialog({
       submitLabel={t("common.save")}
       submitDisabled={submitDisabled}
       onSubmit={async (opening) => {
+        // Validate against the latest group list in the query cache, not the
+        // render-time result: a refresh can write a list without the selected
+        // group before React commits it. The helper keeps the last valid list
+        // through transient errors and drops it after a terminal error.
+        const latestGroup = usableQueryData(
+          queryClient.getQueryState<ListGitHubRunnerGroupsResponse>(
+            groupsQueryKey,
+          ),
+        )?.runnerGroups.find(
+          (group) => String(group.githubRunnerGroupId) === groupId,
+        );
         if (
           !can(role, Permission.ManageIntegrations) ||
           !canSubmit() ||
           submitDisabled ||
-          selectedGroup === undefined
+          latestGroup === undefined
         ) {
           return;
         }
         await update.mutateAsync({
           organizationId,
           installationId: installation.installationId,
-          githubRunnerGroupId: selectedGroup.githubRunnerGroupId,
+          githubRunnerGroupId: latestGroup.githubRunnerGroupId,
         });
         if (opening.isCurrent()) onClose();
       }}
@@ -1071,13 +1094,16 @@ function AgentIntegrationsSection({ admin }: { admin: boolean }) {
                       </div>
                       {admin ? (
                         <div className="list-actions">
-                          <Button
-                            variant={ButtonVariant.Secondary}
-                            size={ButtonSize.Small}
-                            onClick={() => setEditing(i)}
-                          >
-                            {t("profiles.edit")}
-                          </Button>
+                          {/* An unrecognized vendor has no credential form, so it can only be deleted. */}
+                          {VENDORS.includes(i.vendor) ? (
+                            <Button
+                              variant={ButtonVariant.Secondary}
+                              size={ButtonSize.Small}
+                              onClick={() => setEditing(i)}
+                            >
+                              {t("profiles.edit")}
+                            </Button>
+                          ) : null}
                           <Button
                             variant={ButtonVariant.Danger}
                             size={ButtonSize.Small}
@@ -1190,7 +1216,7 @@ function IntegrationDialog({
         )
           return;
         const found: Record<string, string> = {};
-        const trimmedName = name.trim();
+        const trimmedName = trimDisplayName(name);
         const nameError = validateDisplayName(
           trimmedName,
           AGENT_INTEGRATION_NAME_LIMIT,

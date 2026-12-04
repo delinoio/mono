@@ -115,6 +115,21 @@ func waitForShutdownTest[T any](t *testing.T, ch <-chan T) T {
 	}
 }
 
+// joinShutdownServer waits for a runServers goroutine to exit during fixture
+// teardown. Defer it, after cancelling the server context, immediately after
+// starting the goroutine: defers run before the t.Cleanup functions that stop
+// the application and close the database pool, so the server's final usage
+// flush cannot race with that shared teardown. A goroutine that does not exit
+// is reported as a test error instead of hanging the package.
+func joinShutdownServer(t *testing.T, exited <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-exited:
+	case <-time.After(usageFlushTimeout + 5*time.Second):
+		t.Error("runServers goroutine did not exit during test teardown")
+	}
+}
+
 type shutdownResponse struct {
 	body string
 	err  error

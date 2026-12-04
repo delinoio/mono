@@ -18,6 +18,7 @@ import (
 const confirmTimeout = 2 * time.Second
 
 type confirmedSendFixture struct {
+	stream         *Stream
 	conn           *Conn
 	entered        chan struct{}
 	writeCompleted chan struct{}
@@ -73,6 +74,7 @@ func startConfirmedSend(t *testing.T, ctx context.Context, writeErr error) *conf
 		close(fixture.writeCompleted)
 		return writeErr
 	})
+	fixture.stream = s
 	go func() {
 		defer close(fixture.returned)
 		fixture.result = s.SendConfirmed(ctx, frame, nil, 0)
@@ -248,7 +250,7 @@ func TestSendConfirmedUsesTransportCompletionForTheDeadline(t *testing.T) {
 				if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 					t.Fatalf("context error = %v, want expiry before reading the confirmation", ctx.Err())
 				}
-				result := <-w.done
+				result := mustTakeSendResult(t, w.done)
 				if want := deadline.Add(tt.offset); !result.completedAt.Equal(want) {
 					t.Fatalf("transport completion = %v, want %v", result.completedAt, want)
 				}
@@ -270,4 +272,38 @@ func TestSendConfirmedUsesTransportCompletionForTheDeadline(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A stream that closes while the frame waits for the writer ends the wait with
+// ErrStreamClosed, without the context deadline and without closing the
+// connection.
+func TestSendConfirmedEndsWhenTheStreamCloses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+		defer cancel()
+		f := startConfirmedSend(t, ctx, nil)
+		f.requirePending(t)
+		f.stream.Close(false)
+		f.requireResult(t, ErrStreamClosed)
+		if err := ctx.Err(); err != nil {
+			t.Fatalf("context ended with %v, want it live", err)
+		}
+		if err := f.conn.ctx.Err(); err != nil {
+			t.Fatalf("connection closed with %v, want it live", err)
+		}
+	})
+}
+
+// The caller's context takes precedence over a stream close that is ready at
+// the same time.
+func TestSendConfirmedContextTakesPrecedenceOverStreamClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		f := startConfirmedSend(t, ctx, nil)
+		f.requirePending(t)
+		cancel()
+		f.stream.Close(false)
+		f.requireResult(t, context.Canceled)
+	})
 }

@@ -97,6 +97,8 @@ type Fake struct {
 	auth          []string
 	// failClaimCalls makes release and fail answer 503.
 	failClaimCalls bool
+	// failClaimOnce holds request IDs whose next claim answers 503.
+	failClaimOnce map[string]bool
 }
 
 // New starts a fake for a pool with one service account key.
@@ -193,6 +195,11 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		defer f.mu.Unlock()
 		if f.isClosing() {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "server closing"})
+			return
+		}
+		if f.failClaimOnce[body.ID] {
+			delete(f.failClaimOnce, body.ID)
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
 			return
 		}
 		if _, ok := f.claims[body.ID]; ok {
@@ -434,6 +441,16 @@ func (f *Fake) HoldClaim(id string, resume <-chan struct{}) <-chan struct{} {
 	return canceled
 }
 
+// FailClaimOnce makes the next claim of id answer 503, a transient error.
+func (f *Fake) FailClaimOnce(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failClaimOnce == nil {
+		f.failClaimOnce = make(map[string]bool)
+	}
+	f.failClaimOnce[id] = true
+}
+
 // Announce sends a `created` event for a request again (a duplicate).
 func (f *Fake) Announce(id string, createdAtMs int64) {
 	f.mu.Lock()
@@ -470,11 +487,17 @@ func (f *Fake) Lists() int {
 }
 
 // ScriptPages serves the given pages in order before returning to the
-// normal pending list.
+// normal pending list. It copies each page's Requests, so a later edit of the
+// caller's slices does not change a scripted response. A nil Requests stays
+// nil (JSON null) and an empty non-nil Requests stays empty (JSON []).
 func (f *Fake) ScriptPages(pages ...Page) {
+	cloned := slices.Clone(pages)
+	for i := range cloned {
+		cloned[i].Requests = slices.Clone(cloned[i].Requests)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.pages = slices.Clone(pages)
+	f.pages = cloned
 }
 
 // WatchCalls returns pending-list calls, attempted claim IDs and stream

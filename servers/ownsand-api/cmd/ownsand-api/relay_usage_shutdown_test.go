@@ -169,12 +169,22 @@ func TestRelayWriteUsageDuringShutdown(t *testing.T) {
 			finished := make(chan error, 1)
 			httpDraining := make(chan time.Time, 1)
 			const httpDrainTimeout = 100 * time.Millisecond
+			serverExited := make(chan struct{})
 			go func() {
+				defer close(serverExited)
 				finished <- runServers(serverCtx, func() {}, srv, listener, env.Logger,
 					httpDrainTimeout, func() {
 						env.Stop()
 						httpDraining <- time.Now()
 					}, func() {}, usage, nil, nil)
+			}()
+			// Runs on every exit, including early t.Fatal, before the cleanup
+			// that stops the app and closes the pool. Later defers (agent and
+			// caller cancellation) run first and unblock the handlers.
+			defer func() {
+				releaseWriter()
+				stop()
+				joinShutdownServer(t, serverExited)
 			}()
 
 			var protocols http.Protocols
@@ -312,6 +322,29 @@ func TestRelayWriteUsageDuringShutdown(t *testing.T) {
 			}
 			releaseWriter()
 			waitForShutdownTest(t, agentDone)
+			if tc.timeout {
+				// The writer was blocked through the drain timeout, so its bytes
+				// reach the meter only now, after FlushFinal closed the recorder.
+				// They must be discarded: an ordinary flush finds nothing pending
+				// and writes no new usage_counters row.
+				if err := env.App.FlushUsage(t.Context()); err != nil {
+					t.Fatalf("ordinary flush after the late write: %v", err)
+				}
+				if pending := env.App.Metering.Pending(); pending != 0 {
+					t.Fatalf("late write left %d pending counters after final flush", pending)
+				}
+				var lateRows, lateQuantity int64
+				if err := env.DB.Pool.QueryRow(t.Context(), `SELECT count(*)::bigint,
+					COALESCE(sum(quantity), 0)::bigint
+					FROM usage_counters WHERE organization_id = $1 AND meter = $2`,
+					org.ID, int16(ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS)).
+					Scan(&lateRows, &lateQuantity); err != nil {
+					t.Fatal(err)
+				}
+				if lateRows != 0 || lateQuantity != 0 {
+					t.Fatalf("late write persisted %d rows, %d bytes after final flush; want none", lateRows, lateQuantity)
+				}
+			}
 			t.Logf("drain at HTTP close: %v, shutdown: %v, persisted relay egress: %d bytes in %v, %d in %v", drain.err, shutdownErr, earlier, writeWindow, later, nextWindow)
 		})
 	}

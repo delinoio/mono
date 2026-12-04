@@ -209,13 +209,18 @@ func (c *Client) readGuestFile(ctx context.Context, s *sandrunv1.DevSession, pat
 					return offset, &readLimitError{observed: observed}
 				}
 				n, err := w.Write(data)
+				if err == nil && n != len(data) {
+					err = io.ErrShortWrite
+				}
 				if err != nil {
 					_ = stream.Close()
+					// A writer that blocked past the end of the caller context
+					// or the transfer window often fails with an unrelated I/O
+					// error; report the context error in that case.
+					if ctxErr := idle.check(false); ctxErr != nil {
+						return offset, ctxErr
+					}
 					return offset, err
-				}
-				if n != len(data) {
-					_ = stream.Close()
-					return offset, io.ErrShortWrite
 				}
 				offset += int64(n)
 				if err := idle.check(true); err != nil {

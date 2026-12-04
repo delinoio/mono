@@ -128,6 +128,7 @@ import {
   API_KEY_NAME_LIMIT,
   DisplayNameError,
   ORGANIZATION_NAME_LIMIT,
+  trimDisplayName,
   validateDisplayName,
 } from "../name.ts";
 import { compareQueueOrder, type QueuePosition } from "../queue.ts";
@@ -1021,6 +1022,39 @@ function validateListFilter(
   }
 }
 
+/**
+ * Mirrors the API's runner_profile_id list filter: an empty filter selects
+ * every profile, a valid UUID v7 matches in any hex case and anything else is
+ * rejected before filtering and pagination.
+ */
+function normalizeRunnerProfileFilter(value: string): string {
+  if (value === "") return "";
+  const lowered = value.toLowerCase();
+  if (!isUuidV7(lowered)) {
+    throw new ConnectError(
+      "invalid runner_profile_id: must be a UUID v7",
+      Code.InvalidArgument,
+    );
+  }
+  return lowered;
+}
+
+/** Mirrors the API's owner_user_id filter: an explicit value must be set. */
+function requireOwnerUserIdFilter(value: string): void {
+  if (value === "") {
+    throw new ConnectError(
+      "invalid owner_user_id: is empty",
+      Code.InvalidArgument,
+    );
+  }
+  if (value.includes("\0")) {
+    throw new ConnectError(
+      "invalid owner_user_id: must not contain NUL",
+      Code.InvalidArgument,
+    );
+  }
+}
+
 function requireValidDisplayName(name: string, limit: number): void {
   const error = validateDisplayName(name, limit);
   if (error === undefined) return;
@@ -1373,7 +1407,7 @@ export function createMockTransport(
   return createRouterTransport((router) => {
     router.service(OrganizationService, {
       createOrganization(req) {
-        const name = req.name.trim();
+        const name = trimDisplayName(req.name);
         requireValidDisplayName(name, ORGANIZATION_NAME_LIMIT);
         const id = uuidV7();
         const org = emptyOrg(id, name);
@@ -1640,17 +1674,40 @@ export function createMockTransport(
           if (key.userId === m.userId) revokePersonalKey(org, key);
         }
         for (const r of org.requests) {
-          if (
-            r.kind === WorkloadKind.DEV_SESSION &&
-            r.state === RequestState.QUEUED &&
-            r.ownerUserId === m.userId
-          )
+          if (r.kind !== WorkloadKind.DEV_SESSION || r.ownerUserId !== m.userId)
+            continue;
+          if (r.state === RequestState.QUEUED) {
             endRequest(
               org,
               r,
               RequestState.CANCELED,
               RequestEndReason.MEMBER_REMOVED,
             );
+          } else if (
+            r.state === RequestState.STARTING ||
+            r.state === RequestState.RUNNING
+          ) {
+            // The control plane deletes the sandbox of a started session, so
+            // the session ends and its open runner is deleted with it.
+            const session = org.devSessions.find(
+              (s) => s.devSessionId === r.requestId,
+            );
+            const runnerId = r.runnerId || session?.runnerId;
+            const runner = runnerId
+              ? org.runners.find(
+                  (x) =>
+                    x.runnerId === runnerId && OPEN_RUNNER_STATES.has(x.state),
+                )
+              : undefined;
+            endRequest(
+              org,
+              r,
+              RequestState.ENDED,
+              RequestEndReason.MEMBER_REMOVED,
+            );
+            if (runner !== undefined)
+              endRunner(org, runner, RunnerEndReason.DELETED_BY_USER);
+          }
         }
         audit(
           org,
@@ -1985,7 +2042,7 @@ export function createMockTransport(
       createAgentIntegration(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
-        const name = req.name.trim();
+        const name = trimDisplayName(req.name);
         requireValidDisplayName(name, AGENT_INTEGRATION_NAME_LIMIT);
         if (org.integrations.some((i) => i.name === name))
           throw new ConnectError(
@@ -1994,6 +2051,16 @@ export function createMockTransport(
           );
         if (req.vendor === AgentVendor.UNSPECIFIED)
           throw new ConnectError("vendor is required", Code.InvalidArgument);
+        // Mirror the production service: settings must be present and match
+        // the vendor (an explicit empty Claude Code member is valid).
+        if (
+          req.settings.case === undefined ||
+          req.settings.case !== VENDOR_SETTINGS_CASE[req.vendor]
+        )
+          throw new ConnectError(
+            `invalid settings: must be the settings of ${AgentVendor[req.vendor]}`,
+            Code.InvalidArgument,
+          );
         const id = uuidV7();
         const integration = create(AgentIntegrationSchema, {
           agentIntegrationId: id,
@@ -2085,7 +2152,7 @@ export function createMockTransport(
         }
         let name = i.name;
         if (updateName) {
-          name = req.name.trim();
+          name = trimDisplayName(req.name);
           requireValidDisplayName(name, AGENT_INTEGRATION_NAME_LIMIT);
           if (
             org.integrations.some((other) => other !== i && other.name === name)
@@ -2393,10 +2460,12 @@ export function createMockTransport(
                   a.requestId.localeCompare(b.requestId),
               )
           : [];
+        const runnerProfileId = normalizeRunnerProfileFilter(
+          req.runnerProfileId,
+        );
         const items = [...active, ...ended].filter(
           (r) =>
-            (req.runnerProfileId === "" ||
-              r.runnerProfileId === req.runnerProfileId) &&
+            (runnerProfileId === "" || r.runnerProfileId === runnerProfileId) &&
             (req.kind === WorkloadKind.UNSPECIFIED || r.kind === req.kind) &&
             (!hasStateFilter || req.states.includes(r.state)),
         );
@@ -2423,6 +2492,16 @@ export function createMockTransport(
             "only a queued request can be canceled",
             Code.FailedPrecondition,
           );
+        // Mirror the server: a requeue increments the count, so a mismatch
+        // means the confirmation targeted an earlier attempt.
+        if (
+          req.expectedStartAttempts !== undefined &&
+          req.expectedStartAttempts !== r.startAttempts
+        )
+          throw new ConnectError(
+            "the request start attempts changed since the confirmation",
+            Code.FailedPrecondition,
+          );
         endRequest(
           org,
           r,
@@ -2440,10 +2519,12 @@ export function createMockTransport(
       listRunners(req) {
         const { org } = membership(req.organizationId);
         validateListFilter("states", RunnerStateSchema, req.states);
+        const runnerProfileId = normalizeRunnerProfileFilter(
+          req.runnerProfileId,
+        );
         const items = org.runners.filter(
           (r) =>
-            (req.runnerProfileId === "" ||
-              r.runnerProfileId === req.runnerProfileId) &&
+            (runnerProfileId === "" || r.runnerProfileId === runnerProfileId) &&
             (req.states.length > 0
               ? req.states.includes(r.state)
               : req.includeEnded || !TERMINAL_RUNNER_STATES.has(r.state)),
@@ -2626,11 +2707,20 @@ export function createMockTransport(
     router.service(ApiKeyService, {
       createApiKey(req) {
         const { org } = membership(req.organizationId);
-        const name = req.name.trim();
+        const name = trimDisplayName(req.name);
         requireValidDisplayName(name, API_KEY_NAME_LIMIT);
+        // The production API truncates the supplied expiry to whole
+        // microseconds before validating and storing it; mirror that here.
+        const expiresAt =
+          req.expiresAt === undefined
+            ? undefined
+            : create(TimestampSchema, {
+                seconds: req.expiresAt.seconds,
+                nanos: req.expiresAt.nanos - (req.expiresAt.nanos % 1000),
+              });
         if (
-          req.expiresAt !== undefined &&
-          compareTimestamps(req.expiresAt, timestampFromMs(now())) <= 0
+          expiresAt !== undefined &&
+          compareTimestamps(expiresAt, timestampFromMs(now())) <= 0
         )
           throw new ConnectError(
             "expires_at must be in the future",
@@ -2646,7 +2736,7 @@ export function createMockTransport(
             displayPrefix: value.slice(0, 9),
             state: ApiKeyState.ACTIVE,
             createdAt: ts(),
-            expiresAt: req.expiresAt,
+            expiresAt,
           }),
           { userId },
         );
@@ -2733,6 +2823,11 @@ export function createMockTransport(
       listDevSessions(req) {
         const { org } = membership(req.organizationId);
         validateListFilter("states", RequestStateSchema, req.states);
+        if (req.owner.case === "ownerUserId")
+          requireOwnerUserIdFilter(req.owner.value);
+        const runnerProfileId = normalizeRunnerProfileFilter(
+          req.runnerProfileId,
+        );
         const items = org.devSessions.filter(
           (s) =>
             (req.owner.case !== "ownedByCaller" ||
@@ -2740,8 +2835,7 @@ export function createMockTransport(
               s.ownerUserId === userId) &&
             (req.owner.case !== "ownerUserId" ||
               s.ownerUserId === req.owner.value) &&
-            (req.runnerProfileId === "" ||
-              s.runnerProfileId === req.runnerProfileId) &&
+            (runnerProfileId === "" || s.runnerProfileId === runnerProfileId) &&
             (req.states.length > 0
               ? req.states.includes(s.state)
               : req.includeEnded || !TERMINAL_REQUEST_STATES.has(s.state)),

@@ -4,12 +4,15 @@ package paddletest
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
@@ -263,6 +266,28 @@ func TestSubscriptionUpdatesAdvanceWithFixedClock(t *testing.T) {
 	}
 }
 
+func TestCancelRejectsMissingOrUnknownTiming(t *testing.T) {
+	t.Parallel()
+
+	const path = "/subscriptions/sub_timing/cancel"
+	for name, requestBody := range map[string]string{
+		"missing":   `{}`,
+		"empty":     `{"effective_from":""}`,
+		"unknown":   `{"effective_from":"next_month"}`,
+		"not text":  `{"effective_from":1}`,
+		"wrong key": `{"effective_at":"next_billing_period"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			fake := New(t)
+			fake.SetSubscription(paddle.Subscription{ID: "sub_timing", Status: paddle.SubscriptionStatusActive})
+			assertRuleResponse(t, fake, http.MethodPost, path, requestBody, http.StatusBadRequest,
+				"{\"error\":{\"code\":\"invalid_field\",\"type\":\"request_error\"}}\n")
+		})
+	}
+}
+
 func transactionRequest(method, path, body string) *http.Request {
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
 	request.Header.Set("Authorization", "Bearer "+APIKey)
@@ -488,4 +513,243 @@ func TestSubscriptionSnapshotIsolation(t *testing.T) {
 			t.Errorf("billing period = %#v, want unchanged", got.CurrentBillingPeriod)
 		}
 	})
+}
+
+// cleanupRecorder lets a test run the cleanup of a fake while the test is
+// still running.
+type cleanupRecorder struct {
+	testing.TB
+	cleanups []func()
+}
+
+func (c *cleanupRecorder) Cleanup(f func()) { c.cleanups = append(c.cleanups, f) }
+
+func (c *cleanupRecorder) runCleanups() {
+	for _, f := range slices.Backward(c.cleanups) {
+		f()
+	}
+}
+
+func TestShutdownReleasesHangRules(t *testing.T) {
+	const path = "/subscriptions/sub_hang/charge"
+	recorder := &cleanupRecorder{TB: t}
+	fake := newServer(recorder, time.Now)
+	t.Cleanup(recorder.runCleanups) // Runs the cleanup again if the test fails early; it is idempotent.
+	fake.SetSubscription(paddle.Subscription{ID: "sub_hang", Status: paddle.SubscriptionStatusActive})
+	fake.FailCharges(&Failure{Hang: true})
+
+	// The caller context stays live for the whole test, so only the shutdown
+	// of the fake can release the handler.
+	clientDone := make(chan error, 1)
+	go func() {
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, fake.URL+path, strings.NewReader("{}"))
+		if err != nil {
+			clientDone <- err
+			return
+		}
+		request.Header.Set("Authorization", "Bearer "+APIKey)
+		request.Header.Set("Paddle-Version", "1")
+		response, err := http.DefaultClient.Do(request)
+		if err == nil {
+			response.Body.Close()
+		}
+		clientDone <- err
+	}()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for len(fake.Charges()) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("hanging request never reached the fake")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	select {
+	case err := <-clientDone:
+		t.Fatalf("hanging request finished before shutdown with error %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	closed := make(chan struct{})
+	go func() {
+		recorder.runCleanups()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("cleanup did not return while a hanging request was active")
+	}
+	if t.Context().Err() != nil {
+		t.Fatal("test context ended before the assertion")
+	}
+	select {
+	case <-clientDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("hanging client did not return after shutdown")
+	}
+}
+
+func TestChargeRouteMatching(t *testing.T) {
+	const chargeFailureCode = "charge_failure"
+	fake := New(t)
+	fake.SetSubscription(paddle.Subscription{ID: "sub_demo", Status: paddle.SubscriptionStatusActive})
+	fake.FailCharges(&Failure{Status: http.StatusTooManyRequests, Code: chargeFailureCode})
+
+	assertRuleResponse(t, fake, http.MethodPost, "/subscriptions/sub_demo/charge", "{}", http.StatusTooManyRequests, failureBody(chargeFailureCode))
+	if got := len(fake.Charges()); got != 1 {
+		t.Fatalf("recorded %d charges after a real charge, want 1", got)
+	}
+
+	for _, path := range []string{
+		"/subscriptions/sub_demo/other/charge",
+		"/subscriptions/x/y/charge",
+		"/transactions/x/charge",
+		"/foo/bar/charge",
+		"/subscriptions//charge",
+		"/charge",
+	} {
+		status, body := sendRequest(t, fake, http.MethodPost, path, "{}")
+		if status != http.StatusNotFound {
+			t.Errorf("POST %s returned status %d and body %q, want %d without the charge failure", path, status, body, http.StatusNotFound)
+		}
+	}
+	if got := len(fake.Charges()); got != 1 {
+		t.Errorf("recorded %d charges after unrelated routes, want 1", got)
+	}
+	if status, _ := sendRequest(t, fake, http.MethodGet, "/subscriptions/sub_demo/charge", ""); status != http.StatusNotFound {
+		t.Errorf("GET charge route returned status %d, want %d", status, http.StatusNotFound)
+	}
+	if got := len(fake.Charges()); got != 1 {
+		t.Errorf("recorded %d charges after a GET, want 1", got)
+	}
+}
+
+func TestRequestBodyValidation(t *testing.T) {
+	t.Parallel()
+	const validBody = `{"collection_mode":"manual","custom_data":{"k":"v"}}`
+	readFailure := errors.New("connection reset")
+
+	t.Run("malformed JSON creates nothing", func(t *testing.T) {
+		t.Parallel()
+		for _, body := range []string{`{"collection_mode":`, `not json`, `[1,2]`, `{"a":1} trailing`} {
+			fake := New(t)
+			assertRuleResponse(t, fake, http.MethodPost, "/transactions", body, http.StatusBadRequest, failureBody(CodeInvalidRequest))
+			assertNoTransaction(t, fake)
+		}
+	})
+
+	t.Run("read error creates nothing even when the bytes read are valid JSON", func(t *testing.T) {
+		t.Parallel()
+		fake := New(t)
+		body := io.MultiReader(strings.NewReader(validBody), iotest.ErrReader(readFailure))
+		request := httptest.NewRequest(http.MethodPost, "/transactions", body)
+		request.Header.Set("Authorization", "Bearer "+APIKey)
+		request.Header.Set("Paddle-Version", "1")
+		recorder := httptest.NewRecorder()
+		fake.serve(recorder, request)
+		if recorder.Code != http.StatusBadRequest || recorder.Body.String() != failureBody(CodeInvalidRequest) {
+			t.Fatalf("read error answered status %d and body %q, want %d and %q",
+				recorder.Code, recorder.Body.String(), http.StatusBadRequest, failureBody(CodeInvalidRequest))
+		}
+		assertNoTransaction(t, fake)
+	})
+
+	t.Run("valid JSON creates the draft", func(t *testing.T) {
+		t.Parallel()
+		fake := New(t)
+		txn := transactionResponse(t, fake, http.MethodPost, "/transactions", validBody, http.StatusCreated)
+		stored, ok := fake.Transaction(txn.ID)
+		if !ok || stored.CollectionMode != "manual" || stored.CustomData["k"] != "v" {
+			t.Fatalf("stored transaction = %+v, found %v, want the draft from the request body", stored, ok)
+		}
+		if want := fake.NewID("txn"); want != "txn_00000000000000000000000002" {
+			t.Fatalf("next ID = %q, want the second ID after one creation", want)
+		}
+	})
+
+	t.Run("empty body still works", func(t *testing.T) {
+		t.Parallel()
+		fake := New(t)
+		transactionResponse(t, fake, http.MethodPost, "/transactions", "", http.StatusCreated)
+	})
+
+	t.Run("failure rules and overrides win over the body check", func(t *testing.T) {
+		t.Parallel()
+		fake := New(t)
+		fake.Fail("POST /transactions", &Failure{Status: http.StatusServiceUnavailable, Code: "explicit_failure"})
+		assertRuleResponse(t, fake, http.MethodPost, "/transactions", "{", http.StatusServiceUnavailable, failureBody("explicit_failure"))
+		fake.Fail("POST /transactions", nil)
+		fake.Respond("POST /transactions", http.StatusAccepted, `{"rule":"response"}`)
+		assertRuleResponse(t, fake, http.MethodPost, "/transactions", "{", http.StatusAccepted, `{"rule":"response"}`)
+		fake.Respond("POST /transactions", 0, "")
+		assertRuleResponse(t, fake, http.MethodPost, "/transactions", "{", http.StatusBadRequest, failureBody(CodeInvalidRequest))
+		assertNoTransaction(t, fake)
+	})
+}
+
+// assertNoTransaction checks that no request created a transaction and that
+// no request consumed an ID: the next ID is the first one.
+func assertNoTransaction(t *testing.T, fake *Server) {
+	t.Helper()
+	fake.mu.Lock()
+	count := len(fake.transactions)
+	fake.mu.Unlock()
+	if count != 0 {
+		t.Errorf("fake stored %d transactions, want 0", count)
+	}
+	if got, want := fake.NewID("txn"), "txn_00000000000000000000000001"; got != want {
+		t.Errorf("next ID = %q, want %q because no ID was allocated", got, want)
+	}
+}
+
+func TestFailureRulesAreSnapshots(t *testing.T) {
+	t.Parallel()
+	fake := New(t)
+	fake.SetSubscription(paddle.Subscription{ID: "sub_demo", Status: paddle.SubscriptionStatusActive})
+	shared := &Failure{Status: http.StatusServiceUnavailable, Code: "registered"}
+	fake.Fail("POST /transactions", shared)
+	fake.FailCharges(shared)
+
+	// Editing the caller's value must change neither rule.
+	shared.Status = http.StatusTeapot
+	shared.Code = "edited"
+	shared.Hang = true
+	shared.Truncate = true
+
+	const chargePath = "/subscriptions/sub_demo/charge"
+	assertRuleResponse(t, fake, http.MethodPost, "/transactions", "{}", http.StatusServiceUnavailable, failureBody("registered"))
+	assertRuleResponse(t, fake, http.MethodPost, chargePath, "{}", http.StatusServiceUnavailable, failureBody("registered"))
+
+	// Replacing one rule leaves the other in place.
+	fake.Fail("POST /transactions", &Failure{Status: http.StatusBadGateway, Code: "replaced"})
+	assertRuleResponse(t, fake, http.MethodPost, "/transactions", "{}", http.StatusBadGateway, failureBody("replaced"))
+	assertRuleResponse(t, fake, http.MethodPost, chargePath, "{}", http.StatusServiceUnavailable, failureBody("registered"))
+
+	// Removal still works.
+	fake.Fail("POST /transactions", nil)
+	fake.FailCharges(nil)
+	transactionResponse(t, fake, http.MethodPost, "/transactions", "{}", http.StatusCreated)
+	if status, body := sendRequest(t, fake, http.MethodPost, chargePath, "{}"); status != http.StatusOK {
+		t.Errorf("charge after removal returned status %d and body %q, want %d", status, body, http.StatusOK)
+	}
+}
+
+func TestFailureEditDuringRequestsHasNoRace(t *testing.T) {
+	t.Parallel()
+	fake := New(t)
+	shared := &Failure{Status: http.StatusServiceUnavailable, Code: "registered"}
+	fake.Fail("POST /transactions", shared)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 50 {
+			shared.Status = http.StatusTeapot + i
+		}
+	}()
+	for range 50 {
+		if status, _ := sendRequest(t, fake, http.MethodPost, "/transactions", "{}"); status != http.StatusServiceUnavailable {
+			t.Errorf("status = %d, want %d", status, http.StatusServiceUnavailable)
+		}
+	}
+	<-done
 }

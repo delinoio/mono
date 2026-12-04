@@ -5,6 +5,7 @@ import {
   type ReactNode,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -188,6 +189,19 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
     const [current, setCurrent] = useState(initial);
     const [pendingLanguage, setPendingLanguage] = useState<string | null>(null);
     const latest = useRef(0);
+    const mounted = useRef(false);
+    useEffect(() => {
+      // Set in the setup, not only initially, so React Strict Mode's
+      // setup/cleanup/setup sequence leaves the provider mounted.
+      mounted.current = true;
+      return () => {
+        // An unmounted provider must not write the shared storage or the
+        // document language, and must not touch its replacement's state.
+        // Invalidating the counter also drops every pending load.
+        mounted.current = false;
+        latest.current += 1;
+      };
+    }, []);
     // Persistence writes run one at a time in selection order, so a slow
     // earlier write cannot finish after a later one and leave the worker
     // with an outdated language.
@@ -201,7 +215,10 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
       try {
         const messages = await catalog(lang);
         // A later selection wins over a slower earlier load.
-        if (request !== latest.current) return;
+        // The same check also drops the load of an unmounted provider. The
+        // promise then resolves without throwing, because the caller did not
+        // fail; its selection was superseded by the unmount.
+        if (request !== latest.current || !mounted.current) return;
         storeLanguage(storageKey, lang);
         applyDocumentLanguage(lang);
         setCurrent({ lang, messages });
@@ -211,12 +228,18 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
           // this write.
           const write = persistQueue.current
             .catch(() => {})
-            .then(() => persist(lang));
+            .then(() => {
+              // The queue can wait on a slow earlier write; an unmount in
+              // the meantime cancels this write.
+              if (request !== latest.current || !mounted.current) return;
+              return persist(lang);
+            });
           persistQueue.current = write;
           await write;
         }
       } finally {
-        if (request === latest.current) setPendingLanguage(null);
+        if (request === latest.current && mounted.current)
+          setPendingLanguage(null);
       }
     }, []);
 

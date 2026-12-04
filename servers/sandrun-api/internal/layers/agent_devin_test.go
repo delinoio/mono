@@ -23,6 +23,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
+	"github.com/delinoio/mono/go/ownsand"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/devin"
@@ -653,6 +654,14 @@ func TestDevinLookupFailureReleaseGrace(t *testing.T) {
 
 func newDevinReleaseWorld(t *testing.T, sid string) (*devinWorld, string, time.Time) {
 	t.Helper()
+	return newDevinReleaseWorldStarted(t, sid, true)
+}
+
+// newDevinReleaseWorldStarted ends the request COMPLETED. With started false
+// the request keeps an empty start_time, like a worker that exited 0 before
+// SandRun recorded RUNNING.
+func newDevinReleaseWorldStarted(t *testing.T, sid string, started bool) (*devinWorld, string, time.Time) {
+	t.Helper()
 	w := newDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
 	w.full()
 	w.devin.AddSession(sid, true)
@@ -660,13 +669,48 @@ func newDevinReleaseWorld(t *testing.T, sid string) (*devinWorld, string, time.T
 	// Stop background polling so each test step owns one round of release.
 	w.env.Stop()
 	endedAt := w.env.Clock.Now()
+	var startTime *time.Time
+	if started {
+		st := endedAt.Add(-time.Minute)
+		startTime = &st
+	}
 	if _, err := w.env.DB.Pool.Exec(t.Context(), `
 		UPDATE requests SET state = $2, end_reason = $3, start_time = $4
 		WHERE request_id = $1`, requestID, sandrunv1.RequestState_REQUEST_STATE_ENDED,
-		sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED, endedAt.Add(-time.Minute)); err != nil {
+		sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED, startTime); err != nil {
 		t.Fatal(err)
 	}
 	return w, requestID, endedAt
+}
+
+// TestDevinCompletedWithoutStartIsServed: a request that ended COMPLETED
+// without a recorded start still counts as served work. Release waits for
+// the session status or the grace, and shows no operator message.
+func TestDevinCompletedWithoutStartIsServed(t *testing.T) {
+	t.Parallel()
+	const sid = "ses-completed-unstarted"
+	w, requestID, endedAt := newDevinReleaseWorldStarted(t, sid, false)
+	ctx := t.Context()
+	if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE requests SET end_time = $2 WHERE request_id = $1", requestID, endedAt); err != nil {
+		t.Fatal(err)
+	}
+	w.l.Agents.Poll(ctx)
+	w.assertClaim(t, requestID, agent.ClaimHeld)
+	w.assertNoRelease(t, sid)
+	if len(w.devin.Messages(sid)) != 0 {
+		t.Fatal("operator message for a completed session")
+	}
+
+	// The test world configures one minute of release grace.
+	w.env.Clock.Advance(time.Minute)
+	w.l.Agents.Poll(ctx)
+	w.assertClaim(t, requestID, agent.ClaimReleased)
+	if releases := w.devin.Releases(sid); releases != 1 {
+		t.Fatalf("releases = %d, want 1", releases)
+	}
+	if len(w.devin.Messages(sid)) != 0 {
+		t.Fatal("operator message for a completed session")
+	}
 }
 
 func testDevinLookupFailureReleaseGrace(t *testing.T, failLookup func(*devinfake.Fake, string), wantError string) {
@@ -1687,5 +1731,243 @@ func TestDevinOperatorMessageSurvivesReleaseRetry(t *testing.T) {
 	}
 	if m := w.devin.Messages(sid); len(m) != 1 {
 		t.Fatalf("operator messages after the release = %q, want one", m)
+	}
+}
+
+// expireWaitingDevinSession expires a waiting session at the maximum queue
+// wait, with the message call answering messageStatus, and stops background
+// polling so that each Poll in a test is one retry round.
+func expireWaitingDevinSession(t *testing.T, w *devinWorld, sid string, messageStatus int) *sandrunv1.Request {
+	t.Helper()
+	w.full()
+	w.devin.AddSession(sid, true)
+	req := w.requestBySource(t, sid)
+	w.devin.FailMessages(messageStatus)
+	w.env.Clock.Advance(2 * time.Hour)
+	w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_EXPIRED)
+	eventually(t, "the first message attempt", func() bool { return w.devin.MessageAttempts(sid) >= 1 })
+	w.env.Stop()
+	return req
+}
+
+// TestDevinTransientOperatorMessageFailureKeepsClaim: a 429 or 5xx answer to
+// the operator message delivered nothing, so the claim stays held without a
+// release call. The next poll sends the message once and releases.
+func TestDevinTransientOperatorMessageFailureKeepsClaim(t *testing.T) {
+	t.Parallel()
+	for _, status := range []int{http.StatusServiceUnavailable, http.StatusTooManyRequests} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			t.Parallel()
+			const sid = "ses-message-transient"
+			w := newDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+			req := expireWaitingDevinSession(t, w, sid, status)
+			ctx := t.Context()
+			w.l.Agents.Poll(ctx)
+			w.assertClaim(t, req.GetRequestId(), agent.ClaimHeld)
+			if n := w.devin.ReleaseAttempts(sid); n != 0 {
+				t.Fatalf("release attempts = %d, want 0 while the message fails", n)
+			}
+			if m := w.devin.Messages(sid); len(m) != 0 {
+				t.Fatalf("messages = %q, want none", m)
+			}
+			w.devin.FailMessages(0)
+			w.l.Agents.Poll(ctx)
+			w.assertClaim(t, req.GetRequestId(), agent.ClaimReleased)
+			if m := w.devin.Messages(sid); len(m) != 1 || !strings.Contains(m[0], "maximum queue wait") {
+				t.Fatalf("messages = %q, want one", m)
+			}
+			if r := w.devin.Releases(sid); r != 1 {
+				t.Fatalf("releases = %d, want 1", r)
+			}
+		})
+	}
+}
+
+// TestDevinPermanentOrUncertainOperatorMessageFailureReleases: a permanent 4xx
+// answer, or an uncertain reply (an unresolved 3xx), does not hold the release.
+func TestDevinPermanentOrUncertainOperatorMessageFailureReleases(t *testing.T) {
+	t.Parallel()
+	for _, status := range []int{http.StatusNotFound, http.StatusBadRequest, http.StatusTemporaryRedirect} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			t.Parallel()
+			const sid = "ses-message-final"
+			w := newDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+			req := w.devinWaitingForStatus(t, sid, status)
+			w.assertClaim(t, req.GetRequestId(), agent.ClaimReleased)
+			if r := w.devin.Releases(sid); r != 1 {
+				t.Fatalf("releases = %d, want 1", r)
+			}
+			if m := w.devin.Messages(sid); len(m) != 0 {
+				t.Fatalf("messages = %q, want none", m)
+			}
+		})
+	}
+}
+
+func (w *devinWorld) devinWaitingForStatus(t *testing.T, sid string, status int) *sandrunv1.Request {
+	t.Helper()
+	w.full()
+	w.devin.AddSession(sid, true)
+	req := w.requestBySource(t, sid)
+	w.devin.FailMessages(status)
+	w.env.Clock.Advance(2 * time.Hour)
+	w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_EXPIRED)
+	eventually(t, "release despite the failed message", func() bool { return w.devin.Releases(sid) == 1 })
+	eventually(t, "the claim is released", func() bool {
+		cl, err := w.l.Agents.Claim(t.Context(), req.GetRequestId())
+		return err == nil && cl.State == agent.ClaimReleased
+	})
+	return req
+}
+
+// TestDevinOperatorMessageRetryEndsAtReleaseGrace: a message call that keeps
+// failing with 503 cannot hold the claim forever. Once the release grace has
+// passed since the request ended, the release goes on without the message.
+func TestDevinOperatorMessageRetryEndsAtReleaseGrace(t *testing.T) {
+	t.Parallel()
+	const sid = "ses-message-bound"
+	w := newDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	req := expireWaitingDevinSession(t, w, sid, http.StatusServiceUnavailable)
+	ctx := t.Context()
+	w.l.Agents.Poll(ctx)
+	w.assertClaim(t, req.GetRequestId(), agent.ClaimHeld)
+	if n := w.devin.ReleaseAttempts(sid); n != 0 {
+		t.Fatalf("release attempts = %d before the grace, want 0", n)
+	}
+	w.env.Clock.Advance(devin.DefaultReleaseGrace)
+	w.l.Agents.Poll(ctx)
+	w.assertClaim(t, req.GetRequestId(), agent.ClaimReleased)
+	if r := w.devin.Releases(sid); r != 1 {
+		t.Fatalf("releases = %d, want 1", r)
+	}
+	if m := w.devin.Messages(sid); len(m) != 0 {
+		t.Fatalf("messages = %q, want none", m)
+	}
+}
+
+// TestDevinRecoversPendingStartAfterLeaseHandoff: the driver that sends the
+// Devin worker start loses its lease after OwnSand reports Started and before
+// the start outcome commits. The successor must attach to the reserved exec in
+// the original sandbox and must not write the credential or start a second
+// worker.
+func TestDevinRecoversPendingStartAfterLeaseHandoff(t *testing.T) {
+	t.Parallel()
+	w := newDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	type execRef struct{ sandboxID, execID string }
+	starts := make(chan execRef, 8)
+	attaches := make(chan execRef, 8)
+	exit := make(chan struct{})
+	var attempts atomic.Int32
+	w.fake.SetExec(func(ctx context.Context, sandboxID string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
+		code := int64(0)
+		if !strings.Contains(p.Command[len(p.Command)-1], agent.LogFile) {
+			return &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
+		}
+		select {
+		case starts <- execRef{sandboxID, p.ExecID}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		now := time.Now()
+		return nil, p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: p.ExecID, StartTime: &now})
+	}, func(ctx context.Context, sandboxID, execID string, p ownsand.AttachParams) (*ownsand.ExecResult, error) {
+		select {
+		case attaches <- execRef{sandboxID, execID}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		if attempts.Add(1) == 1 {
+			return nil, connect.NewWireError(connect.CodeUnavailable, errors.New("injected attachment failure"))
+		}
+		now := time.Now()
+		if err := p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: execID, StartTime: &now}); err != nil {
+			return nil, err
+		}
+		select {
+		case <-exit:
+			return &ownsand.ExecResult{ExecID: execID, Kind: ownsand.ExecResultExited, ExitCode: new(int64)}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	// Keep the start outcome from committing until the old driver stops.
+	pool := w.env.DB.Pool
+	if _, err := pool.Exec(t.Context(), `
+		CREATE FUNCTION fail_devin_start() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			RAISE EXCEPTION 'injected Devin start commit failure' USING ERRCODE = '40001';
+		END;
+		$$;
+		CREATE CONSTRAINT TRIGGER fail_devin_start
+			AFTER UPDATE ON runners DEFERRABLE INITIALLY DEFERRED
+			FOR EACH ROW WHEN (OLD.program_exec_id IS NULL AND NEW.program_exec_id IS NOT NULL)
+			EXECUTE FUNCTION fail_devin_start();`); err != nil {
+		t.Fatal(err)
+	}
+	w.devin.AddSession("ses-handoff", true)
+	req := w.requestBySource(t, "ses-handoff")
+	var start execRef
+	select {
+	case start = <-starts:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the Devin worker start did not reach OwnSand")
+	}
+	eventually(t, "the failed start commit", func() bool {
+		return strings.Contains(w.env.Logs.String(), "injected Devin start commit failure")
+	})
+	w.env.StopBackground()
+	runnerID := w.request(t, req.GetRequestId()).GetRunnerId()
+	runner := w.runner(t, runnerID)
+	if runner.GetState() != sandrunv1.RunnerState_RUNNER_STATE_PREPARING || runner.GetOwnsandSandboxId() != start.sandboxID {
+		t.Fatalf("runner after failed start commit = %v", runner)
+	}
+	execIDs := func() (pending, saved string) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `
+			SELECT COALESCE(pending_program_exec_id::text, ''), COALESCE(program_exec_id::text, '')
+			FROM runners WHERE runner_id = $1`, runnerID).Scan(&pending, &saved); err != nil {
+			t.Fatal(err)
+		}
+		return pending, saved
+	}
+	if pending, saved := execIDs(); pending != start.execID || saved != "" {
+		t.Fatalf("pending and saved exec IDs = %q and %q, want %q pending only", pending, saved, start.execID)
+	}
+	writes := w.fake.Calls("WriteFile")
+	if _, err := pool.Exec(t.Context(), "DROP TRIGGER fail_devin_start ON runners; DROP FUNCTION fail_devin_start();"); err != nil {
+		t.Fatal(err)
+	}
+	w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{
+		OwnSand: w.fake, AgentTiming: fastAgentTiming(),
+		Devin: devin.Options{BaseURL: w.devin.Server.URL, ReleaseGrace: time.Minute},
+	}, &layers.Layers{}))
+
+	// The first attach fails; the second one confirms the original start.
+	for range 2 {
+		select {
+		case got := <-attaches:
+			if got != start {
+				t.Fatalf("AttachExec = %v, want the original %v", got, start)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the successor did not attach to the original exec")
+		}
+	}
+	w.waitRunner(t, runnerID, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)
+	if pending, saved := execIDs(); pending != "" || saved != start.execID {
+		t.Fatalf("pending and saved exec IDs = %q and %q, want %q saved only", pending, saved, start.execID)
+	}
+	if got := w.fake.Calls("WriteFile"); got != writes {
+		t.Fatalf("credential writes = %d, want %d", got, writes)
+	}
+	close(exit)
+	ended := w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_ENDED)
+	if ended.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED {
+		t.Fatalf("recovered request outcome = %v", ended)
+	}
+	select {
+	case duplicate := <-starts:
+		t.Fatalf("second worker start = %v", duplicate)
+	default:
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -108,7 +109,15 @@ func (a *Adapter) Start(ctx context.Context, g *work.Guest) (work.StartResult, e
 	if err != nil {
 		return work.StartResult{}, fmt.Errorf("write the JIT configuration file: %w", err)
 	}
+	// Reserve the exec ID durably right before the exec, so a successor can
+	// attach to this exec if the holder stops before it saves the ID. Before
+	// this point a stopped holder leaves no exec, and a retry can start over.
 	execID := api.NewID()
+	if g.ReserveProgramExec != nil {
+		if execID, err = g.ReserveProgramExec(ctx); err != nil {
+			return work.StartResult{}, err
+		}
+	}
 	res, err := g.Exec(ctx, ownsand.ExecParams{ExecID: execID, Command: StartCommand(r.GuestOS), OnEvent: func(ev ownsand.ExecEvent) error {
 		if ev.Kind == ownsand.ExecEventStarted {
 			return errStarted
@@ -147,6 +156,33 @@ func startExecError(res *ownsand.ExecResult, err error) error {
 // errDeletedWhileStarting fails a start whose runner was deleted (for
 // example as a surplus runner) before its registration was recorded.
 var errDeletedWhileStarting = errors.New("the runner was deleted while it started")
+
+// errUnsettledRegistration fails a start retry that cannot confirm the
+// earlier JIT attempt while the profile label changed. The start fails and a
+// later attempt or the terminal cleanup can settle the registration. Until
+// then the row keeps the former label reserved.
+var errUnsettledRegistration = errors.New("the previous GitHub registration of the runner is unsettled and the runner profile label changed")
+
+// errBusyRegistration defers a start retry whose stored registration GitHub
+// refuses to remove because the runner took a job. The runner keeps its
+// sandbox, its registration and its state until the in_progress or completed
+// webhook settles it, and the retry sends no second runner program.
+var errBusyRegistration = fmt.Errorf("%w: GitHub refused to remove the previous registration of the runner because it took a job", work.ErrStartDeferred)
+
+// errSettledWhileStarting defers a start retry whose runner a webhook already
+// moved to BUSY. GitHub bound the job to the runner, so the earlier start
+// reached the guest. The runner is not deleted: the retry stops without a
+// failure log and leaves the runner to the webhooks.
+var errSettledWhileStarting = fmt.Errorf("%w: a webhook already bound the runner to its job", work.ErrStartDeferred)
+
+// startStateError maps a runner state that cannot publish a registration to
+// the error that ends the start retry.
+func startStateError(state sandrunv1.RunnerState) error {
+	if state == sandrunv1.RunnerState_RUNNER_STATE_BUSY {
+		return errSettledWhileStarting
+	}
+	return errDeletedWhileStarting
+}
 
 var errPoolInstallationUnavailable = errors.New("the GitHub installation of the runner pool is not linked or not active")
 
@@ -289,19 +325,29 @@ func (l *Layer) publishRegistrationLabel(ctx context.Context, r *work.Runner, in
 			return err
 		}
 		jitNotAttempted := true
+		unsettled := false
 		if prev != nil && !prev.removed {
 			var state int16
 			if err := tx.QueryRow(ctx, "SELECT state FROM runners WHERE runner_id = $1", r.ID).Scan(&state); err != nil {
 				return err
 			}
 			if !canPublishRegistration(sandrunv1.RunnerState(state)) {
-				return errDeletedWhileStarting
+				return startStateError(sandrunv1.RunnerState(state))
 			}
 			if !prev.jitNotAttempted {
 				jitNotAttempted, err = l.deleteStoredRegistration(ctx, current, r.ID, prev)
+				if errors.Is(err, githubapi.ErrRunnerRefused) {
+					// The runner took a job, so the earlier start reached the
+					// guest. Failing the start would delete its sandbox.
+					l.svc.Logger.InfoContext(ctx, "github_runner_removal_refused", slog.String("organization_id", r.OrganizationID), slog.String("runner_id", r.ID),
+						slog.Int64("github_runner_id", prev.githubRunnerID))
+					return errBusyRegistration
+				}
 				if err != nil {
 					return fmt.Errorf("remove the previous registration: %w", err)
 				}
+				// An empty name lookup cannot prove that no JIT attempt exists.
+				unsettled = !jitNotAttempted
 			}
 		}
 		if err := profile.LockShare(ctx, tx, r.OrganizationID, r.ProfileID); err != nil {
@@ -316,9 +362,15 @@ func (l *Layer) publishRegistrationLabel(ctx context.Context, r *work.Runner, in
 			return err
 		}
 		if !canPublishRegistration(state) {
-			return errDeletedWhileStarting
+			return startStateError(state)
 		}
 		label = p.GitHubLabel()
+		if unsettled && !strings.EqualFold(prev.label, label) {
+			// Writing the new label would release the former one while the
+			// first attempt can still hold a registration. Leave the row as it
+			// is so the label claim check keeps the former label reserved.
+			return errUnsettledRegistration
+		}
 		_, err = tx.Exec(ctx, `INSERT INTO github_runners (runner_id, organization_id, github_installation_id, github_label, jit_not_attempted) VALUES ($1, $2, $3, $4, $5)
 			ON CONFLICT (runner_id) DO UPDATE SET github_label = EXCLUDED.github_label, github_runner_id = NULL, registration_removed = false`,
 			r.ID, r.OrganizationID, inst.GitHubID, label, jitNotAttempted)
@@ -386,7 +438,8 @@ func retryRegistrationRemoval(err error) bool {
 	// expired or was revoked after the client checked it, and the client
 	// drops it, so the next attempt uses a new token.
 	status := githubapi.RunnerDeletionStatus(err)
-	return status < 400 || status >= 500 || status == http.StatusUnauthorized || githubapi.IsRateLimited(err)
+	return status < 400 || status >= 500 || status == http.StatusUnauthorized || githubapi.IsRateLimited(err) ||
+		githubapi.IsUnclassifiedForbidden(err)
 }
 
 func (l *Layer) rollbackRegistration(ctx context.Context, inst *Installation, runnerID string, githubRunnerID int64) {
@@ -419,7 +472,10 @@ func (*Adapter) RunnerDeleted(*work.Request, work.DeleteCause) (work.RequestEnd,
 
 // RemoveRegistration removes the GitHub registration during runner cleanup.
 // Cleanup proceeds if the installation is gone or inactive, or if GitHub
-// returns a permanent runner DELETE 4xx, including refusal for a busy runner.
+// returns a permanent runner DELETE 4xx. A refusal for a busy runner also
+// proceeds, except for a FAILED runner: its start failed without a decision to
+// stop the job, so cleanup keeps the sandbox and returns errBusyRegistration
+// until the registration disappears or RegistrationGiveUp passes.
 // Rate limits and token errors are retryable. DELETING and DELETED runners
 // give up after RegistrationGiveUp.
 // GitHub removes a JIT runner that never connects by itself.
@@ -435,7 +491,14 @@ func (a *Adapter) RemoveRegistration(ctx context.Context, r *work.Runner) error 
 	if inst == nil || !inst.Active() {
 		return nil
 	}
-	_, err = l.removeRegistration(ctx, l.svc.DB.Pool, inst, r.ID)
+	refused, err := l.removeRegistration(ctx, l.svc.DB.Pool, inst, r.ID)
+	if err == nil && refused && r.State == sandrunv1.RunnerState_RUNNER_STATE_FAILED &&
+		l.svc.NowUTC().Sub(r.UpdateTime) <= l.timing.RegistrationGiveUp {
+		// A failed start must not delete the sandbox of a runner that took a
+		// job. Keep it until the job ends and the registration disappears, or
+		// until RegistrationGiveUp passes.
+		return errBusyRegistration
+	}
 	if err == nil || !retryRegistrationRemoval(err) {
 		return nil
 	}

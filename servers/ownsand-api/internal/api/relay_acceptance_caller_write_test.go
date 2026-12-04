@@ -63,11 +63,12 @@ func TestRelayAcceptanceWhileCallerWriteStalls(t *testing.T) {
 		late         bool
 		extend       bool
 		wantAccepted bool
+		wantExited   bool
 		wantCode     connect.Code
 		wantCloses   int
 	}{
-		{name: "timely notice", reply: accepted, wantAccepted: true, wantCloses: 1},
-		{name: "timely notice after extension", reply: accepted, extend: true, wantAccepted: true, wantCloses: 1},
+		{name: "timely notice", reply: accepted, wantAccepted: true, wantExited: true, wantCloses: 1},
+		{name: "timely notice after extension", reply: accepted, extend: true, wantAccepted: true, wantExited: true, wantCloses: 1},
 		{name: "late notice", reply: accepted, late: true, wantCode: connect.CodeUnavailable, wantCloses: 1},
 		{name: "silent agent", wantCode: connect.CodeUnavailable, wantCloses: 1},
 		{name: "timely terminal error", reply: []proto.Message{&ownsandv1.ErrorDetail{
@@ -224,6 +225,13 @@ func TestRelayAcceptanceWhileCallerWriteStalls(t *testing.T) {
 			result := <-done
 			if got := hasAccepted(result.events); got != tc.wantAccepted {
 				t.Errorf("accepted event = %v, want %v", got, tc.wantAccepted)
+			}
+			if tc.wantExited {
+				// The terminal event is separate from the RPC status: an OK status
+				// and a stream close must not hide a dropped exit event.
+				if n := len(result.events); n == 0 || result.events[n-1].GetExited() == nil || result.events[n-1].GetExited().GetExitCode() != 0 {
+					t.Errorf("events %v, want a final Exited event with exit code 0", result.events)
+				}
 			}
 			if got := connect.CodeOf(result.err); (tc.wantCode == 0 && result.err != nil) || (tc.wantCode != 0 && got != tc.wantCode) {
 				t.Errorf("Exec = %v, want code %v", result.err, tc.wantCode)

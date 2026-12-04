@@ -105,7 +105,7 @@ func startWriteCall(t *testing.T, deadline time.Duration, initialCredit int64, o
 		}
 		c.done <- err
 	}()
-	c.stream = streamOf(c.relay, c.grant)
+	c.stream = streamOf(t, c.relay, c.grant)
 	return c
 }
 

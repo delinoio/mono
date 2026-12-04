@@ -16,9 +16,16 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/lease"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
 const reusedGitHubLabel = "sandrun-linux"
+
+// errUnsettledText is the start error of a retry that cannot confirm the
+// earlier JIT attempt after a label change.
+const errUnsettledText = "the previous GitHub registration of the runner is unsettled"
 
 func TestGitHubLabelReuse(t *testing.T) {
 	t.Parallel()
@@ -330,4 +337,184 @@ func labelClaimRows(t *testing.T, w *ghWorld) (string, int) {
 		t.Fatal(err)
 	}
 	return names, audits
+}
+
+// failedUnsettledWorld returns a world whose only runner failed after an
+// uncertain JIT attempt: GitHub answered 503 and no runner ID was stored.
+func failedUnsettledWorld(t *testing.T) (*ghWorld, string) {
+	t.Helper()
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	ctx := t.Context()
+	w.link(t, 501, "acme")
+	profileID := w.createProfile(t, ghProfile("linux", 0))
+	w.gh.Update(func() { w.gh.FailJIT = http.StatusServiceUnavailable })
+	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
+	w.l.Engine.Pass(ctx, w.org.ID)
+	done := make(chan error, 1)
+	go func() { done <- w.l.Engine.RunReconciler(ctx) }()
+	t.Cleanup(func() { <-done })
+	eventually(t, "runner start to fail after the GitHub 503", func() bool {
+		return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_FAILED)) == 1
+	})
+	renameGitHubProfile(t, w, profileID)
+	return w, w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_FAILED)[0].GetRunnerId()
+}
+
+// TestGitHubLabelReuseKeepsUnresolvedRegistration covers a failed runner
+// whose JIT response was lost. An empty lookup by name does not prove that
+// GitHub holds no registration, so the reservation keeps blocking reuse.
+func TestGitHubLabelReuseKeepsUnresolvedRegistration(t *testing.T) {
+	t.Parallel()
+	for _, update := range []bool{false, true} {
+		name := "create"
+		if update {
+			name = "rename"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, runnerID := failedUnsettledWorld(t)
+			var destination string
+			if update {
+				destination = w.createProfile(t, ghProfile("destination", 0))
+			}
+			profilesBefore, auditsBefore := labelClaimRows(t, w)
+			_, err := claimLinuxLabel(t, w, destination)
+			wantCode(t, "reuse with an unconfirmed JIT attempt", err, connect.CodeFailedPrecondition)
+			if profilesAfter, auditsAfter := labelClaimRows(t, w); profilesAfter != profilesBefore || auditsAfter != auditsBefore {
+				t.Fatalf("failed claim changed profiles %q -> %q or audit events %d -> %d", profilesBefore, profilesAfter, auditsBefore, auditsAfter)
+			}
+			var removed bool
+			if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT registration_removed FROM github_runners WHERE runner_id = $1", runnerID).Scan(&removed); err != nil {
+				t.Fatal(err)
+			}
+			if removed {
+				t.Fatal("the unresolved registration was marked removed")
+			}
+		})
+	}
+}
+
+// TestGitHubLabelReuseClearsProvenRegistration covers the two ways a failed
+// runner's reservation can clear: GitHub confirms the deletion after a lookup
+// finds the registration, or the row proves that no JIT attempt exists.
+func TestGitHubLabelReuseClearsProvenRegistration(t *testing.T) {
+	t.Parallel()
+	t.Run("lookup finds the registration", func(t *testing.T) {
+		t.Parallel()
+		w, runnerID := failedUnsettledWorld(t)
+		w.gh.Update(func() { w.gh.FailJIT = 0 })
+		// The lost response did register the runner at GitHub.
+		w.gh.AddRunner(501, "sandrun-"+runnerID, reusedGitHubLabel)
+		if _, err := claimLinuxLabel(t, w, ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, exists := w.gh.RunnerByName("sandrun-" + runnerID); exists {
+			t.Fatal("the found registration survived the label claim")
+		}
+	})
+	t.Run("no JIT attempt exists", func(t *testing.T) {
+		t.Parallel()
+		w, runnerID := failedUnsettledWorld(t)
+		if _, err := w.env.DB.Pool.Exec(t.Context(), "UPDATE github_runners SET jit_not_attempted = true WHERE runner_id = $1", runnerID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := claimLinuxLabel(t, w, ""); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// interruptedStartWorld returns a world whose first lease holder stopped while
+// its JIT request was in flight. The runner is still PREPARING, its row holds
+// the former label with a JIT attempt marker and no runner ID, and the profile
+// was renamed afterwards. With registered, the lost request did register the
+// runner at GitHub. The next lease holder runs on the replica.
+func interruptedStartWorld(t *testing.T, registered bool) (*ghWorld, string) {
+	t.Helper()
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	w.link(t, 501, "acme")
+	profileID := w.createProfile(t, ghProfile("linux", 0))
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	// The gate holds the first request unanswered and unregistered until the
+	// test ends. Later requests do not wait.
+	w.gh.Update(func() {
+		w.gh.JITGate = func() {
+			first := false
+			once.Do(func() { first = true })
+			if first {
+				close(entered)
+				<-release
+			}
+		}
+	})
+	t.Cleanup(func() { close(release) })
+	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
+	stopDrivers := runSurplusTestDrivers(t, w)
+	w.l.Engine.Pass(t.Context(), w.org.ID)
+	awaitUnlinkStep(t, "first JIT request", entered)
+	stopDrivers()
+	preparing := w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_PREPARING)
+	if len(preparing) != 1 {
+		t.Fatalf("preparing runners = %d, want 1", len(preparing))
+	}
+	runnerID := preparing[0].GetRunnerId()
+	// The rename is written directly. The API rename also queues a cleanup
+	// check, and the new lease holder would run it concurrently with the
+	// start retry that this test observes.
+	if _, err := w.env.DB.Pool.Exec(t.Context(), "UPDATE runner_profiles SET name = 'renamed' WHERE runner_profile_id = $1", profileID); err != nil {
+		t.Fatal(err)
+	}
+	// The queued delivery left a pending cleanup check. Drop it so that the new
+	// lease holder does not remove the runner as renamed before the retry.
+	if _, err := w.env.DB.Pool.Exec(t.Context(), "DELETE FROM github_surplus_checks WHERE organization_id = $1", w.org.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.env.Stop()
+	if registered {
+		w.gh.AddRunner(501, "sandrun-"+runnerID, reusedGitHubLabel)
+	}
+	if _, err := w.env.DB.Pool.Exec(t.Context(), "DELETE FROM instance_leases WHERE lease_name = $1 AND holder = 'manual-dispatch'", lease.Name); err != nil {
+		t.Fatal(err)
+	}
+	w.env = w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{OwnSand: w.os, GitHub: w.githubOptions(w.env.Clock.Now)}, &layers.Layers{}))
+	return w, runnerID
+}
+
+// TestStartRetryKeepsUnsettledLabelReserved covers a start retry after a lease
+// handover and a profile rename. The name lookup of the retry finds nothing, so
+// SandRun cannot tell whether the first JIT attempt registered a runner. The
+// retry must not publish the new label: that would release the former label
+// while the first attempt can still hold a registration.
+func TestStartRetryKeepsUnsettledLabelReserved(t *testing.T) {
+	t.Parallel()
+	w, runnerID := interruptedStartWorld(t, false)
+	// The failed runner can move on to deletion before a poll sees FAILED.
+	eventually(t, "the retry to fail without a confirmed removal", func() bool {
+		return strings.Contains(w.env.Logs.String(), errUnsettledText)
+	})
+	var label string
+	var removed bool
+	if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT github_label, registration_removed FROM github_runners WHERE runner_id = $1", runnerID).
+		Scan(&label, &removed); err != nil || label != reusedGitHubLabel || removed {
+		t.Fatalf("stored label = %q, removed = %v, error = %v; want the former label still reserved", label, removed, err)
+	}
+	_, err := claimLinuxLabel(t, w, "")
+	wantCode(t, "reuse while the retry left the registration unsettled", err, connect.CodeFailedPrecondition)
+}
+
+// TestStartRetryRegistersCurrentLabelAfterConfirmedRemoval covers the same
+// retry when the name lookup finds the earlier registration. GitHub confirms
+// the removal, so SandRun releases the former label and registers the runner
+// with the current label of the profile.
+func TestStartRetryRegistersCurrentLabelAfterConfirmedRemoval(t *testing.T) {
+	t.Parallel()
+	w, runnerID := interruptedStartWorld(t, true)
+	eventually(t, "registration with the current label", func() bool {
+		var label string
+		var githubID *int64
+		err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT github_label, github_runner_id FROM github_runners WHERE runner_id = $1", runnerID).Scan(&label, &githubID)
+		return err == nil && label == renamedLabel && githubID != nil
+	})
+	assertRegistrationLabel(t, w, runnerID, renamedLabel, "acme")
 }

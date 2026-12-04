@@ -62,6 +62,9 @@ type Fake struct {
 	DeleteErrorHeaders http.Header
 	// DeleteErrorMessage supplies the JSON message when FailDelete is set.
 	DeleteErrorMessage string
+	// DeleteTruncateBody makes the FailDelete answer announce a longer body than
+	// it sends, so the client cannot read the body to the end.
+	DeleteTruncateBody bool
 	// FailJIT makes generate-jitconfig answer this status once.
 	FailJIT int
 	// FailInstallationToken makes token issuance answer this status (0: normal).
@@ -218,6 +221,22 @@ func (f *Fake) RunnerByName(name string) (Runner, bool) {
 // ForgetRunner removes a registration outside the REST API.
 func (f *Fake) ForgetRunner(id int64) {
 	f.Update(func() { delete(f.runners, id) })
+}
+
+// AddRunner registers a runner of an installation outside the REST API, as
+// a generate-jitconfig call whose response the client lost would have.
+func (f *Fake) AddRunner(installationID int64, name string, labels ...string) {
+	f.Update(func() {
+		inst := f.installations[installationID]
+		f.nextRunner++
+		f.runners[f.nextRunner] = &Runner{
+			Runner:    githubapi.Runner{ID: f.nextRunner, Name: name, RunnerGroupID: 7, Status: "offline", Ephemeral: true},
+			Org:       inst.Account.Login,
+			Labels:    append([]string{"self-hosted"}, labels...),
+			JIT:       "jit-" + randomHex(16),
+			accountID: inst.Account.ID,
+		}
+	})
 }
 
 // SetBusy marks a runner busy (it took a job), so a removal gets 422.
@@ -523,6 +542,12 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 		case f.FailDelete != 0:
 			for name, values := range f.DeleteErrorHeaders {
 				w.Header()[name] = values
+			}
+			if f.DeleteTruncateBody {
+				w.Header().Set("Content-Length", "1024")
+				w.WriteHeader(f.FailDelete)
+				_, _ = w.Write([]byte(`{"message":"`))
+				return
 			}
 			writeJSON(w, f.FailDelete, map[string]string{"message": cmp.Or(f.DeleteErrorMessage, "failed")})
 		case x == nil || x.accountID != inst.Account.ID:

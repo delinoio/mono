@@ -4,6 +4,7 @@ package agent
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/version"
@@ -106,10 +107,18 @@ func (a *Agent) writeStatus(ctx context.Context) {
 
 // stopStatusWriter fences the status file: it waits for a write that is in
 // flight, and every later writeStatus (from statusLoop or setConnected)
-// does nothing. The device removal calls it before it deletes the state
-// directory, because statusLoop keeps running during the removal and
-// would otherwise re-create status.json after the delete.
+// does nothing. The device removal calls it before it wipes local data and
+// before the final deletion, because statusLoop keeps running during the
+// removal and would otherwise write status.json while it is deleted.
 func (a *Agent) stopStatusWriter() {
+	if a.statusDrainHook != nil {
+		a.statusDrainHook()
+	}
+	a.fenceStatusWriter()
+}
+
+// fenceStatusWriter sets the fence without the test hook of stopStatusWriter.
+func (a *Agent) fenceStatusWriter() {
 	a.statusMu.Lock()
 	a.statusStopped = true
 	a.statusMu.Unlock()
@@ -124,8 +133,67 @@ func (a *Agent) resumeStatusWriter() {
 	a.statusMu.Unlock()
 }
 
+// statusRenewInterval is the period of the status file renewal.
+const statusRenewInterval = 15 * time.Second
+
+func (a *Agent) statusRenewEvery() time.Duration {
+	if a.statusInterval > 0 {
+		return a.statusInterval
+	}
+	return statusRenewInterval
+}
+
+// statusRenewal renews the status file during a device removal whose
+// confirmation retries.
+type statusRenewal struct {
+	a    *Agent
+	quit chan struct{}
+	done chan struct{}
+	once sync.Once
+}
+
+// startStatusRenewal lifts the status fence that removeDevice set before the
+// local wipe, writes the status file at once and renews it until stop. The
+// removal needs its own renewal because an interrupted removal that a
+// restarted agent continues runs before Run starts statusLoop. While statusLoop
+// also runs, both writers are serialized by statusMu and write the same data.
+func (a *Agent) startStatusRenewal(ctx context.Context) *statusRenewal {
+	a.resumeStatusWriter()
+	a.writeStatus(ctx)
+	r := &statusRenewal{a: a, quit: make(chan struct{}), done: make(chan struct{})}
+	go func() {
+		defer close(r.done)
+		t := time.NewTicker(a.statusRenewEvery())
+		defer t.Stop()
+		for {
+			select {
+			case <-r.quit:
+				return
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				a.writeStatus(ctx)
+			}
+		}
+	}()
+	return r
+}
+
+// stop ends the renewal, sets the status fence again and waits for a write
+// that is in flight. It does nothing for a nil renewal and when called again.
+func (r *statusRenewal) stop() {
+	if r == nil {
+		return
+	}
+	r.once.Do(func() {
+		close(r.quit)
+		<-r.done
+		r.a.fenceStatusWriter()
+	})
+}
+
 func (a *Agent) statusLoop(ctx context.Context) {
-	t := time.NewTicker(15 * time.Second)
+	t := time.NewTicker(a.statusRenewEvery())
 	defer t.Stop()
 	a.writeStatus(ctx)
 	for {

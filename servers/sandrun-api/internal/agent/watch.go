@@ -308,25 +308,66 @@ func (w *Watch) Run(ctx context.Context, session func() error) {
 
 // runPoller is the agent_claims lease component: every PollInterval it
 // reconciles admissions, releases unused claims and claims of ended requests,
-// and checks whether STARTING requests took their sessions.
+// and checks whether STARTING requests took their sessions. The release of
+// ended claims runs in its own tracked goroutine, so a slow vendor release
+// does not delay the startup checks past the poll interval.
 func (h *Hub) runPoller(ctx context.Context) error {
 	t := time.NewTicker(h.timing.PollInterval)
 	defer t.Stop()
 	for {
-		h.poll(ctx)
+		releases := h.poll(ctx)
 		select {
 		case <-ctx.Done():
+			// Lease cancellation stops the release work (its context is
+			// derived from ctx); wait for it so that no goroutine outlives
+			// the component.
+			<-releases
 			return ctx.Err()
 		case <-t.C:
 		}
 	}
 }
 
-// Poll runs one round of the claim poller, for tests.
-func (h *Hub) Poll(ctx context.Context) { h.poll(ctx) }
+// Poll runs one full round of the claim poller for tests: it returns after the
+// release of ended claims has finished too.
+func (h *Hub) Poll(ctx context.Context) { <-h.poll(ctx) }
 
-func (h *Hub) poll(ctx context.Context) {
+// poll runs one poller round. The startup checks complete before it returns;
+// the returned channel closes when the release round of ended claims ends. At
+// most one release round is in flight: while a previous round is still running
+// (for example, blocked in a vendor call), poll returns that round's channel
+// and starts no new one.
+func (h *Hub) poll(ctx context.Context) <-chan struct{} {
 	h.reconcileAdmissions(ctx)
+	releases := h.startReleaseRound(ctx)
+	h.checkStarting(ctx)
+	return releases
+}
+
+// startReleaseRound starts a release round of ended claims in a goroutine
+// unless one is already in flight, and returns the channel of the in-flight
+// round. releaseClaim takes the per-request vendor lock, so rounds never
+// release one claim concurrently.
+func (h *Hub) startReleaseRound(ctx context.Context) <-chan struct{} {
+	h.releaseRoundMu.Lock()
+	defer h.releaseRoundMu.Unlock()
+	if h.releaseRoundDone != nil {
+		select {
+		case <-h.releaseRoundDone:
+		default:
+			return h.releaseRoundDone
+		}
+	}
+	done := make(chan struct{})
+	h.releaseRoundDone = done
+	go func() {
+		defer close(done)
+		h.releaseEnded(ctx)
+	}()
+	return done
+}
+
+func (h *Hub) releaseEnded(ctx context.Context) {
 	ended, err := h.heldClaims(ctx, bestEffortClaimLookup, "NOT (r.state = ANY($1))", work.OpenRequestStates())
 	if err != nil {
 		if ctx.Err() == nil {
@@ -340,6 +381,9 @@ func (h *Hub) poll(ctx context.Context) {
 				slog.Any("error", err))
 		}
 	}
+}
+
+func (h *Hub) checkStarting(ctx context.Context) {
 	starting, err := h.heldClaims(ctx, bestEffortClaimLookup, `r.state = $1 AND EXISTS (SELECT 1 FROM runners n WHERE n.request_id = r.request_id AND n.state = $2)`,
 		int16(sandrunv1.RequestState_REQUEST_STATE_STARTING), int16(sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK))
 	if err != nil {

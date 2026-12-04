@@ -66,35 +66,78 @@ export function PageHeader({
   );
 }
 
-/** Reports direct action failures while keeping loaded page data visible. */
+/** The outcome reporters of one direct action. */
+export interface ActionAttempt {
+  /** Clears the sign-in notice when no newer attempt has completed. */
+  reportSuccess: () => void;
+  /** Shows the sign-in notice or an error toast for a failed action. */
+  reportActionError: (error: unknown) => void;
+}
+
+/**
+ * Reports direct action failures while keeping loaded page data visible.
+ * Call `startAction` before each direct action. Within one route visit the
+ * completed attempt with the highest number decides the sign-in notice: a
+ * success clears it and an authentication failure sets it, so an older
+ * completion never overrides a newer one. A completion from an earlier visit
+ * is ignored.
+ */
 export function useActionSignInNotice() {
   const i18n = useI18n();
   const { isCurrentVisit } = useRouter();
-  const [failure, setFailure] = useState<{
+  const [outcome, setOutcome] = useState<{
     visit: typeof isCurrentVisit;
-    error: ConnectError;
+    attempt: number;
+    error?: ConnectError;
   }>();
+  const counter = useRef<{ visit: typeof isCurrentVisit; last: number }>(
+    undefined,
+  );
 
-  function reportActionError(error: unknown) {
-    if (error instanceof ConnectError && error.code === Code.Unauthenticated) {
-      if (isCurrentVisit()) setFailure({ visit: isCurrentVisit, error });
-      return;
-    }
+  function settle(
+    visit: typeof isCurrentVisit,
+    attempt: number,
+    error?: ConnectError,
+  ) {
+    if (!visit()) return;
+    setOutcome((current) =>
+      current?.visit === visit && current.attempt > attempt
+        ? current
+        : { visit, attempt, error },
+    );
+  }
 
-    const message = errorMessage(error, i18n);
-    if (billingReasonOf(error) !== undefined) {
-      toast.error(message, {
-        action: { label: i18n.t("common.openBilling"), href: ACCOUNTS_URL },
-      });
-      return;
-    }
-    toast.error(message);
+  function startAction(): ActionAttempt {
+    const visit = isCurrentVisit;
+    // A batched leave and return can reuse this component for a new visit.
+    if (counter.current?.visit !== visit) counter.current = { visit, last: 0 };
+    const attempt = ++counter.current.last;
+    return {
+      reportSuccess: () => settle(visit, attempt),
+      reportActionError(error: unknown) {
+        if (
+          error instanceof ConnectError &&
+          error.code === Code.Unauthenticated
+        ) {
+          settle(visit, attempt, error);
+          return;
+        }
+
+        const message = errorMessage(error, i18n);
+        if (billingReasonOf(error) !== undefined) {
+          toast.error(message, {
+            action: { label: i18n.t("common.openBilling"), href: ACCOUNTS_URL },
+          });
+          return;
+        }
+        toast.error(message);
+      },
+    };
   }
 
   return {
-    // A batched leave and return can reuse this component for a new visit.
-    signInError: failure?.visit === isCurrentVisit ? failure.error : undefined,
-    reportActionError,
+    signInError: outcome?.visit === isCurrentVisit ? outcome.error : undefined,
+    startAction,
   };
 }
 

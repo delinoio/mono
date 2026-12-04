@@ -127,10 +127,7 @@ func testSyncDirectoryAliasReplacement(t *testing.T, osys sandrunv1.GuestOs, old
 			if _, err := os.Stat(ws + lockSuffix); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("sync lock was not removed: %v", err)
 			}
-			matches, err := filepath.Glob(ws + ".sandrun-sync-*")
-			if err != nil {
-				t.Fatalf("list temporary files after sync: %v", err)
-			}
+			matches := artifactsBeside(t, ws, ".sandrun-sync-")
 			if applyFailed {
 				// A failed apply must retain the pending marker so a later sync
 				// retries files that may have been changed before the failure.

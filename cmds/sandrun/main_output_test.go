@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"strings"
@@ -181,5 +183,40 @@ func checkNormalExit(t *testing.T, cmd *exec.Cmd, want int) {
 	if err := cmd.Run(); !errors.As(err, &exit) || exit.ExitCode() != want {
 		t.Fatalf("%v exited with %v, want normal exit %d (stdout %v, stderr %v)",
 			cmd.Args[1:], err, want, cmd.Stdout, cmd.Stderr)
+	}
+}
+
+func TestClosedOutputPipeForMCP(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	cmd := sandRunCommand(t, srv.URL, "mcp", "--org", "fixture-org")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Keep standard input open so only the failed response write can end MCP.
+	t.Cleanup(func() { _ = stdin.Close() })
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = writer, &stderr
+	ended := startSandRun(t, cmd)
+	if _, err := fmt.Fprintln(stdin, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ended:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("SandRun did not exit after its output reader closed (stderr %q)", stderr.String())
+	}
+	// A SIGPIPE death reports a signal and no exit status.
+	if status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); !ok || !status.Exited() {
+		t.Fatalf("SandRun ended with %v, want a normal exit status (stderr %q)", cmd.ProcessState, stderr.String())
 	}
 }

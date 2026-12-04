@@ -216,3 +216,6 @@ tmp/
 
 # e2e run output, replay cache, logs and sessions
 .e2e/
+
+# Per-app translation generation lock (left behind only by an interrupted process)
+**/i18n/.translation.lock/

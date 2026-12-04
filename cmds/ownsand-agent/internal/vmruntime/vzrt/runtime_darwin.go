@@ -1014,6 +1014,9 @@ func (r *Runtime) restoreMemory(ctx context.Context, v *vm, spec vmruntime.Spec)
 	if err != nil {
 		return err
 	}
+	if err := checkRestoreMachineID(machineID, snapMachineID); err != nil {
+		return err
+	}
 	cfg, err := r.configure(v, spec, machineID)
 	if err != nil {
 		return err

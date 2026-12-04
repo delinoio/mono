@@ -150,11 +150,15 @@ func TestRemovalDrainsAdmittedInstaller(t *testing.T) {
 				return (update.ExecutableInstaller{Path: executable}).Install(path)
 			}
 			confirm := confirmRemovalGate{entered: make(chan struct{}), resume: make(chan struct{})}
-			h := startWith(t, cp, st, id, func(o *Options) {
+			a := newAgent(t, cp, st, id, func(o *Options) {
 				env.tweak(o)
 				confirm.AgentServiceClient = o.Control.Agent
 				o.Control.Agent = &confirm
 			})
+			// The hook proves that the removal reached the installer wait.
+			installerWait := make(chan struct{})
+			a.installerDrainHook = func() { close(installerWait) }
+			h := startAgent(t, cp, st, id, a)
 			unblock := sync.OnceFunc(func() { close(env.unblock) })
 			t.Cleanup(unblock)
 			h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
@@ -162,6 +166,7 @@ func TestRemovalDrainsAdmittedInstaller(t *testing.T) {
 			waitClosed(t, env.entered, "an admitted installation")
 			h.requestDeviceRemoval(false)
 			state := waitForRemovalNotice(t, st)
+			waitClosed(t, installerWait, "the removal to wait for the installer")
 			if state.PendingUpdate == nil || state.Removal.CleanupDone {
 				t.Fatalf("state while the installer is held: %+v", state)
 			}
@@ -218,9 +223,27 @@ func TestInterruptedRemovalKeepsUpdaterFenced(t *testing.T) {
 	cp.MarkRemoved(id.DeviceID)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	installerWait := make(chan struct{})
+	a.installerDrainHook = func() { close(installerWait) }
 	removed := make(chan error, 1)
-	go func() { removed <- a.removeDevice(ctx) }()
+	removalDone := make(chan struct{})
+	go func() {
+		defer close(removalDone)
+		removed <- a.removeDevice(ctx)
+	}()
+	// Cancel on every exit path, then join the removal goroutine.
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-removalDone:
+		case <-time.After(10 * time.Second):
+			t.Error("removal goroutine did not finish")
+		}
+	})
 	waitForRemovalNotice(t, st)
+	// Cancel only once the removal waits for the installer, so the test
+	// covers the cancellation of that wait.
+	waitClosed(t, installerWait, "the removal to wait for the installer")
 	cancel()
 	select {
 	case err := <-removed:

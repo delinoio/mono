@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"connectrpc.com/connect"
@@ -16,6 +17,7 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
 )
 
@@ -44,10 +46,12 @@ func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connec
 	// microseconds, so it can differ from now by under one microsecond;
 	// returning it keeps this response equal to Get and ListOrganizations.
 	var created time.Time
+	var inserted bool
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, "INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, $2, $3) RETURNING create_time", orgID, name, now).Scan(&created); err != nil {
 			return err
 		}
+		inserted = true
 		if _, err := tx.Exec(ctx, "INSERT INTO memberships (membership_id, organization_id, user_id, role, join_time) VALUES ($1, $2, $3, $4, $5)",
 			newID(), orgID, p.ID, int16(ownsandv1.Role_ROLE_OWNER), now); err != nil {
 			return err
@@ -63,11 +67,50 @@ func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connec
 		})
 	})
 	if err != nil {
-		return nil, h.internal(ctx, "create organization", err)
+		// COMMIT can fail after PostgreSQL committed, for example when the
+		// connection drops before the reply. The generated organization ID
+		// identifies this request's row, so a retry from the client would
+		// create a duplicate organization. Resolve the outcome by that ID.
+		// The callback only succeeds in the last statement before COMMIT, so
+		// a failure of an earlier statement is a definite rollback.
+		committed, ok := false, false
+		if inserted && db.IsCommitOutcomeUnknown(err) {
+			created, committed, ok = h.resolveOrganizationCreateCommit(ctx, orgID, err)
+		}
+		if !ok || !committed {
+			return nil, h.internal(ctx, "create organization", err)
+		}
 	}
 	return connect.NewResponse(&ownsandv1.CreateOrganizationResponse{
 		Organization: organizationProto(orgID, name, created, ownsandv1.Role_ROLE_OWNER),
 	}), nil
+}
+
+// resolveOrganizationCreateCommit looks up the organization row that a
+// CreateOrganization transaction inserted when its COMMIT outcome is unknown.
+// The lookup ignores request cancellation, because the caller has already
+// lost its connection, and is bounded by Timing.CreateFailTimeout. It returns
+// the stored create_time and committed=true when the row exists. ok is false
+// when the lookup itself failed; committed=false with ok=true means no row
+// is visible, so the caller reports the original error.
+func (s *Service) resolveOrganizationCreateCommit(ctx context.Context, orgID string, commitErr error) (created time.Time, committed, ok bool) {
+	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.createFailTimeout())
+	defer cancel()
+	attrs := []any{slog.String("organization_id", orgID), slog.Any("commit_error", commitErr)}
+	_, err := s.retryTransientDB(dbCtx, "organization_create_commit_lookup_retry", attrs, func(ctx context.Context) error {
+		return s.DB.Pool.QueryRow(ctx, "SELECT create_time FROM organizations WHERE organization_id = $1", orgID).Scan(&created)
+	})
+	switch {
+	case err == nil:
+		s.Logger.WarnContext(ctx, "organization_create_commit_recovered", attrs...)
+		return created, true, true
+	case errors.Is(err, pgx.ErrNoRows):
+		s.Logger.WarnContext(ctx, "organization_create_commit_not_found", attrs...)
+		return time.Time{}, false, true
+	default:
+		s.Logger.ErrorContext(ctx, "organization_create_commit_lookup_failed", append(attrs, slog.Any("error", err))...)
+		return time.Time{}, false, false
+	}
 }
 
 func (h OrganizationHandler) GetOrganization(ctx context.Context, req *connect.Request[ownsandv1.GetOrganizationRequest]) (*connect.Response[ownsandv1.GetOrganizationResponse], error) {
@@ -133,8 +176,13 @@ func (h OrganizationHandler) DeleteOrganization(ctx context.Context, req *connec
 		return nil, err
 	}
 	var removedDevices []string
+	var exportFailures []snapshotExportOutcome
 	var unlink billing.Change
 	var unlinkPending bool
+	// The audit event ID identifies this attempt's commit, so a lost COMMIT
+	// reply is reconciled against this attempt and no other mutation.
+	auditID := newID()
+	var prepared bool
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
 		// The organization lock also serializes the deletion with concurrent
 		// creates in the organization and with an ownership transfer.
@@ -148,11 +196,21 @@ func (h OrganizationHandler) DeleteOrganization(ctx context.Context, req *connec
 		if unlink, unlinkPending, err = h.removeBillingLinkTx(ctx, tx, orgID, billing.SourceDelete); err != nil {
 			return err
 		}
-		removedDevices, err = h.deleteOrganizationTx(ctx, tx, orgID, p)
-		return err
+		if removedDevices, exportFailures, err = h.deleteOrganizationTx(ctx, tx, orgID, p, auditID); err != nil {
+			return err
+		}
+		prepared = true
+		return nil
 	})
 	if err != nil {
-		return nil, h.internal(ctx, "delete organization", err)
+		if !prepared || !h.organizationMutationCommitted(ctx, "delete organization", orgID, auditID, err) {
+			return nil, h.internal(ctx, "delete organization", err)
+		}
+	}
+	// The export failures are logged only after the commit, like the other
+	// export terminal logs.
+	for _, failure := range exportFailures {
+		failure.log(ctx, h.Logger)
 	}
 	for _, deviceID := range removedDevices {
 		h.afterDeviceRemoved(ctx, deviceID)
@@ -225,41 +283,54 @@ func lockOrganizationShare(ctx context.Context, tx pgx.Tx, orgID string) error {
 // organization prefix, which deletes its exported snapshots, retries until
 // it succeeds and sweeps the prefix once more after every signed upload URL
 // expired. Deleting the records in the same transaction stops every signed
-// URL issuance for the organization. It returns the removed device IDs.
-func (s *Service) deleteOrganizationTx(ctx context.Context, tx pgx.Tx, orgID string, actor auth.Principal) ([]string, error) {
-	rows, err := tx.Query(ctx, "SELECT device_id::text FROM devices WHERE organization_id = $1 AND state <> $2",
+// URL issuance for the organization. It returns the removed device IDs and
+// the outcomes of the exports that the device removals failed; the caller
+// logs them after the transaction commits.
+func (s *Service) deleteOrganizationTx(ctx context.Context, tx pgx.Tx, orgID string, actor auth.Principal, auditID string) ([]string, []snapshotExportOutcome, error) {
+	// Lock every device row before the first removal locks any snapshot
+	// row, in device_id order. An import result holds its importing device
+	// row FOR SHARE while it waits for the parent snapshot row, and the
+	// removal of the snapshot's device holds that snapshot row FOR UPDATE
+	// until this transaction ends: removing the source device first would
+	// then wait for the importer's device row while the import waits for the
+	// snapshot, a deadlock (40P01). With every device row locked first, an
+	// import either finished before this lock or finds its device removed.
+	rows, err := tx.Query(ctx, "SELECT device_id::text FROM devices WHERE organization_id = $1 AND state <> $2 ORDER BY device_id FOR UPDATE",
 		orgID, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	devices, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	var failures []snapshotExportOutcome
 	for _, deviceID := range devices {
-		if err := s.removeDeviceTx(ctx, tx, orgID, deviceID, actor, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_ORGANIZATION_DELETED, false); err != nil {
-			return nil, err
+		removal, err := s.removeDeviceTx(ctx, tx, orgID, deviceID, actor, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_ORGANIZATION_DELETED, false)
+		if err != nil {
+			return nil, nil, err
 		}
+		failures = append(failures, removal...)
 	}
 	// Sandboxes on devices that were already removed are terminal; any
 	// other non-terminal sandbox (none is expected) ends here too.
 	if err := s.endSandboxesTx(ctx, tx, "organization_id = $1", []any{orgID}, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_ORGANIZATION_DELETED, actor); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := s.writeAudit(ctx, tx, auditEvent{
-		OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_ORGANIZATION_DELETED, Actor: actor,
+		ID: auditID, OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_ORGANIZATION_DELETED, Actor: actor,
 		TargetKind: ownsandv1.AuditTargetKind_AUDIT_TARGET_KIND_ORGANIZATION, TargetID: orgID,
 	}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := events.Write(ctx, tx, events.Event{Kind: events.KindOrganizationDeleted, OrganizationID: orgID}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// The foreign keys delete memberships, invitations, API keys, enrollment
 	// tokens, sandboxes, snapshots, templates, idempotency keys and the
 	// agent version policy with the organization.
 	if _, err := tx.Exec(ctx, "DELETE FROM organizations WHERE organization_id = $1", orgID); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// The job is recorded after the cascade: the DELETE waits for every
 	// signing transaction that holds a snapshot row of the organization
@@ -267,9 +338,9 @@ func (s *Service) deleteOrganizationTx(ctx context.Context, tx pgx.Tx, orgID str
 	// computed after the last URL that can exist for the prefix was signed
 	// and is never earlier than its expiry.
 	if err := s.startCleanupJobTx(ctx, tx, orgID, organizationKeyPrefix+orgID+"/"); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return devices, nil
+	return devices, failures, nil
 }
 
 // startCleanupJobTx records an R2 clean-up job for prefix.
@@ -294,6 +365,8 @@ func (h OrganizationHandler) TransferOwnership(ctx context.Context, req *connect
 	}
 	var unlink billing.Change
 	var unlinkPending bool
+	auditID := newID() // identifies this attempt's commit, see DeleteOrganization
+	var prepared bool
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
 		p, _, err := h.authorizeOwnerLocked(ctx, tx, orgID)
 		if err != nil {
@@ -321,13 +394,19 @@ func (h OrganizationHandler) TransferOwnership(ctx context.Context, req *connect
 		if unlink, unlinkPending, err = h.removeBillingLinkTx(ctx, tx, orgID, billing.SourceTransfer); err != nil {
 			return err
 		}
-		return h.writeAudit(ctx, tx, auditEvent{
-			OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_OWNERSHIP_TRANSFERRED, Actor: p,
+		if err := h.writeAudit(ctx, tx, auditEvent{
+			ID: auditID, OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_OWNERSHIP_TRANSFERRED, Actor: p,
 			TargetKind: ownsandv1.AuditTargetKind_AUDIT_TARGET_KIND_MEMBERSHIP, TargetID: membershipID,
-		})
+		}); err != nil {
+			return err
+		}
+		prepared = true
+		return nil
 	})
 	if err != nil {
-		return nil, h.internal(ctx, "transfer ownership", err)
+		if !prepared || !h.organizationMutationCommitted(ctx, "transfer ownership", orgID, auditID, err) {
+			return nil, h.internal(ctx, "transfer ownership", err)
+		}
 	}
 	h.finishBillingUnlink(ctx, orgID, unlink, unlinkPending)
 	return connect.NewResponse(&ownsandv1.TransferOwnershipResponse{}), nil

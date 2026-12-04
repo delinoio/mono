@@ -145,6 +145,23 @@ func TestFakeReadRejectsChangedPath(t *testing.T) {
 		t.Errorf("changed path: got %d events, want none", len(events))
 	}
 
+	// Any other difference in the recorded binding is rejected the same way.
+	for name, mutate := range map[string]func(*ownsandv1.ReadFileRequest){
+		"changed salt":       func(r *ownsandv1.ReadFileRequest) { r.BindingSalt = randomBytes(t, relaybinding.SaltSize) },
+		"changed sandbox id": func(r *ownsandv1.ReadFileRequest) { r.SandboxId = "other-sandbox" },
+	} {
+		req := &ownsandv1.ReadFileRequest{SandboxId: "sandbox", ReadId: "first", Path: "/a", Offset: 2, BindingSalt: salt}
+		mutate(req)
+		var got int
+		err := agent.serveRead(req, func(*ownsandv1.FileReadEvent) error { got++; return nil })
+		if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodePermissionDenied || connectErr.Message() != wantMessage {
+			t.Errorf("%s: got %v, want permission_denied with message %q", name, err, wantMessage)
+		}
+		if got != 0 {
+			t.Errorf("%s: got %d events, want none", name, got)
+		}
+	}
+
 	agent.setFile("/a", []byte("123456"))
 	checkRead("first", "/a", 2, "cde")
 	checkRead("second", "/b", 2, "xyz")
@@ -2092,6 +2109,17 @@ func TestWriteFileRetryKeepsOperationIdentity(t *testing.T) {
 	first := reqs[0]
 	if first.GetPath() == "" || len(first.GetBindingSalt()) == 0 {
 		t.Fatal("first request carries no path and salt")
+	}
+	// The relay drops the reply to the first write, so the second recorded
+	// request replays that unacknowledged write. It must be a complete copy
+	// of the first request: same write_id and offset, path, salt and mode.
+	if len(reqs) < 2 {
+		t.Fatalf("%d recorded write requests, want a replay of the first", len(reqs))
+	}
+	if replay := reqs[1]; !proto.Equal(replay, first) {
+		t.Fatalf("replay of the first write differs from it: path %q/%q, salt equal %t, offset %d/%d, write_id %q/%q",
+			replay.GetPath(), first.GetPath(), bytes.Equal(replay.GetBindingSalt(), first.GetBindingSalt()),
+			replay.GetOffset(), first.GetOffset(), replay.GetWriteId(), first.GetWriteId())
 	}
 	wantDigest := relaybinding.WriteFileDigest(first)
 	auths := cp.authRequests()

@@ -82,6 +82,12 @@ func (h RelayAgentHandler) Connect(ctx context.Context, stream *connect.BidiStre
 	})
 	if err != nil {
 		conn.Close(err)
+		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+			// The request ended before registration; the registry kept the
+			// existing connection.
+			log.InfoContext(context.WithoutCancel(ctx), "relay_connection_canceled_before_registration", slog.String("cause", fmt.Sprint(err)))
+			return connect.NewError(connect.CodeCanceled, err)
+		}
 		log.WarnContext(ctx, "relay_connection_rejected_stale_channel")
 		return errUnavailable("the agent channel of this device is no longer current")
 	}
@@ -141,12 +147,7 @@ func relaySendInterrupt(ctx context.Context) func() error {
 // returns only after the last stream.Send ended, so the handler never returns
 // while a send still writes to the response.
 func serveRelayConn(ctx context.Context, conn *relay.Conn, stream *connect.BidiStream[ownsandv1.ConnectRequest, ownsandv1.ConnectResponse], now func() time.Time) error {
-	conn.SetSendInterrupt(relaySendInterrupt(ctx))
-	if writer, ok := ctx.Value(agentWireWriterKey{}).(*agentWireWriter); ok {
-		writer.now = now
-		conn.SetWireWriteMeter(writer.meterWrites)
-	}
-	return conn.Run(func() (*ownsandv1.DataFrame, error) {
+	return serveRelayConnWith(ctx, conn, now, func() (*ownsandv1.DataFrame, error) {
 		req, err := stream.Receive()
 		if err != nil {
 			return nil, err
@@ -155,6 +156,19 @@ func serveRelayConn(ctx context.Context, conn *relay.Conn, stream *connect.BidiS
 	}, func(f *ownsandv1.DataFrame) error {
 		return stream.Send(&ownsandv1.ConnectResponse{Frame: f})
 	})
+}
+
+// serveRelayConnWith is serveRelayConn over explicit transport receive and
+// send functions. Production passes the Connect stream's; a test wraps them to
+// observe when each transport send starts and ends relative to Run returning.
+func serveRelayConnWith(ctx context.Context, conn *relay.Conn, now func() time.Time,
+	recv func() (*ownsandv1.DataFrame, error), send func(*ownsandv1.DataFrame) error) error {
+	conn.SetSendInterrupt(relaySendInterrupt(ctx))
+	if writer, ok := ctx.Value(agentWireWriterKey{}).(*agentWireWriter); ok {
+		writer.now = now
+		conn.SetWireWriteMeter(writer.meterWrites)
+	}
+	return conn.Run(recv, send)
 }
 
 // RelayHandler serves RelayService.
@@ -493,20 +507,35 @@ func (p *DataPlane) sendRequest(ctx context.Context, c *relayCall, f *ownsandv1.
 		err = c.stream.SendWriteRequest(rctx, f, onWritten, onDone)
 	}
 	if err != nil {
-		if errors.Is(err, relay.ErrConnClosed) {
-			return errUnavailable("the relay connection closed")
-		}
+		// The caller leaving first takes precedence over a connection
+		// failure that is ready when the confirmation wait resumes. A
+		// connection failure with a live caller is still unavailable.
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if errors.Is(err, relay.ErrConnClosed) {
+			return errUnavailable("the relay connection closed")
 		}
 		if errors.Is(err, relay.ErrStreamClosed) {
 			// The stream ended (the agent ended it, or the RPC closed it)
 			// before the request frame was queued; this is not a deadline.
-			return errUnavailable("the relay stream closed")
+			return connect.NewError(connect.CodeUnavailable, errRelayStreamClosed)
 		}
 		return connect.NewError(connect.CodeDeadlineExceeded, errors.New("the request was not forwarded within the request deadline"))
 	}
 	return nil
+}
+
+// errRelayStreamClosed is the cause of the unavailable status that sendRequest
+// returns when the stream closed before the request was forwarded.
+var errRelayStreamClosed = errors.New("the relay stream closed")
+
+// uploadStreamClosed reports whether err is the stream-closed result of
+// sendRequest. serveStream then reads the stream's own failure with Next (the
+// queue limit or an unknown frame kind) instead of the generic status, so those
+// failures keep their mapping.
+func uploadStreamClosed(err error) bool {
+	return errors.Is(err, errRelayStreamClosed)
 }
 
 // endFromAgent maps an agent session-end or error frame to the RPC error.
@@ -530,8 +559,17 @@ func endFromAgent(f *ownsandv1.DataFrame) (error, bool) {
 // its queue reaches the frame limit.
 func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time.Time, request *ownsandv1.DataFrame, ev streamEvents) (err error) {
 	sendClose := true
+	// rotated is set when the handler ends the call with an OK status
+	// without a final event: at the rotation time, at the queue limit, or
+	// at the credit deadline. No terminal event reached the caller then, so
+	// a caller that canceled while the handler closed the stream must not
+	// see an OK call, which the billing meter would count.
+	rotated := false
 	defer func() {
 		c.stream.Close(sendClose)
+		if rotated && err == nil {
+			err = ctx.Err()
+		}
 		// Replacement can occur after Next, during a send or credit return.
 		if c.stream.Replaced() {
 			err = c.responseError(ctx, err)
@@ -557,9 +595,10 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 		if uploadDone != nil {
 			select {
 			case err := <-uploadDone:
-				if err != nil {
-					return err
+				if err != nil && !uploadStreamClosed(err) {
+					return c.responseError(ctx, err)
 				}
+				// A closed stream: Next reports the reason below.
 				uploadDone = nil
 			default:
 			}
@@ -576,6 +615,7 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 		if nerr != nil {
 			if queueLimit {
 				if accepted {
+					rotated = true
 					return nil // the caller can resume from its last delivered offsets
 				}
 				return errUnavailable(relayQueueLimitMessage)
@@ -594,6 +634,7 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 		// frame received at or after the deadline is not forwarded; the caller
 		// resumes from its last delivered offsets.
 		if accepted && !now.Before(rotateAt) {
+			rotated = true
 			return nil // rotation: OK status without a final event
 		}
 		if !accepted && c.stream.AcceptanceExpired() {
@@ -618,7 +659,14 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 				// Publish acceptance only after forwarding succeeded.
 				if uploadDone != nil {
 					if err := <-uploadDone; err != nil {
-						return err
+						if uploadStreamClosed(err) {
+							// The stream closed before forwarding was
+							// confirmed, so acceptance is not published. Next
+							// reports the reason, as unavailable.
+							uploadDone = nil
+							continue
+						}
+						return c.responseError(ctx, err)
 					}
 					uploadDone = nil
 				}
@@ -650,6 +698,7 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 			return nil // the caller already received the final event
 		}
 		if creditCtx.Err() != nil {
+			rotated = true
 			return ctx.Err() // preserve caller cancellation or return OK at rotation
 		}
 	}

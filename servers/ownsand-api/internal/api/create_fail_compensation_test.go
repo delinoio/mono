@@ -214,6 +214,14 @@ func failedCreateSend(t *testing.T, env *testenv.Env) (org *testenv.Org, sandbox
 		list, err := c.Sandbox.ListSandboxes(ctx, connect.NewRequest(&ownsandv1.ListSandboxesRequest{OrganizationId: org.ID, IncludeEnded: true}))
 		return err == nil && len(list.Msg.GetSandboxes()) == 1
 	})
+	// A visible record only proves that the transaction committed on the
+	// server. If the cancel arrived while the handler still waited for the
+	// COMMIT reply, the commit would be uncertain and the handler would take
+	// the reservation recovery path, which logs a different event than the
+	// send failure that these tests check. The handler logs sandbox_created
+	// only after it has seen the COMMIT succeed, so the cancel then ends the
+	// send that waits on the saturated queue.
+	waitLog(t, env, `"msg":"sandbox_created"`)
 	cancel()
 	if err := <-rpcDone; err == nil {
 		t.Fatal("CreateSandbox on a saturated channel succeeded")

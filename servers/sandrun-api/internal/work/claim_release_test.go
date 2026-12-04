@@ -38,10 +38,13 @@ func TestPostCommitClaimReleaseTimesOut(t *testing.T) {
 				return err
 			}}},
 		}
+		// The literal budget is the documented production contract; do not
+		// derive it from claimReleaseTimeout, or a changed constant would pass.
+		const wantTimeout = 65 * time.Second
 		start := time.Now()
 		e.releaseClaim(context.WithoutCancel(ctx), &Request{Kind: kind})
-		if elapsed := time.Since(start); elapsed != claimReleaseTimeout || !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("release returned %v after %v, want deadline exceeded after %v", err, elapsed, claimReleaseTimeout)
+		if elapsed := time.Since(start); elapsed != wantTimeout || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("release returned %v after %v, want deadline exceeded after %v", err, elapsed, wantTimeout)
 		}
 	})
 }

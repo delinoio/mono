@@ -134,7 +134,7 @@ function ChannelProvider({ channelId, children }: Props) {
     <Composer.Input />
     <Composer.Submit />
   </Composer.Frame>
-</ForwardMessageProvider>
+</ForwardMessageProvider>;
 
 // Works with ChannelProvider (global synced state)
 <ChannelProvider channelId="abc">
@@ -142,7 +142,7 @@ function ChannelProvider({ channelId, children }: Props) {
     <Composer.Input />
     <Composer.Submit />
   </Composer.Frame>
-</ChannelProvider>
+</ChannelProvider>;
 ```
 
 **Custom UI outside the component can access state and actions:**

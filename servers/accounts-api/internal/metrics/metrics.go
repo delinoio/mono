@@ -169,12 +169,50 @@ func (l *acceptErrorListener) acceptErr() error {
 	return l.firstErr
 }
 
+// newConnTracker records connections that have not yet sent a request.
+// net/http treats a StateNew connection as idle only after it is more than
+// five seconds old, so Shutdown would wait for it until the drain deadline.
+type newConnTracker struct {
+	mu    sync.Mutex
+	conns map[net.Conn]struct{}
+}
+
+func (t *newConnTracker) track(conn net.Conn, state http.ConnState) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if state == http.StateNew {
+		if t.conns == nil {
+			t.conns = make(map[net.Conn]struct{})
+		}
+		t.conns[conn] = struct{}{}
+		return
+	}
+	delete(t.conns, conn)
+}
+
+// closeNew closes every connection that is still in StateNew.
+func (t *newConnTracker) closeNew() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for conn := range t.conns {
+		_ = conn.Close()
+		delete(t.conns, conn)
+	}
+}
+
+// newConnSweepInterval is how often shutdown closes connections that were
+// accepted after the previous sweep but have not sent a request yet.
+const newConnSweepInterval = 10 * time.Millisecond
+
 // Serve serves handler, the Prometheus exposition of the metrics, on listener
 // until cancellation or a listener error. On cancellation it drains active
-// requests. If the drain fails or the listener stops first, Serve closes any
+// requests; connections that have not sent a request yet are closed so they
+// cannot consume the drain window. If the drain fails or the listener stops first, Serve closes any
 // remaining connections before returning the error.
 func Serve(ctx context.Context, listener net.Listener, handler http.Handler, logger *slog.Logger) error {
+	tracker := &newConnTracker{}
 	srv := &http.Server{
+		ConnState:         tracker.track,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -196,7 +234,20 @@ func Serve(ctx context.Context, listener net.Listener, handler http.Handler, log
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	err := srv.Shutdown(shutdownCtx)
+	shutdownDone := make(chan error, 1)
+	go func() { shutdownDone <- srv.Shutdown(shutdownCtx) }()
+	sweep := time.NewTicker(newConnSweepInterval)
+	defer sweep.Stop()
+	var err error
+drain:
+	for {
+		tracker.closeNew()
+		select {
+		case err = <-shutdownDone:
+			break drain
+		case <-sweep.C:
+		}
+	}
 	if err != nil {
 		err = errors.Join(err, srv.Close())
 	}

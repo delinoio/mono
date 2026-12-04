@@ -194,6 +194,105 @@ func TestNoDeviceRejectionForQueuedDemand(t *testing.T) {
 	}
 }
 
+// createReply is the scripted answer of the fake OwnSand to one CreateSandbox call.
+type createReply int
+
+const (
+	// replyRejection is a qualifying rejection (invalid argument): it counts
+	// toward the streak and starts a warm cooldown.
+	replyRejection createReply = iota
+	// replyNoCapacity is a definitive no-capacity reply: it ends the streak
+	// and leaves the cooldown unchanged.
+	replyNoCapacity
+	// replyCreated lets the call create the sandbox (also for every later call).
+	replyCreated
+)
+
+// TestWarmCreateRejectionStreakResets covers the streak of consecutive
+// qualifying CreateSandbox rejections: a definitive no-capacity reply ends
+// the streak, while three rejections in a row still stop warm fill.
+func TestWarmCreateRejectionStreakResets(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		replies      []createReply
+		wantWarm     bool
+		wantRejected int
+	}{
+		{"alternating_never_stops", []createReply{
+			replyRejection, replyNoCapacity, replyRejection, replyNoCapacity,
+			replyRejection, replyNoCapacity, replyRejection, replyCreated,
+		}, true, 0},
+		{"three_in_a_row_stops", []createReply{replyRejection, replyRejection, replyRejection, replyCreated}, false, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorkWorld(t, devsession.Timing{})
+			var calls atomic.Int32
+			w.fake.SetCreateHook(func(context.Context) error {
+				n := int(calls.Add(1))
+				if n > len(tc.replies) {
+					return nil
+				}
+				switch tc.replies[n-1] {
+				case replyRejection:
+					return connect.NewWireError(connect.CodeInvalidArgument, errors.New("fixture rejects the profile"))
+				case replyNoCapacity:
+					return connect.NewWireError(connect.CodeUnavailable, errors.New("fixture has no capacity"))
+				default:
+					return nil
+				}
+			})
+			profileID := w.createProfile(t, devProfileProto("warm", 1, 0))
+			// Only a rejection starts a cooldown, so only a rejection needs the
+			// clock to move: a no-capacity reply leaves the cooldown as it was,
+			// and the dispatcher issues the next create call on its own. Move
+			// the clock exactly once per rejection, after the runner failure
+			// and its cooldown committed together (warm_failures counts them),
+			// and never after the last scripted rejection. An extra Advance
+			// that lands while the final runner is CREATING with its sandbox
+			// stored moves that runner past the engine's one-minute start
+			// timeout. The runner then fails, and the frozen clock never ends
+			// its cooldown, so no warm runner would ever appear.
+			rejections := 0
+			for _, reply := range tc.replies {
+				if reply != replyRejection {
+					continue
+				}
+				rejections++
+				eventually(t, "the rejection is recorded", func() bool {
+					var failures int
+					if err := w.env.DB.Pool.QueryRow(t.Context(),
+						"SELECT warm_failures FROM runner_profiles WHERE runner_profile_id = $1", profileID).Scan(&failures); err != nil {
+						t.Fatal(err)
+					}
+					return failures >= rejections
+				})
+				// Move past the cooldown (the cap is ten minutes).
+				w.env.Clock.Advance(11 * time.Minute)
+				w.l.Engine.Kick(w.org.ID)
+			}
+			if tc.wantWarm {
+				eventually(t, "warm fill continues to a warm runner", func() bool {
+					return profileRunnerCount(t, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_WARM) == 1
+				})
+			} else {
+				stays(t, "warm fill stops after three rejections", func() bool {
+					return calls.Load() == 3 && profileRunnerCount(t, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_WARM) == 0
+				})
+			}
+			var rejected int
+			if err := w.env.DB.Pool.QueryRow(t.Context(),
+				"SELECT warm_create_rejections FROM runner_profiles WHERE runner_profile_id = $1", profileID).Scan(&rejected); err != nil {
+				t.Fatal(err)
+			}
+			if rejected != tc.wantRejected {
+				t.Fatalf("warm_create_rejections = %d, want %d", rejected, tc.wantRejected)
+			}
+		})
+	}
+}
+
 func assertWarmNoDeviceRetry(t *testing.T, w *workWorld, profileID string, wantFailures int, wantRetryAt *time.Time) {
 	t.Helper()
 	var failures, rejections int

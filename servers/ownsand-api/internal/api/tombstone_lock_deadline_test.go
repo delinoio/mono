@@ -76,22 +76,15 @@ func TestTombstoneDeadlineIsEnforcedAtTheDeviceRowLock(t *testing.T) {
 				nonce := ch.Msg.GetNonce()
 				wantNonces := consumedNonceCount(t, env)
 
-				lock, err := env.DB.Pool.Begin(ctx)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer func() { _ = lock.Rollback(context.Background()) }()
-				if _, err := lock.Exec(ctx, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", dev.ID); err != nil {
-					t.Fatal(err)
-				}
+				// A dedicated connection keeps the lock holder out of the application pool,
+				// so a small pool_max_conns still lets the RPC reach the row-lock wait.
+				lock := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", dev.ID)
 
 				result := make(chan error, 1)
 				go func() { result <- rpc.call(ctx, dev, nonce) }()
 				waitForLockWaiter(t, env, "FROM devices", "FOR UPDATE")
 				env.Clock.Advance(untilExpiry + boundary.offset)
-				if err := lock.Rollback(ctx); err != nil {
-					t.Fatal(err)
-				}
+				finishFixtureLock(t, "roll back", lock.Rollback)
 
 				err = <-result
 				wantRow := true

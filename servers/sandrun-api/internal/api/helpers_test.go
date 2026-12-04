@@ -169,6 +169,13 @@ func countAction(actions []sandrunv1.AuditAction, a sandrunv1.AuditAction) int {
 
 const lockWaitTimeout = 10 * time.Second
 
+// lockHolderPoolCapacity is the application pool size that a fixture needs when one
+// transaction holds a lock while two RPCs wait on it. The holder uses its own session
+// (see beginLockHolder), so only the two RPC connections come from the pool. A smaller
+// pool (for example pool_max_conns=1 in the test database URL) starves the second
+// waiter before the staged waits are reached.
+const lockHolderPoolCapacity = 2
+
 type heldTx struct {
 	pid    uint32
 	commit func()
@@ -196,9 +203,22 @@ func holdTx(t *testing.T, env *testenv.Env, sql string, args ...any) heldTx {
 	}
 }
 
+// beginLockHolder begins a transaction on a dedicated session connection, outside the
+// application pool, so the holder never takes a pool slot from the waiting RPCs. Cleanups
+// run last-in first-out: the rollback runs first, then the connection closes, each under
+// its own short timeout, so a failed setup or race assertion cannot leave the lock held.
 func beginLockHolder(t *testing.T, ctx context.Context, env *testenv.Env) pgx.Tx {
 	t.Helper()
-	tx, err := env.DB.Pool.Begin(ctx)
+	conn, err := env.DB.ConnectSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), lockWaitTimeout)
+		defer cancel()
+		_ = conn.Close(ctx)
+	})
+	tx, err := conn.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,44 +250,72 @@ func observeLockWaiter(ctx context.Context, connectSession func(context.Context)
 	ctx, cancel := context.WithTimeout(ctx, lockWaitTimeout)
 	defer cancel()
 
-	// The holder and waiting RPCs can occupy every connection in the application pool.
+	observer, err := connectLockObserver(ctx, connectSession, wait)
+	if err != nil {
+		return 0, err
+	}
+	defer closeLockObserver(observer)
+	pid, _, err := pollLockWaiter(ctx, observer, wait)
+	return pid, err
+}
+
+// connectLockObserver opens the observer connection. The holder and waiting RPCs can occupy
+// every connection in the application pool, so the observer uses its own session.
+func connectLockObserver(ctx context.Context, connectSession func(context.Context) (*pgx.Conn, error), wait lockWait) (*pgx.Conn, error) {
 	observer, err := connectSession(ctx)
 	if err != nil {
-		return 0, wait.failure(fmt.Errorf("connect observer: %w", err))
+		return nil, wait.failure(fmt.Errorf("connect observer: %w", err))
 	}
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		_ = observer.Close(ctx)
-	}()
+	return observer, nil
+}
 
+func closeLockObserver(observer *pgx.Conn) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_ = observer.Close(ctx)
+}
+
+// pollLockWaiter queries until it finds a matching waiter or ctx ends. It also returns how
+// many queries completed with no matching row, so a caller that expects no match can tell a
+// real negative observation from a deadline that expired before any query finished.
+func pollLockWaiter(ctx context.Context, observer *pgx.Conn, wait lockWait) (uint32, int, error) {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
+	noMatchQueries := 0
 	for {
-		var pid uint32
-		// Each query runs outside a transaction so it sees a fresh activity snapshot.
-		err := observer.QueryRow(ctx, `
-			SELECT pid FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'
-			  AND $1 = ANY(pg_blocking_pids(pid))
-			  AND ($2::int = 0 OR pid = $2)
-			  AND starts_with(query, $3) AND pid <> $4
-			LIMIT 1`, wait.blockerPID, wait.waiterPID, wait.queryPrefix, wait.excludeWaiterPID).Scan(&pid)
+		pid, err := queryLockWaiter(ctx, observer, wait)
+		if errors.Is(err, pgx.ErrNoRows) {
+			noMatchQueries++
+		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return 0, wait.failure(ctxErr)
+			return 0, noMatchQueries, wait.failure(ctxErr)
 		}
 		if err == nil {
-			return pid, nil
+			return pid, noMatchQueries, nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
-			return 0, wait.failure(err)
+			return 0, noMatchQueries, wait.failure(err)
 		}
 		select {
 		case <-ctx.Done():
-			return 0, wait.failure(ctx.Err())
+			return 0, noMatchQueries, wait.failure(ctx.Err())
 		case <-ticker.C:
 		}
 	}
+}
+
+// queryLockWaiter runs one observation query. It returns pgx.ErrNoRows when no waiter matches.
+func queryLockWaiter(ctx context.Context, observer *pgx.Conn, wait lockWait) (uint32, error) {
+	var pid uint32
+	// Each query runs outside a transaction so it sees a fresh activity snapshot.
+	err := observer.QueryRow(ctx, `
+		SELECT pid FROM pg_stat_activity
+		WHERE datname = current_database() AND wait_event_type = 'Lock'
+		  AND $1 = ANY(pg_blocking_pids(pid))
+		  AND ($2::int = 0 OR pid = $2)
+		  AND starts_with(query, $3) AND pid <> $4
+		LIMIT 1`, wait.blockerPID, wait.waiterPID, wait.queryPrefix, wait.excludeWaiterPID).Scan(&pid)
+	return pid, err
 }
 
 func (wait lockWait) failure(err error) error {

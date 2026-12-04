@@ -97,21 +97,38 @@ func createHyperVSandbox(ctx context.Context, t *testing.T, c *ownsand.Client) *
 // waitSandboxState polls the sandbox until cond holds for its state.
 func waitSandboxState(ctx context.Context, t *testing.T, sb *ownsand.Sandbox, what string, cond func(*ownsandv1.Sandbox) bool) *ownsandv1.Sandbox {
 	t.Helper()
-	var last *ownsandv1.Sandbox
-	for {
-		info, err := sb.Get(ctx)
-		if err == nil {
-			last = info
-			if cond(info) {
-				return info
-			}
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("sandbox %s is not %s: last %v, error %v", sb.ID(), what, last, err)
-		case <-time.After(500 * time.Millisecond):
-		}
+	info, err := waitForSandboxState(ctx, what, sb.Get, cond)
+	if err != nil {
+		t.Fatalf("sandbox %s: %v", sb.ID(), err)
 	}
+	return info
+}
+
+// waitForSandboxState polls read every 500 ms until cond holds for the
+// sandbox. It starts no read after the deadline of ctx and rejects a match
+// that returns at or after the deadline. A failed read is retried; the error
+// names the last sandbox and the last read error.
+func waitForSandboxState(ctx context.Context, what string, read func(context.Context) (*ownsandv1.Sandbox, error), cond func(*ownsandv1.Sandbox) bool) (*ownsandv1.Sandbox, error) {
+	var last, matched *ownsandv1.Sandbox
+	var lastReadErr error
+	err := pollPhase(ctx, 500*time.Millisecond, func(ctx context.Context) (bool, error) {
+		info, err := read(ctx)
+		if err != nil {
+			lastReadErr = err
+			return false, nil
+		}
+		lastReadErr = nil
+		last = info
+		if cond(info) {
+			matched = info
+			return true, nil
+		}
+		return false, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("sandbox is not %s: last %v, last read error %v: %w", what, last, lastReadErr, err)
+	}
+	return matched, nil
 }
 
 func hcsListOutput(ctx context.Context, executable string, args ...string) ([]byte, error) {

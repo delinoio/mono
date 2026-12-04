@@ -314,6 +314,40 @@ func TestLedgerGrantAtMinimumBalance(t *testing.T) {
 	}
 }
 
+// TestDeductBalanceLowerBound checks that a deduction whose exact result is
+// math.MinInt64 commits, and that one micro-USD more fails with
+// ErrBalanceBelowMinimum and leaves the balance and the ledger unchanged.
+func TestDeductBalanceLowerBound(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.account()
+	setBalance := func(balance int64) {
+		t.Helper()
+		if _, err := f.db.Pool.Exec(ctx(), `UPDATE billing_accounts SET balance_usd_micros = $2 WHERE billing_account_id = $1`,
+			acct, balance); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setBalance(math.MinInt64 + 5)
+	_, err := f.deductWithError(acct, 6)
+	if !errors.Is(err, ErrBalanceBelowMinimum) {
+		t.Fatalf("deduction below the lower bound = %v, want ErrBalanceBelowMinimum", err)
+	}
+	if b := f.balance(acct); b != math.MinInt64+5 || len(f.ledger(acct)) != 0 {
+		t.Fatalf("after the rejection: balance %d, ledger %+v", b, f.ledger(acct))
+	}
+	res, err := f.deductWithError(acct, 5)
+	if err != nil {
+		t.Fatalf("deduction to the lower bound: %v", err)
+	}
+	if res.BalanceAfterUSDMicros != math.MinInt64 || f.balance(acct) != math.MinInt64 {
+		t.Fatalf("balance after the deduction = %d (stored %d), want %d", res.BalanceAfterUSDMicros, f.balance(acct), int64(math.MinInt64))
+	}
+	if _, err := f.deductWithError(acct, 1); !errors.Is(err, ErrBalanceBelowMinimum) {
+		t.Fatalf("deduction at the lower bound = %v, want ErrBalanceBelowMinimum", err)
+	}
+}
+
 func TestLedgerFIFOAndDebtPayoff(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -367,9 +401,16 @@ func TestLedgerConcurrentDeductions(t *testing.T) {
 	f := newFixture(t)
 	acct := f.account()
 	f.grant(acct, LedgerManualTopUp, 10*usd)
+	// At least two deductions must be open together; the pool limits how many
+	// can wait for the account lock at once, and the others wait for a
+	// pooled connection.
+	const deductions = 20
+	f.requirePoolCapacity(2)
+	overlapping := min(deductions, int(f.db.Pool.Config().MaxConns))
+	release := f.holdLockOnDedicatedConn(`SELECT 1 FROM billing_accounts WHERE billing_account_id = $1 FOR UPDATE`, acct)
 	var wg sync.WaitGroup
-	errs := make(chan error, 20)
-	for range 20 {
+	errs := make(chan error, deductions)
+	for range deductions {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -379,6 +420,8 @@ func TestLedgerConcurrentDeductions(t *testing.T) {
 			})
 		}()
 	}
+	f.waitForLockWaiters(overlapping)
+	release()
 	wg.Wait()
 	close(errs)
 	for err := range errs {
@@ -748,6 +791,35 @@ func TestRefundMakesBalanceNegative(t *testing.T) {
 		wantEntry{LedgerUsage, -20 * usd, 15 * usd},
 		wantEntry{LedgerRefund, -25 * usd, -10 * usd},
 	)
+}
+
+// TestLowBalanceEmailDescribesRecordedEvent restores the balance before the
+// email is delivered and checks that the email does not claim a current balance.
+func TestLowBalanceEmailDescribesRecordedEvent(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.account()
+	f.grant(acct, LedgerManualTopUp, 25*usd)
+	f.deduct(acct, 20*usd)                   // 5: below the default 10 USD threshold, queues the email
+	f.grant(acct, LedgerManualTopUp, 25*usd) // 30: restored before delivery
+	if err := f.s.DeliverNotifications(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	var low int
+	for _, m := range f.email.Messages() {
+		if m.Kind != email.KindLowBalance {
+			continue
+		}
+		low++
+		if !strings.Contains(m.Text, "When your balance was last recorded, it fell to $5.00, below the alert threshold of $10.00.") ||
+			!strings.Contains(m.Text, "Check your current balance and add credit with a top-up if you still need it.") ||
+			strings.Contains(m.Text, "The credit balance is") || strings.Contains(m.Text, "keep running") {
+			t.Fatalf("low-balance text = %s", m.Text)
+		}
+	}
+	if low == 0 {
+		t.Fatal("no low-balance email delivered")
+	}
 }
 
 func TestLowBalanceAlertOncePerCrossing(t *testing.T) {

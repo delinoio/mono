@@ -264,9 +264,8 @@ func (c *Client) cleanupDownloadArchive(ctx context.Context, s *sandrunv1.DevSes
 	}
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
-	if r, err := c.runGuest(cleanupCtx, s, opRemoveArchive, map[string]string{guestEnvDLArchive: archive}); err != nil || r.exitCode != 0 {
-		c.logger.DebugContext(ctx, "sandrun download clean-up failed", "dev_session_id", s.GetDevSessionId(), "code", codeText(err))
-	}
+	r, err := c.runGuest(cleanupCtx, s, opRemoveArchive, map[string]string{guestEnvDLArchive: archive})
+	c.logGuestCleanupFailure(ctx, "sandrun download clean-up failed", s, r, err)
 }
 
 // wrapLimit gives a *LimitError the failed_precondition Connect code.
@@ -282,6 +281,9 @@ func wrapLimit(err error) error {
 type downloadPublication struct {
 	parent os.FileInfo
 	name   string
+	// path is the destination with its parent directory fully resolved. It
+	// detects publications whose destinations contain one another.
+	path string
 	// distinctNames reports that the parent directory's volume provably keeps
 	// names that differ in case or Unicode normalization as separate entries.
 	// Only then can a different basename address a different entry.
@@ -326,7 +328,16 @@ func lockDownloadDestination(ctx context.Context, dest string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	publication := &downloadPublication{parent: parent, name: filepath.Base(dest), done: make(chan struct{})}
+	resolvedParent, err := filepath.EvalSymlinks(filepath.Dir(dest))
+	if err != nil {
+		return nil, err
+	}
+	publication := &downloadPublication{
+		parent: parent,
+		name:   filepath.Base(dest),
+		path:   filepath.Join(resolvedParent, filepath.Base(dest)),
+		done:   make(chan struct{}),
+	}
 	publication.distinctNames = probeDistinctNames(filepath.Dir(dest))
 	for {
 		downloadPublications.Lock()
@@ -341,7 +352,7 @@ func lockDownloadDestination(ctx context.Context, dest string) (func(), error) {
 			sameEntry := active.name == publication.name ||
 				!(active.distinctNames && publication.distinctNames) &&
 					foldNormalizedCase(active.name) == foldNormalizedCase(publication.name)
-			if sameEntry && os.SameFile(active.parent, publication.parent) {
+			if sameEntry && os.SameFile(active.parent, publication.parent) || pathsNest(active.path, publication.path) {
 				wait = active.done
 				break
 			}
@@ -363,6 +374,21 @@ func lockDownloadDestination(ctx context.Context, dest string) (func(), error) {
 		case <-wait:
 		}
 	}
+}
+
+// pathsNest reports whether one path strictly contains the other. Equal
+// destinations are matched by name above, which honors the volume probe. Replacing
+// an ancestor renames it aside and removes it, which would delete a backup
+// that a publication below it keeps in its own parent directory. The check
+// folds case and normalization regardless of the volume, because the probe
+// covers only one directory; a false match only serializes publications.
+func pathsNest(a, b string) bool {
+	a, b = foldNormalizedCase(a), foldNormalizedCase(b)
+	return isPathBelow(a, b) || isPathBelow(b, a)
+}
+
+func isPathBelow(outer, inner string) bool {
+	return strings.HasPrefix(inner, strings.TrimRight(outer, string(filepath.Separator))+string(filepath.Separator))
 }
 
 // replacePath moves staged to dest. It keeps the previous destination in a

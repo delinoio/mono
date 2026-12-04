@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -38,6 +39,7 @@ func TestLogStatsEmitsNonemptySamples(t *testing.T) {
 			Responses   int64  `json:"responses"`
 			RateLimited int64  `json:"rate_limited"`
 			Invalid     int64  `json:"invalid"`
+			SendFailed  int64  `json:"send_failed"`
 		}
 		checkSample := func(want sample) {
 			t.Helper()
@@ -68,11 +70,14 @@ func TestLogStatsEmitsNonemptySamples(t *testing.T) {
 		checkSample(sample{RateLimited: 1})
 		s.invalid.Add(1)
 		checkSample(sample{Invalid: 1})
+		s.sendFailed.Add(1)
+		checkSample(sample{SendFailed: 1})
 		s.requests.Add(9)
 		s.responses.Add(4)
 		s.limited.Add(3)
 		s.invalid.Add(2)
-		checkSample(sample{Requests: 9, Responses: 4, RateLimited: 3, Invalid: 2})
+		s.sendFailed.Add(5)
+		checkSample(sample{Requests: 9, Responses: 4, RateLimited: 3, Invalid: 2, SendFailed: 5})
 		checkSample(sample{})
 	})
 }
@@ -233,6 +238,12 @@ func TestBindingResponseCarriesSourceAddress(t *testing.T) {
 	if err := resp.Decode(); err != nil {
 		t.Fatal(err)
 	}
+	if !resp.Contains(pionstun.AttrFingerprint) {
+		t.Fatalf("response %v lacks the FINGERPRINT attribute", resp)
+	}
+	if err := pionstun.Fingerprint.Check(resp); err != nil {
+		t.Fatalf("response FINGERPRINT is invalid: %v", err)
+	}
 	var xor pionstun.XORMappedAddress
 	if err := xor.GetFrom(resp); err != nil {
 		t.Fatal(err)
@@ -255,6 +266,8 @@ type fakePacketConn struct {
 
 	mu     sync.Mutex
 	writes []net.Addr
+	// failWrites is the number of upcoming WriteTo calls that fail.
+	failWrites int
 }
 
 type fakeDatagram struct {
@@ -282,6 +295,10 @@ func (c *fakePacketConn) ReadFrom(p []byte) (int, net.Addr, error) {
 func (c *fakePacketConn) WriteTo(p []byte, addr net.Addr) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.failWrites > 0 {
+		c.failWrites--
+		return 0, errors.New("write failed")
+	}
 	c.writes = append(c.writes, addr)
 	return len(p), nil
 }
@@ -304,6 +321,37 @@ func (c *fakePacketConn) SetDeadline(time.Time) error      { return nil }
 func (c *fakePacketConn) SetReadDeadline(time.Time) error  { return nil }
 func (c *fakePacketConn) SetWriteDeadline(time.Time) error { return nil }
 
+// A Serve stand-in that blocks in ReadFrom until the connection is closed
+// explicitly must produce a reported shutdown failure inside a synctest
+// bubble, not a deadlock panic, and the timeout path must release the read.
+func TestWaitForServeShutdownReleasesStuckConnection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pc := newFakePacketConn()
+		done := make(chan error, 1)
+		go func() {
+			_, _, err := pc.ReadFrom(make([]byte, 1))
+			if errors.Is(err, net.ErrClosed) {
+				err = nil
+			}
+			done <- err
+		}()
+		synctest.Wait()
+
+		err := waitForServeShutdown(pc, done, 5*time.Second)
+		if err == nil || !strings.Contains(err.Error(), "did not stop") {
+			t.Fatalf("shutdown error = %v, want a did-not-stop failure", err)
+		}
+		select {
+		case <-pc.closed:
+		default:
+			t.Fatal("connection was not closed on shutdown timeout")
+		}
+		if err := <-done; err != nil {
+			t.Fatalf("released read error = %v", err)
+		}
+	})
+}
+
 func TestServeRejectsInvalidDatagramLengths(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		pc := newFakePacketConn()
@@ -313,7 +361,9 @@ func TestServeRejectsInvalidDatagramLengths(t *testing.T) {
 		go func() { done <- s.Serve(ctx, pc) }()
 		defer func() {
 			cancel()
-			if err := <-done; err != nil {
+			// Bound the wait in fake time: if Serve stops closing pc on
+			// cancellation, report a failure instead of a bubble deadlock.
+			if err := waitForServeShutdown(pc, done, 5*time.Second); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -399,6 +449,31 @@ func TestRateLimitPerSource(t *testing.T) {
 	}
 }
 
+func TestServeCountsSendFailuresAndKeepsAnswering(t *testing.T) {
+	pc := newFakePacketConn()
+	pc.failWrites = 1
+	s := New(slog.New(slog.NewJSONHandler(io.Discard, nil)), 2048, 8192)
+	startTestServer(t, s, pc)
+
+	first := &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 4000}
+	second := &net.UDPAddr{IP: net.IPv4(192, 0, 2, 2), Port: 4000}
+	pc.enqueue(pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest).Raw, first)
+	pc.enqueue(pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest).Raw, second)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for s.responses.Load() < 1 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	req, resp, limited := s.Stats()
+	if req != 2 || resp != 1 || limited != 0 || s.sendFailed.Load() != 1 || s.invalid.Load() != 0 {
+		t.Fatalf("requests %d, responses %d, rate limited %d, send failed %d, invalid %d; want 2, 1, 0, 1, 0",
+			req, resp, limited, s.sendFailed.Load(), s.invalid.Load())
+	}
+	if got := pc.writtenTo(); len(got) != 1 || got[0].String() != second.String() {
+		t.Fatalf("responses written to %v, want only %v", got, second)
+	}
+}
+
 // waitForOutcomes polls stats until a single sample has at least want requests
 // and at least want outcomes (responses plus limited drops). At the deadline,
 // it returns the last sample so callers can check the exact counts.
@@ -414,40 +489,50 @@ func waitForOutcomes(stats func() (int64, int64, int64), want int64, timeout tim
 }
 
 func TestWaitForOutcomes(t *testing.T) {
-	samples := [][3]int64{{10, 5, 4}, {10, 5, 4}, {10, 6, 4}}
-	calls := 0
-	stats := func() (int64, int64, int64) {
-		i := calls
-		if i >= len(samples) {
-			i = len(samples) - 1
+	// Run inside a synctest bubble so the polling sleeps and deadlines use the
+	// virtual clock and the test does not depend on real time.
+	synctest.Test(t, func(t *testing.T) {
+		samples := [][3]int64{{10, 5, 4}, {10, 5, 4}, {10, 6, 4}}
+		calls := 0
+		stats := func() (int64, int64, int64) {
+			i := calls
+			if i >= len(samples) {
+				i = len(samples) - 1
+			}
+			calls++
+			return samples[i][0], samples[i][1], samples[i][2]
 		}
-		calls++
-		return samples[i][0], samples[i][1], samples[i][2]
-	}
-	req, resp, limited := waitForOutcomes(stats, 10, 5*time.Second)
-	if req != 10 || resp != 6 || limited != 4 || calls != 3 {
-		t.Fatalf("got %d/%d/%d after %d calls", req, resp, limited, calls)
-	}
+		req, resp, limited := waitForOutcomes(stats, 10, 5*time.Second)
+		if req != 10 || resp != 6 || limited != 4 || calls != 3 {
+			t.Fatalf("got %d/%d/%d after %d calls", req, resp, limited, calls)
+		}
 
-	samples = [][3]int64{{9, 2, 8}, {10, 2, 8}}
-	calls = 0
-	req, resp, limited = waitForOutcomes(stats, 10, 5*time.Second)
-	if req != 10 || resp != 2 || limited != 8 || calls != 2 {
-		t.Errorf("stale request count: got %d/%d/%d after %d calls, want 10/2/8 after 2 calls", req, resp, limited, calls)
-	}
+		samples = [][3]int64{{9, 2, 8}, {10, 2, 8}}
+		calls = 0
+		req, resp, limited = waitForOutcomes(stats, 10, 5*time.Second)
+		if req != 10 || resp != 2 || limited != 8 || calls != 2 {
+			t.Errorf("stale request count: got %d/%d/%d after %d calls, want 10/2/8 after 2 calls", req, resp, limited, calls)
+		}
 
-	// Missing outcomes return the incomplete sample at the deadline.
-	req, resp, limited = waitForOutcomes(func() (int64, int64, int64) { return 10, 5, 4 }, 10, 30*time.Millisecond)
-	if resp+limited != 9 || req != 10 {
-		t.Fatalf("timeout sample %d/%d/%d", req, resp, limited)
-	}
+		// Missing outcomes return the incomplete sample only at the deadline. The
+		// bubble's fake clock makes the elapsed time exact, so an early return fails.
+		const missingTimeout = 30 * time.Millisecond
+		missingStart := time.Now()
+		req, resp, limited = waitForOutcomes(func() (int64, int64, int64) { return 10, 5, 4 }, 10, missingTimeout)
+		if resp+limited != 9 || req != 10 || resp != 5 || limited != 4 {
+			t.Fatalf("timeout sample %d/%d/%d, want 10/5/4", req, resp, limited)
+		}
+		if elapsed := time.Since(missingStart); elapsed != missingTimeout {
+			t.Fatalf("missing outcomes returned after %s, want exactly %s", elapsed, missingTimeout)
+		}
 
-	timeout := 30 * time.Millisecond
-	start := time.Now()
-	req, resp, limited = waitForOutcomes(func() (int64, int64, int64) { return 9, 2, 8 }, 10, timeout)
-	if elapsed := time.Since(start); req != 9 || resp != 2 || limited != 8 || elapsed < timeout {
-		t.Errorf("stale request timeout: got %d/%d/%d after %s, want 9/2/8 after at least %s", req, resp, limited, elapsed, timeout)
-	}
+		timeout := 30 * time.Millisecond
+		start := time.Now()
+		req, resp, limited = waitForOutcomes(func() (int64, int64, int64) { return 9, 2, 8 }, 10, timeout)
+		if elapsed := time.Since(start); req != 9 || resp != 2 || limited != 8 || elapsed < timeout {
+			t.Errorf("stale request timeout: got %d/%d/%d after %s, want 9/2/8 after at least %s", req, resp, limited, elapsed, timeout)
+		}
+	})
 }
 
 func TestRejectsNonBinding(t *testing.T) {
@@ -569,6 +654,12 @@ func TestRespondAcceptsValidAndOmittedFingerprints(t *testing.T) {
 			resp := &pionstun.Message{Raw: raw}
 			if err := resp.Decode(); err != nil {
 				t.Fatal(err)
+			}
+			if !resp.Contains(pionstun.AttrFingerprint) {
+				t.Fatalf("response %v lacks the FINGERPRINT attribute", resp)
+			}
+			if err := pionstun.Fingerprint.Check(resp); err != nil {
+				t.Fatalf("response FINGERPRINT is invalid: %v", err)
 			}
 			var mapped pionstun.XORMappedAddress
 			if err := mapped.GetFrom(resp); err != nil {

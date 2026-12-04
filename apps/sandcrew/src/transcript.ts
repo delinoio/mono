@@ -8,6 +8,7 @@ import {
   ToolKind,
 } from "@delino/sandcrew-protos/v1/bridge_pb";
 import type {
+  AgentExited,
   ConfigOption,
   ContentBlock,
   PermissionOption,
@@ -159,6 +160,17 @@ const INSTALL_FAILURES: ReadonlySet<BridgeErrorKind> = new Set([
   BridgeErrorKind.AGENT_INSTALL_FAILED,
   BridgeErrorKind.CHECKSUM_MISMATCH,
 ]);
+
+/**
+ * The exit code to show for an agent exit. The bridge sets
+ * `exitCodeUnsigned` to the full unsigned code, while the signed `exitCode`
+ * wraps a code above 2147483647 (the Windows exit code 0xC0000005 reads as
+ * -1073741819). An event from an older bridge has no `exitCodeUnsigned`.
+ */
+function agentExitCode(exited: AgentExited): number | undefined {
+  if (exited.exitCodeUnsigned !== undefined) return exited.exitCodeUnsigned;
+  return exited.result.case === "exitCode" ? exited.result.value : undefined;
+}
 
 /** Appends a block, joining it to the previous text block. */
 function appendBlock(blocks: ContentBlock[], block: ContentBlock | undefined) {
@@ -410,10 +422,7 @@ export function buildTranscript(
         items.push({
           kind: ChatItemKind.AgentExited,
           key,
-          exitCode:
-            e.value.result.case === "exitCode"
-              ? e.value.result.value
-              : undefined,
+          exitCode: agentExitCode(e.value),
           signal:
             e.value.result.case === "signal" ? e.value.result.value : undefined,
         });

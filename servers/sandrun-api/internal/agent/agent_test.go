@@ -18,8 +18,10 @@ import (
 	"github.com/delinoio/mono/go/ownsand"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/integration"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const (
@@ -97,8 +99,31 @@ func TestPrepareOrgDeletionKeepsOtherAttemptStopped(t *testing.T) {
 	}
 }
 
+// newClosedPool returns a closed pool that never connects to PostgreSQL. It
+// isolates the pool from the PostgreSQL service settings of the environment: a
+// PGSERVICE name or service file could make the parse fail, and a pool_min_conns
+// setting would start background connections. Because it calls t.Setenv, a test
+// that uses it must not run in parallel.
+func newClosedPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	t.Setenv("PGSERVICE", "")
+	t.Setenv("PGSERVICEFILE", filepath.Join(t.TempDir(), "absent-pg-service.conf"))
+	pool, err := pgxpool.New(t.Context(),
+		"postgres://postgres@127.0.0.1/postgres?sslmode=disable&pool_min_conns=0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.Close()
+	return pool
+}
+
+// TestPrepareOrgDeletionJoinsLeaseDrain needs no database: the lease context is
+// already canceled, so the watcher sync fails before it reads the integration
+// list, and the cleanup is an injected callback. A closed pool fills the
+// service so that the test runs when SANDRUN_TEST_DATABASE_URL is unset.
 func TestPrepareOrgDeletionJoinsLeaseDrain(t *testing.T) {
-	svc := &api.Service{DB: dbtest.New(t)}
+	// Not parallel: newClosedPool calls t.Setenv.
+	svc := &api.Service{DB: &db.DB{Pool: newClosedPool(t)}}
 	synctest.Test(t, func(t *testing.T) {
 		orgID := api.NewID()
 		watchCtx, cancelWatch := context.WithCancel(t.Context())

@@ -101,6 +101,52 @@ func TestUncovered(t *testing.T) {
 			t.Fatalf("uncovered = %q, want %q", got, want)
 		}
 	})
+
+	t.Run("profiles sharing a pool key keep separate pools", func(t *testing.T) {
+		// Both requests use the installation pool key "inst-a" but belong to
+		// different GitHub profiles. The WAITING runner of "pg2" covers only the
+		// request of "pg2", even though the request of "pg" is older; grouping
+		// by pool key alone would cover the older request instead.
+		first := req("pg-req", gh, "pg", "inst-a", 1)
+		second := req("pg2-req", gh, "pg2", "inst-a", 2)
+		queued := []*Request{first, second}
+		runners := []*Runner{
+			{ID: "r1", Kind: gh, ProfileID: "pg2", PoolKey: "inst-a", State: runWaiting},
+		}
+		const want = "pg-req"
+		if got := ids(e.uncovered(queued, runners)); got != want {
+			t.Fatalf("uncovered = %q, want %q", got, want)
+		}
+	})
+}
+
+// TestUncoveredBoundRunnerSkipsPool checks that a queued request already
+// bound to its runner does not consume a waiting runner of the pool.
+func TestUncoveredBoundRunnerSkipsPool(t *testing.T) {
+	e := testEngine()
+	t0 := time.Unix(1_800_000_000, 0)
+	gh := sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB
+	req := func(id string, age int) *Request {
+		return &Request{ID: id, Kind: gh, ProfileID: "pg", PoolKey: "inst-a", State: reqQueued, QueueTime: t0.Add(time.Duration(age) * time.Second)}
+	}
+	queued := []*Request{req("g1", 1), req("g2", 2)}
+	runners := []*Runner{
+		{ID: "r1", Kind: gh, ProfileID: "pg", PoolKey: "inst-a", State: runWaiting},
+		{ID: "r2", Kind: gh, ProfileID: "pg", PoolKey: "inst-a", State: runWaiting},
+	}
+	if got := ids(e.uncovered(queued, runners)); got != "" {
+		t.Fatalf("uncovered with two waiting runners = %q", got)
+	}
+	// r1 binds to the oldest request between reads: g1 is covered by r1
+	// and g2 stays covered by r2.
+	runners[0].RequestID = "g1"
+	if got := ids(e.uncovered(queued, runners)); got != "" {
+		t.Fatalf("uncovered after binding g1 = %q", got)
+	}
+	// With only the bound runner left, g2 is uncovered.
+	if got := ids(e.uncovered(queued, runners[:1])); got != "g2" {
+		t.Fatalf("uncovered with only the bound runner = %q", got)
+	}
 }
 
 func TestOldestWarm(t *testing.T) {
