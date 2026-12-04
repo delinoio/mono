@@ -485,14 +485,21 @@ func TestOwnSandLinkRemovalFailureClearsMark(t *testing.T) {
 	if _, err := w.setLink(w.org.Admin, osOrg, ownsandKey('a')); err != nil {
 		t.Fatal(err)
 	}
+	var hookCalls atomic.Int32
 	w.l.Links.OnRemoval(link.RemovalHook{
 		Name: "fail",
 		InTx: func(context.Context, pgx.Tx, string) (func(context.Context), error) {
+			hookCalls.Add(1)
 			return nil, errors.New("deletion failed")
 		},
 	})
 	_, err := w.env.User(w.org.Admin).OwnSandLink.RemoveOwnSandLink(ctx, connect.NewRequest(&sandrunv1.RemoveOwnSandLinkRequest{OrganizationId: w.org.ID}))
 	wantCode(t, "failed removal", err, connect.CodeInternal)
+	// The failure must come from the deletion hook, not from an earlier
+	// rejection, and the hook must run exactly once.
+	if got := hookCalls.Load(); got != 1 {
+		t.Fatalf("failing removal hook calls = %d, want 1", got)
+	}
 	lk, ok, err := w.l.Links.Get(ctx, w.env.DB.Pool, w.org.ID)
 	if err != nil || !ok || lk.Removing || !lk.Dispatchable() {
 		t.Fatalf("link after failed removal: %+v %v %v", lk, ok, err)
