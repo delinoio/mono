@@ -10,24 +10,70 @@ import {
 const origin = "https://sandcrew.example";
 const chatA = "/orgs/o1/sessions/a";
 
-type Reaction = "ack" | "nack" | "silent";
+type Reaction = "ready" | "refuse" | "silent" | "hold";
 
-function fakeClient(url: string, reaction: Reaction) {
-  const calls = { messages: [] as unknown[], focused: 0 };
+interface FakeOptions {
+  focusFails?: boolean;
+}
+
+/**
+ * A tab that follows the two-phase protocol: it answers ready, navigates only
+ * on a commit message and records what it received. "hold" delays the ready
+ * answer until `release()`, like a throttled background tab.
+ */
+function fakeClient(
+  url: string,
+  reaction: Reaction,
+  options: FakeOptions = {},
+) {
+  const calls = {
+    messages: [] as unknown[],
+    focused: 0,
+    commits: 0,
+    log: [] as string[],
+  };
+  let held: MessagePort | undefined;
+  const answer = (port: MessagePort) => {
+    port.onmessage = (event) => {
+      if ((event.data as { commit?: unknown } | null)?.commit === true) {
+        calls.commits += 1;
+        calls.log.push(`commit:${url}`);
+      }
+    };
+    port.postMessage({ ready: true });
+  };
   const client: ClickWindowClient = {
     url,
     focus: async () => {
       calls.focused += 1;
+      calls.log.push(`focus:${url}`);
+      if (options.focusFails) throw new Error("focus denied");
     },
     postMessage: (message, transfer) => {
       calls.messages.push(message);
       const port = transfer[0] as MessagePort;
       if (reaction === "silent") return;
-      port.postMessage({ ok: reaction === "ack" });
+      if (reaction === "refuse") {
+        port.postMessage({ ready: false });
+        return;
+      }
+      if (reaction === "hold") {
+        held = port;
+        return;
+      }
+      answer(port);
     },
   };
-  return { client, calls };
+  return {
+    client,
+    calls,
+    release: () => {
+      if (held !== undefined) answer(held);
+    },
+  };
 }
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 
 function fakeClients(windows: ClickWindowClient[]) {
   const opened: string[] = [];
@@ -41,30 +87,36 @@ function fakeClients(windows: ClickWindowClient[]) {
 }
 
 describe("openNotifiedChat", () => {
-  it("asks a tab with a stale initial URL to open the chat and focuses it", async () => {
-    const stale = fakeClient(`${origin}${chatA}`, "ack");
+  it("offers the chat to a tab with a stale initial URL, focuses it, then commits", async () => {
+    const stale = fakeClient(`${origin}${chatA}`, "ready");
     const { clients, opened } = fakeClients([stale.client]);
     await openNotifiedChat(clients, origin, chatA, 200);
+    await settle();
     expect(stale.calls.messages).toEqual([
       { type: "open-chat", url: `${origin}${chatA}` },
     ]);
-    expect(stale.calls.focused).toBe(1);
+    expect(stale.calls.log).toEqual([
+      `focus:${origin}${chatA}`,
+      `commit:${origin}${chatA}`,
+    ]);
     expect(opened).toEqual([]);
   });
 
-  it("focuses a tab that already shows the chat without a duplicate window", async () => {
-    const same = fakeClient(`${origin}${chatA}`, "ack");
-    const other = fakeClient(`${origin}/orgs/o1/sessions/b`, "ack");
+  it("commits only the first ready tab", async () => {
+    const same = fakeClient(`${origin}${chatA}`, "ready");
+    const other = fakeClient(`${origin}/orgs/o1/sessions/b`, "ready");
     const { clients, opened } = fakeClients([same.client, other.client]);
     await openNotifiedChat(clients, origin, chatA, 200);
-    expect(same.calls.focused).toBe(1);
-    expect(other.calls.focused).toBe(0);
+    await settle();
+    expect(same.calls.commits).toBe(1);
+    expect(other.calls.messages).toEqual([]);
+    expect(other.calls.commits).toBe(0);
     expect(opened).toEqual([]);
   });
 
-  it("opens a window when no tab acknowledges within the bound", async () => {
+  it("opens one window and never commits when no tab is ready in time", async () => {
     const silent = fakeClient(`${origin}/`, "silent");
-    const refusing = fakeClient(`${origin}/`, "nack");
+    const refusing = fakeClient(`${origin}/`, "refuse");
     const { clients, opened } = fakeClients([silent.client, refusing.client]);
     const started = Date.now();
     await openNotifiedChat(clients, origin, chatA, 50);
@@ -73,8 +125,69 @@ describe("openNotifiedChat", () => {
     expect(silent.calls.focused + refusing.calls.focused).toBe(0);
   });
 
+  it("does not commit a tab that becomes ready after the worker timed out", async () => {
+    const late = fakeClient(`${origin}/orgs/o1/settings`, "hold");
+    const healthy = fakeClient(`${origin}/`, "ready");
+    const { clients, opened } = fakeClients([late.client, healthy.client]);
+    await openNotifiedChat(clients, origin, chatA, 50);
+    late.release();
+    await settle();
+    expect(late.calls.commits).toBe(0);
+    expect(late.calls.focused).toBe(0);
+    expect(healthy.calls.commits).toBe(1);
+    expect(opened).toEqual([]);
+  });
+
+  it("does not commit a late tab when the worker opened a window", async () => {
+    const late = fakeClient(`${origin}/orgs/o1/settings`, "hold");
+    const { clients, opened } = fakeClients([late.client]);
+    await openNotifiedChat(clients, origin, chatA, 50);
+    late.release();
+    await settle();
+    expect(late.calls.commits).toBe(0);
+    expect(opened).toEqual([`${origin}${chatA}`]);
+  });
+
+  it("continues with the next tab when focus rejects", async () => {
+    const broken = fakeClient(`${origin}/a`, "ready", { focusFails: true });
+    const healthy = fakeClient(`${origin}/b`, "ready");
+    const { clients, opened } = fakeClients([broken.client, healthy.client]);
+    await openNotifiedChat(clients, origin, chatA, 200);
+    await settle();
+    expect(broken.calls.focused).toBe(1);
+    expect(broken.calls.commits).toBe(0);
+    expect(healthy.calls.log).toEqual([
+      `focus:${origin}/b`,
+      `commit:${origin}/b`,
+    ]);
+    expect(opened).toEqual([]);
+  });
+
+  it("opens exactly one window at the original URL when every focus rejects", async () => {
+    const one = fakeClient(`${origin}/a`, "ready", { focusFails: true });
+    const two = fakeClient(`${origin}/b`, "ready", { focusFails: true });
+    const { clients, opened } = fakeClients([one.client, two.client]);
+    await openNotifiedChat(clients, origin, `${chatA}?x=1#h`, 200);
+    await settle();
+    expect(one.calls.commits + two.calls.commits).toBe(0);
+    expect(opened).toEqual([`${origin}${chatA}?x=1#h`]);
+  });
+
+  it("keeps a browser denial of openWindow observable", async () => {
+    const broken = fakeClient(`${origin}/a`, "ready", { focusFails: true });
+    const clients: ClickClients = {
+      matchAll: async () => [broken.client],
+      openWindow: async () => {
+        throw new Error("popup denied");
+      },
+    };
+    await expect(openNotifiedChat(clients, origin, chatA, 200)).rejects.toThrow(
+      "popup denied",
+    );
+  });
+
   it("opens a window when there is no tab and skips other origins", async () => {
-    const foreign = fakeClient("https://other.example/", "ack");
+    const foreign = fakeClient("https://other.example/", "ready");
     const { clients, opened } = fakeClients([foreign.client]);
     await openNotifiedChat(clients, origin, chatA, 50);
     expect(foreign.calls.messages).toEqual([]);

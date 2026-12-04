@@ -9,6 +9,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/agent"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/ops"
 	"github.com/delinoio/mono/cmds/ownsand-guest/execlog"
 	"github.com/delinoio/mono/go/ownsand/datapath"
@@ -395,6 +396,35 @@ func (r *relay) revoke(grantID string) {
 	}
 }
 
+// armDeadlineLocked arms the flush deadline of c once, counted from lostAt.
+// relay.mu must be held.
+func (r *relay) armDeadlineLocked(c *rconn, lostAt time.Time) {
+	if c.deadlineArmed {
+		return
+	}
+	c.deadlineArmed = true
+	c.armFlushDeadline(lostAt)
+}
+
+// watchChannelClosure arms the flush deadline of c from the closure time of
+// its channel as soon as the channel closes. channelLost runs only after the
+// receive loop leaves a synchronous step, so without the watcher the budget
+// would start late and an established connection would keep serving.
+func (r *relay) watchChannelClosure(c *rconn, ch agent.Channel) {
+	select {
+	case <-ch.Done():
+	case <-c.ctx.Done():
+		return
+	}
+	lostAt := ch.ClosedAt()
+	if lostAt.IsZero() {
+		lostAt = time.Now()
+	}
+	r.mu.Lock()
+	r.armDeadlineLocked(c, lostAt)
+	r.mu.Unlock()
+}
+
 // channelLost ends every grant of the channel with AGENT_CHANNEL_LOST and
 // closes the relay connection of the channel.
 func (r *relay) channelLost(ch interface{ Generation() uint64 }, lostAt time.Time) {
@@ -403,7 +433,7 @@ func (r *relay) channelLost(ch interface{ Generation() uint64 }, lostAt time.Tim
 	c := r.conn
 	if c != nil && c.gen == gen && !c.flushing {
 		c.flushing = true
-		c.armFlushDeadline(lostAt)
+		r.armDeadlineLocked(c, lostAt)
 	} else {
 		c = nil
 	}

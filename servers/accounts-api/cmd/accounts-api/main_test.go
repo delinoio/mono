@@ -18,7 +18,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -887,7 +886,7 @@ func TestNewServerClosesIdleKeepAliveConnection(t *testing.T) {
 			if tc.waitForCloseBeforeRead {
 				awaitServerClose()
 			}
-			if _, err := reader.ReadByte(); !errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET) {
+			if _, err := reader.ReadByte(); !errors.Is(err, io.EOF) && !isConnReset(err) {
 				t.Fatalf("read after health response: %v, want EOF or connection reset", err)
 			}
 			if !tc.waitForCloseBeforeRead {

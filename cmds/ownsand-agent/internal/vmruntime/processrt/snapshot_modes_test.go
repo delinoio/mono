@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"syscall"
 	"testing"
 
@@ -25,12 +24,10 @@ import (
 // copy keeps the modes of the source. Deleting both sandboxes and the
 // snapshot must still succeed for a user that is not root.
 func TestSnapshotAndRestorePreserveModesUnderUmask(t *testing.T) {
-	masks := []int{0o077}
-	if runtime.GOOS == "linux" {
-		// Linux uses abstract sockets. macOS also needs a temporary socket
-		// directory, whose creation is outside the snapshot copy.
-		masks = append(masks, 0o277, 0o177)
-	}
+	// Linux uses abstract sockets. macOS also creates a temporary socket
+	// directory, whose creation is outside the snapshot copy, so the
+	// owner-masking umasks cover it too.
+	masks := []int{0o077, 0o277, 0o177}
 	for _, mask := range masks {
 		t.Run(fmt.Sprintf("umask%04o", mask), func(t *testing.T) {
 			testSnapshotAndRestoreModes(t, mask)

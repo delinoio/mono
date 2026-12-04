@@ -910,7 +910,12 @@ func (s *Service) handleCommandResult(ctx context.Context, conn *hub.Conn, res *
 	}
 	if err != nil {
 		log.WarnContext(ctx, "agent_command_result_apply_failed", slog.Any("error", err))
-		if res.GetError() == nil && (info.kind == cmdPauseSandbox || info.kind == cmdResumeSandbox) {
+		// A pause settlement error leaves caller_pause_command_id pending
+		// even when the agent rejected the pause, so the waiting caller must
+		// see INTERNAL instead of the rejection that was not recorded. A
+		// resume rejection has no durable state to settle, so it keeps the
+		// agent's status.
+		if info.kind == cmdPauseSandbox || (res.GetError() == nil && info.kind == cmdResumeSandbox) {
 			res = &ownsandv1.AgentCommandResult{CommandId: res.GetCommandId(), Error: &ownsandv1.ErrorDetail{
 				Code: ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, Message: "the control plane could not record the sandbox command result",
 			}}

@@ -102,6 +102,18 @@ func TestConfigRepliesRequireConfirmedOptions(t *testing.T) {
 					h.agent.reply(id, "synthetic-adapter-payload")
 				case "wrong-list":
 					h.agent.reply(id, map[string]any{"configOptions": "synthetic-adapter-payload"})
+				case "boolean-missing-value":
+					h.agent.reply(id, configSnapshot(map[string]any{"id": "fast", "type": "boolean"}))
+				case "boolean-null-value":
+					h.agent.reply(id, configSnapshot(map[string]any{"id": "fast", "type": "boolean", "currentValue": nil}))
+				case "boolean-wrong-value":
+					h.agent.reply(id, configSnapshot(map[string]any{"id": "fast", "type": "boolean", "currentValue": "false"}))
+				case "select-missing-value":
+					h.agent.reply(id, configSnapshot(map[string]any{"id": "mode", "type": "select"}))
+				case "select-null-value":
+					h.agent.reply(id, configSnapshot(map[string]any{"id": "mode", "type": "select", "currentValue": nil}))
+				case "select-wrong-value":
+					h.agent.reply(id, configSnapshot(map[string]any{"id": "mode", "type": "select", "currentValue": false}))
 				case "wrong-entry":
 					h.agent.reply(id, configSnapshot(map[string]any{"id": "synthetic-adapter-payload", "currentValue": 3}))
 				case "rejected":
@@ -120,7 +132,9 @@ func TestConfigRepliesRequireConfirmedOptions(t *testing.T) {
 				}
 				return h.write(modeInput(value))
 			}
-			for _, value := range []string{"null", "missing", "null-list", "wrong-result", "wrong-list", "wrong-entry", "rejected"} {
+			for _, value := range []string{"null", "missing", "null-list", "wrong-result", "wrong-list", "wrong-entry",
+				"boolean-missing-value", "boolean-null-value", "boolean-wrong-value",
+				"select-missing-value", "select-null-value", "select-wrong-value", "rejected"} {
 				accepted := h.waitAccepted(last+1, write(value))
 				if accepted != last+1 {
 					t.Fatalf("events after previous error = %v", kinds(h.events()[last+1:accepted]))

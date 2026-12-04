@@ -63,6 +63,9 @@ describe("Sign-in recovery", () => {
     const firstAttempt = new Promise<void>((resolve) => {
       releaseFirstAttempt = resolve;
     });
+    // Counts OIDC discovery requests only: the Logto SDK shares one pending
+    // discovery across overlapping sign-ins, so this does not prove the
+    // `activeSignIn` guard. src/sign-in-boundary.test.tsx counts at the boundary.
     let attempts = 0;
     await browser.route(
       `${LOGTO_ENDPOINT}/oidc/.well-known/openid-configuration`,
@@ -162,6 +165,9 @@ describe("Sign-in recovery", () => {
       const firstAttempt = new Promise<void>((resolve) => {
         releaseFirstAttempt = resolve;
       });
+      // Counts OIDC discovery requests only: the Logto SDK shares one pending
+      // discovery across overlapping sign-ins, so this does not prove the
+      // `activeSignIn` guard. src/sign-in-boundary.test.tsx counts at the boundary.
       let attempts = 0;
       await browser.route(
         `${LOGTO_ENDPOINT}/oidc/.well-known/openid-configuration`,

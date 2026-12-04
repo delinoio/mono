@@ -69,8 +69,9 @@ type fakeChannel struct {
 	sent []*ownsandv1.AgentEnvelope
 	// closed is guarded by mu so Send decides against Close atomically with
 	// the append.
-	closed bool
-	done   chan struct{}
+	closed   bool
+	closedAt time.Time
+	done     chan struct{}
 }
 
 func newChannel(gen uint64) *fakeChannel {
@@ -80,6 +81,13 @@ func newChannel(gen uint64) *fakeChannel {
 func (c *fakeChannel) Generation() uint64    { return c.gen }
 func (c *fakeChannel) Done() <-chan struct{} { return c.done }
 
+// ClosedAt returns the closure time, which tests may set before Close.
+func (c *fakeChannel) ClosedAt() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closedAt
+}
+
 // Close is idempotent. Once it returns, Send records nothing.
 func (c *fakeChannel) Close() {
 	c.mu.Lock()
@@ -88,6 +96,9 @@ func (c *fakeChannel) Close() {
 		return
 	}
 	c.closed = true
+	if c.closedAt.IsZero() {
+		c.closedAt = time.Now()
+	}
 	close(c.done)
 }
 

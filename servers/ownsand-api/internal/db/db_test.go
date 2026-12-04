@@ -73,6 +73,94 @@ func TestOpenRejectsSingleConnectionPool(t *testing.T) {
 	}
 }
 
+// unusedLoopbackAddress returns a loopback address that refuses connections.
+func unusedLoopbackAddress(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return address
+}
+
+func TestOpenWithDirectRejectsNonPositiveHealthCheckPeriod(t *testing.T) {
+	// Skip service lookup so parsing reaches the health check period check.
+	t.Setenv("PGSERVICE", "")
+
+	address := unusedLoopbackAddress(t)
+	good := "postgres://test:synthetic-password@" + address + "/test?sslmode=disable&connect_timeout=1"
+	for _, tc := range []struct {
+		name   string
+		url    string
+		direct string
+		want   string
+	}{
+		{"pool zero", good + "&pool_health_check_period=0s", "", "DATABASE_URL pool_health_check_period must be greater than zero"},
+		{"pool bare zero", good + "&pool_health_check_period=0", "", "DATABASE_URL pool_health_check_period must be greater than zero"},
+		{"pool negative", good + "&pool_health_check_period=-1s", "", "DATABASE_URL pool_health_check_period must be greater than zero"},
+		{"direct zero", good, good + "&pool_health_check_period=0s", "DIRECT_DATABASE_URL pool_health_check_period must be greater than zero"},
+		{"direct negative", good, good + "&pool_health_check_period=-1m", "DIRECT_DATABASE_URL pool_health_check_period must be greater than zero"},
+		{"both", good + "&pool_health_check_period=0s", good + "&pool_health_check_period=0s", "DATABASE_URL pool_health_check_period must be greater than zero"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// pgxpool panics in a background goroutine when it starts the health
+			// check with such a period, so a regression crashes the test binary.
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			database, err := db.OpenWithDirect(ctx, tc.url, tc.direct)
+			if database != nil {
+				database.Close()
+				t.Fatal("OpenWithDirect returned a pool for a non-positive health check period")
+			}
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("OpenWithDirect error = %v, want %q", err, tc.want)
+			}
+			if errors.Unwrap(err) != nil {
+				t.Error("OpenWithDirect error wraps the parser error")
+			}
+			if strings.Contains(err.Error(), "synthetic-password") || strings.Contains(err.Error(), address) {
+				t.Errorf("error %q contains the URL", err)
+			}
+		})
+	}
+}
+
+func TestOpenWithDirectKeepsPositiveAndDefaultHealthCheckPeriod(t *testing.T) {
+	t.Setenv("PGSERVICE", "")
+
+	address := unusedLoopbackAddress(t)
+	good := "postgres://test:synthetic-password@" + address + "/test?sslmode=disable&connect_timeout=1"
+	for _, tc := range []struct {
+		name   string
+		url    string
+		direct string
+		want   string
+	}{
+		{"default", good, "", "ping database"},
+		{"positive", good + "&pool_health_check_period=30s", "", "ping database"},
+		{"positive direct", good, good + "&pool_health_check_period=30s", "ping database"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			// No database listens, so a valid period reaches the connection check
+			// after the pool creation that the period must not block.
+			database, err := db.OpenWithDirect(ctx, tc.url, tc.direct)
+			if database != nil {
+				database.Close()
+				t.Fatal("OpenWithDirect returned a pool for an unreachable database")
+			}
+			if err == nil || !strings.HasPrefix(err.Error(), tc.want) {
+				t.Fatalf("OpenWithDirect error = %v, want prefix %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestOpenWithDirectRejectsMalformedDirectURL(t *testing.T) {
 	database, err := db.OpenWithDirect(t.Context(), "postgres://test@127.0.0.1:1/test",
 		"postgres://test:synthetic-password@127.0.0.1:badport/test")

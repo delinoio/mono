@@ -49,13 +49,20 @@ func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connec
 	// settledCommitted is set when the database proves that the transaction
 	// committed even though COMMIT returned an error.
 	var settledCommitted bool
+	// createTime is the stored create_time reported in the response.
+	createTime := now
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
 		// The callback also makes InTx ask PostgreSQL for the final status of
 		// an uncertain COMMIT before it returns.
 		db.AfterCommit(tx, func() { settledCommitted = true })
-		if _, err := tx.Exec(ctx, "INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, $2, $3)", orgID, name, now); err != nil {
+		// PostgreSQL stores timestamptz at microsecond precision, so read the
+		// stored create_time back and report it, like every other RPC does,
+		// instead of the unrounded clock value.
+		var stored time.Time
+		if err := tx.QueryRow(ctx, "INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, $2, $3) RETURNING create_time", orgID, name, now).Scan(&stored); err != nil {
 			return err
 		}
+		createTime = stored
 		membershipID := NewID()
 		if _, err := tx.Exec(ctx, "INSERT INTO memberships (membership_id, organization_id, user_id, role, join_time) VALUES ($1, $2, $3, $4, $5)",
 			membershipID, orgID, p.UserID, int16(sandrunv1.Role_ROLE_OWNER), now); err != nil {
@@ -77,7 +84,7 @@ func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connec
 		created, status := h.resolveOrganizationCreate(ctx, orgID, p.UserID, settledCommitted, err)
 		switch status {
 		case organizationCreateCommitted:
-			now = created
+			createTime = created
 		case organizationCreateAbsent:
 			return nil, ErrUnavailable("organization was not created; retry the request")
 		default:
@@ -89,7 +96,7 @@ func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connec
 		}
 	}
 	return connect.NewResponse(&sandrunv1.CreateOrganizationResponse{
-		Organization: organizationProto(orgID, name, now, sandrunv1.Role_ROLE_OWNER, nil),
+		Organization: organizationProto(orgID, name, createTime, sandrunv1.Role_ROLE_OWNER, nil),
 	}), nil
 }
 

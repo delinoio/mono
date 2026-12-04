@@ -310,6 +310,53 @@ func TestOwnSandRemovalLeaseRenewsAndCancelsAfterLoss(t *testing.T) {
 	t.Log("Renewal blocked a second RPC beyond the initial expiry. Losing the lease canceled the first provider call. The new owner kept dispatch and key replacement blocked until it completed cleanup.")
 }
 
+// TestOwnSandRemovalTeardownCheckSurvivesDetachedContext covers cleanup that
+// runs on context.WithoutCancel of the guarded context. Such a context keeps
+// the teardown check but no cancellation cause. A failed renewal must still
+// stop new provider requests while the stored lease is valid.
+func TestOwnSandRemovalTeardownCheckSurvivesDetachedContext(t *testing.T) {
+	t.Parallel()
+	w := newRemovalLeaseWorld(t, 6*time.Second, false)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+
+	claim, err := w.l.Links.ClaimRemoval(ctx, w.org.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guarded, stop := w.l.Links.WatchRemoval(ctx, claim)
+	defer func() { _ = stop() }()
+	detached := context.WithoutCancel(guarded)
+	if err := api.CheckTeardown(detached); err != nil {
+		t.Fatalf("teardown check before the renewal failure: %v", err)
+	}
+	token, _ := w.lease(t)
+
+	// Hold the link row so the next renewal blocks until its step timeout.
+	// The claim in the database stays valid, and plain reads still see it.
+	lock, err := w.env.DB.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := lock.Exec(ctx, "SELECT 1 FROM ownsand_links WHERE organization_id = $1 FOR UPDATE", w.org.ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-guarded.Done():
+	case <-ctx.Done():
+		t.Fatalf("renewal did not cancel the guarded context: %v", ctx.Err())
+	}
+	if gotToken, expiry := w.lease(t); gotToken != token || !expiry.After(time.Now()) {
+		t.Fatalf("test setup: the stored claim must stay valid, token %q (want %q), expiry %v", gotToken, token, expiry)
+	}
+	if err := api.CheckTeardown(detached); err == nil {
+		t.Fatal("the detached cleanup context admitted a step after the renewal failure")
+	} else if want := context.Cause(guarded); !errors.Is(err, want) {
+		t.Fatalf("teardown check = %v, want the cancellation cause %v", err, want)
+	}
+}
+
 func TestOwnSandRemovalLeaseFinalization(t *testing.T) {
 	t.Parallel()
 	for _, rpc := range removalFinalizationRPCs {
@@ -662,4 +709,71 @@ func (w *removalLeaseWorld) checkRemoved(t *testing.T) {
 	if id, _ := teardownLink(t, w.workWorld); id != "" || w.fake.Active(w.osOrg) != 0 {
 		t.Fatalf("teardown left a link or sandbox: link %q, sandboxes %d", id, w.fake.Active(w.osOrg))
 	}
+}
+
+// TestOwnSandRemovalCheckLogsLostLink covers the finalization check when the
+// link a claim covered is gone or replaced. Only a claim that covered a link
+// has lost it; a claim made without a link keeps its earlier silence.
+func TestOwnSandRemovalCheckLogsLostLink(t *testing.T) {
+	t.Parallel()
+	w := newRemovalLeaseWorld(t, time.Minute, false)
+	ctx := t.Context()
+	lostLogs := func() int {
+		n := 0
+		for line := range strings.Lines(w.env.Logs.String()) {
+			if strings.Contains(line, "ownsand_link_removal_claim_lost") && strings.Contains(line, w.org.ID) {
+				n++
+			}
+		}
+		return n
+	}
+	check := func(claim link.RemovalClaim) error {
+		return w.env.DB.InTx(ctx, func(tx pgx.Tx) error {
+			if err := api.LockOrganization(ctx, tx, w.org.ID); err != nil {
+				return err
+			}
+			return w.l.Links.CheckRemoval(ctx, tx, claim)
+		})
+	}
+	deleteLink := func() {
+		t.Helper()
+		if _, err := w.env.DB.Pool.Exec(ctx, "DELETE FROM ownsand_links WHERE organization_id = $1", w.org.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	claim, err := w.l.Links.ClaimRemoval(ctx, w.org.ID, nil)
+	if err != nil || !claim.HasLink() {
+		t.Fatalf("claim the link: %v", err)
+	}
+	deleteLink()
+	wantCode(t, "missing link", check(claim), connect.CodeFailedPrecondition)
+	if got := lostLogs(); got != 1 {
+		t.Fatalf("claim-lost logs after a missing link = %d, want 1", got)
+	}
+
+	if _, err := w.setLink(w.org.Admin, w.osOrg, ownsandKey('a')); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, "replaced link", check(claim), connect.CodeFailedPrecondition)
+	if got := lostLogs(); got != 2 {
+		t.Fatalf("claim-lost logs after a replaced link = %d, want 2", got)
+	}
+
+	deleteLink()
+	noLink, err := w.l.Links.ClaimRemoval(ctx, w.org.ID, nil)
+	if err != nil || noLink.HasLink() {
+		t.Fatalf("claim without a link: %v", err)
+	}
+	if err := check(noLink); err != nil {
+		t.Fatalf("check with no link at claim time and none now: %v", err)
+	}
+	if _, err := w.setLink(w.org.Admin, w.osOrg, ownsandKey('a')); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, "link created after a claim without a link", check(noLink), connect.CodeFailedPrecondition)
+	if got := lostLogs(); got != 2 {
+		t.Fatalf("claim-lost logs for a claim without a link = %d, want 2", got)
+	}
+	t.Log("A claim that covered a link logged the loss for a missing and a replaced link. A claim made without a link stayed silent.")
 }

@@ -323,8 +323,11 @@ func NoNUL(field, value string) error {
 func hasNUL(value string) bool { return strings.IndexByte(value, 0) >= 0 }
 
 // Labels checks the label limits: at most 32 entries, keys of 1 to 63
-// bytes and values of at most 255 bytes, none of them with a NUL byte (see
-// NoNUL).
+// bytes and values of at most 255 bytes, all of them valid UTF-8 and none of
+// them with a NUL byte (see NoNUL). Protobuf strings must be valid UTF-8, so
+// marshaling an invalid label would fail later as an internal error. The
+// errors name the field and the rule only: labels must not hold secrets, but
+// the validator never echoes them.
 func Labels(labels map[string]string) error {
 	if len(labels) > MaxLabels {
 		return fail("labels", "at most %d entries", MaxLabels)
@@ -338,6 +341,12 @@ func Labels(labels map[string]string) error {
 		}
 		if len(value) > MaxLabelValueSize {
 			return fail("labels", "values must be at most %d bytes", MaxLabelValueSize)
+		}
+		if !utf8.ValidString(key) {
+			return fail("labels", "keys must be valid UTF-8")
+		}
+		if !utf8.ValidString(value) {
+			return fail("labels", "values must be valid UTF-8")
 		}
 		if hasNUL(key) {
 			return fail("labels", "keys must not contain a NUL byte")

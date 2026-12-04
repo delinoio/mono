@@ -83,9 +83,56 @@ function start(t, env, scratch) {
   return { child, closed, output: () => output };
 }
 
+// Returns a copy of env without DATABASE_URL. Windows looks up environment
+// variables without regard to case, so a child there would still see a key such
+// as Database_Url; POSIX is case-sensitive, so only the exact key is removed.
+function withoutDatabaseURL(env, platform = process.platform) {
+  const result = { ...env };
+  for (const key of Object.keys(result)) {
+    const name = platform === "win32" ? key.toUpperCase() : key;
+    if (name === "DATABASE_URL") delete result[key];
+  }
+  return result;
+}
+
+test("withoutDatabaseURL removes every case variant on win32", () => {
+  const env = {
+    DATABASE_URL: "a",
+    Database_Url: "b",
+    database_url: "c",
+    PATH: "p",
+    DATABASE_URL_READ: "d",
+  };
+  assert.deepEqual(withoutDatabaseURL(env, "win32"), {
+    PATH: "p",
+    DATABASE_URL_READ: "d",
+  });
+});
+
+test("withoutDatabaseURL removes only the exact key on POSIX", () => {
+  const env = {
+    DATABASE_URL: "a",
+    Database_Url: "b",
+    database_url: "c",
+    PATH: "p",
+  };
+  for (const platform of ["linux", "darwin"]) {
+    assert.deepEqual(withoutDatabaseURL(env, platform), {
+      Database_Url: "b",
+      database_url: "c",
+      PATH: "p",
+    });
+  }
+});
+
+test("withoutDatabaseURL does not modify its input", () => {
+  const env = { Database_Url: "b" };
+  withoutDatabaseURL(env, "win32");
+  assert.deepEqual(env, { Database_Url: "b" });
+});
+
 test("skips without DATABASE_URL", { timeout: Timeout }, async (t) => {
-  const env = { ...process.env };
-  delete env.DATABASE_URL;
+  const env = withoutDatabaseURL(process.env);
   const run = start(t, env);
   const { code } = await run.closed;
   assert.equal(code, 0, run.output());
@@ -116,12 +163,11 @@ function startWithFakeGo(t, { env, goScript }) {
     mkdirSync(tmp);
     writeFileSync(go, `#!/bin/sh\n${goScript}\n`, { mode: 0o755 });
     const childEnv = {
-      ...process.env,
+      ...withoutDatabaseURL(process.env),
       FIXTURE_NODE: process.execPath,
       PATH: `${scratch}${delimiter}${process.env.PATH}`,
       TMPDIR: tmp,
     };
-    delete childEnv.DATABASE_URL;
     delete childEnv.CORS_ORIGINS;
     delete childEnv.ALLOW_DIRECT_CLIENT_ADDRESS;
     Object.assign(childEnv, env);

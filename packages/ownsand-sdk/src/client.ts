@@ -254,8 +254,12 @@ export class OwnSandClient {
   /**
    * Creates a sandbox. It validates the source, TTLs and resources before the
    * request, generates one idempotency key for this create and reuses it for
-   * every retry after a lost response. The sandbox starts in `CREATING`;
-   * use `waitUntilStable` on the handle. A forced `PEER_TO_PEER` transport
+   * every retry after a lost response. Normally the sandbox starts in
+   * `CREATING`. A replay of the same idempotency key, or a create whose
+   * reservation reconciliation ended before dispatch, returns the sandbox in
+   * its current state, which can be `RUNNING`, `PAUSED`, `FAILED` or
+   * `DELETED`. Use `waitUntilStable` on the handle and check for `RUNNING`
+   * before you use the sandbox. A forced `PEER_TO_PEER` transport
    * without a WebRTC implementation fails with an `OwnSandConfigError`
    * before any request, because the handle could not be built after it.
    */
