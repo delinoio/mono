@@ -474,7 +474,9 @@ func operatorMessage(req *work.Request) string {
 // grace passes, a lookup error also permits a release attempt. If SandRun
 // gave up before a worker took the session, it shows an operator message first
 // and stores the confirmed message on the claim, so that a retry after a failed
-// release shows no second message.
+// release shows no second message. A 429 or 5xx answer to the message keeps the
+// claim held for a retry until the release grace has passed since the request
+// ended; other failures do not hold the release.
 // The release returns the session to the queue at once. Devin documents no
 // release status codes: a 2xx and a 404 count as done, other 4xx answers
 // except 429 also count as done (the claim is not SandRun's), and 429 and
@@ -508,9 +510,25 @@ func (v *Vendor) Release(ctx context.Context, in integration.Integration, cl *ag
 		}
 	} else if req.EndReason != sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_SOURCE && cl.OperatorMessageTime == nil {
 		// A confirmed message is stored on the claim, so a retry of a failed
-		// release does not show it twice. A failed message call stays
+		// release does not show it twice. A definitive transient answer (429 or
+		// 5xx) means Devin delivered nothing, so the claim stays held and a
+		// later poll retries the message before the release. Once the release
+		// grace has passed since the request ended, the release goes on without
+		// the message so that a failing message call cannot hold the claim
+		// forever. Any other failure (a permanent 4xx, or an uncertain reply
+		// such as a timeout or a 3xx that may have delivered the message) stays
 		// best effort: the release goes on and nothing is stored.
 		if err := c.Do(ctx, "operator_message", http.MethodPost, base+"/operator-message", nil, map[string]string{"message": operatorMessage(req)}, nil); err != nil {
+			st := vendorhttp.Status(err)
+			transient := st == http.StatusTooManyRequests || st >= 500
+			graceElapsed := req.EndTime == nil || v.hub.Service().NowUTC().Sub(*req.EndTime) >= v.opts.ReleaseGrace
+			if transient && !graceElapsed {
+				v.log.WarnContext(ctx, "devin_operator_message_retry", slog.String("request_id", req.ID), slog.Int("status", st), slog.Any("error", err))
+				return false, err
+			}
+			if transient {
+				v.log.WarnContext(ctx, "devin_operator_message_given_up", slog.String("request_id", req.ID), slog.Int("status", st), slog.Duration("release_grace", v.opts.ReleaseGrace), slog.Any("error", err))
+			}
 			v.log.WarnContext(ctx, "devin_operator_message_failed", slog.String("request_id", req.ID), slog.Any("error", err))
 		} else if err := v.hub.MarkOperatorMessageSent(ctx, cl); err != nil {
 			// Without the stored mark a retry can send one more message.
