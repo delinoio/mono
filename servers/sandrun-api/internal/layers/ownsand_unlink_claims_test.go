@@ -520,15 +520,26 @@ func (w *cursorWorld) queueCursorClaim(t *testing.T, vendorID string) string {
 
 func (w *agentWorld) waitForUnlinkClaimDispatch(t *testing.T, vendorID string, creates int) {
 	t.Helper()
-	// The first dispatcher pass reserves a runner and then deletes it when
-	// OwnSand reports no capacity. Wait until that pass leaves the request
-	// queued without a runner. The world has no periodic passes.
+	// The first dispatcher pass commits a runner reservation, calls OwnSand
+	// and deletes the reservation when OwnSand reports no capacity. Wait
+	// until that pass leaves the request queued without a runner. The world
+	// has no periodic passes.
+	//
+	// Read the CreateSandbox count first. Once the fake has counted the
+	// call, the reservation is already committed. A runner count of zero
+	// that is read afterwards can then only mean that the pass deleted the
+	// reservation. Reading the runner count first could see zero before the
+	// pass commits the reservation, and the count of the call could then
+	// pass on the next read, which proves nothing about the deletion.
 	eventually(t, "the dispatcher to delete the runner of "+vendorID, func() bool {
+		if w.fake.Calls("CreateSandbox") <= creates {
+			return false
+		}
 		var runners int
 		if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM runners WHERE organization_id = $1", w.org.ID).Scan(&runners); err != nil {
 			t.Fatal(err)
 		}
-		return w.fake.Calls("CreateSandbox") > creates && runners == 0
+		return runners == 0
 	})
 }
 
