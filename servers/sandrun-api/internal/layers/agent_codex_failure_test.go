@@ -298,6 +298,9 @@ func TestCodexSessionFailedReleasesComputeDuringDispatch(t *testing.T) {
 			w := newCodexWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, func(o *app.Options) {
 				cfg := o.DB.Pool.Config()
 				cfg.ConnConfig.Tracer = gate
+				// The gated operation keeps its connection while the other
+				// operation needs one, so a one-connection URL must not apply.
+				cfg.MaxConns = max(cfg.MaxConns, 2)
 				pool, err := pgxpool.NewWithConfig(ctx, cfg)
 				if err != nil {
 					t.Fatal(err)

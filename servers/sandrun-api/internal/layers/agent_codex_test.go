@@ -120,12 +120,12 @@ func (w *codexWorld) deliver(t *testing.T, id string, body []byte) int {
 	return w.sender.Send(t, codexfake.Delivery{ID: id, Body: body})
 }
 
-func newCodexWebhookWorld(t *testing.T) *codexWorld {
+func newCodexWebhookWorld(t *testing.T, opts ...testenv.Option) *codexWorld {
 	t.Helper()
 	timing := fastAgentTiming()
 	// Keep background session lookups out of the webhook read counts.
 	timing.PollInterval = time.Hour
-	return newCodexWorldWithTiming(t, sandrunv1.GuestOs_GUEST_OS_LINUX, timing)
+	return newCodexWorldWithTiming(t, sandrunv1.GuestOs_GUEST_OS_LINUX, timing, opts...)
 }
 
 func (w *codexWorld) expectDelivery(t *testing.T, id string, body []byte, wantCode int, wantResult webhook.Result) {
@@ -156,7 +156,9 @@ func TestCodexAdmissionDuringOwnSandUnlink(t *testing.T) {
 	t.Parallel()
 	for _, change := range []string{"removing", "removed", "replaced"} {
 		t.Run(change, func(t *testing.T) {
-			w := newCodexWebhookWorld(t)
+			// Admission holds one application connection at its lock wait
+			// while the link change needs another.
+			w := newCodexWebhookWorld(t, testenv.WithPoolCapacityAtLeast(t, 2))
 			w.env.StopBackground()
 			const sessionID, environmentID = "sess_unlink", "ccarenv_unlink"
 			const deliveryID = "wh_unlink"
@@ -216,7 +218,9 @@ func TestCodexAdmissionDuringOwnSandUnlink(t *testing.T) {
 
 func TestOwnSandUnlinkWaitsForCodexAdmission(t *testing.T) {
 	t.Parallel()
-	w := newCodexWebhookWorld(t)
+	// Admission pauses at commit while the unlink RPC needs another
+	// application connection.
+	w := newCodexWebhookWorld(t, testenv.WithPoolCapacityAtLeast(t, 2))
 	w.env.StopBackground()
 	const environmentID = "ccarenv_unlink"
 	w.openai.AddSession(concurrentDemandID, environmentID)
