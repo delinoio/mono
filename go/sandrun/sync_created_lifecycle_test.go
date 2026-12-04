@@ -274,14 +274,19 @@ func TestSyncDropsCreatedEvidenceOfTrackedAlias(t *testing.T) { //nolint:paralle
 				tracked = "café.txt"
 			}
 			dir := newRepo(t, map[string]string{tracked: contents}, nil, "")
-			git(t, dir, "config", "core.precomposeUnicode", "false")
 			params := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
 			if _, err := c.Sync(t.Context(), params); err != nil {
 				t.Fatal(err)
 			}
 			ws := ds.GetWorkspacePath()
 			if tc.os == sandrunv1.GuestOs_GUEST_OS_LINUX {
-				// A case-sensitive guest holds a distinct file with the recorded digest.
+				// A case-sensitive guest holds a distinct file with the recorded
+				// digest. The fake guest is the host filesystem, so on a
+				// case-insensitive host (macOS, Windows) a case-only spelling
+				// would be the tracked file itself; use a different name there.
+				if sameFile(t, filepath.Join(ws, "a.txt"), filepath.Join(ws, "A.txt")) {
+					tc.recorded = "b.txt"
+				}
 				if err := os.WriteFile(filepath.Join(ws, tc.recorded), []byte(contents), 0o644); err != nil {
 					t.Fatal(err)
 				}
@@ -311,4 +316,16 @@ func TestSyncDropsCreatedEvidenceOfTrackedAlias(t *testing.T) { //nolint:paralle
 			}
 		})
 	}
+}
+
+// sameFile reports whether two spellings resolve to one existing file, which
+// is how a case-insensitive host filesystem treats a case-only difference.
+func sameFile(t *testing.T, a, b string) bool {
+	t.Helper()
+	ia, err := os.Stat(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ib, err := os.Stat(b)
+	return err == nil && os.SameFile(ia, ib)
 }
