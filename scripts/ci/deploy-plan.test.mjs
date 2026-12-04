@@ -2434,6 +2434,57 @@ test("check and plan mode accept only regular pending changeset files", (t) => {
   }
 });
 
+test("check and plan reject Changesets prerelease mode", () => {
+  for (const mode of ["pre", "exit"]) {
+    const repo = mkdtempSync(join(tmpdir(), "deploy-plan-prerelease-"));
+    try {
+      mkdirSync(join(repo, ".changeset"), { recursive: true });
+      writeFileSync(
+        join(repo, ".changeset", "pre.json"),
+        JSON.stringify({ mode, tag: "next", initialVersions: {} }),
+      );
+      const message =
+        /Changesets prerelease mode is not supported: \.changeset\/pre\.json exists/;
+      assert.throws(
+        () => check(repo),
+        (error) => {
+          assert.ok(error instanceof DeployPlanError);
+          assert.match(error.message, message);
+          return true;
+        },
+      );
+      // Plan mode rejects before it reads the status file or writes ids.
+      const idsPath = join(repo, "ids.json");
+      assert.throws(
+        () =>
+          main({
+            argv: [join(repo, "missing-status.json"), idsPath],
+            env: {},
+            repoRoot: repo,
+          }),
+        message,
+      );
+      assert.equal(existsSync(idsPath), false);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  }
+});
+
+test("check keeps the nested prerelease changeset id diagnostic", () => {
+  const repo = mkdtempSync(join(tmpdir(), "deploy-plan-nested-pre-"));
+  try {
+    mkdirSync(join(repo, ".changeset", "pre"), { recursive: true });
+    writeFileSync(join(repo, ".changeset", "pre", "a.md"), "---\n---\n");
+    assert.throws(
+      () => check(repo),
+      /changeset id "pre\/a" is not a plain file name/,
+    );
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
 test("check accepts a regular pending changeset file", () => {
   const repo = mkdtempSync(join(tmpdir(), "deploy-plan-regular-"));
   try {
