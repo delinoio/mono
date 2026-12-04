@@ -205,6 +205,14 @@ func TestOversizedFrameRejected(t *testing.T) {
 }
 
 func TestEncodeMessagesSplitsAndDecoderReassembles(t *testing.T) {
+	// wireLimit is deliberately an independent literal: the data path contract
+	// fixes WebRTC data channel messages at 16 KiB. Bounding messages by
+	// MaxDataChannelMessageSize alone would pass if that constant were raised,
+	// because the encoder splits by the same constant.
+	const wireLimit = 16 * 1024
+	if MaxDataChannelMessageSize != wireLimit {
+		t.Fatalf("MaxDataChannelMessageSize = %d, want %d", MaxDataChannelMessageSize, wireLimit)
+	}
 	f := maxChunkFrame()
 	messages, err := EncodeMessages(f)
 	if err != nil {
@@ -212,8 +220,8 @@ func TestEncodeMessagesSplitsAndDecoderReassembles(t *testing.T) {
 	}
 	total := 0
 	for _, m := range messages {
-		if len(m) == 0 || len(m) > MaxDataChannelMessageSize {
-			t.Fatalf("message size %d", len(m))
+		if len(m) == 0 || len(m) > wireLimit {
+			t.Fatalf("message size %d, want 1..%d", len(m), wireLimit)
 		}
 		total += len(m)
 	}
