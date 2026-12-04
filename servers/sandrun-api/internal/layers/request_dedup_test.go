@@ -26,6 +26,10 @@ func TestConcurrentRequestDedupWithRepeatableReadDefault(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	cfg := w.env.DB.Pool.Config()
+	// The first admission holds its connection while the second one must
+	// reach PostgreSQL, so the private pool needs two connections even when
+	// the fixture URL sets pool_max_conns=1.
+	cfg.MaxConns = max(cfg.MaxConns, 2)
 	cfg.ConnConfig.RuntimeParams["default_transaction_isolation"] = "repeatable read"
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

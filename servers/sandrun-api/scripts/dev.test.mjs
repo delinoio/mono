@@ -176,12 +176,17 @@ function readPids(file) {
     .filter((pid) => Number.isInteger(pid) && pid > 1);
 }
 
-function runningPids(pids) {
+// The inspection runs synchronously on the test thread, so a stalled `ps`
+// would also stop the timers and cleanup that must still run. Bound every
+// call and report the stall as a diagnostic failure instead of hanging.
+const PsTimeout = 10_000;
+
+function runningPids(pids, { env = process.env, timeout = PsTimeout } = {}) {
   try {
     const states = execFileSync(
       "ps",
       ["-o", "pid=,stat=", "-p", pids.join(",")],
-      { encoding: "utf8" },
+      { encoding: "utf8", env, timeout, killSignal: "SIGKILL" },
     );
     return states
       .trim()
@@ -192,6 +197,12 @@ function runningPids(pids) {
         return state && !state.startsWith("Z") ? [Number(pid)] : [];
       });
   } catch (error) {
+    if (error.code === "ETIMEDOUT") {
+      throw new Error(
+        `ps -o pid=,stat= -p ${pids.join(",")} did not answer within ${timeout} ms`,
+        { cause: error },
+      );
+    }
     if (error.status !== 1) throw error;
     return [];
   }
@@ -241,6 +252,53 @@ test("fixture teardown observes recorded PIDs without signalling them", async (t
   assert.equal(existsSync(stopFile), true, "the stop marker was not written");
   assert.equal(kill.mock.callCount(), 0);
 });
+
+test(
+  "a stalled ps probe fails within its deadline and teardown still writes its stop marker",
+  { skip, timeout: Timeout },
+  async (t) => {
+    // A PATH-shadowed `ps` that never answers. The `exec` makes the sleeper
+    // the process that the probe timeout kills, so no real process is
+    // signalled and nothing is left behind.
+    const dir = mkdtempSync(join(tmpdir(), "sandrun-api-stalled-ps-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    writeFileSync(join(dir, "ps"), "#!/bin/sh\nexec sleep 30\n");
+    chmodSync(join(dir, "ps"), 0o755);
+    const stalled = {
+      env: { ...process.env, PATH: dir + delimiter + process.env.PATH },
+      timeout: 200,
+    };
+    const stopFile = join(dir, "stop");
+
+    const started = performance.now();
+    assert.throws(
+      () => runningPids([process.pid], stalled),
+      (error) => {
+        assert.match(
+          error.message,
+          /^ps -o pid=,stat= -p \d+ did not answer within 200 ms$/,
+        );
+        assert.equal(error.cause.code, "ETIMEDOUT");
+        return true;
+      },
+    );
+    // Teardown writes its marker before it observes, so the fixture processes
+    // can still leave when the observation fails, and the failure propagates.
+    await assert.rejects(
+      stopFixture({
+        stopFile,
+        pids: [process.pid],
+        observe: (pids) => runningPids(pids, stalled),
+      }),
+      /did not answer within 200 ms/,
+    );
+    assert.equal(existsSync(stopFile), true, "the stop marker was not written");
+    assert.ok(
+      performance.now() - started < 5_000,
+      "the stalled probe was not bounded by its deadline",
+    );
+  },
+);
 
 const TimeoutProbe = "stalled launcher fixture";
 const ProbeTimeout = 3_000;
@@ -337,14 +395,20 @@ if (probeDir) {
       } finally {
         // Ask the fixture processes to leave and wait for them by observation
         // only; recorded PIDs are never signalled.
-        const survivors = await stopFixture({
-          stopFile: fixtureStop,
-          pids: getPids(),
-        });
-        if (survivors.length) {
-          t.diagnostic(`fixture processes still running: ${survivors}`);
+        try {
+          const survivors = await stopFixture({
+            stopFile: fixtureStop,
+            pids: getPids(),
+          });
+          if (survivors.length) {
+            t.diagnostic(`fixture processes still running: ${survivors}`);
+          }
+        } catch (error) {
+          // A failed observation must not skip removing the fixture files.
+          t.diagnostic(`fixture teardown could not observe: ${error.message}`);
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
         }
-        rmSync(dir, { recursive: true, force: true });
       }
     },
   );

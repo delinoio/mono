@@ -5,6 +5,7 @@ package sandrun_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"testing"
@@ -227,4 +228,48 @@ func TestWaitDevSessionIgnoresReplyAtDeadline(t *testing.T) {
 				session, err, polls, want, context.DeadlineExceeded)
 		}
 	})
+}
+
+// TestWaitDevSessionEndedContext checks that a context that ended before the
+// call neither calls the token source nor sends a request.
+func TestWaitDevSessionEndedContext(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  func(t *testing.T) (context.Context, context.CancelFunc)
+		want error
+	}{
+		{name: "canceled", want: context.Canceled, end: func(t *testing.T) (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			return ctx, cancel
+		}},
+		{name: "deadline", want: context.DeadlineExceeded, end: func(t *testing.T) (context.Context, context.CancelFunc) {
+			return context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := tc.end(t)
+			defer cancel()
+			tokenCalls, requests := 0, 0
+			client, err := sandrun.New(sandrun.Options{
+				BaseURL: "https://example.test",
+				TokenSource: func(context.Context) (string, error) {
+					tokenCalls++
+					return "test-token", nil
+				},
+				HTTPClient: &http.Client{Transport: waitTransport(func(req *http.Request) (*http.Response, error) {
+					requests++
+					_ = req.Body.Close()
+					return nil, errors.New("unexpected request")
+				})},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, err := client.WaitDevSession(ctx, sandrun.WaitDevSessionParams{OrganizationID: "org", DevSessionID: "session"})
+			if session != nil || err != tc.want || tokenCalls != 0 || requests != 0 {
+				t.Errorf("wait = (%v, %v) with %d token calls and %d requests, want (nil, %v) with none", session, err, tokenCalls, requests, tc.want)
+			}
+		})
+	}
 }

@@ -68,8 +68,8 @@ function isServerStreamError(error: ConnectError): boolean {
 /**
  * Reports whether a failed stream call can continue on a new stream: a
  * transport interruption without a status from the server (a network or
- * body read failure, or a stream that ended without its end-of-stream
- * message), or a status that means "try again later" (`unavailable`,
+ * body read failure, a stream that ended without its end-of-stream
+ * message, or a stream that ended inside a frame), or a status that means "try again later" (`unavailable`,
  * `resource_exhausted`, `aborted` and `deadline_exceeded`). Every other
  * status is the server's answer and ends the helper with that error. An
  * SDK configuration error, also when Connect wraps it, is never retryable.
@@ -87,7 +87,13 @@ export function isRetryableStreamError(error: unknown): boolean {
     }
     if (
       (error.cause !== undefined && !(error.cause instanceof ConnectError)) ||
-      error.rawMessage.startsWith("protocol error: missing EndStreamResponse")
+      error.rawMessage.startsWith(
+        "protocol error: missing EndStreamResponse",
+      ) ||
+      // The decoder raises this local error when the body ends inside a
+      // frame. A server status never reaches this branch: it has wire
+      // provenance and keeps its own code.
+      error.rawMessage.startsWith("protocol error: incomplete envelope")
     ) {
       return true;
     }

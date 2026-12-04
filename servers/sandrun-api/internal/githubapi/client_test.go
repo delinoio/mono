@@ -1155,6 +1155,81 @@ func TestFakeRunnerGroupsPagination(t *testing.T) {
 	checkFakeListPages(t, f, "/orgs/acme/actions/runner-groups", token, "runner_groups")
 }
 
+// TestFakeOnlyServesExactDocumentedRoutes checks that the fake matches the
+// runner-groups and generate-jitconfig routes exactly. A wrong collection name
+// or an extra segment gets the standard 404, is not counted as an operation,
+// does not run the JIT gate and leaves the runner inventory unchanged.
+func TestFakeOnlyServesExactDocumentedRoutes(t *testing.T) {
+	t.Parallel()
+	c, f, _ := newClient(t)
+	f.AddInstallation(1, "acme", "Organization")
+	token, err := c.InstallationToken(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gateCalls atomic.Int32
+	f.Update(func() { f.JITGate = func() { gateCalls.Add(1) } })
+
+	const jitBody = `{"name":"stray","runner_group_id":1,"labels":["fixture-label"]}`
+	do := func(method, path, body string) (int, string) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), method, f.Server.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := f.Server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, strings.TrimSpace(string(raw))
+	}
+
+	for _, tt := range []struct{ method, path string }{
+		{http.MethodGet, "/orgs/acme/actions/runner-groups/extra/segments"},
+		{http.MethodGet, "/orgs/acme/actions/runner-groups/1"},
+		{http.MethodPost, "/orgs/acme/actions/anything/generate-jitconfig"},
+		{http.MethodPost, "/orgs/acme/actions/runner-groups/generate-jitconfig"},
+		{http.MethodPost, "/orgs/acme/actions/runners/extra/generate-jitconfig"},
+		{http.MethodPost, "/orgs/acme/actions/extra/runners/generate-jitconfig"},
+		{http.MethodPost, "/orgs/acme/actions/generate-jitconfig"},
+	} {
+		t.Run(tt.method+" "+tt.path, func(t *testing.T) {
+			status, body := do(tt.method, tt.path, jitBody)
+			if status != http.StatusNotFound || body != `{"message":"Not Found"}` {
+				t.Errorf("answer = %d %s, want 404 {\"message\":\"Not Found\"}", status, body)
+			}
+		})
+	}
+	if n := gateCalls.Load(); n != 0 {
+		t.Errorf("JIT gate ran %d times for malformed paths, want 0", n)
+	}
+	if n := len(f.Runners()); n != 0 {
+		t.Errorf("runner inventory has %d runners, want 0", n)
+	}
+	for _, op := range []string{"list_runner_groups", "generate_jitconfig", "org_runner-groups_extra_segments", "org_anything_generate-jitconfig"} {
+		if n := f.Calls(op); n != 0 {
+			t.Errorf("Calls(%q) = %d, want 0", op, n)
+		}
+	}
+
+	if status, _ := do(http.MethodGet, "/orgs/acme/actions/runner-groups", ""); status != http.StatusOK {
+		t.Errorf("exact runner-groups route: status = %d, want 200", status)
+	}
+	if status, _ := do(http.MethodPost, "/orgs/acme/actions/runners/generate-jitconfig", jitBody); status != http.StatusCreated {
+		t.Errorf("exact generate-jitconfig route: status = %d, want 201", status)
+	}
+	if f.Calls("list_runner_groups") != 1 || f.Calls("generate_jitconfig") != 1 || gateCalls.Load() != 1 || len(f.Runners()) != 1 {
+		t.Errorf("exact routes: list calls %d, JIT calls %d, gate runs %d, runners %d, want 1 each",
+			f.Calls("list_runner_groups"), f.Calls("generate_jitconfig"), gateCalls.Load(), len(f.Runners()))
+	}
+}
+
 func checkFakeListPages(t *testing.T, f *githubfake.Fake, path, token, listKey string) {
 	t.Helper()
 	for _, tt := range []struct {

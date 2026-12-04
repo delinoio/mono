@@ -100,3 +100,24 @@ func (d *DB) ResumeOwnSandTeardown(ctx context.Context) error {
 	_, err := d.Pool.Exec(ctx, "UPDATE ownsand_removal_rollback SET deployment_id = NULL WHERE singleton AND deployment_id IS NOT NULL")
 	return err
 }
+
+// PendingCursorStarts reports whether any runner still has a Cursor program
+// start that only a build with durable start reservations can recover: a saved
+// exec ID (pending_program_exec_id) or a start that migration 00017 marked as
+// possibly launched (legacy_cursor_start). An older worker ignores both
+// columns and would launch a second program for the same claim.
+func (d *DB) PendingCursorStarts(ctx context.Context) (bool, error) {
+	var pending bool
+	err := d.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM runners WHERE pending_program_exec_id IS NOT NULL OR legacy_cursor_start)").Scan(&pending)
+	return pending, err
+}
+
+// PendingGitHubSurplusClaims reports whether any GitHub surplus check still
+// retains a runner removal claim (migration 00016). A worker without claim
+// support counts the idle runner as capacity and deletes the whole check, so
+// the claim is lost when GitHub already removed that runner.
+func (d *DB) PendingGitHubSurplusClaims(ctx context.Context) (bool, error) {
+	var pending bool
+	err := d.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM github_surplus_checks WHERE claimed_runner_id IS NOT NULL)").Scan(&pending)
+	return pending, err
+}

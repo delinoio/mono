@@ -33,6 +33,28 @@ func TestNewRejectsPortWithoutHostname(t *testing.T) {
 	}
 }
 
+func TestNewRejectsSlashOnlyPaths(t *testing.T) {
+	const want = "sandrun: invalid base URL: want an origin without path, query, fragment or user info"
+	for _, base := range []string{
+		"https://example.test//",
+		"https://example.test///",
+		"http://127.0.0.1:18400//",
+		"http://[::1]:18400//",
+		"https://example.test/path/",
+		"https://example.test/path",
+	} {
+		t.Run(base, func(t *testing.T) {
+			client, err := New(Options{BaseURL: base, APIKey: "sandrun_x"})
+			if client != nil {
+				t.Error("New returned a client for an origin with a path")
+			}
+			if err == nil || err.Error() != want {
+				t.Fatalf("New returned error %v, want %q", err, want)
+			}
+		})
+	}
+}
+
 func TestNewRejectsOutOfRangePorts(t *testing.T) {
 	const want = "sandrun: invalid base URL: want a port between 0 and 65535"
 	for _, base := range []string{
@@ -74,6 +96,7 @@ func TestNewAcceptsOriginsWithHostname(t *testing.T) {
 		"https://127.0.0.1",
 		"https://example.test:443",
 		"https://example.test",
+		"https://example.test/",
 		"http://localhost:8080/",
 	} {
 		t.Run(base, func(t *testing.T) {
@@ -81,7 +104,7 @@ func TestNewAcceptsOriginsWithHostname(t *testing.T) {
 			if err != nil || client == nil {
 				t.Fatalf("New rejected the origin: %v", err)
 			}
-			if got, want := client.BaseURL(), strings.TrimRight(base, "/"); got != want {
+			if got, want := client.BaseURL(), strings.TrimSuffix(base, "/"); got != want {
 				t.Errorf("BaseURL() = %q, want %q", got, want)
 			}
 		})

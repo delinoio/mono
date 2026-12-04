@@ -44,10 +44,18 @@ func SQLJob(d *db.DB, name, sql string) Job {
 	}}
 }
 
-// AuditRetention deletes audit events older than 90 days, also those of
-// deleted organizations.
+// auditRetentionSQL deletes the audit events older than 90 days. The cutoff
+// is 2160 elapsed hours, not an interval of 90 days, because PostgreSQL
+// subtracts an interval of days on the calendar of the session time zone. In
+// a zone with a daylight-saving transition, that makes the cutoff an hour
+// early or late. An interval of hours gives the same cutoff in every session
+// time zone.
+const auditRetentionSQL = "DELETE FROM audit_events WHERE create_time < $1::timestamptz - interval '2160 hours'"
+
+// AuditRetention deletes audit events older than 90 days (2160 elapsed
+// hours), also those of deleted organizations.
 func AuditRetention(d *db.DB) Job {
-	return SQLJob(d, "audit_events", "DELETE FROM audit_events WHERE create_time < $1::timestamptz - interval '90 days'")
+	return SQLJob(d, "audit_events", auditRetentionSQL)
 }
 
 // Daily is the lease component that runs the jobs.

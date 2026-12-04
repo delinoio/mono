@@ -202,7 +202,10 @@ func TestQueuedRenameCleanupSurvivesLeaseRestart(t *testing.T) {
 func TestConfirmedRenameRetirementSurvivesLeaseHandover(t *testing.T) {
 	t.Parallel()
 	gate := newRenameQueryGate("runner_profile_id = $2 FOR SHARE", false)
-	w := newGHWorld(t, worldOpts{manualDispatch: true}, gate.install(t))
+	// The gate holds the connection of the paused retirement transaction
+	// while the test reads the runner through the application. install clones
+	// the pool config, so raise the capacity first.
+	w := newGHWorld(t, worldOpts{manualDispatch: true}, testenv.WithPoolCapacityAtLeast(t, 2), gate.install(t))
 	defer gate.release()
 	w.link(t, 501, "acme")
 	profileID := w.createProfile(t, ghProfile("linux", 2))
@@ -722,8 +725,9 @@ func TestSurplusLocksOrganizationBeforeInstallation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	observer := newGitHubLockObserver(t, ctx, w)
-	pool := w.env.DB.Pool
-	barrier, err := pool.Begin(ctx)
+	// The barrier and the updater use dedicated connections, so that they do
+	// not depend on the capacity of the pool of the application.
+	barrier, err := newGitHubLockFixtureConn(t, ctx, w, "installation barrier").Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -751,14 +755,10 @@ func TestSurplusLocksOrganizationBeforeInstallation(t *testing.T) {
 
 	// Organization deletion takes this lock first. It must wait for the
 	// surplus check even while the check waits for the installation.
-	updater, err := pool.Acquire(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	updaterPID := updater.Conn().PgConn().PID()
+	updater := newGitHubLockFixtureConn(t, ctx, w, "organization updater")
+	updaterPID := updater.PgConn().PID()
 	locked := make(chan error, 1)
 	go func() {
-		defer updater.Release()
 		locked <- pgx.BeginFunc(ctx, updater, func(tx pgx.Tx) error {
 			return api.LockOrganization(ctx, tx, w.org.ID)
 		})
