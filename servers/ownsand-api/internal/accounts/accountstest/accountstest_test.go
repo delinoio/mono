@@ -599,8 +599,18 @@ func TestReportUsageRejectsBalanceUnderflow(t *testing.T) {
 		}
 	}
 	assertState()
-	if _, err := send(secondWindow); connect.CodeOf(err) != connect.CodeInternal {
-		t.Errorf("ReportUsage error = %v, want Internal", err)
+	_, err := send(secondWindow)
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("ReportUsage error = %v, want FailedPrecondition", err)
+	}
+	var connectErr *connect.Error
+	if !errors.As(err, &connectErr) || len(connectErr.Details()) != 1 {
+		t.Fatalf("ReportUsage error details = %v, want one detail", err)
+	}
+	if value, derr := connectErr.Details()[0].Value(); derr != nil {
+		t.Fatal(derr)
+	} else if rejection, ok := value.(*accountsv1.UsageReportRejection); !ok || rejection.GetReportIndex() != 0 {
+		t.Errorf("ReportUsage error detail = %v, want a rejection at index 0", value)
 	}
 	assertState()
 	assertAccepted(firstWindow, true)

@@ -251,6 +251,55 @@ func (Meter) EnumDescriptor() ([]byte, []int) {
 	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{3}
 }
 
+// Why ReportUsage rejected a report that passed validation.
+type UsageReportRejectionReason int32
+
+const (
+	UsageReportRejectionReason_USAGE_REPORT_REJECTION_REASON_UNSPECIFIED UsageReportRejectionReason = 0
+	// The exact balance after the deduction would be below -2^63 micro-USD.
+	// Credit that raises the balance makes the same report acceptable.
+	UsageReportRejectionReason_USAGE_REPORT_REJECTION_REASON_BALANCE_BELOW_MINIMUM UsageReportRejectionReason = 1
+)
+
+// Enum value maps for UsageReportRejectionReason.
+var (
+	UsageReportRejectionReason_name = map[int32]string{
+		0: "USAGE_REPORT_REJECTION_REASON_UNSPECIFIED",
+		1: "USAGE_REPORT_REJECTION_REASON_BALANCE_BELOW_MINIMUM",
+	}
+	UsageReportRejectionReason_value = map[string]int32{
+		"USAGE_REPORT_REJECTION_REASON_UNSPECIFIED":           0,
+		"USAGE_REPORT_REJECTION_REASON_BALANCE_BELOW_MINIMUM": 1,
+	}
+)
+
+func (x UsageReportRejectionReason) Enum() *UsageReportRejectionReason {
+	p := new(UsageReportRejectionReason)
+	*p = x
+	return p
+}
+
+func (x UsageReportRejectionReason) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (UsageReportRejectionReason) Descriptor() protoreflect.EnumDescriptor {
+	return file_delino_accounts_v1_usage_proto_enumTypes[4].Descriptor()
+}
+
+func (UsageReportRejectionReason) Type() protoreflect.EnumType {
+	return &file_delino_accounts_v1_usage_proto_enumTypes[4]
+}
+
+func (x UsageReportRejectionReason) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use UsageReportRejectionReason.Descriptor instead.
+func (UsageReportRejectionReason) EnumDescriptor() ([]byte, []int) {
+	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{4}
+}
+
 // Billing status of one linked organization.
 type OrganizationBillingStatus struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -802,6 +851,61 @@ func (x *UsageSummaryRow) GetAmountUsdMicros() int64 {
 	return 0
 }
 
+// Error detail of a ReportUsage failure with `failed_precondition` for one
+// report. The server attaches it with connect.NewErrorDetail.
+type UsageReportRejection struct {
+	state  protoimpl.MessageState     `protogen:"open.v1"`
+	Reason UsageReportRejectionReason `protobuf:"varint,1,opt,name=reason,proto3,enum=delino.accounts.v1.UsageReportRejectionReason" json:"reason,omitempty"`
+	// Zero-based index of the rejected report in ReportUsageRequest.reports.
+	ReportIndex   int32 `protobuf:"varint,2,opt,name=report_index,json=reportIndex,proto3" json:"report_index,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UsageReportRejection) Reset() {
+	*x = UsageReportRejection{}
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UsageReportRejection) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UsageReportRejection) ProtoMessage() {}
+
+func (x *UsageReportRejection) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UsageReportRejection.ProtoReflect.Descriptor instead.
+func (*UsageReportRejection) Descriptor() ([]byte, []int) {
+	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *UsageReportRejection) GetReason() UsageReportRejectionReason {
+	if x != nil {
+		return x.Reason
+	}
+	return UsageReportRejectionReason_USAGE_REPORT_REJECTION_REASON_UNSPECIFIED
+}
+
+func (x *UsageReportRejection) GetReportIndex() int32 {
+	if x != nil {
+		return x.ReportIndex
+	}
+	return 0
+}
+
 type ReportUsageRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// 1 to 500 reports. Other counts fail with `invalid_argument`.
@@ -812,7 +916,7 @@ type ReportUsageRequest struct {
 
 func (x *ReportUsageRequest) Reset() {
 	*x = ReportUsageRequest{}
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[6]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -824,7 +928,7 @@ func (x *ReportUsageRequest) String() string {
 func (*ReportUsageRequest) ProtoMessage() {}
 
 func (x *ReportUsageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[6]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -837,7 +941,7 @@ func (x *ReportUsageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportUsageRequest.ProtoReflect.Descriptor instead.
 func (*ReportUsageRequest) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{6}
+	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ReportUsageRequest) GetReports() []*UsageReport {
@@ -860,7 +964,7 @@ type ReportUsageResponse struct {
 
 func (x *ReportUsageResponse) Reset() {
 	*x = ReportUsageResponse{}
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[7]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -872,7 +976,7 @@ func (x *ReportUsageResponse) String() string {
 func (*ReportUsageResponse) ProtoMessage() {}
 
 func (x *ReportUsageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[7]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -885,7 +989,7 @@ func (x *ReportUsageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportUsageResponse.ProtoReflect.Descriptor instead.
 func (*ReportUsageResponse) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{7}
+	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ReportUsageResponse) GetResults() []*UsageReportResult {
@@ -919,7 +1023,7 @@ type ListBillingStatusChangesRequest struct {
 
 func (x *ListBillingStatusChangesRequest) Reset() {
 	*x = ListBillingStatusChangesRequest{}
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[8]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -931,7 +1035,7 @@ func (x *ListBillingStatusChangesRequest) String() string {
 func (*ListBillingStatusChangesRequest) ProtoMessage() {}
 
 func (x *ListBillingStatusChangesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[8]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -944,7 +1048,7 @@ func (x *ListBillingStatusChangesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListBillingStatusChangesRequest.ProtoReflect.Descriptor instead.
 func (*ListBillingStatusChangesRequest) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{8}
+	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ListBillingStatusChangesRequest) GetService() ServiceId {
@@ -982,7 +1086,7 @@ type ListBillingStatusChangesResponse struct {
 
 func (x *ListBillingStatusChangesResponse) Reset() {
 	*x = ListBillingStatusChangesResponse{}
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[9]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -994,7 +1098,7 @@ func (x *ListBillingStatusChangesResponse) String() string {
 func (*ListBillingStatusChangesResponse) ProtoMessage() {}
 
 func (x *ListBillingStatusChangesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[9]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1007,7 +1111,7 @@ func (x *ListBillingStatusChangesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListBillingStatusChangesResponse.ProtoReflect.Descriptor instead.
 func (*ListBillingStatusChangesResponse) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{9}
+	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ListBillingStatusChangesResponse) GetStatuses() []*OrganizationBillingStatus {
@@ -1042,7 +1146,7 @@ type LinkOrganizationRequest struct {
 
 func (x *LinkOrganizationRequest) Reset() {
 	*x = LinkOrganizationRequest{}
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[10]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1054,7 +1158,7 @@ func (x *LinkOrganizationRequest) String() string {
 func (*LinkOrganizationRequest) ProtoMessage() {}
 
 func (x *LinkOrganizationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[10]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1067,7 +1171,7 @@ func (x *LinkOrganizationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LinkOrganizationRequest.ProtoReflect.Descriptor instead.
 func (*LinkOrganizationRequest) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{10}
+	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *LinkOrganizationRequest) GetService() ServiceId {
@@ -1117,7 +1221,7 @@ type LinkOrganizationResponse struct {
 
 func (x *LinkOrganizationResponse) Reset() {
 	*x = LinkOrganizationResponse{}
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[11]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1129,7 +1233,7 @@ func (x *LinkOrganizationResponse) String() string {
 func (*LinkOrganizationResponse) ProtoMessage() {}
 
 func (x *LinkOrganizationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[11]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1142,7 +1246,7 @@ func (x *LinkOrganizationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LinkOrganizationResponse.ProtoReflect.Descriptor instead.
 func (*LinkOrganizationResponse) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{11}
+	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *LinkOrganizationResponse) GetStatus() *OrganizationBillingStatus {
@@ -1169,7 +1273,7 @@ type UnlinkOrganizationRequest struct {
 
 func (x *UnlinkOrganizationRequest) Reset() {
 	*x = UnlinkOrganizationRequest{}
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[12]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1181,7 +1285,7 @@ func (x *UnlinkOrganizationRequest) String() string {
 func (*UnlinkOrganizationRequest) ProtoMessage() {}
 
 func (x *UnlinkOrganizationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[12]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1194,7 +1298,7 @@ func (x *UnlinkOrganizationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnlinkOrganizationRequest.ProtoReflect.Descriptor instead.
 func (*UnlinkOrganizationRequest) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{12}
+	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *UnlinkOrganizationRequest) GetService() ServiceId {
@@ -1219,7 +1323,7 @@ type UnlinkOrganizationResponse struct {
 
 func (x *UnlinkOrganizationResponse) Reset() {
 	*x = UnlinkOrganizationResponse{}
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[13]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1231,7 +1335,7 @@ func (x *UnlinkOrganizationResponse) String() string {
 func (*UnlinkOrganizationResponse) ProtoMessage() {}
 
 func (x *UnlinkOrganizationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[13]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1244,7 +1348,7 @@ func (x *UnlinkOrganizationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnlinkOrganizationResponse.ProtoReflect.Descriptor instead.
 func (*UnlinkOrganizationResponse) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{13}
+	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{14}
 }
 
 type ListManageableBillingAccountsRequest struct {
@@ -1260,7 +1364,7 @@ type ListManageableBillingAccountsRequest struct {
 
 func (x *ListManageableBillingAccountsRequest) Reset() {
 	*x = ListManageableBillingAccountsRequest{}
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[14]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1272,7 +1376,7 @@ func (x *ListManageableBillingAccountsRequest) String() string {
 func (*ListManageableBillingAccountsRequest) ProtoMessage() {}
 
 func (x *ListManageableBillingAccountsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[14]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1285,7 +1389,7 @@ func (x *ListManageableBillingAccountsRequest) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use ListManageableBillingAccountsRequest.ProtoReflect.Descriptor instead.
 func (*ListManageableBillingAccountsRequest) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{14}
+	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ListManageableBillingAccountsRequest) GetUserId() string {
@@ -1321,7 +1425,7 @@ type ListManageableBillingAccountsResponse struct {
 
 func (x *ListManageableBillingAccountsResponse) Reset() {
 	*x = ListManageableBillingAccountsResponse{}
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[15]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1333,7 +1437,7 @@ func (x *ListManageableBillingAccountsResponse) String() string {
 func (*ListManageableBillingAccountsResponse) ProtoMessage() {}
 
 func (x *ListManageableBillingAccountsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[15]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1346,7 +1450,7 @@ func (x *ListManageableBillingAccountsResponse) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use ListManageableBillingAccountsResponse.ProtoReflect.Descriptor instead.
 func (*ListManageableBillingAccountsResponse) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{15}
+	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ListManageableBillingAccountsResponse) GetBillingAccounts() []*BillingAccount {
@@ -1373,7 +1477,7 @@ type GetOrganizationBillingRequest struct {
 
 func (x *GetOrganizationBillingRequest) Reset() {
 	*x = GetOrganizationBillingRequest{}
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[16]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1385,7 +1489,7 @@ func (x *GetOrganizationBillingRequest) String() string {
 func (*GetOrganizationBillingRequest) ProtoMessage() {}
 
 func (x *GetOrganizationBillingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[16]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1398,7 +1502,7 @@ func (x *GetOrganizationBillingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetOrganizationBillingRequest.ProtoReflect.Descriptor instead.
 func (*GetOrganizationBillingRequest) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{16}
+	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *GetOrganizationBillingRequest) GetService() ServiceId {
@@ -1437,7 +1541,7 @@ type GetOrganizationBillingResponse struct {
 
 func (x *GetOrganizationBillingResponse) Reset() {
 	*x = GetOrganizationBillingResponse{}
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[17]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1449,7 +1553,7 @@ func (x *GetOrganizationBillingResponse) String() string {
 func (*GetOrganizationBillingResponse) ProtoMessage() {}
 
 func (x *GetOrganizationBillingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[17]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1462,7 +1566,7 @@ func (x *GetOrganizationBillingResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetOrganizationBillingResponse.ProtoReflect.Descriptor instead.
 func (*GetOrganizationBillingResponse) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{17}
+	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *GetOrganizationBillingResponse) GetBillingAccountId() string {
@@ -1519,7 +1623,7 @@ type ListLinkedOrganizationsRequest struct {
 
 func (x *ListLinkedOrganizationsRequest) Reset() {
 	*x = ListLinkedOrganizationsRequest{}
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[18]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1531,7 +1635,7 @@ func (x *ListLinkedOrganizationsRequest) String() string {
 func (*ListLinkedOrganizationsRequest) ProtoMessage() {}
 
 func (x *ListLinkedOrganizationsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[18]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1544,7 +1648,7 @@ func (x *ListLinkedOrganizationsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListLinkedOrganizationsRequest.ProtoReflect.Descriptor instead.
 func (*ListLinkedOrganizationsRequest) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{18}
+	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ListLinkedOrganizationsRequest) GetBillingAccountId() string {
@@ -1578,7 +1682,7 @@ type ListLinkedOrganizationsResponse struct {
 
 func (x *ListLinkedOrganizationsResponse) Reset() {
 	*x = ListLinkedOrganizationsResponse{}
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[19]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1590,7 +1694,7 @@ func (x *ListLinkedOrganizationsResponse) String() string {
 func (*ListLinkedOrganizationsResponse) ProtoMessage() {}
 
 func (x *ListLinkedOrganizationsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[19]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1603,7 +1707,7 @@ func (x *ListLinkedOrganizationsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListLinkedOrganizationsResponse.ProtoReflect.Descriptor instead.
 func (*ListLinkedOrganizationsResponse) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{19}
+	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ListLinkedOrganizationsResponse) GetLinkedOrganizations() []*LinkedOrganization {
@@ -1636,7 +1740,7 @@ type ListUsageSummaryRequest struct {
 
 func (x *ListUsageSummaryRequest) Reset() {
 	*x = ListUsageSummaryRequest{}
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[20]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1648,7 +1752,7 @@ func (x *ListUsageSummaryRequest) String() string {
 func (*ListUsageSummaryRequest) ProtoMessage() {}
 
 func (x *ListUsageSummaryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[20]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1661,7 +1765,7 @@ func (x *ListUsageSummaryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListUsageSummaryRequest.ProtoReflect.Descriptor instead.
 func (*ListUsageSummaryRequest) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{20}
+	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ListUsageSummaryRequest) GetBillingAccountId() string {
@@ -1714,7 +1818,7 @@ type ListUsageSummaryResponse struct {
 
 func (x *ListUsageSummaryResponse) Reset() {
 	*x = ListUsageSummaryResponse{}
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[21]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1726,7 +1830,7 @@ func (x *ListUsageSummaryResponse) String() string {
 func (*ListUsageSummaryResponse) ProtoMessage() {}
 
 func (x *ListUsageSummaryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_usage_proto_msgTypes[21]
+	mi := &file_delino_accounts_v1_usage_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1739,7 +1843,7 @@ func (x *ListUsageSummaryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListUsageSummaryResponse.ProtoReflect.Descriptor instead.
 func (*ListUsageSummaryResponse) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{21}
+	return file_delino_accounts_v1_usage_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ListUsageSummaryResponse) GetRows() []*UsageSummaryRow {
@@ -1810,7 +1914,10 @@ const file_delino_accounts_v1_usage_proto_rawDesc = "" +
 	"\x0forganization_id\x18\x02 \x01(\tR\x0eorganizationId\x12/\n" +
 	"\x05meter\x18\x03 \x01(\x0e2\x19.delino.accounts.v1.MeterR\x05meter\x12\x1a\n" +
 	"\bquantity\x18\x04 \x01(\x03R\bquantity\x12*\n" +
-	"\x11amount_usd_micros\x18\x05 \x01(\x03R\x0famountUsdMicros\"O\n" +
+	"\x11amount_usd_micros\x18\x05 \x01(\x03R\x0famountUsdMicros\"\x81\x01\n" +
+	"\x14UsageReportRejection\x12F\n" +
+	"\x06reason\x18\x01 \x01(\x0e2..delino.accounts.v1.UsageReportRejectionReasonR\x06reason\x12!\n" +
+	"\freport_index\x18\x02 \x01(\x05R\vreportIndex\"O\n" +
 	"\x12ReportUsageRequest\x129\n" +
 	"\areports\x18\x01 \x03(\v2\x1f.delino.accounts.v1.UsageReportR\areports\"\xa1\x01\n" +
 	"\x13ReportUsageResponse\x12?\n" +
@@ -1892,7 +1999,10 @@ const file_delino_accounts_v1_usage_proto_rawDesc = "" +
 	"\x1aMETER_OWNSAND_RELAY_EGRESS\x10\x01\x12\x1c\n" +
 	"\x18METER_OWNSAND_R2_STORAGE\x10\x02\x12\x1d\n" +
 	"\x19METER_OWNSAND_CLASS_A_RPC\x10\x03\x12\x1d\n" +
-	"\x19METER_OWNSAND_CLASS_B_RPC\x10\x042\xf2\x05\n" +
+	"\x19METER_OWNSAND_CLASS_B_RPC\x10\x04*\x84\x01\n" +
+	"\x1aUsageReportRejectionReason\x12-\n" +
+	")USAGE_REPORT_REJECTION_REASON_UNSPECIFIED\x10\x00\x127\n" +
+	"3USAGE_REPORT_REJECTION_REASON_BALANCE_BELOW_MINIMUM\x10\x012\xf2\x05\n" +
 	"\fUsageService\x12^\n" +
 	"\vReportUsage\x12&.delino.accounts.v1.ReportUsageRequest\x1a'.delino.accounts.v1.ReportUsageResponse\x12\x85\x01\n" +
 	"\x18ListBillingStatusChanges\x123.delino.accounts.v1.ListBillingStatusChangesRequest\x1a4.delino.accounts.v1.ListBillingStatusChangesResponse\x12m\n" +
@@ -1916,92 +2026,95 @@ func file_delino_accounts_v1_usage_proto_rawDescGZIP() []byte {
 	return file_delino_accounts_v1_usage_proto_rawDescData
 }
 
-var file_delino_accounts_v1_usage_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_delino_accounts_v1_usage_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
+var file_delino_accounts_v1_usage_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
+var file_delino_accounts_v1_usage_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_delino_accounts_v1_usage_proto_goTypes = []any{
 	(BillingStatus)(0),                            // 0: delino.accounts.v1.BillingStatus
 	(BillingStatusReason)(0),                      // 1: delino.accounts.v1.BillingStatusReason
 	(ServiceId)(0),                                // 2: delino.accounts.v1.ServiceId
 	(Meter)(0),                                    // 3: delino.accounts.v1.Meter
-	(*OrganizationBillingStatus)(nil),             // 4: delino.accounts.v1.OrganizationBillingStatus
-	(*UsageReport)(nil),                           // 5: delino.accounts.v1.UsageReport
-	(*UsageReportResult)(nil),                     // 6: delino.accounts.v1.UsageReportResult
-	(*MeterUsage)(nil),                            // 7: delino.accounts.v1.MeterUsage
-	(*LinkedOrganization)(nil),                    // 8: delino.accounts.v1.LinkedOrganization
-	(*UsageSummaryRow)(nil),                       // 9: delino.accounts.v1.UsageSummaryRow
-	(*ReportUsageRequest)(nil),                    // 10: delino.accounts.v1.ReportUsageRequest
-	(*ReportUsageResponse)(nil),                   // 11: delino.accounts.v1.ReportUsageResponse
-	(*ListBillingStatusChangesRequest)(nil),       // 12: delino.accounts.v1.ListBillingStatusChangesRequest
-	(*ListBillingStatusChangesResponse)(nil),      // 13: delino.accounts.v1.ListBillingStatusChangesResponse
-	(*LinkOrganizationRequest)(nil),               // 14: delino.accounts.v1.LinkOrganizationRequest
-	(*LinkOrganizationResponse)(nil),              // 15: delino.accounts.v1.LinkOrganizationResponse
-	(*UnlinkOrganizationRequest)(nil),             // 16: delino.accounts.v1.UnlinkOrganizationRequest
-	(*UnlinkOrganizationResponse)(nil),            // 17: delino.accounts.v1.UnlinkOrganizationResponse
-	(*ListManageableBillingAccountsRequest)(nil),  // 18: delino.accounts.v1.ListManageableBillingAccountsRequest
-	(*ListManageableBillingAccountsResponse)(nil), // 19: delino.accounts.v1.ListManageableBillingAccountsResponse
-	(*GetOrganizationBillingRequest)(nil),         // 20: delino.accounts.v1.GetOrganizationBillingRequest
-	(*GetOrganizationBillingResponse)(nil),        // 21: delino.accounts.v1.GetOrganizationBillingResponse
-	(*ListLinkedOrganizationsRequest)(nil),        // 22: delino.accounts.v1.ListLinkedOrganizationsRequest
-	(*ListLinkedOrganizationsResponse)(nil),       // 23: delino.accounts.v1.ListLinkedOrganizationsResponse
-	(*ListUsageSummaryRequest)(nil),               // 24: delino.accounts.v1.ListUsageSummaryRequest
-	(*ListUsageSummaryResponse)(nil),              // 25: delino.accounts.v1.ListUsageSummaryResponse
-	(*timestamppb.Timestamp)(nil),                 // 26: google.protobuf.Timestamp
-	(*BillingAccount)(nil),                        // 27: delino.accounts.v1.BillingAccount
+	(UsageReportRejectionReason)(0),               // 4: delino.accounts.v1.UsageReportRejectionReason
+	(*OrganizationBillingStatus)(nil),             // 5: delino.accounts.v1.OrganizationBillingStatus
+	(*UsageReport)(nil),                           // 6: delino.accounts.v1.UsageReport
+	(*UsageReportResult)(nil),                     // 7: delino.accounts.v1.UsageReportResult
+	(*MeterUsage)(nil),                            // 8: delino.accounts.v1.MeterUsage
+	(*LinkedOrganization)(nil),                    // 9: delino.accounts.v1.LinkedOrganization
+	(*UsageSummaryRow)(nil),                       // 10: delino.accounts.v1.UsageSummaryRow
+	(*UsageReportRejection)(nil),                  // 11: delino.accounts.v1.UsageReportRejection
+	(*ReportUsageRequest)(nil),                    // 12: delino.accounts.v1.ReportUsageRequest
+	(*ReportUsageResponse)(nil),                   // 13: delino.accounts.v1.ReportUsageResponse
+	(*ListBillingStatusChangesRequest)(nil),       // 14: delino.accounts.v1.ListBillingStatusChangesRequest
+	(*ListBillingStatusChangesResponse)(nil),      // 15: delino.accounts.v1.ListBillingStatusChangesResponse
+	(*LinkOrganizationRequest)(nil),               // 16: delino.accounts.v1.LinkOrganizationRequest
+	(*LinkOrganizationResponse)(nil),              // 17: delino.accounts.v1.LinkOrganizationResponse
+	(*UnlinkOrganizationRequest)(nil),             // 18: delino.accounts.v1.UnlinkOrganizationRequest
+	(*UnlinkOrganizationResponse)(nil),            // 19: delino.accounts.v1.UnlinkOrganizationResponse
+	(*ListManageableBillingAccountsRequest)(nil),  // 20: delino.accounts.v1.ListManageableBillingAccountsRequest
+	(*ListManageableBillingAccountsResponse)(nil), // 21: delino.accounts.v1.ListManageableBillingAccountsResponse
+	(*GetOrganizationBillingRequest)(nil),         // 22: delino.accounts.v1.GetOrganizationBillingRequest
+	(*GetOrganizationBillingResponse)(nil),        // 23: delino.accounts.v1.GetOrganizationBillingResponse
+	(*ListLinkedOrganizationsRequest)(nil),        // 24: delino.accounts.v1.ListLinkedOrganizationsRequest
+	(*ListLinkedOrganizationsResponse)(nil),       // 25: delino.accounts.v1.ListLinkedOrganizationsResponse
+	(*ListUsageSummaryRequest)(nil),               // 26: delino.accounts.v1.ListUsageSummaryRequest
+	(*ListUsageSummaryResponse)(nil),              // 27: delino.accounts.v1.ListUsageSummaryResponse
+	(*timestamppb.Timestamp)(nil),                 // 28: google.protobuf.Timestamp
+	(*BillingAccount)(nil),                        // 29: delino.accounts.v1.BillingAccount
 }
 var file_delino_accounts_v1_usage_proto_depIdxs = []int32{
 	2,  // 0: delino.accounts.v1.OrganizationBillingStatus.service:type_name -> delino.accounts.v1.ServiceId
 	0,  // 1: delino.accounts.v1.OrganizationBillingStatus.status:type_name -> delino.accounts.v1.BillingStatus
 	1,  // 2: delino.accounts.v1.OrganizationBillingStatus.reason:type_name -> delino.accounts.v1.BillingStatusReason
-	26, // 3: delino.accounts.v1.OrganizationBillingStatus.blocked_since:type_name -> google.protobuf.Timestamp
-	26, // 4: delino.accounts.v1.OrganizationBillingStatus.suspend_time:type_name -> google.protobuf.Timestamp
+	28, // 3: delino.accounts.v1.OrganizationBillingStatus.blocked_since:type_name -> google.protobuf.Timestamp
+	28, // 4: delino.accounts.v1.OrganizationBillingStatus.suspend_time:type_name -> google.protobuf.Timestamp
 	2,  // 5: delino.accounts.v1.UsageReport.service:type_name -> delino.accounts.v1.ServiceId
 	3,  // 6: delino.accounts.v1.UsageReport.meter:type_name -> delino.accounts.v1.Meter
-	26, // 7: delino.accounts.v1.UsageReport.window_start:type_name -> google.protobuf.Timestamp
+	28, // 7: delino.accounts.v1.UsageReport.window_start:type_name -> google.protobuf.Timestamp
 	2,  // 8: delino.accounts.v1.UsageReportResult.service:type_name -> delino.accounts.v1.ServiceId
 	3,  // 9: delino.accounts.v1.UsageReportResult.meter:type_name -> delino.accounts.v1.Meter
-	26, // 10: delino.accounts.v1.UsageReportResult.window_start:type_name -> google.protobuf.Timestamp
+	28, // 10: delino.accounts.v1.UsageReportResult.window_start:type_name -> google.protobuf.Timestamp
 	3,  // 11: delino.accounts.v1.MeterUsage.meter:type_name -> delino.accounts.v1.Meter
 	2,  // 12: delino.accounts.v1.LinkedOrganization.service:type_name -> delino.accounts.v1.ServiceId
-	26, // 13: delino.accounts.v1.LinkedOrganization.link_time:type_name -> google.protobuf.Timestamp
-	4,  // 14: delino.accounts.v1.LinkedOrganization.status:type_name -> delino.accounts.v1.OrganizationBillingStatus
+	28, // 13: delino.accounts.v1.LinkedOrganization.link_time:type_name -> google.protobuf.Timestamp
+	5,  // 14: delino.accounts.v1.LinkedOrganization.status:type_name -> delino.accounts.v1.OrganizationBillingStatus
 	2,  // 15: delino.accounts.v1.UsageSummaryRow.service:type_name -> delino.accounts.v1.ServiceId
 	3,  // 16: delino.accounts.v1.UsageSummaryRow.meter:type_name -> delino.accounts.v1.Meter
-	5,  // 17: delino.accounts.v1.ReportUsageRequest.reports:type_name -> delino.accounts.v1.UsageReport
-	6,  // 18: delino.accounts.v1.ReportUsageResponse.results:type_name -> delino.accounts.v1.UsageReportResult
-	4,  // 19: delino.accounts.v1.ReportUsageResponse.statuses:type_name -> delino.accounts.v1.OrganizationBillingStatus
-	2,  // 20: delino.accounts.v1.ListBillingStatusChangesRequest.service:type_name -> delino.accounts.v1.ServiceId
-	4,  // 21: delino.accounts.v1.ListBillingStatusChangesResponse.statuses:type_name -> delino.accounts.v1.OrganizationBillingStatus
-	2,  // 22: delino.accounts.v1.LinkOrganizationRequest.service:type_name -> delino.accounts.v1.ServiceId
-	4,  // 23: delino.accounts.v1.LinkOrganizationResponse.status:type_name -> delino.accounts.v1.OrganizationBillingStatus
-	2,  // 24: delino.accounts.v1.UnlinkOrganizationRequest.service:type_name -> delino.accounts.v1.ServiceId
-	27, // 25: delino.accounts.v1.ListManageableBillingAccountsResponse.billing_accounts:type_name -> delino.accounts.v1.BillingAccount
-	2,  // 26: delino.accounts.v1.GetOrganizationBillingRequest.service:type_name -> delino.accounts.v1.ServiceId
-	4,  // 27: delino.accounts.v1.GetOrganizationBillingResponse.status:type_name -> delino.accounts.v1.OrganizationBillingStatus
-	26, // 28: delino.accounts.v1.GetOrganizationBillingResponse.month_start:type_name -> google.protobuf.Timestamp
-	7,  // 29: delino.accounts.v1.GetOrganizationBillingResponse.meter_usages:type_name -> delino.accounts.v1.MeterUsage
-	8,  // 30: delino.accounts.v1.ListLinkedOrganizationsResponse.linked_organizations:type_name -> delino.accounts.v1.LinkedOrganization
-	9,  // 31: delino.accounts.v1.ListUsageSummaryResponse.rows:type_name -> delino.accounts.v1.UsageSummaryRow
-	10, // 32: delino.accounts.v1.UsageService.ReportUsage:input_type -> delino.accounts.v1.ReportUsageRequest
-	12, // 33: delino.accounts.v1.UsageService.ListBillingStatusChanges:input_type -> delino.accounts.v1.ListBillingStatusChangesRequest
-	14, // 34: delino.accounts.v1.UsageService.LinkOrganization:input_type -> delino.accounts.v1.LinkOrganizationRequest
-	16, // 35: delino.accounts.v1.UsageService.UnlinkOrganization:input_type -> delino.accounts.v1.UnlinkOrganizationRequest
-	18, // 36: delino.accounts.v1.UsageService.ListManageableBillingAccounts:input_type -> delino.accounts.v1.ListManageableBillingAccountsRequest
-	20, // 37: delino.accounts.v1.UsageService.GetOrganizationBilling:input_type -> delino.accounts.v1.GetOrganizationBillingRequest
-	22, // 38: delino.accounts.v1.BillingUsageService.ListLinkedOrganizations:input_type -> delino.accounts.v1.ListLinkedOrganizationsRequest
-	24, // 39: delino.accounts.v1.BillingUsageService.ListUsageSummary:input_type -> delino.accounts.v1.ListUsageSummaryRequest
-	11, // 40: delino.accounts.v1.UsageService.ReportUsage:output_type -> delino.accounts.v1.ReportUsageResponse
-	13, // 41: delino.accounts.v1.UsageService.ListBillingStatusChanges:output_type -> delino.accounts.v1.ListBillingStatusChangesResponse
-	15, // 42: delino.accounts.v1.UsageService.LinkOrganization:output_type -> delino.accounts.v1.LinkOrganizationResponse
-	17, // 43: delino.accounts.v1.UsageService.UnlinkOrganization:output_type -> delino.accounts.v1.UnlinkOrganizationResponse
-	19, // 44: delino.accounts.v1.UsageService.ListManageableBillingAccounts:output_type -> delino.accounts.v1.ListManageableBillingAccountsResponse
-	21, // 45: delino.accounts.v1.UsageService.GetOrganizationBilling:output_type -> delino.accounts.v1.GetOrganizationBillingResponse
-	23, // 46: delino.accounts.v1.BillingUsageService.ListLinkedOrganizations:output_type -> delino.accounts.v1.ListLinkedOrganizationsResponse
-	25, // 47: delino.accounts.v1.BillingUsageService.ListUsageSummary:output_type -> delino.accounts.v1.ListUsageSummaryResponse
-	40, // [40:48] is the sub-list for method output_type
-	32, // [32:40] is the sub-list for method input_type
-	32, // [32:32] is the sub-list for extension type_name
-	32, // [32:32] is the sub-list for extension extendee
-	0,  // [0:32] is the sub-list for field type_name
+	4,  // 17: delino.accounts.v1.UsageReportRejection.reason:type_name -> delino.accounts.v1.UsageReportRejectionReason
+	6,  // 18: delino.accounts.v1.ReportUsageRequest.reports:type_name -> delino.accounts.v1.UsageReport
+	7,  // 19: delino.accounts.v1.ReportUsageResponse.results:type_name -> delino.accounts.v1.UsageReportResult
+	5,  // 20: delino.accounts.v1.ReportUsageResponse.statuses:type_name -> delino.accounts.v1.OrganizationBillingStatus
+	2,  // 21: delino.accounts.v1.ListBillingStatusChangesRequest.service:type_name -> delino.accounts.v1.ServiceId
+	5,  // 22: delino.accounts.v1.ListBillingStatusChangesResponse.statuses:type_name -> delino.accounts.v1.OrganizationBillingStatus
+	2,  // 23: delino.accounts.v1.LinkOrganizationRequest.service:type_name -> delino.accounts.v1.ServiceId
+	5,  // 24: delino.accounts.v1.LinkOrganizationResponse.status:type_name -> delino.accounts.v1.OrganizationBillingStatus
+	2,  // 25: delino.accounts.v1.UnlinkOrganizationRequest.service:type_name -> delino.accounts.v1.ServiceId
+	29, // 26: delino.accounts.v1.ListManageableBillingAccountsResponse.billing_accounts:type_name -> delino.accounts.v1.BillingAccount
+	2,  // 27: delino.accounts.v1.GetOrganizationBillingRequest.service:type_name -> delino.accounts.v1.ServiceId
+	5,  // 28: delino.accounts.v1.GetOrganizationBillingResponse.status:type_name -> delino.accounts.v1.OrganizationBillingStatus
+	28, // 29: delino.accounts.v1.GetOrganizationBillingResponse.month_start:type_name -> google.protobuf.Timestamp
+	8,  // 30: delino.accounts.v1.GetOrganizationBillingResponse.meter_usages:type_name -> delino.accounts.v1.MeterUsage
+	9,  // 31: delino.accounts.v1.ListLinkedOrganizationsResponse.linked_organizations:type_name -> delino.accounts.v1.LinkedOrganization
+	10, // 32: delino.accounts.v1.ListUsageSummaryResponse.rows:type_name -> delino.accounts.v1.UsageSummaryRow
+	12, // 33: delino.accounts.v1.UsageService.ReportUsage:input_type -> delino.accounts.v1.ReportUsageRequest
+	14, // 34: delino.accounts.v1.UsageService.ListBillingStatusChanges:input_type -> delino.accounts.v1.ListBillingStatusChangesRequest
+	16, // 35: delino.accounts.v1.UsageService.LinkOrganization:input_type -> delino.accounts.v1.LinkOrganizationRequest
+	18, // 36: delino.accounts.v1.UsageService.UnlinkOrganization:input_type -> delino.accounts.v1.UnlinkOrganizationRequest
+	20, // 37: delino.accounts.v1.UsageService.ListManageableBillingAccounts:input_type -> delino.accounts.v1.ListManageableBillingAccountsRequest
+	22, // 38: delino.accounts.v1.UsageService.GetOrganizationBilling:input_type -> delino.accounts.v1.GetOrganizationBillingRequest
+	24, // 39: delino.accounts.v1.BillingUsageService.ListLinkedOrganizations:input_type -> delino.accounts.v1.ListLinkedOrganizationsRequest
+	26, // 40: delino.accounts.v1.BillingUsageService.ListUsageSummary:input_type -> delino.accounts.v1.ListUsageSummaryRequest
+	13, // 41: delino.accounts.v1.UsageService.ReportUsage:output_type -> delino.accounts.v1.ReportUsageResponse
+	15, // 42: delino.accounts.v1.UsageService.ListBillingStatusChanges:output_type -> delino.accounts.v1.ListBillingStatusChangesResponse
+	17, // 43: delino.accounts.v1.UsageService.LinkOrganization:output_type -> delino.accounts.v1.LinkOrganizationResponse
+	19, // 44: delino.accounts.v1.UsageService.UnlinkOrganization:output_type -> delino.accounts.v1.UnlinkOrganizationResponse
+	21, // 45: delino.accounts.v1.UsageService.ListManageableBillingAccounts:output_type -> delino.accounts.v1.ListManageableBillingAccountsResponse
+	23, // 46: delino.accounts.v1.UsageService.GetOrganizationBilling:output_type -> delino.accounts.v1.GetOrganizationBillingResponse
+	25, // 47: delino.accounts.v1.BillingUsageService.ListLinkedOrganizations:output_type -> delino.accounts.v1.ListLinkedOrganizationsResponse
+	27, // 48: delino.accounts.v1.BillingUsageService.ListUsageSummary:output_type -> delino.accounts.v1.ListUsageSummaryResponse
+	41, // [41:49] is the sub-list for method output_type
+	33, // [33:41] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_delino_accounts_v1_usage_proto_init() }
@@ -2015,8 +2128,8 @@ func file_delino_accounts_v1_usage_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_delino_accounts_v1_usage_proto_rawDesc), len(file_delino_accounts_v1_usage_proto_rawDesc)),
-			NumEnums:      4,
-			NumMessages:   22,
+			NumEnums:      5,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

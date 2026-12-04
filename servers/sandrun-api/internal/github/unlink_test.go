@@ -466,6 +466,13 @@ func TestUnlinkRetirementSurvivesFinalCommitFailure(t *testing.T) {
 	if got := len(w.runners(t)); got != 3 || w.os.Active(w.osOrg) != 3 {
 		t.Fatalf("dispatch pass left %d stored runners and %d active sandboxes, want 3 and 3 (one replacement)", got, w.os.Active(w.osOrg))
 	}
+	// The replacement starts asynchronously. Unlink retires only idle runners
+	// with a registration in committed steps, so wait until the replacement is
+	// registered and idle. Otherwise the final rollback also rolls back the
+	// deletion of a still-starting replacement and keeps its sandbox active.
+	eventually(t, "the replacement runner registered and idle", func() bool {
+		return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == 3 && len(w.gh.Runners()) == 2
+	})
 	t.Log("The dispatch pass excluded the runner without a registration and started a replacement.")
 
 	if _, err := w.env.DB.Pool.Exec(ctx, "DROP TRIGGER fail_runner_retirement ON runners"); err != nil {
@@ -622,4 +629,59 @@ func installationPresent(t *testing.T, w *ghWorld, installationID string) bool {
 		t.Fatal(err)
 	}
 	return present
+}
+
+// TestUnlinkSettlesPendingDeletingRegistration checks that unlink does not
+// drop the registration retry of an unbound DELETING runner. While GitHub
+// cannot remove the registration, unlink fails and keeps the link and the
+// sandbox. After recovery, unlink removes the registration and records it.
+func TestUnlinkSettlesPendingDeletingRegistration(t *testing.T) {
+	t.Parallel()
+	w, installationID, _, second := unlinkWorld(t, false)
+	ctx := t.Context()
+	registered, ok := w.gh.RunnerByName("sandrun-" + second.GetRunnerId())
+	if !ok {
+		t.Fatal("second runner has no registration")
+	}
+	// A GitHub 503 left the registration of the deleting runner pending.
+	w.gh.Update(func() {
+		w.gh.DeleteGate = func(id int64) {
+			if id == registered.ID {
+				w.gh.Update(func() { w.gh.FailDelete = http.StatusServiceUnavailable })
+			}
+		}
+	})
+	if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE runners SET state = $1, end_reason = $2 WHERE runner_id = $3",
+		int16(sandrunv1.RunnerState_RUNNER_STATE_DELETING), int16(sandrunv1.RunnerEndReason_RUNNER_END_REASON_DELETED_BY_USER), second.GetRunnerId()); err != nil {
+		t.Fatal(err)
+	}
+
+	wantCode(t, "unlink with a pending registration", w.unlink(t, installationID), connect.CodeUnavailable)
+	if !installationPresent(t, w, installationID) {
+		t.Fatal("unlink removed the installation while a DELETING registration was pending")
+	}
+	if _, ok := w.gh.RunnerByName(registered.Name); !ok {
+		t.Fatal("unlink lost the GitHub registration of the DELETING runner")
+	}
+	var removed bool
+	if err := w.env.DB.Pool.QueryRow(ctx, "SELECT registration_removed FROM github_runners WHERE runner_id = $1", second.GetRunnerId()).Scan(&removed); err != nil || removed {
+		t.Fatalf("pending registration removed = %v, error = %v, want false", removed, err)
+	}
+
+	w.gh.Update(func() { w.gh.FailDelete, w.gh.DeleteGate = 0, nil })
+	if err := w.unlink(t, installationID); err != nil {
+		t.Fatal(err)
+	}
+	if installationPresent(t, w, installationID) {
+		t.Fatal("retry left the installation")
+	}
+	if _, ok := w.gh.RunnerByName(registered.Name); ok {
+		t.Fatal("retry left the GitHub registration of the DELETING runner")
+	}
+	if err := w.env.DB.Pool.QueryRow(ctx, "SELECT registration_removed FROM github_runners WHERE runner_id = $1", second.GetRunnerId()).Scan(&removed); err != nil || !removed {
+		t.Fatalf("settled registration removed = %v, error = %v, want true", removed, err)
+	}
+	if r := w.runner(t, second.GetRunnerId()); r.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_DELETED_BY_USER {
+		t.Fatalf("DELETING runner end reason = %v, want DELETED_BY_USER", r.GetEndReason())
+	}
 }

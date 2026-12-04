@@ -1807,6 +1807,30 @@ test("setVendorCredential rejects invalid input and keeps the saved row", async 
       }),
     ).rejects.toMatchObject({ code: Code.InvalidArgument });
   }
+  // Unspecified (zero) and unknown enum numbers for scope and vendor.
+  const validValue = encode('{"tokens":{}}');
+  for (const scope of [CredentialScope.UNSPECIFIED, 99]) {
+    await expect(
+      client.setVendorCredential({
+        organizationId,
+        scope,
+        vendor: AgentVendor.OPENAI_CODEX,
+        kind: VendorCredentialKind.CODEX_AUTH_JSON,
+        value: validValue,
+      }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  }
+  for (const vendor of [AgentVendor.UNSPECIFIED, 99]) {
+    await expect(
+      client.setVendorCredential({
+        organizationId,
+        scope: CredentialScope.USER,
+        vendor,
+        kind: VendorCredentialKind.CODEX_AUTH_JSON,
+        value: validValue,
+      }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  }
   expect(await savedRows()).toEqual(before);
   expect((await codexRow())?.vendorCredentialId).toBe(
     original.credential?.vendorCredentialId,
@@ -2135,6 +2159,196 @@ test("keeps a queued prompt pending while a turn waits for a permission answer",
     expect(
       log.slice(log.indexOf("ended:END_TURN"), log.indexOf("user:B")),
     ).toEqual(["ended:END_TURN"]);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("accepts catalog modes and config options before the agent starts", async () => {
+  rs.useFakeTimers();
+  try {
+    const transport = createMockTransport({ agentStepMs: 20 });
+    const client = createClient(SessionService, transport);
+    const create = async (vendor: AgentVendor) => {
+      const { session } = await client.createSession({
+        organizationId: MOCK_IDS.acme,
+        vendor,
+        runnerProfileId: MOCK_IDS.linuxProfile,
+        firstMessage: "First",
+      });
+      if (!session) throw new Error("Expected a created session");
+      return {
+        organizationId: MOCK_IDS.acme,
+        sessionId: session.sessionId,
+      };
+    };
+    const kinds = async (target: {
+      organizationId: string;
+      sessionId: string;
+    }) =>
+      (await client.listSessionEvents(target)).events.map(({ event }) =>
+        event.case === "userMessageChunk" &&
+        event.value.content?.block.case === "text"
+          ? `user:${event.value.content.block.value}`
+          : event.case === "modeChanged"
+            ? `mode:${event.value.currentModeId}`
+            : event.case === "configOptions"
+              ? `model:${event.value.options.find((o) => o.configOptionId === "model")?.currentValueId}`
+              : (event.case ?? ""),
+      );
+    const rejects = async (promise: Promise<unknown>) => {
+      const error = await promise.then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+      expect(ConnectError.from(error).code).toBe(Code.InvalidArgument);
+    };
+
+    // QUEUED: no agent information exists yet.
+    const queued = await create(AgentVendor.CLAUDE_CODE);
+    expect((await client.getSession(queued)).session?.state).toBe(
+      SessionState.QUEUED,
+    );
+    const mode = {
+      ...queued,
+      clientMessageId: "plan",
+      mode: { case: "modeId" as const, value: "plan" },
+    };
+    const first = await client.setSessionMode(mode);
+    expect(first.session?.state).toBe(SessionState.QUEUED);
+    await client.setSessionConfigOption({
+      ...queued,
+      clientMessageId: "opus",
+      configOptionId: "model",
+      valueId: "opus",
+    });
+    await client.setSessionConfigOption({
+      ...queued,
+      clientMessageId: "sonnet",
+      configOptionId: "model",
+      valueId: "sonnet",
+    });
+    await client.setSessionConfigOption({
+      ...queued,
+      clientMessageId: "opus-again",
+      configOptionId: "model",
+      valueId: "opus",
+    });
+    // A replay returns the first result and queues nothing more.
+    expect(await client.setSessionMode(mode)).toEqual(first);
+    // Invalid controls are still rejected.
+    await rejects(
+      client.setSessionMode({
+        ...queued,
+        clientMessageId: "bad-mode",
+        mode: { case: "modeId", value: "no-such-mode" },
+      }),
+    );
+    await rejects(
+      client.setSessionConfigOption({
+        ...queued,
+        clientMessageId: "bad-value",
+        configOptionId: "model",
+        valueId: "no-such-model",
+      }),
+    );
+    await rejects(
+      client.setSessionConfigOption({
+        ...queued,
+        clientMessageId: "bad-option",
+        configOptionId: "no-such-option",
+        valueId: "opus",
+      }),
+    );
+
+    // STARTING: the state changed, the agent is still not attached.
+    const starting = await create(AgentVendor.CLAUDE_CODE);
+    await rs.advanceTimersByTimeAsync(30);
+    expect((await client.getSession(starting)).session?.state).toBe(
+      SessionState.STARTING,
+    );
+    await client.setSessionMode({
+      ...starting,
+      clientMessageId: "plan",
+      mode: { case: "modeId", value: "plan" },
+    });
+    await client.setSessionConfigOption({
+      ...starting,
+      clientMessageId: "opus",
+      configOptionId: "model",
+      valueId: "opus",
+    });
+    await rejects(
+      client.setSessionMode({
+        ...starting,
+        clientMessageId: "bad-mode",
+        mode: { case: "modeId", value: "no-such-mode" },
+      }),
+    );
+
+    // Codex publishes no modes or options, so they stay invalid.
+    await createClient(CredentialService, transport).setVendorCredential({
+      organizationId: MOCK_IDS.acme,
+      scope: CredentialScope.USER,
+      vendor: AgentVendor.OPENAI_CODEX,
+      kind: VendorCredentialKind.CODEX_AUTH_JSON,
+      value: new TextEncoder().encode("{}"),
+    });
+    const codex = await create(AgentVendor.OPENAI_CODEX);
+    await rejects(
+      client.setSessionMode({
+        ...codex,
+        clientMessageId: "plan",
+        mode: { case: "modeId", value: "plan" },
+      }),
+    );
+    await rejects(
+      client.setSessionConfigOption({
+        ...codex,
+        clientMessageId: "opus",
+        configOptionId: "model",
+        valueId: "opus",
+      }),
+    );
+
+    await rs.advanceTimersByTimeAsync(400);
+    for (const target of [queued, starting]) {
+      const log = await kinds(target);
+      expect(log[0]).toBe("hello");
+      // The startup event shows the defaults, then the changes follow the
+      // first turn in acceptance order.
+      const turnEnd = log.indexOf("user:First");
+      expect(turnEnd).toBeGreaterThan(-1);
+      const afterFirst = log
+        .slice(turnEnd)
+        .filter(
+          (kind) => kind.startsWith("mode:") || kind.startsWith("model:"),
+        );
+      expect(afterFirst[0]).toBe("mode:plan");
+      expect(afterFirst.at(-1)).toBe("model:opus");
+      expect(log.indexOf("mode:plan", turnEnd)).toBeGreaterThan(turnEnd);
+    }
+    expect(
+      (await kinds(queued)).filter((kind) => kind.startsWith("model:")),
+    ).toEqual(["model:sonnet", "model:opus", "model:sonnet", "model:opus"]);
+    const queuedSession = (await client.getSession(queued)).session;
+    expect(queuedSession?.agent?.currentModeId).toBe("plan");
+    expect(
+      queuedSession?.agent?.configOptions.find(
+        (o) => o.configOptionId === "model",
+      )?.currentValueId,
+    ).toBe("opus");
+    const startingSession = (await client.getSession(starting)).session;
+    expect(startingSession?.agent?.currentModeId).toBe("plan");
+
+    // After startup, validation is unchanged.
+    await rejects(
+      client.setSessionMode({
+        ...queued,
+        clientMessageId: "late-bad-mode",
+        mode: { case: "modeId", value: "no-such-mode" },
+      }),
+    );
   } finally {
     rs.useRealTimers();
   }

@@ -37,6 +37,12 @@ const (
 	readyTimeout = 60 * time.Second
 	// exitTimeout bounds the wait for a killed firecracker process to end.
 	exitTimeout = 10 * time.Second
+	// versionProbeTimeout bounds the "firecracker --version" capability probe.
+	versionProbeTimeout = 5 * time.Second
+	// versionProbeWaitDelay bounds how long the probe waits for the output
+	// pipe to close after the process exits or the probe context ends. Without
+	// it a helper that keeps stdout open would stall Capabilities.
+	versionProbeWaitDelay = time.Second
 )
 
 const (
@@ -73,6 +79,9 @@ type Runtime struct {
 	// capability and the executable lookup; New sets the real ones.
 	hasNetAdmin func() bool
 	lookPath    func(string) (string, error)
+	// statArtifact reads the size of a snapshot artifact after the capture;
+	// tests replace it to inject a read failure. Nil means os.Stat.
+	statArtifact func(string) (os.FileInfo, error)
 	// setClock sends the post-restore clock RPC to v; tests replace it to
 	// end the firecracker process while the RPC runs.
 	setClock func(ctx context.Context, v *vm, now time.Time) error
@@ -225,8 +234,10 @@ func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 		check("kvm-access", false, "/dev/kvm is not accessible")
 	}
 	fc := false
-	vctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	out, err := exec.CommandContext(vctx, r.opts.Binary, "--version").Output()
+	vctx, cancel := context.WithTimeout(ctx, versionProbeTimeout)
+	versionCmd := exec.CommandContext(vctx, r.opts.Binary, "--version")
+	versionCmd.WaitDelay = versionProbeWaitDelay
+	out, err := versionCmd.Output()
 	cancel()
 	if err == nil {
 		v := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
@@ -890,12 +901,41 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (inf
 	if err := copyDisk(ctx, filepath.Join(v.dir, diskFile), filepath.Join(dir, snapDisk)); err != nil {
 		return vmruntime.SnapshotInfo{}, err
 	}
-	for _, name := range []string{snapState, snapMemory, snapDisk} {
-		if st, err := os.Stat(filepath.Join(dir, name)); err == nil {
-			info.SizeBytes += st.Size()
-		}
+	size, err := r.snapshotArtifactSize(dir, info.HasMemoryState)
+	if err != nil {
+		// No READY record may describe an incomplete artifact set.
+		return vmruntime.SnapshotInfo{}, err
 	}
+	info.SizeBytes = size
 	return info, nil
+}
+
+// snapshotArtifactSize verifies the artifact set that the capture mode
+// requires (the disk image, plus the VM state and the memory file for a memory
+// capture) and returns the sum of their sizes. A missing file, a file that is
+// not a regular file or a size read failure is an error, so that a snapshot
+// is never recorded with a missing artifact or an understated size.
+func (r *Runtime) snapshotArtifactSize(dir string, memory bool) (int64, error) {
+	names := []string{snapDisk}
+	if memory {
+		names = []string{snapState, snapMemory, snapDisk}
+	}
+	stat := r.statArtifact
+	if stat == nil {
+		stat = os.Stat
+	}
+	var total int64
+	for _, name := range names {
+		st, err := stat(filepath.Join(dir, name))
+		if err != nil {
+			return 0, fmt.Errorf("fcrt: verify snapshot artifact %s: %w", name, err)
+		}
+		if !st.Mode().IsRegular() {
+			return 0, fmt.Errorf("fcrt: snapshot artifact %s is not a regular file", name)
+		}
+		total += st.Size()
+	}
+	return total, nil
 }
 
 // stop kills the firecracker process of v and releases its network. It

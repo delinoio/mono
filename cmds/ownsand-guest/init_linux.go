@@ -35,7 +35,7 @@ func isInitChild() bool {
 // kernel file systems, grows the root file system to its disk, brings up
 // the loopback interface, writes /etc/resolv.conf from the kernel's IP
 // autoconfiguration, starts the guest helper as its child (restarting it
-// when it exits) and reaps orphaned processes. The helper runs as a child
+// when it exits) and reaps orphaned processes, also while the helper cannot start. The helper runs as a child
 // so that the reaper never takes the exit status of an exec.
 func runInit(args []string) int {
 	for _, m := range []struct {
@@ -72,16 +72,64 @@ func runInit(args []string) int {
 	if os.Getenv("HOME") == "" {
 		os.Setenv("HOME", "/root")
 	}
-	for {
+	superviseHelper(func() (*os.Process, error) {
 		cmd := initChildCommand(args)
 		if err := cmd.Start(); err != nil {
+			return nil, err
+		}
+		return cmd.Process, nil
+	}, initRestartDelay, func() bool { return true })
+	return 0
+}
+
+// initRestartDelay is the pause before the init process starts the helper
+// again, after the helper exited or failed to start.
+const initRestartDelay = time.Second
+
+// initReapTick is the polling interval of reapOrphansFor.
+const initReapTick = 25 * time.Millisecond
+
+// superviseHelper starts the helper with start and restarts it when it
+// exits, while again(), checked before each start, returns true. The init
+// process passes an again that is always true; tests stop the loop with it.
+// A failed start is reported and retried after delay. The init process keeps
+// reaping orphaned processes during every delay, so an orphan that exits while
+// the helper cannot start does not stay a zombie.
+func superviseHelper(start func() (*os.Process, error), delay time.Duration, again func() bool) {
+	for again() {
+		helper, err := start()
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "ownsand-guest init: start helper: %v\n", err)
-			time.Sleep(time.Second)
+			reapOrphansFor(delay)
 			continue
 		}
-		waitInitHelper(cmd.Process)
+		waitInitHelper(helper)
 		fmt.Fprintln(os.Stderr, "ownsand-guest init: helper exited; restarting")
-		time.Sleep(time.Second)
+		reapOrphansFor(delay)
+	}
+}
+
+// reapOrphansFor reaps every child that has exited, including the orphans
+// that the kernel reparented to the init process, until d has elapsed. It
+// never blocks past the deadline, and it ends the wait early only by timing out.
+func reapOrphansFor(d time.Duration) {
+	deadline := time.Now().Add(d)
+	for {
+		var ws syscall.WaitStatus
+		pid, err := syscall.Wait4(-1, &ws, syscall.WNOHANG, nil)
+		if errors.Is(err, syscall.EINTR) {
+			continue
+		}
+		if err == nil && pid > 0 {
+			// Look for further exited children before sleeping.
+			continue
+		}
+		// No exited child (pid 0) or no child at all (ECHILD): wait a tick.
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return
+		}
+		time.Sleep(min(remaining, initReapTick))
 	}
 }
 

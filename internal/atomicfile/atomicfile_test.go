@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -191,6 +192,172 @@ func TestWriteFileReplaceHook(t *testing.T) {
 	}
 }
 
+type replaceObservation struct {
+	attempt int
+	err     error
+}
+
+// ReplaceObserved reports every real rename attempt in order. On a platform
+// where no error is transient, the first successful rename is the only one.
+func TestReplaceObservedReportsTheRenameAttempt(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	if err := os.WriteFile(src, []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var seen []replaceObservation
+	err := ReplaceObserved(t.Context(), src, dst, time.Second, func(attempt int, err error) {
+		seen = append(seen, replaceObservation{attempt, err})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 1 || seen[0].attempt != 1 || seen[0].err != nil {
+		t.Fatalf("observations = %v, want one successful attempt 1", seen)
+	}
+	if got := readString(t, dst); got != "new" {
+		t.Fatalf("content = %q, want new", got)
+	}
+}
+
+// A rename that fails with a non-transient error is observed once with that
+// error and returned at once.
+func TestReplaceObservedReportsNonTransientFailure(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	var seen []replaceObservation
+	err := ReplaceObserved(t.Context(), filepath.Join(dir, "missing"), filepath.Join(dir, "dst"), time.Minute, func(attempt int, err error) {
+		seen = append(seen, replaceObservation{attempt, err})
+	})
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("error = %v, want a missing-file error", err)
+	}
+	if len(seen) != 1 || seen[0].attempt != 1 || !errors.Is(seen[0].err, fs.ErrNotExist) {
+		t.Fatalf("observations = %v, want one failed attempt 1", seen)
+	}
+}
+
+// WriteFile passes ObserveReplace to the replacement, and Replace takes
+// precedence over it.
+func TestWriteFileObserveReplace(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "p")
+	var seen []replaceObservation
+	if err := WriteFile(path, []byte("observed"), Options{Perm: 0o600, ObserveReplace: func(attempt int, err error) {
+		seen = append(seen, replaceObservation{attempt, err})
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 1 || seen[0].attempt != 1 || seen[0].err != nil {
+		t.Fatalf("observations = %v, want one successful attempt 1", seen)
+	}
+	if got := readString(t, path); got != "observed" {
+		t.Fatalf("content = %q, want observed", got)
+	}
+
+	seen = nil
+	if err := WriteFile(path, []byte("hooked"), Options{Perm: 0o600,
+		ObserveReplace: func(attempt int, err error) { seen = append(seen, replaceObservation{attempt, err}) },
+		Replace:        func(src, dst string) error { return os.Rename(src, dst) },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 0 {
+		t.Fatalf("ObserveReplace ran although Replace is set: %v", seen)
+	}
+}
+
+// swapSourceForDirectory replaces the temporary file src with a non-empty
+// directory, so that the removal of src after a failure fails on every
+// platform (the directory is not empty).
+func swapSourceForDirectory(t *testing.T, src string) {
+	t.Helper()
+	if err := os.Remove(src); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(src, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "keep"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A failed removal of the temporary file is reported together with the first
+// error, without the local path, and the destination keeps its old content.
+func TestWriteFileReportsFailedTemporaryFileRemoval(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var src string
+	err := WriteFile(path, []byte("new"), Options{Perm: 0o600, Replace: func(s, _ string) error {
+		src = s
+		swapSourceForDirectory(t, s)
+		return errFake
+	}})
+	if err == nil {
+		t.Fatal("WriteFile succeeded")
+	}
+	if !errors.Is(err, errFake) {
+		t.Fatalf("error = %v, want it to wrap errFake", err)
+	}
+	if err == errFake {
+		t.Fatal("the failed removal was not reported")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, errFake.Error()) || !strings.Contains(msg, "temporary file was not removed") {
+		t.Fatalf("message = %q, want the first error and the failed removal", msg)
+	}
+	if strings.Contains(msg, dir) || strings.Contains(msg, filepath.Base(src)) {
+		t.Fatalf("message = %q exposes the temporary path", msg)
+	}
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		t.Fatalf("error wraps *fs.PathError %v, which carries the local path", pathErr)
+	}
+	if got := readString(t, path); got != "old" {
+		t.Fatalf("destination = %q, want old", got)
+	}
+	if _, statErr := os.Stat(filepath.Join(src, "keep")); statErr != nil {
+		t.Fatalf("the fixture directory was removed: %v", statErr)
+	}
+}
+
+// Controls: an absent or removable temporary file returns the first error
+// itself.
+func TestWriteFileReturnsFirstErrorWhenCleanupSucceedsOrFileIsAbsent(t *testing.T) {
+	t.Parallel()
+	for name, replace := range map[string]func(src, dst string) error{
+		"removable": func(string, string) error { return errFake },
+		"absent": func(src, _ string) error {
+			if err := os.Remove(src); err != nil {
+				return err
+			}
+			return errFake
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "p")
+			err := WriteFile(path, []byte("new"), Options{Perm: 0o600, Replace: replace})
+			if err != errFake {
+				t.Fatalf("error = %#v, want errFake itself", err)
+			}
+			if names := dirNames(t, dir); len(names) != 0 {
+				t.Fatalf("directory entries = %v, want none", names)
+			}
+		})
+	}
+}
+
 func TestReplaceMovesFile(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -283,11 +450,34 @@ func TestReplaceWithRetryReturnsNonTransientAtOnceAndExhaustion(t *testing.T) {
 	attempts = 0
 	start := time.Now()
 	err = replaceWithRetry(t.Context(), "a", "b", 50*time.Millisecond, func(string, string) error { attempts++; return errTestSharing }, isTestSharing, 5*time.Millisecond)
-	if !errors.Is(err, errTestSharing) || attempts < 2 {
+	// A scheduler stall can use up the whole budget during the first pause, so
+	// the number of attempts is not deterministic; only one is guaranteed.
+	// TestReplaceWithRetryRecoversWithLiveContext covers repeated attempts.
+	if !errors.Is(err, errTestSharing) || attempts < 1 {
 		t.Fatalf("exhausted: err=%v attempts=%d", err, attempts)
 	}
 	if time.Since(start) < 50*time.Millisecond {
 		t.Fatalf("gave up after %v, before the 50ms budget", time.Since(start))
+	}
+}
+
+func TestReplaceWithRetryReturnsLastTransientWhenFirstAttemptUsesBudget(t *testing.T) {
+	t.Parallel()
+	const budget = 20 * time.Millisecond
+	attempts := 0
+	start := time.Now()
+	// The first rename outlasts the budget, so exactly one attempt is
+	// deterministic and the last transient error must be returned.
+	err := replaceWithRetry(t.Context(), "a", "b", budget, func(string, string) error {
+		attempts++
+		time.Sleep(2 * budget)
+		return errTestSharing
+	}, isTestSharing, time.Millisecond)
+	if !errors.Is(err, errTestSharing) || attempts != 1 {
+		t.Fatalf("exhausted by first attempt: err=%v attempts=%d, want the transient error after 1 attempt", err, attempts)
+	}
+	if time.Since(start) < budget {
+		t.Fatalf("gave up after %v, before the %v budget", time.Since(start), budget)
 	}
 }
 
@@ -297,5 +487,165 @@ func TestReplaceWithRetryZeroBudgetIsOneAttempt(t *testing.T) {
 	err := replaceWithRetry(t.Context(), "a", "b", 0, func(string, string) error { attempts++; return errTestSharing }, isTestSharing, time.Millisecond)
 	if !errors.Is(err, errTestSharing) || attempts != 1 {
 		t.Fatalf("zero budget: err=%v attempts=%d", err, attempts)
+	}
+}
+
+func TestWriteFileTempPathContenderLeavesOwnerFilesUntouched(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p")
+	tmp := path + ".tmp"
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	staged := make(chan struct{})
+	release := make(chan struct{})
+	ownerDone := make(chan error, 1)
+	go func() {
+		ownerDone <- WriteFile(path, []byte("AAAA"), Options{Perm: 0o600, TempPath: tmp, BeforeWrite: func(*os.File) error {
+			close(staged)
+			<-release
+			return nil
+		}})
+	}()
+	<-staged
+
+	// The owner holds the empty staging file open. The contender must fail
+	// without truncating, writing or removing it and without touching path.
+	err := WriteFile(path, []byte("BB"), Options{Perm: 0o600, TempPath: tmp})
+	if !errors.Is(err, ErrTempPathBusy) {
+		close(release)
+		<-ownerDone
+		t.Fatalf("contender error = %v, want ErrTempPathBusy", err)
+	}
+	if _, statErr := os.Stat(tmp); statErr != nil {
+		close(release)
+		<-ownerDone
+		t.Fatalf("contender removed the active staging file: %v", statErr)
+	}
+	if got := readString(t, path); got != "old" {
+		close(release)
+		<-ownerDone
+		t.Fatalf("destination changed by contender: %q", got)
+	}
+
+	close(release)
+	if err := <-ownerDone; err != nil {
+		t.Fatal(err)
+	}
+	if got := readString(t, path); got != "AAAA" {
+		t.Fatalf("published content = %q, want AAAA", got)
+	}
+	if names := dirNames(t, dir); len(names) != 1 {
+		t.Fatalf("directory entries = %v, want only the destination", names)
+	}
+}
+
+func TestWriteFileTempPathOwnershipReleasedAfterSuccessAndFailures(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p")
+	tmp := path + ".tmp"
+
+	failures := map[string]Options{
+		"before write": {BeforeWrite: func(*os.File) error { return errFake }},
+		"replace":      {Replace: func(string, string) error { return errFake }},
+	}
+	for name, opts := range failures {
+		opts.Perm, opts.TempPath = 0o600, tmp
+		if err := WriteFile(path, []byte("x"), opts); !errors.Is(err, errFake) {
+			t.Fatalf("%s: error = %v, want errFake", name, err)
+		}
+		if err := WriteFile(path, []byte("ok-"+name), Options{Perm: 0o600, TempPath: tmp}); err != nil {
+			t.Fatalf("%s: write after failure: %v", name, err)
+		}
+		if got := readString(t, path); got != "ok-"+name {
+			t.Fatalf("%s: content = %q", name, got)
+		}
+	}
+	// A rejected path never claims ownership either.
+	if err := WriteFile(path, []byte("x"), Options{Perm: 0o600, TempPath: path}); err == nil {
+		t.Fatal("TempPath equal to the destination was accepted")
+	}
+	if err := WriteFile(path, []byte("z"), Options{Perm: 0o600, TempPath: tmp}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWriteFileTempPathReusesStagedFileOfInterruptedProcess(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p")
+	tmp := path + ".tmp"
+	// A crashed process left a longer staged file; no WriteFile owns it.
+	if err := os.WriteFile(tmp, []byte("stale-leftover-content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFile(path, []byte("new"), Options{Perm: 0o600, TempPath: tmp}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readString(t, path); got != "new" {
+		t.Fatalf("content = %q, want new", got)
+	}
+	if _, err := os.Stat(tmp); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("staging file left behind: %v", err)
+	}
+}
+
+func TestReplaceWithRetryReturnsContextErrorWhenBudgetEndsWithContext(t *testing.T) {
+	t.Parallel()
+	const budget = 20 * time.Millisecond
+	cases := []struct {
+		name string
+		// ctxFor returns a context that has ended by the time the first
+		// rename returns, and the cancel function to release it.
+		ctxFor func() (context.Context, context.CancelFunc)
+		want   error
+	}{
+		{"canceled", func() (context.Context, context.CancelFunc) {
+			return context.WithCancel(context.Background())
+		}, context.Canceled},
+		{"deadline", func() (context.Context, context.CancelFunc) {
+			return context.WithTimeout(context.Background(), budget/2)
+		}, context.DeadlineExceeded},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			// Repeat so both select orders (timer first, ctx first) occur.
+			for i := range 20 {
+				ctx, cancel := tc.ctxFor()
+				attempts := 0
+				err := replaceWithRetry(ctx, "a", "b", budget, func(string, string) error {
+					attempts++
+					// The rename outlasts the budget and the context ends.
+					if tc.want == context.Canceled {
+						cancel()
+					}
+					time.Sleep(2 * budget)
+					return errTestSharing
+				}, isTestSharing, time.Millisecond)
+				cancel()
+				if !errors.Is(err, tc.want) || errors.Is(err, errTestSharing) {
+					t.Fatalf("run %d: err = %v, want %v", i, err, tc.want)
+				}
+				if attempts != 1 {
+					t.Fatalf("run %d: attempts = %d, want 1", i, attempts)
+				}
+			}
+		})
+	}
+}
+
+func TestReplaceWithRetryKeepsTransientErrorWhenContextIsLiveAtExhaustion(t *testing.T) {
+	t.Parallel()
+	attempts := 0
+	err := replaceWithRetry(t.Context(), "a", "b", 5*time.Millisecond, func(string, string) error {
+		attempts++
+		return errTestSharing
+	}, isTestSharing, time.Millisecond)
+	if !errors.Is(err, errTestSharing) || attempts < 1 {
+		t.Fatalf("err = %v attempts = %d, want the transient error", err, attempts)
 	}
 }

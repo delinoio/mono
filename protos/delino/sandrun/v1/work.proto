@@ -121,6 +121,13 @@ message GetRequestResponse {
 message CancelRequestRequest {
   string organization_id = 1;
   string request_id = 2;
+  // Start-attempt count of the request that the caller confirmed (the
+  // Request.start_attempts it displayed). When set, the cancellation is
+  // rejected with FAILED_PRECONDITION unless the request still has exactly
+  // this count, so a stale confirmation cannot cancel a request that was
+  // requeued meanwhile. 0 is a value. When omitted, the request is canceled
+  // by ID alone.
+  optional int32 expected_start_attempts = 3;
 }
 
 message CancelRequestResponse {

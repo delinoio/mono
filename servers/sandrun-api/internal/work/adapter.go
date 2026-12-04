@@ -210,6 +210,15 @@ type Guest struct {
 // (errors.Is) and the engine retries without failing the runner.
 var ErrProgramStartNotReserved = errors.New("the program start reservation is not held")
 
+// ErrStartDeferred reports that Start cannot continue yet and that failing
+// the runner would be wrong: the runner may already hold a job (GITHUB_JOB:
+// GitHub refused to remove the stored registration of a retried start
+// because the runner took a job). Start returns it (errors.Is) before it
+// sends an exec. The engine keeps the sandbox and the runner state, waits for
+// the sandbox poll interval and calls Start again, unless a webhook settles
+// the runner first.
+var ErrStartDeferred = errors.New("the runner start is deferred")
+
 // Exec runs one command in the guest and waits for its result.
 func (g *Guest) Exec(ctx context.Context, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
 	return g.Client.Exec(ctx, g.Runner.SandboxID, p)

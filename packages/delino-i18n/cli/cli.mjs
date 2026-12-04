@@ -42,8 +42,9 @@ try {
         process.env.DELINO_TRANSLATION_CONCURRENCY,
       );
       project = await loadProject(process.cwd());
+      // An empty string is an explicit but unknown language, not an omitted target.
       if (
-        argument &&
+        argument !== undefined &&
         !project.locales.some(
           ({ lang }) => lang === argument && lang !== project.sourceLang,
         )
@@ -51,7 +52,11 @@ try {
         throw new Error("Unknown target language.");
       const { obsolete, pending } = await inspect(project);
       if (obsolete.length) throw new Error(obsolete.join("\n"));
-      if (!pending.some((item) => !argument || item.locale.lang === argument)) {
+      if (
+        !pending.some(
+          (item) => argument === undefined || item.locale.lang === argument,
+        )
+      ) {
         console.log(
           JSON.stringify({
             event: "translations_up_to_date",

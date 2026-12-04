@@ -38,8 +38,8 @@ func runCLI(ctx context.Context, env cli.Env) int {
 
 func duplicateCLIOutput(f *os.File) (*os.File, error) {
 	// Go returns EPIPE from writes to descriptors above 2. Writes using
-	// os.Stdout or os.Stderr can terminate the process with SIGPIPE. Keep the
-	// inherited descriptors available for the MCP SDK's stdio transport.
+	// os.Stdout or os.Stderr can terminate the process with SIGPIPE. Every
+	// CLI output, including the MCP transport, writes through the duplicate.
 	fd, err := unix.FcntlInt(f.Fd(), unix.F_DUPFD_CLOEXEC, 3)
 	if err != nil {
 		return nil, fmt.Errorf("duplicate %s: %w", f.Name(), err)

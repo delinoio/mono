@@ -46,7 +46,13 @@ func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connec
 	orgID := NewID()
 	now := h.NowUTC()
 	SetRPCOrganization(ctx, orgID)
+	// settledCommitted is set when the database proves that the transaction
+	// committed even though COMMIT returned an error.
+	var settledCommitted bool
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
+		// The callback also makes InTx ask PostgreSQL for the final status of
+		// an uncertain COMMIT before it returns.
+		db.AfterCommit(tx, func() { settledCommitted = true })
 		if _, err := tx.Exec(ctx, "INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, $2, $3)", orgID, name, now); err != nil {
 			return err
 		}
@@ -61,11 +67,70 @@ func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connec
 		})
 	})
 	if err != nil {
-		return nil, h.Internal(ctx, "create organization", err)
+		// COMMIT can fail after PostgreSQL committed, for example when the
+		// connection drops before the reply. The generated organization ID
+		// identifies this request's rows, so a client retry would create a
+		// duplicate organization. Resolve the outcome by that ID.
+		if db.CommitRejected(err) {
+			return nil, h.Internal(ctx, "create organization", err)
+		}
+		created, status := h.resolveOrganizationCreate(ctx, orgID, p.UserID, settledCommitted, err)
+		switch status {
+		case organizationCreateCommitted:
+			now = created
+		case organizationCreateAbsent:
+			return nil, ErrUnavailable("organization was not created; retry the request")
+		default:
+			// PostgreSQL reported the transaction as committed, so the
+			// response is correct even though the lookup failed.
+			if !settledCommitted {
+				return nil, h.Internal(ctx, "create organization", err)
+			}
+		}
 	}
 	return connect.NewResponse(&sandrunv1.CreateOrganizationResponse{
 		Organization: organizationProto(orgID, name, now, sandrunv1.Role_ROLE_OWNER, nil),
 	}), nil
+}
+
+type organizationCreateStatus uint8
+
+const (
+	// organizationCreateUnknown means that the lookup itself failed.
+	organizationCreateUnknown organizationCreateStatus = iota
+	organizationCreateCommitted
+	organizationCreateAbsent
+)
+
+// organizationCreateLookupTimeout bounds the lookup that resolves an uncertain
+// CreateOrganization commit.
+const organizationCreateLookupTimeout = 5 * time.Second
+
+// resolveOrganizationCreate looks up the organization and the owner
+// membership of a CreateOrganization transaction whose COMMIT outcome is
+// uncertain. The lookup uses the pool and not the failed connection, and it
+// ignores cancellation of the request, because a canceled context is a common
+// cause of the uncertainty. It returns the stored create_time when committed.
+func (s *Service) resolveOrganizationCreate(ctx context.Context, orgID, userID string, settledCommitted bool, commitErr error) (time.Time, organizationCreateStatus) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), organizationCreateLookupTimeout)
+	defer cancel()
+	var created time.Time
+	err := s.DB.Pool.QueryRow(ctx, `SELECT o.create_time FROM organizations o
+		JOIN memberships m ON m.organization_id = o.organization_id
+		WHERE o.organization_id = $1 AND m.user_id = $2 AND m.role = $3`,
+		orgID, userID, int16(sandrunv1.Role_ROLE_OWNER)).Scan(&created)
+	attrs := []any{slog.String("organization_id", orgID), slog.Bool("settled_committed", settledCommitted), slog.Any("commit_error", commitErr)}
+	switch {
+	case err == nil:
+		s.Logger.WarnContext(ctx, "organization_create_commit_recovered", attrs...)
+		return created, organizationCreateCommitted
+	case errors.Is(err, pgx.ErrNoRows):
+		s.Logger.WarnContext(ctx, "organization_create_commit_not_found", attrs...)
+		return time.Time{}, organizationCreateAbsent
+	default:
+		s.Logger.ErrorContext(ctx, "organization_create_commit_lookup_failed", append(attrs, slog.Any("error", err))...)
+		return time.Time{}, organizationCreateUnknown
+	}
 }
 
 // loadOrganization reads one organization for the caller.
@@ -174,9 +239,10 @@ func (h OrganizationHandler) DeleteOrganization(ctx context.Context, req *connec
 	}
 	attempt := &organizationDeletionAttempt{OrganizationDeletion: d, conn: conn, request: ctx}
 	committed := false
+	releaseStatus := deletionIntentCommitted
 	defer func() {
 		if !committed {
-			h.releaseOrganizationDeletion(ctx, d, deletionIntentCommitted, conn)
+			h.releaseOrganizationDeletion(ctx, d, releaseStatus, conn)
 		}
 	}()
 	deletionCtx := context.WithValue(ctx, organizationDeletionContextKey{}, attempt)
@@ -214,6 +280,23 @@ func (h OrganizationHandler) DeleteOrganization(ctx context.Context, req *connec
 		return err
 	})
 	if err != nil {
+		// The error can be a lost COMMIT reply for a transaction that
+		// PostgreSQL committed. Read the outcome on a fresh session before
+		// choosing between the abort and post-commit hooks.
+		switch outcome := h.confirmOrganizationDeletionOutcome(ctx, d); outcome {
+		case organizationDeletionOutcomeCommitted:
+			h.Logger.WarnContext(ctx, "organization_deletion_commit_reply_lost", slog.String("organization_id", d.OrganizationID), slog.Any("error", err))
+			committed = true
+			h.organizationDeletionAfterCommit(ctx, d, prepared)
+			return connect.NewResponse(&sandrunv1.DeleteOrganizationResponse{}), nil
+		case organizationDeletionOutcomeUnconfirmed:
+			// The deletion may have committed, so the abort hooks could undo
+			// the cleanup of a deleted organization. Skip them and release the
+			// intent with the lock-waiting path. A retry finds the organization
+			// gone or restarts cleanup, which the hooks support.
+			releaseStatus = deletionIntentCommitUnconfirmed
+			return nil, h.Internal(ctx, "delete organization", err)
+		}
 		organizationDeletionAbort(cleanupCtx, prepared)
 		return nil, h.Internal(ctx, "delete organization", err)
 	}

@@ -29,6 +29,7 @@ declare global {
       linkCalls: number;
       release: (fail: boolean) => void;
       linkStatus: () => string | undefined;
+      linkCacheSize: () => number;
       openIssuedCallback: () => Promise<void>;
       changeEligibility: (ineligibleId: string | null) => Promise<void>;
     };
@@ -44,10 +45,20 @@ const held = new Promise<boolean>((resolve) => {
   release = resolve;
 });
 let ineligibleOrganization: string | null = null;
+// The link mutation leaves the shared cache as soon as it has settled while no
+// page observes it, so reading the cache can miss the settled state. Record the
+// last status that the cache published for the link mutation instead.
+let recordedLinkStatus: string | undefined;
+queryClient.getMutationCache().subscribe((event) => {
+  if (event.type === "updated") {
+    recordedLinkStatus = event.mutation.state.status;
+  }
+});
 const fixture = {
   linkCalls: 0,
   release,
-  linkStatus: () => queryClient.getMutationCache().getAll()[0]?.state.status,
+  linkStatus: () => recordedLinkStatus,
+  linkCacheSize: () => queryClient.getMutationCache().getAll().length,
   async openIssuedCallback() {
     const github = createClient(GitHubService, mock);
     const { url } = await github.createGitHubInstallUrl({

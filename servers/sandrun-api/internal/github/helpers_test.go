@@ -81,7 +81,8 @@ func (p *programs) exec(ctx context.Context, sandboxID string, e ownsand.ExecPar
 		}
 		p.mu.Unlock()
 		if e.OnEvent != nil {
-			if err := e.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: e.ExecID}); err != nil {
+			now := time.Now()
+			if err := e.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: e.ExecID, StartTime: &now}); err != nil {
 				return nil, err
 			}
 		}

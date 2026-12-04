@@ -9,8 +9,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"runtime"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -196,17 +194,28 @@ func (c *dataCountingConn) account(written []byte) {
 	}
 }
 
-// sendInFlight reports whether a goroutine is inside the server side of a
-// Connect bidirectional stream's Send. The HTTP/2 server finishes a response
-// when its handler returns, so no Send may still write to it by then.
-func sendInFlight() bool {
-	buf := make([]byte, 1<<20)
-	for {
-		n := runtime.Stack(buf, true)
-		if n < len(buf) {
-			return strings.Contains(string(buf[:n]), "BidiStream[...]).Send(")
-		}
-		buf = make([]byte, 2*len(buf))
+// sendTrace records the transport sends that Run makes, in one total order
+// with the moment Run returns. Each event takes the next sequence number, so
+// the order holds even when a send ends before the test resumes.
+type sendTrace struct {
+	seq atomic.Int64
+	// active counts the sends that started and did not end.
+	active atomic.Int64
+	// lastEnd is the sequence number of the latest send end.
+	lastEnd atomic.Int64
+}
+
+func (tr *sendTrace) wrap(send func(*ownsandv1.DataFrame) error) func(*ownsandv1.DataFrame) error {
+	return func(f *ownsandv1.DataFrame) error {
+		tr.active.Add(1)
+		tr.seq.Add(1)
+		defer func() {
+			// Take the sequence number before the count drops, so that an
+			// observer who sees no active send sees its end stamp too.
+			tr.lastEnd.Store(tr.seq.Add(1))
+			tr.active.Add(-1)
+		}()
+		return send(f)
 	}
 }
 
@@ -228,8 +237,9 @@ func (c *relayInterruptClock) Elapsed() time.Duration {
 // returning earlier lets the HTTP/2 server finish the response while the send
 // still writes to it (a data race inside net/http).
 func TestRelayAgentConnectEndsBlockedSendBeforeReturning(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
-	// Not parallel: the test reads the stacks of every goroutine in the
-	// process, so goroutines of a parallel test would change its result.
+	// Not parallel: the stalled and counting listeners and the timing
+	// assertions (send blocked for a window, elapsed bound) are sensitive to
+	// CPU contention from other tests.
 	for _, tc := range []struct {
 		name string
 		// stallSocket blocks the server's socket writes, as when the
@@ -248,8 +258,9 @@ func TestRelayAgentConnectEndsBlockedSendBeforeReturning(t *testing.T) { //nolin
 			type result struct {
 				err     error
 				elapsed time.Duration
-				// inFlight is set when a server stream.Send still ran after Run returned.
-				inFlight bool
+				// sendEndedAfterReturn is set when a transport send ended after
+				// Run returned, so Run returned while the send was in flight.
+				sendEndedAfterReturn bool
 				// sendBlocked is set when a relay send was seen blocked, with
 				// no send completing for sendBlockedWindow, while the HTTP/2
 				// connection had backpressure, before Run returned.
@@ -333,9 +344,29 @@ func TestRelayAgentConnectEndsBlockedSendBeforeReturning(t *testing.T) { //nolin
 							}
 						}
 					}()
-					err = serveRelayConn(ctx, conn, stream, time.Now)
+					var trace sendTrace
+					err = serveRelayConnWith(ctx, conn, time.Now, func() (*ownsandv1.DataFrame, error) {
+						req, err := stream.Receive()
+						if err != nil {
+							return nil, err
+						}
+						return req.GetFrame(), nil
+					}, trace.wrap(func(f *ownsandv1.DataFrame) error {
+						return stream.Send(&ownsandv1.ConnectResponse{Frame: f})
+					}))
+					returnSeq := trace.seq.Add(1)
+					activeAtReturn := trace.active.Load()
 					close(runDone)
-					handled <- result{err: err, elapsed: time.Since(start), inFlight: sendInFlight(), sendBlocked: <-observed}
+					// A send still in flight at return may end any time later:
+					// wait for it, so that its end stamp is compared with the
+					// return stamp even when the send ends before this
+					// check runs.
+					for deadline := time.Now().Add(5 * time.Second); trace.active.Load() > 0 && time.Now().Before(deadline); {
+						time.Sleep(time.Millisecond)
+					}
+					handled <- result{err: err, elapsed: time.Since(start),
+						sendEndedAfterReturn: activeAtReturn > 0 || trace.lastEnd.Load() > returnSeq,
+						sendBlocked:          <-observed}
 					return nil
 				})
 			var protocols http.Protocols
@@ -392,7 +423,7 @@ func TestRelayAgentConnectEndsBlockedSendBeforeReturning(t *testing.T) { //nolin
 				if !errors.Is(r.err, relay.ErrIdle) {
 					t.Fatalf("Run = %v, want %v", r.err, relay.ErrIdle)
 				}
-				if r.inFlight {
+				if r.sendEndedAfterReturn {
 					t.Fatal("the handler returned while a stream.Send was still in flight")
 				}
 				if r.elapsed > 10*time.Second {

@@ -20,7 +20,7 @@ import (
 )
 
 func TestWriteDevSessionFileAllocatesDistinctStages(t *testing.T) {
-	parent := t.TempDir()
+	parent := fixtureTempDir(t)
 	name := strings.Repeat("a", 200)
 	destination := filepath.Join(parent, name)
 	unrelated := filepath.Join(parent, "keep.txt")
@@ -52,11 +52,10 @@ func TestWriteStageUsesNativeParent(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX path resolution")
 	}
-	workspace := t.TempDir()
+	workspace := fixtureTempDir(t)
 	other := filepath.Join(workspace, "other")
-	if err := os.MkdirAll(filepath.Join(other, "nested"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	mkdirFixture(t, other)
+	mkdirFixture(t, filepath.Join(other, "nested"))
 	if err := os.Symlink("other/nested", filepath.Join(workspace, "link")); err != nil {
 		t.Fatal(err)
 	}
@@ -86,11 +85,9 @@ func TestWriteDevSessionFileFinalization(t *testing.T) {
 		{name: "retry after rename failure", wantMode: 0o644, blockRename: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			workspace := t.TempDir()
+			workspace := fixtureTempDir(t)
 			parent := filepath.Join(workspace, "nested")
-			if err := os.Mkdir(parent, 0o700); err != nil {
-				t.Fatal(err)
-			}
+			mkdirFixture(t, parent)
 			if test.wantMode&fs.ModeSticky != 0 {
 				requireStickyModeSupport(t, parent, test.wantMode)
 			}
@@ -109,9 +106,7 @@ func TestWriteDevSessionFileFinalization(t *testing.T) {
 			writeFixtureFile(t, sibling, "keep sibling")
 			oldFile := destination
 			if test.blockRename {
-				if err := os.Mkdir(destination, 0o700); err != nil {
-					t.Fatal(err)
-				}
+				mkdirFixture(t, destination)
 				oldFile = filepath.Join(destination, "keep.txt")
 			}
 			writeFixtureFile(t, oldFile, "old bytes")
@@ -161,10 +156,8 @@ func TestWriteDevSessionFileFinalization(t *testing.T) {
 			if err != nil || !res.Msg.GetFinished() || res.Msg.GetSizeBytes() != int64(len(first+last)) {
 				t.Fatalf("final chunk returned %v, %v, want a finished write of %d bytes", res, err, len(first+last))
 			}
-			replay, err := write(int64(len(first)), last, true)
-			if err != nil || !proto.Equal(replay.Msg, res.Msg) {
-				t.Fatalf("final retry returned %v, %v, want %v", replay, err, res.Msg)
-			}
+			// Check the published state before the idempotent replay, so a final
+			// response that defers finalization to the replay cannot pass.
 			readableMode := test.wantMode
 			if readableMode == fs.ModeSticky {
 				requireFixtureMode(t, destination, readableMode)
@@ -173,6 +166,14 @@ func TestWriteDevSessionFileFinalization(t *testing.T) {
 				if err := os.Chmod(destination, readableMode); err != nil {
 					t.Fatal(err)
 				}
+			}
+			requireFixtureFile(t, destination, first+last, readableMode)
+			requireFixtureFile(t, sibling, "keep sibling", 0o600)
+			requireNoStage()
+
+			replay, err := write(int64(len(first)), last, true)
+			if err != nil || !proto.Equal(replay.Msg, res.Msg) {
+				t.Fatalf("final retry returned %v, %v, want %v", replay, err, res.Msg)
 			}
 			requireFixtureFile(t, destination, first+last, readableMode)
 			requireFixtureFile(t, sibling, "keep sibling", 0o600)
@@ -243,6 +244,42 @@ func writeFixtureFile(t *testing.T, path, data string) {
 	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// os.WriteFile applies the process umask; set the intended mode explicitly
+	// instead of changing the process-wide umask, which parallel tests share.
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// mkdirFixture creates a fixture-owned directory with an explicit 0o700 mode,
+// independent of the process umask.
+func mkdirFixture(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fixtureTempDir returns a t.TempDir whose mode is explicitly 0o700. A
+// restrictive umask (for example 0400) leaves the directory and the
+// testing-owned parent without owner read permission, so the parent is
+// restored before the framework removes it.
+func fixtureTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	parent := filepath.Dir(dir)
+	t.Cleanup(func() {
+		if err := os.Chmod(parent, 0o700); err != nil {
+			t.Errorf("restore %q: %v", parent, err)
+		}
+	})
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 func requireFixtureFile(t *testing.T, path, contents string, mode os.FileMode) {

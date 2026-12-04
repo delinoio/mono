@@ -552,14 +552,14 @@ func (op *execOp) relayAttempt(ctx context.Context) attempt {
 		return at
 	}
 	at.sentExec = isExec
-	budget := op.rec.streamBudget()
-	if budget < 0 {
+	cutoff, expired := op.rec.streamCutoff()
+	if expired {
 		// The recovery window ended while the grant was renewed: start no
 		// continuation.
 		at.err = op.rec.deadlineErr()
 		return at
 	}
-	actx, disarm, stop := c.stallContext(ctx, op.rec, budget)
+	actx, disarm, stop := c.stallContext(ctx, op.rec, cutoff)
 	defer stop()
 	defer op.grant.streamEnded()
 	var stream serverStream
@@ -602,6 +602,14 @@ func (op *execOp) relayAttempt(ctx context.Context) attempt {
 	}
 	if err := stream.Err(); err != nil {
 		at.err = streamErr(actx, err, op.rec)
+		return at
+	}
+	// The idle timer can cancel actx while the body still ends cleanly (the
+	// transport can finish a read that was already in progress). Such an end
+	// is a stalled stream, not a routine rotation: it must not reset the
+	// recovery state or reuse the grant. A canceled caller keeps precedence.
+	if err := lateStallErr(ctx, actx); err != nil {
+		at.err = err
 		return at
 	}
 	at.err = io.EOF

@@ -30,16 +30,13 @@ func TestGetOrganizationBillingRefreshesExpiredCredit(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := testenv.New(t)
+			env.Clock.Set(expiryFixtureStart)
 			f := newFixture(t, env)
 			subscribe(t, env, f)
 			org := newOrg(t)
 			link(t, env, f.AccountID, org, f.Owner.ID, "Expiring credit")
 
-			var expires time.Time
-			if err := env.DB.Pool.QueryRow(ctx(), `SELECT expire_time FROM credit_grants
-				WHERE billing_account_id = $1 AND source = 'subscription_credit'`, f.AccountID).Scan(&expires); err != nil {
-				t.Fatal(err)
-			}
+			expires := grantExpiry(t, env, f.AccountID, "subscription_credit")
 			beforeBalance := 10 * usd
 			if tc.hasTopUp {
 				addLaterTopUp(t, env, f)
@@ -139,6 +136,7 @@ func TestStatusReadersRefreshExpiredCredit(t *testing.T) {
 func testStatusReaderAtExpiry(t *testing.T, reader string, hasTopUp bool) {
 	t.Helper()
 	env := testenv.New(t)
+	env.Clock.Set(expiryFixtureStart)
 	f := newFixture(t, env)
 	subscribe(t, env, f)
 	org := newOrg(t)
@@ -153,11 +151,7 @@ func testStatusReaderAtExpiry(t *testing.T, reader string, hasTopUp bool) {
 		addLaterTopUp(t, env, f)
 	}
 
-	var expires time.Time
-	if err := env.DB.Pool.QueryRow(ctx(), `SELECT expire_time FROM credit_grants
-		WHERE billing_account_id = $1 AND source = 'subscription_credit'`, f.AccountID).Scan(&expires); err != nil {
-		t.Fatal(err)
-	}
+	expires := grantExpiry(t, env, f.AccountID, "subscription_credit")
 	env.Clock.Advance(expires.Sub(env.Clock.Now()) - time.Millisecond)
 
 	var statuses []*accountsv1.OrganizationBillingStatus
@@ -337,6 +331,45 @@ func TestStatusReadersApplyDeadlineAfterLastSweep(t *testing.T) {
 	}
 }
 
+// expiryFixtureStart is the fixed start time of the expiry scenarios. It is
+// not a leap day, so a grant created an hour after the subscription grant
+// expires an hour after it too.
+var expiryFixtureStart = time.Date(2026, time.June, 15, 12, 0, 0, 0, time.UTC)
+
+// leapDayFixtureStart is a Feb 29 start within the last hour of the UTC day.
+// AddDate normalizes its 12-month expiry to Mar 1 at the same time of day, so
+// a grant created an hour later expires before it.
+var leapDayFixtureStart = time.Date(2028, time.February, 29, 23, 30, 0, 0, time.UTC)
+
+func grantExpiry(t *testing.T, env *testenv.Env, accountID, source string) time.Time {
+	t.Helper()
+	var expires time.Time
+	if err := env.DB.Pool.QueryRow(ctx(), `SELECT expire_time FROM credit_grants
+		WHERE billing_account_id = $1 AND source = $2`, accountID, source).Scan(&expires); err != nil {
+		t.Fatal(err)
+	}
+	return expires
+}
+
+// topUpOutlivesSubscription reports whether a top-up created topUpDelay after
+// a subscription grant expires after that grant.
+func topUpOutlivesSubscription(start time.Time, topUpDelay time.Duration) bool {
+	return billing.GrantExpireTime(start.Add(topUpDelay)).After(billing.GrantExpireTime(start))
+}
+
+// The "another grant remains" scenarios need the later top-up to outlive the
+// subscription grant. The control proves the ordering check rejects the Feb 29
+// start, where AddDate normalization reverses the order.
+func TestTopUpExpiryOrderingFixtures(t *testing.T) {
+	t.Parallel()
+	if !topUpOutlivesSubscription(expiryFixtureStart, time.Hour) {
+		t.Fatalf("fixture start %v: top-up does not outlive the subscription grant", expiryFixtureStart)
+	}
+	if topUpOutlivesSubscription(leapDayFixtureStart, time.Hour) {
+		t.Fatalf("leap-day start %v: top-up unexpectedly outlives the subscription grant", leapDayFixtureStart)
+	}
+}
+
 func addLaterTopUp(t *testing.T, env *testenv.Env, f fixture) {
 	t.Helper()
 	env.Clock.Advance(time.Hour)
@@ -351,6 +384,10 @@ func addLaterTopUp(t *testing.T, env *testenv.Env, f fixture) {
 		TopUpID: paddletest.ChargeTopUpID(charge), SubtotalCents: 2500, TaxCents: 250,
 	})); code != http.StatusOK {
 		t.Fatalf("top-up webhook status = %d", code)
+	}
+	subscription := grantExpiry(t, env, f.AccountID, "subscription_credit")
+	if topUp := grantExpiry(t, env, f.AccountID, "manual_top_up"); !topUp.After(subscription) {
+		t.Fatalf("top-up expires at %v, want after the subscription grant at %v", topUp, subscription)
 	}
 }
 

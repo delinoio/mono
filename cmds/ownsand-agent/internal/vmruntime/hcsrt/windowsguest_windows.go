@@ -214,12 +214,12 @@ func syncGuestClock(ctx context.Context, v *vm, setClock func(context.Context, *
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	select {
-	case <-v.exited:
+	// exitConfirmed also sees a native HCS exit that the runtime watcher has
+	// not yet forwarded to v.exited.
+	if v.exitConfirmed() {
 		return errors.New("hcsrt: the VM stopped while the guest clock was set")
-	default:
-		return nil
 	}
+	return nil
 }
 
 // setGuestClock sets the guest clock from the host clock; a failure only

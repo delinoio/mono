@@ -48,6 +48,96 @@ const llmsTxtExpectations = [
   },
 ];
 
+// The introduction page of each language: its exact route, the `llms.txt` entry
+// line and a paragraph of the checked-in source page. The paragraph must appear
+// in `llms-full.txt` inside the section that starts at that exact URL.
+const introductionBundles = [
+  {
+    bundleDir: "",
+    sourceDir: "en",
+    url: "/guide/introduction.md",
+    entry: "- [Introduction](/guide/introduction.md)",
+  },
+  {
+    bundleDir: "ko/",
+    sourceDir: "ko",
+    url: "/ko/guide/introduction.md",
+    entry: "- [소개](/ko/guide/introduction.md)",
+  },
+];
+
+/**
+ * Returns the body of the `llms-full.txt` section whose frontmatter is exactly
+ * `url: <url>`, up to the next section frontmatter, or `undefined` when the
+ * bundle has no such section. Sections are separated by a `---`, `url: ...`,
+ * `---` frontmatter block.
+ */
+export function extractBundleSection(
+  bundle: string,
+  url: string,
+): string | undefined {
+  const sections = bundle.split(/^---\nurl: (\S+)\n---\n/m);
+  // split() with one capture group yields [preamble, url, body, url, body, ...].
+  for (let index = 1; index + 1 < sections.length; index += 2) {
+    if (sections[index] === url) {
+      return sections[index + 1];
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Returns the problems of one language's bundle pair: a missing exact entry
+ * line in `llms.txt`, a missing section for the exact URL in `llms-full.txt`,
+ * or an introduction paragraph that is not inside that section.
+ */
+export function bundleContentProblems(
+  llmsTxt: string,
+  llmsFull: string,
+  { url, entry, paragraph }: { url: string; entry: string; paragraph: string },
+): string[] {
+  const problems: string[] = [];
+  if (!llmsTxt.split("\n").some((line) => line.startsWith(`${entry}:`))) {
+    problems.push(`llms.txt must list ${entry}`);
+  }
+  const section = extractBundleSection(llmsFull, url);
+  if (section === undefined) {
+    problems.push(`llms-full.txt must have a section for ${url}`);
+  } else if (!section.includes(paragraph)) {
+    problems.push(`the ${url} section must contain its introduction paragraph`);
+  }
+  return problems;
+}
+
+// Returns the first body paragraph of a checked-in introduction page.
+async function readIntroductionParagraph(sourceDir: string) {
+  const source = await readFile(
+    join(appDirectory, "docs", sourceDir, "guide", "introduction.md"),
+    "utf8",
+  );
+  const paragraph = source
+    .split(/\n{2,}/)
+    .map((block) => block.trim())
+    .find((block) => block && !block.startsWith("#"));
+  assert.ok(paragraph, `${sourceDir} introduction page must have a paragraph`);
+  return paragraph;
+}
+
+async function checkBundleContent(outDir: string) {
+  for (const { bundleDir, sourceDir, url, entry } of introductionBundles) {
+    const paragraph = await readIntroductionParagraph(sourceDir);
+    assert.deepEqual(
+      bundleContentProblems(
+        await readFile(join(outDir, `${bundleDir}llms.txt`), "utf8"),
+        await readFile(join(outDir, `${bundleDir}llms-full.txt`), "utf8"),
+        { url, entry, paragraph },
+      ),
+      [],
+      `${bundleDir}llms bundles must carry the ${url} introduction`,
+    );
+  }
+}
+
 async function checkLlmsTxtLocalization(outDir: string) {
   for (const { bundle, description, section, entry } of llmsTxtExpectations) {
     const lines = (await readFile(join(outDir, bundle), "utf8")).split("\n");
@@ -160,6 +250,7 @@ describe("production Markdown discovery", () => {
       );
       await checkMarkdownDiscovery(outDir);
       await checkLlmsTxtLocalization(outDir);
+      await checkBundleContent(outDir);
       await checkHomeSiblingLinks(outDir);
     } finally {
       await rm(outDir, { recursive: true, force: true });
@@ -185,6 +276,83 @@ describe("discovery hint path extraction", () => {
         "For AI agents: read /ko/index.md/extra, /ko/llms.txt and /ko/llms-full.txt.",
       ),
       expected,
+    );
+  });
+});
+
+describe("bundle content problems", () => {
+  const enParagraph = "This page is a placeholder. Describe what Delino is.";
+  const koParagraph = "이 페이지는 임시 페이지입니다.";
+  const enUrl = "/guide/introduction.md";
+  const koUrl = "/ko/guide/introduction.md";
+  const enEntry = `- [Introduction](${enUrl})`;
+  const koEntry = `- [소개](${koUrl})`;
+  const section = (url: string, body: string) =>
+    `---\nurl: ${url}\n---\n\n# Title\n\n${body}\n\n\n\n`;
+  const llmsTxt = (entry: string) => `# Delino Docs\n\n${entry}: description\n`;
+  const input = { url: enUrl, entry: enEntry, paragraph: enParagraph };
+  const valid = {
+    llmsTxt: llmsTxt(enEntry),
+    llmsFull:
+      section("/ko/guide/introduction.md", koParagraph) +
+      section(enUrl, enParagraph),
+  };
+
+  test("accepts a bundle pair with the entry and the paragraph in its section", () => {
+    assert.deepEqual(
+      bundleContentProblems(valid.llmsTxt, valid.llmsFull, input),
+      [],
+    );
+  });
+
+  test("rejects a title-only llms.txt", () => {
+    assert.notDeepEqual(
+      bundleContentProblems(
+        "# Delino Docs\n\n## Guide\n",
+        valid.llmsFull,
+        input,
+      ),
+      [],
+    );
+  });
+
+  test("rejects an llms-full.txt that has only the URL section", () => {
+    assert.notDeepEqual(
+      bundleContentProblems(valid.llmsTxt, section(enUrl, ""), input),
+      [],
+    );
+  });
+
+  test("rejects an llms-full.txt with a different language body", () => {
+    assert.notDeepEqual(
+      bundleContentProblems(valid.llmsTxt, section(enUrl, koParagraph), input),
+      [],
+    );
+  });
+
+  test("rejects the paragraph inside the wrong section", () => {
+    assert.notDeepEqual(
+      bundleContentProblems(
+        valid.llmsTxt,
+        section(enUrl, "Other text.") + section(koUrl, enParagraph),
+        input,
+      ),
+      [],
+    );
+  });
+
+  test("rejects a bundle without the Korean section for the Korean URL", () => {
+    assert.notDeepEqual(
+      bundleContentProblems(
+        llmsTxt(koEntry),
+        valid.llmsFull.replace(koUrl, "/x.md"),
+        {
+          url: koUrl,
+          entry: koEntry,
+          paragraph: koParagraph,
+        },
+      ),
+      [],
     );
   });
 });

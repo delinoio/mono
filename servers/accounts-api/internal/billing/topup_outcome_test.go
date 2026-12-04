@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -83,12 +84,57 @@ func (l *lockOnCharge) forwardCharge(req *http.Request) (*http.Response, error) 
 	// Give the service deadline time to fire, but bound the wait if the
 	// service stops setting it or passing it through to the request.
 	ctx, cancel := context.WithTimeoutCause(req.Context(), outcomeTestHTTPBudget, errOutcomeTestHTTPDeadline)
-	defer cancel()
 	resp, err := l.next.RoundTrip(req.Clone(ctx))
+	if err != nil || resp == nil {
+		l.noteFixtureDeadline(ctx)
+		cancel()
+		return resp, err
+	}
+	// RoundTrip returns when the headers arrive, but the caller still reads
+	// the body. Canceling now would abort that read, so keep the timeout
+	// until the body ends.
+	l.noteFixtureDeadline(ctx)
+	resp.Body = &chargeBody{ReadCloser: resp.Body, l: l, ctx: ctx, cancel: cancel}
+	return resp, nil
+}
+
+// noteFixtureDeadline records that the fixture deadline, not the service
+// deadline, ended the forwarded request.
+func (l *lockOnCharge) noteFixtureDeadline(ctx context.Context) {
 	if context.Cause(ctx) == errOutcomeTestHTTPDeadline {
 		l.fixtureTimedOut.Store(true)
 	}
-	return resp, err
+}
+
+// chargeBody keeps the forwarded request's timeout alive until the response
+// body reaches EOF, fails or is closed.
+type chargeBody struct {
+	io.ReadCloser
+	l      *lockOnCharge
+	ctx    context.Context
+	cancel context.CancelFunc
+	once   sync.Once
+}
+
+func (b *chargeBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil {
+		b.finish()
+	}
+	return n, err
+}
+
+func (b *chargeBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.finish()
+	return err
+}
+
+func (b *chargeBody) finish() {
+	b.once.Do(func() {
+		b.l.noteFixtureDeadline(b.ctx)
+		b.cancel()
+	})
 }
 
 func (l *lockOnCharge) checkFixtureDeadline(t *testing.T) {
@@ -252,6 +298,69 @@ func TestOutcomeChargeForwardingDeadline(t *testing.T) {
 				t.Logf("loopback handler exited after cancellation, forwarding error = %v", err)
 			case <-time.After(5 * time.Second):
 				t.Fatal("loopback handler did not observe request cancellation")
+			}
+		})
+	}
+}
+
+// A success response whose body arrives after the headers must stay readable:
+// the forwarding timeout lasts until the body ends, and still trips when the
+// body stalls.
+func TestOutcomeChargeForwardingBodyLifetime(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		stall        bool
+		wantTimedOut bool
+	}{
+		{"body arrives after headers", false, false},
+		{"body stalls past the fixture deadline", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gate := make(chan struct{})
+			t.Cleanup(func() { close(gate) })
+			fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				w.(http.Flusher).Flush()
+				if tc.stall {
+					select {
+					case <-r.Context().Done():
+					case <-gate:
+					}
+					return
+				}
+				// Let the client return from RoundTrip before the body.
+				time.Sleep(100 * time.Millisecond)
+				_, _ = io.WriteString(w, `{"data":"ok"}`)
+			}))
+			t.Cleanup(fake.Close)
+			lock := &lockOnCharge{next: fake.Client().Transport}
+
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, fake.URL+"/charge", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := lock.forwardCharge(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, readErr := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if tc.stall {
+				if readErr == nil {
+					t.Error("stalled body read succeeded, want a timeout error")
+				}
+			} else {
+				if readErr != nil {
+					t.Fatalf("read body: %v", readErr)
+				}
+				if got := string(body); got != `{"data":"ok"}` {
+					t.Errorf("body = %q, want the full success body", got)
+				}
+			}
+			if got := lock.fixtureTimedOut.Load(); got != tc.wantTimedOut {
+				t.Errorf("fixture deadline expired = %t, want %t", got, tc.wantTimedOut)
 			}
 		})
 	}

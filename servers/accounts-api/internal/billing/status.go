@@ -175,6 +175,19 @@ func desiredStatus(st standing, nonpaymentSince, linkTime, now time.Time) (LinkS
 	return status, st.Reason, &since, &suspend
 }
 
+// decisionTime returns now, raised to the latest recorded decision of the
+// billing account: its non-payment start and the last status update of its
+// current links. Standing that does not depend on time (an active
+// subscription with a positive balance) still recovers at any decision time.
+func decisionTime(now time.Time, recorded ...*time.Time) time.Time {
+	for _, t := range recorded {
+		if t != nil && t.After(now) {
+			now = *t
+		}
+	}
+	return now
+}
+
 func sameTime(a, b *time.Time) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
@@ -203,18 +216,35 @@ func (s *Service) SyncStatuses(ctx context.Context, tx pgx.Tx, observations *TxO
 	return s.syncStatuses(ctx, tx, observations, accountID, s.timestamp())
 }
 
+// SyncStatusesAt is SyncStatuses at the given time. A caller that records an
+// event in the same transaction, such as a new link, passes the time it
+// recorded for the event, so that a non-payment that starts with that event
+// starts at the recorded time and not at a later clock read.
+func (s *Service) SyncStatusesAt(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID string, now time.Time) error {
+	return s.syncStatuses(ctx, tx, observations, accountID, now)
+}
+
 func (s *Service) syncStatuses(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID string, now time.Time) error {
 	var balance, due int64
 	var deleted bool
-	var nonpayment *time.Time
+	var nonpayment, recorded *time.Time
 	err := tx.QueryRow(ctx, `SELECT a.balance_usd_micros, a.delete_time IS NOT NULL, a.nonpayment_since,
-			COALESCE((SELECT SUM(remaining_usd_micros) FROM credit_grants g
-				WHERE g.billing_account_id = a.billing_account_id AND g.remaining_usd_micros > 0 AND g.expire_time <= $2), 0)
-		FROM billing_accounts a WHERE a.billing_account_id = $1 FOR UPDATE OF a`, accountID, now).Scan(&balance, &deleted, &nonpayment, &due)
+			(SELECT MAX(l.status_update_time) FROM organization_links l
+				WHERE l.billing_account_id = a.billing_account_id AND l.unlink_time IS NULL)
+		FROM billing_accounts a WHERE a.billing_account_id = $1 FOR UPDATE OF a`, accountID).Scan(&balance, &deleted, &nonpayment, &recorded)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errAccountMissing
 	}
 	if err != nil || deleted {
+		return err
+	}
+	// The decision time never goes back before a decision that is already
+	// recorded for the account, so a lower clock sample (a slower instance or
+	// a backward wall-clock step) cannot undo a recorded suspension or
+	// deadline-triggered change for unchanged billing state.
+	now = decisionTime(now, nonpayment, recorded)
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(remaining_usd_micros), 0) FROM credit_grants g
+		WHERE g.billing_account_id = $1 AND g.remaining_usd_micros > 0 AND g.expire_time <= $2`, accountID, now).Scan(&due); err != nil {
 		return err
 	}
 	sub, err := LoadSubscription(ctx, tx, accountID, false)
@@ -365,11 +395,14 @@ func (s *Service) SuspendDue(ctx context.Context, f SuspendFilter) error {
 	var after *string
 	processed, batches := 0, 0
 	for {
+		// ORDER BY must name the uuid column of the table: an unqualified
+		// billing_account_id resolves to the ::text output column, which sorts
+		// by the database collation while the cursor compares uuid values.
 		rows, err := s.db.Pool.Query(ctx, `SELECT billing_account_id::text FROM organization_links
 			WHERE unlink_time IS NULL AND billing_status = 'blocked' AND suspend_time <= $1
 				AND ($2 = '' OR service = $2) AND (cardinality($3::uuid[]) = 0 OR billing_account_id = ANY($3::uuid[]))
 				AND ($4::uuid IS NULL OR billing_account_id > $4::uuid)
-			GROUP BY billing_account_id ORDER BY billing_account_id LIMIT $5`,
+			GROUP BY billing_account_id ORDER BY organization_links.billing_account_id LIMIT $5`,
 			now, f.Service, nonNilIDs(f.BillingAccountIDs), after, statusRefreshBatchSize)
 		if err != nil {
 			return err

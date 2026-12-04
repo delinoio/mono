@@ -1427,6 +1427,75 @@ func TestConcurrentCancelRequest(t *testing.T) {
 	}
 }
 
+// TestCancelRequestExpectedStartAttempts: a confirmation that carries a start-
+// attempt count only cancels a request that still has that count, so a stale
+// confirmation cannot cancel a request requeued after it. Omitting the count
+// cancels by ID alone.
+func TestCancelRequestExpectedStartAttempts(t *testing.T) {
+	t.Parallel()
+	w := newWorkWorld(t, devsession.Timing{})
+	ctx := context.Background()
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("full"))
+	})
+	profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
+	owner := w.env.User(w.org.Owner)
+	cancel := func(id string, expected *int32) error {
+		_, err := owner.Work.CancelRequest(ctx, connect.NewRequest(&sandrunv1.CancelRequestRequest{
+			OrganizationId: w.org.ID, RequestId: id, ExpectedStartAttempts: expected,
+		}))
+		return err
+	}
+	state := func(id string) sandrunv1.RequestState {
+		t.Helper()
+		res, err := owner.Work.GetRequest(ctx, connect.NewRequest(&sandrunv1.GetRequestRequest{OrganizationId: w.org.ID, RequestId: id}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Msg.GetRequest().GetState()
+	}
+
+	// Requeued to attempt 1: confirmations of attempt 0 and 2 are rejected.
+	stale := w.createSession(t, w.env.User(w.org.Member), profileID).GetDevSessionId()
+	if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE requests SET start_attempts = 1 WHERE request_id = $1", stale); err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []int32{0, 2} {
+		if err := cancel(stale, &expected); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+			t.Fatalf("cancel with expected %d: got %v, want failed_precondition", expected, err)
+		}
+	}
+	if got := state(stale); got != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+		t.Fatalf("state after rejected cancellations: %v", got)
+	}
+	if n := countAudit(t, w.env, w.org.ID, sandrunv1.AuditAction_AUDIT_ACTION_REQUEST_CANCELED); n != 0 {
+		t.Fatalf("%d cancellation audit events after rejections", n)
+	}
+	one := int32(1)
+	if err := cancel(stale, &one); err != nil {
+		t.Fatalf("cancel with matching expected 1: %v", err)
+	}
+
+	// A matching count of 0 cancels.
+	fresh := w.createSession(t, w.env.User(w.org.Member), profileID).GetDevSessionId()
+	zero := int32(0)
+	if err := cancel(fresh, &zero); err != nil {
+		t.Fatalf("cancel with matching expected 0: %v", err)
+	}
+
+	// An omitted count keeps the ID-based behavior at any attempt count.
+	omitted := w.createSession(t, w.env.User(w.org.Member), profileID).GetDevSessionId()
+	if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE requests SET start_attempts = 2 WHERE request_id = $1", omitted); err != nil {
+		t.Fatal(err)
+	}
+	if err := cancel(omitted, nil); err != nil {
+		t.Fatalf("cancel without expected count: %v", err)
+	}
+	if n := countAudit(t, w.env, w.org.ID, sandrunv1.AuditAction_AUDIT_ACTION_REQUEST_CANCELED); n != 3 {
+		t.Fatalf("%d cancellation audit events, want 3", n)
+	}
+}
+
 func TestCreateRetryAfterSandboxIDStoreFailure(t *testing.T) {
 	t.Parallel()
 	const poll = 300 * time.Millisecond
@@ -3286,4 +3355,120 @@ func TestRequestReadsDecorateInOneSnapshot(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestProfileDeletionResumesBoundDeletingRunner verifies that a retried
+// profile deletion resumes the sandbox deletion of a bound runner that an
+// earlier attempt moved to DELETING, and leaves busy runners and the runners
+// of other profiles alone.
+func TestProfileDeletionResumesBoundDeletingRunner(t *testing.T) {
+	t.Parallel()
+	w := newWorkWorld(t, devsession.Timing{})
+	ctx := t.Context()
+	admin := w.env.User(w.org.Admin)
+	profileID := w.createProfile(t, devProfileProto("to-delete", 2, 0))
+	otherID := w.createProfile(t, devProfileProto("other", 1, 0))
+	eventually(t, "warm runners of both profiles", func() bool {
+		return profileRunnerCount(t, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_WARM) == 2 &&
+			profileRunnerCount(t, w, otherID, sandrunv1.RunnerState_RUNNER_STATE_WARM) == 1
+	})
+	// Keep the reconciler from replacing or finishing runners during the test.
+	w.env.StopBackground()
+
+	runnerIDs := func(profile string) []string {
+		t.Helper()
+		rows, err := w.env.DB.Pool.Query(ctx, "SELECT runner_id::text FROM runners WHERE runner_profile_id = $1 ORDER BY runner_id", profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ids
+	}
+	bind := func(runnerID string, runner sandrunv1.RunnerState, request sandrunv1.RequestState) {
+		t.Helper()
+		requestID := api.NewID()
+		now := w.env.Clock.Now()
+		if _, err := w.env.DB.Pool.Exec(ctx, `
+INSERT INTO requests (request_id, organization_id, runner_profile_id, kind, source, source_key,
+  state, priority, queue_time, queue_deadline, runner_id, create_time, update_time)
+VALUES ($1, $2, $3, $4, $5, $10, $6, $7, $8, $8::timestamptz + interval '1 hour', $9, $8, $8)`,
+			requestID, w.org.ID, profileID, int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION), int16(work.SourceDevSession),
+			int16(request), int16(sandrunv1.Priority_PRIORITY_NORMAL), now, runnerID, requestID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE runners SET state = $2, request_id = $3 WHERE runner_id = $1",
+			runnerID, int16(runner), requestID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := runnerIDs(profileID)
+	if len(ids) != 2 {
+		t.Fatalf("profile runners = %v, want 2", ids)
+	}
+	waitingID, busyID := ids[0], ids[1]
+	otherRunnerID := runnerIDs(otherID)[0]
+	waitingSandbox := w.runner(t, waitingID).GetOwnsandSandboxId()
+	if waitingSandbox == "" {
+		t.Fatal("the runner to delete has no sandbox")
+	}
+	bind(waitingID, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK, sandrunv1.RequestState_REQUEST_STATE_STARTING)
+	bind(busyID, sandrunv1.RunnerState_RUNNER_STATE_BUSY, sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+
+	deleteProfile := func() error {
+		_, err := admin.Profile.DeleteRunnerProfile(ctx, connect.NewRequest(&sandrunv1.DeleteRunnerProfileRequest{
+			OrganizationId: w.org.ID, RunnerProfileId: profileID,
+		}))
+		return err
+	}
+	assertState := func(id string, want sandrunv1.RunnerState) {
+		t.Helper()
+		if got := w.runner(t, id).GetState(); got != want {
+			t.Fatalf("runner %s is %v, want %v", id, got, want)
+		}
+	}
+	var deleted []string
+	var mu sync.Mutex
+	w.fake.SetDeleteRequestHook(func(_ context.Context, id string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		deleted = append(deleted, id)
+		return nil
+	})
+	// OwnSand answers with a nonterminal sandbox state for two attempts.
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.DeletePending = true })
+	for attempt := 1; attempt <= 2; attempt++ {
+		wantCode(t, fmt.Sprintf("profile deletion attempt %d", attempt), deleteProfile(), connect.CodeUnavailable)
+		assertState(waitingID, sandrunv1.RunnerState_RUNNER_STATE_DELETING)
+		if got := w.runner(t, waitingID).GetOwnsandSandboxId(); got != waitingSandbox {
+			t.Fatalf("attempt %d: runner sandbox = %q, want %q", attempt, got, waitingSandbox)
+		}
+		assertState(busyID, sandrunv1.RunnerState_RUNNER_STATE_BUSY)
+		assertState(otherRunnerID, sandrunv1.RunnerState_RUNNER_STATE_WARM)
+		var exists bool
+		if err := w.env.DB.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT FROM runner_profiles WHERE runner_profile_id = $1)", profileID).Scan(&exists); err != nil || !exists {
+			t.Fatalf("attempt %d: profile kept = %v (%v), want true", attempt, exists, err)
+		}
+	}
+	mu.Lock()
+	if len(deleted) != 2 || deleted[0] != waitingSandbox || deleted[1] != waitingSandbox {
+		t.Fatalf("DeleteSandbox targets after two nonterminal attempts = %v, want the sandbox %s twice", deleted, waitingSandbox)
+	}
+	deleted = nil
+	mu.Unlock()
+
+	// A terminal response lets the retry finish the runner's deletion.
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.DeletePending = false })
+	err := deleteProfile()
+	t.Logf("profile deletion after the terminal response: %v", err)
+	assertState(waitingID, sandrunv1.RunnerState_RUNNER_STATE_DELETED)
+	mu.Lock()
+	if len(deleted) != 1 || deleted[0] != waitingSandbox {
+		t.Fatalf("DeleteSandbox targets after the terminal response = %v, want [%s]", deleted, waitingSandbox)
+	}
+	mu.Unlock()
+	assertState(busyID, sandrunv1.RunnerState_RUNNER_STATE_BUSY)
+	assertState(otherRunnerID, sandrunv1.RunnerState_RUNNER_STATE_WARM)
 }

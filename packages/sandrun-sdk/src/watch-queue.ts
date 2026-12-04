@@ -103,6 +103,9 @@ async function* queueEvents(
   { signal, read, wait }: StreamCancellation,
 ): AsyncGenerator<WatchQueueEvent, void, undefined> {
   const clock = options.clock ?? systemClock;
+  // Read once: the caller can edit its options object while the watch runs,
+  // and every reconnect must keep watching the original organization.
+  const organizationId = options.organizationId;
   const consumerThrow = Symbol("consumer throw");
   let failures = 0;
   while (!signal.aborted) {
@@ -110,10 +113,7 @@ async function* queueEvents(
     let consumerError: unknown;
     let snapshotComplete = false;
     try {
-      const stream = work.watchQueue(
-        { organizationId: options.organizationId },
-        { signal },
-      );
+      const stream = work.watchQueue({ organizationId }, { signal });
       for await (const message of read(stream)) {
         if (signal.aborted) {
           return;

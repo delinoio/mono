@@ -70,6 +70,10 @@ type fakeRuntime struct {
 	block     chan struct{}
 
 	snapshotCalls int
+	// lastMoveDeadline and lastMoveHasDeadline record the deadline of the
+	// context of the latest Pause or Resume call.
+	lastMoveDeadline    time.Time
+	lastMoveHasDeadline bool
 	// snapStarted and snapBlock, when set, make Snapshot signal that the
 	// capture started and wait until snapBlock is closed.
 	snapStarted chan struct{}
@@ -93,6 +97,9 @@ type fakeRuntime struct {
 	// deleteFails is the number of Delete calls that fail before one works.
 	deleteFails int
 	deleteCalls int
+	// onDelete, when set, runs at the start of every Delete, outside the
+	// fake's lock, like time that passes while a VM stop is blocked.
+	onDelete func()
 	// deleteStarted and deleteBlock, when set, make Delete signal that the
 	// stop started and wait until deleteBlock is closed, like a VM stop that
 	// is still running.
@@ -176,12 +183,13 @@ func (r *fakeRuntime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntim
 	r.files[spec.SandboxID] = true
 	return v, nil
 }
-func (r *fakeRuntime) Pause(_ context.Context, vm vmruntime.VM) error {
+func (r *fakeRuntime) Pause(ctx context.Context, vm vmruntime.VM) error {
 	if r.beforePauseResume != nil {
 		r.beforePauseResume()
 	}
 	r.mu.Lock()
 	r.pauseCalls++
+	r.lastMoveDeadline, r.lastMoveHasDeadline = ctx.Deadline()
 	r.mu.Unlock()
 	if r.pauseErr != nil {
 		return r.pauseErr
@@ -191,12 +199,13 @@ func (r *fakeRuntime) Pause(_ context.Context, vm vmruntime.VM) error {
 	r.mu.Unlock()
 	return nil
 }
-func (r *fakeRuntime) Resume(_ context.Context, vm vmruntime.VM) error {
+func (r *fakeRuntime) Resume(ctx context.Context, vm vmruntime.VM) error {
 	if r.beforePauseResume != nil {
 		r.beforePauseResume()
 	}
 	r.mu.Lock()
 	r.resumeCalls++
+	r.lastMoveDeadline, r.lastMoveHasDeadline = ctx.Deadline()
 	r.mu.Unlock()
 	if r.resumeErr != nil {
 		return r.resumeErr
@@ -242,6 +251,9 @@ func (r *fakeRuntime) Snapshot(ctx context.Context, vm vmruntime.VM, dir string)
 		capture)
 }
 func (r *fakeRuntime) Delete(_ context.Context, id string) error {
+	if r.onDelete != nil {
+		r.onDelete()
+	}
 	r.mu.Lock()
 	r.deleteCalls++
 	if r.deleteBlock != nil {
@@ -2079,6 +2091,43 @@ func TestRestartRemovesRuntimeFilesOfLostSandboxes(t *testing.T) {
 	}
 }
 
+// TestRestartClassifiesWithTimeAfterCleanup checks that startup
+// reconciliation reads the clock for each record after its cleanup. The
+// first Delete moves the clock past the TTL of one record, so that record
+// ends with its TTL reason and not LOST_ON_DEVICE, in the saved record and in
+// the state report. A record whose TTL has not passed stays LOST_ON_DEVICE.
+func TestRestartClassifiesWithTimeAfterCleanup(t *testing.T) {
+	e := newEnv(t)
+	lost := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	expiring := e.create(5*time.Minute, 2*time.Hour).GetSandboxId()
+	// The agent restarts: the VMs ended with the agent process. No time has
+	// passed yet, so no TTL has passed when reconcile starts.
+	e.rt = newFakeRuntime(t)
+	e.rt.files[lost] = true
+	e.rt.files[expiring] = true
+	var once sync.Once
+	e.rt.onDelete = func() { once.Do(func() { e.clk.Advance(10 * time.Minute) }) }
+	e.restart()
+	if s, _ := e.m.State(lost); s != ownsandv1.SandboxState_SANDBOX_STATE_FAILED || endReason(e.m, lost) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE {
+		t.Fatalf("unexpired sandbox %v %v, want FAILED / LOST_ON_DEVICE", s, endReason(e.m, lost))
+	}
+	if s, _ := e.m.State(expiring); s != ownsandv1.SandboxState_SANDBOX_STATE_DELETED || endReason(e.m, expiring) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
+		t.Fatalf("sandbox whose TTL passed during cleanup %v %v, want DELETED / IDLE_TTL_EXPIRED", s, endReason(e.m, expiring))
+	}
+	if rec := persistedRecord(t, e.st, expiring); rec.State != ownsandv1.SandboxState_SANDBOX_STATE_DELETED || rec.EndReason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
+		t.Fatalf("saved record %v / %v, want DELETED / IDLE_TTL_EXPIRED", rec.State, rec.EndReason)
+	}
+	var reported *ownsandv1.SandboxStateEntry
+	for _, entry := range e.m.StateReport(1, nil).GetSandboxes() {
+		if entry.GetSandboxId() == expiring {
+			reported = entry
+		}
+	}
+	if reported == nil || reported.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED || reported.GetEndReason() != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
+		t.Fatalf("state report entry %v, want DELETED / IDLE_TTL_EXPIRED", reported)
+	}
+}
+
 // TestRestartKeepsRecordLiveWhenFileRemovalFails checks that a failed Delete
 // at start leaves the record live and persisted, so the next start retries,
 // and that the terminal state is reported only after the files are gone.
@@ -2155,6 +2204,58 @@ func TestRemoveAllRetriesFailedDeletion(t *testing.T) {
 	}
 	if e.rt.deleteCalls != 3 {
 		t.Fatalf("Delete calls after a complete clean-up = %d, want 3", e.rt.deleteCalls)
+	}
+}
+
+// TestRemoveAllDropsCompletedDeletionsBeforeRestart checks that a device
+// removal in which one runtime deletion succeeds and another fails removes
+// the completed sandbox's record at once, keeps the failed one, and that an
+// agent restart then neither deletes nor reports the completed sandbox again.
+func TestRemoveAllDropsCompletedDeletionsBeforeRestart(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	a := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	b := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	e.rt.deleteFails = 1
+	if err := e.removeAllAndWipe(ctx); err == nil {
+		t.Fatal("RemoveAll returned nil although a runtime Delete failed")
+	}
+	if e.rt.deleteCalls != 2 {
+		t.Fatalf("Delete calls after the first attempt = %d, want 2", e.rt.deleteCalls)
+	}
+	var kept, done string
+	for _, id := range []string{a, b} {
+		if _, err := os.Stat(e.st.Path(store.SandboxesDir, id+".json")); err == nil {
+			kept = id
+		} else if errors.Is(err, os.ErrNotExist) {
+			done = id
+		} else {
+			t.Fatal(err)
+		}
+	}
+	if kept == "" || done == "" {
+		t.Fatalf("records after a partial removal: kept %q, completed %q; want one of each", kept, done)
+	}
+
+	e.restart()
+	// The restart reconciles only the failed sandbox: its VM outlived the
+	// agent, so reconcile deletes it once. The completed sandbox has no
+	// record and gets no further Delete.
+	if e.rt.deleteCalls != 3 {
+		t.Fatalf("Delete calls after the restart = %d, want 3 (one for the remaining sandbox only)", e.rt.deleteCalls)
+	}
+	if _, ok := e.m.State(done); ok {
+		t.Fatal("completed sandbox is tracked again after the restart")
+	}
+	if s, _ := e.m.State(kept); s != ownsandv1.SandboxState_SANDBOX_STATE_FAILED || endReason(e.m, kept) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE {
+		t.Fatalf("remaining sandbox state after the restart %v %v, want FAILED / LOST_ON_DEVICE", s, endReason(e.m, kept))
+	}
+
+	if err := e.removeAllAndWipe(ctx); err != nil {
+		t.Fatalf("retry returned %v", err)
+	}
+	if e.rt.hasFiles(kept) || e.rt.hasFiles(done) {
+		t.Fatal("runtime files left after the complete removal")
 	}
 }
 
@@ -2307,6 +2408,60 @@ func TestWithRunningRejectsRestartPendingCleanup(t *testing.T) {
 	if calls := e.rt.deleteCallCount(); calls != 2 || e.rt.hasFiles(id) {
 		t.Errorf("Delete calls = %d, files remain = %v, want two calls and no files", calls, e.rt.hasFiles(id))
 	}
+}
+
+// TestTouchFileAfterIdleDeadline checks that a file operation that arrives
+// after the idle deadline elapsed does not renew it, while one before the
+// deadline does, and that a running exec or Touch (exec start/end) still renews.
+func TestTouchFileAfterIdleDeadline(t *testing.T) {
+	ctx := context.Background()
+	t.Run("late file operation does not renew", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.create(time.Hour, 4*time.Hour).GetSandboxId()
+		e.clk.Advance(time.Hour + time.Second)
+		e.m.TouchFile(id)
+		e.m.Tick(ctx, false)
+		e.m.bg.Wait()
+		if state, _ := e.m.State(id); state != ownsandv1.SandboxState_SANDBOX_STATE_DELETED ||
+			endReason(e.m, id) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
+			t.Errorf("state = %v, reason = %v, want DELETED/IDLE_TTL_EXPIRED", state, endReason(e.m, id))
+		}
+	})
+	t.Run("file operation before the deadline renews", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.create(time.Hour, 4*time.Hour).GetSandboxId()
+		e.clk.Advance(59 * time.Minute)
+		e.m.TouchFile(id)
+		e.clk.Advance(2 * time.Minute)
+		e.m.Tick(ctx, false)
+		e.m.bg.Wait()
+		if state, _ := e.m.State(id); state != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+			t.Errorf("state = %v, want RUNNING", state)
+		}
+	})
+	t.Run("running exec keeps the sandbox active", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.create(time.Hour, 4*time.Hour).GetSandboxId()
+		e.ex.running[id] = true
+		e.clk.Advance(time.Hour + time.Second)
+		e.m.TouchFile(id)
+		e.m.Tick(ctx, false)
+		e.m.bg.Wait()
+		if state, _ := e.m.State(id); state != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+			t.Errorf("state = %v, want RUNNING", state)
+		}
+	})
+	t.Run("Touch still renews an elapsed deadline", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.create(time.Hour, 4*time.Hour).GetSandboxId()
+		e.clk.Advance(time.Hour + time.Second)
+		e.m.Touch(id)
+		e.m.Tick(ctx, false)
+		e.m.bg.Wait()
+		if state, _ := e.m.State(id); state != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+			t.Errorf("state = %v, want RUNNING", state)
+		}
+	})
 }
 
 func TestSurvivingVMIsStoppedAtStart(t *testing.T) {
@@ -4025,6 +4180,56 @@ func TestPauseAndResumeUndoTheRuntimeWhenTheRevisionSaveFails(t *testing.T) {
 	restore()
 	en, err = e.m.Resume(ctx, resumeCmd)
 	check("resume after the store recovered", en, err, false, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, false, 3, 3)
+}
+
+// TestPauseResumeRollbackIsBoundedAndKeepsStateUncertain checks the rollback
+// that follows a failed revision save: the runtime gets a bounded context, so
+// a native wait can end within the rollback budget, and a rollback that ends
+// at that deadline is joined with the save error and leaves the VM state
+// uncertain, never confirmed.
+func TestPauseResumeRollbackIsBoundedAndKeepsStateUncertain(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"pause_rollback", "resume_rollback"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			ctx := t.Context()
+			id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+			original := func() (*ownsandv1.SandboxStateEntry, error) {
+				return e.m.Pause(ctx, &ownsandv1.PauseSandboxCommand{SandboxId: id})
+			}
+			undoFault := &e.rt.resumeErr
+			if name == "resume_rollback" {
+				if _, err := original(); err != nil {
+					t.Fatal(err)
+				}
+				original = func() (*ownsandv1.SandboxStateEntry, error) {
+					return e.m.Resume(ctx, &ownsandv1.ResumeSandboxCommand{SandboxId: id})
+				}
+				undoFault = &e.rt.pauseErr
+			}
+			*undoFault = context.DeadlineExceeded
+			restore := breakFile(t, filepath.Join(e.st.Dir(), store.AgentFile))
+			before := time.Now()
+			entry, err := original()
+			restore()
+			if entry != nil || err == nil || !strings.Contains(err.Error(), "sandboxes: persist revision:") || !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("original command = %v, %v; want the revision error joined with the rollback deadline error", entry, err)
+			}
+			e.rt.mu.Lock()
+			deadline, hasDeadline := e.rt.lastMoveDeadline, e.rt.lastMoveHasDeadline
+			e.rt.mu.Unlock()
+			if !hasDeadline || !deadline.After(before) || deadline.After(before.Add(time.Minute)) {
+				t.Fatalf("rollback context deadline = %v (set: %v), want a bound within one minute of %v", deadline, hasDeadline, before)
+			}
+			e.m.mu.Lock()
+			uncertain := e.m.sandboxes[id].runtimeStateUncertain
+			e.m.mu.Unlock()
+			if !uncertain {
+				t.Fatal("sandbox is not marked runtime-state-uncertain after the rollback ended at its deadline")
+			}
+		})
+	}
 }
 
 func TestPauseResumeAfterFailedRollback(t *testing.T) {

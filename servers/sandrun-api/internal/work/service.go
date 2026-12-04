@@ -271,6 +271,11 @@ func (h *Handler) CancelRequest(ctx context.Context, req *connect.Request[sandru
 		if cur.State != reqQueued {
 			return api.ErrPrecondition("only a QUEUED request can be canceled")
 		}
+		// A requeue increments the count, so a mismatch means the caller
+		// confirmed an earlier attempt of this request.
+		if req.Msg.ExpectedStartAttempts != nil && cur.StartAttempts != req.Msg.GetExpectedStartAttempts() {
+			return api.ErrPrecondition("the request start attempts changed since the confirmation")
+		}
 		out, _, err = e.endRequestTx(ctx, tx, id, RequestEnd{State: reqCanceled, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER})
 		if err != nil {
 			return err
@@ -475,6 +480,34 @@ func (h *Handler) GetCapacity(ctx context.Context, req *connect.Request[sandrunv
 
 type watchQueueRotationKey struct{}
 
+type watchQueueSlotHoldKey struct{}
+
+// watchQueueSlotHold carries the admission slot from WatchQueue to the HTTP
+// wrapper. The user ID is known only after Authorize inside the handler, but
+// Connect writes and flushes the final status after the handler returns, so
+// the wrapper releases the slot once the whole response has finished.
+type watchQueueSlotHold struct {
+	mu      sync.Mutex
+	release func()
+}
+
+func (h *watchQueueSlotHold) set(release func()) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.release = release
+}
+
+// done releases the held slot at most once.
+func (h *watchQueueSlotHold) done() {
+	h.mu.Lock()
+	release := h.release
+	h.release = nil
+	h.mu.Unlock()
+	if release != nil {
+		release()
+	}
+}
+
 var (
 	errWatchQueueRotation   = errors.New("watch queue rotation")
 	errWatchMembershipEnded = errors.New("watch queue membership ended")
@@ -490,7 +523,13 @@ func (h *Handler) withWatchQueueDeadline(next http.Handler, errorWriter *connect
 			_ = errorWriter.Write(w, req, h.e.svc.Internal(ctx, "set watch queue response write deadline", err))
 			return
 		}
-		next.ServeHTTP(w, req.WithContext(context.WithValue(ctx, watchQueueRotationKey{}, rotateAt)))
+		// Release the admission slot after the response completes, on a write
+		// failure or on a panic, not when the WatchQueue method returns.
+		hold := &watchQueueSlotHold{}
+		defer hold.done()
+		ctx = context.WithValue(ctx, watchQueueRotationKey{}, rotateAt)
+		ctx = context.WithValue(ctx, watchQueueSlotHoldKey{}, hold)
+		next.ServeHTTP(w, req.WithContext(ctx))
 	})
 }
 
@@ -525,7 +564,11 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 		}
 		return connect.NewError(connect.CodeResourceExhausted, errors.New("too many open queue watches for this user"))
 	}
-	defer h.watchSlots.release(c.UserID)
+	if hold, ok := ctx.Value(watchQueueSlotHoldKey{}).(*watchQueueSlotHold); ok {
+		hold.set(func() { h.watchSlots.release(c.UserID) })
+	} else {
+		defer h.watchSlots.release(c.UserID)
+	}
 	membershipEnded := func() error {
 		s.Logger.InfoContext(ctx, "watch_queue_membership_ended",
 			slog.String("organization_id", c.OrganizationID), slog.String("membership_id", c.MembershipID))

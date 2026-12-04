@@ -442,6 +442,215 @@ func TestUnsupportedExpect(t *testing.T) {
 	}
 }
 
+// acceptHandoff passes one accepted connection from a worker goroutine to a
+// test. The worker owns the connection until the test receives it. If setup
+// ends first (a timeout, a failed assertion or the test returning), the worker
+// closes the connection instead of leaving it open after teardown.
+type acceptHandoff struct {
+	conns   chan net.Conn
+	errs    chan error
+	done    chan struct{}
+	stopped sync.Once
+	worker  sync.WaitGroup
+}
+
+// startAcceptHandoff runs accept in a worker goroutine and registers cleanup
+// that ends the handoff and waits for the worker. Cleanup runs after the
+// deferred listener close of the test, so a blocked accept has returned by then.
+func startAcceptHandoff(t *testing.T, accept func() (net.Conn, error)) *acceptHandoff {
+	t.Helper()
+	h := &acceptHandoff{
+		conns: make(chan net.Conn),
+		errs:  make(chan error, 1),
+		done:  make(chan struct{}),
+	}
+	h.worker.Add(1)
+	go func() {
+		defer h.worker.Done()
+		conn, err := accept()
+		if err != nil {
+			h.errs <- err
+			return
+		}
+		select {
+		case h.conns <- conn:
+		case <-h.done:
+			_ = conn.Close()
+		}
+	}()
+	t.Cleanup(h.stop)
+	return h
+}
+
+// stop ends the handoff and waits for the worker. It is safe to call more than
+// once.
+func (h *acceptHandoff) stop() {
+	h.stopped.Do(func() { close(h.done) })
+	h.worker.Wait()
+}
+
+// receiveWithin takes the accepted connection or returns the accept error. A
+// timeout ends the handoff, so the worker closes a connection that arrives late.
+func (h *acceptHandoff) receiveWithin(timeout time.Duration) (net.Conn, error) {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case conn := <-h.conns:
+		return conn, nil
+	case err := <-h.errs:
+		return nil, err
+	case <-timer.C:
+		h.stop()
+		return nil, errors.New("timed out waiting for the accepted connection")
+	}
+}
+
+// receive takes the accepted connection and fails the test on an accept error
+// or a timeout. The caller owns the returned connection.
+func (h *acceptHandoff) receive(t *testing.T) net.Conn {
+	t.Helper()
+	conn, err := h.receiveWithin(5 * time.Second)
+	if err != nil {
+		t.Fatalf("accept: %v", err)
+	}
+	return conn
+}
+
+// TestAcceptHandoff checks the handoff helper that the observer fixtures use.
+func TestAcceptHandoff(t *testing.T) {
+	t.Parallel()
+
+	listen := func(t *testing.T) net.Listener {
+		t.Helper()
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen: %v", err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		return ln
+	}
+
+	t.Run("closes the accepted socket when setup ends first", func(t *testing.T) {
+		t.Parallel()
+		ln := listen(t)
+		acceptedByWorker := make(chan struct{})
+		h := startAcceptHandoff(t, func() (net.Conn, error) {
+			conn, err := ln.Accept()
+			close(acceptedByWorker)
+			return conn, err
+		})
+		client, err := net.Dial("tcp", ln.Addr().String())
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer client.Close()
+		select {
+		case <-acceptedByWorker:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for the worker to accept")
+		}
+
+		// Nobody receives the connection; setup ends instead.
+		stopped := make(chan struct{})
+		go func() {
+			h.stop()
+			close(stopped)
+		}()
+		select {
+		case <-stopped:
+		case <-time.After(5 * time.Second):
+			t.Fatal("worker goroutine did not finish after setup ended")
+		}
+		if err := client.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatalf("set read deadline: %v", err)
+		}
+		// A closed server socket reads as EOF or a reset; an open one would
+		// time out.
+		_, err = client.Read(make([]byte, 1))
+		var netErr net.Error
+		if err == nil || (errors.As(err, &netErr) && netErr.Timeout()) {
+			t.Fatalf("client read = %v; want the abandoned server socket closed", err)
+		}
+	})
+
+	t.Run("keeps the accepted socket for the receiver", func(t *testing.T) {
+		t.Parallel()
+		ln := listen(t)
+		h := startAcceptHandoff(t, ln.Accept)
+		client, err := net.Dial("tcp", ln.Addr().String())
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer client.Close()
+		conn := h.receive(t)
+		defer conn.Close()
+		deadline := time.Now().Add(5 * time.Second)
+		_ = client.SetDeadline(deadline)
+		_ = conn.SetDeadline(deadline)
+		if _, err := io.WriteString(client, "x"); err != nil {
+			t.Fatalf("client write: %v", err)
+		}
+		got := make([]byte, 1)
+		if _, err := io.ReadFull(conn, got); err != nil || string(got) != "x" {
+			t.Fatalf("server read %q, %v; want %q", got, err, "x")
+		}
+		h.stop()
+		// The receiver still owns the socket after the handoff ends.
+		if _, err := io.WriteString(conn, "y"); err != nil {
+			t.Fatalf("server write after stop: %v", err)
+		}
+	})
+
+	t.Run("reports an accept failure", func(t *testing.T) {
+		t.Parallel()
+		wantErr := errors.New("accept failed")
+		h := startAcceptHandoff(t, func() (net.Conn, error) { return nil, wantErr })
+		conn, err := h.receiveWithin(5 * time.Second)
+		if conn != nil || !errors.Is(err, wantErr) {
+			t.Fatalf("receive = %v, %v; want the accept error", conn, err)
+		}
+	})
+
+	t.Run("closes a connection that arrives after the receive timed out", func(t *testing.T) {
+		t.Parallel()
+		ln := listen(t)
+		release := make(chan struct{})
+		var serverSide net.Conn
+		h := startAcceptHandoff(t, func() (net.Conn, error) {
+			<-release
+			conn, err := ln.Accept()
+			serverSide = conn
+			return conn, err
+		})
+		client, err := net.Dial("tcp", ln.Addr().String())
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer client.Close()
+		// The receive times out while the worker is still waiting to accept,
+		// so the handoff ends first.
+		go func() {
+			time.Sleep(20 * time.Millisecond)
+			close(release)
+		}()
+		conn, err := h.receiveWithin(time.Millisecond)
+		if conn != nil || err == nil {
+			t.Fatalf("receive = %v, %v; want a timeout", conn, err)
+		}
+		// receiveWithin waited for the worker, so serverSide is safe to read.
+		if serverSide == nil {
+			t.Fatal("worker did not accept")
+		}
+		if err := client.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatalf("set read deadline: %v", err)
+		}
+		var netErr net.Error
+		if _, err := client.Read(make([]byte, 1)); err == nil || (errors.As(err, &netErr) && netErr.Timeout()) {
+			t.Fatalf("client read = %v; want the late socket closed", err)
+		}
+	})
+}
+
 // TestObservedConnForwardsTrafficUnchanged checks that the wrapper passes bytes
 // through unmodified in both directions and keeps CloseWrite, which net/http
 // uses to half-close, and that observing a connection starts no goroutine.
@@ -456,29 +665,13 @@ func TestObservedConnForwardsTrafficUnchanged(t *testing.T) {
 	defer listener.Close()
 	observed := ObserveListener(listener, logger)
 
-	accepted := make(chan net.Conn, 1)
-	go func() {
-		conn, err := observed.Accept()
-		if err != nil {
-			close(accepted)
-			return
-		}
-		accepted <- conn
-	}()
+	handoff := startAcceptHandoff(t, observed.Accept)
 	client, err := net.Dial("tcp", listener.Addr().String())
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
 	defer client.Close()
-	var conn net.Conn
-	select {
-	case conn = <-accepted:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for the accepted connection")
-	}
-	if conn == nil {
-		t.Fatal("accept failed")
-	}
+	conn := handoff.receive(t)
 	// Close the accepted socket on every exit path, including a failed
 	// assertion above the explicit close below. Closing twice is harmless.
 	t.Cleanup(func() { _ = conn.Close() })
@@ -545,29 +738,13 @@ func TestObservedConnStalledReadFailsWithTimeout(t *testing.T) {
 	defer listener.Close()
 	observed := ObserveListener(listener, logger)
 
-	accepted := make(chan net.Conn, 1)
-	go func() {
-		conn, err := observed.Accept()
-		if err != nil {
-			close(accepted)
-			return
-		}
-		accepted <- conn
-	}()
+	handoff := startAcceptHandoff(t, observed.Accept)
 	client, err := net.Dial("tcp", listener.Addr().String())
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
 	defer client.Close()
-	var conn net.Conn
-	select {
-	case conn = <-accepted:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for the accepted connection")
-	}
-	if conn == nil {
-		t.Fatal("accept failed")
-	}
+	conn := handoff.receive(t)
 	t.Cleanup(func() { _ = conn.Close() })
 
 	if err := conn.SetReadDeadline(time.Now().Add(50 * time.Millisecond)); err != nil {
@@ -1506,24 +1683,13 @@ func TestBoundedConnCloseWrite(t *testing.T) {
 			t.Fatalf("listen: %v", err)
 		}
 		defer ln.Close()
-		accepted := make(chan net.Conn, 1)
-		go func() {
-			conn, err := ln.Accept()
-			if err != nil {
-				close(accepted)
-				return
-			}
-			accepted <- conn
-		}()
+		handoff := startAcceptHandoff(t, ln.Accept)
 		client, err := net.Dial("tcp", ln.Addr().String())
 		if err != nil {
 			t.Fatalf("dial: %v", err)
 		}
 		defer client.Close()
-		serverSide, ok := <-accepted
-		if !ok {
-			t.Fatal("accept failed")
-		}
+		serverSide := handoff.receive(t)
 		defer serverSide.Close()
 		deadline := time.Now().Add(5 * time.Second)
 		_ = client.SetDeadline(deadline)
@@ -1998,15 +2164,19 @@ func TestHandlerExpectationFailedIsNotClaimedAsARejection(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			addr, logs := serveObserved(t, func(w http.ResponseWriter, r *http.Request) {
+			// A closing handler responds only after the connection read both
+			// heads, so that its close cannot race the read of the second head.
+			gate := newHeadGate(len(tc.request), headReadTimeout)
+			addr, logs := serveObservedOn(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/teapot" {
 					return
 				}
 				if tc.handlerClose {
+					gate.hold()
 					w.Header().Set("Connection", "close")
 				}
 				w.WriteHeader(http.StatusExpectationFailed)
-			})
+			}, nil, gate.counter.wrap)
 			conn, err := net.Dial("tcp", addr)
 			if err != nil {
 				t.Fatalf("dial: %v", err)
@@ -2019,6 +2189,7 @@ func TestHandlerExpectationFailedIsNotClaimedAsARejection(t *testing.T) {
 			// net/http closes the connection after a 417 with Connection: close, and
 			// after its own 417, so the read ends at EOF.
 			response := readUntilServerClose(t, conn)
+			gate.requireReleasedAfterRead(t)
 			if got := bytes.Count(response, []byte("HTTP/1.1 417 Expectation Failed\r\n")); got != tc.statuses {
 				t.Errorf("417 status lines = %d, want %d: %q", got, tc.statuses, response)
 			}

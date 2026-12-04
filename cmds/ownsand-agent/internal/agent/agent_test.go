@@ -342,15 +342,40 @@ func TestRemovalFencesInFlightStatusWrite(t *testing.T) {
 			waitClosed(t, written, "the status write to finish")
 		})
 	}
-	t.Cleanup(finishWriter)
+	// The drain hook proves that the removal reached stopStatusWriter while
+	// the writer still holds statusMu, so the wait below is not a guess about
+	// goroutine scheduling.
+	drainEntered := make(chan struct{})
+	a.statusDrainHook = func() { close(drainEntered) }
+	removalStarted := make(chan struct{})
+	removed := make(chan error, 1)
+	removalDone := make(chan struct{})
+	// The cleanup releases the writer first and then joins the removal
+	// goroutine, so no goroutine outlives the test on any exit path.
+	t.Cleanup(func() {
+		finishWriter()
+		select {
+		case <-removalStarted:
+			select {
+			case <-removalDone:
+			case <-time.After(20 * time.Second):
+				t.Error("removal goroutine did not finish")
+			}
+		default:
+		}
+	})
 	go func() {
 		defer close(written)
 		a.writeStatus(t.Context())
 	}()
 	waitClosed(t, entered, "the status write to enter the hook")
 
-	removed := make(chan error, 1)
-	go func() { removed <- a.removeDevice(context.Background()) }()
+	go func() {
+		defer close(removalDone)
+		close(removalStarted)
+		removed <- a.removeDevice(context.Background())
+	}()
+	waitClosed(t, drainEntered, "the removal to reach the status drain")
 	select {
 	case err := <-removed:
 		t.Fatalf("removal finished while a status write was in flight: %v", err)
@@ -452,19 +477,25 @@ func TestHeartbeatReportsFreeDiskChanges(t *testing.T) {
 			return samples[i], nil
 		}
 	})
-	next := func(e *ownsandv1.AgentEnvelope) bool {
-		return e.GetHeartbeat() != nil || e.GetCapabilityReport() != nil
-	}
-	env, index := h.wait(0, "initial capability report", next)
+	// A refresh runs after its heartbeat on a worker goroutine, so a slow
+	// probe lets the next heartbeat reach the control plane first. Follow the
+	// heartbeats and the capability reports as two ordered streams instead of
+	// one interleaved sequence.
+	isHeartbeat := func(e *ownsandv1.AgentEnvelope) bool { return e.GetHeartbeat() != nil }
+	isReport := func(e *ownsandv1.AgentEnvelope) bool { return e.GetCapabilityReport() != nil }
+	env, index := h.wait(0, "initial capability report", isReport)
 	if got := env.GetCapabilityReport().GetCapabilities().GetFreeDiskBytes(); got != 10*gib {
 		t.Fatalf("initial report free disk = %d, want %d", got, 10*gib)
 	}
+	reportFrom, heartbeatFrom := index+1, 0
 	for i, want := range []int64{6 * gib, 8 * gib} {
-		env, index = h.wait(index+1, "heartbeat", next)
+		env, index = h.wait(heartbeatFrom, "heartbeat", isHeartbeat)
+		heartbeatFrom = index + 1
 		if got := env.GetHeartbeat().GetSequence(); got != uint64(i+1) {
 			t.Fatalf("heartbeat sequence = %d, want %d", got, i+1)
 		}
-		env, index = h.wait(index+1, "free disk refresh", next)
+		env, index = h.wait(reportFrom, "free disk refresh", isReport)
+		reportFrom = index + 1
 		if got := env.GetCapabilityReport().GetCapabilities().GetFreeDiskBytes(); got != want {
 			t.Fatalf("capability report after heartbeat %d has free disk %d, want %d", i+1, got, want)
 		}
@@ -833,8 +864,8 @@ func TestDeviceRemovalFencesDispatchedCreate(t *testing.T) {
 			case <-time.After(10 * time.Second):
 				t.Fatal("agent did not reach removal confirmation")
 			}
-			if state, err := st.LoadAgent(); err != nil || !state.Removal.CleanupDone {
-				t.Fatalf("clean-up was not recorded before confirmation: %+v, %v", state, err)
+			if state := loadAgentState(t, st, "clean-up recorded before confirmation"); !state.Removal.CleanupDone {
+				t.Fatalf("clean-up was not recorded before confirmation: %+v", state.Removal)
 			}
 
 			resumeCreate()
@@ -961,6 +992,68 @@ func (r *failFirstDeleteRuntime) Delete(ctx context.Context, id string) error {
 	return r.Runtime.Delete(ctx, id)
 }
 
+// fatalfer is the part of testing.TB that loadAgentState reports through, so
+// a test can observe the failure message.
+type fatalfer interface {
+	Helper()
+	Fatalf(format string, args ...any)
+}
+
+// loadAgentState loads agent.json and fails the test with the load error and
+// the given description when the record is unreadable, so a caller never
+// dereferences the nil state that store.LoadAgent returns with an error.
+func loadAgentState(t fatalfer, st *store.Store, what string) *store.AgentState {
+	t.Helper()
+	state, err := st.LoadAgent()
+	if err != nil {
+		t.Fatalf("%s: load agent state: %v", what, err)
+		return nil
+	}
+	return state
+}
+
+// failureRecorder captures a Fatalf call without ending the test; it panics
+// with a sentinel so that the code after Fatalf does not run, as FailNow does.
+type failureRecorder struct{ msg string }
+
+type recordedFatal struct{}
+
+func (*failureRecorder) Helper() {}
+
+func (r *failureRecorder) Fatalf(format string, args ...any) {
+	r.msg = fmt.Sprintf(format, args...)
+	panic(recordedFatal{})
+}
+
+// TestLoadAgentStateReportsLoadError checks that an unreadable agent.json is
+// reported with the load error instead of a nil-state dereference, and that
+// a valid record is returned unchanged.
+func TestLoadAgentStateReportsLoadError(t *testing.T) {
+	t.Parallel()
+	cp := testcp.New(t)
+	st, _ := enrollDevice(t, cp)
+	if state := loadAgentState(t, st, "valid record"); state == nil {
+		t.Fatal("valid record: nil state")
+	}
+	if err := os.WriteFile(st.Path(store.AgentFile), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := &failureRecorder{}
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				if _, ok := r.(recordedFatal); !ok {
+					t.Fatalf("loadAgentState panicked with %v, want a reported load error", r)
+				}
+			}
+		}()
+		loadAgentState(rec, st, "unreadable record")
+	}()
+	if !strings.Contains(rec.msg, "unreadable record: load agent state:") || !strings.Contains(rec.msg, "invalid character") {
+		t.Fatalf("failure message %q does not name the load error", rec.msg)
+	}
+}
+
 // TestRemovalRetriesFailedSandboxDeletion checks that a runtime deletion
 // that fails during the device removal keeps the clean-up pending, with the
 // sandbox record on disk and no removal confirmation, and that the retry of
@@ -1000,8 +1093,8 @@ func TestRemovalRetriesFailedSandboxDeletion(t *testing.T) {
 	if cp.Confirms() != 0 {
 		t.Fatal("removal confirmed although the clean-up failed")
 	}
-	if state, err := st.LoadAgent(); err != nil || !state.Removal.NoticeReceived || state.Removal.CleanupDone {
-		t.Fatalf("removal state after the failed clean-up: %+v, %v", state.Removal, err)
+	if state := loadAgentState(t, st, "removal state after the failed clean-up"); !state.Removal.NoticeReceived || state.Removal.CleanupDone {
+		t.Fatalf("removal state after the failed clean-up: %+v", state.Removal)
 	}
 	if _, err := os.Stat(st.Path(store.SandboxesDir, sandboxID+".json")); err != nil {
 		t.Fatalf("sandbox record after the failed clean-up: %v", err)
@@ -1180,7 +1273,10 @@ func TestSnapshotExportImport(t *testing.T) {
 	b := bucket(t)
 	cp.SetSignedURLBase(b.URL)
 	st, id := enrollDevice(t, cp)
-	h := start(t, cp, st, id)
+	// The recorded logs tell a checksum failure from a missing download: both
+	// reach the control plane as the same DATA_LOSS status.
+	rec := newRecordingHandler()
+	h := startWith(t, cp, st, id, func(o *Options) { o.Logger = slog.New(rec) })
 	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
 	sandboxID, _ := uuidv7.NewString()
 	if res := h.command(createCommand(sandboxID)); res.GetError() != nil {
@@ -1199,18 +1295,24 @@ func TestSnapshotExportImport(t *testing.T) {
 	b2 := proto.Clone(snap).(*ownsandv1.SnapshotStateEntry)
 	b2.SnapshotId = imported
 	// The fake bucket keys objects by snapshot ID; copy the parts.
-	for _, p := range parts {
-		resp, err := http.Get(fmt.Sprintf("%s/%s/%d", b.URL, snapID, p.GetPartNumber()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		data, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		req, _ := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/%s/%d", b.URL, imported, p.GetPartNumber()), bytes.NewReader(data))
-		if _, err := http.DefaultClient.Do(req); err != nil {
-			t.Fatal(err)
+	copyParts := func(dst string) {
+		t.Helper()
+		for _, p := range parts {
+			resp, err := http.Get(fmt.Sprintf("%s/%s/%d", b.URL, snapID, p.GetPartNumber()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			req, _ := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/%s/%d", b.URL, dst, p.GetPartNumber()), bytes.NewReader(data))
+			resp2, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp2.Body.Close()
 		}
 	}
+	copyParts(imported)
 	res = h.command(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_ImportSnapshot{ImportSnapshot: &ownsandv1.ImportSnapshotCommand{Snapshot: b2, Parts: parts}}})
 	if res.GetError() != nil || res.GetImportSnapshot().GetSnapshot().GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY {
 		t.Fatalf("import %v", res)
@@ -1222,13 +1324,40 @@ func TestSnapshotExportImport(t *testing.T) {
 	if res := h.command(cmd); res.GetCreateSandbox().GetSandbox().GetRestorePath() != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_DISK_COLD_BOOT {
 		t.Fatalf("create from imported snapshot %v", res)
 	}
-	// A tampered hash fails the import.
-	parts[0].Sha256[0] ^= 1
+	// A tampered hash fails the import. The parts exist in the bucket, so the
+	// failure must come from the checksum comparison and not from a download
+	// error.
 	bad, _ := uuidv7.NewString()
+	copyParts(bad)
+	badParts := make([]*ownsandv1.SnapshotPart, len(parts))
+	for i, p := range parts {
+		badParts[i] = proto.Clone(p).(*ownsandv1.SnapshotPart)
+	}
+	badParts[0].Sha256[0] ^= 1
 	b3 := proto.Clone(snap).(*ownsandv1.SnapshotStateEntry)
 	b3.SnapshotId = bad
-	if res := h.command(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_ImportSnapshot{ImportSnapshot: &ownsandv1.ImportSnapshotCommand{Snapshot: b3, Parts: parts}}}); res.GetError() == nil {
+	res = h.command(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_ImportSnapshot{ImportSnapshot: &ownsandv1.ImportSnapshotCommand{Snapshot: b3, Parts: badParts}}})
+	if res.GetError() == nil {
 		t.Fatal("tampered import accepted")
+	}
+	if got := res.GetError().GetCode(); got != ownsandv1.ErrorCode_ERROR_CODE_DATA_LOSS {
+		t.Fatalf("tampered import code %v, want DATA_LOSS", got)
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	var failures []string
+	for _, r := range *rec.records {
+		if r.Message != "snapshot import failed" {
+			continue
+		}
+		attrs := map[string]string{}
+		r.Attrs(func(a slog.Attr) bool { attrs[a.Key] = a.Value.String(); return true })
+		if attrs["snapshot_id"] == bad {
+			failures = append(failures, attrs["error"])
+		}
+	}
+	if len(failures) != 1 || !strings.Contains(failures[0], "does not match its size and SHA-256") || strings.Contains(failures[0], "HTTP 404") {
+		t.Fatalf("tampered import failures %q, want one checksum mismatch", failures)
 	}
 }
 
@@ -1374,6 +1503,7 @@ type getGate struct {
 	mu       sync.Mutex
 	gets     int
 	started  chan struct{}
+	holding  chan struct{}
 	earlyGET chan struct{}
 	release  chan struct{}
 	once     sync.Once
@@ -1386,6 +1516,7 @@ func newGetGate(id string) *getGate {
 	return &getGate{
 		id:       id,
 		started:  make(chan struct{}),
+		holding:  make(chan struct{}),
 		earlyGET: make(chan struct{}),
 		release:  make(chan struct{}),
 	}
@@ -1465,12 +1596,23 @@ func (g *getGate) hook(r *http.Request) int {
 	g.mu.Unlock()
 	if first {
 		close(g.started)
-		select {
-		case <-g.release:
-		case <-r.Context().Done():
-		}
+		g.hold(r.Context())
 	}
 	return 0
+}
+
+// hold is the wait of the first matching download. It closes holding on the
+// way into the wait and returns only after the gate is released or ctx ends,
+// so a closed holding channel proves the request is parked here and cannot
+// have returned: started alone only proves that the hook was entered. A select
+// cannot signal after it commits, so holding closes just before it; the
+// request cannot leave hold without that select returning.
+func (g *getGate) hold(ctx context.Context) {
+	close(g.holding)
+	select {
+	case <-g.release:
+	case <-ctx.Done():
+	}
 }
 
 func (g *getGate) count() int {
@@ -2415,11 +2557,18 @@ func TestImportStopsWhenStaleCopyRemovalFails(t *testing.T) {
 	id, _ := uuidv7.NewString()
 	counter := &getCounter{id: id}
 	script := newRemovalScript()
-	env := newUpdateEnv(t, false)
+	// Hold the installer behind a gate so that the update cannot install and
+	// restart before the import result is delivered and checked.
+	env := newUpdateEnv(t, true)
 	f := newImportFixtureWith(t, counter.hook, env.tweak)
+	releaseInstaller := sync.OnceFunc(func() { close(env.unblock) })
+	t.Cleanup(releaseInstaller)
 	staged := f.markedCopy(t, id, script)
 	downloads := counter.n.Load()
 	f.stageUpdate(t)
+	if n := env.installs.Load(); n != 0 {
+		t.Fatalf("installer calls before the import = %d, want 0", n)
+	}
 	if res := f.h.command(staged); res.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_INTERNAL {
 		t.Fatalf("import with a failing removal = %v", res)
 	}
@@ -2429,7 +2578,12 @@ func TestImportStopsWhenStaleCopyRemovalFails(t *testing.T) {
 	if !f.h.agent.Sandboxes.HasSnapshot(id) {
 		t.Fatal("failed removal dropped the manager entry")
 	}
+	// The import released its reservation, so the update installs once the
+	// gate opens.
+	waitClosed(t, env.entered, "the installation after the failed import")
+	releaseInstaller()
 	waitInstalls(t, env, 1)
+	f.h.requireRunResult(ErrRestart)
 }
 
 // TestUpdateDefersToSandboxDuringTransfers checks that a live sandbox still
@@ -2566,6 +2720,10 @@ type gateRuntime struct {
 	release  chan struct{}
 	canceled chan struct{}
 	once     sync.Once
+	// holdAfterCancel, when a test sets it before it cancels the create,
+	// keeps Create from returning after it reported the cancellation until
+	// the test closes it.
+	holdAfterCancel chan struct{}
 }
 
 func newGateRuntime(r vmruntime.Runtime) *gateRuntime {
@@ -2579,6 +2737,9 @@ func (g *gateRuntime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntim
 		return g.Runtime.Create(ctx, spec)
 	case <-ctx.Done():
 		close(g.canceled)
+		if g.holdAfterCancel != nil {
+			<-g.holdAfterCancel
+		}
 		return nil, ctx.Err()
 	}
 }
@@ -2758,6 +2919,36 @@ func TestShutdownCancelsRunningCreate(t *testing.T) {
 	case <-gate.canceled:
 	case <-time.After(10 * time.Second):
 		t.Fatal("agent shutdown did not cancel the create")
+	}
+}
+
+// TestShutdownWaitsForRunningCommandWorker pins that Run returns only after
+// the worker of a create command ended: after the runtime reports the cancel,
+// the worker still saves the failed create record, and the caller of Run may
+// delete the state directory as soon as Run returns.
+func TestShutdownWaitsForRunningCommandWorker(t *testing.T) {
+	h, gate, _, _ := startGated(t)
+	hold := make(chan struct{})
+	var release sync.Once
+	releaseWorker := func() { release.Do(func() { close(hold) }) }
+	t.Cleanup(releaseWorker)
+	gate.holdAfterCancel = hold
+	h.stop()
+	select {
+	case <-gate.canceled:
+	case <-time.After(10 * time.Second):
+		t.Fatal("agent shutdown did not cancel the create")
+	}
+	select {
+	case err := <-h.errc:
+		t.Fatalf("Run returned %v while the create worker was still running", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	releaseWorker()
+	select {
+	case <-h.errc:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after the create worker ended")
 	}
 }
 
@@ -3405,8 +3596,8 @@ func testRemovalRetriesRetainedFailedCreate(t *testing.T, runtimeForStore func(*
 	case <-ctx.Done():
 		t.Fatal("first removal did not return")
 	}
-	if state, err := st.LoadAgent(); err != nil || !state.Removal.NoticeReceived || state.Removal.CleanupDone {
-		t.Fatalf("state after the failed stop: %+v, %v", state, err)
+	if state := loadAgentState(t, st, "state after the failed stop"); !state.Removal.NoticeReceived || state.Removal.CleanupDone {
+		t.Fatalf("state after the failed stop: %+v", state.Removal)
 	}
 	if running, err := rt.Running(ctx); err != nil || len(running) != 1 || running[0] != sandboxID {
 		t.Fatalf("VMs after the failed stop = %v, %v, want the retained VM", running, err)
@@ -3426,8 +3617,8 @@ func testRemovalRetriesRetainedFailedCreate(t *testing.T, runtimeForStore func(*
 	case <-ctx.Done():
 		t.Fatal("removal retry did not reach confirmation")
 	}
-	if state, err := st.LoadAgent(); err != nil || !state.Removal.CleanupDone {
-		t.Fatalf("state at confirmation: %+v, %v", state, err)
+	if state := loadAgentState(t, st, "state at confirmation"); !state.Removal.CleanupDone {
+		t.Fatalf("state at confirmation: %+v", state.Removal)
 	}
 	if running, err := rt.Running(ctx); err != nil || len(running) != 0 || rt.calls() != 2 {
 		t.Fatalf("VMs at confirmation = %v, %v, Delete calls = %d", running, err, rt.calls())

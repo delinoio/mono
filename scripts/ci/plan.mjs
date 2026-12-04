@@ -252,10 +252,16 @@ const ownsandApiLauncher = "servers/ownsand-api/scripts/dev.mjs";
 // `TestDefaultReleaseManifestURLMatchesThePackageManifest` in
 // `cmds/ownsand-agent/internal/config`. A change to one of them alone must
 // select the Go checks. `kernel.config` and the scripts of other image
-// directories are read by no Go test and stay unselected. The package manifest
+// directories are read by no Go test and stay unselected. The `.gitattributes`
+// file of that directory (`* text eol=lf`) decides the line endings of every
+// script above in a checkout, and the Go tests execute the checked-out
+// scripts with Bash, which rejects CRLF; `checkoutnewline_test.go` and the
+// script tests therefore depend on it, so a change to it alone must select the
+// Go checks. The package manifest
 // also stays a workspace and fixtures input through `isWorkspaceManifest`,
 // because the package declares no scripts that the workspace jobs would run.
 const goTestInputs = new Set([
+  "cmds/ownsand-agent/images/linux/.gitattributes",
   "cmds/ownsand-agent/images/linux/build-image.sh",
   "cmds/ownsand-agent/images/linux/build-kernel.sh",
   "cmds/ownsand-agent/images/linux/build-rootfs.sh",

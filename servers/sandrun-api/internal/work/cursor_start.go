@@ -16,7 +16,12 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 )
 
-var errCursorStartUnconfirmed = errors.New("OwnSand has no guest start time for the Cursor exec yet")
+// ErrStartUnconfirmed reports that OwnSand acknowledged a reserved program
+// exec without a guest start time, as a paused attach does for an admitted
+// exec before the guest starts it. The exec may still start, so the engine
+// keeps the reservation pending and the pending follower attaches to the same
+// exec ID instead of launching a second program.
+var ErrStartUnconfirmed = errors.New("OwnSand has no guest start time for the reserved exec yet")
 
 // reservesProgramStart reports whether a source starts its runner program
 // under a durable exec ID reservation. Cursor, Devin and GitHub launch a
@@ -79,10 +84,11 @@ func (e *Engine) reserveCursorStart(ctx context.Context, g *Guest) bool {
 	return true
 }
 
-// A data path failure or an expired start deadline can leave the exec alive.
+// A data path failure, an expired start deadline or an unconfirmed start can
+// leave the exec alive.
 func cursorStartUncertain(err error) bool {
 	var dataPath *ownsand.DataPathError
-	return errors.As(err, &dataPath) || errors.Is(err, context.DeadlineExceeded)
+	return errors.As(err, &dataPath) || errors.Is(err, ErrStartUnconfirmed) || errors.Is(err, context.DeadlineExceeded)
 }
 
 func cursorExecUnavailable(result *ownsand.ExecResult, err error) bool {
@@ -96,6 +102,23 @@ func cursorExecUnavailable(result *ownsand.ExecResult, err error) bool {
 	// data path. A proxy-generated HTTP 404 does not confirm anything.
 	var dataPath *ownsand.DataPathError
 	return connect.IsWireError(err) || (errors.As(err, &dataPath) && dataPath.OutcomeUnknown)
+}
+
+// pendingSandboxGone reports whether OwnSand confirms that the sandbox of a
+// pending program start ended: a terminal state or a wire not_found. It
+// applies when a billing rejection hides the answer of the attach. A read
+// that fails or times out, an intermediary's HTTP 404 and a live or paused
+// sandbox confirm nothing, so the follower keeps the exec and the claim. One
+// read ends after createTimeout, so an unresponsive OwnSand cannot hold the
+// follower.
+func (e *Engine) pendingSandboxGone(ctx context.Context, client ownsandclient.Client, r *Runner) bool {
+	readCtx, cancel := context.WithTimeout(ctx, e.timing.createTimeout())
+	defer cancel()
+	sb, err := client.GetSandbox(readCtx, r.SandboxID)
+	if err != nil {
+		return rejected(err, connect.CodeNotFound)
+	}
+	return ownsand.IsTerminal(sb.GetState())
 }
 
 // cleanUpCursorStart keeps the failed runner's claim bound until OwnSand

@@ -308,13 +308,21 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "snapshot is being created")
 	}
 	pending.capturing = true
+	// The capture context ends on the command's cancellation and when Tick
+	// ends the sandbox at its maximum TTL. Setting the cancel func in the
+	// same critical section as the sb.ending check means that Tick either
+	// rejected the admission above or cancels this capture.
+	ctx, cancelCapture := context.WithCancel(ctx)
+	sb.captureCancel = cancelCapture
 	m.mu.Unlock()
 	// The capture ends when this function returns, whether it published
 	// the snapshot or not.
 	defer func() {
 		m.mu.Lock()
 		pending.capturing = false
+		sb.captureCancel = nil
 		m.mu.Unlock()
+		cancelCapture()
 	}()
 	dir, err := m.st.SnapshotDir(id)
 	if err != nil {
