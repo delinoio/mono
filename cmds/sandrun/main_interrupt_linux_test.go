@@ -3,7 +3,9 @@
 package main
 
 import (
+	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,32 +21,114 @@ import (
 	"github.com/delinoio/mono/cmds/sandrun/internal/cli"
 )
 
+// procReader reads the /proc entries that show whether a process is blocked.
+// Tests replace it to cover hosts that deny access.
+type procReader struct {
+	readDir  func(name string) ([]string, error)
+	readFile func(name string) ([]byte, error)
+	readlink func(name string) (string, error)
+}
+
+var osProcReader = procReader{
+	readDir: func(name string) ([]string, error) {
+		entries, err := os.ReadDir(name)
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		return names, err
+	},
+	readFile: os.ReadFile,
+	readlink: os.Readlink,
+}
+
+// credentialWait reports whether the process is blocked on the credential
+// input. A permission error means the test cannot observe the process at all
+// (Yama ptrace_scope, missing CAP_SYS_PTRACE, hidepid), so it returns that
+// error. Other errors, such as a vanished thread, mean "not ready yet".
+//
 // The FIFO opened by os.ReadFile can use Go's poller. Inherited stdin is
 // blocking, so a thread must be in read(0, ...) while it waits for data.
-func waitingForCredential(pid int, fifo string) bool {
+func credentialWait(r procReader, pid int, fifo string) (bool, error) {
 	proc := filepath.Join("/proc", strconv.Itoa(pid))
 	if fifo != "" {
-		fds, _ := filepath.Glob(filepath.Join(proc, "fd", "*"))
+		fds, err := r.readDir(filepath.Join(proc, "fd"))
+		if errors.Is(err, fs.ErrPermission) {
+			return false, err
+		}
 		for _, fd := range fds {
-			if target, err := os.Readlink(fd); err == nil && target == fifo {
-				return true
+			target, err := r.readlink(filepath.Join(proc, "fd", fd))
+			if errors.Is(err, fs.ErrPermission) {
+				return false, err
+			}
+			if err == nil && target == fifo {
+				return true, nil
 			}
 		}
-		return false
+		return false, nil
 	}
-	threads, _ := filepath.Glob(filepath.Join(proc, "task", "*", "syscall"))
+	threads, err := r.readDir(filepath.Join(proc, "task"))
+	if errors.Is(err, fs.ErrPermission) {
+		return false, err
+	}
 	read := strconv.Itoa(syscall.SYS_READ)
 	for _, thread := range threads {
-		inCall, err := os.ReadFile(thread)
+		inCall, err := r.readFile(filepath.Join(proc, "task", thread, "syscall"))
+		if errors.Is(err, fs.ErrPermission) {
+			return false, err
+		}
 		if err != nil {
 			continue
 		}
 		fields := strings.Fields(string(inCall))
 		if len(fields) >= 2 && fields[0] == read && fields[1] == "0x0" {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
+}
+
+func TestCredentialWaitClassifiesProcReadErrors(t *testing.T) {
+	t.Parallel()
+	read := strconv.Itoa(syscall.SYS_READ)
+	denied := &fs.PathError{Op: "open", Path: "/proc/1/x", Err: syscall.EACCES}
+	gone := &fs.PathError{Op: "open", Path: "/proc/1/x", Err: syscall.ESRCH}
+	dir := func(err error) func(string) ([]string, error) {
+		return func(string) ([]string, error) { return []string{"7"}, err }
+	}
+	file := func(data string, err error) func(string) ([]byte, error) {
+		return func(string) ([]byte, error) { return []byte(data), err }
+	}
+	link := func(target string, err error) func(string) (string, error) {
+		return func(string) (string, error) { return target, err }
+	}
+	tests := []struct {
+		name        string
+		reader      procReader
+		fifo        string
+		wantWaiting bool
+		wantDenied  bool
+	}{
+		{"stdin blocked in read", procReader{dir(nil), file(read+" 0x0 0x1", nil), nil}, "", true, false},
+		{"stdin in another call", procReader{dir(nil), file("-1 0x0", nil), nil}, "", false, false},
+		{"stdin thread vanished", procReader{dir(nil), file("", gone), nil}, "", false, false},
+		{"stdin syscall denied", procReader{dir(nil), file("", denied), nil}, "", false, true},
+		{"stdin task dir denied", procReader{dir(denied), nil, nil}, "", false, true},
+		{"fifo open", procReader{dir(nil), nil, link("/f", nil)}, "/f", true, false},
+		{"fifo not open", procReader{dir(nil), nil, link("/other", nil)}, "/f", false, false},
+		{"fifo fd vanished", procReader{dir(nil), nil, link("", gone)}, "/f", false, false},
+		{"fifo link denied", procReader{dir(nil), nil, link("", denied)}, "/f", false, true},
+		{"fifo fd dir denied", procReader{dir(denied), nil, nil}, "/f", false, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			waiting, err := credentialWait(tc.reader, 1, tc.fifo)
+			if waiting != tc.wantWaiting || errors.Is(err, fs.ErrPermission) != tc.wantDenied {
+				t.Fatalf("credentialWait = (%v, %v), want waiting %v, denied %v", waiting, err, tc.wantWaiting, tc.wantDenied)
+			}
+		})
+	}
 }
 
 func TestSecondInterruptEndsBlockedCredentialRead(t *testing.T) {
@@ -149,7 +233,14 @@ func testBlockedCredentialInterrupt(t *testing.T, input, mode string, exitTimeou
 	deadline := time.After(10 * time.Second)
 	tick := time.NewTicker(20 * time.Millisecond)
 	defer tick.Stop()
-	for !waitingForCredential(cmd.Process.Pid, fifo) {
+	for {
+		waiting, err := credentialWait(osProcReader, cmd.Process.Pid, fifo)
+		if err != nil {
+			t.Skipf("cannot observe the SandRun credential read: /proc access is denied (ptrace_scope, CAP_SYS_PTRACE or hidepid): %v", err)
+		}
+		if waiting {
+			break
+		}
 		select {
 		case <-ended:
 			t.Fatalf("SandRun exited before opening credential input: %v", cmd.ProcessState)
