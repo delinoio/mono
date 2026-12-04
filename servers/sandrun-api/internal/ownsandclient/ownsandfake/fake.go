@@ -78,6 +78,11 @@ type Org struct {
 	CreateResponseError error
 	// GetError, when set, is returned by GetSandbox for existing sandboxes.
 	GetError error
+	// GetSandboxErrors maps a sandbox ID to the error GetSandbox returns for
+	// that sandbox only, so a test can fail the status read of one sandbox
+	// without affecting a replacement the system creates meanwhile. It takes
+	// precedence over GetError.
+	GetSandboxErrors map[string]error
 	// AttachError, when set, is returned by AttachExec before the sandbox is
 	// looked up, as OwnSand's billing enforcement does.
 	AttachError error
@@ -522,6 +527,9 @@ func (c *client) GetSandbox(ctx context.Context, sandboxID string) (*ownsandv1.S
 		return nil, err
 	}
 	defer c.f.mu.Unlock()
+	if err := o.GetSandboxErrors[sandboxID]; err != nil {
+		return nil, err
+	}
 	if o.GetError != nil {
 		return nil, o.GetError
 	}

@@ -790,9 +790,13 @@ func TestCursorBillingBlockedPendingStart(t *testing.T) {
 		{"warm terminal", sandrunv1.RunnerState_RUNNER_STATE_WARM, func(w *cursorWorld, id string) {
 			w.fake.EndSandbox(w.osOrg, id, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE, ownsandv1.SandboxState_SANDBOX_STATE_FAILED)
 		}, retire, 0},
-		{"cold wire not found", sandrunv1.RunnerState_RUNNER_STATE_PREPARING, func(w *cursorWorld, _ string) {
+		{"cold wire not found", sandrunv1.RunnerState_RUNNER_STATE_PREPARING, func(w *cursorWorld, id string) {
 			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
-				o.GetError = connect.NewWireError(connect.CodeNotFound, errors.New("sandbox not found"))
+				// Fail only the original sandbox. An organization-wide error
+				// would also fail the status read of the replacement sandbox
+				// when it starts before the test clears the error, and the
+				// request would then start a third attempt.
+				o.GetSandboxErrors = map[string]error{id: connect.NewWireError(connect.CodeNotFound, errors.New("sandbox not found"))}
 			})
 		}, retire, 0},
 		{"cold terminal at the attempt limit", sandrunv1.RunnerState_RUNNER_STATE_PREPARING, func(w *cursorWorld, id string) {
