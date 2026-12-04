@@ -127,7 +127,16 @@ func TestValidateRejects(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if err := Validate(&Profile{Name: "x", Kind: sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, GuestOS: linux, WorkspacePath: "/w"}, 0); connect.CodeOf(err) != connect.CodeInvalidArgument {
+	// Start from a profile that validates, so the only defect is the workspace
+	// path and a regression that accepts the field cannot hide behind another
+	// invalid field.
+	ghWorkspace := devProfile()
+	ghWorkspace.Kind, ghWorkspace.WorkspacePath, ghWorkspace.GuestOS, ghWorkspace.BaseImage = sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, "", macos, macos
+	if err := Validate(ghWorkspace, 0); err != nil {
+		t.Fatalf("valid GITHUB_JOB profile: %v", err)
+	}
+	ghWorkspace.WorkspacePath = "/w"
+	if err := Validate(ghWorkspace, 0); connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), "invalid workspace_path: must be absent for") {
 		t.Errorf("workspace on GITHUB_JOB: %v", err)
 	}
 	ag := agentProfile(linux)
