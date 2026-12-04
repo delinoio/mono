@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -130,8 +131,9 @@ func waitForStreams(t *testing.T, ctx context.Context, f *Fake, want int) {
 
 // TestStreamReplaysEventsAnnouncedAfterList covers the list-to-watch interval:
 // a request announced after a list shows up on a stream opened with that
-// list's cursor, a silent request and an event before the list do not, and a
-// cursor that the fake did not issue replays nothing.
+// list's cursor exactly once, a silent request and an event before the list do
+// not, and a cursor that the fake did not issue replays nothing. Each case
+// reads the whole replay sequence up to a live marker event.
 func TestStreamReplaysEventsAnnouncedAfterList(t *testing.T) {
 	t.Parallel()
 
@@ -157,34 +159,57 @@ func TestStreamReplaysEventsAnnouncedAfterList(t *testing.T) {
 	f.AddRequest("bc-announced", true)
 	f.AddRequest("bc-silent", false)
 
-	for _, tc := range []struct{ name, cursor, want string }{
-		{name: "list cursor", cursor: page.StreamCursor, want: "bc-announced"},
-		{name: "foreign cursor", cursor: "c0"},
+	// The fake writes the replay backlog before it consumes live events, so a
+	// live marker announced after the stream opens ends the replay window:
+	// everything before the marker is the complete replay sequence.
+	const marker = "bc-marker"
+	for _, tc := range []struct {
+		name, cursor string
+		want         []string
+	}{
+		{name: "list cursor", cursor: page.StreamCursor, want: []string{"bc-announced"}},
+		{name: "foreign cursor", cursor: "c0", want: nil},
 	} {
 		resp, err := openStream(ctx, f, tc.cursor)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
-		if tc.want == "" {
-			// A live event comes first when nothing replays.
-			f.AddRequest("bc-live", true)
-			tc.want = "bc-live"
-		}
-		var got []string
+		// The stream must be registered before the marker is announced, so the
+		// marker is a live event that follows the replayed backlog.
+		waitForStreams(t, ctx, f, 1)
+		f.AddRequest(marker, true)
+
+		var before []string
+		sawMarker := false
 		sc := bufio.NewScanner(resp.Body)
-		for sc.Scan() && len(got) == 0 {
-			if data, ok := strings.CutPrefix(sc.Text(), "data: "); ok && strings.Contains(data, `"id"`) {
-				var r Request
-				if err := json.Unmarshal([]byte(data), &r); err != nil {
-					t.Fatal(err)
-				}
-				got = append(got, r.ID)
+		for !sawMarker && sc.Scan() {
+			data, ok := strings.CutPrefix(sc.Text(), "data: ")
+			if !ok || !strings.Contains(data, `"id"`) {
+				continue
 			}
+			var r Request
+			if err := json.Unmarshal([]byte(data), &r); err != nil {
+				t.Fatal(err)
+			}
+			if r.ID == marker {
+				sawMarker = true
+				break
+			}
+			before = append(before, r.ID)
 		}
+		scanErr := sc.Err()
 		resp.Body.Close()
-		if len(got) != 1 || got[0] != tc.want {
-			t.Fatalf("%s: first event = %v, want %q", tc.name, got, tc.want)
+		if !sawMarker {
+			// The 3s context bounds the read, so a missing marker fails here
+			// instead of hanging.
+			t.Fatalf("%s: live marker %q never arrived (events before the end: %v, scan error: %v)", tc.name, marker, before, scanErr)
 		}
+		if !slices.Equal(before, tc.want) {
+			t.Fatalf("%s: replayed events before the marker = %v, want %v", tc.name, before, tc.want)
+		}
+		// The marker stays in the log for the next case; wait for the closed
+		// stream to leave before the next case counts streams again.
+		waitForStreams(t, ctx, f, 0)
 	}
 }
 
