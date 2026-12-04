@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
+import childProcess from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
+import fsPromises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const launcher = fileURLToPath(new URL("./dev.mjs", import.meta.url));
 const [, entry, mode, phase] = process.argv;
 const releaseFile = process.env.FIXTURE_RELEASE_GRACE;
 const releasePhaseFile = process.env.FIXTURE_RELEASE_PHASE;
+const traceCleanup = process.env.FIXTURE_TRACE_CLEANUP;
 
 if (
   entry === launcher &&
@@ -49,4 +53,28 @@ if (entry === launcher && mode === "--coordinate" && releasePhaseFile) {
     writeFileSync(1, JSON.stringify({ event: "phase_boundary" }) + "\n");
     return true;
   };
+}
+
+if (entry === launcher && mode === "--coordinate" && traceCleanup) {
+  // Record the order of the coordinator's process group probes (the `ps`
+  // runs of its group-exit wait) and its removal of the build directory, so a
+  // test can check the order without timing assumptions. The launcher binds
+  // these functions by name, and syncBuiltinESMExports() updates those
+  // bindings.
+  const { spawnSync } = childProcess;
+  childProcess.spawnSync = function (command, ...args) {
+    if (command === "ps") {
+      writeFileSync(1, JSON.stringify({ event: "group_probe" }) + "\n");
+    }
+    return spawnSync.call(this, command, ...args);
+  };
+  const { rm } = fsPromises;
+  fsPromises.rm = function (path, ...args) {
+    writeFileSync(
+      1,
+      JSON.stringify({ event: "build_dir_remove", path }) + "\n",
+    );
+    return rm.call(this, path, ...args);
+  };
+  syncBuiltinESMExports();
 }
