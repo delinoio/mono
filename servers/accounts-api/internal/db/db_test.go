@@ -57,6 +57,58 @@ func TestOpenSucceedsWithUnreachableDatabase(t *testing.T) {
 	d.Close()
 }
 
+func TestOpenRejectsNonPositiveHealthCheckPeriod(t *testing.T) {
+	// Skip pgx service lookup so the fixture does not require a local service file.
+	t.Setenv("PGSERVICE", "")
+
+	const want = "DATABASE_URL pool_health_check_period must be greater than zero"
+	for _, period := range []string{"0", "0s", "-1s", "-1m"} {
+		t.Run(period, func(t *testing.T) {
+			// pgxpool panics in a background goroutine when it starts the health
+			// check with such a period, so a regression crashes the test binary.
+			url := "postgres://user:hunter2@127.0.0.1:1/none?connect_timeout=1&pool_health_check_period=" + period
+			d, err := db.Open(context.Background(), url)
+			if d != nil {
+				d.Close()
+				t.Fatal("Open returned a pool for a non-positive health check period")
+			}
+			if err == nil || err.Error() != want {
+				t.Fatalf("Open error = %v, want %q", err, want)
+			}
+			if errors.Unwrap(err) != nil {
+				t.Error("Open error wraps the parser error")
+			}
+			if strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), "127.0.0.1") {
+				t.Errorf("error %q contains the URL", err)
+			}
+		})
+	}
+}
+
+func TestOpenKeepsPositiveAndDefaultHealthCheckPeriod(t *testing.T) {
+	t.Setenv("PGSERVICE", "")
+
+	for _, params := range []string{"", "&pool_health_check_period=30s"} {
+		d, err := db.Open(context.Background(), "postgres://user@127.0.0.1:1/none?connect_timeout=1"+params)
+		if err != nil {
+			t.Fatalf("Open(%q) error = %v", params, err)
+		}
+		d.Close()
+	}
+}
+
+func TestOpenWithDirectIgnoresDirectHealthCheckPeriod(t *testing.T) {
+	t.Setenv("PGSERVICE", "")
+
+	// The direct URL opens no pool, so its pool options do not start a health check.
+	d, err := db.OpenWithDirect(context.Background(), "postgres://user@127.0.0.1:1/none?connect_timeout=1",
+		"postgres://user@127.0.0.1:1/none?connect_timeout=1&pool_health_check_period=0s")
+	if err != nil {
+		t.Fatalf("OpenWithDirect() error = %v", err)
+	}
+	d.Close()
+}
+
 func TestOpenWithDirectRejectsMalformedDirectURLWithoutEchoingIt(t *testing.T) {
 	_, err := db.OpenWithDirect(context.Background(), "postgres://user@127.0.0.1:1/none",
 		"postgres://user:hunter2@127.0.0.1:5432/x?sslmode=bogus")

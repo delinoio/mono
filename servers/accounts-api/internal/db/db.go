@@ -43,6 +43,10 @@ var migrationFiles embed.FS
 // that another goose user of the same database cannot block accounts-api.
 const migrationLockID int64 = 0x6163636f756e7473 // "accounts"
 
+// errInvalidHealthCheckPeriod is a fixed message, because the parsed duration
+// and the URL that carried it must not reach the logs.
+var errInvalidHealthCheckPeriod = errors.New("DATABASE_URL pool_health_check_period must be greater than zero")
+
 // DB is the Postgres pool of accounts-api.
 type DB struct {
 	Pool *pgxpool.Pool
@@ -72,11 +76,19 @@ func Open(ctx context.Context, url string) (*DB, error) {
 // not empty, migrations connect to directURL, and url can point to a
 // transaction pooler. An empty directURL uses url for migrations too.
 //
+// A pool_health_check_period in url that is zero or negative is rejected,
+// because pgxpool panics in a background goroutine when it starts the health
+// check with such a period. The option has no effect on the connection of
+// directURL, which opens no pool.
+//
 // The errors never contain a URL, which can hold a password.
 func OpenWithDirect(ctx context.Context, url, directURL string) (*DB, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, errors.New("parse database url: invalid connection string")
+	}
+	if cfg.HealthCheckPeriod <= 0 {
+		return nil, errInvalidHealthCheckPeriod
 	}
 	var direct *pgx.ConnConfig
 	if directURL != "" {
