@@ -302,6 +302,7 @@ func (h OrganizationHandler) DeleteOrganization(ctx context.Context, req *connec
 			// intent with the lock-waiting path. A retry finds the organization
 			// gone or restarts cleanup, which the hooks support.
 			releaseStatus = deletionIntentCommitUnconfirmed
+			organizationDeletionUnconfirmed(ctx, prepared)
 			return nil, h.Internal(ctx, "delete organization", err)
 		}
 		organizationDeletionAbort(cleanupCtx, prepared)

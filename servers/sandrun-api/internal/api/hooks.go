@@ -112,6 +112,11 @@ type OrganizationDeletionSteps struct {
 	// Abort undoes successful preparation if a later hook fails or the
 	// deletion transaction rolls back.
 	Abort func(ctx context.Context)
+	// Unconfirmed runs when the deletion transaction failed and the core could
+	// not confirm its outcome, so the organization may be deleted. Neither
+	// AfterCommit nor Abort runs then. The step reads the authoritative state
+	// and settles only caches that a committed deletion makes stale.
+	Unconfirmed func(ctx context.Context)
 }
 
 type preparedOrganizationDeletionHook struct {
@@ -188,6 +193,15 @@ func organizationDeletionAbort(ctx context.Context, prepared []preparedOrganizat
 	for _, h := range prepared {
 		if h.Abort != nil {
 			h.Abort(ctx)
+		}
+	}
+}
+
+func organizationDeletionUnconfirmed(ctx context.Context, prepared []preparedOrganizationDeletionHook) {
+	ctx = context.WithoutCancel(ctx)
+	for _, h := range prepared {
+		if h.Unconfirmed != nil {
+			h.Unconfirmed(ctx)
 		}
 	}
 }

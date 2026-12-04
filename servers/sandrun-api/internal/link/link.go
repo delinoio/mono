@@ -117,6 +117,7 @@ func Register(r *app.Registry, factory ownsandclient.Factory, m *metrics.Metrics
 		Prepare: func(_ context.Context, d api.OrganizationDeletion) (api.OrganizationDeletionSteps, error) {
 			return api.OrganizationDeletionSteps{
 				AfterCommit: func(context.Context) { l.forget(d.OrganizationID) },
+				Unconfirmed: func(ctx context.Context) { l.reconcileUncertainRemoval(ctx, d.OrganizationID) },
 			}, nil
 		},
 	})
@@ -179,6 +180,10 @@ func (l *Links) client(ctx context.Context, orgID string, any bool) (ownsandclie
 	lookups := l.beginLookup(orgID)
 	var built cachedClient
 	defer func() { l.finishLookup(orgID, lookups, built) }()
+	// Remember the cached client before the read. A missing row evicts only
+	// this entry, so a newer link's client that a concurrent lookup cached
+	// meanwhile stays.
+	observed, hadObserved := l.cachedEntry(orgID)
 
 	s := l.svc
 	var lk Link
@@ -188,6 +193,9 @@ func (l *Links) client(ctx context.Context, orgID string, any bool) (ownsandclie
 	err := s.DB.Pool.QueryRow(ctx, `SELECT ownsand_organization_id::text, state, removing, credential_set_time, create_time, credential_revision::text, api_key_key_id, api_key_ciphertext
 		FROM ownsand_links WHERE organization_id = $1`, orgID).Scan(&lk.OwnSandOrganizationID, &state, &lk.Removing, &lk.CredentialSetTime, &lk.CreateTime, &lk.CredentialRevision, &keyID, &ciphertext)
 	if errors.Is(err, pgx.ErrNoRows) {
+		// The link is gone. A commit whose reply was lost can leave its
+		// client cached, because the post-commit eviction never ran.
+		l.evictObserved(orgID, observed, hadObserved)
 		return nil, Link{}, api.ErrPrecondition("the organization has no OwnSand link")
 	}
 	if err != nil {
@@ -290,6 +298,49 @@ func (l *Links) forget(orgID string) {
 	delete(l.clients, orgID)
 	delete(l.lookups, orgID)
 	l.mu.Unlock()
+}
+
+func (l *Links) cachedEntry(orgID string) (cachedClient, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	c, ok := l.clients[orgID]
+	return c, ok
+}
+
+// evictObserved drops the cached client that a caller saw before it found the
+// link row missing. It keeps a client with another credential revision,
+// because a newer link or key replaced it. It also detaches the lookups in
+// flight, so a lookup that read the removed row cannot publish its client.
+func (l *Links) evictObserved(orgID string, observed cachedClient, hadObserved bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if cur, ok := l.clients[orgID]; ok && hadObserved && cur.revision == observed.revision {
+		delete(l.clients, orgID)
+	}
+	delete(l.lookups, orgID)
+}
+
+// reconcileUncertainRemoval settles the client cache after a link removal
+// whose final transaction returned an error. The error can be a lost COMMIT
+// reply for a transaction that PostgreSQL committed, and then the post-commit
+// eviction never runs. The link row is the authority: a missing row evicts
+// the client cached before the read, and a present row (a rollback, or a newer
+// link) keeps the cache, because client() compares the credential revision.
+func (l *Links) reconcileUncertainRemoval(ctx context.Context, orgID string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	observed, hadObserved := l.cachedEntry(orgID)
+	_, ok, err := l.Get(ctx, l.svc.DB.Pool, orgID)
+	if err != nil {
+		// The next client lookup evicts when the row is missing.
+		l.svc.Logger.WarnContext(ctx, "ownsand_link_removal_reconcile_failed", slog.String("organization_id", orgID), slog.Any("error", err))
+		return
+	}
+	if ok {
+		return
+	}
+	l.evictObserved(orgID, observed, hadObserved)
+	l.svc.Logger.WarnContext(ctx, "ownsand_link_removal_commit_reply_lost", slog.String("organization_id", orgID))
 }
 
 // Reencrypt reseals the stored keys whose key is not the primary key of
@@ -575,6 +626,7 @@ func (h *Handler) RemoveOwnSandLink(ctx context.Context, req *connect.Request[sa
 	})
 	if err != nil {
 		s.Logger.WarnContext(ctx, "ownsand_link_removal_failed", slog.String("organization_id", c.OrganizationID), slog.Any("error", err))
+		l.reconcileUncertainRemoval(ctx, c.OrganizationID)
 		return nil, s.Internal(ctx, "remove ownsand link", err)
 	}
 	committed = true
