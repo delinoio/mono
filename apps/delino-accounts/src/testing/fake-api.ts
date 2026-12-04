@@ -921,8 +921,11 @@ export function createFakeApi({
           throw new ConnectError("month must be 1 to 12", Code.InvalidArgument);
         }
         const { year, month } = fixedUsageMonth ?? utcMonthOf(new Date());
+        // Sort a copy: tests mutate the stored fixture rows in place.
         const rows =
-          req.year === year && req.month === month ? account.usage : [];
+          req.year === year && req.month === month
+            ? sortUsageSummaryRows(account.usage)
+            : [];
         // The server sums the whole month and caps the total to fit int64.
         const monthlyTotal = rows.reduce(
           (sum, row) => sum + row.amountUsdMicros,
@@ -1065,6 +1068,53 @@ export function addInvoices(account: FakeAccount, count: number) {
       createTime: ts(new Date("2026-10-15T00:00:00Z")),
     });
   }
+}
+
+const USAGE_SERVICE_IDS: ReadonlyMap<ServiceId, string> = new Map([
+  [ServiceId.OWNSAND, "ownsand"],
+]);
+
+const USAGE_METER_IDS: ReadonlyMap<Meter, string> = new Map([
+  [Meter.OWNSAND_RELAY_EGRESS, "ownsand.relay_egress"],
+  [Meter.OWNSAND_R2_STORAGE, "ownsand.r2_storage"],
+  [Meter.OWNSAND_CLASS_A_RPC, "ownsand.class_a_rpc"],
+  [Meter.OWNSAND_CLASS_B_RPC, "ownsand.class_b_rpc"],
+]);
+
+const utf8Encoder = new TextEncoder();
+
+/** Compares strings by their UTF-8 bytes, like the production `COLLATE "C"`. */
+function compareUtf8Bytes(left: string, right: string): number {
+  const a = utf8Encoder.encode(left);
+  const b = utf8Encoder.encode(right);
+  const shared = Math.min(a.length, b.length);
+  for (let i = 0; i < shared; i++) {
+    if (a[i] !== b[i]) return a[i]! - b[i]!;
+  }
+  return a.length - b.length;
+}
+
+/**
+ * Orders usage rows like the production `ListUsageSummary`: by stable service
+ * identifier, organization ID and stable meter identifier in byte order. It
+ * returns a sorted copy, and the stable sort keeps rows with equal keys (for
+ * example legacy rows without a meter) in fixture order.
+ */
+function sortUsageSummaryRows(
+  rows: readonly Init<UsageSummaryRow>[],
+): Init<UsageSummaryRow>[] {
+  return [...rows].sort(
+    (left, right) =>
+      compareUtf8Bytes(
+        USAGE_SERVICE_IDS.get(left.service ?? ServiceId.UNSPECIFIED) ?? "",
+        USAGE_SERVICE_IDS.get(right.service ?? ServiceId.UNSPECIFIED) ?? "",
+      ) ||
+      compareUtf8Bytes(left.organizationId ?? "", right.organizationId ?? "") ||
+      compareUtf8Bytes(
+        USAGE_METER_IDS.get(left.meter ?? Meter.UNSPECIFIED) ?? "",
+        USAGE_METER_IDS.get(right.meter ?? Meter.UNSPECIFIED) ?? "",
+      ),
+  );
 }
 
 /**
