@@ -1035,6 +1035,47 @@ describe("subscription checkout launch", () => {
     });
   }
 
+  test("drops a settled start error when payment access ends and not when it returns", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open(`${FIXTURE}?checkout=script`);
+    const start = screen.getByRole("button", "Start subscription");
+    const error = screen.getByText(/Delino Accounts is not available/);
+    await browser.evaluate(() => {
+      window.billingConfirmations.failNextSubscriptionStart();
+      return null;
+    });
+    await start.click();
+    await expect(error).toBeVisible();
+
+    await browser.evaluate(async (roles) => {
+      await window.billingConfirmations.setRoles(roles);
+      return null;
+    }, toViewer);
+    await expect(screen.getByText("Your role: Viewer")).toBeVisible();
+    await expect(error).toHaveCount(0);
+    await app.screenshot("checkout-error-dropped-viewer");
+
+    await browser.evaluate(async (roles) => {
+      await window.billingConfirmations.setRoles(roles);
+      return null;
+    }, toAdmin);
+    await expect(screen.getByText("Your role: Admin")).toBeVisible();
+    await expect(start).toBeEnabled();
+    await expect(error).toHaveCount(0);
+
+    // A new checkout can still show its own failure.
+    await browser.evaluate(() => {
+      window.billingConfirmations.failNextSubscriptionStart();
+      return null;
+    });
+    await start.click();
+    await expect(error).toBeVisible();
+    await app.screenshot("checkout-error-new-attempt");
+  });
+
   test("ignores an abandoned launch error while a new account is waiting to open checkout", async ({
     app,
     browser,
