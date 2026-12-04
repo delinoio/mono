@@ -16,16 +16,27 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 )
 
-// templateHookProvider runs onTemplate on the first template lookup. The
-// dispatcher looks the template up after it read the queue and before it
-// reserves a warm runner, so the hook queues work in that window.
+// templateHookProvider runs onTemplate on the first template lookup and
+// records every lookup. The dispatcher looks the template up after it read the
+// queue and before it reserves a warm runner, so the hook queues work in that
+// window. The record shows whether a pass kept going after the hook.
 type templateHookProvider struct {
 	*ownsandfake.Fake
-	// armed is set when the hook may run. Profile creation also looks the
-	// template up, and that lookup must not trigger it.
+	// armed is set when the hook may run and lookups are recorded. Profile
+	// creation also looks the template up, and that lookup must not count.
 	armed      atomic.Bool
 	once       sync.Once
 	onTemplate func()
+
+	mu      sync.Mutex
+	lookups []string
+}
+
+// lookupCount returns how many template lookups were recorded while armed.
+func (p *templateHookProvider) lookupCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.lookups)
 }
 
 func (p *templateHookProvider) New(orgID, key string) (ownsandclient.Client, error) {
@@ -43,11 +54,18 @@ type templateHookClient struct {
 
 func (c *templateHookClient) TemplateGuestOS(ctx context.Context, templateID string) (ownsandv1.GuestOs, error) {
 	if c.provider.armed.Load() {
+		c.provider.mu.Lock()
+		c.provider.lookups = append(c.provider.lookups, templateID)
+		c.provider.mu.Unlock()
 		c.provider.once.Do(c.provider.onTemplate)
 	}
 	return c.Client.TemplateGuestOS(ctx, templateID)
 }
 
+// TestWarmCreateYieldsToRequestQueuedAfterQueueRead uses two eligible warm
+// profiles with distinct templates. Warm fill must stop for the whole pass
+// when a request is queued after the queue read: a pass that moved on to the
+// second warm profile would look its template up, which this test counts.
 func TestWarmCreateYieldsToRequestQueuedAfterQueueRead(t *testing.T) {
 	t.Parallel()
 	provider := &templateHookProvider{Fake: ownsandfake.New()}
@@ -55,11 +73,15 @@ func TestWarmCreateYieldsToRequestQueuedAfterQueueRead(t *testing.T) {
 	w.env.StopBackground()
 	ctx := t.Context()
 
-	template := api.NewID()
-	w.fake.SetTemplate(w.osOrg, template, ownsandv1.GuestOs_GUEST_OS_LINUX)
-	warm := devProfileProto("warm", 1, 0)
-	warm.Source = &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: template}
-	warmID := w.createProfile(t, warm)
+	warmProfile := func(name string) (profileID, template string) {
+		template = api.NewID()
+		w.fake.SetTemplate(w.osOrg, template, ownsandv1.GuestOs_GUEST_OS_LINUX)
+		p := devProfileProto(name, 1, 0)
+		p.Source = &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: template}
+		return w.createProfile(t, p), template
+	}
+	warmAID, templateA := warmProfile("warm-a")
+	warmBID, templateB := warmProfile("warm-b")
 	coldID := w.createProfile(t, devProfileProto("cold", 0, 0))
 
 	var sessionID string
@@ -69,23 +91,29 @@ func TestWarmCreateYieldsToRequestQueuedAfterQueueRead(t *testing.T) {
 
 	provider.armed.Store(true)
 	// The queue was empty when the pass read it, so the pass tries a warm
-	// reservation. The recheck in the reservation transaction sees the request
-	// that was queued in between and defers the warm create.
+	// reservation for the first warm profile. The recheck in the reservation
+	// transaction sees the request that was queued in between and defers the
+	// warm create. The pass then ends instead of trying the second profile.
 	w.l.Engine.Pass(ctx, w.org.ID)
 	if sessionID == "" {
 		t.Fatal("the template lookup hook did not run")
 	}
+	if n := provider.lookupCount(); n != 1 {
+		t.Fatalf("template lookups in the deferred pass = %d (%v), want 1: warm fill must stop for the whole pass", n, provider.lookups)
+	}
 	if n := w.fake.Calls("CreateSandbox"); n != 0 {
 		t.Fatalf("CreateSandbox calls after the deferred warm create = %d, want 0", n)
 	}
-	if n := profileRunnerCount(t, w, warmID, sandrunv1.RunnerState_RUNNER_STATE_CREATING); n != 0 {
-		t.Fatalf("warm runners reserved ahead of a queued request = %d, want 0", n)
+	for name, id := range map[string]string{"warm-a": warmAID, "warm-b": warmBID} {
+		if n := profileRunnerCount(t, w, id, sandrunv1.RunnerState_RUNNER_STATE_CREATING); n != 0 {
+			t.Fatalf("%s runners reserved ahead of a queued request = %d, want 0", name, n)
+		}
 	}
 	if s := w.session(t, sessionID); s.GetRunnerId() != "" {
 		t.Fatalf("request after the deferred pass: %v", s)
 	}
 
-	// The next pass dispatches the request and does not fill the warm count.
+	// The next pass dispatches the request and does not fill the warm counts.
 	w.l.Engine.Pass(ctx, w.org.ID)
 	if n := w.fake.Calls("CreateSandbox"); n != 1 {
 		t.Fatalf("CreateSandbox calls after the next pass = %d, want 1 for the request", n)
@@ -93,10 +121,29 @@ func TestWarmCreateYieldsToRequestQueuedAfterQueueRead(t *testing.T) {
 	if s := w.session(t, sessionID); s.GetRunnerId() == "" {
 		t.Fatalf("request did not get a runner on the next pass: %v", s)
 	}
+	if n := provider.lookupCount(); n != 1 {
+		t.Fatalf("template lookups after the dispatch pass = %d, want 1: the pass must not fill warm counts", n)
+	}
 
-	// Without queued demand, warm fill proceeds on the following pass.
+	// Without queued demand, warm fill proceeds on the following pass for
+	// both warm profiles.
 	w.l.Engine.Pass(ctx, w.org.ID)
-	if n := w.fake.Calls("CreateSandbox"); n != 2 {
-		t.Fatalf("CreateSandbox calls after warm fill = %d, want 2", n)
+	if n := w.fake.Calls("CreateSandbox"); n != 3 {
+		t.Fatalf("CreateSandbox calls after warm fill = %d, want 3 (the request and two warm runners)", n)
+	}
+	for name, id := range map[string]string{"warm-a": warmAID, "warm-b": warmBID} {
+		if n := profileRunnerCount(t, w, id, sandrunv1.RunnerState_RUNNER_STATE_CREATING); n != 1 {
+			t.Fatalf("%s warm runners after warm fill = %d, want 1", name, n)
+		}
+	}
+	// Each pass caches template lookups on its own, so the resumed fill adds
+	// one lookup per warm template to the deferred pass's single lookup.
+	provider.mu.Lock()
+	defer provider.mu.Unlock()
+	if len(provider.lookups) != 3 {
+		t.Fatalf("template lookups after warm fill = %v, want 1 deferred plus one per warm template", provider.lookups)
+	}
+	if got := provider.lookups[1:]; !(got[0] == templateA && got[1] == templateB) && !(got[0] == templateB && got[1] == templateA) {
+		t.Fatalf("resumed warm fill looked up %v, want both %s and %s", got, templateA, templateB)
 	}
 }
