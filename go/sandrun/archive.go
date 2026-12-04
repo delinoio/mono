@@ -179,7 +179,7 @@ func (e archiveExtractor) extractArchive(ctx context.Context, r io.Reader, dir s
 		mode := fs.FileMode(hdr.Mode).Perm()
 		switch hdr.Typeflag {
 		case tar.TypeDir:
-			if err := directoryNames.mkdirAll(root, name, archiveName, mode|0o700); err != nil {
+			if err := directoryNames.mkdirAll(root, fileNames, name, archiveName, mode|0o700); err != nil {
 				return st, err
 			}
 		case tar.TypeReg:
@@ -193,7 +193,10 @@ func (e archiveExtractor) extractArchive(ctx context.Context, r io.Reader, dir s
 				if err != nil {
 					return err
 				}
-				if err := directoryNames.mkdirAll(root, filepath.Dir(name), archiveParent, 0o755); err != nil {
+				if err := directoryNames.mkdirAll(root, fileNames, filepath.Dir(name), archiveParent, 0o755); err != nil {
+					return err
+				}
+				if err := directoryNames.checkEntry(root, entry); err != nil {
 					return err
 				}
 				return writeEntry(ctx, root, name, mode, tr, hdr.Size)
@@ -214,7 +217,10 @@ func (e archiveExtractor) extractArchive(ctx context.Context, r io.Reader, dir s
 			if err != nil {
 				return st, err
 			}
-			if err := directoryNames.mkdirAll(root, filepath.Dir(name), archiveParent, 0o755); err != nil {
+			if err := directoryNames.mkdirAll(root, fileNames, filepath.Dir(name), archiveParent, 0o755); err != nil {
+				return st, err
+			}
+			if err := directoryNames.checkEntry(root, entry); err != nil {
 				return st, err
 			}
 			if err := root.Remove(name); err == nil && previous >= 0 {
@@ -241,7 +247,10 @@ func (e archiveExtractor) extractArchive(ctx context.Context, r io.Reader, dir s
 			if err != nil {
 				return st, err
 			}
-			if err := directoryNames.mkdirAll(root, filepath.Dir(name), archiveParent, 0o755); err != nil {
+			if err := directoryNames.mkdirAll(root, fileNames, filepath.Dir(name), archiveParent, 0o755); err != nil {
+				return st, err
+			}
+			if err := directoryNames.checkEntry(root, entry); err != nil {
 				return st, err
 			}
 			_ = root.Remove(name)
@@ -310,7 +319,10 @@ func windowsArchiveDirectories(archiveDir string) map[string]string {
 // mkdirAll checks each directory spelling against the staging filesystem.
 // Directory identity catches aliases even when their spellings do not fold
 // to the same case. A newly created directory cannot alias an existing one.
-func (names archiveDirectoryNames) mkdirAll(root *os.Root, dir, archiveDir string, mode fs.FileMode) error {
+// A staged file, symbolic link or hard link under a different spelling of a
+// directory name is reported as a collision too: files is the index of the
+// staged non-directory entries.
+func (names archiveDirectoryNames) mkdirAll(root *os.Root, files map[string][]archiveFileName, dir, archiveDir string, mode fs.FileMode) error {
 	var spellings map[string]string
 	if runtime.GOOS == "windows" {
 		// os.Root cleans Windows paths before looking up their components.
@@ -352,6 +364,12 @@ func (names archiveDirectoryNames) mkdirAll(root *os.Root, dir, archiveDir strin
 			return err
 		}
 		if !info.IsDir() {
+			if spelling == "" {
+				spelling = filepath.ToSlash(prefix)
+			}
+			if err := checkArchiveDirectoryAlias(root, files, prefix, spelling, info); err != nil {
+				return err
+			}
 			continue
 		}
 		entry := archiveDirectoryName{info: info, spelling: spelling}
@@ -389,6 +407,84 @@ func (names archiveDirectoryNames) claim(root *os.Root, name, component string, 
 		}
 	}
 	names[name] = entry
+	return nil
+}
+
+// checkEntry rejects a regular file, symbolic link or hard link whose local
+// path is a staged directory that the archive spelled differently, such as
+// the empty directory Logs followed by the file logs on a case-insensitive
+// volume. Writing the entry would otherwise remove that directory. The same
+// archive name replaces the directory as before. A symbolic link that leads
+// to the directory under another path with the same final component is not an
+// alias either, which matches claim.
+func (names archiveDirectoryNames) checkEntry(root *os.Root, entry archiveFileName) error {
+	if len(names) == 0 {
+		return nil
+	}
+	info, err := root.Lstat(entry.local)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return nil
+	}
+	spelling := normalizedArchiveName(entry.archive)
+	for previous, claimed := range names {
+		if !os.SameFile(claimed.info, info) {
+			continue
+		}
+		current, err := root.Lstat(previous)
+		if err != nil || !os.SameFile(current, info) {
+			continue // A later entry replaced the directory this record described.
+		}
+		earlier := claimed.displayName(previous)
+		if filepath.Base(previous) != filepath.Base(entry.local) || path.Base(earlier) != path.Base(spelling) {
+			return &archiveNameCollision{earlier: earlier, later: entry.archive}
+		}
+	}
+	return nil
+}
+
+// checkArchiveDirectoryAlias is the reverse of checkEntry: a directory entry
+// or a parent directory (local, spelled as spelling) resolves to the staged
+// non-directory entry info. The same spelling keeps the existing outcome of
+// os.Root; a different spelling is a collision. A name that only shares the
+// file identity of a hard link is not the entry itself.
+func checkArchiveDirectoryAlias(root *os.Root, files map[string][]archiveFileName, local, spelling string, info fs.FileInfo) error {
+	for _, previous := range files[foldNormalizedCase(local)] {
+		if previous.local != local {
+			other, err := root.Lstat(previous.local)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if !os.SameFile(info, other) {
+				continue
+			}
+			alias, err := sameArchiveDirectoryEntry(root, local, previous.local)
+			if err != nil {
+				return err
+			}
+			if !alias {
+				continue
+			}
+		}
+		earlier := normalizedArchiveName(previous.archive)
+		// Another local path with the same final component and spelling is a
+		// symbolic link to the parent, which is not an alias (see claim).
+		same := earlier == spelling
+		if previous.local != local {
+			same = filepath.Base(previous.local) == filepath.Base(local) && path.Base(earlier) == path.Base(spelling)
+		}
+		if !same {
+			return &archiveNameCollision{earlier: previous.archive, later: spelling}
+		}
+	}
 	return nil
 }
 
