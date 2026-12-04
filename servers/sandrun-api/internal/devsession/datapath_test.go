@@ -5,6 +5,7 @@ package devsession
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"testing"
 	"testing/synctest"
@@ -60,7 +61,7 @@ type testFileWrite struct{ ownsandclient.FileWrite }
 
 func acquireTestWrite(t *testing.T, w *writes, sandboxID, key string) *writeEntry {
 	t.Helper()
-	e, err := w.acquire(t.Context(), sandboxID, key, "/file")
+	e, err := w.acquire(t.Context(), sandboxID, key, "/file", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +194,7 @@ func TestWriteWaitHonorsContext(t *testing.T) {
 				defer cancel()
 				result := make(chan error, 1)
 				go func() {
-					entry, err := w.acquire(ctx, testSandbox, testWriteKey, "/file")
+					entry, err := w.acquire(ctx, testSandbox, testWriteKey, "/file", false)
 					if err == nil {
 						w.release(testWriteKey, entry, false, nil)
 					}
@@ -222,7 +223,7 @@ func TestWriteWaitHonorsContext(t *testing.T) {
 				}
 				checkCachedWrite(t, w, active)
 
-				if _, err := w.acquire(ctx, "new", "new/write", "/file"); !errors.Is(err, tc.want) {
+				if _, err := w.acquire(ctx, "new", "new/write", "/file", false); !errors.Is(err, tc.want) {
 					t.Fatalf("new write with ended context = %v, want %v", err, tc.want)
 				}
 			})
@@ -232,14 +233,14 @@ func TestWriteWaitHonorsContext(t *testing.T) {
 
 func TestWriteFailedSetupDoesNotBindPath(t *testing.T) {
 	w := newWrites()
-	entry, err := w.acquire(t.Context(), testSandbox, testWriteKey, "/file")
+	entry, err := w.acquire(t.Context(), testSandbox, testWriteKey, "/file", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	w.release(testWriteKey, entry, false, errors.New("setup failed"))
 	checkCachedWrite(t, w, nil)
 
-	retry, err := w.acquire(t.Context(), testSandbox, testWriteKey, "/other")
+	retry, err := w.acquire(t.Context(), testSandbox, testWriteKey, "/other", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +271,7 @@ func TestWriteCapRejectsNewKey(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		w, _ := fillTestWriteCap(t)
-		entry, err := w.acquire(t.Context(), testSandbox, thirdWriteKey, "/file")
+		entry, err := w.acquire(t.Context(), testSandbox, thirdWriteKey, "/file", false)
 		var rpcErr *connect.Error
 		if entry != nil || !errors.As(err, &rpcErr) || rpcErr.Code() != connect.CodeResourceExhausted ||
 			rpcErr.Message() != "too many open file writes for this sandbox" {
@@ -334,5 +335,168 @@ func TestWriteCapPerSandbox(t *testing.T) {
 		entry := acquireTestWrite(t, w, otherSandbox, otherKey)
 		w.release(otherKey, entry, false, nil)
 		checkWriteCounts(t, w, 3, map[string]int{testSandbox: 2, otherSandbox: 1})
+	})
+}
+
+// finishTestWrite finishes a write, as a successful final chunk does.
+func finishTestWrite(t *testing.T, w *writes, key string) {
+	t.Helper()
+	e := acquireTestWrite(t, w, testSandbox, key)
+	w.release(key, e, true, nil)
+}
+
+// fillTestWriteCapAfterFinish finishes the write at testWriteKey and then
+// opens writes up to the limit of 2.
+func fillTestWriteCapAfterFinish(t *testing.T) *writes {
+	t.Helper()
+	w := newWrites()
+	w.limitPerSandbox = 2
+	finishTestWrite(t, w, testWriteKey)
+	for _, key := range []string{secondWriteKey, thirdWriteKey} {
+		e := acquireTestWrite(t, w, testSandbox, key)
+		w.release(key, e, false, nil)
+	}
+	checkWriteCounts(t, w, 2, map[string]int{testSandbox: 2})
+	return w
+}
+
+func checkWriteCapRejected(t *testing.T, w *writes, key, path string, final bool) {
+	t.Helper()
+	entry, err := w.acquire(t.Context(), testSandbox, key, path, final)
+	var rpcErr *connect.Error
+	if entry != nil || !errors.As(err, &rpcErr) || rpcErr.Code() != connect.CodeResourceExhausted ||
+		rpcErr.Message() != "too many open file writes for this sandbox" {
+		t.Fatalf("acquire(%s, %s, final=%t) at capacity returned entry %p and error %v", key, path, final, entry, err)
+	}
+	checkWriteCounts(t, w, 2, map[string]int{testSandbox: 2})
+}
+
+func TestWriteCapReplaysFinishedFinalChunk(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := fillTestWriteCapAfterFinish(t)
+		for range 2 {
+			entry, err := w.acquire(t.Context(), testSandbox, testWriteKey, "/file", true)
+			if err != nil {
+				t.Fatalf("replay of a finished write at capacity: %v", err)
+			}
+			// The replay is not an open write.
+			checkWriteCounts(t, w, 3, map[string]int{testSandbox: 2})
+			entry.fw = testFileWrite{}
+			w.release(testWriteKey, entry, true, nil)
+			checkWriteCounts(t, w, 2, map[string]int{testSandbox: 2})
+		}
+	})
+}
+
+func TestWriteCapKeepsReplayFailureAndDropsReplayEntry(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := fillTestWriteCapAfterFinish(t)
+		entry, err := w.acquire(t.Context(), testSandbox, testWriteKey, "/file", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry.fw = testFileWrite{}
+		// OwnSand rejects a final chunk with other finish fields.
+		w.release(testWriteKey, entry, false, connect.NewError(connect.CodeFailedPrecondition, errors.New("other finish fields")))
+		checkWriteCounts(t, w, 2, map[string]int{testSandbox: 2})
+		// The original request can still replay.
+		entry, err = w.acquire(t.Context(), testSandbox, testWriteKey, "/file", true)
+		if err != nil {
+			t.Fatalf("replay after a rejected final chunk: %v", err)
+		}
+		entry.fw = testFileWrite{}
+		w.release(testWriteKey, entry, true, nil)
+		checkWriteCounts(t, w, 2, map[string]int{testSandbox: 2})
+	})
+}
+
+func TestWriteCapRejectsWhatIsNotAReplay(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := fillTestWriteCapAfterFinish(t)
+		// A new write ID is rejected, also with a final chunk.
+		checkWriteCapRejected(t, w, testSandbox+"/new", "/file", true)
+		checkWriteCapRejected(t, w, testSandbox+"/new", "/file", false)
+		// A finished write accepts only the final chunk that replays it.
+		checkWriteCapRejected(t, w, testWriteKey, "/file", false)
+		// Another sandbox has no record of this write ID.
+		other := "other/write"
+		entry, err := w.acquire(t.Context(), "other", other, "/file", true)
+		if err != nil {
+			t.Fatalf("other sandbox below its limit: %v", err)
+		}
+		w.release(other, entry, false, errors.New("setup failed"))
+		checkWriteCounts(t, w, 2, map[string]int{testSandbox: 2})
+	})
+}
+
+func TestWriteCapReplayKeepsPathBinding(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := fillTestWriteCapAfterFinish(t)
+		entry, err := w.acquire(t.Context(), testSandbox, testWriteKey, "/other", true)
+		var rpcErr *connect.Error
+		if entry != nil || !errors.As(err, &rpcErr) || rpcErr.Code() != connect.CodeInvalidArgument {
+			t.Fatalf("replay with another path returned entry %p and error %v, want invalid_argument", entry, err)
+		}
+		checkWriteCounts(t, w, 2, map[string]int{testSandbox: 2})
+	})
+}
+
+func TestWriteCapReplayEndsWithRetention(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := fillTestWriteCapAfterFinish(t)
+		time.Sleep(finishRetention - time.Nanosecond)
+		entry, err := w.acquire(t.Context(), testSandbox, testWriteKey, "/file", true)
+		if err != nil {
+			t.Fatalf("replay just before the retention ends: %v", err)
+		}
+		entry.fw = testFileWrite{}
+		// A replay does not extend the retention.
+		w.release(testWriteKey, entry, true, nil)
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		checkWriteCapRejected(t, w, testWriteKey, "/file", true)
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if len(w.finished) != 0 || len(w.finishedOrder) != 0 {
+			t.Fatalf("expired record survived: %v %v", w.finished, w.finishedOrder)
+		}
+	})
+}
+
+func TestWriteCapReplayEndsWhenOwnSandForgetsTheWrite(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := fillTestWriteCapAfterFinish(t)
+		entry, err := w.acquire(t.Context(), testSandbox, testWriteKey, "/file", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry.fw = testFileWrite{}
+		w.release(testWriteKey, entry, false, connect.NewError(connect.CodeNotFound, errors.New("write expired")))
+		checkWriteCapRejected(t, w, testWriteKey, "/file", true)
+	})
+}
+
+func TestFinishedWritesAreBounded(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := newWrites()
+		for i := range maxFinishedWrites + 10 {
+			w.recordFinished(fmt.Sprintf("%s/%d", testSandbox, i), "/file")
+		}
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.finishedLocked("none")
+		if len(w.finished) != maxFinishedWrites || len(w.finishedOrder) != maxFinishedWrites {
+			t.Fatalf("records = %d, order = %d, want %d", len(w.finished), len(w.finishedOrder), maxFinishedWrites)
+		}
+		if _, ok := w.finished[testSandbox+"/0"]; ok {
+			t.Fatal("the oldest record survived")
+		}
 	})
 }
