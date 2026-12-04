@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { useEffect } from "react";
 import {
+  isTransientTokenError,
   LogtoBridge,
   logtoSignInSessionState,
   SignInSessionState,
@@ -229,6 +230,67 @@ describe("LogtoBridge", () => {
       });
     }
     expect(mounts).toBe(1);
+  });
+});
+
+describe("isTransientTokenError", () => {
+  function sdkError(name: string, code: string): Error {
+    return Object.assign(new Error("synthetic"), { name, code });
+  }
+  function namedError(name: string): Error {
+    return Object.assign(new Error("synthetic"), { name });
+  }
+
+  const cases: Array<{ name: string; error: unknown; transient: boolean }> = [
+    {
+      name: "a fetch network failure",
+      error: new TypeError("Failed to fetch"),
+      transient: true,
+    },
+    {
+      name: "a request abort",
+      error: namedError("AbortError"),
+      transient: true,
+    },
+    {
+      name: "a request timeout",
+      error: namedError("TimeoutError"),
+      transient: true,
+    },
+    {
+      name: "a provider server error",
+      error: sdkError("LogtoRequestError", "http_error_503"),
+      transient: true,
+    },
+    {
+      name: "a provider rate limit",
+      error: sdkError("LogtoRequestError", "rate_limited"),
+      transient: true,
+    },
+    {
+      name: "a provider client error without an OAuth body",
+      error: sdkError("LogtoRequestError", "http_error_401"),
+      transient: false,
+    },
+    {
+      name: "an OAuth rejection of the refresh token",
+      error: sdkError("LogtoRequestError", "oidc.invalid_grant"),
+      transient: false,
+    },
+    {
+      name: "a missing session",
+      error: sdkError("LogtoClientError", "not_authenticated"),
+      transient: false,
+    },
+    {
+      name: "a value that is not an error",
+      error: "offline",
+      transient: false,
+    },
+  ];
+
+  test.each(cases)("classifies $name", ({ error, transient }) => {
+    expect(isTransientTokenError(error)).toBe(transient);
   });
 });
 
