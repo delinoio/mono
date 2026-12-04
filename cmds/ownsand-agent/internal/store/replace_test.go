@@ -18,6 +18,28 @@ func TestReadFileMissing(t *testing.T) {
 	}
 }
 
+// writeFileAtomicObserved runs the product options and reports the rename
+// attempts, so the Windows fixtures can wait for a real failed rename. Where no
+// rename error is transient, the first attempt is the only one.
+func TestWriteFileAtomicObservedReportsTheRenameAttempt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "status.json")
+	var attempts []int
+	var errs []error
+	if err := writeFileAtomicObserved(path, []byte("observed"), 0o600, func(attempt int, err error) {
+		attempts = append(attempts, attempt)
+		errs = append(errs, err)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(attempts) != 1 || attempts[0] != 1 || errs[0] != nil {
+		t.Fatalf("attempts = %v, errors = %v; want one successful attempt 1", attempts, errs)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != "observed" {
+		t.Fatalf("read %q, %v", got, err)
+	}
+}
+
 func TestWriteFileAtomicReplacesContent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "status.json")
 	for _, content := range []string{"first", "second, longer than the first"} {

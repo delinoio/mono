@@ -9527,6 +9527,46 @@ describe("failed query refreshes", () => {
       ]);
     });
 
+    test("rejects a submit that races a cached list without the selected group", async () => {
+      const fixture = runnerGroupFixture(createMockTransport());
+      const { client, save, form, findGroup } = await openGroupDialog(
+        fixture.transport,
+      );
+      const group = await findGroup();
+      await choose(group, selectedGroup);
+      expect((save as HTMLButtonElement).disabled).toBe(false);
+
+      const queryKey = createConnectQueryKey({
+        schema: GitHubService.method.listGitHubRunnerGroups,
+        input: {
+          organizationId: MOCK_IDS.acme,
+          installationId: MOCK_IDS.installation,
+        },
+        transport: fixture.transport,
+        cardinality: "finite",
+      });
+      // The act callback is synchronous, so React cannot commit the cache
+      // change before the submit handler runs: the dialog still renders the
+      // former list while the query cache already holds the new one.
+      await act(async () => {
+        client.setQueryData(queryKey, (former) => {
+          if (former === undefined) throw new Error("group list not cached");
+          return {
+            ...former,
+            runnerGroups: former.runnerGroups.filter(
+              (g) => g.githubRunnerGroupId === 1n,
+            ),
+          };
+        });
+        fireEvent.submit(form);
+      });
+      await settle();
+
+      expect(fixture.updates).toHaveLength(0);
+      await waitFor(() => expect(group.textContent).toBe(prompt));
+      expect((save as HTMLButtonElement).disabled).toBe(true);
+    });
+
     for (const [scenario, ids] of [
       ["the saved group is absent", [1n]],
       ["the list is empty", []],

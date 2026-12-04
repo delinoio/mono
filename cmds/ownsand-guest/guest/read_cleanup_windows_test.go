@@ -7,9 +7,9 @@ import (
 	"errors"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -129,43 +129,107 @@ func requireReadCleanupDenyEnforced(t *testing.T) {
 
 func TestWindowsReadSnapshotCleanupKeepsJunctionTarget(t *testing.T) {
 	t.Parallel()
-	state := t.TempDir()
-	old := filepath.Join(state, "reads", "snapshots-old")
-	held := holdReadStartupFile(t, filepath.Join(old, "held"))
-	target := t.TempDir()
-	marker := filepath.Join(target, "keep")
-	if err := os.WriteFile(marker, []byte("outside tree"), 0o600); err != nil {
+	// The second case keeps characters that cmd.exe parses specially in the
+	// names of the junction and its target. The fixture creates the junction
+	// without a shell, so these names reach Windows as written.
+	for _, tc := range []struct {
+		name   string
+		link   string
+		target string
+	}{
+		{name: "ordinary", link: "junction", target: "target"},
+		{name: "punctuation", link: "junction&^%(link)!", target: "target&^%(dir)!;,=@#$+'~[]{} x"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			state := t.TempDir()
+			old := filepath.Join(state, "reads", "snapshots-old")
+			held := holdReadStartupFile(t, filepath.Join(old, "held"))
+			target := filepath.Join(t.TempDir(), tc.target)
+			if err := os.Mkdir(target, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			marker := filepath.Join(target, "keep")
+			if err := os.WriteFile(marker, []byte("outside tree"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(old, tc.link)
+			createJunction(t, link, target)
+
+			// Keep the junction present through the initial RemoveAll so the
+			// fallback must inspect it too.
+			name, err := windows.UTF16PtrFromString(extendedPath(link))
+			if err != nil {
+				t.Fatal(err)
+			}
+			handle, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING,
+				windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = windows.CloseHandle(handle) })
+
+			srv, err := New(Config{StateDir: state})
+			if err != nil {
+				t.Fatalf("start with held snapshot file and junction: %v", err)
+			}
+			t.Cleanup(func() { _ = srv.Close() })
+			if got, err := os.ReadFile(marker); err != nil || string(got) != "outside tree" {
+				t.Fatalf("junction target marker = %q, %v", got, err)
+			}
+			if err := held.Close(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// createJunction makes link a junction (mount point) to the existing directory
+// target. It sets the reparse point itself with FSCTL_SET_REPARSE_POINT, so
+// link and target are literal paths: unlike mklink through cmd.exe, no shell
+// parses characters such as &, ^, % or ( in them. It fails the test unless the
+// result is a reparse point that resolves to target.
+func createJunction(t *testing.T, link, target string) {
+	t.Helper()
+	target, err := filepath.Abs(target)
+	if err != nil {
 		t.Fatal(err)
 	}
-	link := filepath.Join(old, "junction")
-	out, err := exec.CommandContext(t.Context(), "cmd.exe", "/d", "/c", "mklink", "/J", link, target).CombinedOutput()
+	buf, err := mountPointReparseBuffer(target)
 	if err != nil {
-		t.Fatalf("create junction: %v\n%s", err, out)
+		t.Fatal(err)
 	}
-
-	// Keep the junction present through the initial RemoveAll so the
-	// fallback must inspect it too.
+	link = extendedPath(link)
+	if err := os.Mkdir(link, 0o700); err != nil {
+		t.Fatalf("create junction directory: %v", err)
+	}
 	name, err := windows.UTF16PtrFromString(link)
 	if err != nil {
 		t.Fatal(err)
 	}
-	handle, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING,
+	handle, err := windows.CreateFile(name, windows.GENERIC_WRITE, 0, nil, windows.OPEN_EXISTING,
 		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("open junction directory: %v", err)
 	}
-	t.Cleanup(func() { _ = windows.CloseHandle(handle) })
-
-	srv, err := New(Config{StateDir: state})
+	var returned uint32
+	err = windows.DeviceIoControl(handle, windows.FSCTL_SET_REPARSE_POINT, &buf[0], uint32(len(buf)), nil, 0, &returned, nil)
+	if closeErr := windows.CloseHandle(handle); err == nil {
+		err = closeErr
+	}
 	if err != nil {
-		t.Fatalf("start with held snapshot file and junction: %v", err)
+		t.Fatalf("set junction reparse point: %v", err)
 	}
-	t.Cleanup(func() { _ = srv.Close() })
-	if got, err := os.ReadFile(marker); err != nil || string(got) != "outside tree" {
-		t.Fatalf("junction target marker = %q, %v", got, err)
-	}
-	if err := held.Close(); err != nil {
+
+	attrs, err := windows.GetFileAttributes(name)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+		t.Fatalf("junction %q has attributes %#x, want the reparse point flag", link, attrs)
+	}
+	if got, err := os.Readlink(link); err != nil || !strings.EqualFold(got, target) {
+		t.Fatalf("junction %q resolves to %q, %v, want %q", link, got, err, target)
 	}
 }
 

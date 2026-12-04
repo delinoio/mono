@@ -665,23 +665,42 @@ const shareReadWrite = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE
 
 // A reader that holds the file open (os.Open and os.ReadFile, an older CLI,
 // antivirus) blocks the rename. The replacement succeeds when the
-// reader closes within the retry window.
+// reader closes within the retry window. The fixture releases the reader right
+// after it observes the first failed rename of the writer, so no sleep decides
+// whether the writer needs a retry: a writer limited to one attempt fails it.
 func TestWriteFileAtomicRetriesWhileReaderHoldsFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "status.json")
 	if err := WriteFileAtomic(path, []byte("old report"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	h := openHeld(t, path, shareReadWrite)
-	released := make(chan struct{})
-	go func() {
-		defer close(released)
-		time.Sleep(200 * time.Millisecond)
-		windows.CloseHandle(h)
-	}()
-	err := WriteFileAtomic(path, []byte("new report"), 0o600)
-	<-released
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			windows.CloseHandle(h)
+		}
+	}
+	defer release()
+	// The observer runs on the writer goroutine, after every rename attempt.
+	var attempts []error
+	err := writeFileAtomicObserved(path, []byte("new report"), 0o600, func(attempt int, err error) {
+		attempts = append(attempts, err)
+		if err != nil {
+			release()
+		}
+	})
 	if err != nil {
-		t.Fatalf("replace after the reader closed: %v", err)
+		t.Fatalf("replace after the reader closed: %v (attempts %v)", err, attempts)
+	}
+	if len(attempts) < 2 {
+		t.Fatalf("rename attempts = %v, want a failed attempt and a later successful one", attempts)
+	}
+	if !atomicfile.IsTransientReplaceError(attempts[0]) {
+		t.Fatalf("first rename error = %v, want a transient error while the reader holds the file", attempts[0])
+	}
+	if last := attempts[len(attempts)-1]; last != nil {
+		t.Fatalf("last rename error = %v, want success", last)
 	}
 	got, err := os.ReadFile(path)
 	if err != nil || string(got) != "new report" {
@@ -690,7 +709,9 @@ func TestWriteFileAtomicRetriesWhileReaderHoldsFile(t *testing.T) {
 }
 
 // A reader that never closes makes the replacement fail after the bounded
-// retry, keeps the old file complete and leaves no temporary file.
+// retry, keeps the old file complete and leaves no temporary file. The fixture
+// observes the writer's rename attempts, so a writer that gives up after one
+// attempt fails it, not only a writer that never fails.
 func TestWriteFileAtomicGivesUpOnStuckReader(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "status.json")
@@ -698,13 +719,35 @@ func TestWriteFileAtomicGivesUpOnStuckReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := openHeld(t, path, shareReadWrite)
-	err := WriteFileAtomic(path, []byte("new report"), 0o600)
-	windows.CloseHandle(h)
+	defer windows.CloseHandle(h)
+	var attempts []error
+	var first, last time.Time
+	err := writeFileAtomicObserved(path, []byte("new report"), 0o600, func(attempt int, err error) {
+		last = time.Now()
+		if attempt == 1 {
+			first = last
+		}
+		attempts = append(attempts, err)
+	})
 	if err == nil {
 		t.Fatal("replace succeeded while a handle was open")
 	}
 	if !atomicfile.IsTransientReplaceError(err) {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	// The retry interval is 10 ms and the bound one second, so a retrying
+	// writer makes dozens of attempts. Two attempts spread over half the bound
+	// leave room for a loaded runner and still fail a one-attempt writer.
+	if len(attempts) < 2 {
+		t.Fatalf("rename attempts = %d, want several within the retry bound", len(attempts))
+	}
+	for i, attemptErr := range attempts {
+		if !atomicfile.IsTransientReplaceError(attemptErr) {
+			t.Fatalf("rename attempt %d error = %v, want a transient error", i+1, attemptErr)
+		}
+	}
+	if span := last.Sub(first); span < replaceRetryTimeout/2 {
+		t.Fatalf("the writer retried for %v over %d attempts, want most of the %v bound", span, len(attempts), replaceRetryTimeout)
 	}
 	got, err := os.ReadFile(path)
 	if err != nil || string(got) != "old report" {

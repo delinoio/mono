@@ -66,9 +66,11 @@ const (
 // build installs the helper at WindowsGuestBinary and registers it as the
 // auto-start LocalSystem service WindowsGuestService with
 // WindowsGuestListen, the Hyper-V socket service ID that the runtime dials
-// (winio.VsockServiceID(GuestPort)).
+// (winio.VsockServiceID(GuestPort)). It also installs the license of the
+// helper at WindowsGuestLicense.
 const (
 	WindowsGuestBinary  = `C:\Program Files\OwnSand\ownsand-guest.exe`
+	WindowsGuestLicense = `C:\Program Files\OwnSand\ownsand-guest-LICENSE.txt`
 	WindowsGuestService = "ownsand-guest"
 	WindowsGuestListen  = "hvsock://00000400-facb-11e6-bd58-64006a7986d3"
 )
