@@ -74,11 +74,19 @@ type result struct {
 }
 
 type execJSONLine struct {
-	Event         string         `json:"event"`
-	Offset        int64          `json:"offset,omitempty"`
+	Event string `json:"event"`
+	// Offset is a pointer so the decoder records whether the field was present:
+	// a numeric zero, an omitted field and a null must stay distinguishable.
+	Offset        *int64         `json:"offset,omitempty"`
 	Data          string         `json:"data,omitempty"`
 	MissingStdout *execJSONRange `json:"missing_stdout,omitempty"`
 	MissingStderr *execJSONRange `json:"missing_stderr,omitempty"`
+}
+
+// execOutputLine returns the expected stdout or stderr event, which always
+// carries a numeric offset, including zero.
+func execOutputLine(event string, offset int64, data string) execJSONLine {
+	return execJSONLine{Event: event, Offset: &offset, Data: data}
 }
 
 type execJSONRange struct {
@@ -86,15 +94,29 @@ type execJSONRange struct {
 	To   *int64 `json:"to"`
 }
 
-func parseExecJSONLines(t *testing.T, output string) []execJSONLine {
-	t.Helper()
+// decodeExecJSONLines decodes JSON exec events and rejects a stdout or stderr
+// event whose offset is omitted or null. Other events keep their own checks:
+// the comparison against the expected lines requires them to carry no offset.
+func decodeExecJSONLines(output string) ([]execJSONLine, error) {
 	var got []execJSONLine
 	for line := range strings.SplitSeq(strings.TrimSuffix(output, "\n"), "\n") {
 		var event execJSONLine
 		if err := json.Unmarshal([]byte(line), &event); err != nil {
-			t.Fatalf("decode exec event %q: %v", line, err)
+			return nil, fmt.Errorf("decode exec event %q: %w", line, err)
+		}
+		if (event.Event == sandrun.ExecEventStdout.String() || event.Event == sandrun.ExecEventStderr.String()) && event.Offset == nil {
+			return nil, fmt.Errorf("exec %s event %q has no numeric offset", event.Event, line)
 		}
 		got = append(got, event)
+	}
+	return got, nil
+}
+
+func parseExecJSONLines(t *testing.T, output string) []execJSONLine {
+	t.Helper()
+	got, err := decodeExecJSONLines(output)
+	if err != nil {
+		t.Fatal(err)
 	}
 	return got
 }
@@ -105,6 +127,41 @@ func checkExecJSONLines(t *testing.T, output string, want ...execJSONLine) {
 	if !reflect.DeepEqual(got, want) {
 		wantJSON, _ := json.Marshal(want)
 		t.Fatalf("exec events:\n%s\nwant: %s", output, wantJSON)
+	}
+}
+
+func TestExecJSONDecoderRequiresOutputOffset(t *testing.T) {
+	const withOffset = `{"event":"stdout","exec_id":"exec","offset":0,"data":"a"}`
+	got, err := decodeExecJSONLines(withOffset)
+	if err != nil {
+		t.Fatalf("numeric zero offset rejected: %v", err)
+	}
+	if want := []execJSONLine{execOutputLine("stdout", 0, "a")}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("decoded %+v, want %+v", got, want)
+	}
+	for _, tc := range []struct{ name, line string }{
+		{"omitted stdout", `{"event":"stdout","exec_id":"exec","data":"a"}`},
+		{"null stdout", `{"event":"stdout","exec_id":"exec","offset":null,"data":"a"}`},
+		{"omitted stderr", `{"event":"stderr","exec_id":"exec","data":"a"}`},
+		{"null stderr", `{"event":"stderr","exec_id":"exec","offset":null,"data":"a"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := decodeExecJSONLines(tc.line); err == nil {
+				t.Fatalf("decoder accepted %s", tc.line)
+			}
+		})
+	}
+	// Lines that differ only in the offset must not compare equal.
+	omitted, err := json.Marshal(map[string]any{"event": "started", "exec_id": "exec"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = decodeExecJSONLines(string(omitted))
+	if err != nil || len(got) != 1 || got[0].Offset != nil {
+		t.Fatalf("non-output event decoded as %+v, err %v", got, err)
+	}
+	if reflect.DeepEqual(got[0], execJSONLine{Event: "started", Offset: new(int64(0))}) {
+		t.Fatal("an omitted offset compares equal to a zero offset")
 	}
 }
 
@@ -131,21 +188,21 @@ func TestExecJSONDecodesUTF8AcrossChunks(t *testing.T) {
 		}
 	}
 	checkExecJSONLines(t, output.String(),
-		execJSONLine{Event: "stdout", Offset: 0, Data: "h"},
-		execJSONLine{Event: "stdout", Offset: 1, Data: "é "},
-		execJSONLine{Event: "stderr", Offset: 0, Data: "€"},
-		execJSONLine{Event: "stdout", Offset: 4, Data: "€"},
-		execJSONLine{Event: "stdout", Offset: 7, Data: "�a"},
-		execJSONLine{Event: "stdout", Offset: 9, Data: "�"},
+		execOutputLine("stdout", 0, "h"),
+		execOutputLine("stdout", 1, "é "),
+		execOutputLine("stderr", 0, "€"),
+		execOutputLine("stdout", 4, "€"),
+		execOutputLine("stdout", 7, "�a"),
+		execOutputLine("stdout", 9, "�"),
 		execJSONLine{
 			Event:         "output_truncated",
 			MissingStdout: &execJSONRange{From: new(int64(11)), To: new(int64(13))},
 			MissingStderr: &execJSONRange{From: new(int64(0)), To: new(int64(0))},
 		},
-		execJSONLine{Event: "stderr", Offset: 3, Data: "é"},
-		execJSONLine{Event: "stdout", Offset: 13, Data: "�z"},
-		execJSONLine{Event: "stdout", Offset: 15, Data: "�"},
-		execJSONLine{Event: "stdout", Offset: 17, Data: "b"},
+		execOutputLine("stderr", 3, "é"),
+		execOutputLine("stdout", 13, "�z"),
+		execOutputLine("stdout", 15, "�"),
+		execOutputLine("stdout", 17, "b"),
 	)
 }
 
@@ -175,7 +232,7 @@ func TestExecJSONGroupsMalformedUTF8AcrossChunks(t *testing.T) {
 				}
 				var want []execJSONLine
 				for i, data := range tc.texts {
-					want = append(want, execJSONLine{Event: kind.String(), Offset: tc.offsets[i], Data: data})
+					want = append(want, execOutputLine(kind.String(), tc.offsets[i], data))
 				}
 				checkExecJSONLines(t, output.String(), want...)
 			})
@@ -204,16 +261,16 @@ func TestExecJSONMalformedUTF8ResetsOnlyAffectedStream(t *testing.T) {
 		}
 	}
 	checkExecJSONLines(t, output.String(),
-		execJSONLine{Event: "stdout", Offset: 0, Data: "�"},
-		execJSONLine{Event: "stderr", Offset: 0, Data: "�"},
+		execOutputLine("stdout", 0, "�"),
+		execOutputLine("stderr", 0, "�"),
 		execJSONLine{
 			Event:         "output_truncated",
 			MissingStdout: &execJSONRange{From: new(int64(2)), To: new(int64(4))},
 			MissingStderr: &execJSONRange{From: new(int64(0)), To: new(int64(0))},
 		},
-		execJSONLine{Event: "stdout", Offset: 4, Data: "�"},
-		execJSONLine{Event: "stderr", Offset: 2, Data: "z"},
-		execJSONLine{Event: "stdout", Offset: 6, Data: "�"},
+		execOutputLine("stdout", 4, "�"),
+		execOutputLine("stderr", 2, "z"),
+		execOutputLine("stdout", 6, "�"),
 	)
 }
 
@@ -268,10 +325,10 @@ func TestExecJSONFlushesUTF8BeforeResult(t *testing.T) {
 				t.Fatal(err)
 			}
 			checkExecJSONLines(t, output.String(),
-				execJSONLine{Event: "stdout", Offset: 0, Data: "�"},
-				execJSONLine{Event: "stderr", Offset: 0, Data: "x"},
-				execJSONLine{Event: "stdout", Offset: 1, Data: "�"},
-				execJSONLine{Event: "stderr", Offset: 1, Data: "�"},
+				execOutputLine("stdout", 0, "�"),
+				execOutputLine("stderr", 0, "x"),
+				execOutputLine("stdout", 1, "�"),
+				execOutputLine("stderr", 1, "�"),
 				execJSONLine{Event: tc.event},
 			)
 		})
@@ -443,8 +500,8 @@ func TestSessionExecJSONResumesBufferedUTF8(t *testing.T) {
 	}
 	checkExecJSONLines(t, strings.Join(lines, "\n"),
 		execJSONLine{Event: "started"},
-		execJSONLine{Event: "stderr", Offset: 0, Data: "ok"},
-		execJSONLine{Event: "stdout", Offset: 0, Data: "a"},
+		execOutputLine("stderr", 0, "ok"),
+		execOutputLine("stdout", 0, "a"),
 	)
 	const detached = "interrupted. Detached from the output stream after the command started. Continue with: sandrun "
 	_, hint, ok := strings.Cut(stderr.String(), detached)
@@ -456,7 +513,7 @@ func TestSessionExecJSONResumesBufferedUTF8(t *testing.T) {
 	}
 	attached := f.ok("", strings.Fields(hint)...)
 	checkExecJSONLines(t, attached.stdout,
-		execJSONLine{Event: "stdout", Offset: 1, Data: "€"},
+		execOutputLine("stdout", 1, "€"),
 		execJSONLine{Event: "exited"},
 	)
 }
