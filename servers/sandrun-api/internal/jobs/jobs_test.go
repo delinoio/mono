@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/go/uuidv7"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/jobs"
 )
@@ -119,5 +120,76 @@ func TestAuditRetention(t *testing.T) {
 	}
 	if len(left) != 1 || left[0] != recent || left[0] == old {
 		t.Fatalf("left %v", left)
+	}
+}
+
+// TestAuditRetentionUsesElapsedHoursInSessionTimeZone runs the job on UTC and
+// America/Denver sessions at a spring-forward and a fall-back run time. The
+// cutoff must be 2160 elapsed hours before the run time in both zones, not 90
+// calendar days in the session time zone, which is 2159 or 2161 hours here.
+func TestAuditRetentionUsesElapsedHoursInSessionTimeZone(t *testing.T) {
+	for _, zone := range []string{"UTC", "America/Denver"} {
+		for _, tc := range []struct {
+			name string
+			now  time.Time
+		}{
+			{"spring forward", time.Date(2026, 3, 10, 16, 0, 0, 0, time.UTC)},
+			{"fall back", time.Date(2026, 11, 3, 16, 0, 0, 0, time.UTC)},
+		} {
+			t.Run(zone+" "+tc.name, func(t *testing.T) {
+				url := dbtest.NewURL(t)
+				sep := "?"
+				if strings.Contains(url, "?") {
+					sep = "&"
+				}
+				ctx := context.Background()
+				d, err := db.Open(ctx, url+sep+"timezone="+zone)
+				if err != nil {
+					t.Fatalf("open test database: %v", err)
+				}
+				t.Cleanup(d.Close)
+				var got string
+				if err := d.Pool.QueryRow(ctx, "SHOW TIME ZONE").Scan(&got); err != nil || got != zone {
+					t.Fatalf("session time zone = %q, %v, want %q", got, err, zone)
+				}
+
+				cutoff := tc.now.Add(-2160 * time.Hour)
+				rows := []struct {
+					name string
+					at   time.Time
+					kept bool
+				}{
+					{"before", cutoff.Add(-time.Second), false},
+					{"at the cutoff", cutoff, true},
+					{"after", cutoff.Add(time.Second), true},
+					{"one hour before", cutoff.Add(-time.Hour), false},
+					{"one hour after", cutoff.Add(time.Hour), true},
+					{"fresh", tc.now, true},
+				}
+				ids := make([]string, len(rows))
+				for i, r := range rows {
+					id, _ := uuidv7.NewString()
+					org, _ := uuidv7.NewString()
+					if _, err := d.Pool.Exec(ctx, `INSERT INTO audit_events (audit_event_id, organization_id, action, actor_user_id, target_kind, target_id, subject_user_id, rpc_id, create_time)
+						VALUES ($1, $2, 1, 'u', 1, $3, '', 'r', $4)`, id, org, org, r.at); err != nil {
+						t.Fatal(err)
+					}
+					ids[i] = id
+				}
+				n, err := jobs.AuditRetention(d).Run(ctx, tc.now)
+				if err != nil || n != 2 {
+					t.Fatalf("deleted %d, %v, want 2", n, err)
+				}
+				for i, r := range rows {
+					var present bool
+					if err := d.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM audit_events WHERE audit_event_id = $1)", ids[i]).Scan(&present); err != nil {
+						t.Fatal(err)
+					}
+					if present != r.kept {
+						t.Errorf("%s: present = %v, want %v", r.name, present, r.kept)
+					}
+				}
+			})
+		}
 	}
 }

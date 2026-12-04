@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1132,6 +1133,137 @@ func TestWatchQueueCancelStopsBlockedRead(t *testing.T) {
 		t.Fatal("the handler did not return within 3s after its reader exited")
 	}
 	t.Log("The handler returned after the reader exited.")
+}
+
+// TestWatchQueueKeepaliveDuringInitialSnapshot gates the first queue read of an
+// admitted watch on a table lock. The stream must send keepalives on its own
+// timer while the read waits, then deliver the snapshot rows, exactly one
+// snapshot_complete and a later delta, in that order.
+func TestWatchQueueKeepaliveDuringInitialSnapshot(t *testing.T) {
+	t.Parallel()
+	timing := work.WatchQueueTiming{
+		Lifetime: 10 * time.Second, WriteGrace: 250 * time.Millisecond,
+		Poll: 20 * time.Millisecond, Keepalive: 100 * time.Millisecond,
+	}
+	// Keep background work off this replica so only the watch reads runners.
+	primary := testenv.New(t)
+	eventually(t, "core instance holds lease", primary.App.Lease.Held)
+	env := primary.NewReplica(t, testenv.WithLayerOptions(layers.Options{
+		OwnSand: ownsandfake.New(), WatchQueueTiming: timing,
+	}, &layers.Layers{}))
+	org := env.NewOrg("alice")
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	requestID := seedQueueWatchRow(t, env, org.ID, false)
+	runnerID := seedQueueWatchRow(t, env, org.ID, true)
+
+	// Gate the initial read on the runners table before the watch starts.
+	writer := beginQueueWatchWriter(t, ctx, env)
+	if _, err := writer.Exec(ctx, "LOCK TABLE runners IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	watch := startQueueWatch(t, ctx, env, org)
+	t.Cleanup(func() { _ = watch.Close() })
+	waitForWatchQueueRead(t, env, writer.Conn().PgConn().PID())
+	// The first read stays blocked, so every event below is a keepalive that the
+	// stream sent on its own timer, before any snapshot data.
+	for i := range 3 {
+		if event := nextQueueWatchEvent(t, watch); event.GetKeepalive() == nil {
+			t.Fatalf("event %d during the blocked initial read = %v, want keepalive", i, event)
+		}
+	}
+	t.Log("Three keepalives arrived while the initial snapshot read was blocked on a table lock.")
+
+	if err := writer.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var rows []string
+	snapshotCompletes := 0
+	for snapshotCompletes == 0 {
+		event := nextQueueWatchEvent(t, watch)
+		switch {
+		case event.GetKeepalive() != nil:
+		case event.GetRequest() != nil:
+			rows = append(rows, event.GetRequest().GetRequestId())
+		case event.GetRunner() != nil:
+			rows = append(rows, event.GetRunner().GetRunnerId())
+		case event.GetSnapshotComplete() != nil:
+			snapshotCompletes++
+		}
+	}
+	slices.Sort(rows)
+	want := []string{requestID, runnerID}
+	slices.Sort(want)
+	if !slices.Equal(rows, want) {
+		t.Fatalf("snapshot rows = %v, want %v", rows, want)
+	}
+	delta := seedQueueWatchRow(t, env, org.ID, false)
+	event := nextQueueWatchEvent(t, watch)
+	for event.GetKeepalive() != nil {
+		event = nextQueueWatchEvent(t, watch)
+	}
+	expectQueueWatchState(t, event, delta, watchRequestOpen, watchRunnerOpen)
+	t.Log("Snapshot rows, one snapshot_complete and a later delta arrived in order after the read was released.")
+}
+
+// TestWatchQueueCancelDuringInitialSnapshot cancels an admitted watch while
+// its first read is gated. The stream must end without snapshot_complete and
+// release its reader and admission slot.
+func TestWatchQueueCancelDuringInitialSnapshot(t *testing.T) {
+	t.Parallel()
+	timing := work.WatchQueueTiming{
+		Lifetime: 10 * time.Second, WriteGrace: 250 * time.Millisecond,
+		Poll: 20 * time.Millisecond, Keepalive: 100 * time.Millisecond, StreamsPerUser: 1,
+	}
+	primary := testenv.New(t)
+	eventually(t, "core instance holds lease", primary.App.Lease.Held)
+	env := primary.NewReplica(t, testenv.WithLayerOptions(layers.Options{
+		OwnSand: ownsandfake.New(), WatchQueueTiming: timing,
+	}, &layers.Layers{}))
+	org := env.NewOrg("alice")
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	writer := beginQueueWatchWriter(t, ctx, env)
+	if _, err := writer.Exec(ctx, "LOCK TABLE runners IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	watchCtx, cancelWatch := context.WithCancel(ctx)
+	defer cancelWatch()
+	watch := startQueueWatch(t, watchCtx, env, org)
+	t.Cleanup(func() { _ = watch.Close() })
+	waitForWatchQueueRead(t, env, writer.Conn().PgConn().PID())
+	if event := nextQueueWatchEvent(t, watch); event.GetKeepalive() == nil {
+		t.Fatalf("first event = %v, want keepalive", event)
+	}
+	cancelWatch()
+	for watch.Receive() {
+		if watch.Msg().GetSnapshotComplete() != nil {
+			t.Fatalf("received snapshot_complete after the watch was canceled")
+		}
+	}
+	if err := watch.Err(); connect.CodeOf(err) != connect.CodeCanceled {
+		t.Fatalf("watch error = %v, want canceled", err)
+	}
+	// The handler must stop its gated reader and release its slot, so the same
+	// user (limit 1) can open a new watch once the lock is gone.
+	if err := writer.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var reopened *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse]
+	for {
+		reopened = startQueueWatch(t, ctx, env, org)
+		if reopened.Receive() {
+			break
+		}
+		err := reopened.Err()
+		_ = reopened.Close()
+		if connect.CodeOf(err) != connect.CodeResourceExhausted || ctx.Err() != nil {
+			t.Fatalf("reopen a queue watch: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	t.Log("A canceled watch ended without snapshot_complete and released its slot.")
 }
 
 func TestWatchQueueRotationDuringMembershipLookup(t *testing.T) {

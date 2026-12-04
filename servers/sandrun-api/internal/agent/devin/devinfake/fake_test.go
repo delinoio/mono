@@ -315,6 +315,63 @@ func TestCloseRejectsLateWatch(t *testing.T) {
 	}
 }
 
+func TestWatchSubscribesOnlyForItsOutpost(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		query     func(fake *Fake) url.Values
+		subscribe bool
+	}{
+		{"expected outpost", func(f *Fake) url.Values { return url.Values{"watch": {"true"}, "outpost": {f.OutpostID}} }, true},
+		{"omitted outpost", func(*Fake) url.Values { return url.Values{"watch": {"true"}} }, false},
+		{"different outpost", func(*Fake) url.Values { return url.Values{"watch": {"true"}, "outpost": {"outpost_env-other"}} }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			fake := New(t, "token", "outpost")
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, fake.Server.URL+"/opbeta/outposts/devins?"+tc.query(fake).Encode(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer token")
+			res, err := fake.Server.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+
+			if !tc.subscribe {
+				if res.StatusCode != http.StatusBadRequest || res.Header.Get("Content-Type") == "text/event-stream" {
+					t.Fatalf("watch = %s %q, want a 400 without SSE", res.Status, res.Header.Get("Content-Type"))
+				}
+				if n := fake.Streams(); n != 0 {
+					t.Fatalf("Streams() = %d, want 0", n)
+				}
+				if got := fake.WatchOutposts(); len(got) != 0 {
+					t.Fatalf("WatchOutposts() = %v, want none", got)
+				}
+				return
+			}
+			if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "text/event-stream" {
+				t.Fatalf("watch = %s %q, want an SSE stream", res.Status, res.Header.Get("Content-Type"))
+			}
+			waitForStreams(t, ctx, fake, 1)
+			fake.AddSession("ses-1", true)
+			buf := make([]byte, 5)
+			if _, err := io.ReadFull(res.Body, buf); err != nil || string(buf) != "data:" {
+				t.Fatalf("first event = %q, %v, want a data event", buf, err)
+			}
+			if got := fake.WatchOutposts(); !slices.Equal(got, []string{fake.OutpostID}) {
+				t.Fatalf("WatchOutposts() = %v, want [%s]", got, fake.OutpostID)
+			}
+		})
+	}
+}
+
 func TestEndStreamsAllowsAnotherWatch(t *testing.T) {
 	t.Parallel()
 
@@ -355,7 +412,7 @@ func waitForStreams(t *testing.T, ctx context.Context, fake *Fake, want int) {
 
 func watchRequest(t *testing.T, ctx context.Context, fake *Fake, cursor string) *http.Request {
 	t.Helper()
-	query := url.Values{"watch": {"true"}, "cursor": {cursor}}
+	query := url.Values{"watch": {"true"}, "outpost": {fake.OutpostID}, "cursor": {cursor}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fake.Server.URL+"/opbeta/outposts/devins?"+query.Encode(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -382,7 +439,7 @@ func TestEndStreamsUnblocksGatedWatch(t *testing.T) {
 	ready := make(chan struct{}) // Never released: only EndStreams may unblock the handler.
 	fake.GateNextWatch(ready)
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, fake.Server.URL+"/opbeta/outposts/devins?watch=true", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, fake.Server.URL+"/opbeta/outposts/devins?watch=true&outpost="+url.QueryEscape(fake.OutpostID), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,7 +477,7 @@ func TestGatedWatchReleaseStillStreamsFirstEvent(t *testing.T) {
 	ready := make(chan struct{})
 	fake.GateNextWatch(ready)
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, fake.Server.URL+"/opbeta/outposts/devins?watch=true", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, fake.Server.URL+"/opbeta/outposts/devins?watch=true&outpost="+url.QueryEscape(fake.OutpostID), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -456,7 +513,7 @@ func TestGatedWatchKeepsEveryAnnouncedEventInOrder(t *testing.T) {
 	ready := make(chan struct{})
 	fake.GateNextWatch(ready)
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, fake.Server.URL+"/opbeta/outposts/devins?watch=true", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, fake.Server.URL+"/opbeta/outposts/devins?watch=true&outpost="+url.QueryEscape(fake.OutpostID), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -544,7 +601,7 @@ func TestGatedWatchKeepsEveryAnnouncedEventInOrder(t *testing.T) {
 func openGatedWatch(t *testing.T, fake *Fake, cursor string) (*http.Response, context.CancelFunc) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	target := fake.Server.URL + "/opbeta/outposts/devins?watch=true"
+	target := fake.Server.URL + "/opbeta/outposts/devins?watch=true&outpost=" + url.QueryEscape(fake.OutpostID)
 	if cursor != "" {
 		target += "&cursor=" + url.QueryEscape(cursor)
 	}

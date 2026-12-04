@@ -35,13 +35,20 @@ func TestWatchQueueRequestIteration(t *testing.T) {
 		{name: "successful snapshot and poll"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
+			// Create the environment before the scenario context. testenv.New waits
+			// for a shared database slot without a time limit of its own, so a
+			// context that started before it would spend its watch budget on the
+			// slot wait. The extension seeds the lease row under its own bounded
+			// context, and the scenario budget below starts after setup.
 			env := testenv.New(t, testenv.WithLayers(ownsandfake.New(), &layers.Layers{}), testenv.WithExtension(func(r *app.Registry) error {
+				seedCtx, cancelSeed := context.WithTimeout(t.Context(), 10*time.Second)
+				defer cancelSeed()
 				// Leave queue rows under the test's control while serving real RPCs.
-				_, err := r.Service.DB.Pool.Exec(ctx, "INSERT INTO instance_leases VALUES ($1, 'test', 'infinity')", lease.Name)
+				_, err := r.Service.DB.Pool.Exec(seedCtx, "INSERT INTO instance_leases VALUES ($1, 'test', 'infinity')", lease.Name)
 				return err
 			}))
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
 			org := env.NewOrg("watch-owner")
 			if _, err := env.DB.Pool.Exec(ctx, watchQueueFaultSchema); err != nil {
 				t.Fatal(err)
