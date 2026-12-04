@@ -801,7 +801,7 @@ func TestDeleteOrganizationWaitsDuringDevSessionDeletion(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ds := &sandrunv1.DevSession{
-			OrganizationId: "org", DevSessionId: "session", State: sandrunv1.RequestState_REQUEST_STATE_RUNNING,
+			OrganizationId: "org", DevSessionId: "018f0000-0000-7000-8000-0000000000d1", State: sandrunv1.RequestState_REQUEST_STATE_RUNNING,
 		}
 		s := &Server{
 			orgs:         []*sandrunv1.Organization{{OrganizationId: ds.GetOrganizationId()}},

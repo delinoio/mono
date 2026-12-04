@@ -31,7 +31,8 @@ func TestMCPWaitSessionReturnsDuringCredentialPublication(t *testing.T) {
 	}
 
 	const procedure = sandrunv1connect.DevSessionServiceGetDevSessionProcedure
-	args := map[string]any{"session_id": "missing", "wait_seconds": 1}
+	// The fake validates the ID like sandrun-api, so an unknown session needs a valid UUID v7.
+	args := map[string]any{"session_id": "018f0000-0000-7000-8000-0000000000aa", "wait_seconds": 1}
 	if got := mcpCommandToolError(t, ctx, client, "wait_session", args); !strings.HasPrefix(got, "deadline_exceeded:") {
 		t.Fatalf("wait with the store locked = %q, want deadline_exceeded", got)
 	}

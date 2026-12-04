@@ -4,6 +4,7 @@ package sandruntest
 
 import (
 	"net/http"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -253,6 +254,116 @@ func TestApiKeysRequireOrganization(t *testing.T) {
 	if err := revoke(second, secondKey); err != nil {
 		t.Errorf("revoke of the other organization's key: %v", err)
 	}
+}
+
+func TestDevSessionIDNormalization(t *testing.T) {
+	t.Parallel()
+
+	s := New()
+	t.Cleanup(s.Close)
+	client, ds := createExecTestSession(t, t.Context(), s, t.TempDir())
+	// Use an ID with hex letters so that upper and mixed case differ from the stored form.
+	const id = "018f0000-0000-7000-8abc-00000000d0ef"
+	s.mu.Lock()
+	s.sessions[0].session.DevSessionId = id
+	s.mu.Unlock()
+	org := ds.GetOrganizationId()
+	otherOrg := s.AddOrganization("other").GetOrganizationId()
+	variants := []string{strings.ToUpper(id), "018F0000-0000-7000-8aBc-00000000d0Ef"}
+
+	t.Run("get resolves the canonical session", func(t *testing.T) {
+		for i, variant := range variants {
+			res, err := client.GetDevSession(t.Context(), listTestRequest(&sandrunv1.GetDevSessionRequest{OrganizationId: org, DevSessionId: variant}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := res.Msg.GetDevSession().GetDevSessionId(); got != id {
+				t.Errorf("get %q returned session %q, want %q", variant, got, id)
+			}
+			s.mu.Lock()
+			gets, keys := s.sessionGets[id], len(s.sessionGets)
+			s.mu.Unlock()
+			if gets != i+1 || keys != 1 {
+				t.Errorf("poll counters after get %q = %d under the canonical ID and %d keys, want %d and 1", variant, gets, keys, i+1)
+			}
+		}
+	})
+
+	t.Run("malformed IDs", func(t *testing.T) {
+		const required, invalid = "invalid dev_session_id: is required", "invalid dev_session_id: must be a UUID v7"
+		for _, tc := range []struct{ name, id, want string }{
+			{"empty", "", required},
+			{"not a UUID", "not-a-uuid", invalid},
+			{"wrong version", "018f0000-0000-4000-8000-00000000000a", invalid},
+			{"wrong variant", "018f0000-0000-7000-0000-00000000000a", invalid},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				_, err := client.GetDevSession(t.Context(), listTestRequest(&sandrunv1.GetDevSessionRequest{OrganizationId: org, DevSessionId: tc.id}))
+				assertInvalidListFilter(t, err, tc.want)
+				_, err = client.DeleteDevSession(t.Context(), listTestRequest(&sandrunv1.DeleteDevSessionRequest{OrganizationId: org, DevSessionId: tc.id}))
+				assertInvalidListFilter(t, err, tc.want)
+				exec, err := client.ExecDevSession(t.Context(), listTestRequest(&sandrunv1.ExecDevSessionRequest{
+					OrganizationId: org, DevSessionId: tc.id, ExecId: streamTestExecID, Command: []string{"unused"},
+				}))
+				requireExecStreamError(t, exec, err, connect.CodeInvalidArgument, tc.want)
+			})
+		}
+	})
+
+	t.Run("valid unknown ID and other organization stay not found", func(t *testing.T) {
+		for _, tc := range []struct{ org, id string }{
+			{org, s.newID()},
+			{otherOrg, strings.ToUpper(id)},
+		} {
+			_, err := client.GetDevSession(t.Context(), listTestRequest(&sandrunv1.GetDevSessionRequest{OrganizationId: tc.org, DevSessionId: tc.id}))
+			if connect.CodeOf(err) != connect.CodeNotFound {
+				t.Errorf("get %q in %q: %v, want not_found", tc.id, tc.org, err)
+			}
+			_, err = client.DeleteDevSession(t.Context(), listTestRequest(&sandrunv1.DeleteDevSessionRequest{OrganizationId: tc.org, DevSessionId: tc.id}))
+			if connect.CodeOf(err) != connect.CodeNotFound {
+				t.Errorf("delete %q in %q: %v, want not_found", tc.id, tc.org, err)
+			}
+		}
+	})
+
+	t.Run("running session operations", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("the fake guest runs POSIX sh commands")
+		}
+		upper := strings.ToUpper(id)
+		exec, err := client.ExecDevSession(t.Context(), listTestRequest(&sandrunv1.ExecDevSessionRequest{
+			OrganizationId: org, DevSessionId: upper, ExecId: streamTestExecID, Command: []string{"sh", "-c", "printf abc"},
+		}))
+		events := receiveExecEvents(t, exec, err)
+		requireStarted(t, events, 0)
+		s.mu.Lock()
+		var scopes []string
+		for scope := range s.sessionExecs {
+			scopes = append(scopes, scope)
+		}
+		s.mu.Unlock()
+		if !slices.Equal(scopes, []string{id}) {
+			t.Errorf("exec scopes = %v, want only the canonical ID %q", scopes, id)
+		}
+		attach, err := client.AttachDevSessionExec(t.Context(), listTestRequest(&sandrunv1.AttachDevSessionExecRequest{
+			OrganizationId: org, DevSessionId: variants[1], ExecId: streamTestExecID,
+		}))
+		requireStarted(t, receiveExecEvents(t, attach, err), 0)
+	})
+
+	t.Run("delete resolves the canonical session", func(t *testing.T) {
+		res, err := client.DeleteDevSession(t.Context(), listTestRequest(&sandrunv1.DeleteDevSessionRequest{OrganizationId: org, DevSessionId: strings.ToUpper(id)}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := res.Msg.GetDevSession(); got.GetDevSessionId() != id || got.GetState() != sandrunv1.RequestState_REQUEST_STATE_ENDED {
+			t.Errorf("deleted session = %v, want %q ended", got, id)
+		}
+		exec, err := client.ExecDevSession(t.Context(), listTestRequest(&sandrunv1.ExecDevSessionRequest{
+			OrganizationId: org, DevSessionId: strings.ToUpper(id), ExecId: "018f0000-0000-7000-8000-00000000000b", Command: []string{"unused"},
+		}))
+		requireExecStreamError(t, exec, err, connect.CodeFailedPrecondition, "the dev session is not running")
+	})
 }
 
 func TestRemoveMemberTargetValidation(t *testing.T) {
