@@ -336,14 +336,19 @@ func (l *Layer) workflowJob(ctx context.Context, tx pgx.Tx, body []byte, o *outc
 	if err != nil {
 		return err
 	}
-	if inst == nil || !inst.Active() {
+	// The unlocked read only finds the organization to lock. It must not
+	// decide to ignore a suspended or deleted link: a concurrent verified
+	// unsuspend can still be uncommitted, and the delivery must then wait for
+	// it and read the new state.
+	if inst == nil {
 		return o.ignore("installation not linked or not active")
 	}
 	o.organizationID = inst.OrganizationID
 	// The share lock of the link makes the job wait for a concurrent
-	// deactivation (installation event or unlink), which ends the pool's
-	// requests, and then read the new state, so no request is stored after
-	// it. The organization is locked first, in the order of the unlink.
+	// state change (installation event or unlink), which ends the pool's
+	// requests or reactivates the link, and then read the new state, so no
+	// request is stored after a deactivation and none is lost to an
+	// unsuspend. The organization is locked first, in the order of the unlink.
 	if err := api.LockOrganizationShare(ctx, tx, inst.OrganizationID); err != nil {
 		if connect.CodeOf(err) == connect.CodeNotFound {
 			return o.ignore("organization is being deleted")
