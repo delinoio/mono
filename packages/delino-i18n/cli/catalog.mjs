@@ -15,7 +15,15 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import yaml from "js-yaml";
-import { scanMarkdown } from "./markdown-code.mjs";
+import {
+  ANGLE_DESTINATION,
+  LINK_TITLE,
+  LINK_WHITESPACE,
+  scanInlineLinkDestination,
+  scanMarkdown,
+} from "./markdown-code.mjs";
+
+export { scanInlineLinkDestination };
 
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 const normalizeLineEndings = (text) => text.replace(/\r\n/gu, "\n");
@@ -115,58 +123,6 @@ function frontmatter(text) {
     data: match ? (yaml.load(match[1] ?? "") ?? null) : null,
     body: match ? text.slice(match[0].length) : text,
   };
-}
-
-const LINK_WHITESPACE = /^[ \t]*(?:\r?\n[ \t]*)?/u;
-const ANGLE_DESTINATION = /^<(?:\\[\\<>]|\\(?![\\<>])|[^\\<>\r\n])*>/u;
-const LINK_TITLE =
-  /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))/u;
-
-// The offset follows `](`. The destination span excludes angle delimiters
-// and the title. The closing index points to the final parenthesis.
-export function scanInlineLinkDestination(text, offset) {
-  const whitespace = LINK_WHITESPACE;
-  const start = offset + text.slice(offset).match(whitespace)[0].length;
-  let end = start;
-  let destinationStart = start;
-  let destinationEnd;
-
-  if (text[start] === "<") {
-    const enclosed = text.slice(start).match(ANGLE_DESTINATION);
-    if (!enclosed) return null;
-    end += enclosed[0].length;
-    destinationStart++;
-    destinationEnd = end - 1;
-  } else {
-    let depth = 0;
-    for (; end < text.length; end++) {
-      const char = text[end];
-      if (char === "\\" && /[()\\]/u.test(text[end + 1] ?? "")) {
-        end++;
-      } else if (char === "(") {
-        depth++;
-      } else if (char === ")") {
-        if (depth === 0) break;
-        depth--;
-      } else if (/[\x00-\x20\x7f]/u.test(char)) {
-        break;
-      }
-    }
-    if (depth !== 0) return null;
-    destinationEnd = end;
-  }
-
-  const separator = text.slice(end).match(whitespace)[0];
-  let close = end + separator.length;
-  if (separator && text[close] !== ")") {
-    const title = text.slice(close).match(LINK_TITLE);
-    if (!title) return null;
-    close += title[0].length;
-    close += text.slice(close).match(whitespace)[0].length;
-  }
-  return text[close] === ")"
-    ? { start: destinationStart, end: destinationEnd, close }
-    : null;
 }
 
 // Reads the destination of a link reference definition. The label starts at

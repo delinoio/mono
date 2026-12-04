@@ -449,6 +449,9 @@ foreach ($f in @($env:SANDRUN_SYNC_PENDING_UPDATES, $env:SANDRUN_SYNC_CREATED_RE
     if ($f) {
       [System.IO.File]::Delete($f)
     }
+  } catch [System.IO.DirectoryNotFoundException] {
+    # File.Delete ignores a missing file but throws when the parent directory
+    # is missing too. Both mean the file is already gone.
   } catch {
     $status = $status -bor 2
     Write-Error -ErrorRecord $_ -ErrorAction Continue

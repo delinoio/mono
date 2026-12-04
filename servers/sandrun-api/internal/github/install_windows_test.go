@@ -3,12 +3,15 @@
 package github
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestInstallAndStartCommandsWindowsACL uses Windows PowerShell with simulated
@@ -262,14 +265,60 @@ func fixtureWindowsInstallScriptFor(t *testing.T, platform string) string {
 	return strings.Replace(install, "'"+sum+"'", "$fixtureHash", 1)
 }
 
+// windowsACLTestScriptTimeout bounds one PowerShell fixture script. t.Context()
+// is canceled only after the test function returns, so a hung script would
+// otherwise block until the go test package timeout.
+const windowsACLTestScriptTimeout = 2 * time.Minute
+
+// windowsACLTestWaitDelay bounds how long the test waits for output pipes after
+// the script process is killed, for example when a grandchild process inherits
+// them.
+const windowsACLTestWaitDelay = 5 * time.Second
+
 func runWindowsACLTestScript(t *testing.T, script string, env ...string) (string, error) {
+	t.Helper()
+	return runWindowsACLTestScriptWithin(t, windowsACLTestScriptTimeout, script, env...)
+}
+
+// runWindowsACLTestScriptWithin runs script in Windows PowerShell and returns its
+// combined output. When timeout expires, it kills the script and returns an
+// error that names the test and script path, together with the captured output.
+func runWindowsACLTestScriptWithin(t *testing.T, timeout time.Duration, script string, env ...string) (string, error) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "test-runner-acl.ps1")
 	if err := os.WriteFile(path, []byte(script), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", path)
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", path)
 	cmd.Env = append(os.Environ(), env...)
+	cmd.WaitDelay = windowsACLTestWaitDelay
 	out, err := cmd.CombinedOutput()
-	return strings.ReplaceAll(string(out), "\r\n", "\n"), err
+	text := strings.ReplaceAll(string(out), "\r\n", "\n")
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		err = fmt.Errorf("PowerShell script %s for %s did not finish within %s: %w", path, t.Name(), timeout, errors.Join(ctx.Err(), err))
+	}
+	return text, err
+}
+
+// TestRunWindowsACLTestScriptTimeout proves that a stalled script fails with a
+// bounded, descriptive error that keeps the output captured before the stall.
+func TestRunWindowsACLTestScriptTimeout(t *testing.T) {
+	t.Parallel()
+	const stalled = "Write-Output 'before stall'\nStart-Sleep -Seconds 120\nWrite-Output 'after stall'\n"
+	start := time.Now()
+	out, err := runWindowsACLTestScriptWithin(t, 3*time.Second, stalled)
+	if elapsed := time.Since(start); elapsed > time.Minute {
+		t.Fatalf("stalled script was not bounded by the deadline: %s", elapsed)
+	}
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected a deadline error, got %v\n%s", err, out)
+	}
+	if !strings.Contains(err.Error(), "test-runner-acl.ps1") || !strings.Contains(err.Error(), t.Name()) {
+		t.Fatalf("deadline error must name the script and test: %v", err)
+	}
+	if !strings.Contains(out, "before stall") || strings.Contains(out, "after stall") {
+		t.Fatalf("expected only the output written before the stall: %q", out)
+	}
 }

@@ -191,7 +191,18 @@ async function* iterateSource(
           return;
         }
         const piece = await abortable(Promise.resolve(result.value), signal);
-        yield isUint8Array(piece) ? piece : new Uint8Array(piece);
+        // `new Uint8Array(65)` would allocate 65 zero bytes, so only byte
+        // containers are accepted: a number, a string, a plain array or another
+        // typed array is rejected instead of being uploaded as other bytes.
+        if (isUint8Array(piece)) {
+          yield piece;
+        } else if (isArrayBuffer(piece)) {
+          yield new Uint8Array(piece);
+        } else {
+          throw new TypeError(
+            "writeFile: every piece of an iterable source must be a Uint8Array or an ArrayBuffer",
+          );
+        }
       }
     } finally {
       if (!finished) {
