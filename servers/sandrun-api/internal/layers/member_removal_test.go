@@ -119,6 +119,10 @@ func TestMembershipRemovalRacesWarmDispatch(t *testing.T) {
 			remover := w.env.NewReplica(t, testenv.WithLayers(w.fake, &replica), func(o *app.Options) {
 				cfg := o.DB.Pool.Config()
 				cfg.ConnConfig.Tracer = g
+				// Removal holds its connection at the gate while a manual
+				// dispatch pass needs another, so a one-connection URL must
+				// not apply to the traced replica.
+				cfg.MaxConns = max(cfg.MaxConns, 2)
 				pool, err := pgxpool.NewWithConfig(ctx, cfg)
 				if err != nil {
 					t.Fatal(err)

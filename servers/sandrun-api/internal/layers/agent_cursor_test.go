@@ -46,9 +46,9 @@ type cursorWorld struct {
 	profileID     string
 }
 
-func newCursorWorld(t *testing.T, guest sandrunv1.GuestOs) *cursorWorld {
+func newCursorWorld(t *testing.T, guest sandrunv1.GuestOs, opts ...testenv.Option) *cursorWorld {
 	t.Helper()
-	return newCursorWorldTiming(t, guest, agent.Timing{})
+	return newCursorWorldTiming(t, guest, agent.Timing{}, opts...)
 }
 
 // newCursorWorldTiming is newCursorWorld with agent timing (zero: the fast
@@ -1530,7 +1530,14 @@ func TestCursorClaimExpiresAtRunnerBinding(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+			// Binding and the competing sweep each need an application
+			// connection while the fixture holder keeps the row lock. Only
+			// that case raises the configured pool limit.
+			var opts []testenv.Option
+			if tc.raceSweep {
+				opts = append(opts, testenv.WithPoolCapacityAtLeast(t, 2))
+			}
+			w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, opts...)
 			wait, resume := holdCreateSandbox(t, w.fake, 1)
 			const key = "bc-binding-deadline"
 			w.cursor.AddRequest(key, true)

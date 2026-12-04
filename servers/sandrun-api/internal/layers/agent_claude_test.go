@@ -541,7 +541,11 @@ func TestClaudeWorkOrderExpiryBeforeLaunch(t *testing.T) {
 				releaseWrite()
 			case "during order consumption":
 				ctx := t.Context()
-				tx, err := w.env.DB.Pool.Begin(ctx)
+				// The holder keeps its own connection so a one-connection
+				// application pool stays free for the runner statement.
+				conn, closeHolder := openLockFixtureConn(t, ctx, w.env, "holder")
+				t.Cleanup(closeHolder)
+				tx, err := conn.Begin(ctx)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -691,7 +695,12 @@ func TestClaudeStartupExpiryDuringLeaseShutdown(t *testing.T) {
 				t.Fatal("the runner did not reach installation")
 			}
 			id := w.requestBySource(t, order).GetRequestId()
-			tx, err := w.env.DB.Pool.Begin(ctx)
+			// The holder keeps its own connection so a one-connection
+			// application pool stays free for the runner statement and for
+			// the committed-state read in the held-lock case.
+			conn, closeHolder := openLockFixtureConn(t, ctx, w.env, "holder")
+			t.Cleanup(closeHolder)
+			tx, err := conn.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}

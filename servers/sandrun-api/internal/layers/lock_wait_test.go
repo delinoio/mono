@@ -16,10 +16,12 @@ import (
 func TestLockWaitObserverMatchesHolderAndStatement(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
-	holder := holdTx(t, env, "SELECT pg_advisory_xact_lock(101), pg_advisory_xact_lock(102)")
-	other := holdTx(t, env, "SELECT pg_advisory_xact_lock(103)")
+	// Holders and observers use dedicated connections, so a small application
+	// pool limit cannot starve the fixture before it reaches the locks.
+	holder := holdTxOutsidePool(t, env, "SELECT pg_advisory_xact_lock(101), pg_advisory_xact_lock(102)")
+	other := holdTxOutsidePool(t, env, "SELECT pg_advisory_xact_lock(103)")
 
-	// Use a separate pool so both decoys can stay blocked during observation.
+	// Use a separate pool so all three waiters can stay blocked during observation.
 	config := env.DB.Pool.Config()
 	config.MaxConns = 3
 	waiters, err := pgxpool.NewWithConfig(t.Context(), config)
@@ -44,9 +46,13 @@ func TestLockWaitObserverMatchesHolderAndStatement(t *testing.T) {
 	waitForLockWaiter(t, env, lockWait{blockerPID: holder.pid, query: unrelatedSQL})
 
 	wait := lockWait{blockerPID: holder.pid, query: targetSQL}
+	// The negative check observes on its own connection so it examines the
+	// decoys instead of waiting for an application pool slot.
+	observer, closeObserver := openLockFixtureConn(t, t.Context(), env, "observer")
+	t.Cleanup(closeObserver)
 	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
 	defer cancel()
-	if pid, err := observeLockWaiter(ctx, env.DB.Pool, wait); !errors.Is(err, context.DeadlineExceeded) {
+	if pid, err := observeLockWaiter(ctx, observer, wait); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("observe with only unrelated waiters = (%d, %v), want deadline exceeded", pid, err)
 	}
 
