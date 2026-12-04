@@ -43,6 +43,7 @@ import {
   AgentIntegrationService,
   DeleteAgentIntegrationRequestSchema,
   ListAgentIntegrationsRequestSchema,
+  ListAgentIntegrationsResponseSchema,
   UpdateAgentIntegrationRequestSchema,
 } from "@delino/sandrun-protos/v1/agent_integration_pb";
 import { AuditAction, AuditService } from "@delino/sandrun-protos/v1/audit_pb";
@@ -3011,6 +3012,43 @@ describe("integrations", () => {
       [MOCK_IDS.northwind, MAX_PAGE_SIZE, ""],
     ]);
   }, 20_000);
+
+  test("renders an unrecognized vendor without Edit and keeps Delete", async () => {
+    const mock = createMockTransport();
+    const update = rs.fn();
+    renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
+      transport: {
+        ...mock,
+        async unary(method, signal, timeout, header, input, context) {
+          const request = create(method.input, input);
+          if (isMessage(request, UpdateAgentIntegrationRequestSchema)) {
+            update(request.agentIntegrationId);
+          }
+          const result = await mock.unary(
+            method,
+            signal,
+            timeout,
+            header,
+            input,
+            context,
+          );
+          if (
+            isMessage(result.message, ListAgentIntegrationsResponseSchema) &&
+            result.message.integrations.length > 0
+          ) {
+            // Simulate a vendor that a newer server knows and this console does not.
+            result.message.integrations[0].vendor = 5 as AgentVendor;
+          }
+          return result;
+        },
+      },
+    });
+    const unknown = (await screen.findByText(/ · Unknown$/)).closest("li")!;
+    const row = within(unknown);
+    expect(row.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(row.getByRole("button", { name: "Delete" })).toBeTruthy();
+    expect(update).not.toHaveBeenCalled();
+  });
 
   test.each([Role.ADMIN, Role.MEMBER])(
     "applies the caller role %s to actions for a later-page integration",

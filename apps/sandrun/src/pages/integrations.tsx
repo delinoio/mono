@@ -1094,13 +1094,16 @@ function AgentIntegrationsSection({ admin }: { admin: boolean }) {
                       </div>
                       {admin ? (
                         <div className="list-actions">
-                          <Button
-                            variant={ButtonVariant.Secondary}
-                            size={ButtonSize.Small}
-                            onClick={() => setEditing(i)}
-                          >
-                            {t("profiles.edit")}
-                          </Button>
+                          {/* An unrecognized vendor has no credential form, so it can only be deleted. */}
+                          {VENDORS.includes(i.vendor) ? (
+                            <Button
+                              variant={ButtonVariant.Secondary}
+                              size={ButtonSize.Small}
+                              onClick={() => setEditing(i)}
+                            >
+                              {t("profiles.edit")}
+                            </Button>
+                          ) : null}
                           <Button
                             variant={ButtonVariant.Danger}
                             size={ButtonSize.Small}
