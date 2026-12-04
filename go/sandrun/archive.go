@@ -4,6 +4,7 @@ package sandrun
 
 import (
 	"archive/tar"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -652,8 +653,8 @@ func verifyLinks(ctx context.Context, dir string) error {
 // whether every step stays inside dir. After an element that does not
 // exist, the rest of the path is checked as text.
 func resolvesInside(dir, rel string) (bool, error) {
-	_, _, inside, err := resolveLocalPath(dir, rel)
-	return inside, err
+	res, err := resolveLocalPath(dir, rel)
+	return res.inside, err
 }
 
 // resolvesToDirectory reports whether the local path rel resolves inside dir,
@@ -664,25 +665,73 @@ func resolvesInside(dir, rel string) (bool, error) {
 // (os.Root.Stat stops after eight links, and a Windows file symbolic link
 // cannot be traversed as a directory).
 func resolvesToDirectory(dir, rel string) (bool, error) {
-	cur, missing, inside, err := resolveLocalPath(dir, rel)
-	if err != nil || !inside || missing {
-		return false, err
-	}
-	info, err := os.Lstat(filepath.Join(append([]string{dir}, cur...)...))
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return info.IsDir(), nil
+	_, ok, err := directoryReferentHops(dir, rel)
+	return ok, err
 }
 
-// resolveLocalPath resolves rel as resolvesInside describes. It returns the
-// elements of the resolved path below dir and whether an element of that path
-// does not exist. Both are meaningful only when inside is true.
-func resolveLocalPath(dir, rel string) (cur []string, missing, inside bool, err error) {
+// directoryReferentHops is resolvesToDirectory that also returns how many
+// symbolic links the resolution of rel followed, rel itself included.
+func directoryReferentHops(dir, rel string) (hops int, ok bool, err error) {
+	res, err := resolveLocalPath(dir, rel)
+	if err != nil || !res.inside || res.missing {
+		return 0, false, err
+	}
+	info, err := os.Lstat(filepath.Join(append([]string{dir}, res.cur...)...))
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return res.hops, info.IsDir(), nil
+}
+
+// directoryLinkRepairOrder returns the links among rels, local paths below
+// dir, that resolve to an existing directory, ordered so that every link comes
+// after the links on its own resolution path: fewer followed links first, then
+// the order of rels. A link that another link names can only be recreated as a
+// directory link once the link it names has the directory type, because the
+// operating system decides the type of a new link by resolving its target
+// through the links that exist at that moment.
+func directoryLinkRepairOrder(dir string, rels []string) ([]string, error) {
+	type candidate struct {
+		rel  string
+		hops int
+	}
+	var candidates []candidate
+	for _, rel := range rels {
+		hops, ok, err := directoryReferentHops(dir, rel)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			candidates = append(candidates, candidate{rel, hops})
+		}
+	}
+	slices.SortStableFunc(candidates, func(a, b candidate) int { return cmp.Compare(a.hops, b.hops) })
+	ordered := make([]string, len(candidates))
+	for i, c := range candidates {
+		ordered[i] = c.rel
+	}
+	return ordered, nil
+}
+
+// localResolution is the result of resolveLocalPath. cur holds the elements
+// of the resolved path below dir, missing reports whether an element of that
+// path does not exist, and hops counts the symbolic links that the resolution
+// followed. cur, missing and hops are meaningful only when inside is true.
+type localResolution struct {
+	cur     []string
+	missing bool
+	inside  bool
+	hops    int
+}
+
+// resolveLocalPath resolves rel as resolvesInside describes.
+func resolveLocalPath(dir, rel string) (localResolution, error) {
 	pending := splitPath(rel)
+	var cur []string
+	missing := false
 	hops := 0
 	for len(pending) > 0 {
 		el := pending[0]
@@ -692,7 +741,7 @@ func resolveLocalPath(dir, rel string) (cur []string, missing, inside bool, err 
 			continue
 		case "..":
 			if len(cur) == 0 {
-				return nil, false, false, nil
+				return localResolution{}, nil
 			}
 			cur = cur[:len(cur)-1]
 			continue
@@ -708,20 +757,20 @@ func resolveLocalPath(dir, rel string) (cur []string, missing, inside bool, err 
 			continue
 		}
 		if err != nil {
-			return nil, false, false, err
+			return localResolution{}, err
 		}
 		if info.Mode()&fs.ModeSymlink == 0 {
 			continue
 		}
 		if hops++; hops > maxLinkHops {
-			return nil, false, false, nil
+			return localResolution{}, nil
 		}
 		target, err := os.Readlink(full)
 		if err != nil {
-			return nil, false, false, err
+			return localResolution{}, err
 		}
 		if target == "" || filepath.IsAbs(target) || filepath.VolumeName(target) != "" || os.IsPathSeparator(target[0]) {
-			return nil, false, false, nil
+			return localResolution{}, nil
 		}
 		// The target replaces the link, relative to the link's directory.
 		// It is not cleaned: a ".." after a link leaves the link's target,
@@ -729,7 +778,7 @@ func resolveLocalPath(dir, rel string) (cur []string, missing, inside bool, err 
 		cur = cur[:len(cur)-1]
 		pending = append(splitPath(target), pending...)
 	}
-	return cur, missing, true, nil
+	return localResolution{cur: cur, missing: missing, inside: true, hops: hops}, nil
 }
 
 // splitPath splits a local path at every separator of the local system.

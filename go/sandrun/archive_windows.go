@@ -15,8 +15,16 @@ import (
 // that were missing when the link was written. The type of each link follows
 // from its final referent, so the result does not depend on the order of the
 // links or on the length of the chain.
+//
+// Resolving the referent is not enough: os.Root.Symlink chooses the type of
+// the new link itself, by resolving the target through the links that exist at
+// that moment. A link whose target names another link that is still a file
+// symbolic link (for example "a -> b/" with "b -> logs") is therefore created
+// as a file link again. The repair thus recreates the links that another link
+// names before the links that name them.
 func (e archiveExtractor) repairDirectorySymlinks(ctx context.Context, root *os.Root, dir string, st *extractStats) error {
-	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	var links []string
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -37,18 +45,32 @@ func (e archiveExtractor) repairDirectorySymlinks(ctx context.Context, root *os.
 		if err != nil {
 			return err
 		}
-		// Decide the type from the referent that the SDK resolves itself.
-		// os.Root.Stat gives up after eight links and cannot follow a link
-		// that is still a file symbolic link, so it misses forward chains
-		// that verifyLinks accepts. A link that does not resolve to an
-		// existing directory stays a file link; verifyLinks has already
-		// rejected links that leave the destination or exceed maxLinkHops.
-		isDir, err := resolvesToDirectory(dir, name)
-		if err != nil {
+		links = append(links, name)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	// Decide the type from the referent that the SDK resolves itself.
+	// os.Root.Stat gives up after eight links and cannot follow a link
+	// that is still a file symbolic link, so it misses forward chains
+	// that verifyLinks accepts. A link that does not resolve to an
+	// existing directory stays a file link; verifyLinks has already
+	// rejected links that leave the destination or exceed maxLinkHops.
+	links, err = directoryLinkRepairOrder(dir, links)
+	if err != nil {
+		return err
+	}
+	for _, name := range links {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if !isDir {
-			return nil
+		// An earlier recreation that failed removed its link, which can
+		// leave this link without a referent. Leave it a file link then.
+		if ok, err := resolvesToDirectory(dir, name); err != nil {
+			return err
+		} else if !ok {
+			continue
 		}
 		target, err := root.Readlink(name)
 		if err != nil {
@@ -61,8 +83,8 @@ func (e archiveExtractor) repairDirectorySymlinks(ctx context.Context, root *os.
 			st.files--
 			st.warnSymlink(name)
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
 func isDirectorySymlink(info fs.FileInfo) bool {

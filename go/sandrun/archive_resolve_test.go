@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -105,5 +106,58 @@ func TestResolvesToDirectoryRejectsEscapesAndLongChains(t *testing.T) {
 	}
 	if got, err := resolvesToDirectory(dir, "h1"); err != nil || !got {
 		t.Errorf("resolvesToDirectory(%q) = %v, %v, want true", "h1", got, err)
+	}
+}
+
+// TestDirectoryLinkRepairOrder checks the order in which the Windows repair
+// recreates links. os.Root.Symlink decides the type of a new link by resolving
+// its target through the links that exist then, so a link must come after the
+// links on its own resolution path, whatever the order of the entries.
+func TestDirectoryLinkRepairOrder(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "logs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sep := string(filepath.Separator)
+	links := map[string]string{
+		"a":      "b" + sep,
+		"b":      "c" + sep,
+		"c":      "logs",
+		"d":      "logs",
+		"file":   "file.txt",
+		"dangle": "absent",
+		"via":    filepath.Join("a", "inner"),
+	}
+	// A chain that is longer than the eight links of os.Root.Stat.
+	const chain = 9
+	for i := 1; i <= chain; i++ {
+		target := fmt.Sprintf("h%d", i+1)
+		if i == chain {
+			target = "logs"
+		}
+		links[fmt.Sprintf("h%d", i)] = target
+	}
+	for name, target := range links {
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Skipf("the destination does not support symbolic links: %v", err)
+		}
+	}
+
+	// The walk of the repair visits the links in lexical order.
+	rels := []string{"a", "b", "c", "d", "dangle", "file", "h1", "h2", "h3", "h4", "h5", "h6", "h7", "h8", "h9", "via"}
+	got, err := directoryLinkRepairOrder(dir, rels)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Links with the same number of followed links keep their order. "via"
+	// names a path that does not exist, so it is left out.
+	want := []string{"c", "d", "h9", "b", "h8", "a", "h7", "h6", "h5", "h4", "h3", "h2", "h1"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("directoryLinkRepairOrder = %v, want %v", got, want)
 	}
 }
