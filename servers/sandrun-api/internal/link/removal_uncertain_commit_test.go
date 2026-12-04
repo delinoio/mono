@@ -128,6 +128,14 @@ func TestUnlinkKeepsOwnSandClientAfterRollback(t *testing.T) {
 // lookup, which finds no link row.
 func TestClientLookupEvictsOwnSandClientOfRemovedLink(t *testing.T) {
 	f := newUncertainRemovalFixture(t)
+	// Setting the link kicks a dispatcher pass for the organization. That
+	// pass reads the link row and then calls Links.Client, so a pass that
+	// reads the row before the DELETE below calls Client after it, finds no
+	// row and evicts the client by itself (which the dispatcher is meant to
+	// do). Under load the kicked pass can run late enough to do this between
+	// the DELETE and the cache check. Stop the background loops first, so the
+	// lookup below is the only caller that can evict.
+	f.env.StopBackground()
 	if _, err := f.env.DB.Pool.Exec(f.ctx, "DELETE FROM ownsand_links WHERE organization_id = $1", f.org.ID); err != nil {
 		t.Fatal(err)
 	}
