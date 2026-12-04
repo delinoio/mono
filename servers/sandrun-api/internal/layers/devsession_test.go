@@ -156,8 +156,23 @@ func TestDevSessionQueueAndDeletion(t *testing.T) {
 	}
 	ended, err := memberByKey.DevSession.ListDevSessions(ctx, connect.NewRequest(&sandrunv1.ListDevSessionsRequest{OrganizationId: w.org.ID,
 		States: []sandrunv1.RequestState{sandrunv1.RequestState_REQUEST_STATE_ENDED}}))
-	if err != nil || len(ended.Msg.GetDevSessions()) < 2 {
-		t.Fatalf("ended sessions %v %v", ended, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// s3 is CANCELED, not ENDED: it is the control that fails the assertion
+	// when the state filter stops excluding it.
+	var gotEnded []string
+	for _, session := range ended.Msg.GetDevSessions() {
+		if session.GetState() != sandrunv1.RequestState_REQUEST_STATE_ENDED {
+			t.Fatalf("ended listing has session %s in state %v, want ENDED", session.GetDevSessionId(), session.GetState())
+		}
+		gotEnded = append(gotEnded, session.GetDevSessionId())
+	}
+	wantEnded := []string{s1.GetDevSessionId(), s2.GetDevSessionId()}
+	slices.Sort(gotEnded)
+	slices.Sort(wantEnded)
+	if !slices.Equal(gotEnded, wantEnded) {
+		t.Fatalf("ended sessions = %v, want exactly s1 and s2 %v (s3 %s is CANCELED)", gotEnded, wantEnded, s3.GetDevSessionId())
 	}
 	unspecified, err := memberByKey.DevSession.ListDevSessions(ctx, connect.NewRequest(&sandrunv1.ListDevSessionsRequest{OrganizationId: w.org.ID,
 		States: []sandrunv1.RequestState{sandrunv1.RequestState_REQUEST_STATE_UNSPECIFIED}, IncludeEnded: true}))
