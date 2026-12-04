@@ -566,7 +566,7 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..815f6dfff22d5473a7e1932dc555ead9
      const searchResultRef = useRef(null);
      const searchResultTabRef = useRef(null);
      const mousePositionRef = useRef({
-@@ -51,72 +61,68 @@ function SearchPanel({ focused, setFocused }) {
+@@ -51,72 +61,76 @@ function SearchPanel({ focused, setFocused }) {
          focused,
          searchInputRef
      });
@@ -577,7 +577,7 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..815f6dfff22d5473a7e1932dc555ead9
          setCurrentSuggestionIndex(0);
      };
 +    const dismissSearch = ()=>{
-+        focusOnDismissRef.current = opener;
++        focusOnDismissRef.current = { opener };
 +        clearSearchState();
 +    };
 +    useLayoutEffect(()=>{
@@ -588,11 +588,19 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..815f6dfff22d5473a7e1932dc555ead9
 +            searchInputRef.current?.focus();
 +        }
 +        if (!dialog) {
-+            const target = focusOnDismissRef.current;
++            const dismissal = focusOnDismissRef.current;
 +            focusOnDismissRef.current = null;
 +            // React has removed the dialog from the top layer. Restore focus
 +            // only after dismissal, so a result link can manage route focus.
-+            if (target && isVisible(target)) target.focus({ preventScroll: true });
++            // Leave focus alone when it already moved to another control.
++            if (dismissal && (!document.activeElement || document.activeElement === document.body)) {
++                // The opener can be hidden (viewport resize) or removed by now; fall
++                // back to the visible Search button so focus does not fall to BODY.
++                const target = dismissal.opener && isVisible(dismissal.opener)
++                    ? dismissal.opener
++                    : Array.from(document.querySelectorAll('button.rp-search-button, button.rp-search-button--mobile')).find(isVisible);
++                target?.focus({ preventScroll: true });
++            }
 +        }
 +    }, [focused, searchEnabled]);
      useEffect(()=>{
@@ -692,7 +700,7 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..815f6dfff22d5473a7e1932dc555ead9
      const renderSearchResult = (result)=>{
          if (1 === result.length) {
              const currentSearchResult = result[0].result;
-@@ -192,17 +198,31 @@ function SearchPanel({ focused, setFocused }) {
+@@ -192,17 +206,31 @@ function SearchPanel({ focused, setFocused }) {
                      href: searchIndexURL
                  })
              }),
@@ -731,7 +739,7 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..815f6dfff22d5473a7e1932dc555ead9
                      children: [
                          /*#__PURE__*/ jsxs("div", {
                              className: "rp-search-panel__header",
-@@ -210,7 +230,8 @@ function SearchPanel({ focused, setFocused }) {
+@@ -210,7 +238,8 @@ function SearchPanel({ focused, setFocused }) {
                                  /*#__PURE__*/ jsxs("div", {
                                      className: "rp-search-panel__input-form",
                                      children: [
@@ -741,7 +749,7 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..815f6dfff22d5473a7e1932dc555ead9
                                              children: /*#__PURE__*/ jsx(SvgWrapper, {
                                                  icon: IconSearch,
                                                  className: `rp-search-panel__search-icon${'initing' === initStatus || isSearching ? ' rp-search-panel__search-icon--loading' : ''}`
-@@ -220,43 +241,48 @@ function SearchPanel({ focused, setFocused }) {
+@@ -220,43 +249,48 @@ function SearchPanel({ focused, setFocused }) {
                                              className: "rp-search-panel__input",
                                              ref: searchInputRef,
                                              placeholder: t('searchPlaceholderText'),
