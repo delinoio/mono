@@ -53,10 +53,10 @@ func newCursorWorld(t *testing.T, guest sandrunv1.GuestOs) *cursorWorld {
 
 // newCursorWorldTiming is newCursorWorld with agent timing (zero: the fast
 // test timing).
-func newCursorWorldTiming(t *testing.T, guest sandrunv1.GuestOs, timing agent.Timing) *cursorWorld {
+func newCursorWorldTiming(t *testing.T, guest sandrunv1.GuestOs, timing agent.Timing, opts ...testenv.Option) *cursorWorld {
 	t.Helper()
 	fake := cursorfake.New(t, cursorKey, "sandrun-pool")
-	w := startCursorWorld(t, guest, timing, fake)
+	w := startCursorWorld(t, guest, timing, fake, opts...)
 	eventually(t, "the Cursor stream", func() bool { return fake.Streams() == 1 })
 	return w
 }
@@ -281,7 +281,7 @@ func TestCursorClaimDuringProfileDeletion(t *testing.T) {
 	t.Parallel()
 	w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
 	const id = "bc-deleted-profile"
-	holder := holdTx(t, w.env, "DELETE FROM runner_profiles WHERE runner_profile_id = $1", w.profileID)
+	holder := holdTxOutsidePool(t, w.env, "DELETE FROM runner_profiles WHERE runner_profile_id = $1", w.profileID)
 	w.cursor.AddRequest(id, true)
 	waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid,
 		query: "SELECT 1 FROM runner_profiles WHERE organization_id = $1 AND runner_profile_id = $2 FOR SHARE"})
@@ -304,9 +304,11 @@ func TestCursorClaimDuringProfileDeletionRetriesRelease(t *testing.T) {
 			timing.PollInterval = time.Hour // Each step runs one poll explicitly.
 			const guest = sandrunv1.GuestOs_GUEST_OS_LINUX
 			const id = "bc-deleted-profile"
-			w := newCursorWorldTiming(t, guest, timing)
+			// The blocked admission transaction holds one pool connection, so the
+			// watch and poller need a second one to run at pool_max_conns=1.
+			w := newCursorWorldTiming(t, guest, timing, testenv.WithPoolCapacityAtLeast(t, 2))
 			w.cursor.FailClaimCalls(true)
-			holder := holdTx(t, w.env, "DELETE FROM runner_profiles WHERE runner_profile_id = $1", w.profileID)
+			holder := holdTxOutsidePool(t, w.env, "DELETE FROM runner_profiles WHERE runner_profile_id = $1", w.profileID)
 			func() {
 				resume := make(chan struct{})
 				w.cursor.HoldClaim(id, resume)
@@ -1598,7 +1600,7 @@ func TestCursorClaimRejectedWithoutEligibleDevice(t *testing.T) {
 			w.cursor.AddRequest(key, true)
 			wait()
 			req := w.requestBySource(t, key)
-			holder := holdTx(t, w.env, "SELECT 1 FROM requests WHERE request_id = $1 FOR UPDATE", req.GetRequestId())
+			holder := holdTxOutsidePool(t, w.env, "SELECT 1 FROM requests WHERE request_id = $1 FOR UPDATE", req.GetRequestId())
 			resume()
 			waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: "FROM requests WHERE request_id = $1 FOR UPDATE"})
 			w.env.Clock.Advance(tc.advance)
