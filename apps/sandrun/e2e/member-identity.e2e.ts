@@ -157,6 +157,26 @@ describe("Members account identity", () => {
       expect(await removals()).toEqual([
         { organizationId: MOCK_IDS.acme, userId: target },
       ]);
+
+      // With one `Alex Kim` left, the row label drops the account ID. The
+      // confirmation title always carries it, so opening the survivor's
+      // confirmation proves that the refreshed roster kept the peer account.
+      await browser
+        .locator(".member-row")
+        .filter({ hasText: SHARED_NAME })
+        .getByRole("button", "Remove", { exact: true })
+        .tap();
+      const survivor = screen.getByRole(
+        "alertdialog",
+        `Remove ${identity(peer)}?`,
+        { exact: true },
+      );
+      await expect(survivor).toBeVisible();
+      await survivor.getByRole("button", "Cancel", { exact: true }).tap();
+      await waitForDialogExit(browser);
+      expect(await removals()).toEqual([
+        { organizationId: MOCK_IDS.acme, userId: target },
+      ]);
     });
   }
 
