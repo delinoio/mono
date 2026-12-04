@@ -167,7 +167,7 @@ func TestCreateInvitationDuringMembershipChange(t *testing.T) {
 				waitForLockWaiter(t, ctx, env, lockWait{blockerPID: creatorPID, queryPrefix: "SELECT user_id, membership_id::text, role FROM memberships"})
 			} else {
 				go change()
-				changePID := waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holderPID, queryPrefix: "UPDATE invitations SET revoke_time"})
+				changePID := waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holderPID, queryPrefix: "SELECT invitation_id::text FROM invitations"})
 				go create()
 				waitForLockWaiter(t, ctx, env, lockWait{blockerPID: changePID, queryPrefix: "SELECT role FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR SHARE"})
 			}
@@ -189,6 +189,73 @@ func TestCreateInvitationDuringMembershipChange(t *testing.T) {
 			var invitations int
 			if err := env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM invitations WHERE organization_id = $1 AND created_by_user_id = $2", org.ID, org.Admin).Scan(&invitations); err != nil || invitations != 1 {
 				t.Fatalf("invitations from concurrent creator = %d, want 1, err = %v", invitations, err)
+			}
+		})
+	}
+}
+
+// TestMembershipInvitationExpiryAfterLockWait holds the row lock of one pending
+// invitation while a membership change waits for it. The service clock moves to
+// that invitation's expiry during the wait. The expired invitation must keep a
+// NULL revoke_time and get no audit event. The still-pending control must be
+// revoked at the post-lock time with exactly one audit event.
+func TestMembershipInvitationExpiryAfterLockWait(t *testing.T) {
+	for _, change := range []string{"removal", "demotion"} {
+		t.Run(change, func(t *testing.T) {
+			env := testenv.New(t, testenv.WithPoolCapacityAtLeast(t, lockHolderPoolCapacity))
+			org := env.NewOrg("owner")
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+
+			expiring := newMembershipInvitation(t, env, org.ID, org.Admin, sandrunv1.Role_ROLE_MEMBER).GetInvitation()
+			env.Clock.Advance(time.Minute)
+			live := newMembershipInvitation(t, env, org.ID, org.Admin, sandrunv1.Role_ROLE_MEMBER).GetInvitation()
+
+			holder := holdTx(t, env, "SELECT 1 FROM invitations WHERE invitation_id = $1 FOR UPDATE", expiring.GetInvitationId())
+			owner := env.User(org.Owner).Member
+			done := make(chan error, 1)
+			go func() {
+				var err error
+				if change == "removal" {
+					_, err = owner.RemoveMember(ctx, connect.NewRequest(&sandrunv1.RemoveMemberRequest{OrganizationId: org.ID, UserId: org.Admin}))
+				} else {
+					_, err = owner.UpdateMemberRole(ctx, connect.NewRequest(&sandrunv1.UpdateMemberRoleRequest{
+						OrganizationId: org.ID, UserId: org.Admin, Role: sandrunv1.Role_ROLE_MEMBER,
+					}))
+				}
+				done <- err
+			}()
+			waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holder.pid, queryPrefix: "SELECT invitation_id::text FROM invitations"})
+
+			expiry := expiring.GetExpireTime().AsTime()
+			env.Clock.Advance(expiry.Sub(env.Clock.Now()))
+			holder.commit()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+
+			for _, inv := range []struct {
+				id   string
+				live bool
+			}{
+				{expiring.GetInvitationId(), false},
+				{live.GetInvitationId(), true},
+			} {
+				var revoked *time.Time
+				if err := env.DB.Pool.QueryRow(ctx, "SELECT revoke_time FROM invitations WHERE invitation_id = $1", inv.id).Scan(&revoked); err != nil {
+					t.Fatal(err)
+				}
+				var audits int
+				if err := env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE organization_id = $1 AND action = $2 AND target_id = $3",
+					org.ID, int16(sandrunv1.AuditAction_AUDIT_ACTION_INVITATION_REVOKED), inv.id).Scan(&audits); err != nil {
+					t.Fatal(err)
+				}
+				if !inv.live && (revoked != nil || audits != 0) {
+					t.Errorf("expired invitation: revoke_time = %v, revocation events = %d, want NULL and zero", revoked, audits)
+				}
+				if inv.live && (revoked == nil || !revoked.Equal(expiry) || audits != 1) {
+					t.Errorf("live invitation: revoke_time = %v, revocation events = %d, want %v and one", revoked, audits, expiry)
+				}
 			}
 		})
 	}

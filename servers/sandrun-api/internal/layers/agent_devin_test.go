@@ -295,7 +295,7 @@ func TestDevinClaimLossAfterDispatchWins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	binding := holdTx(t, w.env, "SELECT pg_advisory_xact_lock(42)")
+	binding := holdTxOutsidePool(t, w.env, "SELECT pg_advisory_xact_lock(42)")
 	const sid = "ses-dispatch-wins"
 	w.devin.AddSession(sid, true)
 	req := w.requestBySource(t, sid)
@@ -303,9 +303,10 @@ func TestDevinClaimLossAfterDispatchWins(t *testing.T) {
 	waitForLockWaiter(t, w.env, lockWait{blockerPID: binding.pid,
 		query: "UPDATE requests SET state = $2, runner_id = $3, update_time = $4"})
 	// Keep the claim change uncommitted until the fake guest starts.
-	claim := holdTx(t, w.env, "SELECT 1 FROM agent_claims WHERE request_id = $1 FOR UPDATE", id)
-	// Use a separate connection to observe the locks. The two fixture
-	// transactions, dispatch and claim loss can fill the default pool.
+	claim := holdTxOutsidePool(t, w.env, "SELECT 1 FROM agent_claims WHERE request_id = $1 FOR UPDATE", id)
+	// Use a separate connection to observe the locks. Both fixture
+	// transactions also run outside the application pool, so dispatch and
+	// claim loss keep every pool connection.
 	observer, err := pgx.ConnectConfig(ctx, w.env.DB.Pool.Config().ConnConfig)
 	if err != nil {
 		t.Fatal(err)

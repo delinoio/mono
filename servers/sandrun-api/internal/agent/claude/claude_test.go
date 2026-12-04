@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net"
 	"os"
@@ -291,41 +292,64 @@ func TestSocketPath(t *testing.T) {
 }
 
 // TestInstallScript runs the install script with stub programs: a claude
-// at or above MinVersion skips the installer, an older one runs it, and a
-// guest without git fails with its own exit code.
+// at or above MinVersion that exits with status 0 skips the installer, an
+// older one or one that exits with another status runs it, a failed check
+// after the installer exits with its own code, and a guest without git fails
+// with its own exit code.
 func TestInstallScript(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell test")
 	}
-	run := func(claudeVersion string, git bool) (int, int) {
+	// stubClaude is a claude stub: the version it prints and its exit status.
+	// An empty version means that no claude exists.
+	type stubClaude struct {
+		version string
+		status  int
+	}
+	run := func(shell string, before, after stubClaude, git bool) (int, int) {
 		home := t.TempDir()
 		marker := filepath.Join(home, "curl-calls")
 		bin := filepath.Join(home, ".local", "bin")
 		if err := os.MkdirAll(bin, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		stub := func(name, body string) {
-			if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+		write := func(path, body string) {
+			if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if claudeVersion != "" {
-			stub("claude", "echo '"+claudeVersion+" (Claude Code)'")
+		stub := func(name, body string) { write(filepath.Join(bin, name), body) }
+		claudeBody := func(c stubClaude) string {
+			return fmt.Sprintf("echo '%s (Claude Code)'\nexit %d", c.version, c.status)
+		}
+		if before.version != "" {
+			stub("claude", claudeBody(before))
 		}
 		if git {
 			stub("git", "exit 0")
 		}
-		// The installer download fails: no network access in tests. The stub
-		// records each call, so a test can tell a failed download (exit 12)
-		// from another failure that also exits 12, such as mktemp.
-		stub("curl", "echo called >> '"+marker+"'\nexit 22")
+		// The installer download is a stub: there is no network access in
+		// tests. It records each call, so a test can tell a failed download
+		// (exit 12) from another failure that also exits 12, such as mktemp.
+		// When the test gives an installed claude, the downloaded installer
+		// writes it, as the real installer does.
+		curlBody := "echo called >> '" + marker + "'\nexit 22"
+		if after.version != "" {
+			installer := "cat > '" + filepath.Join(bin, "claude") + "' <<'STUB'\n#!/bin/sh\n" + claudeBody(after) + "\nSTUB\nchmod +x '" + filepath.Join(bin, "claude") + "'\n"
+			installerPath := filepath.Join(home, "installer.sh")
+			write(installerPath, installer)
+			// curl -fsSL URL -o FILE: copy the installer to FILE.
+			curlBody = "echo called >> '" + marker + "'\ncp '" + installerPath + "' \"$4\""
+		}
+		stub("curl", curlBody)
 		// Only the tools that the script needs, so a git or curl of the
 		// test host is not found.
 		tools := filepath.Join(home, "tools")
 		if err := os.Mkdir(tools, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{"sed", "sort", "head", "mktemp", "rm", "bash"} {
+		toolNames := []string{"sed", "sort", "head", "mktemp", "rm", "bash", "cat", "chmod", "cp"}
+		for _, name := range toolNames {
 			p, err := exec.LookPath(name)
 			if err != nil {
 				t.Fatalf("install script test setup: required tool %q is missing: %v", name, err)
@@ -334,7 +358,7 @@ func TestInstallScript(t *testing.T) {
 				t.Fatalf("install script test setup: link %q: %v", name, err)
 			}
 		}
-		cmd := exec.Command("/bin/sh", "-c", InstallScript(sandrunv1.GuestOs_GUEST_OS_LINUX))
+		cmd := exec.Command(shell, "-c", InstallScript(sandrunv1.GuestOs_GUEST_OS_LINUX))
 		cmd.Env = []string{"HOME=" + home, "PATH=" + tools}
 		_ = cmd.Run()
 		calls := 0
@@ -345,27 +369,44 @@ func TestInstallScript(t *testing.T) {
 		}
 		return cmd.ProcessState.ExitCode(), calls
 	}
+	shells := []string{"/bin/sh"}
+	if p, err := exec.LookPath("dash"); err == nil {
+		shells = append(shells, p)
+	}
 	for _, tc := range []struct {
-		version string
-		git     bool
-		code    int
-		curl    int
+		name   string
+		before stubClaude
+		after  stubClaude
+		git    bool
+		code   int
+		curl   int
 	}{
-		{"2.1.224", true, 0, 0},
-		{"2.1.330", true, 0, 0},
-		{"2.10.0", true, 0, 0},
-		{"3.0.0", true, 0, 0},
-		{"2.1.223", true, 12, 1},
-		{"2.0.999", true, 12, 1},
-		{"", true, 12, 1},
-		{"2.1.330", false, 14, 0},
+		{"minimum version", stubClaude{"2.1.224", 0}, stubClaude{}, true, 0, 0},
+		{"newer patch", stubClaude{"2.1.330", 0}, stubClaude{}, true, 0, 0},
+		{"newer minor", stubClaude{"2.10.0", 0}, stubClaude{}, true, 0, 0},
+		{"newer major", stubClaude{"3.0.0", 0}, stubClaude{}, true, 0, 0},
+		{"just below the minimum", stubClaude{"2.1.223", 0}, stubClaude{}, true, 12, 1},
+		{"older minor", stubClaude{"2.0.999", 0}, stubClaude{}, true, 12, 1},
+		{"no claude", stubClaude{}, stubClaude{}, true, 12, 1},
+		{"no git", stubClaude{"2.1.330", 0}, stubClaude{}, false, 14, 0},
+		// A claude that prints a supported version but exits with a failure
+		// is not usable: the installer runs.
+		{"supported version with status 2", stubClaude{"2.1.330", 2}, stubClaude{}, true, 12, 1},
+		// The installer succeeds and installs a supported claude.
+		{"old claude replaced", stubClaude{"2.1.223", 0}, stubClaude{"2.1.330", 0}, true, 0, 1},
+		{"failing claude replaced", stubClaude{"2.1.330", 2}, stubClaude{"2.1.330", 0}, true, 0, 1},
+		// The installer succeeds, but the check afterwards fails.
+		{"installed claude with status 2", stubClaude{"2.1.223", 0}, stubClaude{"2.1.330", 2}, true, 13, 1},
+		{"installed claude too old", stubClaude{}, stubClaude{"2.1.223", 0}, true, 13, 1},
 	} {
-		code, curl := run(tc.version, tc.git)
-		if code != tc.code {
-			t.Errorf("claude %q git %v: exit %d, want %d", tc.version, tc.git, code, tc.code)
-		}
-		if curl != tc.curl {
-			t.Errorf("claude %q git %v: curl called %d times, want %d", tc.version, tc.git, curl, tc.curl)
+		for _, shell := range shells {
+			code, curl := run(shell, tc.before, tc.after, tc.git)
+			if code != tc.code {
+				t.Errorf("%s (%s): exit %d, want %d", tc.name, shell, code, tc.code)
+			}
+			if curl != tc.curl {
+				t.Errorf("%s (%s): curl called %d times, want %d", tc.name, shell, curl, tc.curl)
+			}
 		}
 	}
 	if s := InstallScript(sandrunv1.GuestOs_GUEST_OS_WINDOWS); !strings.Contains(s, "exit 15") {

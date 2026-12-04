@@ -42,12 +42,12 @@ export function fakeServer(
   );
   const calls: RecordedCall[] = [];
   const fetch: typeof globalThis.fetch = async (input, init) => {
-    const request = new Request(input, init);
-    const url = new URL(request.url);
+    const original = new Request(input, init);
+    const url = new URL(original.url);
     const call = {
-      url: request.url,
+      url: original.url,
       path: url.pathname,
-      headers: new Headers(request.headers),
+      headers: new Headers(original.headers),
     };
     calls.push(call);
     if (options.failFetch?.(call, calls.length - 1)) {
@@ -57,13 +57,62 @@ export function fakeServer(
     if (handler === undefined) {
       return new Response(null, { status: 404 });
     }
-    return handler(request);
+    // Give the handler its own abort signal, as a real connection has one
+    // that closes with the response reader. `original.signal` already
+    // follows `init.signal`, so a caller abort still reaches the handler.
+    const requestAbort = new AbortController();
+    const request = new Request(original, {
+      signal: AbortSignal.any([original.signal, requestAbort.signal]),
+      ...(original.body === null ? {} : { duplex: "half" }),
+    } as RequestInit);
+    const response = await handler(request);
+    return abortRequestOnBodyCancel(response, requestAbort);
   };
   return {
     fetch,
     calls,
     callsOf: (method) => calls.filter((c) => c.path.endsWith(`/${method}`)),
   };
+}
+
+/**
+ * Wraps the response body so that canceling its reader aborts the request
+ * signal that the handler sees, and then cancels the inner body once. The
+ * abort comes first because the Connect handler queues the cancellation of
+ * its response iterator behind a pending read, and only the abort settles
+ * that read. Chunks pass through one at a time without read-ahead, so
+ * streaming and the normal end of the body behave as before.
+ */
+function abortRequestOnBodyCancel(
+  response: Response,
+  requestAbort: AbortController,
+): Response {
+  if (response.body === null) {
+    return response;
+  }
+  const reader = response.body.getReader();
+  const body = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        const result = await reader.read();
+        if (result.done) {
+          controller.close();
+        } else {
+          controller.enqueue(result.value);
+        }
+      },
+      async cancel(reason) {
+        requestAbort.abort(reason);
+        await reader.cancel(reason);
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
 }
 
 /**

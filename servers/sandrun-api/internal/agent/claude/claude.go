@@ -506,7 +506,8 @@ func InstallScript(guest sandrunv1.GuestOs) string {
 	}
 	return agent.ScriptPrelude(guest) + `command -v git >/dev/null 2>&1 || exit 14
 ok() {
-  v=$(claude --version 2>/dev/null | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -n 1)
+  out=$(claude --version 2>/dev/null) || return 1
+  v=$(printf '%s\n' "$out" | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -n 1)
   [ -n "$v" ] || return 1
   low=$(printf '%s\n%s\n' "$v" ` + MinVersion + ` | sort -t . -k 1,1n -k 2,2n -k 3,3n | head -n 1)
   [ "$low" = ` + MinVersion + ` ]

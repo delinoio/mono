@@ -201,7 +201,64 @@ describe("watchQueue", () => {
     ]);
   });
 
-  test.each(["no access", "protocol error: missing EndStreamResponse"])(
+  test.each([
+    { name: "inside the payload", bytes: [0, 0, 0, 0, 10, 1, 2, 3] },
+    { name: "inside the envelope header", bytes: [0, 0, 0] },
+  ])(
+    "reconnects after the body ends $name without a server status",
+    async ({ bytes }) => {
+      const server = watchServer([["snapshot"]]);
+      let opened = 0;
+      const clock = new RecordingClock();
+      const client = new SandRunClient({
+        origin: FAKE_ORIGIN,
+        token: "test-token",
+        clock,
+        fetch: async (input, init) => {
+          if (opened++ > 0) {
+            return server.fetch(input, init);
+          }
+          // A frame that the body cuts short, then EOF with no server status.
+          return new Response(new Uint8Array(bytes), {
+            headers: { "content-type": "application/connect+proto" },
+          });
+        },
+      });
+      const abort = new AbortController();
+      const events: WatchQueueEvent[] = [];
+      for await (const event of client.watchQueue({
+        organizationId: ORG,
+        signal: abort.signal,
+      })) {
+        events.push(event);
+        if (event.kind === WatchQueueEventKind.SnapshotComplete) {
+          abort.abort();
+        }
+      }
+      expect(events.map(summarize)).toEqual([
+        "gap 1 1000",
+        "request q1 QUEUED",
+        "runner w1 WARM",
+        "snapshot complete",
+      ]);
+      const gap = events[0];
+      expect(gap?.kind).toBe(WatchQueueEventKind.Gap);
+      if (gap?.kind === WatchQueueEventKind.Gap) {
+        expect(gap.cause).toBeInstanceOf(ConnectError);
+        expect((gap.cause as ConnectError).rawMessage).toBe(
+          "protocol error: incomplete envelope",
+        );
+      }
+      expect(clock.sleeps).toEqual([1000]);
+      expect(opened).toBe(2);
+    },
+  );
+
+  test.each([
+    "no access",
+    "protocol error: missing EndStreamResponse",
+    "protocol error: incomplete envelope",
+  ])(
     "stops on a terminal wire status with diagnostic %s",
     async (diagnostic) => {
       const server = fakeServer((router) => {
