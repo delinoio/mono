@@ -28,12 +28,15 @@ import { MemberService } from "@delino/ownsand-protos/v1/member_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
 import {
   type FormEvent,
+  type RefObject,
+  useEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 import { invalidateServices } from "../api.ts";
+import { focusPageHeading } from "../components/focus.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
@@ -95,6 +98,17 @@ export function SettingsPage() {
   const { organizationId, name, role } = useOrg();
   const i18n = useI18n();
   const { t } = i18n;
+  const canTransfer = can(role, Permission.TransferOwnership);
+  // Set while a confirmed ownership transfer is under way. The role refresh
+  // can remove the owner section, with its open dialog, before the dialog
+  // reports that it closed, so the dialog cannot restore the focus. This
+  // page survives the refresh and does it when the section is gone.
+  const transferConfirmed = useRef(false);
+  useEffect(() => {
+    if (canTransfer || !transferConfirmed.current) return;
+    transferConfirmed.current = false;
+    focusPageHeading();
+  }, [canTransfer]);
   return (
     <>
       <PageHeader title={t("settings.title")} />
@@ -109,7 +123,9 @@ export function SettingsPage() {
       </dl>
       <AgentPolicy />
       {can(role, Permission.ViewBilling) ? <BillingSection /> : null}
-      {can(role, Permission.TransferOwnership) ? <OwnerActions /> : null}
+      {canTransfer ? (
+        <OwnerActions transferConfirmed={transferConfirmed} />
+      ) : null}
     </>
   );
 }
@@ -253,7 +269,11 @@ function AgentPolicy() {
   );
 }
 
-function OwnerActions() {
+function OwnerActions({
+  transferConfirmed,
+}: {
+  transferConfirmed: RefObject<boolean>;
+}) {
   const { organizationId, name } = useOrg();
   const { t } = useI18n();
   const { navigate } = useRouter();
@@ -375,10 +395,17 @@ function OwnerActions() {
         confirmLabel={t("ownership.title")}
         onConfirm={async () => {
           if (terminalMembersError || selectedMember === undefined) return;
-          await transfer.mutateAsync({
-            organizationId,
-            userId: selectedMember.userId,
-          });
+          transferConfirmed.current = true;
+          try {
+            await transfer.mutateAsync({
+              organizationId,
+              userId: selectedMember.userId,
+            });
+          } catch (error) {
+            // A failed transfer keeps the owner section and its focus.
+            transferConfirmed.current = false;
+            throw error;
+          }
         }}
       />
       <ConfirmDialog
