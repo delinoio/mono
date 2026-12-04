@@ -386,6 +386,93 @@ describe("Drawer", () => {
     },
   );
 
+  describe("backdrop container", () => {
+    type Placement = { root?: boolean; content?: boolean };
+
+    async function openDrawer(
+      { root, content }: Placement,
+      modal?: React.ComponentProps<typeof Drawer>["modal"],
+    ) {
+      const rootTarget = document.createElement("div");
+      const contentHost = document.createElement("div");
+      document.body.append(rootTarget, contentHost);
+      const contentTarget = contentHost.attachShadow({ mode: "open" });
+      render(
+        <Drawer modal={modal} container={root ? rootTarget : undefined}>
+          <DrawerTrigger>Filters</DrawerTrigger>
+          <DrawerContent container={content ? contentTarget : undefined}>
+            <DrawerTitle>Filter results</DrawerTitle>
+          </DrawerContent>
+        </Drawer>,
+      );
+      // happy-dom does not focus on click, so focus the opener by hand to let
+      // the SDK record it for focus restoration.
+      const trigger = screen.getByRole("button", { name: "Filters" });
+      trigger.focus();
+      await act(async () => {
+        fireEvent.click(trigger);
+      });
+      return { rootTarget, contentTarget };
+    }
+
+    const BACKDROP = ".dui-drawer-backdrop";
+    const SHEET = "[role='dialog']";
+
+    test("places the backdrop and sheet in the content container", async () => {
+      const { rootTarget, contentTarget } = await openDrawer({ content: true });
+      expect(contentTarget.querySelectorAll(BACKDROP).length).toBe(1);
+      expect(contentTarget.querySelector(SHEET)).not.toBeNull();
+      expect(rootTarget.querySelector(BACKDROP)).toBeNull();
+      expect(document.querySelectorAll(BACKDROP).length).toBe(0);
+    });
+
+    test("prefers the content container over the root container", async () => {
+      const { rootTarget, contentTarget } = await openDrawer({
+        root: true,
+        content: true,
+      });
+      expect(contentTarget.querySelectorAll(BACKDROP).length).toBe(1);
+      expect(contentTarget.querySelector(SHEET)).not.toBeNull();
+      expect(rootTarget.querySelector(BACKDROP)).toBeNull();
+      expect(rootTarget.querySelector(SHEET)).toBeNull();
+    });
+
+    test("inherits the root container without a content container", async () => {
+      const { rootTarget, contentTarget } = await openDrawer({ root: true });
+      expect(rootTarget.querySelectorAll(BACKDROP).length).toBe(1);
+      expect(rootTarget.querySelector(SHEET)).not.toBeNull();
+      expect(contentTarget.querySelector(BACKDROP)).toBeNull();
+    });
+
+    test("keeps the default placement without any container", async () => {
+      const { rootTarget, contentTarget } = await openDrawer({});
+      expect(document.querySelectorAll(BACKDROP).length).toBe(1);
+      expect(rootTarget.querySelector(BACKDROP)).toBeNull();
+      expect(contentTarget.querySelector(BACKDROP)).toBeNull();
+    });
+
+    test.each([false, "trap-focus" as const])(
+      "renders no backdrop for a nonmodal drawer (modal=%s)",
+      async (modal) => {
+        const { contentTarget } = await openDrawer({ content: true }, modal);
+        expect(contentTarget.querySelector(SHEET)).not.toBeNull();
+        expect(contentTarget.querySelector(BACKDROP)).toBeNull();
+        expect(document.querySelector(BACKDROP)).toBeNull();
+      },
+    );
+
+    test("closes on Escape and returns focus to the trigger", async () => {
+      const { contentTarget } = await openDrawer({ content: true });
+      const trigger = screen.getByRole("button", { name: "Filters" });
+      const sheet = contentTarget.querySelector(SHEET) as HTMLElement;
+      await act(async () => {
+        fireEvent.keyDown(sheet, { key: "Escape" });
+      });
+      expect(sheet.hasAttribute("data-closed")).toBe(true);
+      await waitFor(() => expect(document.activeElement).toBe(trigger));
+    });
+  });
+
   describe("gap cover", () => {
     // happy-dom computes neither layout nor the cascade, so the scrollable
     // overflow is checked on the stylesheet text. A real-browser measurement
