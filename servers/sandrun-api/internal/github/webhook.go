@@ -797,8 +797,8 @@ func (l *Layer) lockIdleRunnerInstallation(ctx context.Context, tx pgx.Tx, orgID
 // suspend mark the link DELETED or SUSPENDED, end its QUEUED requests with
 // CANCELED, end its started requests, and delete its runners that wait for
 // a job. unsuspend makes a SUSPENDED link ACTIVE again (recorded decision:
-// GitHub delivers events of the installation again). Other actions only
-// refresh the account login.
+// GitHub delivers events of the installation again). Other actions (for
+// example created and new_permissions_accepted) are recorded and ignored.
 func (l *Layer) installationEvent(ctx context.Context, tx pgx.Tx, body []byte, o *outcome) error {
 	var ev installationEvent
 	if err := json.Unmarshal(body, &ev); err != nil {
@@ -835,13 +835,9 @@ func (l *Layer) installationEvent(ctx context.Context, tx pgx.Tx, body []byte, o
 		return o.ignore("installation not linked to this organization")
 	}
 	now := l.svc.NowUTC()
-	// Suspension deliveries use the current login from the locked GitHub lookup.
-	if login := ev.Installation.Account.Login; ev.Action != "suspend" && ev.Action != "unsuspend" && login != "" && login != inst.Login {
-		if _, err := tx.Exec(ctx, "UPDATE github_installations SET github_account_login = $2, update_time = $3 WHERE installation_id = $1", inst.ID, login, now); err != nil {
-			return err
-		}
-		inst.Login = login
-	}
+	// The payload login is never stored directly: a redelivered old payload
+	// would overwrite a newer login. Only the verified suspension actions
+	// below store the current login from the locked GitHub lookup.
 	var state sandrunv1.GitHubInstallationState
 	var noTransition string
 	switch ev.Action {

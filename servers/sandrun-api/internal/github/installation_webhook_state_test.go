@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
+
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/webhook"
@@ -104,5 +106,45 @@ func TestWorkflowJobDecidesFromLockedInstallationState(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Old created and new_permissions_accepted deliveries are recorded and
+// ignored. Their payload login must not replace the login that a verified
+// lifecycle event stored after a rename.
+func TestInstallationWebhookIgnoresHistoricalActionLogin(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	inst := w.link(t, 501, "acme")
+
+	// A verified suspension action stores the current login of the provider.
+	w.gh.SetAccountLogin(501, "renamed")
+	w.gh.SetSuspended(501, true)
+	w.send(t, "installation", installationEvent("suspend", 501, "renamed"))
+	w.gh.SetSuspended(501, false)
+	w.send(t, "installation", installationEvent("unsuspend", 501, "renamed"))
+	checkLogin := func(step string) {
+		t.Helper()
+		var state int16
+		var login string
+		err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT state, github_account_login FROM github_installations WHERE github_installation_id = 501").Scan(&state, &login)
+		if err != nil || state != int16(sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_ACTIVE) || login != "renamed" {
+			t.Fatalf("%s: state = %d, login = %q, error = %v, want active under renamed", step, state, login, err)
+		}
+	}
+	checkLogin("after the verified unsuspend")
+
+	for _, action := range []string{"created", "new_permissions_accepted"} {
+		w.send(t, "installation", installationEvent(action, 501, "acme"))
+		checkLogin("after the historical " + action)
+	}
+	if got := w.webhookCounts(t)[string(webhook.ResultIgnored)]; got != 2 {
+		t.Errorf("ignored deliveries = %d, want 2 (the historical created and new_permissions_accepted)", got)
+	}
+	groups, err := w.env.User(w.org.Admin).GitHub.ListGitHubRunnerGroups(t.Context(), connect.NewRequest(&sandrunv1.ListGitHubRunnerGroupsRequest{
+		OrganizationId: w.org.ID, InstallationId: inst.GetInstallationId(),
+	}))
+	if err != nil || len(groups.Msg.GetRunnerGroups()) != 2 {
+		t.Fatalf("runner groups after the historical deliveries = %v, error = %v; want 2 groups under the renamed login", groups, err)
 	}
 }
