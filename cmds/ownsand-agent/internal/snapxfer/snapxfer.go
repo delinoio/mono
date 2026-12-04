@@ -17,9 +17,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
+	"syscall"
 
 	"github.com/delinoio/mono/internal/fsutil"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -55,6 +57,42 @@ func partCount(size, partSize int64) int64 {
 	return max(n, 1)
 }
 
+// LocalError wraps a failure of the local filesystem during an import, such
+// as a full disk or a failed write of the temporary archive. It is distinct
+// from a download or verification failure of a part. Its text holds local
+// paths only, never a signed URL.
+type LocalError struct {
+	Err error
+}
+
+func (e *LocalError) Error() string { return "snapxfer: local filesystem: " + e.Err.Error() }
+func (e *LocalError) Unwrap() error { return e.Err }
+
+// IsOutOfSpace reports whether err is a local failure caused by a full disk
+// or an exceeded quota.
+func IsOutOfSpace(err error) bool {
+	var local *LocalError
+	return errors.As(err, &local) && (errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT))
+}
+
+// localFSError tags err as a local filesystem failure. It keeps context
+// errors and nil as they are.
+func localFSError(err error) error {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return &LocalError{Err: err}
+}
+
+// isFilesystemError reports whether err comes from a filesystem call and not
+// from the content of the archive.
+func isFilesystemError(err error) bool {
+	var pathErr *fs.PathError
+	var linkErr *os.LinkError
+	var errno syscall.Errno
+	return errors.As(err, &pathErr) || errors.As(err, &linkErr) || errors.As(err, &errno)
+}
+
 // URLSource asks the control plane for signed part URLs.
 type URLSource interface {
 	RequestURLs(ctx context.Context, snapshotID string, op ownsandv1.SignedUrlOperation, parts []int32) ([]*ownsandv1.SignedPartUrl, error)
@@ -71,6 +109,9 @@ type Transfer struct {
 	// afterExtract runs in tests after Import extracted the staging
 	// directory and before the final cancellation check and the rename.
 	afterExtract func()
+	// archiveWriter wraps the temporary archive for the part downloads in
+	// tests, so that they can fail its writes. It is nil in production.
+	archiveWriter func(*os.File) io.Writer
 }
 
 // partURL asks the control plane for the signed URL of one part. Callers
@@ -221,10 +262,14 @@ func (t *Transfer) Import(ctx context.Context, snapshotID string, parts []*ownsa
 	}
 	tmp, err := os.CreateTemp(t.TempDir, ".import-"+snapshotID+"-*.tar")
 	if err != nil {
-		return err
+		return localFSError(err)
 	}
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
+	var archive io.Writer = tmp
+	if t.archiveWriter != nil {
+		archive = t.archiveWriter(tmp)
+	}
 	for _, p := range parts {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -233,17 +278,17 @@ func (t *Transfer) Import(ctx context.Context, snapshotID string, parts []*ownsa
 		if err != nil {
 			return err
 		}
-		if err := t.get(ctx, url, tmp, p); err != nil {
+		if err := t.get(ctx, url, archive, p); err != nil {
 			return fmt.Errorf("snapxfer: download part %d: %w", p.GetPartNumber(), err)
 		}
 		t.Logger.Info("snapshot import progress", "snapshot_id", snapshotID, "part_number", p.GetPartNumber(), "part_count", len(parts))
 	}
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
-		return err
+		return localFSError(err)
 	}
 	staging := contentDir + ".importing"
 	if err := fsutil.RemoveAll(staging); err != nil {
-		return fmt.Errorf("snapxfer: remove stale import staging: %w", err)
+		return fmt.Errorf("snapxfer: remove stale import staging: %w", localFSError(err))
 	}
 	renamed := false
 	defer func() {
@@ -254,9 +299,12 @@ func (t *Transfer) Import(ctx context.Context, snapshotID string, parts []*ownsa
 		}
 	}()
 	if err := fsutil.MkdirAllWithOwnerAccess(staging, 0o700); err != nil {
-		return err
+		return localFSError(err)
 	}
 	if err := fsutil.ReadTarContext(ctx, tmp, staging); err != nil {
+		if isFilesystemError(err) {
+			err = localFSError(err)
+		}
 		return fmt.Errorf("snapxfer: extract snapshot: %w", err)
 	}
 	if t.afterExtract != nil {
@@ -267,7 +315,7 @@ func (t *Transfer) Import(ctx context.Context, snapshotID string, parts []*ownsa
 		return err
 	}
 	if err := os.Rename(staging, contentDir); err != nil {
-		return err
+		return localFSError(err)
 	}
 	renamed = true
 	return nil
@@ -278,7 +326,7 @@ func (t *Transfer) Import(ctx context.Context, snapshotID string, parts []*ownsa
 // noticed without being stored whole, and then it checks the byte count and
 // the digest against part. Bytes of a failed part stay in dst; the caller
 // discards the whole archive on error.
-func (t *Transfer) get(ctx context.Context, url string, dst *os.File, part *ownsandv1.SnapshotPart) error {
+func (t *Transfer) get(ctx context.Context, url string, dst io.Writer, part *ownsandv1.SnapshotPart) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return errors.New("invalid signed URL")
@@ -309,7 +357,8 @@ func (t *Transfer) get(ctx context.Context, url string, dst *os.File, part *owns
 			// The error text of net/http may contain the URL; do not wrap it.
 			return errors.New("download interrupted")
 		}
-		return err
+		// The read side is healthy, so the write to the local archive failed.
+		return localFSError(err)
 	}
 	if n != size || !bytes.Equal(hash.Sum(nil), part.GetSha256()) {
 		return fmt.Errorf("part %d does not match its size and SHA-256", part.GetPartNumber())
