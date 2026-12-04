@@ -239,14 +239,39 @@ func (f *Fake) AddRunner(installationID int64, name string, labels ...string) {
 	})
 }
 
-// SetBusy marks a runner busy (it took a job), so a removal gets 422.
+// SetBusy marks the runner with this name busy (it took a job), so a removal
+// gets 422. Runner names are unique only within an organization, so SetBusy
+// is for a name that one registration holds: it panics when several
+// registrations share the name, because the target would be ambiguous. Use
+// SetBusyByID for same-name runners of different organizations. A name that no
+// registration holds changes nothing.
 func (f *Fake) SetBusy(name string, busy bool) {
 	f.Update(func() {
+		var match []*Runner
 		for _, r := range f.runners {
 			if r.Name == name {
-				r.Busy = busy
+				match = append(match, r)
 			}
 		}
+		if len(match) > 1 {
+			panic(fmt.Sprintf("githubfake: SetBusy(%q) is ambiguous: %d registrations share the name; use SetBusyByID", name, len(match)))
+		}
+		for _, r := range match {
+			r.Busy = busy
+		}
+	})
+}
+
+// SetBusyByID marks the runner with this registration ID busy, so a removal
+// gets 422. It panics when no registration has the ID, so a test cannot pass
+// by marking nothing.
+func (f *Fake) SetBusyByID(id int64, busy bool) {
+	f.Update(func() {
+		r := f.runners[id]
+		if r == nil {
+			panic(fmt.Sprintf("githubfake: SetBusyByID(%d): no such runner", id))
+		}
+		r.Busy = busy
 	})
 }
 

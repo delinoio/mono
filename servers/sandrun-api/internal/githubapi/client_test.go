@@ -594,6 +594,74 @@ func TestFakeJITRunnerNamesAreScopedToOrganization(t *testing.T) {
 	checkRunner(betaID, "beta", betaRunnerID)
 }
 
+func TestFakeBusyStateIsAddressedByRunnerID(t *testing.T) {
+	t.Parallel()
+	c, f, _ := newClient(t)
+	const alphaID, betaID, name = 10, 20, "named-runner"
+	f.AddInstallation(alphaID, "alpha", "Organization")
+	f.AddInstallation(betaID, "beta", "Organization")
+	ctx := t.Context()
+	labels := []string{"fixture-label"}
+	alpha, err := c.GenerateJITConfig(ctx, alphaID, "alpha", name, 1, labels)
+	if err != nil {
+		t.Fatalf("register %q in alpha: %v", name, err)
+	}
+	beta, err := c.GenerateJITConfig(ctx, betaID, "beta", name, 1, labels)
+	if err != nil {
+		t.Fatalf("register %q in beta: %v", name, err)
+	}
+
+	// The name alone no longer selects one registration.
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("SetBusy with a name that two organizations share did not panic")
+			}
+		}()
+		f.SetBusy(name, true)
+	}()
+	for _, runner := range f.Runners() {
+		if runner.Busy {
+			t.Fatalf("runner %d is busy after the rejected SetBusy call", runner.ID)
+		}
+	}
+
+	f.SetBusyByID(alpha.Runner.ID, true)
+	if err := c.DeleteRunner(ctx, alphaID, "alpha", alpha.Runner.ID); !errors.Is(err, githubapi.ErrRunnerRefused) {
+		t.Fatalf("delete busy alpha runner: got %v, want ErrRunnerRefused", err)
+	}
+	if err := c.DeleteRunner(ctx, betaID, "beta", beta.Runner.ID); err != nil {
+		t.Fatalf("delete idle beta runner of the same name: %v", err)
+	}
+	if exists, err := c.RunnerExists(ctx, alphaID, "alpha", alpha.Runner.ID); err != nil || !exists {
+		t.Fatalf("busy alpha runner after the refused delete: exists = %t, error = %v", exists, err)
+	}
+
+	f.SetBusyByID(alpha.Runner.ID, false)
+	if err := c.DeleteRunner(ctx, alphaID, "alpha", alpha.Runner.ID); err != nil {
+		t.Fatalf("delete alpha runner after it became idle: %v", err)
+	}
+
+	// SetBusy still serves a name that one registration holds.
+	only, err := c.GenerateJITConfig(ctx, alphaID, "alpha", "unique-runner", 1, labels)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.SetBusy("unique-runner", true)
+	if err := c.DeleteRunner(ctx, alphaID, "alpha", only.Runner.ID); !errors.Is(err, githubapi.ErrRunnerRefused) {
+		t.Fatalf("delete busy unique runner: got %v, want ErrRunnerRefused", err)
+	}
+
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("SetBusyByID with an unknown runner ID did not panic")
+			}
+		}()
+		f.SetBusyByID(999999, true)
+	}()
+}
+
 func TestFakeRunnerOwnershipSurvivesOrganizationRename(t *testing.T) {
 	t.Parallel()
 	c, f, _ := newClient(t)
