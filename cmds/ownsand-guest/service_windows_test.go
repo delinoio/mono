@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -164,9 +165,17 @@ type executeResult struct {
 // context and the hooks of the helper.
 func startExecute(t *testing.T, serve func(context.Context, runHooks) int) *executeFixture {
 	t.Helper()
+	return startExecuteWith(t, make(chan svc.ChangeRequest), make(chan svc.Status, 64), serve)
+}
+
+// startExecuteWith is startExecute with the request and status channels of
+// the caller, so that a test can queue requests before Execute reads them
+// or hold Execute at a status report.
+func startExecuteWith(t *testing.T, requests chan svc.ChangeRequest, status chan svc.Status, serve func(context.Context, runHooks) int) *executeFixture {
+	t.Helper()
 	f := &executeFixture{
-		requests: make(chan svc.ChangeRequest),
-		status:   make(chan svc.Status, 64),
+		requests: requests,
+		status:   status,
 		hooks:    make(chan runHooks, 1),
 		result:   make(chan executeResult, 1),
 	}
@@ -299,6 +308,241 @@ func TestServiceStopWaitsForTheHelperToReturn(t *testing.T) {
 	case <-released:
 	default:
 		t.Fatal("Execute returned before the helper returned")
+	}
+}
+
+// acceptedStopWait bounds every wait of the accepted-stop test, so that a
+// regression fails with a diagnostic instead of hanging until the test
+// timeout.
+const acceptedStopWait = 10 * time.Second
+
+// statusCollector consumes the statuses of Execute on its own goroutine, as
+// svc.Run does, so that Execute never waits for the test to read a report. It
+// records every report and holds the consumer after the first report until
+// resume is closed, which keeps Execute blocked at its next report.
+type statusCollector struct {
+	mu       sync.Mutex
+	reports  []svc.Status
+	resume   chan struct{}
+	quit     chan struct{}
+	finished chan struct{}
+	once     sync.Once
+}
+
+func collectStatuses(status <-chan svc.Status) *statusCollector {
+	c := &statusCollector{
+		resume:   make(chan struct{}),
+		quit:     make(chan struct{}),
+		finished: make(chan struct{}),
+	}
+	go func() {
+		defer close(c.finished)
+		for first := true; ; first = false {
+			select {
+			case s := <-status:
+				c.mu.Lock()
+				c.reports = append(c.reports, s)
+				c.mu.Unlock()
+			case <-c.quit:
+				return
+			}
+			if first {
+				select {
+				case <-c.resume:
+				case <-c.quit:
+					return
+				}
+			}
+		}
+	}()
+	return c
+}
+
+// release lets the consumer take further reports.
+func (c *statusCollector) release() { c.once.Do(func() { close(c.resume) }) }
+
+// stop ends the consumer and returns the reports that it recorded. Call it
+// only after Execute returned: Execute sends no report then.
+func (c *statusCollector) stop() []svc.Status {
+	c.release()
+	close(c.quit)
+	<-c.finished
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]svc.Status(nil), c.reports...)
+}
+
+// interrogateEcho is the CurrentStatus of the interrogate request of the
+// accepted-stop test. Execute echoes it, which tells the echo from the
+// reports of the service itself.
+var interrogateEcho = svc.Status{State: svc.StartPending, CheckPoint: 99}
+
+// TestServiceAcceptedStopWinsOverHelperFailure checks the invariant that a
+// stop or shutdown request that Execute accepted before the helper failed
+// ends the service as StopPending and a plain exit, never as the failure code
+// that the recovery actions restart.
+//
+// The status consumer holds after the first report, so Execute blocks at its
+// next report (the Running report, or the echo of an interrogate request when
+// the helper does not signal readiness). While Execute is blocked there, the
+// test queues the stop request and then lets the helper fail, so that Execute
+// finds the helper's exit and the request ready together. Go picks between
+// ready cases at random, so the loop covers the drain of takePendingStop and
+// the stop case of the loop. The assertions hold for every order and do not
+// depend on the scheduler; only the share of iterations that reach the drain
+// does. TestTakePendingStop covers the drain deterministically. Every wait is
+// bounded, and the status consumer runs on its own goroutine, so Execute can
+// never wait for the test and the test never waits for the helper behind
+// Execute.
+func TestServiceAcceptedStopWinsOverHelperFailure(t *testing.T) {
+	for _, ready := range []bool{false, true} {
+		for _, cmd := range []svc.Cmd{svc.Stop, svc.Shutdown} {
+			t.Run(fmt.Sprintf("ready=%v/cmd=%v", ready, cmd), func(t *testing.T) {
+				for i := 0; i < 100; i++ {
+					runAcceptedStopIteration(t, i, ready, cmd)
+				}
+			})
+		}
+	}
+}
+
+func runAcceptedStopIteration(t *testing.T, i int, ready bool, cmd svc.Cmd) {
+	t.Helper()
+	wait := func(what string, ch <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(acceptedStopWait):
+			t.Fatalf("iteration %d: timed out after %v waiting for %s", i, acceptedStopWait, what)
+		}
+	}
+	release := make(chan struct{})
+	returned := make(chan struct{})
+	var releaseOnce sync.Once
+	letHelperFail := func() { releaseOnce.Do(func() { close(release) }) }
+	status := make(chan svc.Status)
+	collector := collectStatuses(status)
+	// Unblock the goroutines when the test fails before the happy path ends.
+	t.Cleanup(func() {
+		letHelperFail()
+		collector.release()
+	})
+	f := startExecuteWith(t, make(chan svc.ChangeRequest, 4), status, func(_ context.Context, hooks runHooks) int {
+		if ready {
+			hooks.ready()
+		}
+		<-release
+		close(returned)
+		return 3
+	})
+	// Execute reports StartPending before it starts the helper, so the first
+	// report has to be consumed first. The consumer does that on its own
+	// goroutine; the helper is running once its hooks arrive.
+	select {
+	case <-f.hooks:
+	case <-time.After(acceptedStopWait):
+		t.Fatalf("iteration %d: timed out after %v waiting for Execute to start the helper", i, acceptedStopWait)
+	}
+	if !ready {
+		// Without readiness Execute has no report of its own to block at:
+		// make it block at the echo of an interrogate request instead.
+		f.requests <- svc.ChangeRequest{Cmd: svc.Interrogate, CurrentStatus: interrogateEcho}
+	}
+	// The stop request is queued before the helper fails.
+	f.requests <- svc.ChangeRequest{Cmd: cmd}
+	letHelperFail()
+	wait("the helper to return", returned)
+	// Give the helper goroutine time to hand its exit code to Execute. This
+	// only affects how often the drain path runs, never the assertions.
+	time.Sleep(time.Millisecond)
+	collector.release()
+	r := f.finish(t)
+	reports := collector.stop()
+	// Drop the echo of the interrogate request, which is not a report of the
+	// service itself.
+	var got []svc.Status
+	for _, s := range reports {
+		if s != interrogateEcho {
+			got = append(got, s)
+		}
+	}
+	if len(got) < 2 || got[0].State != svc.StartPending {
+		t.Fatalf("iteration %d: reports %+v, want StartPending first and StopPending last", i, reports)
+	}
+	middle := got[1 : len(got)-1]
+	if last := got[len(got)-1]; last.State != svc.StopPending {
+		t.Fatalf("iteration %d: last report %+v, want StopPending (reports %+v)", i, last, reports)
+	}
+	for _, s := range middle {
+		if s.State != svc.Running {
+			t.Fatalf("iteration %d: unexpected report %+v before StopPending (reports %+v)", i, s, reports)
+		}
+		if !ready {
+			t.Fatalf("iteration %d: Running reported without helper readiness (reports %+v)", i, reports)
+		}
+	}
+	if len(middle) > 1 {
+		t.Fatalf("iteration %d: %d Running reports, want at most one (reports %+v)", i, len(middle), reports)
+	}
+	if r.specific || r.code != 0 {
+		t.Fatalf("iteration %d: Execute = %+v, want a plain exit because the accepted stop wins (reports %+v)", i, r, reports)
+	}
+}
+
+func TestServiceHelperFailureWithoutStopKeepsItsExitCode(t *testing.T) {
+	release := make(chan struct{})
+	f := startExecuteWith(t, make(chan svc.ChangeRequest, 4), make(chan svc.Status, 64), func(_ context.Context, hooks runHooks) int {
+		hooks.ready()
+		<-release
+		return 3
+	})
+	f.next(t)
+	if s := f.next(t); s.State != svc.Running {
+		t.Fatalf("status %+v, want Running", s)
+	}
+	// An interrogate request is not a stop.
+	f.requests <- svc.ChangeRequest{Cmd: svc.Interrogate, CurrentStatus: svc.Status{State: svc.Running}}
+	if s := f.next(t); s.State != svc.Running {
+		t.Fatalf("interrogate echo %+v, want Running", s)
+	}
+	close(release)
+	if r := f.finish(t); !r.specific || r.code != 3 {
+		t.Fatalf("Execute = %+v, want service-specific code 3", r)
+	}
+}
+
+func TestTakePendingStop(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		queued  []svc.Cmd
+		want    bool
+		echoes  int
+		pending int
+	}{
+		{name: "none"},
+		{name: "stop", queued: []svc.Cmd{svc.Stop}, want: true},
+		{name: "shutdown", queued: []svc.Cmd{svc.Shutdown}, want: true},
+		{name: "interrogate only", queued: []svc.Cmd{svc.Interrogate}, echoes: 1},
+		{name: "stop behind interrogate", queued: []svc.Cmd{svc.Interrogate, svc.Stop}, want: true, echoes: 1},
+		{name: "ignores other controls", queued: []svc.Cmd{svc.Pause, svc.Continue}},
+		{name: "stops at the first stop", queued: []svc.Cmd{svc.Stop, svc.Shutdown}, want: true, pending: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := make(chan svc.ChangeRequest, 4)
+			status := make(chan svc.Status, 4)
+			for _, cmd := range tc.queued {
+				requests <- svc.ChangeRequest{Cmd: cmd, CurrentStatus: svc.Status{State: svc.Running}}
+			}
+			if got := takePendingStop(requests, status); got != tc.want {
+				t.Fatalf("takePendingStop = %v, want %v", got, tc.want)
+			}
+			if len(status) != tc.echoes {
+				t.Fatalf("%d status echoes, want %d", len(status), tc.echoes)
+			}
+			if len(requests) != tc.pending {
+				t.Fatalf("%d requests left, want %d", len(requests), tc.pending)
+			}
+		})
 	}
 }
 
