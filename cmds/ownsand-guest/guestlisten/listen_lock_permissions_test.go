@@ -5,9 +5,11 @@
 package guestlisten
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -16,16 +18,26 @@ import (
 
 func TestUnixLockPermissions(t *testing.T) {
 	const childEnv = "OWNSAND_TEST_UNIX_LOCK_PERMISSIONS"
-	if os.Getenv(childEnv) != "1" {
-		// Isolate the process-wide umask changes from other tests.
+	if !isLockPermissionsChild(childEnv) {
+		// Isolate the process-wide umask changes from other tests. The
+		// marker value is the child's private directory, so a test process
+		// that inherits the marker from its caller still starts the child
+		// instead of changing its own umask and working directory.
 		binary, err := os.Executable()
 		if err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.CommandContext(t.Context(), binary, "-test.run=^TestUnixLockPermissions$", "-test.v")
-		cmd.Env = append(os.Environ(), childEnv+"=1")
-		cmd.Dir = t.TempDir()
+		dir := t.TempDir()
+		ctx, cancel := context.WithTimeout(t.Context(), lockPermissionsChildTimeout)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, binary, "-test.run=^TestUnixLockPermissions$", "-test.v")
+		cmd.Env = append(os.Environ(), childEnv+"="+dir)
+		cmd.Dir = dir
+		cmd.WaitDelay = time.Second
 		output, err := cmd.CombinedOutput()
+		if ctx.Err() != nil {
+			t.Fatalf("lock permissions subprocess exceeded %v: %v\n%s", lockPermissionsChildTimeout, err, output)
+		}
 		if err != nil {
 			t.Fatalf("lock permissions subprocess: %v\n%s", err, output)
 		}
@@ -62,7 +74,13 @@ func TestUnixLockPermissions(t *testing.T) {
 		unixLockBudget = 2 * unixLockPollInterval
 		now := time.Now()
 		unixLockNow = func() time.Time { return now }
-		unixLockSleep = func(time.Duration) {
+		repairs := 0
+		unixLockSleep = func(d time.Duration) {
+			repairs++
+			if repairs > 2 {
+				t.Fatal("lock wait retried past its budget")
+			}
+			now = now.Add(d)
 			if err := os.Chmod(socket+unixLockSuffix, 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -72,8 +90,42 @@ func TestUnixLockPermissions(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer release()
+		if repairs != 1 {
+			t.Fatalf("permission repairs = %d, want 1", repairs)
+		}
 		if info := requireLockMode(t, socket, 0o600); !os.SameFile(first, info) {
 			t.Fatal("listener replaced the creator's sidecar")
+		}
+	})
+
+	t.Run("persistent acquisition failure ends at the deadline", func(t *testing.T) {
+		const socket = "persistent.sock"
+		createRestrictedLock(t, socket)
+		restoreLockSeams(t)
+		unixLockBudget = 2 * unixLockPollInterval
+		now := time.Now()
+		unixLockNow = func() time.Time { return now }
+		unixLockTry = func(*os.File) (bool, error) { return false, nil }
+		pauses := 0
+		unixLockSleep = func(d time.Duration) {
+			pauses++
+			if pauses > 4 {
+				t.Fatal("lock wait retried past its deadline")
+			}
+			now = now.Add(d)
+			if err := os.Chmod(socket+unixLockSuffix, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		release, err := lockUnixAddress(socket)
+		if err == nil {
+			release()
+		}
+		if !errors.Is(err, ErrLockTimeout) {
+			t.Fatalf("lockUnixAddress = %v, want ErrLockTimeout", err)
+		}
+		if pauses < 2 {
+			t.Fatalf("pauses = %d, want the wait to last until the deadline", pauses)
 		}
 	})
 
@@ -184,6 +236,31 @@ func TestUnixLockPermissions(t *testing.T) {
 			t.Fatal("listener replaced the accessible sidecar")
 		}
 	})
+}
+
+// lockPermissionsChildTimeout bounds the parent's wait on the subprocess so a
+// regression in the lock wait fails the test instead of hanging until the
+// package timeout.
+const lockPermissionsChildTimeout = 30 * time.Second
+
+// isLockPermissionsChild reports whether this process is the isolated child.
+// Only the parent fixture sets the marker to the child's private working
+// directory, so a marker inherited from the caller does not qualify.
+func isLockPermissionsChild(childEnv string) bool {
+	dir := os.Getenv(childEnv)
+	if dir == "" {
+		return false
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return false
+	}
+	want, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	got, err := filepath.EvalSymlinks(wd)
+	return err == nil && got == want
 }
 
 func createRestrictedLock(t *testing.T, socket string) {
