@@ -160,12 +160,28 @@ func (c *Client) newRequest(ctx context.Context, method, path string, query url.
 	return req, nil
 }
 
+// isASCIIDigits reports whether s is one or more ASCII decimal digits.
+func isASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // statusError builds and logs diagnostics for a non-2xx response.
 func (c *Client) statusError(ctx context.Context, op string, resp *http.Response) *StatusError {
 	se := &StatusError{Vendor: c.Vendor, Op: op, Status: resp.StatusCode}
 	const maxRetryAfterSeconds = math.MaxInt64 / int64(time.Second)
-	seconds, err := strconv.ParseInt(resp.Header.Get("Retry-After"), 10, 64)
-	if err == nil && seconds >= 0 && seconds <= maxRetryAfterSeconds {
+	// strconv.ParseInt accepts a leading sign, which RFC 9110 delay-seconds
+	// (1*DIGIT) does not allow, so require digits only before parsing.
+	retryAfter := resp.Header.Get("Retry-After")
+	seconds, err := strconv.ParseInt(retryAfter, 10, 64)
+	if err == nil && isASCIIDigits(retryAfter) && seconds >= 0 && seconds <= maxRetryAfterSeconds {
 		se.RetryAfter = time.Duration(seconds) * time.Second
 	}
 	body := io.LimitReader(resp.Body, maxErrorBody+1)
