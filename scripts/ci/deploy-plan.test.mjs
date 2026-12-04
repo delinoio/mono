@@ -1023,6 +1023,7 @@ test("a Pages project name must be one the provider accepts", () => {
     "bad ",
     "-bad",
     "bad-",
+    "a".repeat(59),
   ]) {
     assert.throws(
       () => plan(status(["web", "1.0.0"]), site(project)),
@@ -1034,10 +1035,45 @@ test("a Pages project name must be one the provider accepts", () => {
       project,
     );
   }
-  for (const project of ["web", "a", "a-site", "site2", "a-b-c"]) {
+  for (const project of [
+    "web",
+    "a",
+    "a-site",
+    "site2",
+    "a-b-c",
+    "a".repeat(58),
+  ]) {
     const result = plan(status(["web", "1.0.0"]), site(project));
     assert.equal(result.staticSites[0].project, project);
   }
+  assert.throws(
+    () => plan(status(["web", "1.0.0"]), site("a".repeat(59))),
+    /web: deploy\.project .*58 characters/,
+  );
+});
+
+test("a Pages project name over 58 characters fails for an unselected package", () => {
+  assert.throws(
+    () =>
+      plan(status(["other", "1.0.0"]), [
+        pkg("apps/other", {
+          name: "other",
+          deploy: { target: DeployTarget.CloudflarePages, project: "other" },
+        }),
+        pkg("apps/web", {
+          name: "web",
+          deploy: {
+            target: DeployTarget.CloudflarePages,
+            project: "a".repeat(59),
+          },
+        }),
+      ]),
+    (error) => {
+      assert.ok(error instanceof DeployPlanError);
+      assert.match(error.message, /^web: deploy\.project .*58 characters/);
+      return true;
+    },
+  );
 });
 
 test("check rejects an invalid Pages project name before any build", () => {
@@ -1061,6 +1097,29 @@ test("check rejects an invalid Pages project name before any build", () => {
         return true;
       },
     );
+    writeFileSync(
+      join(workDir, "apps/web", "package.json"),
+      JSON.stringify({
+        name: "web",
+        deploy: { target: "cloudflare-pages", project: "a".repeat(59) },
+      }),
+    );
+    assert.throws(
+      () => check(workDir),
+      (error) => {
+        assert.ok(error instanceof DeployPlanError);
+        assert.match(error.message, /^web: deploy\.project .*58 characters/);
+        return true;
+      },
+    );
+    writeFileSync(
+      join(workDir, "apps/web", "package.json"),
+      JSON.stringify({
+        name: "web",
+        deploy: { target: "cloudflare-pages", project: "a".repeat(58) },
+      }),
+    );
+    assert.doesNotThrow(() => check(workDir));
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }
