@@ -16,6 +16,7 @@ import {
   within,
 } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
+import { onlineManager, type QueryClient } from "@tanstack/react-query";
 import {
   ACCOUNT_ID,
   addInvoices,
@@ -27,6 +28,7 @@ import {
 } from "./testing/fake-api.ts";
 import { listRows } from "./testing/list-rows.ts";
 import { renderApp } from "./testing/render.tsx";
+import { createQueryClient } from "./api.ts";
 
 /**
  * A failed request for a later page of the invoices, the usage summary and
@@ -52,6 +54,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  onlineManager.setOnline(true);
   rs.useRealTimers();
 });
 
@@ -182,7 +185,10 @@ const lists = [
 async function openList(
   entry: (typeof lists)[number],
   failure: ConnectError | undefined,
-  { rolloverUsageMonth = false } = {},
+  {
+    rolloverUsageMonth = false,
+    queryClient,
+  }: { rolloverUsageMonth?: boolean; queryClient?: QueryClient } = {},
 ) {
   const usageMonth =
     entry.method === "ListUsageSummary" ? USAGE_MONTH : undefined;
@@ -201,7 +207,7 @@ async function openList(
       }),
     );
   }
-  const { signIns } = renderApp(ACCOUNT_PATH, { api });
+  const { signIns } = renderApp(ACCOUNT_PATH, { api, queryClient });
   try {
     await click(await screen.findByRole("tab", { name: entry.tab }));
     if (rolloverUsageMonth) {
@@ -310,6 +316,56 @@ for (const entry of lists) {
         expect(screen.queryByLabelText("Usage total")).toBeNull();
         expect(screen.queryByText("No usage in this month")).toBeNull();
       }
+    });
+  });
+}
+
+for (const entry of lists) {
+  describe(`${entry.name}: a paused refresh`, () => {
+    test("holds the button back until the refresh finishes, then reads on with the refreshed token", async () => {
+      const queryClient = createQueryClient();
+      const { api, expectedRows } = await openList(entry, undefined, {
+        queryClient,
+      });
+      const firstPageRequests = pageTokens(api, entry.method);
+      expect(firstPageRequests).toEqual([""]);
+      expect(moreButton(entry.more)!.disabled).toBe(false);
+
+      // Offline, a refresh of the loaded pages pauses instead of fetching, so
+      // `isFetching` stays false while the refresh still holds the first
+      // page's token.
+      onlineManager.setOnline(false);
+      void queryClient.refetchQueries({ type: "active" });
+      await waitFor(() =>
+        expect(
+          queryClient
+            .getQueryCache()
+            .getAll()
+            .some((query) => query.state.fetchStatus === "paused"),
+        ).toBe(true),
+      );
+      expect(moreButton(entry.more)!.disabled).toBe(true);
+      // The click of a disabled button reads nothing, and the paused refresh
+      // sends no request.
+      await click(moreButton(entry.more)!);
+      expect(pageTokens(api, entry.method)).toEqual(firstPageRequests);
+
+      await act(async () => {
+        onlineManager.setOnline(true);
+      });
+      await waitFor(() => expect(moreButton(entry.more)!.disabled).toBe(false));
+      const afterRefresh = pageTokens(api, entry.method);
+      // The resumed refresh read the first page again, then the button reads
+      // on with the token that refresh returned.
+      expect(afterRefresh[0]).toBe("");
+      expect(afterRefresh.slice(0, 2)).toEqual(["", ""]);
+      await click(moreButton(entry.more)!);
+      await waitFor(() =>
+        expect(rowCount(entry.list)).toBe(expectedRows.length),
+      );
+      const tokens = pageTokens(api, entry.method);
+      expect(tokens.at(-1)).toMatch(/^p\d+$/);
+      expect(entry.readRowIdentities()).toEqual(expectedRows);
     });
   });
 }

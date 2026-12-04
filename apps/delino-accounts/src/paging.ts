@@ -22,6 +22,21 @@ export interface ListPage<Item> {
   nextPageToken: string;
 }
 
+/**
+ * Whether a list that reads on with a button must hold that button back. A
+ * refresh of the loaded pages holds the continuation token of its first page
+ * until it finishes, and reading on with the cached token would cancel the
+ * refresh or skip rows. An offline refresh is paused, not fetching, so only
+ * `fetchStatus` covers both. After a failed refresh the list waits for its
+ * retry.
+ */
+export function isReadOnBlocked(query: {
+  fetchStatus: "fetching" | "paused" | "idle";
+  isRefetchError: boolean;
+}): boolean {
+  return query.fetchStatus !== "idle" || query.isRefetchError;
+}
+
 /** The state of a list that is read through all of its pages. */
 export interface AllPages<Item> {
   /** Every item that has loaded, in server order, without duplicates. */

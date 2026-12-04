@@ -19,6 +19,7 @@ import {
 } from "@delino/accounts-protos/v1/credit_pb";
 import { useI18n } from "../../i18n.ts";
 import { formatUsd } from "../../money.ts";
+import { isReadOnBlocked } from "../../paging.ts";
 
 /**
  * Opens an empty tab synchronously, inside the click, so that pop-up
@@ -159,7 +160,7 @@ export function InvoicesSection() {
               // and after a failed one wait for its retry. `cancelRefetch:
               // false` keeps a click that races with a refresh from
               // cancelling it.
-              disabled={invoices.isFetching || invoices.isRefetchError}
+              disabled={isReadOnBlocked(invoices)}
               onClick={() =>
                 void invoices.fetchNextPage({ cancelRefetch: false })
               }
