@@ -2759,3 +2759,91 @@ func TestOrganizationDeletion(t *testing.T) {
 	// Deliveries of the installation are ignored now.
 	w.send(t, "workflow_job", job("queued", 501, 2, sandRunLinux, ""))
 }
+
+// TestRepeatedInProgressIgnoresRunningRequestWithoutRunnerLock: a repeated
+// in_progress delivery (new delivery ID) for a RUNNING request returns 204 and
+// records its delivery while another transaction holds the bound runner row
+// lock. Teardown locks the runner before the request, so the delivery must not
+// wait on the runner while it holds the request lock. The completed event
+// still ends the request.
+func TestRepeatedInProgressIgnoresRunningRequestWithoutRunnerLock(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{})
+	w.link(t, 501, "acme")
+	w.createProfile(t, ghProfile("linux", 0))
+	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
+	eventually(t, "a waiting runner", func() bool { return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == 1 })
+	r := w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)[0]
+	name := "sandrun-" + r.GetRunnerId()
+	w.send(t, "workflow_job", job("in_progress", 501, 1, sandRunLinux, name))
+	if req := w.requestOfJob(t, 1); req == nil || req.GetState() != sandrunv1.RequestState_REQUEST_STATE_RUNNING {
+		t.Fatalf("request %v", req)
+	}
+
+	ctx := t.Context()
+	lockTx, err := w.env.DB.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lockTx.Rollback(context.Background()) }()
+	var lockPID int32
+	if err := lockTx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&lockPID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lockTx.Exec(ctx, "SELECT 1 FROM runners WHERE runner_id = $1 FOR UPDATE", r.GetRunnerId()); err != nil {
+		t.Fatal(err)
+	}
+
+	repeated := job("in_progress", 501, 1, sandRunLinux, name)
+	body, _ := json.Marshal(repeated)
+	guid := "repeated-in-progress-delivery"
+	status := make(chan int, 1)
+	go func() { status <- w.gh.SendRaw(w.gh.Headers("workflow_job", guid, body), body) }()
+	select {
+	case got := <-status:
+		if got != http.StatusNoContent {
+			t.Fatalf("repeated in_progress: status %d", got)
+		}
+	case <-time.After(10 * time.Second):
+		pid, query := waitForGitHubTestLockMatchingSQL(t, ctx, w.env.DB.Pool, []int32{lockPID}, "%")
+		t.Fatalf("repeated in_progress waits on the runner lock held by backend %d: backend %d runs %s", lockPID, pid, query)
+	}
+	var n int
+	if err := w.env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM webhook_deliveries WHERE delivery_id = $1", guid).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("delivery rows %d, err %v", n, err)
+	}
+	if err := lockTx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if req := w.requestOfJob(t, 1); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_RUNNING || req.GetRunnerId() != r.GetRunnerId() {
+		t.Fatalf("request %v", req)
+	}
+	w.send(t, "workflow_job", job("completed", 501, 1, sandRunLinux, name))
+	if req := w.requestOfJob(t, 1); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_ENDED ||
+		req.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED {
+		t.Fatalf("request %v, want completed", req)
+	}
+}
+
+// TestInProgressBindingChecksForFreshRequests: the first in_progress still
+// creates a request whose queued delivery was lost, and a runner of another
+// profile leaves the request queued.
+func TestInProgressBindingChecksForFreshRequests(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{})
+	w.link(t, 501, "acme")
+	w.createProfile(t, ghProfile("linux", 1))
+	eventually(t, "a warm runner", func() bool { return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == 1 })
+	r := w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)[0]
+	// The queued delivery of job 2 is lost.
+	w.send(t, "workflow_job", job("in_progress", 501, 2, sandRunLinux, "sandrun-"+r.GetRunnerId()))
+	if req := w.requestOfJob(t, 2); req == nil || req.GetState() != sandrunv1.RequestState_REQUEST_STATE_RUNNING || req.GetRunnerId() != r.GetRunnerId() {
+		t.Fatalf("request %v", req)
+	}
+	// A job that names a runner that is not a SandRun runner stays queued.
+	w.send(t, "workflow_job", job("queued", 501, 3, sandRunLinux, ""))
+	w.send(t, "workflow_job", job("in_progress", 501, 3, sandRunLinux, "other-runner"))
+	if req := w.requestOfJob(t, 3); req == nil || req.GetState() == sandrunv1.RequestState_REQUEST_STATE_RUNNING {
+		t.Fatalf("request %v", req)
+	}
+}
