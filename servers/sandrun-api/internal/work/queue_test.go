@@ -316,3 +316,18 @@ func TestWorkIDReadFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestUncoveredIgnoresStaleGroupRunner(t *testing.T) {
+	e := testEngine()
+	t0 := time.Unix(1_800_000_000, 0)
+	gh := sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB
+	queued := []*Request{{ID: "g1", Kind: gh, ProfileID: "pg", PoolKey: "inst-a", State: reqQueued, QueueTime: t0}}
+	runners := []*Runner{{ID: "old", Kind: gh, ProfileID: "pg", PoolKey: "inst-a", State: runWaiting, staleGroup: true}}
+	if got := ids(e.uncovered(queued, runners)); got != "g1" {
+		t.Fatalf("uncovered with an old-group runner = %q", got)
+	}
+	runners = append(runners, &Runner{ID: "new", Kind: gh, ProfileID: "pg", PoolKey: "inst-a", State: runCreating})
+	if got := ids(e.uncovered(queued, runners)); got != "" {
+		t.Fatalf("uncovered with a current-group runner = %q", got)
+	}
+}

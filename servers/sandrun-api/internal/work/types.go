@@ -80,6 +80,12 @@ type Runner struct {
 	// removed while the runner is still idle (for example after a failed
 	// unlink retirement commit), makes a pool runner unavailable to dispatch.
 	removalPending bool
+	// staleGroup is set when the registration of a pool runner used a GitHub
+	// runner group other than the one its installation uses now. Such a runner
+	// can still take and finish work, but it no longer covers queued requests
+	// of its pool, because a job that only the current group serves cannot
+	// run on it. Unknown groups (0) are never stale.
+	staleGroup bool
 	// The revisions are set only for runners created by warm fill.
 	warmProfileRevision string
 	warmLinkRevision    string
@@ -169,7 +175,8 @@ const runnerColumns = `runner_id::text, organization_id::text, runner_profile_id
 	COALESCE(warm_profile_revision::text, ''), COALESCE(warm_link_revision::text, ''), COALESCE(sponsor_request_id::text, ''),
 	EXISTS (SELECT FROM github_surplus_checks WHERE claimed_runner_id = runners.runner_id)
 		OR EXISTS (SELECT FROM github_runners g WHERE g.runner_id = runners.runner_id AND g.registration_removed AND g.github_runner_id IS NOT NULL),
-	create_uncertain, create_billing_failures, create_billing_retry_after`
+	create_uncertain, create_billing_failures, create_billing_retry_after,
+	runner_group_stale(runners.runner_id)`
 
 func scanRunner(row scanner) (*Runner, error) {
 	var r Runner
@@ -177,7 +184,7 @@ func scanRunner(row scanner) (*Runner, error) {
 	if err := row.Scan(&r.ID, &r.OrganizationID, &r.ProfileID, &kind, &guest, &state, &reason, &r.RequestID, &r.PoolKey, &r.IdempotencyKey,
 		&r.SandboxID, &r.DeviceID, &r.OwnSandEndReason, &r.WorkspacePath, &r.ProgramExecID, &r.pendingProgramExecID, &r.legacyCursorStart,
 		&r.CreateTime, &r.ReadyTime, &r.EndTime, &r.UpdateTime, &r.ChangeSeq, &r.warmProfileRevision, &r.warmLinkRevision, &r.sponsorRequestID, &r.removalPending,
-		&r.createUncertain, &r.createBillingFailures, &r.createBillingRetryAfter); err != nil {
+		&r.createUncertain, &r.createBillingFailures, &r.createBillingRetryAfter, &r.staleGroup); err != nil {
 		return nil, err
 	}
 	r.Kind, r.GuestOS, r.State, r.EndReason = sandrunv1.WorkloadKind(kind), sandrunv1.GuestOs(guest), sandrunv1.RunnerState(state), sandrunv1.RunnerEndReason(reason)
