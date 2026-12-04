@@ -148,7 +148,14 @@ func (l *Links) WatchRemoval(ctx context.Context, claim RemovalClaim) (context.C
 		}
 	}()
 
+	watchCtx := ctx
 	guarded := api.WithTeardownCheck(ctx, func(ctx context.Context) error {
+		// Check the watcher context first. Detached cleanup contexts
+		// (context.WithoutCancel) keep the guard but lose the cancellation
+		// cause, so a recorded renewal failure is visible only here.
+		if err := context.Cause(watchCtx); err != nil {
+			return err
+		}
 		if err := context.Cause(ctx); err != nil {
 			return err
 		}
