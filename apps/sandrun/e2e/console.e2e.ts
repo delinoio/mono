@@ -1632,7 +1632,7 @@ describe("organization settings", () => {
       const error = screen
         .getByRole("region", "Dev sessions per user")
         .getByText(
-          "Enter a whole number of at least 1, or clear the field for no limit.",
+          "Enter a whole number from 1 to 2,147,483,647, or clear the field for no limit.",
         );
       const updates = () =>
         browser.evaluate(() => window.sandrunSettingsUpdates ?? null);
