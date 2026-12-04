@@ -22,7 +22,7 @@ func runOwnSandRollback(args []string) int {
 	result := ownSandRollback(ctx, args, databaseURL, directURL)
 	fmt.Println(result)
 	switch result {
-	case "open", "fenced", "ready":
+	case "open", "fenced", "ready", "clear":
 		return 0
 	default:
 		return 1
@@ -71,6 +71,10 @@ func ownSandRollback(ctx context.Context, args []string, databaseURL, directURL 
 		case errors.Is(err, db.ErrOwnSandRemovalTokens):
 			return "tokens-remain"
 		}
+	case "pending-cursor-start":
+		return pendingResult(ctx, args, database.PendingCursorStarts)
+	case "pending-surplus-claims":
+		return pendingResult(ctx, args, database.PendingGitHubSurplusClaims)
 	case "cancel":
 		if len(args) != 2 {
 			return "invalid-command"
@@ -85,4 +89,23 @@ func ownSandRollback(ctx context.Context, args []string, databaseURL, directURL 
 		return "database-error"
 	}
 	return "ready"
+}
+
+// pendingResult runs a read-only probe. The deployment uses "pending" to
+// reject a rollback target that cannot recover the retained state and treats
+// every other outcome except "clear" as a failed verification. The probe
+// takes no extra arguments.
+func pendingResult(ctx context.Context, args []string, probe func(context.Context) (bool, error)) string {
+	if len(args) != 1 {
+		return "invalid-command"
+	}
+	pending, err := probe(ctx)
+	switch {
+	case err != nil:
+		return "database-error"
+	case pending:
+		return "pending"
+	default:
+		return "clear"
+	}
 }

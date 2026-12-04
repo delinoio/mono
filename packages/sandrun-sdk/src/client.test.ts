@@ -613,6 +613,186 @@ describe("credentials", () => {
   });
 });
 
+/**
+ * A response body that never produces data, like a connection that stalls
+ * after the headers. It counts source cancels and exposes the source stream
+ * so a test can check that the SDK released its reader.
+ */
+function stalledBody() {
+  const reading = Promise.withResolvers<void>();
+  const state = {
+    cancels: 0,
+    cancelReason: undefined as unknown,
+    reading: reading.promise,
+  };
+  const source = new ReadableStream<Uint8Array>(
+    {
+      pull() {
+        reading.resolve();
+        return new Promise<void>(() => {});
+      },
+      cancel(reason) {
+        state.cancels++;
+        state.cancelReason = reason;
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return { source, state };
+}
+
+describe("response body abort", () => {
+  test("aborting a pending unary body read settles the call and cancels the source", async () => {
+    const { source, state } = stalledBody();
+    const client = new SandRunClient({
+      origin: FAKE_ORIGIN,
+      token: "test-token",
+      // Like a custom fetch that ignores the signal during body reads.
+      fetch: async () =>
+        new Response(source, {
+          headers: { "content-type": "application/proto" },
+        }),
+    });
+    const controller = new AbortController();
+    const pending = client.organizations.getOrganization(
+      { organizationId: ORG },
+      { signal: controller.signal },
+    );
+    const settled = pending.catch((e: unknown) => e);
+    await state.reading;
+    controller.abort();
+    const error = await settled;
+    expect(error).toBeInstanceOf(ConnectError);
+    expect(ConnectError.from(error).code).toBe(Code.Canceled);
+    await nextMacrotask();
+    expect(state.cancels).toBe(1);
+    expect(state.cancelReason).toBe(controller.signal.reason);
+    expect(source.locked).toBe(false);
+  });
+
+  test("aborting a queue watch with a pending body read ends iteration and cancels the source", async () => {
+    const { source, state } = stalledBody();
+    const client = new SandRunClient({
+      origin: FAKE_ORIGIN,
+      token: "test-token",
+      fetch: async () =>
+        new Response(source, {
+          headers: { "content-type": "application/connect+proto" },
+        }),
+    });
+    const controller = new AbortController();
+    const stream = client.watchQueue({
+      organizationId: ORG,
+      signal: controller.signal,
+    });
+    const next = stream.next();
+    await state.reading;
+    controller.abort();
+    expect(await next).toEqual({ done: true, value: undefined });
+    await nextMacrotask();
+    expect(state.cancels).toBe(1);
+    expect(source.locked).toBe(false);
+  });
+
+  test("a call after an aborted call still succeeds", async () => {
+    const server = fakeServer((router) => {
+      router.service(OrganizationService, {
+        getOrganization: (req) => ({
+          organization: { organizationId: req.organizationId },
+        }),
+      });
+    });
+    const { source, state } = stalledBody();
+    let calls = 0;
+    const client = new SandRunClient({
+      origin: FAKE_ORIGIN,
+      token: "test-token",
+      fetch: async (input, init) =>
+        calls++ === 0
+          ? new Response(source, {
+              headers: { "content-type": "application/proto" },
+            })
+          : server.fetch(input, init),
+    });
+    const controller = new AbortController();
+    const first = client.organizations
+      .getOrganization({ organizationId: ORG }, { signal: controller.signal })
+      .catch((e: unknown) => e);
+    await state.reading;
+    controller.abort();
+    expect(await first).toBeInstanceOf(ConnectError);
+    const res = await client.organizations.getOrganization({
+      organizationId: ORG,
+    });
+    expect(res.organization?.organizationId).toBe(ORG);
+    expect(state.cancels).toBe(1);
+  });
+
+  test("the guarded fetch passes the body through when the signal stays active", async () => {
+    const fetch = guardedFetch(
+      FAKE_ORIGIN,
+      async () =>
+        new Response("hello", {
+          status: 201,
+          statusText: "Created",
+          headers: { "x-test": "kept" },
+        }),
+    );
+    const controller = new AbortController();
+    const response = await fetch(`${FAKE_ORIGIN}/x`, {
+      signal: controller.signal,
+    });
+    expect(response.status).toBe(201);
+    expect(response.statusText).toBe("Created");
+    expect(response.headers.get("x-test")).toBe("kept");
+    expect(await response.text()).toBe("hello");
+    // Aborting after the body ends has no effect on the finished read.
+    controller.abort();
+  });
+
+  test("the guarded fetch cancels the source when the caller cancels the body", async () => {
+    const { source, state } = stalledBody();
+    const fetch = guardedFetch(FAKE_ORIGIN, async () => new Response(source));
+    const response = await fetch(`${FAKE_ORIGIN}/x`, {
+      signal: new AbortController().signal,
+    });
+    const reason = new Error("caller done");
+    await response.body!.cancel(reason);
+    expect(state.cancels).toBe(1);
+    expect(state.cancelReason).toBe(reason);
+    expect(source.locked).toBe(false);
+  });
+
+  test("the guarded fetch cancels the source of a response that arrives as the signal aborts", async () => {
+    const { source, state } = stalledBody();
+    const controller = new AbortController();
+    const fetch = guardedFetch(FAKE_ORIGIN, async () => {
+      controller.abort();
+      return new Response(source);
+    });
+    // The abort wins the race against the opening, or the wrapped body is
+    // already aborted: either way the source is canceled and unlocked.
+    const result = await fetch(`${FAKE_ORIGIN}/x`, {
+      signal: controller.signal,
+    }).then(
+      (response) => response.arrayBuffer().catch((e: unknown) => e),
+      (e: unknown) => e,
+    );
+    expect(result).toBe(controller.signal.reason);
+    await nextMacrotask();
+    expect(state.cancels).toBe(1);
+    expect(source.locked).toBe(false);
+  });
+
+  test("the guarded fetch leaves a response without a body unchanged", async () => {
+    const response = new Response(null, { status: 204 });
+    const fetch = guardedFetch(FAKE_ORIGIN, async () => response);
+    expect(
+      await fetch(`${FAKE_ORIGIN}/x`, { signal: new AbortController().signal }),
+    ).toBe(response);
+  });
+});
+
 describe("error mapping", () => {
   test("keeps the Connect code and message of a server error", async () => {
     const server = fakeServer((router) => {
