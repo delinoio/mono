@@ -419,7 +419,7 @@
   "profiles.form.workspacePath.windowsTrailing": "Elimina los puntos y los espacios al final de los componentes de la ruta de Windows.",
   "profiles.form.workspacePath.windowsDeviceName": "Sustituye los nombres de dispositivo reservados de Windows, como {examples}.",
   "profiles.form.wholeMilliseconds": "Introduce una duración en milisegundos enteros.",
-  "profiles.form.nameInvalid": "Usa entre 1 y 40 caracteres: letras minúsculas, dígitos y guiones no consecutivos. Por ejemplo, {example}.",
+  "profiles.form.nameInvalid": "Usa entre 1 y 40 caracteres: letras minúsculas (a–z), dígitos y guiones no consecutivos. El nombre debe empezar y terminar con una letra minúscula o un dígito. Por ejemplo, {example}.",
   "profiles.form.integrationRequired": "Selecciona la integración de agente del perfil.",
   "profiles.form.guestOsRequired": "Selecciona un sistema operativo invitado.",
   "profiles.form.guestOsNotVerified": "Selecciona un sistema operativo invitado que SandRun haya verificado para OpenAI Codex.",

@@ -419,7 +419,7 @@
   "profiles.form.workspacePath.windowsTrailing": "Windows 경로의 각 구성 요소 끝에 있는 마침표와 공백을 제거하세요.",
   "profiles.form.workspacePath.windowsDeviceName": "{examples} 같은 Windows 예약 장치 이름을 다른 이름으로 바꾸세요.",
   "profiles.form.wholeMilliseconds": "기간을 밀리초 단위의 정수로 입력하세요.",
-  "profiles.form.nameInvalid": "소문자, 숫자, 연속되지 않는 하이픈으로 1~40자를 입력하세요. 예: {example}",
+  "profiles.form.nameInvalid": "소문자(a~z), 숫자, 연속되지 않는 하이픈으로 1~40자를 입력하세요. 첫 글자와 마지막 글자는 소문자 또는 숫자여야 합니다. 예: {example}",
   "profiles.form.integrationRequired": "프로필에 사용할 에이전트 연동을 선택하세요.",
   "profiles.form.guestOsRequired": "게스트 OS를 선택하세요.",
   "profiles.form.guestOsNotVerified": "SandRun에서 OpenAI Codex용으로 검증한 게스트 OS를 선택하세요.",

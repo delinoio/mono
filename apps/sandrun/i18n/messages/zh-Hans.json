@@ -419,7 +419,7 @@
   "profiles.form.workspacePath.windowsTrailing": "请移除 Windows 路径段末尾的句点和空格。",
   "profiles.form.workspacePath.windowsDeviceName": "请替换 {examples} 等 Windows 保留设备名称。",
   "profiles.form.wholeMilliseconds": "请输入以毫秒为单位的整数时长。",
-  "profiles.form.nameInvalid": "请输入 1 至 40 个字符，仅可使用小写字母、数字和不连续的连字符，例如 {example}。",
+  "profiles.form.nameInvalid": "请输入 1 至 40 个字符，仅可使用小写字母（a–z）、数字和不连续的连字符。名称必须以小写字母或数字开头和结尾，例如 {example}。",
   "profiles.form.integrationRequired": "请选择此配置的代理集成。",
   "profiles.form.guestOsRequired": "请选择客户机操作系统。",
   "profiles.form.guestOsNotVerified": "请选择 SandRun 已验证可运行 OpenAI Codex 的客户机操作系统。",

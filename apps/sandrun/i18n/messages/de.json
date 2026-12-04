@@ -419,7 +419,7 @@
   "profiles.form.workspacePath.windowsTrailing": "Entfernen Sie Punkte und Leerzeichen am Ende von Windows-Pfadkomponenten.",
   "profiles.form.workspacePath.windowsDeviceName": "Ersetzen Sie reservierte Windows-Gerätenamen wie {examples}.",
   "profiles.form.wholeMilliseconds": "Geben Sie eine Dauer in ganzen Millisekunden ein.",
-  "profiles.form.nameInvalid": "Verwenden Sie 1 bis 40 Zeichen: Kleinbuchstaben, Ziffern und einzelne Bindestriche, zum Beispiel {example}.",
+  "profiles.form.nameInvalid": "Verwenden Sie 1 bis 40 Zeichen: Kleinbuchstaben (a–z), Ziffern und einzelne Bindestriche. Der Name muss mit einem Kleinbuchstaben oder einer Ziffer beginnen und enden, zum Beispiel {example}.",
   "profiles.form.integrationRequired": "Wählen Sie die Agentenintegration für das Profil aus.",
   "profiles.form.guestOsRequired": "Wählen Sie ein Gastbetriebssystem aus.",
   "profiles.form.guestOsNotVerified": "Wählen Sie ein Gastbetriebssystem aus, das SandRun für OpenAI Codex geprüft hat.",

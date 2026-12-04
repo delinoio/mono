@@ -458,6 +458,27 @@ describe("runner profile form", () => {
     },
   );
 
+  test.each([
+    ["linux-build", true],
+    ["a", true],
+    ["a".repeat(40), true],
+    ["-linux", false],
+    ["linux-", false],
+    ["linux--build", false],
+    ["Linux", false],
+    ["", false],
+    ["a".repeat(41), false],
+  ])(
+    "checks the runner profile name %j against the stated rule",
+    (name, ok) => {
+      const message =
+        "Use 1 to 40 lowercase letters (a–z), digits and single hyphens. The name must start and end with a letter or digit, for example linux-build.";
+      expect(profileErrors({ ...emptyProfileForm(), name }, undefined)).toEqual(
+        ok ? {} : { name: message },
+      );
+    },
+  );
+
   test("compares the idle TTL only when both TTLs are valid", () => {
     const form = { ...emptyProfileForm(), name: "linux-build", maxTtlHours: 1 };
     expect(profileErrors({ ...form, idleTtlMinutes: 61 }, undefined)).toEqual({

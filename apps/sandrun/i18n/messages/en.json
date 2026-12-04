@@ -424,7 +424,7 @@
   "profiles.form.workspacePath.windowsTrailing": "Remove trailing dots and spaces from Windows path components.",
   "profiles.form.workspacePath.windowsDeviceName": "Replace reserved Windows device names such as {examples}.",
   "profiles.form.wholeMilliseconds": "Enter a duration in whole milliseconds.",
-  "profiles.form.nameInvalid": "Use 1 to 40 lowercase letters, digits and single hyphens, for example {example}.",
+  "profiles.form.nameInvalid": "Use 1 to 40 lowercase letters (a–z), digits and single hyphens. The name must start and end with a letter or digit, for example {example}.",
   "profiles.form.integrationRequired": "Select the agent integration of the profile.",
   "profiles.form.guestOsRequired": "Select a guest OS.",
   "profiles.form.guestOsNotVerified": "Select a guest OS that SandRun has verified for OpenAI Codex.",

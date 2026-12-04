@@ -419,7 +419,7 @@
   "profiles.form.workspacePath.windowsTrailing": "Windowsパスの各要素の末尾からピリオドとスペースを削除してください。",
   "profiles.form.workspacePath.windowsDeviceName": "{examples}など、Windowsで予約されているデバイス名は別の名前に変更してください。",
   "profiles.form.wholeMilliseconds": "時間をミリ秒単位の整数で入力してください。",
-  "profiles.form.nameInvalid": "小文字の英字、数字、連続しないハイフンを使い、1〜40文字で入力してください（例：{example}）。",
+  "profiles.form.nameInvalid": "小文字の英字（a〜z）、数字、連続しないハイフンを使い、1〜40文字で入力してください。先頭と末尾は小文字の英字か数字にしてください（例：{example}）。",
   "profiles.form.integrationRequired": "プロファイルで使用するエージェント連携を選択してください。",
   "profiles.form.guestOsRequired": "ゲストOSを選択してください。",
   "profiles.form.guestOsNotVerified": "SandRunがOpenAI Codexの動作を確認済みのゲストOSを選択してください。",
