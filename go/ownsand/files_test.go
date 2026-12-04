@@ -2046,6 +2046,17 @@ func TestWriteFileRetryKeepsOperationIdentity(t *testing.T) {
 	if first.GetPath() == "" || len(first.GetBindingSalt()) == 0 {
 		t.Fatal("first request carries no path and salt")
 	}
+	// The relay drops the reply to the first write, so the second recorded
+	// request replays that unacknowledged write. It must be a complete copy
+	// of the first request: same write_id and offset, path, salt and mode.
+	if len(reqs) < 2 {
+		t.Fatalf("%d recorded write requests, want a replay of the first", len(reqs))
+	}
+	if replay := reqs[1]; !proto.Equal(replay, first) {
+		t.Fatalf("replay of the first write differs from it: path %q/%q, salt equal %t, offset %d/%d, write_id %q/%q",
+			replay.GetPath(), first.GetPath(), bytes.Equal(replay.GetBindingSalt(), first.GetBindingSalt()),
+			replay.GetOffset(), first.GetOffset(), replay.GetWriteId(), first.GetWriteId())
+	}
 	wantDigest := relaybinding.WriteFileDigest(first)
 	auths := cp.authRequests()
 	if len(auths) == 0 {
