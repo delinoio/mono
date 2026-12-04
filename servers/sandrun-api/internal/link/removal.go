@@ -214,6 +214,12 @@ func (l *Links) CheckRemoval(ctx context.Context, tx pgx.Tx, claim RemovalClaim)
 		return err
 	}
 	if linkID == "" || linkID != claim.linkID {
+		// A claim that covered a link lost it when the link is gone or replaced.
+		// A claim made without a link only sees a link that appeared later,
+		// which is not a claim loss.
+		if claim.HasLink() {
+			l.svc.Logger.WarnContext(ctx, "ownsand_link_removal_claim_lost", slog.String("organization_id", claim.orgID))
+		}
 		return api.ErrPrecondition("the OwnSand link changed meanwhile; try again")
 	}
 	var owned bool
