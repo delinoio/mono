@@ -46,10 +46,10 @@ type devinWorld struct {
 	profileID string
 }
 
-func newDevinWorld(t *testing.T, guest sandrunv1.GuestOs) *devinWorld {
+func newDevinWorld(t *testing.T, guest sandrunv1.GuestOs, extra ...testenv.Option) *devinWorld {
 	t.Helper()
 	fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
-	w := createDevinWorld(t, guest, fake)
+	w := createDevinWorld(t, guest, fake, extra...)
 	eventually(t, "the Devin watch", func() bool { return fake.Streams() == 1 })
 	return w
 }
@@ -380,10 +380,12 @@ func TestDevinClaimLossBeforeDispatchWins(t *testing.T) {
 		{"other_acceptor", (*devinfake.Fake).ClaimElsewhere},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := newDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+			// The dispatch waiter holds one pool connection, so the staged request
+			// reads need a second one at pool_max_conns=1.
+			w := newDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, testenv.WithPoolCapacityAtLeast(t, 2))
 			warm := w.warmRunner(t)
 			// Dispatch selects the warm runner and waits for its lock.
-			dispatch := holdTx(t, w.env, "SELECT 1 FROM runners WHERE runner_id = $1 FOR UPDATE", warm.GetRunnerId())
+			dispatch := holdTxOutsidePool(t, w.env, "SELECT 1 FROM runners WHERE runner_id = $1 FOR UPDATE", warm.GetRunnerId())
 			const sid = "ses-loss-wins"
 			w.devin.AddSession(sid, true)
 			req := w.requestBySource(t, sid)

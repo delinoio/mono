@@ -275,7 +275,7 @@ func TestCreateDirectDuringProfileChange(t *testing.T) {
 				t.Fatalf("load OwnSand link: found = %t, error = %v", ok, err)
 			}
 			args := append([]any{w.profileID}, tc.args...)
-			holder := holdTx(t, w.env, tc.change, args...)
+			holder := holdTxOutsidePool(t, w.env, tc.change, args...)
 			waiterPID := make(chan int32, 1)
 			done := make(chan error, 1)
 			go func() {
