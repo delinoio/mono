@@ -21,11 +21,15 @@ const supervisorStartTimeout = 10 * time.Second
 // supervisorSignalTimeout bounds one signal exchange with the guest
 // supervisor after startup. The supervisor only has to deliver a signal to the
 // helper's group and report the result, so a missing reply means it is stuck.
-// It is a variable only so that the macOS launcher test can shorten it.
+// It is a variable only so that the launcher tests can shorten it.
 var supervisorSignalTimeout = 5 * time.Second
 
-// supervisorReply is the supervisor's JSON message to the agent. The macOS
-// launcher is its only producer; it is declared here so that the startup
+// Control bytes carry a signal number. The leaderOnly flag asks the
+// supervisor to signal the helper process alone, not its process group.
+const leaderOnly = 0x80
+
+// supervisorReply is the supervisor's JSON message to the agent. The Linux
+// and macOS launchers are its only producers; it is declared here so that the startup
 // logic below compiles and is tested on every platform.
 type supervisorReply struct {
 	PID   int
@@ -107,6 +111,18 @@ func newSupervisorChannel(control io.Writer, replies io.Reader, timeout time.Dur
 // errHelperExited, as the helper's supervisor is gone. A reply that carries an
 // error leaves the channel usable.
 func (c *supervisorChannel) signal(sig syscall.Signal) error {
+	return c.exchange(sig, byte(sig))
+}
+
+// signalLeader is signal for the helper process alone. The leaderOnly flag
+// asks the supervisor not to signal the helper's process group.
+func (c *supervisorChannel) signalLeader(sig syscall.Signal) error {
+	return c.exchange(sig, byte(sig)|leaderOnly)
+}
+
+// exchange writes the control byte request, which carries sig, and waits for
+// the reply.
+func (c *supervisorChannel) exchange(sig syscall.Signal, request byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.broken {
@@ -116,7 +132,7 @@ func (c *supervisorChannel) signal(sig syscall.Signal) error {
 		// The write belongs to the bounded exchange: a stuck supervisor could
 		// leave it blocked on a full pipe. An abandoned exchange keeps using
 		// decoder, which is safe because the channel is never used again.
-		if _, err := c.control.Write([]byte{byte(sig)}); err != nil {
+		if _, err := c.control.Write([]byte{request}); err != nil {
 			return supervisorReply{}, err
 		}
 		var reply supervisorReply

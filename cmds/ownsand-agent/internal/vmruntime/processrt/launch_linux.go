@@ -3,101 +3,65 @@
 package processrt
 
 import (
-	"context"
 	"errors"
-	"log/slog"
+	"os"
 	"os/exec"
-	"sync"
 	"syscall"
-	"time"
 
-	"github.com/delinoio/mono/cmds/ownsand-agent/internal/launcher"
-	"github.com/delinoio/mono/internal/procgroup"
 	"golang.org/x/sys/unix"
 )
 
-var errHelperOwnershipUncertain = errors.New("processrt: guest helper PID ownership is uncertain")
-
-func startHelper(_ context.Context, cmd *exec.Cmd, logger *slog.Logger) (helperProcess, func(), error) {
-	procgroup.Set(cmd)
-	if err := launcher.Start(cmd); err != nil {
-		return helperProcess{}, nil, err
-	}
-	process := cmd.Process
-	lifecycle := helperLifecycle{
-		send:       func(sig syscall.Signal) error { return procgroup.Signal(process, sig) },
-		sendLeader: func(sig syscall.Signal) error { return process.Signal(sig) },
-	}
-	observe := func() error {
-		var info unix.Siginfo
-		return unix.Waitid(unix.P_PID, process.Pid, &info, unix.WEXITED|unix.WNOWAIT, nil)
-	}
-	wait := func() {
-		lifecycle.reap(observe, func() { _ = cmd.Wait() }, logger.With("pid", process.Pid))
-	}
-	return helperProcess{pid: process.Pid, signal: lifecycle.signal, signalLeader: lifecycle.signalLeader}, wait, nil
+// configureGuestHelper makes the kernel kill the helper if the supervisor is
+// killed. The supervisor starts the helper from its main thread, which lives
+// as long as the supervisor process: init runs on it, and the supervisor
+// event loop never leaves it. The supervisor cleans up the helper's exec
+// workers itself on every other exit path.
+func configureGuestHelper(cmd *exec.Cmd) {
+	cmd.SysProcAttr.Pdeathsig = syscall.SIGKILL
 }
 
-// helperLifecycle keeps the child PID reserved through every admitted group
-// signal. The reaper closes signal admission under the same lock before it
-// releases the PID with the command wait.
-type helperLifecycle struct {
-	mu        sync.Mutex
-	signalErr error
-	send      func(syscall.Signal) error
-	// sendLeader signals only the helper process, not its group.
-	sendLeader func(syscall.Signal) error
+type pidfdWatch struct {
+	pidfd   int
+	control int
 }
 
-func (l *helperLifecycle) signal(sig syscall.Signal) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.signalErr != nil {
-		return l.signalErr
+// watchGuest watches the control pipe and the helper with poll. A pidfd of the
+// helper becomes readable when the helper exits, without reaping it, so no
+// signal can reach a reused PID.
+func watchGuest(control *os.File, helperPID int) (guestWatch, error) {
+	pidfd, err := unix.PidfdOpen(helperPID, 0)
+	if err != nil {
+		return nil, err
 	}
-	return l.send(sig)
+	unix.CloseOnExec(pidfd)
+	return &pidfdWatch{pidfd: pidfd, control: int(control.Fd())}, nil
 }
 
-// signalLeader signals only the helper process, under the same PID
-// reservation as signal.
-func (l *helperLifecycle) signalLeader(sig syscall.Signal) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.signalErr != nil {
-		return l.signalErr
-	}
-	return l.sendLeader(sig)
-}
-
-func (l *helperLifecycle) closeSignals(err error) {
-	l.mu.Lock()
-	l.signalErr = err
-	l.mu.Unlock()
-}
-
-func (l *helperLifecycle) reap(observe func() error, wait func(), logger *slog.Logger) {
-	// Keep the blocking observation outside the lock so a live helper can
-	// still receive a signal. WNOWAIT reserves the PID even after exit.
-	for failures := 0; ; {
-		err := observe()
-		if err == nil {
-			break
+func (w *pidfdWatch) next() (guestEvent, error) {
+	for {
+		fds := [2]unix.PollFd{
+			{Fd: int32(w.pidfd), Events: unix.POLLIN},
+			{Fd: int32(w.control), Events: unix.POLLIN},
 		}
+		_, err := unix.Poll(fds[:], -1)
 		if errors.Is(err, syscall.EINTR) {
 			continue
 		}
-		l.closeSignals(errHelperOwnershipUncertain)
-		if failures%20 == 0 {
-			logger.Error("observe guest helper exit failed", "error", err, "failures", failures+1)
+		if err != nil {
+			return 0, err
 		}
-		if errors.Is(err, syscall.ECHILD) {
-			// No child remains to observe. Finish the command wait so it
-			// can release its resources and publish the exit notification.
-			break
+		switch {
+		case fds[0].Revents != 0:
+			return guestHelperExited, nil
+		case fds[1].Revents&unix.POLLIN != 0:
+			return guestControlReadable, nil
+		case fds[1].Revents&(unix.POLLHUP|unix.POLLERR|unix.POLLNVAL) != 0:
+			// The agent closed the pipe without pending data. POLLIN with
+			// pending data is read first, so a signal sent just before an
+			// exit still gets its reply.
+			return guestControlClosed, nil
 		}
-		failures++
-		time.Sleep(500 * time.Millisecond)
 	}
-	l.closeSignals(errHelperExited)
-	wait()
 }
+
+func (w *pidfdWatch) close() { unix.Close(w.pidfd) }
