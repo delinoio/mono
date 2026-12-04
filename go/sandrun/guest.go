@@ -449,6 +449,9 @@ foreach ($f in @($env:SANDRUN_SYNC_PENDING_UPDATES, $env:SANDRUN_SYNC_CREATED_RE
     if ($f) {
       [System.IO.File]::Delete($f)
     }
+  } catch [System.IO.DirectoryNotFoundException] {
+    # File.Delete ignores a missing file but throws when the parent directory
+    # is missing too. Both mean the file is already gone.
   } catch {
     $status = $status -bor 2
     Write-Error -ErrorRecord $_ -ErrorAction Continue
@@ -470,9 +473,11 @@ $p = $env:SANDRUN_DOWNLOAD_PATH
 if (Test-Path -LiteralPath $p -PathType Container) {
   & "$env:SystemRoot\System32\tar.exe" -c -f $env:SANDRUN_DOWNLOAD_ARCHIVE -C $p .
   if ($LASTEXITCODE -ne 0) { exit 1 }
-  [Console]::Out.WriteLine('dir ' + (Get-Item -LiteralPath $env:SANDRUN_DOWNLOAD_ARCHIVE).Length)
+  [Console]::Out.WriteLine('dir ' + (Get-Item -LiteralPath $env:SANDRUN_DOWNLOAD_ARCHIVE -Force).Length)
 } elseif (Test-Path -LiteralPath $p -PathType Leaf) {
-  [Console]::Out.WriteLine('file ' + (Get-Item -LiteralPath $p).Length)
+  # -Force lets Get-Item see a file with the Hidden or System attribute,
+  # which it otherwise reports as not found.
+  [Console]::Out.WriteLine('file ' + (Get-Item -LiteralPath $p -Force).Length)
 } else {
   exit 66
 }`,
@@ -769,11 +774,21 @@ func guestSep(os sandrunv1.GuestOs) string {
 // guestIsAbs reports whether p is an absolute path of os.
 func guestIsAbs(os sandrunv1.GuestOs, p string) bool {
 	if os == sandrunv1.GuestOs_GUEST_OS_WINDOWS {
-		driveRooted := len(p) >= 3 && isASCIILetter(p[0]) && p[1] == ':' && isWindowsPathSeparator(p[2])
 		unc := len(p) >= 2 && isWindowsPathSeparator(p[0]) && isWindowsPathSeparator(p[1])
-		return driveRooted || unc
+		// The root local device prefix `\??\` is absolute only when a rooted
+		// drive follows (`\??\C:\x`). A bare `\??\x` stays relative.
+		if rest, ok := strings.CutPrefix(p, `\??\`); ok {
+			return isWindowsDriveRooted(rest)
+		}
+		return isWindowsDriveRooted(p) || unc
 	}
 	return strings.HasPrefix(p, "/")
+}
+
+// isWindowsDriveRooted reports whether p starts with a drive letter, a colon
+// and a path separator.
+func isWindowsDriveRooted(p string) bool {
+	return len(p) >= 3 && isASCIILetter(p[0]) && p[1] == ':' && isWindowsPathSeparator(p[2])
 }
 
 func isWindowsPathSeparator(b byte) bool { return b == '\\' || b == '/' }

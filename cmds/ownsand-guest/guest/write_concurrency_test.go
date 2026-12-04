@@ -131,11 +131,11 @@ func TestWriteAdmissionDuringExpiryCleanup(t *testing.T) {
 	if err := <-retry; err.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
 		t.Fatalf("retry during expiry = %v", err)
 	}
-	if !exists(stage) {
+	if !exists(t, stage) {
 		t.Fatal("failed cleanup removed staging")
 	}
 	h.srv.Sweep()
-	if exists(stage) || tries.Load() != 2 {
+	if exists(t, stage) || tries.Load() != 2 {
 		t.Fatal("sweep did not retry cleanup")
 	}
 	assertWriteNotFound(t, h, expiring, "write expired")

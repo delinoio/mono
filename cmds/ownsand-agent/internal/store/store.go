@@ -168,10 +168,19 @@ const replaceRetryTimeout = time.Second
 // same directory, syncs it and renames it into place. On Windows the rename
 // retries for up to one second while a reader holds the destination open.
 func WriteFileAtomic(path string, data []byte, perm fs.FileMode) error {
+	return writeFileAtomicObserved(path, data, perm, nil)
+}
+
+// writeFileAtomicObserved is WriteFileAtomic with an optional observer of the
+// rename attempts. WriteFileAtomic uses it with a nil observer, so a test that
+// passes an observer runs the same options (sync and retry bound) as the
+// product and can wait for a real failed rename instead of sleeping.
+func writeFileAtomicObserved(path string, data []byte, perm fs.FileMode, observe func(attempt int, err error)) error {
 	return atomicfile.WriteFile(path, data, atomicfile.Options{
 		Perm:                perm,
 		Sync:                true,
 		ReplaceRetryTimeout: replaceRetryTimeout,
+		ObserveReplace:      observe,
 	})
 }
 

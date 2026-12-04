@@ -127,8 +127,8 @@ func TestStatSourceErrorKeepsOriginalPath(t *testing.T) {
 		longDrivePath(filepath.Join(t.TempDir(), "missing")),
 		filepath.Join(t.TempDir(), "missing"),
 		filepath.Dir(path) + `\missing.txt.`,
-		`\\?\` + path + ".",
-		`\\?\` + path + " ",
+		prefixLongPath(path) + ".",
+		prefixLongPath(path) + " ",
 	} {
 		_, err := statSource(path)
 		var pe *fs.PathError
@@ -153,12 +153,13 @@ func makeLongFile(t *testing.T, content string) string {
 		t.Fatalf("directory path has %d bytes", len(dir))
 	}
 	// The ordinary path of a directory this long is not accepted by every
-	// Windows API, so create it through the extended-length form.
-	if err := os.MkdirAll(`\\?\`+dir, 0o755); err != nil {
+	// Windows API, so create it through the extended-length form. The temporary
+	// root can be a UNC share (GOTMPDIR on a share), which needs the UNC form.
+	if err := os.MkdirAll(prefixLongPath(dir), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	path := dir + `\file.txt`
-	if err := os.WriteFile(`\\?\`+path, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(prefixLongPath(path), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -172,7 +173,7 @@ func TestStatSourceLongPath(t *testing.T) {
 	for name, p := range map[string]string{
 		"ordinary":       path,
 		"slashes":        strings.ReplaceAll(path, `\`, `/`),
-		"extended":       `\\?\` + path,
+		"extended":       prefixLongPath(path),
 		"dot segments":   filepath.Dir(path) + `\.\sub\..\file.txt`,
 		"trailing dot":   path + ".",
 		"trailing space": path + " ",

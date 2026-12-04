@@ -18,7 +18,6 @@ import (
 	"os"
 	"os/exec"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/acp"
@@ -110,9 +109,10 @@ type HeadlessAdapter interface {
 type Process interface {
 	Stdin() io.WriteCloser
 	Stdout() io.Reader
-	// Wait waits for the process and returns how it ended.
+	// Wait waits for the exit of the process and returns how it ended.
 	Wait() Exit
-	// Kill starts process group shutdown and returns its completion signal.
+	// Kill starts process group shutdown, shared with the cleanup after a
+	// process that exits on its own, and returns its completion signal.
 	Kill() <-chan struct{}
 }
 
@@ -137,9 +137,9 @@ func ExecProcess(name string, args []string, dir string, env []string, stderr io
 		return nil, err
 	}
 	cmd.Stdout = stdoutWriter
-	// Wait copies stderr until every holder closed it. A tool that keeps
-	// the agent's stderr would otherwise delay Wait past the exit of the
-	// adapter; Kill handles the rest of the process group.
+	// The reap (Cmd.Wait) copies stderr until every holder closed it. A
+	// tool that keeps the agent's stderr would otherwise delay the reap
+	// without bound; the process group cleanup handles the tool.
 	cmd.WaitDelay = waitDelay
 	err = cmd.Start()
 	stdoutWriter.Close()
@@ -148,34 +148,22 @@ func ExecProcess(name string, args []string, dir string, env []string, stderr io
 		stdout.Close()
 		return nil, err
 	}
-	return &execProcess{
-		cmd: cmd, stdin: stdin, stdout: stdout,
-		exited: make(chan struct{}), stopped: make(chan struct{}),
+	return &execHandle{
+		execProcess: newExecProcess(newBackend(cmd)),
+		stdin:       stdin,
+		stdout:      stdout,
 	}, nil
 }
 
-type execProcess struct {
-	cmd    *exec.Cmd
+// execHandle adds the standard streams to the lifecycle of the child.
+type execHandle struct {
+	*execProcess
 	stdin  io.WriteCloser
 	stdout *os.File
-	exited chan struct{}
-
-	killOnce sync.Once
-	stopped  chan struct{}
 }
 
-func (p *execProcess) Stdin() io.WriteCloser { return p.stdin }
-func (p *execProcess) Stdout() io.Reader     { return p.stdout }
-
-func (p *execProcess) Wait() Exit {
-	err := p.cmd.Wait()
-	close(p.exited)
-	state := p.cmd.ProcessState
-	if state == nil {
-		return Exit{Code: -1, Signal: fmt.Sprint(err)}
-	}
-	return exitOf(state)
-}
+func (h *execHandle) Stdin() io.WriteCloser { return h.stdin }
+func (h *execHandle) Stdout() io.Reader     { return h.stdout }
 
 // killGrace is the time between SIGTERM and SIGKILL of the agent process
 // group.
@@ -188,55 +176,9 @@ const waitDelay = 2 * time.Second
 // Include the time Cmd.Wait can spend draining stderr after reaping the adapter.
 const stdoutExitGrace = waitDelay + 250*time.Millisecond
 
-// groupPollInterval is the interval at which Kill checks whether the
+// groupPollInterval is the interval at which the cleanup checks whether the
 // process group still has processes after the leader exited.
 const groupPollInterval = 50 * time.Millisecond
-
-// Kill sends SIGTERM to the process group and SIGKILL after killGrace when
-// a process of the group still runs. The exit of the adapter alone does
-// not end the stop: a tool of the agent can ignore SIGTERM. Windows has no
-// SIGTERM for a process group, so the SIGTERM fails there and the SIGKILL
-// ends the process.
-func (p *execProcess) Kill() <-chan struct{} {
-	p.killOnce.Do(func() {
-		select {
-		case <-p.exited:
-			if !groupAlive(p.cmd.Process) {
-				close(p.stopped)
-				return
-			}
-		default:
-		}
-		if err := procgroup.Signal(p.cmd.Process, syscall.SIGTERM); err != nil {
-			_ = procgroup.Signal(p.cmd.Process, syscall.SIGKILL)
-			close(p.stopped)
-			return
-		}
-		go func() {
-			defer close(p.stopped)
-			deadline := time.NewTimer(killGrace)
-			defer deadline.Stop()
-			ticker := time.NewTicker(groupPollInterval)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-deadline.C:
-					_ = procgroup.Signal(p.cmd.Process, syscall.SIGKILL)
-					return
-				case <-ticker.C:
-					select {
-					case <-p.exited:
-						if !groupAlive(p.cmd.Process) {
-							return
-						}
-					default:
-					}
-				}
-			}
-		}()
-	})
-	return p.stopped
-}
 
 // drainTimeout is the time to read buffered ACP messages after the process
 // ends. The full shutdown drain gives callbacks up to twice this interval

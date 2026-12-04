@@ -251,6 +251,10 @@ func (c *Client) inspectGuest(ctx context.Context, s *sandrunv1.DevSession, sync
 type createdPlan struct {
 	// record is the evidence to hold in the guest before apply changes it.
 	record createdRecord
+	// unresolved is the evidence of the paths that the guest could not hash.
+	// The guest file may still be a file of a failed sync, so the evidence
+	// outlives a sync that publishes a manifest without these paths.
+	unresolved createdRecord
 	// recovered lists the sorted paths that the retry deletes: regular files
 	// that a failed sync created, that the local tree no longer selects, and
 	// whose guest content still matches the recorded digest.
@@ -298,7 +302,7 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 		}
 	}
 
-	out := &createdPlan{record: createdRecord{}}
+	out := &createdPlan{record: createdRecord{}, unresolved: createdRecord{}}
 	for _, f := range plan.changed {
 		if f.entry.Mode != modeFile && f.entry.Mode != modeExecutable {
 			continue
@@ -336,6 +340,7 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 		case got.state == inspectUnverified:
 			// The guest cannot hash the file. Keep the evidence and the file.
 			out.record[rel] = retained[rel]
+			out.unresolved[rel] = retained[rel]
 		case got.state == inspectAbsent:
 			// The failed sync never created the file, or the guest removed it.
 			// If the local tree still selects it, apply creates it now.
@@ -364,6 +369,27 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 	}
 	sort.Strings(out.recovered)
 	return out, nil
+}
+
+// unresolvedOutside returns the unresolved evidence for paths that the
+// published manifest does not track, compared with the guest's path key. The
+// guest file at such a path stays outside the manifest, so a later sync needs
+// the evidence to recognize it once the guest can hash it.
+func (p *createdPlan) unresolvedOutside(published map[string]manifestEntry, key func(string) string) createdRecord {
+	out := createdRecord{}
+	if len(p.unresolved) == 0 {
+		return out
+	}
+	tracked := make(map[string]bool, len(published))
+	for rel := range published {
+		tracked[key(rel)] = true
+	}
+	for rel, digests := range p.unresolved {
+		if !tracked[key(rel)] {
+			out[rel] = maps.Clone(digests)
+		}
+	}
+	return out
 }
 
 // journalCreated adds each candidate whose path the guest does not hold to

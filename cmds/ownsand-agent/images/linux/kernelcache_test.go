@@ -9,6 +9,7 @@
 package linux
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -18,7 +19,9 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // goodBody is the content of the pinned archive.
@@ -600,6 +603,138 @@ func TestFetchKernelSourceCancelsActiveDownload(t *testing.T) {
 			if tc.seeded {
 				f.requireArchive(stale)
 			} else {
+				if _, err := os.Lstat(f.archive()); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("archive path after interruption: %v, want absent", err)
+				}
+				f.requireNoLeftovers()
+			}
+		})
+	}
+}
+
+// stubStageMktemp runs the native mktemp, which creates the staging
+// directory, and then reports readiness and blocks until the test releases it.
+// The helper has then called mktemp but not yet stored its result, so a signal
+// sent in between reaches it while only the traps installed before the stage
+// exists can clean up. STUB_MKTEMP_MKDIR makes the stub also create a
+// directory with a sentinel, as another build would, before it reports readiness.
+const stubStageMktemp = `#!/usr/bin/env bash
+dir="$("$STUB_REAL_MKTEMP" "$@")" || exit $?
+if [ -n "${STUB_MKTEMP_MKDIR:-}" ]; then
+  mkdir -p "$STUB_MKTEMP_MKDIR" || exit $?
+  printf keep > "$STUB_MKTEMP_MKDIR/sentinel" || exit $?
+fi
+printf '%s\n' "$dir" > "$STUB_STAGE_READY"
+for _ in $(seq 1 600); do
+  [ -f "$STUB_STAGE_RELEASE" ] && break
+  sleep 0.1
+done
+if [ ! -f "$STUB_STAGE_RELEASE" ]; then
+  echo "timed out waiting for the test to release mktemp" >&2
+  exit 1
+fi
+printf '%s\n' "$dir"
+`
+
+// A signal that arrives while mktemp is creating the stage must not leave the
+// stage behind. The helper installs its handlers before it creates the stage,
+// so Bash runs the EXIT cleanup once mktemp returns.
+func TestFetchKernelSourceInterruptedDuringStageCreationLeavesNoStage(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		signal syscall.Signal
+		code   int
+		seed   bool // a stale archive that the failed run must not touch
+		mkdir  bool // a directory that appears at the archive path
+	}{
+		{"TERM/empty", syscall.SIGTERM, 143, false, false},
+		{"INT/empty", syscall.SIGINT, 130, false, false},
+		{"TERM/stale", syscall.SIGTERM, 143, true, false},
+		{"TERM/obstructed", syscall.SIGTERM, 143, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFill(t)
+			mktemp, err := exec.LookPath("mktemp")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(f.stub, "mktemp"), []byte(stubStageMktemp), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			ready := filepath.Join(f.stub, "stage-ready")
+			release := filepath.Join(f.stub, "stage-release")
+			env := []string{"STUB_REAL_MKTEMP=" + mktemp, "STUB_STAGE_READY=" + ready, "STUB_STAGE_RELEASE=" + release}
+			stale := []byte("a stale archive")
+			if tc.seed {
+				f.seed(stale)
+			}
+			if tc.mkdir {
+				env = append(env, "STUB_MKTEMP_MKDIR="+f.archive())
+			}
+			var output bytes.Buffer
+			cmd := f.command("", env...)
+			cmd.Stdout, cmd.Stderr = &output, &output
+			cmd.WaitDelay = time.Second
+			fixture := startImageFixtureProcess(t, cmd)
+
+			const deadline = 5 * time.Second
+			timeout := time.NewTimer(deadline)
+			defer timeout.Stop()
+			poll := time.NewTicker(10 * time.Millisecond)
+			defer poll.Stop()
+			var stage string
+			for stage == "" {
+				data, err := os.ReadFile(ready)
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					t.Fatal(err)
+				}
+				if line, ok := strings.CutSuffix(string(data), "\n"); ok {
+					stage = line
+					break
+				}
+				select {
+				case <-fixture.done:
+					t.Fatalf("helper exited before mktemp created the stage: %v\n%s", fixture.waitErr, &output)
+				case <-timeout.C:
+					t.Fatal("mktemp did not create the stage")
+				case <-poll.C:
+				}
+			}
+			fixture.ready = true
+			if info, err := os.Stat(stage); err != nil || !info.IsDir() {
+				t.Fatalf("the stage %q is missing before the signal: %v", stage, err)
+			}
+
+			if err := cmd.Process.Signal(tc.signal); err != nil {
+				t.Fatal(err)
+			}
+			// Let mktemp return. A helper without early handlers has already
+			// died by now, and the release does not rescue its stage.
+			if err := os.WriteFile(release, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-fixture.done:
+				var exit *exec.ExitError
+				if !errors.As(fixture.waitErr, &exit) || exit.ExitCode() != tc.code {
+					t.Fatalf("helper exit = %v, want status %d\n%s", fixture.waitErr, tc.code, &output)
+				}
+			case <-time.After(deadline):
+				t.Fatalf("helper did not exit after %v", tc.signal)
+			}
+			if _, err := os.Lstat(stage); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the stage %q after the interruption: %v, want removed", stage, err)
+			}
+			if got := f.callCount(); got != 0 {
+				t.Fatalf("downloader calls = %d, want 0", got)
+			}
+			switch {
+			case tc.mkdir:
+				f.requireObstructingDirectory()
+			case tc.seed:
+				f.requireArchive(stale)
+			default:
 				if _, err := os.Lstat(f.archive()); !errors.Is(err, os.ErrNotExist) {
 					t.Fatalf("archive path after interruption: %v, want absent", err)
 				}
