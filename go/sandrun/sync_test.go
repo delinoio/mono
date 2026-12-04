@@ -2861,6 +2861,101 @@ func TestReadLocalFileRejectsSwapBeforeOpen(t *testing.T) {
 	requireSyncFileChange(t, err, name, syncFileIdentityChanged)
 }
 
+func TestOpenSyncFileReportsPermissionError(t *testing.T) {
+	needPOSIX(t)
+	root := openTestSyncRoot(t, t.TempDir())
+	const name = "secret.txt"
+	if err := root.WriteFile(name, []byte("sample"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := root.Lstat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	needUnreadableFile(t, filepath.Join(root.Name(), name))
+
+	file, err := openSyncFile(root, name, listed)
+	if file != nil {
+		file.Close()
+		t.Fatal("opened an unreadable file")
+	}
+	var changed *syncFileChangedError
+	if errors.As(err, &changed) || !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), name) {
+		t.Fatalf("openSyncFile error = %v, want a permission error that names %q", err, name)
+	}
+}
+
+func TestOpenSyncFileReportsChangeOfUnreadableFile(t *testing.T) {
+	needPOSIX(t)
+	root := openTestSyncRoot(t, t.TempDir())
+	const name = "secret.txt"
+	if err := root.WriteFile(name, []byte("sample"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := root.Lstat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceSyncTestFile(root.Name(), name, "saved.txt"); err != nil {
+		t.Fatal(err)
+	}
+	needUnreadableFile(t, filepath.Join(root.Name(), name))
+
+	// The replacement is a different file, so the change wins over the open error.
+	_, err = openSyncFile(root, name, listed)
+	requireSyncFileChange(t, err, name, syncFileIdentityChanged)
+}
+
+func TestOpenSyncFileReportsRemovedFile(t *testing.T) {
+	root := openTestSyncRoot(t, t.TempDir())
+	const name = "gone.txt"
+	if err := root.WriteFile(name, []byte("sample"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := root.Lstat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Remove(name); err != nil {
+		t.Fatal(err)
+	}
+	_, err = openSyncFile(root, name, listed)
+	requireSyncFileChange(t, err, name, syncFileIdentityChanged)
+}
+
+func TestSyncStopsBeforeUploadOnUnreadableFile(t *testing.T) {
+	needPOSIX(t)
+	c, srv, org := newTestClient(t, "")
+	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	const name = "secret.txt"
+	dir := newRepo(t, map[string]string{name: "sample", "other.txt": "other"}, nil, "")
+	needUnreadableFile(t, filepath.Join(dir, name))
+
+	params := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
+	_, err := c.Sync(t.Context(), params)
+	var changed *syncFileChangedError
+	if err == nil || errors.As(err, &changed) || !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), name) {
+		t.Fatalf("Sync error = %v, want a permission error that names %q", err, name)
+	}
+	if got := srv.Calls(writeProc); got != 0 {
+		t.Fatalf("sync sent %d file writes after the scan failed", got)
+	}
+}
+
+// needUnreadableFile removes all permissions from path. It skips the test when
+// the process can still open the file, for example as root.
+func needUnreadableFile(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
+	if f, err := os.Open(path); err == nil {
+		f.Close()
+		t.Skip("the process can read files without permissions")
+	}
+}
+
 // Keep the old file allocated so the replacement has a different identity.
 func replaceSyncTestFile(dir, name, saved string) error {
 	if err := os.Rename(filepath.Join(dir, name), filepath.Join(dir, saved)); err != nil {
