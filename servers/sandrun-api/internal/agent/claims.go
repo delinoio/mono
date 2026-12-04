@@ -568,7 +568,7 @@ func (h *Hub) releasePendingAdmission(ctx context.Context, p *pendingAdmission) 
 			return err
 		}
 		if !p.settled {
-			p.settled = h.releaseUnusedClaim(integration.WithQuerier(ctx, tx), *p)
+			p.settled = h.releaseAfterObservation(integration.WithQuerier(ctx, tx), p)
 		}
 		if !p.settled {
 			return nil
@@ -596,6 +596,10 @@ type pendingAdmission struct {
 	transactionID string
 	// settled means only the durable marker needs to be cleared.
 	settled bool
+	// releaseAttempted means a release call ended without a confirmed result.
+	// It may have taken effect, and the vendor may have assigned the entry to
+	// another worker since, so a retry first checks the exact worker identity.
+	releaseAttempted bool
 }
 
 type admissionOutcome string
@@ -616,6 +620,35 @@ func (h *Hub) admissionCommitted(ctx context.Context, p pendingAdmission) {
 		slog.String("vendor_request_id", p.claim.VendorRequestID), slog.String("request_id", p.claim.RequestID),
 		slog.String("runner_profile_id", p.profileID))
 	h.svc.WorkChanged(p.claim.OrganizationID)
+}
+
+// releaseAfterObservation releases the claim, and after an unconfirmed
+// release it first observes the exact worker identity. The vendor releases by
+// request ID alone, so a repeated release must not reach a later assignment
+// of the entry. A not-ours or unknown observation never releases: the first
+// settles the marker and the second keeps it for the next retry.
+func (h *Hub) releaseAfterObservation(ctx context.Context, p *pendingAdmission) bool {
+	if p.releaseAttempted {
+		observer, ok := h.vendors[p.claim.Vendor].(AdmissionObserver)
+		if !ok {
+			return false
+		}
+		owner, err := observer.ObserveAdmission(ctx, p.integration, p.claim)
+		if err != nil {
+			h.log.WarnContext(ctx, "agent_claim_release_observation_failed", slog.String("organization_id", p.claim.OrganizationID),
+				slog.String("request_id", p.claim.RequestID), slog.Any("error", err))
+			return false
+		}
+		switch owner {
+		case AdmissionNotOurs:
+			return true
+		case AdmissionUnknown:
+			return false
+		}
+	}
+	done := h.releaseUnusedClaim(ctx, *p)
+	p.releaseAttempted = !done
+	return done
 }
 
 func (h *Hub) releaseUnusedClaim(ctx context.Context, p pendingAdmission) bool {
