@@ -234,7 +234,15 @@ type Bridge struct {
 	inbox  *inbox.Inbox
 	spec   vendor.Spec
 	start  *sandcrewv1.BridgeStartConfig
-	agent  agent.Agent
+	// agent is published once by startAgent. agentMu guards it together with
+	// the fatal-close snapshot in emit, so a stop request is never lost
+	// between adapter construction and publication. Adapter calls stay
+	// outside the lock.
+	agentMu sync.Mutex
+	agent   agent.Agent
+	// stopOnce makes the Stop call to the adapter happen exactly once across
+	// the fatal path, the start path and the shutdown path.
+	stopOnce sync.Once
 
 	ctx      context.Context
 	turnDone chan turnResult
@@ -404,7 +412,18 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 		}
 		return fail(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, fmt.Sprintf("the agent process did not start: %v", err))
 	}
+	// Publish the adapter and snapshot the fatal state under one lock: when
+	// the event log failed while the adapter was being constructed, emit saw
+	// no agent to stop, so this path stops it and never calls Start.
+	b.agentMu.Lock()
 	b.agent = a
+	fatal := b.failed()
+	b.agentMu.Unlock()
+	if fatal {
+		b.stopAdapter(a)
+		b.waitAgentDone(a)
+		return ExitEventLogFailed, false
+	}
 	startCtx, cancel := context.WithTimeout(ctx, startTimeout)
 	info, err := a.Start(startCtx, b.cfg.Workspace)
 	cancel()
@@ -508,7 +527,7 @@ func (b *Bridge) loop(ctx context.Context) ExitCode {
 			return ExitEventLogFailed
 		case <-ctx.Done():
 			return b.stopAndReportExit()
-		case <-b.agent.Done():
+		case <-b.currentAgent().Done():
 			return b.agentExited()
 		case result := <-b.turnDone:
 			b.finishTurn(result, true)
@@ -539,7 +558,7 @@ func (b *Bridge) agentExited() ExitCode {
 		b.finishTurn(result, false)
 	default:
 	}
-	exit := b.agent.Exit()
+	exit := b.currentAgent().Exit()
 	event := agentExitedEvent(exit)
 	b.logger.Info("agent exited", "exit_code", exit.Code, "signal", exit.Signal)
 	if !b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_AgentExited{AgentExited: event}}) {
@@ -570,26 +589,45 @@ func agentExitedEvent(exit agent.Exit) *sandcrewv1.AgentExited {
 	return event
 }
 
+// currentAgent returns the published adapter, or nil before publication.
+func (b *Bridge) currentAgent() agent.Agent {
+	b.agentMu.Lock()
+	defer b.agentMu.Unlock()
+	return b.agent
+}
+
+// stopAdapter stops a once, however many paths request it.
+func (b *Bridge) stopAdapter(a agent.Agent) {
+	b.stopOnce.Do(a.Stop)
+}
+
 func (b *Bridge) stopAgent() {
-	if b.agent != nil {
-		b.agent.Stop()
+	if a := b.currentAgent(); a != nil {
+		b.stopAdapter(a)
+	}
+}
+
+// waitAgentDone waits until a's process ended, at most stopTimeout. It
+// reports whether the agent ended.
+func (b *Bridge) waitAgentDone(a agent.Agent) bool {
+	select {
+	case <-a.Done():
+		return true
+	case <-time.After(stopTimeout):
+		b.logger.Warn("the agent did not stop in time")
+		return false
 	}
 }
 
 // stopAndWait stops the agent and waits until its process ended, at most
 // stopTimeout. It reports whether the stopped agent's exit is available.
 func (b *Bridge) stopAndWait() bool {
-	if b.agent == nil {
+	a := b.currentAgent()
+	if a == nil {
 		return false
 	}
-	b.stopAgent()
-	select {
-	case <-b.agent.Done():
-		return true
-	case <-time.After(stopTimeout):
-		b.logger.Warn("the agent did not stop in time")
-		return false
-	}
+	b.stopAdapter(a)
+	return b.waitAgentDone(a)
 }
 
 // emit appends event to the log and stdout. It returns false and stops the
@@ -612,8 +650,16 @@ func (b *Bridge) emit(event *sandcrewv1.BridgeEvent) bool {
 	if err != nil {
 		b.failOnce.Do(func() {
 			b.logger.Error("event log failed; stopping", "error", err)
+			// The fatal close and the agent snapshot share one lock with the
+			// publication in startAgent, so exactly one of them stops the
+			// adapter.
+			b.agentMu.Lock()
 			close(b.fatal)
-			b.stopAgent()
+			a := b.agent
+			b.agentMu.Unlock()
+			if a != nil {
+				b.stopAdapter(a)
+			}
 		})
 		return false
 	}
@@ -659,7 +705,7 @@ func (b *Bridge) emitConfigOptionsLocked() {
 }
 
 func (b *Bridge) inputAdmissionClosed() bool {
-	return b.failed() || b.agent.InputClosed() || b.ctx.Err() != nil
+	return b.failed() || b.currentAgent().InputClosed() || b.ctx.Err() != nil
 }
 
 // processInbox applies pending inbox files in input_id order.
@@ -816,7 +862,7 @@ func (b *Bridge) startTurnLocked(text string) {
 	b.setActivityLocked(sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
 	// Stopping the agent closes the ACP connection after it drains stdout.
 	// Keep the prompt alive through that drain when the bridge is canceled.
-	b.agent.Prompt(context.WithoutCancel(b.ctx), text, func() { close(sent) }, func(stopReason string, err error) {
+	b.currentAgent().Prompt(context.WithoutCancel(b.ctx), text, func() { close(sent) }, func(stopReason string, err error) {
 		b.turnDone <- turnResult{stopReason: stopReason, err: err}
 	})
 }
@@ -834,7 +880,7 @@ func (b *Bridge) finishTurn(result turnResult, allowFollowUp bool) {
 	b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_TurnEnded{TurnEnded: &sandcrewv1.TurnEnded{StopReason: stopReason}}})
 	b.logger.Info("turn ended", "stop_reason", stopReason.String())
 	b.turnActive = false
-	if !allowFollowUp || b.ctx.Err() != nil || b.agent.InputClosed() {
+	if !allowFollowUp || b.ctx.Err() != nil || b.currentAgent().InputClosed() {
 		return
 	}
 	if len(b.queue) > 0 {
@@ -889,7 +935,7 @@ func (b *Bridge) cancelTurn(id string) {
 		b.logger.Warn("session/prompt was not sent before the cancel", "error", ctx.Err())
 		return
 	}
-	if err := b.agent.Cancel(ctx); err != nil {
+	if err := b.currentAgent().Cancel(ctx); err != nil {
 		b.logger.Warn("session/cancel failed", "error", err)
 	}
 }
@@ -980,7 +1026,7 @@ func (b *Bridge) setAgentMode(id string, emitMode bool) error {
 	defer cancel()
 	switch {
 	case useModes:
-		if err := b.agent.SetMode(ctx, id); err != nil {
+		if err := b.currentAgent().SetMode(ctx, id); err != nil {
 			return err
 		}
 		b.mu.Lock()
@@ -1080,7 +1126,7 @@ func (b *Bridge) applyConfigOption(configID, valueID string) {
 }
 
 func (b *Bridge) setConfigOption(ctx context.Context, configID string, value any, emitMode bool) error {
-	raws, sequence, err := b.agent.SetConfigOption(ctx, configID, value)
+	raws, sequence, err := b.currentAgent().SetConfigOption(ctx, configID, value)
 	if err != nil {
 		return err
 	}
