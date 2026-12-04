@@ -128,6 +128,11 @@ const openedLocales: (string | null)[] = [];
 // test can observe checkout opening while a post-start credit read is pending.
 let balanceHold: ReturnType<typeof deferred<void>> | undefined;
 let balanceReadStarted = deferred<void>();
+// With `?first-balance=held`, the first GetBalance computes its response and
+// then waits, like a slow read that started before a payment.
+let holdFirstBalance = params.get("first-balance") === "held";
+const firstBalanceStarted = deferred<void>();
+const firstBalanceRelease = deferred<void>();
 const responseReady = deferred<void>();
 const releaseResponse = deferred<void>();
 let scriptReady = deferred<HTMLScriptElement>();
@@ -159,6 +164,17 @@ const transport: Transport = {
       await balanceHold.promise;
     }
     const response = api.transport.unary(method, ...args);
+    if (
+      method.parent.typeName === CreditService.typeName &&
+      method.name === "GetBalance" &&
+      holdFirstBalance
+    ) {
+      holdFirstBalance = false;
+      const read = await response;
+      firstBalanceStarted.resolve();
+      await firstBalanceRelease.promise;
+      return read;
+    }
     if (
       method.parent.typeName !== CreditService.typeName ||
       method.name !== "StartSubscription" ||
@@ -277,6 +293,17 @@ const fixture = {
   releaseBalanceReads() {
     balanceHold?.resolve();
     balanceHold = undefined;
+  },
+  waitForFirstBalanceRead() {
+    return firstBalanceStarted.promise;
+  },
+  releaseFirstBalanceRead() {
+    firstBalanceRelease.resolve();
+  },
+  /** The server credits the payment, as the verified webhook does. */
+  creditPayment() {
+    api.accounts.get(ACCOUNT_ID)!.balance += 10_000_000n;
+    return null;
   },
   async waitForPaddleScript() {
     await scriptReady.promise;
