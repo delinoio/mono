@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
+  chmodSync,
   existsSync,
   fstatSync,
   mkdirSync,
@@ -138,19 +139,33 @@ async function runFixture(phase, args) {
   }, 20);
 }
 
-function ps(field, pid) {
+// The inspection runs synchronously on the test thread, so a stalled `ps`
+// would also stop the timers and cleanup that must still run. Bound every
+// call and report the stall as a diagnostic failure instead of hanging.
+const psTimeout = 10_000;
+
+function ps(field, pid, { env = process.env, timeout = psTimeout } = {}) {
   try {
     return execFileSync("ps", ["-o", field + "=", "-p", String(pid)], {
       encoding: "utf8",
+      env,
+      timeout,
+      killSignal: "SIGKILL",
     }).trim();
   } catch (error) {
+    if (error.code === "ETIMEDOUT") {
+      throw new Error(
+        `ps -o ${field}= -p ${pid} did not answer within ${timeout} ms`,
+        { cause: error },
+      );
+    }
     if (error.status !== 1) throw error;
     return "";
   }
 }
 
-function isRunning(pid) {
-  const state = ps("stat", pid);
+function isRunning(pid, options) {
+  const state = ps("stat", pid, options);
   // Orphaned zombies on some hosts have exited and hold no resources.
   return state !== "" && !state.startsWith("Z");
 }
@@ -316,6 +331,61 @@ async function assertPortsReleased(ports) {
 if (process.argv[2] === "--fixture") {
   await runFixture(process.argv[3], process.argv.slice(4));
 } else {
+  test(
+    "a stalled ps probe fails within its deadline and fixture cleanup still runs",
+    options,
+    async (t) => {
+      // A PATH-shadowed `ps` that never answers. The `exec` makes the sleeper
+      // the process that the probe timeout kills, so no real process is
+      // signalled and nothing is left behind.
+      const stub = mkdtempSync(join(tmpdir(), "sandrun-api-stalled-ps-"));
+      t.after(() => rmSync(stub, { recursive: true, force: true }));
+      writeFileSync(join(stub, "ps"), "#!/bin/sh\nexec sleep 30\n");
+      chmodSync(join(stub, "ps"), 0o755);
+      const stalled = {
+        env: { ...process.env, PATH: stub + delimiter + process.env.PATH },
+        timeout: 200,
+      };
+
+      const started = performance.now();
+      assert.throws(
+        () => ps("stat", process.pid, stalled),
+        (error) => {
+          assert.match(
+            error.message,
+            /^ps -o stat= -p \d+ did not answer within 200 ms$/,
+          );
+          assert.equal(error.cause.code, "ETIMEDOUT");
+          return true;
+        },
+      );
+      assert.throws(
+        () => isRunning(process.pid, stalled),
+        /did not answer within 200 ms/,
+      );
+      assert.ok(
+        performance.now() - started < 5_000,
+        "the stalled probe was not bounded by its deadline",
+      );
+
+      // The observation failure fails the subtest with its diagnostic, and
+      // the launcher cleanup that does not depend on `ps` still completes.
+      let run;
+      let active;
+      await t.test("a launcher whose observation stalls", async (st) => {
+        run = startLauncher(st, "server", "wait");
+        active = await ready(run);
+        assert.throws(
+          () => isRunning(active.pid, stalled),
+          /did not answer within 200 ms/,
+        );
+      });
+      assert.equal(run.outputClosed, true, "the launcher output stayed open");
+      assert.equal(existsSync(run.buildTmp), false, "fixture files survived");
+      assert.ok(!isRunning(active.pid) && !isRunning(active.descendant));
+    },
+  );
+
   test(
     "teardown stops a waiting server and its descendant",
     options,
