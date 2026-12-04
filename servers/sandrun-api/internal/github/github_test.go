@@ -676,10 +676,7 @@ func TestJobSponsorLeavesQueueBeforeReservation(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			observer := newGitHubLockObserver(t, ctx, w)
-			barrier, err := w.env.DB.Pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
+			barrier := beginGitHubTestBarrier(t, ctx, w, "profile barrier")
 			defer rollbackGitHubTestBarrier(t, barrier)
 			if _, err := barrier.Exec(ctx, "SELECT 1 FROM runner_profiles WHERE runner_profile_id = $1 FOR UPDATE", profileID); err != nil {
 				t.Fatal(err)

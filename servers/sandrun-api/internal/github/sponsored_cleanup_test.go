@@ -148,10 +148,7 @@ func TestSponsoredNoDeviceDuringProfileDeletion(t *testing.T) {
 
 			// Hold the sponsor so whichever operation starts first keeps its
 			// other locks until the second operation reaches its lock wait.
-			barrier, err := w.env.DB.Pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
+			barrier := beginGitHubTestBarrier(t, ctx, w, "sponsor barrier")
 			defer rollbackGitHubTestBarrier(t, barrier)
 			if _, err := barrier.Exec(ctx, "UPDATE requests SET start_attempts = 1 WHERE request_id = $1", sponsorID); err != nil {
 				t.Fatal(err)
@@ -297,10 +294,7 @@ func TestSponsoredNoDeviceDuringDeactivation(t *testing.T) {
 
 			// Hold the sponsor so that whichever operation starts first waits
 			// for it before the second operation arrives.
-			barrier, err := w.env.DB.Pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
+			barrier := beginGitHubTestBarrier(t, ctx, w, "sponsor barrier")
 			defer rollbackGitHubTestBarrier(t, barrier)
 			if _, err := barrier.Exec(ctx, "UPDATE requests SET start_attempts = 1 WHERE request_id = $1", sponsorID); err != nil {
 				t.Fatal(err)
@@ -321,10 +315,9 @@ func TestSponsoredNoDeviceDuringDeactivation(t *testing.T) {
 			// hold the runner: a NOWAIT lock must succeed at once.
 			requireRunnerUnlocked := func() {
 				t.Helper()
-				probe, err := w.env.DB.Pool.Begin(ctx)
-				if err != nil {
-					t.Fatal(err)
-				}
+				// The waiting cleanup and deactivation can hold every pool
+				// connection, so the probe uses a dedicated one.
+				probe := beginGitHubTestBarrier(t, ctx, w, "runner lock probe")
 				defer rollbackGitHubTestBarrier(t, probe)
 				var locked string
 				if err := probe.QueryRow(ctx, "SELECT runner_id::text FROM runners WHERE runner_id = $1 FOR UPDATE NOWAIT", runnerID).Scan(&locked); err != nil {
