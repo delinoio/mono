@@ -1074,7 +1074,13 @@ func TestRunWithWaitReturnsBeforeSDKCleanup(t *testing.T) {
 	}
 }
 
+// TestRunWithWaitStopsOnCallerCancellation cancels the caller while
+// runWithWait is blocked in a known phase. synctest.Wait returns only when the
+// goroutine is durably blocked in that phase's select, so the "during grace"
+// case cannot take the initial-wait path that a wait of 0 would otherwise
+// allow when the timer and the canceled context are both ready.
 func TestRunWithWaitStopsOnCallerCancellation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		wait time.Duration
@@ -1083,31 +1089,37 @@ func TestRunWithWaitStopsOnCallerCancellation(t *testing.T) {
 		{name: "during grace", wait: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := New(Config{})
-			t.Cleanup(s.Close)
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			started, release := make(chan struct{}), make(chan struct{})
-			defer close(release)
-			returned := make(chan error, 1)
-			go func() {
-				_, err := s.runWithWait(ctx, tc.wait, newCollector(0, 0), func(ctx context.Context) (*sandrun.ExecResult, error) {
-					close(started)
-					<-release
-					return nil, ctx.Err()
-				})
-				returned <- err
-			}()
-			<-started
-			cancel()
-			select {
-			case err := <-returned:
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				s := New(Config{})
+				defer s.Close()
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				started, release := make(chan struct{}), make(chan struct{})
+				defer close(release)
+				returned := make(chan error, 1)
+				start := time.Now()
+				go func() {
+					_, err := s.runWithWait(ctx, tc.wait, newCollector(0, 0), func(ctx context.Context) (*sandrun.ExecResult, error) {
+						close(started)
+						<-release
+						return nil, ctx.Err()
+					})
+					returned <- err
+				}()
+				<-started
+				// The runWithWait goroutine is now durably blocked in the select
+				// of the phase under test with its virtual timer pending.
+				synctest.Wait()
+				cancel()
+				err := <-returned
 				if !errors.Is(err, context.Canceled) {
 					t.Fatalf("canceled caller received %v", err)
 				}
-			case <-time.After(time.Second):
-				t.Fatal("tool still waiting after caller cancellation")
-			}
+				if elapsed := time.Since(start); elapsed != 0 {
+					t.Fatalf("canceled caller returned after %v of virtual time, want 0 (confirmation grace %v)", elapsed, confirmationGrace)
+				}
+			})
 		})
 	}
 }
