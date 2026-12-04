@@ -4,6 +4,7 @@ package sandruntest
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -76,6 +77,112 @@ func TestCreateOrganizationName(t *testing.T) {
 		long := strings.Repeat("a", 150)
 		if got := s.AddOrganization(long).GetName(); got != long {
 			t.Errorf("seeded organization name has %d characters, want %d", len(got), len(long))
+		}
+	})
+}
+
+func TestCreateRunnerProfileDefaultPriority(t *testing.T) {
+	t.Parallel()
+
+	const (
+		job     = sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB
+		dev     = sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION
+		agent   = sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION
+		high    = sandrunv1.Priority_PRIORITY_HIGH
+		normal  = sandrunv1.Priority_PRIORITY_NORMAL
+		low     = sandrunv1.Priority_PRIORITY_LOW
+		unset   = sandrunv1.Priority_PRIORITY_UNSPECIFIED
+		queued  = sandrunv1.RequestState_REQUEST_STATE_QUEUED
+		devKind = sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION
+	)
+	s := New()
+	t.Cleanup(s.Close)
+	s.NewSessionState = queued
+	org := s.AddOrganization("priority").GetOrganizationId()
+	profiles := sandrunv1connect.NewRunnerProfileServiceClient(http.DefaultClient, s.URL)
+	devClient := sandrunv1connect.NewDevSessionServiceClient(http.DefaultClient, s.URL)
+	work := sandrunv1connect.NewWorkServiceClient(http.DefaultClient, s.URL)
+	create := func(t *testing.T, name string, kind sandrunv1.WorkloadKind, priority sandrunv1.Priority) *sandrunv1.RunnerProfile {
+		t.Helper()
+		res, err := profiles.CreateRunnerProfile(t.Context(), listTestRequest(&sandrunv1.CreateRunnerProfileRequest{
+			OrganizationId: org,
+			Profile: &sandrunv1.RunnerProfile{
+				Name: name, WorkloadKind: kind, GuestOs: sandrunv1.GuestOs_GUEST_OS_LINUX,
+				Priority: priority, WorkspacePath: t.TempDir(),
+			},
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Msg.GetProfile()
+	}
+
+	for _, tc := range []struct {
+		name     string
+		kind     sandrunv1.WorkloadKind
+		priority sandrunv1.Priority
+		want     sandrunv1.Priority
+	}{
+		{"github job default", job, unset, high},
+		{"dev session default", dev, unset, normal},
+		{"agent session default", agent, unset, normal},
+		{"explicit low github job", job, low, low},
+		{"explicit high dev session", dev, high, high},
+		{"explicit normal github job", job, normal, normal},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			created := create(t, tc.name, tc.kind, tc.priority)
+			if got := created.GetPriority(); got != tc.want {
+				t.Errorf("created priority = %v, want %v", got, tc.want)
+			}
+			got, err := profiles.GetRunnerProfile(t.Context(), listTestRequest(&sandrunv1.GetRunnerProfileRequest{
+				OrganizationId: org, RunnerProfileId: created.GetRunnerProfileId(),
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Msg.GetProfile().GetPriority() != tc.want {
+				t.Errorf("fetched priority = %v, want %v", got.Msg.GetProfile().GetPriority(), tc.want)
+			}
+		})
+	}
+
+	t.Run("dev sessions project the profile priority", func(t *testing.T) {
+		// Create the NORMAL (default) session first so that queue time alone would
+		// list it first. Only the priority puts the HIGH session ahead.
+		sessions := map[sandrunv1.Priority]string{}
+		for _, p := range []struct {
+			name     string
+			priority sandrunv1.Priority
+		}{{"projected default", unset}, {"projected high", high}} {
+			profile := create(t, p.name, devKind, p.priority)
+			res, err := devClient.CreateDevSession(t.Context(), listTestRequest(&sandrunv1.CreateDevSessionRequest{
+				OrganizationId: org, RunnerProfileId: profile.GetRunnerProfileId(),
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			sessions[profile.GetPriority()] = res.Msg.GetDevSession().GetDevSessionId()
+		}
+		for priority, id := range sessions {
+			got, err := work.GetRequest(t.Context(), listTestRequest(&sandrunv1.GetRequestRequest{OrganizationId: org, RequestId: id}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Msg.GetRequest().GetPriority() != priority {
+				t.Errorf("work request priority = %v, want %v", got.Msg.GetRequest().GetPriority(), priority)
+			}
+		}
+		list, err := work.ListRequests(t.Context(), listTestRequest(&sandrunv1.ListRequestsRequest{OrganizationId: org}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var order []string
+		for _, r := range list.Msg.GetRequests() {
+			order = append(order, r.GetRequestId())
+		}
+		if want := []string{sessions[high], sessions[normal]}; !slices.Equal(order, want) {
+			t.Errorf("ListRequests order = %v, want HIGH first: %v", order, want)
 		}
 	})
 }

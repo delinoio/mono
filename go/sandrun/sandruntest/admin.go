@@ -644,12 +644,26 @@ func (p *profileService) CreateRunnerProfile(_ context.Context, req *connect.Req
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("name, workload_kind and guest_os are required"))
 	}
 	pr := proto.CloneOf(in)
+	if pr.GetPriority() == sandrunv1.Priority_PRIORITY_UNSPECIFIED {
+		pr.Priority = defaultProfilePriority(pr.GetWorkloadKind())
+	}
 	pr.RunnerProfileId = p.s.newID()
 	pr.OrganizationId = req.Msg.GetOrganizationId()
 	pr.CreateTime = timestamppb.Now()
 	pr.UpdateTime = pr.CreateTime
 	p.s.profiles = append(p.s.profiles, pr)
 	return connect.NewResponse(&sandrunv1.CreateRunnerProfileResponse{Profile: proto.CloneOf(pr)}), nil
+}
+
+// defaultProfilePriority is the priority of a new runner profile that sets none.
+// It repeats the sandrun-api rule (GitHub jobs run at HIGH, other workloads at
+// NORMAL) because this Apache-2.0 package cannot import the FSL-1.1-ALv2 server
+// package. Remove the copy if the rule moves to a shared Apache-2.0 package.
+func defaultProfilePriority(kind sandrunv1.WorkloadKind) sandrunv1.Priority {
+	if kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB {
+		return sandrunv1.Priority_PRIORITY_HIGH
+	}
+	return sandrunv1.Priority_PRIORITY_NORMAL
 }
 
 func (p *profileService) DeleteRunnerProfile(_ context.Context, req *connect.Request[sandrunv1.DeleteRunnerProfileRequest]) (*connect.Response[sandrunv1.DeleteRunnerProfileResponse], error) {
