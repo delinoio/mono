@@ -190,6 +190,10 @@ func TestCursorColdReservationReleasesExpiredClaim(t *testing.T) {
 	w := startCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, agent.Timing{}, fake, func(o *app.Options) {
 		cfg := o.DB.Pool.Config()
 		cfg.ConnConfig.Tracer = gate
+		// The gate pauses one connection, so the request reads of the test and the
+		// expiry commit need another one even at pool_max_conns=1. Only this
+		// traced pool gets it.
+		cfg.MaxConns = max(cfg.MaxConns, 2)
 		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -217,7 +221,7 @@ func TestCursorColdReservationReleasesExpiredClaim(t *testing.T) {
 		}
 	}
 	assertHeld()
-	holder := holdTx(t, w.env, "SELECT 1 FROM requests WHERE request_id = $1 FOR UPDATE", req.GetRequestId())
+	holder := holdTxOutsidePool(t, w.env, "SELECT 1 FROM requests WHERE request_id = $1 FOR UPDATE", req.GetRequestId())
 	close(gate.resumeLock)
 	waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: "FROM requests WHERE request_id = $1 FOR UPDATE"})
 	w.env.Clock.Advance(time.Hour)
