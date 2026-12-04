@@ -2530,6 +2530,27 @@ describe("Tabs", () => {
     );
   });
 
+  // happy-dom computes no layout, so this checks the stylesheet source. A
+  // real-browser check covers the geometry and find-in-page reveal.
+  test("gives inactive findable panels no padding or flex share", () => {
+    const findable = block('.dui-tabs-panel[hidden="until-found"]');
+    expect(findable).toContain("flex: none");
+    expect(findable).toContain("padding: 0");
+    // The rule must not remove the box: find-in-page needs it.
+    expect(findable).not.toMatch(/display:\s*none/);
+    // It must come after the orientation rules to win at equal specificity.
+    expect(
+      css.indexOf('.dui-tabs-panel[hidden="until-found"] {'),
+    ).toBeGreaterThan(
+      css.indexOf('.dui-tabs-panel[data-orientation="vertical"] {'),
+    );
+    // Ordinary panels keep their rules.
+    expect(block(".dui-tabs-panel")).toContain("padding-top: 16px");
+    expect(block('.dui-tabs-panel[data-orientation="vertical"]')).toContain(
+      "flex: 1",
+    );
+  });
+
   test("mirrors vertical tabs with logical properties only", () => {
     const tabsRules = css.slice(
       css.indexOf("/* Tabs */"),
