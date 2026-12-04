@@ -90,11 +90,19 @@ type FakeAgent struct {
 	// noRevocationAck, when set, makes the read loop skip the revocation
 	// acknowledgement (see SetAckRevocations).
 	noRevocationAck bool
-	// readGate, when set, holds the read loop before its next receive.
-	readGate chan struct{}
-	// stallAfter, when set, arms readGate once the read loop received an
-	// envelope that it matches (see StallReadsAfter).
+	// stalls holds the read stalls that are armed now, one per stream (see
+	// readStall).
+	stalls map[*readStall]struct{}
+	// stallAfter, when set, arms the read stall of the stream whose read loop
+	// received an envelope that it matches (see StallReadsAfter).
 	stallAfter func(*ownsandv1.AgentEnvelope) bool
+}
+
+// readStall is the read stall of one stream. Only the read loop of that stream
+// arms it, and only that read loop's exit or an explicit ResumeReads releases
+// it. The gate is nil while the stream is not stalled; the agent lock guards it.
+type readStall struct {
+	gate chan struct{}
 }
 
 // DefaultLinuxCapabilities reports a Linux host that runs Linux guests.
@@ -523,25 +531,58 @@ func (a *FakeAgent) SendStateReport() uint64 {
 }
 
 // StallReadsAfter stops the agent from reading its channel right after it
-// received the first envelope that match accepts, until ResumeReads or
-// Close. The read loop evaluates match under the agent lock and arms the
-// stall before it publishes the envelope, so a WaitFor for that envelope
-// returns only when the stall is in effect, however far the read loop was
-// in processing earlier envelopes. match must not call agent methods.
+// received the first envelope that match accepts, until ResumeReads or until
+// that stream closes. The stall belongs to the stream whose read loop received
+// the envelope: the end of another stream of the agent does not release it.
+// The read loop evaluates match under the agent lock and arms the stall before
+// it publishes the envelope, so a WaitFor for that envelope returns only when
+// the stall is in effect, however far the read loop was in processing earlier
+// envelopes. match must not call agent methods.
 func (a *FakeAgent) StallReadsAfter(match func(*ownsandv1.AgentEnvelope) bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.stallAfter = match
 }
 
-// ResumeReads lets a stalled agent read its channel again.
+// ResumeReads lets a stalled agent read its channel again. It releases the
+// stall of every stream of the agent that is stalled, including a stream that
+// a reconnect superseded, so that no stream stays wedged after the test
+// resumed the agent. A stream that ends releases only its own stall, never the
+// stall of another stream.
 func (a *FakeAgent) ResumeReads() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.readGate != nil {
-		close(a.readGate)
-		a.readGate = nil
+	for s := range a.stalls {
+		a.releaseStallLocked(s)
 	}
+}
+
+// armStallLocked stalls the read loop that owns s. The caller holds a.mu.
+func (a *FakeAgent) armStallLocked(s *readStall) {
+	if s.gate != nil {
+		return
+	}
+	s.gate = make(chan struct{})
+	if a.stalls == nil {
+		a.stalls = map[*readStall]struct{}{}
+	}
+	a.stalls[s] = struct{}{}
+}
+
+// releaseStallLocked releases s and forgets it. The caller holds a.mu.
+func (a *FakeAgent) releaseStallLocked(s *readStall) {
+	if s.gate != nil {
+		close(s.gate)
+		s.gate = nil
+	}
+	delete(a.stalls, s)
+}
+
+// releaseStall releases s when the read loop that owns it ends.
+func (a *FakeAgent) releaseStall(s *readStall) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.releaseStallLocked(s)
 }
 
 // read runs the read loop on the current channel.
@@ -550,11 +591,14 @@ func (a *FakeAgent) read() { a.readChannel(a.channel()) }
 // readChannel runs the read loop on ch, whatever the agent replaces later.
 func (a *FakeAgent) readChannel(ch agentStream) {
 	defer close(ch.closed)
-	// Release the gate before reporting that the channel has closed.
-	defer a.ResumeReads()
+	// stall is the stall of this stream only. Release it, and nothing else,
+	// before reporting that the channel has closed: a replacement stream that
+	// the test stalled keeps its stall when this stream ends.
+	stall := &readStall{}
+	defer a.releaseStall(stall)
 	for {
 		a.mu.Lock()
-		gate := a.readGate
+		gate := stall.gate
 		a.mu.Unlock()
 		if gate != nil {
 			select {
@@ -578,9 +622,7 @@ func (a *FakeAgent) readChannel(ch agentStream) {
 		onCommand, onGrant, onOffer := a.OnCommand, a.OnGrant, a.OnOffer
 		if a.stallAfter != nil && a.stallAfter(env) {
 			a.stallAfter = nil
-			if a.readGate == nil {
-				a.readGate = make(chan struct{})
-			}
+			a.armStallLocked(stall)
 		}
 		changed := a.changed
 		a.changed = make(chan struct{})

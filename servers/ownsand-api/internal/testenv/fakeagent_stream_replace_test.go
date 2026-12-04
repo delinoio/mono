@@ -36,11 +36,13 @@ type replaceHarness struct {
 	// ends[n] makes the server end stream n with the error it receives; a nil
 	// error ends the stream cleanly, which the client reads as io.EOF.
 	ends map[int]chan error
+	// sends[n] carries the envelopes that the server sends on stream n.
+	sends map[int]chan *ownsandv1.AgentEnvelope
 }
 
 func newReplaceHarness(t *testing.T) *replaceHarness {
 	t.Helper()
-	h := &replaceHarness{t: t, received: make(chan streamEnvelope, 16), ends: map[int]chan error{}}
+	h := &replaceHarness{t: t, received: make(chan streamEnvelope, 16), ends: map[int]chan error{}, sends: map[int]chan *ownsandv1.AgentEnvelope{}}
 	handler := connect.NewBidiStreamHandler(ownsandv1connect.AgentServiceChannelProcedure,
 		func(ctx context.Context, stream *connect.BidiStream[ownsandv1.ChannelRequest, ownsandv1.ChannelResponse]) error {
 			// The first envelope of a stream is the marker that open sends,
@@ -51,7 +53,7 @@ func newReplaceHarness(t *testing.T) *replaceHarness {
 			}
 			n := int(first.GetEnvelope().GetHeartbeat().GetSequence())
 			h.mu.Lock()
-			end := h.ends[n]
+			end, sends := h.ends[n], h.sends[n]
 			h.mu.Unlock()
 			go func() {
 				for {
@@ -66,11 +68,17 @@ func newReplaceHarness(t *testing.T) *replaceHarness {
 					}
 				}
 			}()
-			select {
-			case err := <-end:
-				return err
-			case <-ctx.Done():
-				return nil
+			for {
+				select {
+				case err := <-end:
+					return err
+				case env := <-sends:
+					if err := stream.Send(&ownsandv1.ChannelResponse{Envelope: env}); err != nil {
+						return nil //nolint:nilerr // the client ending the stream is the expected end.
+					}
+				case <-ctx.Done():
+					return nil
+				}
 			}
 		})
 	server := httptest.NewUnstartedServer(handler)
@@ -86,6 +94,16 @@ func newReplaceHarness(t *testing.T) *replaceHarness {
 func (h *replaceHarness) cancelAll() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// Ending the handlers first lets a stream that already carries server
+	// envelopes finish; a client cancellation alone leaves the server
+	// connection active until the stream timeout in that case (observed with the
+	// HTTP/2 test server).
+	for _, end := range h.ends {
+		select {
+		case end <- nil:
+		default:
+		}
+	}
 	for _, cancel := range h.cancels {
 		cancel()
 	}
@@ -101,6 +119,7 @@ func (h *replaceHarness) open(a *FakeAgent) {
 	n := h.opened
 	h.cancels = append(h.cancels, cancel)
 	h.ends[n] = make(chan error, 1)
+	h.sends[n] = make(chan *ownsandv1.AgentEnvelope, 8)
 	h.mu.Unlock()
 	next := newAgentStream(ctx, cancel, h.client.Channel(ctx))
 	if err := next.stream.Send(&ownsandv1.ChannelRequest{Envelope: &ownsandv1.AgentEnvelope{
@@ -125,6 +144,15 @@ func (h *replaceHarness) endStream(n int, s agentStream, err error) {
 	case <-time.After(10 * time.Second):
 		h.t.Fatalf("stream %d did not close", n)
 	}
+}
+
+// deliver makes the server send env on stream n.
+func (h *replaceHarness) deliver(n int, env *ownsandv1.AgentEnvelope) {
+	h.t.Helper()
+	h.mu.Lock()
+	sends := h.sends[n]
+	h.mu.Unlock()
+	sends <- env
 }
 
 func (h *replaceHarness) next() streamEnvelope {
@@ -274,5 +302,85 @@ func TestFakeAgentCloseErrKeepsReplacementErrorAgainstOlderClosure(t *testing.T)
 	h.endStream(3, third, nil)
 	if err := a.CloseErr(); !errors.Is(err, io.EOF) {
 		t.Fatalf("CloseErr after a clean end = %v, want io.EOF", err)
+	}
+}
+
+// heartbeatAckEnvelope is a server envelope with no side effect on the fake
+// agent, so a test can use it to arm a read stall and to probe whether the read
+// loop of a stream still reads.
+func heartbeatAckEnvelope(seq uint64) *ownsandv1.AgentEnvelope {
+	return &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_HeartbeatAck{HeartbeatAck: &ownsandv1.HeartbeatAck{Sequence: seq}}}
+}
+
+func receivedHeartbeatAck(a *FakeAgent, seq uint64) bool {
+	for _, env := range a.Received() {
+		if env.GetHeartbeatAck().GetSequence() == seq {
+			return true
+		}
+	}
+	return false
+}
+
+// The end of an older stream releases only its own stall. The read stall that
+// the test armed on the replacement stays in effect until ResumeReads.
+func TestFakeAgentOlderStreamEndKeepsReplacementStalled(t *testing.T) {
+	t.Parallel()
+
+	h := newReplaceHarness(t)
+	a := (&Env{T: t}).NewFakeAgent(&Device{Epoch: "test-epoch"})
+	h.open(a)
+	first := a.channel()
+	h.open(a)
+
+	// The replacement receives the envelope that arms the stall.
+	const armSeq, probeSeq = 7, 8
+	a.StallReadsAfter(func(e *ownsandv1.AgentEnvelope) bool { return e.GetHeartbeatAck().GetSequence() == armSeq })
+	h.deliver(2, heartbeatAckEnvelope(armSeq))
+	a.WaitFor("the envelope that stalls the replacement", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetHeartbeatAck().GetSequence() == armSeq
+	})
+	// A probe that the replacement reads only after its stall is gone.
+	h.deliver(2, heartbeatAckEnvelope(probeSeq))
+
+	// The older stream ends and its read loop runs its cleanup.
+	h.endStream(1, first, nil)
+	time.Sleep(200 * time.Millisecond)
+	if receivedHeartbeatAck(a, probeSeq) {
+		t.Fatal("the end of the older stream released the stall of the replacement")
+	}
+
+	a.ResumeReads()
+	a.WaitFor("the probe after ResumeReads", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetHeartbeatAck().GetSequence() == probeSeq
+	})
+}
+
+// Closing a stalled stream ends its own read loop and drops its stall.
+func TestFakeAgentCloseEndsStalledStream(t *testing.T) {
+	t.Parallel()
+
+	h := newReplaceHarness(t)
+	a := (&Env{T: t}).NewFakeAgent(&Device{Epoch: "test-epoch"})
+	h.open(a)
+	stream := a.channel()
+
+	const armSeq = 3
+	a.StallReadsAfter(func(e *ownsandv1.AgentEnvelope) bool { return e.GetHeartbeatAck().GetSequence() == armSeq })
+	h.deliver(1, heartbeatAckEnvelope(armSeq))
+	a.WaitFor("the envelope that stalls the stream", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetHeartbeatAck().GetSequence() == armSeq
+	})
+
+	a.Close()
+	select {
+	case <-stream.closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the read loop of the stalled stream did not end after Close")
+	}
+	a.mu.Lock()
+	armed := len(a.stalls)
+	a.mu.Unlock()
+	if armed != 0 {
+		t.Fatalf("the closed stream left %d armed stalls, want none", armed)
 	}
 }
