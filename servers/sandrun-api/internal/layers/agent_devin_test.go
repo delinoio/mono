@@ -213,14 +213,7 @@ func TestDevinClaimRelease(t *testing.T) {
 	canceled := w.requestBySource(t, "ses-cancel")
 	w.cancel(t, canceled.GetRequestId())
 	eventually(t, "release at cancel", func() bool { return w.devin.Releases("ses-cancel") == 1 })
-	stays(t, "no request after the cancel", func() bool {
-		for _, r := range w.requests(t) {
-			if r.GetSourceKey() == "ses-cancel#2" {
-				return false
-			}
-		}
-		return true
-	})
+	w.assertCanceledEntryDeclined(t, "ses-cancel")
 
 	w.devin.AddSession("ses-lost", true)
 	lost := w.requestBySource(t, "ses-lost")
@@ -615,14 +608,43 @@ func TestDevinCancelReleasedByPoller(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "the poller releases the claim", func() bool { return w.devin.Releases("ses-recover") == 1 })
-	stays(t, "no request after the cancel", func() bool {
-		for _, r := range w.requests(t) {
-			if r.GetSourceKey() == "ses-recover#2" {
-				return false
+	w.assertCanceledEntryDeclined(t, "ses-recover")
+}
+
+// assertCanceledEntryDeclined checks that SandRun declines the entry of a
+// canceled request after its release. The released session is pending again:
+// the vendor announces it once more. A session that is admitted afterwards is
+// the processing barrier. SandRun handles the announcements of one watch in
+// order, so once the barrier request exists, SandRun has handled the repeated
+// announcement of the canceled entry. The entry then has no new claim
+// attempt and no follow-up request.
+func (w *devinWorld) assertCanceledEntryDeclined(t *testing.T, sid string) {
+	t.Helper()
+	countClaims := func() int {
+		n := 0
+		for _, attempted := range w.devin.ClaimAttempts() {
+			if attempted == sid {
+				n++
 			}
 		}
-		return true
-	})
+		return n
+	}
+	if phase, acceptor := w.devin.State(sid); phase != "pending" || acceptor != "" {
+		t.Fatalf("released entry %q = phase %q, acceptor %q, want pending without an acceptor", sid, phase, acceptor)
+	}
+	before := countClaims()
+	w.devin.Announce(sid)
+	barrier := sid + "-barrier"
+	w.devin.AddSession(barrier, true)
+	w.requestBySource(t, barrier)
+	if after := countClaims(); after != before {
+		t.Errorf("claim attempts for the canceled entry %q after the barrier = %d, want the %d from before the announcement", sid, after, before)
+	}
+	for _, r := range w.requests(t) {
+		if r.GetSourceKey() == sid+"#2" {
+			t.Errorf("request %q exists: SandRun claimed the canceled entry again", r.GetSourceKey())
+		}
+	}
 }
 
 func TestDevinLookupFailureReleaseGrace(t *testing.T) {
