@@ -13,3 +13,7 @@ func tryLockFile(*os.File) (bool, error) { return true, nil }
 
 // unlockFile does nothing, because tryLockFile takes no lock.
 func unlockFile(*os.File) {}
+
+// restoreOwnLockMode is never called on this platform, because the sidecar
+// is opened without the Unix create-and-chmod sequence.
+func restoreOwnLockMode(string, os.FileMode) bool { return false }

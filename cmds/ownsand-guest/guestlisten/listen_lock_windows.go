@@ -35,3 +35,7 @@ func unlockFile(f *os.File) {
 	ol := new(windows.Overlapped)
 	_ = windows.UnlockFileEx(windows.Handle(f.Fd()), 0, 1, 0, ol)
 }
+
+// restoreOwnLockMode is never called on this platform, because the sidecar
+// is opened without the Unix create-and-chmod sequence.
+func restoreOwnLockMode(string, os.FileMode) bool { return false }

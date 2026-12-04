@@ -72,7 +72,13 @@ func lockUnixAddress(address string) (func(), error) {
 		unixLockSleep(min(unixLockPollInterval, remaining))
 		return unixLockNow().Before(deadline)
 	}
-	f, err := openUnixLockFile(address+unixLockSuffix, wait)
+	// restored starts a fresh wait for taking the lock: the repair of an
+	// inaccessible sidecar used the budget of the open.
+	restored := func() {
+		deadline = unixLockNow().Add(unixLockBudget)
+		retried = false
+	}
+	f, err := openUnixLockFile(address+unixLockSuffix, wait, restored)
 	if errors.Is(err, os.ErrNotExist) {
 		return noop, nil
 	}
@@ -105,7 +111,7 @@ func lockUnixAddress(address string) (func(), error) {
 	return nil, ErrLockTimeout
 }
 
-func openUnixLockFile(path string, wait func() bool) (*os.File, error) {
+func openUnixLockFile(path string, wait func() bool, restored func()) (*os.File, error) {
 	const mode = 0o600
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		return os.OpenFile(path, os.O_RDWR|os.O_CREATE, mode)
@@ -113,6 +119,7 @@ func openUnixLockFile(path string, wait func() bool) (*os.File, error) {
 
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, mode)
 	if errors.Is(err, os.ErrExist) {
+		recovered := false
 		for {
 			existing, openErr := os.OpenFile(path, os.O_RDWR, 0)
 			if errors.Is(openErr, os.ErrNotExist) {
@@ -122,9 +129,21 @@ func openUnixLockFile(path string, wait func() bool) (*os.File, error) {
 			}
 			// The creator may still be restoring permissions. Use the
 			// same budget as flock and keep the open error on expiry.
-			if !errors.Is(openErr, syscall.EACCES) || !wait() {
+			if !errors.Is(openErr, syscall.EACCES) {
 				return existing, openErr
 			}
+			if wait() {
+				continue
+			}
+			// The budget expired. A sidecar that an interrupted first
+			// creation left behind (a restrictive umask removed the owner
+			// access and the creator died before its chmod) blocks every
+			// restart, though no one holds the lock.
+			if recovered || !restoreOwnLockMode(path, mode) {
+				return existing, openErr
+			}
+			recovered = true
+			restored()
 		}
 	}
 	if err != nil {
