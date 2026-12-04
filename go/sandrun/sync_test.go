@@ -94,11 +94,27 @@ func isolateGitEnvironment(t *testing.T, dir string) {
 func git(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v: %v: %s", args, err, out)
+	// Callers parse object IDs and NUL-separated paths, so keep stdout apart from
+	// stderr: GIT_TRACE and similar variables write diagnostics to stderr.
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("git %v: %v: %s%s", args, err, stdout.String(), stderr.String())
 	}
-	return string(out)
+	return stdout.String()
+}
+
+func TestGitHelperIgnoresStderrDiagnostics(t *testing.T) {
+	dir := t.TempDir()
+	isolateGitEnvironment(t, dir)
+	git(t, dir, "init", "--quiet")
+	want := strings.TrimSpace(git(t, dir, "rev-parse", "--git-dir"))
+	// GIT_TRACE=1 makes Git write trace lines to stderr.
+	t.Setenv("GIT_TRACE", "1")
+	if got := strings.TrimSpace(git(t, dir, "rev-parse", "--git-dir")); got != want {
+		t.Fatalf("git helper output = %q, want %q", got, want)
+	}
 }
 
 func openTestSyncRoot(t *testing.T, dir string) *os.Root {
