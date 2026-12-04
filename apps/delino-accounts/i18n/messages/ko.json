@@ -70,6 +70,7 @@
   "ledgerKind.usage": "사용량",
   "ledgerKind.expiry": "만료된 크레딧",
   "ledgerKind.refund": "환불",
+  "ledgerKind.chargebackReversal": "차지백 취소",
   "service.unknown": "알 수 없는 서비스",
   "meter.unknown": "알 수 없는 사용량 측정 항목",
   "meter.relayEgress": "릴레이 아웃바운드 트래픽",

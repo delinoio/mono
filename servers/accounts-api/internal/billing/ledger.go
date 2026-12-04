@@ -361,6 +361,52 @@ func (s *Service) removeCredit(ctx context.Context, tx pgx.Tx, observations *TxO
 	return id, nil
 }
 
+// restoreCredit restores amount of credit that a chargeback or refund of
+// grantID removed, with a CHARGEBACK_REVERSAL entry. The restored amount pays
+// off debt first and the rest becomes remaining credit of the grant, which
+// keeps its expiry. Credit that is due expires in the same transaction, like
+// the credit of a new grant that is already due: the grant's own expiry is an
+// EXPIRY entry after the CHARGEBACK_REVERSAL entry. The caller holds the
+// purchase lock and the lock of acct, and passes the clock that it read after
+// both locks.
+func (s *Service) restoreCredit(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID, transactionID string, amount int64, now time.Time) (string, error) {
+	// The balance before the inline expiry is the baseline of the low-balance
+	// check, as for a new grant.
+	before := acct.Balance
+	if err := s.expireDue(ctx, tx, observations, acct, now); err != nil {
+		return "", err
+	}
+	_, kept := payoff(acct.Balance, amount)
+	id, err := writeEntry(ctx, tx, acct, entry{
+		Kind: LedgerChargebackReversal, Amount: amount, PaddleTransactionID: transactionID, CreditGrantID: grantID,
+	}, now)
+	if err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE credit_grants SET remaining_usd_micros = remaining_usd_micros + $2
+		WHERE credit_grant_id = $1`, grantID, kept); err != nil {
+		return "", err
+	}
+	var expireTime time.Time
+	if err := tx.QueryRow(ctx, `SELECT expire_time FROM credit_grants WHERE credit_grant_id = $1`, grantID).Scan(&expireTime); err != nil {
+		return "", err
+	}
+	if kept > 0 && !expireTime.After(now) {
+		if err := s.expireGrant(ctx, tx, observations, acct, grantBalance{ID: grantID, Remaining: kept}, now); err != nil {
+			return "", err
+		}
+	}
+	// afterIncrease runs first so that a balance that reaches the threshold
+	// re-arms the alert before afterDecrease reads the settings.
+	if err := s.afterIncrease(ctx, tx, acct, now); err != nil {
+		return "", err
+	}
+	if _, err := s.afterDecrease(ctx, tx, observations, acct, before, now, false); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
 // Deduction is one usage deduction. The usage-report API calls Deduct with
 // the amount that the consuming service computed.
 type Deduction struct {

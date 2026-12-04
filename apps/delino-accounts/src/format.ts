@@ -60,6 +60,7 @@ export const labels = {
     [LedgerEntryKind.USAGE]: "ledgerKind.usage",
     [LedgerEntryKind.EXPIRY]: "ledgerKind.expiry",
     [LedgerEntryKind.REFUND]: "ledgerKind.refund",
+    [LedgerEntryKind.CHARGEBACK_REVERSAL]: "ledgerKind.chargebackReversal",
   } as const satisfies Record<LedgerEntryKind, MessageKey>),
   meter: withUnknown({
     [Meter.UNSPECIFIED]: "meter.unknown",

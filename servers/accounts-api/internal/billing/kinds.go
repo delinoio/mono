@@ -15,6 +15,8 @@ const (
 	LedgerUsage              LedgerKind = "usage"
 	LedgerExpiry             LedgerKind = "expiry"
 	LedgerRefund             LedgerKind = "refund"
+	// LedgerChargebackReversal restores credit that a chargeback removed.
+	LedgerChargebackReversal LedgerKind = "chargeback_reversal"
 )
 
 // Proto returns the protobuf value.
@@ -32,6 +34,8 @@ func (k LedgerKind) Proto() accountsv1.LedgerEntryKind {
 		return accountsv1.LedgerEntryKind_LEDGER_ENTRY_KIND_EXPIRY
 	case LedgerRefund:
 		return accountsv1.LedgerEntryKind_LEDGER_ENTRY_KIND_REFUND
+	case LedgerChargebackReversal:
+		return accountsv1.LedgerEntryKind_LEDGER_ENTRY_KIND_CHARGEBACK_REVERSAL
 	default:
 		return accountsv1.LedgerEntryKind_LEDGER_ENTRY_KIND_UNSPECIFIED
 	}

@@ -70,6 +70,7 @@
   "ledgerKind.usage": "Utilisation",
   "ledgerKind.expiry": "Crédit expiré",
   "ledgerKind.refund": "Remboursement",
+  "ledgerKind.chargebackReversal": "Annulation de rétrofacturation",
   "service.unknown": "Service inconnu",
   "meter.unknown": "Compteur inconnu",
   "meter.relayEgress": "Trafic sortant du relais",

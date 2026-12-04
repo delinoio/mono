@@ -72,6 +72,7 @@
   "ledgerKind.usage": "Usage",
   "ledgerKind.expiry": "Expired credit",
   "ledgerKind.refund": "Refund",
+  "ledgerKind.chargebackReversal": "Chargeback reversal",
   "service.unknown": "Unknown service",
   "meter.unknown": "Unknown meter",
   "meter.relayEgress": "Relay egress",
