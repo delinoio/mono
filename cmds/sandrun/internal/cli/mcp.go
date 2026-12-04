@@ -37,14 +37,21 @@ var mcpTransport = func(env Env) mcp.Transport {
 	} else {
 		reader = io.NopCloser(env.Stdin)
 	}
-	// env.Stdout is owned by the caller, which closes it after cli.Run.
-	return &mcp.IOTransport{Reader: reader, Writer: nopWriteCloser{env.Stdout}}
+	return &stdioTransport{reader: reader, stdout: env.Stdout}
 }
 
-// nopWriteCloser leaves the underlying writer open on Close.
-type nopWriteCloser struct{ io.Writer }
+// stdioTransport is an mcp.IOTransport whose writer the context of Connect,
+// which Run passes through, can abandon when a client that keeps stdout open
+// has stopped reading it and blocked a response write.
+type stdioTransport struct {
+	reader io.ReadCloser
+	// stdout is owned by the caller, which closes it after cli.Run.
+	stdout io.Writer
+}
 
-func (nopWriteCloser) Close() error { return nil }
+func (t *stdioTransport) Connect(ctx context.Context) (mcp.Connection, error) {
+	return (&mcp.IOTransport{Reader: t.reader, Writer: newAbandonableWriter(ctx, t.stdout)}).Connect(ctx)
+}
 
 // mcp serves the MCP server on standard input and output. Standard output
 // carries only MCP messages; logs go to standard error.

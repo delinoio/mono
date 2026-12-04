@@ -188,6 +188,55 @@ func TestFirstInterruptCancelsMCPTransfer(t *testing.T) {
 	}
 }
 
+// TestFirstInterruptEndsMCPWithBlockedStdout keeps the read end of stdout open
+// without reading it, so a response write blocks on the full pipe.
+func TestFirstInterruptEndsMCPWithBlockedStdout(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	cmd := sandRunCommand(t, srv.URL, "mcp", "--org", "fixture-org")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stdin.Close() })
+	readEnd, writeEnd, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = readEnd.Close() })
+	cmd.Stdout = writeEnd
+	ended := startSandRun(t, cmd)
+	// The child holds its own copy; only the read end stays open here.
+	_ = writeEnd.Close()
+
+	var requests strings.Builder
+	requests.WriteString(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}` + "\n")
+	requests.WriteString(`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n")
+	// The tool list responses exceed any pipe buffer (64 KiB on Linux, up to
+	// 64 KiB on macOS) many times over.
+	for i := 2; i < 500; i++ {
+		fmt.Fprintf(&requests, `{"jsonrpc":"2.0","id":%d,"method":"tools/list"}`+"\n", i)
+	}
+	go func() { _, _ = stdin.Write([]byte(requests.String())) }()
+	// Let the server fill the pipe and block in a write.
+	select {
+	case <-ended:
+		t.Fatalf("SandRun exited before the interrupt: %v", cmd.ProcessState)
+	case <-time.After(1500 * time.Millisecond):
+	}
+	if err := cmd.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ended:
+		if !cmd.ProcessState.Success() {
+			t.Fatalf("SandRun exited with %v, want exit 0", cmd.ProcessState)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("SandRun did not exit after SIGINT with a blocked stdout")
+	}
+}
+
 func TestFirstInterruptPrintsExecAttachCommand(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
