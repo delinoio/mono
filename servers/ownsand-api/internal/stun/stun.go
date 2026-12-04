@@ -45,6 +45,8 @@ type Server struct {
 
 	// statsStopped, when set, is called when the stats logger exits (tests).
 	statsStopped func()
+	// statsJoinTimeout overrides statsJoinTimeout when positive (tests).
+	statsJoinTimeout time.Duration
 }
 
 // New returns a server whose responses to one source address stay within
@@ -168,29 +170,48 @@ func unknownRequired(req *pionstun.Message) pionstun.UnknownAttributes {
 	return unknown
 }
 
+// statsJoinTimeout bounds how long Serve waits for the stats logger to exit
+// after it cancels the helpers. The logger calls Server.Logger synchronously,
+// so a stalled log sink would otherwise keep Serve from returning its result.
+const statsJoinTimeout = 2 * time.Second
+
 // Serve answers binding requests on pc until ctx ends. It always closes pc
-// and stops its helper goroutines (the connection closer and the stats
-// logger) before it returns, also when a read fails while ctx is still
-// active, so a failed STUN worker does not keep the UDP socket bound or leave
-// goroutines running until the process exits. A read error with an active
-// ctx is returned; a read error after ctx ended returns nil.
+// and joins the connection closer before it returns, also when a read fails
+// while ctx is still active, so a failed STUN worker does not keep the UDP
+// socket bound. It waits for the stats logger for at most statsJoinTimeout:
+// a logger stuck in a blocked log sink is abandoned, exits on its own once
+// the sink resumes (it checks the cancelled context before it logs again) and
+// must not delay the result. A read error with an active ctx is returned; a
+// read error after ctx ended returns nil.
 func (s *Server) Serve(ctx context.Context, pc net.PacketConn) error {
 	// The helpers run on a context that Serve owns and cancels on every
 	// return path; ctx alone would end them only on process shutdown.
 	runCtx, cancel := context.WithCancel(ctx)
-	var helpers sync.WaitGroup
+	var closer sync.WaitGroup
+	statsDone := make(chan struct{})
 	defer func() {
 		cancel()
-		helpers.Wait()
+		closer.Wait()
+		timeout := s.statsJoinTimeout
+		if timeout <= 0 {
+			timeout = statsJoinTimeout
+		}
+		timer := time.NewTimer(timeout)
+		defer timer.Stop()
+		select {
+		case <-statsDone:
+		case <-timer.C:
+			// Not logged: the blocked sink may be s.Logger itself.
+		}
 	}()
-	helpers.Add(2)
+	closer.Add(1)
 	go func() {
-		defer helpers.Done()
+		defer closer.Done()
 		<-runCtx.Done()
 		_ = pc.Close()
 	}()
 	go func() {
-		defer helpers.Done()
+		defer close(statsDone)
 		s.logStats(runCtx)
 	}()
 	// Read the full UDP datagram before applying the STUN limit. Some
@@ -245,6 +266,9 @@ func (s *Server) logStats(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		}
+		if ctx.Err() != nil {
+			return
 		}
 		req, resp, lim, inv, fail := s.requests.Swap(0), s.responses.Swap(0), s.limited.Swap(0), s.invalid.Swap(0), s.sendFailed.Swap(0)
 		if req != 0 || resp != 0 || lim != 0 || inv != 0 || fail != 0 {

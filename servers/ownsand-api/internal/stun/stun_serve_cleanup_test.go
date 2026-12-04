@@ -249,3 +249,71 @@ func TestWaitForServeShutdownClosesBlockedReadOnTimeout(t *testing.T) {
 		}
 	})
 }
+
+// failingReadConn fails its blocked ReadFrom with readErr once fail closes.
+type failingReadConn struct {
+	*cleanupPacketConn
+	readErr error
+	fail    chan struct{}
+}
+
+func (c *failingReadConn) ReadFrom(b []byte) (int, net.Addr, error) {
+	select {
+	case <-c.fail:
+		return 0, nil, c.readErr
+	case <-c.closed:
+		return 0, nil, net.ErrClosed
+	}
+}
+
+// blockingHandler blocks every record until release closes.
+type blockingHandler struct {
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (h *blockingHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h *blockingHandler) Handle(context.Context, slog.Record) error {
+	h.once.Do(func() { close(h.entered) })
+	<-h.release
+	return nil
+}
+func (h *blockingHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *blockingHandler) WithGroup(string) slog.Handler      { return h }
+
+func TestServeReadErrorReturnsWhileStatsSinkBlocks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sentinel := errors.New("socket fault")
+		pc := &failingReadConn{
+			cleanupPacketConn: newCleanupPacketConn(nil),
+			readErr:           sentinel,
+			fail:              make(chan struct{}),
+		}
+		h := &blockingHandler{entered: make(chan struct{}), release: make(chan struct{})}
+		s := New(slog.New(h), 2048, 8192)
+		s.statsJoinTimeout = time.Second
+		s.requests.Add(1)
+		done := make(chan error, 1)
+		go func() { done <- s.Serve(context.Background(), pc) }()
+
+		// A stats sample begins and the log sink stalls inside it.
+		<-h.entered
+		start := time.Now()
+		close(pc.fail)
+		err := <-done
+		if !errors.Is(err, sentinel) {
+			t.Fatalf("Serve returned %v, want read error %v", err, sentinel)
+		}
+		if elapsed := time.Since(start); elapsed != time.Second {
+			t.Errorf("Serve waited %s for the stalled stats logger, want the 1s bound", elapsed)
+		}
+		if got := pc.closes.Load(); got != 1 {
+			t.Fatalf("PacketConn closed %d times, want 1", got)
+		}
+		// Releasing the sink lets the abandoned stats logger exit; synctest
+		// fails the bubble if it leaks.
+		close(h.release)
+		synctest.Wait()
+	})
+}
