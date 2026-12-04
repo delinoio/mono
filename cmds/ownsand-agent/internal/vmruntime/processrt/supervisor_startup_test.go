@@ -275,3 +275,31 @@ func TestSupervisorChannelReportsClosedReplyPipeAsExitedHelper(t *testing.T) {
 		t.Fatalf("supervisor abandoned %d times for an exited supervisor; want none", got)
 	}
 }
+
+func TestSupervisorChannelFlagsLeaderOnlySignals(t *testing.T) {
+	t.Parallel()
+	f := newSupervisorFixture(t, time.Minute)
+	got := make(chan byte, 2)
+	go func() {
+		var b [1]byte
+		for range 2 {
+			if _, err := f.controlIn.Read(b[:]); err != nil {
+				return
+			}
+			got <- b[0]
+			_ = f.replies.Encode(supervisorReply{})
+		}
+	}()
+	if err := f.channel.signalLeader(sigStop); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.channel.signal(sigStop); err != nil {
+		t.Fatal(err)
+	}
+	if first := <-got; first != byte(sigStop)|leaderOnly {
+		t.Fatalf("leader signal byte = %#x; want SIGSTOP with the leaderOnly flag", first)
+	}
+	if second := <-got; second != byte(sigStop) {
+		t.Fatalf("group signal byte = %#x; want plain SIGSTOP", second)
+	}
+}

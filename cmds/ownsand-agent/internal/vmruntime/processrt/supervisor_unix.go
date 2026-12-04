@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+//go:build linux || darwin
+
 package processrt
 
 import (
@@ -10,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"runtime"
 	"syscall"
 
 	"github.com/delinoio/mono/internal/procgroup"
@@ -127,20 +130,41 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, _ *slog.Logger) (helperProc
 		return helperProcess{}, nil, fmt.Errorf("guest supervisor startup: %s", ready.Error)
 	}
 
-	return helperProcess{pid: ready.PID, signal: channel.signal}, wait, nil
+	helper := helperProcess{pid: ready.PID, signal: channel.signal}
+	if runtime.GOOS == "linux" {
+		// A Linux pause stops the helper alone before its group; see
+		// vm.signalHelper. macOS has no such deadlock.
+		helper.signalLeader = channel.signalLeader
+	}
+	return helper, wait, nil
+}
+
+// guestEvent is what a guestWatch reports.
+type guestEvent int
+
+const (
+	// guestHelperExited reports that the helper exited. It is not reaped yet.
+	guestHelperExited guestEvent = iota
+	// guestControlReadable reports data or EOF on the control pipe.
+	guestControlReadable
+	// guestControlClosed reports that the agent closed its end of the control
+	// pipe, so the agent exited.
+	guestControlClosed
+)
+
+// guestWatch waits for the first of the control pipe and the helper exit.
+// Reporting the helper exit must not reap the helper, so that no signal can
+// reach a reused PID.
+type guestWatch interface {
+	next() (guestEvent, error)
+	close()
 }
 
 func superviseGuest(args []string, control, replies *os.File) error {
-	queue, err := unix.Kqueue()
-	if err != nil {
-		return fmt.Errorf("open guest supervisor kqueue: %w", err)
-	}
-	defer unix.Close(queue)
-	unix.CloseOnExec(queue)
-
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	procgroup.Set(cmd)
+	configureGuestHelper(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -159,49 +183,46 @@ func superviseGuest(args []string, control, replies *os.File) error {
 		}
 	}()
 
-	var changes [2]unix.Kevent_t
-	unix.SetKevent(&changes[0], int(control.Fd()), unix.EVFILT_READ, unix.EV_ADD)
-	unix.SetKevent(&changes[1], cmd.Process.Pid, unix.EVFILT_PROC, unix.EV_ADD|unix.EV_ONESHOT)
-	changes[1].Fflags = unix.NOTE_EXIT
-	if _, err := unix.Kevent(queue, changes[:], nil, nil); err != nil {
+	watch, err := watchGuest(control, cmd.Process.Pid)
+	if err != nil {
 		return fmt.Errorf("watch guest helper %d: %w", cmd.Process.Pid, err)
 	}
+	defer watch.close()
 	encoder := json.NewEncoder(replies)
 	if err := encoder.Encode(supervisorReply{PID: cmd.Process.Pid}); err != nil {
 		return nil // The agent closed its reply reader.
 	}
 
-	// One event loop owns all group signals and the wait. NOTE_EXIT reports
+	// One event loop owns all group signals and the wait. The watch reports
 	// the child's exit without reaping it, so no signal can hit a reused PID.
-	var events [1]unix.Kevent_t
 	for {
-		_, err := unix.Kevent(queue, nil, events[:], nil)
-		if errors.Is(err, syscall.EINTR) {
-			continue
-		}
+		event, err := watch.next()
 		if err != nil {
 			return fmt.Errorf("wait for guest helper %d: %w", cmd.Process.Pid, err)
 		}
-		event := events[0]
-		if event.Filter == unix.EVFILT_PROC {
+		switch event {
+		case guestHelperExited:
 			exited = true
 			return nil
-		}
-		if event.Flags&unix.EV_EOF != 0 {
+		case guestControlClosed:
 			return nil
 		}
 		var request [1]byte
 		if _, err := control.Read(request[:]); err != nil {
 			return nil
 		}
-		sig := syscall.Signal(request[0])
+		sig := syscall.Signal(request[0] &^ leaderOnly)
 		switch sig {
 		case syscall.SIGSTOP, syscall.SIGCONT, syscall.SIGKILL:
 		default:
 			return fmt.Errorf("unsupported guest helper signal %d", sig)
 		}
 		var reply supervisorReply
-		if err := procgroup.Signal(cmd.Process, sig); err != nil {
+		send := procgroup.Signal
+		if request[0]&leaderOnly != 0 {
+			send = func(p *os.Process, sig syscall.Signal) error { return p.Signal(sig) }
+		}
+		if err := send(cmd.Process, sig); err != nil {
 			if !errors.As(err, &reply.Errno) {
 				reply.Error = err.Error()
 			}
@@ -216,11 +237,23 @@ func superviseGuest(args []string, control, replies *os.File) error {
 // Stop the helper before listing its descendants so it cannot start an exec
 // between the listing and its death.
 func killGuestWorkers(pid int) error {
+	ctx, cancel := context.WithTimeout(context.Background(), helperStopTimeout)
+	defer cancel()
+	if runtime.GOOS == "linux" {
+		// A group-wide SIGSTOP can deadlock a helper that is inside a
+		// vfork-style clone (see vm.signalHelper). Stop the helper alone
+		// first. Once it is stopped, no child can be mid-clone, so the group
+		// stop that follows is safe.
+		if err := syscall.Kill(pid, sigStop); err != nil {
+			return fmt.Errorf("stop guest helper: %w", err)
+		}
+		if stopped, err := pollProcessStopped(ctx, pid, nil, processStopped); !stopped {
+			return fmt.Errorf("confirm guest helper stopped: %w", errors.Join(context.DeadlineExceeded, err))
+		}
+	}
 	if err := signalGroupID(pid, sigStop); err != nil {
 		return fmt.Errorf("stop guest helper: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), helperStopTimeout)
-	defer cancel()
 	if stopped, err := pollProcessStopped(ctx, pid, nil, processStopped); !stopped {
 		return fmt.Errorf("confirm guest helper stopped: %w", errors.Join(context.DeadlineExceeded, err))
 	}
