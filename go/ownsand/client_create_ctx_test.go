@@ -5,6 +5,7 @@ package ownsand
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -13,6 +14,7 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/delinoio/mono/go/ownsand/validate"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
@@ -392,4 +394,55 @@ func TestCreateSandboxChecksElapsedTimeWithoutTimerCancellation(t *testing.T) {
 		}
 		rpc.checkRequests(t, 2)
 	})
+}
+
+// TestCreateSandboxRejectsInvalidUTF8LabelWithoutRPC checks that a label that
+// is not valid UTF-8 ends CreateSandbox with a local validation error before
+// any RPC or retry backoff. Protobuf marshaling would otherwise fail inside
+// the Connect client with a non-wire error that the retry loop treats as an
+// interrupted call.
+func TestCreateSandboxRejectsInvalidUTF8LabelWithoutRPC(t *testing.T) {
+	t.Parallel()
+	for name, labels := range map[string]map[string]string{
+		"key":   {"k\xffsecret": "v"},
+		"value": {"k": "v\xc3secret"},
+	} {
+		c, f := newFailingCreateClient(t, nil)
+		p := validParams()
+		p.Labels = labels
+		start := time.Now()
+		_, err := c.CreateSandbox(context.Background(), p)
+		if !validate.IsValidationError(err) {
+			t.Fatalf("%s: err = %v, want a validation error", name, err)
+		}
+		if strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s: error contains the label: %v", name, err)
+		}
+		if keys := f.idempotencyKeys(); len(keys) != 0 {
+			t.Errorf("%s: %d RPCs sent, want none", name, len(keys))
+		}
+		if elapsed := time.Since(start); elapsed >= c.timing.recoveryWindow {
+			t.Errorf("%s: took %v, want no retry backoff", name, elapsed)
+		}
+	}
+}
+
+// TestCreateSandboxKeepsValidUnicodeLabelsAndRecovery checks that valid
+// Unicode labels, including a literal U+FFFD, still reach the control plane
+// and that a lost response is still retried with one key.
+func TestCreateSandboxKeepsValidUnicodeLabelsAndRecovery(t *testing.T) {
+	t.Parallel()
+	c, _ := newFailingCreateClient(t, nil)
+	f := &succeedingAfterCreateClient{failures: 1}
+	c.sandboxes = f
+	p := validParams()
+	p.Labels = map[string]string{"ké�": "v\U0001F600�"}
+	if sb, err := c.CreateSandbox(context.Background(), p); err != nil || sb == nil {
+		t.Fatalf("CreateSandbox returned %v, %v; want a sandbox", sb, err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.keys) != 2 || f.keys[0] != f.keys[1] {
+		t.Fatalf("keys %q, want 2 attempts with one idempotency key", f.keys)
+	}
 }

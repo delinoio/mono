@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"google.golang.org/protobuf/proto"
@@ -156,6 +158,68 @@ func TestSnapshotCaptureAndResumeFailureRecordsSourcePaused(t *testing.T) {
 	e.rt.resumeErr = nil
 	e.rt.mu.Unlock()
 	requireResumeReachesRuntime(t, e, id)
+}
+
+// TestSnapshotUncertainTransitionBypassesRecordedStateShortcut checks the
+// outcome that vmruntime.SnapshotWithPause derives from a pause or resume
+// error that wraps vmruntime.ErrStateUncertain, like the Hyper-V runtime
+// returns after an HCS wait timeout. The manager must refuse another
+// capture and must send the next resume to the runtime, although the
+// recorded state already equals the requested state.
+func TestSnapshotUncertainTransitionBypassesRecordedStateShortcut(t *testing.T) {
+	t.Parallel()
+	uncertain := fmt.Errorf("%w after a wait timeout", vmruntime.ErrStateUncertain)
+	for _, tc := range []struct {
+		name      string
+		inject    func(rt *fakeRuntime)
+		clear     func(rt *fakeRuntime)
+		wantState ownsandv1.SandboxState
+	}{
+		{
+			name:      "pause",
+			inject:    func(rt *fakeRuntime) { rt.pauseErr = uncertain },
+			clear:     func(rt *fakeRuntime) { rt.pauseErr = nil },
+			wantState: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING,
+		},
+		{
+			name:      "resume",
+			inject:    func(rt *fakeRuntime) { rt.resumeErr = uncertain },
+			clear:     func(rt *fakeRuntime) { rt.resumeErr = nil },
+			wantState: ownsandv1.SandboxState_SANDBOX_STATE_PAUSED,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			e.rt.snapshotViaHelper = true
+			id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+			e.rt.mu.Lock()
+			tc.inject(e.rt)
+			e.rt.mu.Unlock()
+
+			snapID, _ := uuidv7.NewString()
+			entry, err := e.m.CreateSnapshot(t.Context(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: id})
+			requireSnapshotFailedClean(t, e, snapID, entry, err)
+			if got := e.sandboxState(id); got != tc.wantState {
+				t.Fatalf("source state %v, want %v", got, tc.wantState)
+			}
+
+			// The unconfirmed state blocks another capture before it starts.
+			nextID, _ := uuidv7.NewString()
+			calls := e.rt.snapshotCallCount()
+			entry, err = e.m.CreateSnapshot(t.Context(), &ownsandv1.CreateSnapshotCommand{SnapshotId: nextID, SandboxId: id})
+			var ce *CommandError
+			if entry != nil || !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE || e.rt.snapshotCallCount() != calls {
+				t.Fatalf("second snapshot = %v, %v, want UNAVAILABLE before capture", entry, err)
+			}
+
+			// A resume reaches the runtime even for the RUNNING record.
+			e.rt.mu.Lock()
+			tc.clear(e.rt)
+			e.rt.mu.Unlock()
+			requireResumeReachesRuntime(t, e, id)
+		})
+	}
 }
 
 func TestSnapshotTerminalSourceReleasesCommandLock(t *testing.T) {

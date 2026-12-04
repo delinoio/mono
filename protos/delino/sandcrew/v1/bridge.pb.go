@@ -3009,9 +3009,13 @@ type AgentExited struct {
 	//
 	//	*AgentExited_ExitCode
 	//	*AgentExited_Signal
-	Result        isAgentExited_Result `protobuf_oneof:"result"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Result isAgentExited_Result `protobuf_oneof:"result"`
+	// The full unsigned exit code of the process. Set together with
+	// `exit_code` and not set with `signal`. Absent in events from a bridge
+	// that predates this field: read `exit_code` then.
+	ExitCodeUnsigned *uint32 `protobuf:"varint,3,opt,name=exit_code_unsigned,json=exitCodeUnsigned,proto3,oneof" json:"exit_code_unsigned,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *AgentExited) Reset() {
@@ -3069,11 +3073,21 @@ func (x *AgentExited) GetSignal() string {
 	return ""
 }
 
+func (x *AgentExited) GetExitCodeUnsigned() uint32 {
+	if x != nil && x.ExitCodeUnsigned != nil {
+		return *x.ExitCodeUnsigned
+	}
+	return 0
+}
+
 type isAgentExited_Result interface {
 	isAgentExited_Result()
 }
 
 type AgentExited_ExitCode struct {
+	// The exit code as a signed 32-bit value. A code above 2147483647, for
+	// example the Windows exit code 0xC0000005, wraps to a negative number
+	// here. Read `exit_code_unsigned` first.
 	ExitCode int32 `protobuf:"varint,1,opt,name=exit_code,json=exitCode,proto3,oneof"`
 }
 
@@ -3931,11 +3945,13 @@ const file_delino_sandcrew_v1_bridge_proto_rawDesc = "" +
 	"\x05state\x18\x01 \x01(\x0e2!.delino.sandcrew.v1.AgentActivityR\x05state\"`\n" +
 	"\vBridgeError\x127\n" +
 	"\x04kind\x18\x01 \x01(\x0e2#.delino.sandcrew.v1.BridgeErrorKindR\x04kind\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\"P\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\x9a\x01\n" +
 	"\vAgentExited\x12\x1d\n" +
 	"\texit_code\x18\x01 \x01(\x05H\x00R\bexitCode\x12\x18\n" +
-	"\x06signal\x18\x02 \x01(\tH\x00R\x06signalB\b\n" +
-	"\x06result\"l\n" +
+	"\x06signal\x18\x02 \x01(\tH\x00R\x06signal\x121\n" +
+	"\x12exit_code_unsigned\x18\x03 \x01(\rH\x01R\x10exitCodeUnsigned\x88\x01\x01B\b\n" +
+	"\x06resultB\x15\n" +
+	"\x13_exit_code_unsigned\"l\n" +
 	"\x10CredentialUpdate\x12<\n" +
 	"\x04kind\x18\x01 \x01(\x0e2(.delino.sandcrew.v1.VendorCredentialKindR\x04kind\x12\x1a\n" +
 	"\brevision\x18\x02 \x01(\x04R\brevision\"Q\n" +

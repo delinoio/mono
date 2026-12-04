@@ -383,11 +383,28 @@ export function verifyImportedSkills(root) {
       );
     }
 
+    // Walk the tree before any baseline check can skip the skill, so a nested
+    // link is reported even when the manifest cannot be compared against. The
+    // NOTICE type check already reported an invalid entry.
+    const { files: actual, symlinks } = listEntries(directory, {
+      skipNotice: invalidNotice,
+    });
+    const reportSymlinks = () => {
+      for (const file of symlinks) {
+        report(
+          ProblemKind.SymlinkUnsupported,
+          symlinkMessage(`${directoryPath}/${file}`),
+          { skill: name, path: file },
+        );
+      }
+    };
     if (manifest === undefined) {
+      reportSymlinks();
       continue;
     }
     const baseline = manifest.skills[name];
     if (!isPlainObject(baseline) || !isPlainObject(baseline.files)) {
+      reportSymlinks();
       report(
         ProblemKind.ManifestMissingSkill,
         `${ManifestFile} has no entry for ${name}`,
@@ -404,17 +421,7 @@ export function verifyImportedSkills(root) {
         );
       }
     }
-    // The NOTICE type check already reported an invalid entry.
-    const { files: actual, symlinks } = listEntries(directory, {
-      skipNotice: invalidNotice,
-    });
-    for (const file of symlinks) {
-      report(
-        ProblemKind.SymlinkUnsupported,
-        symlinkMessage(`${directoryPath}/${file}`),
-        { skill: name, path: file },
-      );
-    }
+    reportSymlinks();
     for (const file of Object.keys(baseline.files).sort()) {
       if (invalidNotice && file === "NOTICE") {
         continue;

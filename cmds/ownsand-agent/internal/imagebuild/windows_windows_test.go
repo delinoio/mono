@@ -278,6 +278,17 @@ func TestBuildLogsHoldNoPassword(t *testing.T) {
 	if !bytes.Equal(installed, guest) {
 		t.Error("guest helper copy differs from the source")
 	}
+	license, err := os.ReadFile(filepath.Join(root, hcsrt.WindowsGuestLicense[len(`C:\`):]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := os.ReadFile(guestLicenseSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(license, source) {
+		t.Errorf("the installed guest helper license differs from %s", guestLicenseSource)
+	}
 
 	// Existing regular files, including any older trailing bytes, are replaced.
 	if err := os.WriteFile(answerPath, bytes.Repeat([]byte{'x'}, len(wantAnswer)+1), 0o600); err != nil {

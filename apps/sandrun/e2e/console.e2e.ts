@@ -4049,6 +4049,14 @@ describe("request cancellation", () => {
       MOCK_IDS.queuedJob,
       MOCK_IDS.queuedJob,
     ]);
+    // The first confirmation targeted attempt 0; after the requeue to attempt
+    // 1 the fresh confirmation must carry the new count.
+    expect(
+      await browser.evaluate(
+        () =>
+          window.sandrunRequestCancellationFixture!.state.expectedStartAttempts,
+      ),
+    ).toEqual([0, 1]);
   });
 
   test("refreshes the list after a late rejection and preserves the next confirmation", async ({
@@ -6588,9 +6596,26 @@ describe("personal API keys", () => {
     await expect(dialog).toContainText("works only for dev sessions");
     await expect(dialog).toContainText("sandrun_");
 
+    // Capture the full synthetic key without printing it: the assertions below
+    // only report booleans and the key shape, never the value itself.
+    const secret = await browser.evaluate(
+      () => document.querySelector('[role="dialog"] code')?.textContent ?? "",
+    );
+    expect(/^sandrun_[0-9a-f]{48}$/.test(secret)).toBe(true);
+
     await browser.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
+    await waitForDialogExit(browser);
+    const stillShown = await browser.evaluate(
+      (value) => document.body.textContent?.includes(value) ?? false,
+      secret,
+    );
+    expect(stillShown).toBe(false);
     await expect(screen.getByText(name, { exact: false })).toBeVisible();
+    // The row keeps only the abbreviated prefix of the key.
+    await expect(
+      screen.getByText(`${secret.slice(0, 9)}…`, { exact: false }),
+    ).toBeVisible();
   });
 
   test("shows a key as expired after a fresh list request", async ({

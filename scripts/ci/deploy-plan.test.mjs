@@ -1023,6 +1023,7 @@ test("a Pages project name must be one the provider accepts", () => {
     "bad ",
     "-bad",
     "bad-",
+    "a".repeat(59),
   ]) {
     assert.throws(
       () => plan(status(["web", "1.0.0"]), site(project)),
@@ -1034,10 +1035,45 @@ test("a Pages project name must be one the provider accepts", () => {
       project,
     );
   }
-  for (const project of ["web", "a", "a-site", "site2", "a-b-c"]) {
+  for (const project of [
+    "web",
+    "a",
+    "a-site",
+    "site2",
+    "a-b-c",
+    "a".repeat(58),
+  ]) {
     const result = plan(status(["web", "1.0.0"]), site(project));
     assert.equal(result.staticSites[0].project, project);
   }
+  assert.throws(
+    () => plan(status(["web", "1.0.0"]), site("a".repeat(59))),
+    /web: deploy\.project .*58 characters/,
+  );
+});
+
+test("a Pages project name over 58 characters fails for an unselected package", () => {
+  assert.throws(
+    () =>
+      plan(status(["other", "1.0.0"]), [
+        pkg("apps/other", {
+          name: "other",
+          deploy: { target: DeployTarget.CloudflarePages, project: "other" },
+        }),
+        pkg("apps/web", {
+          name: "web",
+          deploy: {
+            target: DeployTarget.CloudflarePages,
+            project: "a".repeat(59),
+          },
+        }),
+      ]),
+    (error) => {
+      assert.ok(error instanceof DeployPlanError);
+      assert.match(error.message, /^web: deploy\.project .*58 characters/);
+      return true;
+    },
+  );
 });
 
 test("check rejects an invalid Pages project name before any build", () => {
@@ -1061,6 +1097,29 @@ test("check rejects an invalid Pages project name before any build", () => {
         return true;
       },
     );
+    writeFileSync(
+      join(workDir, "apps/web", "package.json"),
+      JSON.stringify({
+        name: "web",
+        deploy: { target: "cloudflare-pages", project: "a".repeat(59) },
+      }),
+    );
+    assert.throws(
+      () => check(workDir),
+      (error) => {
+        assert.ok(error instanceof DeployPlanError);
+        assert.match(error.message, /^web: deploy\.project .*58 characters/);
+        return true;
+      },
+    );
+    writeFileSync(
+      join(workDir, "apps/web", "package.json"),
+      JSON.stringify({
+        name: "web",
+        deploy: { target: "cloudflare-pages", project: "a".repeat(58) },
+      }),
+    );
+    assert.doesNotThrow(() => check(workDir));
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }
@@ -2429,6 +2488,57 @@ test("check and plan mode accept only regular pending changeset files", (t) => {
       /is not a regular file/,
     );
     assert.equal(existsSync(idsPath), false);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("check and plan reject Changesets prerelease mode", () => {
+  for (const mode of ["pre", "exit"]) {
+    const repo = mkdtempSync(join(tmpdir(), "deploy-plan-prerelease-"));
+    try {
+      mkdirSync(join(repo, ".changeset"), { recursive: true });
+      writeFileSync(
+        join(repo, ".changeset", "pre.json"),
+        JSON.stringify({ mode, tag: "next", initialVersions: {} }),
+      );
+      const message =
+        /Changesets prerelease mode is not supported: \.changeset\/pre\.json exists/;
+      assert.throws(
+        () => check(repo),
+        (error) => {
+          assert.ok(error instanceof DeployPlanError);
+          assert.match(error.message, message);
+          return true;
+        },
+      );
+      // Plan mode rejects before it reads the status file or writes ids.
+      const idsPath = join(repo, "ids.json");
+      assert.throws(
+        () =>
+          main({
+            argv: [join(repo, "missing-status.json"), idsPath],
+            env: {},
+            repoRoot: repo,
+          }),
+        message,
+      );
+      assert.equal(existsSync(idsPath), false);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  }
+});
+
+test("check keeps the nested prerelease changeset id diagnostic", () => {
+  const repo = mkdtempSync(join(tmpdir(), "deploy-plan-nested-pre-"));
+  try {
+    mkdirSync(join(repo, ".changeset", "pre"), { recursive: true });
+    writeFileSync(join(repo, ".changeset", "pre", "a.md"), "---\n---\n");
+    assert.throws(
+      () => check(repo),
+      /changeset id "pre\/a" is not a plain file name/,
+    );
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
