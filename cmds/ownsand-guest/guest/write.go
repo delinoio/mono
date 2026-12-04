@@ -102,6 +102,10 @@ type writeEntry struct {
 	recordPath string
 	// recordOnly skips staging removal when no separate staging name needs cleanup.
 	recordOnly bool
+	// publishUnknown marks a committed Unix publication whose post-rename
+	// lookup failed with an error other than absence. Cleanup keeps the
+	// staging link, reservation and record until the lookup succeeds.
+	publishUnknown bool
 	// recovered marks a write of an earlier helper process: it has a staging
 	// file but no open file and no written ranges, so it can only expire.
 	recovered bool

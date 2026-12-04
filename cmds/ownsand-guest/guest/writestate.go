@@ -177,6 +177,28 @@ func (m *writeManager) persistRecord(e *writeEntry) {
 // the lookup.
 var lstatStaging = os.Lstat
 
+// lstatPublishName looks up the private publication name after the rename;
+// tests replace it to fail the lookup.
+var lstatPublishName = os.Lstat
+
+// settlePublishName records the outcome of the lookup that follows a
+// successful publication rename. A present name sets recordOnly, an absent
+// name leaves staging removal enabled, and any other error marks the outcome
+// unknown so that cleanup repeats the lookup before it releases anything.
+func (e *writeEntry) settlePublishName() {
+	e.publishUnknown = false
+	_, err := lstatPublishName(siblingPath(e.reservation.Dir, writePublishName))
+	switch {
+	case err == nil:
+		e.recordOnly = true
+	case errors.Is(err, fs.ErrNotExist):
+		e.recordOnly = false
+	default:
+		e.recordOnly = false
+		e.publishUnknown = true
+	}
+}
+
 // promoteWriteRecord renames a first record at startup. Tests replace it to
 // fail promotion while leaving normal record saves and removals available.
 var promoteWriteRecord = os.Rename
@@ -400,6 +422,8 @@ func decodeWriteRecord(data []byte) (writeRecord, error) {
 	return rec, nil
 }
 
+var errPublishNameUnknown = errors.New("publication name lookup failed")
+
 // cleanStaging remembers successful cleanup while the publication fence
 // continues to hold the ID.
 func (m *writeManager) cleanStaging(e *writeEntry) error {
@@ -419,6 +443,14 @@ func (m *writeManager) cleanStaging(e *writeEntry) error {
 // needs. A Unix finish can leave the staging name linked to the published
 // file. Remove the staging name before releasing the reservation.
 func (m *writeManager) cleanup(e *writeEntry) error {
+	if e.publishUnknown {
+		// The lookup after the rename failed. Keep the staging link, the
+		// reservation and the record until the lookup gives an answer.
+		e.settlePublishName()
+		if e.publishUnknown {
+			return errPublishNameUnknown
+		}
+	}
 	if !e.recordOnly {
 		if err := m.removeStaging(e); err != nil {
 			return err
