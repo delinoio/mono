@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -21,10 +23,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/delinoio/mono/cmds/internal/credstore"
@@ -1781,12 +1785,6 @@ func TestSessionCommands(t *testing.T) {
 		t.Fatalf("unknown profile = %d %s", r.code, r.stderr)
 	}
 	f.srv.PromoteAfterGets = 0
-	queued := strings.TrimSpace(f.ok("", "--output", "json", "session", "create", "linux").stdout)
-	var q map[string]any
-	_ = json.Unmarshal([]byte(queued), &q)
-	if r := f.run("", "session", "wait", q["dev_session_id"].(string), "--timeout", "100ms"); r.code != ExitError || !strings.Contains(r.stderr, "still queued") {
-		t.Fatalf("wait timeout = %d %s", r.code, r.stderr)
-	}
 	r = f.ok("", "session", "list")
 	if !strings.Contains(r.stdout, id) {
 		t.Fatalf("list = %s", r.stdout)
@@ -1879,6 +1877,52 @@ func TestSessionCommands(t *testing.T) {
 	if !strings.Contains(r.stdout, "REQUEST_STATE_ENDED") {
 		t.Fatalf("delete = %s", r.stdout)
 	}
+}
+
+// TestSessionWaitTimeoutReportsQueuedState runs the wait on virtual time so the
+// timeout expiring between two polls does not depend on loopback scheduling.
+func TestSessionWaitTimeoutReportsQueuedState(t *testing.T) {
+	const getSession = sandrunv1connect.DevSessionServiceGetDevSessionProcedure
+	f := newFixture(t)
+	f.env[EnvOrganization] = f.org
+	const id = "01990000-0000-7000-8000-000000000001"
+
+	synctest.Test(t, func(t *testing.T) {
+		polls := 0
+		f.httpClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path != getSession {
+				return nil, fmt.Errorf("unexpected request %s", r.URL.Path)
+			}
+			polls++
+			body, err := proto.Marshal(&sandrunv1.GetDevSessionResponse{DevSession: &sandrunv1.DevSession{
+				DevSessionId: id, State: sandrunv1.RequestState_REQUEST_STATE_QUEUED,
+			}})
+			if err != nil {
+				return nil, err
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/proto"}},
+				Body: io.NopCloser(bytes.NewReader(body)), Request: r,
+			}, nil
+		})}
+
+		// The timeout is shorter than the default two-second polling interval,
+		// so it expires while the wait sleeps after the first QUEUED reply.
+		start := time.Now()
+		r := f.run("", "session", "wait", id, "--timeout", "1s")
+		if r.code != ExitError || r.stderr != "error: the dev session is still queued after 1s\n" {
+			t.Fatalf("session wait = %d, stderr %q", r.code, r.stderr)
+		}
+		if !strings.Contains(r.stdout, "state: REQUEST_STATE_QUEUED") || !strings.Contains(r.stdout, "dev_session_id: "+id) {
+			t.Fatalf("session wait stdout = %q, want the queued session", r.stdout)
+		}
+		if polls != 1 {
+			t.Errorf("got %d polls, want 1", polls)
+		}
+		if got := time.Since(start); got != time.Second {
+			t.Errorf("wait took %s of virtual time, want 1s", got)
+		}
+	})
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
