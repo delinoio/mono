@@ -20,7 +20,7 @@ import (
 func TestCloseRejectsLateStream(t *testing.T) {
 	t.Parallel()
 
-	f := &Fake{Key: "test-key", Pool: "test-pool", streams: make(map[int]chan string), closing: make(chan struct{})}
+	f := &Fake{Key: "test-key", Pool: "test-pool", streams: make(map[int]*streamQueue), closing: make(chan struct{})}
 	entered := make(chan struct{})
 	resume := make(chan struct{})
 	f.Server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -217,4 +217,128 @@ func (l *closeSignalingListener) Close() error {
 	err := l.Listener.Close()
 	l.once.Do(func() { close(l.closed) })
 	return err
+}
+
+// TestStreamDeliversBurstLargerThanBufferInFull covers a subscriber that
+// reads slowly while the fake announces many events: the client reads nothing
+// until the whole burst is announced, and the burst is large enough to fill the
+// loopback socket buffers, so the stream handler blocks in a write. Every
+// announced event must still arrive, in order, and a deliberately silent
+// request (announce=false, a dropped event) must never arrive on the stream.
+func TestStreamDeliversBurstLargerThanBufferInFull(t *testing.T) {
+	t.Parallel()
+
+	const (
+		burst   = 1000
+		padding = 16 * 1024
+	)
+	f := New(t, "test-key", "test-pool")
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	resp, err := openStream(ctx, f, "cursor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	waitForStreams(t, ctx, f, 1)
+
+	pad := strings.Repeat("x", padding)
+	var want []string
+	for i := range burst {
+		id := fmt.Sprintf("bc-%04d-%s", i, pad)
+		if i == burst/2 {
+			// The deliberate-loss control sits inside the burst.
+			f.AddRequest("bc-silent", false)
+		}
+		f.AddRequest(id, true)
+		want = append(want, id)
+	}
+	f.AddRequest("bc-sentinel", true)
+	want = append(want, "bc-sentinel")
+
+	var got []string
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 0, 64*1024), 4*padding)
+	for sc.Scan() && (len(got) == 0 || got[len(got)-1] != "bc-sentinel") {
+		data, ok := strings.CutPrefix(sc.Text(), "data: ")
+		if !ok || !strings.Contains(data, `"id"`) {
+			continue
+		}
+		var r Request
+		if err := json.Unmarshal([]byte(data), &r); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, r.ID)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("received %d announced events, want %d (the burst plus the sentinel)", len(got), len(want))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("event %d = %.16q, want %.16q: the stream lost or reordered an announced event", i, got[i], want[i])
+		}
+	}
+}
+
+// TestSendRawToStreamsQueuesForEveryStream checks that a raw frame sent
+// while a stream handler is busy still reaches the stream, so the returned
+// count is a delivery guarantee and not a snapshot of free buffer slots.
+func TestSendRawToStreamsQueuesForEveryStream(t *testing.T) {
+	t.Parallel()
+
+	f := New(t, "test-key", "test-pool")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	resp, err := openStream(ctx, f, "cursor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	waitForStreams(t, ctx, f, 1)
+
+	const frames = 200
+	for i := range frames {
+		if sent := f.SendRawToStreams(fmt.Sprintf(": raw-%d\n\n", i)); sent != 1 {
+			t.Fatalf("SendRawToStreams #%d = %d, want 1", i, sent)
+		}
+	}
+	next := 0
+	sc := bufio.NewScanner(resp.Body)
+	for next < frames && sc.Scan() {
+		if sc.Text() == fmt.Sprintf(": raw-%d", next) {
+			next++
+		}
+	}
+	if next != frames {
+		t.Fatalf("received %d raw frames in order, want %d", next, frames)
+	}
+}
+
+// TestDropStreamsDeliversQueuedEvents checks that events announced before a
+// drop reach the client before its stream ends.
+func TestDropStreamsDeliversQueuedEvents(t *testing.T) {
+	t.Parallel()
+
+	f := New(t, "test-key", "test-pool")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	resp, err := openStream(ctx, f, "cursor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	waitForStreams(t, ctx, f, 1)
+
+	const events = 100
+	for i := range events {
+		f.AddRequest(fmt.Sprintf("bc-%d", i), true)
+	}
+	f.DropStreams()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read dropped stream: %v", err)
+	}
+	if got := strings.Count(string(body), "event: created\n"); got != events {
+		t.Fatalf("received %d created events before the drop, want %d", got, events)
+	}
 }

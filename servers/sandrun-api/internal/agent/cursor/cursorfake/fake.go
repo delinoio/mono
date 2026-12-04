@@ -58,6 +58,43 @@ type loggedEvent struct {
 // the rest is the event sequence number at list time.
 const streamCursorPrefix = "cursor-"
 
+// streamQueue is the unbounded live-event queue of one open stream. The
+// fake never drops an announced event when a subscriber reads slowly: the
+// queue grows until the stream handler drains it. Every field is guarded by
+// Fake.mu, except wake, which only carries a non-blocking signal.
+type streamQueue struct {
+	msgs []string
+	// closed is set when the fake ends the stream; the handler drains msgs
+	// first, then returns.
+	closed bool
+	// wake holds one pending signal that tells the handler to look at msgs
+	// and closed again.
+	wake chan struct{}
+}
+
+func newStreamQueue() *streamQueue {
+	return &streamQueue{wake: make(chan struct{}, 1)}
+}
+
+// pushLocked appends a frame and wakes the stream handler.
+func (q *streamQueue) pushLocked(msg string) {
+	q.msgs = append(q.msgs, msg)
+	q.signal()
+}
+
+// closeLocked marks the stream as ended and wakes the stream handler.
+func (q *streamQueue) closeLocked() {
+	q.closed = true
+	q.signal()
+}
+
+func (q *streamQueue) signal() {
+	select {
+	case q.wake <- struct{}{}:
+	default:
+	}
+}
+
 type liveClaim struct {
 	workerID string
 	request  Request
@@ -82,7 +119,7 @@ type Fake struct {
 	releaseAttempts map[string]int
 	released        map[string]int
 	claimsN         map[string]int
-	streams         map[int]chan string
+	streams         map[int]*streamQueue
 	closing         chan struct{}
 	nextID          int
 	// seq counts announced events; eventLog keeps them so that a stream
@@ -104,7 +141,7 @@ type Fake struct {
 // New starts a fake for a pool with one service account key.
 func New(t testing.TB, key, pool string) *Fake {
 	f := &Fake{Key: key, Pool: pool, claims: map[string]liveClaim{}, connected: map[string]bool{}, failed: map[string]string{},
-		failAttempts: map[string]int{}, releaseAttempts: map[string]int{}, released: map[string]int{}, claimsN: map[string]int{}, streams: map[int]chan string{}, closing: make(chan struct{})}
+		failAttempts: map[string]int{}, releaseAttempts: map[string]int{}, released: map[string]int{}, claimsN: map[string]int{}, streams: map[int]*streamQueue{}, closing: make(chan struct{})}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.close)
 	return f
@@ -319,10 +356,10 @@ func (f *Fake) stream(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "server closing"})
 		return
 	}
-	ch := make(chan string, 64)
+	q := newStreamQueue()
 	id := f.nextID
 	f.nextID++
-	f.streams[id] = ch
+	f.streams[id] = q
 	// Take the backlog in the same critical section as the registration, so
 	// no event is lost or delivered twice between replay and live streaming.
 	backlog := f.replayLocked(cursor)
@@ -351,11 +388,22 @@ func (f *Fake) stream(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
-		case msg, ok := <-ch:
-			if !ok {
+		case <-q.wake:
+			f.mu.Lock()
+			msgs, closed := q.msgs, q.closed
+			q.msgs = nil
+			f.mu.Unlock()
+			for _, msg := range msgs {
+				fmt.Fprint(w, msg)
+			}
+			if closed {
+				// The queue was drained above, so a dropped stream still
+				// delivers every event announced before the drop.
+				if fl != nil {
+					fl.Flush()
+				}
 				return
 			}
-			fmt.Fprint(w, msg)
 		case <-hb.C:
 			fmt.Fprint(w, "event: heartbeat\ndata: {}\n\n")
 		}
@@ -392,11 +440,11 @@ func (f *Fake) broadcastLocked(event string, v any) {
 	f.seq++
 	msg := fmt.Sprintf("event: %s\nid: ev-%d\ndata: %s\n\n", event, f.nextID, b)
 	f.eventLog = append(f.eventLog, loggedEvent{seq: f.seq, msg: msg})
-	for _, ch := range f.streams {
-		select {
-		case ch <- msg:
-		default:
-		}
+	// Queue the event for every open stream without a bound, so that a
+	// subscriber that is slow to read still receives the complete sequence.
+	// A test that needs a lost event announces it with announce=false.
+	for _, q := range f.streams {
+		q.pushLocked(msg)
 	}
 }
 
@@ -416,18 +464,15 @@ func (f *Fake) AddRequest(id string, announce bool) Request {
 
 // SendRawToStreams writes a raw event-stream frame to every open stream.
 // It lets watcher tests exercise malformed and boundary-sized SSE payloads.
+// It returns the number of streams that queued the frame, which is every
+// open stream.
 func (f *Fake) SendRawToStreams(frame string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	sent := 0
-	for _, ch := range f.streams {
-		select {
-		case ch <- frame:
-			sent++
-		default:
-		}
+	for _, q := range f.streams {
+		q.pushLocked(frame)
 	}
-	return sent
+	return len(f.streams)
 }
 
 // HoldClaim blocks the next claim of id until resume closes, the caller
@@ -466,8 +511,8 @@ func (f *Fake) DropStreams() {
 }
 
 func (f *Fake) dropStreamsLocked() {
-	for id, ch := range f.streams {
-		close(ch)
+	for id, q := range f.streams {
+		q.closeLocked()
 		delete(f.streams, id)
 	}
 }
