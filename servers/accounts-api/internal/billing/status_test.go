@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/delinoio/mono/go/uuidv7"
+	"github.com/delinoio/mono/servers/accounts-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/accounts-api/internal/email"
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
@@ -436,6 +437,43 @@ func TestSuspendDueFiltersStillSelectOnlyMatchingLinks(t *testing.T) {
 	}
 	// The 101 accounts take a full batch and a second one with one account.
 	for _, want := range []string{`"msg":"billing_suspend_due"`, fmt.Sprintf(`"accounts":%d`, ownsandLinks-2), `"batches":2`} {
+		if !strings.Contains(logs.String(), want) {
+			t.Fatalf("log does not contain %s:\n%s", want, logs)
+		}
+	}
+}
+
+// TestSuspendDuePagesByUUIDOrderUnderNumericCollation runs the sweep on a
+// database whose default collation sorts digit runs numerically. A text
+// ORDER BY then disagrees with the uuid cursor comparison and skips accounts.
+func TestSuspendDuePagesByUUIDOrderUnderNumericCollation(t *testing.T) {
+	t.Parallel()
+	const accounts = 2*statusRefreshBatchSize + 50
+	f := newFixtureOn(t, dbtest.NewNumericCollation(t))
+	// Digit runs sort numerically only under the database collation.
+	var numeric bool
+	if err := f.db.Pool.QueryRow(ctx(), `SELECT '9'::text < '10'::text`).Scan(&numeric); err != nil {
+		t.Fatal(err)
+	}
+	if !numeric {
+		t.Fatal("test database does not sort digit runs numerically")
+	}
+	_, orgs := f.dueLinks(accounts)
+	f.clock.Advance(SuspendAfter)
+	logs := f.captureLogs()
+	if err := f.s.SuspendDue(ctx(), SuspendFilter{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.countStatus(StatusBlocked); got != 0 {
+		t.Fatalf("%d links stay blocked after the sweep", got)
+	}
+	if got := f.countStatus(StatusSuspended); got != accounts {
+		t.Fatalf("%d suspended links, want %d", got, accounts)
+	}
+	for _, org := range orgs {
+		f.wantStatus(org, StatusSuspended, ReasonNoActiveSubscription)
+	}
+	for _, want := range []string{`"msg":"billing_suspend_due"`, fmt.Sprintf(`"accounts":%d`, accounts), `"batches":3`} {
 		if !strings.Contains(logs.String(), want) {
 			t.Fatalf("log does not contain %s:\n%s", want, logs)
 		}

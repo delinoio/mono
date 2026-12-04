@@ -409,6 +409,7 @@
   "profiles.form.workspacePath.required": "작업 공간 경로를 입력하세요. 개발 세션 동기화 시 이 경로에 파일을 씁니다.",
   "profiles.form.workspacePath.tooLong": "작업 공간 경로를 UTF-8 기준 1,024바이트 이하로 입력하세요.",
   "profiles.form.workspacePath.finalSegmentTooLong": "작업 공간 경로의 마지막 구성 요소를 UTF-8 기준 {limit}바이트 이하로 입력하세요. 옆에 만들어지는 동기화 파일 이름이 게스트 파일 시스템의 한도에 맞아야 합니다.",
+  "profiles.form.workspacePath.macosParentSegmentTooLong": "macOS 작업 공간 경로에서 마지막 구성 요소 앞의 각 구성 요소는 UTF-16 코드 단위 기준 {limit}개 이하여야 합니다. 게스트 파일 시스템이 더 긴 이름을 거부하기 때문입니다. 대부분의 문자는 1개로 계산되고 이모지 같은 문자는 2개로 계산됩니다.",
   "profiles.form.workspacePath.invalidCharacter": "작업 공간 경로에 유효한 유니코드 문자를 사용하고 제어 문자를 제거하세요.",
   "profiles.form.workspacePath.windowsAbsolute": "절대 Windows 경로를 입력하세요. 예: {example}",
   "profiles.form.workspacePath.absolute": "절대 경로를 입력하세요. 예: {example}",

@@ -330,8 +330,11 @@ func TestRemovalFencesInFlightStatusWrite(t *testing.T) {
 	cp.MarkRemoved(id.DeviceID)
 	entered := make(chan struct{})
 	release := make(chan struct{})
+	// The removal also writes the status after its local wipe, so only the
+	// first write signals and waits; later writes pass the hook.
+	signalEntered := sync.OnceFunc(func() { close(entered) })
 	a.statusWriteHook = func() {
-		close(entered)
+		signalEntered()
 		<-release
 	}
 	written := make(chan struct{})
@@ -1273,7 +1276,10 @@ func TestSnapshotExportImport(t *testing.T) {
 	b := bucket(t)
 	cp.SetSignedURLBase(b.URL)
 	st, id := enrollDevice(t, cp)
-	h := start(t, cp, st, id)
+	// The recorded logs tell a checksum failure from a missing download: both
+	// reach the control plane as the same DATA_LOSS status.
+	rec := newRecordingHandler()
+	h := startWith(t, cp, st, id, func(o *Options) { o.Logger = slog.New(rec) })
 	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
 	sandboxID, _ := uuidv7.NewString()
 	if res := h.command(createCommand(sandboxID)); res.GetError() != nil {
@@ -1292,18 +1298,24 @@ func TestSnapshotExportImport(t *testing.T) {
 	b2 := proto.Clone(snap).(*ownsandv1.SnapshotStateEntry)
 	b2.SnapshotId = imported
 	// The fake bucket keys objects by snapshot ID; copy the parts.
-	for _, p := range parts {
-		resp, err := http.Get(fmt.Sprintf("%s/%s/%d", b.URL, snapID, p.GetPartNumber()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		data, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		req, _ := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/%s/%d", b.URL, imported, p.GetPartNumber()), bytes.NewReader(data))
-		if _, err := http.DefaultClient.Do(req); err != nil {
-			t.Fatal(err)
+	copyParts := func(dst string) {
+		t.Helper()
+		for _, p := range parts {
+			resp, err := http.Get(fmt.Sprintf("%s/%s/%d", b.URL, snapID, p.GetPartNumber()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			req, _ := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/%s/%d", b.URL, dst, p.GetPartNumber()), bytes.NewReader(data))
+			resp2, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp2.Body.Close()
 		}
 	}
+	copyParts(imported)
 	res = h.command(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_ImportSnapshot{ImportSnapshot: &ownsandv1.ImportSnapshotCommand{Snapshot: b2, Parts: parts}}})
 	if res.GetError() != nil || res.GetImportSnapshot().GetSnapshot().GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY {
 		t.Fatalf("import %v", res)
@@ -1315,13 +1327,40 @@ func TestSnapshotExportImport(t *testing.T) {
 	if res := h.command(cmd); res.GetCreateSandbox().GetSandbox().GetRestorePath() != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_DISK_COLD_BOOT {
 		t.Fatalf("create from imported snapshot %v", res)
 	}
-	// A tampered hash fails the import.
-	parts[0].Sha256[0] ^= 1
+	// A tampered hash fails the import. The parts exist in the bucket, so the
+	// failure must come from the checksum comparison and not from a download
+	// error.
 	bad, _ := uuidv7.NewString()
+	copyParts(bad)
+	badParts := make([]*ownsandv1.SnapshotPart, len(parts))
+	for i, p := range parts {
+		badParts[i] = proto.Clone(p).(*ownsandv1.SnapshotPart)
+	}
+	badParts[0].Sha256[0] ^= 1
 	b3 := proto.Clone(snap).(*ownsandv1.SnapshotStateEntry)
 	b3.SnapshotId = bad
-	if res := h.command(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_ImportSnapshot{ImportSnapshot: &ownsandv1.ImportSnapshotCommand{Snapshot: b3, Parts: parts}}}); res.GetError() == nil {
+	res = h.command(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_ImportSnapshot{ImportSnapshot: &ownsandv1.ImportSnapshotCommand{Snapshot: b3, Parts: badParts}}})
+	if res.GetError() == nil {
 		t.Fatal("tampered import accepted")
+	}
+	if got := res.GetError().GetCode(); got != ownsandv1.ErrorCode_ERROR_CODE_DATA_LOSS {
+		t.Fatalf("tampered import code %v, want DATA_LOSS", got)
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	var failures []string
+	for _, r := range *rec.records {
+		if r.Message != "snapshot import failed" {
+			continue
+		}
+		attrs := map[string]string{}
+		r.Attrs(func(a slog.Attr) bool { attrs[a.Key] = a.Value.String(); return true })
+		if attrs["snapshot_id"] == bad {
+			failures = append(failures, attrs["error"])
+		}
+	}
+	if len(failures) != 1 || !strings.Contains(failures[0], "does not match its size and SHA-256") || strings.Contains(failures[0], "HTTP 404") {
+		t.Fatalf("tampered import failures %q, want one checksum mismatch", failures)
 	}
 }
 
@@ -2684,6 +2723,10 @@ type gateRuntime struct {
 	release  chan struct{}
 	canceled chan struct{}
 	once     sync.Once
+	// holdAfterCancel, when a test sets it before it cancels the create,
+	// keeps Create from returning after it reported the cancellation until
+	// the test closes it.
+	holdAfterCancel chan struct{}
 }
 
 func newGateRuntime(r vmruntime.Runtime) *gateRuntime {
@@ -2697,6 +2740,9 @@ func (g *gateRuntime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntim
 		return g.Runtime.Create(ctx, spec)
 	case <-ctx.Done():
 		close(g.canceled)
+		if g.holdAfterCancel != nil {
+			<-g.holdAfterCancel
+		}
 		return nil, ctx.Err()
 	}
 }
@@ -2876,6 +2922,36 @@ func TestShutdownCancelsRunningCreate(t *testing.T) {
 	case <-gate.canceled:
 	case <-time.After(10 * time.Second):
 		t.Fatal("agent shutdown did not cancel the create")
+	}
+}
+
+// TestShutdownWaitsForRunningCommandWorker pins that Run returns only after
+// the worker of a create command ended: after the runtime reports the cancel,
+// the worker still saves the failed create record, and the caller of Run may
+// delete the state directory as soon as Run returns.
+func TestShutdownWaitsForRunningCommandWorker(t *testing.T) {
+	h, gate, _, _ := startGated(t)
+	hold := make(chan struct{})
+	var release sync.Once
+	releaseWorker := func() { release.Do(func() { close(hold) }) }
+	t.Cleanup(releaseWorker)
+	gate.holdAfterCancel = hold
+	h.stop()
+	select {
+	case <-gate.canceled:
+	case <-time.After(10 * time.Second):
+		t.Fatal("agent shutdown did not cancel the create")
+	}
+	select {
+	case err := <-h.errc:
+		t.Fatalf("Run returned %v while the create worker was still running", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	releaseWorker()
+	select {
+	case <-h.errc:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after the create worker ended")
 	}
 }
 

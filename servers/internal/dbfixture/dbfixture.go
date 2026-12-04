@@ -62,16 +62,30 @@ func (f Fixture) NewURL(t testing.TB) string {
 // NewURLAtVersion creates a database and applies migrations through maxVersion.
 func (f Fixture) NewURLAtVersion(t testing.TB, maxVersion int64) string {
 	t.Helper()
-	return f.newURL(t, maxVersion, f.Migrate)
+	return f.newURL(t, maxVersion, f.Migrate, "")
+}
+
+// NumericCollationCreateOptions are the CREATE DATABASE options that give a
+// database an ICU default collation sorting digit runs numerically, so a text
+// ORDER BY diverges from the byte order of a uuid. The options keep the
+// libc locale of template0.
+const NumericCollationCreateOptions = "TEMPLATE template0 LOCALE_PROVIDER icu ICU_LOCALE 'und-u-kn-true'"
+
+// NewURLWithCreateOptions is NewURL for a database created with extra CREATE
+// DATABASE options. The options must be a trusted constant such as
+// NumericCollationCreateOptions, because they are appended to the statement.
+func (f Fixture) NewURLWithCreateOptions(t testing.TB, createOptions string) string {
+	t.Helper()
+	return f.newURL(t, 0, f.Migrate, createOptions)
 }
 
 // NewEmptyURL creates a database without applying migrations.
 func (f Fixture) NewEmptyURL(t testing.TB) string {
 	t.Helper()
-	return f.newURL(t, 0, nil)
+	return f.newURL(t, 0, nil, "")
 }
 
-func (f Fixture) newURL(t testing.TB, maxVersion int64, migrate func(context.Context, string, int64) error) string {
+func (f Fixture) newURL(t testing.TB, maxVersion int64, migrate func(context.Context, string, int64) error, createOptions string) string {
 	t.Helper()
 	if len(f.NamePrefix) > maxPrefixLength || !validNamePrefix.MatchString(f.NamePrefix) {
 		t.Fatal("dbtest: invalid test database name prefix")
@@ -101,13 +115,17 @@ func (f Fixture) newURL(t testing.TB, maxVersion int64, migrate func(context.Con
 	if err != nil {
 		t.Fatalf("connect to test database: %s", redact(err, cfg.ConnConfig.Password, admin))
 	}
-	createErr := createDatabase(name, func(sql string) error {
+	createErr := createDatabaseWithOptions(name, createOptions, func(sql string) error {
 		// Read the response directly. pgx.Conn.Exec can replace a read EOF
 		// with a "conn closed" error that SafeToRetry treats as before-send.
 		return conn.PgConn().Exec(ctx, sql).Close()
-	}, func() {
+	}, func() (bool, error) {
+		var exists bool
+		err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", name).Scan(&exists)
+		return exists, err
+	}, func(waitForCreator bool) {
 		t.Cleanup(func() {
-			dropDatabase(t, name, func(ctx context.Context) (adminConn, error) {
+			dropDatabase(t, name, waitForCreator, func(ctx context.Context) (adminConn, error) {
 				return pgx.ConnectConfig(ctx, cfg.ConnConfig)
 			})
 		})
@@ -129,19 +147,60 @@ func (f Fixture) newURL(t testing.TB, maxVersion int64, migrate func(context.Con
 	return child
 }
 
-func createDatabase(name string, exec func(string) error, registerCleanup func()) error {
-	err := exec("CREATE DATABASE " + name)
+// errDatabaseExists reports that the generated name is already in use. The
+// create statement was never sent, so the existing database is not ours.
+var errDatabaseExists = errors.New("test database already exists")
+
+// creatorLockSQL returns the statement that takes the session advisory lock
+// that orders the creator session before the cleanup of the same database.
+// The one-key bigint form cannot collide with the two-key slot locks of
+// dbtestslot, which share the admin database.
+func creatorLockSQL(name string) string {
+	return "SELECT pg_advisory_lock(hashtextextended('" + name + "', 0))"
+}
+
+// createDatabase creates the generated database through the creator session
+// behind exec and exists. The session first takes the creator lock for the
+// name, which only the end of that session releases, and then confirms that
+// the name is free. Postgres can keep running a CREATE DATABASE after the
+// client lost the connection, so a cleanup after an ambiguous result must
+// wait for the lock, and the free-name check under the lock proves that any
+// database with the name that exists afterwards came from this create.
+// registerCleanup receives whether the cleanup must wait for the creator.
+func createDatabase(name string, exec func(string) error, exists func() (bool, error), registerCleanup func(waitForCreator bool)) error {
+	return createDatabaseWithOptions(name, "", exec, exists, registerCleanup)
+}
+
+// createDatabaseWithOptions is createDatabase for a statement with extra
+// CREATE DATABASE options.
+func createDatabaseWithOptions(name, options string, exec func(string) error, exists func() (bool, error), registerCleanup func(waitForCreator bool)) error {
+	if err := exec(creatorLockSQL(name)); err != nil {
+		return err
+	}
+	taken, err := exists()
+	if err != nil {
+		return err
+	}
+	if taken {
+		return errDatabaseExists
+	}
+
+	statement := "CREATE DATABASE " + name
+	if options != "" {
+		statement += " " + options
+	}
+	err = exec(statement)
 	if pgconn.SafeToRetry(err) {
 		return err
 	}
 
-	// A statement error, including a duplicate name, confirms that this
-	// create failed. A session or transport failure may hide a commit.
+	// A statement error confirms that this create failed. A session or
+	// transport failure may hide a commit that is still in progress.
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.SeverityUnlocalized == "ERROR" {
 		return err
 	}
-	registerCleanup()
+	registerCleanup(err != nil)
 	return err
 }
 
@@ -158,13 +217,23 @@ type adminConn interface {
 }
 
 // dropDatabase drops the generated database name through a fresh admin
-// connection and marks the test failed when it cannot connect or cannot drop
-// the database, so a leaked database is not silent. The messages name the
-// failed operation and the database but never the connection error, because
-// a pgx error can contain the host, the user or the connection URL.
-func dropDatabase(t cleanupReporter, name string, connect func(ctx context.Context) (adminConn, error)) {
+// connection and marks the test failed when it cannot connect, cannot wait
+// for the creator session or cannot drop the database, so a leaked database
+// is not silent. With waitForCreator it first takes the creator lock, which
+// Postgres grants only after the creator session ended and so after its
+// CREATE DATABASE finished or failed. The messages name the failed operation
+// and the database but never the connection error, because a pgx error can
+// contain the host, the user or the connection URL.
+func dropDatabase(t cleanupReporter, name string, waitForCreator bool, connect func(ctx context.Context) (adminConn, error)) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+	dropDatabaseWithin(t, name, waitForCreator, cleanupTimeout, connect)
+}
+
+// dropDatabaseWithin is dropDatabase with an explicit budget for the connect,
+// the creator wait and the drop together.
+func dropDatabaseWithin(t cleanupReporter, name string, waitForCreator bool, budget time.Duration, connect func(ctx context.Context) (adminConn, error)) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	conn, err := connect(ctx)
 	if err != nil {
@@ -172,6 +241,12 @@ func dropDatabase(t cleanupReporter, name string, connect func(ctx context.Conte
 		return
 	}
 	defer func() { _ = conn.Close(ctx) }()
+	if waitForCreator {
+		if _, err := conn.Exec(ctx, creatorLockSQL(name)); err != nil {
+			t.Errorf("dbtest: wait for the creator of test database %s failed", name)
+			return
+		}
+	}
 	if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)"); err != nil {
 		t.Errorf("dbtest: drop test database %s failed", name)
 	}

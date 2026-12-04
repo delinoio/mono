@@ -265,13 +265,27 @@ func TestAttachReadWrite(t *testing.T) {
 }
 
 func TestLabels(t *testing.T) {
+	// The accepted and rejected sizes are literals, not the production
+	// constants, so narrowing MaxLabelKeySize or MaxLabelValueSize fails here.
+	const (
+		acceptedKeyBytes   = 63
+		acceptedValueBytes = 255
+	)
+	acceptedKey := strings.Repeat("k", acceptedKeyBytes)
+	acceptedValue := strings.Repeat("v", acceptedValueBytes)
+	if err := Labels(map[string]string{acceptedKey: ""}); err != nil {
+		t.Fatalf("63-byte key rejected: %v", err)
+	}
+	if err := Labels(map[string]string{"k": acceptedValue}); err != nil {
+		t.Fatalf("255-byte value rejected: %v", err)
+	}
 	const acceptedLabelCount = 32
 	labels := map[string]string{}
 	for i := 0; i < acceptedLabelCount; i++ {
-		labels[strings.Repeat("k", 1+i)] = strings.Repeat("v", MaxLabelValueSize)
+		labels[strings.Repeat("k", 1+i)] = acceptedValue
 	}
-	labels[strings.Repeat("k", MaxLabelKeySize)] = ""
-	delete(labels, strings.Repeat("k", 1))
+	labels[acceptedKey] = ""
+	delete(labels, "k")
 	if err := Labels(labels); err != nil {
 		t.Fatalf("limits rejected: %v", err)
 	}
@@ -290,6 +304,27 @@ func TestLabels(t *testing.T) {
 	err := Labels(map[string]string{"k": strings.Repeat("secret", 50)})
 	if strings.Contains(err.Error(), "secret") {
 		t.Fatal("error message contains the value")
+	}
+}
+
+func TestLabelsUTF8(t *testing.T) {
+	for _, ok := range []map[string]string{
+		{"k\u00e9\u4e16": "v\U0001F600"},
+		{"k\ufffd": "v\ufffd"},
+	} {
+		if err := Labels(ok); err != nil {
+			t.Errorf("Labels(%q) = %v, want nil", ok, err)
+		}
+	}
+	for name, bad := range map[string]map[string]string{
+		"key":   {"k\xffsecret": "v"},
+		"value": {"k": "v\xc3secret"},
+	} {
+		err := Labels(bad)
+		wantInvalid(t, "invalid UTF-8 "+name, err, "labels")
+		if err != nil && strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s: error contains the label: %v", name, err)
+		}
 	}
 }
 

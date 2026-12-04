@@ -24,7 +24,13 @@ import (
 //     error is added as diagnostic context, errors.Is and errors.As find
 //     both errors, and SourceState is PAUSED as well.
 //   - A failed pause returns the pause error and runs neither capture nor
-//     resume.
+//     resume. When the pause error wraps ErrStateUncertain, the pause may
+//     have applied, so SnapshotInfo carries SourceStateUncertain and claims
+//     no state: the manager then sends the next pause or resume to the VM
+//     even when its record already matches.
+//   - A resume error that wraps ErrStateUncertain also sets
+//     SourceStateUncertain next to SourceState PAUSED. PAUSED is the
+//     conservative record for a VM that may still be paused.
 //
 // Every resume failure is logged with the sandbox ID. The runtime adapters of
 // macOS and Hyper-V share this function so that it can be tested without a
@@ -34,7 +40,7 @@ func SnapshotWithPause(logger *slog.Logger, sandboxID string, wasPaused bool, pa
 		return capture()
 	}
 	if err := pause(); err != nil {
-		return SnapshotInfo{}, err
+		return SnapshotInfo{SourceStateUncertain: errors.Is(err, ErrStateUncertain)}, err
 	}
 	info, err := capture()
 	rerr := resume()
@@ -45,7 +51,10 @@ func SnapshotWithPause(logger *slog.Logger, sandboxID string, wasPaused bool, pa
 	rerr = fmt.Errorf("resume after snapshot: %w", rerr)
 	// The VM that this call paused is still paused: report that outcome with
 	// the error, so the manager does not keep a RUNNING record for it.
-	failed := SnapshotInfo{SourceState: ownsandv1.SandboxState_SANDBOX_STATE_PAUSED}
+	failed := SnapshotInfo{
+		SourceState:          ownsandv1.SandboxState_SANDBOX_STATE_PAUSED,
+		SourceStateUncertain: errors.Is(rerr, ErrStateUncertain),
+	}
 	if err != nil {
 		return failed, errors.Join(err, rerr)
 	}

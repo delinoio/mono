@@ -53,9 +53,16 @@ func TestKillEndsAToolThatIgnoresSIGTERM(t *testing.T) {
 				t.Fatalf("tool readiness = %q, %v", line, err)
 			}
 
+			// The cleanup of a leader that exits on its own starts at the
+			// exit, so the grace period counts from there; an explicit stop
+			// starts it at Kill. The exit reaches this test after the
+			// cleanup started, so the check allows half of the grace for
+			// that delay.
+			started := time.Now()
 			if tc.leader != "wait" {
 				select {
 				case exit := <-waited:
+					started = time.Now()
 					if exit != (Exit{Code: 7}) {
 						t.Fatalf("adapter exit = %+v, want code 7", exit)
 					}
@@ -63,12 +70,11 @@ func TestKillEndsAToolThatIgnoresSIGTERM(t *testing.T) {
 					t.Fatal("adapter did not exit")
 				}
 			}
-			started := time.Now()
 			stopped := process.Kill()
 			select {
 			case <-stopped:
-				if elapsed := time.Since(started); elapsed < killGrace {
-					t.Fatalf("shutdown took %s, want at least the SIGTERM grace period", elapsed)
+				if elapsed := time.Since(started); elapsed < killGrace/2 {
+					t.Fatalf("shutdown took %s, want about the SIGTERM grace period", elapsed)
 				}
 			case <-time.After(5 * time.Second):
 				t.Fatal("process group shutdown did not complete")

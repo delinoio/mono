@@ -127,6 +127,9 @@ type rconn struct {
 	flushDeadline time.Duration
 	// flushing records that channel loss claimed the flush. relay.mu guards it.
 	flushing bool
+	// deadlineArmed records that the flush deadline timer exists, so the
+	// closure watcher and channelLost arm it once. relay.mu guards it.
+	deadlineArmed bool
 	// lastRecv is the monotonic reading (see monotonicNow) of the last byte
 	// received, so a wall-clock step never changes when the receive timeout
 	// or the echo probe is due.
@@ -572,6 +575,7 @@ func (r *relay) connectOnce(ch agent.Channel, openedAt *time.Time) (bool, error)
 	*openedAt = r.idleFrom
 	r.mu.Unlock()
 	defer r.connClosed(c)
+	go r.watchChannelClosure(c, ch)
 	stream := r.client.Connect(withConn(ctx, c))
 	cpclient.SetBearer(stream.RequestHeader(), cred)
 	guestclient.CloseOnDone(ctx, stream)

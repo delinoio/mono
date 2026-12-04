@@ -50,6 +50,13 @@ const migrationLockID int64 = 0x6f776e73616e64 // "ownsand"
 // must use UTC.
 const migrationTimeZone = "UTC"
 
+// The health check period errors are fixed messages, because the parsed
+// duration and the URL that carried it must not reach the logs.
+var (
+	errInvalidHealthCheckPeriod       = errors.New("DATABASE_URL pool_health_check_period must be greater than zero")
+	errInvalidDirectHealthCheckPeriod = errors.New("DIRECT_DATABASE_URL pool_health_check_period must be greater than zero")
+)
+
 // DB is the Postgres pool of the control plane.
 type DB struct {
 	// Pool serves requests and background work. Its URL can point to a
@@ -82,6 +89,10 @@ func Open(ctx context.Context, url string) (*DB, error) {
 // that needs a stable PostgreSQL server session, and url can point to a
 // transaction pooler such as PgBouncer. An empty directURL uses the pool of
 // url for that work too.
+//
+// A pool_health_check_period in either URL that is zero or negative is
+// rejected before any pool opens, because pgxpool panics in a background
+// goroutine when it starts the health check with such a period.
 func OpenWithDirect(ctx context.Context, url, directURL string) (*DB, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
@@ -96,6 +107,12 @@ func OpenWithDirect(ctx context.Context, url, directURL string) (*DB, error) {
 	}
 	if cfg.MaxConns < minimumPoolConns {
 		return nil, fmt.Errorf("DATABASE_URL pool_max_conns must be at least %d", minimumPoolConns)
+	}
+	if cfg.HealthCheckPeriod <= 0 {
+		return nil, errInvalidHealthCheckPeriod
+	}
+	if directCfg != nil && directCfg.HealthCheckPeriod <= 0 {
+		return nil, errInvalidDirectHealthCheckPeriod
 	}
 	pool, dials, err := openPool(ctx, cfg, "database")
 	if err != nil {

@@ -468,7 +468,8 @@ func operatorMessage(req *work.Request) string {
 	return "SandRun stopped serving this session."
 }
 
-// Release gives up a claim. For a session that a worker served, SandRun first
+// Release gives up a claim. For a session that a worker served (a started
+// request, or one that ended COMPLETED), SandRun first
 // checks whether session_status is suspended or terminated. Once the release
 // grace passes, a lookup error also permits a release attempt. If SandRun
 // gave up before a worker took the session, it shows an operator message first
@@ -486,7 +487,11 @@ func (v *Vendor) Release(ctx context.Context, in integration.Integration, cl *ag
 	c.CallTimeout = vendorhttp.DefaultCallTimeout
 	sid := cl.VendorRequestID
 	base := "/opbeta/outposts/devins/" + url.PathEscape(sid)
-	if req.StartTime != nil {
+	// A request that ended COMPLETED ran its worker to a zero exit, even when
+	// SandRun never recorded RUNNING (start_time stays empty then), so it counts
+	// as served work.
+	served := req.StartTime != nil || req.EndReason == sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED
+	if served {
 		e, err := v.entry(ctx, c, sid)
 		graceElapsed := req.EndTime != nil && v.hub.Service().NowUTC().Sub(*req.EndTime) >= v.opts.ReleaseGrace
 		switch {
