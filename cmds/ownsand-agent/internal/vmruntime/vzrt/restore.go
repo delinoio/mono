@@ -61,3 +61,14 @@ func finishFailedRestore(ctx context.Context, stop func() error, discard func())
 	}
 	return nil
 }
+
+// checkRestoreMachineID rejects an empty machine identifier read from a
+// snapshot. The native identifier constructors require a nonempty slice and
+// can panic on an empty one, so the restore must fail with an ordinary error
+// that reaches finishFailedRestore and the disk fallback instead.
+func checkRestoreMachineID(id []byte, name string) error {
+	if len(id) == 0 {
+		return fmt.Errorf("vzrt: snapshot machine identifier %s is empty", name)
+	}
+	return nil
+}
