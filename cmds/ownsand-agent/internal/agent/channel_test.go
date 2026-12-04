@@ -380,6 +380,9 @@ func TestChannelReconnectBackoffUsesEstablishedUptime(t *testing.T) {
 			o.Control.AuthTimeout = 2 * time.Minute
 			o.BackoffMin, o.BackoffMax = time.Second, 30*time.Second
 			o.HeartbeatInterval = time.Hour
+			// The stub control plane never acknowledges heartbeats. Keep the
+			// acknowledgement watchdog out of this back-off measurement.
+			o.AckTimeout = time.Hour
 			o.NewDataPath = func(*Agent) DataPath { return slowReconnectTeardown{} }
 		})
 		defer a.shutdown()
