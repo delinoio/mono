@@ -1036,19 +1036,27 @@ func TestCreateApiKeyExpiry(t *testing.T) {
 		return res.Msg
 	}
 
-	future := timestamppb.New(time.Now().Add(time.Hour))
-	for _, expiresAt := range []*timestamppb.Timestamp{nil, future} {
-		res, err := create(t, expiresAt)
+	// The server stores the expiry with microsecond precision, so a response and a
+	// list carry the truncated value. An aligned or omitted expiry stays as sent.
+	future := timestamppb.New(time.Now().Add(time.Hour).Truncate(time.Microsecond))
+	unaligned := timestamppb.New(time.Now().Add(time.Hour).Truncate(time.Microsecond).Add(789 * time.Nanosecond))
+	for _, tt := range []struct{ sent, want *timestamppb.Timestamp }{
+		{nil, nil}, {future, future}, {unaligned, timestamppb.New(unaligned.AsTime().Truncate(time.Microsecond))},
+	} {
+		res, err := create(t, tt.sent)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := res.Msg.GetApiKey().GetExpiresAt(); !proto.Equal(got, expiresAt) {
-			t.Errorf("created key expiry = %v, want %v", got, expiresAt)
+		if got := res.Msg.GetApiKey().GetExpiresAt(); !proto.Equal(got, tt.want) {
+			t.Errorf("created key expiry = %v, want %v", got, tt.want)
 		}
 	}
 	before := list(t)
-	if got := len(before.GetApiKeys()); got != 2 {
-		t.Fatalf("listed %d keys after successful creation, want 2", got)
+	if got := len(before.GetApiKeys()); got != 3 {
+		t.Fatalf("listed %d keys after successful creation, want 3", got)
+	}
+	if got, want := before.GetApiKeys()[2].GetExpiresAt().AsTime(), unaligned.AsTime().Truncate(time.Microsecond); !got.Equal(want) {
+		t.Errorf("listed key expiry = %v, want the truncated %v", got, want)
 	}
 	for _, tt := range []struct {
 		name      string
@@ -1085,13 +1093,24 @@ func TestCreateApiKeyExpiryAtIssuance(t *testing.T) {
 			t.Fatalf("create with expiry equal to issuance time: got %v and %d keys, want invalid_argument and no keys", err, len(s.apiKeys))
 		}
 
+		// The expiry is compared after truncation to microseconds, so an expiry
+		// less than a microsecond after issuance normalizes to issuance time.
 		req.Msg.ExpiresAt = timestamppb.New(now.Add(time.Nanosecond))
+		_, err = service.CreateApiKey(t.Context(), req)
+		if connect.CodeOf(err) != connect.CodeInvalidArgument || len(s.apiKeys) != 0 {
+			t.Fatalf("create with expiry that truncates to issuance time: got %v and %d keys, want invalid_argument and no keys", err, len(s.apiKeys))
+		}
+
+		req.Msg.ExpiresAt = timestamppb.New(now.Add(time.Microsecond + time.Nanosecond))
 		res, err := service.CreateApiKey(t.Context(), req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got := res.Msg.GetApiKey().GetCreatedAt(); !proto.Equal(got, timestamppb.New(now)) {
 			t.Errorf("created_at = %v, want %v", got, now)
+		}
+		if got, want := res.Msg.GetApiKey().GetExpiresAt(), timestamppb.New(now.Add(time.Microsecond)); !proto.Equal(got, want) {
+			t.Errorf("expires_at = %v, want %v", got, want)
 		}
 	})
 }

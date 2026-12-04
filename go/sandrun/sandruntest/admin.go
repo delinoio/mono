@@ -1230,9 +1230,14 @@ func (a *apiKeyService) CreateApiKey(_ context.Context, req *connect.Request[san
 		if err := expiresAt.CheckValid(); err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid expires_at: %w", err))
 		}
-		if !expiresAt.AsTime().After(now) {
+		// sandrun-api stores the expiry with microsecond precision and checks the
+		// stored value, so a sub-microsecond expiry just after now is rejected. The
+		// response and later lists carry the same truncated value.
+		normalized := expiresAt.AsTime().UTC().Truncate(time.Microsecond)
+		if !normalized.After(now) {
 			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid expires_at: must be in the future"))
 		}
+		expiresAt = timestamppb.New(normalized)
 	}
 	k := &sandrunv1.ApiKey{
 		ApiKeyId: a.s.newID(), OrganizationId: req.Msg.GetOrganizationId(), Name: name,
