@@ -618,7 +618,8 @@ func partKey(prefix string, part int32) string {
 // import command of the snapshot, on a device of the organization with the
 // same OS and architecture while the snapshot is EXPORTED, for as long as
 // importThenCreate waits for the import). URLs expire after 15 minutes and
-// are never logged; a denied request is logged as signed_url_denied.
+// are never logged; every denied request, before or inside the transaction, is
+// logged once as signed_url_denied.
 //
 // The eligibility check and the signing run in one transaction that holds
 // the snapshot row with FOR SHARE, so snapshot and organization deletion
@@ -634,7 +635,17 @@ func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r 
 	send := func() error {
 		return conn.Send(ctx, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_SignedUrlGrant{SignedUrlGrant: grant}})
 	}
+	// deny is the one path of every refusal, early or in the transaction: it
+	// logs exactly one signed_url_denied and sends the error grant. The reason
+	// is a fixed message. A snapshot ID that fails validation is raw client
+	// input, so it is logged as empty; no URL or credential is logged.
 	deny := func(code ownsandv1.ErrorCode, msg string) error {
+		loggedSnapshotID := r.GetSnapshotId()
+		if !validID(loggedSnapshotID) {
+			loggedSnapshotID = ""
+		}
+		s.Logger.WarnContext(ctx, "signed_url_denied", slog.String("device_id", conn.DeviceID), slog.String("snapshot_id", loggedSnapshotID),
+			slog.String("channel_id", conn.ID), slog.String("operation", r.GetOperation().String()), slog.String("reason", msg))
 		grant.Error = &ownsandv1.ErrorDetail{Code: code, Message: msg}
 		grant.PartUrls = nil
 		return send()
@@ -712,9 +723,6 @@ func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r 
 		return err
 	}
 	if denied != nil {
-		// The reason is a fixed message; no URL or credential is logged.
-		s.Logger.WarnContext(ctx, "signed_url_denied", slog.String("device_id", conn.DeviceID), slog.String("snapshot_id", r.GetSnapshotId()),
-			slog.String("channel_id", conn.ID), slog.String("operation", r.GetOperation().String()), slog.String("reason", denied.GetMessage()))
 		return deny(denied.GetCode(), denied.GetMessage())
 	}
 	s.Logger.InfoContext(ctx, "signed_urls_issued", slog.String("device_id", conn.DeviceID), slog.String("snapshot_id", grant.GetSnapshotId()),
