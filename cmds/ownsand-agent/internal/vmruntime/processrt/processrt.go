@@ -69,6 +69,12 @@ type Runtime struct {
 	logger *slog.Logger
 	mu     sync.Mutex
 	vms    map[string]*vm
+	// listProcesses is a test seam: it is nil in production. Create copies
+	// it to every sandbox it starts, so that a test replaces the process
+	// listing (/proc on Linux, ps on macOS) of a sandbox before Create
+	// returns the sandbox, and can count the calls that Create's own cleanup
+	// makes.
+	listProcesses func(context.Context) ([]process, error)
 }
 
 // Options configures a process runtime.
@@ -430,7 +436,7 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 		fsutil.RemoveAll(dir)
 		return nil, err
 	}
-	v := &vm{id: spec.SandboxID, dir: dir, socket: socket, socketDir: socketDir, exited: make(chan struct{}), restore: restore}
+	v := &vm{id: spec.SandboxID, dir: dir, socket: socket, socketDir: socketDir, exited: make(chan struct{}), restore: restore, listProcesses: r.listProcesses}
 	if err := recordSocketDir(dir, socketDir); err != nil {
 		fsutil.RemoveAll(dir)
 		removeSocketDir(v)
