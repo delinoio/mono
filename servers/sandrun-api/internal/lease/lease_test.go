@@ -1298,7 +1298,13 @@ func TestLeaseRunDrainDoesNotReacquireAfterLoss(t *testing.T) {
 
 	// Expire the database row while the holder is still draining. A drain
 	// renewal must refuse the expired row even before the local deadline.
-	if _, err := a.DB.Pool.Exec(t.Context(), "UPDATE instance_leases SET expire_time = now() WHERE lease_name = $1", Name); err != nil {
+	// The row expires at -infinity, not at now(): the renewal compares
+	// expire_time with now(), which is the start time of its own statement.
+	// A renewal that started just before this UPDATE has an earlier now()
+	// than the UPDATE, so a row that expired at the UPDATE's now() is still
+	// live for that renewal, which then extends it by a full TTL and the
+	// holder never loses the lease.
+	if _, err := a.DB.Pool.Exec(t.Context(), "UPDATE instance_leases SET expire_time = '-infinity' WHERE lease_name = $1", Name); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "local lease loss", func() bool {
