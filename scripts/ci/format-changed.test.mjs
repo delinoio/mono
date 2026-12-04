@@ -11,6 +11,7 @@ import {
   mkdtempSync,
   openSync,
   readdirSync,
+  statSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -20,7 +21,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
-import { dirname, join, posix, win32 } from "node:path";
+import { basename, dirname, join, posix, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import {
@@ -97,6 +98,10 @@ function fixture(
   parentEnv = process.env,
   directoryName = null,
   beforeRemove,
+  makeDirectory = (path) => {
+    mkdirSync(path);
+    return true;
+  },
 ) {
   const parent = mkdtempSync(join(tmpdir(), "rstack-format-"));
   // Clean up the unique parent, not `cwd`: `cwd` is rebound to the child
@@ -113,7 +118,9 @@ function fixture(
     // Place the repository in a child directory with a chosen name; removing
     // the unique parent cleans it up.
     cwd = join(parent, directoryName);
-    mkdirSync(cwd);
+    // `makeDirectory` reports whether the host keeps the exact name; an
+    // unsupported name ends the fixture before any other setup runs.
+    if (!makeDirectory(cwd)) return null;
   }
   const env = formatterEnvironment(parentEnv);
   const git = (...args) =>
@@ -3494,23 +3501,98 @@ test("pre-commit hook formats staged files when git commit starts in a subdirect
 // at a nonexistent directory (`spawnSync git ENOENT`).
 const trailingSpaceDirectory = "checkout ";
 
-function trailingSpaceFixture(t) {
-  let f;
+// Creates `path` and reports whether the host kept its exact name. Windows
+// strips or rejects a trailing space; only this capability result may skip the
+// tests, so any other setup error still fails them.
+function createExactDirectory(
+  path,
+  {
+    mkdir = mkdirSync,
+    readdir = readdirSync,
+    stat = statSync,
+    spawn = spawnSync,
+  } = {},
+) {
   try {
-    f = fixture(t, true, process.env, trailingSpaceDirectory);
+    mkdir(path);
   } catch (error) {
-    // Windows rejects or silently strips a trailing space in a directory name.
-    if (process.platform === "win32") return null;
+    if (process.platform === "win32") return false;
     throw error;
   }
-  if (!f.cwd.endsWith(trailingSpaceDirectory)) return null;
-  if (!readdirSync(dirname(f.cwd)).includes(trailingSpaceDirectory))
-    return null;
+  if (!readdir(dirname(path)).includes(basename(path))) return false;
+  try {
+    stat(path);
+  } catch {
+    return false;
+  }
+  // Windows can create and list `checkout ` (Node uses extended-length paths),
+  // but CreateProcess normalizes a working directory and strips the trailing
+  // space, so no child process can start there; probe with a real spawn (a
+  // realpath check would not catch it).
+  return spawn(process.execPath, ["-e", ""], { cwd: path }).error === undefined;
+}
+
+function trailingSpaceFixture(
+  t,
+  { directory = {}, parentEnv = process.env } = {},
+) {
+  const f = fixture(
+    t,
+    true,
+    parentEnv,
+    trailingSpaceDirectory,
+    undefined,
+    (path) => createExactDirectory(path, directory),
+  );
+  if (f === null) return null;
   for (const [name, text] of Object.entries(subdirectoryFiles)) {
     f.write(name, text);
   }
   return f;
 }
+
+test("an unsupported exact directory result skips the trailing-space fixture", (t) => {
+  const stripped = trailingSpaceFixture(t, {
+    directory: { mkdir() {}, readdir: () => ["checkout"] },
+  });
+  assert.equal(stripped, null);
+  const unreadable = trailingSpaceFixture(t, {
+    directory: {
+      mkdir() {},
+      readdir: () => [trailingSpaceDirectory],
+      stat() {
+        throw new Error("ENOENT");
+      },
+    },
+  });
+  assert.equal(unreadable, null);
+  const unspawnable = trailingSpaceFixture(t, {
+    directory: {
+      mkdir() {},
+      readdir: () => [trailingSpaceDirectory],
+      stat() {},
+      spawn: () => ({ error: new Error("spawn ENOENT") }),
+    },
+  });
+  assert.equal(unspawnable, null);
+});
+
+test("a setup failure after a supported exact directory propagates", (t) => {
+  // The probe reports support but never creates the directory, so the first
+  // git step fails with ENOENT. That later error must not be skipped.
+  assert.throws(
+    () =>
+      trailingSpaceFixture(t, {
+        directory: {
+          mkdir() {},
+          readdir: () => [trailingSpaceDirectory],
+          stat() {},
+          spawn: () => ({ status: 0 }),
+        },
+      }),
+    /ENOENT/u,
+  );
+});
 
 test("selectors work in a repository directory whose name ends in whitespace", (t) => {
   const f = trailingSpaceFixture(t);
