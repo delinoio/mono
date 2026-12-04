@@ -122,3 +122,75 @@ func TestPurgedRequestRunnerCleanup(t *testing.T) {
 		})
 	}
 }
+
+// runningRunnerWithPurgedRequest starts a dev session on a RUNNING runner,
+// then purges the request row as the retention job does. runners.request_id
+// has no foreign key, so the runner keeps pointing at the missing request.
+// Only a runner in a startup state is retired by the driver's orphan check;
+// a RUNNING runner depends on the delete path under test.
+func runningRunnerWithPurgedRequest(t *testing.T, w *workWorld) (runnerID, sandboxID string) {
+	t.Helper()
+	session, sandboxID := w.runningSession(t)
+	runnerID = session.GetRunnerId()
+	if sandboxID == "" {
+		t.Fatal("running runner has no sandbox")
+	}
+	tag, err := w.env.DB.Pool.Exec(t.Context(), "DELETE FROM requests WHERE request_id = $1", session.GetDevSessionId())
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("purge the bound request: %v, %v", tag, err)
+	}
+	return runnerID, sandboxID
+}
+
+func requireSandboxDeleted(t *testing.T, w *workWorld, sandboxID string) {
+	t.Helper()
+	for _, sb := range w.fake.Sandboxes(w.osOrg) {
+		if sb.GetSandboxId() == sandboxID {
+			if sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
+				t.Fatalf("sandbox %s state = %s, want DELETED", sandboxID, sb.GetState())
+			}
+			return
+		}
+	}
+	t.Fatalf("sandbox %s is not tracked by OwnSand", sandboxID)
+}
+
+func TestDeleteRunnerWithPurgedRequest(t *testing.T) {
+	t.Parallel()
+	w := newWorkWorld(t, devsession.Timing{})
+	ctx := t.Context()
+	admin := w.env.User(w.org.Admin)
+	runnerID, sandboxID := runningRunnerWithPurgedRequest(t, w)
+
+	if _, err := admin.Work.DeleteRunner(ctx, connect.NewRequest(&sandrunv1.DeleteRunnerRequest{
+		OrganizationId: w.org.ID, RunnerId: runnerID,
+	})); err != nil {
+		t.Fatalf("DeleteRunner with a purged request: %v", err)
+	}
+	eventually(t, "runner deleted", func() bool {
+		return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+	})
+	if r := w.runner(t, runnerID); r.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_DELETED_BY_USER {
+		t.Fatalf("runner end reason = %s, want DELETED_BY_USER", r.GetEndReason())
+	}
+	requireSandboxDeleted(t, w, sandboxID)
+	var audits int
+	if err := w.env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE organization_id = $1 AND target_id = $2 AND action = $3",
+		w.org.ID, runnerID, int16(sandrunv1.AuditAction_AUDIT_ACTION_RUNNER_DELETED)).Scan(&audits); err != nil {
+		t.Fatal(err)
+	}
+	if audits != 1 {
+		t.Fatalf("runner deletion audit events = %d, want 1", audits)
+	}
+}
+
+func TestDeleteRunnerUnknownRunnerStaysNotFound(t *testing.T) {
+	t.Parallel()
+	w := newWorkWorld(t, devsession.Timing{})
+	_, err := w.env.User(w.org.Admin).Work.DeleteRunner(t.Context(), connect.NewRequest(&sandrunv1.DeleteRunnerRequest{
+		OrganizationId: w.org.ID, RunnerId: "00000000-0000-7000-8000-000000000001",
+	}))
+	if connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatalf("DeleteRunner of an unknown runner = %v, want not_found", err)
+	}
+}
