@@ -601,7 +601,7 @@ func TestGatedWatchKeepsEveryAnnouncedEventInOrder(t *testing.T) {
 func openGatedWatch(t *testing.T, fake *Fake, cursor string) (*http.Response, context.CancelFunc) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	target := fake.Server.URL + "/opbeta/outposts/devins?watch=true"
+	target := fake.Server.URL + "/opbeta/outposts/devins?watch=true&outpost=" + url.QueryEscape(fake.OutpostID)
 	if cursor != "" {
 		target += "&cursor=" + url.QueryEscape(cursor)
 	}
