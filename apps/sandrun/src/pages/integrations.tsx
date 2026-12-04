@@ -580,9 +580,12 @@ function GitHubSection({ admin }: { admin: boolean }) {
               aria-label={t("integrations.github.listLabel")}
             >
               {Array.from(installations.values(), (i) => (
-                <li key={i.installationId} className="list-row">
+                <li
+                  key={i.installationId}
+                  className="list-row github-installation-row"
+                >
                   <div className="list-main">
-                    <span className="list-title">
+                    <span className="list-title github-installation-title">
                       {i.githubAccountLogin} ·{" "}
                       {t(labels.gitHubInstallationState[i.state])}
                     </span>

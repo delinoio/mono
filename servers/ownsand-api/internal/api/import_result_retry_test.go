@@ -130,7 +130,11 @@ func TestImportResultRetryAfterSnapshotDeletionSendsDelete(t *testing.T) {
 	if n := copyRowCount(t, env, snapID, devB.ID); n != 0 {
 		t.Fatalf("copy rows after the late retry = %d, want 0", n)
 	}
-	time.Sleep(300 * time.Millisecond)
+	// The application of the result finished (import_result_apply_recovered).
+	// A fresh heartbeat acknowledgement is written after every command that the
+	// same application queued, so a second cleanup command is counted below
+	// without a fixed delay.
+	syncAgentChannel(agentB, 1)
 	if n := deleteSnapshotCommands(agentB, snapID); n != 1 {
 		t.Fatalf("delete commands = %d, want 1", n)
 	}

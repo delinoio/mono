@@ -24,8 +24,51 @@ export interface Auth {
   /** The latest sign-in attempt failed before navigation. */
   signInFailed: boolean;
   signOut(): Promise<void>;
-  /** A current access token for the control plane API resource. */
+  /**
+   * A current access token for the control plane API resource. It resolves
+   * to `undefined` when there is no usable session and rejects with
+   * `TokenRefreshError` when a refresh failed for a transient reason.
+   */
   getAccessToken(): Promise<string | undefined>;
+}
+
+/**
+ * The access token could not be refreshed because of a transient failure,
+ * such as a network error or an unavailable identity provider. The session
+ * itself may still be valid, so a later request can succeed.
+ */
+export class TokenRefreshError extends Error {
+  constructor(cause: unknown) {
+    super("access token refresh failed", { cause });
+    this.name = "TokenRefreshError";
+  }
+}
+
+/**
+ * Tells a transient token refresh failure from an ended session. The SDK
+ * rejects with a `TypeError` when `fetch` cannot reach the provider, with an
+ * `AbortError` or `TimeoutError` when the request times out, and with a
+ * `LogtoRequestError` whose code is `http_error_<status>` or `rate_limited`
+ * for a response without an OAuth error body. Server errors and rate limits
+ * are transient. A missing refresh token (`LogtoClientError`) and an OAuth
+ * rejection such as `invalid_grant` mean that the session ended.
+ */
+export function isTransientTokenError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  // `@logto/react` does not export the SDK's error guard, so match the
+  // documented error name. Replace this with the guard when it is exported.
+  if (error.name === "LogtoRequestError") {
+    const { code } = error as Error & { code?: unknown };
+    return (
+      code === "rate_limited" ||
+      (typeof code === "string" && /^http_error_5\d\d$/.test(code))
+    );
+  }
+  return (
+    error instanceof TypeError ||
+    error.name === "AbortError" ||
+    error.name === "TimeoutError"
+  );
 }
 
 const AuthContext = createContext<Auth | undefined>(undefined);
@@ -199,7 +242,7 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
     isAuthenticated,
     isLoading: sdkLoading,
     getIdTokenClaims,
-    getAccessToken,
+    getAccessTokenOrThrow,
     signInOrThrow,
     signOut,
   } = logto;
@@ -246,8 +289,20 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
       signOut: async () => {
         await signOut(window.location.origin);
       },
-      getAccessToken: async () =>
-        (await getAccessToken(API_RESOURCE)) ?? undefined,
+      getAccessToken: async () => {
+        try {
+          // The pinned SDK patch exposes the refresh rejection. The plain
+          // `getAccessToken` hides it and returns `undefined`, which the API
+          // transport reads as an ended session. Remove the patch use when
+          // the SDK exposes an operation-specific token result.
+          return (await getAccessTokenOrThrow(API_RESOURCE)) ?? undefined;
+        } catch (error) {
+          if (isTransientTokenError(error)) {
+            throw new TokenRefreshError(error);
+          }
+          return undefined;
+        }
+      },
     }),
     [
       sdkLoading,
@@ -257,7 +312,7 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
       startSignIn,
       signInFailed,
       signOut,
-      getAccessToken,
+      getAccessTokenOrThrow,
     ],
   );
   return <AuthContextProvider value={value}>{children}</AuthContextProvider>;

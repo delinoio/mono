@@ -255,6 +255,17 @@ func startAndServe(ctx context.Context, stop func(), cfg config.Config, tel *tel
 			return nil
 		}
 	}
+	// Worker admission gate, first check: a cancellation that arrived after
+	// the last listener check must not admit the lease worker, because its
+	// first lease acquisition would run with a live worker context.
+	if ctx.Err() != nil {
+		if metricsListener != nil {
+			_ = metricsListener.Close()
+		}
+		_ = listener.Close()
+		stop()
+		return nil
+	}
 	srv := newServer(handler, logger)
 
 	workersCtx, stopWorkers := context.WithCancel(context.Background())
@@ -262,7 +273,7 @@ func startAndServe(ctx context.Context, stop func(), cfg config.Config, tel *tel
 	workers.Add(1)
 	go func() {
 		defer workers.Done()
-		runWorkers(workersCtx)
+		runAdmittedWorkers(ctx, workersCtx, runWorkers)
 	}()
 	// stopAndWait releases the lease, which stops the lease components; it
 	// runs before the HTTP drain and again on return.
@@ -284,6 +295,20 @@ func startAndServe(ctx context.Context, stop func(), cfg config.Config, tel *tel
 		slog.String("secret_primary_key_id", cfg.SecretKeys.PrimaryKeyID()), slog.Bool("github_app", cfg.GitHub != nil),
 		slog.Bool("otlp_metrics_export", tel.MetricsExport), slog.Bool("otlp_logs_export", tel.LogsExport))
 	return runServers(ctx, stop, srv, listener, logger, shutdownTimeout, stopAndWait, metricsSrv, metricsListener)
+}
+
+// runAdmittedWorkers is the second worker admission check. The worker context
+// is detached from the startup context on purpose: the lease keeps renewing
+// while the HTTP server drains, and only stopAndWait ends it. So the worker
+// cannot see a startup cancellation itself. This check runs in the worker
+// goroutine, immediately before runWorkers can start the first lease
+// acquisition, and skips the workers when startup is already canceled.
+// runServers then closes the listeners on its own cancellation path.
+func runAdmittedWorkers(startupCtx, workersCtx context.Context, runWorkers func(context.Context)) {
+	if startupCtx.Err() != nil {
+		return
+	}
+	runWorkers(workersCtx)
 }
 
 // runServers shuts down public HTTP when the configured metrics listener

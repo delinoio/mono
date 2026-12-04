@@ -103,8 +103,15 @@ func TestFailedInitialStateReportClosesChannel(t *testing.T) {
 	if strings.Contains(logs, "agent_envelope_failed") {
 		t.Fatalf("an unreconciled channel must not take the open-channel failure path: %s", logs)
 	}
-	if _, err := org.OwnerClient.Sandbox.CreateSandbox(context.Background(), connect.NewRequest(createReq(org.ID))); err == nil {
+	// A device without a live channel is a transient condition, so the create
+	// fails with unavailable. Any other error, such as internal or
+	// failed_precondition, is a different failure and must not pass here.
+	_, err := org.OwnerClient.Sandbox.CreateSandbox(context.Background(), connect.NewRequest(createReq(org.ID)))
+	if err == nil {
 		t.Fatal("a sandbox was placed on a device without a reconciled channel")
+	}
+	if code := testenv.Code(err); code != connect.CodeUnavailable {
+		t.Fatalf("create on a device without a reconciled channel failed with code %v (%v), want %v", code, err, connect.CodeUnavailable)
 	}
 
 	// The database recovers (the fault was one-shot) and the agent connects

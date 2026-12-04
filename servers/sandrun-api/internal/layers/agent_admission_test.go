@@ -498,18 +498,8 @@ func TestDevinAdmissionRecoveryWithOneConnectionPool(t *testing.T) {
 	}
 	w.env.Stop()
 
-	onePool := func(opts *app.Options) {
-		cfg := opts.DB.Pool.Config()
-		cfg.MaxConns = 1
-		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(pool.Close)
-		opts.DB = &db.DB{Pool: pool}
-	}
 	var next layers.Layers
-	replica := w.env.NewReplica(t, onePool, testenv.WithLayerOptions(layers.Options{
+	replica := w.env.NewReplica(t, oneConnectionPool(t), testenv.WithLayerOptions(layers.Options{
 		OwnSand: w.fake, AgentTiming: timing, Devin: devin.Options{BaseURL: fake.Server.URL},
 	}, &next))
 	// The bounded wait fails instead of hanging when recovery blocks on a
@@ -522,6 +512,196 @@ func TestDevinAdmissionRecoveryWithOneConnectionPool(t *testing.T) {
 		t.Fatalf("after recovery of a foreign claim: phase %s, acceptor %q, release attempts %d", phase, acceptor, fake.ReleaseAttempts(sid))
 	}
 	t.Log("A replica with a one-connection pool resolved the foreign marker without a second pool connection.")
+}
+
+// oneConnectionPool gives a replica a pool of one connection. A second pool
+// acquisition while a transaction holds that connection waits until its
+// context ends.
+func oneConnectionPool(t *testing.T) testenv.Option {
+	t.Helper()
+	return func(opts *app.Options) {
+		cfg := opts.DB.Pool.Config()
+		cfg.MaxConns = 1
+		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		opts.DB = &db.DB{Pool: pool}
+	}
+}
+
+// crossIntegrationRenewal holds a QUEUED Devin request whose claim belongs to
+// integration `original`. After the original instance stopped, the only
+// integration with a runner profile is `watcher`, so a watcher or a recovery
+// pass must reach the original integration's credential through its row.
+type crossIntegrationRenewal struct {
+	sid       string
+	requestID string
+	original  string
+	watcher   string
+}
+
+// startCrossIntegrationRenewal admits sid through the original integration,
+// then stops the instance and moves the only runner profile to a second
+// integration with its own credentials.
+func (w *devinWorld) startCrossIntegrationRenewal(t *testing.T, fake *devinfake.Fake, sid string) crossIntegrationRenewal {
+	t.Helper()
+	w.full()
+	eventually(t, "the original Devin stream", func() bool { return fake.Streams() == 1 })
+	fake.AddSession(sid, true)
+	req := w.requestBySource(t, sid)
+	if req.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+		t.Fatalf("initial request state = %s, want QUEUED", req.GetState())
+	}
+	var original string
+	if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT agent_integration_id::text FROM agent_claims WHERE request_id = $1",
+		req.GetRequestId()).Scan(&original); err != nil {
+		t.Fatal(err)
+	}
+	watcher := w.createIntegration(t, &sandrunv1.CreateAgentIntegrationRequest{
+		Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, Name: "devin-watcher",
+		Settings: &sandrunv1.CreateAgentIntegrationRequest_Devin{Devin: &sandrunv1.DevinSettings{OutpostName: "sandrun-outpost"}},
+		Credentials: &sandrunv1.CreateAgentIntegrationRequest_DevinCredentials{DevinCredentials: &sandrunv1.DevinCredentials{
+			ApiToken: devinAPIToken, OutpostToken: devinOutpostToken}},
+	})
+	w.env.Stop()
+	if _, err := w.env.DB.Pool.Exec(t.Context(), "UPDATE runner_profiles SET agent_integration_id = $1 WHERE runner_profile_id = $2",
+		watcher, w.profileID); err != nil {
+		t.Fatal(err)
+	}
+	return crossIntegrationRenewal{sid: sid, requestID: req.GetRequestId(), original: original, watcher: watcher}
+}
+
+// TestDevinCrossIntegrationRenewalWithOneConnectionPool proves that a live
+// renewal whose claim belongs to another integration than the watcher reads
+// the original integration's credential through the admission transaction.
+// The transaction holds the row lock of the pending marker while the vendor
+// call runs. With pool_max_conns=1 a credential read through the pool would
+// wait for a second connection and never finish.
+func TestDevinCrossIntegrationRenewalWithOneConnectionPool(t *testing.T) {
+	t.Parallel()
+	const sid = "ses-one-connection-renewal"
+	fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+	timing := fastAgentTiming()
+	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
+		layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: fake.Server.URL}})
+	renewal := w.startCrossIntegrationRenewal(t, fake, sid)
+	fake.ExpireClaim(sid)
+
+	var next layers.Layers
+	replica := w.env.NewReplica(t, oneConnectionPool(t), testenv.WithLayerOptions(layers.Options{
+		OwnSand: w.fake, AgentTiming: timing, Devin: devin.Options{BaseURL: fake.Server.URL},
+	}, &next))
+	// The wait is bounded: a stalled renewal fails the test after 15 seconds.
+	eventually(t, "the cross-integration renewal on a one-connection pool", func() bool {
+		phase, acceptor := fake.State(sid)
+		return phase == "claimed" && acceptor == "sandrun-"+renewal.requestID && pendingAdmissions(t, replica, w.org.ID) == 0
+	})
+	claim, err := next.Agents.Claim(t.Context(), renewal.requestID)
+	if err != nil || claim.State != agent.ClaimHeld || claim.IntegrationID != renewal.original {
+		t.Fatalf("claim after the renewal = %+v, error = %v, want a held claim of integration %s", claim, err, renewal.original)
+	}
+	if fake.Claims(sid) != 2 || fake.ReleaseAttempts(sid) != 0 {
+		t.Fatalf("vendor claims = %d and release attempts = %d, want 2 and 0", fake.Claims(sid), fake.ReleaseAttempts(sid))
+	}
+	t.Log("A replica with a one-connection pool renewed a claim of another integration without a second pool connection.")
+}
+
+// TestDevinRenewalMarkerRecoveryWithOneConnectionPool proves that recovery of
+// a persisted renewal marker of another integration settles the renewal on a
+// one-connection pool.
+func TestDevinRenewalMarkerRecoveryWithOneConnectionPool(t *testing.T) {
+	t.Parallel()
+	const sid = "ses-one-connection-renewal-marker"
+	fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+	timing := fastAgentTiming()
+	timing.PollInterval = time.Hour
+	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
+		layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: fake.Server.URL}})
+	renewal := w.startCrossIntegrationRenewal(t, fake, sid)
+	// The claim lapsed in SandRun's records and the call reached the vendor,
+	// which holds the claim for SandRun's worker: only the marker remains.
+	if _, err := w.env.DB.Pool.Exec(t.Context(), "UPDATE agent_claims SET state = $2 WHERE request_id = $1",
+		renewal.requestID, int16(agent.ClaimReleased)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.env.DB.Pool.Exec(t.Context(), `INSERT INTO pending_agent_claims
+		(request_id, organization_id, agent_integration_id, vendor, vendor_request_id, phase, renewal, worker_id)
+		SELECT request_id, organization_id, agent_integration_id, vendor, vendor_request_id, 2, true, worker_id
+		FROM agent_claims WHERE request_id = $1`, renewal.requestID); err != nil {
+		t.Fatal(err)
+	}
+
+	var next layers.Layers
+	replica := w.env.NewReplica(t, oneConnectionPool(t), testenv.WithLayerOptions(layers.Options{
+		OwnSand: w.fake, AgentTiming: timing, Devin: devin.Options{BaseURL: fake.Server.URL},
+	}, &next))
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	next.Agents.Poll(ctx)
+	assertNoPendingAdmission(t, replica, w.org.ID)
+	claim, err := next.Agents.Claim(ctx, renewal.requestID)
+	if err != nil || claim.State != agent.ClaimHeld || claim.IntegrationID != renewal.original {
+		t.Fatalf("claim after recovery = %+v, error = %v, want a held claim of integration %s", claim, err, renewal.original)
+	}
+	if fake.ReleaseAttempts(sid) != 0 {
+		t.Fatalf("recovery of a renewal marker released the vendor claim %d times", fake.ReleaseAttempts(sid))
+	}
+	t.Log("A replica with a one-connection pool settled the persisted renewal marker of another integration.")
+}
+
+// TestDevinPendingReleaseWithOneConnectionPool proves that recovery releases
+// the vendor claim of a marker without a request, through its own
+// transaction, on a one-connection pool.
+func TestDevinPendingReleaseWithOneConnectionPool(t *testing.T) {
+	t.Parallel()
+	const sid = "ses-one-connection-release"
+	fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+	timing := fastAgentTiming()
+	timing.PollInterval = time.Hour
+	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
+		layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: fake.Server.URL}})
+	eventually(t, "the original Devin stream", func() bool { return fake.Streams() == 1 })
+	fake.AddSession(sid, false)
+	requestID := api.NewID()
+	workerID := "sandrun-" + requestID
+	// The vendor accepted the call of an instance that stopped before it
+	// stored a request: only release remains.
+	vendorClaim, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
+		fake.Server.URL+"/opbeta/outposts/devins/"+sid+"/claim", strings.NewReader(`{"acceptor_id":"`+workerID+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	vendorClaim.Header.Set("Authorization", "Bearer "+devinAPIToken)
+	resp, err := http.DefaultClient.Do(vendorClaim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("vendor claim status = %d, want 200", resp.StatusCode)
+	}
+	if _, err := w.env.DB.Pool.Exec(t.Context(), `INSERT INTO pending_agent_claims
+		(request_id, organization_id, agent_integration_id, vendor, vendor_request_id, phase, worker_id)
+		SELECT $1, organization_id, agent_integration_id, $2, $3, 2, $4
+		FROM runner_profiles WHERE runner_profile_id = $5`, requestID, int16(sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN), sid, workerID, w.profileID); err != nil {
+		t.Fatal(err)
+	}
+	w.env.Stop()
+
+	var next layers.Layers
+	replica := w.env.NewReplica(t, oneConnectionPool(t), testenv.WithLayerOptions(layers.Options{
+		OwnSand: w.fake, AgentTiming: timing, Devin: devin.Options{BaseURL: fake.Server.URL},
+	}, &next))
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	next.Agents.Poll(ctx)
+	assertNoPendingAdmission(t, replica, w.org.ID)
+	if phase, acceptor := fake.State(sid); phase != "pending" || acceptor != "" || fake.Releases(sid) != 1 {
+		t.Fatalf("after recovery: phase %s, acceptor %q, releases %d, want a pending entry released once", phase, acceptor, fake.Releases(sid))
+	}
+	t.Log("A replica with a one-connection pool released the unused vendor claim and cleared the marker.")
 }
 
 func pendingAdmissions(t *testing.T, env *testenv.Env, orgID string) int {

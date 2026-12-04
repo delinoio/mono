@@ -124,15 +124,30 @@ func (h *Hub) drainWatcher(w *watcher) {
 	h.draining[orgID][w] = struct{}{}
 }
 
+// finishWatcher marks a watcher as ended and removes it from the draining
+// set. It then schedules a sync, because a replacement for the same
+// integration waits for this watcher's done (see isDrainingLocked).
 func (h *Hub) finishWatcher(w *watcher) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	close(w.done)
 	orgID := w.in.OrganizationID
 	delete(h.draining[orgID], w)
 	if len(h.draining[orgID]) == 0 {
 		delete(h.draining, orgID)
 	}
+	h.mu.Unlock()
+	h.kickSync()
+}
+
+// isDrainingLocked reports whether a watcher of the integration is still in
+// the draining set. The caller holds h.mu.
+func (h *Hub) isDrainingLocked(orgID, integrationID string) bool {
+	for w := range h.draining[orgID] {
+		if w.in.ID == integrationID {
+			return true
+		}
+	}
+	return false
 }
 
 func stopWatchers(watchers []*watcher) {
@@ -218,6 +233,15 @@ func (h *Hub) runWatchers(ctx context.Context) error {
 	}
 }
 
+// syncWatchers reconciles the running watchers with the desired set. It never
+// waits for a stopping watcher: a vendor watch can take its whole drain budget
+// to return (the Claude orchestrator takes up to 55 seconds), and waiting here
+// would delay the start or update of every unrelated watcher by that time.
+// A stopped watcher stays in h.draining until it returns. The integration of a
+// draining watcher gets no replacement until then, so one integration never
+// has two watchers; finishWatcher schedules the sync that starts it. Callers
+// that need the wait (organization deletion, lease loss) join the draining set
+// themselves with stopWatchers.
 func (h *Hub) syncWatchers(ctx context.Context) {
 	want, err := h.desiredWatchers(ctx)
 	if err != nil {
@@ -237,15 +261,22 @@ func (h *Hub) syncWatchers(ctx context.Context) {
 	}
 	var start []desired
 	for id, d := range want {
-		if _, ok := h.watchers[id]; !ok && h.stopped[d.in.OrganizationID] == 0 {
-			start = append(start, d)
+		if _, ok := h.watchers[id]; ok || h.stopped[d.in.OrganizationID] > 0 {
+			continue
 		}
+		if h.isDrainingLocked(d.in.OrganizationID, id) {
+			continue
+		}
+		start = append(start, d)
 	}
 	h.mu.Unlock()
-	stopWatchers(stop)
 	for _, w := range stop {
-		h.log.InfoContext(ctx, "vendor_watch_stopped", slog.String("organization_id", w.in.OrganizationID), slog.String("agent_integration_id", w.in.ID),
-			slog.String("vendor", VendorLabel(w.in.Vendor)))
+		w.cancel()
+		go func() {
+			<-w.done
+			h.log.InfoContext(ctx, "vendor_watch_stopped", slog.String("organization_id", w.in.OrganizationID), slog.String("agent_integration_id", w.in.ID),
+				slog.String("vendor", VendorLabel(w.in.Vendor)))
+		}()
 	}
 	for _, d := range start {
 		v := h.vendors[d.in.Vendor]

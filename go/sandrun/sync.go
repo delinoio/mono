@@ -107,10 +107,10 @@ type SyncResult struct {
 //     Sync checks the manifest and reads the pending update list under the lock.
 //  7. The changed files go in one tar archive next to the workspace, which
 //     the guest tar extracts into the workspace. Before apply, sync records
-//     overwrites and strict regular-file deletions in the pending list and
-//     the content digests of the new regular files in the created-file
-//     record. After confirming the new manifest, sync removes the list, the
-//     record, the archive and the lock.
+//     overwrites and strict deletions of regular files, executable files and
+//     symbolic links in the pending list and the content digests of the new
+//     regular files in the created-file record. After confirming the new
+//     manifest, sync removes the list, the record, the archive and the lock.
 //
 // The deleted files are removed before the archive is extracted, so that a
 // path can change between a file and a directory; the directories that

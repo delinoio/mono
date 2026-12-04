@@ -245,7 +245,23 @@ const (
 	// characters (for example U+2708) become wide with U+FE0F. It keeps ASCII
 	// and Latin letters from widening.
 	emojiBaseMin = 0x203c
+	// copyrightSign and registeredSign are narrow emoji bases below
+	// emojiBaseMin that U+FE0F widens to two cells.
+	copyrightSign  = '\u00a9'
+	registeredSign = '\u00ae'
+	// combiningEnclosingKeycap closes a fully qualified keycap sequence: a
+	// digit, # or * followed by U+FE0F and this mark. Terminals draw it as
+	// one two-cell emoji.
+	combiningEnclosingKeycap = '\u20e3'
 )
+
+// isKeycapBase reports the characters that start a keycap sequence.
+func isKeycapBase(r rune) bool { return (r >= '0' && r <= '9') || r == '#' || r == '*' }
+
+// isNarrowEmojiBase reports a narrow base that U+FE0F widens to two cells.
+func isNarrowEmojiBase(r rune) bool {
+	return r >= emojiBaseMin || r == copyrightSign || r == registeredSign
+}
 
 func isEmojiModifier(r rune) bool { return r >= 0x1f3fb && r <= 0x1f3ff }
 
@@ -263,7 +279,9 @@ func isHangulSyllable(r rune) bool { return r >= 0xac00 && r <= 0xd7a3 }
 // displayWidth counts terminal cells in text that has already been escaped.
 // It measures clusters without a segmentation library: combining marks, emoji
 // modifiers, zero-width joiners and the element joined by one add no cells,
-// U+FE0F widens a narrow emoji base to two cells, and vowel or trailing jamo
+// U+FE0F widens a narrow emoji base (including U+00A9 and U+00AE) to two
+// cells, a fully qualified keycap (a digit, # or * with U+FE0F and U+20E3)
+// takes two cells, and vowel or trailing jamo
 // that continue a Hangul syllable add no cells (a lone one takes one cell).
 func displayWidth(text string) int {
 	cells := 0
@@ -272,8 +290,14 @@ func displayWidth(text string) int {
 		widenable   bool // the open base is narrow and U+FE0F widens it
 		afterJoiner bool // the next element joins the open base
 		inHangul    bool // the open base is a Hangul leading jamo or syllable
+		keycapBase  bool // the previous character is a keycap base
+		keycapVS    bool // the previous character is U+FE0F directly after a keycap base
 	)
 	for _, r := range text {
+		// A keycap needs its base, U+FE0F and U+20E3 to be adjacent, so both
+		// flags describe only the previous character.
+		afterKeycapBase, afterKeycapVS := keycapBase, keycapVS
+		keycapBase, keycapVS = false, false
 		switch {
 		case r == zeroWidthJoiner:
 			afterJoiner = hasBase
@@ -285,6 +309,10 @@ func displayWidth(text string) int {
 				cells++
 				widenable = false
 			}
+			keycapVS = afterKeycapBase
+			continue
+		case r == combiningEnclosingKeycap && afterKeycapVS:
+			cells++
 			continue
 		case unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r):
 			continue
@@ -312,7 +340,8 @@ func displayWidth(text string) int {
 		}
 		cells += w
 		hasBase, afterJoiner = true, false
-		widenable = w == 1 && r >= emojiBaseMin && !isHangulContinuation(r)
+		widenable = w == 1 && isNarrowEmojiBase(r) && !isHangulContinuation(r)
+		keycapBase = isKeycapBase(r)
 		inHangul = isHangulLeading(r) || isHangulSyllable(r) || isHangulContinuation(r)
 	}
 	return cells

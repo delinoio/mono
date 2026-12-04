@@ -531,13 +531,13 @@ func (s *Service) failUnsentExport(ctx context.Context, conn *hub.Conn, orgID, s
 			_ = backoff.Sleep(dbCtx, delay)
 			continue
 		}
-		channelClosed := s.Hub.Get(conn.DeviceID) == conn
+		// Check ownership and close under one hub lock. A separate lookup
+		// followed by conn.Close could close a replacement channel that
+		// registers between the two steps and log a stale flag.
+		channelClosed := s.Hub.CloseIfCurrent(conn, errExportClaimNotReleased)
 		s.Logger.ErrorContext(dbCtx, "export_fail_transition_failed", slog.String("snapshot_id", snapshotID), slog.String("command_id", commandID), slog.String("channel_id", conn.ID),
 			slog.String("reason", string(reason)), cause, slog.Bool("applied", false), slog.Int("attempts", attempt),
 			slog.Bool("channel_closed", channelClosed), slog.Any("error", err))
-		if channelClosed {
-			conn.Close(errExportClaimNotReleased)
-		}
 		return
 	}
 }

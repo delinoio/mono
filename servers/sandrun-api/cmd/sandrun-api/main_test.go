@@ -146,6 +146,185 @@ func TestCanceledStartup(t *testing.T) {
 	}
 }
 
+// cancelAfterErrChecks is a startup context that cancels itself right after
+// its n-th Err call returns nil. It injects a cancellation at an exact point
+// between two startup checks without a test hook in production code.
+type cancelAfterErrChecks struct {
+	context.Context
+	cancel    context.CancelFunc
+	remaining atomic.Int32
+}
+
+func newCancelAfterErrChecks(parent context.Context, n int32) *cancelAfterErrChecks {
+	ctx, cancel := context.WithCancel(parent)
+	c := &cancelAfterErrChecks{Context: ctx, cancel: cancel}
+	c.remaining.Store(n)
+	return c
+}
+
+func (c *cancelAfterErrChecks) Err() error {
+	err := c.Context.Err()
+	if c.remaining.Add(-1) == 0 {
+		c.cancel()
+	}
+	return err
+}
+
+// TestCanceledStartupBeforeWorkerAdmission cancels startup after the final
+// listener check and before the lease worker is admitted. The worker must not
+// start, so no lease acquisition begins, and the bound listeners must close.
+func TestCanceledStartupBeforeWorkerAdmission(t *testing.T) {
+	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
+	t.Setenv("OTEL_SERVICE_NAME", "")
+
+	for _, tc := range []struct {
+		name          string
+		enableMetrics bool
+		// errChecks counts the startup checks that return nil before the
+		// cancellation: the entry check and one check per bound listener.
+		errChecks int32
+		binds     int
+	}{
+		{name: "after public bind without metrics", errChecks: 2, binds: 1},
+		{name: "after metrics bind", enableMetrics: true, errChecks: 3, binds: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			tel, err := telemetry.New(t.Context(), telemetry.Options{
+				ServiceName: "sandrun-api",
+				Stdout:      &logs,
+				LookupEnv:   func(string) (string, bool) { return "", false },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tel.Shutdown(context.Background())
+
+			cfg := config.Config{Addr: "127.0.0.1:0", SecretKeys: &secrets.Keyring{}}
+			if tc.enableMetrics {
+				cfg.MetricsAddr = "127.0.0.1:0"
+			}
+			ctx := newCancelAfterErrChecks(t.Context(), tc.errChecks)
+			defer ctx.cancel()
+			var listeners []*startupListener
+			listen := func(_, _ string) (net.Listener, error) {
+				listener := bindStartupListener(t)
+				listeners = append(listeners, listener)
+				return listener, nil
+			}
+			var workerCalls atomic.Int32
+			stopCalls := 0
+			err = startAndServe(ctx, func() { stopCalls++ }, cfg, tel, http.NotFoundHandler(),
+				listen, func(context.Context) { workerCalls.Add(1) })
+			if err != nil {
+				t.Errorf("canceled startup returned %v, want nil", err)
+			}
+			if stopCalls != 1 {
+				t.Errorf("stop calls = %d, want 1", stopCalls)
+			}
+			if calls := workerCalls.Load(); calls != 0 {
+				t.Errorf("lease worker calls = %d, want 0", calls)
+			}
+			if len(listeners) != tc.binds {
+				t.Errorf("listener binds = %d, want %d", len(listeners), tc.binds)
+			}
+			if logOutput := logs.String(); strings.Contains(logOutput, "server_started") {
+				t.Errorf("logged serving during canceled startup: %s", logOutput)
+			}
+			for _, listener := range listeners {
+				listener.checkClosedWithoutServing(t)
+			}
+		})
+	}
+}
+
+// TestRunAdmittedWorkers checks the admission check in the worker goroutine:
+// a canceled startup context skips the workers, and a live one runs them with
+// the worker context, which a startup cancellation does not end.
+func TestRunAdmittedWorkers(t *testing.T) {
+	t.Parallel()
+
+	t.Run("canceled startup skips the workers", func(t *testing.T) {
+		t.Parallel()
+		startupCtx, cancel := context.WithCancel(t.Context())
+		cancel()
+		calls := 0
+		runAdmittedWorkers(startupCtx, context.Background(), func(context.Context) { calls++ })
+		if calls != 0 {
+			t.Errorf("worker calls = %d, want 0", calls)
+		}
+	})
+	t.Run("live startup runs the workers with the worker context", func(t *testing.T) {
+		t.Parallel()
+		startupCtx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		workersCtx, stopWorkers := context.WithCancel(t.Context())
+		defer stopWorkers()
+		var got context.Context
+		runAdmittedWorkers(startupCtx, workersCtx, func(ctx context.Context) { got = ctx })
+		if got != workersCtx {
+			t.Errorf("worker context = %v, want the worker context", got)
+		}
+		cancel()
+		if got.Err() != nil {
+			t.Errorf("worker context ended with the startup context: %v", got.Err())
+		}
+	})
+}
+
+// TestStartAndServeAdmitsAndDrainsWorkers checks that a successful startup
+// admits the lease worker, keeps it running while the HTTP server drains after
+// a stop signal, and waits for it before returning.
+func TestStartAndServeAdmitsAndDrainsWorkers(t *testing.T) {
+	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
+	t.Setenv("OTEL_SERVICE_NAME", "")
+
+	tel, err := telemetry.New(t.Context(), telemetry.Options{
+		ServiceName: "sandrun-api",
+		Stdout:      io.Discard,
+		LookupEnv:   func(string) (string, bool) { return "", false },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tel.Shutdown(context.Background())
+
+	cfg := config.Config{Addr: "127.0.0.1:0", SecretKeys: &secrets.Keyring{}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	listen := func(_, _ string) (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") }
+	started := make(chan struct{})
+	var workerExited atomic.Bool
+	done := make(chan error, 1)
+	go func() {
+		done <- startAndServe(ctx, func() {}, cfg, tel, http.NotFoundHandler(), listen, func(workersCtx context.Context) {
+			close(started)
+			<-workersCtx.Done()
+			workerExited.Store(true)
+		})
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("lease worker was not admitted")
+	}
+	if workerExited.Load() {
+		t.Fatal("lease worker stopped before the stop signal")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("startAndServe returned %v, want nil", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("startAndServe did not return after the stop signal")
+	}
+	if !workerExited.Load() {
+		t.Error("startAndServe returned before the lease worker stopped")
+	}
+}
+
 // TestCanceledStartupReportsMetricsBindFailure checks that a metrics bind
 // failure is returned, not swallowed, when startup is canceled by the same
 // event, and that neither the public listener nor the workers are left running.
