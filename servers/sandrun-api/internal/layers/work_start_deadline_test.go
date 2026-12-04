@@ -3,7 +3,9 @@
 package layers_test
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -201,6 +203,18 @@ func TestStartTimeoutWriteRetry(t *testing.T) {
 	if got := w.runner(t, runnerID).GetState(); got != sandrunv1.RunnerState_RUNNER_STATE_CREATING {
 		t.Fatalf("state after rejected timeout write = %s, want CREATING", got)
 	}
+	// The window above only proves the absence of a second rejection until
+	// poll/2. Anchor the retry to the first rejection: the driver must wait the
+	// whole poll interval before it tries the write again. The rejected
+	// transaction rolls back, so the trigger cannot record the attempt time;
+	// the driver's structured log line carries it instead.
+	eventually(t, "the retried timeout write", func() bool {
+		return len(startFailureRejections(t, w.env.Logs.String())) >= 2
+	})
+	rejections := startFailureRejections(t, w.env.Logs.String())
+	if gap := rejections[1].Sub(rejections[0]); gap < poll {
+		t.Fatalf("consecutive rejected timeout writes were %v apart, want at least the %v poll interval", gap, poll)
+	}
 
 	if _, err := pool.Exec(ctx, "DROP TRIGGER reject_start_failure ON runners"); err != nil {
 		t.Fatal(err)
@@ -216,6 +230,31 @@ func TestStartTimeoutWriteRetry(t *testing.T) {
 	if got := fake.Calls("GetSandbox"); got != 0 {
 		t.Fatalf("expired runner issued %d GetSandbox calls, want 0", got)
 	}
+}
+
+// startFailureRejections returns the log time of each rejected start-failure
+// write, in log order.
+func startFailureRejections(t *testing.T, logs string) []time.Time {
+	t.Helper()
+	var times []time.Time
+	scanner := bufio.NewScanner(strings.NewReader(logs))
+	scanner.Buffer(nil, 1<<20)
+	for scanner.Scan() {
+		var line struct {
+			Time time.Time `json:"time"`
+			Msg  string    `json:"msg"`
+		}
+		if err := json.Unmarshal(scanner.Bytes(), &line); err != nil {
+			t.Fatalf("decode log line %q: %v", scanner.Text(), err)
+		}
+		if line.Msg == "runner_start_failure_update_failed" {
+			times = append(times, line.Time)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return times
 }
 
 func TestRunnerTransitionWriteRetry(t *testing.T) {
