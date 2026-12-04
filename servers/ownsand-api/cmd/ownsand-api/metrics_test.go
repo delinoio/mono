@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -11,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/delinoio/mono/servers/internal/telemetry"
 )
@@ -43,10 +46,12 @@ func TestMetricsServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !slices.Contains(strings.Split(string(body), "\n"), "ownsand_test_gauge 3") {
-		t.Fatalf("metrics: %d %s", resp.StatusCode, body)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("metrics status = %d, want %d", resp.StatusCode, http.StatusOK)
+	}
+	if err := checkMetricsSample(resp.Body, "ownsand_test_gauge 3"); err != nil {
+		t.Fatal(err)
 	}
 	for _, path := range []string{"/", "/healthz", "/delino.ownsand.v1.OrganizationService/ListOrganizations"} {
 		resp, err := http.Get(srv.URL + path)
@@ -58,4 +63,37 @@ func TestMetricsServer(t *testing.T) {
 			t.Fatalf("%s: %d", path, resp.StatusCode)
 		}
 	}
+}
+
+// checkMetricsSample reads the whole scrape body and reports a read error
+// before it examines the samples, so a truncated response cannot pass.
+func checkMetricsSample(body io.Reader, want string) error {
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return fmt.Errorf("read metrics response: %w", err)
+	}
+	if !slices.Contains(strings.Split(string(data), "\n"), want) {
+		return fmt.Errorf("metrics response lacks sample %q:\n%s", want, data)
+	}
+	return nil
+}
+
+func TestMetricsServerSample(t *testing.T) {
+	const want = "ownsand_test_gauge 3"
+	for _, value := range []string{"3", "30", "3.5"} {
+		t.Run(value, func(t *testing.T) {
+			body := strings.NewReader("# TYPE ownsand_test_gauge gauge\nownsand_test_gauge " + value + "\n")
+			err := checkMetricsSample(body, want)
+			if (err == nil) != (value == "3") {
+				t.Fatalf("checkMetricsSample for gauge value %s returned %v", value, err)
+			}
+		})
+	}
+
+	t.Run("read error", func(t *testing.T) {
+		body := io.MultiReader(strings.NewReader(want+"\n"), iotest.ErrReader(io.ErrUnexpectedEOF))
+		if err := checkMetricsSample(body, want); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("checkMetricsSample returned %v, want %v", err, io.ErrUnexpectedEOF)
+		}
+	})
 }
