@@ -233,9 +233,10 @@ func runWithConfigErrorHandler(args []string, stdin io.Reader, stdout, stderr io
 	// The service definition carries the state directory only when the flag
 	// is set: a directory that comes from the environment or the host default
 	// keeps the behavior of the environment-only service definition. The
-	// service runs in another working directory, so the path is made absolute.
+	// service runs in another working directory, so the path is made absolute
+	// without cleaning it (see serviceStateDirPath).
 	if explicitStateDir != "" && (cmd == "service print" || cmd == "service install") {
-		abs, err := filepath.Abs(explicitStateDir)
+		abs, err := serviceStateDirPath(explicitStateDir)
 		if err != nil {
 			fmt.Fprintln(stderr, "ownsand-agent:", err)
 			return exitUsage
