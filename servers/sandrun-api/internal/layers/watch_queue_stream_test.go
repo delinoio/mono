@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
@@ -233,22 +234,26 @@ func TestWatchQueueStreamLimitAcrossOrganizations(t *testing.T) {
 	other := env.NewOrg("carol")
 	env.Join(second.ID, second.Owner, first.Member, sandrunv1.Role_ROLE_MEMBER)
 	second.Member = first.Member
+	// Every watch of the shared user goes through the probe, which reports
+	// when the server has released the user's slots.
+	probe := newWatchQueueResponseProbe(t, env)
+	userWork := probe.work(first.Member)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	oneCtx, cancelOne := context.WithCancel(ctx)
 	defer cancelOne()
 	twoCtx, cancelTwo := context.WithCancel(ctx)
 	defer cancelTwo()
-	one := startQueueWatch(t, oneCtx, env, first)
+	one := startQueueWatchWith(t, oneCtx, userWork, first)
 	requireEmptyQueueSnapshot(t, one)
-	two := startQueueWatch(t, twoCtx, env, second)
+	two := startQueueWatchWith(t, twoCtx, userWork, second)
 	requireEmptyQueueSnapshot(t, two)
 	for i := range 5 {
 		org := [2]testenv.Org{first, second}[i%2]
-		requireWatchQueueRejected(t, startQueueWatch(t, ctx, env, org), connect.CodeResourceExhausted)
+		requireWatchQueueRejected(t, startQueueWatchWith(t, ctx, userWork, org), connect.CodeResourceExhausted)
 	}
 	other.Member = first.Member
-	requireWatchQueueRejected(t, startQueueWatch(t, ctx, env, other), connect.CodeNotFound)
+	requireWatchQueueRejected(t, startQueueWatchWith(t, ctx, userWork, other), connect.CodeNotFound)
 	admin := first
 	admin.Member = first.Admin
 	requireEmptyQueueSnapshot(t, startQueueWatch(t, ctx, env, admin))
@@ -256,21 +261,24 @@ func TestWatchQueueStreamLimitAcrossOrganizations(t *testing.T) {
 
 	requireWatchQueueLimitWarnings(t, env, first.Member, first.ID, 1, 1)
 	env.Clock.Advance(10 * time.Second)
-	requireWatchQueueRejected(t, startQueueWatch(t, ctx, env, second), connect.CodeResourceExhausted)
+	requireWatchQueueRejected(t, startQueueWatchWith(t, ctx, userWork, second), connect.CodeResourceExhausted)
 	requireWatchQueueLimitWarnings(t, env, first.Member, second.ID, 2, 5)
 	cancelOne()
 	_ = one.Close()
-	replacement := waitForQueueWatchSlot(t, ctx, env, first)
+	replacement := waitForQueueWatchSlotWith(t, ctx, userWork, first)
 	t.Log("A replacement watch received a snapshot after client cancellation.")
 
 	// Empty the user's active streams while the warning interval is open.
-	// Reopening all slots must preserve the warning limit.
+	// Wait until the server released both slots, so the user's stream count
+	// reaches zero and the server must carry the warning interval across it.
 	_ = replacement.Close()
 	cancelTwo()
 	_ = two.Close()
-	waitForQueueWatchSlot(t, ctx, env, first)
-	waitForQueueWatchSlot(t, ctx, env, second)
-	requireWatchQueueRejected(t, startQueueWatch(t, ctx, env, second), connect.CodeResourceExhausted)
+	probe.waitIdle(t, ctx, first.Member)
+	t.Log("The server finished every watch response of the user, so both slots were released.")
+	waitForQueueWatchSlotWith(t, ctx, userWork, first)
+	waitForQueueWatchSlotWith(t, ctx, userWork, second)
+	requireWatchQueueRejected(t, startQueueWatchWith(t, ctx, userWork, second), connect.CodeResourceExhausted)
 	requireWatchQueueLimitWarnings(t, env, first.Member, second.ID, 2, 5)
 	t.Log("Warnings remained limited to one per user per 10 seconds, including after closing and reopening all streams.")
 }
@@ -303,8 +311,13 @@ func requireEmptyQueueSnapshot(t *testing.T, watch *connect.ServerStreamForClien
 
 func waitForQueueWatchSlot(t *testing.T, ctx context.Context, env *testenv.Env, org testenv.Org) *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse] {
 	t.Helper()
+	return waitForQueueWatchSlotWith(t, ctx, env.User(org.Member).Work, org)
+}
+
+func waitForQueueWatchSlotWith(t *testing.T, ctx context.Context, work sandrunv1connect.WorkServiceClient, org testenv.Org) *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse] {
+	t.Helper()
 	for {
-		watch := startQueueWatch(t, ctx, env, org)
+		watch := startQueueWatchWith(t, ctx, work, org)
 		if watch.Receive() {
 			t.Cleanup(func() { _ = watch.Close() })
 			if watch.Msg().GetSnapshotComplete() == nil {
@@ -319,6 +332,84 @@ func waitForQueueWatchSlot(t *testing.T, ctx context.Context, env *testenv.Env, 
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// watchQueueResponseProbe is an HTTP front end of the control plane that
+// tells when the server has finished every WatchQueue response of a
+// credential. The work handler releases the admission slot of a stream before
+// the outermost HTTP handler returns, so a credential with no response in
+// flight holds no slot. Closing a client stream does not give that signal: the
+// server learns about the close later, and a replacement watch can be admitted
+// while another old stream still holds its slot.
+type watchQueueResponseProbe struct {
+	server *httptest.Server
+
+	mu       sync.Mutex
+	inFlight map[string]int
+}
+
+func newWatchQueueResponseProbe(t *testing.T, env *testenv.Env) *watchQueueResponseProbe {
+	t.Helper()
+	p := &watchQueueResponseProbe{inFlight: map[string]int{}}
+	handler := env.App.Handler()
+	p.server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != sandrunv1connect.WorkServiceWatchQueueProcedure {
+			handler.ServeHTTP(w, r)
+			return
+		}
+		credential := r.Header.Get("Authorization")
+		p.mu.Lock()
+		p.inFlight[credential]++
+		p.mu.Unlock()
+		defer func() {
+			p.mu.Lock()
+			p.inFlight[credential]--
+			p.mu.Unlock()
+		}()
+		handler.ServeHTTP(w, r)
+	}))
+	p.server.EnableHTTP2 = true
+	p.server.StartTLS()
+	t.Cleanup(p.server.Close)
+	return p
+}
+
+// work returns a WorkService client of user that reaches the control plane
+// through the probe.
+func (p *watchQueueResponseProbe) work(user string) sandrunv1connect.WorkServiceClient {
+	return sandrunv1connect.NewWorkServiceClient(&http.Client{Transport: watchQueueBearerTransport{
+		token: testenv.UserTokenPrefix + user, next: p.server.Client().Transport,
+	}}, p.server.URL)
+}
+
+// waitIdle blocks until the server has finished every WatchQueue response of
+// user, so none of the user's slots is held.
+func (p *watchQueueResponseProbe) waitIdle(t *testing.T, ctx context.Context, user string) {
+	t.Helper()
+	credential := "Bearer " + testenv.UserTokenPrefix + user
+	for {
+		p.mu.Lock()
+		active := p.inFlight[credential]
+		p.mu.Unlock()
+		if active == 0 {
+			return
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("%d queue watch responses of %s were still in flight: %v", active, user, ctx.Err())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+type watchQueueBearerTransport struct {
+	token string
+	next  http.RoundTripper
+}
+
+func (b watchQueueBearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+b.token)
+	return b.next.RoundTrip(r)
 }
 
 func requireWatchQueueLimitWarnings(t *testing.T, env *testenv.Env, userID, organizationID string, count, rejected int) {
