@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/delinoio/mono/servers/sandrun-api/internal/config"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 )
 
 func TestOwnSandRollbackReturnsWhileStartupPreconnectStalls(t *testing.T) {
@@ -104,5 +105,126 @@ func TestRollbackAndServerDeriveTheSameDatabaseTarget(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+const (
+	pendingTestOrganization = "00000000-0000-0000-0000-000000000001"
+	pendingTestInstallation = "00000000-0000-0000-0000-0000000000b1"
+)
+
+// seedPendingStateFixture inserts one organization, one GitHub installation and
+// one runner without a Cursor reservation and one unclaimed surplus check, so
+// the probes start from "clear".
+func seedPendingStateFixture(t *testing.T, url string) {
+	t.Helper()
+	d, err := dbtest.OpenWithin(t.Context(), url, dbtest.OpenTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	// pgx cannot send several statements with arguments in one call.
+	for _, statement := range []string{
+		`INSERT INTO organizations (organization_id, name, create_time)
+			VALUES ('` + pendingTestOrganization + `', 'pending-state', now())`,
+		`INSERT INTO github_installations (installation_id, organization_id, github_installation_id,
+			github_account_login, github_account_id, state, github_runner_group_id, runner_group_name,
+			linked_by_user_id, create_time, update_time)
+			VALUES ('` + pendingTestInstallation + `', '` + pendingTestOrganization + `', 1, 'fixture', 1, 1, 1, 'group', 'user', now(), now())`,
+		`INSERT INTO runners (runner_id, organization_id, runner_profile_id, kind, guest_os, state,
+			idempotency_key, create_request, create_time, update_time)
+			VALUES ('00000000-0000-0000-0000-0000000000a1', '` + pendingTestOrganization + `', gen_random_uuid(), 3, 1, 3,
+			gen_random_uuid(), ''::bytea, now(), now())`,
+		`INSERT INTO github_surplus_checks (installation_id, runner_profile_id, organization_id, generation)
+			VALUES ('` + pendingTestInstallation + `', gen_random_uuid(), '` + pendingTestOrganization + `', gen_random_uuid())`,
+	} {
+		if _, err := d.Pool.Exec(t.Context(), statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestOwnSandRollbackPendingStateProbes seeds the state that an older worker
+// cannot recover on a disposable database and checks that each probe reports
+// it, and only it, so the deployer can reject such a target before it starts.
+func TestOwnSandRollbackPendingStateProbes(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		seed string
+		// want maps each probe to its expected outcome.
+		wantCursor, wantSurplus string
+	}{
+		{name: "empty state", wantCursor: "clear", wantSurplus: "clear"},
+		{
+			name:       "pending Cursor exec reservation",
+			seed:       "UPDATE runners SET pending_program_exec_id = gen_random_uuid()",
+			wantCursor: "pending", wantSurplus: "clear",
+		},
+		{
+			name:       "legacy Cursor start",
+			seed:       "UPDATE runners SET legacy_cursor_start = true",
+			wantCursor: "pending", wantSurplus: "clear",
+		},
+		{
+			name: "retained surplus claim",
+			seed: `UPDATE github_surplus_checks
+				SET claimed_runner_id = gen_random_uuid(), claimed_registration_id = 42`,
+			wantCursor: "clear", wantSurplus: "pending",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			url := dbtest.NewURL(t)
+			seedPendingStateFixture(t, url)
+			if tc.seed != "" {
+				d, err := dbtest.OpenWithin(t.Context(), url, dbtest.OpenTimeout)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer d.Close()
+				if _, err := d.Pool.Exec(t.Context(), tc.seed); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := ownSandRollback(t.Context(), []string{"pending-cursor-start"}, url, ""); got != tc.wantCursor {
+				t.Errorf("pending-cursor-start = %q, want %q", got, tc.wantCursor)
+			}
+			if got := ownSandRollback(t.Context(), []string{"pending-surplus-claims"}, url, ""); got != tc.wantSurplus {
+				t.Errorf("pending-surplus-claims = %q, want %q", got, tc.wantSurplus)
+			}
+			// The probes only read: the fence stays open.
+			if got := ownSandRollback(t.Context(), []string{"status"}, url, ""); got != "open" {
+				t.Errorf("status after probes = %q, want open", got)
+			}
+		})
+	}
+}
+
+func TestOwnSandRollbackPendingStateProbeRejectsExtraArguments(t *testing.T) {
+	t.Parallel()
+
+	url := dbtest.NewURL(t)
+	for _, command := range []string{"pending-cursor-start", "pending-surplus-claims"} {
+		if got := ownSandRollback(t.Context(), []string{command, "extra"}, url, ""); got != "invalid-command" {
+			t.Errorf("%s with an extra argument = %q, want invalid-command", command, got)
+		}
+	}
+}
+
+// TestOwnSandRollbackPendingStateProbeReportsDatabaseFailure checks that an
+// unreachable database never reads as "clear".
+func TestOwnSandRollbackPendingStateProbeReportsDatabaseFailure(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	url := "postgres://sandrun:fixture-password@127.0.0.1:1/sandrun?sslmode=disable&connect_timeout=1"
+	for _, command := range []string{"pending-cursor-start", "pending-surplus-claims"} {
+		if got := ownSandRollback(ctx, []string{command}, url, ""); got != "database-error" {
+			t.Errorf("%s = %q, want database-error", command, got)
+		}
 	}
 }
