@@ -89,7 +89,21 @@ trap 'cancel_download 130' INT
 trap 'cancel_download 143' TERM
 
 mkdir -p "$cache"
-stage="$(mktemp -d "$archive.download.XXXXXX")"
+# Hands a private stage to the caller that started the build. A container that
+# runs as root under rootful Docker without user namespace remapping creates the
+# stage as a root-owned 0700 directory inside a bind mount, and the caller could
+# not traverse or remove it after the wrapper force-removes a canceled build's
+# container. The wrapper passes its uid and gid; without them (a direct run)
+# nothing changes. The chown is best effort: Docker Desktop file sharing maps
+# ownership already and may refuse it. A kill between mktemp and chown can still
+# leave the stage root-owned, and then the wrapper reports the retained path.
+# OWNSAND_STAGE_TAG, when set by build-kernel.sh, is part of the stage name so
+# the wrapper can remove exactly the stages of its own build after it removes
+# the container.
+stage="$(mktemp -d "$archive.download.${OWNSAND_STAGE_TAG:+$OWNSAND_STAGE_TAG.}XXXXXX")"
+if [ -n "${OWNSAND_STAGE_OWNER:-}" ]; then
+  chown -- "$OWNSAND_STAGE_OWNER" "$stage" 2>/dev/null || true
+fi
 tmp="$stage/$archive_name"
 
 # Bash can run the signal traps during wait. Record the PID of the sole

@@ -101,6 +101,9 @@ case "$1" in
     set --
     kind=rootfs
     out_mount=
+    cache_mount=
+    stage_tag=
+    stage_owner=
     mount_source() {
       local v="${1#type=bind,}"
       v="${v%,readonly}"
@@ -114,6 +117,9 @@ case "$1" in
     while IFS= read -r -d '' arg; do
       case "$arg" in
         OUT_NAME=*) kind=kernel ;;
+        OWNSAND_STAGE_TAG=*) stage_tag="${arg#OWNSAND_STAGE_TAG=}" ;;
+        OWNSAND_STAGE_OWNER=*) stage_owner="${arg#OWNSAND_STAGE_OWNER=}" ;;
+        *,target=/cache) cache_mount="$(mount_source "$arg")" ;;
         *,target=/out) out_mount="$(mount_source "$arg")" ;;
       esac
       set -- "$@" "$arg"
@@ -121,6 +127,27 @@ case "$1" in
     if [ "${STUB_HOLD_DOCKER:-}" = "$kind" ]; then
       printf '%s\n' "$$" > "$STUB_LOG_DIR/$id.pid"
       printf '%s\0' "$out_mount" > "$STUB_LOG_DIR/$id.mount"
+      printf '%s\n' "$stage_owner" > "$STUB_LOG_DIR/stage-owner"
+      # STUB_LEAVE_STAGE models the private stage that a worker killed mid-build
+      # leaves behind: removable by the caller, or stuck because a directory
+      # without write permission holds a file (a root-owned 0700 stage that the
+      # caller cannot traverse fails the same way). The other-build stage and the
+      # published archive of the cache must survive the wrapper's cleanup.
+      if [ -n "${STUB_LEAVE_STAGE:-}" ]; then
+        if [ "$kind" = kernel ]; then
+          stage="$cache_mount/linux-1.2.3.tar.xz.download.$stage_tag.leftover"
+          mkdir -p "$cache_mount/linux-1.2.3.tar.xz.download.other-build.leftover"
+          : > "$cache_mount/linux-1.2.3.tar.xz.download.other-build.leftover/partial"
+          : > "$cache_mount/linux-1.2.3.tar.xz"
+        else
+          stage="$out_mount/.ownsand-rootfs-stage.leftover"
+        fi
+        mkdir "$stage"
+        : > "$stage/rootfs.ext4"
+        if [ "$STUB_LEAVE_STAGE" = stuck ]; then
+          chmod 0500 "$stage"
+        fi
+      fi
       printf 'ready\n'
       read -r release || true
       exit 92

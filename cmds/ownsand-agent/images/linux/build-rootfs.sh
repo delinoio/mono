@@ -161,7 +161,18 @@ case "$out" in
   */*) out_dir="./${out%/*}/" ;;
 esac
 # Keep the stage name short even when the output basename reaches NAME_MAX.
+# Hands a private stage to the caller that started the build. A container that
+# runs as root under rootful Docker without user namespace remapping creates the
+# stage as a root-owned 0700 directory inside a bind mount, and the caller could
+# not traverse or remove it after the wrapper force-removes a canceled build's
+# container. The wrapper passes its uid and gid; without them (a direct run)
+# nothing changes. The chown is best effort: Docker Desktop file sharing maps
+# ownership already and may refuse it. A kill between mktemp and chown can still
+# leave the stage root-owned, and then the wrapper reports the retained path.
 stage="$(mktemp -d "${out_dir}.ownsand-rootfs-stage.XXXXXX")"
+if [ -n "${OWNSAND_STAGE_OWNER:-}" ]; then
+  chown -- "$OWNSAND_STAGE_OWNER" "$stage" 2>/dev/null || true
+fi
 staged="$stage/$out_name"
 : > "$staged"
 truncate -s "${size_mib}M" "$staged"

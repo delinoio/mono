@@ -87,8 +87,11 @@ cleanup() {
   fi
   if "$keep_stage"; then
     echo "image rollback incomplete; recovery files are in $stage" >&2
-  elif ! rm -rf -- "$stage" 9>&- && [ "$status" -eq 0 ]; then
-    status=1
+  elif ! rm -rf -- "$stage" 9>&-; then
+    echo "could not remove the image staging directory; retaining $stage" >&2
+    if [ "$status" -eq 0 ]; then
+      status=1
+    fi
   fi
   exit "$status"
 }
@@ -116,6 +119,7 @@ run_build_container "linux/$arch" \
   --mount "$mount_out" \
   -e "GOARCH=$arch" \
   -e "SIZE_MIB=$size_mib" \
+  -e "OWNSAND_STAGE_OWNER=$(id -u):$(id -g)" \
   "$image" bash -euo pipefail -c '
     apt-get update -qq >/dev/null
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends busybox-static e2fsprogs file >/dev/null
