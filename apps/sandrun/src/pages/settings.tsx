@@ -24,8 +24,13 @@ import {
   PageHeader,
   showsFullError,
 } from "../components/ui.tsx";
-import { DEV_SESSION_LIMIT_MAX, devSessionLimitError } from "../forms.ts";
-import { type MessageKey, useI18n } from "../i18n.ts";
+import {
+  DEV_SESSION_LIMIT_MAX,
+  type DevSessionLimitError,
+  devSessionLimitError,
+  localizeDevSessionLimitError,
+} from "../forms.ts";
+import { useI18n } from "../i18n.ts";
 import { memberIdentity, useMembers } from "../members.ts";
 import { can, Permission } from "../roles.ts";
 import { useRouter } from "../router.tsx";
@@ -47,7 +52,8 @@ export function SettingsPage() {
 }
 
 function DevSessionLimit() {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
   const translateOnCompletion = useRef(t);
   useLayoutEffect(() => {
     translateOnCompletion.current = t;
@@ -63,7 +69,7 @@ function DevSessionLimit() {
   }>();
   const value = draft ? draft.value : stored;
   const hasChanges = draft !== undefined && (draft.invalid || value !== stored);
-  const [error, setError] = useState<MessageKey>();
+  const [error, setError] = useState<DevSessionLimitError>();
   const organizationQueryKey = () =>
     createConnectQueryKey({
       schema: OrganizationService.method.getOrganization,
@@ -173,7 +179,7 @@ function DevSessionLimit() {
           max={DEV_SESSION_LIMIT_MAX}
           draftRef={inputDraft}
           validateDraftBounds
-          error={error && t(error)}
+          error={error && localizeDevSessionLimitError(error, i18n)}
           autoFocus
         />
         <Button type="submit" disabled={!hasChanges || update.isPending}>

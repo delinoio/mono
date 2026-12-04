@@ -391,7 +391,7 @@
   "settings.devSessionLimit.description": "Número máximo de sesiones de desarrollo que un usuario puede tener a la vez entre las que están en cola, iniciándose o en ejecución. Deja el campo vacío para no establecer un límite. Reducir el límite no finaliza ninguna sesión existente.",
   "settings.devSessionLimit.label": "Límite por usuario",
   "settings.devSessionLimit.save": "Guardar límite",
-  "settings.devSessionLimit.invalid": "Introduce un número entero de al menos 1 o deja el campo vacío para no establecer un límite.",
+  "settings.devSessionLimit.invalid": "Introduce un número entero de 1 a {max} o deja el campo vacío para no establecer un límite.",
   "settings.devSessionLimit.removed": "Ya no hay un límite de sesiones de desarrollo por usuario.",
   "settings.devSessionLimit.saved": "Se ha guardado el límite de sesiones de desarrollo.",
   "settings.transfer.title": "Transferir la propiedad",

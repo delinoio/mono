@@ -391,7 +391,7 @@
   "settings.devSessionLimit.description": "Nombre maximal de sessions de développement qu’un utilisateur peut avoir simultanément en file d’attente, en cours de démarrage ou en cours d’exécution. Laissez le champ vide pour ne fixer aucune limite. Réduire la limite ne met fin à aucune session existante.",
   "settings.devSessionLimit.label": "Limite par utilisateur",
   "settings.devSessionLimit.save": "Enregistrer la limite",
-  "settings.devSessionLimit.invalid": "Saisissez un nombre entier supérieur ou égal à 1, ou videz le champ pour ne fixer aucune limite.",
+  "settings.devSessionLimit.invalid": "Saisissez un nombre entier de 1 à {max}, ou videz le champ pour ne fixer aucune limite.",
   "settings.devSessionLimit.removed": "Il n’y a plus de limite de sessions de développement par utilisateur.",
   "settings.devSessionLimit.saved": "La limite de sessions de développement a été enregistrée.",
   "settings.transfer.title": "Transférer la propriété",

@@ -391,7 +391,7 @@
   "settings.devSessionLimit.description": "1人のユーザーが同時に持てる開発セッションの上限です。キューで待機中、起動中、実行中のセッションが対象です。空欄にすると上限はありません。上限を引き下げても、既存の開発セッションは終了しません。",
   "settings.devSessionLimit.label": "ユーザーごとの上限",
   "settings.devSessionLimit.save": "上限を保存",
-  "settings.devSessionLimit.invalid": "1以上の整数を入力してください。上限を設けない場合は、欄を空にしてください。",
+  "settings.devSessionLimit.invalid": "1〜{max}の整数を入力してください。上限を設けない場合は、欄を空にしてください。",
   "settings.devSessionLimit.removed": "ユーザーごとの開発セッション数の上限はありません。",
   "settings.devSessionLimit.saved": "開発セッション数の上限を保存しました。",
   "settings.transfer.title": "オーナー権限の移譲",

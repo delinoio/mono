@@ -25,7 +25,7 @@ import {
   RunnerProfileSchema,
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { isUuidV7 } from "sandrun-sdk";
-import type { MessageKey, Translate } from "./i18n.ts";
+import type { Localizer, MessageKey, Translate } from "./i18n.ts";
 import { getVerifiedCodexGuestOses } from "./verified-codex-guest-oses.ts";
 
 export const MINUTE_MS = 60_000;
@@ -586,15 +586,37 @@ export function profileUpdateMask(
 export const DEV_SESSION_LIMIT_MAX = 2_147_483_647;
 
 /**
+ * The untranslated error of the per-user dev session limit. `max` is the
+ * inclusive maximum as a number; {@link localizeDevSessionLimitError} formats
+ * it for the selected language.
+ */
+export type DevSessionLimitError = readonly [
+  key: "settings.devSessionLimit.invalid",
+  values: { readonly max: number },
+];
+
+/**
  * Validates a positive whole number for the per-user dev session limit and
- * returns the catalog key of the error.
+ * returns the untranslated error, which states the inclusive range.
  */
 export function devSessionLimitError(
   value: number | null,
-): MessageKey | undefined {
+): DevSessionLimitError | undefined {
   if (value === null) return undefined;
   if (!Number.isInteger(value) || value < 1 || value > DEV_SESSION_LIMIT_MAX) {
-    return "settings.devSessionLimit.invalid";
+    return ["settings.devSessionLimit.invalid", { max: DEV_SESSION_LIMIT_MAX }];
   }
   return undefined;
+}
+
+/**
+ * Translates a dev session limit error. The catalog interpolation does not
+ * format numbers, so this passes the maximum formatted for the selected
+ * language.
+ */
+export function localizeDevSessionLimitError(
+  [key, { max }]: DevSessionLimitError,
+  { lang, t }: Localizer,
+): string {
+  return t(key, { max: new Intl.NumberFormat(lang).format(max) });
 }

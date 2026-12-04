@@ -10870,7 +10870,7 @@ describe("invitations", () => {
 describe("settings", () => {
   const limitPath = "max_dev_sessions_per_user";
   const limitError =
-    "Enter a whole number of at least 1, or clear the field for no limit.";
+    "Enter a whole number from 1 to 2,147,483,647, or clear the field for no limit.";
 
   async function openLimitForm(initial: number | null) {
     const organizationId = MOCK_IDS.globex;

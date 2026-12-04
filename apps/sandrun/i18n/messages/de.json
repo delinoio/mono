@@ -391,7 +391,7 @@
   "settings.devSessionLimit.description": "Maximale Anzahl an Dev-Sitzungen pro Nutzer, die gleichzeitig in der Warteschlange stehen, gestartet werden oder laufen. Lass das Feld leer, wenn kein Limit gelten soll. Eine Senkung des Limits beendet keine bestehenden Dev-Sitzungen.",
   "settings.devSessionLimit.label": "Limit pro Nutzer",
   "settings.devSessionLimit.save": "Limit speichern",
-  "settings.devSessionLimit.invalid": "Gib eine ganze Zahl ab 1 ein oder lass das Feld leer, wenn kein Limit gelten soll.",
+  "settings.devSessionLimit.invalid": "Gib eine ganze Zahl von 1 bis {max} ein oder lass das Feld leer, wenn kein Limit gelten soll.",
   "settings.devSessionLimit.removed": "Für Dev-Sitzungen gilt kein Limit pro Nutzer.",
   "settings.devSessionLimit.saved": "Das Limit für Dev-Sitzungen wurde gespeichert.",
   "settings.transfer.title": "Inhaberschaft übertragen",

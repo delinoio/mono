@@ -396,7 +396,7 @@
   "settings.devSessionLimit.description": "The most dev sessions that one user can have queued, starting or running at the same time. Leave it empty for no limit. Lowering it ends no existing dev session.",
   "settings.devSessionLimit.label": "Limit per user",
   "settings.devSessionLimit.save": "Save limit",
-  "settings.devSessionLimit.invalid": "Enter a whole number of at least 1, or clear the field for no limit.",
+  "settings.devSessionLimit.invalid": "Enter a whole number from 1 to {max}, or clear the field for no limit.",
   "settings.devSessionLimit.removed": "Dev sessions have no per-user limit.",
   "settings.devSessionLimit.saved": "The dev session limit is saved.",
   "settings.transfer.title": "Transfer ownership",
