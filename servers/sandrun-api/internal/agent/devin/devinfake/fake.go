@@ -47,6 +47,8 @@ type Fake struct {
 	listTimes       []time.Time
 	failWatch       int
 	htmlWatches     int
+	watchDelay      time.Duration
+	failedWatches   []time.Time
 	failLookup      bool
 	failRelease     bool
 	redirectRelease bool
@@ -284,15 +286,21 @@ func (f *Fake) watch(w http.ResponseWriter, r *http.Request) {
 	}
 	if f.htmlWatches > 0 {
 		f.htmlWatches--
+		delay := f.watchDelay
 		f.mu.Unlock()
+		f.sleep(r, delay)
 		w.Header().Set("Content-Type", "text/html")
 		fmt.Fprint(w, "<html>Maintenance</html>")
+		f.recordFailedWatch()
 		return
 	}
 	if f.failWatch > 0 {
 		f.failWatch--
+		delay := f.watchDelay
 		f.mu.Unlock()
+		f.sleep(r, delay)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
+		f.recordFailedWatch()
 		return
 	}
 	st := &stream{ch: make(chan string, 64), stop: make(chan struct{})}
@@ -497,6 +505,42 @@ func (f *Fake) endStreamsLocked() {
 		close(st.stop)
 		delete(f.streams, id)
 	}
+}
+
+// sleep waits for d, or until the request ends or the fake closes.
+func (f *Fake) sleep(r *http.Request, d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	select {
+	case <-time.After(d):
+	case <-r.Context().Done():
+	}
+}
+
+// recordFailedWatch notes that a scripted failure response was written.
+func (f *Fake) recordFailedWatch() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failedWatches = append(f.failedWatches, time.Now())
+}
+
+// DelayFailedWatches holds every scripted watch failure (HTML or 503) back by
+// d before the fake writes it. It lets a test show that the time spent on the
+// failed call does not count toward the wait before the next attempt.
+func (f *Fake) DelayFailedWatches(d time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.watchDelay = d
+}
+
+// FailedWatchTimes returns when the fake finished writing each scripted watch
+// failure, in order. A test measures the wait before the next attempt from
+// these times, not from the start of the list call that preceded the watch.
+func (f *Fake) FailedWatchTimes() []time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.failedWatches)
 }
 
 // FailWatches makes the next n watch calls fail with 503.

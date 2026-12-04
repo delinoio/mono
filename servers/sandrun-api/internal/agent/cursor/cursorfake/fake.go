@@ -33,12 +33,19 @@ type Page struct {
 	Requests      []Request `json:"requests"`
 	NextPageToken string    `json:"nextPageToken,omitempty"`
 	StreamCursor  string    `json:"streamCursor"`
+	// Delay holds the response back after the fake took the page from the
+	// script. It is not part of the response.
+	Delay time.Duration `json:"-"`
 }
 
 // ListCall records the token and arrival time of a pending-list call.
 type ListCall struct {
 	PageToken string
 	At        time.Time
+	// Served is when the fake finished writing the response. It stays zero
+	// until then. A test that checks a wait after a failed page measures from
+	// Served, so the time before the failure does not count toward the wait.
+	Served time.Time
 }
 
 type blockedClaim struct {
@@ -158,6 +165,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		f.mu.Lock()
 		f.listCalls = append(f.listCalls, ListCall{PageToken: r.URL.Query().Get("pageToken"), At: time.Now()})
+		call := len(f.listCalls) - 1
 		var page Page
 		if len(f.pages) > 0 {
 			page, f.pages = f.pages[0], f.pages[1:]
@@ -165,7 +173,17 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			page = Page{Requests: append([]Request{}, f.pending...), StreamCursor: streamCursorPrefix + strconv.Itoa(f.seq)}
 		}
 		f.mu.Unlock()
+		if page.Delay > 0 {
+			select {
+			case <-time.After(page.Delay):
+			case <-f.closing:
+			case <-r.Context().Done():
+			}
+		}
 		writeJSON(w, http.StatusOK, page)
+		f.mu.Lock()
+		f.listCalls[call].Served = time.Now()
+		f.mu.Unlock()
 	case r.Method == http.MethodGet && path == "/v0/private-workers/pending-requests/stream":
 		f.stream(w, r)
 	case r.Method == http.MethodPost && path == "/v0/private-workers/claim":
