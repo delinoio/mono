@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1196,4 +1197,90 @@ func TestImportReturnsTheFilesystemErrorWhenTheTempDirIsUnavailable(t *testing.T
 	if err := tr.Import(context.Background(), "snap", parts, filepath.Join(t.TempDir(), "content")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("err = %v, want os.ErrNotExist", err)
 	}
+}
+
+// failingWriter writes the first limit bytes and then fails with err, as a
+// full disk does after the preflight passed.
+type failingWriter struct {
+	w     io.Writer
+	limit int
+	err   error
+}
+
+func (f *failingWriter) Write(p []byte) (int, error) {
+	if f.limit <= 0 {
+		return 0, f.err
+	}
+	if len(p) > f.limit {
+		n, _ := f.w.Write(p[:f.limit])
+		f.limit = 0
+		return n, f.err
+	}
+	f.limit -= len(p)
+	return f.w.Write(p)
+}
+
+// TestImportTagsAFailedArchiveWriteAsLocal checks that a write error of the
+// temporary archive is a local error (out of space for ENOSPC), keeps no
+// content, and leaves the download error classes alone: a hash mismatch is
+// not local and a canceled import returns the context error.
+func TestImportTagsAFailedArchiveWriteAsLocal(t *testing.T) {
+	t.Parallel()
+	content := strings.Repeat("snapshot-", 2000)
+	b, parts := storeSnapshot(t, content, 4096)
+	run := func(t *testing.T, ctx context.Context, parts []*ownsandv1.SnapshotPart, wrap func(*os.File) io.Writer) error {
+		tempDir := t.TempDir()
+		tr := &Transfer{HTTP: b.srv.Client(), URLs: b, Logger: quietLogger(), TempDir: tempDir, archiveWriter: wrap}
+		base := t.TempDir()
+		err := tr.Import(ctx, "snap", parts, filepath.Join(base, "content"))
+		if _, statErr := os.Stat(filepath.Join(base, "content")); err != nil && statErr == nil {
+			t.Fatal("failed import left content")
+		}
+		if left, _ := os.ReadDir(tempDir); len(left) != 0 {
+			t.Fatalf("temporary archive left behind: %v", left)
+		}
+		return err
+	}
+	enospc := func(f *os.File) io.Writer {
+		return &failingWriter{w: f, limit: 100, err: &os.PathError{Op: "write", Path: f.Name(), Err: syscall.ENOSPC}}
+	}
+	t.Run("out of space", func(t *testing.T) {
+		err := run(t, context.Background(), parts, enospc)
+		var local *LocalError
+		if !errors.As(err, &local) || !IsOutOfSpace(err) || !errors.Is(err, syscall.ENOSPC) {
+			t.Fatalf("err = %v, want a local out-of-space error", err)
+		}
+	})
+	t.Run("other write error", func(t *testing.T) {
+		err := run(t, context.Background(), parts, func(f *os.File) io.Writer {
+			return &failingWriter{w: f, limit: 100, err: syscall.EIO}
+		})
+		var local *LocalError
+		if !errors.As(err, &local) || IsOutOfSpace(err) {
+			t.Fatalf("err = %v, want a local error that is not out of space", err)
+		}
+	})
+	t.Run("hash mismatch", func(t *testing.T) {
+		bad := make([]*ownsandv1.SnapshotPart, len(parts))
+		for i, p := range parts {
+			bad[i] = &ownsandv1.SnapshotPart{PartNumber: p.GetPartNumber(), SizeBytes: p.GetSizeBytes(), Sha256: slices.Clone(p.GetSha256())}
+		}
+		bad[0].Sha256[0] ^= 1
+		err := run(t, context.Background(), bad, nil)
+		var local *LocalError
+		if err == nil || errors.As(err, &local) {
+			t.Fatalf("err = %v, want a non-local mismatch error", err)
+		}
+	})
+	t.Run("canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		err := run(t, ctx, parts, func(f *os.File) io.Writer {
+			cancel()
+			return f
+		})
+		var local *LocalError
+		if !errors.Is(err, context.Canceled) || errors.As(err, &local) {
+			t.Fatalf("err = %v, want the context error", err)
+		}
+	})
 }

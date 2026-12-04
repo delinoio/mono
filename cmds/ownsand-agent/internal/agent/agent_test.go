@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -38,6 +39,7 @@ import (
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/cpclient"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/sandboxes"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/snapxfer"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/testcp"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/update"
@@ -3712,5 +3714,39 @@ func TestFailedCreateRetainedVMIsStoppedByRunningAgent(t *testing.T) {
 	time.Sleep(2500 * time.Millisecond)
 	if got := rt.calls(); got != 3 {
 		t.Fatalf("the agent kept stopping after success: %d Delete calls, want 3", got)
+	}
+}
+
+// TestSnapshotImportFailureClassifiesLocalErrors checks that a local
+// filesystem failure of an import is not reported as DATA_LOSS and that its
+// message does not leak the error text.
+func TestSnapshotImportFailureClassifiesLocalErrors(t *testing.T) {
+	t.Parallel()
+	signed := "https://bucket.example/snap/1?X-Amz-Signature=secret"
+	cases := []struct {
+		name string
+		err  error
+		want ownsandv1.ErrorCode
+	}{
+		{"out of space", fmt.Errorf("download part 1: %w", &snapxfer.LocalError{Err: &os.PathError{Op: "write", Path: "/tmp/a.tar", Err: syscall.ENOSPC}}), ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED},
+		{"quota", &snapxfer.LocalError{Err: syscall.EDQUOT}, ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED},
+		{"other local", &snapxfer.LocalError{Err: &os.PathError{Op: "open", Path: "/tmp/a.tar", Err: syscall.EACCES}}, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL},
+		{"hash mismatch", errors.New("download part 1: part 1 does not match its size and SHA-256"), ownsandv1.ErrorCode_ERROR_CODE_DATA_LOSS},
+		{"http status", errors.New("download returned HTTP 403 for " + signed), ownsandv1.ErrorCode_ERROR_CODE_DATA_LOSS},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := snapshotImportFailure(tc.err)
+			if got.Code != tc.want {
+				t.Fatalf("code %v, want %v", got.Code, tc.want)
+			}
+			if tc.want != ownsandv1.ErrorCode_ERROR_CODE_DATA_LOSS && strings.Contains(got.Message, "hash check") {
+				t.Fatalf("local failure message %q mentions the hash check", got.Message)
+			}
+			if strings.Contains(got.Message, "secret") || strings.Contains(got.Message, "/tmp") {
+				t.Fatalf("message %q leaks error text", got.Message)
+			}
+		})
 	}
 }

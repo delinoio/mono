@@ -314,6 +314,22 @@ func snapshotImportInterruption(err error) *sandboxes.CommandError {
 	}
 }
 
+// snapshotImportFailure maps a non-context transfer error to a command
+// error. A failure of the local filesystem says nothing about the data that
+// came from the network, so it is not DATA_LOSS: a full disk or an exceeded
+// quota is RESOURCE_EXHAUSTED, and any other local failure is INTERNAL. The
+// messages never carry the error text, which could name a path or a URL.
+func snapshotImportFailure(err error) *sandboxes.CommandError {
+	if snapxfer.IsOutOfSpace(err) {
+		return &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, Message: "snapshot import ran out of local disk space"}
+	}
+	var local *snapxfer.LocalError
+	if errors.As(err, &local) {
+		return &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, Message: "snapshot import failed on a local filesystem error"}
+	}
+	return &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_DATA_LOSS, Message: "snapshot import failed its download or hash check"}
+}
+
 // importSnapshot downloads, verifies and publishes a snapshot copy. Imports
 // of the same snapshot ID run one at a time (LockSnapshotImport), so that:
 //
@@ -415,7 +431,7 @@ func (a *Agent) importSnapshot(ctx context.Context, cmd *ownsandv1.ImportSnapsho
 			return nil, err
 		}
 		a.logger.Error("snapshot import failed", "snapshot_id", snapshotID, "error", err)
-		return nil, &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_DATA_LOSS, Message: "snapshot import failed its download or hash check"}
+		return nil, snapshotImportFailure(err)
 	}
 	if a.beforeSnapshotPublishHook != nil {
 		a.beforeSnapshotPublishHook()
