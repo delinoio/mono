@@ -1224,29 +1224,93 @@ func TestWorkServiceRequestQueueFiltersAndTokens(t *testing.T) {
 	seedListRequest(t, env, org.ID, otherProfileID, 5, kind, priority, queuedAt)
 	seedListRequest(t, env, org.ID, profileID, 7, sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION, priority, queuedAt)
 
-	for _, includeEnded := range []bool{false, true} {
-		req := &sandrunv1.ListRequestsRequest{PageSize: 2, RunnerProfileId: profileID, Kind: kind, IncludeEnded: includeEnded}
-		if includeEnded {
-			req.States = []sandrunv1.RequestState{queued}
+	// Controls in the same organization, profile and kind but in other states.
+	// They share the queue position of the QUEUED rows (same priority and
+	// queue time), so only the state filter keeps them out of a traversal.
+	// The terminal rows end at distinct times, which orders the offset
+	// traversal of the ended rows (newest end first).
+	seedState := func(number int, state sandrunv1.RequestState, endAfter time.Duration) string {
+		var endTime *time.Time
+		if endAfter > 0 {
+			endTime = ptr(queuedAt.Add(endAfter))
 		}
-		token := listRequestPage(t, env, org, req, ids[:2])
-		wantToken := requestPageToken(fmt.Sprintf("q1:%d,%s,%s", priority, queuedAt.UTC().Format(time.RFC3339Nano), ids[1]))
-		if token != wantToken {
-			t.Fatalf("next token = %q, want queue boundary %q", token, wantToken)
-		}
-		req.PageToken = token
-		req.PageToken = listRequestPage(t, env, org, req, ids[2:])
-		if req.PageToken != "" {
-			listRequestPage(t, env, org, req, nil)
+		return seedListRequestState(t, env, org.ID, profileID, number, kind, priority, queuedAt, state, endTime)
+	}
+	startingID := seedState(1, sandrunv1.RequestState_REQUEST_STATE_STARTING, 0)
+	runningID := seedState(9, sandrunv1.RequestState_REQUEST_STATE_RUNNING, 0)
+	canceledNewID := seedState(10, sandrunv1.RequestState_REQUEST_STATE_CANCELED, 3*time.Second)
+	canceledOldID := seedState(12, sandrunv1.RequestState_REQUEST_STATE_CANCELED, time.Second)
+	failedID := seedState(14, sandrunv1.RequestState_REQUEST_STATE_FAILED, 4*time.Second)
+	expiredID := seedState(16, sandrunv1.RequestState_REQUEST_STATE_EXPIRED, 2*time.Second)
+	endedID := seedState(18, sandrunv1.RequestState_REQUEST_STATE_ENDED, 5*time.Second)
+
+	// The open rows in queue order: same priority and queue time, so by ID.
+	open := []string{startingID, ids[0], ids[1], ids[2], ids[3], runningID}
+	boundary := func(id string) string {
+		return requestPageToken(fmt.Sprintf("q1:%d,%s,%s", priority, queuedAt.UTC().Format(time.RFC3339Nano), id))
+	}
+	walk := func(name string, req *sandrunv1.ListRequestsRequest, pages ...requestPage) {
+		t.Helper()
+		req.RunnerProfileId, req.Kind = profileID, kind
+		token := ""
+		for i, page := range pages {
+			req.PageToken = token
+			got := listRequestPage(t, env, org, req, page.ids)
+			if got != page.next {
+				t.Fatalf("%s: page %d next token = %q, want %q", name, i+1, got, page.next)
+			}
+			token = got
 		}
 	}
 
+	// Queue-cursor traversals: default (open states) and explicit active
+	// states. The ended rows must stay out of the open listing and the
+	// STARTING and RUNNING rows out of the QUEUED listing.
+	for _, includeEnded := range []bool{false, true} {
+		name := fmt.Sprintf("IncludeEnded=%v", includeEnded)
+		if !includeEnded {
+			walk(name+" default open states", &sandrunv1.ListRequestsRequest{PageSize: 2, IncludeEnded: includeEnded},
+				requestPage{open[:2], boundary(open[1])},
+				requestPage{open[2:4], boundary(open[3])},
+				requestPage{open[4:], boundary(open[5])},
+				requestPage{nil, ""},
+			)
+		}
+		walk(name+" QUEUED", &sandrunv1.ListRequestsRequest{PageSize: 2, IncludeEnded: includeEnded, States: []sandrunv1.RequestState{queued}},
+			requestPage{ids[:2], boundary(ids[1])},
+			requestPage{ids[2:], boundary(ids[3])},
+			requestPage{nil, ""},
+		)
+		walk(name+" STARTING and RUNNING", &sandrunv1.ListRequestsRequest{PageSize: 2, IncludeEnded: includeEnded, States: []sandrunv1.RequestState{
+			sandrunv1.RequestState_REQUEST_STATE_STARTING, sandrunv1.RequestState_REQUEST_STATE_RUNNING}},
+			requestPage{[]string{startingID, runningID}, boundary(runningID)},
+			requestPage{nil, ""},
+		)
+	}
+
+	// Offset traversals of the ended rows: an explicit CANCELED filter returns
+	// only the two CANCELED rows (newest end first), not the FAILED, EXPIRED
+	// or ENDED controls, with or without IncludeEnded.
+	for _, includeEnded := range []bool{false, true} {
+		walk(fmt.Sprintf("IncludeEnded=%v CANCELED", includeEnded), &sandrunv1.ListRequestsRequest{PageSize: 1, IncludeEnded: includeEnded, States: []sandrunv1.RequestState{ended}},
+			requestPage{[]string{canceledNewID}, requestPageToken("o1:1")},
+			requestPage{[]string{canceledOldID}, requestPageToken("o1:2")},
+			requestPage{nil, ""},
+		)
+	}
+	// Every state: the open rows in queue order, then all ended rows newest first.
+	walk("IncludeEnded all states", &sandrunv1.ListRequestsRequest{PageSize: 5, IncludeEnded: true},
+		requestPage{open[:5], requestPageToken("o1:5")},
+		requestPage{[]string{runningID, endedID, failedID, canceledNewID, expiredID}, requestPageToken("o1:10")},
+		requestPage{[]string{canceledOldID}, ""},
+	)
+
 	req := &sandrunv1.ListRequestsRequest{PageSize: 1, RunnerProfileId: profileID, Kind: kind, PageToken: requestPageToken("o1:2")}
-	if got := listRequestPage(t, env, org, req, ids[2:3]); got != requestPageToken("o1:3") {
+	if got := listRequestPage(t, env, org, req, open[2:3]); got != requestPageToken("o1:3") {
 		t.Fatalf("legacy continuation returned token %q, want offset 3", got)
 	}
 	req.PageToken = ""
-	queueToken := listRequestPage(t, env, org, req, ids[:1])
+	queueToken := listRequestPage(t, env, org, req, open[:1])
 	for _, tc := range []struct {
 		name         string
 		token        string
@@ -1271,6 +1335,14 @@ func TestWorkServiceRequestQueueFiltersAndTokens(t *testing.T) {
 	}
 }
 
+// requestPage is one expected page of a ListRequests traversal.
+type requestPage struct {
+	ids  []string
+	next string
+}
+
+func ptr[T any](v T) *T { return &v }
+
 func requestPageToken(payload string) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(payload))
 }
@@ -1294,12 +1366,19 @@ func listRequestPage(t *testing.T, env *testenv.Env, org testenv.Org, req *sandr
 
 func seedListRequest(t *testing.T, env *testenv.Env, orgID, profileID string, number int, kind sandrunv1.WorkloadKind, priority sandrunv1.Priority, queuedAt time.Time) string {
 	t.Helper()
+	return seedListRequestState(t, env, orgID, profileID, number, kind, priority, queuedAt, sandrunv1.RequestState_REQUEST_STATE_QUEUED, nil)
+}
+
+// seedListRequestState inserts a request in the given state. A non-nil endTime
+// sets the end time of an ended request.
+func seedListRequestState(t *testing.T, env *testenv.Env, orgID, profileID string, number int, kind sandrunv1.WorkloadKind, priority sandrunv1.Priority, queuedAt time.Time, state sandrunv1.RequestState, endTime *time.Time) string {
+	t.Helper()
 	id := fmt.Sprintf("0193b000-0000-7000-8000-%012x", number)
 	_, err := env.DB.Pool.Exec(t.Context(), `INSERT INTO requests (request_id, organization_id, runner_profile_id,
-		kind, source, source_key, state, priority, queue_time, queue_deadline, create_time, update_time)
-		VALUES ($1, $2, $3, $4, $5, $1::uuid::text, $6, $7, $8, $9, $8, $8)`,
-		id, orgID, profileID, int16(kind), int16(work.SourceDevSession), int16(sandrunv1.RequestState_REQUEST_STATE_QUEUED),
-		int16(priority), queuedAt, queuedAt.Add(time.Hour))
+		kind, source, source_key, state, priority, queue_time, queue_deadline, end_time, create_time, update_time)
+		VALUES ($1, $2, $3, $4, $5, $1::uuid::text, $6, $7, $8, $9, $10, $8, $8)`,
+		id, orgID, profileID, int16(kind), int16(work.SourceDevSession), int16(state),
+		int16(priority), queuedAt, queuedAt.Add(time.Hour), endTime)
 	if err != nil {
 		t.Fatal(err)
 	}
