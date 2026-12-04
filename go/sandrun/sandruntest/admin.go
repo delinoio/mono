@@ -232,14 +232,42 @@ func (s *Server) Integrations() ([]*sandrunv1.AgentIntegration, []*sandrunv1.Cre
 	return out, cloneMessages(s.integrationReqs)
 }
 
+// Name limits of sandrun-api.
+const (
+	maxOrganizationNameLength = 100
+	maxAPIKeyNameLength       = 64
+)
+
+// validateDisplayName applies the display name rules of sandrun-api: 1 to
+// maxChars characters of valid UTF-8, not only white space, without C0, DEL or
+// C1 control characters. It does not trim the name.
+func validateDisplayName(field, name string, maxChars int) error {
+	invalid := func(format string, args ...any) error {
+		return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid "+field+": "+format, args...))
+	}
+	if strings.TrimSpace(name) == "" {
+		return invalid("is required")
+	}
+	if !utf8.ValidString(name) {
+		return invalid("must be valid UTF-8")
+	}
+	if utf8.RuneCountInString(name) > maxChars {
+		return invalid("must be at most %d characters", maxChars)
+	}
+	if strings.ContainsFunc(name, unicode.IsControl) {
+		return invalid("must not contain control characters")
+	}
+	return nil
+}
+
 type orgService struct {
 	sandrunv1connect.UnimplementedOrganizationServiceHandler
 	s *Server
 }
 
 func (o *orgService) CreateOrganization(_ context.Context, req *connect.Request[sandrunv1.CreateOrganizationRequest]) (*connect.Response[sandrunv1.CreateOrganizationResponse], error) {
-	if req.Msg.GetName() == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("name is required"))
+	if err := validateDisplayName("name", req.Msg.GetName(), maxOrganizationNameLength); err != nil {
+		return nil, err
 	}
 	o.s.mu.Lock()
 	defer o.s.mu.Unlock()
@@ -318,6 +346,11 @@ func (o *orgService) DeleteOrganization(_ context.Context, req *connect.Request[
 	})
 	delete(s.links, orgID)
 	delete(s.linkKeys, orgID)
+	// The organization's API keys go with it, so a key that it issued stops
+	// authenticating and keys of other organizations stay.
+	s.apiKeys = slices.DeleteFunc(s.apiKeys, func(k *sandrunv1.ApiKey) bool {
+		return k.GetOrganizationId() == orgID
+	})
 	execScopes := make(map[string]*sessionExecs)
 	s.sessions = slices.DeleteFunc(s.sessions, func(record *devSessionRecord) bool {
 		if record.session.GetOrganizationId() != orgID {
@@ -394,6 +427,10 @@ func (m *memberService) RemoveMember(_ context.Context, req *connect.Request[san
 	if _, err := m.s.requireOrg(org); err != nil {
 		return nil, err
 	}
+	// sandrun-api validates the target before it looks the membership up.
+	if err := validateMembershipTargetUserID(req.Msg.GetUserId()); err != nil {
+		return nil, err
+	}
 	// sandrun-api denies the leave action to an owner, so the sole seeded owner
 	// cannot remove itself.
 	if req.Msg.GetUserId() == m.s.UserID {
@@ -409,6 +446,18 @@ func (m *memberService) RemoveMember(_ context.Context, req *connect.Request[san
 		return nil, notFound("member")
 	}
 	return connect.NewResponse(&sandrunv1.RemoveMemberResponse{}), nil
+}
+
+// validateMembershipTargetUserID rejects a member user ID that sandrun-api
+// rejects before it looks up the membership: empty or containing NUL.
+func validateMembershipTargetUserID(userID string) error {
+	if userID == "" {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid user_id: is required"))
+	}
+	if strings.IndexByte(userID, 0) >= 0 {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid user_id: must not contain NUL"))
+	}
+	return nil
 }
 
 type linkService struct {
@@ -616,12 +665,26 @@ func (p *profileService) CreateRunnerProfile(_ context.Context, req *connect.Req
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("name, workload_kind and guest_os are required"))
 	}
 	pr := proto.CloneOf(in)
+	if pr.GetPriority() == sandrunv1.Priority_PRIORITY_UNSPECIFIED {
+		pr.Priority = defaultProfilePriority(pr.GetWorkloadKind())
+	}
 	pr.RunnerProfileId = p.s.newID()
 	pr.OrganizationId = req.Msg.GetOrganizationId()
 	pr.CreateTime = timestamppb.Now()
 	pr.UpdateTime = pr.CreateTime
 	p.s.profiles = append(p.s.profiles, pr)
 	return connect.NewResponse(&sandrunv1.CreateRunnerProfileResponse{Profile: proto.CloneOf(pr)}), nil
+}
+
+// defaultProfilePriority is the priority of a new runner profile that sets none.
+// It repeats the sandrun-api rule (GitHub jobs run at HIGH, other workloads at
+// NORMAL) because this Apache-2.0 package cannot import the FSL-1.1-ALv2 server
+// package. Remove the copy if the rule moves to a shared Apache-2.0 package.
+func defaultProfilePriority(kind sandrunv1.WorkloadKind) sandrunv1.Priority {
+	if kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB {
+		return sandrunv1.Priority_PRIORITY_HIGH
+	}
+	return sandrunv1.Priority_PRIORITY_NORMAL
 }
 
 func (p *profileService) DeleteRunnerProfile(_ context.Context, req *connect.Request[sandrunv1.DeleteRunnerProfileRequest]) (*connect.Response[sandrunv1.DeleteRunnerProfileResponse], error) {
@@ -1158,17 +1221,8 @@ func (a *apiKeyService) CreateApiKey(_ context.Context, req *connect.Request[san
 		return nil, err
 	}
 	name := req.Msg.GetName()
-	if strings.TrimSpace(name) == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid name: is required"))
-	}
-	if !utf8.ValidString(name) {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid name: must be valid UTF-8"))
-	}
-	if utf8.RuneCountInString(name) > 64 {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid name: must be at most 64 characters"))
-	}
-	if strings.ContainsFunc(name, unicode.IsControl) {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid name: must not contain control characters"))
+	if err := validateDisplayName("name", name, maxAPIKeyNameLength); err != nil {
+		return nil, err
 	}
 	now := time.Now()
 	expiresAt := req.Msg.GetExpiresAt()
@@ -1176,9 +1230,14 @@ func (a *apiKeyService) CreateApiKey(_ context.Context, req *connect.Request[san
 		if err := expiresAt.CheckValid(); err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid expires_at: %w", err))
 		}
-		if !expiresAt.AsTime().After(now) {
+		// sandrun-api stores the expiry with microsecond precision and checks the
+		// stored value, so a sub-microsecond expiry just after now is rejected. The
+		// response and later lists carry the same truncated value.
+		normalized := expiresAt.AsTime().UTC().Truncate(time.Microsecond)
+		if !normalized.After(now) {
 			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid expires_at: must be in the future"))
 		}
+		expiresAt = timestamppb.New(normalized)
 	}
 	k := &sandrunv1.ApiKey{
 		ApiKeyId: a.s.newID(), OrganizationId: req.Msg.GetOrganizationId(), Name: name,
@@ -1192,6 +1251,9 @@ func (a *apiKeyService) CreateApiKey(_ context.Context, req *connect.Request[san
 func (a *apiKeyService) ListApiKeys(_ context.Context, req *connect.Request[sandrunv1.ListApiKeysRequest]) (*connect.Response[sandrunv1.ListApiKeysResponse], error) {
 	a.s.mu.Lock()
 	defer a.s.mu.Unlock()
+	if _, err := a.s.requireOrg(req.Msg.GetOrganizationId()); err != nil {
+		return nil, err
+	}
 	var mine []*sandrunv1.ApiKey
 	for _, k := range a.s.apiKeys {
 		if k.GetOrganizationId() == req.Msg.GetOrganizationId() {
@@ -1218,6 +1280,9 @@ func (a *apiKeyService) ListApiKeys(_ context.Context, req *connect.Request[sand
 func (a *apiKeyService) RevokeApiKey(_ context.Context, req *connect.Request[sandrunv1.RevokeApiKeyRequest]) (*connect.Response[sandrunv1.RevokeApiKeyResponse], error) {
 	a.s.mu.Lock()
 	defer a.s.mu.Unlock()
+	if _, err := a.s.requireOrg(req.Msg.GetOrganizationId()); err != nil {
+		return nil, err
+	}
 	for _, k := range a.s.apiKeys {
 		if k.GetOrganizationId() == req.Msg.GetOrganizationId() && k.GetApiKeyId() == req.Msg.GetApiKeyId() {
 			if k.GetState() != sandrunv1.ApiKeyState_API_KEY_STATE_REVOKED {

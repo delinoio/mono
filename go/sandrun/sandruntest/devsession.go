@@ -171,7 +171,23 @@ func (d *devSessionService) CreateDevSession(_ context.Context, req *connect.Req
 	return connect.NewResponse(&sandrunv1.CreateDevSessionResponse{DevSession: proto.CloneOf(ds)}), nil
 }
 
-// findSessionLocked returns the dev session for this organization and ID.
+// normalizeDevSessionID validates a client-supplied dev_session_id and returns
+// its canonical lowercase form, as sandrun-api does. Every handler that takes a
+// dev session ID from a request normalizes it before it looks the session up
+// or keys request-local state by it.
+func normalizeDevSessionID(value string) (string, error) {
+	if value == "" {
+		return "", connect.NewError(connect.CodeInvalidArgument, errors.New("invalid dev_session_id: is required"))
+	}
+	id, err := uuidv7.Parse(value)
+	if err != nil {
+		return "", connect.NewError(connect.CodeInvalidArgument, errors.New("invalid dev_session_id: must be a UUID v7"))
+	}
+	return id.String(), nil
+}
+
+// findSessionLocked returns the dev session for this organization and the
+// canonical ID.
 func (s *Server) findSessionLocked(org, id string) *devSessionRecord {
 	for _, record := range s.sessions {
 		x := record.session
@@ -195,7 +211,11 @@ func endQueuedSessionLocked(ds *sandrunv1.DevSession, reason sandrunv1.RequestEn
 }
 
 // runningSession returns a copy of a RUNNING dev session.
-func (s *Server) runningSession(org, id string) (*sandrunv1.DevSession, error) {
+func (s *Server) runningSession(org, rawID string) (*sandrunv1.DevSession, error) {
+	id, err := normalizeDevSessionID(rawID)
+	if err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	x, err := s.runningSessionLocked(org, id)
@@ -220,9 +240,13 @@ func (s *Server) runningSessionLocked(org, id string) (*sandrunv1.DevSession, er
 
 func (d *devSessionService) GetDevSession(_ context.Context, req *connect.Request[sandrunv1.GetDevSessionRequest]) (*connect.Response[sandrunv1.GetDevSessionResponse], error) {
 	s := d.s
+	id, err := normalizeDevSessionID(req.Msg.GetDevSessionId())
+	if err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	record := s.findSessionLocked(req.Msg.GetOrganizationId(), req.Msg.GetDevSessionId())
+	record := s.findSessionLocked(req.Msg.GetOrganizationId(), id)
 	if record == nil {
 		return nil, notFound("dev session")
 	}
@@ -250,6 +274,9 @@ func (d *devSessionService) ListDevSessions(_ context.Context, req *connect.Requ
 		ownerID = owner.OwnerUserId
 		if ownerID == "" {
 			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid owner_user_id: is empty"))
+		}
+		if strings.IndexByte(ownerID, 0) >= 0 {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid owner_user_id: must not contain NUL"))
 		}
 	}
 	profileID, err := normalizeListProfileID(m.GetRunnerProfileId())
@@ -309,8 +336,12 @@ func (d *devSessionService) ListDevSessions(_ context.Context, req *connect.Requ
 
 func (d *devSessionService) DeleteDevSession(_ context.Context, req *connect.Request[sandrunv1.DeleteDevSessionRequest]) (*connect.Response[sandrunv1.DeleteDevSessionResponse], error) {
 	s := d.s
+	sessionID, err := normalizeDevSessionID(req.Msg.GetDevSessionId())
+	if err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
-	record := s.findSessionLocked(req.Msg.GetOrganizationId(), req.Msg.GetDevSessionId())
+	record := s.findSessionLocked(req.Msg.GetOrganizationId(), sessionID)
 	if record == nil {
 		s.mu.Unlock()
 		return nil, notFound("dev session")
@@ -418,7 +449,8 @@ func (d *devSessionService) ExecDevSession(ctx context.Context, req *connect.Req
 
 func (d *devSessionService) AttachDevSessionExec(ctx context.Context, req *connect.Request[sandrunv1.AttachDevSessionExecRequest], stream *connect.ServerStream[sandrunv1.AttachDevSessionExecResponse]) error {
 	m := req.Msg
-	if _, err := d.s.runningSession(m.GetOrganizationId(), m.GetDevSessionId()); err != nil {
+	ds, err := d.s.runningSession(m.GetOrganizationId(), m.GetDevSessionId())
+	if err != nil {
 		return err
 	}
 	execID, err := normalizeExecID(m.GetExecId())
@@ -432,7 +464,7 @@ func (d *devSessionService) AttachDevSessionExec(ctx context.Context, req *conne
 	d.s.guest.mu.Lock()
 	p := d.s.guest.execs[execID]
 	d.s.guest.mu.Unlock()
-	if p == nil || p.session != m.GetDevSessionId() {
+	if p == nil || p.session != ds.GetDevSessionId() {
 		return notFound("exec")
 	}
 	return d.s.guest.serve(ctx, p, stdout, stderr, func(ev *sandrunv1.DevSessionExecEvent) error {
