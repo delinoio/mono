@@ -484,7 +484,12 @@ func renameGitHubProfile(t *testing.T, w *ghWorld, id string) {
 
 func setGitHubProfileName(t *testing.T, w *ghWorld, id, name string) {
 	t.Helper()
-	if _, err := w.env.User(w.org.Admin).Profile.UpdateRunnerProfile(t.Context(), connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
+	setGitHubProfileNameContext(t.Context(), t, w, id, name)
+}
+
+func setGitHubProfileNameContext(ctx context.Context, t *testing.T, w *ghWorld, id, name string) {
+	t.Helper()
+	if _, err := w.env.User(w.org.Admin).Profile.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
 		OrganizationId: w.org.ID, RunnerProfileId: id, Profile: &sandrunv1.RunnerProfile{Name: name}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"name"}},
 	})); err != nil {
 		t.Fatal(err)

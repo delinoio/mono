@@ -148,7 +148,9 @@ func TestGitHubLabelReuseDuringPendingJIT(t *testing.T) {
 func TestGitHubLabelReuseRechecksAfterPreflight(t *testing.T) {
 	t.Parallel()
 	gate := newRenameQueryGate("AND NOT EXISTS (SELECT 1 FROM runner_profiles WHERE organization_id = $1 AND name = $4)", true)
-	w := newGHWorld(t, worldOpts{}, gate.install(t))
+	// The gate holds the preflight query's connection while the rename needs a
+	// second one, and install clones the pool config, so raise the capacity first.
+	w := newGHWorld(t, worldOpts{}, testenv.WithPoolCapacityAtLeast(t, 2), gate.install(t))
 	defer gate.release()
 	w.link(t, 501, "acme")
 	original := w.createProfile(t, ghProfile("linux", 1))
@@ -162,7 +164,11 @@ func TestGitHubLabelReuseRechecksAfterPreflight(t *testing.T) {
 		done <- err
 	}()
 	awaitUnlinkStep(t, "candidate scan while the original profile still holds the name", gate.entered)
-	renameGitHubProfile(t, w, original)
+	// Bound the rename so a stuck connection fails the test instead of hanging
+	// until the package timeout; the deferred release still opens the gate.
+	renameCtx, cancelRename := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancelRename()
+	setGitHubProfileNameContext(renameCtx, t, w, original, "renamed")
 	gate.release()
 	wantCode(t, "reuse racing the old profile's rename", awaitUnlinkStep(t, "name claim", done), connect.CodeFailedPrecondition)
 	id, err := claimLinuxLabel(t, w, "")
