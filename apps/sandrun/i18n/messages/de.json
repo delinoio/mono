@@ -410,6 +410,7 @@
   "profiles.form.workspacePath.tooLong": "Verwenden Sie einen Arbeitsbereichspfad mit höchstens 1.024 UTF-8-Bytes.",
   "profiles.form.workspacePath.finalSegmentTooLong": "Verwenden Sie für die letzte Komponente des Arbeitsbereichspfads höchstens {limit} UTF-8-Bytes, damit die Sync-Dateinamen daneben in das Dateisystem des Gasts passen.",
   "profiles.form.workspacePath.macosParentSegmentTooLong": "Verwenden Sie in einem macOS-Arbeitsbereichspfad für jede Komponente vor der letzten höchstens {limit} UTF-16-Codeeinheiten, weil das Dateisystem des Gasts längere Namen ablehnt. Die meisten Zeichen zählen als 1 Einheit; Zeichen wie Emojis zählen als 2.",
+  "profiles.form.workspacePath.linuxParentSegmentTooLong": "Verwenden Sie in einem Linux-Arbeitsbereichspfad für jede Komponente vor der letzten höchstens {limit} UTF-8-Bytes, weil das Dateisystem des Gasts längere Namen ablehnt. Die meisten Nicht-ASCII-Zeichen belegen 2 bis 4 Bytes.",
   "profiles.form.workspacePath.invalidCharacter": "Verwenden Sie gültige Unicode-Zeichen und entfernen Sie Steuerzeichen aus dem Arbeitsbereichspfad.",
   "profiles.form.workspacePath.windowsAbsolute": "Geben Sie einen absoluten Windows-Pfad ein, zum Beispiel {example}.",
   "profiles.form.workspacePath.absolute": "Geben Sie einen absoluten Pfad ein, zum Beispiel {example}.",
