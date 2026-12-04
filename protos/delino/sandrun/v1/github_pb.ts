@@ -458,8 +458,11 @@ export const GitHubService: GenService<{
     output: typeof UpdateGitHubInstallationResponseSchema;
   },
   /**
-   * Remove the link. Cancels its queued requests and deletes its waiting
-   * runners.
+   * Remove the link. Cancels its queued requests (CANCELED with
+   * INTEGRATION_REMOVED) and ends its starting and running requests (ENDED
+   * with INTEGRATION_REMOVED); SandRun stops tracking the ended requests.
+   * Deletes its waiting runners. A job on a busy runner can still finish in
+   * GitHub after its SandRun request ended.
    *
    * @generated from rpc delino.sandrun.v1.GitHubService.UnlinkGitHubInstallation
    */
