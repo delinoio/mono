@@ -273,10 +273,7 @@ func TestExecBareNameUsesRequestPathWindows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := io.Copy(out, self); err != nil {
-		t.Fatal(err)
-	}
-	if err := out.Close(); err != nil {
+	if err := copyAndClose(out, self); err != nil {
 		t.Fatal(err)
 	}
 	helperPath := os.Getenv("PATH")
@@ -318,4 +315,44 @@ func TestExecBareNameUsesRequestPathWindows(t *testing.T) {
 			t.Fatalf("events %v: %v", evs, err)
 		}
 	})
+}
+
+// copyAndClose copies src into dst and always closes dst, including when the
+// copy fails. Windows cannot delete a file while a handle to it is open, so
+// an unclosed destination would make t.TempDir cleanup fail and hide the copy
+// error. It reports both the copy error and the close error.
+func copyAndClose(dst io.WriteCloser, src io.Reader) error {
+	_, copyErr := io.Copy(dst, src)
+	return errors.Join(copyErr, dst.Close())
+}
+
+type closeTrackingWriter struct {
+	closed   bool
+	closeErr error
+}
+
+func (w *closeTrackingWriter) Write([]byte) (int, error) { return 0, nil }
+
+func (w *closeTrackingWriter) Close() error {
+	w.closed = true
+	return w.closeErr
+}
+
+type failingReader struct{ err error }
+
+func (r failingReader) Read([]byte) (int, error) { return 0, r.err }
+
+func TestCopyAndCloseClosesDestinationAfterCopyFailure(t *testing.T) {
+	t.Parallel()
+
+	copyErr := errors.New("copy failed")
+	closeErr := errors.New("close failed")
+	dst := &closeTrackingWriter{closeErr: closeErr}
+	err := copyAndClose(dst, failingReader{err: copyErr})
+	if !dst.closed {
+		t.Fatal("destination was not closed after the copy failed")
+	}
+	if !errors.Is(err, copyErr) || !errors.Is(err, closeErr) {
+		t.Fatalf("copyAndClose error = %v, want both the copy and close errors", err)
+	}
 }
