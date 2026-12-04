@@ -2061,6 +2061,7 @@ export function createMockTransport(
             `invalid settings: must be the settings of ${AgentVendor[req.vendor]}`,
             Code.InvalidArgument,
           );
+        requireValidCursorPoolName(req.settings);
         const id = uuidV7();
         const integration = create(AgentIntegrationSchema, {
           agentIntegrationId: id,
@@ -2172,6 +2173,7 @@ export function createMockTransport(
             Code.InvalidArgument,
           );
         }
+        if (updateSettings) requireValidCursorPoolName(req.settings);
         const settings = updateSettings ? req.settings : i.settings;
         const credentials = replaceCredentials
           ? credentialStates(i.vendor, req, i.credentials)
@@ -2944,6 +2946,22 @@ export function createMockTransport(
       },
     });
   });
+}
+
+// Mirrors the production service: a Cursor pool name is interpolated into a
+// quoted selector, so it must not contain a double quote.
+function requireValidCursorPoolName(settings: {
+  case: string | undefined;
+  value?: unknown;
+}): void {
+  if (
+    settings.case === "cursor" &&
+    (settings.value as { poolName?: string }).poolName?.includes('"')
+  )
+    throw new ConnectError(
+      "invalid settings.cursor.pool_name: must not contain a double quote",
+      Code.InvalidArgument,
+    );
 }
 
 const VENDOR_SETTINGS_CASE: Record<

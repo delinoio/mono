@@ -4062,6 +4062,81 @@ test.each([
   },
 );
 
+test("a Cursor pool name with a double quote is rejected on create and update without changes", async () => {
+  const transport = createMockTransport();
+  const integrations = createClient(AgentIntegrationService, transport);
+  const audit = createClient(AuditService, transport);
+  const organizationId = MOCK_IDS.acme;
+  const { integration } = await integrations.createAgentIntegration({
+    organizationId,
+    vendor: AgentVendor.CURSOR,
+    name: "cursor-quote",
+    settings: { case: "cursor", value: { poolName: "valid-pool" } },
+    credentials: {
+      case: "cursorCredentials",
+      value: { serviceAccountApiKey: "synthetic-cursor-key" },
+    },
+  });
+  const id = {
+    organizationId,
+    agentIntegrationId: integration?.agentIntegrationId ?? "",
+  };
+  const listBefore = structuredClone(
+    await integrations.listAgentIntegrations({ organizationId }),
+  );
+  const auditBefore = structuredClone(
+    await audit.listAuditEvents({ organizationId }),
+  );
+  const invalid = {
+    code: Code.InvalidArgument,
+    rawMessage:
+      "invalid settings.cursor.pool_name: must not contain a double quote",
+  };
+  const settings = { case: "cursor" as const, value: { poolName: 'a"b' } };
+
+  await expect(
+    integrations.createAgentIntegration({
+      organizationId,
+      vendor: AgentVendor.CURSOR,
+      name: "cursor-quote-new",
+      settings,
+      credentials: {
+        case: "cursorCredentials",
+        value: { serviceAccountApiKey: "synthetic-cursor-key" },
+      },
+    }),
+  ).rejects.toMatchObject(invalid);
+  await expect(
+    integrations.updateAgentIntegration({
+      ...id,
+      settings,
+      updateMask: { paths: ["settings"] },
+    }),
+  ).rejects.toMatchObject(invalid);
+  await expect(
+    integrations.updateAgentIntegration({
+      ...id,
+      settings,
+      updateMask: { paths: ["cursor"] },
+    }),
+  ).rejects.toMatchObject(invalid);
+
+  expect(await integrations.listAgentIntegrations({ organizationId })).toEqual(
+    listBefore,
+  );
+  expect(await audit.listAuditEvents({ organizationId })).toEqual(auditBefore);
+
+  const updated = await integrations.updateAgentIntegration({
+    ...id,
+    settings: { case: "cursor", value: { poolName: "other-pool" } },
+    updateMask: { paths: ["settings"] },
+  });
+  expect(updated.integration?.settings).toMatchObject({
+    case: "cursor",
+    value: { poolName: "other-pool" },
+  });
+});
+
 test("creating an integration with explicit empty Claude Code settings succeeds with one audit event", async () => {
   const transport = createMockTransport();
   const integrations = createClient(AgentIntegrationService, transport);
