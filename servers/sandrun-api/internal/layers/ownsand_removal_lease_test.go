@@ -163,7 +163,13 @@ func TestOwnSandRemovalClaimLostReply(t *testing.T) {
 
 func TestOwnSandRemovalLeaseFailedRelease(t *testing.T) {
 	t.Parallel()
-	w := newRemovalLeaseWorld(t, 2*time.Second, false)
+	// ReleaseRemoval clears only an unexpired claim, so an expired claim
+	// makes the release a silent no-op and nothing is logged. The failed
+	// release this test provokes therefore needs a claim that is still live
+	// when the first RPC fails, even if a starved CI runner pauses the
+	// process for several seconds. Use a long lease, and move the database
+	// deadline into the past explicitly instead of waiting for it.
+	w := newRemovalLeaseWorld(t, time.Minute, false)
 	ctx := t.Context()
 	pool := w.env.DB.Pool
 	failLinkRelease(t, w)
@@ -173,7 +179,7 @@ func TestOwnSandRemovalLeaseFailedRelease(t *testing.T) {
 	if err := unlinkOwnSand(ctx, w.env, w.org); err == nil {
 		t.Fatal("unlink succeeded with failed cleanup")
 	}
-	token, expiry := w.lease(t)
+	token, _ := w.lease(t)
 	if _, err := pool.Exec(ctx, "DROP TRIGGER fail_link_release ON ownsand_links"); err != nil {
 		t.Fatal(err)
 	}
@@ -182,6 +188,14 @@ func TestOwnSandRemovalLeaseFailedRelease(t *testing.T) {
 	}
 	var replicaLayers layers.Layers
 	replica := w.replica(t, &replicaLayers, false)
+	// The first RPC has stopped renewing, so the claim stays as it is until
+	// the deadline passes. Expire it now.
+	var expiry time.Time
+	if err := pool.QueryRow(ctx, `UPDATE ownsand_links SET removal_expires_at = clock_timestamp()
+		WHERE organization_id = $1 AND removing AND removal_token::text = $2
+		RETURNING removal_expires_at`, w.org.ID, token).Scan(&expiry); err != nil {
+		t.Fatalf("expire the original claim: %v", err)
+	}
 	w.waitUntilExpired(t, expiry)
 	w.fake.SetDeleteHook(func(ctx context.Context) error { return w.checkCleanupCredential(ctx, token) })
 	if err := deleteSandRunOrg(ctx, replica, w.org); err != nil {
