@@ -838,6 +838,193 @@ func TestWaitSessionDiscardsLookupFinishedAfterContextEnds(t *testing.T) {
 	}
 }
 
+// TestWaitSessionPeerDeadlineKeepsLastState covers the end of a positive
+// wait_session wait when the peer, not the local timer, reports the deadline.
+// Connect advertises the remaining time as whole milliseconds, rounded down,
+// so the peer's deadline can come up to peerDeadlineSlack before the tool's.
+func TestWaitSessionPeerDeadlineKeepsLastState(t *testing.T) {
+	t.Parallel()
+	const (
+		// The default wait. Lookup 1 answers at once and lookup 2 starts after
+		// the 2 s poll interval, with 500.5 ms left (advertised as 500 ms).
+		toolCap      = 2*time.Second + 500*time.Millisecond + 500*time.Microsecond
+		pollInterval = 2 * time.Second
+	)
+	for _, tc := range []struct {
+		name        string
+		callerLimit time.Duration // zero means no caller deadline
+		lookup2     func(r *http.Request) (*http.Response, error)
+		wantState   string // empty means an error is expected
+		wantCode    connect.Code
+	}{
+		{
+			name: "peer deadline within the rounding slack",
+			lookup2: func(r *http.Request) (*http.Response, error) {
+				if got := r.Header.Get("Connect-Timeout-Ms"); got != "500" {
+					t.Errorf("Connect-Timeout-Ms = %q, want 500", got)
+				}
+				time.Sleep(500 * time.Millisecond)
+				return waitSessionErrorResponse(connect.CodeDeadlineExceeded)
+			},
+			wantState: "queued",
+		},
+		{
+			name: "ordinary local deadline",
+			lookup2: func(r *http.Request) (*http.Response, error) {
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			},
+			wantState: "queued",
+		},
+		{
+			name: "peer deadline well before the budget",
+			lookup2: func(*http.Request) (*http.Response, error) {
+				time.Sleep(100 * time.Millisecond)
+				return waitSessionErrorResponse(connect.CodeDeadlineExceeded)
+			},
+			wantCode: connect.CodeDeadlineExceeded,
+		},
+		{
+			name: "unrelated peer error within the rounding slack",
+			lookup2: func(*http.Request) (*http.Response, error) {
+				time.Sleep(500 * time.Millisecond)
+				return waitSessionErrorResponse(connect.CodeInternal)
+			},
+			wantCode: connect.CodeInternal,
+		},
+		{
+			// The caller's deadline is 0.5 ms before the tool deadline, so the peer
+			// reports it inside the same rounding window.
+			name:        "earlier caller deadline within the rounding slack",
+			callerLimit: toolCap - 500*time.Microsecond,
+			lookup2: func(*http.Request) (*http.Response, error) {
+				time.Sleep(500*time.Millisecond - 500*time.Microsecond)
+				return waitSessionErrorResponse(connect.CodeDeadlineExceeded)
+			},
+			wantCode: connect.CodeDeadlineExceeded,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				if tc.callerLimit > 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, tc.callerLimit)
+					defer cancel()
+				}
+				start := time.Now()
+				calls := 0
+				c := waitSessionTestClient(t, func(r *http.Request) (*http.Response, error) {
+					calls++
+					if calls == 1 {
+						return waitSessionResponse("test", sandrunv1.RequestState_REQUEST_STATE_QUEUED)
+					}
+					if got := time.Since(start); got != pollInterval {
+						t.Errorf("lookup %d started at %v, want %v", calls, got, pollInterval)
+					}
+					return tc.lookup2(r)
+				})
+				s := New(Config{maxWait: toolCap, Client: func(context.Context) (*sandrun.Client, error) { return c, nil }})
+				defer s.Close()
+
+				_, got, err := s.waitSession(ctx, nil, waitSessionArgs{SessionID: "test"})
+				if tc.wantState != "" {
+					if err != nil || got.Session.State != tc.wantState {
+						t.Errorf("wait_session = %+v, %v, want the %q state", got, err, tc.wantState)
+					}
+					return
+				}
+				if err == nil || !strings.HasPrefix(err.Error(), tc.wantCode.String()+":") || got.Session.SessionID != "" {
+					t.Errorf("wait_session = %+v, %v, want a %s error and no session", got, err, tc.wantCode)
+				}
+			})
+		})
+	}
+}
+
+// lateClockContext is a live context whose deadline has passed, as when a
+// lookup finishes after the deadline but before the context's timer runs.
+type lateClockContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c lateClockContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
+func TestWaitDeadlineReached(t *testing.T) {
+	t.Parallel()
+	peerTimeout := connect.NewWireError(connect.CodeDeadlineExceeded, errors.New("deadline"))
+	for _, tc := range []struct {
+		name     string
+		ctx      func(t *testing.T, deadline time.Time) context.Context
+		deadline time.Time
+		err      error
+		want     bool
+	}{
+		{
+			name:     "absolute deadline passed and local timer not yet fired",
+			deadline: time.Now().Add(-time.Millisecond),
+			ctx: func(t *testing.T, deadline time.Time) context.Context {
+				return lateClockContext{Context: t.Context(), deadline: deadline}
+			},
+			err:  context.DeadlineExceeded,
+			want: true,
+		},
+		{
+			name:     "peer deadline just before the local deadline",
+			deadline: time.Now().Add(peerDeadlineSlack / 2),
+			ctx: func(t *testing.T, deadline time.Time) context.Context {
+				return lateClockContext{Context: t.Context(), deadline: deadline}
+			},
+			err:  peerTimeout,
+			want: true,
+		},
+		{
+			name:     "peer deadline well before the local deadline",
+			deadline: time.Now().Add(time.Minute),
+			ctx: func(t *testing.T, deadline time.Time) context.Context {
+				return lateClockContext{Context: t.Context(), deadline: deadline}
+			},
+			err: peerTimeout,
+		},
+		{
+			name:     "earlier caller deadline within the slack",
+			deadline: time.Now().Add(peerDeadlineSlack / 2),
+			ctx: func(t *testing.T, deadline time.Time) context.Context {
+				return lateClockContext{Context: t.Context(), deadline: deadline.Add(-peerDeadlineSlack / 4)}
+			},
+			err: peerTimeout,
+		},
+		{
+			name:     "unrelated error at the deadline",
+			deadline: time.Now().Add(-time.Millisecond),
+			ctx: func(t *testing.T, deadline time.Time) context.Context {
+				return lateClockContext{Context: t.Context(), deadline: deadline}
+			},
+			err: connect.NewWireError(connect.CodeInternal, errors.New("internal")),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := waitDeadlineReached(tc.ctx(t, tc.deadline), tc.deadline, tc.err); got != tc.want {
+				t.Errorf("waitDeadlineReached = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func waitSessionErrorResponse(code connect.Code) (*http.Response, error) {
+	status := http.StatusInternalServerError
+	if code == connect.CodeDeadlineExceeded {
+		status = http.StatusRequestTimeout
+	}
+	return &http.Response{
+		StatusCode: status,
+		Header:     http.Header{"Content-Type": {"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"code":"` + code.String() + `","message":"peer"}`)),
+	}, nil
+}
+
 // closeHookBody runs onClose when the response body closes.
 type closeHookBody struct {
 	io.ReadCloser
@@ -931,10 +1118,17 @@ func TestExecWithinAndBeyondWait(t *testing.T) {
 		t.Fatalf("offsets %+v", r)
 	}
 
-	// A command that runs longer than the wait keeps running.
-	text, isErr = h.call("exec", map[string]any{"session_id": id, "command": []string{"sh", "-c", "echo begin; sleep 2; echo finish"}, "wait_seconds": 0}, &r)
+	// A command that runs longer than the wait keeps running. The command
+	// blocks until the test creates the release file, so the first response
+	// is Running no matter how late the handler is scheduled.
+	release := filepath.Join(h.ws, "release")
+	script := `echo begin; while [ ! -f "$1" ]; do sleep 0.02; done; echo finish`
+	text, isErr = h.call("exec", map[string]any{"session_id": id, "command": []string{"sh", "-c", script, "sh", release}, "wait_seconds": 0}, &r)
 	if isErr || !r.Running || r.ExecID == "" || r.ExitCode != nil {
 		t.Fatalf("long exec = %q %+v", text, r)
+	}
+	if err := os.WriteFile(release, nil, 0o644); err != nil {
+		t.Fatal(err)
 	}
 	var out execResult
 	var all strings.Builder
@@ -1074,7 +1268,13 @@ func TestRunWithWaitReturnsBeforeSDKCleanup(t *testing.T) {
 	}
 }
 
+// TestRunWithWaitStopsOnCallerCancellation cancels the caller while
+// runWithWait is blocked in a known phase. synctest.Wait returns only when the
+// goroutine is durably blocked in that phase's select, so the "during grace"
+// case cannot take the initial-wait path that a wait of 0 would otherwise
+// allow when the timer and the canceled context are both ready.
 func TestRunWithWaitStopsOnCallerCancellation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		wait time.Duration
@@ -1083,31 +1283,37 @@ func TestRunWithWaitStopsOnCallerCancellation(t *testing.T) {
 		{name: "during grace", wait: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := New(Config{})
-			t.Cleanup(s.Close)
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			started, release := make(chan struct{}), make(chan struct{})
-			defer close(release)
-			returned := make(chan error, 1)
-			go func() {
-				_, err := s.runWithWait(ctx, tc.wait, newCollector(0, 0), func(ctx context.Context) (*sandrun.ExecResult, error) {
-					close(started)
-					<-release
-					return nil, ctx.Err()
-				})
-				returned <- err
-			}()
-			<-started
-			cancel()
-			select {
-			case err := <-returned:
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				s := New(Config{})
+				defer s.Close()
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				started, release := make(chan struct{}), make(chan struct{})
+				defer close(release)
+				returned := make(chan error, 1)
+				start := time.Now()
+				go func() {
+					_, err := s.runWithWait(ctx, tc.wait, newCollector(0, 0), func(ctx context.Context) (*sandrun.ExecResult, error) {
+						close(started)
+						<-release
+						return nil, ctx.Err()
+					})
+					returned <- err
+				}()
+				<-started
+				// The runWithWait goroutine is now durably blocked in the select
+				// of the phase under test with its virtual timer pending.
+				synctest.Wait()
+				cancel()
+				err := <-returned
 				if !errors.Is(err, context.Canceled) {
 					t.Fatalf("canceled caller received %v", err)
 				}
-			case <-time.After(time.Second):
-				t.Fatal("tool still waiting after caller cancellation")
-			}
+				if elapsed := time.Since(start); elapsed != 0 {
+					t.Fatalf("canceled caller returned after %v of virtual time, want 0 (confirmation grace %v)", elapsed, confirmationGrace)
+				}
+			})
 		})
 	}
 }
@@ -2123,6 +2329,23 @@ func newTransferRepo(t *testing.T) string {
 	t.Setenv("GIT_CONFIG_PARAMETERS", "")
 
 	repo := t.TempDir()
+	// Variables such as GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE (set by Git
+	// hooks and worktree tools) would redirect setup and the SDK's Git
+	// subprocesses to another repository.
+	listCmd := exec.Command("git", "-C", repo, "rev-parse", "--local-env-vars")
+	listed, err := listCmd.Output()
+	if err != nil {
+		t.Fatalf("git rev-parse --local-env-vars: %v", err)
+	}
+	for _, name := range strings.Fields(string(listed)) {
+		if _, set := os.LookupEnv(name); set {
+			// Register restoration with testing.T before unsetting the variable.
+			t.Setenv(name, "")
+			if err := os.Unsetenv(name); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	run := func(args ...string) {
 		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
 		if out, err := cmd.CombinedOutput(); err != nil {

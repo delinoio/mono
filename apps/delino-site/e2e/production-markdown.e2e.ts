@@ -7,8 +7,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, test } from "@e2e-dev/web";
+import registry from "../i18n/locales.json" with { type: "json" };
 import { rspressBin } from "./rspress-bin";
 
+// Production origin: Rspress derives every absolute URL from `siteOrigin`.
+const siteOrigin = "https://delino.io";
 const run = promisify(execFile);
 const appDirectory = fileURLToPath(new URL("..", import.meta.url));
 const configPath = fileURLToPath(
@@ -18,6 +21,76 @@ const markdownAlternate =
   /<link\b(?=[^>]*\srel="alternate")(?=[^>]*\stype="text\/markdown")[^>]*>/g;
 const discoveryHint =
   /(<div\b[^>]*\sclass="rp-llms-hint"[^>]*>)([^<]*)<\/div>/g;
+
+const languages = registry.locales.map(({ lang }) => lang);
+
+/** Returns the absolute URL of a route path under the production origin. */
+function siteUrl(path: string) {
+  return `${siteOrigin}${path}`;
+}
+
+/** Returns the URL path of a page route such as `ko/guide/introduction`. */
+function routeUrlPath(route: string) {
+  if (route === "index") return "/";
+  if (route.endsWith("/index")) return `/${route.slice(0, -"index".length)}`;
+  return `/${route}`;
+}
+
+/**
+ * Returns the language-independent route of a page, for example
+ * `guide/introduction` for `ko/guide/introduction`.
+ */
+function sourceRoute(route: string, lang: string) {
+  return lang === registry.sourceLang ? route : route.slice(`${lang}/`.length);
+}
+
+/** Returns the hreflang alternates of a page as `[hreflang, href]` pairs. */
+function languageAlternates(html: string) {
+  return [
+    ...html.matchAll(
+      /<link\b(?=[^>]*\srel="alternate")(?=[^>]*\shreflang="([^"]*)")(?=[^>]*\shref="([^"]*)")[^>]*>/g,
+    ),
+  ].map((match) => [match[1], match[2]]);
+}
+
+/**
+ * Asserts that a page publishes one absolute alternate for every language,
+ * itself included, with English unprefixed and the others under `/<lang>/`.
+ */
+function assertLanguageAlternates(html: string, route: string, lang: string) {
+  const source = sourceRoute(route, lang);
+  assert.deepEqual(
+    languageAlternates(html),
+    languages.map((alternate) => [
+      alternate,
+      siteUrl(
+        routeUrlPath(
+          alternate === registry.sourceLang ? source : `${alternate}/${source}`,
+        ),
+      ),
+    ]),
+    `${route}.html must publish one complete absolute hreflang set`,
+  );
+}
+
+/** Asserts that every sitemap location is absolute and lists each page once. */
+async function checkSitemap(outDir: string, routes: string[]) {
+  const sitemap = await readFile(join(outDir, "sitemap.xml"), "utf8");
+  const locations = [...sitemap.matchAll(/<loc>([^<]*)<\/loc>/g)]
+    .map((match) => match[1])
+    .sort();
+  assert.ok(
+    locations.every((location) => location.startsWith(`${siteOrigin}/`)),
+    "sitemap.xml must use absolute locations",
+  );
+  for (const route of routes) {
+    assert.ok(
+      locations.includes(siteUrl(routeUrlPath(route))),
+      `sitemap.xml must list ${route}`,
+    );
+  }
+  assert.equal(new Set(locations).size, locations.length);
+}
 
 const featuresHeadingKey = "home.featuresHeading";
 
@@ -54,7 +127,7 @@ function checkLocaleBundles(bundles: LocaleBundles) {
     featuresHeading,
     sourceFeaturesHeading,
   } = bundles;
-  const pageUrl = `/${pageMarkdownFile}`;
+  const pageUrl = siteUrl(`/${pageMarkdownFile}`);
 
   const indexLinks = [...llmsTxt.matchAll(/^- \[[^\]]+\]\(([^)\s]+)\)/gm)].map(
     (match) => match[1],
@@ -86,11 +159,16 @@ function checkLocaleBundles(bundles: LocaleBundles) {
     [pageMarkdownFile, pageMarkdown],
     ["llms-full.txt", llmsFullTxt],
   ]) {
-    assert.match(text, new RegExp(`^## ${featuresHeading}$`, "m"), name);
+    // Compare whole lines literally: a heading may contain regex punctuation
+    // such as parentheses, which a pattern built from it would reinterpret.
+    const lines = text.split(/\r?\n/);
+    assert.ok(
+      lines.includes(`## ${featuresHeading}`),
+      `${name} must contain the line "## ${featuresHeading}"`,
+    );
     if (featuresHeading !== sourceFeaturesHeading) {
-      assert.doesNotMatch(
-        text,
-        new RegExp(`^## ${sourceFeaturesHeading}$`, "m"),
+      assert.ok(
+        !lines.includes(`## ${sourceFeaturesHeading}`),
         `${name} must not keep the English feature heading`,
       );
     }
@@ -135,6 +213,7 @@ async function checkMarkdownDiscovery(outDir: string) {
     "404.html must omit Markdown discovery for the error page",
   );
   assert.doesNotMatch(notFoundHtml, /\brp-llms-hint\b/);
+  assert.deepEqual(languageAlternates(notFoundHtml), []);
 
   for (const { lang, bundleDir } of [
     { lang: "en", bundleDir: "" },
@@ -144,11 +223,12 @@ async function checkMarkdownDiscovery(outDir: string) {
     const html = await readFile(join(outDir, `${route}.html`), "utf8");
     assert.match(html, new RegExp(`<html\\b[^>]*\\slang="${lang}"`));
 
+    assertLanguageAlternates(html, route, lang);
     const alternates = (html.match(markdownAlternate) ?? []).map(
       (link) => link.match(/\shref="([^"]*)"/)?.[1],
     );
     const pageMarkdown = `${route}.md`;
-    assert.deepEqual(alternates, [`/${pageMarkdown}`]);
+    assert.deepEqual(alternates, [siteUrl(`/${pageMarkdown}`)]);
 
     const hints = [...html.matchAll(discoveryHint)];
     assert.equal(hints.length, 1, `${route}.html must have one discovery hint`);
@@ -158,7 +238,7 @@ async function checkMarkdownDiscovery(outDir: string) {
     const bundleFiles = [`${bundleDir}llms.txt`, `${bundleDir}llms-full.txt`];
     assert.deepEqual(
       extractHintPaths(hint),
-      [pageMarkdown, ...bundleFiles].map((file) => `/${file}`).sort(),
+      [pageMarkdown, ...bundleFiles].map((file) => siteUrl(`/${file}`)).sort(),
     );
     assert.match(
       await readFile(join(outDir, pageMarkdown), "utf8"),
@@ -180,15 +260,15 @@ async function checkMarkdownDiscovery(outDir: string) {
 
 /**
  * Returns every whole whitespace or comma delimited token of a discovery hint
- * that starts with `/`. Tokens are never reduced to a prefix, so `/x.md/extra`
- * is reported as `/x.md/extra` and fails the comparison against the expected
- * files. Trailing sentence punctuation is not part of a token.
+ * that starts with the site origin. Tokens are never reduced to a prefix, so
+ * `<origin>/x.md/extra` is reported as is and fails the comparison against the
+ * expected files. Trailing sentence punctuation is not part of a token.
  */
 export function extractHintPaths(hint: string): string[] {
   return hint
     .split(/[\s,]+/)
     .map((token) => token.replace(/[.;:]+$/, ""))
-    .filter((token) => token.startsWith("/"))
+    .filter((token) => token.startsWith(`${siteOrigin}/`))
     .sort();
 }
 
@@ -196,8 +276,9 @@ describe("production Markdown bundle checks", () => {
   const page = "# Delino\n\n## 주요 기능\n\n- **카드**: 설명\n";
   const complete: LocaleBundles = {
     pageMarkdownFile: "ko/index.md",
-    llmsTxt: "# Delino\n\n> Delino\n\n- [Delino](/ko/index.md): Delino",
-    llmsFullTxt: `---\nurl: /ko/index.md\n---\n\n${page}\n`,
+    llmsTxt:
+      "# Delino\n\n> Delino\n\n- [Delino](https://delino.io/ko/index.md): Delino",
+    llmsFullTxt: `---\nurl: https://delino.io/ko/index.md\n---\n\n${page}\n`,
     pageMarkdown: page,
     featuresHeading: "주요 기능",
     sourceFeaturesHeading: "Features",
@@ -207,24 +288,98 @@ describe("production Markdown bundle checks", () => {
     checkLocaleBundles(complete);
   });
 
+  describe("feature headings with regular expression punctuation", () => {
+    const localized = "주요 기능 (미리 보기)";
+    const english = "Features (Preview)";
+    const bundleFor = (heading: string, fullHeading = heading) => {
+      const pageMarkdown = `# Delino\n\n## ${heading}\n\n- **카드**: 설명\n`;
+      return {
+        ...complete,
+        pageMarkdown,
+        llmsFullTxt: `---\nurl: ${siteUrl("/ko/index.md")}\n---\n\n${pageMarkdown.replace(
+          `## ${heading}`,
+          `## ${fullHeading}`,
+        )}\n`,
+        featuresHeading: localized,
+        sourceFeaturesHeading: english,
+      } satisfies LocaleBundles;
+    };
+
+    test("accepts the exact parenthesized localized heading", () => {
+      checkLocaleBundles(bundleFor(localized));
+    });
+
+    test("rejects altered headings", () => {
+      for (const altered of ["주요 기능 미리 보기", "주요 기능 (미리 보기"]) {
+        assert.throws(
+          () => checkLocaleBundles(bundleFor(altered)),
+          assert.AssertionError,
+          altered,
+        );
+      }
+      // The regular expression form of the heading would also match this line.
+      assert.throws(
+        () => checkLocaleBundles(bundleFor(localized, "주요 기능 미리 보기")),
+        assert.AssertionError,
+      );
+    });
+
+    test("rejects a leaked English heading in the page or only in the full bundle", () => {
+      // The localized heading has no punctuation, so only the comparison of
+      // the English heading can reject the leak.
+      const plain = {
+        ...complete,
+        sourceFeaturesHeading: english,
+      } satisfies LocaleBundles;
+      // Without the leak the same fixture is accepted, so the rejections below
+      // come from the English heading and not from a malformed fixture.
+      checkLocaleBundles(plain);
+      assert.throws(
+        () =>
+          checkLocaleBundles({
+            ...plain,
+            pageMarkdown: `${page}\n## ${english}\n`,
+            llmsFullTxt: `---\nurl: ${siteUrl("/ko/index.md")}\n---\n\n${page}\n## ${english}\n`,
+          }),
+        assert.AssertionError,
+        "page",
+      );
+      assert.throws(
+        () =>
+          checkLocaleBundles({
+            ...plain,
+            llmsFullTxt: `${plain.llmsFullTxt}\n## ${english}\n`,
+          }),
+        assert.AssertionError,
+        "llms-full.txt",
+      );
+    });
+  });
+
   test("rejects malformed locale bundles", () => {
     const malformed: [string, Partial<LocaleBundles>][] = [
       ["title-only index", { llmsTxt: "# Delino\n\n> Delino" }],
       [
         "index entry for another locale",
-        { llmsTxt: "- [Delino](/index.md): Delino" },
+        { llmsTxt: "- [Delino](https://delino.io/index.md): Delino" },
       ],
       [
         "URL-only full bundle",
-        { llmsFullTxt: "---\nurl: /ko/index.md\n---\n" },
+        { llmsFullTxt: "---\nurl: https://delino.io/ko/index.md\n---\n" },
       ],
       [
         "full bundle without the page content",
-        { llmsFullTxt: "---\nurl: /ko/index.md\n---\n\n# Other\n" },
+        {
+          llmsFullTxt:
+            "---\nurl: https://delino.io/ko/index.md\n---\n\n# Other\n",
+        },
       ],
       [
         "empty page Markdown",
-        { pageMarkdown: "\n", llmsFullTxt: "---\nurl: /ko/index.md\n---\n\n" },
+        {
+          pageMarkdown: "\n",
+          llmsFullTxt: "---\nurl: https://delino.io/ko/index.md\n---\n\n",
+        },
       ],
       [
         "untranslated feature heading",
@@ -260,6 +415,7 @@ describe("production Markdown discovery", () => {
         },
       );
       await checkMarkdownDiscovery(outDir);
+      await checkSitemap(outDir, ["index", "ko/index"]);
       await checkHomeSiblingLinks(outDir);
     } finally {
       await rm(outDir, { recursive: true, force: true });
@@ -268,12 +424,16 @@ describe("production Markdown discovery", () => {
 });
 
 describe("discovery hint path extraction", () => {
-  const expected = ["/ko/index.md", "/ko/llms-full.txt", "/ko/llms.txt"];
+  const expected = [
+    `${siteOrigin}/ko/index.md`,
+    `${siteOrigin}/ko/llms-full.txt`,
+    `${siteOrigin}/ko/llms.txt`,
+  ];
 
   test("accepts a hint that lists exactly the expected files", () => {
     assert.deepEqual(
       extractHintPaths(
-        "For AI agents: read /ko/index.md, or /ko/llms.txt and /ko/llms-full.txt.",
+        "For AI agents: read https://delino.io/ko/index.md, or https://delino.io/ko/llms.txt and https://delino.io/ko/llms-full.txt.",
       ),
       expected,
     );
@@ -282,7 +442,7 @@ describe("discovery hint path extraction", () => {
   test("rejects a hint with an appended invalid segment", () => {
     assert.notDeepEqual(
       extractHintPaths(
-        "For AI agents: read /ko/index.md/extra, /ko/llms.txt and /ko/llms-full.txt.",
+        "For AI agents: read https://delino.io/ko/index.md/extra, https://delino.io/ko/llms.txt and https://delino.io/ko/llms-full.txt.",
       ),
       expected,
     );

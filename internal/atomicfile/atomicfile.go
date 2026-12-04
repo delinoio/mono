@@ -22,8 +22,43 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 )
+
+// ErrTempPathBusy is returned by WriteFile when another WriteFile call in the
+// same process currently owns Options.TempPath.
+var ErrTempPathBusy = errors.New("atomicfile: temporary path is in use by another write")
+
+// tempOwners holds the fixed temporary paths that a running WriteFile owns.
+// It protects only against overlapping writers in one process. A staged file
+// left by an interrupted process has no owner here, so the next writer still
+// reuses it.
+var (
+	tempOwnersMu sync.Mutex
+	tempOwners   = map[string]struct{}{}
+)
+
+// acquireTempPath claims tempPath for the caller and returns the function that
+// releases it. It fails at once, without touching the file, when another
+// WriteFile owns the path.
+func acquireTempPath(tempPath string) (release func(), err error) {
+	key := filepath.Clean(tempPath)
+	if abs, absErr := filepath.Abs(key); absErr == nil {
+		key = abs
+	}
+	tempOwnersMu.Lock()
+	defer tempOwnersMu.Unlock()
+	if _, busy := tempOwners[key]; busy {
+		return nil, fmt.Errorf("%w: %s", ErrTempPathBusy, tempPath)
+	}
+	tempOwners[key] = struct{}{}
+	return func() {
+		tempOwnersMu.Lock()
+		delete(tempOwners, key)
+		tempOwnersMu.Unlock()
+	}, nil
+}
 
 // Options controls WriteFile.
 type Options struct {
@@ -53,6 +88,14 @@ type Options struct {
 	// is set.
 	ReplaceRetryTimeout time.Duration
 
+	// ObserveReplace, when set, is called synchronously after every rename
+	// attempt of the final replacement with the 1-based attempt number and
+	// the result of that attempt (see ReplaceObserved). It lets a test watch
+	// the real retries, for example to release a blocking reader right after
+	// the first transient failure instead of after a sleep. It does not
+	// change the retry policy, and WriteFile ignores it when Replace is set.
+	ObserveReplace func(attempt int, err error)
+
 	// Replace, when set, moves the finished temporary file src over dst
 	// instead of Replace. A caller that needs a different publication step,
 	// for example one under a cross-process lock, sets it. The temporary file
@@ -68,11 +111,35 @@ var syncFile = func(f *os.File) error { return f.Sync() }
 // file when opts.Sync is set, closes it and replaces path with it. On any
 // failure it removes the temporary file, leaves path as it was and returns the
 // first error. On success no temporary file remains.
+//
+// When the removal after a failure itself fails, the temporary file stays
+// behind (on Windows, a reader that holds it open without FILE_SHARE_DELETE
+// causes this). WriteFile then returns an error that wraps both the first
+// error and the cause of the failed removal, so errors.Is and errors.As find
+// each of them, and its message names the failed removal. The message and the
+// wrapped removal error carry the system error only and never the path of the
+// temporary file. A removal that fails because the file is already gone (for
+// example, a Replace hook moved it) is not a failure, and the first error is
+// returned unchanged. WriteFile does not retry the removal.
 func WriteFile(path string, data []byte, opts Options) (err error) {
 	if opts.Perm == 0 {
 		return errors.New("atomicfile: permission mode is required")
 	}
 	dir := filepath.Dir(path)
+	if err := checkTempPath(path, dir, opts.TempPath); err != nil {
+		return err
+	}
+	if opts.TempPath != "" {
+		// Own the fixed name until the write has finished or failed, so an
+		// overlapping writer cannot share the staging inode: after the owner
+		// renames it over path, a shared descriptor would write into the
+		// published file. A contender fails here and touches nothing.
+		release, err := acquireTempPath(opts.TempPath)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	tmp, err := createTemp(path, dir, opts.TempPath)
 	if err != nil {
 		return err
@@ -84,7 +151,7 @@ func WriteFile(path string, data []byte, opts Options) (err error) {
 			_ = tmp.Close()
 		}
 		if err != nil {
-			_ = os.Remove(name)
+			err = reportCleanupFailure(err, name)
 		}
 	}()
 	if err := tmp.Chmod(opts.Perm); err != nil && !errors.Is(err, errors.ErrUnsupported) {
@@ -110,17 +177,41 @@ func WriteFile(path string, data []byte, opts Options) (err error) {
 	if opts.Replace != nil {
 		return opts.Replace(name, path)
 	}
-	return Replace(name, path, opts.ReplaceRetryTimeout)
+	return ReplaceObserved(context.Background(), name, path, opts.ReplaceRetryTimeout, opts.ObserveReplace)
+}
+
+// reportCleanupFailure removes the temporary file name after the write failed
+// with cause. It returns cause unchanged when the file is removed or already
+// absent. Otherwise it returns an error that wraps cause and the system error
+// of the failed removal. The *fs.PathError of os.Remove is unwrapped first so
+// that the error does not expose the local path of the temporary file.
+func reportCleanupFailure(cause error, name string) error {
+	rmErr := os.Remove(name)
+	if rmErr == nil || errors.Is(rmErr, fs.ErrNotExist) {
+		return cause
+	}
+	var pathErr *fs.PathError
+	if errors.As(rmErr, &pathErr) {
+		rmErr = pathErr.Err
+	}
+	return fmt.Errorf("%w; atomicfile: the temporary file was not removed: %w", cause, rmErr)
 }
 
 func createTemp(path, dir, tempPath string) (*os.File, error) {
 	if tempPath == "" {
 		return os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
 	}
-	if filepath.Clean(filepath.Dir(tempPath)) != filepath.Clean(dir) || filepath.Clean(tempPath) == filepath.Clean(path) {
-		return nil, fmt.Errorf("atomicfile: temporary path must be a different file in the directory of the destination")
-	}
 	return os.OpenFile(tempPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+}
+
+func checkTempPath(path, dir, tempPath string) error {
+	if tempPath == "" {
+		return nil
+	}
+	if filepath.Clean(filepath.Dir(tempPath)) != filepath.Clean(dir) || filepath.Clean(tempPath) == filepath.Clean(path) {
+		return fmt.Errorf("atomicfile: temporary path must be a different file in the directory of the destination")
+	}
+	return nil
 }
 
 // Replace renames src over dst. On Linux and macOS it renames once. On
@@ -136,7 +227,26 @@ func Replace(src, dst string, retryTimeout time.Duration) error {
 // that has not happened yet never happens after the cancellation. It then
 // returns the context error.
 func ReplaceContext(ctx context.Context, src, dst string, retryTimeout time.Duration) error {
-	return replaceWithRetry(ctx, src, dst, retryTimeout, os.Rename, IsTransientReplaceError, replaceRetryInterval)
+	return ReplaceObserved(ctx, src, dst, retryTimeout, nil)
+}
+
+// ReplaceObserved is ReplaceContext that calls observe, when it is not nil,
+// synchronously after every rename attempt with the 1-based attempt number and
+// the result of the rename. The retry policy is the one of ReplaceContext:
+// observe only watches it. A test uses it to wait for the first failed attempt
+// of a real rename instead of sleeping, and to count the attempts.
+func ReplaceObserved(ctx context.Context, src, dst string, retryTimeout time.Duration, observe func(attempt int, err error)) error {
+	rename := os.Rename
+	if observe != nil {
+		attempt := 0
+		rename = func(oldPath, newPath string) error {
+			err := os.Rename(oldPath, newPath)
+			attempt++
+			observe(attempt, err)
+			return err
+		}
+	}
+	return replaceWithRetry(ctx, src, dst, retryTimeout, rename, IsTransientReplaceError, replaceRetryInterval)
 }
 
 // replaceRetryInterval is the pause between two attempts of a rename.
@@ -145,7 +255,8 @@ const replaceRetryInterval = 10 * time.Millisecond
 // replaceWithRetry calls rename and, while it fails with an error for which
 // transient returns true, calls it again after a pause. Each pause is capped
 // at the remaining budget and rename never starts at or after the deadline,
-// so the call returns the last transient error once the timeout is used up.
+// so the call returns the last transient error once the timeout is used up,
+// or the context error when ctx has ended by then.
 func replaceWithRetry(ctx context.Context, src, dst string, timeout time.Duration, rename func(string, string) error, transient func(error) bool, interval time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -158,7 +269,7 @@ func replaceWithRetry(ctx context.Context, src, dst string, timeout time.Duratio
 		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
-			return err
+			return errorAtExhaustion(ctx, err)
 		}
 		timer := time.NewTimer(min(interval, remaining))
 		select {
@@ -168,7 +279,18 @@ func replaceWithRetry(ctx context.Context, src, dst string, timeout time.Duratio
 		case <-timer.C:
 		}
 		if !time.Now().Before(deadline) {
-			return err
+			return errorAtExhaustion(ctx, err)
 		}
 	}
+}
+
+// errorAtExhaustion picks the error for a retry budget that is used up. When
+// ctx has ended too, the context error wins: the timer and ctx.Done() can
+// become ready together and select picks one at random, so the caller would
+// otherwise see the transient rename error for a canceled or expired call.
+func errorAtExhaustion(ctx context.Context, last error) error {
+	if cerr := ctx.Err(); cerr != nil {
+		return cerr
+	}
+	return last
 }

@@ -25,6 +25,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/delinoio/mono/go/ownsand/datapath"
 	"github.com/delinoio/mono/go/ownsand/validate"
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -55,12 +56,20 @@ type fakeServer struct {
 	auths         []string
 	calls         []string
 	files         map[string][]byte
+	// readChunks records the offset and size of each FileChunk that the relay
+	// ReadFile fake sent for a path, in order.
+	readChunks map[string][]fakeReadChunk
 	// replacement captures the request, including optional field presence.
 	replacement *ownsandv1.ReplaceDeviceLimitsRequest
 	// legacyLimitsAPI ignores the preservation flag, as an older API does.
 	legacyLimitsAPI bool
 	deviceLimits    *ownsandv1.DeviceLimits
 	creat           []*ownsandv1.CreateSandboxRequest
+	// getSandboxIDs are the sandbox IDs of the GetSandbox requests, in order.
+	getSandboxIDs []string
+	// listOrgPageSizes are the page sizes of the ListOrganizations requests,
+	// in order.
+	listOrgPageSizes []int32
 	// writeModes are the modes of the relay WriteFile finish requests, in
 	// order; writes counts every relay WriteFile request.
 	writeModes []uint32
@@ -138,7 +147,10 @@ type fakeOrg struct {
 	f *fakeServer
 }
 
-func (h *fakeOrg) ListOrganizations(context.Context, *connect.Request[ownsandv1.ListOrganizationsRequest]) (*connect.Response[ownsandv1.ListOrganizationsResponse], error) {
+func (h *fakeOrg) ListOrganizations(_ context.Context, r *connect.Request[ownsandv1.ListOrganizationsRequest]) (*connect.Response[ownsandv1.ListOrganizationsResponse], error) {
+	h.f.mu.Lock()
+	h.f.listOrgPageSizes = append(h.f.listOrgPageSizes, r.Msg.GetPageSize())
+	h.f.mu.Unlock()
 	return connect.NewResponse(&ownsandv1.ListOrganizationsResponse{Organizations: []*ownsandv1.Organization{{OrganizationId: h.f.org, Name: "acme", CallerRole: ownsandv1.Role_ROLE_OWNER}}}), nil
 }
 
@@ -248,6 +260,9 @@ func (h *fakeSandbox) CreateSandbox(_ context.Context, r *connect.Request[ownsan
 }
 
 func (h *fakeSandbox) GetSandbox(_ context.Context, r *connect.Request[ownsandv1.GetSandboxRequest]) (*connect.Response[ownsandv1.GetSandboxResponse], error) {
+	h.f.mu.Lock()
+	h.f.getSandboxIDs = append(h.f.getSandboxIDs, r.Msg.GetSandboxId())
+	h.f.mu.Unlock()
 	return connect.NewResponse(&ownsandv1.GetSandboxResponse{Sandbox: &ownsandv1.Sandbox{SandboxId: r.Msg.GetSandboxId(), OrganizationId: r.Msg.GetOrganizationId(), State: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, CreateTime: timestamppb.Now(), Labels: h.f.labels}}), nil
 }
 
@@ -388,6 +403,12 @@ func (h *fakeRelay) Exec(ctx context.Context, r *connect.Request[ownsandv1.ExecR
 	return nil
 }
 
+// fakeReadChunk is the offset and size of one FileChunk the relay fake sent.
+type fakeReadChunk struct {
+	offset int64
+	size   int
+}
+
 func (h *fakeRelay) ReadFile(_ context.Context, r *connect.Request[ownsandv1.ReadFileRequest], s *connect.ServerStream[ownsandv1.ReadFileResponse]) error {
 	failAfterChunk := r.Msg.GetPath() == "/tmp/fail-after-chunk"
 	h.f.mu.Lock()
@@ -398,13 +419,27 @@ func (h *fakeRelay) ReadFile(_ context.Context, r *connect.Request[ownsandv1.Rea
 	} else if !ok {
 		return connect.NewError(connect.CodeNotFound, errors.New("no such file"))
 	}
-	for _, e := range []*ownsandv1.FileReadEvent{
-		{Event: &ownsandv1.FileReadEvent_Accepted{Accepted: &ownsandv1.RequestAccepted{}}},
-		{Event: &ownsandv1.FileReadEvent_Chunk{Chunk: &ownsandv1.FileChunk{Offset: 0, Data: data}}},
-	} {
-		if err := s.Send(&ownsandv1.ReadFileResponse{Event: e}); err != nil {
+	send := func(e *ownsandv1.FileReadEvent) error {
+		return s.Send(&ownsandv1.ReadFileResponse{Event: e})
+	}
+	if err := send(&ownsandv1.FileReadEvent{Event: &ownsandv1.FileReadEvent_Accepted{Accepted: &ownsandv1.RequestAccepted{}}}); err != nil {
+		return err
+	}
+	// Send chunks of at most datapath.MaxFileChunkSize with continuous
+	// offsets, as the file transfer contract requires. A zero-byte file sends
+	// no chunk.
+	for offset := 0; offset < len(data); {
+		n := min(len(data)-offset, datapath.MaxFileChunkSize)
+		h.f.mu.Lock()
+		if h.f.readChunks == nil {
+			h.f.readChunks = map[string][]fakeReadChunk{}
+		}
+		h.f.readChunks[r.Msg.GetPath()] = append(h.f.readChunks[r.Msg.GetPath()], fakeReadChunk{offset: int64(offset), size: n})
+		h.f.mu.Unlock()
+		if err := send(&ownsandv1.FileReadEvent{Event: &ownsandv1.FileReadEvent_Chunk{Chunk: &ownsandv1.FileChunk{Offset: int64(offset), Data: data[offset : offset+n]}}}); err != nil {
 			return err
 		}
+		offset += n
 	}
 	if failAfterChunk {
 		return connect.NewError(connect.CodeAborted, errors.New("fixture failed after chunk"))

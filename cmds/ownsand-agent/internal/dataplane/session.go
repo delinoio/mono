@@ -76,7 +76,10 @@ type session struct {
 	dc       sessionDataChannel
 	streams  map[uint64]context.CancelFunc
 	activity time.Time
-	ended    bool
+	// sendTouchHook is a test seam: when set, it runs after the activity
+	// update that follows a completed send. It stays nil in production.
+	sendTouchHook func()
+	ended         bool
 	// endReason is the reason that the first end call carried.
 	endReason ownsandv1.SessionEndReason
 	decoder   *datapath.Decoder
@@ -410,6 +413,18 @@ func (s *session) touch() {
 	s.mu.Unlock()
 }
 
+// touchAfterSend records the activity of a completed send and then runs
+// sendTouchHook, if set, outside the lock.
+func (s *session) touchAfterSend() {
+	s.mu.Lock()
+	s.activity = time.Now()
+	hook := s.sendTouchHook
+	s.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+}
+
 // onMessage reassembles frames; OnMessage callbacks of one channel run in
 // order.
 func (s *session) onMessage(data []byte) {
@@ -544,7 +559,7 @@ func (s *session) write(ctx context.Context, f *ownsandv1.DataFrame, stop <-chan
 			return err
 		}
 	}
-	s.touch()
+	s.touchAfterSend()
 	return nil
 }
 

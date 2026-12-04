@@ -139,12 +139,17 @@ func ContentBlock(raw json.RawMessage) (*sandcrewv1.ContentBlock, error) {
 	// Decode only the discriminator first: a block type of a later ACP
 	// version may reuse a known field name with a different JSON type.
 	var head struct {
-		Type string `json:"type"`
+		Type *string `json:"type"`
 	}
 	if err := json.Unmarshal(raw, &head); err != nil {
 		return nil, fmt.Errorf("content block: %w", err)
 	}
-	switch head.Type {
+	// A missing, null or empty discriminator is malformed, not an unknown
+	// block type, so it must not become a preserved Unsupported block.
+	if head.Type == nil || *head.Type == "" {
+		return nil, errors.New("content block without type")
+	}
+	switch *head.Type {
 	case "text":
 		var block struct {
 			Text *string `json:"text"`
@@ -473,10 +478,11 @@ func ConfigOptions(raws []json.RawMessage) ([]ConfigOption, error) {
 		switch option.Type {
 		case "boolean":
 			var current bool
-			if present(option.CurrentValue) {
-				if err := json.Unmarshal(option.CurrentValue, &current); err != nil {
-					return nil, fmt.Errorf("normalize: config option %s value: %w", option.ID, err)
-				}
+			if !present(option.CurrentValue) {
+				return nil, fmt.Errorf("normalize: boolean config option %s without currentValue", option.ID)
+			}
+			if err := json.Unmarshal(option.CurrentValue, &current); err != nil {
+				return nil, fmt.Errorf("normalize: config option %s value: %w", option.ID, err)
 			}
 			mapped.CurrentValueId = BooleanFalse
 			if current {
@@ -486,7 +492,12 @@ func ConfigOptions(raws []json.RawMessage) ([]ConfigOption, error) {
 			out = append(out, ConfigOption{Option: mapped, Boolean: true})
 			continue
 		default:
-			// "select" and options without a type: a value ID with values.
+			// "select" and options without a type: a value ID with values. A
+			// select option must carry its current value; an option without a
+			// type keeps the lenient behavior.
+			if option.Type == "select" && !present(option.CurrentValue) {
+				return nil, fmt.Errorf("normalize: select config option %s without currentValue", option.ID)
+			}
 			if present(option.CurrentValue) {
 				if err := json.Unmarshal(option.CurrentValue, &mapped.CurrentValueId); err != nil {
 					return nil, fmt.Errorf("normalize: config option %s value: %w", option.ID, err)
@@ -666,8 +677,8 @@ func present(raw json.RawMessage) bool {
 }
 
 // compact returns raw as compact JSON text, or raw unchanged when it does
-// not parse (the caller already parsed it). Invalid UTF-8 bytes become
-// U+FFFD, because the protobuf JSON encoder of the event log rejects a
+// not parse (the caller already parsed it). Each contiguous run of invalid
+// UTF-8 bytes becomes one U+FFFD (not one per byte), because the protobuf JSON encoder of the event log rejects a
 // string field that is not valid UTF-8.
 func compact(raw json.RawMessage) string {
 	valid := strings.ToValidUTF8(string(raw), "\uFFFD")

@@ -3,7 +3,10 @@
 package billing
 
 import (
+	"fmt"
 	"net/http"
+	"slices"
+	"sort"
 	"testing"
 	"time"
 
@@ -74,13 +77,20 @@ func TestPendingAutoTopUpFailsWithCanceledSubscriptionWhenSettingsAllow(t *testi
 	if err := f.s.DeliverNotifications(ctx()); err != nil {
 		t.Fatal(err)
 	}
-	failed := 0
+	var recipients []string
 	for _, m := range f.email.Messages() {
 		if m.Kind == email.KindPaymentFailed {
-			failed++
+			recipients = append(recipients, m.To)
 		}
 	}
-	if failed == 0 {
-		t.Fatal("no payment failure email for the no_subscription failure")
+	// The owner and the admin each get exactly one notice and the viewer gets
+	// none, whatever the send order.
+	sort.Strings(recipients)
+	want := []string{
+		fmt.Sprintf("admin-%d@example.com", f.lastAccountSeq),
+		fmt.Sprintf("owner-%d@example.com", f.lastAccountSeq),
+	}
+	if !slices.Equal(recipients, want) {
+		t.Fatalf("payment failure email recipients = %v, want %v", recipients, want)
 	}
 }

@@ -64,23 +64,39 @@ func TestCreateDatabaseCleanup(t *testing.T) {
 		created     bool
 		collision   bool
 		wantCleanup bool
+		wantWait    bool
+		wantCreate  bool
+		// raced makes the free-name check miss a database that appears before the create.
+		raced bool
 	}{
-		{name: "success", created: true, wantCleanup: true},
-		{name: "lost reply", err: io.EOF, created: true, wantCleanup: true},
+		{name: "success", created: true, wantCleanup: true, wantCreate: true},
+		{name: "lost reply", err: io.EOF, created: true, wantCleanup: true, wantWait: true, wantCreate: true},
 		{
-			name:      "duplicate database",
-			err:       &pgconn.PgError{SeverityUnlocalized: "ERROR", Code: "42P04"},
-			collision: true,
+			name:       "duplicate database",
+			err:        &pgconn.PgError{SeverityUnlocalized: "ERROR", Code: "42P04"},
+			collision:  true,
+			wantCreate: true,
+			raced:      true,
 		},
 		{
-			name: "permission denied",
-			err:  &pgconn.PgError{SeverityUnlocalized: "ERROR", Code: "42501"},
+			name:       "permission denied",
+			err:        &pgconn.PgError{SeverityUnlocalized: "ERROR", Code: "42501"},
+			wantCreate: true,
 		},
-		{name: "before send", err: beforeSendError{}},
+		{name: "before send", err: beforeSendError{}, wantCreate: true},
 		{
 			name:        "session terminated",
 			err:         &pgconn.PgError{SeverityUnlocalized: "FATAL", Code: "57P01"},
 			wantCleanup: true,
+			wantWait:    true,
+			wantCreate:  true,
+		},
+		{
+			// The free-name check finds the database, so the create is never sent
+			// and the lost reply of a create cannot hide a database of someone else.
+			name:      "existing name with lost duplicate reply",
+			err:       io.EOF,
+			collision: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -94,15 +110,22 @@ func TestCreateDatabaseCleanup(t *testing.T) {
 			}
 			dropConn := &fakeAdminConn{onExec: func() { delete(catalog, cleanupFixtureName) }}
 			connects := 0
+			var createErr error
 			t.Run("create", func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 				defer cancel()
-				err := createDatabase(cleanupFixtureName, func(sql string) error {
+				createErr = createDatabase(cleanupFixtureName, func(sql string) error {
+					if sql == creatorLockSQL(cleanupFixtureName) {
+						createConn.statements = append(createConn.statements, sql)
+						return nil
+					}
 					_, err := createConn.Exec(ctx, sql)
 					return err
-				}, func() {
+				}, func() (bool, error) {
+					return catalog[cleanupFixtureName] && !tc.raced, nil
+				}, func(waitForCreator bool) {
 					t.Cleanup(func() {
-						dropDatabase(t, cleanupFixtureName, func(ctx context.Context) (adminConn, error) {
+						dropDatabase(t, cleanupFixtureName, waitForCreator, func(ctx context.Context) (adminConn, error) {
 							connects++
 							if ctx.Err() != nil {
 								t.Errorf("cleanup began with a canceled context: %v", ctx.Err())
@@ -111,16 +134,27 @@ func TestCreateDatabaseCleanup(t *testing.T) {
 						})
 					})
 				})
-				if !errors.Is(err, tc.err) {
-					t.Errorf("create error = %v, want %v", err, tc.err)
+				wantErr := tc.err
+				if !tc.wantCreate {
+					wantErr = errDatabaseExists
 				}
-				want := []string{"CREATE DATABASE " + cleanupFixtureName}
+				if !errors.Is(createErr, wantErr) {
+					t.Errorf("create error = %v, want %v", createErr, wantErr)
+				}
+				want := []string{creatorLockSQL(cleanupFixtureName)}
+				if tc.wantCreate {
+					want = append(want, "CREATE DATABASE "+cleanupFixtureName)
+				}
 				if !slices.Equal(createConn.statements, want) {
 					t.Errorf("create statements = %q, want %q", createConn.statements, want)
 				}
 			})
 			if tc.wantCleanup {
-				want := []string{"DROP DATABASE IF EXISTS " + cleanupFixtureName + " WITH (FORCE)"}
+				var want []string
+				if tc.wantWait {
+					want = append(want, creatorLockSQL(cleanupFixtureName))
+				}
+				want = append(want, "DROP DATABASE IF EXISTS "+cleanupFixtureName+" WITH (FORCE)")
 				if connects != 1 || !dropConn.closed || !dropConn.hasDeadline || !slices.Equal(dropConn.statements, want) {
 					t.Errorf("cleanup connects = %d, closed = %t, deadline = %t, SQL = %q", connects, dropConn.closed, dropConn.hasDeadline, dropConn.statements)
 				}
@@ -134,10 +168,133 @@ func TestCreateDatabaseCleanup(t *testing.T) {
 	}
 }
 
+// creatorBarrier models the advisory lock: the creator session holds it until
+// release, and a waiter proceeds only after that or when its context ends.
+type creatorBarrier struct {
+	released chan struct{}
+}
+
+type barrierConn struct {
+	fakeAdminConn
+	barrier *creatorBarrier
+	waited  chan struct{}
+}
+
+func (c *barrierConn) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if sql == creatorLockSQL(cleanupFixtureName) {
+		c.statements = append(c.statements, sql)
+		close(c.waited)
+		select {
+		case <-c.barrier.released:
+			return pgconn.CommandTag{}, nil
+		case <-ctx.Done():
+			return pgconn.CommandTag{}, fmt.Errorf("%w: postgres://fixture:fake-password@db.example.test/postgres", ctx.Err())
+		}
+	}
+	return c.fakeAdminConn.Exec(ctx, sql, args...)
+}
+
+func TestDropDatabaseWaitsForCreatorBeforeDropping(t *testing.T) {
+	t.Parallel()
+	catalog := map[string]bool{}
+	barrier := &creatorBarrier{released: make(chan struct{})}
+	conn := &barrierConn{
+		fakeAdminConn: fakeAdminConn{onExec: func() { delete(catalog, cleanupFixtureName) }},
+		barrier:       barrier,
+		waited:        make(chan struct{}),
+	}
+	reporter := &cleanupRecorder{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		dropDatabase(reporter, cleanupFixtureName, true, func(context.Context) (adminConn, error) {
+			return conn, nil
+		})
+	}()
+
+	select {
+	case <-conn.waited:
+	case <-done:
+		t.Fatal("cleanup finished without waiting for the creator session")
+	}
+	select {
+	case <-done:
+		t.Fatal("cleanup finished before the creator session released the barrier")
+	case <-time.After(50 * time.Millisecond):
+	}
+	// The create commits after the cleanup started waiting; the drop must see it.
+	catalog[cleanupFixtureName] = true
+	close(barrier.released)
+	<-done
+
+	if catalog[cleanupFixtureName] {
+		t.Fatal("database committed by the creator was not dropped")
+	}
+	if len(reporter.messages) != 0 {
+		t.Fatalf("unexpected cleanup messages: %q", reporter.messages)
+	}
+	want := []string{creatorLockSQL(cleanupFixtureName), "DROP DATABASE IF EXISTS " + cleanupFixtureName + " WITH (FORCE)"}
+	if !slices.Equal(conn.statements, want) {
+		t.Fatalf("cleanup statements = %q, want %q", conn.statements, want)
+	}
+	if !conn.closed {
+		t.Fatal("admin connection stayed open")
+	}
+}
+
+func TestDropDatabaseReportsExpiredCreatorWait(t *testing.T) {
+	t.Parallel()
+	barrier := &creatorBarrier{released: make(chan struct{})}
+	conn := &barrierConn{barrier: barrier, waited: make(chan struct{})}
+	reporter := &cleanupRecorder{}
+	started := time.Now()
+	dropDatabaseWithin(reporter, cleanupFixtureName, true, 50*time.Millisecond, func(context.Context) (adminConn, error) {
+		return conn, nil
+	})
+
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("cleanup outlived its budget: %s", elapsed)
+	}
+	want := []string{"dbtest: wait for the creator of test database " + cleanupFixtureName + " failed"}
+	if !slices.Equal(reporter.messages, want) {
+		t.Fatalf("cleanup messages = %q, want %q", reporter.messages, want)
+	}
+	for _, message := range reporter.messages {
+		if strings.Contains(message, "fake-password") || strings.Contains(message, "db.example.test") {
+			t.Fatalf("cleanup message leaks connection details: %q", message)
+		}
+	}
+	if slices.ContainsFunc(conn.statements, func(sql string) bool { return strings.HasPrefix(sql, "DROP") }) {
+		t.Fatalf("cleanup dropped without owning the creator barrier: %q", conn.statements)
+	}
+	if !conn.closed {
+		t.Fatal("admin connection stayed open after the wait expired")
+	}
+}
+
+func TestCreateDatabaseReportsFreeNameCheckFailure(t *testing.T) {
+	t.Parallel()
+	var statements []string
+	err := createDatabase(cleanupFixtureName, func(sql string) error {
+		statements = append(statements, sql)
+		return nil
+	}, func() (bool, error) {
+		return false, cleanupDriverError
+	}, func(bool) {
+		t.Error("no cleanup may be registered when the create was never sent")
+	})
+	if !errors.Is(err, cleanupDriverError) {
+		t.Fatalf("create error = %v, want %v", err, cleanupDriverError)
+	}
+	if want := []string{creatorLockSQL(cleanupFixtureName)}; !slices.Equal(statements, want) {
+		t.Fatalf("create statements = %q, want %q", statements, want)
+	}
+}
+
 func TestDropDatabaseReportsConnectFailure(t *testing.T) {
 	t.Parallel()
 	reporter := &cleanupRecorder{}
-	dropDatabase(reporter, cleanupFixtureName, func(context.Context) (adminConn, error) {
+	dropDatabase(reporter, cleanupFixtureName, false, func(context.Context) (adminConn, error) {
 		return nil, cleanupDriverError
 	})
 
@@ -151,7 +308,7 @@ func TestDropDatabaseReportsDropFailure(t *testing.T) {
 	t.Parallel()
 	reporter := &cleanupRecorder{}
 	conn := &fakeAdminConn{execErr: cleanupDriverError}
-	dropDatabase(reporter, cleanupFixtureName, func(context.Context) (adminConn, error) {
+	dropDatabase(reporter, cleanupFixtureName, false, func(context.Context) (adminConn, error) {
 		return conn, nil
 	})
 
@@ -168,7 +325,7 @@ func TestDropDatabaseSuccessDropsOnlyTheGeneratedDatabase(t *testing.T) {
 	t.Parallel()
 	reporter := &cleanupRecorder{}
 	conn := &fakeAdminConn{}
-	dropDatabase(reporter, cleanupFixtureName, func(context.Context) (adminConn, error) {
+	dropDatabase(reporter, cleanupFixtureName, false, func(context.Context) (adminConn, error) {
 		return conn, nil
 	})
 

@@ -141,6 +141,23 @@ const runDevServer = (args: string[]): Promise<DevServerResult> =>
     });
   });
 
+// Rsbuild checks the configured port and, because `strictPort` limits it to
+// one retry, the next port. It reports `Port <n> is occupied` when the next
+// port is free and `Failed to find an available port after 2 attempts` when
+// that port is busy too (for example held by a parallel test process, as the
+// ephemeral ports of this fixture are close to those of other servers). Both
+// messages mean that the server refused to move to another port, so a
+// conflict is accepted with either of them. `after 2 attempts` pins the
+// strict limit: without `strictPort` Rsbuild reports 21 attempts or starts
+// on another port.
+const portConflictMessages = (port: number): string[] => [
+  `Port ${port} is occupied`,
+  `Failed to find an available port after 2 attempts, starting from ${port}`,
+];
+
+const reportsPortConflict = (output: string, port: number): boolean =>
+  portConflictMessages(port).some((message) => output.includes(message));
+
 describe("development server port", () => {
   test("exits on a conflict at the fixed port instead of moving to another port", async () => {
     // No `--port` flag: the port comes from `rspress.config.ts`, so this also
@@ -151,7 +168,7 @@ describe("development server port", () => {
 
       expect(result.exitCode).not.toBe(null);
       expect(result.exitCode).not.toBe(0);
-      expect(result.output).toContain(`Port ${FIXED_PORT} is occupied`);
+      expect(reportsPortConflict(result.output, FIXED_PORT)).toBe(true);
       expect(result.output).not.toContain("Local:");
     } finally {
       await release(holder);
@@ -177,11 +194,49 @@ describe("development server port", () => {
 
       expect(result.exitCode).not.toBe(null);
       expect(result.exitCode).not.toBe(0);
-      expect(result.output).toContain(`Port ${address.port} is occupied`);
+      expect(reportsPortConflict(result.output, address.port)).toBe(true);
       expect(result.output).not.toContain("Local:");
     } finally {
       await release(holder);
     }
+  });
+});
+
+describe("port conflict message", () => {
+  test("accepts the occupied-port message", () => {
+    expect(
+      reportsPortConflict(
+        "Error: [rsbuild:server] Port 4000 is occupied, please choose another one.",
+        4000,
+      ),
+    ).toBe(true);
+  });
+
+  test("accepts the message for an occupied next port", () => {
+    expect(
+      reportsPortConflict(
+        "Error: [rsbuild:server] Failed to find an available port after 2 attempts, starting from 4000.",
+        4000,
+      ),
+    ).toBe(true);
+  });
+
+  test("rejects another port and a non-strict attempt count", () => {
+    expect(
+      reportsPortConflict(
+        "Error: [rsbuild:server] Port 4001 is occupied, please choose another one.",
+        4000,
+      ),
+    ).toBe(false);
+    expect(
+      reportsPortConflict(
+        "Error: [rsbuild:server] Failed to find an available port after 21 attempts, starting from 4000.",
+        4000,
+      ),
+    ).toBe(false);
+    expect(reportsPortConflict("Local: http://127.0.0.1:4001/", 4000)).toBe(
+      false,
+    );
   });
 });
 

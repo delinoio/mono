@@ -149,7 +149,7 @@ func newKernelBuild(t *testing.T) *kernelBuild {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"bash", "basename", "cat", "cp", "dirname", "go", "mkdir", "mktemp", "mv", "rm", "rmdir", "sed"} {
+	for _, name := range []string{"bash", "basename", "cat", "cp", "dirname", "go", "mkdir", "mktemp", "mv", "rm", "rmdir", "sed", "sleep"} {
 		path, err := exec.LookPath(name)
 		if err != nil {
 			t.Fatal(err)
@@ -184,8 +184,10 @@ func (b *kernelBuild) command(ctx context.Context, output string, cache *string,
 	cmd := exec.CommandContext(ctx, "bash", b.script, "amd64", output)
 	cmd.Dir = b.work
 	for _, kv := range os.Environ() {
+		// A caller's DOCKER_DEFAULT_PLATFORM would turn the unset-platform
+		// scenarios into explicit-platform ones.
 		if strings.HasPrefix(kv, "OWNSAND_KERNEL_CACHE=") || strings.HasPrefix(kv, "HOME=") ||
-			strings.HasPrefix(kv, "OLDPWD=") {
+			strings.HasPrefix(kv, "OLDPWD=") || strings.HasPrefix(kv, "DOCKER_DEFAULT_PLATFORM=") {
 			continue
 		}
 		cmd.Env = append(cmd.Env, kv)

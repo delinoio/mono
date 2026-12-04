@@ -73,6 +73,38 @@ func TestExecRequest(t *testing.T) {
 	}
 }
 
+func TestExecRequestUTF8(t *testing.T) {
+	const bad = "secret\xff\xfe"
+	cases := []struct {
+		name   string
+		change func(*ownsandv1.ExecRequest)
+		field  string
+	}{
+		{"first command element", func(r *ownsandv1.ExecRequest) { r.Command[0] = bad }, "command"},
+		{"later command element", func(r *ownsandv1.ExecRequest) { r.Command = append(r.Command, "ok", bad) }, "command"},
+		{"env key", func(r *ownsandv1.ExecRequest) { r.Env = map[string]string{bad: "v"} }, "env"},
+		{"env value", func(r *ownsandv1.ExecRequest) { r.Env = map[string]string{"K": bad} }, "env"},
+		{"working directory", func(r *ownsandv1.ExecRequest) { r.WorkingDirectory = "/" + bad }, "working_directory"},
+	}
+	for _, tc := range cases {
+		r := validExec()
+		tc.change(r)
+		err := ExecRequest(r)
+		wantInvalid(t, tc.name, err, tc.field)
+		if err != nil && (strings.Contains(err.Error(), "secret") || !strings.Contains(err.Error(), "UTF-8")) {
+			t.Errorf("%s: error %q must name the rule and never the value", tc.name, err)
+		}
+	}
+	// Valid multibyte text, including a literal U+FFFD, is accepted.
+	r := validExec()
+	r.Command = []string{"/bin/echo", "héllo 世界 \U0001F600 \uFFFD"}
+	r.Env = map[string]string{"KÉY": "välue \uFFFD"}
+	r.WorkingDirectory = "/tmp/世界"
+	if err := ExecRequest(r); err != nil {
+		t.Fatalf("valid Unicode rejected: %v", err)
+	}
+}
+
 func TestExecRequestSizeLimit(t *testing.T) {
 	// The documented budget for command, env and working_directory is 256 KiB.
 	// Fixtures are sized with proto.Size on a message that carries only the
@@ -233,13 +265,27 @@ func TestAttachReadWrite(t *testing.T) {
 }
 
 func TestLabels(t *testing.T) {
+	// The accepted and rejected sizes are literals, not the production
+	// constants, so narrowing MaxLabelKeySize or MaxLabelValueSize fails here.
+	const (
+		acceptedKeyBytes   = 63
+		acceptedValueBytes = 255
+	)
+	acceptedKey := strings.Repeat("k", acceptedKeyBytes)
+	acceptedValue := strings.Repeat("v", acceptedValueBytes)
+	if err := Labels(map[string]string{acceptedKey: ""}); err != nil {
+		t.Fatalf("63-byte key rejected: %v", err)
+	}
+	if err := Labels(map[string]string{"k": acceptedValue}); err != nil {
+		t.Fatalf("255-byte value rejected: %v", err)
+	}
 	const acceptedLabelCount = 32
 	labels := map[string]string{}
 	for i := 0; i < acceptedLabelCount; i++ {
-		labels[strings.Repeat("k", 1+i)] = strings.Repeat("v", MaxLabelValueSize)
+		labels[strings.Repeat("k", 1+i)] = acceptedValue
 	}
-	labels[strings.Repeat("k", MaxLabelKeySize)] = ""
-	delete(labels, strings.Repeat("k", 1))
+	labels[acceptedKey] = ""
+	delete(labels, "k")
 	if err := Labels(labels); err != nil {
 		t.Fatalf("limits rejected: %v", err)
 	}
@@ -258,6 +304,27 @@ func TestLabels(t *testing.T) {
 	err := Labels(map[string]string{"k": strings.Repeat("secret", 50)})
 	if strings.Contains(err.Error(), "secret") {
 		t.Fatal("error message contains the value")
+	}
+}
+
+func TestLabelsUTF8(t *testing.T) {
+	for _, ok := range []map[string]string{
+		{"k\u00e9\u4e16": "v\U0001F600"},
+		{"k\ufffd": "v\ufffd"},
+	} {
+		if err := Labels(ok); err != nil {
+			t.Errorf("Labels(%q) = %v, want nil", ok, err)
+		}
+	}
+	for name, bad := range map[string]map[string]string{
+		"key":   {"k\xffsecret": "v"},
+		"value": {"k": "v\xc3secret"},
+	} {
+		err := Labels(bad)
+		wantInvalid(t, "invalid UTF-8 "+name, err, "labels")
+		if err != nil && strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s: error contains the label: %v", name, err)
+		}
 	}
 }
 

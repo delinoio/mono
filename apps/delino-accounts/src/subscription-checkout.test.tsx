@@ -348,6 +348,44 @@ describe("subscription checkout", () => {
     expect(checkout.signals[0]?.aborted).toBe(true);
   });
 
+  test("drops a settled start error when payment access ends and keeps it away when access returns", async () => {
+    const { api } = startableApi();
+    api.userId = ADMIN;
+    const member = api.accounts
+      .get(ACCOUNT_ID)!
+      .members.find((member) => member.userId === ADMIN)!;
+    const checkout = fakeCheckout();
+    renderApp(`/billing/${ACCOUNT_ID}`, { api, checkout });
+    const failure = deferNextCall(api, "StartSubscription");
+    await startSubscription();
+    await act(async () => {
+      failure.fail(new ConnectError("down", Code.Unavailable));
+    });
+    await screen.findByText(/Delino Accounts is not available/);
+
+    async function refreshRole(role: BillingAccountRole, label: string) {
+      member.role = role;
+      await act(async () => {
+        window.dispatchEvent(new Event("visibilitychange"));
+      });
+      await screen.findByText(`Your role: ${label}`);
+    }
+
+    await refreshRole(BillingAccountRole.VIEWER, "Viewer");
+    expect(screen.queryByText(/Delino Accounts is not available/)).toBeNull();
+    await refreshRole(BillingAccountRole.ADMIN, "Admin");
+    expect(screen.queryByText(/Delino Accounts is not available/)).toBeNull();
+
+    // A new checkout can still show its own failure.
+    const second = deferNextCall(api, "StartSubscription");
+    await startSubscription();
+    await act(async () => {
+      second.fail(new ConnectError("down", Code.Unavailable));
+    });
+    await screen.findByText(/Delino Accounts is not available/);
+    expect(checkout.opened).toEqual([]);
+  });
+
   test("ignores a stale opening error after a fresh checkout starts", async () => {
     const { api } = startableApi();
     api.userId = ADMIN;

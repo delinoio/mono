@@ -168,14 +168,23 @@ func TestPendingAdjustmentWithoutGrantHasNoEffect(t *testing.T) {
 func TestOverlappingAdjustmentAndPurchaseApplyOnce(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
+	// Four deliveries are in flight at once; the lock holder has its own
+	// connection.
+	const deliveries = 4
+	f.requirePoolCapacity(deliveries)
 	for i := range 12 {
 		acct := f.account()
 		txn := fmt.Sprintf("txn_race_%d", i)
 		adj := fmt.Sprintf("adj_race_%d", i)
 		pay := purchase(txn, acct, LedgerSubscriptionCredit, 1000)
 		refund := paddletest.Adjustment(adj, "refund", "approved", txn, 300)
+		// Hold the purchase lock, which every delivery takes first, so that
+		// all four deliveries are open transactions that wait for it. The
+		// release then lets them run against each other.
+		release := f.holdLockOnDedicatedConn(
+			`SELECT pg_advisory_xact_lock(hashtextextended('paddle_credit_txn:' || $1::text, 0))`, txn)
 		var wg sync.WaitGroup
-		codes := make(chan int, 4)
+		codes := make(chan int, deliveries)
 		// Two notifications of the adjustment and two of the payment.
 		for _, send := range []func(){
 			func() { codes <- f.webhook(paddle.EventAdjustmentCreated, refund) },
@@ -189,6 +198,8 @@ func TestOverlappingAdjustmentAndPurchaseApplyOnce(t *testing.T) {
 				send()
 			}()
 		}
+		f.waitForLockWaiters(deliveries)
+		release()
 		wg.Wait()
 		close(codes)
 		for code := range codes {

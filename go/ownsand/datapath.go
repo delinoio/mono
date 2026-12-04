@@ -238,7 +238,8 @@ func (d *dataPath) route(ctx context.Context) (*p2pSession, error) {
 // deadline and not a setup failure, so it must not start relay recovery. The
 // call then waits for the context to end (at most skew) so that the context
 // error is authoritative. Authorization and argument errors keep their own
-// handling.
+// handling, and so does a recovery window that ended first while the
+// context still reported no error.
 func callerDeadlineEnded(ctx context.Context, err error, skew time.Duration) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -255,6 +256,14 @@ func callerDeadlineEnded(ctx context.Context, err error, skew time.Duration) err
 	var openErr *errP2POpen
 	if errors.As(err, &openErr) {
 		// The setup window, not the caller, ended or failed the setup.
+		return nil
+	}
+	if errors.Is(err, errRecoveryDeadline) {
+		// The recovery window ended while the caller's context was still
+		// live. The error wraps the last failure of the window, whose
+		// status code would otherwise look like a failure that the
+		// caller's deadline caused, so a deadline within skew would
+		// replace the recovery error.
 		return nil
 	}
 	deadline, ok := ctx.Deadline()
@@ -690,20 +699,23 @@ func relayRequest[T any](g *relayGrant, msg *T) *connect.Request[T] {
 
 // stallContext returns a context for one relay server stream that is
 // cancelled with errStall when the response body receives no byte for the
-// stall timeout. A positive budget also cancels it with errRecoveryDeadline
-// when the budget passes before the caller calls disarm, which the operation
+// stall timeout. A non-zero cutoff also cancels it with errRecoveryDeadline
+// when the cutoff passes before the caller calls disarm, which the operation
 // does when the agent accepts the stream or its progress ends the recovery
-// window. A zero budget arms no such timer. The timer, not a context
+// window. The timer is armed for the time left until the absolute cutoff at
+// the moment of arming, so time spent before this call shortens the wait, and
+// a cutoff that has already passed cancels the stream at once. A zero cutoff
+// arms no such timer. The timer, not a context
 // deadline, cancels the stream, so a blocked Receive and keepalive-only
 // traffic obey the budget and Connect sends no request timeout.
-func (c *Client) stallContext(ctx context.Context, rec *recovery, budget time.Duration) (actx context.Context, disarm func(), stop func()) {
+func (c *Client) stallContext(ctx context.Context, rec *recovery, cutoff time.Time) (actx context.Context, disarm func(), stop func()) {
 	actx, cancel := context.WithCancelCause(ctx)
 	a := newActivity()
 	actx = withActivity(actx, a)
 	disarm = func() {}
-	if budget > 0 {
+	if !cutoff.IsZero() {
 		armed := true // guarded by rec.mu
-		timer := time.AfterFunc(budget, func() {
+		timer := time.AfterFunc(max(time.Until(cutoff), 0), func() {
 			rec.mu.Lock()
 			defer rec.mu.Unlock()
 			// Acceptance can pause the clock before this callback runs.

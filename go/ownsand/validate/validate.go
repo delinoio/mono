@@ -133,7 +133,8 @@ func ExecFieldsSize(req *ownsandv1.ExecRequest) int {
 
 // ExecRequest checks an exec request before it is framed (SDK, control
 // plane) and again after it is decoded (agent): the IDs, a non-empty command
-// whose first element is not empty, the 256 KiB limit of the encoded
+// whose first element is not empty, valid UTF-8 in every command element, env
+// key and value and in working_directory, the 256 KiB limit of the encoded
 // command, env and working_directory, a non-negative valid timeout and a
 // 32-byte binding salt. exec_id must be lowercase (see ExecID). It does not
 // check the admission window of exec_id; the agent does that with
@@ -150,6 +151,25 @@ func ExecRequest(req *ownsandv1.ExecRequest) error {
 	}
 	if len(req.GetCommand()) == 0 || req.GetCommand()[0] == "" {
 		return fail("command", "needs a program as its first element")
+	}
+	// Protobuf strings must be valid UTF-8, so marshaling invalid text would
+	// fail later, after transport selection. The messages name the field and
+	// the rule only: command, env and working_directory can carry secrets.
+	for _, arg := range req.GetCommand() {
+		if !utf8.ValidString(arg) {
+			return fail("command", "every element must be valid UTF-8")
+		}
+	}
+	for key, value := range req.GetEnv() {
+		if !utf8.ValidString(key) {
+			return fail("env", "every key must be valid UTF-8")
+		}
+		if !utf8.ValidString(value) {
+			return fail("env", "every value must be valid UTF-8")
+		}
+	}
+	if !utf8.ValidString(req.GetWorkingDirectory()) {
+		return fail("working_directory", "must be valid UTF-8")
 	}
 	if size := ExecFieldsSize(req); size > MaxExecFieldsSize {
 		return fail("command", "command, env and working_directory encode to %d bytes, more than %d", size, MaxExecFieldsSize)
@@ -303,8 +323,11 @@ func NoNUL(field, value string) error {
 func hasNUL(value string) bool { return strings.IndexByte(value, 0) >= 0 }
 
 // Labels checks the label limits: at most 32 entries, keys of 1 to 63
-// bytes and values of at most 255 bytes, none of them with a NUL byte (see
-// NoNUL).
+// bytes and values of at most 255 bytes, all of them valid UTF-8 and none of
+// them with a NUL byte (see NoNUL). Protobuf strings must be valid UTF-8, so
+// marshaling an invalid label would fail later as an internal error. The
+// errors name the field and the rule only: labels must not hold secrets, but
+// the validator never echoes them.
 func Labels(labels map[string]string) error {
 	if len(labels) > MaxLabels {
 		return fail("labels", "at most %d entries", MaxLabels)
@@ -318,6 +341,12 @@ func Labels(labels map[string]string) error {
 		}
 		if len(value) > MaxLabelValueSize {
 			return fail("labels", "values must be at most %d bytes", MaxLabelValueSize)
+		}
+		if !utf8.ValidString(key) {
+			return fail("labels", "keys must be valid UTF-8")
+		}
+		if !utf8.ValidString(value) {
+			return fail("labels", "values must be valid UTF-8")
 		}
 		if hasNUL(key) {
 			return fail("labels", "keys must not contain a NUL byte")

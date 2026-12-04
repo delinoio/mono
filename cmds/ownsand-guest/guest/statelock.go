@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sync"
 )
 
@@ -25,16 +26,26 @@ const stateLockMode = 0o600
 type stateLock struct {
 	once sync.Once
 	file *os.File
+	// dir is the state directory after symlink resolution. Callers use it
+	// for every later path, so creation, the lock and the state files all
+	// name the same directory.
+	dir string
 }
 
 // lockStateDir takes the exclusive lock of dir without waiting. It creates
 // dir when it is missing. It returns ErrStateDirInUse when another open file
 // description or process holds the lock, which includes a second helper of
-// the same process. The returned errors omit the path, because the caller
-// logs them.
+// the same process. It resolves symlinks once after creation and returns the
+// resolved directory in the lock, because the operating system resolves `..`
+// after a symlink when it creates the directory but a lexical join does not.
+// The returned errors omit the path, because the caller logs them.
 func lockStateDir(dir string) (*stateLock, error) {
 	if err := mkdirPrivateAll(dir); err != nil {
 		return nil, fmt.Errorf("guest: create state directory: %w", pathFree(err))
+	}
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, fmt.Errorf("guest: resolve state directory: %w", pathFree(err))
 	}
 	f, err := openStateLockFile(dir)
 	if err != nil {
@@ -49,7 +60,7 @@ func lockStateDir(dir string) (*stateLock, error) {
 		_ = f.Close()
 		return nil, ErrStateDirInUse
 	}
-	return &stateLock{file: f}, nil
+	return &stateLock{file: f, dir: dir}, nil
 }
 
 // release drops the lock and closes its file. It is safe to call more than once.

@@ -364,8 +364,18 @@ export class ChatGPT {
         tokens,
         transaction.nonce,
       );
+      // An identity-only grant must not displace a different registration that
+      // still has plan usage. Otherwise the default profile would stop working
+      // although another registration is authorized. Without such a registration
+      // the new profile becomes active, so a plain login retries it.
+      const previous = this.state.profiles[this.state.active];
+      const keepActive =
+        !next.scopes.includes(SCOPE) &&
+        this.state.active !== id &&
+        previous?.accessToken &&
+        previous.scopes?.includes(SCOPE);
       this.state.profiles[id] = next;
-      this.state.active = id;
+      if (!keepActive) this.state.active = id;
       await this.save();
       if (!next.scopes.includes(SCOPE))
         throw new Error(
