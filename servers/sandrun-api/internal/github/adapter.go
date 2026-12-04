@@ -241,7 +241,7 @@ func (l *Layer) startRegistration(ctx context.Context, r *work.Runner) (*githuba
 		// registration before releasing the installation lock.
 		err = pgx.BeginFunc(ctx, tx, func(tx pgx.Tx) error {
 			var writeErr error
-			state, writeErr = recordRegistration(ctx, tx, r.ID, label, jit.Runner.ID)
+			state, writeErr = recordRegistration(ctx, tx, r.ID, label, jit.Runner.ID, inst.RunnerGroupID)
 			return writeErr
 		})
 		if err != nil {
@@ -372,7 +372,7 @@ func (l *Layer) publishRegistrationLabel(ctx context.Context, r *work.Runner, in
 			return errUnsettledRegistration
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO github_runners (runner_id, organization_id, github_installation_id, github_label, jit_not_attempted) VALUES ($1, $2, $3, $4, $5)
-			ON CONFLICT (runner_id) DO UPDATE SET github_label = EXCLUDED.github_label, github_runner_id = NULL, registration_removed = false`,
+			ON CONFLICT (runner_id) DO UPDATE SET github_label = EXCLUDED.github_label, github_runner_id = NULL, registration_removed = false, registered_runner_group_id = 0`,
 			r.ID, r.OrganizationID, inst.GitHubID, label, jitNotAttempted)
 		if err == nil && prev != nil && jitNotAttempted {
 			// The reset trigger clears the marker on an existing row so older
@@ -408,13 +408,13 @@ func (l *Layer) generateJITConfig(ctx context.Context, inst *Installation, runne
 // recordRegistration locks the runner row in the same order as surplus
 // removal. If deletion has already started, the caller removes the late
 // registration and skips starting the runner program.
-func recordRegistration(ctx context.Context, tx pgx.Tx, runnerID, label string, githubRunnerID int64) (sandrunv1.RunnerState, error) {
+func recordRegistration(ctx context.Context, tx pgx.Tx, runnerID, label string, githubRunnerID, runnerGroupID int64) (sandrunv1.RunnerState, error) {
 	state, err := lockRunnerForRegistration(ctx, tx, runnerID)
 	if err != nil {
 		return state, err
 	}
-	_, err = tx.Exec(ctx, "UPDATE github_runners SET github_runner_id = $2, github_label = $3, registration_removed = false WHERE runner_id = $1",
-		runnerID, githubRunnerID, label)
+	_, err = tx.Exec(ctx, "UPDATE github_runners SET github_runner_id = $2, github_label = $3, registration_removed = false, registered_runner_group_id = $4 WHERE runner_id = $1",
+		runnerID, githubRunnerID, label, runnerGroupID)
 	return state, err
 }
 

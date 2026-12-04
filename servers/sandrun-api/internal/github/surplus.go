@@ -258,6 +258,7 @@ func surplusCapacity(ctx context.Context, tx pgx.Tx, inst *Installation, p *prof
 		WHERE r.organization_id = $1 AND r.runner_profile_id = $2 AND r.pool_key = $3
 		  AND r.request_id IS NULL AND r.state = ANY($4)
 		  AND (g.runner_id IS NULL OR lower(g.github_label) = lower($5))
+		  AND (g.runner_id IS NULL OR g.registered_runner_group_id IN (0, $8))
 		  AND NOT EXISTS (SELECT FROM github_surplus_checks WHERE claimed_runner_id = r.runner_id)
 		ORDER BY r.runner_id FOR UPDATE OF r
 	)
@@ -266,7 +267,7 @@ func surplusCapacity(ctx context.Context, tx pgx.Tx, inst *Installation, p *prof
 		(SELECT count(*) FROM idle WHERE runner_id::text <> ALL($6)) - (SELECT count(*) FROM requests
 			WHERE organization_id = $1 AND runner_profile_id = $2 AND pool_key = $3 AND state = $7)`,
 		inst.OrganizationID, p.ID, inst.PoolKey(), surplusIdleStates, p.GitHubLabel(), refused,
-		int16(sandrunv1.RequestState_REQUEST_STATE_QUEUED)).Scan(&candidate, &spare)
+		int16(sandrunv1.RequestState_REQUEST_STATE_QUEUED), inst.RunnerGroupID).Scan(&candidate, &spare)
 	return candidate, spare, err
 }
 

@@ -2847,3 +2847,43 @@ func TestInProgressBindingChecksForFreshRequests(t *testing.T) {
 		t.Fatalf("request %v", req)
 	}
 }
+
+// TestRunnerGroupSwitchStopsOldGroupCoverage proves that a waiting runner
+// registered under the former runner group no longer covers a queued job
+// after UpdateGitHubInstallation switches the group, and that the runner is
+// neither removed nor registered again.
+func TestRunnerGroupSwitchStopsOldGroupCoverage(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{})
+	inst := w.link(t, 501, "acme")
+	w.createProfile(t, ghProfile("linux", 0))
+	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
+	eventually(t, "the old-group runner", func() bool { return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == 1 })
+	old := w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)[0]
+	if reg, _ := w.gh.RunnerByName("sandrun-" + old.GetRunnerId()); reg.RunnerGroupID != 1 {
+		t.Fatalf("old runner group %d", reg.RunnerGroupID)
+	}
+
+	if _, err := w.env.User(w.org.Admin).GitHub.UpdateGitHubInstallation(t.Context(), connect.NewRequest(&sandrunv1.UpdateGitHubInstallationRequest{
+		OrganizationId: w.org.ID, InstallationId: inst.GetInstallationId(), GithubRunnerGroupId: 7})); err != nil {
+		t.Fatal(err)
+	}
+	// The next job reaches the dispatcher. The old-group runner covers
+	// neither job, so the pool needs a new-group runner for each of them.
+	w.send(t, "workflow_job", job("queued", 501, 2, sandRunLinux, ""))
+	eventually(t, "a new-group runner for each job", func() bool {
+		n := 0
+		for _, r := range w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK) {
+			if reg, ok := w.gh.RunnerByName("sandrun-" + r.GetRunnerId()); ok && reg.RunnerGroupID == 7 {
+				n++
+			}
+		}
+		return n == 2
+	})
+	if r := w.runner(t, old.GetRunnerId()); r.GetState() != sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK {
+		t.Fatalf("the old-group runner was changed: %v", r)
+	}
+	if _, ok := w.gh.RunnerByName("sandrun-" + old.GetRunnerId()); !ok {
+		t.Fatal("the old-group registration was removed")
+	}
+}
