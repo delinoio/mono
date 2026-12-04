@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -3042,29 +3043,45 @@ func TestSyncPlansAgainUnderTheLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := guestManifest(t, ds)
-	other := false
+	// Build the other sync's manifest here: the callback below runs on the fake
+	// server's request goroutine, where t.Fatal must not be called.
+	replaced := manifest{Version: want.Version, PathsValidated: want.PathsValidated, Files: maps.Clone(want.Files)}
+	sum := sha256.Sum256([]byte("v2"))
+	replaced.Files["a.txt"] = manifestEntry{Size: 2, SHA256: hex.EncodeToString(sum[:]), Mode: modeFile}
+	replacedBody, err := json.Marshal(replaced)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		mu       sync.Mutex
+		other    bool
+		writeErr error
+	)
 	srv.BeforeExec = func(req *sandrunv1.ExecDevSessionRequest) {
+		mu.Lock()
+		defer mu.Unlock()
 		if other || req.GetEnv()[guestEnvLock] == "" || req.GetEnv()[guestEnvForce] == "" {
 			return
 		}
 		// The other sync ends just before this sync takes the lock.
 		other = true
-		if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("v2"), 0o644); err != nil {
-			t.Error(err)
-		}
-		m := guestManifest(t, ds)
-		sum := sha256.Sum256([]byte("v2"))
-		m.Files["a.txt"] = manifestEntry{Size: 2, SHA256: hex.EncodeToString(sum[:]), Mode: modeFile}
-		b, _ := json.Marshal(m)
-		if err := os.WriteFile(ws+manifestSuffix, b, 0o644); err != nil {
-			t.Error(err)
-		}
+		writeErr = errors.Join(
+			os.WriteFile(filepath.Join(ws, "a.txt"), []byte("v2"), 0o644),
+			os.WriteFile(ws+manifestSuffix, replacedBody, 0o644),
+		)
 	}
 	res, err := c.Sync(ctx, SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir})
+	mu.Lock()
+	tookLock, failure := other, writeErr
+	mu.Unlock()
+	// Report the fixture's own failure first: it explains any sync error below.
+	if failure != nil {
+		t.Fatalf("replacing the guest files before the lock failed: %v (sync error: %v)", failure, err)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !other {
+	if !tookLock {
 		t.Fatal("the sync took no lock")
 	}
 	if res.Uploaded != 1 || readGuest(t, ds, "a.txt") != "v1" {
