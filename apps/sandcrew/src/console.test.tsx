@@ -4842,6 +4842,67 @@ describe("transcript scrolling", () => {
   });
 });
 
+describe("tool call resource links", () => {
+  const LONG_NAME = "r".repeat(300);
+
+  function renderLinks(links: { uri: string; title: string }[]) {
+    const transcript = buildTranscript([
+      create(TranscriptEventSchema, {
+        sequence: 1n,
+        event: {
+          case: "toolCall",
+          value: {
+            toolCallId: "tool-links",
+            title: "Fetch resources",
+            content: links.map((link) => ({
+              content: {
+                case: "block" as const,
+                value: {
+                  block: {
+                    case: "resourceLink" as const,
+                    value: { name: "ignored", ...link },
+                  },
+                },
+              },
+            })),
+          },
+        },
+      }),
+    ]);
+    return render(
+      <TranscriptView
+        transcript={transcript}
+        loaded
+        loadError={undefined}
+        onRetry={() => {}}
+      />,
+    );
+  }
+
+  test("renders long and short titles for linked and unsafe URIs in full", () => {
+    const { container } = renderLinks([
+      { uri: "https://example.com/long", title: LONG_NAME },
+      { uri: "javascript:alert(1)", title: LONG_NAME },
+      { uri: "https://example.com/short", title: "Short" },
+      { uri: "javascript:alert(2)", title: "Short code" },
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Input and output" }));
+    const blocks = Array.from(container.querySelectorAll(".resource-link"));
+    expect(blocks.map((block) => block.textContent)).toEqual([
+      LONG_NAME,
+      LONG_NAME,
+      "Short",
+      "Short code",
+    ]);
+    const link = blocks[0]!.querySelector("a")!;
+    expect(link.getAttribute("href")).toBe("https://example.com/long");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(blocks[1]!.querySelector("a")).toBeNull();
+    expect(blocks[1]!.querySelector("code")?.textContent).toBe(LONG_NAME);
+  });
+});
+
 describe("page visibility subscription", () => {
   let state = "visible";
   const original = Object.getOwnPropertyDescriptor(document, "visibilityState");

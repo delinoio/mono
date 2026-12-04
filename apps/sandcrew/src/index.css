@@ -825,6 +825,8 @@ h2 {
 
 .resource-link {
   margin: 4px 0;
+  /* Keep an unbroken title or URI inside the disclosure panel. */
+  overflow-wrap: anywhere;
 }
 
 .composer {

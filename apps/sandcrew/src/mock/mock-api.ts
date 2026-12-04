@@ -146,6 +146,7 @@ export const MOCK_VAPID_PUBLIC_KEY =
 // that tool diff captions wrap inside the card at narrow viewports.
 const LONG_DIFF_FILE_NAME = `${"a".repeat(116)}.txt`;
 const LONG_DIFF_LINE = `${"x".repeat(160)}`;
+const LONG_RESOURCE_TITLE = "r".repeat(300);
 
 const LONG_UPLOAD_TEST_PATH =
   "uploader/internal/integration/storage/retry/scenarios/concurrentmultipartuploadretrytiming_test.go";
@@ -957,6 +958,25 @@ export function createMockTransport(
               },
             },
           ],
+        },
+      },
+      {
+        case: "toolCall",
+        value: {
+          toolCallId: "tool-resource-links",
+          title: "Read linked resources",
+          kind: ToolKind.FETCH,
+          status: ToolCallStatus.COMPLETED,
+          content: [
+            { uri: "https://example.com/long", title: LONG_RESOURCE_TITLE },
+            { uri: "javascript:void(0)", title: LONG_RESOURCE_TITLE },
+            { uri: "https://example.com/short", title: "Short title" },
+          ].map((value) => ({
+            content: {
+              case: "block",
+              value: { block: { case: "resourceLink", value } },
+            },
+          })),
         },
       },
       {

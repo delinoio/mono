@@ -1399,6 +1399,52 @@ describe("chat view", () => {
     await expectReplyAboveComposer("Resume following");
   });
 
+  test("wraps long resource link labels inside the tool details at 320 px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 320, height: 960 });
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
+    );
+
+    const tool = screen.getByRole(
+      "article",
+      "Tool call: Read linked resources",
+    );
+    await tool.getByRole("button", "Input and output").tap();
+    await expect(browser.locator(".resource-link").first()).toBeVisible();
+    const fits = await browser.evaluate(() => {
+      const article = document.querySelector(
+        '[aria-label="Tool call: Read linked resources"]',
+      )!;
+      const panel = article.querySelector(".disclosure-panel")!;
+      return {
+        documentWidth: document.documentElement.scrollWidth,
+        panelOverflow: panel.scrollWidth - panel.clientWidth,
+        labels: Array.from(article.querySelectorAll(".resource-link"), (p) => ({
+          overflow: p.scrollWidth - p.clientWidth,
+          right: p.getBoundingClientRect().right,
+          panelRight: panel.getBoundingClientRect().right,
+          height: p.getBoundingClientRect().height,
+        })),
+      };
+    });
+    expect(fits.documentWidth).toBe(320);
+    expect(fits.panelOverflow).toBeLessThanOrEqual(0);
+    expect(fits.labels).toHaveLength(3);
+    for (const label of fits.labels) {
+      expect(label.overflow).toBeLessThanOrEqual(0);
+      expect(label.right).toBeLessThanOrEqual(label.panelRight);
+    }
+    // The long labels wrap onto several lines; the short control stays on one.
+    expect(fits.labels[0]!.height).toBeGreaterThan(fits.labels[2]!.height * 2);
+    expect(fits.labels[1]!.height).toBeGreaterThan(fits.labels[2]!.height * 2);
+    await app.screenshot("tool-resource-links-320px");
+  });
+
   test("shows line ending changes and final newline edits in tool diffs", async ({
     app,
     browser,
