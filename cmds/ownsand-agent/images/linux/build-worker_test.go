@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -20,6 +21,13 @@ func withDockerLifecycle(body string) string {
 case "$1" in
   create)
     [ "$2" = --pull=never ]
+    if [ "${STUB_HOLD_DOCKER_CREATE:-}" = yes ]; then
+      # Never answer, like a Docker daemon that stopped responding.
+      printf '%s\n' "$$" > "$STUB_LOG_DIR/docker-create.pid"
+      sleep 600 &
+      printf '%s\n' "$!" > "$STUB_LOG_DIR/docker-create.child"
+      wait
+    fi
     # The wrapper must pick the container's identity before it asks for the create.
     want_platform=
     label=
@@ -64,6 +72,13 @@ case "$1" in
     printf '%s\n' "$label" > "$STUB_LOG_DIR/$id.label"
     printf '%s\n' "$name" > "$STUB_LOG_DIR/$id.name"
     printf '%s\n' "$id" >> "$STUB_LOG_DIR/docker.created"
+    if [ "${STUB_HOLD_DOCKER_CREATE:-}" = created ]; then
+      # The daemon created the container, then the client stopped answering.
+      printf '%s\n' "$$" > "$STUB_LOG_DIR/docker-create.pid"
+      sleep 600 &
+      printf '%s\n' "$!" > "$STUB_LOG_DIR/docker-create.child"
+      wait
+    fi
     # The daemon created the container, but the client never reports it.
     if [ "${STUB_CREATE_UNREPORTED:-}" = always ] ||
       { [ "${STUB_CREATE_UNREPORTED:-}" = first ] && [ ! -f "$STUB_LOG_DIR/docker.pull" ]; }; then
@@ -129,6 +144,12 @@ case "$1" in
   rm)
     [ "$2" = --force ] && [ "$3" = --volumes ]
     id="$4"
+    if [ "${STUB_HOLD_DOCKER_REMOVE:-}" = yes ]; then
+      printf '%s\n' "$$" > "$STUB_LOG_DIR/docker-rm.pid"
+      sleep 600 &
+      printf '%s\n' "$!" > "$STUB_LOG_DIR/docker-rm.child"
+      wait
+    fi
     if [ "${STUB_FAIL_DOCKER_REMOVE_ALL:-}" = yes ]; then
       echo "cannot remove $id" >&2
       exit 99
@@ -151,6 +172,12 @@ case "$1" in
     ;;
   image)
     [ "$2" = inspect ]
+    if [ "${STUB_HOLD_DOCKER_INSPECT:-}" = yes ]; then
+      printf '%s\n' "$$" > "$STUB_LOG_DIR/docker-inspect.pid"
+      sleep 600 &
+      printf '%s\n' "$!" > "$STUB_LOG_DIR/docker-inspect.child"
+      wait
+    fi
     cached="${STUB_DOCKER_CACHED_PLATFORM:-}"
     [ ! -f "$STUB_LOG_DIR/docker.cached" ] || cached="$(< "$STUB_LOG_DIR/docker.cached")"
     if [ -n "$cached" ]; then
@@ -284,6 +311,288 @@ func TestBuildKernelPullsMissingHostPlatformVariant(t *testing.T) {
 	}
 	b.requireOutputPair("kernel", "config")
 	b.requireNoStage()
+}
+
+// dockerTimeoutEnv shortens the bound on one Docker client request so a stalled
+// stub ends within a second.
+const dockerTimeoutEnv = "OWNSAND_BUILD_DOCKER_TIMEOUT=1"
+
+// stalledDockerBound is how long a test lets the wrapper take after the stalled
+// request begins. The bound itself is one second; the rest is room for a busy
+// test host.
+const stalledDockerBound = 20 * time.Second
+
+func readLogFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// waitForPIDFile waits for a stub Docker client to record its process ID.
+func waitForPIDFile(t *testing.T, path string) int {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if data, err := os.ReadFile(path); err == nil && strings.HasSuffix(string(data), "\n") {
+			pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+			if err != nil {
+				t.Fatalf("%s: %v", path, err)
+			}
+			return pid
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("stub Docker client did not record %s", filepath.Base(path))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func requireProcessGone(t *testing.T, name string, pid int) {
+	t.Helper()
+	// os.FindProcess and Process.Signal keep this file buildable on Windows,
+	// where syscall.Kill does not exist; the tests that call it skip there.
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		return
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if err := proc.Signal(syscall.Signal(0)); errors.Is(err, os.ErrProcessDone) {
+			return
+		}
+		if time.Now().After(deadline) {
+			_ = proc.Kill()
+			t.Fatalf("%s process %d is still running", name, pid)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// requireStalledClientKilled checks that the wrapper killed both the stub
+// Docker client and the sleep it was blocked in.
+func requireStalledClientKilled(t *testing.T, logs, prefix string) {
+	t.Helper()
+	requireProcessGone(t, prefix+" client", waitForPIDFile(t, filepath.Join(logs, prefix+".pid")))
+	requireProcessGone(t, prefix+" child", waitForPIDFile(t, filepath.Join(logs, prefix+".child")))
+}
+
+// startLogged starts cmd with its output in a file, so a stray child that keeps
+// a descriptor open cannot stall the wait.
+func startLogged(t *testing.T, cmd *exec.Cmd, logPath string) {
+	t.Helper()
+	log, err := os.Create(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { log.Close() })
+	cmd.Stdout, cmd.Stderr = log, log
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	})
+}
+
+// requireExitCode waits for cmd and checks its exit status and that it ended
+// within the bound.
+func requireExitCode(t *testing.T, cmd *exec.Cmd, logPath string, want int) {
+	t.Helper()
+	start := time.Now()
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != want {
+			t.Fatalf("want exit %d, got %v\n%s", want, err, readLogFile(t, logPath))
+		}
+		if elapsed := time.Since(start); elapsed > stalledDockerBound {
+			t.Fatalf("wrapper took %v to exit", elapsed)
+		}
+	case <-time.After(stalledDockerBound):
+		_ = cmd.Process.Kill()
+		<-done
+		t.Fatalf("wrapper did not exit within %v\n%s", stalledDockerBound, readLogFile(t, logPath))
+	}
+}
+
+func requireOutputContains(t *testing.T, logPath string, wants ...string) {
+	t.Helper()
+	log := readLogFile(t, logPath)
+	for _, want := range wants {
+		if !strings.Contains(log, want) {
+			t.Fatalf("output lacks %q:\n%s", want, log)
+		}
+	}
+}
+
+var terminationSignals = []struct {
+	name   string
+	signal syscall.Signal
+	status int
+}{
+	{"HUP", syscall.SIGHUP, 129},
+	{"INT", syscall.SIGINT, 130},
+	{"TERM", syscall.SIGTERM, 143},
+}
+
+// stalledCreateModes are the two ways a create request can stall: the daemon
+// never got it, or it created the container and the client never reported it.
+// The wrapper chooses the label before it asks, so cleanup finds either case.
+var stalledCreateModes = []string{"yes", "created"}
+
+func TestBuildImageSignalDuringStalledDockerCreateRemovesLabeledContainer(t *testing.T) {
+	t.Parallel()
+	for _, mode := range stalledCreateModes {
+		for _, sig := range terminationSignals {
+			t.Run(mode+"/"+sig.name, func(t *testing.T) {
+				t.Parallel()
+				b := newImageBuild(t)
+				cmd := b.command("amd64", "STUB_HOLD_DOCKER_CREATE="+mode, dockerTimeoutEnv)
+				logPath := filepath.Join(b.logs, "wrapper.log")
+				startLogged(t, cmd, logPath)
+				waitForPIDFile(t, filepath.Join(b.logs, "docker-create.pid"))
+				if err := cmd.Process.Signal(sig.signal); err != nil {
+					t.Fatal(err)
+				}
+				requireExitCode(t, cmd, logPath, sig.status)
+				requireStalledClientKilled(t, b.logs, "docker-create")
+				requireOutputContains(t, logPath, "docker create did not finish within 1s")
+				if left := containersLeft(t, b.logs); len(left) != 0 {
+					t.Fatalf("the build left containers: %v", left)
+				}
+				b.requireNoStage()
+			})
+		}
+	}
+}
+
+func TestBuildKernelSignalDuringStalledDockerCreateRemovesLabeledContainer(t *testing.T) {
+	t.Parallel()
+	for _, mode := range stalledCreateModes {
+		for _, sig := range terminationSignals {
+			t.Run(mode+"/"+sig.name, func(t *testing.T) {
+				t.Parallel()
+				b := newKernelBuild(t)
+				b.writeOutput("vmlinux", "previous kernel")
+				b.writeOutput("vmlinux.config", "previous config")
+				cmd := b.command(t.Context(), "./vmlinux", nil, "STUB_HOLD_DOCKER_CREATE="+mode, dockerTimeoutEnv)
+				logPath := filepath.Join(b.logs, "wrapper.log")
+				startLogged(t, cmd, logPath)
+				waitForPIDFile(t, filepath.Join(b.logs, "docker-create.pid"))
+				if err := cmd.Process.Signal(sig.signal); err != nil {
+					t.Fatal(err)
+				}
+				requireExitCode(t, cmd, logPath, sig.status)
+				requireStalledClientKilled(t, b.logs, "docker-create")
+				requireOutputContains(t, logPath, "docker create did not finish within 1s")
+				if left := containersLeft(t, b.logs); len(left) != 0 {
+					t.Fatalf("the build left containers: %v", left)
+				}
+				b.requireNoStage()
+				b.requireOutputPair("previous kernel", "previous config")
+			})
+		}
+	}
+}
+
+func TestBuildImageSignalDuringStalledDockerRemoveRetainsStage(t *testing.T) {
+	t.Parallel()
+	for _, sig := range terminationSignals {
+		t.Run(sig.name, func(t *testing.T) {
+			t.Parallel()
+			b := newImageBuild(t)
+			b.seedImage("amd64")
+			cmd := b.command("arm64", "STUB_HOLD_DOCKER=rootfs", "STUB_HOLD_DOCKER_REMOVE=yes", dockerTimeoutEnv)
+			logPath := filepath.Join(b.logs, "wrapper.log")
+			release, _ := startPublicationMutator(t, cmd, logPath)
+			t.Cleanup(func() { _ = release.Close() })
+			if err := cmd.Process.Signal(sig.signal); err != nil {
+				t.Fatal(err)
+			}
+			requireExitCode(t, cmd, logPath, sig.status)
+			requireStalledClientKilled(t, b.logs, "docker-rm")
+			requireOutputContains(t, logPath,
+				"docker rm did not finish within 1s; container container-",
+				"could not remove the root file system build container; retaining",
+			)
+			stages := pathsWithPrefix(t, b.out, ".ownsand-image-stage.")
+			if len(stages) != 1 {
+				t.Fatalf("want one retained image stage, got %v", stages)
+			}
+			// The retained ID lets an operator remove the container by hand.
+			if id := readLogFile(t, filepath.Join(stages[0], "container-id")); !strings.HasPrefix(id, "container-") {
+				t.Fatalf("retained container ID: got %q", id)
+			}
+			b.requireImage("amd64")
+		})
+	}
+}
+
+func TestBuildKernelStalledDockerRemoveRetainsStageWithoutSignal(t *testing.T) {
+	t.Parallel()
+	b := newKernelBuild(t)
+	b.writeOutput("vmlinux", "previous kernel")
+	b.writeOutput("vmlinux.config", "previous config")
+	cmd := b.command(t.Context(), "./vmlinux", nil, "STUB_HOLD_DOCKER_REMOVE=yes", dockerTimeoutEnv)
+	logPath := filepath.Join(b.logs, "wrapper.log")
+	startLogged(t, cmd, logPath)
+	// A request that outlives the bound fails the build and retains the stage,
+	// without a second wait during cleanup.
+	requireExitCode(t, cmd, logPath, 124)
+	requireStalledClientKilled(t, b.logs, "docker-rm")
+	requireOutputContains(t, logPath,
+		"docker rm did not finish within 1s",
+		"could not remove the kernel build container; retaining",
+	)
+	if stages := pathsWithPrefix(t, b.work, ".ownsand-kernel-stage."); len(stages) != 1 {
+		t.Fatalf("want one retained kernel stage, got %v", stages)
+	}
+	b.requireOutputPair("previous kernel", "previous config")
+}
+
+func TestBuildImageStalledDockerImageInspectDoesNotPull(t *testing.T) {
+	t.Parallel()
+	b := newImageBuild(t)
+	out, err := b.run("arm64", "STUB_MISSING_DOCKER_IMAGE=yes", "STUB_HOLD_DOCKER_INSPECT=yes", dockerTimeoutEnv)
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 124 {
+		t.Fatalf("want exit 124, got %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "docker image inspect did not finish within 1s") {
+		t.Fatalf("missing inspect diagnostic:\n%s", out)
+	}
+	if got := readLogFile(t, filepath.Join(b.logs, "docker.pull")); got != "" {
+		t.Fatalf("a stalled inspect must not start a pull, got %q", got)
+	}
+	requireStalledClientKilled(t, b.logs, "docker-inspect")
+	b.requireNoStage()
+}
+
+func TestBuildImageRejectsInvalidDockerTimeout(t *testing.T) {
+	t.Parallel()
+	for _, value := range []string{"0", "-1", "1.5", "soon"} {
+		t.Run(value, func(t *testing.T) {
+			t.Parallel()
+			b := newImageBuild(t)
+			out, err := b.run("amd64", "OWNSAND_BUILD_DOCKER_TIMEOUT="+value)
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
+				t.Fatalf("want exit 2, got %v\n%s", err, out)
+			}
+			if !strings.Contains(out, "OWNSAND_BUILD_DOCKER_TIMEOUT must be a positive number of seconds") {
+				t.Fatalf("missing diagnostic:\n%s", out)
+			}
+			b.requireNoStage()
+		})
+	}
 }
 
 // containersLeft returns the stub containers that the daemon still holds. The

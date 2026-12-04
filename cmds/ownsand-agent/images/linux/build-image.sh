@@ -93,9 +93,9 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'handle_build_signal 129' HUP
+trap 'handle_build_signal 130' INT
+trap 'handle_build_signal 143' TERM
 
 stage="$(mktemp -d "$out_dir/.ownsand-image-stage.XXXXXX")"
 mkdir -- "$stage/guest" "$stage/out" "$stage/previous"
