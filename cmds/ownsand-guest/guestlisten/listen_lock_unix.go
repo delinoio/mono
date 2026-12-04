@@ -34,3 +34,21 @@ func tryLockFile(f *os.File) (bool, error) {
 func unlockFile(f *os.File) {
 	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 }
+
+// restoreOwnLockMode restores the mode of an inaccessible sidecar in place,
+// on the same inode, and reports whether it did. It acts only on a regular
+// file (not a symlink) that the helper's effective user owns, so a sidecar
+// of another owner or of another type keeps its path-free failure. A holder
+// of the lock always finished its chmod before it locked, so the repair never
+// changes the mode under a valid lock.
+func restoreOwnLockMode(path string, mode os.FileMode) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || int(stat.Uid) != os.Geteuid() {
+		return false
+	}
+	return os.Chmod(path, mode) == nil
+}

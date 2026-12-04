@@ -138,25 +138,68 @@ func TestUnixLockPermissions(t *testing.T) {
 		now := time.Now()
 		unixLockNow = func() time.Time { return now }
 		unixLockSleep = func(d time.Duration) { now = now.Add(d) }
-		if listener, err := Listen("unix://" + socket); err == nil {
-			listener.Close()
-			t.Fatal("listener opened an inaccessible sidecar")
-		} else if !errors.Is(err, ErrLockFailed) || !errors.Is(err, syscall.EACCES) || strings.Contains(err.Error(), socket) {
-			t.Fatalf("Listen = %v, want path-free lock permission error", err)
-		}
-		if info := requireLockMode(t, socket, 0o400); !os.SameFile(first, info) {
-			t.Fatal("failed start replaced the inaccessible sidecar")
-		}
-		if err := os.Chmod(socket+unixLockSuffix, 0o600); err != nil {
-			t.Fatal(err)
-		}
 		listener, err := Listen("unix://" + socket)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("Listen after the retry budget = %v, want in-place recovery", err)
 		}
 		defer listener.Close()
 		if info := requireLockMode(t, socket, 0o600); !os.SameFile(first, info) {
-			t.Fatal("manual recovery replaced the sidecar")
+			t.Fatal("recovery replaced the sidecar")
+		}
+	})
+
+	t.Run("incomplete creation under a restrictive umask", func(t *testing.T) {
+		const socket = "incomplete.sock"
+		syscall.Umask(0o777)
+		// The interrupted creator made the sidecar and died before chmod.
+		if err := os.WriteFile(socket+unixLockSuffix, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if os.Geteuid() == 0 {
+			t.Skip("root can open an unreadable sidecar")
+		}
+		first := requireLockMode(t, socket, 0o000)
+		restoreLockSeams(t)
+		now := time.Now()
+		unixLockNow = func() time.Time { return now }
+		unixLockSleep = func(d time.Duration) { now = now.Add(d) }
+		listener, err := Listen("unix://" + socket)
+		if err != nil {
+			t.Fatalf("Listen = %v, want a restart that restores the sidecar", err)
+		}
+		defer listener.Close()
+		if info := requireLockMode(t, socket, 0o600); !os.SameFile(first, info) {
+			t.Fatal("restart replaced the sidecar")
+		}
+	})
+
+	t.Run("recovery keeps a symlink sidecar failing", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root can open a mode-0400 sidecar for writing")
+		}
+		const socket = "symlink.sock"
+		syscall.Umask(0o077)
+		if err := os.WriteFile("symlink-target", nil, 0o400); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("symlink-target", socket+unixLockSuffix); err != nil {
+			t.Fatal(err)
+		}
+		restoreLockSeams(t)
+		now := time.Now()
+		unixLockNow = func() time.Time { return now }
+		unixLockSleep = func(d time.Duration) { now = now.Add(d) }
+		listener, err := Listen("unix://" + socket)
+		if err == nil {
+			listener.Close()
+			t.Fatal("listener opened a symlink sidecar to an inaccessible file")
+		}
+		if !errors.Is(err, ErrLockFailed) || !errors.Is(err, syscall.EACCES) || strings.Contains(err.Error(), socket) {
+			t.Fatalf("Listen = %v, want path-free lock permission error", err)
+		}
+		info, err := os.Stat("symlink-target")
+		if err != nil || info.Mode().Perm() != 0o400 {
+			t.Fatalf("symlink target changed: %v, %v", info, err)
 		}
 	})
 
