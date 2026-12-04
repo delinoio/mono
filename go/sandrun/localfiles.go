@@ -277,6 +277,13 @@ func checkSyncFileInfo(rel string, expected, info os.FileInfo) error {
 func openSyncFile(root *os.Root, rel string, expected os.FileInfo) (*os.File, error) {
 	file, err := root.OpenFile(filepath.FromSlash(rel), syncFileOpenFlags, 0)
 	if err != nil {
+		// A file that was removed, replaced or changed in type reports a
+		// change. A file that is still the listed regular file but cannot be
+		// opened (for example, because of its permissions) keeps the open error,
+		// so the caller sees the real cause and the path.
+		if checkSyncFile(root, rel, expected) == nil {
+			return nil, fmt.Errorf("sandrun: open %s for the sync: %w", rel, err)
+		}
 		return nil, &syncFileChangedError{rel: rel, reason: syncFileIdentityChanged}
 	}
 	info, err := file.Stat()

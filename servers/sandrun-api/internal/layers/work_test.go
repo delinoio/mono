@@ -1412,7 +1412,9 @@ func TestDeleteRunnerUsesLockedState(t *testing.T) {
 	if _, err := w.env.DB.Pool.Exec(ctx, updateState, runnerID, int16(sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)); err != nil {
 		t.Fatal(err)
 	}
-	holder := holdTx(t, w.env, updateState, runnerID, int16(sandrunv1.RunnerState_RUNNER_STATE_BUSY))
+	// Hold the lock outside the application pool so that DeleteRunner can still
+	// acquire a pool connection and wait on the row, even with one connection.
+	holder := holdTxOutsidePool(t, w.env, updateState, runnerID, int16(sandrunv1.RunnerState_RUNNER_STATE_BUSY))
 	type deleteResult struct {
 		response *connect.Response[sandrunv1.DeleteRunnerResponse]
 		err      error

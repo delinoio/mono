@@ -26,6 +26,7 @@ func TestSyncSourcePaths(t *testing.T) {
 	}
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	unsetRepositoryLocalGitEnv(t)
 	dir := t.TempDir()
 	repoA, repoB := filepath.Join(dir, "A"), filepath.Join(dir, "B")
 	initSyncSourceRepo(t, repoA, "a.txt")
@@ -132,6 +133,28 @@ func TestSyncSourcePaths(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// unsetRepositoryLocalGitEnv removes the repository-local Git variables, such
+// as GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE, from the test environment.
+// Git hooks and worktree tools set them, and they would redirect the fixture
+// setup and the in-process CLI and MCP sync Git subprocesses to another
+// repository. The helper registers restoration with testing.T before it unsets
+// each variable.
+func unsetRepositoryLocalGitEnv(t *testing.T) {
+	t.Helper()
+	listed, err := exec.Command("git", "rev-parse", "--local-env-vars").Output()
+	if err != nil {
+		t.Fatalf("git rev-parse --local-env-vars: %v", err)
+	}
+	for _, name := range strings.Fields(string(listed)) {
+		if _, set := os.LookupEnv(name); set {
+			t.Setenv(name, "")
+			if err := os.Unsetenv(name); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }
 

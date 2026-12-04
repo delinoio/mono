@@ -524,6 +524,87 @@ func TestListRequestsOrderAcrossPages(t *testing.T) {
 	}
 }
 
+func TestListRequestsActiveCursorPagesTimestampsOutsideInt64Nanos(t *testing.T) {
+	t.Parallel()
+	const (
+		queued = sandrunv1.RequestState_REQUEST_STATE_QUEUED
+		high   = sandrunv1.Priority_PRIORITY_HIGH
+	)
+	// A Unix nanosecond count overflows int64 before 1678 and after 2262.
+	utc := func(year int) *timestamppb.Timestamp {
+		return timestamppb.New(time.Date(year, time.March, 4, 5, 6, 7, 8, time.UTC))
+	}
+	tests := []struct {
+		name string
+		rows []*sandrunv1.Request
+		want []string
+	}{
+		{
+			name: "equal priority requests queued in 2500",
+			rows: []*sandrunv1.Request{
+				{RequestId: "b", Priority: high, QueuedAt: utc(2500)},
+				{RequestId: "a", Priority: high, QueuedAt: utc(2500)},
+			},
+			want: []string{"a", "b"},
+		},
+		{
+			name: "equal priority requests queued in 1500",
+			rows: []*sandrunv1.Request{
+				{RequestId: "b", Priority: high, QueuedAt: utc(1500)},
+				{RequestId: "a", Priority: high, QueuedAt: utc(1500)},
+			},
+			want: []string{"a", "b"},
+		},
+		{
+			name: "times across the int64 nanosecond range sort by time",
+			rows: []*sandrunv1.Request{
+				{RequestId: "2500", Priority: high, QueuedAt: utc(2500)},
+				{RequestId: "2026", Priority: high, QueuedAt: utc(2026)},
+				{RequestId: "1500", Priority: high, QueuedAt: utc(1500)},
+				{RequestId: "2300", Priority: high, QueuedAt: utc(2300)},
+				{RequestId: "none", Priority: high},
+			},
+			want: []string{"1500", "2026", "2300", "2500", "none"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := New()
+			t.Cleanup(s.Close)
+			org := s.AddOrganization("far dates").GetOrganizationId()
+			for _, r := range tt.rows {
+				r.OrganizationId = org
+				r.State = queued
+				r.RunnerProfileId = firstListProfile
+				r.Kind = sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB
+				s.AddRequest(r)
+			}
+			client := sandrunv1connect.NewWorkServiceClient(http.DefaultClient, s.URL)
+			var got []string
+			token := ""
+			for page := range len(tt.want) + 1 {
+				res, err := client.ListRequests(t.Context(), listTestRequest(&sandrunv1.ListRequestsRequest{
+					OrganizationId: org, PageSize: 1, PageToken: token,
+				}))
+				if err != nil {
+					t.Fatalf("page %d: %v", page+1, err)
+				}
+				for _, r := range res.Msg.GetRequests() {
+					got = append(got, r.GetRequestId())
+				}
+				token = res.Msg.GetNextPageToken()
+				if token == "" {
+					break
+				}
+			}
+			if !slices.Equal(got, tt.want) || token != "" {
+				t.Fatalf("got %v and final token %q, want %v and no token", got, token, tt.want)
+			}
+		})
+	}
+}
+
 func TestListRequestsActiveCursorSurvivesEndedRows(t *testing.T) {
 	t.Parallel()
 	const (
@@ -653,10 +734,19 @@ func TestListRequestsActiveCursorSurvivesEndedRows(t *testing.T) {
 		_, org, client := seed(t)
 		for _, token := range []string{
 			"!", "x", "-1",
-			base64.RawURLEncoding.EncodeToString([]byte("q1:1,2")),
-			base64.RawURLEncoding.EncodeToString([]byte("q1:x,,a")),
-			base64.RawURLEncoding.EncodeToString([]byte("q1:1,x,a")),
-			base64.RawURLEncoding.EncodeToString([]byte("q1:1,,")),
+			base64.RawURLEncoding.EncodeToString([]byte("q2:1,2")),
+			base64.RawURLEncoding.EncodeToString([]byte("q2:x,,a")),
+			base64.RawURLEncoding.EncodeToString([]byte("q2:1,x,a")),
+			base64.RawURLEncoding.EncodeToString([]byte("q2:1,100,a")),
+			base64.RawURLEncoding.EncodeToString([]byte("q2:1,x:0,a")),
+			base64.RawURLEncoding.EncodeToString([]byte("q2:1,100:x,a")),
+			base64.RawURLEncoding.EncodeToString([]byte("q2:1,100:1000000000,a")),
+			base64.RawURLEncoding.EncodeToString([]byte("q2:1,100:-1,a")),
+			base64.RawURLEncoding.EncodeToString([]byte("q2:1,99999999999999:0,a")),
+			base64.RawURLEncoding.EncodeToString([]byte("q2:1,100:0,")),
+			base64.RawURLEncoding.EncodeToString([]byte("q2:1,,")),
+			// The earlier unix-nanosecond payload shape is no longer accepted.
+			base64.RawURLEncoding.EncodeToString([]byte("q1:1,100000000000,a")),
 		} {
 			_, err := client.ListRequests(t.Context(), listTestRequest(&sandrunv1.ListRequestsRequest{OrganizationId: org, PageToken: token}))
 			assertInvalidListFilter(t, err, "invalid page token")
