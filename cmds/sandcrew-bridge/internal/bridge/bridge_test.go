@@ -1116,6 +1116,12 @@ func TestConfigOptionUpdatesPreserveOptionsWhenMalformed(t *testing.T) {
 		{"sessionUpdate": "config_option_update"},
 		{"sessionUpdate": "config_option_update", "configOptions": nil},
 		{"sessionUpdate": "config_option_update", "configOptions": map[string]any{}},
+		{"sessionUpdate": "config_option_update", "configOptions": []any{map[string]any{"id": "fast", "type": "boolean"}}},
+		{"sessionUpdate": "config_option_update", "configOptions": []any{map[string]any{"id": "fast", "type": "boolean", "currentValue": nil}}},
+		{"sessionUpdate": "config_option_update", "configOptions": []any{map[string]any{"id": "fast", "type": "boolean", "currentValue": "true"}}},
+		{"sessionUpdate": "config_option_update", "configOptions": []any{map[string]any{"id": "model", "type": "select"}}},
+		{"sessionUpdate": "config_option_update", "configOptions": []any{map[string]any{"id": "model", "type": "select", "currentValue": nil}}},
+		{"sessionUpdate": "config_option_update", "configOptions": []any{map[string]any{"id": "model", "type": "select", "currentValue": true}}},
 	} {
 		h.agent.update(update)
 		failed := h.waitKind(last+1, "bridge_error")
