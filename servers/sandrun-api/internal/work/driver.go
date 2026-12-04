@@ -316,25 +316,31 @@ func (e *Engine) startupSandbox(ctx context.Context, client ownsandclient.Client
 		// Binding records the start time for a previously prepared runner.
 		startTime = r.UpdateTime
 	}
+	// The overall startup deadline and the limit of one status read are
+	// separate: a read that reaches its own limit leaves startup eligible for a
+	// retry until the overall deadline.
 	startDeadline := startTime.Add(e.timing.StartTimeout)
 	creating := r.State == runCreating
-	remaining := startDeadline.Sub(e.svc.NowUTC())
-	pollStarted := time.Now()
-	readDeadline := pollStarted.Add(e.timing.createTimeout())
+	remainingBefore := startDeadline.Sub(e.svc.NowUTC())
+	readTimeout := e.timing.createTimeout()
 	if creating {
-		if remaining <= 0 {
+		if remainingBefore <= 0 {
 			return nil, e.startTimedOut(ctx, r)
 		}
-		readDeadline = pollStarted.Add(remaining)
+		readTimeout = min(readTimeout, remainingBefore)
 	}
 
-	pollCtx, cancel := context.WithDeadline(ctx, readDeadline)
+	pollStarted := time.Now()
+	pollCtx, cancel := context.WithTimeout(ctx, readTimeout)
 	sb, err := client.GetSandbox(pollCtx, r.SandboxID)
 	cancel()
 	next := e.timing.SandboxPoll
-	remaining = startDeadline.Sub(e.svc.NowUTC())
+	remaining := startDeadline.Sub(e.svc.NowUTC())
 	if creating {
-		remaining = min(time.Until(readDeadline), remaining)
+		// The service clock can lag behind the read: take the larger elapsed
+		// time of the two clocks, so a read that used the rest of the startup
+		// time counts as the deadline.
+		remaining = min(remaining, remainingBefore-time.Since(pollStarted))
 		next = min(next, remaining)
 	}
 	switch {
@@ -353,8 +359,7 @@ func (e *Engine) startupSandbox(ctx context.Context, client ownsandclient.Client
 		if creating {
 			cause = "sandbox_ended_while_creating"
 		}
-		e.startFailed(ctx, r, cause)
-		return nil, 0
+		return nil, e.failStart(ctx, r, cause)
 	case err == nil && !e.checkRunnerGuestOS(ctx, r, sb):
 		return nil, e.timing.SandboxPoll
 	case err == nil && sb.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING:
@@ -369,11 +374,18 @@ func (e *Engine) startupSandbox(ctx context.Context, client ownsandclient.Client
 }
 
 // startTimedOut records the start timeout and returns the wait before the next
-// step. A rejected failure write leaves the runner in its startup state with
-// the deadline already passed, so the driver waits one poll interval before
-// the retry and does not spin on the rejected transaction.
+// step. See failStart for the wait after a rejected write.
 func (e *Engine) startTimedOut(ctx context.Context, r *Runner) time.Duration {
-	if err := e.startFailed(ctx, r, "sandbox_start_timeout"); err != nil {
+	return e.failStart(ctx, r, "sandbox_start_timeout")
+}
+
+// failStart records a startup failure and returns the wait before the next
+// step. A rejected failure write leaves the runner in its startup state, so
+// the driver waits one poll interval before the retry. Without the wait, the
+// driver would repeat the OwnSand and adapter calls of the step and the
+// rejected transaction in a tight loop. A successful write returns at once.
+func (e *Engine) failStart(ctx context.Context, r *Runner, cause string) time.Duration {
+	if err := e.startFailed(ctx, r, cause); err != nil {
 		return e.timing.SandboxPoll
 	}
 	return 0
@@ -429,8 +441,7 @@ func (e *Engine) stepPreparing(ctx context.Context, client ownsandclient.Client,
 	}
 	a := e.adapters[r.Kind]
 	if a == nil {
-		e.startFailed(ctx, r, "no_adapter")
-		return 0
+		return e.failStart(ctx, r, "no_adapter")
 	}
 	g, err := e.guest(ctx, client, r, true)
 	if err != nil {
@@ -450,7 +461,7 @@ func (e *Engine) stepPreparing(ctx context.Context, client ownsandclient.Client,
 		}
 		if ctx.Err() == nil {
 			e.svc.Logger.WarnContext(ctx, "runner_prepare_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
-			e.startFailed(ctx, r, "prepare_failed")
+			return e.failStart(ctx, r, "prepare_failed")
 		}
 		return 0
 	}
@@ -527,7 +538,7 @@ func (e *Engine) stepStart(ctx context.Context, client ownsandclient.Client, r *
 		if ctx.Err() == nil {
 			e.svc.Logger.WarnContext(ctx, "runner_start_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
 			if r.pendingProgramExecID == "" || !cursorStartUncertain(err) {
-				e.startFailed(ctx, r, "start_failed")
+				return e.failStart(ctx, r, "start_failed")
 			}
 		}
 		return 0
