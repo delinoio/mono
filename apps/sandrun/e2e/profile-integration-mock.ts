@@ -41,6 +41,10 @@ import {
   devSessionRefreshFixture,
 } from "./dev-session-refresh-fixture.ts";
 import {
+  GITHUB_INSTALLATION_LAYOUT_FIXTURE,
+  githubInstallationLayoutFixture,
+} from "./github-installation-layout-fixture.ts";
+import {
   INTEGRATION_PERMISSION_FIXTURE,
   integrationPermissionFixture,
 } from "./integration-permission-fixture.ts";
@@ -483,6 +487,12 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
           : base
         ).unary(method, ...args),
     };
+  }
+
+  if (
+    sessionStorage.getItem(GITHUB_INSTALLATION_LAYOUT_FIXTURE) === "enabled"
+  ) {
+    return githubInstallationLayoutFixture(createSettingsMock(options));
   }
 
   if (sessionStorage.getItem(OVERVIEW_NUMBERS_FIXTURE) === "enabled") {
