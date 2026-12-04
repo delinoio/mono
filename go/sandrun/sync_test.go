@@ -54,6 +54,10 @@ func newRepo(t *testing.T, tracked, untracked map[string]string, gitignore strin
 	git(t, dir, "init", "-q", "--template=", "--object-format=sha1")
 	// Git uses the default XDG ignore file even without a global config.
 	git(t, dir, "config", "--local", "core.excludesFile", os.DevNull)
+	// Likewise for the default XDG attributes file, which GIT_CONFIG_GLOBAL
+	// does not cover. Set it before the first "git add" so that a host rule such
+	// as working-tree-encoding cannot change the staged content.
+	git(t, dir, "config", "--local", "core.attributesFile", os.DevNull)
 	write := func(files map[string]string) {
 		for p, content := range files {
 			full := filepath.Join(dir, filepath.FromSlash(p))
@@ -80,6 +84,8 @@ func isolateGitEnvironment(t *testing.T, dir string) {
 	// The SDK's Git subprocesses inherit the test environment too.
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	// Skip the system attributes file, which GIT_CONFIG_NOSYSTEM does not cover.
+	t.Setenv("GIT_ATTR_NOSYSTEM", "1")
 	for _, name := range strings.Fields(git(t, dir, "rev-parse", "--local-env-vars")) {
 		if _, set := os.LookupEnv(name); set {
 			// Register restoration with testing.T before unsetting the variable.
@@ -103,6 +109,35 @@ func git(t *testing.T, dir string, args ...string) string {
 		t.Fatalf("git %v: %v: %s%s", args, err, stdout.String(), stderr.String())
 	}
 	return stdout.String()
+}
+
+// TestNewRepoIgnoresHostGitAttributes keeps host attribute rules out of the
+// fixture while a rule inside the repository still applies.
+func TestNewRepoIgnoresHostGitAttributes(t *testing.T) {
+	xdg := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(xdg, "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A host rule like this makes "git add" reject a link target that is not
+	// valid ASCII.
+	if err := os.WriteFile(filepath.Join(xdg, "git", "attributes"), []byte("link working-tree-encoding=US-ASCII\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	dir := newRepo(t, map[string]string{"link": "dest-\xff", "local": "x"}, nil, "")
+	if got := strings.TrimSpace(git(t, dir, "check-attr", "working-tree-encoding", "link")); !strings.HasSuffix(got, "unspecified") {
+		t.Fatalf("host attributes rule applied to the fixture: %q", got)
+	}
+	if got := git(t, dir, "show", ":link"); got != "dest-\xff" {
+		t.Fatalf("staged link content = %q, want the unencoded bytes", got)
+	}
+	// A rule in the repository itself must still work.
+	if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("local working-tree-encoding=US-ASCII\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(git(t, dir, "check-attr", "working-tree-encoding", "local")); !strings.HasSuffix(got, "US-ASCII") {
+		t.Fatalf("repository .gitattributes rule was ignored: %q", got)
+	}
 }
 
 func TestGitHelperIgnoresStderrDiagnostics(t *testing.T) {
