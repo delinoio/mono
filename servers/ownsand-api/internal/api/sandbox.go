@@ -882,7 +882,7 @@ func (s *Service) waitSandbox(ctx context.Context, orgID, sandboxID string) (*sa
 	deadline, _ := waitCtx.Deadline()
 	// Other instances change sandboxes too, so poll as a fallback to the
 	// in-process notification.
-	poll := time.NewTicker(time.Second)
+	poll := time.NewTicker(s.sandboxWaitPoll())
 	defer poll.Stop()
 
 	var last *sandboxRow
