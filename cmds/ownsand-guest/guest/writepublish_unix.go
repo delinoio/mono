@@ -69,7 +69,9 @@ func publishWriteFile(e *writeEntry, identity fileIdentity) error {
 	}
 	// POSIX can leave both names intact when the destination already names
 	// this inode. In that case the staging name could alias the destination.
-	e.recordOnly = !errors.Is(unix.Fstatat(private, writePublishName, &info, unix.AT_SYMLINK_NOFOLLOW), unix.ENOENT)
+	// A lookup failure other than absence leaves the outcome unknown: keep
+	// the cleanup record and decide at the next cleanup attempt.
+	e.settlePublishName()
 	return nil
 }
 
