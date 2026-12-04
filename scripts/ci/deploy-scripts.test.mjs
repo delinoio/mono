@@ -4223,6 +4223,12 @@ const sandrunArgs = ["sandrun-api", ...httpArgs.slice(1)];
 //   STUB_NO_CURSOR_START_IMAGES space-separated image references that carry
 //                 the rollback guard label but not the Cursor start
 //                 reservation label.
+//   STUB_NO_SURPLUS_CLAIM_IMAGES space-separated image references that carry
+//                 the rollback guard label but not the surplus claim
+//                 recovery label.
+//   STUB_SANDRUN_PENDING_CURSOR and STUB_SANDRUN_PENDING_SURPLUS set the
+//                 result of the `pending-cursor-start` and
+//                 `pending-surplus-claims` guard probes (default `clear`).
 //   STUB_IMAGE_ID overrides the installed image ID resolved by a digest.
 //   STUB_INVENTORY_REMAINS 1 leaves removed IDs in the inventory.
 //   STUB_RUN_EXIT   exit code of `docker run` (default 0), printed with a
@@ -4524,6 +4530,14 @@ case "$1" in
             exit 1
           fi ;;
         cancel|resume) echo ready ;;
+        pending-cursor-start|pending-surplus-claims)
+          if [[ "$5" == pending-cursor-start ]]; then
+            result="\${STUB_SANDRUN_PENDING_CURSOR:-clear}"
+          else
+            result="\${STUB_SANDRUN_PENDING_SURPLUS:-clear}"
+          fi
+          echo "$result"
+          [[ "$result" == clear ]] || exit 1 ;;
       esac
       exit 0
     fi
@@ -4627,6 +4641,8 @@ case "$1" in
             *ownsand.pending-unlinks*) echo nullable-account-v1 ;;
             *sandrun.cursor-start*)
               [[ " \${STUB_NO_CURSOR_START_IMAGES:-} " == *" $5 "* ]] || echo reservation-v1 ;;
+            *sandrun.surplus-claims*)
+              [[ " \${STUB_NO_SURPLUS_CLAIM_IMAGES:-} " == *" $5 "* ]] || echo recovery-v1 ;;
             *sandrun.*) echo rollback-guard-v1 ;;
             *) echo claim-time ;;
           esac
@@ -5557,6 +5573,215 @@ test(
     );
     assert.equal(accepted.status, 0, accepted.stderr);
     assert.equal(accepted.read("state/sandrun-api.current"), `${olderImage}\n`);
+  },
+);
+
+// The live route names the running container, so a rollback can switch it.
+const sandrunPendingRoute =
+  "api.example.com {\n\treverse_proxy sandrun-api-old:8080\n}\n";
+
+// Runs a SandRun rollback to `olderImage` with the given stub variables. A
+// `legacyClass` ("pre-lease" or "lease") lists the image in the reviewed
+// allowlist and removes every capability label from it.
+function runSandrunPendingRollback(t, { legacyClass, env = {} }) {
+  return runVps(t, [sandrunArgs[0], olderImage, ...sandrunArgs.slice(2)], {
+    old: ["old1"],
+    route: sandrunPendingRoute,
+    state: `${vpsImage}\n`,
+    env: {
+      ...(legacyClass ? { STUB_UNLABELLED_IMAGES: olderImage } : {}),
+      ...env,
+    },
+    prepare(root) {
+      if (legacyClass) {
+        writeFileSync(
+          join(root, "state/sandrun-api.removal-images"),
+          `${legacyClass} ${olderImage}\n`,
+        );
+      }
+    },
+  });
+}
+
+// A rejected rollback creates the replacement, asks the running guard-capable
+// container for the pending state and removes the replacement before it ever
+// starts. The serving container, the route and the rollback state stay as
+// they were.
+function assertSandrunPendingRejected(result, diagnostic, probe) {
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, diagnostic);
+  assert.match(result.stderr, /The route was not changed/);
+  assert.equal(
+    result.read("caddy/sites/sandrun-api.caddy"),
+    sandrunPendingRoute,
+  );
+  assert.equal(result.read("state/sandrun-api.current"), `${vpsImage}\n`);
+  assert.ok(
+    result.calls.some((call) =>
+      call.endsWith(
+        `docker exec old1 /usr/local/bin/sandrun-api ownsand-rollback ${probe}`,
+      ),
+    ),
+    result.calls.join("\n"),
+  );
+  assert.ok(
+    !result.calls.some(
+      (call) =>
+        call.startsWith("docker run ") ||
+        call.startsWith("docker start ") ||
+        call.startsWith("docker exec -i caddy") ||
+        call.includes("ownsand-rollback fence ") ||
+        call === "docker stop --time 80 old1" ||
+        call === "docker rm old1",
+    ),
+    result.calls.join("\n"),
+  );
+}
+
+for (const legacyClass of ["pre-lease", "lease"]) {
+  test(
+    `SandRun rejects a ${legacyClass} target before it starts while a Cursor start is pending`,
+    { skip: skipVps },
+    (t) => {
+      const rejected = runSandrunPendingRollback(t, {
+        legacyClass,
+        env: { STUB_SANDRUN_PENDING_CURSOR: "pending" },
+      });
+      assertSandrunPendingRejected(
+        rejected,
+        /cannot recover a pending Cursor program start.*io\.delino\.sandrun\.cursor-start=reservation-v1.*still holds one/,
+        "pending-cursor-start",
+      );
+      // The same rollback without a pending start still succeeds.
+      const accepted = runSandrunPendingRollback(t, { legacyClass });
+      assert.equal(accepted.status, 0, accepted.stderr);
+      assert.equal(
+        accepted.read("state/sandrun-api.current"),
+        `${olderImage}\n`,
+      );
+      assert.ok(
+        accepted.calls.some((call) =>
+          call.endsWith("ownsand-rollback pending-cursor-start"),
+        ),
+      );
+    },
+  );
+
+  test(
+    `SandRun rejects a ${legacyClass} target before it starts while a surplus claim is retained`,
+    { skip: skipVps },
+    (t) => {
+      const rejected = runSandrunPendingRollback(t, {
+        legacyClass,
+        env: { STUB_SANDRUN_PENDING_SURPLUS: "pending" },
+      });
+      assertSandrunPendingRejected(
+        rejected,
+        /cannot recover a retained GitHub surplus claim.*io\.delino\.sandrun\.surplus-claims=recovery-v1.*still holds one/,
+        "pending-surplus-claims",
+      );
+    },
+  );
+}
+
+test(
+  "SandRun rejects an unverifiable pending state before the target starts",
+  { skip: skipVps },
+  (t) => {
+    for (const [legacyClass, env, probe] of [
+      [
+        "pre-lease",
+        { STUB_SANDRUN_PENDING_CURSOR: "database-error" },
+        "pending-cursor-start",
+      ],
+      [
+        "lease",
+        { STUB_SANDRUN_PENDING_SURPLUS: "database-error" },
+        "pending-surplus-claims",
+      ],
+    ]) {
+      assertSandrunPendingRejected(
+        runSandrunPendingRollback(t, { legacyClass, env }),
+        /could not verify in the target database whether/,
+        probe,
+      );
+    }
+  },
+);
+
+test(
+  "SandRun checks the database settings before it probes the pending state",
+  { skip: skipVps },
+  (t) => {
+    const result = runSandrunPendingRollback(t, {
+      legacyClass: "lease",
+      env: { STUB_SANDRUN_DB_MISMATCH: "1" },
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /matching database settings/);
+    assert.ok(
+      !result.calls.some(
+        (call) =>
+          call.startsWith("docker run ") ||
+          call.startsWith("docker start ") ||
+          call.includes("ownsand-rollback"),
+      ),
+      result.calls.join("\n"),
+    );
+  },
+);
+
+test(
+  "SandRun rejects a guard image without surplus claim recovery while a claim is retained",
+  { skip: skipVps },
+  (t) => {
+    const noSurplus = { STUB_NO_SURPLUS_CLAIM_IMAGES: olderImage };
+    assertSandrunPendingRejected(
+      runSandrunPendingRollback(t, {
+        env: { ...noSurplus, STUB_SANDRUN_PENDING_SURPLUS: "pending" },
+      }),
+      /cannot recover a retained GitHub surplus claim/,
+      "pending-surplus-claims",
+    );
+    // No retained claim: the otherwise compatible rollback succeeds. The probe
+    // runs in the running container because the target cannot run it.
+    const clear = runSandrunPendingRollback(t, { env: noSurplus });
+    assert.equal(clear.status, 0, clear.stderr);
+    assert.equal(clear.read("state/sandrun-api.current"), `${olderImage}\n`);
+    assert.ok(
+      clear.calls.some((call) =>
+        call.endsWith(
+          "docker exec old1 /usr/local/bin/sandrun-api ownsand-rollback pending-surplus-claims",
+        ),
+      ),
+      clear.calls.join("\n"),
+    );
+    // The cursor label is present, so no Cursor probe is needed.
+    assert.ok(
+      !clear.calls.some((call) =>
+        call.endsWith("ownsand-rollback pending-cursor-start"),
+      ),
+    );
+  },
+);
+
+test(
+  "SandRun lets a claim-aware image resume recovery without probing the pending state",
+  { skip: skipVps },
+  (t) => {
+    const result = runSandrunPendingRollback(t, {
+      env: {
+        STUB_SANDRUN_PENDING_SURPLUS: "pending",
+        STUB_SANDRUN_PENDING_CURSOR: "pending",
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.read("state/sandrun-api.current"), `${olderImage}\n`);
+    assert.ok(
+      !result.calls.some((call) => call.includes("ownsand-rollback pending-")),
+      result.calls.join("\n"),
+    );
+    assert.ok(result.calls.some((call) => call.startsWith("docker run ")));
   },
 );
 

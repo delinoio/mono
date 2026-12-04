@@ -620,32 +620,14 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 		}
 		return nil
 	}
-	batch, err := h.readWatchBatch(ctx, c.OrganizationID, c.MembershipID, "", removable)
-	if err != nil {
-		if errors.Is(err, errWatchMembershipEnded) {
-			return membershipEnded()
-		}
-		if errors.Is(context.Cause(ctx), errWatchQueueRotation) {
-			return nil
-		}
-		return s.Internal(ctx, "watch queue", err)
-	}
-	if err := emit(batch); err != nil {
-		return finish(err)
-	}
-	if err := send(&sandrunv1.WatchQueueResponse{Event: &sandrunv1.WatchQueueResponse_SnapshotComplete{SnapshotComplete: &sandrunv1.WatchQueueSnapshotComplete{}}}); err != nil {
-		return finish(err)
-	}
-	checkpoint := batch.snapshot
-	ticker := time.NewTicker(h.watch.Poll)
-	defer ticker.Stop()
 	keepalive := time.NewTimer(h.watch.Keepalive)
 	defer keepalive.Stop()
-	// Each poll runs in a reader goroutine so that a slow database read cannot
-	// delay a due keepalive. At most one read is in flight, so polls never
-	// overlap, and only this goroutine calls stream.Send. The reader sends its
-	// result on a buffered channel, so it never blocks after this function
-	// stops receiving.
+	// Every read, the initial snapshot and each later poll, runs in a reader
+	// goroutine so that a slow database read cannot delay a due keepalive. At
+	// most one read is in flight, so reads never overlap and the reader is the
+	// only user of removable while it runs. Only this goroutine calls
+	// stream.Send. The reader sends its result on a buffered channel, so it
+	// never blocks after this function stops receiving.
 	type readResult struct {
 		batch watchBatch
 		err   error
@@ -658,14 +640,14 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 	}()
 	results := make(chan readResult, 1)
 	reading := false
-	startRead := func() {
+	startRead := func(checkpoint string) {
 		reading = true
 		reader.Add(1)
-		go func(checkpoint string) {
+		go func() {
 			defer reader.Done()
 			batch, err := h.readWatchBatch(readCtx, c.OrganizationID, c.MembershipID, checkpoint, removable)
 			results <- readResult{batch, err}
-		}(checkpoint)
+		}()
 	}
 	resetKeepalive := func() {
 		if !keepalive.Stop() {
@@ -676,6 +658,18 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 		}
 		keepalive.Reset(h.watch.Keepalive)
 	}
+	// The initial snapshot is the first read, with an empty checkpoint. Polls
+	// start only after its rows and snapshot_complete went out, so no
+	// incremental event can precede snapshot_complete. A keepalive may precede
+	// the snapshot rows.
+	snapshotDone := false
+	checkpoint := ""
+	startRead(checkpoint)
+	ticker := time.NewTicker(h.watch.Poll)
+	defer ticker.Stop()
+	// A nil channel never fires, which keeps polls off until the snapshot is
+	// complete.
+	var tick <-chan time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -685,9 +679,9 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 				return nil
 			}
 			return ctx.Err()
-		case <-ticker.C:
+		case <-tick:
 			if !reading {
-				startRead()
+				startRead(checkpoint)
 			}
 		case <-keepalive.C:
 			if err := send(&sandrunv1.WatchQueueResponse{Event: &sandrunv1.WatchQueueResponse_Keepalive{Keepalive: &sandrunv1.WatchQueueKeepalive{}}}); err != nil {
@@ -709,7 +703,15 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 				return finish(err)
 			}
 			checkpoint = result.batch.snapshot
-			if len(result.batch.rows) > 0 || len(result.batch.removed) > 0 {
+			if !snapshotDone {
+				if err := send(&sandrunv1.WatchQueueResponse{Event: &sandrunv1.WatchQueueResponse_SnapshotComplete{SnapshotComplete: &sandrunv1.WatchQueueSnapshotComplete{}}}); err != nil {
+					return finish(err)
+				}
+				snapshotDone = true
+				tick = ticker.C
+				ticker.Reset(h.watch.Poll)
+				resetKeepalive()
+			} else if len(result.batch.rows) > 0 || len(result.batch.removed) > 0 {
 				// Any event counts as a heartbeat; restart the keepalive window.
 				resetKeepalive()
 			}

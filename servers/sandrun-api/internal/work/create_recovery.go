@@ -147,18 +147,22 @@ func (e *Engine) recordCreateBilling(ctx context.Context, r *Runner) error {
 }
 
 // markCreateUncertain records that a CreateSandbox call of the runner ended
-// without an answer that proves its key created nothing. A later billing
-// rejection, which OwnSand sends before it looks up the key, then cannot
-// stand for the absence of a sandbox.
-func (e *Engine) markCreateUncertain(ctx context.Context, r *Runner) {
+// without an answer that proves its key created nothing, or is about to be
+// sent and may end that way. A later billing rejection, which OwnSand sends
+// before it looks up the key, then cannot stand for the absence of a
+// sandbox. It reports whether the flag is stored. A caller that is about to
+// send CreateSandbox must not send when it is false: a committed sandbox
+// whose ID write is lost would then look like an absent one.
+func (e *Engine) markCreateUncertain(ctx context.Context, r *Runner) bool {
 	if r.createUncertain {
-		return
+		return true
 	}
 	if _, err := e.svc.DB.Pool.Exec(ctx, "UPDATE runners SET create_uncertain = true WHERE runner_id = $1 AND ownsand_sandbox_id IS NULL", r.ID); err != nil {
 		e.svc.Logger.WarnContext(ctx, "runner_create_uncertain_store_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
-		return
+		return false
 	}
 	r.createUncertain = true
+	return true
 }
 
 // lookupCreatedSandbox reads the sandbox that the stored create request of r
@@ -186,11 +190,15 @@ func (e *Engine) lookupCreatedSandbox(ctx context.Context, client ownsandclient.
 // OwnSand rejects a blocked organization before it looks up the key, so the
 // rejection says nothing about an earlier call. The first call of a runner
 // has no earlier call: the key created nothing, and the next call is safe.
-// After any call that ended without an answer, the sandbox may exist: the
-// read-only lookup recovers it, and without a match the runner waits.
+// After any other call, the sandbox may exist: the read-only lookup recovers
+// it, and without a match the runner waits. A replay that follows a recorded
+// rejection is such a call, because its result may be lost before SandRun
+// stores the ID. The caller therefore stores the uncertainty before it sends
+// a replay (see stepCreating), and a rejection of a call that is not the
+// first one is treated as uncertain even if that write failed.
 func (e *Engine) holdBlockedCreate(ctx context.Context, client ownsandclient.Client, r *Runner, firstCall bool) createResult {
-	earlierCallUnknown := r.createUncertain || (!firstCall && r.createBillingFailures == 0)
-	if earlierCallUnknown && !r.createUncertain {
+	earlierCallUnknown := r.createUncertain || !firstCall
+	if earlierCallUnknown {
 		// Keep the state across a restart even without a recorded rejection.
 		e.markCreateUncertain(ctx, r)
 	}
