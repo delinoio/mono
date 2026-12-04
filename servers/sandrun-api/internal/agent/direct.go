@@ -67,7 +67,7 @@ type DirectDemand struct {
 	Marker string
 	// SourceKey is the request key; empty selects VendorRequestID.
 	SourceKey string
-	// Repeat: when the newest request of the vendor request ended, a new
+	// Repeat: when no request of the vendor request is open, a new
 	// request is created with `#<n>` appended to the source key. Without
 	// Repeat, any earlier request of the vendor request makes the demand a
 	// duplicate.
@@ -86,7 +86,8 @@ type DirectDemand struct {
 
 // CreateDirectTx creates the request of pushed demand and its claim row in
 // the caller's transaction. It returns the request and created=false when
-// an open request of the vendor request exists, or, without Repeat, when
+// an open request of the vendor request exists (any claim of it, whatever
+// its creation time), or, without Repeat, when
 // any request of it exists: a repeated delivery never creates a second
 // request. It fails with ErrNoProfile when no profile names the
 // integration, or with ErrNoActiveLink when the required link cannot
@@ -100,11 +101,18 @@ func (h *Hub) CreateDirectTx(ctx context.Context, tx pgx.Tx, v Vendor, in integr
 			return nil, false, err
 		}
 	}
-	c, req, err := h.latestClaim(ctx, tx, in.OrganizationID, in.Vendor, d.VendorRequestID)
+	// With Repeat only an open request makes the demand a duplicate, and it
+	// can be any claim of the vendor request: the newest claim by creation
+	// time is not always the open one after a backwards clock step.
+	find := h.latestClaim
+	if d.Repeat {
+		find = h.openClaim
+	}
+	c, req, err := find(ctx, tx, in.OrganizationID, in.Vendor, d.VendorRequestID)
 	if err != nil {
 		return nil, false, err
 	}
-	if c != nil && (!d.Repeat || !work.RequestTerminal(req.State)) {
+	if c != nil {
 		return req, false, nil
 	}
 	profileID, err := demandProfileID(ctx, tx, in, h.engine.Profiles().Rules())
