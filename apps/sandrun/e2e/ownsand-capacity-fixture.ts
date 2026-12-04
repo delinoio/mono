@@ -29,15 +29,21 @@ function holdCapacity() {
  * reads are held, the Device pool can show a pool only from the query cache,
  * so a test can tell a kept cache entry from a reset one even when the entry
  * became stale and started a background refetch.
+ *
+ * An abort event fires only when the signal becomes aborted, so a signal that
+ * is already aborted on arrival must be settled here, with the same canceled
+ * result as a signal aborted later.
  */
-function heldRead(signal: AbortSignal | undefined): Promise<never> {
+export function heldRead(signal: AbortSignal | undefined): Promise<never> {
+  const canceled = () =>
+    new ConnectError("Held capacity read canceled", Code.Canceled);
+  if (signal?.aborted) {
+    return Promise.reject(canceled());
+  }
   return new Promise((_, reject) => {
-    signal?.addEventListener(
-      "abort",
-      () =>
-        reject(new ConnectError("Held capacity read canceled", Code.Canceled)),
-      { once: true },
-    );
+    signal?.addEventListener("abort", () => reject(canceled()), {
+      once: true,
+    });
   });
 }
 
