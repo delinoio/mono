@@ -236,8 +236,9 @@ func (a *Agent) runChannel(ctx context.Context) (uptime time.Duration, err error
 	}
 }
 
-// heartbeats sends a heartbeat every interval and closes the channel when
-// no acknowledgement arrives within the acknowledgement timeout.
+// heartbeats sends a heartbeat every interval. A separate watchdog closes the
+// channel when no acknowledgement arrives within the acknowledgement timeout,
+// so that the deadline does not depend on the send ticks.
 func (a *Agent) heartbeats(ctx context.Context, c *conn, cancel context.CancelFunc, lastCap time.Time, lastReport *ownsandv1.CapabilityReport) {
 	t := time.NewTicker(a.opts.HeartbeatInterval)
 	defer t.Stop()
@@ -245,6 +246,7 @@ func (a *Agent) heartbeats(ctx context.Context, c *conn, cancel context.CancelFu
 	// pending while the worker probes or writes the local status.
 	probe := make(chan struct{}, 1)
 	go a.refreshCapabilities(ctx, c, probe, lastCap, lastReport)
+	go a.ackWatchdog(ctx, c, cancel)
 	var seq uint64
 	for {
 		select {
@@ -253,15 +255,6 @@ func (a *Agent) heartbeats(ctx context.Context, c *conn, cancel context.CancelFu
 		case <-c.done:
 			return
 		case <-t.C:
-		}
-		c.mu.Lock()
-		acked := c.acked
-		c.mu.Unlock()
-		if time.Since(acked) > a.opts.AckTimeout {
-			a.logger.Warn("no heartbeat acknowledgement; treating the agent channel as lost", "generation", c.gen)
-			c.close()
-			cancel()
-			return
 		}
 		seq++
 		state, target := a.updater.State()
@@ -277,6 +270,37 @@ func (a *Agent) heartbeats(ctx context.Context, c *conn, cancel context.CancelFu
 		case probe <- struct{}{}:
 		default:
 		}
+	}
+}
+
+// ackWatchdog closes the channel at the acknowledgement deadline. It re-arms
+// its timer for the time that remains after every acknowledgement, and it
+// does not share a goroutine with the heartbeat sends or the capability probe.
+func (a *Agent) ackWatchdog(ctx context.Context, c *conn, cancel context.CancelFunc) {
+	c.mu.Lock()
+	acked := c.acked
+	c.mu.Unlock()
+	t := time.NewTimer(a.opts.AckTimeout - time.Since(acked))
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.done:
+			return
+		case <-t.C:
+		}
+		c.mu.Lock()
+		acked = c.acked
+		c.mu.Unlock()
+		remaining := a.opts.AckTimeout - time.Since(acked)
+		if remaining <= 0 {
+			a.logger.Warn("no heartbeat acknowledgement; treating the agent channel as lost", "generation", c.gen)
+			c.close()
+			cancel()
+			return
+		}
+		t.Reset(remaining)
 	}
 }
 
