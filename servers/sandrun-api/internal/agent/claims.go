@@ -628,9 +628,13 @@ type pendingAdmission struct {
 type admissionOutcome string
 
 const (
-	admissionUnresolved     admissionOutcome = "in progress"
-	admissionCommitted      admissionOutcome = "committed"
-	admissionAborted        admissionOutcome = "aborted"
+	admissionUnresolved admissionOutcome = "in progress"
+	admissionCommitted  admissionOutcome = "committed"
+	admissionAborted    admissionOutcome = "aborted"
+	// admissionExpired means PostgreSQL no longer retains the transaction
+	// status and no claim row is visible. The local entry is dropped without a
+	// release; recoverAdmission settles the durable pending row.
+	admissionExpired        admissionOutcome = "expired"
 	admissionReleasePending admissionOutcome = "release pending"
 	admissionAbsent         admissionOutcome = ""
 )
@@ -722,6 +726,12 @@ func (h *Hub) reconcileAdmission(key vendorRequestKey) admissionOutcome {
 			return outcome
 		case admissionCommitted:
 			h.admissionCommitted(p.lease, p)
+		case admissionExpired:
+			// A missing claim never proves rollback, so nothing is released
+			// here. Dropping the local entry lets recoverAdmission handle the
+			// durable pending row under its lease and worker-binding checks.
+			h.log.WarnContext(p.lease, "agent_admission_status_expired", slog.String("organization_id", p.claim.OrganizationID),
+				slog.String("vendor", VendorLabel(p.claim.Vendor)), slog.String("request_id", p.claim.RequestID))
 		case admissionAborted:
 			p.transactionID = ""
 			done, err := h.releasePendingAdmission(p.lease, &p)
@@ -746,12 +756,16 @@ func (h *Hub) probeAdmission(ctx context.Context, p pendingAdmission) admissionO
 	var status *string
 	// A visible claim proves that the request and claim committed together.
 	// A missing row can precede a late commit. Only PostgreSQL's transaction
-	// status can prove rollback. A NULL status means that evidence expired.
+	// status can prove rollback. A NULL status means that evidence expired,
+	// which differs from a failed lookup or an in-progress transaction.
 	err := h.svc.DB.Pool.QueryRow(probeCtx, `SELECT CASE WHEN EXISTS (
 		SELECT 1 FROM agent_claims WHERE request_id = $1
 	) THEN 'committed' ELSE pg_xact_status($2::text::xid8) END`, p.claim.RequestID, p.transactionID).Scan(&status)
-	if err != nil || status == nil {
+	if err != nil {
 		return admissionUnresolved
+	}
+	if status == nil {
+		return admissionExpired
 	}
 	switch admissionOutcome(*status) {
 	case admissionCommitted:

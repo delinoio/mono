@@ -356,7 +356,7 @@ func (f *Fake) suspendedAt(inst *Installation) *string {
 func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Path
 	parts := strings.Split(strings.Trim(p, "/"), "/")
-	if strings.HasSuffix(p, "/generate-jitconfig") {
+	if r.Method == http.MethodPost && len(parts) == 5 && parts[0] == "orgs" && parts[2] == "actions" && parts[3] == "runners" && parts[4] == "generate-jitconfig" {
 		f.mu.Lock()
 		gate := f.JITGate
 		f.mu.Unlock()
@@ -507,12 +507,15 @@ func (f *Fake) installationOf(r *http.Request, org string) (*Installation, int) 
 }
 
 func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest []string) {
-	inst, status := f.installationOf(r, org)
-	op := "org_" + strings.Join(rest, "_")
+	// Only the documented routes match, by method and exact segment count.
+	// Anything else, such as another collection name or extra segments,
+	// gets the standard unknown-route answer before the call is counted or
+	// authenticated, and never touches the runner inventory.
+	var op string
 	switch {
-	case r.Method == http.MethodGet && rest[0] == "runner-groups":
+	case r.Method == http.MethodGet && len(rest) == 1 && rest[0] == "runner-groups":
 		op = "list_runner_groups"
-	case r.Method == http.MethodPost && len(rest) == 2 && rest[1] == "generate-jitconfig":
+	case r.Method == http.MethodPost && len(rest) == 2 && rest[0] == "runners" && rest[1] == "generate-jitconfig":
 		op = "generate_jitconfig"
 	case r.Method == http.MethodGet && len(rest) == 1 && rest[0] == "runners":
 		op = "list_runners"
@@ -520,7 +523,11 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 		op = "get_runner"
 	case r.Method == http.MethodDelete && len(rest) == 2 && rest[0] == "runners":
 		op = "delete_runner"
+	default:
+		writeJSON(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
+		return
 	}
+	inst, status := f.installationOf(r, org)
 	f.calls[op]++
 	if inst == nil {
 		writeJSON(w, status, map[string]string{"message": "denied"})

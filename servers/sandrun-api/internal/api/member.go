@@ -403,11 +403,29 @@ func lockMembershipTarget(ctx context.Context, tx pgx.Tx, c Caller, target strin
 // The caller holds the creator's membership lock. Revoke before writing the
 // membership row so this transaction can wait for an in-flight acceptance
 // without blocking that acceptance's membership insert.
+//
+// Lock the candidate pending invitations in invitation ID order first. The
+// lock can wait on another transaction, so read the service clock only after
+// every row is locked. Then revoke and audit only the rows that are still
+// unexpired. An invitation that expires during the wait keeps a NULL
+// revoke_time and gets no audit event.
 func (h MemberHandler) revokeInvitationsByCreatorTx(ctx context.Context, tx pgx.Tx, orgID, userID string, actor auth.Principal) (int, error) {
-	rows, err := tx.Query(ctx, `UPDATE invitations SET revoke_time = $3
+	rows, err := tx.Query(ctx, `SELECT invitation_id::text FROM invitations
 		WHERE organization_id = $1 AND created_by_user_id = $2
 			AND accept_time IS NULL AND revoke_time IS NULL AND expire_time > $3
-		RETURNING invitation_id::text`, orgID, userID, h.NowUTC())
+		ORDER BY invitation_id FOR UPDATE`, orgID, userID, h.NowUTC())
+	if err != nil {
+		return 0, err
+	}
+	lockedIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(lockedIDs) == 0 {
+		return 0, err
+	}
+
+	rows, err = tx.Query(ctx, `UPDATE invitations SET revoke_time = $2
+		WHERE invitation_id = ANY($1::text[]::uuid[])
+			AND accept_time IS NULL AND revoke_time IS NULL AND expire_time > $2
+		RETURNING invitation_id::text`, lockedIDs, h.NowUTC())
 	if err != nil {
 		return 0, err
 	}

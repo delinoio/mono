@@ -231,20 +231,22 @@ func (a *app) parse(fs *flag.FlagSet, args []string) ([]string, error) {
 func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]string, bool, error) {
 	var positional []string
 	var terminated bool
+	// strictHelp is set for the explicit help and version commands. They take
+	// no operands and validate every option, so a help flag must not hide an
+	// invalid output format, an unknown flag, a missing flag value or an extra
+	// operand, whether it comes before or after the help flag.
+	strictHelp := fs.Name() == helpFlagSetName || fs.Name() == versionFlagSetName
+	var helpRequested bool
 	for {
 		if err := fs.Parse(args); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
-				// The explicit help and version commands take no operands
-				// and validate their options, so a trailing help flag must
-				// not hide an invalid output format or an extra operand
-				// that was already consumed.
-				if fs.Name() == helpFlagSetName || fs.Name() == versionFlagSetName {
-					if err := a.applyGlobals(); err != nil {
-						return nil, false, err
-					}
-					if len(positional) > 0 {
-						return nil, false, usageErr("usage: sandrun %s [flags]", fs.Name())
-					}
+				if strictHelp {
+					// The flag package stops at the help flag and leaves
+					// the tokens after it in fs.Args(). Keep parsing them
+					// and print the usage after all of them are validated.
+					helpRequested = true
+					args = fs.Args()
+					continue
 				}
 				if err := a.printFlags(fs); err != nil {
 					return nil, false, err
@@ -271,6 +273,15 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 	}
 	if err := a.applyGlobals(); err != nil {
 		return nil, false, err
+	}
+	if helpRequested {
+		if len(positional) > 0 {
+			return nil, false, usageErr("usage: sandrun %s [flags]", fs.Name())
+		}
+		if err := a.printFlags(fs); err != nil {
+			return nil, false, err
+		}
+		return nil, false, &exitError{code: ExitOK}
 	}
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
