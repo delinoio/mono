@@ -2019,9 +2019,62 @@ func TestLinkFlow(t *testing.T) {
 	}
 }
 
-func TestLinkGitHubInstallationUpstreamTimeout(t *testing.T) {
-	t.Parallel()
-	release := make(chan struct{})
+// upstreamTimeoutOutcome records what one run of the upstream-timeout fixture
+// observed, so that the control case can assert on a failing run.
+type upstreamTimeoutOutcome struct {
+	err error
+	// outerErr is the error of the fixture-local outer deadline after the RPC
+	// returned. It is non-nil when the RPC outlived the fixture limit.
+	outerErr error
+	elapsed  time.Duration
+	// reached reports that the fake GitHub handler arrived at its wait.
+	reached bool
+	// sawCancel reports that the handler saw the cancellation of the request
+	// and not the release.
+	sawCancel bool
+	// handlerExited reports that the handler returned within the cleanup bound.
+	handlerExited bool
+}
+
+// problem returns why the run does not show a bounded upstream timeout, or nil
+// when it does.
+func (o upstreamTimeoutOutcome) problem() error {
+	switch {
+	case o.outerErr != nil:
+		return fmt.Errorf("the RPC outlived the fixture limit after %v: %w", o.elapsed, o.outerErr)
+	case !o.reached:
+		return errors.New("the fake GitHub handler never reached its wait")
+	case testenv.Code(o.err) != connect.CodeUnavailable:
+		return fmt.Errorf("GitHub client timeout: code %v (%v), want %v", testenv.Code(o.err), o.err, connect.CodeUnavailable)
+	case !connect.IsWireError(o.err):
+		return fmt.Errorf("expected an RPC response, got %v", o.err)
+	case !o.sawCancel:
+		return errors.New("the fake GitHub handler did not see the request cancellation")
+	case !o.handlerExited:
+		return errors.New("the fake GitHub handler did not exit")
+	}
+	return nil
+}
+
+// runUpstreamTimeoutFixture links a GitHub installation against a fake OAuth
+// endpoint that never answers, with the given timeout on the GitHub API
+// client (zero disables it).
+//
+// The fixture bounds itself and does not rely on the code under test: the RPC
+// runs under an outer deadline of limit, and an independent timer releases the
+// fake handler after limit plus a grace period, so a regression of the client
+// timeout fails the run in bounded time and leaves no handler behind.
+func runUpstreamTimeoutFixture(t *testing.T, clientTimeout, limit time.Duration) upstreamTimeoutOutcome {
+	t.Helper()
+	const releaseGrace = time.Second
+	var (
+		reached   atomic.Bool
+		sawCancel atomic.Bool
+		release   = make(chan struct{})
+		exited    = make(chan struct{})
+		once      sync.Once
+		releaseFn = func() { once.Do(func() { close(release) }) }
+	)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/login/oauth/access_token" {
 			t.Errorf("unexpected GitHub request %s", r.URL.Path)
@@ -2032,13 +2085,19 @@ func TestLinkGitHubInstallationUpstreamTimeout(t *testing.T) {
 			t.Errorf("parse OAuth form: %v", err)
 			return
 		}
+		reached.Store(true)
+		defer close(exited)
 		select {
 		case <-r.Context().Done():
+			sawCancel.Store(true)
 		case <-release:
 		}
 	}))
+	// The independent release does not depend on the RPC returning.
+	releaseTimer := time.AfterFunc(limit+releaseGrace, releaseFn)
 	t.Cleanup(func() {
-		close(release)
+		releaseTimer.Stop()
+		releaseFn()
 		upstream.Close()
 	})
 	fake := githubfake.New(nil)
@@ -2046,7 +2105,7 @@ func TestLinkGitHubInstallationUpstreamTimeout(t *testing.T) {
 	cfg := fake.Config()
 	cfg.WebOrigin = upstream.URL
 	client := upstream.Client()
-	client.Timeout = 500 * time.Millisecond
+	client.Timeout = clientTimeout
 	opts := layers.Options{GitHub: github.Options{
 		Client:        githubapi.New(cfg, client, slog.New(slog.DiscardHandler), nil),
 		WebhookSecret: fake.WebhookSecret,
@@ -2056,12 +2115,57 @@ func TestLinkGitHubInstallationUpstreamTimeout(t *testing.T) {
 	w := &ghWorld{env: env, org: env.NewOrg("alice")}
 	state := w.installState(t, w.org.Admin)
 
-	_, err := env.User(w.org.Admin).GitHub.LinkGitHubInstallation(t.Context(), connect.NewRequest(&sandrunv1.LinkGitHubInstallationRequest{
+	ctx, cancel := context.WithTimeout(t.Context(), limit)
+	defer cancel()
+	start := time.Now()
+	_, err := env.User(w.org.Admin).GitHub.LinkGitHubInstallation(ctx, connect.NewRequest(&sandrunv1.LinkGitHubInstallationRequest{
 		OrganizationId: w.org.ID, GithubInstallationId: 501, Code: "test-code", State: state,
 	}))
-	wantCode(t, "GitHub client timeout", err, connect.CodeUnavailable)
-	if !connect.IsWireError(err) {
-		t.Fatalf("expected an RPC response, got %v", err)
+	out := upstreamTimeoutOutcome{err: err, outerErr: ctx.Err(), elapsed: time.Since(start), reached: reached.Load()}
+	// When the RPC outlived the limit, release the handler now instead of
+	// waiting for the timer, and wait for it to exit within a bound.
+	if out.outerErr != nil {
+		releaseFn()
+	}
+	select {
+	case <-exited:
+		out.handlerExited = true
+	case <-time.After(limit + 2*releaseGrace):
+	}
+	out.sawCancel = sawCancel.Load()
+	return out
+}
+
+func TestLinkGitHubInstallationUpstreamTimeout(t *testing.T) {
+	t.Parallel()
+	out := runUpstreamTimeoutFixture(t, 500*time.Millisecond, 5*time.Second)
+	if err := out.problem(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestLinkGitHubInstallationUpstreamTimeoutControl proves that the fixture
+// detects a regression: with the timeout of the GitHub API client disabled the
+// RPC hangs on the unanswered request, and the fixture must report it within
+// its own limit and clean up the handler.
+func TestLinkGitHubInstallationUpstreamTimeoutControl(t *testing.T) {
+	t.Parallel()
+	const limit = 2 * time.Second
+	out := runUpstreamTimeoutFixture(t, 0, limit)
+	if out.problem() == nil {
+		t.Fatal("control: the fixture passed without the GitHub client timeout")
+	}
+	if out.outerErr == nil {
+		t.Errorf("control: the outer deadline did not expire (err %v)", out.err)
+	}
+	if !out.reached {
+		t.Error("control: the fake GitHub handler never reached its wait")
+	}
+	if !out.handlerExited {
+		t.Error("control: the fake GitHub handler was not cleaned up")
+	}
+	if out.elapsed > limit+time.Second {
+		t.Errorf("control: the RPC returned after %v, want within about %v", out.elapsed, limit)
 	}
 }
 
