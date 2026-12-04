@@ -835,6 +835,41 @@ func waitForQueueWatchFlushes(t *testing.T, watch *observedQueueWatch, want int6
 	}
 }
 
+// canceledReadGate holds the reader goroutine of a WatchQueue stream at the end
+// of its runners read after the read was canceled. The reader cannot exit until
+// the test calls release, so the test can check that the handler waits for it.
+// It is a pgx query tracer and applies only to that read.
+type canceledReadGate struct {
+	// ended is closed when the canceled read reaches the gate.
+	ended   chan struct{}
+	release func()
+	hold    chan struct{}
+	once    sync.Once
+}
+
+type canceledReadGateKey struct{}
+
+func newCanceledReadGate() *canceledReadGate {
+	g := &canceledReadGate{ended: make(chan struct{}), hold: make(chan struct{})}
+	g.release = sync.OnceFunc(func() { close(g.hold) })
+	return g
+}
+
+func (g *canceledReadGate) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(data.SQL, "FROM runners WHERE organization_id = $1 AND") {
+		return context.WithValue(ctx, canceledReadGateKey{}, true)
+	}
+	return ctx
+}
+
+func (g *canceledReadGate) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	if ctx.Value(canceledReadGateKey{}) == nil || data.Err == nil || ctx.Err() == nil {
+		return
+	}
+	g.once.Do(func() { close(g.ended) })
+	<-g.hold
+}
+
 // newBlockedReadEnv returns a replica that polls with timing and an
 // organization on it. The primary keeps the background work, so only the watch
 // reads runners on the replica.
@@ -913,6 +948,77 @@ func TestWatchQueueKeepaliveDuringBlockedRead(t *testing.T) {
 		event = nextQueueWatchEvent(t, watch.ServerStreamForClient)
 	}
 	expectQueueWatchState(t, event, second, watchRequestOpen, watchRunnerOpen)
+}
+
+// TestWatchQueueCancelStopsBlockedRead cancels the client while a post-snapshot
+// read is in flight, and checks on the server that the handler stops the reader
+// and waits for it before it returns. A canceled client stream does not show
+// this: the client stops receiving before the handler finishes.
+func TestWatchQueueCancelStopsBlockedRead(t *testing.T) {
+	t.Parallel()
+	timing := work.WatchQueueTiming{
+		Lifetime: 10 * time.Second, WriteGrace: 250 * time.Millisecond,
+		Poll: 20 * time.Millisecond, Keepalive: 100 * time.Millisecond,
+	}
+	gate := newCanceledReadGate()
+	env, org := newBlockedReadEnv(t, timing, func(o *app.Options) {
+		cfg := o.DB.Pool.Config()
+		cfg.ConnConfig.Tracer = gate
+		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		o.DB = &db.DB{Pool: pool}
+	})
+	// Never leave the reader held when the test ends early. A deferred call
+	// runs before the cleanup that closes the pool, which waits for the reader.
+	defer gate.release()
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	watchCtx, cancelWatch := context.WithCancel(ctx)
+	defer cancelWatch()
+	watch := startObservedQueueWatch(t, watchCtx, env, org)
+	if event := nextQueueWatchEvent(t, watch.ServerStreamForClient); event.GetSnapshotComplete() == nil {
+		t.Fatalf("expected snapshot_complete, got %v", event)
+	}
+
+	// Gate the next post-snapshot poll on the runners table and observe that
+	// the read is in flight on the server.
+	writer := beginQueueWatchWriter(t, ctx, env)
+	if _, err := writer.Exec(ctx, "LOCK TABLE runners IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	waitForWatchQueueRead(t, env, writer.Conn().PgConn().PID())
+	select {
+	case <-watch.returned:
+		t.Fatal("the handler returned before the client canceled")
+	default:
+	}
+
+	// Cancel the client. The handler cancels the read, which then ends at the
+	// gate. The handler must wait for the reader, so it must not return yet.
+	cancelWatch()
+	select {
+	case <-gate.ended:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the server did not cancel the blocked read within 3s of the client cancellation")
+	}
+	select {
+	case <-watch.returned:
+		t.Fatal("the handler returned while its reader was still running")
+	case <-time.After(250 * time.Millisecond):
+	}
+	t.Log("The canceled read ended, and the handler still waited for its reader.")
+
+	// Let the reader exit. The handler must then return within a bounded time.
+	gate.release()
+	select {
+	case <-watch.returned:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the handler did not return within 3s after its reader exited")
+	}
+	t.Log("The handler returned after the reader exited.")
 }
 
 func TestWatchQueueRotationDuringMembershipLookup(t *testing.T) {
