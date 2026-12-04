@@ -42,20 +42,38 @@ func writeFixture(t *testing.T, dir string) (src, dst string) {
 }
 
 // A reader that holds the destination open blocks the rename. Replace succeeds
-// when the reader closes within the retry budget.
+// when the reader closes within the retry budget. The test releases the reader
+// right after it observes the first failed rename, so it needs a retry to
+// succeed: a Replace that makes one attempt fails it.
 func TestReplaceRetriesWhileReaderHoldsFile(t *testing.T) {
 	src, dst := writeFixture(t, t.TempDir())
 	h := openHeld(t, dst)
-	released := make(chan struct{})
-	go func() {
-		defer close(released)
-		time.Sleep(200 * time.Millisecond)
-		windows.CloseHandle(h)
-	}()
-	err := Replace(src, dst, 2*time.Second)
-	<-released
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			windows.CloseHandle(h)
+		}
+	}
+	defer release()
+	var seen []error
+	err := ReplaceObserved(t.Context(), src, dst, 2*time.Second, func(attempt int, err error) {
+		seen = append(seen, err)
+		if err != nil {
+			release()
+		}
+	})
 	if err != nil {
 		t.Fatalf("replace after the reader closed: %v", err)
+	}
+	if len(seen) < 2 {
+		t.Fatalf("rename attempts = %v, want a failed attempt and a later successful one", seen)
+	}
+	if !IsTransientReplaceError(seen[0]) {
+		t.Fatalf("first attempt error = %v, want a transient error", seen[0])
+	}
+	if last := seen[len(seen)-1]; last != nil {
+		t.Fatalf("last attempt error = %v, want success", last)
 	}
 	if got := readString(t, dst); got != "new" {
 		t.Fatalf("content = %q, want new", got)

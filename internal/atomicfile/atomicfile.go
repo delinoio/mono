@@ -88,6 +88,14 @@ type Options struct {
 	// is set.
 	ReplaceRetryTimeout time.Duration
 
+	// ObserveReplace, when set, is called synchronously after every rename
+	// attempt of the final replacement with the 1-based attempt number and
+	// the result of that attempt (see ReplaceObserved). It lets a test watch
+	// the real retries, for example to release a blocking reader right after
+	// the first transient failure instead of after a sleep. It does not
+	// change the retry policy, and WriteFile ignores it when Replace is set.
+	ObserveReplace func(attempt int, err error)
+
 	// Replace, when set, moves the finished temporary file src over dst
 	// instead of Replace. A caller that needs a different publication step,
 	// for example one under a cross-process lock, sets it. The temporary file
@@ -159,7 +167,7 @@ func WriteFile(path string, data []byte, opts Options) (err error) {
 	if opts.Replace != nil {
 		return opts.Replace(name, path)
 	}
-	return Replace(name, path, opts.ReplaceRetryTimeout)
+	return ReplaceObserved(context.Background(), name, path, opts.ReplaceRetryTimeout, opts.ObserveReplace)
 }
 
 func createTemp(path, dir, tempPath string) (*os.File, error) {
@@ -192,7 +200,26 @@ func Replace(src, dst string, retryTimeout time.Duration) error {
 // that has not happened yet never happens after the cancellation. It then
 // returns the context error.
 func ReplaceContext(ctx context.Context, src, dst string, retryTimeout time.Duration) error {
-	return replaceWithRetry(ctx, src, dst, retryTimeout, os.Rename, IsTransientReplaceError, replaceRetryInterval)
+	return ReplaceObserved(ctx, src, dst, retryTimeout, nil)
+}
+
+// ReplaceObserved is ReplaceContext that calls observe, when it is not nil,
+// synchronously after every rename attempt with the 1-based attempt number and
+// the result of the rename. The retry policy is the one of ReplaceContext:
+// observe only watches it. A test uses it to wait for the first failed attempt
+// of a real rename instead of sleeping, and to count the attempts.
+func ReplaceObserved(ctx context.Context, src, dst string, retryTimeout time.Duration, observe func(attempt int, err error)) error {
+	rename := os.Rename
+	if observe != nil {
+		attempt := 0
+		rename = func(oldPath, newPath string) error {
+			err := os.Rename(oldPath, newPath)
+			attempt++
+			observe(attempt, err)
+			return err
+		}
+	}
+	return replaceWithRetry(ctx, src, dst, retryTimeout, rename, IsTransientReplaceError, replaceRetryInterval)
 }
 
 // replaceRetryInterval is the pause between two attempts of a rename.
