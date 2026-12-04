@@ -4786,3 +4786,153 @@ test("mock create and update trim U+0085 at the name edges and reject it inside"
     "renamed",
   );
 });
+
+const membershipTargetCalls = [
+  [
+    "updateMemberRole",
+    (transport: ReturnType<typeof createMockTransport>, userId: string) =>
+      createClient(MemberService, transport).updateMemberRole({
+        organizationId: MOCK_IDS.acme,
+        userId,
+        role: Role.MEMBER,
+      }),
+  ],
+  [
+    "removeMember",
+    (transport: ReturnType<typeof createMockTransport>, userId: string) =>
+      createClient(MemberService, transport).removeMember({
+        organizationId: MOCK_IDS.acme,
+        userId,
+      }),
+  ],
+  [
+    "transferOwnership",
+    (transport: ReturnType<typeof createMockTransport>, userId: string) =>
+      createClient(OrganizationService, transport).transferOwnership({
+        organizationId: MOCK_IDS.acme,
+        userId,
+      }),
+  ],
+] as const;
+
+test.each(membershipTargetCalls)(
+  "%s validates the target user ID exactly and keeps the roster and audit log on rejection",
+  async (_name, call) => {
+    const transport = createMockTransport();
+    const members = createClient(MemberService, transport);
+    const audit = createClient(AuditService, transport);
+    const rosterBefore = structuredClone(
+      await members.listMembers({ organizationId: MOCK_IDS.acme }),
+    );
+    const auditBefore = structuredClone(
+      await audit.listAuditEvents({ organizationId: MOCK_IDS.acme }),
+    );
+
+    await expect(call(transport, "")).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: "invalid user_id: is required",
+    });
+    await expect(call(transport, "mock-user-lin\0")).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: "invalid user_id: must not contain NUL",
+    });
+    for (const userId of ["mock-user-absent", "MOCK-USER-LIN"]) {
+      await expect(call(transport, userId)).rejects.toMatchObject({
+        code: Code.NotFound,
+      });
+    }
+    expect(
+      await members.listMembers({ organizationId: MOCK_IDS.acme }),
+    ).toEqual(rosterBefore);
+    expect(
+      await audit.listAuditEvents({ organizationId: MOCK_IDS.acme }),
+    ).toEqual(auditBefore);
+  },
+);
+
+test("authorizes the caller before it validates the membership target", async () => {
+  // The mock user is only a member of Northwind.
+  const transport = createMockTransport();
+  const organizationId = MOCK_IDS.northwind;
+  const members = createClient(MemberService, transport);
+  const organizations = createClient(OrganizationService, transport);
+  for (const userId of ["", "bad\0id", "mock-user-absent"]) {
+    await expect(
+      members.updateMemberRole({ organizationId, userId, role: Role.MEMBER }),
+    ).rejects.toMatchObject({ code: Code.PermissionDenied });
+    await expect(
+      members.removeMember({ organizationId, userId }),
+    ).rejects.toMatchObject({ code: Code.PermissionDenied });
+    await expect(
+      organizations.transferOwnership({ organizationId, userId }),
+    ).rejects.toMatchObject({ code: Code.PermissionDenied });
+  }
+  // A member may leave: the self-removal skips the admin check.
+  await expect(
+    members.removeMember({ organizationId, userId: MOCK_USER }),
+  ).resolves.toMatchObject({});
+});
+
+test("rejects a transfer to the current owner and removal of the owner", async () => {
+  const transport = createMockTransport();
+  const organizations = createClient(OrganizationService, transport);
+  await expect(
+    organizations.transferOwnership({
+      organizationId: MOCK_IDS.acme,
+      userId: MOCK_USER,
+    }),
+  ).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+    rawMessage: "invalid user_id: the caller is already the owner",
+  });
+  await expect(
+    createClient(MemberService, transport).removeMember({
+      organizationId: MOCK_IDS.acme,
+      userId: MOCK_USER,
+    }),
+  ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+
+  const globex = createClient(MemberService, createMockTransport());
+  await expect(
+    globex.removeMember({
+      organizationId: MOCK_IDS.globex,
+      userId: "mock-user-ada",
+    }),
+  ).rejects.toMatchObject({ code: Code.PermissionDenied });
+});
+
+test("audits a transfer on the new owner's membership ID with that user as subject", async () => {
+  const transport = createMockTransport();
+  const organizationId = MOCK_IDS.acme;
+  const audit = createClient(AuditService, transport);
+  const organizations = createClient(OrganizationService, transport);
+  const members = createClient(MemberService, transport);
+  const before = (await audit.listAuditEvents({ organizationId })).events;
+
+  await organizations.transferOwnership({
+    organizationId,
+    userId: "mock-user-ada",
+  });
+
+  const { events } = await audit.listAuditEvents({ organizationId });
+  const added = events.filter(
+    (event) =>
+      event.action === AuditAction.OWNERSHIP_TRANSFERRED &&
+      !before.some((old) => old.auditEventId === event.auditEventId),
+  );
+  expect(added).toHaveLength(1);
+  expect(added[0]).toMatchObject({
+    actorUserId: MOCK_USER,
+    targetKind: AuditTargetKind.MEMBERSHIP,
+    subjectUserId: "mock-user-ada",
+  });
+  expect(added[0].targetId).not.toBe(organizationId);
+  expect(added[0].targetId).not.toBe("");
+  const roles = new Map(
+    (await members.listMembers({ organizationId, pageSize: 100 })).members.map(
+      (m) => [m.userId, m.role],
+    ),
+  );
+  expect(roles.get("mock-user-ada")).toBe(Role.OWNER);
+  expect(roles.get(MOCK_USER)).toBe(Role.ADMIN);
+});
