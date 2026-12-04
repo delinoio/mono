@@ -441,12 +441,19 @@ func requireWatchQueueLimitWarnings(t *testing.T, env *testenv.Env, userID, orga
 	}
 }
 
+// TestWatchQueueRotationAndReconnect checks that a watch rotates with OK after
+// it sent keepalives, and that a reconnect starts with a fresh snapshot.
+//
+// The keepalive interval is longer than the time left after the first
+// keepalive: the delta resets the idle timer, so the next keepalive would fall
+// after the rotation. The first stream therefore sends its only keepalive
+// before the delta, and the test counts keepalives over the whole stream.
 func TestWatchQueueRotationAndReconnect(t *testing.T) {
 	t.Parallel()
 	timing := work.WatchQueueTiming{
 		StreamsPerUser: 1,
-		Lifetime:       600 * time.Millisecond, WriteGrace: 250 * time.Millisecond,
-		Poll: 20 * time.Millisecond, Keepalive: 100 * time.Millisecond,
+		Lifetime:       time.Second, WriteGrace: 250 * time.Millisecond,
+		Poll: 20 * time.Millisecond, Keepalive: 600 * time.Millisecond,
 	}
 	env := testenv.New(t, testenv.WithLayerOptions(layers.Options{
 		OwnSand: ownsandfake.New(), WatchQueueTiming: timing,
@@ -454,7 +461,7 @@ func TestWatchQueueRotationAndReconnect(t *testing.T) {
 	org := env.NewOrg("alice")
 	requestID := seedQueueWatchRow(t, env, org.ID, false)
 	runnerID := seedQueueWatchRow(t, env, org.ID, true)
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
 	defer cancel()
 
 	readSnapshot := func(ids ...string) *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse] {
@@ -469,9 +476,11 @@ func TestWatchQueueRotationAndReconnect(t *testing.T) {
 		}
 		return watch
 	}
-	readToRotation := func(watch *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse]) {
+	// readToRotation reads until the stream ends. earlier is the number of
+	// keepalives that the caller already read from the same stream.
+	readToRotation := func(watch *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse], earlier int) {
 		t.Helper()
-		keepalives := 0
+		keepalives := earlier
 		for watch.Receive() {
 			if watch.Msg().GetKeepalive() == nil {
 				t.Fatalf("expected keepalive, got %v", watch.Msg())
@@ -486,14 +495,23 @@ func TestWatchQueueRotationAndReconnect(t *testing.T) {
 
 	watch := readSnapshot(requestID, runnerID)
 	requireWatchQueueRejected(t, startQueueWatch(t, ctx, env, org), connect.CodeResourceExhausted)
+	// Read the keepalive before the delta. The delta then restarts the idle
+	// timer, and the next keepalive is due only after the rotation.
+	keepalives := 0
+	if event := nextQueueWatchEvent(t, watch); event.GetKeepalive() == nil {
+		t.Fatalf("expected a keepalive before the delta, got %v", event)
+	}
+	keepalives++
 	deltaID := seedQueueWatchRow(t, env, org.ID, false)
 	delta := nextQueueWatchEvent(t, watch)
 	for delta.GetKeepalive() != nil {
+		keepalives++
 		delta = nextQueueWatchEvent(t, watch)
 	}
 	expectQueueWatchState(t, delta, deltaID, watchRequestOpen, watchRunnerOpen)
-	readToRotation(watch)
-	readToRotation(readSnapshot(requestID, runnerID, deltaID))
+	readToRotation(watch, keepalives)
+	// The reconnect stream has its own snapshot and needs its own keepalive.
+	readToRotation(readSnapshot(requestID, runnerID, deltaID), 0)
 }
 
 func TestWatchQueueEndsWithMembership(t *testing.T) {
@@ -878,63 +896,242 @@ func TestWatchQueueRotationDuringRead(t *testing.T) {
 	}
 }
 
+// observedQueueWatch is a WatchQueue stream whose HTTP handler reports what
+// the server did: how many writes it flushed and when the handler returned.
+// The client side of the stream cannot show either, because the transport
+// buffers frames that the client has not read yet, and a client cancellation
+// ends the client stream before the handler stops.
+type observedQueueWatch struct {
+	*connect.ServerStreamForClient[sandrunv1.WatchQueueResponse]
+	// flushes counts the flushes that began in the handler, one for each
+	// message written to the stream.
+	flushes atomic.Int64
+	// returned is closed after the WatchQueue handler returned.
+	returned chan struct{}
+}
+
+// startObservedQueueWatch opens a WatchQueue stream through an HTTP/2 server
+// that wraps the handler of env. ctx controls the client side of the stream.
+func startObservedQueueWatch(t *testing.T, ctx context.Context, env *testenv.Env, org testenv.Org) *observedQueueWatch {
+	t.Helper()
+	watch := &observedQueueWatch{returned: make(chan struct{})}
+	handler := env.App.Handler()
+	client, baseURL := startStreamH2C(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(watch.returned)
+		handler.ServeHTTP(watchFlushObserver{w, func() { watch.flushes.Add(1) }}, r)
+	}), 0)
+	req := connect.NewRequest(&sandrunv1.WatchQueueRequest{OrganizationId: org.ID})
+	req.Header().Set("Authorization", "Bearer "+testenv.UserTokenPrefix+org.Member)
+	stream, err := sandrunv1connect.NewWorkServiceClient(client, baseURL).WatchQueue(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stream.Close() })
+	watch.ServerStreamForClient = stream
+	return watch
+}
+
+// waitForQueueWatchFlushes waits until the server has flushed at least want
+// writes, within a bounded time.
+func waitForQueueWatchFlushes(t *testing.T, watch *observedQueueWatch, want int64) {
+	t.Helper()
+	deadline := time.NewTimer(3 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for watch.flushes.Load() < want {
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			t.Fatalf("server flushed %d writes within 3s, want %d", watch.flushes.Load(), want)
+		}
+	}
+}
+
+// canceledReadGate holds the reader goroutine of a WatchQueue stream at the end
+// of its runners read after the read was canceled. The reader cannot exit until
+// the test calls release, so the test can check that the handler waits for it.
+// It is a pgx query tracer and applies only to that read.
+type canceledReadGate struct {
+	// ended is closed when the canceled read reaches the gate.
+	ended   chan struct{}
+	release func()
+	hold    chan struct{}
+	once    sync.Once
+}
+
+type canceledReadGateKey struct{}
+
+func newCanceledReadGate() *canceledReadGate {
+	g := &canceledReadGate{ended: make(chan struct{}), hold: make(chan struct{})}
+	g.release = sync.OnceFunc(func() { close(g.hold) })
+	return g
+}
+
+func (g *canceledReadGate) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(data.SQL, "FROM runners WHERE organization_id = $1 AND") {
+		return context.WithValue(ctx, canceledReadGateKey{}, true)
+	}
+	return ctx
+}
+
+func (g *canceledReadGate) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	if ctx.Value(canceledReadGateKey{}) == nil || data.Err == nil || ctx.Err() == nil {
+		return
+	}
+	g.once.Do(func() { close(g.ended) })
+	<-g.hold
+}
+
+// newBlockedReadEnv returns a replica that polls with timing and an
+// organization on it. The primary keeps the background work, so only the watch
+// reads runners on the replica.
+func newBlockedReadEnv(t *testing.T, timing work.WatchQueueTiming, opts ...testenv.Option) (*testenv.Env, testenv.Org) {
+	t.Helper()
+	primary := testenv.New(t)
+	eventually(t, "core instance holds lease", primary.App.Lease.Held)
+	opts = append([]testenv.Option{testenv.WithLayerOptions(layers.Options{
+		OwnSand: ownsandfake.New(), WatchQueueTiming: timing,
+	}, &layers.Layers{})}, opts...)
+	env := primary.NewReplica(t, opts...)
+	return env, env.NewOrg("alice")
+}
+
+// TestWatchQueueKeepaliveDuringBlockedRead checks that the stream sends
+// keepalives on its own timer while a poll is blocked on a database lock. It
+// observes the sends on the server, because the client cannot tell when a frame
+// was sent: the transport buffers frames until the client reads them.
 func TestWatchQueueKeepaliveDuringBlockedRead(t *testing.T) {
 	t.Parallel()
 	timing := work.WatchQueueTiming{
 		Lifetime: 10 * time.Second, WriteGrace: 250 * time.Millisecond,
 		Poll: 20 * time.Millisecond, Keepalive: 100 * time.Millisecond,
 	}
-	// Keep background work off this replica so only the watch reads runners.
-	primary := testenv.New(t)
-	eventually(t, "core instance holds lease", primary.App.Lease.Held)
-	env := primary.NewReplica(t, testenv.WithLayerOptions(layers.Options{
-		OwnSand: ownsandfake.New(), WatchQueueTiming: timing,
-	}, &layers.Layers{}))
-	org := env.NewOrg("alice")
+	env, org := newBlockedReadEnv(t, timing)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
-	watch := startQueueWatch(t, ctx, env, org)
-	t.Cleanup(func() { _ = watch.Close() })
-	if event := nextQueueWatchEvent(t, watch); event.GetSnapshotComplete() == nil {
+	watch := startObservedQueueWatch(t, ctx, env, org)
+	if event := nextQueueWatchEvent(t, watch.ServerStreamForClient); event.GetSnapshotComplete() == nil {
 		t.Fatalf("expected snapshot_complete, got %v", event)
 	}
+
+	// Prebuffer control: let the server send three keepalives while the client
+	// reads nothing. The transport buffers them, and the client reads them
+	// later. They were sent before the read blocked, so they must not count.
+	prebuffered := watch.flushes.Load() + 3
+	waitForQueueWatchFlushes(t, watch, prebuffered)
 
 	// Block the next post-snapshot poll on the runners table.
 	writer := beginQueueWatchWriter(t, ctx, env)
 	if _, err := writer.Exec(ctx, "LOCK TABLE runners IN ACCESS EXCLUSIVE MODE"); err != nil {
 		t.Fatal(err)
 	}
-	waitForWatchQueueRead(t, env, writer.Conn().PgConn().PID())
-	// The read stays blocked, so every event below must be a keepalive that the
-	// stream sent on its own timer. Wait for several keepalive intervals.
-	for i := range 3 {
-		if event := nextQueueWatchEvent(t, watch); event.GetKeepalive() == nil {
+	writerPID := writer.Conn().PgConn().PID()
+	waitForWatchQueueRead(t, env, writerPID)
+	// The read stays blocked while the test holds the lock, so every write
+	// after this point is a keepalive that the stream sent on its own timer.
+	// A sender that waits for the read sends none until the lock is released.
+	blocked := watch.flushes.Load()
+	waitForQueueWatchFlushes(t, watch, blocked+3)
+	// The read was blocked for the whole observation.
+	waitForWatchQueueRead(t, env, writerPID)
+	t.Logf("The server sent %d keepalives while the poll was blocked on a table lock.", watch.flushes.Load()-blocked)
+
+	// The client reads the prebuffered frames and the frames sent during the
+	// block. No event can come from the blocked read.
+	for i := range 6 {
+		if event := nextQueueWatchEvent(t, watch.ServerStreamForClient); event.GetKeepalive() == nil {
 			t.Fatalf("event %d during the blocked read = %v, want keepalive", i, event)
 		}
 	}
-	t.Log("Three keepalives arrived while the poll was blocked on a table lock.")
 
 	// Release the read: updates continue in order after the blocked poll returns.
 	if err := writer.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
 	first := seedQueueWatchRow(t, env, org.ID, false)
-	event := nextQueueWatchEvent(t, watch)
+	event := nextQueueWatchEvent(t, watch.ServerStreamForClient)
 	for event.GetKeepalive() != nil {
-		event = nextQueueWatchEvent(t, watch)
+		event = nextQueueWatchEvent(t, watch.ServerStreamForClient)
 	}
 	expectQueueWatchState(t, event, first, watchRequestOpen, watchRunnerOpen)
 	second := seedQueueWatchRow(t, env, org.ID, true)
-	event = nextQueueWatchEvent(t, watch)
+	event = nextQueueWatchEvent(t, watch.ServerStreamForClient)
 	for event.GetKeepalive() != nil {
-		event = nextQueueWatchEvent(t, watch)
+		event = nextQueueWatchEvent(t, watch.ServerStreamForClient)
 	}
 	expectQueueWatchState(t, event, second, watchRequestOpen, watchRunnerOpen)
+}
 
-	// Cancel the client; the handler must stop its reader and return.
-	cancel()
-	for watch.Receive() {
+// TestWatchQueueCancelStopsBlockedRead cancels the client while a post-snapshot
+// read is in flight, and checks on the server that the handler stops the reader
+// and waits for it before it returns. A canceled client stream does not show
+// this: the client stops receiving before the handler finishes.
+func TestWatchQueueCancelStopsBlockedRead(t *testing.T) {
+	t.Parallel()
+	timing := work.WatchQueueTiming{
+		Lifetime: 10 * time.Second, WriteGrace: 250 * time.Millisecond,
+		Poll: 20 * time.Millisecond, Keepalive: 100 * time.Millisecond,
 	}
+	gate := newCanceledReadGate()
+	env, org := newBlockedReadEnv(t, timing, func(o *app.Options) {
+		cfg := o.DB.Pool.Config()
+		cfg.ConnConfig.Tracer = gate
+		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		o.DB = &db.DB{Pool: pool}
+	})
+	// Never leave the reader held when the test ends early. A deferred call
+	// runs before the cleanup that closes the pool, which waits for the reader.
+	defer gate.release()
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	watchCtx, cancelWatch := context.WithCancel(ctx)
+	defer cancelWatch()
+	watch := startObservedQueueWatch(t, watchCtx, env, org)
+	if event := nextQueueWatchEvent(t, watch.ServerStreamForClient); event.GetSnapshotComplete() == nil {
+		t.Fatalf("expected snapshot_complete, got %v", event)
+	}
+
+	// Gate the next post-snapshot poll on the runners table and observe that
+	// the read is in flight on the server.
+	writer := beginQueueWatchWriter(t, ctx, env)
+	if _, err := writer.Exec(ctx, "LOCK TABLE runners IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	waitForWatchQueueRead(t, env, writer.Conn().PgConn().PID())
+	select {
+	case <-watch.returned:
+		t.Fatal("the handler returned before the client canceled")
+	default:
+	}
+
+	// Cancel the client. The handler cancels the read, which then ends at the
+	// gate. The handler must wait for the reader, so it must not return yet.
+	cancelWatch()
+	select {
+	case <-gate.ended:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the server did not cancel the blocked read within 3s of the client cancellation")
+	}
+	select {
+	case <-watch.returned:
+		t.Fatal("the handler returned while its reader was still running")
+	case <-time.After(250 * time.Millisecond):
+	}
+	t.Log("The canceled read ended, and the handler still waited for its reader.")
+
+	// Let the reader exit. The handler must then return within a bounded time.
+	gate.release()
+	select {
+	case <-watch.returned:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the handler did not return within 3s after its reader exited")
+	}
+	t.Log("The handler returned after the reader exited.")
 }
 
 func TestWatchQueueRotationDuringMembershipLookup(t *testing.T) {
