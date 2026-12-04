@@ -310,43 +310,58 @@ func TestServiceStopWaitsForTheHelperToReturn(t *testing.T) {
 	}
 }
 
-// TestServiceAcceptedStopWinsOverHelperFailure holds Execute at its Running
-// report, queues a stop or shutdown request, and only then lets the helper
-// fail. Execute then sees the helper's exit and the request together, and
-// Go picks between the ready cases at random, so the loop covers both
-// orders many times.
+// TestServiceAcceptedStopWinsOverHelperFailure holds Execute at its first
+// StartPending report, which the test has not read yet. While Execute is
+// held, the test queues a stop or shutdown request and lets the helper fail.
+// When the test then reads the report, Execute sees the helper's exit and the
+// request ready at the same time, and Go picks between ready cases at random,
+// so the loop covers both orders many times. The assertions hold for every
+// order and do not depend on the scheduler: an accepted stop ends as
+// StopPending and a plain exit, never as the failure code. A Running report
+// may precede the StopPending report only when the helper signalled readiness.
 func TestServiceAcceptedStopWinsOverHelperFailure(t *testing.T) {
-	for _, cmd := range []svc.Cmd{svc.Stop, svc.Shutdown} {
-		for i := 0; i < 100; i++ {
-			release := make(chan struct{})
-			returning := make(chan struct{})
-			// The status channel is unbuffered, so Execute blocks at its
-			// Running report until the test reads it.
-			f := startExecuteWith(t, make(chan svc.ChangeRequest, 4), make(chan svc.Status), func(_ context.Context, hooks runHooks) int {
-				hooks.ready()
-				<-release
-				close(returning)
-				return 3
+	for _, ready := range []bool{false, true} {
+		for _, cmd := range []svc.Cmd{svc.Stop, svc.Shutdown} {
+			t.Run(fmt.Sprintf("ready=%v/cmd=%v", ready, cmd), func(t *testing.T) {
+				for i := 0; i < 100; i++ {
+					release := make(chan struct{})
+					returning := make(chan struct{})
+					// The status channel is unbuffered, so Execute blocks at its
+					// first report until the test reads it.
+					f := startExecuteWith(t, make(chan svc.ChangeRequest, 4), make(chan svc.Status), func(_ context.Context, hooks runHooks) int {
+						if ready {
+							hooks.ready()
+						}
+						<-release
+						close(returning)
+						return 3
+					})
+					f.requests <- svc.ChangeRequest{Cmd: cmd}
+					close(release)
+					<-returning
+					// Give the helper goroutine time to hand its exit code to
+					// Execute. Execute cannot receive it before the test reads
+					// the held report, so only the coverage of the drain path
+					// depends on this delay, never the assertions below.
+					time.Sleep(5 * time.Millisecond)
+					if s := f.next(t); s.State != svc.StartPending {
+						t.Fatalf("first status %+v, want StartPending", s)
+					}
+					s := f.next(t)
+					if s.State == svc.Running {
+						if !ready {
+							t.Fatalf("iteration %d: Running reported without helper readiness", i)
+						}
+						s = f.next(t)
+					}
+					if s.State != svc.StopPending {
+						t.Fatalf("iteration %d: status after the stop %+v, want StopPending", i, s)
+					}
+					if r := f.finish(t); r.specific || r.code != 0 {
+						t.Fatalf("iteration %d: Execute = %+v, want a plain exit because the accepted stop wins", i, r)
+					}
+				}
 			})
-			if s := f.next(t); s.State != svc.StartPending {
-				t.Fatalf("first status %+v, want StartPending", s)
-			}
-			// Execute now blocks while it sends the Running status.
-			f.requests <- svc.ChangeRequest{Cmd: cmd}
-			close(release)
-			<-returning
-			// Give the helper goroutine time to hand its exit code to
-			// Execute, so that both cases are ready at the same time.
-			time.Sleep(5 * time.Millisecond)
-			if s := f.next(t); s.State != svc.Running {
-				t.Fatalf("status %+v, want Running", s)
-			}
-			if s := f.next(t); s.State != svc.StopPending {
-				t.Fatalf("cmd %v iteration %d: status after the stop %+v, want StopPending", cmd, i, s)
-			}
-			if r := f.finish(t); r.specific || r.code != 0 {
-				t.Fatalf("cmd %v iteration %d: Execute = %+v, want a plain exit because the accepted stop wins", cmd, i, r)
-			}
 		}
 	}
 }
