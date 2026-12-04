@@ -2,7 +2,7 @@
 import { getEventListeners } from "node:events";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, test } from "@rstest/core";
-import { ActivityRegistry } from "../connection.ts";
+import { ACTIVITY_HEADER, ActivityRegistry } from "../connection.ts";
 import { RelayStreamCompletedError } from "../errors.ts";
 import { VirtualClock } from "../testing/virtual-clock.ts";
 import { type OperationContext, Timing } from "./context.ts";
@@ -10,8 +10,10 @@ import { RecoveryWindow } from "./recovery.ts";
 import {
   AcceptanceDeadlineError,
   AttemptDeadlineError,
+  type CallOptions,
   ConsumerHold,
   relayCallWithDeadline,
+  StreamIdleError,
   watchedRelayStream,
 } from "./stream.ts";
 
@@ -611,5 +613,111 @@ describe("watchedRelayStream acceptance deadline for a stream that ends", () => 
     await expect(stream.next()).resolves.toMatchObject({ value: "accepted" });
     now = Timing.recoveryWindowMs + 1;
     await expect(stream.next()).resolves.toMatchObject({ done: true });
+  });
+});
+
+describe("watchedRelayStream idle cutoff after the hold is released", () => {
+  /** Yields one item, then waits for the call to abort, like a silent agent. */
+  function silentAfterFirst() {
+    const seen: { signal?: AbortSignal; activityId?: string } = {};
+    const open = (options: CallOptions) => {
+      seen.signal = options.signal;
+      seen.activityId = new Headers(options.headers).get(ACTIVITY_HEADER) ?? "";
+      return (async function* () {
+        yield 0;
+        await new Promise<never>((_, reject) => {
+          options.signal?.addEventListener("abort", () =>
+            reject(options.signal?.reason),
+          );
+        });
+      })();
+    };
+    return { seen, open };
+  }
+
+  test("resuming after the release does not move the cutoff past the idle limit", async () => {
+    const { ctx, clock } = setup();
+    const { seen, open } = silentAfterFirst();
+    const hold = new ConsumerHold();
+    const stream = watchedRelayStream(
+      ctx,
+      "g",
+      undefined,
+      open,
+      undefined,
+      hold,
+    );
+    expect((await stream.next()).value).toBe(0);
+    hold.release();
+    await clock.advance(Timing.streamIdleMs - 1_000);
+    expect(seen.signal?.aborted).toBe(false);
+    // The caller resumes the generator one second before the cutoff.
+    const resumed = stream.next().catch((error) => error);
+    await clock.advance(999);
+    expect(seen.signal?.aborted).toBe(false);
+    await clock.advance(1);
+    expect(seen.signal?.aborted).toBe(true);
+    expect(await resumed).toBeInstanceOf(StreamIdleError);
+  });
+
+  test("a byte after the release extends the cutoff", async () => {
+    const { ctx, clock } = setup();
+    const { seen, open } = silentAfterFirst();
+    const hold = new ConsumerHold();
+    const stream = watchedRelayStream(
+      ctx,
+      "g",
+      undefined,
+      open,
+      undefined,
+      hold,
+    );
+    expect((await stream.next()).value).toBe(0);
+    hold.release();
+    await clock.advance(60_000);
+    ctx.activity.notify(seen.activityId!);
+    const resumed = stream.next().catch((error) => error);
+    await clock.advance(Timing.streamIdleMs - 1);
+    expect(seen.signal?.aborted).toBe(false);
+    await clock.advance(1);
+    expect(seen.signal?.aborted).toBe(true);
+    expect(await resumed).toBeInstanceOf(StreamIdleError);
+  });
+
+  test("a still-held event never times out and resuming restarts the clock", async () => {
+    const { ctx, clock } = setup();
+    const { seen, open } = silentAfterFirst();
+    const hold = new ConsumerHold();
+    const stream = watchedRelayStream(
+      ctx,
+      "g",
+      undefined,
+      open,
+      undefined,
+      hold,
+    );
+    expect((await stream.next()).value).toBe(0);
+    await clock.advance(10 * Timing.streamIdleMs);
+    expect(seen.signal?.aborted).toBe(false);
+    const resumed = stream.next().catch((error) => error);
+    await clock.advance(Timing.streamIdleMs - 1);
+    expect(seen.signal?.aborted).toBe(false);
+    await clock.advance(1);
+    expect(seen.signal?.aborted).toBe(true);
+    expect(await resumed).toBeInstanceOf(StreamIdleError);
+  });
+
+  test("a stream without a hold restarts the clock when resumed", async () => {
+    const { ctx, clock } = setup();
+    const { seen, open } = silentAfterFirst();
+    const stream = watchedRelayStream(ctx, "g", undefined, open);
+    expect((await stream.next()).value).toBe(0);
+    await clock.advance(Timing.streamIdleMs - 1_000);
+    const resumed = stream.next().catch((error) => error);
+    await clock.advance(Timing.streamIdleMs - 1);
+    expect(seen.signal?.aborted).toBe(false);
+    await clock.advance(1);
+    expect(seen.signal?.aborted).toBe(true);
+    expect(await resumed).toBeInstanceOf(StreamIdleError);
   });
 });
