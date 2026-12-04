@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -30,11 +31,16 @@ const (
 	// sync with workspaceFinalSegmentLimit in go/sandrun/guest.go.
 	MaxWorkspaceFinalSegment = 255 - 64
 	// MaxMacOSWorkspaceParentSegment is the largest non-final component of a
-	// macOS workspace path in UTF-8 bytes. `mkdir -p` fails with ENAMETOOLONG
-	// on a longer component after the request is dispatched, so the profile
-	// rejects it when it is saved. The limit counts bytes, which is the
-	// conservative reading of the file name limit of APFS. Keep it equal to
-	// MAX_MACOS_WORKSPACE_PARENT_SEGMENT_BYTES in apps/sandrun/src/forms.ts.
+	// macOS workspace path in UTF-16 code units. `mkdir -p` fails with
+	// ENAMETOOLONG on a longer component after the request is dispatched, so
+	// the profile rejects it when it is saved. The limit counts UTF-16 code
+	// units, not UTF-8 bytes or code points: a native check on APFS (macOS
+	// 27.2.1) accepted 255 and rejected 256 ASCII, 2-byte and 3-byte
+	// characters, accepted 127 and rejected 128 characters outside the Basic
+	// Multilingual Plane (254 and 256 units), and the same holds for
+	// decomposed accents. That equals the documented name limit of HFS+ and
+	// APFS. Keep it equal to MAX_MACOS_WORKSPACE_PARENT_SEGMENT_UTF16_UNITS
+	// in apps/sandrun/src/forms.ts.
 	MaxMacOSWorkspaceParentSegment       = 255
 	maxVCPUCount                         = 1024
 	maxMemoryMiB                   int64 = 16 << 20
@@ -140,6 +146,16 @@ func DefaultPriority(kind sandrunv1.WorkloadKind) sandrunv1.Priority {
 	return sandrunv1.Priority_PRIORITY_NORMAL
 }
 
+// utf16Len returns the length of s in UTF-16 code units, the unit in which
+// HFS+ and APFS limit a file name component.
+func utf16Len(s string) int {
+	n := 0
+	for _, r := range s {
+		n += len(utf16.AppendRune(nil, r))
+	}
+	return n
+}
+
 // ValidWorkspacePath reports whether path is an absolute guest path in the
 // syntax of guest: `/...` for Linux and macOS, `X:\...` for Windows. The
 // path has no `.` or `..` segment, no empty segment and no trailing
@@ -147,8 +163,8 @@ func DefaultPriority(kind sandrunv1.WorkloadKind) sandrunv1.Priority {
 // (`<workspace_path>.sandrun-sync.json`). The final segment has at most
 // MaxWorkspaceFinalSegment UTF-8 bytes, so that those sibling names fit the
 // file name limit of the guest filesystem. On macOS every earlier segment
-// also has at most MaxMacOSWorkspaceParentSegment UTF-8 bytes, because the
-// dev session preparation creates the workspace with `mkdir -p` and APFS
+// also has at most MaxMacOSWorkspaceParentSegment UTF-16 code units, because
+// the dev session preparation creates the workspace with `mkdir -p` and APFS
 // rejects a longer name. Linux keeps only the total limit for earlier
 // segments. Windows path segments also exclude reserved device names.
 func ValidWorkspacePath(guest sandrunv1.GuestOs, path string) bool {
@@ -190,7 +206,7 @@ func ValidWorkspacePath(guest sandrunv1.GuestOs, path string) bool {
 		if seg == "" || seg == "." || seg == ".." {
 			return false
 		}
-		if guest == sandrunv1.GuestOs_GUEST_OS_MACOS && i < len(segments)-1 && len(seg) > MaxMacOSWorkspaceParentSegment {
+		if guest == sandrunv1.GuestOs_GUEST_OS_MACOS && i < len(segments)-1 && utf16Len(seg) > MaxMacOSWorkspaceParentSegment {
 			return false
 		}
 		if guest == sandrunv1.GuestOs_GUEST_OS_WINDOWS && (strings.HasSuffix(seg, ".") || strings.HasSuffix(seg, " ") || isWindowsDeviceName(seg)) {
@@ -263,7 +279,7 @@ func (rules Rules) Validate(p *Profile, vendor sandrunv1.AgentVendor) error {
 				return api.ErrInvalidf("invalid workspace_path: must be an absolute Windows path without reserved device names or a trailing separator, and its final segment has at most %d bytes", MaxWorkspaceFinalSegment)
 			}
 			if p.GuestOS == sandrunv1.GuestOs_GUEST_OS_MACOS {
-				return api.ErrInvalidf("invalid workspace_path: must be an absolute %s path without a trailing separator, its final segment has at most %d bytes and every earlier segment has at most %d bytes", p.GuestOS, MaxWorkspaceFinalSegment, MaxMacOSWorkspaceParentSegment)
+				return api.ErrInvalidf("invalid workspace_path: must be an absolute %s path without a trailing separator, its final segment has at most %d bytes and every earlier segment has at most %d UTF-16 code units", p.GuestOS, MaxWorkspaceFinalSegment, MaxMacOSWorkspaceParentSegment)
 			}
 			return api.ErrInvalidf("invalid workspace_path: must be an absolute %s path without a trailing separator, and its final segment has at most %d bytes", p.GuestOS, MaxWorkspaceFinalSegment)
 		}

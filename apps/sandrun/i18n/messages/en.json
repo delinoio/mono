@@ -414,7 +414,7 @@
   "profiles.form.workspacePath.required": "Enter the workspace path. Dev session sync writes into it.",
   "profiles.form.workspacePath.tooLong": "Use a workspace path of at most 1,024 UTF-8 bytes.",
   "profiles.form.workspacePath.finalSegmentTooLong": "Use a final workspace path component of at most {limit} UTF-8 bytes, so that the sync file names next to it fit the guest file system.",
-  "profiles.form.workspacePath.macosParentSegmentTooLong": "Use a macOS workspace path whose components before the last one are at most {limit} UTF-8 bytes each, because the guest file system rejects a longer name.",
+  "profiles.form.workspacePath.macosParentSegmentTooLong": "Use a macOS workspace path whose components before the last one are at most {limit} UTF-16 code units each, because the guest file system rejects a longer name. Most characters count as 1 unit; characters such as emoji count as 2.",
   "profiles.form.workspacePath.invalidCharacter": "Use valid Unicode and remove control characters from the workspace path.",
   "profiles.form.workspacePath.windowsAbsolute": "Enter an absolute Windows path, for example {example}.",
   "profiles.form.workspacePath.absolute": "Enter an absolute path, for example {example}.",

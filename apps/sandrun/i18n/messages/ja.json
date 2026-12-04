@@ -409,7 +409,7 @@
   "profiles.form.workspacePath.required": "ワークスペースのパスを入力してください。開発セッションの同期データはこのパスに書き込まれます。",
   "profiles.form.workspacePath.tooLong": "ワークスペースのパスはUTF-8で1,024バイト以内にしてください。",
   "profiles.form.workspacePath.finalSegmentTooLong": "ワークスペースのパスの最後の要素はUTF-8で{limit}バイト以内にしてください。隣に作成される同期用ファイル名がゲストのファイルシステムの上限に収まるようにするためです。",
-  "profiles.form.workspacePath.macosParentSegmentTooLong": "macOSのワークスペースのパスでは、最後の要素より前の各要素をUTF-8で{limit}バイト以内にしてください。ゲストのファイルシステムはそれより長い名前を受け付けないためです。",
+  "profiles.form.workspacePath.macosParentSegmentTooLong": "macOSのワークスペースのパスでは、最後の要素より前の各要素をUTF-16コード単位で{limit}個以内にしてください。ゲストのファイルシステムはそれより長い名前を受け付けないためです。ほとんどの文字は1個、絵文字などは2個として数えます。",
   "profiles.form.workspacePath.invalidCharacter": "ワークスペースのパスには有効なUnicode文字を使用し、制御文字を削除してください。",
   "profiles.form.workspacePath.windowsAbsolute": "Windowsの絶対パスを入力してください（例：{example}）。",
   "profiles.form.workspacePath.absolute": "絶対パスを入力してください（例：{example}）。",

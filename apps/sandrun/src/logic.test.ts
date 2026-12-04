@@ -29,7 +29,7 @@ import { formatDuration, formatSpan, queueWaitMs } from "./format.ts";
 import {
   emptyProfileForm,
   formFromProfile,
-  MAX_MACOS_WORKSPACE_PARENT_SEGMENT_BYTES,
+  MAX_MACOS_WORKSPACE_PARENT_SEGMENT_UTF16_UNITS,
   MAX_WORKSPACE_FINAL_SEGMENT_BYTES,
   parseProfileDurationDraft,
   parseProfileResourceDraft,
@@ -762,18 +762,52 @@ describe("runner profile form", () => {
     },
   );
 
+  // The cases are the boundaries a native check on APFS (macOS 27.2.1)
+  // measured; they match TestWorkspacePaths in
+  // servers/sandrun-api/internal/profile/validate_test.go.
   test.each([
-    ["a 255 byte ASCII parent", "/" + "a".repeat(255) + "/work", true],
-    ["a 256 byte ASCII parent", "/" + "a".repeat(256) + "/work", false],
-    ["a 254 byte multi-byte parent", "/" + "é".repeat(127) + "/work", true],
-    ["a 256 byte multi-byte parent", "/" + "é".repeat(128) + "/work", false],
+    ["255 ASCII characters", "/" + "a".repeat(255) + "/work", true],
+    ["256 ASCII characters", "/" + "a".repeat(256) + "/work", false],
+    ["255 two-byte characters", "/" + "é".repeat(255) + "/work", true],
+    ["256 two-byte characters", "/" + "é".repeat(256) + "/work", false],
+    [
+      "150 two-byte characters (300 bytes)",
+      "/" + "é".repeat(150) + "/work",
+      true,
+    ],
+    ["255 three-byte characters", "/" + "€".repeat(255) + "/work", true],
+    ["256 three-byte characters", "/" + "€".repeat(256) + "/work", false],
+    ["127 emoji (254 units)", "/" + "\u{1F600}".repeat(127) + "/work", true],
+    [
+      "127 emoji and 1 ASCII character",
+      "/" + "\u{1F600}".repeat(127) + "a/work",
+      true,
+    ],
+    [
+      "127 emoji and 2 ASCII characters",
+      "/" + "\u{1F600}".repeat(127) + "ab/work",
+      false,
+    ],
+    ["128 emoji (256 units)", "/" + "\u{1F600}".repeat(128) + "/work", false],
+    // 1,020 bytes of emoji and "/w" stay at the total limit of 1,024 bytes.
+    ["255 emoji (510 units)", "/" + "\u{1F600}".repeat(255) + "/w", false],
+    [
+      "127 decomposed accents (254 units)",
+      "/" + "e\u0301".repeat(127) + "/work",
+      true,
+    ],
+    [
+      "128 decomposed accents (256 units)",
+      "/" + "e\u0301".repeat(128) + "/work",
+      false,
+    ],
     [
       "a long parent below a valid parent",
       "/home/" + "a".repeat(256) + "/work/project",
       false,
     ],
     [
-      "a 191 byte final component below a 255 byte parent",
+      "a 191 byte final component below a 255 unit parent",
       "/" +
         "a".repeat(255) +
         "/" +
@@ -781,7 +815,7 @@ describe("runner profile form", () => {
       true,
     ],
   ] as const)(
-    "limits each macOS workspace path parent component to 255 UTF-8 bytes: %s",
+    "limits each macOS workspace path parent component to 255 UTF-16 code units: %s",
     (_name, workspacePath, valid) => {
       const form = {
         ...emptyProfileForm(),
@@ -796,7 +830,7 @@ describe("runner profile form", () => {
         return;
       }
       expect(errors.workspacePath).toContain(
-        `${MAX_MACOS_WORKSPACE_PARENT_SEGMENT_BYTES} UTF-8 bytes`,
+        `${MAX_MACOS_WORKSPACE_PARENT_SEGMENT_UTF16_UNITS} UTF-16 code units`,
       );
     },
   );
