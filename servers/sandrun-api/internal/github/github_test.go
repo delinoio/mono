@@ -586,7 +586,15 @@ func TestCanceledJobSurplusReserve(t *testing.T) {
 				}
 			}
 			if tc.failLookup {
-				// Only the completion's post-commit work reads this view. Its
+				// Stop the runner drivers first. Loading a runner row also reads
+				// the injected view, so a driver that reacts to the completion
+				// could take the failure meant for the surplus check, which
+				// then logs github_renamed_runners_failed and not
+				// github_surplus_profile_read_failed. The reconciler is stopped
+				// again by the deferred call above, which is safe to repeat.
+				stop()
+				<-done
+				// Only the surplus check reads this view from now on. Its
 				// first lookup checks for renamed runners. Fail the second.
 				if _, err := w.env.DB.Pool.Exec(t.Context(), `
 					CREATE SEQUENCE surplus_profile_reads;
@@ -617,6 +625,9 @@ func TestCanceledJobSurplusReserve(t *testing.T) {
 			}
 
 			w.send(t, "workflow_job", job("completed", 501, 1, sandRunLinux, ""))
+			// Join the follow-up work of the completion before the surplus
+			// check, so that nothing else races with it for the view reads.
+			w.l.GitHub.Wait()
 			w.l.GitHub.CheckSurplusOnce(t.Context())
 			if !tc.failLookup {
 				eventually(t, "surplus sandbox cleanup", func() bool {
