@@ -20,6 +20,7 @@ import (
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/secrets"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
 func TestCreateAndUpdateAgentIntegrationValidateCursorPoolName(t *testing.T) {
@@ -480,7 +481,10 @@ func TestAgentIntegrationReadSnapshot(t *testing.T) {
 	t.Parallel()
 	for _, mutation := range []string{"update", "delete"} {
 		t.Run(mutation, func(t *testing.T) {
-			w := newWorld(t)
+			// The Get and List RPCs each hold one application pool connection
+			// while they wait, so reserve two even if the fixture URL sets a
+			// smaller pool_max_conns.
+			w := newWorld(t, testenv.WithPoolCapacityAtLeast(t, 2))
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
 			admin := w.env.User(w.org.Admin).Integration
@@ -497,7 +501,18 @@ func TestAgentIntegrationReadSnapshot(t *testing.T) {
 			before := created.Msg.GetIntegration()
 			id := before.GetAgentIntegrationId()
 
-			tx, err := w.env.DB.Pool.Begin(ctx)
+			// The barrier transaction uses a dedicated session so that it
+			// leaves every application pool connection to the two RPCs.
+			barrier, err := w.env.DB.ConnectSession(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				closeCtx, closeCancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer closeCancel()
+				_ = barrier.Close(closeCtx)
+			}()
+			tx, err := barrier.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
