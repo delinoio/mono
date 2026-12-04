@@ -214,6 +214,11 @@ func TestGuestCommandsAndPathsResolve(t *testing.T) {
 		{"UNC forward slash then backslash", windows, `/\buildhost/share/results.txt`, `/\buildhost/share/results.txt`},
 		{"UNC backslash then forward slash", windows, `\/buildhost/share/results.txt`, `\/buildhost/share/results.txt`},
 		{"drive root", windows, "D:/out/results.txt", "D:/out/results.txt"},
+		{"root local device drive backslash", windows, `\??\C:\out\results.txt`, `\??\C:\out\results.txt`},
+		{"root local device drive forward slash", windows, `\??\D:/out/results.txt`, `\??\D:/out/results.txt`},
+		{"root local device without drive", windows, `\??\out\results.txt`, `C:\work\\??\out\results.txt`},
+		{"root local device drive without root", windows, `\??\C:out.txt`, `C:\work\\??\C:out.txt`},
+		{"root local device on POSIX", linux, `\??\C:\out\results.txt`, `/work/\??\C:\out\results.txt`},
 		{"Windows workspace relative", windows, "out/results.txt", `C:\work\out\results.txt`},
 		{"single forward slash", windows, "/out/results.txt", `C:\work\out\results.txt`},
 		{"single backslash", windows, `\out\results.txt`, `C:\work\\out\results.txt`},
@@ -225,5 +230,26 @@ func TestGuestCommandsAndPathsResolve(t *testing.T) {
 				t.Errorf("guestResolve(%q) = %q, want %q", tc.path, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestWindowsProbeScriptReadsHiddenEntries checks the form of the Windows
+// probe script on every host. Get-Item reports a file with the Hidden or
+// System attribute as not found unless it has -Force, so the size reads
+// must use it. The Windows tests run the script against a hidden file.
+func TestWindowsProbeScriptReadsHiddenEntries(t *testing.T) {
+	script := windowsScripts[opProbe]
+	var reads int
+	for _, line := range strings.Split(script, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") || !strings.Contains(line, "Get-Item") {
+			continue
+		}
+		reads++
+		if !strings.Contains(line, "Get-Item -LiteralPath") || !strings.Contains(line, " -Force)") {
+			t.Errorf("probe Get-Item call without -Force: %q", strings.TrimSpace(line))
+		}
+	}
+	if reads != 2 {
+		t.Errorf("probe script has %d Get-Item calls, want the archive size and the file size", reads)
 	}
 }

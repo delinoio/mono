@@ -110,6 +110,10 @@ type Agent struct {
 	// exports tracks the snapshot exports that the device removal drains
 	// before the local wipe.
 	exports exportTracker
+	// commandWorkers counts the command goroutines that dispatch started. Run
+	// waits for them before it returns, so no worker writes the state
+	// directory after Run returned.
+	commandWorkers sync.WaitGroup
 	// beforeSnapshotPublishHook, when set by a test, runs in importSnapshot
 	// after the content was written and before the ready entry is published.
 	beforeSnapshotPublishHook func()
@@ -250,6 +254,10 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	defer func() {
 		cancel()
+		// dispatch runs only in channelLoop, which has returned or returns
+		// before this defer runs, so every Add precedes this Wait. Every
+		// worker ends with ctx, which was canceled above.
+		a.commandWorkers.Wait()
 		wg.Wait()
 	}()
 	chCtx, chCancel := context.WithCancel(ctx)
