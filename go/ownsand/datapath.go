@@ -777,7 +777,10 @@ func lateStallErr(ctx, actx context.Context) error {
 
 // streamErr turns the error of a stream that the SDK cancelled into the
 // cause: errStall for a stalled stream, and for a continuation that passed
-// its recovery budget before acceptance the deadline error of rec.
+// its recovery budget before acceptance the deadline error of rec. A status
+// decoded at or after the recovery cutoff also maps to the deadline error when
+// the timer callback has not cancelled actx yet, so a late status never
+// replaces the earlier timely failure with its own code.
 func streamErr(actx context.Context, err error, rec *recovery) error {
 	if err == nil || isLocalCredentialError(err) {
 		return err
@@ -786,6 +789,10 @@ func streamErr(actx context.Context, err error, rec *recovery) error {
 	case errors.Is(cause, errStall):
 		return errStall
 	case errors.Is(cause, errRecoveryDeadline):
+		return rec.deadlineErr()
+	case cause == nil && rec.expired():
+		// The attempt was not cancelled, so the caller is still live; only
+		// the timer callback is late.
 		return rec.deadlineErr()
 	}
 	return err
