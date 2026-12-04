@@ -608,18 +608,20 @@ func (e *Engine) templateAllowsCreate(ctx context.Context, client ownsandclient.
 		check.guest, check.err = client.TemplateGuestOS(lookupCtx, p.TemplateID)
 		cancel()
 		templates[p.TemplateID] = check
-		if check.err != nil && !isCode(check.err, connect.CodeNotFound) && ctx.Err() == nil {
+		if check.err != nil && !ownsandclient.TemplateConfirmedMissing(check.err) && ctx.Err() == nil {
 			e.svc.Logger.WarnContext(ctx, "dispatch_template_lookup_failed",
 				slog.String("runner_profile_id", p.ID), slog.Any("error", check.err))
 		}
 	}
-	// Let CreateSandbox handle a missing template through its existing
-	// rejection path. Other lookup errors defer dispatch to a later pass.
+	// Let CreateSandbox handle a template that OwnSand confirmed as missing
+	// through its existing rejection path. Other lookup errors defer dispatch
+	// to a later pass, including a not_found that an intermediary's plain
+	// HTTP 404 produced: it does not prove that the template is missing.
 	if check.err != nil {
 		if ctx.Err() == nil && (errors.Is(check.err, context.DeadlineExceeded) || isCode(check.err, connect.CodeDeadlineExceeded)) {
 			return false, true
 		}
-		return isCode(check.err, connect.CodeNotFound), false
+		return ownsandclient.TemplateConfirmedMissing(check.err), false
 	}
 	if check.guest != profile.OwnSandGuestOS(p.GuestOS) {
 		e.svc.Logger.WarnContext(ctx, "dispatch_template_guest_os_mismatch", slog.String("runner_profile_id", p.ID),
