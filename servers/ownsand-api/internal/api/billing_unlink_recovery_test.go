@@ -234,6 +234,14 @@ func TestBillingOwnerUnlinkSurvivesCancellation(t *testing.T) {
 		t.Fatalf("canceled unlink = %v", err)
 	}
 	gate.Release()
+	// The client result does not prove that the server finished the request.
+	// The handler learns about the cancellation later and holds the
+	// organization lock until then. When the release reaches it first, the
+	// failed Accounts call makes it commit a retry time of the clock plus the
+	// back-off. If the clock has moved by then, that time is in the future and
+	// the recovery below finds nothing due. Wait for the handler to end before
+	// the clock moves, so the intent is due in both orders.
+	waitForOrganizationLockRelease(t, f.env, f.org.ID)
 	f.fake.Fail(accountstest.MethodUnlinkOrganization, nil)
 	f.env.Clock.Advance(2 * time.Second)
 	if err := f.restart().RetryPendingUnlinks(t.Context()); err != nil {
