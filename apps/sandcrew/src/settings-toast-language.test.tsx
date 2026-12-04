@@ -89,125 +89,140 @@ function holdMethod(base: Transport, methodName: string) {
   return { transport, release };
 }
 
-describe("success toasts use the language active at completion", () => {
-  test("shows the organization settings toast in the language selected during the save", async () => {
-    const { transport, release } = holdMethod(
-      createMockTransport({ agentStepMs: 5 }),
-      OrganizationService.method.updateOrganizationSettings.name,
-    );
-    window.history.replaceState(
-      null,
-      "",
-      `/orgs/${ACME}/settings/organization`,
-    );
-    render(
-      <AuthContextProvider value={auth}>
-        <I18nProvider initial={{ lang: "en", messages: source }}>
-          <Console
-            config={{
-              apiOrigin: "https://api.test",
-              authMode: AuthMode.Mock,
-              logto: undefined,
-            }}
-            transport={transport}
-            queryClient={
-              new QueryClient({
-                defaultOptions: { queries: { retry: false } },
-              })
-            }
-          />
-        </I18nProvider>
-      </AuthContextProvider>,
-    );
-    await click(
-      await screen.findByRole("combobox", { name: "Paused-session retention" }),
-    );
-    await click(await screen.findByRole("option", { name: "Unlimited" }));
-    await click(screen.getByRole("button", { name: "Save settings" }));
-    await switchToKorean();
-    await act(async () => {
-      release();
-    });
-    await settle();
-    expect(await screen.findByText("설정이 저장되었습니다.")).toBeTruthy();
-    expect(screen.queryByText("Settings saved")).toBeNull();
-  });
+// Each test renders the whole console, then loads the Korean catalog chunk
+// while an RPC is held. That is a few hundred milliseconds on an idle machine,
+// but about ten times slower when CI runs every test file in parallel, so the
+// 5 second default expired before the first assertion (and, under heavy CPU
+// load, for both tests). Every step already has its own bounded wait, so the
+// larger limit only covers CPU starvation and cannot hide a hang. Keep it as
+// long as the tests run in the shared parallel suite.
+const SLOW_CI_TEST_TIMEOUT_MS = 20_000;
 
-  test("shows the notifications toast in the language selected during the opt-in", async () => {
-    const { transport, release } = holdMethod(
-      createMockTransport({ agentStepMs: 5 }),
-      NotificationService.method.registerPushSubscription.name,
-    );
-    const env: PushEnvironment = {
-      hasPushManager: true,
-      notification: {
-        permission: "granted",
-        requestPermission: async () => "granted",
-      },
-      serviceWorker: {
-        register: async () =>
-          ({
-            pushManager: {
-              getSubscription: async () => null,
-              subscribe: async () => ({
-                endpoint: "https://push.example.com/send/abc",
-                getKey: () => new Uint8Array([1, 2, 3]).buffer,
-              }),
-            },
-          }) as unknown as ServiceWorkerRegistration,
-      },
-    };
-    const organization = create(OrganizationSchema, {
-      organizationId: ACME,
-      name: "Acme Robotics",
-      callerRole: Role.OWNER,
-    });
-    render(
-      <AuthContextProvider value={auth}>
-        <I18nProvider initial={{ lang: "en", messages: source }}>
-          <TransportProvider transport={transport}>
-            <QueryClientProvider
-              client={
+describe(
+  "success toasts use the language active at completion",
+  () => {
+    test("shows the organization settings toast in the language selected during the save", async () => {
+      const { transport, release } = holdMethod(
+        createMockTransport({ agentStepMs: 5 }),
+        OrganizationService.method.updateOrganizationSettings.name,
+      );
+      window.history.replaceState(
+        null,
+        "",
+        `/orgs/${ACME}/settings/organization`,
+      );
+      render(
+        <AuthContextProvider value={auth}>
+          <I18nProvider initial={{ lang: "en", messages: source }}>
+            <Console
+              config={{
+                apiOrigin: "https://api.test",
+                authMode: AuthMode.Mock,
+                logto: undefined,
+              }}
+              transport={transport}
+              queryClient={
                 new QueryClient({
                   defaultOptions: { queries: { retry: false } },
                 })
               }
-            >
-              <RouterProvider>
-                <OrgContextProvider
-                  value={{
-                    organizationId: ACME,
-                    organization,
-                    role: Role.OWNER,
-                    userId: MOCK_USER,
-                    leaveOnNotFound: () => false,
-                  }}
-                >
-                  <LanguageSelect />
-                  <ToastRegion aria-label="Notifications" />
-                  <UserSettingsPage pushEnvironment={env} />
-                </OrgContextProvider>
-              </RouterProvider>
-            </QueryClientProvider>
-          </TransportProvider>
-        </I18nProvider>
-      </AuthContextProvider>,
-    );
-    await click(
-      await screen.findByRole("button", {
-        name: "Turn on notifications on this browser",
-      }),
-    );
-    await switchToKorean();
-    await act(async () => {
-      release();
+            />
+          </I18nProvider>
+        </AuthContextProvider>,
+      );
+      await click(
+        await screen.findByRole("combobox", {
+          name: "Paused-session retention",
+        }),
+      );
+      await click(await screen.findByRole("option", { name: "Unlimited" }));
+      await click(screen.getByRole("button", { name: "Save settings" }));
+      await switchToKorean();
+      await act(async () => {
+        release();
+      });
+      await settle();
+      expect(await screen.findByText("설정이 저장되었습니다.")).toBeTruthy();
+      expect(screen.queryByText("Settings saved")).toBeNull();
     });
-    await settle();
-    expect(
-      await screen.findByText("이 브라우저에서 알림이 켜져 있습니다"),
-    ).toBeTruthy();
-    expect(
-      screen.queryByText("Notifications are on for this browser"),
-    ).toBeNull();
-  });
-});
+
+    test("shows the notifications toast in the language selected during the opt-in", async () => {
+      const { transport, release } = holdMethod(
+        createMockTransport({ agentStepMs: 5 }),
+        NotificationService.method.registerPushSubscription.name,
+      );
+      const env: PushEnvironment = {
+        hasPushManager: true,
+        notification: {
+          permission: "granted",
+          requestPermission: async () => "granted",
+        },
+        serviceWorker: {
+          register: async () =>
+            ({
+              pushManager: {
+                getSubscription: async () => null,
+                subscribe: async () => ({
+                  endpoint: "https://push.example.com/send/abc",
+                  getKey: () => new Uint8Array([1, 2, 3]).buffer,
+                }),
+              },
+            }) as unknown as ServiceWorkerRegistration,
+        },
+      };
+      const organization = create(OrganizationSchema, {
+        organizationId: ACME,
+        name: "Acme Robotics",
+        callerRole: Role.OWNER,
+      });
+      render(
+        <AuthContextProvider value={auth}>
+          <I18nProvider initial={{ lang: "en", messages: source }}>
+            <TransportProvider transport={transport}>
+              <QueryClientProvider
+                client={
+                  new QueryClient({
+                    defaultOptions: { queries: { retry: false } },
+                  })
+                }
+              >
+                <RouterProvider>
+                  <OrgContextProvider
+                    value={{
+                      organizationId: ACME,
+                      organization,
+                      role: Role.OWNER,
+                      userId: MOCK_USER,
+                      leaveOnNotFound: () => false,
+                    }}
+                  >
+                    <LanguageSelect />
+                    <ToastRegion aria-label="Notifications" />
+                    <UserSettingsPage pushEnvironment={env} />
+                  </OrgContextProvider>
+                </RouterProvider>
+              </QueryClientProvider>
+            </TransportProvider>
+          </I18nProvider>
+        </AuthContextProvider>,
+      );
+      await click(
+        await screen.findByRole("button", {
+          name: "Turn on notifications on this browser",
+        }),
+      );
+      await switchToKorean();
+      await act(async () => {
+        release();
+      });
+      await settle();
+      expect(
+        await screen.findByText("이 브라우저에서 알림이 켜져 있습니다"),
+      ).toBeTruthy();
+      expect(
+        screen.queryByText("Notifications are on for this browser"),
+      ).toBeNull();
+    });
+  },
+  SLOW_CI_TEST_TIMEOUT_MS,
+);

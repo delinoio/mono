@@ -617,6 +617,53 @@ describe("transcript", () => {
     expect(t.lastSequence).toBe(10n);
   });
 
+  test("shows the full unsigned agent exit code and falls back to the legacy value", () => {
+    const t = buildTranscript(
+      events(
+        // A Windows 0xC0000005 exit: the signed field wraps.
+        {
+          case: "agentExited",
+          value: {
+            result: { case: "exitCode", value: -1073741819 },
+            exitCodeUnsigned: 3221225477,
+          },
+        },
+        // An event from a bridge that predates exitCodeUnsigned.
+        {
+          case: "agentExited",
+          value: { result: { case: "exitCode", value: 7 } },
+        },
+        // The legacy value of an old bridge that wrapped a large code.
+        {
+          case: "agentExited",
+          value: { result: { case: "exitCode", value: -1073741819 } },
+        },
+        {
+          case: "agentExited",
+          value: {
+            result: { case: "exitCode", value: 0 },
+            exitCodeUnsigned: 0,
+          },
+        },
+        {
+          case: "agentExited",
+          value: { result: { case: "signal", value: "SIGKILL" } },
+        },
+      ),
+    );
+    expect(t.items).toMatchObject([
+      { kind: ChatItemKind.AgentExited, exitCode: 3221225477 },
+      { kind: ChatItemKind.AgentExited, exitCode: 7 },
+      { kind: ChatItemKind.AgentExited, exitCode: -1073741819 },
+      { kind: ChatItemKind.AgentExited, exitCode: 0 },
+      {
+        kind: ChatItemKind.AgentExited,
+        exitCode: undefined,
+        signal: "SIGKILL",
+      },
+    ]);
+  });
+
   test("keeps an explicit empty config options update apart from no update", () => {
     const none = buildTranscript(events({ case: "hello", value: {} }));
     expect(none.configOptionsSeen).toBe(false);

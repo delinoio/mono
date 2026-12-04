@@ -12,6 +12,10 @@
 # (default: the Go default); GUEST_BINARY names a prebuilt linux guest
 # helper instead of building it; BUSYBOX names the busybox binary (default:
 # busybox on PATH). Both executables must match the guest architecture.
+# GUEST_LICENSE names the license file of the guest helper (default:
+# cmds/ownsand-guest/LICENSE in the checkout). The image carries a copy of it
+# at /usr/share/licenses/ownsand-guest/LICENSE, because the image contains the
+# guest helper. build-image.sh sets it because the container has no checkout.
 #
 # Usage: build-rootfs.sh <output.ext4> [size-mib]
 set -euo pipefail
@@ -25,6 +29,7 @@ size_mib="${2:-256}"
 # The marker stops command substitution from stripping the trailing newlines of a checkout name.
 repo="$(CDPATH= cd "$(dirname "$0")/../../../.." && pwd && printf '.')"
 repo="${repo%$'\n.'}"
+guest_license="${GUEST_LICENSE:-$repo/cmds/ownsand-guest/LICENSE}"
 arch="${GOARCH:-}"
 if [ -z "$arch" ] && ! arch="$(cd "$repo" && GOOS=linux go env GOARCH)"; then
   echo "could not determine the Linux guest architecture; set GOARCH to amd64 or arm64" >&2
@@ -71,7 +76,13 @@ if [ -z "$busybox" ]; then
   echo "busybox is required" >&2
   exit 1
 fi
-mkdir -p "$rootfs"/{bin,sbin,etc,proc,sys,dev,tmp,run,root,usr/bin,usr/sbin,var/lib/ownsand-guest}
+if [ ! -f "$guest_license" ]; then
+  echo "guest helper license must be a regular file: $guest_license" >&2
+  exit 1
+fi
+mkdir -p "$rootfs"/{bin,sbin,etc,proc,sys,dev,tmp,run,root,usr/bin,usr/sbin,usr/share/licenses/ownsand-guest,var/lib/ownsand-guest}
+cp -- "$guest_license" "$rootfs/usr/share/licenses/ownsand-guest/LICENSE"
+chmod 0644 "$rootfs/usr/share/licenses/ownsand-guest/LICENSE"
 if [ ! -f "$busybox" ]; then
   echo "busybox must be a regular file: $busybox" >&2
   exit 1
