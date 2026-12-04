@@ -1438,6 +1438,17 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 		}
 		return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "sandbox could not be %s", verb)
 	}
+	if pause {
+		select {
+		case <-vm.Exited():
+			// The runtime can report a pause for a VM whose helper was reaped
+			// meanwhile. The exit watcher waits for the command lock, so the
+			// record still says RUNNING: do not publish PAUSED for a dead VM.
+			m.logger.Error("sandbox VM exited during pause", "sandbox_id", id)
+			return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "sandbox could not be %s", verb)
+		default:
+		}
+	}
 	if !pause {
 		clockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		if err := guest.SetClock(clockCtx, m.now()); err != nil {

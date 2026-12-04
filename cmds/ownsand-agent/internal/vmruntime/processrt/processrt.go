@@ -580,6 +580,13 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	// effect.
 	var groups []int
 	err = v.waitHelperStopped(ctx)
+	if err == nil && v.hasExited() {
+		// The wait counts a reaped helper as stopped, which is right for
+		// Delete cleanup. A pause of a helper that exited cannot succeed:
+		// the sandbox is gone, not paused. The rollback would only signal a
+		// dead process, so return before it.
+		return fmt.Errorf("processrt: pause sandbox %s: %w", v.id, errHelperExited)
+	}
 	if err == nil {
 		groups, err = r.execGroups(ctx, v)
 	}
@@ -598,6 +605,10 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 			return errors.Join(err, rollbackErr, vmruntime.ErrStateUncertain)
 		}
 		return err
+	}
+	if v.hasExited() {
+		// The helper was reaped while the workers were stopping.
+		return fmt.Errorf("processrt: pause sandbox %s: %w", v.id, errHelperExited)
 	}
 	return nil
 }
