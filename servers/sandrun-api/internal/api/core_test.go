@@ -164,6 +164,11 @@ func TestUpdateOrganizationSettings(t *testing.T) {
 	if err != nil || o.GetSettings().MaxDevSessionsPerUser != nil {
 		t.Fatalf("clear without settings: %v %v", o, err)
 	}
+	// The stored limit is gone, not only absent from the update response.
+	got, err = env.User(org.Owner).Organization.GetOrganization(ctx, connect.NewRequest(&sandrunv1.GetOrganizationRequest{OrganizationId: org.ID}))
+	if err != nil || got.Msg.GetOrganization().GetSettings().MaxDevSessionsPerUser != nil {
+		t.Fatalf("owner reads settings after clear without settings: %v %v", got, err)
+	}
 	if n := countAction(auditActions(t, env, org.ID), sandrunv1.AuditAction_AUDIT_ACTION_ORGANIZATION_SETTINGS_CHANGED); n != 4 {
 		t.Fatalf("settings events = %d, want 4", n)
 	}
@@ -595,8 +600,10 @@ func TestAuditEventPaginationByCreationTime(t *testing.T) {
 	if _, err := env.DB.Pool.Exec(ctx, "DELETE FROM audit_events WHERE organization_id = $1", org.ID); err != nil {
 		t.Fatal(err)
 	}
-	early := env.Clock.Now().Add(100 * time.Microsecond)
-	late := env.Clock.Now().Add(900 * time.Microsecond)
+	// PostgreSQL timestamps keep microseconds, so seed exact microsecond values.
+	early := env.Clock.Now().Add(100 * time.Microsecond).Truncate(time.Microsecond)
+	late := env.Clock.Now().Add(900 * time.Microsecond).Truncate(time.Microsecond)
+	seededTime := map[string]time.Time{a: early, b: late, c: late}
 	_, err := env.DB.Pool.Exec(ctx, `INSERT INTO audit_events (audit_event_id, organization_id, action, actor_user_id, target_kind, target_id, subject_user_id, rpc_id, create_time)
 		VALUES ($1, $4, $5, $6, $7, $4::uuid::text, '', '', $8),
 		       ($2, $4, $5, $6, $7, $4::uuid::text, '', '', $9),
@@ -625,6 +632,9 @@ func TestAuditEventPaginationByCreationTime(t *testing.T) {
 		var ids []string
 		for _, event := range page.GetEvents() {
 			ids = append(ids, event.GetAuditEventId())
+			if got, want := event.GetCreateTime().AsTime(), seededTime[event.GetAuditEventId()]; !got.Equal(want) {
+				t.Fatalf("create time of %s = %v, want seeded %v", event.GetAuditEventId(), got, want)
+			}
 		}
 		if !slices.Equal(ids, want) {
 			t.Fatalf("page IDs = %v, want %v", ids, want)
