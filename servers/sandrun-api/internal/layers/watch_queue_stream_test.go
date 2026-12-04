@@ -350,12 +350,19 @@ func requireWatchQueueLimitWarnings(t *testing.T, env *testenv.Env, userID, orga
 	}
 }
 
+// TestWatchQueueRotationAndReconnect checks that a watch rotates with OK after
+// it sent keepalives, and that a reconnect starts with a fresh snapshot.
+//
+// The keepalive interval is longer than the time left after the first
+// keepalive: the delta resets the idle timer, so the next keepalive would fall
+// after the rotation. The first stream therefore sends its only keepalive
+// before the delta, and the test counts keepalives over the whole stream.
 func TestWatchQueueRotationAndReconnect(t *testing.T) {
 	t.Parallel()
 	timing := work.WatchQueueTiming{
 		StreamsPerUser: 1,
-		Lifetime:       600 * time.Millisecond, WriteGrace: 250 * time.Millisecond,
-		Poll: 20 * time.Millisecond, Keepalive: 100 * time.Millisecond,
+		Lifetime:       time.Second, WriteGrace: 250 * time.Millisecond,
+		Poll: 20 * time.Millisecond, Keepalive: 600 * time.Millisecond,
 	}
 	env := testenv.New(t, testenv.WithLayerOptions(layers.Options{
 		OwnSand: ownsandfake.New(), WatchQueueTiming: timing,
@@ -363,7 +370,7 @@ func TestWatchQueueRotationAndReconnect(t *testing.T) {
 	org := env.NewOrg("alice")
 	requestID := seedQueueWatchRow(t, env, org.ID, false)
 	runnerID := seedQueueWatchRow(t, env, org.ID, true)
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
 	defer cancel()
 
 	readSnapshot := func(ids ...string) *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse] {
@@ -378,9 +385,11 @@ func TestWatchQueueRotationAndReconnect(t *testing.T) {
 		}
 		return watch
 	}
-	readToRotation := func(watch *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse]) {
+	// readToRotation reads until the stream ends. earlier is the number of
+	// keepalives that the caller already read from the same stream.
+	readToRotation := func(watch *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse], earlier int) {
 		t.Helper()
-		keepalives := 0
+		keepalives := earlier
 		for watch.Receive() {
 			if watch.Msg().GetKeepalive() == nil {
 				t.Fatalf("expected keepalive, got %v", watch.Msg())
@@ -395,14 +404,23 @@ func TestWatchQueueRotationAndReconnect(t *testing.T) {
 
 	watch := readSnapshot(requestID, runnerID)
 	requireWatchQueueRejected(t, startQueueWatch(t, ctx, env, org), connect.CodeResourceExhausted)
+	// Read the keepalive before the delta. The delta then restarts the idle
+	// timer, and the next keepalive is due only after the rotation.
+	keepalives := 0
+	if event := nextQueueWatchEvent(t, watch); event.GetKeepalive() == nil {
+		t.Fatalf("expected a keepalive before the delta, got %v", event)
+	}
+	keepalives++
 	deltaID := seedQueueWatchRow(t, env, org.ID, false)
 	delta := nextQueueWatchEvent(t, watch)
 	for delta.GetKeepalive() != nil {
+		keepalives++
 		delta = nextQueueWatchEvent(t, watch)
 	}
 	expectQueueWatchState(t, delta, deltaID, watchRequestOpen, watchRunnerOpen)
-	readToRotation(watch)
-	readToRotation(readSnapshot(requestID, runnerID, deltaID))
+	readToRotation(watch, keepalives)
+	// The reconnect stream has its own snapshot and needs its own keepalive.
+	readToRotation(readSnapshot(requestID, runnerID, deltaID), 0)
 }
 
 func TestWatchQueueEndsWithMembership(t *testing.T) {
