@@ -5,6 +5,7 @@ package layers_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -52,6 +53,19 @@ func (w *workWorld) clearBilling(t *testing.T) {
 	w.env.Clock.Advance(billingBackoff)
 }
 
+// waitBillingDeadlineStored waits until the blocked runner has a stored
+// create_billing_retry_after. The driver sets that deadline from the test clock
+// after the fake has counted the rejected call, so a test that moves the clock
+// on the call count alone can make the deadline later than the new time.
+func (w *workWorld) waitBillingDeadlineStored(t *testing.T) {
+	t.Helper()
+	eventuallyCtx(t, "the stored create billing deadline", func(ctx context.Context) (bool, error) {
+		var stored int
+		err := w.env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM runners WHERE create_billing_retry_after IS NOT NULL").Scan(&stored)
+		return stored == 1, err
+	})
+}
+
 // holdsCreateCalls fails if CreateSandbox is called again for a while.
 func holdsCreateCalls(t *testing.T, w *workWorld, what string) int {
 	t.Helper()
@@ -62,14 +76,26 @@ func holdsCreateCalls(t *testing.T, w *workWorld, what string) int {
 
 // TestBlockedCreateIsNotReplayed: a typed billing rejection of the first
 // create keeps the runner CREATING without a CreateSandbox call per poll.
-// Once billing clears, the same key creates the sandbox.
+// Once billing clears, the same key creates the sandbox. The first rejection
+// is the first call of the runner, so the runner has no earlier call to look
+// up and sends no GetSandboxByCreateRequest.
 func TestBlockedCreateIsNotReplayed(t *testing.T) {
 	t.Parallel()
 	w := billingWorld(t)
 	profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
+	var keysMu sync.Mutex
+	var keys []string
+	w.fake.SetCreateRequestHook(func(_ context.Context, req *ownsandv1.CreateSandboxRequest) error {
+		keysMu.Lock()
+		defer keysMu.Unlock()
+		keys = append(keys, req.GetIdempotencyKey())
+		return nil
+	})
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateAdmissionError = billingBlocked(t) })
 	s := w.createSession(t, w.env.User(w.org.Member), profileID)
 	eventually(t, "the blocked create", func() bool { return w.fake.Calls("CreateSandbox") >= 1 })
+	// Keep the test clock fixed until the runner row holds its retry deadline.
+	w.waitBillingDeadlineStored(t)
 	if calls := holdsCreateCalls(t, w, "CreateSandbox calls while billing blocks them"); calls != 1 {
 		t.Fatalf("CreateSandbox calls = %d, want 1", calls)
 	}
@@ -80,6 +106,15 @@ func TestBlockedCreateIsNotReplayed(t *testing.T) {
 	w.waitState(t, s.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
 	if n := len(w.fake.Sandboxes(w.osOrg)); n != 1 {
 		t.Fatalf("sandboxes = %d, want 1", n)
+	}
+	keysMu.Lock()
+	sent := append([]string(nil), keys...)
+	keysMu.Unlock()
+	if len(sent) != 2 || sent[0] == "" || sent[0] != sent[1] {
+		t.Fatalf("create idempotency keys = %q, want the same nonempty key sent twice", sent)
+	}
+	if lookups := w.fake.Calls("GetSandboxByCreateRequest"); lookups != 0 {
+		t.Fatalf("GetSandboxByCreateRequest calls = %d, want 0 for a first rejected create", lookups)
 	}
 }
 
