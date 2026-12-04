@@ -2414,9 +2414,13 @@ describe("Forced colors", () => {
         ".dui-progress-indicator, .dui-slider-indicator, .dui-radio-indicator",
       ),
     ).toContain("background: Highlight;");
-    // The default tracks stay borderless.
-    expect(block(".dui-progress-track")).not.toContain("border:");
-    expect(block(".dui-slider-track")).not.toContain("border:");
+    // The default tracks draw the token border; forced colors swap it.
+    expect(block(".dui-progress-track")).toContain(
+      "border: 1px solid var(--dui-color-border);",
+    );
+    expect(block(".dui-slider-track")).toContain(
+      "border: 1px solid var(--dui-color-border);",
+    );
   });
 
   test("tells the on Switch from the off Switch", () => {
