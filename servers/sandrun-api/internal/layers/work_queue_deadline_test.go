@@ -56,9 +56,11 @@ func TestWarmBindingQueueDeadline(t *testing.T) {
 				return true
 			})
 
-			holder := holdTx(t, w.env, "SELECT 1 FROM runners WHERE runner_id = $1 FOR UPDATE", warm.GetRunnerId())
+			// The holder runs outside the application pool so that a pool capped at
+			// one connection still serves the request RPC and the dispatch pass.
+			holder := holdTxOutsidePool(t, w.env, "SELECT 1 FROM runners WHERE runner_id = $1 FOR UPDATE", warm.GetRunnerId())
 			member := w.env.User(w.org.Member)
-			id := w.createSession(t, member, profileID).GetDevSessionId()
+			id := w.createSessionWithin(t, member, profileID).GetDevSessionId()
 			waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: "FROM runners WHERE runner_id = $1 FOR UPDATE"})
 			w.env.Clock.Advance(tc.advance)
 			holder.commit()
@@ -499,7 +501,9 @@ func TestColdReservationQueueDeadline(t *testing.T) {
 			})
 
 			id := w.createSession(t, w.env.User(w.org.Member), coldID).GetDevSessionId()
-			holder := holdTx(t, w.env, "SELECT 1 FROM requests WHERE request_id = $1 FOR UPDATE", id)
+			// The holder runs outside the application pool so that Engine.Pass can
+			// take the only connection of a pool capped at one and reach the lock.
+			holder := holdTxOutsidePool(t, w.env, "SELECT 1 FROM requests WHERE request_id = $1 FOR UPDATE", id)
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
