@@ -95,11 +95,18 @@ func cursorExecUnavailable(result *ownsand.ExecResult, err error) bool {
 	if result != nil && result.Kind == ownsand.ExecResultSandboxEnded {
 		return true
 	}
+	return execNotFoundConfirmed(err)
+}
+
+// execNotFoundConfirmed reports whether OwnSand itself answered an exec call
+// with not_found. OutcomeUnknown also covers an explicit not_found on the
+// peer-to-peer data path. A proxy-generated HTTP 404, which the SDK can return
+// as CodeNotFound once its recovery window ends, does not confirm anything: the
+// exec may still exist.
+func execNotFoundConfirmed(err error) bool {
 	if !isCode(err, connect.CodeNotFound) {
 		return false
 	}
-	// OutcomeUnknown also covers an explicit not_found on the peer-to-peer
-	// data path. A proxy-generated HTTP 404 does not confirm anything.
 	var dataPath *ownsand.DataPathError
 	return connect.IsWireError(err) || (errors.As(err, &dataPath) && dataPath.OutcomeUnknown)
 }

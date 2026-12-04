@@ -57,6 +57,7 @@ const (
 	attachAfterKeyRotation
 	attachAfterInactiveLink
 	attachNotFound
+	attachIntermediaryNotFound
 )
 
 type runnerProgramCase struct {
@@ -89,6 +90,13 @@ func TestRunnerProgramLifecycle(t *testing.T) {
 		},
 		{
 			name: "exec not found", attach: attachNotFound,
+		},
+		{
+			// An intermediary's 404 is not an answer from OwnSand, so the
+			// follower keeps the exec ID and records the later exit.
+			name: "intermediary not found", attach: attachIntermediaryNotFound,
+			runnerReason: sandrunv1.RunnerEndReason_RUNNER_END_REASON_WORK_DONE,
+			requestEnd:   work.RequestEnd{State: sandrunv1.RequestState_REQUEST_STATE_ENDED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED},
 		},
 		{
 			name: "nonzero exit", exitCode: 7, runnerReason: sandrunv1.RunnerEndReason_RUNNER_END_REASON_WORK_DONE,
@@ -143,6 +151,10 @@ func testRunnerProgramExit(t *testing.T, tc runnerProgramCase) {
 			switch tc.attach {
 			case attachNotFound:
 				return nil, connect.NewWireError(connect.CodeNotFound, errors.New("exec not found"))
+			case attachIntermediaryNotFound:
+				// A non-wire error is what the SDK returns when an intermediary
+				// 404 outlasts its recovery window.
+				return nil, connect.NewError(connect.CodeNotFound, errors.New("relay authorization returned HTTP 404"))
 			case attachAfterKeyRotation, attachAfterInactiveLink:
 				select {
 				case <-allowRetry:
@@ -247,6 +259,8 @@ func testRunnerProgramExit(t *testing.T, tc runnerProgramCase) {
 		if _, err := env.DB.Pool.Exec(ctx, setLinkState, w.org.ID, int16(active)); err != nil {
 			t.Fatal(err)
 		}
+	case attachIntermediaryNotFound:
+		eventually(t, "the retried attach", func() bool { return fake.Calls("AttachExec") >= 2 })
 	case attachNotFound:
 		stays(t, "busy runner with one attach after not_found", func() bool {
 			return fake.Calls("AttachExec") == 1 && w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_BUSY

@@ -735,7 +735,10 @@ func (e *Engine) followProgram(ctx context.Context, r *Runner) {
 					// sandbox ended during the block. Only a confirmed end
 					// retires the start.
 					retire = true
-				case !pending && isCode(err, connect.CodeNotFound):
+				case !pending && execNotFoundConfirmed(err):
+					// Only an answer from OwnSand ends the follower. An
+					// intermediary's 404 that outlasts the SDK recovery window
+					// is inconclusive, so retry the saved exec ID.
 					return
 				case err == nil && res != nil:
 					if pending && res.Kind != ownsand.ExecResultFailed {
