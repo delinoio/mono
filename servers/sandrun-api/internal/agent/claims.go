@@ -200,6 +200,29 @@ func (h *Hub) latestClaim(ctx context.Context, q db.Querier, orgID string, vendo
 	return c, req, nil
 }
 
+// openClaim returns a claim of a vendor request whose request is open
+// (not terminal) with that request, or nil. It does not rely on the claim
+// creation times: after a backwards clock step the claim of an open request
+// can sort behind the claim of an ended one, so the newest claim alone does
+// not show whether the vendor request has an open request. The newest open
+// claim wins when more than one is open.
+func (h *Hub) openClaim(ctx context.Context, q db.Querier, orgID string, vendor sandrunv1.AgentVendor, vendorRequestID string) (*Claim, *work.Request, error) {
+	c, err := scanClaim(q.QueryRow(ctx, `SELECT `+claimColumns+` FROM agent_claims c JOIN requests r ON r.request_id = c.request_id
+		WHERE c.organization_id = $1 AND c.vendor = $2 AND c.vendor_request_id = $3 AND r.state = ANY($4)
+		ORDER BY c.create_time DESC, c.request_id DESC LIMIT 1`, orgID, int16(vendor), vendorRequestID, work.OpenRequestStates()))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	req, err := h.engine.GetRequest(ctx, q, orgID, c.RequestID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return c, req, nil
+}
+
 // nextSourceKey returns the source key of a new request of a vendor
 // request: the vendor request ID when no request of the source has it, and
 // otherwise `<vendor request ID>#<n>` with n one more than the highest
