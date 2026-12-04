@@ -181,6 +181,71 @@ func TestPrintTableAlignsDisplayCells(t *testing.T) {
 	}
 }
 
+func TestPrintTableAlignsKeycaps(t *testing.T) {
+	var buf bytes.Buffer
+	a := &app{}
+	rows := [][]string{
+		{"1", "AAAAAA", "owner"},
+		{"2", "1\ufe0f\u20e3", "member"},
+		{"3", "ab", "admin"},
+		{"4", "1", "member"},
+		{"5", "#\ufe0f\u20e3", "admin"},
+	}
+	if err := a.printTable(&buf, []string{"ID", "NAME", "ROLE"}, rows); err != nil {
+		t.Fatal(err)
+	}
+	want := "ID  NAME    ROLE\n" +
+		"1   AAAAAA  owner\n" +
+		"2   1\ufe0f\u20e3      member\n" +
+		"3   ab      admin\n" +
+		"4   1       member\n" +
+		"5   #\ufe0f\u20e3      admin\n"
+	if got := buf.String(); got != want {
+		t.Fatalf("table = %q, want %q", got, want)
+	}
+}
+
+// TestPrintTableAlignsEmojiFormsLikeASCII checks that an organization name with
+// each emoji form pads the next column like an ASCII name of the same width.
+func TestPrintTableAlignsEmojiFormsLikeASCII(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		org   string
+		ascii string
+	}{
+		{"copyright with presentation selector", "Acme \u00a9\ufe0f", "Acme XX"},
+		{"registered with presentation selector", "Acme \u00ae\ufe0f", "Acme XX"},
+		{"bare copyright", "Acme \u00a9", "Acme X"},
+		{"bare registered", "Acme \u00ae", "Acme X"},
+		{"copyright with text selector", "Acme \u00a9\ufe0e", "Acme X"},
+		{"registered with text selector", "Acme \u00ae\ufe0e", "Acme X"},
+		{"keycap", "Acme 1\ufe0f\u20e3", "Acme XX"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			a := &app{}
+			rows := [][]string{{tc.org, "owner"}, {tc.ascii, "owner"}}
+			if err := a.printTable(&buf, []string{"ORG", "ROLE"}, rows); err != nil {
+				t.Fatal(err)
+			}
+			lines := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
+			if len(lines) != 3 {
+				t.Fatalf("table = %q, want a header and two rows", buf.String())
+			}
+			padding := func(line, name string) int {
+				rest := strings.TrimSuffix(strings.TrimPrefix(line, name), "owner")
+				if strings.Trim(rest, " ") != "" {
+					t.Fatalf("line %q is not %q, spaces and \"owner\"", line, name)
+				}
+				return len(rest)
+			}
+			if got, want := padding(lines[1], tc.org), padding(lines[2], tc.ascii); got != want {
+				t.Fatalf("ROLE column starts after %d spaces for %q but %d for %q in %q", got, tc.org, want, tc.ascii, buf.String())
+			}
+		})
+	}
+}
+
 func TestPrintTableAlignsWideHeader(t *testing.T) {
 	var buf bytes.Buffer
 	a := &app{}
@@ -286,6 +351,31 @@ func TestDisplayWidth(t *testing.T) {
 		{"narrow emoji without selector", "✈", 1},
 		{"ASCII with presentation selector", "1\ufe0f", 1},
 		{"text presentation selector", "✈\ufe0e", 1},
+		{"keycap digit", "1\ufe0f\u20e3", 2},
+		{"keycap zero", "0\ufe0f\u20e3", 2},
+		{"keycap number sign", "#\ufe0f\u20e3", 2},
+		{"keycap asterisk", "*\ufe0f\u20e3", 2},
+		{"keycap followed by digit", "1\ufe0f\u20e32", 3},
+		{"two keycaps", "1\ufe0f\u20e32\ufe0f\u20e3", 4},
+		{"keycap without selector", "1\u20e3", 1},
+		{"keycap with text selector", "1\ufe0e\u20e3", 1},
+		{"keycap with repeated selector", "1\ufe0f\ufe0f\u20e3", 1},
+		{"keycap with a mark before the selector", "1\u0301\ufe0f\u20e3", 1},
+		{"keycap with a mark before the enclosing mark", "1\ufe0f\u0301\u20e3", 1},
+		{"plain digit", "1", 1},
+		{"enclosing keycap after a letter", "a\ufe0f\u20e3", 1},
+		{"enclosing circle after a digit", "1\ufe0f\u20dd", 1},
+		{"lone enclosing keycap", "\u20e3", 0},
+		{"copyright with presentation selector", "\u00a9\ufe0f", 2},
+		{"registered with presentation selector", "\u00ae\ufe0f", 2},
+		{"bare copyright", "\u00a9", 1},
+		{"bare registered", "\u00ae", 1},
+		{"copyright with text selector", "\u00a9\ufe0e", 1},
+		{"registered with text selector", "\u00ae\ufe0e", 1},
+		{"copyright with repeated selector", "\u00a9\ufe0f\ufe0f", 2},
+		{"copyright with a mark before the selector", "\u00a9\u0301\ufe0f", 2},
+		{"Latin letter with presentation selector", "e\ufe0f", 1},
+		{"trademark with presentation selector", "\u2122\ufe0f", 2},
 		{"lone presentation selector", "\ufe0f", 0},
 		{"precomposed Hangul", "한", 2},
 		{"two-jamo syllable", "\u1112\u1161", 2},
