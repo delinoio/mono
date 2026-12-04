@@ -283,7 +283,16 @@ const (
 )
 
 func startFailure(err error) *ownsandv1.ExecEvent {
+	return startFailureIn(err, "")
+}
+
+// startFailureIn maps a start error of a command that runs in dir. An existing
+// program whose interpreter is missing is not a missing program, and the
+// message names no path.
+func startFailureIn(err error, dir string) *ownsandv1.ExecEvent {
 	switch {
+	case errors.Is(err, fs.ErrNotExist) && !errors.Is(err, exec.ErrNotFound) && isMissingInterpreter(err, dir):
+		return failedEvent(ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_OTHER, "program interpreter is not available")
 	case errors.Is(err, exec.ErrNotFound), errors.Is(err, fs.ErrNotExist):
 		return failedEvent(ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_PROGRAM_NOT_FOUND, "program not found")
 	case errors.Is(err, fs.ErrPermission), isNotExecutable(err):
@@ -320,7 +329,7 @@ func (m *execManager) run(req *ownsandv1.ExecRequest, l *execlog.Log) {
 	afterTimeout := m.timeoutAfterFunc
 	m.mu.Unlock()
 	if err := cmd.Start(); err != nil {
-		ev := startFailure(err)
+		ev := startFailureIn(err, cmd.Dir)
 		l.Start(now)
 		l.Finish(ev, m.now())
 		logger.Info("exec failed to start", "reason", ev.GetFailed().GetReason().String())
