@@ -1477,19 +1477,35 @@ func TestDeleteRetryAfterListingFailure(t *testing.T) {
 	}
 }
 
-// TestFailedStartCleanupDoesNotNeedProcessListing checks that a Create whose
-// helper does not become ready kills the helper and removes the sandbox even
-// when the process listing is unavailable. The caller records a failed create
-// as terminal and never deletes the sandbox again, so the runtime must finish
-// the cleanup itself. The helper was never handed out, so it has no exec
-// workers that the listing would have to find.
-func TestFailedStartCleanupDoesNotNeedProcessListing(t *testing.T) {
-	rt := newRuntime(t)
-	id, err := uuidv7.NewString()
-	if err != nil {
-		t.Fatal(err)
-	}
-	spec := vmruntime.Spec{SandboxID: id, Dir: longSandboxDir(t), GuestOS: hostGuestOS, BaseImage: hostBaseImage}
+// silentHelperScript is a test-owned stand-in for the guest binary. It records
+// its PID in the file that $SILENT_HELPER_PID_FILE names and then waits
+// without ever listening on the socket, so the runtime's readiness wait runs
+// until its context ends.
+const silentHelperScript = `#!/bin/sh
+echo "$$" > "$SILENT_HELPER_PID_FILE.tmp" && mv "$SILENT_HELPER_PID_FILE.tmp" "$SILENT_HELPER_PID_FILE"
+exec sleep 600
+`
+
+// failedReadinessFixture is the outcome of a Create whose helper started but
+// never became ready and whose context was canceled after the helper started.
+type failedReadinessFixture struct {
+	spec       vmruntime.Spec
+	tmp        string
+	helperPID  int
+	createErr  error
+	listCalls  int
+	rt         *Runtime
+	helperGone bool
+}
+
+// runFailedReadinessFixture runs Create against a runtime whose helper binary
+// is binary. It returns an error, and not a test failure, when Create fails
+// before the helper starts, so that a test can show that such a failure does
+// not satisfy the fixture.
+func runFailedReadinessFixture(t *testing.T, binary string) (*failedReadinessFixture, error) {
+	t.Helper()
+	pidFile := filepath.Join(t.TempDir(), "helper.pid")
+	t.Setenv("SILENT_HELPER_PID_FILE", pidFile)
 	// A private, short TMPDIR receives the socket directory, so that the
 	// check below does not see the socket directories of other test packages
 	// that run at the same time.
@@ -1500,32 +1516,101 @@ func TestFailedStartCleanupDoesNotNeedProcessListing(t *testing.T) {
 	t.Cleanup(func() { os.RemoveAll(tmp) })
 	t.Setenv("TMPDIR", tmp)
 
-	// A canceled context fails the readiness wait. Set an empty PATH so the
-	// macOS process listing would also fail if cleanup tried to use it.
-	canceled, cancel := context.WithCancel(context.Background())
-	cancel()
-	oldPath := os.Getenv("PATH")
-	if err := os.Setenv("PATH", t.TempDir()); err != nil {
+	rt := newRuntime(t)
+	rt.guestBinary = binary
+	f := &failedReadinessFixture{tmp: tmp, rt: rt}
+	// The seam fails every process listing and counts it: the cleanup of a
+	// failed start must not list processes on either platform.
+	var mu sync.Mutex
+	rt.listProcesses = func(context.Context) ([]process, error) {
+		mu.Lock()
+		f.listCalls++
+		mu.Unlock()
+		return nil, errors.New("process listing is unavailable")
+	}
+	id, err := uuidv7.NewString()
+	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = rt.Create(canceled, spec)
-	if restoreErr := os.Setenv("PATH", oldPath); restoreErr != nil {
-		t.Fatal(restoreErr)
-	}
-	if err == nil {
-		t.Fatal("Create with a canceled context succeeded; want an error")
-	}
-	if v, err := rt.lookup(id); err == nil {
-		if !v.hasExited() {
-			_ = v.helper.signal(sigKill)
+	f.spec = vmruntime.Spec{SandboxID: id, Dir: longSandboxDir(t), GuestOS: hostGuestOS, BaseImage: hostBaseImage}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := rt.Create(ctx, f.spec)
+		done <- err
+	}()
+	deadline := time.After(10 * time.Second)
+	for f.helperPID == 0 {
+		select {
+		case err := <-done:
+			return nil, fmt.Errorf("Create returned before the helper started: %v", err)
+		case <-deadline:
+			cancel()
+			<-done
+			return nil, errors.New("the helper did not start within 10s")
+		case <-time.After(10 * time.Millisecond):
 		}
-		t.Fatal("sandbox is still tracked after the failed Create; the caller cannot retry the cleanup")
+		if data, err := os.ReadFile(pidFile); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+				f.helperPID = pid
+			}
+		}
 	}
-	if _, err := os.Stat(spec.Dir); !os.IsNotExist(err) {
+	// The helper started and has not reported readiness: cancel now.
+	cancel()
+	select {
+	case f.createErr = <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("Create did not return after its context was canceled")
+	}
+	f.helperGone = errors.Is(syscall.Kill(f.helperPID, 0), syscall.ESRCH)
+	return f, nil
+}
+
+// TestFailedStartCleanupDoesNotNeedProcessListing checks that a Create whose
+// helper started but does not become ready kills the helper and removes the
+// sandbox even when the process listing is unavailable. The caller records a
+// failed create as terminal and never deletes the sandbox again, so the
+// runtime must finish the cleanup itself. The helper was never handed out, so
+// it has no exec workers that the listing would have to find.
+func TestFailedStartCleanupDoesNotNeedProcessListing(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "silent-guest")
+	if err := os.WriteFile(script, []byte(silentHelperScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := runFailedReadinessFixture(t, script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(f.createErr, context.Canceled) || !strings.Contains(f.createErr.Error(), "not ready") {
+		t.Fatalf("Create error = %v; want a readiness-wait error that wraps context.Canceled", f.createErr)
+	}
+	if !f.helperGone {
+		_ = syscall.Kill(f.helperPID, syscall.SIGKILL)
+		t.Errorf("helper PID %d is still alive after the failed Create", f.helperPID)
+	}
+	if _, err := f.rt.lookup(f.spec.SandboxID); err == nil {
+		t.Error("sandbox is still tracked after the failed Create; the caller cannot retry the cleanup")
+	}
+	if _, err := os.Stat(f.spec.Dir); !os.IsNotExist(err) {
 		t.Errorf("sandbox directory after the failed Create: %v; want it removed", err)
 	}
-	if entries, err := os.ReadDir(tmp); err != nil || len(entries) != 0 {
-		t.Errorf("TMPDIR entries after the failed Create: %v, %v; want none", entries, err)
+	if entries, err := os.ReadDir(f.tmp); err != nil || len(entries) != 0 {
+		t.Errorf("socket directory entries after the failed Create: %v, %v; want none", entries, err)
+	}
+	if f.listCalls != 0 {
+		t.Errorf("process listing calls during the failed start cleanup = %d; want 0", f.listCalls)
+	}
+}
+
+// TestFailedStartCleanupFixtureRejectsPreLaunchFailure shows that the fixture
+// above cannot pass on a Create that fails before the helper starts: with a
+// missing helper binary the helper never records its PID.
+func TestFailedStartCleanupFixtureRejectsPreLaunchFailure(t *testing.T) {
+	if _, err := runFailedReadinessFixture(t, filepath.Join(t.TempDir(), "missing-guest")); err == nil {
+		t.Fatal("the fixture accepted a Create that failed before the helper started")
 	}
 }
 
