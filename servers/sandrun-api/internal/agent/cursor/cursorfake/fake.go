@@ -120,6 +120,9 @@ type Fake struct {
 	claims map[string]liveClaim
 	// connected are the worker IDs whose worker is connected.
 	connected map[string]bool
+	// inUse are the worker IDs that Cursor reports as in use: a worker that
+	// serves a turn. Release of a claim of such a worker answers 400.
+	inUse map[string]bool
 	// Failed and Released record the fail messages and releases by request.
 	failed          map[string]string
 	failAttempts    map[string]int
@@ -147,7 +150,7 @@ type Fake struct {
 
 // New starts a fake for a pool with one service account key.
 func New(t testing.TB, key, pool string) *Fake {
-	f := &Fake{Key: key, Pool: pool, claims: map[string]liveClaim{}, connected: map[string]bool{}, failed: map[string]string{},
+	f := &Fake{Key: key, Pool: pool, claims: map[string]liveClaim{}, connected: map[string]bool{}, inUse: map[string]bool{}, failed: map[string]string{},
 		failAttempts: map[string]int{}, releaseAttempts: map[string]int{}, released: map[string]int{}, claimsN: map[string]int{}, streams: map[int]*streamQueue{}, closing: make(chan struct{})}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.close)
@@ -316,6 +319,11 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		worker := claim.workerID
 		switch action {
 		case "release":
+			if f.inUse[worker] {
+				// Vendor behavior: the claim and the queue stay as they are.
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Worker in use"})
+				return
+			}
 			delete(f.claims, id)
 			if !f.connected[worker] {
 				f.pending = append(f.pending, claim.request)
@@ -347,7 +355,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		var missing []string
 		for _, id := range ids {
 			if f.connected[id] {
-				workers = append(workers, map[string]any{"workerId": id, "connectedAtMs": time.Now().UnixMilli(), "isInUse": true})
+				workers = append(workers, map[string]any{"workerId": id, "connectedAtMs": time.Now().UnixMilli(), "isInUse": f.inUse[id]})
 			} else {
 				missing = append(missing, id)
 			}
@@ -622,12 +630,27 @@ func (f *Fake) Connect(workerID string) {
 	f.connected[workerID] = true
 }
 
+// SetWorkerInUse marks a connected worker as in use, or idle again, as Cursor
+// does while the worker serves a turn. The status listing reports isInUse and
+// a release of the claim of an in-use worker answers `400 Worker in use` and
+// keeps the claim and the queue unchanged.
+func (f *Fake) SetWorkerInUse(workerID string, on bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if on {
+		f.inUse[workerID] = true
+		return
+	}
+	delete(f.inUse, workerID)
+}
+
 // Disconnect marks a worker as gone and frees its claim, as Cursor does
 // when the worker exits after its idle release timeout.
 func (f *Fake) Disconnect(workerID string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	delete(f.connected, workerID)
+	delete(f.inUse, workerID)
 	for id, claim := range f.claims {
 		if claim.workerID == workerID {
 			delete(f.claims, id)

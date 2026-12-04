@@ -59,11 +59,58 @@ func TestReleasedClaimRequeuesOnlyUnstartedDemand(t *testing.T) {
 		claimRequest(t, f, original.ID, "worker-1")
 		f.Connect("worker-1")
 
+		// A connected worker that serves no turn is listed but not in use.
+		status := workerStatus(t, f, "worker-1")
+		if len(status.Workers) != 1 || status.Workers[0].IsInUse || status.Workers[0].ConnectedAtMs == 0 {
+			t.Fatalf("connected idle worker status = %+v, want listed and not in use", status)
+		}
+
 		callFake(t, f, http.MethodPost, "/claims/"+original.ID+"/release", "", http.StatusOK, nil)
 		if worker, held := f.Claim(original.ID); held {
 			t.Fatalf("claim still held by %q after release", worker)
 		}
 		expectPending(t, f)
+	})
+
+	t.Run("release_of_in_use_worker_is_rejected", func(t *testing.T) {
+		f := cursorfake.New(t, "test-key", "test-pool")
+		original := f.AddRequest("bc-in-use", false)
+		claimRequest(t, f, original.ID, "worker-1")
+		f.Connect("worker-1")
+		f.SetWorkerInUse("worker-1", true)
+
+		status := workerStatus(t, f, "worker-1")
+		if len(status.Workers) != 1 || !status.Workers[0].IsInUse {
+			t.Fatalf("in-use worker status = %+v, want listed and in use", status)
+		}
+
+		path := "/claims/" + original.ID + "/release"
+		var rejection struct {
+			Error string `json:"error"`
+		}
+		callFake(t, f, http.MethodPost, path, "", http.StatusBadRequest, &rejection)
+		if rejection.Error != "Worker in use" {
+			t.Fatalf("release error = %q, want %q", rejection.Error, "Worker in use")
+		}
+		if worker, held := f.Claim(original.ID); !held || worker != "worker-1" {
+			t.Fatalf("claim after rejected release = (%q, %t), want worker-1", worker, held)
+		}
+		expectPending(t, f)
+
+		f.SetWorkerInUse("worker-1", false)
+		status = workerStatus(t, f, "worker-1")
+		if len(status.Workers) != 1 || status.Workers[0].IsInUse {
+			t.Fatalf("idle worker status = %+v, want listed and not in use", status)
+		}
+		callFake(t, f, http.MethodPost, path, "", http.StatusOK, nil)
+		if worker, held := f.Claim(original.ID); held {
+			t.Fatalf("claim still held by %q after release", worker)
+		}
+		// The worker stays connected, so the released request is not re-queued.
+		expectPending(t, f)
+		if got := f.Released(original.ID); got != 1 {
+			t.Fatalf("releases = %d, want 1", got)
+		}
 	})
 
 	t.Run("release_after_transient_failure", func(t *testing.T) {
@@ -83,6 +130,21 @@ func TestReleasedClaimRequeuesOnlyUnstartedDemand(t *testing.T) {
 		callFake(t, f, http.MethodPost, path, "", http.StatusOK, nil)
 		expectPending(t, f, original)
 	})
+}
+
+type workerStatusResponse struct {
+	Workers []struct {
+		WorkerID      string `json:"workerId"`
+		ConnectedAtMs int64  `json:"connectedAtMs"`
+		IsInUse       bool   `json:"isInUse"`
+	} `json:"workers"`
+}
+
+func workerStatus(t *testing.T, f *cursorfake.Fake, workerIDs string) workerStatusResponse {
+	t.Helper()
+	var status workerStatusResponse
+	callFake(t, f, http.MethodGet, "?workerIds="+workerIDs, "", http.StatusOK, &status)
+	return status
 }
 
 func claimRequest(t *testing.T, f *cursorfake.Fake, id, workerID string) {
