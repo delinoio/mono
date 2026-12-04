@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -145,5 +146,78 @@ func TestWarmCreateYieldsToRequestQueuedAfterQueueRead(t *testing.T) {
 	}
 	if got := provider.lookups[1:]; !(got[0] == templateA && got[1] == templateB) && !(got[0] == templateB && got[1] == templateA) {
 		t.Fatalf("resumed warm fill looked up %v, want both %s and %s", got, templateA, templateB)
+	}
+}
+
+// TestWarmCreateYieldsToRequestCommittedDuringProfileLockWait holds the warm
+// profile row lock so the warm reservation waits on it, then commits a
+// request for another profile before it releases the lock. The reservation
+// must read the queue after the wait and yield to that request.
+func TestWarmCreateYieldsToRequestCommittedDuringProfileLockWait(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name            string
+		queueDuringWait bool
+	}{
+		{name: "request committed during the wait", queueDuringWait: true},
+		{name: "no demand control"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorkWorld(t, devsession.Timing{})
+			w.env.StopBackground()
+			ctx := t.Context()
+			warmID := w.createProfile(t, devProfileProto("warm", 1, 0))
+			coldID := w.createProfile(t, devProfileProto("cold", 0, 0))
+
+			// Profile updates and deletion take this lock before they change
+			// the profile, so a reservation waits behind them.
+			holder := holdTxOutsidePool(t, w.env, "SELECT 1 FROM runner_profiles WHERE runner_profile_id = $1 FOR UPDATE", warmID)
+			passDone := make(chan struct{})
+			go func() {
+				defer close(passDone)
+				w.l.Engine.Pass(ctx, w.org.ID)
+			}()
+			// The queue is empty when the pass reads it, so the pass reaches the
+			// warm reservation and blocks on the profile lock.
+			waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: "AND warm_revision = $2 FOR NO KEY UPDATE"})
+
+			var sessionID string
+			if tc.queueDuringWait {
+				sessionID = w.createSession(t, w.env.User(w.org.Member), coldID).GetDevSessionId()
+			}
+			holder.commit()
+			select {
+			case <-passDone:
+			case <-time.After(lockWaitTimeout):
+				t.Fatal("the pass did not finish after the profile lock was released")
+			}
+
+			if !tc.queueDuringWait {
+				if n := w.fake.Calls("CreateSandbox"); n == 0 {
+					t.Fatal("no warm CreateSandbox call without queued demand")
+				}
+				if n := profileRunnerCount(t, w, warmID, sandrunv1.RunnerState_RUNNER_STATE_CREATING) +
+					profileRunnerCount(t, w, warmID, sandrunv1.RunnerState_RUNNER_STATE_WARM); n != 1 {
+					t.Fatalf("warm runners without queued demand = %d, want 1", n)
+				}
+				return
+			}
+			if n := w.fake.Calls("CreateSandbox"); n != 0 {
+				t.Fatalf("CreateSandbox calls after the warm create yielded = %d, want 0", n)
+			}
+			var reserved int
+			if err := w.env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM runners WHERE runner_profile_id = $1", warmID).Scan(&reserved); err != nil {
+				t.Fatal(err)
+			}
+			if reserved != 0 {
+				t.Fatalf("warm runners reserved ahead of a queued request = %d, want 0", reserved)
+			}
+			// The next pass dispatches the request.
+			w.l.Engine.Pass(ctx, w.org.ID)
+			if s := w.session(t, sessionID); s.GetRunnerId() == "" {
+				t.Fatalf("request did not get a runner on the next pass: %v", s)
+			}
+		})
 	}
 }
