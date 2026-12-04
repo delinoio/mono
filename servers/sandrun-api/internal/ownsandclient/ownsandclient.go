@@ -24,6 +24,24 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/metrics"
 )
 
+// ErrTemplateNotFound is the cause of the not_found error that TemplateGuestOS
+// returns after it scanned the complete template list without a match. Use
+// TemplateConfirmedMissing to read it.
+var ErrTemplateNotFound = errors.New("template not found")
+
+// TemplateConfirmedMissing reports whether a TemplateGuestOS error proves that
+// the template does not exist: OwnSand itself answered not_found, or the
+// adapter found no match in the complete template list. A not_found code that
+// the client made from the plain HTTP 404 of an intermediary (for example a
+// proxy or a wrong base path) proves nothing about the template, so it is not
+// a confirmed absence.
+func TemplateConfirmedMissing(err error) bool {
+	if err == nil || connect.CodeOf(err) != connect.CodeNotFound {
+		return false
+	}
+	return errors.Is(err, ErrTemplateNotFound) || connect.IsWireError(err)
+}
+
 // Client is one OwnSand organization, authenticated with its API key.
 // Errors are Connect errors of the OwnSand API (or of the SDK's data path)
 // and never contain the key.
@@ -31,7 +49,9 @@ type Client interface {
 	// ListDevices returns every device that is not removed.
 	ListDevices(ctx context.Context) ([]*ownsandv1.Device, error)
 	// TemplateGuestOS returns the guest OS of a template (the guest OS of
-	// its snapshot). An unknown template fails with not_found.
+	// its snapshot). An unknown template fails with not_found that
+	// TemplateConfirmedMissing recognizes. Any other error, including a
+	// not_found without such proof, leaves the template state unknown.
 	TemplateGuestOS(ctx context.Context, templateID string) (ownsandv1.GuestOs, error)
 	// CreateSandbox sends the request as given, including the caller's
 	// idempotency_key, without retries: the caller stores the key first and
@@ -154,7 +174,7 @@ func (s *sdkClient) templateGuestOS(ctx context.Context, templateID string, obse
 			}
 		}
 		if token = res.GetNextPageToken(); token == "" {
-			return 0, connect.NewError(connect.CodeNotFound, errors.New("template not found"))
+			return 0, connect.NewError(connect.CodeNotFound, ErrTemplateNotFound)
 		}
 		if _, repeated := seen[token]; repeated {
 			return 0, connect.NewError(connect.CodeInternal, errors.New("OwnSand ListTemplates returned a repeated page token"))
