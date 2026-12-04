@@ -232,14 +232,42 @@ func (s *Server) Integrations() ([]*sandrunv1.AgentIntegration, []*sandrunv1.Cre
 	return out, cloneMessages(s.integrationReqs)
 }
 
+// Name limits of sandrun-api.
+const (
+	maxOrganizationNameLength = 100
+	maxAPIKeyNameLength       = 64
+)
+
+// validateDisplayName applies the display name rules of sandrun-api: 1 to
+// maxChars characters of valid UTF-8, not only white space, without C0, DEL or
+// C1 control characters. It does not trim the name.
+func validateDisplayName(field, name string, maxChars int) error {
+	invalid := func(format string, args ...any) error {
+		return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid "+field+": "+format, args...))
+	}
+	if strings.TrimSpace(name) == "" {
+		return invalid("is required")
+	}
+	if !utf8.ValidString(name) {
+		return invalid("must be valid UTF-8")
+	}
+	if utf8.RuneCountInString(name) > maxChars {
+		return invalid("must be at most %d characters", maxChars)
+	}
+	if strings.ContainsFunc(name, unicode.IsControl) {
+		return invalid("must not contain control characters")
+	}
+	return nil
+}
+
 type orgService struct {
 	sandrunv1connect.UnimplementedOrganizationServiceHandler
 	s *Server
 }
 
 func (o *orgService) CreateOrganization(_ context.Context, req *connect.Request[sandrunv1.CreateOrganizationRequest]) (*connect.Response[sandrunv1.CreateOrganizationResponse], error) {
-	if req.Msg.GetName() == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("name is required"))
+	if err := validateDisplayName("name", req.Msg.GetName(), maxOrganizationNameLength); err != nil {
+		return nil, err
 	}
 	o.s.mu.Lock()
 	defer o.s.mu.Unlock()
@@ -1158,17 +1186,8 @@ func (a *apiKeyService) CreateApiKey(_ context.Context, req *connect.Request[san
 		return nil, err
 	}
 	name := req.Msg.GetName()
-	if strings.TrimSpace(name) == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid name: is required"))
-	}
-	if !utf8.ValidString(name) {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid name: must be valid UTF-8"))
-	}
-	if utf8.RuneCountInString(name) > 64 {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid name: must be at most 64 characters"))
-	}
-	if strings.ContainsFunc(name, unicode.IsControl) {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid name: must not contain control characters"))
+	if err := validateDisplayName("name", name, maxAPIKeyNameLength); err != nil {
+		return nil, err
 	}
 	now := time.Now()
 	expiresAt := req.Msg.GetExpiresAt()
