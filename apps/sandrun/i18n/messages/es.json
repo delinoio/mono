@@ -300,7 +300,7 @@
   "runners.column.runner": "Ejecutor",
   "runners.endReasonWithDetail": "{reason} ({detail})",
   "runners.deleteDialog.title": "¿Eliminar este ejecutor?",
-  "runners.deleteDialog.description": "SandRun elimina el ejecutor y su entorno aislado de OwnSand. El trabajo en ejecución se detiene de inmediato. Esta acción no se puede deshacer.",
+  "runners.deleteDialog.description": "SandRun empieza a eliminar el ejecutor y su entorno aislado de OwnSand. El trabajo en ejecución se detiene cuando el entorno aislado termina. Esta acción no se puede deshacer.",
   "runners.deleteDialog.confirm": "Eliminar ejecutor",
   "common.column.request": "Solicitud",
   "common.column.priority": "Prioridad",

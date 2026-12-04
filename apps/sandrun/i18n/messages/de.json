@@ -300,7 +300,7 @@
   "runners.column.runner": "Runner",
   "runners.endReasonWithDetail": "{reason} ({detail})",
   "runners.deleteDialog.title": "Diesen Runner löschen?",
-  "runners.deleteDialog.description": "SandRun löscht den Runner und seine OwnSand-Sandbox. Darin laufende Arbeit wird sofort beendet. Dies kann nicht rückgängig gemacht werden.",
+  "runners.deleteDialog.description": "SandRun beginnt, den Runner und seine OwnSand-Sandbox zu löschen. Darin laufende Arbeit wird beendet, sobald die Sandbox endet. Dies kann nicht rückgängig gemacht werden.",
   "runners.deleteDialog.confirm": "Runner löschen",
   "common.column.request": "Anfrage",
   "common.column.priority": "Priorität",

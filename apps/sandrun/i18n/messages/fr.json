@@ -300,7 +300,7 @@
   "runners.column.runner": "Exécuteur",
   "runners.endReasonWithDetail": "{reason} ({detail})",
   "runners.deleteDialog.title": "Supprimer cet exécuteur ?",
-  "runners.deleteDialog.description": "SandRun supprime l’exécuteur et son bac à sable OwnSand. Tout travail en cours sur cet exécuteur s’arrête immédiatement. Cette action est irréversible.",
+  "runners.deleteDialog.description": "SandRun commence à supprimer l’exécuteur et son bac à sable OwnSand. Tout travail en cours sur cet exécuteur s’arrête lorsque le bac à sable prend fin. Cette action est irréversible.",
   "runners.deleteDialog.confirm": "Supprimer l’exécuteur",
   "common.column.request": "Demande",
   "common.column.priority": "Priorité",

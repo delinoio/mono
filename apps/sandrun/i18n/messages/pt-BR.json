@@ -300,7 +300,7 @@
   "runners.column.runner": "Executor",
   "runners.endReasonWithDetail": "{reason} ({detail})",
   "runners.deleteDialog.title": "Excluir este executor?",
-  "runners.deleteDialog.description": "O SandRun exclui o executor e seu sandbox do OwnSand. Todo trabalho em execução nele é interrompido imediatamente. Essa ação não pode ser desfeita.",
+  "runners.deleteDialog.description": "O SandRun começa a excluir o executor e seu sandbox do OwnSand. Todo trabalho em execução nele é interrompido quando o sandbox termina. Essa ação não pode ser desfeita.",
   "runners.deleteDialog.confirm": "Excluir executor",
   "common.column.request": "Solicitação",
   "common.column.priority": "Prioridade",

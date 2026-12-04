@@ -300,7 +300,7 @@
   "runners.column.runner": "러너",
   "runners.endReasonWithDetail": "{reason} ({detail})",
   "runners.deleteDialog.title": "이 러너를 삭제하시겠습니까?",
-  "runners.deleteDialog.description": "SandRun이 러너와 해당 OwnSand 샌드박스를 삭제합니다. 그 안에서 실행 중인 작업은 즉시 중단됩니다. 이 작업은 되돌릴 수 없습니다.",
+  "runners.deleteDialog.description": "SandRun이 러너와 해당 OwnSand 샌드박스 삭제를 시작합니다. 그 안에서 실행 중인 작업은 샌드박스가 종료될 때 중단됩니다. 이 작업은 되돌릴 수 없습니다.",
   "runners.deleteDialog.confirm": "러너 삭제",
   "common.column.request": "요청",
   "common.column.priority": "우선순위",

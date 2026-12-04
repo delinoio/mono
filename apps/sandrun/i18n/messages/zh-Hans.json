@@ -300,7 +300,7 @@
   "runners.column.runner": "运行器",
   "runners.endReasonWithDetail": "{reason}（{detail}）",
   "runners.deleteDialog.title": "删除此运行器？",
-  "runners.deleteDialog.description": "SandRun 将删除此运行器及其 OwnSand 沙箱。其中正在运行的工作会立即停止。此操作无法撤销。",
+  "runners.deleteDialog.description": "SandRun 将开始删除此运行器及其 OwnSand 沙箱。其中正在运行的工作会在沙箱结束时停止。此操作无法撤销。",
   "runners.deleteDialog.confirm": "删除运行器",
   "common.column.request": "请求",
   "common.column.priority": "优先级",

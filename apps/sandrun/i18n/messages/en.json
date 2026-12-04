@@ -304,7 +304,7 @@
   "runners.column.runner": "Runner",
   "runners.endReasonWithDetail": "{reason} ({detail})",
   "runners.deleteDialog.title": "Delete this runner?",
-  "runners.deleteDialog.description": "SandRun deletes the runner and its OwnSand sandbox. Work that runs in it stops at once. This cannot be undone.",
+  "runners.deleteDialog.description": "SandRun starts deleting the runner and its OwnSand sandbox. Work that runs in it stops when the sandbox ends. This cannot be undone.",
   "runners.deleteDialog.confirm": "Delete runner",
   "common.column.request": "Request",
   "common.column.priority": "Priority",
