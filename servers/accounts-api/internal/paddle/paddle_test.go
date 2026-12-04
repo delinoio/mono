@@ -94,6 +94,18 @@ func TestClientCheckoutAndSubscription(t *testing.T) {
 	if err != nil || !sub.CancelsAtPeriodEnd() || sub.Status != paddle.SubscriptionStatusActive {
 		t.Fatalf("CancelSubscription = %+v, %v", sub, err)
 	}
+	cancelRequests := 0
+	for _, r := range fake.Requests() {
+		if r.Method == http.MethodPost && r.Path == "/subscriptions/sub_1/cancel" {
+			cancelRequests++
+			if got := r.Body["effective_from"]; got != string(paddle.EffectiveNextBillingPeriod) {
+				t.Fatalf("cancel request effective_from = %v, want %q", got, paddle.EffectiveNextBillingPeriod)
+			}
+		}
+	}
+	if cancelRequests != 1 {
+		t.Fatalf("recorded %d cancel requests, want 1", cancelRequests)
+	}
 	sub, err = client.RemoveScheduledChange(ctx, "sub_1")
 	if err != nil || sub.CancelsAtPeriodEnd() {
 		t.Fatalf("RemoveScheduledChange = %+v, %v", sub, err)

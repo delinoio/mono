@@ -434,7 +434,16 @@ func (s *Server) serveSubscription(w http.ResponseWriter, r *http.Request, parts
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"type": "request_error", "code": "subscription_update_when_canceled"}})
 			return
 		}
-		if body["effective_from"] == string(paddle.EffectiveImmediately) {
+		// Paddle requires the timing of a cancellation. The fake rejects a
+		// missing or unknown value instead of treating it as a scheduled
+		// cancellation, so that a client that omits or changes the timing
+		// fails its test.
+		effectiveFrom, _ := body["effective_from"].(string)
+		if effectiveFrom != string(paddle.EffectiveImmediately) && effectiveFrom != string(paddle.EffectiveNextBillingPeriod) {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"type": "request_error", "code": "invalid_field"}})
+			return
+		}
+		if effectiveFrom == string(paddle.EffectiveImmediately) {
 			sub.Status = paddle.SubscriptionStatusCanceled
 			sub.CanceledAt = &now
 			sub.CurrentBillingPeriod = nil

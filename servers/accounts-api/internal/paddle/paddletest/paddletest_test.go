@@ -264,6 +264,28 @@ func TestSubscriptionUpdatesAdvanceWithFixedClock(t *testing.T) {
 	}
 }
 
+func TestCancelRejectsMissingOrUnknownTiming(t *testing.T) {
+	t.Parallel()
+
+	const path = "/subscriptions/sub_timing/cancel"
+	for name, requestBody := range map[string]string{
+		"missing":   `{}`,
+		"empty":     `{"effective_from":""}`,
+		"unknown":   `{"effective_from":"next_month"}`,
+		"not text":  `{"effective_from":1}`,
+		"wrong key": `{"effective_at":"next_billing_period"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			fake := New(t)
+			fake.SetSubscription(paddle.Subscription{ID: "sub_timing", Status: paddle.SubscriptionStatusActive})
+			assertRuleResponse(t, fake, http.MethodPost, path, requestBody, http.StatusBadRequest,
+				"{\"error\":{\"code\":\"invalid_field\",\"type\":\"request_error\"}}\n")
+		})
+	}
+}
+
 func transactionRequest(method, path, body string) *http.Request {
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
 	request.Header.Set("Authorization", "Bearer "+APIKey)
