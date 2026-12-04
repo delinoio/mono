@@ -57,6 +57,10 @@ LABEL io.delino.sandrun.ownsand-removal="rollback-guard-v1"
 # The build recovers a pending Cursor program start on lease handoff. The VPS
 # rollback rejects a target without this label (see scripts/ci/vps-deploy.sh).
 LABEL io.delino.sandrun.cursor-start="reservation-v1"
+# The build keeps a GitHub surplus check that retains a runner removal claim
+# and recovers the claim. The VPS rollback rejects a target without this label
+# while any claim is retained.
+LABEL io.delino.sandrun.surplus-claims="recovery-v1"
 COPY dist/sandrun-api /usr/local/bin/sandrun-api
 COPY --from=claude /claude/claude /usr/local/bin/claude
 # FSL-1.1-ALv2 terms and copyright notice (servers/LICENSE).

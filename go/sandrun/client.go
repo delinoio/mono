@@ -120,7 +120,9 @@ func New(opts Options) (*Client, error) {
 	if base == "" {
 		base = DefaultBaseURL
 	}
-	base = strings.TrimRight(base, "/")
+	// Accept one trailing slash as the root path of the origin. Trimming
+	// every slash would accept a path such as "//" as an origin.
+	base = strings.TrimSuffix(base, "/")
 	origin, err := url.Parse(base)
 	// Host can contain a port even when Hostname is empty.
 	if err != nil || origin.Hostname() == "" || (origin.Scheme != "https" && origin.Scheme != "http") {
