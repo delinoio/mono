@@ -63,6 +63,11 @@ type Runtime struct {
 	done   chan struct{}
 	mu     sync.Mutex
 	vms    map[string]*vm
+	// closed is set by Close, after which no create is admitted. creates
+	// holds the admitted creates that have not returned. Both are guarded by
+	// mu.
+	closed  bool
+	creates map[*inflightCreate]struct{}
 	// dialConsole replaces the dial of the COM1 pipe in tests, so they need no
 	// Hyper-V VM. It is nil in production, which dials the named pipe.
 	dialConsole consoleDialer
@@ -72,6 +77,60 @@ type Runtime struct {
 }
 
 var _ vmruntime.Runtime = (*Runtime)(nil)
+
+// errRuntimeClosed is returned by a create after Close.
+var errRuntimeClosed = errors.New("hcsrt: the runtime is closed")
+
+// inflightCreate is an admitted create that has not returned.
+type inflightCreate struct {
+	sandboxID string
+	cancel    context.CancelFunc
+	// done is closed when createVM returned, after its cleanup.
+	done chan struct{}
+}
+
+// admitCreate registers a create of sandboxID. It returns errRuntimeClosed
+// after Close started. The returned context ends when the create is canceled
+// by Close or Delete, and release must run when the create returned.
+func (r *Runtime) admitCreate(ctx context.Context, sandboxID string) (context.Context, func(), error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return nil, nil, errRuntimeClosed
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	c := &inflightCreate{sandboxID: sandboxID, cancel: cancel, done: make(chan struct{})}
+	if r.creates == nil {
+		r.creates = map[*inflightCreate]struct{}{}
+	}
+	r.creates[c] = struct{}{}
+	return cctx, func() {
+		cancel()
+		r.mu.Lock()
+		delete(r.creates, c)
+		r.mu.Unlock()
+		close(c.done)
+	}, nil
+}
+
+// joinCreates cancels the in-flight creates of sandboxID (every create when
+// all is true) and waits until they returned through their cleanup. It does
+// not hold r.mu while it waits, because a create takes r.mu to publish and to
+// clean up.
+func (r *Runtime) joinCreates(sandboxID string, all bool) {
+	r.mu.Lock()
+	var waiting []*inflightCreate
+	for c := range r.creates {
+		if all || c.sandboxID == sandboxID {
+			c.cancel()
+			waiting = append(waiting, c)
+		}
+	}
+	r.mu.Unlock()
+	for _, c := range waiting {
+		<-c.done
+	}
+}
 
 // New returns the runtime and starts the network policy filter refresh.
 func New(opts Options) (vmruntime.Runtime, error) {
@@ -376,9 +435,36 @@ type vmCreateOps struct {
 	growVHDX     func(string, int64) (int64, error)
 	grantVM      func(string, string) error
 	createSystem func(string, any) (*system, error)
+	// startFn and propertiesFn replace the native start and the property
+	// query of the system in tests, so they need no Hyper-V VM. They are nil
+	// in production.
+	startFn      func(*system) error
+	propertiesFn func(*system) (systemProperties, error)
+}
+
+func (o vmCreateOps) start(sys *system) error {
+	if o.startFn != nil {
+		return o.startFn(sys)
+	}
+	return sys.start()
+}
+
+func (o vmCreateOps) properties(sys *system) (systemProperties, error) {
+	if o.propertiesFn != nil {
+		return o.propertiesFn(sys)
+	}
+	return sys.properties()
 }
 
 func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreateOps) (vmruntime.VM, error) {
+	// Close and Delete cancel ctx and wait for this create to return, so the
+	// native handle and the registration of an admitted create never outlive
+	// the sweep of Close.
+	ctx, release, err := r.admitCreate(ctx, spec.SandboxID)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	windowsGuest := spec.GuestOS == ownsandv1.GuestOs_GUEST_OS_WINDOWS
 	start := time.Now()
 	v := &vm{id: spec.SandboxID, dir: spec.Dir, guestOS: spec.GuestOS, network: spec.NetworkMode,
@@ -413,7 +499,6 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 	var (
 		vs   vmSpec
 		size int64
-		err  error
 	)
 	if windowsGuest {
 		vs, size, err = r.prepareWindowsDisk(ctx, spec, ops, prepareDir)
@@ -461,7 +546,7 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 		cleanup()
 		return nil, err
 	}
-	props, err := sys.properties()
+	props, err := ops.properties(sys)
 	if err == nil {
 		v.runtimeID, err = guid.FromString(props.RuntimeID)
 	}
@@ -473,12 +558,20 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 		cleanup()
 		return nil, err
 	}
-	if err := sys.start(); err != nil {
+	if err := ops.start(sys); err != nil {
 		cleanup()
 		return nil, err
 	}
-	v.consoleDone = make(chan struct{})
-	go r.copyConsole(v)
+	// A create canceled while the native start ran must not launch a console
+	// worker for a VM that the cleanup stops next.
+	if err := ctx.Err(); err != nil {
+		cleanup()
+		return nil, err
+	}
+	if !r.startConsole(v) {
+		cleanup()
+		return nil, errors.New("hcsrt: the VM was stopped before its console started")
+	}
 	booted := time.Now()
 	timeout := readyTimeout
 	if windowsGuest {
@@ -556,6 +649,24 @@ func (r *Runtime) prepareLinuxDisk(ctx context.Context, spec vmruntime.Spec, ops
 		vs.Tunnel = &guestLink
 	}
 	return vs, size, nil
+}
+
+// startConsole starts the console worker of v unless the VM is stopping, and
+// reports whether it started. consoleDone is published under v.mu, which
+// stopVM holds when it reads the channel, and stopVM closes v.stopping before
+// it takes v.mu: a worker is either seen by the stop, which waits for it, or
+// not started at all.
+func (r *Runtime) startConsole(v *vm) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	select {
+	case <-v.stopping:
+		return false
+	default:
+	}
+	v.consoleDone = make(chan struct{})
+	go r.copyConsole(v)
+	return true
 }
 
 // copyConsole copies the COM1 output of v to console.log for boot
@@ -959,6 +1070,10 @@ func (r *Runtime) stopOrphan(sandboxID string) error {
 // directory: a VM that still runs may hold its disk, and the sandbox manager
 // retries the delete.
 func (r *Runtime) Delete(_ context.Context, sandboxID string) error {
+	// An admitted create of the sandbox may still hold or attach a native
+	// handle. Cancel it and wait for its cleanup first, so that this delete
+	// stops what the create owns instead of racing it.
+	r.joinCreates(sandboxID, false)
 	r.mu.Lock()
 	v, ok := r.vms[sandboxID]
 	r.mu.Unlock()
@@ -1031,10 +1146,19 @@ func (r *Runtime) Running(context.Context) ([]string, error) {
 	return ids, nil
 }
 
-// Close stops every VM and the filter refresh.
+// Close stops every VM and the filter refresh. It admits no new create,
+// cancels the admitted creates and waits for them to return through their
+// cleanup, and only then sweeps the registrations: a create that registered
+// its VM or attached a native handle after the sweep would otherwise outlive
+// Close. A create whose stop is unconfirmed stays registered, so the sweep
+// stops it again and reports the error.
 func (r *Runtime) Close() error {
 	r.stop()
 	<-r.done
+	r.mu.Lock()
+	r.closed = true
+	r.mu.Unlock()
+	r.joinCreates("", true)
 	r.mu.Lock()
 	ids := make([]string, 0, len(r.vms))
 	for id := range r.vms {
