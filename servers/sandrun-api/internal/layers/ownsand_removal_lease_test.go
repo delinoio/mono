@@ -240,10 +240,18 @@ func TestOwnSandRemovalLeaseLegacyGate(t *testing.T) {
 
 func TestOwnSandRemovalLeaseRenewsAndCancelsAfterLoss(t *testing.T) {
 	t.Parallel()
-	w := newRemovalLeaseWorld(t, 3*time.Second, false)
+	// The claim renewal runs every duration/3 and each renewal step times
+	// out after the same duration/3. A renewal that a loaded runner delays
+	// past that step timeout counts as a lost claim: the first RPC then
+	// releases its mark, and the fence assertions below see an unmarked
+	// link. The test has to wait past the original expiry to observe a
+	// renewal, so it cannot avoid real time, but 3 seconds left a 1 second
+	// step timeout that starved CI jobs exceeded. Use a duration whose
+	// step timeout survives such delays, and bound the test accordingly.
+	w := newRemovalLeaseWorld(t, 9*time.Second, false)
 	var replicaLayers layers.Layers
 	replica := w.replica(t, &replicaLayers, false)
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 
 	var calls atomic.Int32
