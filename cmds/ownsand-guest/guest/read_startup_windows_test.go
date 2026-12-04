@@ -116,7 +116,8 @@ func holdReadStartupFile(t *testing.T, path string) *os.File {
 	if err := os.WriteFile(path, []byte("old snapshot"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	name, err := windows.UTF16PtrFromString(path)
+	// Use the extended path so a temp root deeper than MAX_PATH still opens.
+	name, err := windows.UTF16PtrFromString(extendedPath(path))
 	if err != nil {
 		t.Fatal(err)
 	}
