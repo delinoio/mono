@@ -156,11 +156,18 @@ func (e *Engine) deleteProfileWorkTx(ctx context.Context, tx pgx.Tx, orgID, prof
 		deletions = append(deletions, d)
 	}
 	return func(ctx context.Context) {
+		// Claim releases are quick and must complete, so they ignore
+		// cancellation. The inline sandbox deletions stop when the profile
+		// deletion request ends: the committed DELETING runners keep their
+		// state and the reconciler finishes them.
 		for _, r := range ended {
-			e.releaseClaim(ctx, r)
+			e.releaseClaim(context.WithoutCancel(ctx), r)
 		}
 		for _, d := range deletions {
-			e.FinishDeletion(ctx, d)
+			if ctx.Err() != nil {
+				return
+			}
+			e.FinishDeletionScoped(ctx, d)
 		}
 	}, nil
 }

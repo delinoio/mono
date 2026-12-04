@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -515,6 +516,85 @@ func TestWarmReservationDuringProfileDeletion(t *testing.T) {
 		if n := len(w.fake.Sandboxes(w.osOrg)); n != 1 {
 			t.Fatalf("got %d sandboxes, want one by idempotency key", n)
 		}
+	})
+}
+
+// TestProfileDeletionStopsInlineSandboxDeletesOnCancel covers the post-commit
+// sweep of DeleteRunnerProfile: when the request ends, the in-flight inline
+// DeleteSandbox ends, no further inline delete starts, and the reconciler
+// finishes the committed DELETING runners.
+func TestProfileDeletionStopsInlineSandboxDeletesOnCancel(t *testing.T) {
+	t.Parallel()
+	w := newWorkWorld(t, devsession.Timing{})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	prepared, continueDelete := make(chan struct{}), make(chan struct{})
+	w.l.Profiles.OnDeletion(profile.DeletionHook{
+		Name: "test gate after work cleanup",
+		Prepare: func(ctx context.Context, _, _ string) error {
+			close(prepared)
+			select {
+			case <-continueDelete:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+	})
+	profileID := w.createProfile(t, devProfileProto("to-delete", 0, 0))
+	reqCtx, cancelReq := context.WithCancel(ctx)
+	defer cancelReq()
+	done := make(chan error, 1)
+	go func() {
+		_, err := w.env.User(w.org.Admin).Profile.DeleteRunnerProfile(reqCtx, connect.NewRequest(&sandrunv1.DeleteRunnerProfileRequest{
+			OrganizationId: w.org.ID, RunnerProfileId: profileID,
+		}))
+		done <- err
+	}()
+	select {
+	case <-prepared:
+	case <-ctx.Done():
+		t.Fatal("deletion did not complete the initial cleanup")
+	}
+	// Two warm runners arrive after Prepare, so the final sweep ends both.
+	if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE runner_profiles SET warm_count = 2 WHERE runner_profile_id = $1", profileID); err != nil {
+		t.Fatal(err)
+	}
+	w.l.Engine.Kick(w.org.ID)
+	eventually(t, "two late warm runners", func() bool {
+		return profileRunnerCount(t, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_WARM) == 2
+	})
+	var deleteCalls, canceledCalls atomic.Int32
+	entered := make(chan struct{}, 8)
+	w.fake.SetDeleteHook(func(ctx context.Context) error {
+		// Only the first, inline attempt blocks; the reconciler's later
+		// attempts pass through.
+		if deleteCalls.Add(1) > 1 {
+			return nil
+		}
+		entered <- struct{}{}
+		select {
+		case <-ctx.Done():
+			canceledCalls.Add(1)
+			return ctx.Err()
+		case <-time.After(5 * time.Second):
+			return nil
+		}
+	})
+	close(continueDelete)
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("no inline sandbox deletion started")
+	}
+	cancelReq()
+	eventually(t, "in-flight inline delete ends", func() bool { return canceledCalls.Load() >= 1 })
+	<-done
+	// The cancellation leaves the committed outcome: both runners stay
+	// DELETING until the reconciler deletes their sandboxes.
+	w.fake.SetDeleteHook(nil)
+	eventually(t, "reconciler finishes the DELETING runners", func() bool {
+		return profileRunnerCount(t, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_DELETED) == 2 && w.fake.Active(w.osOrg) == 0
 	})
 }
 
