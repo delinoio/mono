@@ -13,15 +13,19 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/protobuf/proto"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	appwire "github.com/delinoio/mono/servers/sandrun-api/internal/app"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/devsession"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
 func TestGetCapacityEffectiveVCPULimit(t *testing.T) {
@@ -55,9 +59,41 @@ func TestGetCapacityEffectiveVCPULimit(t *testing.T) {
 	}
 }
 
+// withCapacityCountSession gives the application pool its own connections that
+// resolve count(*) to the test aggregate in public and that sort-aggregate
+// groups. Startup parameters apply to every connection of that pool and
+// override both a database default and a search_path in the test database URL.
+// The pool in Env.DB keeps the unmodified connections for fixture reads and
+// writes. The option stores the application pool in app, so that the test can
+// reset it: a connection caches the plan of the query it already ran, and that
+// plan keeps the aggregate it resolved before the test aggregate existed.
+func withCapacityCountSession(t testing.TB, app **pgxpool.Pool) testenv.Option {
+	t.Helper()
+	return func(o *appwire.Options) {
+		t.Helper()
+		cfg := o.DB.Pool.Config()
+		cfg.ConnConfig.RuntimeParams["search_path"] = "public, pg_catalog"
+		cfg.ConnConfig.RuntimeParams["enable_hashagg"] = "off"
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		pool, err := pgxpool.NewWithConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		if err := pool.Ping(ctx); err != nil {
+			t.Fatal(err)
+		}
+		*app = pool
+		o.DB = &db.DB{Pool: pool}
+	}
+}
+
 func TestGetCapacityRunnerCounts(t *testing.T) {
 	t.Parallel()
-	w := newWorkWorld(t, devsession.Timing{})
+	fake := ownsandfake.New()
+	var appPool *pgxpool.Pool
+	w := newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: fake}, withCapacityCountSession(t, &appPool))
 	ctx := t.Context()
 	w.fake.SetDevices(w.osOrg,
 		&ownsandv1.Device{DeviceId: "device-0", Name: "linux-box", State: ownsandv1.DeviceState_DEVICE_STATE_ONLINE,
@@ -136,13 +172,7 @@ func TestGetCapacityRunnerCounts(t *testing.T) {
 		);`); err != nil {
 		t.Fatal(err)
 	}
-	database := pgx.Identifier{pool.Config().ConnConfig.Database}.Sanitize()
-	if _, err := pool.Exec(ctx, "ALTER DATABASE "+database+" SET search_path = public, pg_catalog; "+
-		"ALTER DATABASE "+database+" SET enable_hashagg = off"); err != nil {
-		t.Fatal(err)
-	}
-	pool.Reset()
-
+	appPool.Reset()
 	for _, tc := range []struct {
 		name      string
 		groupSize int64

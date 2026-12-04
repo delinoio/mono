@@ -246,7 +246,7 @@ export function guardedFetch(
       signal.addEventListener("abort", onAbort, { once: true });
     });
     try {
-      return await Promise.race([opening, aborted]);
+      return abortableResponse(await Promise.race([opening, aborted]), signal);
     } catch (error) {
       if (signal.aborted) {
         opening.then(
@@ -262,4 +262,85 @@ export function guardedFetch(
       aborted.catch(() => {});
     }
   };
+}
+
+/**
+ * Returns the response with a body that follows the abort signal for its
+ * whole life. A custom fetch can ignore the signal while the caller reads the
+ * body, so a pending read would stay pending and the source stream would stay
+ * open and locked. On abort the returned body errors with the signal's reason
+ * and the source reader cancels the source and releases its lock.
+ * Remove this wrapper only if every supported custom fetch honors its signal
+ * during body reads.
+ */
+function abortableResponse(response: Response, signal: AbortSignal): Response {
+  const source = response.body;
+  if (source === null) {
+    return response;
+  }
+  const reader = source.getReader();
+  let onAbort = () => {};
+  const detach = () => signal.removeEventListener("abort", onAbort);
+  const release = () => {
+    try {
+      reader.releaseLock();
+    } catch {
+      // The reader is already released.
+    }
+  };
+  const cancelSource = (reason: unknown) =>
+    reader
+      .cancel(reason)
+      .catch(() => {})
+      .finally(release);
+  // Do not prefetch (highWaterMark 0): the source is read only when the
+  // caller reads, as with the original body.
+  const body = new ReadableStream<Uint8Array>(
+    {
+      start(controller) {
+        onAbort = () => {
+          controller.error(signal.reason);
+          void cancelSource(signal.reason);
+        };
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
+        signal.addEventListener("abort", onAbort, { once: true });
+      },
+      async pull(controller) {
+        let result: ReadableStreamReadResult<Uint8Array>;
+        try {
+          result = await reader.read();
+        } catch (error) {
+          detach();
+          // A no-op when the abort already errored the stream.
+          controller.error(error);
+          release();
+          return;
+        }
+        if (signal.aborted) {
+          // The abort handler errored the stream and canceled the source.
+          return;
+        }
+        if (result.done) {
+          detach();
+          controller.close();
+          release();
+          return;
+        }
+        controller.enqueue(result.value);
+      },
+      cancel(reason) {
+        detach();
+        return cancelSource(reason);
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
 }
