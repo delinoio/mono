@@ -240,17 +240,18 @@ func (d *DB) MigrateTo(ctx context.Context, logger *slog.Logger, version int64) 
 		sqlDB = stdlib.OpenDBFromPool(d.Pool)
 	}
 	defer func() { _ = sqlDB.Close() }()
+	recorder := &commitRecorder{}
 	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, Migrations(),
 		goose.WithSessionLocker(locker),
 		goose.WithDisableGlobalRegistry(true),
+		// Goose logs each committed migration only in verbose mode. The
+		// recorder keeps those records and prints nothing.
+		goose.WithVerbose(true),
+		goose.WithSlog(slog.New(recorder)),
 	)
 	if err != nil {
 		return fmt.Errorf("load migrations: %w", err)
 	}
-	// Record the applied versions first. Goose reads the latest version after
-	// the last migration commits; when that read fails it returns a plain error
-	// and drops the results, so the diff is the only record of what committed.
-	before, beforeErr := appliedVersions(ctx, provider)
 	var results []*goose.MigrationResult
 	if version == 0 {
 		results, err = provider.Up(ctx)
@@ -261,27 +262,21 @@ func (d *DB) MigrateTo(ctx context.Context, logger *slog.Logger, version int64) 
 	switch {
 	case errors.As(err, &partial):
 		results = partial.Applied
-	case err != nil && beforeErr == nil && len(results) == 0:
-		// Not a migration failure and goose reported nothing, so it may have
-		// committed versions that it did not report. When goose returns results
-		// together with a plain error (for example a failed session unlock after
-		// a successful run), the results below already name every committed
-		// version, so the diff would log each of them twice. Read the state again, without the possibly canceled
-		// run context, and log each version that appeared during the run.
-		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), committedReadTimeout)
-		after, afterErr := appliedVersions(readCtx, provider)
-		cancel()
-		if afterErr != nil {
-			logger.Warn("db_migration_committed_versions_unknown", slog.String("error", afterErr.Error()))
-			break
-		}
-		for _, version := range slices.Sorted(maps.Keys(after)) {
-			status := after[version]
-			if _, applied := before[status.Source.Version]; !applied {
-				logger.Info("db_migration_applied",
-					slog.Int64("version", status.Source.Version),
-					slog.String("name", status.Source.Path))
-			}
+	case err != nil && len(results) == 0:
+		// Not a migration failure and goose reported nothing, but it may have
+		// committed versions that it did not report, for example when the read
+		// of the final version fails after the last commit. The recorder saw
+		// each commit of this run as it happened, so it names exactly the
+		// versions that this run committed. A database read after the run
+		// cannot tell them from versions that a concurrent run committed once
+		// this run released the migration lock. When goose returns results
+		// together with a plain error (for example a failed session unlock
+		// after a successful run), the results below already name every
+		// committed version, so the recorder is not used.
+		for _, c := range recorder.committed() {
+			logger.Info("db_migration_applied",
+				slog.Int64("version", c.version),
+				slog.String("name", c.name))
 		}
 	}
 	for _, r := range results {
@@ -299,25 +294,57 @@ func (d *DB) MigrateTo(ctx context.Context, logger *slog.Logger, version int64) 
 	return nil
 }
 
-// committedReadTimeout bounds the readback of committed versions after a
-// failed migration run.
-const committedReadTimeout = 10 * time.Second
-
-// appliedVersions returns the migrations that the database has applied,
-// keyed by version.
-func appliedVersions(ctx context.Context, provider *goose.Provider) (map[int64]*goose.MigrationStatus, error) {
-	statuses, err := provider.Status(ctx)
-	if err != nil {
-		return nil, err
-	}
-	applied := make(map[int64]*goose.MigrationStatus, len(statuses))
-	for _, status := range statuses {
-		if status.State == goose.StateApplied {
-			applied[status.Source.Version] = status
-		}
-	}
-	return applied, nil
+// commitRecorder is a slog handler that records the migrations that goose
+// reports as committed in its verbose log. Goose writes one record after each
+// commit of the run, so the records are the committed versions of this run
+// and of no concurrent run, even when goose loses its results.
+type commitRecorder struct {
+	mu   sync.Mutex
+	list []committedMigration
 }
+
+type committedMigration struct {
+	version int64
+	name    string
+}
+
+// gooseMigrationCompleted is the message that goose logs after it commits one
+// migration.
+const gooseMigrationCompleted = "migration completed"
+
+func (r *commitRecorder) committed() []committedMigration {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.list)
+}
+
+func (r *commitRecorder) Enabled(context.Context, slog.Level) bool { return true }
+
+func (r *commitRecorder) Handle(_ context.Context, rec slog.Record) error {
+	if rec.Message != gooseMigrationCompleted {
+		return nil
+	}
+	var c committedMigration
+	var hasVersion bool
+	rec.Attrs(func(a slog.Attr) bool {
+		switch a.Key {
+		case "version":
+			c.version, hasVersion = a.Value.Int64(), true
+		case "source":
+			c.name = a.Value.String()
+		}
+		return true
+	})
+	if hasVersion {
+		r.mu.Lock()
+		r.list = append(r.list, c)
+		r.mu.Unlock()
+	}
+	return nil
+}
+
+func (r *commitRecorder) WithAttrs([]slog.Attr) slog.Handler { return r }
+func (r *commitRecorder) WithGroup(string) slog.Handler      { return r }
 
 // IsUniqueViolation reports whether err is a unique constraint violation.
 func IsUniqueViolation(err error) bool {
