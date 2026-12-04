@@ -443,7 +443,7 @@ main() {
   # Keep the list empty through creation so cleanup touches only the
   # replacement. For UDP, fill the list when the stop phase begins.
   local -a stopped=()
-  local proxy_lock_fd=""
+  local proxy_lock_fd="" udp_route_unestablished=""
   trap 'interrupted TERM "$new" "$replacement_stop_timeout" "${stopped[@]}"' TERM
   trap 'interrupted INT "$new" "$replacement_stop_timeout" "${stopped[@]}"' INT
   trap 'interrupted HUP "$new" "$replacement_stop_timeout" "${stopped[@]}"' HUP
@@ -467,8 +467,27 @@ main() {
       discard_replacement "$new" "$replacement_stop_timeout"
       fail "$new was not created; the previous containers keep serving."
     fi
+    # A previous unresolved switch can leave the container that the live route
+    # names stopped while a later replacement runs. A definitive failure must
+    # restore that container, because it is the one the route still serves.
+    local routed_stopped=""
+    if (( ${#old[@]} > ${#running[@]} )); then
+      if routed_stopped="$(resolve_routed_container "$proxy" "$network" "$service" "${hostnames%%,*}" "${old[@]}")"; then
+        for running_id in "${running[@]}"; do
+          if [[ "$running_id" == "$routed_stopped" ]]; then routed_stopped=""; fi
+        done
+      else
+        routed_stopped=""
+        udp_route_unestablished=yes
+        echo "::warning::could not establish which previous container of $service the live route names." >&2
+      fi
+    fi
     stopped=("${running[@]}")
-    for running_id in "${stopped[@]}"; do
+    if [[ -n "$routed_stopped" ]]; then
+      echo "The live route of $service names the stopped container $routed_stopped; a failed deployment restores it."
+      stopped=("$routed_stopped" "${running[@]}")
+    fi
+    for running_id in "${running[@]}"; do
       echo "Stop the previous container $running_id to free the UDP ports"
       if ! docker stop --time "$stop_timeout" "$running_id" > /dev/null; then
         docker rm --force "$new" > /dev/null || true
@@ -476,6 +495,9 @@ main() {
           "the replacement was removed and the previous containers were started again." "${stopped[@]}"
       fi
     done
+    # Every container that held the UDP ports is stopped now, and a restarted
+    # one would take them from the routed container again.
+    if [[ -n "$routed_stopped" ]]; then stopped=("$routed_stopped"); fi
     echo "Start $new"
     if ! docker start "$new" > /dev/null || ! wait_healthy "$new" "$network" "$port" "$health_timeout"; then
       discard_replacement "$new" "$replacement_stop_timeout"
@@ -880,6 +902,52 @@ accounts_cap_cutover() {
   fi
 }
 
+# Prints the ID, from the listed IDs, of the container that the live Caddy
+# route of `hostname` names. It prints nothing when no route serves the
+# hostname. It fails when the route, the container or its service label cannot
+# be verified. Arguments: proxy, network, service, hostname, IDs.
+resolve_routed_container() {
+  local proxy="$1" network="$2" service="$3" hostname="$4"
+  shift 4
+  local live
+  live="$(proxy_admin "$proxy" no --fail)" || return 1
+  local inspected
+  inspected="$(timeout --signal=KILL 25s docker inspect --type container "$@")" || return 1
+  printf '%s\0%s' "$live" "$inspected" | python3 -c '
+import json
+import sys
+
+network, service, hostname, *ids = sys.argv[1:]
+live, inspected = sys.stdin.read().split("\0")
+try:
+    routes = []
+    for server in json.loads(live)["apps"]["http"]["servers"].values():
+        routes.extend(server.get("routes", []))
+    sites = [route for route in routes if hostname in route["match"][0]["host"]]
+    if not sites:
+        sys.exit(0)
+    [site] = sites
+    [subroute] = site["handle"]
+    [route] = subroute["routes"]
+    [proxy] = route["handle"]
+    [upstream] = proxy["upstreams"]
+    host = upstream["dial"].rsplit(":", 1)[0].lower()
+    matches = []
+    for container in json.loads(inspected):
+        endpoint = container["NetworkSettings"]["Networks"].get(network) or {}
+        names = [container["Name"].removeprefix("/"), *(endpoint.get("Aliases") or []), *(endpoint.get("DNSNames") or [])]
+        if host in {name.lower() for name in names}:
+            matches.append(container)
+    [container] = matches
+    if (container["Config"]["Labels"] or {}).get("io.delino.service") != service:
+        raise ValueError
+    [selected] = [i for i in ids if container["Id"].startswith(i) or i.startswith(container["Id"])]
+except (KeyError, TypeError, ValueError, AttributeError, IndexError):
+    sys.exit(1)
+print(selected)
+' "$network" "$service" "$hostname" "$@"
+}
+
 # Starts the previous containers again after a failed replacement of a
 # service with UDP ports. It attempts every restart and returns failure
 # with the IDs of any containers Docker could not start.
@@ -901,10 +969,27 @@ fail_udp_deployment() {
   local reason="$1" restored="$2"
   shift 2
   local -a failed_restarts=()
-  if restart_previous failed_restarts "$@"; then
+  restart_previous failed_restarts "$@" || true
+  local incomplete
+  incomplete="$(udp_incomplete_detail "${failed_restarts[@]}")"
+  if [[ -z "$incomplete" ]]; then
     fail "$reason; $restored"
   fi
-  fail "$reason; UDP recovery incomplete. Failed to start previous containers: ${failed_restarts[*]}."
+  fail "$reason; UDP recovery incomplete. $incomplete"
+}
+
+# Prints what a UDP recovery could not restore, or nothing when it finished.
+# `udp_route_unestablished` belongs to main: it is set when the container that
+# the live route names could not be established.
+udp_incomplete_detail() {
+  local detail=""
+  if (( $# > 0 )); then
+    detail="Failed to start previous containers: $*."
+  fi
+  if [[ -n "${udp_route_unestablished:-}" ]]; then
+    detail+="${detail:+ }Could not establish the routed container of the service; check which previous container the live route names and start it by hand."
+  fi
+  printf '%s' "$detail"
 }
 
 # Prints the number of a signal name that the deploy script traps.
@@ -932,8 +1017,11 @@ interrupted() {
   echo "::error::received SIG$name before the route of the service switched; cleaning up the replacement $replacement." >&2
   discard_replacement "$replacement" "$stop_timeout"
   local -a failed_restarts=()
-  if ! restart_previous failed_restarts "$@"; then
-    echo "::error::UDP recovery incomplete. Failed to start previous containers: ${failed_restarts[*]}." >&2
+  restart_previous failed_restarts "$@" || true
+  local incomplete
+  incomplete="$(udp_incomplete_detail "${failed_restarts[@]}")"
+  if [[ -n "$incomplete" ]]; then
+    echo "::error::UDP recovery incomplete. $incomplete" >&2
   fi
   exit $((128 + $(signal_number "$name")))
 }
